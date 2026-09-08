@@ -18,15 +18,23 @@ The engine receives a `Sequence[Candle]` (the Phase 2 normalized model) for
 exactly one symbol and one timeframe. It validates, defensively:
 
 - non-empty (an empty sequence returns `[]`);
-- every candle has the same `symbol` and the same `timeframe`;
+- the symbol is **exactly** one of `BTCUSDT` / `ETHUSDT` / `BNBUSDT` / `SOLUSDT`
+  and the timeframe **exactly** one of `M15` / `H1` / `H4` — canonical normalized
+  Phase 2 values, not a case variant (`"h1"` is rejected). Validated with the
+  Phase 2 `validate_symbol` / `validate_timeframe` and an equality check;
+- every candle has that same `symbol` and `timeframe`;
 - every candle has `is_closed == True`;
+- `open`, `high`, `low`, `close`, `volume`, `quote_volume` are **finite**
+  `Decimal` values — `NaN`, `sNaN`, `Infinity`, `-Infinity` are rejected
+  (`Decimal.is_finite()`);
 - Phase 2 `validate_candle` passes for each candle (OHLC invariants, non-negative
   volume/quote_volume/trade_count, `open_time < close_time`);
 - Phase 2 `validate_sequence` passes: strictly increasing `open_time`, no
   duplicates, exact timeframe spacing (no gaps).
 
-Any violation raises `FeatureInputError`. The engine never sorts, de-dupes, or
-fabricates candles. Input `Candle` objects are not mutated.
+Any violation raises `FeatureInputError` (never `decimal.InvalidOperation`,
+`OverflowError`, `ValueError`, or `KeyError`). The engine never sorts, de-dupes,
+or fabricates candles. Input `Candle` objects are not mutated.
 
 ## Numeric boundary — Decimal → float
 
@@ -36,6 +44,10 @@ validated `close`, `high`, `low`, `volume` are converted with `float(...)` for
 indicator math.
 
 - The `Candle` model itself is never converted.
+- The input Decimals are checked finite before conversion (above), and each
+  converted `float` is checked finite too: a finite Decimal whose magnitude
+  overflows `float` (e.g. `1e400 → inf`) is rejected as `FeatureInputError`
+  before any indicator math.
 - Every numeric feature output is a **finite `float` or `None`**.
 - `NaN`, `Infinity`, `-Infinity` are never emitted. A computed non-finite value
   raises `FeatureCalculationError` (a bug guard, distinct from

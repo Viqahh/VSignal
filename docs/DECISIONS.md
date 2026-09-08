@@ -284,3 +284,19 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   output directly in-process; there is no external consumer yet.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
+
+### D31 — Feature-input boundary is strict and self-defending (hardening patch)
+- **Decision:** `calculate_features` no longer trusts upstream validation. Before
+  any indicator math it (a) requires the symbol/timeframe to be **exactly**
+  canonical (`BTCUSDT/ETHUSDT/BNBUSDT/SOLUSDT`, `M15/H1/H4` — `"h1"` is rejected,
+  not normalized) and uses that canonical value everywhere (no `KeyError` path);
+  (b) rejects non-finite `Decimal` price/volume fields (`NaN`/`sNaN`/`±Infinity`)
+  via `Decimal.is_finite()`; (c) rejects a finite `Decimal` that overflows
+  `float` (`1e400 → inf`) at the conversion boundary. All three raise
+  `FeatureInputError`, never `InvalidOperation` / `OverflowError` / `ValueError`
+  / `KeyError`.
+- **Reason:** external review of `ff33671`. Phase 3 prompt §5 (explicit finite
+  numeric input boundary), §7 (canonical input contract); spec §4.5. Supersedes
+  the looser boundary in D26 without changing the Decimal→float model.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08

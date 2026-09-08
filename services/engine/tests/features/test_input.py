@@ -1,4 +1,5 @@
 import copy
+from decimal import Decimal
 
 import pytest
 
@@ -83,4 +84,71 @@ def test_gap_rejected():
     candles = make_candles(wavy_closes(30))
     del candles[15]
     with pytest.raises(FeatureInputError, match="gap"):
+        calculate_features(candles)
+
+
+# --- finite numeric input boundary ------------------------------------------
+
+@pytest.mark.parametrize(
+    "bad",
+    [Decimal("NaN"), Decimal("sNaN"), Decimal("Infinity"), Decimal("-Infinity")],
+)
+@pytest.mark.parametrize("field", ["open", "high", "low", "close", "volume", "quote_volume"])
+def test_non_finite_decimal_candle_field_rejected(field, bad):
+    candles = make_candles(wavy_closes(30))
+    # model_copy(update=...) does not re-validate, so this injects a value the
+    # Phase 2 Candle model would normally refuse — the feature engine must still
+    # reject it, and as FeatureInputError (not InvalidOperation / ValueError).
+    candles[10] = candles[10].model_copy(update={field: bad})
+    with pytest.raises(FeatureInputError, match=f"non-finite {field}"):
+        calculate_features(candles)
+
+
+@pytest.mark.parametrize("field", ["high", "volume"])
+def test_finite_decimal_that_overflows_float_is_rejected(field):
+    # 1e400 is a finite Decimal but float(1e400) == inf. `high` and `volume` are
+    # used here because they can be enlarged without breaking an OHLC invariant.
+    candles = make_candles(wavy_closes(30))
+    candles[12] = candles[12].model_copy(update={field: Decimal("1e400")})
+    with pytest.raises(FeatureInputError, match=f"{field} outside float range"):
+        calculate_features(candles)
+
+
+def test_all_prices_overflowing_float_are_rejected():
+    candles = make_candles(wavy_closes(30))
+    big = Decimal("1e400")
+    candles[8] = candles[8].model_copy(
+        update={"open": big, "high": big, "low": big, "close": big}
+    )
+    with pytest.raises(FeatureInputError, match="outside float range"):
+        calculate_features(candles)
+
+
+# --- canonical symbol / timeframe boundary --------------------------------
+
+def test_non_canonical_lowercase_timeframe_rejected():
+    candles = make_candles(wavy_closes(30))
+    candles = [c.model_copy(update={"timeframe": "h1"}) for c in candles]
+    with pytest.raises(FeatureInputError, match="canonical"):
+        calculate_features(candles)
+
+
+def test_unsupported_timeframe_rejected():
+    candles = make_candles(wavy_closes(30))
+    candles = [c.model_copy(update={"timeframe": "D1"}) for c in candles]
+    with pytest.raises(FeatureInputError):
+        calculate_features(candles)
+
+
+def test_non_canonical_lowercase_symbol_rejected():
+    candles = make_candles(wavy_closes(30))
+    candles = [c.model_copy(update={"symbol": "btcusdt"}) for c in candles]
+    with pytest.raises(FeatureInputError, match="canonical"):
+        calculate_features(candles)
+
+
+def test_unsupported_symbol_rejected():
+    candles = make_candles(wavy_closes(30))
+    candles = [c.model_copy(update={"symbol": "XRPUSDT"}) for c in candles]
+    with pytest.raises(FeatureInputError):
         calculate_features(candles)

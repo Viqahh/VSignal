@@ -8,10 +8,16 @@ here, for indicator math (see ``docs/FEATURE_SPEC.md`` §"Numeric boundary").
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal
 from math import isfinite
 
 from app.market_data.errors import MarketDataError
-from app.market_data.symbols import TIMEFRAME_SECONDS, interval_ms, validate_timeframe
+from app.market_data.symbols import (
+    TIMEFRAME_SECONDS,
+    interval_ms,
+    validate_symbol,
+    validate_timeframe,
+)
 from app.market_data.validation import validate_candle, validate_sequence
 
 from .errors import FeatureCalculationError, FeatureInputError
@@ -35,34 +41,80 @@ from .models import FEATURE_VERSION, READINESS_FIELDS, FeatureRow
 
 _SECONDS_PER_DAY = 86_400
 
+# Decimal Candle fields the feature engine requires to be finite before any math.
+_NUMERIC_CANDLE_FIELDS = ("open", "high", "low", "close", "volume", "quote_volume")
 
-def _validate_input(candles: list) -> None:
+
+def _validate_input(candles: list) -> tuple[str, str]:
+    """Validate the feature-input contract; return the canonical (symbol, timeframe).
+
+    The contract is canonical normalized Phase 2 Candle data: the symbol must be
+    one of ``BTCUSDT/ETHUSDT/BNBUSDT/SOLUSDT`` and the timeframe one of
+    ``M15/H1/H4`` — exactly, not a case variant. Every failure is a
+    ``FeatureInputError``.
+    """
     first = candles[0]
     try:
-        validate_timeframe(first.timeframe)
-    except MarketDataError as exc:  # UnsupportedTimeframe
+        canonical_symbol = validate_symbol(first.symbol)
+        canonical_timeframe = validate_timeframe(first.timeframe)
+    except MarketDataError as exc:  # UnsupportedSymbol / UnsupportedTimeframe
         raise FeatureInputError(str(exc)) from exc
+    if first.symbol != canonical_symbol or first.timeframe != canonical_timeframe:
+        raise FeatureInputError(
+            "feature input must use canonical Phase 2 values "
+            f"(got symbol={first.symbol!r}, timeframe={first.timeframe!r}; "
+            f"expected {canonical_symbol!r}, {canonical_timeframe!r})"
+        )
 
     for candle in candles:
-        if candle.symbol != first.symbol:
+        if candle.symbol != canonical_symbol:
             raise FeatureInputError(
-                f"mixed symbols in feature input: {first.symbol} and {candle.symbol}"
+                f"mixed symbols in feature input: {canonical_symbol} and {candle.symbol}"
             )
-        if candle.timeframe != first.timeframe:
+        if candle.timeframe != canonical_timeframe:
             raise FeatureInputError(
-                f"mixed timeframes in feature input: {first.timeframe} and {candle.timeframe}"
+                f"mixed timeframes in feature input: "
+                f"{canonical_timeframe} and {candle.timeframe}"
             )
         if not candle.is_closed:
             raise FeatureInputError(
                 f"candle at {candle.open_time.isoformat()} is not closed"
             )
+        _require_finite_decimals(candle)
 
     try:
         for candle in candles:
             validate_candle(candle)
-        validate_sequence(candles, interval_ms=interval_ms(first.timeframe))
+        validate_sequence(candles, interval_ms=interval_ms(canonical_timeframe))
     except MarketDataError as exc:
         raise FeatureInputError(str(exc)) from exc
+
+    return canonical_symbol, canonical_timeframe
+
+
+def _require_finite_decimals(candle) -> None:
+    """Reject Decimal NaN / sNaN / +/-Infinity in the price/volume fields."""
+    for field in _NUMERIC_CANDLE_FIELDS:
+        value = getattr(candle, field)
+        if isinstance(value, Decimal) and not value.is_finite():
+            raise FeatureInputError(
+                f"candle at {candle.open_time.isoformat()} has non-finite {field}: {value!r}"
+            )
+
+
+def _to_finite_float(value: Decimal, field: str, candle) -> float:
+    """Convert a finite Decimal to float, rejecting values that overflow float."""
+    try:
+        result = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise FeatureInputError(
+            f"candle at {candle.open_time.isoformat()} has {field} outside float range: {value!r}"
+        ) from exc
+    if not isfinite(result):
+        raise FeatureInputError(
+            f"candle at {candle.open_time.isoformat()} has {field} outside float range: {value!r}"
+        )
+    return result
 
 
 def _bars_per_24h(timeframe: str) -> int:
@@ -73,15 +125,12 @@ def calculate_features(candles: Sequence) -> list[FeatureRow]:
     candles = list(candles)
     if not candles:
         return []
-    _validate_input(candles)
+    symbol, timeframe = _validate_input(candles)
 
-    symbol = candles[0].symbol
-    timeframe = candles[0].timeframe
-
-    closes = [float(c.close) for c in candles]
-    highs = [float(c.high) for c in candles]
-    lows = [float(c.low) for c in candles]
-    volumes = [float(c.volume) for c in candles]
+    closes = [_to_finite_float(c.close, "close", c) for c in candles]
+    highs = [_to_finite_float(c.high, "high", c) for c in candles]
+    lows = [_to_finite_float(c.low, "low", c) for c in candles]
+    volumes = [_to_finite_float(c.volume, "volume", c) for c in candles]
 
     ema20 = ema_series(closes, 20)
     ema50 = ema_series(closes, 50)
