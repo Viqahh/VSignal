@@ -33,17 +33,25 @@ what is tested now and what is planned.
 | Engine — Bollinger / volatility / structure / volume / returns | population std (`ddof=0`), 2σ, position 0.5 / >1 edge cases, width None on zero middle; return-vol population std, no annualization; structure excludes current, strict breakout `>`; volume z-score excludes current, None on zero std; returns 1/3/12 warm-up and zero-denominator; 24h mapping M15→96 / H1→24 / H4→6 | `tests/features/test_bollinger.py`, `test_structure.py`, `test_volume.py`, `test_returns.py` |
 | Engine — feature readiness | earliest ready index is 99 (EMA100-bound) for each timeframe; `is_ready` never true while a required field is `None`; ready rows are all-finite; warm-up rows kept with `None` | `tests/features/test_readiness.py` |
 | Engine — feature integration | Binance-shape rows → Phase 2 parse/validate → `Candle` sequence → `calculate_features`; aligned, finite once ready | `tests/features/test_integration.py` |
+| Engine — signal input contract | `features-v0.1` required; wrong version, non-canonical/unsupported symbol & timeframe, ready row with `None`/`NaN`/`±Inf` scoring field, both breakout+breakdown true → `SignalInputError`; non-ready row → explicit `NO_TRADE` (not an error); `SignalDecision` frozen | `tests/signals/test_input.py` |
+| Engine — score rules | trend full-stack `±3` with no partial double-count, partials `±2`, equality → 0; slope strict `>±0.0001`; RSI zones inclusive `55–70` / `30–45`; ADX inclusive `>=20` with EMA direction; breakout/breakdown; volume strict `>1.0` | `tests/signals/test_trend.py`, `test_slope.py`, `test_rsi.py`, `test_adx.py`, `test_breakout_volume.py` |
+| Engine — RSI-extreme penalty & thresholds | `raw>0 & rsi>75 → −1`, `raw<0 & rsi<25 → +1`, exact 75/25 & raw 0 → no penalty, never flips past zero; thresholds applied to `technical_score` after penalty (`+4/−4` inclusive) | `tests/signals/test_rsi.py`, `test_thresholds.py` |
+| Engine — signal strength & confidence | exact floor mapping `0,12,25,37,50,62,75,87,100` for `|score| 0..8` and symmetric negatives; `confidence` always `None`; non-ready → `signal_strength` / `confidence` `None` | `tests/signals/test_strength.py` |
+| Engine — contribution audit | directional contributions sum to `raw_score`; incl. penalty sum to `technical_score`; deterministic order (trend→slope→RSI→ADX→breakout→volume→penalty); stable rule IDs; no zero-score, no duplicate contributions; explicit expected lists | `tests/signals/test_contributions.py` |
+| Engine — NO_TRADE classes & symmetry | `FEATURES_NOT_READY` vs `SCORE_BELOW_BUY_SELL_THRESHOLD` (+ `RSI_EXTREME_REDUCED_CANDIDATE` when the penalty suppressed a raw candidate); paired long/short symmetry for every symmetric rule and the BUY/SELL threshold | `tests/signals/test_no_trade.py`, `test_symmetry.py` |
+| Engine — strategy config | frozen `trend-baseline-v0.1` defaults; config immutable; §43 ordering invariants reject bad configs | `tests/signals/test_strategy_config.py` |
+| Engine — signal integration & causality | Binance rows → Phase 2 → Phase 3 `FeatureRow` → `evaluate_signal`; aligned versions/`open_time`, valid direction, score/strength ranges, `confidence None`, deterministic repeat; **combined Phase 3 + Phase 4 prefix invariance** (row `N-1` decision identical for prefix `N` vs `N+K`) | `tests/signals/test_integration.py` |
 | Web — lint | `pnpm lint` (eslint-config-next) passes | CI + local |
 | Web — typecheck | `pnpm typecheck` (`tsc --noEmit`) passes | CI + local |
 | Web — build | `pnpm build` (`next build`) succeeds | CI + local |
 
 Runner: `pytest` for the engine (config in `services/engine/pyproject.toml`);
-**210 tests** (106 after the Phase 2 hardening patch, +72 for the Phase 3
-feature engine, +32 for the Phase 3 boundary-hardening patch). HTTP is faked
-with `httpx.MockTransport`, feature tests use a
-small deterministic synthetic-candle generator, and all reference times are
-fixed, so the suite is deterministic and **never calls Binance**. A live smoke
-check against `api.binance.com` is run manually and is not a CI dependency.
+**372 tests** (210 through the Phase 3 hardening patch, +162 for the Phase 4
+signal engine). HTTP is faked with `httpx.MockTransport`; feature and signal
+tests use small deterministic synthetic-candle / controlled-`FeatureRow`
+factories, and all reference times are fixed, so the suite is deterministic and
+**never calls Binance**. A live smoke check against `api.binance.com` is run
+manually and is not a CI dependency.
 There is no web test runner yet — the web app is a placeholder page, so lint,
 typecheck, and build are the meaningful checks.
 

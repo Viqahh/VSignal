@@ -3,22 +3,143 @@
 Canonical signal concepts extracted from
 [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md) §1.2, §10–§14, §25.
 
-> **NOT IMPLEMENTED YET (as of Phase 3).** No signal, score, risk, or lifecycle
-> code exists. This document is a reference contract for Phases 4–6.
->
-> The deterministic score (Phase 4) will consume the Phase 3 feature engine —
-> `calculate_features(candles) -> list[FeatureRow]`, formulas in
-> [`FEATURE_SPEC.md`](FEATURE_SPEC.md) — reading only rows where
-> `is_ready == True`. Phase 3 produces features only; it makes no directional
-> call.
+**Status (as of Phase 4):**
+
+| Area | State |
+|---|---|
+| Deterministic directional score, `BUY` / `SELL` / `NO_TRADE`, `signal_strength`, audit contributions | **IMPLEMENTED** — `services/engine/app/signals/`, `evaluate_signal(row) -> SignalDecision` |
+| Entry, Stop Loss, TP1/TP2/TP3, R, risk/reward, execution/risk filters | **Phase 5** — not implemented; not present on the Phase 4 model |
+| Signal persistence, lifecycle statuses, immutable events, outcome tracking | **Phase 6** — not implemented |
+| Backtest outcomes | **Phase 7** — not implemented |
+| Calibrated `confidence` (a real probability) | **Phase 13** — `confidence` is always `None` until then |
+
+The signal engine is a pure internal Python API. It consumes one Phase 3
+`FeatureRow` (`is_ready == True`) and does no network, database, LLM, or
+wall-clock work. There is no public HTTP endpoint in Phase 4.
+
+---
+
+## `trend-baseline-v0.1` — the implemented Phase 4 strategy
+
+A deterministic **trend-following research benchmark**, not the predictive model.
+Its purpose is an auditable baseline to backtest (Phase 7) and compare against
+Logistic Regression / XGBoost (Phase 12). Any change to a rule, threshold, or
+penalty requires a new `strategy_version`. Config is code-level immutable
+(`app/signals/strategy.py`), never environment-configurable. **These defaults are
+initial benchmark values, not claims of optimality, and must be evaluated
+out-of-sample before any performance claim.**
+
+### Frozen defaults
+
+| Name | Value |
+|---|---|
+| `buy_score_threshold` | `+4` (inclusive) |
+| `sell_score_threshold` | `-4` (inclusive) |
+| `ema_slope_noise_threshold` | `0.0001` (strict `>` / `<`) |
+| `adx_trend_threshold` | `20.0` (inclusive `>=`) |
+| `volume_z_confirm_threshold` | `1.0` (strict `>`) |
+| RSI bull zone | `55.0 <= rsi14 <= 70.0` (inclusive) |
+| RSI bear zone | `30.0 <= rsi14 <= 45.0` (inclusive) |
+| RSI long extreme | `rsi14 > 75.0` (strict) |
+| RSI short extreme | `rsi14 < 25.0` (strict) |
+| `rsi_extreme_penalty` | `1` |
+| `max_abs_directional_score` | `8` |
+
+### FeatureRow fields used (v0.1)
+
+`ema20`, `ema50`, `ema100`, `close_vs_ema100`, `ema20_slope`, `ema50_slope`,
+`rsi14`, `adx14`, `volume_zscore20`, `breakout_high20`, `breakdown_low20`. No
+hidden use of Bollinger / ATR / returns / structure distance / DI (ATR belongs to
+Phase 5 risk).
+
+### Directional score (raw_score, range `-8..+8`)
+
+Rules are evaluated in this fixed order; a contribution is recorded only when its
+rule fires (never with score `0`), and the sum of directional contributions
+equals `raw_score`.
+
+1. **Trend structure** — `ema20 > ema50 > ema100` → `TREND_FULL_BULL +3`;
+   `ema20 < ema50 < ema100` → `TREND_FULL_BEAR -3`. Otherwise the partials are
+   evaluated independently (max ±2): `ema20 > ema50` → `TREND_EMA20_ABOVE_EMA50
+   +1` / `ema20 < ema50` → `TREND_EMA20_BELOW_EMA50 -1`; `close_vs_ema100 > 0` →
+   `PRICE_ABOVE_EMA100 +1` / `< 0` → `PRICE_BELOW_EMA100 -1`. A full stack never
+   also emits its partials.
+2. **EMA slope** — both `ema20_slope` and `ema50_slope` `> +0.0001` →
+   `EMA_SLOPE_BULL +1`; both `< -0.0001` → `EMA_SLOPE_BEAR -1`. Exact threshold
+   or mixed → nothing.
+3. **RSI directional zone** — bull zone → `RSI_BULL_ZONE +1`; bear zone →
+   `RSI_BEAR_ZONE -1`.
+4. **ADX confirmation** — `adx14 >= 20.0` and EMA direction (`ema20` vs `ema50`)
+   bullish → `ADX_BULL_CONFIRM +1`; bearish → `ADX_BEAR_CONFIRM -1`; neutral or
+   ADX below threshold → nothing.
+5. **Breakout / breakdown** — `breakout_high20` → `BREAKOUT_HIGH20 +1`;
+   `breakdown_low20` → `BREAKDOWN_LOW20 -1`. Both true → `SignalInputError`
+   (corrupted input; never silently cancelled).
+6. **Volume confirmation** — breakout and `volume_zscore20 > 1.0` →
+   `VOLUME_BREAKOUT_CONFIRM +1`; breakdown and `> 1.0` →
+   `VOLUME_BREAKDOWN_CONFIRM -1`. `== 1.0` awards nothing.
+
+### RSI-extreme quality penalty
+
+`technical_score = raw_score`, then: if `raw_score > 0` and `rsi14 > 75.0` →
+`RSI_LONG_EXTREME_PENALTY -1`; if `raw_score < 0` and `rsi14 < 25.0` →
+`RSI_SHORT_EXTREME_PENALTY +1`. The penalty always moves the score **toward
+zero** by exactly 1, never past zero, and never creates the opposite direction.
+It can turn a threshold candidate into `NO_TRADE` (e.g. `raw +4`, `RSI 80` →
+`technical +3` → `NO_TRADE`). Exactly `RSI == 75` / `25`, or `raw_score == 0` →
+no penalty. The penalty contribution is last in the audit trail, and
+`sum(all contributions) == technical_score`.
+
+### Decision (applied to `technical_score`, i.e. after the penalty)
+
+`technical_score >= +4` → `BUY`; `<= -4` → `SELL`; otherwise `NO_TRADE`.
+Thresholds are inclusive. `NO_TRADE` is expected and common; BUY/SELL are never
+forced.
+
+### Signal strength
+
+`signal_strength = floor(abs(technical_score) * 100 / 8)` →
+`0,12,25,37,50,62,75,87,100` for `|score| = 0..8`. It is deterministic rule
+quality, **not** a probability of success, and BUY/SELL candidates are not
+inflated to a minimum. `None` for a non-ready row.
+
+### `SignalDecision` model
+
+Frozen. Fields: `strategy_version`, `feature_version`, `symbol`, `timeframe`,
+`analysis_open_time` (= `row.open_time`), `direction` (`BUY`/`SELL`/`NO_TRADE`
+enum), `raw_score`, `technical_score`, `signal_strength` (int `0..100` or
+`None`), `confidence` (typed `None`, never a float in Phase 4),
+`contributions` (tuple of `{rule_id, score}`, no zeros, no duplicates,
+deterministic order), `quality_reasons` (tuple of stable codes). No
+`entry`/`stop`/`tp*`/`risk_reward` — those are Phase 5.
+
+### Quality reasons
+
+`FEATURES_NOT_READY` (row not ready → `NO_TRADE`, all scores `None`),
+`SCORE_BELOW_BUY_SELL_THRESHOLD` (ready row, `-4 < technical_score < +4`),
+`RSI_EXTREME_REDUCED_CANDIDATE` (added alongside the score-below reason when the
+RSI penalty is what pushed a raw-threshold candidate below the line). Phase 5
+adds risk reasons (`ATR_TOO_SMALL`, `STOP_TOO_WIDE`, `RR_INVALID`, …) — not
+implemented yet.
+
+### Input contract and errors
+
+`SignalInputError` — unsupported `feature_version` (must be `features-v0.1`),
+non-canonical `symbol`/`timeframe` (must be exactly `BTC/ETH/BNB/SOLUSDT` and
+`M15/H1/H4`), a ready row with a required scoring field `None`/`NaN`/`±Inf`, or
+both breakout and breakdown true. `SignalCalculationError` — score outside
+`-8..+8` or contribution reconciliation failure. A non-ready row is **not** an
+error: it returns the explicit non-ready `NO_TRADE`.
+
+---
 
 ## Signal direction
 
 | Value | Meaning |
 |---|---|
-| `BUY` | Long candidate; deterministic score `>= +4` (research default) and all quality filters pass. |
-| `SELL` | Short candidate; deterministic score `<= -4` (research default) and all quality filters pass. |
-| `NO_TRADE` | A real, expected result. Returned whenever the score is between the thresholds or any hard quality filter fails. VSignal never forces a BUY/SELL. |
+| `BUY` | Long candidate; `technical_score >= +4` (research default). |
+| `SELL` | Short candidate; `technical_score <= -4` (research default). |
+| `NO_TRADE` | A real, expected result — score between the thresholds, features not ready, or (Phase 5) a hard risk filter fails. VSignal never forces a BUY/SELL. |
 
 Threshold values are research defaults; changing them requires a new
 `strategy_version`.

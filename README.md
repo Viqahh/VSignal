@@ -16,9 +16,9 @@ The current implementation task is:
 
 ## Current phase
 
-**Phase 3 — Feature / Technical Indicator Engine** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–2 accepted.
+**Phase 4 — Rule-Based Signal Engine** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–3 accepted.
 
-Phase 3 turns validated closed candles into deterministic, causal technical features (`features-v0.1`). It does **not** implement signal scoring, BUY/SELL/NO_TRADE, risk, backtesting, ML, LLM, or chart vision.
+Phase 4 turns one ready `FeatureRow` into a deterministic `BUY` / `SELL` / `NO_TRADE` decision under the frozen `trend-baseline-v0.1` strategy — an auditable research benchmark, not the predictive model. It does **not** implement Entry/SL/TP, risk, persistence, backtesting, ML, LLM, or chart vision, and adds no HTTP endpoint.
 
 ## Repository layout
 
@@ -29,7 +29,8 @@ services/engine/                FastAPI service
   app/api/market_data.py        GET /api/v1/market-data/{symbol}/candles
   app/market_data/              Binance Spot provider, Candle model, parsing, validation, service
   app/features/                 pure feature engine: calculate_features() -> list[FeatureRow]
-  tests/market_data/, tests/features/   deterministic unit + reference tests (no network)
+  app/signals/                  pure signal engine: evaluate_signal(row) -> SignalDecision
+  tests/{market_data,features,signals}/   deterministic unit + reference tests (no network)
 docs/                           specification + project documentation
 prompts/                        per-phase implementation prompts
 reviews/                        per-phase review checklists
@@ -65,7 +66,7 @@ Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binanc
 - [`docs/SECURITY.md`](docs/SECURITY.md) — security rules
 - [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) — market-data provider strategy
 - [`docs/FEATURE_SPEC.md`](docs/FEATURE_SPEC.md) — feature-engine formula contract (`features-v0.1`)
-- [`docs/SIGNAL_SPEC.md`](docs/SIGNAL_SPEC.md) — signal contract (not yet implemented)
+- [`docs/SIGNAL_SPEC.md`](docs/SIGNAL_SPEC.md) — signal-engine contract (`trend-baseline-v0.1`); Phase 5+ items marked planned
 - [`docs/BACKTEST_METHOD.md`](docs/BACKTEST_METHOD.md) — backtest methodology (not yet implemented)
 
 ## Intended implementation workflow

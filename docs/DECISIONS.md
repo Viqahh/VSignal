@@ -300,3 +300,56 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   the looser boundary in D26 without changing the Decimal→float model.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
+
+---
+
+## Phase 4 implementation decisions
+
+### D32 — One frozen strategy: `trend-baseline-v0.1`
+- **Decision:** exactly one strategy is implemented, as a frozen Pydantic
+  `StrategyConfig` singleton (`TREND_BASELINE_V0_1`) with the research defaults
+  baked in as code (`app/signals/strategy.py`). No strategy registry, plugin
+  loader, rule DSL, or environment-variable tuning. Any rule/threshold/penalty
+  change requires a new `strategy_version`.
+- **Reason:** Phase 4 prompt §4, §5, §43, §44; spec §4.5 (auditability), §10.2,
+  §31.1. Reproducibility beats configurability for a benchmark.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D33 — Thresholds apply to `technical_score` (after the RSI-extreme penalty)
+- **Decision:** `raw_score` is the sum of directional rule contributions
+  (`-8..+8`). `technical_score = raw_score + RSI-extreme penalty`, where the
+  penalty is `-1` when `raw_score > 0 and rsi14 > 75.0`, `+1` when
+  `raw_score < 0 and rsi14 < 25.0`, else `0`. BUY/SELL thresholds (`+4` / `-4`,
+  inclusive) are checked against `technical_score`. The penalty only moves the
+  score toward zero and can turn a candidate into `NO_TRADE`, but never creates
+  the opposite direction.
+- **Reason:** Phase 4 prompt §15–§17; spec §10.1 ("quality penalty"), §10.2,
+  §4.4. Freezes the previously loose "quality penalty" wording.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D34 — `signal_strength` is `floor(abs(technical_score) * 100 / 8)`; `confidence` is always `None`
+- **Decision:** `signal_strength` is a deterministic integer `0..100`
+  (`0,12,25,37,50,62,75,87,100`), presented as rule quality, never as a win
+  probability, and not inflated for BUY/SELL candidates. `SignalDecision.confidence`
+  is typed `None` so Phase 4 cannot set a float. A non-ready row yields
+  `signal_strength = confidence = None`.
+- **Reason:** Phase 4 prompt §18, §19, §42; spec §12 (strength vs calibrated
+  confidence — the latter is Phase 13).
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D35 — Signal engine is a pure internal Python API with its own error types
+- **Decision:** `evaluate_signal(row) -> SignalDecision` only — no FastAPI
+  endpoint. It performs no network, database, LLM, randomness, or wall-clock
+  work; `analysis_open_time` comes from `row.open_time`, so identical input
+  gives an identical (equatable) decision. `SignalInputError` /
+  `SignalCalculationError` are distinct from market-data and feature errors;
+  a non-ready `FeatureRow` is an explicit `NO_TRADE`, not an error, while a
+  corrupted *ready* row (missing / non-finite scoring field, or both breakout
+  and breakdown true) raises `SignalInputError`.
+- **Reason:** Phase 4 prompt §20 (readiness rule), §22, §24, §26, §45; spec
+  §4.2, §4.4, §4.7.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08

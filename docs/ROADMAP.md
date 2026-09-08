@@ -16,8 +16,8 @@ Status legend:
 | 0 — Research & Specification | Freeze scope, architecture, provider, baseline, backtest method | Master spec, frozen MVP scope, provider decision | DONE |
 | 1 — Project Foundation | Minimal reliable project skeleton, infra only | `apps/web` (Next.js/TS), `services/engine` (FastAPI, `/health`), Postgres config, `.env.example`, pytest, web lint/typecheck/build, CI, docs | DONE |
 | 2 — Binance Market Data | Authoritative candle ingestion | Binance Spot provider, normalized `Candle` model, symbol/timeframe whitelist, kline pagination, closed-candle filter, OHLC + sequence validation, `GET /api/v1/market-data/{symbol}/candles`, recorded fixtures + mock-transport tests | DONE |
-| 3 — Feature Engine | Deterministic causal features | `app/features/`: EMA20/50/100 (+slopes, distances), Wilder RSI14, TR/ATR14, Wilder ADX14/+DI/-DI, Bollinger 20/2 (pop std), rolling return volatility, causal structure20, volume change / z-score, returns 1/3/12/24h-equivalent; `FeatureRow` (`features-v0.1`), Decimal→float boundary, `None` warm-up, finite guard, prefix-invariance tests; formulas in `docs/FEATURE_SPEC.md` | REVIEW_PENDING |
-| 4 — Rule-Based Signal Engine | BUY / SELL / NO_TRADE | Versioned score, score breakdown, reason codes, quality filters | FUTURE |
+| 3 — Feature Engine | Deterministic causal features | `app/features/`: EMA20/50/100 (+slopes, distances), Wilder RSI14, TR/ATR14, Wilder ADX14/+DI/-DI, Bollinger 20/2 (pop std), rolling return volatility, causal structure20, volume change / z-score, returns 1/3/12/24h-equivalent; `FeatureRow` (`features-v0.1`), Decimal→float boundary, `None` warm-up, finite guard, prefix-invariance tests; formulas in `docs/FEATURE_SPEC.md` | DONE |
+| 4 — Rule-Based Signal Engine | BUY / SELL / NO_TRADE | `app/signals/`: `evaluate_signal(row) -> SignalDecision` under frozen `trend-baseline-v0.1`; directional score (`-8..+8`), RSI-extreme quality penalty, threshold decision after penalty, deterministic `signal_strength`, `confidence = None`, stable contribution audit trail + machine-readable quality reasons; combined Phase 3+4 prefix invariance; contract in `docs/SIGNAL_SPEC.md` | REVIEW_PENDING |
 | 5 — Risk Engine | Deterministic trade levels | Entry policy, structure+ATR stop, 2R/3R/4R targets, RR validation, expiry horizon | FUTURE |
 | 6 — Persistence & Outcome Tracking | Durable signal history | `signals`, `signal_events`, `generation_runs`, retrieval, outcome updates | FUTURE |
 | 7 — Backtesting Engine | Reproducible historical replay | Next-bar execution, configurable costs, triple barrier, ambiguous-candle policy, metrics | FUTURE |
@@ -37,11 +37,8 @@ Status legend:
 - Phase 0 — **DONE**
 - Phase 1 — **DONE** (accepted; commit `61d6ac0`)
 - Phase 2 — **DONE** (accepted, incl. hardening commit `2ff60e6`)
-- Phase 3 — **REVIEW_PENDING** (implementation and local acceptance checks
+- Phase 3 — **DONE** (accepted, incl. numerical hardening `3c96179`)
+- Phase 4 — **REVIEW_PENDING** (implementation and local acceptance checks
   complete; see [`CURRENT_PHASE.md`](../CURRENT_PHASE.md))
-- Phase 4 — **LOCKED**
-- Phase 5+ — **FUTURE**
-
-Phase 1 is not marked DONE here until its acceptance criteria
-(spec §32 Phase 1, [`../prompts/PHASE_1_CLAUDE_PROMPT.md`](../prompts/PHASE_1_CLAUDE_PROMPT.md))
-have passed external review.
+- Phase 5 — **LOCKED**
+- Phase 6+ — **FUTURE**
