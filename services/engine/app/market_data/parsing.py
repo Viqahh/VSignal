@@ -29,16 +29,23 @@ def ms_to_utc(value: object) -> datetime:
     if isinstance(value, bool) or not isinstance(value, int):
         # Binance sends integers; reject strings/floats/bools rather than guess.
         raise MarketDataInvalid(f"timestamp is not an integer: {value!r}")
-    return _EPOCH + timedelta(milliseconds=value)
+    try:
+        return _EPOCH + timedelta(milliseconds=value)
+    except (OverflowError, ValueError, OSError) as exc:
+        raise MarketDataInvalid(f"timestamp is out of range: {value!r}") from exc
 
 
 def _decimal(value: object, field: str) -> Decimal:
     if isinstance(value, bool):
         raise MarketDataInvalid(f"{field} is not a number: {value!r}")
     try:
-        return Decimal(str(value))
+        parsed = Decimal(str(value))
     except (InvalidOperation, ValueError) as exc:
         raise MarketDataInvalid(f"{field} is not a valid decimal: {value!r}") from exc
+    if not parsed.is_finite():
+        # rejects NaN, sNaN, Infinity, -Infinity — never valid market data
+        raise MarketDataInvalid(f"{field} is not a finite decimal: {value!r}")
+    return parsed
 
 
 def _int(value: object, field: str) -> int:

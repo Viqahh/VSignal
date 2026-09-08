@@ -71,6 +71,22 @@ def test_invalid_decimal_rejected():
         _parse(row)
 
 
+@pytest.mark.parametrize("value", ["NaN", "nan", "Infinity", "-Infinity", "inf", "-inf"])
+def test_non_finite_decimal_rejected(value):
+    row = kline_row(1704067200000)
+    row[1] = value
+    with pytest.raises(MarketDataInvalid, match="open is not a finite decimal"):
+        _parse(row)
+
+
+@pytest.mark.parametrize("value", [10**20, -(10**20), 253402300800001, -62135596800001])
+def test_out_of_range_timestamp_rejected(value):
+    row = kline_row(1704067200000)
+    row[0] = value
+    with pytest.raises(MarketDataInvalid, match="timestamp is out of range"):
+        _parse(row)
+
+
 def test_invalid_timestamp_rejected():
     row = kline_row(1704067200000)
     row[0] = "2024-01-01"

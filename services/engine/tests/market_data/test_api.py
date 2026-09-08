@@ -14,7 +14,7 @@ from app.market_data.errors import (
 )
 from app.market_data.parsing import parse_kline_row
 
-from .conftest import kline_series
+from .conftest import kline_row, kline_series
 
 PATH = "/api/v1/market-data/BTCUSDT/candles"
 QS = {"timeframe": "M15", "start": "2024-01-01T00:00:00Z", "end": "2024-01-01T01:00:00Z"}
@@ -117,3 +117,22 @@ def test_missing_timeframe_is_422():
     client = _use(StubService(result=[]))
     resp = client.get(PATH, params={"start": QS["start"], "end": QS["end"]})
     assert resp.status_code == 422
+
+
+def test_malformed_upstream_number_does_not_escape_as_500():
+    # real service + fake provider returning a row with a non-finite price
+    from app.market_data.service import MarketDataService
+
+    bad_row = kline_row(1704067200000)
+    bad_row[2] = "Infinity"  # high
+
+    class BadProvider:
+        def fetch_klines(self, **kwargs):
+            return [bad_row]
+
+    app.dependency_overrides[get_service] = lambda: MarketDataService(BadProvider())
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.get(PATH, params=QS)
+    assert resp.status_code == 502
+    assert resp.json()["detail"]["code"] == "MARKET_DATA_INVALID"
+    assert "Traceback" not in resp.text
