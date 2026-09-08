@@ -98,12 +98,20 @@ versioned pipeline must not create two trade signals. On creation:
 
 - unique key absent → insert (`ON CONFLICT DO NOTHING`) + `SIGNAL_CREATED` event
   + a `generation_runs` row, one transaction;
-- unique key present, **material payload equivalent** (`side`, `style`, all
-  prices, scores, `generated_at`, `market_data_as_of`, `expires_at`) → idempotent
-  reuse: return the existing signal, add a fresh `generation_runs` row linked to
-  it, add no event;
+- unique key present, **material payload equivalent** → idempotent reuse: return
+  the existing signal, add a fresh `generation_runs` row linked to it, add no
+  event;
 - unique key present, payload differs → `PersistenceConflict` (never
   "last write wins").
+
+The **material payload** is: `side`, `style`, all prices (`analysis_price`,
+`entry`, `stop_loss`, `tp1`/`tp2`/`tp3`), `raw_score`, `technical_score`,
+`signal_strength`, `generated_at`, `market_data_as_of`, `expires_at`, **and the
+stored audit payload** — `contributions`, `quality_reasons`, `risk_reasons`.
+Audit comparison is **order-sensitive and element-exact**: a reordered
+`contributions` list, a changed `{rule_id, score}`, or any change to the reason
+lists under the same deterministic identity is a `PersistenceConflict`, and the
+original row is never overwritten.
 
 ### Indexes
 
@@ -118,6 +126,18 @@ Only `risk.direction ∈ {BUY, SELL}` with `entry`, `stop`, three targets, and
 it is audited only via `generation_runs`. Tracking every loss means never
 deleting or hiding a losing *directional* signal; it does not mean representing
 `NO_TRADE` as a trade row.
+
+**Accepted-plan coherence** — before a durable write, an accepted plan must
+satisfy (else `PersistenceInputError`, nothing written):
+
+- `risk.direction == signal.direction` and `risk.direction == risk.candidate_direction`
+- `risk.risk_reasons == ()`
+- `risk.style == TIMEFRAME_STYLE[timeframe]`
+- `risk.horizon_bars == TIMEFRAME_HORIZON_BARS[timeframe]`
+- `risk.expires_at == analysis_candle.close_time + horizon_bars * TIMEFRAME_SECONDS[timeframe]`
+
+These reuse the frozen Phase 5 mappings and the canonical timeframe duration;
+persistence does **not** recompute stop / R / TP geometry.
 
 ## `signal_events`
 
@@ -171,6 +191,12 @@ TP1_HIT -> TP2_HIT | SL_HIT | EXPIRED | INVALIDATED | CANCELLED
 TP2_HIT -> TP3_HIT | SL_HIT | EXPIRED | INVALIDATED | CANCELLED
 ```
 
+The graph and the event→status map are module-level `MappingProxyType` objects
+over `frozenset` values with no reachable backing dict — production code cannot
+mutate the transition contract at runtime (item assignment, deletion, and
+`frozenset.add` all raise). There is no lifecycle registry and no runtime
+configuration.
+
 Terminal (no transitions out): `TP3_HIT`, `SL_HIT`, `EXPIRED`, `INVALIDATED`,
 `CANCELLED`. Skips such as `ACTIVE -> TP2_HIT`, `ACTIVE -> TP3_HIT`,
 `TP1_HIT -> TP3_HIT` are rejected (`InvalidLifecycleTransition`). A future
@@ -219,9 +245,15 @@ Attempt-level operational audit. Columns: `id` (UUID PK), `provider`, `market`,
 | `NO_TRADE` | NULL | NULL |
 | `ERROR` | NULL | NOT NULL |
 
-`error_code` is a short machine-readable code (≤ 100 chars, trimmed). **No**
-secrets, API keys, authorization headers, stack traces, or full HTTP headers are
-stored. Multiple runs for the same candle may legitimately exist — the
+`error_code` is a **stable machine-readable identifier**, enforced against
+`^[A-Z][A-Z0-9_]{0,99}$` (SCREAMING_SNAKE_CASE, ASCII, ≤ 100 chars) — e.g.
+`MARKET_DATA_UNAVAILABLE`, `PROVIDER_RATE_LIMITED`, `DATABASE_TIMEOUT`. Prose
+(`provider timed out`), token-bearing strings (`timeout: Bearer abc123`),
+`HTTP 500 /foo`, stack-trace fragments, lowercase, a leading digit, and hyphens
+are all rejected (`PersistenceInputError`). The column is `VARCHAR(100)` as a
+DB-level backstop. **No** secrets, API keys, authorization headers, stack
+traces, or full HTTP headers are stored. Multiple runs for the same candle may
+legitimately exist — the
 deterministic unique constraint is on **signals**, not runs; an accepted retry
 that finds the existing signal still writes a new run linked to that signal.
 Indexes: `ix_generation_runs_created_at`,
@@ -230,8 +262,9 @@ Indexes: `ix_generation_runs_created_at`,
 ### `record_generation_error(...)`
 
 Records a failed generation attempt (`result = ERROR`) with a canonical
-symbol/timeframe, UTC `data_as_of`, non-empty safe `error_code`,
-`duration_ms >= 0`, and no signal / event. No retry logic.
+symbol/timeframe, UTC `data_as_of`, a machine-readable `error_code` matching
+`^[A-Z][A-Z0-9_]{0,99}$`, `duration_ms >= 0`, and no signal / event. No retry
+logic.
 
 ## Retrieval
 

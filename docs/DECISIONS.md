@@ -531,3 +531,29 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   external databases in the normal suite).
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
+
+### D48 — Phase 6 persistence-contract hardening
+- **Decision:** four narrow tightenings of the Phase 6 persistence boundary,
+  no redesign:
+  1. **Accepted-plan coherence** — before a durable write, an accepted BUY/SELL
+     plan must satisfy `risk.direction == signal.direction ==
+     risk.candidate_direction`, `risk.risk_reasons == ()`, and the deterministic
+     Phase 5 lifecycle metadata (`style`, `horizon_bars`, and
+     `expires_at == close_time + horizon_bars * TIMEFRAME_SECONDS[timeframe]`);
+     any violation is `PersistenceInputError` with nothing written. Persistence
+     reuses the frozen Phase 5 mappings and does not recompute stop/R/TP.
+  2. **Audit payload is material** — `contributions`, `quality_reasons`, and
+     `risk_reasons` join the duplicate-signal equivalence check, compared
+     order-sensitively and element-exactly. Equivalent retry stays idempotent; a
+     changed audit payload under the same identity is `PersistenceConflict` and
+     never overwrites the original.
+  3. **Lifecycle graph genuinely immutable** — `ALLOWED_TRANSITIONS` and
+     `_STATUS_FOR_EVENT` are `MappingProxyType` over `frozenset` values with no
+     reachable backing dict. Graph and terminal states unchanged; no registry.
+  4. **Machine-readable `error_code`** — `record_generation_error` enforces
+     `^[A-Z][A-Z0-9_]{0,99}$`; the column is `VARCHAR(100)` as a DB backstop.
+     Rejects prose, token-bearing text, URLs, stack-trace fragments, lowercase.
+- **Reason:** external Phase 6 review — persistence-boundary / reproducibility
+  gaps. Hardening patch §1–§4.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-09

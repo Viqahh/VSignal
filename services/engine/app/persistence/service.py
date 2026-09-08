@@ -8,7 +8,8 @@ caller (Phase 7 will produce them from historical candles).
 
 from __future__ import annotations
 
-from datetime import datetime
+import re
+from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -16,11 +17,17 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app.market_data.errors import MarketDataError
-from app.market_data.symbols import validate_symbol, validate_timeframe
+from app.market_data.symbols import (
+    TIMEFRAME_SECONDS,
+    validate_symbol,
+    validate_timeframe,
+)
 from app.risk.config import (
     EXPECTED_FEATURE_VERSION,
     EXPECTED_STRATEGY_VERSION,
     RISK_VERSION,
+    TIMEFRAME_HORIZON_BARS,
+    TIMEFRAME_STYLE,
 )
 from app.risk.models import RiskDecision
 from app.signals.models import Direction, SignalDecision
@@ -69,6 +76,17 @@ _MATERIAL_SIGNAL_FIELDS = (
     "market_data_as_of",
     "expires_at",
 )
+#: Audit payload stored on the signal row. Ordering is material: the sequences
+#: must match position-for-position, and each element exactly.
+_MATERIAL_AUDIT_FIELDS = (
+    "contributions",
+    "quality_reasons",
+    "risk_reasons",
+)
+
+#: A generation error_code is a stable machine-readable identifier, never prose,
+#: a header, a URL, or a stack trace. SCREAMING_SNAKE_CASE, ASCII, <= 100 chars.
+_ERROR_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,99}$")
 
 
 # --------------------------------------------------------------------------- #
@@ -107,6 +125,7 @@ def persist_generation_result(
         return PersistedGenerationResult(generation_run=run, signal=None, created_signal=False)
 
     _require_accepted_plan(risk_decision)
+    _validate_accepted_plan_coherence(signal_decision, risk_decision, analysis_candle)
     if not (market_data_as_of <= generated_at < risk_decision.expires_at):
         raise PersistenceInputError(
             "require market_data_as_of <= generated_at < expires_at"
@@ -198,10 +217,12 @@ def record_generation_error(
     symbol = _canonical_symbol(symbol)
     timeframe = _canonical_timeframe(timeframe)
     require_utc(data_as_of, "data_as_of")
-    if not isinstance(error_code, str) or not error_code.strip():
-        raise PersistenceInputError("error_code must be a non-empty string")
-    if len(error_code) > 100:
-        raise PersistenceInputError("error_code is too long (max 100 chars)")
+    if not isinstance(error_code, str) or not _ERROR_CODE_RE.fullmatch(error_code):
+        raise PersistenceInputError(
+            "error_code must be a stable machine-readable code matching "
+            r"^[A-Z][A-Z0-9_]{0,99}$ (e.g. MARKET_DATA_UNAVAILABLE); "
+            "raw exception text, headers, URLs, and stack traces are rejected"
+        )
     if not isinstance(duration_ms, int) or isinstance(duration_ms, bool) or duration_ms < 0:
         raise PersistenceInputError(f"duration_ms must be an int >= 0, got {duration_ms!r}")
     for name, value in (
@@ -227,7 +248,7 @@ def record_generation_error(
                 "feature_version": feature_version,
                 "risk_version": risk_version,
                 "result": str(GenerationResult.ERROR),
-                "error_code": error_code.strip(),
+                "error_code": error_code,
                 "duration_ms": duration_ms,
                 "signal_id": None,
             },
@@ -428,6 +449,51 @@ def _require_accepted_plan(risk: RiskDecision) -> None:
         )
 
 
+def _validate_accepted_plan_coherence(
+    signal: SignalDecision, risk: RiskDecision, candle
+) -> None:
+    """Durable coherence checks for an accepted BUY/SELL plan.
+
+    These guard the *persisted fact*: the final direction, the deterministic
+    Phase 5 lifecycle metadata (style / horizon / expiry), and the empty
+    risk-reason set. Any violation is rejected before a signal, event, or run is
+    written. Stop/R/TP geometry is Phase 5's contract and is not recomputed here.
+    """
+    if risk.direction != signal.direction:
+        raise PersistenceInputError(
+            "risk.direction does not match signal.direction on an accepted plan"
+        )
+    if risk.direction != risk.candidate_direction:
+        raise PersistenceInputError(
+            "risk.direction does not match risk.candidate_direction on an accepted plan"
+        )
+    if risk.risk_reasons != ():
+        raise PersistenceInputError(
+            f"accepted plan must have no risk_reasons, got {risk.risk_reasons!r}"
+        )
+
+    timeframe = risk.timeframe
+    expected_style = TIMEFRAME_STYLE[timeframe]
+    if risk.style != expected_style:
+        raise PersistenceInputError(
+            f"risk.style {risk.style!r} != TIMEFRAME_STYLE[{timeframe!r}] {expected_style!r}"
+        )
+    expected_horizon = TIMEFRAME_HORIZON_BARS[timeframe]
+    if risk.horizon_bars != expected_horizon:
+        raise PersistenceInputError(
+            f"risk.horizon_bars {risk.horizon_bars!r} != "
+            f"TIMEFRAME_HORIZON_BARS[{timeframe!r}] {expected_horizon!r}"
+        )
+    expected_expiry = candle.close_time + timedelta(
+        seconds=TIMEFRAME_SECONDS[timeframe] * expected_horizon
+    )
+    if risk.expires_at != expected_expiry:
+        raise PersistenceInputError(
+            "risk.expires_at does not equal "
+            "analysis_candle.close_time + horizon_bars * timeframe_duration"
+        )
+
+
 def _signal_values(
     signal: SignalDecision,
     risk: RiskDecision,
@@ -505,6 +571,10 @@ def _assert_signal_equivalent(existing: SignalRecord, values: dict) -> None:
         else:
             equal = current == incoming
         if not equal:
+            diffs.append(field)
+    for field in _MATERIAL_AUDIT_FIELDS:
+        # order-sensitive, element-exact comparison of the stored audit payload
+        if list(getattr(existing, field)) != list(values[field]):
             diffs.append(field)
     if diffs:
         raise PersistenceConflict(

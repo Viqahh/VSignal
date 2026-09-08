@@ -158,7 +158,7 @@ generation_runs = Table(
     Column("feature_version", String, nullable=False),
     Column("risk_version", String, nullable=False),
     Column("result", String, nullable=False),
-    Column("error_code", String, nullable=True),
+    Column("error_code", String(100), nullable=True),  # machine-readable code only
     Column("duration_ms", Integer, nullable=False),
     Column(
         "signal_id",

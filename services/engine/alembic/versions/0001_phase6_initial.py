@@ -160,7 +160,7 @@ def upgrade() -> None:
         sa.Column("feature_version", sa.String(), nullable=False),
         sa.Column("risk_version", sa.String(), nullable=False),
         sa.Column("result", sa.String(), nullable=False),
-        sa.Column("error_code", sa.String(), nullable=True),
+        sa.Column("error_code", sa.String(length=100), nullable=True),
         sa.Column("duration_ms", sa.Integer(), nullable=False),
         sa.Column("signal_id", sa.Uuid(), nullable=True),
         sa.Column("created_at", _TS, nullable=False, server_default=sa.text("now()")),

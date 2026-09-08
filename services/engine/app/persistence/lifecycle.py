@@ -6,42 +6,51 @@ never inspects a candle; it validates *supplied* lifecycle facts.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
+from types import MappingProxyType
 
 from .enums import SignalEventType, SignalStatus
 from .errors import InvalidLifecycleTransition, PersistenceInputError
 
-# status -> event types that may be recorded from it
-ALLOWED_TRANSITIONS: dict[SignalStatus, frozenset[SignalEventType]] = {
-    SignalStatus.ACTIVE: frozenset(
-        {
-            SignalEventType.TP1_HIT,
-            SignalEventType.SL_HIT,
-            SignalEventType.EXPIRED,
-            SignalEventType.INVALIDATED,
-            SignalEventType.CANCELLED,
-        }
-    ),
-    SignalStatus.TP1_HIT: frozenset(
-        {
-            SignalEventType.TP2_HIT,
-            SignalEventType.SL_HIT,
-            SignalEventType.EXPIRED,
-            SignalEventType.INVALIDATED,
-            SignalEventType.CANCELLED,
-        }
-    ),
-    SignalStatus.TP2_HIT: frozenset(
-        {
-            SignalEventType.TP3_HIT,
-            SignalEventType.SL_HIT,
-            SignalEventType.EXPIRED,
-            SignalEventType.INVALIDATED,
-            SignalEventType.CANCELLED,
-        }
-    ),
-}
+# status -> event types that may be recorded from it.
+#
+# The graph is frozen for Phase 6. It is exposed as a read-only
+# ``MappingProxyType`` over ``frozenset`` values so production code cannot mutate
+# the transition contract at runtime (no reachable backing dict, no set that can
+# be added to). There is deliberately no registry and no runtime configuration.
+ALLOWED_TRANSITIONS: Mapping[SignalStatus, frozenset[SignalEventType]] = MappingProxyType(
+    {
+        SignalStatus.ACTIVE: frozenset(
+            {
+                SignalEventType.TP1_HIT,
+                SignalEventType.SL_HIT,
+                SignalEventType.EXPIRED,
+                SignalEventType.INVALIDATED,
+                SignalEventType.CANCELLED,
+            }
+        ),
+        SignalStatus.TP1_HIT: frozenset(
+            {
+                SignalEventType.TP2_HIT,
+                SignalEventType.SL_HIT,
+                SignalEventType.EXPIRED,
+                SignalEventType.INVALIDATED,
+                SignalEventType.CANCELLED,
+            }
+        ),
+        SignalStatus.TP2_HIT: frozenset(
+            {
+                SignalEventType.TP3_HIT,
+                SignalEventType.SL_HIT,
+                SignalEventType.EXPIRED,
+                SignalEventType.INVALIDATED,
+                SignalEventType.CANCELLED,
+            }
+        ),
+    }
+)
 
 TERMINAL_STATUSES: frozenset[SignalStatus] = frozenset(
     {
@@ -53,16 +62,19 @@ TERMINAL_STATUSES: frozenset[SignalStatus] = frozenset(
     }
 )
 
-#: lifecycle event -> the status the signal moves to (1:1 by name).
-_STATUS_FOR_EVENT: dict[SignalEventType, SignalStatus] = {
-    SignalEventType.TP1_HIT: SignalStatus.TP1_HIT,
-    SignalEventType.TP2_HIT: SignalStatus.TP2_HIT,
-    SignalEventType.TP3_HIT: SignalStatus.TP3_HIT,
-    SignalEventType.SL_HIT: SignalStatus.SL_HIT,
-    SignalEventType.EXPIRED: SignalStatus.EXPIRED,
-    SignalEventType.INVALIDATED: SignalStatus.INVALIDATED,
-    SignalEventType.CANCELLED: SignalStatus.CANCELLED,
-}
+#: lifecycle event -> the status the signal moves to (1:1 by name). Read-only
+#: for the same reason as ``ALLOWED_TRANSITIONS``.
+_STATUS_FOR_EVENT: Mapping[SignalEventType, SignalStatus] = MappingProxyType(
+    {
+        SignalEventType.TP1_HIT: SignalStatus.TP1_HIT,
+        SignalEventType.TP2_HIT: SignalStatus.TP2_HIT,
+        SignalEventType.TP3_HIT: SignalStatus.TP3_HIT,
+        SignalEventType.SL_HIT: SignalStatus.SL_HIT,
+        SignalEventType.EXPIRED: SignalStatus.EXPIRED,
+        SignalEventType.INVALIDATED: SignalStatus.INVALIDATED,
+        SignalEventType.CANCELLED: SignalStatus.CANCELLED,
+    }
+)
 
 #: events that require a positive Decimal price.
 _PRICE_REQUIRED: frozenset[SignalEventType] = frozenset(

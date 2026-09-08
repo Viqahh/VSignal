@@ -5,9 +5,11 @@ from decimal import Decimal
 
 import pytest
 
+from app.persistence import lifecycle as lc
 from app.persistence.enums import SignalEventType, SignalStatus
 from app.persistence.errors import InvalidLifecycleTransition, PersistenceInputError
 from app.persistence.lifecycle import (
+    ALLOWED_TRANSITIONS,
     is_terminal,
     is_terminal_event,
     require_utc,
@@ -68,6 +70,31 @@ def test_no_transition_out_of_terminal(current):
 def test_tp_then_sl_is_allowed():
     validate_transition(S.TP1_HIT, E.SL_HIT)
     validate_transition(S.TP2_HIT, E.SL_HIT)
+
+
+def test_transition_graph_is_read_only():
+    from types import MappingProxyType
+
+    assert isinstance(ALLOWED_TRANSITIONS, MappingProxyType)
+    assert isinstance(lc._STATUS_FOR_EVENT, MappingProxyType)
+
+    with pytest.raises(TypeError):
+        ALLOWED_TRANSITIONS[S.ACTIVE] = frozenset()
+    with pytest.raises(TypeError):
+        del ALLOWED_TRANSITIONS[S.ACTIVE]
+    with pytest.raises(TypeError):
+        lc._STATUS_FOR_EVENT[E.SL_HIT] = S.ACTIVE
+    # values are frozensets — no in-place mutation either
+    with pytest.raises(AttributeError):
+        ALLOWED_TRANSITIONS[S.ACTIVE].add(E.SIGNAL_CREATED)
+
+    # graph unchanged after the mutation attempts
+    assert ALLOWED_TRANSITIONS[S.ACTIVE] == frozenset(
+        {E.TP1_HIT, E.SL_HIT, E.EXPIRED, E.INVALIDATED, E.CANCELLED}
+    )
+    validate_transition(S.ACTIVE, E.TP1_HIT)
+    with pytest.raises(InvalidLifecycleTransition):
+        validate_transition(S.ACTIVE, E.TP2_HIT)
 
 
 def test_status_after_and_terminal_event():

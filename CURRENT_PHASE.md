@@ -16,14 +16,15 @@ Schema contract: `docs/PERSISTENCE_SPEC.md`
 - Phase 3 — DONE (accepted, incl. numerical hardening `3c96179`)
 - Phase 4 — DONE (accepted, incl. strategy-version lock `41817f3`)
 - Phase 5 — DONE (accepted, incl. expiry patch `4842487` + repro hardening `813165b`)
-- Phase 6 — implementation complete, **REVIEW_PENDING**
+- Phase 6 — implementation complete + persistence-contract hardening,
+  **REVIEW_PENDING**
 - Phase 7 — LOCKED
 
 Phase 6 acceptance checks pass locally:
 
 - `ruff check .` — PASS
-- `pytest -q` — PASS: **561** with a PostgreSQL 18 test database
-  (`VSIGNAL_TEST_DATABASE_URL`), **505 + 56 skipped** without one (integration
+- `pytest -q` — PASS: **587** with a PostgreSQL 18 test database
+  (`VSIGNAL_TEST_DATABASE_URL`), **506 + 81 skipped** without one (integration
   tests skip cleanly; Phases 1–5 stay green either way)
 - `alembic upgrade head` from an empty database + `downgrade base` round trip
   verified
