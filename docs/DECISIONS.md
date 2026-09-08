@@ -305,14 +305,21 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
 
 ## Phase 4 implementation decisions
 
-### D32 — One frozen strategy: `trend-baseline-v0.1`
+### D32 — One frozen strategy: `trend-baseline-v0.1`, locked to the public API
 - **Decision:** exactly one strategy is implemented, as a frozen Pydantic
   `StrategyConfig` singleton (`TREND_BASELINE_V0_1`) with the research defaults
   baked in as code (`app/signals/strategy.py`). No strategy registry, plugin
   loader, rule DSL, or environment-variable tuning. Any rule/threshold/penalty
-  change requires a new `strategy_version`.
-- **Reason:** Phase 4 prompt §4, §5, §43, §44; spec §4.5 (auditability), §10.2,
-  §31.1. Reproducibility beats configurability for a benchmark.
+  change requires a new `strategy_version`. The public evaluator is
+  `evaluate_signal(row) -> SignalDecision` with **no `config` parameter** — it
+  always uses `TREND_BASELINE_V0_1`, so no altered threshold set can produce a
+  decision carrying `strategy_version = "trend-baseline-v0.1"`. Private helpers
+  still take a `StrategyConfig` for clean implementation and isolated invariant
+  tests.
+- **Reason:** Phase 4 prompt §4, §5, §43, §44; external review of `6494535`
+  (a `config` parameter let two rule sets share one `strategy_version`); spec
+  §4.5 (auditability), §10.2, §31.1. Reproducibility beats configurability for a
+  benchmark.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
 

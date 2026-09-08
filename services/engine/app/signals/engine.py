@@ -47,9 +47,13 @@ _BEARISH = "BEARISH"
 _NEUTRAL = "NEUTRAL"
 
 
-def evaluate_signal(
-    row: FeatureRow, config: StrategyConfig = TREND_BASELINE_V0_1
-) -> SignalDecision:
+def evaluate_signal(row: FeatureRow) -> SignalDecision:
+    """Evaluate one ready FeatureRow under the frozen ``trend-baseline-v0.1``
+    strategy. Phase 4 has no runtime strategy configuration: the config is not a
+    parameter, so every ``SignalDecision`` from this function is produced by
+    exactly the rules that ``strategy_version = "trend-baseline-v0.1"`` names.
+    """
+    config = TREND_BASELINE_V0_1
     _validate_contract(row)
 
     if not row.is_ready:

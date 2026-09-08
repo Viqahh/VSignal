@@ -29,6 +29,14 @@ penalty requires a new `strategy_version`. Config is code-level immutable
 initial benchmark values, not claims of optimality, and must be evaluated
 out-of-sample before any performance claim.**
 
+`evaluate_signal(row)` always evaluates `trend-baseline-v0.1`: the strategy
+config is **not** a parameter of the public API. Phase 4 has no runtime strategy
+configuration, so a `SignalDecision` carrying
+`strategy_version = "trend-baseline-v0.1"` is always produced by exactly the
+rules below — no altered threshold set can share that version. (Private helpers
+take a `StrategyConfig` only for clean implementation and isolated
+invariant tests.)
+
 ### Frozen defaults
 
 | Name | Value |
