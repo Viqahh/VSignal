@@ -163,10 +163,27 @@ def _validate_alignment(
             f"timeframe mismatch: signal={signal.timeframe}, features={features.timeframe}, "
             f"candle={candle.timeframe}"
         )
+
+    # Timestamps that feed the expiry contract must be canonical timezone-aware
+    # UTC. Phase 2 parsing already produces these, but a hand-built Candle /
+    # SignalDecision / FeatureRow could carry a naive or offset datetime.
+    _require_canonical_utc(candle.open_time, "analysis_candle.open_time")
+    _require_canonical_utc(candle.close_time, "analysis_candle.close_time")
+    _require_canonical_utc(signal.analysis_open_time, "signal.analysis_open_time")
+    _require_canonical_utc(features.open_time, "features.open_time")
+
     if not (signal.analysis_open_time == features.open_time == candle.open_time):
         raise RiskInputError("analysis_open_time / open_time mismatch across inputs")
     if not candle.is_closed:
         raise RiskInputError("analysis candle is not closed")
+
+
+def _require_canonical_utc(value: datetime, label: str) -> None:
+    offset = value.utcoffset()
+    if value.tzinfo is None or offset is None or offset != timedelta(0):
+        raise RiskInputError(
+            f"{label} must be a timezone-aware UTC datetime, got {value!r}"
+        )
 
 
 def _validate_entry_price(entry_price: object) -> None:

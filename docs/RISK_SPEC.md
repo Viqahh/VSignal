@@ -153,9 +153,11 @@ Each target is `{level: 1|2|3, price: Decimal, rr: 2|3|4}`, ordered by level.
 ## Expiry horizon (accepted plan)
 
 Frozen MVP holding horizons, part of `risk-v0.1` (a change requires a new
-`risk_version`; no runtime configuration). `style` is derived **only** from the
-canonical timeframe, so they can never disagree; durations use the canonical
-`TIMEFRAME_SECONDS` mapping.
+`risk_version`; no runtime configuration). The style/horizon mappings are
+read-only `MappingProxyType` objects with no reachable backing dict, so a caller
+cannot mutate the production contract at runtime. `style` is derived **only**
+from the canonical timeframe, so they can never disagree; durations use the
+canonical `TIMEFRAME_SECONDS` mapping.
 
 | timeframe | `style` | `horizon_bars` | duration |
 |---|---|---|---|
@@ -170,6 +172,12 @@ expires_at = analysis_candle.close_time + horizon_bars * timeframe_duration
 Timezone-aware UTC arithmetic. Computed from `close_time`, **not** `open_time`;
 no wall clock; no future-candle lookup. This is **time-barrier metadata only** —
 Phase 7 will decide whether TP / SL / expiry occurred first.
+
+The Phase 5 input boundary enforces this: `analysis_candle.open_time`,
+`analysis_candle.close_time`, `signal.analysis_open_time`, and
+`features.open_time` must each be timezone-aware with `utcoffset() ==
+timedelta(0)` — a naive or non-UTC-offset timestamp is a `RiskInputError`, never
+silently reinterpreted.
 
 - Accepted BUY/SELL: `style` set, `horizon_bars` set, `expires_at` set.
 - Every final `NO_TRADE` (`SIGNAL_NOT_DIRECTIONAL` / `ATR_TOO_SMALL` /

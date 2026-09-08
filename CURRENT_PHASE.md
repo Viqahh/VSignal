@@ -21,8 +21,9 @@ Formula contract: `docs/RISK_SPEC.md` (`risk-v0.1`)
 Phase 5 acceptance checks pass locally:
 
 - `ruff check .` — PASS
-- `pytest -q` — PASS (452 engine tests; 74 for the risk engine incl. the
-  expiry-horizon patch; CI makes no Binance calls, needs no keys/database)
+- `pytest -q` — PASS (460 engine tests; 82 for the risk engine incl. the
+  expiry-horizon + reproducibility-hardening patches; CI makes no Binance calls,
+  needs no keys/database)
 - `python -c "from app.risk.engine import evaluate_risk"` — PASS
 - deterministic smoke: BUY ATR-min dominated (R=5, TP 110/115/120), BUY
   structure dominated (R=11), SELL ATR-min dominated (R=5), exact 3 ATR boundary

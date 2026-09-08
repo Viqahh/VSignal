@@ -438,9 +438,14 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `horizon_bars = expires_at = None`. Computed from `close_time` (not
   `open_time`), no wall clock, no future-candle lookup. Frozen under
   `risk-v0.1`; no caller-supplied `style`/`horizon`/`expires_at`; a change needs
-  a new `risk_version`.
+  a new `risk_version`. **Reproducibility hardening:** the style/horizon
+  mappings are read-only `MappingProxyType` with no reachable backing dict
+  (runtime mutation raises `TypeError`), and the Phase 5 input boundary rejects a
+  naive or non-UTC-offset `analysis_candle.open_time` / `close_time` /
+  `signal.analysis_open_time` / `features.open_time` with `RiskInputError`.
 - **Reason:** master spec §3.1 (trading-style horizon mapping), §15.1 (time
-  barrier); Phase 5 prompt §5 (expiry horizon deliverable). This is time-barrier
-  metadata only — Phase 7 decides which barrier hit first.
+  barrier); Phase 5 prompt §5 (expiry horizon deliverable) + expiry
+  reproducibility-hardening review (immutable contract, enforced UTC boundary).
+  This is time-barrier metadata only — Phase 7 decides which barrier hit first.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
