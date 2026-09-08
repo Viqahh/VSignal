@@ -16,9 +16,9 @@ The current implementation task is:
 
 ## Current phase
 
-**Phase 5 — Deterministic Risk / Trade-Level Engine** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–4 accepted.
+**Phase 6 — PostgreSQL Persistence & Signal Lifecycle** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–5 accepted.
 
-Phase 5 turns a `BUY` / `SELL` candidate (plus its aligned `FeatureRow`, closed analysis `Candle`, and an explicit `Decimal` entry) into a deterministic trade plan under the frozen `risk-v0.1` config: structure + ATR stop, `R`, and TP1/TP2/TP3 at 2R/3R/4R — or an explicit risk `NO_TRADE` (`STOP_TOO_WIDE` / `ATR_TOO_SMALL`). It does **not** fetch execution quotes, model slippage/spread/fees, size positions, persist, backtest, or add an HTTP endpoint.
+Phase 6 makes generated results durable and auditable: an accepted directional signal (with its atomic `SIGNAL_CREATED` event), append-oriented lifecycle events, and attempt-level `generation_runs`, in PostgreSQL via SQLAlchemy Core + Alembic. Exact `NUMERIC` Decimal, `timestamptz` UTC, deterministic duplicate-signal identity, a frozen lifecycle transition graph, DB-level append-only events, and concurrency-safe writes. It stores facts only — it does **not** read candles after generation or decide which barrier was hit (Phase 7), and adds no HTTP endpoint.
 
 ## Repository layout
 
@@ -31,11 +31,13 @@ services/engine/                FastAPI service
   app/features/                 pure feature engine: calculate_features() -> list[FeatureRow]
   app/signals/                  pure signal engine: evaluate_signal(row) -> SignalDecision
   app/risk/                     pure risk engine: evaluate_risk(...) -> RiskDecision
-  tests/{market_data,features,signals,risk}/   deterministic unit + reference tests (no network)
+  app/persistence/              PostgreSQL: db, schema, repository, lifecycle, service
+  alembic/                      migrations (0001_phase6_initial)
+  tests/{market_data,features,signals,risk,persistence}/   unit + reference + PG integration
 docs/                           specification + project documentation
 prompts/                        per-phase implementation prompts
 reviews/                        per-phase review checklists
-.github/workflows/              CI (web lint/typecheck/build, engine ruff + pytest)
+.github/workflows/              CI (web lint/typecheck/build; engine ruff + pytest w/ postgres:16)
 ```
 
 ## Getting started
@@ -53,7 +55,7 @@ cd services/engine && python3.12 -m venv .venv && ./.venv/bin/pip install -e ".[
 # GET "/api/v1/market-data/BTCUSDT/candles?timeframe=H1&start=2024-01-01T00:00:00Z&end=2024-01-01T06:00:00Z"
 ```
 
-Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binance public data (no API key). PostgreSQL is not needed until a later phase.
+Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binance public data (no API key). The persistence layer (Phase 6) needs PostgreSQL 16+ — see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## Documentation
 
@@ -69,6 +71,7 @@ Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binanc
 - [`docs/FEATURE_SPEC.md`](docs/FEATURE_SPEC.md) — feature-engine formula contract (`features-v0.1`)
 - [`docs/SIGNAL_SPEC.md`](docs/SIGNAL_SPEC.md) — signal-engine contract (`trend-baseline-v0.1`)
 - [`docs/RISK_SPEC.md`](docs/RISK_SPEC.md) — risk-engine formula contract (`risk-v0.1`)
+- [`docs/PERSISTENCE_SPEC.md`](docs/PERSISTENCE_SPEC.md) — PostgreSQL schema, lifecycle, and duplicate/concurrency semantics
 - [`docs/BACKTEST_METHOD.md`](docs/BACKTEST_METHOD.md) — backtest methodology (not yet implemented)
 
 ## Intended implementation workflow

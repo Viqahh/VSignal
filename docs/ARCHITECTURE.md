@@ -10,14 +10,14 @@ and what is planned, and why the repository stays small.
 |---|---|---|
 | `apps/web` — Next.js + TypeScript (App Router) | CURRENT | Placeholder root page only. No product screens, no signal UI. |
 | `services/engine` — Python 3.12 + FastAPI | CURRENT | `GET /health` + `GET /api/v1/market-data/{symbol}/candles`. Pydantic settings hold `DATABASE_URL` and `BINANCE_BASE_URL`. |
-| PostgreSQL | CURRENT (config only) | Connection string is read and validated on demand; nothing connects yet. No tables. |
-| GitHub Actions CI | CURRENT | Web lint/typecheck/build; engine ruff + pytest. CI never calls Binance. |
+| PostgreSQL | CURRENT — Phase 6 | Alembic-migrated `signals` / `signal_events` / `generation_runs`. Activated only for persistence operations; `GET /health` still does not check it. |
+| GitHub Actions CI | CURRENT | Web lint/typecheck/build; engine ruff + pytest with a `postgres:16` service (disposable `VSIGNAL_TEST_DATABASE_URL`). CI never calls Binance. |
 | Market-data layer — `app/market_data/` (Binance Spot provider) | CURRENT — Phase 2 | Public `GET /api/v3/klines` only, no API key. Normalized `Candle` (Decimal + UTC), symbol/timeframe whitelist, chronological pagination, closed-candle filter, OHLC + sequence/gap validation, bounded HTTP with no retries. |
 | Feature engine — `app/features/` | CURRENT — Phase 3 | Pure `calculate_features(candles) -> list[FeatureRow]`. EMA/RSI/ATR/ADX/Bollinger/structure/volume/returns, all causal (no lookahead), `features-v0.1`. Single Decimal→float boundary; `None` warm-up; finite-value guard. No signal logic, no network, no persistence. Formulas: `docs/FEATURE_SPEC.md`. |
 | Signal engine — `app/signals/` | CURRENT — Phase 4 | Pure `evaluate_signal(row) -> SignalDecision` under frozen `trend-baseline-v0.1`. Directional score `-8..+8`, RSI-extreme quality penalty, threshold decision after penalty, deterministic `signal_strength`, `confidence = None`, stable contribution audit trail. No Entry/SL/TP/risk, no persistence, no network, no HTTP endpoint. Contract: `docs/SIGNAL_SPEC.md`. |
 | Risk engine — `app/risk/` | CURRENT — Phase 5 | Pure `evaluate_risk(signal, features, analysis_candle, entry_price) -> RiskDecision` under frozen `risk-v0.1`. Explicit analysis-price vs entry; structure+ATR stop (0.25 ATR buffer, 1.25 ATR minimum), `>3 ATR` → `STOP_TOO_WIDE`, `ATR==0` → `ATR_TOO_SMALL`; exact `R` and 2R/3R/4R targets; all `Decimal`. No execution quote, slippage/spread/fees, position sizing, persistence, network, or HTTP endpoint. Contract: `docs/RISK_SPEC.md`. |
-| Persistence & outcome tracking | PLANNED — Phase 6 | `signals`, `signal_events`, `generation_runs`. |
-| Backtesting | PLANNED — Phase 7 | Next-bar execution, costs, triple barrier. |
+| Persistence & lifecycle — `app/persistence/` + `alembic/` | CURRENT — Phase 6 | SQLAlchemy Core + psycopg 3 + Alembic. `signals` / `signal_events` / `generation_runs`; exact `NUMERIC` Decimal + `timestamptz` UTC; atomic accepted-signal + `SIGNAL_CREATED`; deterministic duplicate-signal identity; frozen lifecycle transition graph; DB-level append-only events; `FOR UPDATE` concurrency-safe writes; honest filtered retrieval. Stores supplied facts only — no future-candle evaluation, no HTTP endpoint. Schema: `docs/PERSISTENCE_SPEC.md`. |
+| Backtesting | PLANNED — Phase 7 | Replays future candles to produce the lifecycle facts Phase 6 stores; next-bar execution, costs, triple barrier. |
 | ML dataset + model + calibration | PLANNED — Phases 11–13 | Logistic + XGBoost first. |
 | LLM explanation / chart vision | PLANNED — Phases 9–10 | Gemini API (`gemini-3.7-flash` where available/appropriate). Explanation, later chart-image interpretation, and an optional research-only zero-shot benchmark. Cannot alter numeric fields; not the predictive model; not a confidence source. OpenAI = possible future alternative only. |
 
@@ -54,11 +54,12 @@ and what is planned, and why the repository stays small.
               +------------+------------+
               |                         |
               v                         v
-         PostgreSQL              LLM Explainer / Vision    [PLANNED: Phases 9-10]
-              |                    Gemini API; never price authority,
-              v                    never the predictive model
+     PostgreSQL persistence      LLM Explainer / Vision    [PLANNED: Phases 9-10]
+     signals / signal_events      Gemini API; never price authority,
+     / generation_runs (P6)       never the predictive model
+              |
               v
-      Outcome Tracker / Backtester                        [PLANNED: Phases 6-7]
+      Backtester -> lifecycle facts                       [PLANNED: Phase 7]
               |
               v
       ML Dataset -> Calibrated Model                      [PLANNED: Phases 11-13]
@@ -93,13 +94,15 @@ vsignal/
 │   │   ├── features/            pure feature engine: models, indicators, engine (features-v0.1)
 │   │   ├── signals/             pure signal engine: models, strategy, engine (trend-baseline-v0.1)
 │   │   ├── risk/                pure risk engine: models, config, engine (risk-v0.1)
+│   │   ├── persistence/         PostgreSQL: db, schema, repository, lifecycle, service (Phase 6)
 │   │   ├── config.py            Pydantic settings
 │   │   └── main.py              app + /health
-│   └── tests/{market_data,features,signals,risk}/   deterministic unit + reference tests (no network)
+│   ├── alembic/                 migrations (0001_phase6_initial); alembic.ini
+│   └── tests/{market_data,features,signals,risk,persistence}/   unit + reference + PG integration
 ├── docs/                        specification + these documents
 ├── prompts/                     phase implementation prompts
 ├── reviews/                     phase review checklists
-└── .github/workflows/           CI
+└── .github/workflows/           CI (engine job runs a postgres:16 service)
 ```
 
 Recorded fixtures live under `services/engine/tests/market_data/fixtures/` (small

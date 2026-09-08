@@ -8,8 +8,8 @@ during Phase 1 implementation.
 - **Node.js 22** (tested with 22.23.2)
 - **pnpm 11** (tested with 11.11.0) — `npm install -g pnpm`
 - **Python 3.12** (tested with 3.12.6) — the engine requires `>=3.12`
-- **PostgreSQL** — not required in Phase 1 (nothing connects yet). A running
-  PostgreSQL instance and a `DATABASE_URL` become necessary from Phase 6.
+- **PostgreSQL 16+** — needed from Phase 6 for the persistence layer and its
+  integration tests (developed on PostgreSQL 18). See "Local PostgreSQL" below.
 
 `uv` is not used (not available in the reference environment); the engine uses
 the standard library `venv` plus `pip`.
@@ -70,13 +70,50 @@ the default `https://api.binance.com`.
 Runtime dependency added in Phase 2: `httpx` (Binance HTTP client). `pytest` uses
 `httpx.MockTransport` — the test suite never calls Binance.
 
+## Local PostgreSQL (Phase 6)
+
+The engine's persistence layer needs PostgreSQL. Either use a local server (e.g.
+Postgres.app / Homebrew) or a throwaway container:
+
+```bash
+docker run -d --name vsignal-pg -p 5432:5432 \
+  -e POSTGRES_USER=vsignal -e POSTGRES_PASSWORD=vsignal -e POSTGRES_DB=vsignal \
+  postgres:16
+```
+
+Then, in `.env`:
+
+```
+DATABASE_URL=postgresql+psycopg://vsignal:vsignal@localhost:5432/vsignal
+```
+
+Apply the schema:
+
+```bash
+cd services/engine
+DATABASE_URL=postgresql+psycopg://vsignal:vsignal@localhost:5432/vsignal \
+  ./.venv/bin/alembic upgrade head
+```
+
+**Tests** use a *separate, disposable* database via `VSIGNAL_TEST_DATABASE_URL`
+(not read by the app; migrations + `TRUNCATE` run against it). If it is unset the
+persistence integration tests are skipped:
+
+```bash
+createdb vsignal_test
+export VSIGNAL_TEST_DATABASE_URL=postgresql+psycopg://vsignal:vsignal@localhost:5432/vsignal_test
+./.venv/bin/pytest -q
+```
+
+Phase 6 runtime dependencies: `sqlalchemy`, `psycopg[binary]`, `alembic`.
+
 ## Full local check (mirrors CI)
 
 ```bash
 # web
 cd apps/web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm build
 
-# engine
+# engine (CI also starts a postgres:16 service and sets VSIGNAL_TEST_DATABASE_URL)
 cd services/engine && ./.venv/bin/ruff check . && ./.venv/bin/pytest -q
 ```
 

@@ -52,33 +52,46 @@ what is tested now and what is planned.
 | Engine — risk version lock | `risk_version == "risk-v0.1"`; public `evaluate_risk` has no `config` parameter (positional / keyword injection → `TypeError`); frozen `risk-v0.1` constants match docs; `RiskConfig` immutable; monkeypatching the module config changes output (proves the production path reads it) | `tests/risk/test_version_lock.py` |
 | Engine — risk expiry horizon | frozen `M15→SCALPING/12`, `H1→DAY_TRADE/12`, `H4→SWING/30`; accepted BUY & SELL get exact `style` / `horizon_bars` / `expires_at == close_time + 3h/12h/5d`; every `NO_TRADE` (`SIGNAL_NOT_DIRECTIONAL` / `ATR_TOO_SMALL` / `STOP_TOO_WIDE`) keeps `style` but `horizon_bars = expires_at = None`; `style` derived from the timeframe, not the caller; deterministic; stop/R/TP math unchanged. **Reproducibility hardening:** the `MappingProxyType` mappings reject runtime mutation (`TypeError`); a naive / non-UTC-offset `analysis_candle.open_time` / `close_time` / `signal.analysis_open_time` / `features.open_time` → `RiskInputError`; canonical UTC accepted and `expires_at.utcoffset() == 0` | `tests/risk/test_expiry.py` |
 | Engine — risk integration & causality | Binance rows → Phase 2 → Phase 3 → Phase 4 → `evaluate_risk` with a fixed `Decimal` entry; aligned versions / `open_time` / `analysis_price`, `candidate_direction == signal.direction`, valid direction, `confidence None`, deterministic repeat; **combined Phase 3 + 4 + 5 prefix invariance** (now also covers `style` / `horizon_bars` / `expires_at`) | `tests/risk/test_integration.py` |
+| Engine — lifecycle rules (no DB) | frozen transition graph (allowed / rejected skips / terminal), `TP1→SL` & `TP2→SL` allowed, `status_after` / terminal-event, `SIGNAL_CREATED` not a lifecycle event, price required for TP/SL, temporal checks (before `generated_at`, backwards, after `expires_at`, `EXPIRED` before `expires_at` — exactly-at allowed), naive/non-UTC rejected; URL normalisation | `tests/persistence/test_lifecycle_unit.py`, `test_db_config.py` |
+| Engine — migration & schema (PostgreSQL) | `alembic upgrade head` from empty DB; exactly the 3 Phase 6 tables (no `backtest_runs`); expected columns; UUID PKs; `NUMERIC` price + `JSONB` audit + `timestamptz` types; CHECK constraints + `uq_signals_identity` + FKs present; append-only trigger present; `downgrade base` → `upgrade head` round trip | `tests/persistence/test_migration.py` |
+| Engine — signal creation | accepted BUY & SELL → one signal `ACTIVE` (`closed_at` NULL) + one atomic `SIGNAL_CREATED` (price = entry, occurred_at = generated_at) + linked `generation_runs` SIGNAL; exact Decimal entry/SL/TP; versions/style/`expires_at`/`signal_strength` persisted; `confidence` NULL; contributions/reasons preserved; `market_data_as_of == candle.close_time` | `tests/persistence/test_signal_creation.py` |
+| Engine — NO_TRADE persistence | Phase 4 weak score, Phase 5 `ATR_TOO_SMALL`, Phase 5 `STOP_TOO_WIDE` → `generation_runs` `NO_TRADE` only; no `signals`, no `signal_events` | `tests/persistence/test_no_trade.py` |
+| Engine — duplicate signal | equivalent retry → same signal, one row, one `SIGNAL_CREATED`, a second `generation_runs` linked to it; different material payload on the same identity → `PersistenceConflict` (no overwrite, no orphan run) | `tests/persistence/test_duplicate_signal.py` |
+| Engine — lifecycle transitions (PostgreSQL) | `ACTIVE→TP1→TP2→TP3` (ordered events, `closed_at` on TP3 only), `ACTIVE→SL_HIT`, `TP1→SL_HIT`, `TP1→TP2→SL_HIT`, event after terminal rejected, invalid skips rejected, `EXPIRED` at `expires_at` | `tests/persistence/test_lifecycle_transitions.py` |
+| Engine — duplicate & temporal events (PostgreSQL) | exact retry idempotent (one row, same result, status unchanged); conflicting `occurred_at`/`price`/`metadata` → `PersistenceConflict`; before `generated_at` / backwards / after `expires_at` / `EXPIRED` early rejected; events read back as UTC | `tests/persistence/test_duplicate_events.py`, `test_temporal_events.py` |
+| Engine — concurrency (PostgreSQL) | 4 threads recording the same event → exactly one row, others idempotent, status consistent, no hang; 2 threads with conflicting payload → one wins, one `PersistenceConflict` | `tests/persistence/test_concurrency.py` |
+| Engine — retrieval (PostgreSQL) | `get_signal` / not-found; ordered `get_signal_events` / not-found; `list_signals` filters (symbol / timeframe / side / status); bounded limit (1–200); `generated_at DESC` order; unfiltered history includes an `SL_HIT` loss | `tests/persistence/test_retrieval.py` |
+| Engine — generation error (PostgreSQL) | `ERROR` run persisted with `signal_id` NULL, no signal / event; rejects empty `error_code`, negative duration, naive/non-UTC `data_as_of`, non-canonical symbol/timeframe; `error_code` trimmed, over-length rejected | `tests/persistence/test_generation_error.py` |
+| Engine — persistence precision (PostgreSQL) | 8-dp `Decimal` prices round-trip exactly (`Decimal → NUMERIC → Decimal`, no float); event price round-trip; `JSONB` contribution order/types preserved; timestamps round-trip as UTC; `UPDATE`/`DELETE` on `signal_events` raise (`append-only` trigger) | `tests/persistence/test_precision.py` |
 | Web — lint | `pnpm lint` (eslint-config-next) passes | CI + local |
 | Web — typecheck | `pnpm typecheck` (`tsc --noEmit`) passes | CI + local |
 | Web — build | `pnpm build` (`next build`) succeeds | CI + local |
 
-Runner: `pytest` for the engine (config in `services/engine/pyproject.toml`);
-**460 tests** (378 through the Phase 4 strategy-version lock, +82 for the
-Phase 5 risk engine incl. the expiry-horizon patch). HTTP is faked with
-`httpx.MockTransport`; feature, signal,
-and risk tests use small deterministic synthetic-candle / controlled-`FeatureRow`
-/ aligned-input factories, and all reference times are fixed, so the suite is
-deterministic and **never calls Binance**. A live smoke check against
-`api.binance.com` is run
-manually and is not a CI dependency.
-There is no web test runner yet — the web app is a placeholder page, so lint,
-typecheck, and build are the meaningful checks.
+Runner: `pytest` for the engine (config in `services/engine/pyproject.toml`).
+**561 tests** with a PostgreSQL test database (460 through the Phase 5 hardening
+patches, +101 for Phase 6 persistence); **505 + 56 skipped** without one — the
+Phase 6 integration tests skip cleanly when `VSIGNAL_TEST_DATABASE_URL` is unset,
+and Phases 1–5 stay green either way. HTTP is faked with `httpx.MockTransport`;
+feature / signal / risk tests use small deterministic synthetic-candle /
+controlled-`FeatureRow` / aligned-input factories with fixed reference times, so
+the suite is deterministic and **never calls Binance**. Persistence integration
+tests run Alembic against a **disposable** `VSIGNAL_TEST_DATABASE_URL` (never the
+application `DATABASE_URL`) and `TRUNCATE` Phase 6 tables between tests; CI starts
+a `postgres:16` service. A live smoke check against `api.binance.com` is run
+manually and is not a CI dependency. There is no web test runner yet — the web
+app is a placeholder page, so lint, typecheck, and build are the meaningful
+checks.
 
 ## Planned (later phases)
 
 Marked planned — not implemented.
 
-- **Outcome / lifecycle tests** — expiration, outcome classification,
-  ambiguous-bar policy. (Phases 6–7). Candle validation and provider fixture
-  tests are done (Phase 2); indicator/feature reference tests are done
+- **Outcome-evaluation tests** — triple-barrier classification, ambiguous-bar
+  policy, expectancy metrics. (Phases 7–8). Candle validation and provider
+  fixture tests are done (Phase 2); indicator/feature reference tests are done
   (Phase 3); score-rule tests are done (Phase 4); SL/TP and R-multiple invariant
-  tests are done (Phase 5).
-- **Persistence / integration tests** — FastAPI routes, PostgreSQL signal
-  persistence, lifecycle, duplicate-event safety. (Phase 6)
+  tests are done (Phase 5); PostgreSQL persistence, lifecycle, duplicate-event
+  safety, and concurrency tests are done (Phase 6).
 - **Backtest regression tests** — a small frozen dataset: same strategy version +
   same dataset + same config produces identical results. (Phase 7)
 - **ML leakage tests** — train/test time boundaries; no null/inf feature

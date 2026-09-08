@@ -1,0 +1,299 @@
+# VSignal Persistence Specification
+
+Authoritative reference for the Phase 6 persistence layer
+(`services/engine/app/persistence/`, `services/engine/alembic/`). Product source
+of truth: [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md) §14, §23.
+
+Phase 6 stores **facts**: an accepted directional signal, its append-oriented
+lifecycle events, and attempt-level generation runs. It never reads market data
+after generation and never decides which barrier was hit — that is Phase 7.
+
+## Dependency stack
+
+| Purpose | Package | Range |
+|---|---|---|
+| ORM / Core | `sqlalchemy` | `>=2.0,<3.0` (synchronous) |
+| Driver | `psycopg[binary]` | `>=3.2,<4.0` |
+| Migrations | `alembic` | `>=1.13,<2.0` |
+
+PostgreSQL only (16+ in CI; developed on 18). No async SQLAlchemy, asyncpg,
+Redis, or queues. SQLAlchemy **Core** table definitions + hand-written Alembic
+migrations — no generic repository / DAO / unit-of-work framework.
+
+## Migration strategy
+
+- `alembic.ini` holds only a non-secret placeholder URL. `alembic/env.py`
+  resolves the real URL from an explicitly set `sqlalchemy.url` (tests) or the
+  `DATABASE_URL` environment variable, normalised to the `postgresql+psycopg`
+  driver. No secret in any migration file.
+- One initial migration, `0001_phase6_initial`, creates exactly `signals`,
+  `signal_events`, `generation_runs` (plus indexes and the append-only trigger).
+  No future-phase tables (`backtest_runs` is Phase 7).
+- `alembic upgrade head` works from an empty database; `downgrade base` removes
+  only Phase 6 objects (trigger, function, three tables); the round trip is
+  tested.
+- `Base.metadata.create_all()` is **not** the production mechanism. Tests always
+  exercise Alembic.
+
+## Numeric / Decimal policy
+
+Price columns — `analysis_price`, `entry`, `stop_loss`, `tp1`, `tp2`, `tp3`,
+`confidence`, and `signal_events.price` — are PostgreSQL `NUMERIC` **with no
+precision or scale**, mapped to SQLAlchemy `Numeric(asdecimal=True)`. Values
+round-trip `Decimal → NUMERIC → Decimal` exactly, with no binary-float
+conversion and no UI / tick-size rounding. `confidence` is always `NULL`.
+
+## UTC timestamp policy
+
+All domain timestamps are `TIMESTAMP WITH TIME ZONE`. The application boundary
+**requires** timezone-aware UTC datetimes — `generated_at`, `data_as_of`,
+`analysis_open_time`, `occurred_at`, and the analysis candle's `open_time` /
+`close_time` are validated (`utcoffset() == timedelta(0)`); naive or non-UTC
+values raise `PersistenceInputError`. Read models normalise every datetime to
+UTC. `created_at` / `updated_at` are DB audit timestamps (`now()` /
+lifecycle-refreshed) and are **not** used to infer event time — event facts use
+`occurred_at`.
+
+## `signals`
+
+Compact durable record of an **accepted** directional plan. Frozen values:
+`signal_schema_version = 'vsignal-signal-v1'`, `market = 'CRYPTO'`,
+`provider = 'BINANCE'`.
+
+Columns: `id` (UUID PK, generated in app code), `signal_schema_version`,
+`market`, `provider`, `symbol`, `timeframe`, `style`, `side`,
+`analysis_open_time`, `analysis_price`, `entry`, `stop_loss`, `tp1`, `tp2`,
+`tp3`, `raw_score`, `technical_score`, `signal_strength`, `confidence` (NULL),
+`strategy_version`, `feature_version`, `risk_version`, `generated_at`,
+`market_data_as_of`, `expires_at` (NOT NULL), `closed_at` (NULL until terminal),
+`status`, `contributions` / `quality_reasons` / `risk_reasons` (JSONB),
+`generation_run_id` (nullable UUID, informational), `created_at`, `updated_at`.
+
+Speculative future fields (`ml_model_version`, `llm_model`, `prompt_version`,
+`summary`, `invalidation`) are **not** added — they belong to their own phases.
+
+### CHECK constraints (named `ck_signals_*`)
+
+- `market = 'CRYPTO'`, `provider = 'BINANCE'`,
+  `signal_schema_version = 'vsignal-signal-v1'`
+- `side IN ('BUY','SELL')`, `style IN ('SCALPING','DAY_TRADE','SWING')`,
+  `timeframe IN ('M15','H1','H4')`
+- `status IN` the eight lifecycle values
+- `signal_strength` NULL or `0..100`; `raw_score` / `technical_score` NULL or
+  `-8..8`
+- `entry/stop_loss/tp1/tp2/tp3 > 0`
+- **trade-level ordering**: BUY `stop_loss < entry < tp1 < tp2 < tp3`;
+  SELL `tp3 < tp2 < tp1 < entry < stop_loss`
+- **closed_at vs status**: NULL for `ACTIVE`/`TP1_HIT`/`TP2_HIT`; NOT NULL for
+  the five terminal statuses
+- **timestamp ordering**: `generated_at >= market_data_as_of` and
+  `generated_at < expires_at`
+
+### Duplicate-signal identity
+
+Unique index `uq_signals_identity` on
+`(symbol, timeframe, analysis_open_time, strategy_version, feature_version,
+risk_version)`. Re-processing the exact same closed candle under the same
+versioned pipeline must not create two trade signals. On creation:
+
+- unique key absent → insert (`ON CONFLICT DO NOTHING`) + `SIGNAL_CREATED` event
+  + a `generation_runs` row, one transaction;
+- unique key present, **material payload equivalent** (`side`, `style`, all
+  prices, scores, `generated_at`, `market_data_as_of`, `expires_at`) → idempotent
+  reuse: return the existing signal, add a fresh `generation_runs` row linked to
+  it, add no event;
+- unique key present, payload differs → `PersistenceConflict` (never
+  "last write wins").
+
+### Indexes
+
+`ix_signals_generated_at`, `ix_signals_symbol_timeframe_generated_at`,
+`ix_signals_status_generated_at`.
+
+### What becomes a row
+
+Only `risk.direction ∈ {BUY, SELL}` with `entry`, `stop`, three targets, and
+`expires_at`. A final `NO_TRADE` (upstream weak score, `ATR_TOO_SMALL`,
+`STOP_TOO_WIDE`) creates **no** `signals` row and **no** `signal_events` row —
+it is audited only via `generation_runs`. Tracking every loss means never
+deleting or hiding a losing *directional* signal; it does not mean representing
+`NO_TRADE` as a trade row.
+
+## `signal_events`
+
+Append-oriented audit records. Columns: `id` (UUID PK), `signal_id` (UUID NOT
+NULL, FK → `signals.id` `ON DELETE RESTRICT`), `event_type`, `price` (NUMERIC
+NULL), `occurred_at` (NOT NULL), `metadata` (JSONB NOT NULL DEFAULT `'{}'`),
+`created_at`.
+
+- CHECK `event_type IN` the eight event types; `price IS NULL OR price > 0`.
+- Unique index `uq_signal_events_signal_id_event_type` — **each event type
+  occurs at most once per signal**.
+- Index `ix_signal_events_signal_id_occurred_at`.
+- **Append-only at the database level**: a `BEFORE UPDATE OR DELETE` row trigger
+  (`trg_signal_events_append_only` → `vsignal_signal_events_no_change()`) raises
+  an exception. `INSERT` is not blocked. There is no service function to update
+  or delete an event.
+
+### Event types & price
+
+`SIGNAL_CREATED` (written atomically with the signal; `price = signal.entry`);
+`TP1_HIT` / `TP2_HIT` / `TP3_HIT` / `SL_HIT` (**price required**, positive
+Decimal); `EXPIRED` / `INVALIDATED` / `CANCELLED` (`price` may be NULL).
+`price` need not equal the theoretical target — Phase 7 / live systems supply
+the observed reference.
+
+### Duplicate-event semantics (Phase 6 exit criterion)
+
+Recording an event that already exists for `(signal_id, event_type)`:
+
+- **exact retry** — same `event_type`, `occurred_at`, `price`, `metadata` →
+  return the existing event, insert nothing, status unchanged, no error;
+- **conflicting retry** — any of those differ → `PersistenceConflict`.
+
+## Lifecycle
+
+`record_lifecycle_event(signal_id, event_type, occurred_at, price, metadata)`
+runs one transaction: `SELECT … FOR UPDATE` on the signal row → duplicate check →
+temporal check → transition check → insert event → update `status` /
+`closed_at` / `updated_at`.
+
+### Statuses
+
+`ACTIVE`, `TP1_HIT`, `TP2_HIT`, `TP3_HIT`, `SL_HIT`, `EXPIRED`, `INVALIDATED`,
+`CANCELLED`. New accepted signals start `ACTIVE` with `closed_at = NULL`.
+
+### Transition graph (frozen)
+
+```
+ACTIVE  -> TP1_HIT | SL_HIT | EXPIRED | INVALIDATED | CANCELLED
+TP1_HIT -> TP2_HIT | SL_HIT | EXPIRED | INVALIDATED | CANCELLED
+TP2_HIT -> TP3_HIT | SL_HIT | EXPIRED | INVALIDATED | CANCELLED
+```
+
+Terminal (no transitions out): `TP3_HIT`, `SL_HIT`, `EXPIRED`, `INVALIDATED`,
+`CANCELLED`. Skips such as `ACTIVE -> TP2_HIT`, `ACTIVE -> TP3_HIT`,
+`TP1_HIT -> TP3_HIT` are rejected (`InvalidLifecycleTransition`). A future
+evaluator that sees TP3 in a candle must record `TP1_HIT`, `TP2_HIT`, `TP3_HIT`
+in order — Phase 6 does not inspect the candle.
+
+`TP1_HIT -> SL_HIT` and `TP2_HIT -> SL_HIT` are **allowed**; the earlier target
+events are never rewritten, so honest partial-target history is preserved.
+
+### `closed_at`
+
+Set to `occurred_at` when recording `TP3_HIT` / `SL_HIT` / `EXPIRED` /
+`INVALIDATED` / `CANCELLED`; stays `NULL` for `ACTIVE` / `TP1_HIT` / `TP2_HIT`
+and is never set on `SIGNAL_CREATED`.
+
+### Temporal validation (no market-data inspection)
+
+- `occurred_at >= generated_at`
+- `occurred_at >= latest existing event.occurred_at` (no backwards time)
+- `occurred_at <= expires_at` for `TP*_HIT` / `SL_HIT`
+- `occurred_at >= expires_at` for `EXPIRED` (exactly at `expires_at` is allowed)
+- `occurred_at` must be timezone-aware UTC
+
+## Concurrency
+
+Lifecycle updates are safe under concurrent workers: one transaction per call,
+row lock first, then validate → insert → update → commit (never read-then-commit
+across transactions). Two concurrent identical events → exactly one row, the
+other returns idempotently. Two concurrent conflicting events → one wins, one
+`PersistenceConflict`; the `(signal_id, event_type)` unique index is the
+backstop. No distributed lock system.
+
+## `generation_runs`
+
+Attempt-level operational audit. Columns: `id` (UUID PK), `provider`, `market`,
+`symbol`, `timeframe`, `data_as_of` (= `analysis_candle.close_time`),
+`strategy_version`, `feature_version`, `risk_version`, `result`, `error_code`
+(NULL unless ERROR), `duration_ms` (`>= 0`), `signal_id` (nullable FK →
+`signals.id` `ON DELETE RESTRICT`), `created_at`.
+
+`result` shape (CHECK `ck_generation_runs_result_shape`):
+
+| result | signal_id | error_code |
+|---|---|---|
+| `SIGNAL` | NOT NULL | NULL |
+| `NO_TRADE` | NULL | NULL |
+| `ERROR` | NULL | NOT NULL |
+
+`error_code` is a short machine-readable code (≤ 100 chars, trimmed). **No**
+secrets, API keys, authorization headers, stack traces, or full HTTP headers are
+stored. Multiple runs for the same candle may legitimately exist — the
+deterministic unique constraint is on **signals**, not runs; an accepted retry
+that finds the existing signal still writes a new run linked to that signal.
+Indexes: `ix_generation_runs_created_at`,
+`ix_generation_runs_symbol_timeframe_created_at`.
+
+### `record_generation_error(...)`
+
+Records a failed generation attempt (`result = ERROR`) with a canonical
+symbol/timeframe, UTC `data_as_of`, non-empty safe `error_code`,
+`duration_ms >= 0`, and no signal / event. No retry logic.
+
+## Retrieval
+
+- `get_signal(id)` → `SignalRecord` or `PersistenceNotFound`
+- `get_signal_events(id)` → ordered `[SignalEventRecord]`
+  (`occurred_at ASC, created_at ASC`) or `PersistenceNotFound`
+- `list_signals(symbol=, timeframe=, side=, status=, limit=50 (max 200),
+  offset=0)` → `[SignalRecord]`, ordered `generated_at DESC, id DESC`
+
+**Honest history**: there is no `profitable_signals` / `winning_signals_only`
+view. Unfiltered `list_signals()` returns every matching status, including
+`SL_HIT`, `EXPIRED`, `INVALIDATED`, `CANCELLED`.
+
+## Read models
+
+`SignalRecord`, `SignalEventRecord`, `GenerationRunRecord`,
+`PersistedGenerationResult` — frozen Pydantic models with `UUID` ids, `Decimal`
+prices, timezone-aware UTC datetimes, typed status/direction/result enums. Raw
+SQLAlchemy rows never leave the repository. `PersistedGenerationResult` also
+carries `created_signal: bool` (False for an idempotent reuse and for NO_TRADE).
+
+Historical `contributions` / `quality_reasons` / `risk_reasons` are stored
+verbatim as JSON (array order preserved) and returned as-is — never regenerated
+from current code. `signal_strength` is the deterministic Phase 4 value;
+`confidence` is always `NULL` (calibrated confidence is Phase 13).
+
+## Errors
+
+`PersistenceError` → `PersistenceConfigurationError` (`DATABASE_URL`
+missing / not PostgreSQL for a DB op), `PersistenceInputError` (bad non-DB
+input), `PersistenceNotFound`, `PersistenceConflict`,
+`InvalidLifecycleTransition`. Raw psycopg / SQLAlchemy exceptions are never the
+normal API (chaining preserved). A normal risk-quality rejection is a
+`RiskDecision` `NO_TRADE` upstream — persisted as a `generation_runs` row, not
+an exception.
+
+## Configuration
+
+`Settings.require_database_url()` (Phase 1) is reused for the missing-config
+failure mode. Importing `app.persistence` never requires `DATABASE_URL`;
+`GET /health` is unchanged and does not check the database. `DATABASE_URL` may
+be `postgresql://…` or `postgresql+psycopg://…` (normalised to the latter).
+
+Tests use a **separate** disposable database via `VSIGNAL_TEST_DATABASE_URL`
+(never `DATABASE_URL`) — integration tests run Alembic against it and
+`TRUNCATE` Phase 6 tables between tests; if it is unset they are skipped. The
+production application only ever uses `DATABASE_URL`.
+
+## No public write endpoints
+
+Phase 6 adds no HTTP endpoint. Persistence is exercised at the service /
+repository layer. A future product/orchestration layer will expose endpoints
+once auth exists.
+
+## Phase 6 / Phase 7 boundary
+
+Phase 6 owns: schema, migrations, durable accepted-signal history,
+generation-run audit, append-oriented events, lifecycle transition validation,
+retrieval, idempotent duplicate handling, concurrency-safe writes.
+
+Phase 6 does **not** own: reading candles after generation, deciding whether TP
+or SL was reached, ambiguous intrabar ordering, triple-barrier classification,
+next-bar execution, slippage / spread / fees, backtesting, expectancy / win
+rate / drawdown, ML labels. Phase 7 produces lifecycle facts from historical
+candles and calls the Phase 6 lifecycle API.

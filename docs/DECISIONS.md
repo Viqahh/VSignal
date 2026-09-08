@@ -449,3 +449,85 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   This is time-barrier metadata only — Phase 7 decides which barrier hit first.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
+
+---
+
+## Phase 6 implementation decisions
+
+### D42 — Persistence stack: SQLAlchemy Core + psycopg 3 + Alembic (synchronous)
+- **Decision:** `app/persistence/` uses SQLAlchemy 2.x **Core** `Table`
+  definitions for queries, hand-written Alembic migrations for DDL, and psycopg 3
+  as the driver. No async SQLAlchemy / asyncpg, no ORM framework on top, no
+  generic repository / DAO / unit-of-work / event-bus / outbox. New runtime
+  dependencies: `sqlalchemy>=2.0,<3.0`, `psycopg[binary]>=3.2,<4.0`,
+  `alembic>=1.13,<2.0`.
+- **Reason:** Phase 6 prompt §5, §6, §59; the existing engine is synchronous
+  (spec §6.2). Alembic is the production migration mechanism — never
+  `metadata.create_all()`.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D43 — Exact `NUMERIC` prices, `timestamptz` UTC, DB-side audit timestamps
+- **Decision:** price columns are unbounded PostgreSQL `NUMERIC`
+  (`Numeric(asdecimal=True)`, no scale) → exact `Decimal` round trip, no float at
+  the DB boundary, no display/tick rounding (`confidence` stays `NULL`). All
+  domain timestamps are `timestamptz`; the application boundary rejects naive /
+  non-UTC datetimes and read models return UTC. `generated_at` / `data_as_of` /
+  `occurred_at` are domain data; `created_at` / `updated_at` are DB `now()` audit
+  fields and are never used to infer event time.
+- **Reason:** Phase 6 prompt §7, §8, §28; spec §4.2, §4.5. Phase 5 Decimal
+  precision must survive persistence.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D44 — Only accepted BUY/SELL become `signals` rows; NO_TRADE is `generation_runs` audit
+- **Decision:** `persist_generation_result` writes a `signals` row (+ atomic
+  `SIGNAL_CREATED` event + linked `generation_runs` SIGNAL, one transaction) only
+  for a final `RiskDecision` direction of `BUY`/`SELL` with entry, stop, three
+  targets, and `expires_at`. Every final `NO_TRADE` (weak score,
+  `ATR_TOO_SMALL`, `STOP_TOO_WIDE`) is recorded as a `generation_runs`
+  `NO_TRADE` row with no signal and no event. `market_data_as_of` /
+  `data_as_of` are forced to `analysis_candle.close_time`.
+- **Reason:** Phase 6 prompt §10, §13, §26, §29; spec §4.6, §22 (scanner design).
+  Honest history means never hiding a losing *directional* signal — not turning
+  `NO_TRADE` into a trade row.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D45 — Deterministic signal identity; idempotent reuse vs typed conflict
+- **Decision:** unique index `uq_signals_identity` on `(symbol, timeframe,
+  analysis_open_time, strategy_version, feature_version, risk_version)`. A retry
+  with an equivalent material payload returns the existing signal (adding a fresh
+  `generation_runs` row, no new event); a retry whose material fields differ
+  raises `PersistenceConflict`. Never "last write wins". Generation runs carry
+  **no** signal-identity unique key — multiple attempts per candle are allowed.
+- **Reason:** Phase 6 prompt §12, §44, §54; spec §4.5 (reproducibility).
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D46 — Frozen lifecycle graph; DB-level append-only events; row-lock concurrency
+- **Decision:** the transition graph in `docs/PERSISTENCE_SPEC.md` is frozen for
+  Phase 6 (`ACTIVE → TP1 → TP2 → TP3`, any non-terminal state → `SL_HIT` /
+  `EXPIRED` / `INVALIDATED` / `CANCELLED`; no transitions out of a terminal
+  state; `TP1/TP2 → SL_HIT` allowed and earlier events never rewritten).
+  `signal_events` is append-only enforced by a `BEFORE UPDATE OR DELETE` trigger
+  (`vsignal_signal_events_no_change`), with unique `(signal_id, event_type)`.
+  Each lifecycle write is one transaction that locks the signal row
+  (`SELECT … FOR UPDATE`) before validating, inserting the event, and updating
+  `status` / `closed_at` / `updated_at`. Exact duplicate events are idempotent;
+  conflicting ones raise `PersistenceConflict`. Phase 6 never inspects a candle.
+- **Reason:** Phase 6 prompt §16–§24, §46, §48; spec §14, §4.6, §4.7.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D47 — Test database is separate and disposable (`VSIGNAL_TEST_DATABASE_URL`)
+- **Decision:** persistence integration tests run Alembic and `TRUNCATE` against
+  `VSIGNAL_TEST_DATABASE_URL` — a variable **not read by the application**, which
+  only ever uses `DATABASE_URL`. If it is unset, the integration tests are
+  skipped (the pure lifecycle unit tests still run), so `pytest` stays green for
+  developers without PostgreSQL. CI's engine job starts a `postgres:16` service
+  and sets it to a throwaway localhost credential.
+- **Reason:** Phase 6 prompt §4, §38, §39, §63, §64; spec §28.2 (avoid live
+  external databases in the normal suite).
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
