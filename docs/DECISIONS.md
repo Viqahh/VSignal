@@ -225,3 +225,62 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   now would violate Ponytail.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
+
+---
+
+## Phase 3 implementation decisions
+
+### D25 — Standard-library-only feature engine (no numpy/pandas/TA lib)
+- **Decision:** all Phase 3 indicators are implemented as pure Python functions
+  over `list[float]` in `app/features/indicators.py`. No `numpy`, `pandas`,
+  `scipy`, TA-Lib, `pandas-ta`, or `ta`.
+- **Reason:** Phase 3 prompt §3, §37; spec §6.2, §9.2. Fixed small windows and a
+  four-symbol MVP make a stdlib implementation sufficient, and the formulas stay
+  under our control and versioned.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D26 — One explicit Decimal → float boundary
+- **Decision:** the `Candle` model stays `Decimal`. `calculate_features`
+  converts validated `close/high/low/volume` to `float` once, at the top of the
+  engine; every feature output is a finite `float` or `None`.
+- **Reason:** Phase 3 prompt §5. `Decimal` = authoritative transport precision;
+  float64 = analysis / future-ML representation.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D27 — Feature version `features-v0.1`; formulas fixed by `docs/FEATURE_SPEC.md`
+- **Decision:** the `FeatureRow` carries `feature_version = "features-v0.1"`.
+  Seeds and conventions (EMA simple-mean seed, Wilder RSI/ATR/ADX, ADX first at
+  index 26, Bollinger population std, current-vs-prior window inclusion) are
+  defined in `docs/FEATURE_SPEC.md` and are authoritative for Phase 3.
+- **Reason:** Phase 3 prompt §6, §22, §35; spec §4.5 (auditability),
+  §9.2 (deterministic, unit-tested against references).
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D28 — Causal structure proxy, not future-confirmed pivots
+- **Decision:** `structure_high20` / `structure_low20` are the max/min of the 20
+  candles **before** `t` (current excluded). No swing/pivot algorithm that needs
+  future confirmation.
+- **Reason:** Phase 3 prompt §8, §15; spec §4.7, §16.2 (no lookahead).
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D29 — Readiness derived from feature availability, not a fixed index
+- **Decision:** `is_ready` is `all(field is not None)` over
+  `models.READINESS_FIELDS` (numeric features, excluding the boolean breakout
+  flags). Not hardcoded as `index >= 99`. Warm-up rows are returned aligned with
+  `None` values, never dropped.
+- **Reason:** Phase 3 prompt §18. Formula changes must not silently shift the
+  ready boundary. (Currently EMA100 binds it to index 99 for all timeframes.)
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D30 — Feature engine is an internal Python API (no new HTTP endpoint)
+- **Decision:** Phase 3 exposes `calculate_features(candles) -> list[FeatureRow]`
+  only. No new FastAPI route.
+- **Reason:** Phase 3 prompt §20. The Phase 4 signal engine consumes the feature
+  output directly in-process; there is no external consumer yet.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08

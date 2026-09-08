@@ -3,9 +3,14 @@
 Canonical signal concepts extracted from
 [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md) §1.2, §10–§14, §25.
 
-> **NOT IMPLEMENTED IN PHASE 1.** No signal, score, risk, or lifecycle code
-> exists. This document is a reference contract for Phases 4–6. Do not implement
-> it yet.
+> **NOT IMPLEMENTED YET (as of Phase 3).** No signal, score, risk, or lifecycle
+> code exists. This document is a reference contract for Phases 4–6.
+>
+> The deterministic score (Phase 4) will consume the Phase 3 feature engine —
+> `calculate_features(candles) -> list[FeatureRow]`, formulas in
+> [`FEATURE_SPEC.md`](FEATURE_SPEC.md) — reading only rows where
+> `is_ready == True`. Phase 3 produces features only; it makes no directional
+> call.
 
 ## Signal direction
 

@@ -16,9 +16,9 @@ The current implementation task is:
 
 ## Current phase
 
-**Phase 2 — Binance Market Data** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phase 1 accepted.
+**Phase 3 — Feature / Technical Indicator Engine** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–2 accepted.
 
-Phase 2 adds the authoritative crypto market-data layer only. It does not implement indicators, signals, risk, backtesting, ML, LLM, or chart vision.
+Phase 3 turns validated closed candles into deterministic, causal technical features (`features-v0.1`). It does **not** implement signal scoring, BUY/SELL/NO_TRADE, risk, backtesting, ML, LLM, or chart vision.
 
 ## Repository layout
 
@@ -28,7 +28,8 @@ services/engine/                FastAPI service
   app/main.py                   app + GET /health
   app/api/market_data.py        GET /api/v1/market-data/{symbol}/candles
   app/market_data/              Binance Spot provider, Candle model, parsing, validation, service
-  tests/market_data/            mock-transport + fixture tests
+  app/features/                 pure feature engine: calculate_features() -> list[FeatureRow]
+  tests/market_data/, tests/features/   deterministic unit + reference tests (no network)
 docs/                           specification + project documentation
 prompts/                        per-phase implementation prompts
 reviews/                        per-phase review checklists
@@ -63,6 +64,7 @@ Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binanc
 - [`docs/TESTING_STRATEGY.md`](docs/TESTING_STRATEGY.md) — what is tested
 - [`docs/SECURITY.md`](docs/SECURITY.md) — security rules
 - [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) — market-data provider strategy
+- [`docs/FEATURE_SPEC.md`](docs/FEATURE_SPEC.md) — feature-engine formula contract (`features-v0.1`)
 - [`docs/SIGNAL_SPEC.md`](docs/SIGNAL_SPEC.md) — signal contract (not yet implemented)
 - [`docs/BACKTEST_METHOD.md`](docs/BACKTEST_METHOD.md) — backtest methodology (not yet implemented)
 

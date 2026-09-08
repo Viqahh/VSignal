@@ -13,7 +13,7 @@ and what is planned, and why the repository stays small.
 | PostgreSQL | CURRENT (config only) | Connection string is read and validated on demand; nothing connects yet. No tables. |
 | GitHub Actions CI | CURRENT | Web lint/typecheck/build; engine ruff + pytest. CI never calls Binance. |
 | Market-data layer — `app/market_data/` (Binance Spot provider) | CURRENT — Phase 2 | Public `GET /api/v3/klines` only, no API key. Normalized `Candle` (Decimal + UTC), symbol/timeframe whitelist, chronological pagination, closed-candle filter, OHLC + sequence/gap validation, bounded HTTP with no retries. |
-| Feature engine (EMA/RSI/ATR/ADX/structure/volume) | PLANNED — Phase 3 | Deterministic, unit-tested against references. |
+| Feature engine — `app/features/` | CURRENT — Phase 3 | Pure `calculate_features(candles) -> list[FeatureRow]`. EMA/RSI/ATR/ADX/Bollinger/structure/volume/returns, all causal (no lookahead), `features-v0.1`. Single Decimal→float boundary; `None` warm-up; finite-value guard. No signal logic, no network, no persistence. Formulas: `docs/FEATURE_SPEC.md`. |
 | Signal engine (BUY/SELL/NO_TRADE score) | PLANNED — Phase 4 | Versioned rule-based score. |
 | Risk engine (entry/stop/2R-3R-4R) | PLANNED — Phase 5 | Deterministic, invariant-checked. |
 | Persistence & outcome tracking | PLANNED — Phase 6 | `signals`, `signal_events`, `generation_runs`. |
@@ -39,9 +39,9 @@ and what is planned, and why the repository stays small.
         +------------------+------------------+
         |                  |                  |
         v                  v                  v
-   Market Data         Feature            Signal    [CURRENT: Market Data (Phase 2)]
-    Provider            Engine             Engine    [PLANNED: Feature/Signal 3-4]
-    (Binance Spot)         |                  |
+   Market Data         Feature            Signal    [CURRENT: Market Data (P2),
+    Provider            Engine             Engine             Feature Engine (P3)]
+    (Binance Spot)    (features-v0.1)        |      [PLANNED: Signal Engine (P4)]
         |                  |                  |
         +------------------+------------------+
                            |
@@ -90,9 +90,10 @@ vsignal/
 │   ├── app/
 │   │   ├── api/market_data.py   FastAPI candle route
 │   │   ├── market_data/         Binance provider, Candle model, parsing, validation, service
+│   │   ├── features/            pure feature engine: models, indicators, engine (features-v0.1)
 │   │   ├── config.py            Pydantic settings
 │   │   └── main.py              app + /health
-│   └── tests/market_data/       mock-transport + fixture tests
+│   └── tests/{market_data,features}/   deterministic unit + reference tests (no network)
 ├── docs/                        specification + these documents
 ├── prompts/                     phase implementation prompts
 ├── reviews/                     phase review checklists

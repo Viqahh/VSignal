@@ -22,7 +22,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["app", "app.api", "app.market_data"]
+packages = ["app", "app.api", "app.features", "app.market_data"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
