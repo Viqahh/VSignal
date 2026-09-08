@@ -8,6 +8,12 @@ Phase 6 stores **facts**: an accepted directional signal, its append-oriented
 lifecycle events, and attempt-level generation runs. It never reads market data
 after generation and never decides which barrier was hit — that is Phase 7.
 
+Phase 7 adds one migration (`0002_phase7_backtest_runs`) and one table
+(`backtest_runs`, a metrics summary); it does not change any Phase 6 table and
+never writes simulated trades into `signals` / `signal_events` /
+`generation_runs`. See "`backtest_runs`" below and
+[`BACKTEST_METHOD.md`](BACKTEST_METHOD.md).
+
 ## Dependency stack
 
 | Purpose | Package | Range |
@@ -26,12 +32,16 @@ migrations — no generic repository / DAO / unit-of-work framework.
   resolves the real URL from an explicitly set `sqlalchemy.url` (tests) or the
   `DATABASE_URL` environment variable, normalised to the `postgresql+psycopg`
   driver. No secret in any migration file.
-- One initial migration, `0001_phase6_initial`, creates exactly `signals`,
-  `signal_events`, `generation_runs` (plus indexes and the append-only trigger).
-  No future-phase tables (`backtest_runs` is Phase 7).
+- `0001_phase6_initial` creates exactly `signals`, `signal_events`,
+  `generation_runs` (plus indexes and the append-only trigger). It is a **frozen
+  baseline** from Phase 7 onward — never edited; a dedicated test asserts its
+  git diff is empty.
+- `0002_phase7_backtest_runs` (`down_revision = "0001_phase6_initial"`) adds
+  **only** `backtest_runs`. No Phase 6 table semantics change.
 - `alembic upgrade head` works from an empty database; `downgrade base` removes
-  only Phase 6 objects (trigger, function, three tables); the round trip is
-  tested.
+  only Phase 6 objects (trigger, function, three tables); `downgrade
+  0001_phase6_initial` removes only `backtest_runs` and leaves every Phase 6
+  table intact; both round trips are tested.
 - `Base.metadata.create_all()` is **not** the production mechanism. Tests always
   exercise Alembic.
 
@@ -317,7 +327,28 @@ production application only ever uses `DATABASE_URL`.
 
 Phase 6 adds no HTTP endpoint. Persistence is exercised at the service /
 repository layer. A future product/orchestration layer will expose endpoints
-once auth exists.
+once auth exists. Phase 7 adds no HTTP endpoint either.
+
+## `backtest_runs` (Phase 7, migration `0002`)
+
+One row per **completed** backtest report — a metrics summary, not per-trade
+history. Columns: `id` (UUID PK), `backtest_version`, `strategy_version`,
+`feature_version`, `risk_version`, `dataset_version`, `symbols` (JSONB array),
+`timeframes` (JSONB array), `start_date` / `end_date` (`timestamptz`),
+`configuration_json` (JSONB — canonical cost assumptions + policy identifiers,
+Decimals as strings), `metrics_json` (JSONB — counters, coverage, and the TP1 /
+TP2 / TP3 overall metrics, Decimals as canonical strings), `created_at`
+(`timestamptz`, DB default). CHECK: `backtest_version = 'backtest-v0.1'`,
+`start_date <= end_date`, `jsonb_array_length(symbols) > 0`,
+`jsonb_array_length(timeframes) > 0`. Index `ix_backtest_runs_created_at`.
+
+`app/backtest/persistence.py::persist_backtest_run(report)` inserts one row and
+returns a frozen `BacktestRunRecord`. The pure `run_backtest` engine imports no
+database. Individual simulated `BacktestTrade`s are **never** written to the
+database, and **never** to `signals` / `signal_events` / `generation_runs` —
+those remain the real generated-signal / lifecycle audit tables. `backtest_runs`
+mirrors into `app/persistence/schema.py` (query layer) without changing any
+Phase 6 table.
 
 ## Phase 6 / Phase 7 boundary
 
@@ -328,5 +359,10 @@ retrieval, idempotent duplicate handling, concurrency-safe writes.
 Phase 6 does **not** own: reading candles after generation, deciding whether TP
 or SL was reached, ambiguous intrabar ordering, triple-barrier classification,
 next-bar execution, slippage / spread / fees, backtesting, expectancy / win
-rate / drawdown, ML labels. Phase 7 produces lifecycle facts from historical
-candles and calls the Phase 6 lifecycle API.
+rate / drawdown, ML labels.
+
+Phase 7 (`app/backtest/`, `backtest_runs`) owns the historical replay: dataset
+validation + hashing, next-bar-open execution, Decimal cost accounting,
+triple-barrier outcomes, ambiguity resolution, metrics, and the `backtest_runs`
+summary. It does **not** write to the Phase 6 tables and draws no
+profitability / readiness conclusion (that is Phase 8).

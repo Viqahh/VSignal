@@ -16,9 +16,9 @@ The current implementation task is:
 
 ## Current phase
 
-**Phase 6 — PostgreSQL Persistence & Signal Lifecycle** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–5 accepted.
+**Phase 7 — Reproducible Historical Backtesting Engine** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–6 accepted.
 
-Phase 6 makes generated results durable and auditable: an accepted directional signal (with its atomic `SIGNAL_CREATED` event), append-oriented lifecycle events, and attempt-level `generation_runs`, in PostgreSQL via SQLAlchemy Core + Alembic. Exact `NUMERIC` Decimal, `timestamptz` UTC, deterministic duplicate-signal identity, a frozen lifecycle transition graph, DB-level append-only events, and concurrency-safe writes. It stores facts only — it does **not** read candles after generation or decide which barrier was hit (Phase 7), and adds no HTTP endpoint.
+Phase 7 replays validated historical candle datasets through the frozen Phase 3→4→5 pipeline: `run_backtest(datasets, config) -> BacktestReport`, pure and deterministic under `backtest-v0.1`. Decision on closed candle `t`, execution at `Candle[t+1].open`, Decimal fee/slippage/spread accounting (gross **and** net R), TP1/TP2/TP3 triple-barrier outcomes with a frozen `LOWER_TIMEFRAME_THEN_SL_FIRST` ambiguity policy, exact expiry, and per-policy metrics (expectancy, profit factor, signal-level max drawdown in R, losing streak) with symbol/timeframe/side breakdowns. A `vsignal-dataset-v1` SHA-256 hash makes runs reproducible. It reports **mechanics and metrics only** — no profitability or readiness verdict (Phase 8) — adds no HTTP endpoint and no dependency, stores only a `backtest_runs` summary (Alembic `0002`; `0001` frozen), and never writes simulated trades into the Phase 6 tables.
 
 ## Repository layout
 
@@ -32,8 +32,9 @@ services/engine/                FastAPI service
   app/signals/                  pure signal engine: evaluate_signal(row) -> SignalDecision
   app/risk/                     pure risk engine: evaluate_risk(...) -> RiskDecision
   app/persistence/              PostgreSQL: db, schema, repository, lifecycle, service
-  alembic/                      migrations (0001_phase6_initial)
-  tests/{market_data,features,signals,risk,persistence}/   unit + reference + PG integration
+  app/backtest/                 pure backtest engine: dataset, execution, barriers, metrics, engine (backtest-v0.1)
+  alembic/                      migrations (0001_phase6_initial [frozen], 0002_phase7_backtest_runs)
+  tests/{market_data,features,signals,risk,persistence,backtest}/   unit + reference + PG integration
 docs/                           specification + project documentation
 prompts/                        per-phase implementation prompts
 reviews/                        per-phase review checklists
@@ -71,8 +72,8 @@ Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binanc
 - [`docs/FEATURE_SPEC.md`](docs/FEATURE_SPEC.md) — feature-engine formula contract (`features-v0.1`)
 - [`docs/SIGNAL_SPEC.md`](docs/SIGNAL_SPEC.md) — signal-engine contract (`trend-baseline-v0.1`)
 - [`docs/RISK_SPEC.md`](docs/RISK_SPEC.md) — risk-engine formula contract (`risk-v0.1`)
-- [`docs/PERSISTENCE_SPEC.md`](docs/PERSISTENCE_SPEC.md) — PostgreSQL schema, lifecycle, and duplicate/concurrency semantics
-- [`docs/BACKTEST_METHOD.md`](docs/BACKTEST_METHOD.md) — backtest methodology (not yet implemented)
+- [`docs/PERSISTENCE_SPEC.md`](docs/PERSISTENCE_SPEC.md) — PostgreSQL schema, lifecycle, duplicate/concurrency semantics, and `backtest_runs`
+- [`docs/BACKTEST_METHOD.md`](docs/BACKTEST_METHOD.md) — backtest methodology contract (`backtest-v0.1`, Phase 7)
 
 ## Intended implementation workflow
 

@@ -107,6 +107,22 @@ export VSIGNAL_TEST_DATABASE_URL=postgresql+psycopg://vsignal:vsignal@localhost:
 
 Phase 6 runtime dependencies: `sqlalchemy`, `psycopg[binary]`, `alembic`.
 
+## Backtesting (Phase 7)
+
+`app/backtest/` is pure and needs **no** database:
+
+```python
+from app.backtest import run_backtest, BACKTEST_V0_1
+
+report = run_backtest(datasets, config=BACKTEST_V0_1)   # datasets: {(symbol, timeframe): [Candle]}
+```
+
+`alembic upgrade head` now applies `0001_phase6_initial` **and**
+`0002_phase7_backtest_runs` (adds only `backtest_runs`). `0001` is a frozen
+baseline — never edit it; new schema is always a new migration.
+`persist_backtest_run(report)` writes one `backtest_runs` summary row and needs
+`DATABASE_URL`. No new dependency was added in Phase 7.
+
 ## Full local check (mirrors CI)
 
 ```bash

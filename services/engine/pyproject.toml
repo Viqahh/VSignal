@@ -1,7 +1,7 @@
 [project]
 name = "vsignal-engine"
-version = "0.6.0"
-description = "VSignal Engine — market data, features, signal, risk, and persistence."
+version = "0.7.0"
+description = "VSignal Engine — market data, features, signal, risk, persistence, and backtesting."
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115,<1.0",
@@ -28,6 +28,7 @@ build-backend = "setuptools.build_meta"
 packages = [
     "app",
     "app.api",
+    "app.backtest",
     "app.features",
     "app.market_data",
     "app.persistence",

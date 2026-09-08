@@ -208,3 +208,32 @@ signal_events = Table(
     Index("uq_signal_events_signal_id_event_type", "signal_id", "event_type", unique=True),
     Index("ix_signal_events_signal_id_occurred_at", "signal_id", "occurred_at"),
 )
+
+
+# --------------------------------------------------------------------------- #
+# Phase 7 — backtest run summaries (migration 0002). Phase 7 stores only the
+# completed metrics summary; simulated trades never enter the Phase 6 tables.
+# --------------------------------------------------------------------------- #
+
+backtest_runs = Table(
+    "backtest_runs",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("backtest_version", String, nullable=False),
+    Column("strategy_version", String, nullable=False),
+    Column("feature_version", String, nullable=False),
+    Column("risk_version", String, nullable=False),
+    Column("dataset_version", String, nullable=False),
+    Column("symbols", JSONB, nullable=False),
+    Column("timeframes", JSONB, nullable=False),
+    Column("start_date", _TS, nullable=False),
+    Column("end_date", _TS, nullable=False),
+    Column("configuration_json", JSONB, nullable=False),
+    Column("metrics_json", JSONB, nullable=False),
+    Column("created_at", _TS, nullable=False, server_default=func.now()),
+    CheckConstraint("backtest_version = 'backtest-v0.1'", name="backtest_version"),
+    CheckConstraint("start_date <= end_date", name="date_range"),
+    CheckConstraint("jsonb_array_length(symbols) > 0", name="symbols_non_empty"),
+    CheckConstraint("jsonb_array_length(timeframes) > 0", name="timeframes_non_empty"),
+    Index("ix_backtest_runs_created_at", "created_at"),
+)

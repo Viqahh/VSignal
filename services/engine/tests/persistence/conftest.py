@@ -185,6 +185,9 @@ def _clean_tables(_migrated_database):
     engine = get_engine()
     with engine.begin() as conn:
         conn.execute(
-            text("TRUNCATE signal_events, generation_runs, signals RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE signal_events, generation_runs, signals, backtest_runs "
+                "RESTART IDENTITY CASCADE"
+            )
         )
     yield

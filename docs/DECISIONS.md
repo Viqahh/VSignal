@@ -557,3 +557,41 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   gaps. Hardening patch §1–§4.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-09
+
+### D49 — Phase 7 backtesting: frozen `backtest-v0.1`, pure engine, summary-only persistence
+- **Decision:**
+  1. **Frozen algorithm** `backtest-v0.1` with `entry_policy = NEXT_BAR_OPEN`
+     and `ambiguity_policy = LOWER_TIMEFRAME_THEN_SL_FIRST`. Cost values
+     (`fee_bps`/`slippage_bps`/`spread_bps`, Decimal, finite, `>= 0`) are
+     configurable and recorded in every report, so a cost change does **not**
+     bump the version; an algorithm-rule change does.
+  2. **Pure engine, Phase 3/4/5 reused verbatim.** `run_backtest(datasets,
+     config) -> BacktestReport` — no network, no DB, no wall clock, no
+     randomness. Features are computed once per base series; `evaluate_signal` /
+     `evaluate_risk` are called unchanged. Reference entry is `Candle[t+1].open`;
+     the decision-candle close is never the entry.
+  3. **Deterministic dataset hash** `vsignal-dataset-v1:<sha256>` over ordered
+     series, excluding `fetched_at`, canonicalising UTC timestamps and Decimals —
+     input mapping order and re-fetches do not change it.
+  4. **Triple barrier, open-first.** TP1/TP2/TP3 evaluated separately; favorable
+     target gaps capped at the target, adverse stop gaps taken at the candle
+     open; equality boundaries inclusive; both-hit resolved by a *fully covering*
+     lower-timeframe series (H4→M15 then H1; H1→M15) else stop-first. Truncated
+     future data is `INSUFFICIENT_DATA`, never `EXPIRED`, and is excluded from
+     evaluated denominators. All execution/R arithmetic is Decimal; a zero-cost
+     config gives `net_r == gross_r`.
+  5. **Summary-only persistence.** Migration `0002_phase7_backtest_runs`
+     (`down_revision = 0001_phase6_initial`) adds only `backtest_runs` — a
+     metrics summary. `0001` is a frozen baseline (dedicated git-diff test).
+     `persist_backtest_run` stores versions, dataset hash, sorted
+     symbols/timeframes, date range, canonical config JSON, and compact metrics
+     JSON (Decimals as strings). Individual simulated trades are **not** stored
+     in the DB and **never** enter `signals` / `signal_events` /
+     `generation_runs`.
+  6. **Mechanics only.** Phase 7 emits `net_expectancy_r`,
+     `maximum_drawdown_r`, etc.; it makes **no** profitability, baseline-gate, or
+     readiness judgment — that is Phase 8. No parameter tuning, no position
+     sizing / portfolio, no ML, no new dependency, no HTTP endpoint.
+- **Reason:** Phase 7 prompt §§3-6, §§8-25, §30; master spec §§15-17, §23.4.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-09

@@ -9,15 +9,16 @@ from .conftest import requires_db
 pytestmark = requires_db
 
 _TABLES = {"signals", "signal_events", "generation_runs"}
+_PHASE7_TABLE = "backtest_runs"
 
 
-def test_all_phase6_tables_exist_and_no_future_tables():
+def test_all_phase6_tables_exist_and_no_far_future_tables():
     insp = inspect(get_engine())
     names = set(insp.get_table_names())
     assert _TABLES <= names
-    assert "backtest_runs" not in names  # Phase 7
-    assert "chart_analyses" not in names
-    assert "model_registry" not in names
+    assert "chart_analyses" not in names  # Phase 10
+    assert "model_registry" not in names  # Phase 12
+    assert "backtest_trades" not in names  # Phase 7 stores summaries only
 
 
 def test_signals_columns_and_uuid_pk():
@@ -102,3 +103,66 @@ def test_downgrade_then_upgrade_round_trip():
     dispose_engines()
     insp = inspect(get_engine())
     assert _TABLES <= set(insp.get_table_names())
+
+
+# --------------------------------------------------------------------------- #
+# Phase 7 migration 0002 — backtest_runs only; 0001 is a frozen baseline.
+# --------------------------------------------------------------------------- #
+
+def _cfg():
+    from alembic.config import Config
+
+    cfg = Config()
+    cfg.set_main_option("script_location", "alembic")
+    cfg.set_main_option("sqlalchemy.url", os.environ["VSIGNAL_TEST_DATABASE_URL"])
+    return cfg
+
+
+def test_backtest_runs_present_at_head():
+    insp = inspect(get_engine())
+    cols = {c["name"] for c in insp.get_columns(_PHASE7_TABLE)}
+    for expected in (
+        "id", "backtest_version", "strategy_version", "feature_version", "risk_version",
+        "dataset_version", "symbols", "timeframes", "start_date", "end_date",
+        "configuration_json", "metrics_json", "created_at",
+    ):
+        assert expected in cols, expected
+    assert insp.get_pk_constraint(_PHASE7_TABLE)["constrained_columns"] == ["id"]
+    with get_engine().connect() as conn:
+        connames = set(conn.execute(text("SELECT conname FROM pg_constraint")).scalars())
+    assert "ck_backtest_runs_backtest_version" in connames
+    assert "ck_backtest_runs_date_range" in connames
+
+
+def test_downgrade_to_phase6_baseline_drops_only_backtest_runs():
+    from alembic import command
+    from app.persistence.db import dispose_engines
+
+    cfg = _cfg()
+    command.downgrade(cfg, "0001_phase6_initial")
+    dispose_engines()
+    insp = inspect(get_engine())
+    names = set(insp.get_table_names())
+    assert _PHASE7_TABLE not in names
+    assert _TABLES <= names  # every Phase 6 table survives
+
+    command.upgrade(cfg, "head")
+    dispose_engines()
+    assert _PHASE7_TABLE in set(inspect(get_engine()).get_table_names())
+
+
+def test_migration_0001_file_is_unchanged():
+    """The Phase 6 baseline migration must not be edited by Phase 7."""
+    import subprocess
+
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+    if not os.path.isdir(os.path.join(repo_root, ".git")):
+        import pytest
+
+        pytest.skip("not a git checkout")
+    rel = "services/engine/alembic/versions/0001_phase6_initial.py"
+    result = subprocess.run(
+        ["git", "-C", repo_root, "diff", "--stat", "HEAD", "--", rel],
+        capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.strip() == "", f"0001 migration changed:\n{result.stdout}"
