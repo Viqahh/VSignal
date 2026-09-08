@@ -1,8 +1,12 @@
 """Application configuration.
 
-Phase 1 only prepares configuration. The engine does not connect to PostgreSQL
-yet; `database_url` is read here so later phases have a single, validated entry
-point and a clear failure mode when a database is actually required.
+`database_url` is read here so later phases have a single, validated entry point
+and a clear failure mode when a database is actually required (the engine does
+not connect to PostgreSQL yet).
+
+`binance_base_url` is the base for Binance Spot public market-data REST calls
+(Phase 2). It is public data and needs no API key; it is configurable so tests
+can point at a mock server.
 """
 
 from __future__ import annotations
@@ -19,9 +23,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Server-side only. Unset is valid in Phase 1 because nothing uses the
-    # database yet; operations that need it must call `require_database_url()`.
+    # Server-side only. Unset is valid because nothing uses the database yet;
+    # operations that need it must call `require_database_url()`.
     database_url: str | None = None
+
+    # Binance Spot public market-data REST base. No API key is used.
+    binance_base_url: str = "https://api.binance.com"
 
     def require_database_url(self) -> str:
         """Return the configured DATABASE_URL or fail loudly.

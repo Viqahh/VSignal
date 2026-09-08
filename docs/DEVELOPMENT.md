@@ -56,6 +56,20 @@ curl -s localhost:8000/health
 # {"status":"ok","service":"vsignal-engine"}
 ```
 
+Market-data endpoint (Phase 2 — Binance Spot, no API key). `start` is inclusive,
+`end` exclusive; both must be ISO-8601 UTC with an offset:
+
+```bash
+curl -s "localhost:8000/api/v1/market-data/BTCUSDT/candles?timeframe=H1&start=2024-01-01T00:00:00Z&end=2024-01-01T06:00:00Z"
+```
+
+Supported symbols: `BTCUSDT`, `ETHUSDT`, `BNBUSDT`, `SOLUSDT`. Supported
+timeframes: `M15`, `H1`, `H4`. Set `BINANCE_BASE_URL` in `.env` only to override
+the default `https://api.binance.com`.
+
+Runtime dependency added in Phase 2: `httpx` (Binance HTTP client). `pytest` uses
+`httpx.MockTransport` — the test suite never calls Binance.
+
 ## Full local check (mirrors CI)
 
 ```bash

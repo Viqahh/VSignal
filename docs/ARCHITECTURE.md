@@ -9,10 +9,10 @@ and what is planned, and why the repository stays small.
 | Component | State | Notes |
 |---|---|---|
 | `apps/web` — Next.js + TypeScript (App Router) | CURRENT | Placeholder root page only. No product screens, no signal UI. |
-| `services/engine` — Python 3.12 + FastAPI | CURRENT | `GET /health` only. Pydantic settings hold `DATABASE_URL`. |
+| `services/engine` — Python 3.12 + FastAPI | CURRENT | `GET /health` + `GET /api/v1/market-data/{symbol}/candles`. Pydantic settings hold `DATABASE_URL` and `BINANCE_BASE_URL`. |
 | PostgreSQL | CURRENT (config only) | Connection string is read and validated on demand; nothing connects yet. No tables. |
-| GitHub Actions CI | CURRENT | Web lint/typecheck/build; engine ruff + pytest. |
-| Market-data layer (Binance provider) | PLANNED — Phase 2 | Closed-candle fetch, validation, recorded fixtures. |
+| GitHub Actions CI | CURRENT | Web lint/typecheck/build; engine ruff + pytest. CI never calls Binance. |
+| Market-data layer — `app/market_data/` (Binance Spot provider) | CURRENT — Phase 2 | Public `GET /api/v3/klines` only, no API key. Normalized `Candle` (Decimal + UTC), symbol/timeframe whitelist, chronological pagination, closed-candle filter, OHLC + sequence/gap validation, bounded HTTP with no retries. |
 | Feature engine (EMA/RSI/ATR/ADX/structure/volume) | PLANNED — Phase 3 | Deterministic, unit-tested against references. |
 | Signal engine (BUY/SELL/NO_TRADE score) | PLANNED — Phase 4 | Versioned rule-based score. |
 | Risk engine (entry/stop/2R-3R-4R) | PLANNED — Phase 5 | Deterministic, invariant-checked. |
@@ -33,14 +33,15 @@ and what is planned, and why the repository stays small.
                          |  HTTP
                          v
                 +----------------------+
-                |  VSignal Engine API  |   FastAPI / Python     [CURRENT: /health]
-                +----------+-----------+
+                |  VSignal Engine API  |   FastAPI / Python
+                +----------+-----------+   [CURRENT: /health, /market-data candles]
                            |
         +------------------+------------------+
         |                  |                  |
         v                  v                  v
-   Market Data         Feature            Signal          [PLANNED: Phases 2-4]
-    Provider            Engine             Engine
+   Market Data         Feature            Signal    [CURRENT: Market Data (Phase 2)]
+    Provider            Engine             Engine    [PLANNED: Feature/Signal 3-4]
+    (Binance Spot)         |                  |
         |                  |                  |
         +------------------+------------------+
                            |
@@ -84,13 +85,20 @@ created when their phase starts, not before.
 
 ```text
 vsignal/
-├── apps/web/            Next.js + TypeScript app (App Router)
-├── services/engine/     FastAPI service (app/, tests/)
-├── docs/                specification + these documents
-├── prompts/             phase implementation prompts
-├── reviews/             phase review checklists
-└── .github/workflows/   CI
+├── apps/web/                    Next.js + TypeScript app (App Router)
+├── services/engine/
+│   ├── app/
+│   │   ├── api/market_data.py   FastAPI candle route
+│   │   ├── market_data/         Binance provider, Candle model, parsing, validation, service
+│   │   ├── config.py            Pydantic settings
+│   │   └── main.py              app + /health
+│   └── tests/market_data/       mock-transport + fixture tests
+├── docs/                        specification + these documents
+├── prompts/                     phase implementation prompts
+├── reviews/                     phase review checklists
+└── .github/workflows/           CI
 ```
 
-`data/` (raw / processed / fixtures) is added in Phase 2 when there is data to
-store.
+Recorded fixtures live under `services/engine/tests/market_data/fixtures/` (small
+JSON samples only). A top-level `data/` tree is not needed yet — Phase 2 fetches
+market data on demand and does not persist raw snapshots.

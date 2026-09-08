@@ -3,18 +3,21 @@
 Full security notes: [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md)
 §26. This file lists the rules in force now and what is deferred.
 
-## In force (Phase 1)
+## In force (Phases 1–2)
 
 - **Secrets are server-side only.** No secret is ever referenced from Next.js
   client code. The engine reads configuration from the environment
   (`services/engine/app/config.py`).
 - **`.env` files are not committed.** `.gitignore` excludes `.env` and `.env.*`
   except `.env.example`.
-- **`.env.example` contains placeholders only** — currently just an empty
-  `DATABASE_URL=`.
-- **No private Binance / exchange trading credentials.** The MVP uses public
-  market data only and must never request trade permissions or user API keys
-  (spec §26.2).
+- **`.env.example` contains placeholders only** — `DATABASE_URL=` (empty) and a
+  commented-out optional `BINANCE_BASE_URL` override. No keys or secrets.
+- **No private Binance / exchange trading credentials.** The market-data layer
+  calls only `GET /api/v3/klines` on the Binance Spot **public** REST API — no
+  API key, no `BINANCE_API_KEY`/`BINANCE_SECRET_KEY`, no account/private
+  endpoints, no order access (spec §26.2; Phase 2 prompt §3, §19).
+- **Upstream payloads are not logged by default.** Binance responses are parsed
+  and discarded; errors carry a short internal message, never the raw body.
 - **No LLM/provider API keys anywhere yet** — no Gemini, OpenAI, Anthropic, or
   Twelve Data keys are present in the repo or `.env.example`. The initial LLM /
   vision provider is the Gemini API, but `GEMINI_API_KEY` is added only in the

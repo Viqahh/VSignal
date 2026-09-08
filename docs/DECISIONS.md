@@ -159,3 +159,69 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   1 prompt). Migration tooling is added in Phase 6 when the first tables exist.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
+
+---
+
+## Phase 2 implementation decisions
+
+### D18 — `httpx` as the Binance HTTP client
+- **Decision:** `httpx` becomes a runtime dependency of the engine; the provider
+  accepts an injected `httpx.Client` so tests use `httpx.MockTransport` (no new
+  mocking library such as `respx`).
+- **Reason:** Phase 2 prompt §10 (httpx acceptable); Ponytail (reuse the client
+  already pulled in transitively, no extra test dependency).
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D19 — No HTTP retries in Phase 2
+- **Decision:** one bounded timeout, zero retries. `429`/`418` →
+  `PROVIDER_RATE_LIMITED`; `5xx`/timeout/connection error →
+  `MARKET_DATA_UNAVAILABLE`. `Retry-After` is not consulted.
+- **Reason:** Phase 2 prompt §10 makes retry optional and warns against a
+  resilience framework. A retry/backoff policy belongs with the signal-generation
+  reliability work (spec §27), not the raw data layer.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D20 — Range convention: start inclusive, end exclusive
+- **Decision:** `start <= candle.open_time < end`. Both bounds must be
+  timezone-aware; naive input and `start >= end` are rejected
+  (`MARKET_DATA_INVALID`).
+- **Reason:** Phase 2 prompt §13 recommended convention; avoids off-by-one
+  duplication when callers page adjacent windows.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D21 — Oversized ranges are rejected, not truncated
+- **Decision:** a request spanning more than 50,000 candles of the requested
+  timeframe raises `MARKET_DATA_INVALID`. The provider also has an absolute
+  page-count safety cap.
+- **Reason:** Phase 2 prompt §13 (a max-range guard is acceptable; do not
+  silently truncate) and §4 (prevent infinite pagination).
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D22 — Gaps are errors; missing candles are never fabricated
+- **Decision:** analysis-ready history must be contiguous. Any missing expected
+  candle in the requested sequence raises `MARKET_DATA_INVALID`.
+- **Reason:** Phase 2 prompt §8; spec §4.7, §7.3. A signal must not be computed
+  over silently-patched data.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D23 — Decimal internally, string in JSON
+- **Decision:** prices and volumes are `Decimal` in the `Candle` model;
+  serialized to JSON as strings (`PlainSerializer` on `json` mode only).
+- **Reason:** Phase 2 prompt §5 (use `Decimal`, do not convert to float); keeps
+  full precision across the API boundary while leaving in-process values exact.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D24 — `MARKET_DATA_STALE` defined but not raised in Phase 2
+- **Decision:** the `MarketDataStale` error is defined for a shared vocabulary
+  but nothing raises it yet.
+- **Reason:** Phase 2 has no live-freshness reference; staleness enforcement
+  belongs to the signal path (spec §27). Adding an unused, hard-to-test code path
+  now would violate Ponytail.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08

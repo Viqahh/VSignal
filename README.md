@@ -16,19 +16,23 @@ The current implementation task is:
 
 ## Current phase
 
-**Phase 1 — Project Foundation** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)).
+**Phase 2 — Binance Market Data** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phase 1 accepted.
 
-Phase 1 is infrastructure only. It does not implement market-data logic, indicators, signals, risk, ML, LLM analysis, or chart vision.
+Phase 2 adds the authoritative crypto market-data layer only. It does not implement indicators, signals, risk, backtesting, ML, LLM, or chart vision.
 
 ## Repository layout
 
 ```text
-apps/web/            Next.js + TypeScript app (App Router) — placeholder page
-services/engine/     FastAPI service — GET /health only
-docs/                specification + project documentation
-prompts/             per-phase implementation prompts
-reviews/             per-phase review checklists
-.github/workflows/   CI (web lint/typecheck/build, engine ruff + pytest)
+apps/web/                       Next.js + TypeScript app (App Router) — placeholder page
+services/engine/                FastAPI service
+  app/main.py                   app + GET /health
+  app/api/market_data.py        GET /api/v1/market-data/{symbol}/candles
+  app/market_data/              Binance Spot provider, Candle model, parsing, validation, service
+  tests/market_data/            mock-transport + fixture tests
+docs/                           specification + project documentation
+prompts/                        per-phase implementation prompts
+reviews/                        per-phase review checklists
+.github/workflows/              CI (web lint/typecheck/build, engine ruff + pytest)
 ```
 
 ## Getting started
@@ -41,10 +45,12 @@ cd apps/web && pnpm install && pnpm dev
 
 # engine
 cd services/engine && python3.12 -m venv .venv && ./.venv/bin/pip install -e ".[dev]"
-./.venv/bin/uvicorn app.main:app --reload   # GET /health -> {"status":"ok","service":"vsignal-engine"}
+./.venv/bin/uvicorn app.main:app --reload
+# GET /health -> {"status":"ok","service":"vsignal-engine"}
+# GET "/api/v1/market-data/BTCUSDT/candles?timeframe=H1&start=2024-01-01T00:00:00Z&end=2024-01-01T06:00:00Z"
 ```
 
-Requires Node 22 + pnpm 11 and Python 3.12. PostgreSQL is not needed until a later phase.
+Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binance public data (no API key). PostgreSQL is not needed until a later phase.
 
 ## Documentation
 
