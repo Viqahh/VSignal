@@ -1,0 +1,96 @@
+# VSignal Architecture
+
+Technical source of truth: [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md)
+(§5 architecture, §33 repository shape). This document describes what exists today
+and what is planned, and why the repository stays small.
+
+## Current vs planned
+
+| Component | State | Notes |
+|---|---|---|
+| `apps/web` — Next.js + TypeScript (App Router) | CURRENT | Placeholder root page only. No product screens, no signal UI. |
+| `services/engine` — Python 3.12 + FastAPI | CURRENT | `GET /health` only. Pydantic settings hold `DATABASE_URL`. |
+| PostgreSQL | CURRENT (config only) | Connection string is read and validated on demand; nothing connects yet. No tables. |
+| GitHub Actions CI | CURRENT | Web lint/typecheck/build; engine ruff + pytest. |
+| Market-data layer (Binance provider) | PLANNED — Phase 2 | Closed-candle fetch, validation, recorded fixtures. |
+| Feature engine (EMA/RSI/ATR/ADX/structure/volume) | PLANNED — Phase 3 | Deterministic, unit-tested against references. |
+| Signal engine (BUY/SELL/NO_TRADE score) | PLANNED — Phase 4 | Versioned rule-based score. |
+| Risk engine (entry/stop/2R-3R-4R) | PLANNED — Phase 5 | Deterministic, invariant-checked. |
+| Persistence & outcome tracking | PLANNED — Phase 6 | `signals`, `signal_events`, `generation_runs`. |
+| Backtesting | PLANNED — Phase 7 | Next-bar execution, costs, triple barrier. |
+| ML dataset + model + calibration | PLANNED — Phases 11–13 | Logistic + XGBoost first. |
+| LLM explanation / chart vision | PLANNED — Phases 9–10 | Gemini API (`gemini-3.7-flash` where available/appropriate). Explanation, later chart-image interpretation, and an optional research-only zero-shot benchmark. Cannot alter numeric fields; not the predictive model; not a confidence source. OpenAI = possible future alternative only. |
+
+## High-level architecture (target)
+
+```text
+                       USER
+                        |
+                        v
+                +----------------+
+                |  VSignal Web   |   Next.js / TypeScript      [CURRENT: placeholder]
+                +--------+-------+
+                         |  HTTP
+                         v
+                +----------------------+
+                |  VSignal Engine API  |   FastAPI / Python     [CURRENT: /health]
+                +----------+-----------+
+                           |
+        +------------------+------------------+
+        |                  |                  |
+        v                  v                  v
+   Market Data         Feature            Signal          [PLANNED: Phases 2-4]
+    Provider            Engine             Engine
+        |                  |                  |
+        +------------------+------------------+
+                           |
+                           v
+                       Risk Engine                        [PLANNED: Phase 5]
+                           |
+                           v
+                     Signal Validator
+                           |
+              +------------+------------+
+              |                         |
+              v                         v
+         PostgreSQL              LLM Explainer / Vision    [PLANNED: Phases 9-10]
+              |                    Gemini API; never price authority,
+              v                    never the predictive model
+              v
+      Outcome Tracker / Backtester                        [PLANNED: Phases 6-7]
+              |
+              v
+      ML Dataset -> Calibrated Model                      [PLANNED: Phases 11-13]
+```
+
+## Why a small monorepo
+
+The conceptual architecture has many modules, but during research they run as
+**one FastAPI process and one Next.js app in one repository**:
+
+- The modules share code (feature code must be identical between training and
+  inference) and change together; separate services would add deployment and
+  versioning overhead with no current benefit.
+- There is no measured scaling, isolation, or team-boundary requirement that
+  justifies independent deployables.
+- Internal names in the spec (`VSignal Engine`, `VSignal Intelligence`,
+  `VSignal Vision`) are naming, not a service-split instruction.
+
+Modules become independently deployable only if a concrete operational
+requirement appears (spec §5, §17 Phase 17). Directories for future modules are
+created when their phase starts, not before.
+
+## Repository layout
+
+```text
+vsignal/
+├── apps/web/            Next.js + TypeScript app (App Router)
+├── services/engine/     FastAPI service (app/, tests/)
+├── docs/                specification + these documents
+├── prompts/             phase implementation prompts
+├── reviews/             phase review checklists
+└── .github/workflows/   CI
+```
+
+`data/` (raw / processed / fixtures) is added in Phase 2 when there is data to
+store.

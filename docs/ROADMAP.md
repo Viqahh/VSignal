@@ -1,0 +1,45 @@
+# VSignal Roadmap
+
+Phases are defined in [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md)
+§32. This file tracks status only.
+
+Status legend:
+
+- **DONE** — completed and accepted.
+- **ACTIVE** — currently being implemented.
+- **REVIEW_PENDING** — implementation complete, awaiting external review.
+- **LOCKED** — next in line, must not start until the active phase is accepted.
+- **FUTURE** — planned, not scheduled.
+
+| Phase | Objective | Major deliverables | Status |
+|---|---|---|---|
+| 0 — Research & Specification | Freeze scope, architecture, provider, baseline, backtest method | Master spec, frozen MVP scope, provider decision | DONE |
+| 1 — Project Foundation | Minimal reliable project skeleton, infra only | `apps/web` (Next.js/TS), `services/engine` (FastAPI, `/health`), Postgres config, `.env.example`, pytest, web lint/typecheck/build, CI, docs | REVIEW_PENDING |
+| 2 — Binance Market Data | Authoritative candle ingestion | Binance provider, candle schema, symbol/timeframe whitelist, pagination, closed-candle filter, validation, recorded fixtures | LOCKED |
+| 3 — Feature Engine | Deterministic baseline features | EMA/RSI/ATR/ADX, structure, volume, returns; warm-up + NaN/inf handling; reference tests | FUTURE |
+| 4 — Rule-Based Signal Engine | BUY / SELL / NO_TRADE | Versioned score, score breakdown, reason codes, quality filters | FUTURE |
+| 5 — Risk Engine | Deterministic trade levels | Entry policy, structure+ATR stop, 2R/3R/4R targets, RR validation, expiry horizon | FUTURE |
+| 6 — Persistence & Outcome Tracking | Durable signal history | `signals`, `signal_events`, `generation_runs`, retrieval, outcome updates | FUTURE |
+| 7 — Backtesting Engine | Reproducible historical replay | Next-bar execution, configurable costs, triple barrier, ambiguous-candle policy, metrics | FUTURE |
+| 8 — Baseline Evaluation | Honest baseline assessment (no feature work) | Full baseline report, per-symbol/timeframe results, cost sensitivity, drawdown, leakage review | FUTURE |
+| 9 — LLM Explanation | Optional structured explanation (Gemini API) | Gemini `gemini-3.7-flash` where available/appropriate; strict JSON output, numeric fields immutable, timeout/fallback, usage + version logging. Not the predictive model; not a confidence source. | FUTURE |
+| 10 — Chart Vision | Screenshot interpretation (Gemini API) | Image validation, structural extraction, symbol/timeframe mismatch detection, market-data reconciliation | FUTURE |
+| 11 — ML Dataset Pipeline | Training-ready data | Feature matrix, labels, dataset versioning, chronological splits, leakage checks | FUTURE |
+| 12 — Predictive Model | First models | Logistic baseline, XGBoost, out-of-sample comparison vs deterministic strategy | FUTURE |
+| 13 — Probability Calibration | Trustworthy confidence | Calibrated probability, reliability curve, Brier score | FUTURE |
+| 14 — Daily Scanner | Scheduled watchlist scan | Candle-close scheduler, dedup, publication | FUTURE |
+| 15 — Product Frontend | Full VSignal workflows | Analisa Sendiri / Chart / Signal Harian / Riwayat, every number from the backend contract | FUTURE |
+| 16 — Forex & Precious Metals | Second market | Licensed provider, strategy re-evaluation (no threshold reuse) | FUTURE |
+| 17 — Production Hardening | Operational readiness | Auth, rate limits, provider failover, monitoring, deployment, retention, legal review | FUTURE |
+
+## Current status
+
+- Phase 0 — **DONE**
+- Phase 1 — **REVIEW_PENDING** (implementation and local acceptance checks
+  complete; see [`CURRENT_PHASE.md`](../CURRENT_PHASE.md))
+- Phase 2 — **LOCKED**
+- Phase 3+ — **FUTURE**
+
+Phase 1 is not marked DONE here until its acceptance criteria
+(spec §32 Phase 1, [`../prompts/PHASE_1_CLAUDE_PROMPT.md`](../prompts/PHASE_1_CLAUDE_PROMPT.md))
+have passed external review.
