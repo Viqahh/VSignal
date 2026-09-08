@@ -360,3 +360,70 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   §4.2, §4.4, §4.7.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
+
+---
+
+## Phase 5 implementation decisions
+
+### D36 — One frozen risk formula: `risk-v0.1`, locked to the public API
+- **Decision:** exactly one risk config is implemented, as a frozen Pydantic
+  `RiskConfig` singleton (`RISK_V0_1`, `app/risk/config.py`) with `Decimal`
+  multipliers (`0.25` / `1.25` / `3.0` ATR; targets `2/3/4 R`). The public
+  evaluator is `evaluate_risk(signal, features, analysis_candle, entry_price)`
+  with **no `config` parameter** — it always uses `RISK_V0_1`. No risk registry,
+  no env configuration. Any multiplier / target-multiple / hard-rule change
+  requires a new `risk_version`.
+- **Reason:** Phase 5 prompt §4, §24, §36; the same reproducibility hole the
+  Phase 4 lock (D32) closed. Spec §4.5.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D37 — Explicit 0.25 ATR structure buffer, 1.25 ATR minimum, strict 3.0 ATR max
+- **Decision:** BUY `structure_stop = structure_low20 − 0.25·ATR14`;
+  `risk_distance = max(entry − structure_stop, 1.25·ATR14)`; `stop = entry −
+  risk_distance`. SELL is the mirror. `risk_distance > 3.0·ATR14` → `NO_TRADE`
+  (`STOP_TOO_WIDE`); exactly `3.0·ATR14` is allowed. `ATR14 == 0` → `NO_TRADE`
+  (`ATR_TOO_SMALL`); `None` / `NaN` / `±Inf` / negative ATR on a ready row →
+  `RiskInputError`. The distance form and the `stop = min/max(structure_stop,
+  minimum_stop)` price form are proven equivalent in tests.
+- **Reason:** master spec §11.2 (the precise structure-stop convention the
+  earlier `SIGNAL_SPEC` summary omitted); Phase 5 prompt §5, §14–§16.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D38 — `analysis_price` and `entry` are separate; no execution-deviation rule in v0.1
+- **Decision:** `analysis_price = analysis_candle.close` (authoritative closed
+  candle) and `entry` (caller-supplied executable/reference price) are distinct
+  fields, both stored on `RiskDecision`. Phase 5 fetches or infers neither.
+  `entry_price` must be an explicit finite positive `Decimal` — `float` / `int`
+  are rejected (`RiskInputError`), never silently coerced. No execution-deviation
+  threshold (no invented `0.5 ATR` / `1%`); a later `risk_version` may add a
+  versioned policy after empirical evaluation.
+- **Reason:** Phase 5 prompt §7, §12, §22; spec §11.1, §10.3. Phase 7 owns
+  historical execution price + costs; live orchestration owns a fresh quote.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D39 — Exact theoretical Decimal levels; no rounding, no tick-size quantization
+- **Decision:** all stop / R / target arithmetic is `Decimal`; required finite
+  `FeatureRow` floats are converted with `Decimal(str(value))` (not
+  `Decimal(value)`). Phase 5 emits exact theoretical levels and performs no
+  display rounding. Symbol tick-size quantization is deferred to an
+  execution/provider-precision layer with authoritative precision metadata.
+  Output never contains Decimal `NaN` / `Infinity`.
+- **Reason:** Phase 5 prompt §9, §35; spec §4.2. Precision must not be lost or
+  faked at the risk boundary.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
+
+### D40 — Separate `RiskDecision` model; Phase 4 `SignalDecision` untouched
+- **Decision:** Phase 5 returns a new frozen `RiskDecision` carrying both
+  `candidate_direction` (Phase 4) and `direction` (final post-risk), the trade
+  levels and diagnostics, `risk_reasons` (`SIGNAL_NOT_DIRECTIONAL` /
+  `ATR_TOO_SMALL` / `STOP_TOO_WIDE` only), `signal_strength` copied unchanged,
+  and `confidence` typed `None`. It does not mutate or subclass
+  `SignalDecision`, recompute the technical score, or add speculative future
+  reasons (`RR_INVALID`, `SPREAD_TOO_WIDE`, …). No position sizing.
+- **Reason:** Phase 5 prompt §20, §21, §38; spec §4.4, §4.5.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08

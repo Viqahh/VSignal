@@ -17,8 +17,8 @@ Status legend:
 | 1 — Project Foundation | Minimal reliable project skeleton, infra only | `apps/web` (Next.js/TS), `services/engine` (FastAPI, `/health`), Postgres config, `.env.example`, pytest, web lint/typecheck/build, CI, docs | DONE |
 | 2 — Binance Market Data | Authoritative candle ingestion | Binance Spot provider, normalized `Candle` model, symbol/timeframe whitelist, kline pagination, closed-candle filter, OHLC + sequence validation, `GET /api/v1/market-data/{symbol}/candles`, recorded fixtures + mock-transport tests | DONE |
 | 3 — Feature Engine | Deterministic causal features | `app/features/`: EMA20/50/100 (+slopes, distances), Wilder RSI14, TR/ATR14, Wilder ADX14/+DI/-DI, Bollinger 20/2 (pop std), rolling return volatility, causal structure20, volume change / z-score, returns 1/3/12/24h-equivalent; `FeatureRow` (`features-v0.1`), Decimal→float boundary, `None` warm-up, finite guard, prefix-invariance tests; formulas in `docs/FEATURE_SPEC.md` | DONE |
-| 4 — Rule-Based Signal Engine | BUY / SELL / NO_TRADE | `app/signals/`: `evaluate_signal(row) -> SignalDecision` under frozen `trend-baseline-v0.1`; directional score (`-8..+8`), RSI-extreme quality penalty, threshold decision after penalty, deterministic `signal_strength`, `confidence = None`, stable contribution audit trail + machine-readable quality reasons; combined Phase 3+4 prefix invariance; contract in `docs/SIGNAL_SPEC.md` | REVIEW_PENDING |
-| 5 — Risk Engine | Deterministic trade levels | Entry policy, structure+ATR stop, 2R/3R/4R targets, RR validation, expiry horizon | FUTURE |
+| 4 — Rule-Based Signal Engine | BUY / SELL / NO_TRADE | `app/signals/`: `evaluate_signal(row) -> SignalDecision` under frozen `trend-baseline-v0.1`; directional score (`-8..+8`), RSI-extreme quality penalty, threshold decision after penalty, deterministic `signal_strength`, `confidence = None`, stable contribution audit trail + machine-readable quality reasons; combined Phase 3+4 prefix invariance; contract in `docs/SIGNAL_SPEC.md` | DONE |
+| 5 — Risk Engine | Deterministic trade levels | `app/risk/`: `evaluate_risk(signal, features, analysis_candle, entry_price) -> RiskDecision` under frozen `risk-v0.1`; explicit analysis-price vs entry; structure+ATR stop (0.25 ATR buffer, 1.25 ATR minimum), max-stop filter (>3 ATR → `STOP_TOO_WIDE`), `ATR_TOO_SMALL`, exact `R` and 2R/3R/4R targets, BUY/SELL symmetry, all-`Decimal` arithmetic, trade-level invariants, combined Phase 3+4+5 prefix invariance; formulas in `docs/RISK_SPEC.md` | REVIEW_PENDING |
 | 6 — Persistence & Outcome Tracking | Durable signal history | `signals`, `signal_events`, `generation_runs`, retrieval, outcome updates | FUTURE |
 | 7 — Backtesting Engine | Reproducible historical replay | Next-bar execution, configurable costs, triple barrier, ambiguous-candle policy, metrics | FUTURE |
 | 8 — Baseline Evaluation | Honest baseline assessment (no feature work) | Full baseline report, per-symbol/timeframe results, cost sensitivity, drawdown, leakage review | FUTURE |
@@ -38,7 +38,8 @@ Status legend:
 - Phase 1 — **DONE** (accepted; commit `61d6ac0`)
 - Phase 2 — **DONE** (accepted, incl. hardening commit `2ff60e6`)
 - Phase 3 — **DONE** (accepted, incl. numerical hardening `3c96179`)
-- Phase 4 — **REVIEW_PENDING** (implementation and local acceptance checks
+- Phase 4 — **DONE** (accepted, incl. strategy-version lock `41817f3`)
+- Phase 5 — **REVIEW_PENDING** (implementation and local acceptance checks
   complete; see [`CURRENT_PHASE.md`](../CURRENT_PHASE.md))
-- Phase 5 — **LOCKED**
-- Phase 6+ — **FUTURE**
+- Phase 6 — **LOCKED**
+- Phase 7+ — **FUTURE**

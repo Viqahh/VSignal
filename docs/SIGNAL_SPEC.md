@@ -3,14 +3,14 @@
 Canonical signal concepts extracted from
 [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md) §1.2, §10–§14, §25.
 
-**Status (as of Phase 4):**
+**Status (as of Phase 5):**
 
 | Area | State |
 |---|---|
-| Deterministic directional score, `BUY` / `SELL` / `NO_TRADE`, `signal_strength`, audit contributions | **IMPLEMENTED** — `services/engine/app/signals/`, `evaluate_signal(row) -> SignalDecision` |
-| Entry, Stop Loss, TP1/TP2/TP3, R, risk/reward, execution/risk filters | **Phase 5** — not implemented; not present on the Phase 4 model |
+| Deterministic directional score, `BUY` / `SELL` / `NO_TRADE`, `signal_strength`, audit contributions | **IMPLEMENTED** (Phase 4) — `services/engine/app/signals/`, `evaluate_signal(row) -> SignalDecision` |
+| Entry / Stop Loss / R / TP1–TP3 (2R/3R/4R) calculations and the ATR / max-stop risk filters | **IMPLEMENTED** (Phase 5) — `services/engine/app/risk/`, `evaluate_risk(signal, features, analysis_candle, entry_price) -> RiskDecision`; formulas in [`RISK_SPEC.md`](RISK_SPEC.md). Kept on the separate `RiskDecision` model; the Phase 4 `SignalDecision` is unchanged. |
 | Signal persistence, lifecycle statuses, immutable events, outcome tracking | **Phase 6** — not implemented |
-| Backtest outcomes | **Phase 7** — not implemented |
+| Historical execution price, slippage, spread, fees | **Phase 7** — not implemented |
 | Calibrated `confidence` (a real probability) | **Phase 13** — `confidence` is always `None` until then |
 
 The signal engine is a pure internal Python API. It consumes one Phase 3
@@ -152,23 +152,33 @@ error: it returns the explicit non-ready `NO_TRADE`.
 Threshold values are research defaults; changing them requires a new
 `strategy_version`.
 
-## Trade levels (deterministic, Phase 5)
+## Trade levels — `risk-v0.1` (implemented Phase 5)
 
-- **entry** — backtest: next candle open + configured slippage; live: a fresh
-  provider price obtained after signal generation. Both the analysis reference
-  price and the executable price are stored.
-- **stop** — structure + ATR:
-  `risk = max(1.25 * ATR14, entry - structure_stop)`, `stop = entry - risk`
-  for BUY (symmetric for SELL). If the required stop exceeds `3.0 * ATR14`
-  (configurable) → `NO_TRADE`.
-- **R** — `R = abs(entry - stop)`.
-- **TP1 / TP2 / TP3** — `entry ± 2R / 3R / 4R` (`+` for BUY, `−` for SELL).
-- **2R / 3R / 4R** — the reward-to-risk multiples of TP1 / TP2 / TP3.
+Full formula contract: [`RISK_SPEC.md`](RISK_SPEC.md). Summary:
 
-Invariants (must be validated):
+- **analysis_price vs entry** — `analysis_price = analysis_candle.close` (the
+  closed candle the decision came from); `entry` is supplied explicitly by the
+  caller. Phase 5 does not fetch or infer either; both are stored. There is no
+  execution-deviation threshold in v0.1.
+- **structure stop** — BUY: `structure_stop = structure_low20 - 0.25 * ATR14`;
+  SELL: `structure_stop = structure_high20 + 0.25 * ATR14`. (The **0.25 ATR
+  buffer** is explicit — earlier summaries here omitted it.)
+- **stop** — BUY: `risk_distance = max(entry - structure_stop, 1.25 * ATR14)`,
+  `stop = entry - risk_distance`. SELL is the mirror. If
+  `risk_distance > 3.0 * ATR14` → `NO_TRADE` (`STOP_TOO_WIDE`); exactly
+  `3.0 * ATR14` is allowed. `ATR14 == 0` → `NO_TRADE` (`ATR_TOO_SMALL`).
+- **R** — `R = abs(entry - stop)` = `risk_distance`.
+- **TP1 / TP2 / TP3** — `entry ± 2R / 3R / 4R` (`+` for BUY, `−` for SELL), each
+  carrying its `rr` multiple (2 / 3 / 4).
+- All arithmetic is `Decimal`; feature floats are converted with
+  `Decimal(str(value))`; levels are exact and unrounded (no tick-size
+  quantization in Phase 5).
+
+Invariants (validated in code; violation → `RiskCalculationError`):
 
 - BUY: `stop < entry < TP1 < TP2 < TP3`
 - SELL: `TP3 < TP2 < TP1 < entry < stop`
+- `abs(TPk - entry) == R * rr_k`
 
 Numeric precision follows the symbol's precision rules, not arbitrary rounding.
 

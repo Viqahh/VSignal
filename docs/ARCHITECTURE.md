@@ -15,7 +15,7 @@ and what is planned, and why the repository stays small.
 | Market-data layer — `app/market_data/` (Binance Spot provider) | CURRENT — Phase 2 | Public `GET /api/v3/klines` only, no API key. Normalized `Candle` (Decimal + UTC), symbol/timeframe whitelist, chronological pagination, closed-candle filter, OHLC + sequence/gap validation, bounded HTTP with no retries. |
 | Feature engine — `app/features/` | CURRENT — Phase 3 | Pure `calculate_features(candles) -> list[FeatureRow]`. EMA/RSI/ATR/ADX/Bollinger/structure/volume/returns, all causal (no lookahead), `features-v0.1`. Single Decimal→float boundary; `None` warm-up; finite-value guard. No signal logic, no network, no persistence. Formulas: `docs/FEATURE_SPEC.md`. |
 | Signal engine — `app/signals/` | CURRENT — Phase 4 | Pure `evaluate_signal(row) -> SignalDecision` under frozen `trend-baseline-v0.1`. Directional score `-8..+8`, RSI-extreme quality penalty, threshold decision after penalty, deterministic `signal_strength`, `confidence = None`, stable contribution audit trail. No Entry/SL/TP/risk, no persistence, no network, no HTTP endpoint. Contract: `docs/SIGNAL_SPEC.md`. |
-| Risk engine (entry/stop/2R-3R-4R) | PLANNED — Phase 5 | Deterministic, invariant-checked. |
+| Risk engine — `app/risk/` | CURRENT — Phase 5 | Pure `evaluate_risk(signal, features, analysis_candle, entry_price) -> RiskDecision` under frozen `risk-v0.1`. Explicit analysis-price vs entry; structure+ATR stop (0.25 ATR buffer, 1.25 ATR minimum), `>3 ATR` → `STOP_TOO_WIDE`, `ATR==0` → `ATR_TOO_SMALL`; exact `R` and 2R/3R/4R targets; all `Decimal`. No execution quote, slippage/spread/fees, position sizing, persistence, network, or HTTP endpoint. Contract: `docs/RISK_SPEC.md`. |
 | Persistence & outcome tracking | PLANNED — Phase 6 | `signals`, `signal_events`, `generation_runs`. |
 | Backtesting | PLANNED — Phase 7 | Next-bar execution, costs, triple barrier. |
 | ML dataset + model + calibration | PLANNED — Phases 11–13 | Logistic + XGBoost first. |
@@ -40,13 +40,13 @@ and what is planned, and why the repository stays small.
         |                  |                  |
         v                  v                  v
    Market Data         Feature            Signal    [CURRENT: Market Data (P2),
-    Provider            Engine             Engine       Feature (P3), Signal (P4)]
-    (Binance Spot)    (features-v0.1)  (trend-baseline-v0.1)
+    Provider            Engine             Engine       Feature (P3), Signal (P4),
+    (Binance Spot)    (features-v0.1)  (trend-baseline-v0.1)      Risk (P5)]
         |                  |                  |
         +------------------+------------------+
                            |
                            v
-                       Risk Engine                        [PLANNED: Phase 5]
+                     Risk Engine (risk-v0.1)              [CURRENT: Phase 5]
                            |
                            v
                      Signal Validator
@@ -92,9 +92,10 @@ vsignal/
 │   │   ├── market_data/         Binance provider, Candle model, parsing, validation, service
 │   │   ├── features/            pure feature engine: models, indicators, engine (features-v0.1)
 │   │   ├── signals/             pure signal engine: models, strategy, engine (trend-baseline-v0.1)
+│   │   ├── risk/                pure risk engine: models, config, engine (risk-v0.1)
 │   │   ├── config.py            Pydantic settings
 │   │   └── main.py              app + /health
-│   └── tests/{market_data,features,signals}/   deterministic unit + reference tests (no network)
+│   └── tests/{market_data,features,signals,risk}/   deterministic unit + reference tests (no network)
 ├── docs/                        specification + these documents
 ├── prompts/                     phase implementation prompts
 ├── reviews/                     phase review checklists

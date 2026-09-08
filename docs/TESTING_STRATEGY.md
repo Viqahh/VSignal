@@ -41,16 +41,27 @@ what is tested now and what is planned.
 | Engine — NO_TRADE classes & symmetry | `FEATURES_NOT_READY` vs `SCORE_BELOW_BUY_SELL_THRESHOLD` (+ `RSI_EXTREME_REDUCED_CANDIDATE` when the penalty suppressed a raw candidate); paired long/short symmetry for every symmetric rule and the BUY/SELL threshold | `tests/signals/test_no_trade.py`, `test_symmetry.py` |
 | Engine — strategy config | frozen `trend-baseline-v0.1` defaults; config immutable; §43 ordering invariants reject bad configs | `tests/signals/test_strategy_config.py` |
 | Engine — signal integration & causality | Binance rows → Phase 2 → Phase 3 `FeatureRow` → `evaluate_signal`; aligned versions/`open_time`, valid direction, score/strength ranges, `confidence None`, deterministic repeat; **combined Phase 3 + Phase 4 prefix invariance** (row `N-1` decision identical for prefix `N` vs `N+K`) | `tests/signals/test_integration.py` |
+| Engine — risk BUY / SELL math | hand-computed Decimal cases: ATR-minimum-dominated and structure-dominated; `structure_stop`, `minimum_stop`, `risk_distance`, `stop`, TP1/2/3, `rr` 2/3/4; distance form (`stop = entry ∓ risk_distance`) equals price form (`min`/`max` of the two stops); BUY↔SELL symmetry for mirrored inputs | `tests/risk/test_buy_math.py`, `test_sell_math.py` |
+| Engine — structure buffer | BUY `structure_stop == structure_low20 − 0.25·ATR`; SELL `+ 0.25·ATR`; `min_stop_atr == 1.25` | `tests/risk/test_structure_buffer.py` |
+| Engine — maximum-stop filter | `risk_distance < 3·ATR` accepted; `== 3·ATR` accepted (targets emitted); `> 3·ATR` → `NO_TRADE` / `STOP_TOO_WIDE` with diagnostics kept and no targets; BUY + SELL | `tests/risk/test_max_stop.py` |
+| Engine — ATR validity | `ATR == 0` → `NO_TRADE` / `ATR_TOO_SMALL`; negative ATR → `RiskInputError`; `None` / `NaN` / `±Inf` ATR on a ready row → `RiskInputError` | `tests/risk/test_atr.py` |
+| Engine — entry boundary | positive `Decimal` accepted; zero / negative → `RiskInputError`; `Decimal` `NaN` / `Infinity` → `RiskInputError`; `float` / `int` / `str` / `bool` → `RiskInputError` (Decimal only) | `tests/risk/test_entry.py` |
+| Engine — alignment / versioning | fully aligned accepted; signal/feature symbol mismatch, signal/candle timeframe mismatch, `open_time` mismatch, unclosed analysis candle, unsupported `feature_version` / `strategy_version`, non-canonical lowercase / unsupported symbol & timeframe → `RiskInputError` | `tests/risk/test_alignment.py` |
+| Engine — upstream NO_TRADE passthrough | `candidate_direction = direction = NO_TRADE`, `SIGNAL_NOT_DIRECTIONAL`, no `entry` / `stop` / `R` / targets, `confidence None`; not forced into a plan for weak / non-ready signals; Phase 4 `SignalDecision` not mutated | `tests/risk/test_no_trade.py` |
+| Engine — target invariants & precision | accepted BUY / SELL ordering, `abs(TPk − entry) == R·rr_k`, `R == abs(entry − stop) == risk_distance`, all finite `Decimal`; small-price case proving `Decimal(str(atr_float))` (not `Decimal(atr_float)`); no Decimal `NaN` / `Inf` emitted | `tests/risk/test_targets.py`, `test_precision.py` |
+| Engine — risk version lock | `risk_version == "risk-v0.1"`; public `evaluate_risk` has no `config` parameter (positional / keyword injection → `TypeError`); frozen `risk-v0.1` constants match docs; `RiskConfig` immutable; monkeypatching the module config changes output (proves the production path reads it) | `tests/risk/test_version_lock.py` |
+| Engine — risk integration & causality | Binance rows → Phase 2 → Phase 3 → Phase 4 → `evaluate_risk` with a fixed `Decimal` entry; aligned versions / `open_time` / `analysis_price`, `candidate_direction == signal.direction`, valid direction, `confidence None`, deterministic repeat; **combined Phase 3 + 4 + 5 prefix invariance** | `tests/risk/test_integration.py` |
 | Web — lint | `pnpm lint` (eslint-config-next) passes | CI + local |
 | Web — typecheck | `pnpm typecheck` (`tsc --noEmit`) passes | CI + local |
 | Web — build | `pnpm build` (`next build`) succeeds | CI + local |
 
 Runner: `pytest` for the engine (config in `services/engine/pyproject.toml`);
-**372 tests** (210 through the Phase 3 hardening patch, +162 for the Phase 4
-signal engine). HTTP is faked with `httpx.MockTransport`; feature and signal
-tests use small deterministic synthetic-candle / controlled-`FeatureRow`
-factories, and all reference times are fixed, so the suite is deterministic and
-**never calls Binance**. A live smoke check against `api.binance.com` is run
+**437 tests** (378 through the Phase 4 strategy-version lock, +59 for the
+Phase 5 risk engine). HTTP is faked with `httpx.MockTransport`; feature, signal,
+and risk tests use small deterministic synthetic-candle / controlled-`FeatureRow`
+/ aligned-input factories, and all reference times are fixed, so the suite is
+deterministic and **never calls Binance**. A live smoke check against
+`api.binance.com` is run
 manually and is not a CI dependency.
 There is no web test runner yet — the web app is a placeholder page, so lint,
 typecheck, and build are the meaningful checks.
@@ -59,15 +70,11 @@ typecheck, and build are the meaningful checks.
 
 Marked planned — not implemented.
 
-- **Unit tests** — score rules; SL/TP calculations; RR validation; expiration;
-  outcome classification; ambiguous-bar policy. (Phases 4–5) — candle validation
-  and provider fixture tests are done (Phase 2); indicator/feature reference
-  tests are done (Phase 3).
-- **Signal tests** — deterministic fixtures; symmetric BUY/SELL; no forced trade;
-  data-quality failure yields no signal. (Phase 4)
-- **Risk calculation tests** — every numeric invariant
-  (`SL < entry < TP1 < TP2 < TP3` for BUY, symmetric for SELL; max-stop rule).
-  (Phase 5)
+- **Outcome / lifecycle tests** — expiration, outcome classification,
+  ambiguous-bar policy. (Phases 6–7). Candle validation and provider fixture
+  tests are done (Phase 2); indicator/feature reference tests are done
+  (Phase 3); score-rule tests are done (Phase 4); SL/TP and R-multiple invariant
+  tests are done (Phase 5).
 - **Persistence / integration tests** — FastAPI routes, PostgreSQL signal
   persistence, lifecycle, duplicate-event safety. (Phase 6)
 - **Backtest regression tests** — a small frozen dataset: same strategy version +

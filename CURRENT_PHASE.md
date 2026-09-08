@@ -1,12 +1,12 @@
 # Current Phase
 
-**Phase 4 — Rule-Based Signal Engine**
+**Phase 5 — Deterministic Risk / Trade-Level Engine**
 
 Primary implementation prompt:
 
-- `prompts/PHASE_4_CLAUDE_PROMPT.md`
+- `prompts/PHASE_5_CLAUDE_PROMPT.md`
 
-Strategy contract: `docs/SIGNAL_SPEC.md` (`trend-baseline-v0.1`)
+Formula contract: `docs/RISK_SPEC.md` (`risk-v0.1`)
 
 ## Status
 
@@ -14,20 +14,23 @@ Strategy contract: `docs/SIGNAL_SPEC.md` (`trend-baseline-v0.1`)
 - Phase 1 — DONE (accepted; commit `61d6ac0`)
 - Phase 2 — DONE (accepted, incl. hardening `2ff60e6`)
 - Phase 3 — DONE (accepted, incl. numerical hardening `3c96179`)
-- Phase 4 — implementation complete, **REVIEW_PENDING**
-- Phase 5 — LOCKED
+- Phase 4 — DONE (accepted, incl. strategy-version lock `41817f3`)
+- Phase 5 — implementation complete, **REVIEW_PENDING**
+- Phase 6 — LOCKED
 
-Phase 4 acceptance checks pass locally:
+Phase 5 acceptance checks pass locally:
 
 - `ruff check .` — PASS
-- `pytest -q` — PASS (372 engine tests; 162 new for the signal engine; CI
-  makes no Binance calls, needs no keys/database)
-- `python -c "from app.signals.engine import evaluate_signal"` — PASS
-- deterministic smoke: strong bull → BUY/+8/+8/100, strong bear → SELL/-8/-8/100,
-  weak → NO_TRADE, RSI-suppressed candidate → NO_TRADE/+4 raw/+3 technical
-- combined Phase 3 + Phase 4 prefix-invariance test passes
-- no Phase 5+ functionality (no Entry/SL/TP, risk, persistence, backtesting, ML,
+- `pytest -q` — PASS (437 engine tests; 59 new for the risk engine; CI makes no
+  Binance calls, needs no keys/database)
+- `python -c "from app.risk.engine import evaluate_risk"` — PASS
+- deterministic smoke: BUY ATR-min dominated (R=5, TP 110/115/120), BUY
+  structure dominated (R=11), SELL ATR-min dominated (R=5), exact 3 ATR boundary
+  accepted, `STOP_TOO_WIDE` rejection with no targets
+- combined Phase 3 + Phase 4 + Phase 5 prefix-invariance test passes
+- no Phase 6+ functionality (no persistence, DB tables, lifecycle events,
+  outcome tracking, backtesting, slippage/spread/fees, position sizing, ML,
   Gemini); no public HTTP endpoint added
 
-Phase 5 (Risk Engine) remains **locked** until Phase 4 is reviewed and accepted.
-Do not begin Phase 5 before then.
+Phase 6 (Persistence & Outcome Tracking) remains **locked** until Phase 5 is
+reviewed and accepted. Do not begin Phase 6 before then.

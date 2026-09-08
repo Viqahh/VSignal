@@ -16,9 +16,9 @@ The current implementation task is:
 
 ## Current phase
 
-**Phase 4 — Rule-Based Signal Engine** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–3 accepted.
+**Phase 5 — Deterministic Risk / Trade-Level Engine** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–4 accepted.
 
-Phase 4 turns one ready `FeatureRow` into a deterministic `BUY` / `SELL` / `NO_TRADE` decision under the frozen `trend-baseline-v0.1` strategy — an auditable research benchmark, not the predictive model. It does **not** implement Entry/SL/TP, risk, persistence, backtesting, ML, LLM, or chart vision, and adds no HTTP endpoint.
+Phase 5 turns a `BUY` / `SELL` candidate (plus its aligned `FeatureRow`, closed analysis `Candle`, and an explicit `Decimal` entry) into a deterministic trade plan under the frozen `risk-v0.1` config: structure + ATR stop, `R`, and TP1/TP2/TP3 at 2R/3R/4R — or an explicit risk `NO_TRADE` (`STOP_TOO_WIDE` / `ATR_TOO_SMALL`). It does **not** fetch execution quotes, model slippage/spread/fees, size positions, persist, backtest, or add an HTTP endpoint.
 
 ## Repository layout
 
@@ -30,7 +30,8 @@ services/engine/                FastAPI service
   app/market_data/              Binance Spot provider, Candle model, parsing, validation, service
   app/features/                 pure feature engine: calculate_features() -> list[FeatureRow]
   app/signals/                  pure signal engine: evaluate_signal(row) -> SignalDecision
-  tests/{market_data,features,signals}/   deterministic unit + reference tests (no network)
+  app/risk/                     pure risk engine: evaluate_risk(...) -> RiskDecision
+  tests/{market_data,features,signals,risk}/   deterministic unit + reference tests (no network)
 docs/                           specification + project documentation
 prompts/                        per-phase implementation prompts
 reviews/                        per-phase review checklists
@@ -66,7 +67,8 @@ Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binanc
 - [`docs/SECURITY.md`](docs/SECURITY.md) — security rules
 - [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) — market-data provider strategy
 - [`docs/FEATURE_SPEC.md`](docs/FEATURE_SPEC.md) — feature-engine formula contract (`features-v0.1`)
-- [`docs/SIGNAL_SPEC.md`](docs/SIGNAL_SPEC.md) — signal-engine contract (`trend-baseline-v0.1`); Phase 5+ items marked planned
+- [`docs/SIGNAL_SPEC.md`](docs/SIGNAL_SPEC.md) — signal-engine contract (`trend-baseline-v0.1`)
+- [`docs/RISK_SPEC.md`](docs/RISK_SPEC.md) — risk-engine formula contract (`risk-v0.1`)
 - [`docs/BACKTEST_METHOD.md`](docs/BACKTEST_METHOD.md) — backtest methodology (not yet implemented)
 
 ## Intended implementation workflow
