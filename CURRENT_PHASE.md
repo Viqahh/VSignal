@@ -21,12 +21,15 @@ Formula contract: `docs/RISK_SPEC.md` (`risk-v0.1`)
 Phase 5 acceptance checks pass locally:
 
 - `ruff check .` — PASS
-- `pytest -q` — PASS (437 engine tests; 59 new for the risk engine; CI makes no
-  Binance calls, needs no keys/database)
+- `pytest -q` — PASS (452 engine tests; 74 for the risk engine incl. the
+  expiry-horizon patch; CI makes no Binance calls, needs no keys/database)
 - `python -c "from app.risk.engine import evaluate_risk"` — PASS
 - deterministic smoke: BUY ATR-min dominated (R=5, TP 110/115/120), BUY
   structure dominated (R=11), SELL ATR-min dominated (R=5), exact 3 ATR boundary
   accepted, `STOP_TOO_WIDE` rejection with no targets
+- expiry horizon: M15→SCALPING/12/+3h, H1→DAY_TRADE/12/+12h, H4→SWING/30/+5d
+  from `analysis_candle.close_time`; every `NO_TRADE` → `horizon_bars` /
+  `expires_at` `None`
 - combined Phase 3 + Phase 4 + Phase 5 prefix-invariance test passes
 - no Phase 6+ functionality (no persistence, DB tables, lifecycle events,
   outcome tracking, backtesting, slippage/spread/fees, position sizing, ML,

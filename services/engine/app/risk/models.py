@@ -38,6 +38,10 @@ class RiskDecision(BaseModel):
     timeframe: str
     analysis_open_time: datetime
 
+    #: Canonical trading style for the timeframe (SCALPING / DAY_TRADE / SWING),
+    #: always present, derived only from `timeframe`.
+    style: str
+
     #: Phase 4 direction (unchanged).
     candidate_direction: Direction
     #: Final direction after risk filters.
@@ -55,6 +59,11 @@ class RiskDecision(BaseModel):
     stop: Decimal | None
 
     targets: tuple[Target, ...]
+
+    #: Time-barrier metadata (accepted plan only; `None` for every NO_TRADE).
+    #: `expires_at = analysis_candle.close_time + horizon_bars * timeframe_duration`.
+    horizon_bars: int | None
+    expires_at: datetime | None
 
     #: Copied unchanged from Phase 4; never a probability. `confidence` stays None.
     signal_strength: int | None

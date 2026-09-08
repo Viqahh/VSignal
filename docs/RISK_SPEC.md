@@ -150,6 +150,32 @@ Each target is `{level: 1|2|3, price: Decimal, rr: 2|3|4}`, ordered by level.
 - `abs(TPk.price - entry) == R * TPk.rr` for every target
 - `R == risk_distance`, `R > 0`, `R <= 3 * ATR14`
 
+## Expiry horizon (accepted plan)
+
+Frozen MVP holding horizons, part of `risk-v0.1` (a change requires a new
+`risk_version`; no runtime configuration). `style` is derived **only** from the
+canonical timeframe, so they can never disagree; durations use the canonical
+`TIMEFRAME_SECONDS` mapping.
+
+| timeframe | `style` | `horizon_bars` | duration |
+|---|---|---|---|
+| `M15` | `SCALPING` | 12 | 3 hours |
+| `H1` | `DAY_TRADE` | 12 | 12 hours |
+| `H4` | `SWING` | 30 | 5 days |
+
+```
+expires_at = analysis_candle.close_time + horizon_bars * timeframe_duration
+```
+
+Timezone-aware UTC arithmetic. Computed from `close_time`, **not** `open_time`;
+no wall clock; no future-candle lookup. This is **time-barrier metadata only** —
+Phase 7 will decide whether TP / SL / expiry occurred first.
+
+- Accepted BUY/SELL: `style` set, `horizon_bars` set, `expires_at` set.
+- Every final `NO_TRADE` (`SIGNAL_NOT_DIRECTIONAL` / `ATR_TOO_SMALL` /
+  `STOP_TOO_WIDE`): `style` still set (from the timeframe), `horizon_bars = None`,
+  `expires_at = None`.
+
 ## Risk NO_TRADE reasons (stable set)
 
 | Reason | When |
@@ -166,12 +192,14 @@ multiples of a valid plan.
 ## `RiskDecision` fields
 
 `risk_version`, `strategy_version`, `feature_version`; `symbol`, `timeframe`,
-`analysis_open_time`; `candidate_direction` (Phase 4 direction),
-`direction` (final post-risk direction); `analysis_price`, `entry`; `atr14`,
-`structure_reference`, `structure_stop`, `minimum_stop`, `risk_distance`,
-`max_allowed_risk_distance`, `stop`; `targets` (tuple of `Target`);
-`signal_strength` (copied unchanged from Phase 4), `confidence` (typed `None`);
-`risk_reasons` (tuple of the codes above, empty for an accepted plan).
+`analysis_open_time`; `style` (always set, from the timeframe);
+`candidate_direction` (Phase 4 direction), `direction` (final post-risk
+direction); `analysis_price`, `entry`; `atr14`, `structure_reference`,
+`structure_stop`, `minimum_stop`, `risk_distance`, `max_allowed_risk_distance`,
+`stop`; `targets` (tuple of `Target`); `horizon_bars` / `expires_at`
+(accepted plan only, else `None`); `signal_strength` (copied unchanged from
+Phase 4), `confidence` (typed `None`); `risk_reasons` (tuple of the codes above,
+empty for an accepted plan).
 
 The model is frozen. Phase 5 does not recompute the Phase 4 technical score and
 never calls `signal_strength` a probability or confidence.

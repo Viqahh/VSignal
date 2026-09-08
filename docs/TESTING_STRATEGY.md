@@ -50,14 +50,16 @@ what is tested now and what is planned.
 | Engine — upstream NO_TRADE passthrough | `candidate_direction = direction = NO_TRADE`, `SIGNAL_NOT_DIRECTIONAL`, no `entry` / `stop` / `R` / targets, `confidence None`; not forced into a plan for weak / non-ready signals; Phase 4 `SignalDecision` not mutated | `tests/risk/test_no_trade.py` |
 | Engine — target invariants & precision | accepted BUY / SELL ordering, `abs(TPk − entry) == R·rr_k`, `R == abs(entry − stop) == risk_distance`, all finite `Decimal`; small-price case proving `Decimal(str(atr_float))` (not `Decimal(atr_float)`); no Decimal `NaN` / `Inf` emitted | `tests/risk/test_targets.py`, `test_precision.py` |
 | Engine — risk version lock | `risk_version == "risk-v0.1"`; public `evaluate_risk` has no `config` parameter (positional / keyword injection → `TypeError`); frozen `risk-v0.1` constants match docs; `RiskConfig` immutable; monkeypatching the module config changes output (proves the production path reads it) | `tests/risk/test_version_lock.py` |
-| Engine — risk integration & causality | Binance rows → Phase 2 → Phase 3 → Phase 4 → `evaluate_risk` with a fixed `Decimal` entry; aligned versions / `open_time` / `analysis_price`, `candidate_direction == signal.direction`, valid direction, `confidence None`, deterministic repeat; **combined Phase 3 + 4 + 5 prefix invariance** | `tests/risk/test_integration.py` |
+| Engine — risk expiry horizon | frozen `M15→SCALPING/12`, `H1→DAY_TRADE/12`, `H4→SWING/30`; accepted BUY & SELL get exact `style` / `horizon_bars` / `expires_at == close_time + 3h/12h/5d`; every `NO_TRADE` (`SIGNAL_NOT_DIRECTIONAL` / `ATR_TOO_SMALL` / `STOP_TOO_WIDE`) keeps `style` but `horizon_bars = expires_at = None`; `style` derived from the timeframe, not the caller; deterministic; stop/R/TP math unchanged | `tests/risk/test_expiry.py` |
+| Engine — risk integration & causality | Binance rows → Phase 2 → Phase 3 → Phase 4 → `evaluate_risk` with a fixed `Decimal` entry; aligned versions / `open_time` / `analysis_price`, `candidate_direction == signal.direction`, valid direction, `confidence None`, deterministic repeat; **combined Phase 3 + 4 + 5 prefix invariance** (now also covers `style` / `horizon_bars` / `expires_at`) | `tests/risk/test_integration.py` |
 | Web — lint | `pnpm lint` (eslint-config-next) passes | CI + local |
 | Web — typecheck | `pnpm typecheck` (`tsc --noEmit`) passes | CI + local |
 | Web — build | `pnpm build` (`next build`) succeeds | CI + local |
 
 Runner: `pytest` for the engine (config in `services/engine/pyproject.toml`);
-**437 tests** (378 through the Phase 4 strategy-version lock, +59 for the
-Phase 5 risk engine). HTTP is faked with `httpx.MockTransport`; feature, signal,
+**452 tests** (378 through the Phase 4 strategy-version lock, +74 for the
+Phase 5 risk engine incl. the expiry-horizon patch). HTTP is faked with
+`httpx.MockTransport`; feature, signal,
 and risk tests use small deterministic synthetic-candle / controlled-`FeatureRow`
 / aligned-input factories, and all reference times are fixed, so the suite is
 deterministic and **never calls Binance**. A live smoke check against

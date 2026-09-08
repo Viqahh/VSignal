@@ -170,6 +170,11 @@ Full formula contract: [`RISK_SPEC.md`](RISK_SPEC.md). Summary:
 - **R** — `R = abs(entry - stop)` = `risk_distance`.
 - **TP1 / TP2 / TP3** — `entry ± 2R / 3R / 4R` (`+` for BUY, `−` for SELL), each
   carrying its `rr` multiple (2 / 3 / 4).
+- **expiry horizon** — for an accepted plan: `style` (`SCALPING` M15 /
+  `DAY_TRADE` H1 / `SWING` H4, from the timeframe), `horizon_bars` (12 / 12 /
+  30), and `expires_at = analysis_candle.close_time + horizon_bars *
+  timeframe_duration` (→ `+3h` / `+12h` / `+5d`). Time-barrier metadata only;
+  every `NO_TRADE` keeps `style` but has `horizon_bars = expires_at = None`.
 - All arithmetic is `Decimal`; feature floats are converted with
   `Decimal(str(value))`; levels are exact and unrounded (no tick-size
   quantization in Phase 5).

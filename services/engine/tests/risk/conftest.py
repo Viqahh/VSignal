@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from app.features.models import FeatureRow
 from app.market_data.models import Candle
+from app.market_data.symbols import TIMEFRAME_SECONDS
 from app.signals.models import Direction, SignalDecision
 
 OPEN_TIME = datetime(2024, 6, 1, tzinfo=UTC)
@@ -32,11 +33,14 @@ def make_candle(
     close_dec = close if isinstance(close, Decimal) else Decimal(close)
     high = max(close_dec, Decimal("100")) * Decimal("1.01")
     low = min(close_dec, Decimal("100")) * Decimal("0.99")
+    # canonical timeframes get an exact interval; non-canonical values are only
+    # used to build deliberately-invalid inputs that evaluate_risk must reject.
+    interval = timedelta(seconds=TIMEFRAME_SECONDS.get(timeframe, 3600))
     return Candle(
         symbol=symbol,
         timeframe=timeframe,
         open_time=open_time,
-        close_time=open_time + timedelta(hours=1) - timedelta(milliseconds=1),
+        close_time=open_time + interval - timedelta(milliseconds=1),
         open=Decimal("100"),
         high=high,
         low=low,

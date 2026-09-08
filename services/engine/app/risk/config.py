@@ -16,6 +16,23 @@ RISK_VERSION = "risk-v0.1"
 EXPECTED_STRATEGY_VERSION = "trend-baseline-v0.1"
 EXPECTED_FEATURE_VERSION = "features-v0.1"
 
+# Frozen MVP holding horizons (part of risk-v0.1; a change needs a new
+# risk_version). Style is derived only from the canonical timeframe so the two
+# can never disagree; durations use the canonical TIMEFRAME_SECONDS mapping.
+#   M15 / SCALPING  -> 12 bars = 3 hours
+#   H1  / DAY_TRADE -> 12 bars = 12 hours
+#   H4  / SWING     -> 30 bars = 5 days
+TIMEFRAME_STYLE: dict[str, str] = {
+    "M15": "SCALPING",
+    "H1": "DAY_TRADE",
+    "H4": "SWING",
+}
+TIMEFRAME_HORIZON_BARS: dict[str, int] = {
+    "M15": 12,
+    "H1": 12,
+    "H4": 30,
+}
+
 
 class RiskConfig(BaseModel):
     model_config = {"frozen": True}

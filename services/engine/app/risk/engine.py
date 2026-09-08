@@ -9,13 +9,14 @@ arithmetic is ``Decimal``. Formulas are frozen by ``docs/RISK_SPEC.md``
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from decimal import Decimal
 from math import isfinite
 
 from app.features.models import FeatureRow
 from app.market_data.errors import MarketDataError
 from app.market_data.models import Candle
-from app.market_data.symbols import validate_symbol, validate_timeframe
+from app.market_data.symbols import TIMEFRAME_SECONDS, validate_symbol, validate_timeframe
 from app.signals.models import Direction, SignalDecision
 
 from .config import (
@@ -23,6 +24,8 @@ from .config import (
     EXPECTED_STRATEGY_VERSION,
     RISK_V0_1,
     RISK_VERSION,
+    TIMEFRAME_HORIZON_BARS,
+    TIMEFRAME_STYLE,
     RiskConfig,
 )
 from .errors import RiskCalculationError, RiskInputError
@@ -51,6 +54,7 @@ def evaluate_risk(
         symbol=signal.symbol,
         timeframe=signal.timeframe,
         analysis_open_time=signal.analysis_open_time,
+        style=TIMEFRAME_STYLE[signal.timeframe],  # canonical timeframe -> style
         candidate_direction=signal.direction,
         analysis_price=analysis_candle.close,
         signal_strength=signal.signal_strength,
@@ -100,6 +104,8 @@ def evaluate_risk(
     targets = _targets(signal.direction, entry_price, r, config)
     _check_invariants(signal.direction, entry_price, plan["stop"], targets, r)
 
+    horizon_bars, expires_at = _expiry(signal.timeframe, analysis_candle.close_time)
+
     return RiskDecision(
         **base,
         direction=signal.direction,
@@ -112,6 +118,8 @@ def evaluate_risk(
         max_allowed_risk_distance=max_allowed,
         stop=plan["stop"],
         targets=targets,
+        horizon_bars=horizon_bars,
+        expires_at=expires_at,
         risk_reasons=(),
     )
 
@@ -235,6 +243,16 @@ def _targets(
     return tuple(out)
 
 
+def _expiry(timeframe: str, close_time: datetime) -> tuple[int, datetime]:
+    """Time-barrier metadata for an accepted plan (part of ``risk-v0.1``):
+    ``expires_at = analysis_candle.close_time + horizon_bars * timeframe_duration``.
+    No wall clock, no future-candle lookup.
+    """
+    horizon_bars = TIMEFRAME_HORIZON_BARS[timeframe]
+    duration = timedelta(seconds=TIMEFRAME_SECONDS[timeframe] * horizon_bars)
+    return horizon_bars, close_time + duration
+
+
 def _check_invariants(
     direction: Direction,
     entry: Decimal,
@@ -272,6 +290,8 @@ def _no_trade(base: dict, *, reason: str, **computed) -> RiskDecision:
         max_allowed_risk_distance=None,
         stop=None,
         targets=(),
+        horizon_bars=None,  # time-barrier metadata only for an accepted plan
+        expires_at=None,
         risk_reasons=(reason,),
     )
     fields.update(computed)

@@ -427,3 +427,20 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
 - **Reason:** Phase 5 prompt §20, §21, §38; spec §4.4, §4.5.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-08
+
+### D41 — Frozen expiry horizon in `risk-v0.1`
+- **Decision:** each `RiskDecision` carries a `style` derived only from the
+  canonical timeframe (`M15 → SCALPING`, `H1 → DAY_TRADE`, `H4 → SWING`). For an
+  accepted plan it also carries `horizon_bars` (12 / 12 / 30) and
+  `expires_at = analysis_candle.close_time + horizon_bars * timeframe_duration`
+  (`+3h` / `+12h` / `+5d`), using timezone-aware UTC arithmetic from the
+  canonical `TIMEFRAME_SECONDS` mapping. Every `NO_TRADE` keeps `style` but has
+  `horizon_bars = expires_at = None`. Computed from `close_time` (not
+  `open_time`), no wall clock, no future-candle lookup. Frozen under
+  `risk-v0.1`; no caller-supplied `style`/`horizon`/`expires_at`; a change needs
+  a new `risk_version`.
+- **Reason:** master spec §3.1 (trading-style horizon mapping), §15.1 (time
+  barrier); Phase 5 prompt §5 (expiry horizon deliverable). This is time-barrier
+  metadata only — Phase 7 decides which barrier hit first.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-08
