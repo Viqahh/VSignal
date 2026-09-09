@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, model_validator
 
+from .canonical import canonical_decimal
 from .errors import BacktestInputError
 
 _COST_FIELDS = ("fee_bps", "slippage_bps", "spread_bps")
@@ -88,23 +89,16 @@ class BacktestConfig(BaseModel):
         return self.half_spread_rate + self.slippage_rate
 
     def as_canonical_dict(self) -> dict[str, str]:
-        """Assumptions exactly as used, Decimals as canonical strings."""
+        """Assumptions exactly as used, Decimals as context-independent
+        canonical strings."""
         return {
             "backtest_version": BACKTEST_VERSION,
             "entry_policy": ENTRY_POLICY,
             "ambiguity_policy": AMBIGUITY_POLICY,
-            "fee_bps": _canonical_decimal(self.fee_bps),
-            "slippage_bps": _canonical_decimal(self.slippage_bps),
-            "spread_bps": _canonical_decimal(self.spread_bps),
+            "fee_bps": canonical_decimal(self.fee_bps),
+            "slippage_bps": canonical_decimal(self.slippage_bps),
+            "spread_bps": canonical_decimal(self.spread_bps),
         }
-
-
-def _canonical_decimal(value: Decimal) -> str:
-    """Numerically-canonical, non-scientific string (``100`` == ``100.0``)."""
-    normalized = value.normalize()
-    if normalized == 0:  # normalize() gives Decimal('0') already, keep it plain
-        return "0"
-    return format(normalized, "f")
 
 
 #: The single production configuration. No registry, no env override.

@@ -151,10 +151,15 @@ class BacktestReport(BaseModel):
     dataset_version: str
     config: BacktestConfig
 
+    #: canonical selected base-series keys — part of the run identity.
+    base_series: tuple[tuple[str, str], ...]
+
     strategy_version: str
     feature_version: str
     risk_version: str
 
+    #: scope reported from the selected base series only (auxiliary
+    #: lower-timeframe series never widen it).
     symbols: tuple[str, ...]
     timeframes: tuple[str, ...]
     start_date: datetime

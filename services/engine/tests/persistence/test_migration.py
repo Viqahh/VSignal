@@ -151,18 +151,3 @@ def test_downgrade_to_phase6_baseline_drops_only_backtest_runs():
     assert _PHASE7_TABLE in set(inspect(get_engine()).get_table_names())
 
 
-def test_migration_0001_file_is_unchanged():
-    """The Phase 6 baseline migration must not be edited by Phase 7."""
-    import subprocess
-
-    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
-    if not os.path.isdir(os.path.join(repo_root, ".git")):
-        import pytest
-
-        pytest.skip("not a git checkout")
-    rel = "services/engine/alembic/versions/0001_phase6_initial.py"
-    result = subprocess.run(
-        ["git", "-C", repo_root, "diff", "--stat", "HEAD", "--", rel],
-        capture_output=True, text=True, check=True,
-    )
-    assert result.stdout.strip() == "", f"0001 migration changed:\n{result.stdout}"

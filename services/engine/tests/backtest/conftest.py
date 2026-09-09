@@ -103,3 +103,30 @@ def uptrend(
         v = 1000.0 + 50.0 * math.sin(i / 3.0) + (i % 7) * 20.0
         rows.append((o, h, low, c, v))
     return series(rows, timeframe=timeframe, symbol=symbol, start=start)
+
+
+def tight_uptrend(
+    n: int = 200, *, slope: float = 0.08, timeframe: str = "H1", symbol: str = "BTCUSDT"
+) -> list[Candle]:
+    """A zero-wick uptrend: Phase 4 goes directional but Phase 5 always rejects
+    (structure stop wider than 3*ATR) -> zero accepted trades."""
+    rows: list[tuple] = []
+    price = 100.0
+    for i in range(n):
+        o = round(price, 4)
+        price = round(price + slope, 4)
+        c = round(price, 4)
+        rows.append((o, max(o, c), min(o, c), c, 1000.0 + (i % 5) * 10))
+    return series(rows, timeframe=timeframe, symbol=symbol)
+
+
+def covering_lower(base: Candle, lower_timeframe: str, ohlc: list[tuple]) -> list[Candle]:
+    """Build a contiguous lower-timeframe series that *exactly* covers ``base``.
+
+    ``ohlc`` must have exactly ``interval(base) / interval(lower)`` entries.
+    """
+    from app.market_data.symbols import TIMEFRAME_SECONDS as _TS
+
+    ratio = _TS[base.timeframe] // _TS[lower_timeframe]
+    assert len(ohlc) == ratio, f"need {ratio} lower candles, got {len(ohlc)}"
+    return series(ohlc, timeframe=lower_timeframe, symbol=base.symbol, start=base.open_time)

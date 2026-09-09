@@ -6,8 +6,11 @@ from decimal import Decimal
 from app.backtest import BACKTEST_VERSION, BacktestConfig, run_backtest
 from app.backtest.dataset import DATASET_VERSION_PREFIX
 from app.backtest.models import BacktestReport, Outcome
+from app.features import FEATURE_VERSION
+from app.risk import RISK_VERSION
+from app.signals import STRATEGY_VERSION
 
-from .conftest import uptrend
+from .conftest import tight_uptrend, uptrend
 
 D = Decimal
 KEY = ("BTCUSDT", "H1")
@@ -34,6 +37,23 @@ def test_report_shape_and_frozen_identifiers():
 def test_no_wall_clock_or_random_fields_in_pure_report():
     assert "id" not in BacktestReport.model_fields
     assert "created_at" not in BacktestReport.model_fields
+
+
+def test_zero_accepted_trade_report_records_authoritative_pipeline_versions():
+    r = run_backtest({KEY: tight_uptrend(200)})
+    assert r.counters.accepted_signals == 0
+    assert r.trades == ()
+    assert r.signal_coverage == Decimal(0)
+    # exact versions of the pipeline that actually ran — from the authoritative
+    # exported constants, not hardcoded literals
+    assert r.strategy_version == STRATEGY_VERSION == "trend-baseline-v0.1"
+    assert r.feature_version == FEATURE_VERSION == "features-v0.1"
+    assert r.risk_version == RISK_VERSION == "risk-v0.1"
+
+
+def test_report_exposes_base_series_scope():
+    r = _report()
+    assert r.base_series == (KEY,)
 
 
 def test_counters_reconcile():

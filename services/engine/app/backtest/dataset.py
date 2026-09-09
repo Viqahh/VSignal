@@ -21,7 +21,12 @@ from app.market_data.symbols import (
 )
 from app.market_data.validation import validate_candle, validate_sequence
 
+from .canonical import canonical_decimal
 from .errors import BacktestInputError
+
+_POSITIVE_PRICE_FIELDS = ("open", "high", "low", "close")
+_NONNEGATIVE_FIELDS = ("volume", "quote_volume")
+_ONE_MS = timedelta(milliseconds=1)
 
 DATASET_VERSION_PREFIX = "vsignal-dataset-v1"
 
@@ -48,16 +53,47 @@ _HASH_FIELDS = (
 )
 
 
-def _canonical_decimal(value: Decimal) -> str:
-    normalized = value.normalize()
-    if normalized == 0:
-        return "0"
-    return format(normalized, "f")
-
-
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise BacktestInputError(message)
+
+
+def _require_finite_decimal(value: object, label: str) -> Decimal:
+    if not isinstance(value, Decimal):
+        raise BacktestInputError(f"{label} must be a Decimal, got {type(value).__name__}")
+    if not value.is_finite():
+        raise BacktestInputError(f"{label} must be finite, got {value!r}")
+    return value
+
+
+def _validate_candle_numeric_boundary(candle: Candle, key: DatasetKey) -> None:
+    """Finite/positive OHLC and finite/non-negative volume, checked *before* any
+    relational comparison or feature math so a manually-built ``Candle`` can
+    never leak a Decimal ``NaN`` / ``Infinity`` as ``decimal.InvalidOperation``.
+    """
+    at = candle.open_time.isoformat()
+    for field in _POSITIVE_PRICE_FIELDS:
+        value = _require_finite_decimal(getattr(candle, field), f"{key} candle {field} at {at}")
+        if value <= 0:
+            raise BacktestInputError(f"{key} candle {field} at {at} must be > 0, got {value}")
+    for field in _NONNEGATIVE_FIELDS:
+        value = _require_finite_decimal(getattr(candle, field), f"{key} candle {field} at {at}")
+        if value < 0:
+            raise BacktestInputError(f"{key} candle {field} at {at} must be >= 0, got {value}")
+
+
+def _require_canonical_close_time(candle: Candle, timeframe: str, key: DatasetKey) -> None:
+    """Phase 7 enforces the time barrier with ``close_time``, so require the
+    canonical Binance interval shape: ``open_time + interval - 1ms``. A close
+    timestamp inconsistent with the timeframe is rejected even when open times
+    are one interval apart.
+    """
+    expected = candle.open_time + timedelta(seconds=TIMEFRAME_SECONDS[timeframe]) - _ONE_MS
+    if candle.close_time != expected:
+        raise BacktestInputError(
+            f"{key} candle at {candle.open_time.isoformat()} has a non-canonical "
+            f"close_time (expected {expected.isoformat()}, got {candle.close_time.isoformat()})"
+        )
 
 
 def validate_datasets(datasets: Datasets) -> None:
@@ -103,6 +139,8 @@ def validate_datasets(datasets: Datasets) -> None:
             _require(candle.is_closed is True, f"series for {key} has an unclosed candle")
             _require_utc(candle.open_time, f"{key} open_time")
             _require_utc(candle.close_time, f"{key} close_time")
+            _validate_candle_numeric_boundary(candle, key)
+            _require_canonical_close_time(candle, timeframe, key)
             try:
                 validate_candle(candle)
             except MarketDataError as exc:
@@ -151,7 +189,7 @@ def _candle_hash_line(candle: Candle) -> str:
         if field in ("open_time", "close_time"):
             parts.append(value.astimezone(UTC).isoformat())
         elif isinstance(value, Decimal):
-            parts.append(_canonical_decimal(value))
+            parts.append(canonical_decimal(value))
         elif isinstance(value, bool):
             parts.append("1" if value else "0")
         else:

@@ -72,6 +72,8 @@ def test_persist_stores_summary_and_returns_record():
     # canonical decimal strings in JSON, never floats
     assert record.configuration_json["fee_bps"] == "10"
     assert record.configuration_json["entry_policy"] == "NEXT_BAR_OPEN"
+    # deterministic run-scope (base-series selection) is persisted
+    assert record.configuration_json["base_series"] == [["BTCUSDT", "H1"]]
     assert set(record.metrics_json) == {"counters", "signal_coverage", "tp1", "tp2", "tp3"}
     assert record.metrics_json == _metrics_json(report)
 

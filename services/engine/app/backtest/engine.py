@@ -1,26 +1,34 @@
-"""``run_backtest(datasets, *, config) -> BacktestReport`` — deterministic replay.
+"""``run_backtest(datasets, *, base_series, config) -> BacktestReport`` —
+deterministic replay.
 
 Pure: no network, no database, no wall clock, no randomness. Phase 3/4/5 are
 reused verbatim (features computed once per base series); Phase 7 only adds
 next-bar-open execution, cost accounting, and triple-barrier outcomes.
+
+Run identity: ``same dataset_version + same base-series scope + same
+BacktestConfig + same frozen pipeline versions ⇒ same BacktestReport``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
-from app.features import calculate_features
+from app.features import FEATURE_VERSION, calculate_features
+from app.features.errors import FeatureError
+from app.market_data.errors import MarketDataError
 from app.market_data.models import Candle
-from app.risk import evaluate_risk
-from app.risk.config import RISK_VERSION
-from app.signals import evaluate_signal
+from app.market_data.symbols import validate_symbol, validate_timeframe
+from app.risk import RISK_VERSION, evaluate_risk
+from app.risk.errors import RiskError
+from app.signals import STRATEGY_VERSION, evaluate_signal
+from app.signals.errors import SignalError
 from app.signals.models import Direction
 
 from .barriers import LOWER_TIMEFRAME_PREFERENCE, resolve_target
 from .config import BACKTEST_V0_1, BACKTEST_VERSION, BacktestConfig
-from .dataset import Datasets, dataset_version, validate_datasets
-from .errors import BacktestInputError
+from .dataset import DatasetKey, Datasets, dataset_version, validate_datasets
+from .errors import BacktestCalculationError, BacktestInputError
 from .execution import execute
 from .metrics import policy_metrics
 from .models import (
@@ -35,11 +43,24 @@ _TIMEFRAME_ORDER = ("M15", "H1", "H4")
 
 
 def run_backtest(
-    datasets: Datasets, *, config: BacktestConfig = BACKTEST_V0_1
+    datasets: Datasets,
+    *,
+    base_series: Sequence[DatasetKey] | None = None,
+    config: BacktestConfig = BACKTEST_V0_1,
 ) -> BacktestReport:
+    """Replay ``datasets`` and return a deterministic ``BacktestReport``.
+
+    ``base_series`` selects which ``(symbol, timeframe)`` series generate
+    signals, counters, trades, metrics, and the reported scope. ``None`` (the
+    default) means *every* supplied series is a base series. Any series not
+    selected is still fully validated and hashed, and remains available to
+    ambiguity resolution — an auxiliary lower-timeframe series never affects a
+    higher-timeframe Phase 3/4/5 decision.
+    """
     if not isinstance(config, BacktestConfig):
         raise BacktestInputError("config must be a BacktestConfig")
     validate_datasets(datasets)
+    base_keys = _resolve_base_keys(base_series, datasets)
     ds_version = dataset_version(datasets)
 
     counters = {
@@ -52,10 +73,10 @@ def run_backtest(
     }
     trades: list[BacktestTrade] = []
 
-    for key in sorted(datasets.keys()):
+    for key in base_keys:
         symbol, timeframe = key
         series: list[Candle] = list(datasets[key])
-        features = calculate_features(series)
+        features = _features_for(series, symbol, timeframe)
 
         lower_candidates = [
             (lower_tf, list(datasets[(symbol, lower_tf)]))
@@ -68,7 +89,7 @@ def run_backtest(
                 continue
             counters["decision_opportunities"] += 1
 
-            signal = evaluate_signal(row)
+            signal = _evaluate_signal(row, symbol, timeframe, i, candle)
             if signal.direction is Direction.NO_TRADE:
                 counters["phase4_no_trade"] += 1
                 continue
@@ -79,7 +100,7 @@ def run_backtest(
                 continue
             entry_candle = series[i + 1]
 
-            risk = evaluate_risk(signal, row, candle, entry_candle.open)
+            risk = _evaluate_risk(signal, row, candle, entry_candle, symbol, timeframe, i)
             if risk.direction is Direction.NO_TRADE:
                 counters["phase5_no_trade"] += 1
                 continue
@@ -101,21 +122,17 @@ def run_backtest(
                 )
             )
 
-    trades.sort(
-        key=lambda t: (t.analysis_open_time, t.symbol, t.timeframe, t.side)
-    )
+    trades.sort(key=lambda t: (t.analysis_open_time, t.symbol, t.timeframe, t.side))
 
     tp_pairs: dict[int, list] = {1: [], 2: [], 3: []}
     for trade in trades:
         for outcome in trade.target_outcomes:
             tp_pairs[outcome.target_level].append((trade, outcome))
 
-    symbols = tuple(sorted({k[0] for k in datasets}))
-    timeframes = tuple(
-        sorted({k[1] for k in datasets}, key=_TIMEFRAME_ORDER.index)
-    )
-    start_date = min(list(datasets[k])[0].open_time for k in datasets)
-    end_date = max(list(datasets[k])[-1].close_time for k in datasets)
+    symbols = tuple(sorted({k[0] for k in base_keys}))
+    timeframes = tuple(sorted({k[1] for k in base_keys}, key=_TIMEFRAME_ORDER.index))
+    start_date = min(list(datasets[k])[0].open_time for k in base_keys)
+    end_date = max(list(datasets[k])[-1].close_time for k in base_keys)
 
     opportunities = counters["decision_opportunities"]
     coverage = (
@@ -128,8 +145,9 @@ def run_backtest(
         backtest_version=BACKTEST_VERSION,
         dataset_version=ds_version,
         config=config,
-        strategy_version=_only_version(trades, "strategy_version", "trend-baseline-v0.1"),
-        feature_version=_only_version(trades, "feature_version", "features-v0.1"),
+        base_series=tuple(base_keys),
+        strategy_version=_pipeline_version(trades, "strategy_version", STRATEGY_VERSION),
+        feature_version=_pipeline_version(trades, "feature_version", FEATURE_VERSION),
         risk_version=RISK_VERSION,
         symbols=symbols,
         timeframes=timeframes,
@@ -144,13 +162,87 @@ def run_backtest(
     )
 
 
-def _only_version(trades: Sequence[BacktestTrade], attr: str, default: str) -> str:
+# --------------------------------------------------------------------------- #
+# Base-series scope
+# --------------------------------------------------------------------------- #
+
+def _resolve_base_keys(
+    base_series: Sequence[DatasetKey] | None, datasets: Mapping
+) -> list[DatasetKey]:
+    if base_series is None:
+        return sorted(datasets.keys())
+
+    items = list(base_series)
+    if not items:
+        raise BacktestInputError("base_series must be non-empty when supplied")
+    seen: set[DatasetKey] = set()
+    for key in items:
+        if not (isinstance(key, tuple) and len(key) == 2 and all(isinstance(p, str) for p in key)):
+            raise BacktestInputError(
+                f"base_series key {key!r} must be a (symbol, timeframe) tuple of str"
+            )
+        try:
+            symbol = validate_symbol(key[0])
+            timeframe = validate_timeframe(key[1])
+        except MarketDataError as exc:
+            raise BacktestInputError(str(exc)) from exc
+        if key[0] != symbol or key[1] != timeframe:
+            raise BacktestInputError(f"base_series key {key!r} is not canonical")
+        if key in seen:
+            raise BacktestInputError(f"duplicate base_series key {key!r}")
+        if key not in datasets:
+            raise BacktestInputError(f"base_series key {key!r} is not present in datasets")
+        seen.add(key)
+    return sorted(seen)
+
+
+# --------------------------------------------------------------------------- #
+# Pipeline wrapping (already-validated series -> unexpected domain error)
+# --------------------------------------------------------------------------- #
+
+def _features_for(series, symbol: str, timeframe: str):
+    try:
+        return calculate_features(series)
+    except (FeatureError, MarketDataError) as exc:
+        raise BacktestCalculationError(
+            f"feature calculation failed for {symbol} {timeframe} "
+            f"(phase=features): {type(exc).__name__}"
+        ) from exc
+
+
+def _evaluate_signal(row, symbol: str, timeframe: str, index: int, candle: Candle):
+    try:
+        return evaluate_signal(row)
+    except SignalError as exc:
+        raise BacktestCalculationError(
+            f"signal evaluation failed for {symbol} {timeframe} at index {index} "
+            f"open_time={candle.open_time.isoformat()} (phase=signal): {type(exc).__name__}"
+        ) from exc
+
+
+def _evaluate_risk(signal, row, candle, entry_candle, symbol: str, timeframe: str, index: int):
+    try:
+        return evaluate_risk(signal, row, candle, entry_candle.open)
+    except RiskError as exc:
+        raise BacktestCalculationError(
+            f"risk evaluation failed for {symbol} {timeframe} at index {index} "
+            f"open_time={candle.open_time.isoformat()} (phase=risk): {type(exc).__name__}"
+        ) from exc
+
+
+def _pipeline_version(trades: Sequence[BacktestTrade], attr: str, authoritative: str) -> str:
+    """The exact version of the pipeline that actually ran. With no accepted
+    trades this is the authoritative exported constant; otherwise every trade
+    must agree with it (the frozen pipeline guarantees this)."""
     values = {getattr(t, attr) for t in trades}
     if not values:
-        return default
-    if len(values) > 1:  # pragma: no cover - all series share the frozen pipeline
-        raise BacktestInputError(f"inconsistent {attr} across trades: {sorted(values)}")
-    return next(iter(values))
+        return authoritative
+    if values != {authoritative}:  # pragma: no cover - frozen pipeline guarantee
+        raise BacktestCalculationError(
+            f"{attr} disagrees with the authoritative constant "
+            f"{authoritative!r}: {sorted(values)}"
+        )
+    return authoritative
 
 
 def _build_trade(

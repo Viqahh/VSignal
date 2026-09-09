@@ -595,3 +595,46 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
 - **Reason:** Phase 7 prompt §§3-6, §§8-25, §30; master spec §§15-17, §23.4.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-09
+
+### D50 — Phase 7 backtest contract / reproducibility hardening
+- **Decision:** seven narrow tightenings before `backtest-v0.1` is externally
+  accepted; no engine redesign, no change to execution / cost / TP-SL /
+  ambiguity-ordering / metrics formulas or to migration `0001`:
+  1. **Base vs auxiliary series.** `run_backtest(datasets, *, base_series=None,
+     config=...)`. `base_series` explicitly selects the signal-generating
+     series; `None` keeps "all series are base". A non-selected series is still
+     validated and hashed and still feeds ambiguity resolution, but generates no
+     signals/counters/trades/breakdowns and never widens the reported scope. The
+     canonical base-series selection is part of the run identity — in
+     `report.base_series` and `backtest_runs.configuration_json["base_series"]`.
+  2. **Frozen ambiguity hierarchy.** `LOWER_TIMEFRAME_PREFERENCE` is a
+     `MappingProxyType` over immutable tuples — read-only at runtime, no
+     registry / env override. Hierarchy unchanged (H4→M15,H1; H1→M15; M15→none).
+  3. **Dataset numeric + timing boundary.** Before any relational / feature
+     math: `open/high/low/close` finite Decimal `> 0`; `volume/quote_volume`
+     finite Decimal `>= 0` (no `decimal.InvalidOperation` leak); `close_time`
+     must be `open_time + TIMEFRAME_SECONDS[tf] - 1ms`.
+  4. **Context-independent canonical Decimal.** `canonical_decimal` renders the
+     exact fixed-point value from `Decimal.as_tuple()` — never `normalize()` or
+     any context-rounding op — strips insignificant trailing zeros, maps signed
+     zero to `"0"`. Used for the dataset hash, persisted config, and persisted
+     Decimal metrics. `>28`-digit Decimals are preserved; the ambient context
+     precision cannot change a hash. A literal golden dataset hash is pinned.
+  5. **Full typed error boundary.** Added `BacktestCalculationError`
+     (unexpected Phase 3/4/5 domain failure on an already-validated series, with
+     symbol/timeframe/index/open_time/phase context, chained, never silently
+     skipped) and `BacktestPersistenceError` (`persist_backtest_run` wraps a
+     bad/corrupted report, missing DB config, or DB failure; no raw
+     SQLAlchemy / `PersistenceError` as the public API; no secret/URL in the
+     message).
+  6. **Authoritative empty-report versions.** A zero-accepted-trade report uses
+     `STRATEGY_VERSION` / `FEATURE_VERSION` / `RISK_VERSION` constants, not
+     hardcoded strings.
+  7. **Migration-0001 freeze test.** Replaced the `git diff HEAD` guard (empty
+     on a clean checkout even if the current commit changed the file) with a
+     git-history-independent SHA-256 content check against a literal digest
+     (`03ca82ea…d84484`); works in a shallow checkout and with no `.git`.
+- **Reason:** external Phase 7 review — reproducibility / input-boundary /
+  run-scope gaps. Hardening patch §§1-7.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-09

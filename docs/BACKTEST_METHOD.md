@@ -13,13 +13,36 @@ Public API:
 ```python
 from app.backtest import run_backtest, BACKTEST_V0_1
 
-report = run_backtest(datasets, config=BACKTEST_V0_1)
+report = run_backtest(datasets, base_series=None, config=BACKTEST_V0_1)
 ```
 
 `datasets` is a `Mapping[tuple[symbol, timeframe], Sequence[Candle]]`. No network
-runs inside the engine. Supported base series: `BTCUSDT ETHUSDT BNBUSDT SOLUSDT`
-× `M15 H1 H4`; the same mapping may also carry lower-timeframe series used only
-for ambiguity resolution.
+runs inside the engine. Supported keys: `BTCUSDT ETHUSDT BNBUSDT SOLUSDT`
+× `M15 H1 H4`.
+
+### Base series vs auxiliary lower-timeframe data
+
+`base_series` is the explicit, deterministic selection of which
+`(symbol, timeframe)` series **generate signals** — decision opportunities,
+counters, `BacktestTrade`s, TP1/TP2/TP3 metrics, symbol/timeframe/side
+breakdowns, and the reported `symbols` / `timeframes` / `start_date` /
+`end_date`.
+
+- `base_series = None` (default): every supplied series is a base series
+  (backward compatible).
+- `base_series` supplied: must be non-empty, canonical `(symbol, timeframe)`
+  keys, no duplicates, every key present in `datasets`; used in canonical sorted
+  order. Anything else in `datasets` is **auxiliary**.
+
+An **auxiliary** series (e.g. `BTCUSDT M15` supplied alongside a selected
+`BTCUSDT H4` base) is still fully validated and still included in
+`dataset_version`, and it remains available to ambiguity resolution — but it
+generates no signals, no counters, no trades, no breakdowns, and never widens
+the reported base scope. An auxiliary lower-timeframe series can never affect a
+higher-timeframe Phase 3/4/5 decision.
+
+The selected base-series keys are recorded in the pure report
+(`report.base_series`) and in `backtest_runs.configuration_json["base_series"]`.
 
 ## Frozen algorithm identifiers
 
@@ -50,10 +73,22 @@ configurable and recorded in every report, so changing only a cost does not.
 
 Every supplied series is validated (Phase 2 rules reused): non-empty, canonical
 `symbol`/`timeframe`, `BINANCE`/`CRYPTO`, each candle matches its key,
-`is_closed`, UTC-aware open/close, valid OHLC, non-negative volume/trades,
-strictly chronological, no duplicates, no gaps, exact interval spacing. Nothing
-is sorted, filled, deduplicated, fabricated, or repaired — a violation is a
-typed `BacktestInputError`.
+`is_closed`, UTC-aware open/close, relational OHLC, non-negative volume/trades,
+strictly chronological, no duplicates, no gaps, exact interval spacing.
+
+Phase 7 additionally hardens the numeric and timing boundary **before** any
+relational comparison or feature math:
+
+- `open`, `high`, `low`, `close` — must be a **finite** `Decimal`, strictly `> 0`;
+- `volume`, `quote_volume` — must be a **finite** `Decimal`, `>= 0`
+  (a Decimal `NaN` / `Infinity` never leaks as `decimal.InvalidOperation`);
+- `close_time` must equal the canonical Binance shape
+  `open_time + TIMEFRAME_SECONDS[timeframe] - 1ms`, so a malformed close
+  timestamp cannot shift expiry / horizon behaviour even when open times are one
+  interval apart.
+
+Nothing is sorted, filled, deduplicated, fabricated, or repaired — a violation
+is a typed `BacktestInputError`.
 
 ## Dataset version
 
@@ -61,15 +96,35 @@ typed `BacktestInputError`.
 vsignal-dataset-v1:<64 lowercase hex>
 ```
 
-SHA-256 over all supplied series in deterministic order (`symbol ASC`,
-`timeframe ASC`, `open_time ASC`) of the fields `provider, market, symbol,
-timeframe, open_time, close_time, open, high, low, close, volume, quote_volume,
-trade_count, is_closed`. `fetched_at` is **excluded**. UTC timestamps and
-Decimal values are canonicalised, so input dict order and re-fetches do not
-change the hash; a change to any hashed market-data field does.
+SHA-256 over **all** supplied series (base and auxiliary) in deterministic order
+(`symbol ASC`, `timeframe ASC`, `open_time ASC`) of the fields `provider, market,
+symbol, timeframe, open_time, close_time, open, high, low, close, volume,
+quote_volume, trade_count, is_closed`. `fetched_at` is **excluded**.
 
-Same `strategy_version` + `dataset_version` + configuration ⇒ identical
-`BacktestReport` (frozen models compare by value).
+UTC timestamps and Decimal values are canonicalised. Decimal canonicalisation is
+**context-independent**: it renders the exact fixed-point value from
+`Decimal.as_tuple()` (never `normalize()` or any context-rounding operation),
+strips only insignificant trailing fractional zeros, and maps signed zero to
+`"0"`. So `100`, `100.0`, `100.000` and `1E+2` all serialise to `"100"`; a
+Decimal with more than 28 significant digits is preserved exactly; and the
+ambient `decimal` context precision cannot change the hash. Input dict order and
+re-fetches do not change the hash; a change to any hashed market-data field does.
+The same canonical policy is used for persisted `BacktestConfig` Decimal strings
+and persisted Decimal metrics. A literal golden dataset hash is pinned in the
+test suite to catch accidental hash-contract changes.
+
+### Run identity
+
+```text
+same dataset_version
++ same base-series scope        (report.base_series)
++ same BacktestConfig
++ same frozen pipeline versions (strategy / feature / risk)
+⇒ same BacktestReport
+```
+
+Frozen models compare by value; base-series selection is never hidden outside
+persisted run metadata.
 
 ## Trading costs
 
@@ -140,7 +195,10 @@ If one candle's range spans both target and stop, OHLC cannot show the order.
 Frozen policy `LOWER_TIMEFRAME_THEN_SL_FIRST`:
 
 - Lower-timeframe hierarchy: `H4 → complete M15, else complete H1`;
-  `H1 → complete M15`; `M15 → none`.
+  `H1 → complete M15`; `M15 → none`. This mapping is a module-level
+  `MappingProxyType` over immutable tuples — genuinely read-only, part of frozen
+  `backtest-v0.1`, with no registry, runtime configuration, or environment
+  override; a caller cannot reassign or delete an entry.
 - A lower series may be used only if it **fully covers** the ambiguous candle:
   first lower `open == base open_time`, final lower `close == base close_time`,
   contiguous, every lower candle contained, exact expected bar count. Partial or
@@ -202,13 +260,34 @@ timeframe ASC, side ASC`. Input mapping order never changes the output.
 
 ## Reproducibility
 
-Same `strategy_version` + same `dataset_version` + same configuration ⇒
-identical `BacktestReport`. `backtest_runs` records `backtest_version`,
-`strategy_version`, `feature_version`, `risk_version`, `dataset_version`, sorted
-`symbols` / `timeframes`, historical `start_date` / `end_date`, the canonical
-configuration JSON, and a compact metrics JSON (Decimals as canonical strings).
-Individual simulated trades are **not** stored in the database, and never enter
-`signals` / `signal_events` / `generation_runs`.
+Run identity = `dataset_version` + `base_series` scope + `BacktestConfig` +
+frozen pipeline versions ⇒ identical `BacktestReport`. `backtest_runs` records
+`backtest_version`, `strategy_version`, `feature_version`, `risk_version`,
+`dataset_version`, sorted `symbols` / `timeframes`, historical `start_date` /
+`end_date`, the canonical configuration JSON (cost assumptions + policy
+identifiers + `base_series` selection), and a compact metrics JSON (Decimals as
+context-independent canonical strings). Individual simulated trades are **not**
+stored in the database, and never enter `signals` / `signal_events` /
+`generation_runs`.
+
+A zero-accepted-trade backtest still records the exact versions of the pipeline
+it actually ran — `strategy_version` / `feature_version` / `risk_version` come
+from the authoritative exported constants (`STRATEGY_VERSION`, `FEATURE_VERSION`,
+`RISK_VERSION`), never hardcoded literals.
+
+## Error boundary
+
+Typed hierarchy: `BacktestError` → `BacktestInputError` (bad dataset / cost
+config / base-series selection — malformed input, never repaired) →
+`BacktestCalculationError` (an already-validated series unexpectedly made the
+reused Phase 3/4/5 pipeline raise its own domain error — carries symbol,
+timeframe, historical index / open_time, and phase; chaining preserved; the
+signal is never silently skipped) → `BacktestPersistenceError`
+(`persist_backtest_run` boundary — a non-`BacktestReport` or corrupted report,
+missing database configuration, or a database failure; raw SQLAlchemy / Phase 6
+`PersistenceError` is wrapped, chaining preserved, and no secret or database URL
+appears in the message). A normal Phase 4 / Phase 5 `NO_TRADE` is control flow,
+not an error.
 
 ## Baseline evaluation gate (Phase 8)
 

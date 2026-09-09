@@ -10,6 +10,7 @@ readiness conclusion (that is Phase 8) — and never writes simulated trades int
 the Phase 6 ``signals`` / ``signal_events`` / ``generation_runs`` tables.
 """
 
+from .canonical import canonical_decimal
 from .config import (
     AMBIGUITY_POLICY,
     BACKTEST_V0_1,
@@ -19,7 +20,12 @@ from .config import (
 )
 from .dataset import DATASET_VERSION_PREFIX, dataset_version, validate_datasets
 from .engine import run_backtest
-from .errors import BacktestError, BacktestInputError
+from .errors import (
+    BacktestCalculationError,
+    BacktestError,
+    BacktestInputError,
+    BacktestPersistenceError,
+)
 from .models import (
     BacktestCounters,
     BacktestReport,
@@ -39,10 +45,12 @@ __all__ = [
     "BACKTEST_VERSION",
     "DATASET_VERSION_PREFIX",
     "ENTRY_POLICY",
+    "BacktestCalculationError",
     "BacktestConfig",
     "BacktestCounters",
     "BacktestError",
     "BacktestInputError",
+    "BacktestPersistenceError",
     "BacktestReport",
     "BacktestRunRecord",
     "BacktestTrade",
@@ -51,6 +59,7 @@ __all__ = [
     "PolicyMetrics",
     "Resolution",
     "TargetOutcome",
+    "canonical_decimal",
     "dataset_version",
     "persist_backtest_run",
     "run_backtest",

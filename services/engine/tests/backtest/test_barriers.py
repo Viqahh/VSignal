@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.backtest.barriers import resolve_target
+from app.backtest.barriers import LOWER_TIMEFRAME_PREFERENCE, resolve_target
 from app.backtest.models import Outcome, Resolution
 
 from .conftest import START, candle
@@ -289,6 +289,24 @@ def test_buy_sell_symmetry_for_mirrored_candles():
     )
     assert buy.outcome is Outcome.WIN and sell.outcome is Outcome.WIN
     assert buy.resolution is sell.resolution is Resolution.TARGET_INTRABAR
+
+
+def test_lower_timeframe_preference_is_read_only_and_unchanged():
+    from types import MappingProxyType
+
+    assert isinstance(LOWER_TIMEFRAME_PREFERENCE, MappingProxyType)
+    assert LOWER_TIMEFRAME_PREFERENCE["H4"] == ("M15", "H1")
+    assert LOWER_TIMEFRAME_PREFERENCE["H1"] == ("M15",)
+    assert LOWER_TIMEFRAME_PREFERENCE["M15"] == ()
+
+    with pytest.raises(TypeError):
+        LOWER_TIMEFRAME_PREFERENCE["H4"] = ("H1",)
+    with pytest.raises(TypeError):
+        del LOWER_TIMEFRAME_PREFERENCE["H1"]
+    with pytest.raises((AttributeError, TypeError)):
+        LOWER_TIMEFRAME_PREFERENCE["H4"].append("H1")  # tuple has no append
+
+    assert LOWER_TIMEFRAME_PREFERENCE["H4"] == ("M15", "H1")
 
 
 @pytest.mark.parametrize("side", ["BUY", "SELL"])

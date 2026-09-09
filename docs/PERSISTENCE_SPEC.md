@@ -335,20 +335,25 @@ One row per **completed** backtest report — a metrics summary, not per-trade
 history. Columns: `id` (UUID PK), `backtest_version`, `strategy_version`,
 `feature_version`, `risk_version`, `dataset_version`, `symbols` (JSONB array),
 `timeframes` (JSONB array), `start_date` / `end_date` (`timestamptz`),
-`configuration_json` (JSONB — canonical cost assumptions + policy identifiers,
-Decimals as strings), `metrics_json` (JSONB — counters, coverage, and the TP1 /
-TP2 / TP3 overall metrics, Decimals as canonical strings), `created_at`
-(`timestamptz`, DB default). CHECK: `backtest_version = 'backtest-v0.1'`,
-`start_date <= end_date`, `jsonb_array_length(symbols) > 0`,
-`jsonb_array_length(timeframes) > 0`. Index `ix_backtest_runs_created_at`.
+`configuration_json` (JSONB — canonical cost assumptions + policy identifiers +
+the deterministic **`base_series`** run-scope selection, Decimals as
+context-independent canonical strings), `metrics_json` (JSONB — counters,
+coverage, and the TP1 / TP2 / TP3 overall metrics, Decimals as canonical
+strings), `created_at` (`timestamptz`, DB default). CHECK:
+`backtest_version = 'backtest-v0.1'`, `start_date <= end_date`,
+`jsonb_array_length(symbols) > 0`, `jsonb_array_length(timeframes) > 0`. Index
+`ix_backtest_runs_created_at`.
 
 `app/backtest/persistence.py::persist_backtest_run(report)` inserts one row and
-returns a frozen `BacktestRunRecord`. The pure `run_backtest` engine imports no
-database. Individual simulated `BacktestTrade`s are **never** written to the
-database, and **never** to `signals` / `signal_events` / `generation_runs` —
-those remain the real generated-signal / lifecycle audit tables. `backtest_runs`
-mirrors into `app/persistence/schema.py` (query layer) without changing any
-Phase 6 table.
+returns a frozen `BacktestRunRecord`. It rejects a non-`BacktestReport` or a
+corrupted report and wraps any database / configuration failure as
+`BacktestPersistenceError` (no raw SQLAlchemy / Phase 6 `PersistenceError`
+escapes; no secret or URL in the message). The pure `run_backtest` engine
+imports no database. Individual simulated `BacktestTrade`s are **never** written
+to the database, and **never** to `signals` / `signal_events` /
+`generation_runs` — those remain the real generated-signal / lifecycle audit
+tables. `backtest_runs` mirrors into `app/persistence/schema.py` (query layer)
+without changing any Phase 6 table.
 
 ## Phase 6 / Phase 7 boundary
 

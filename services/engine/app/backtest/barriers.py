@@ -11,22 +11,28 @@ the order; otherwise, or if a lower candle is itself ambiguous, the stop wins.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from types import MappingProxyType
 
 from app.market_data.models import Candle
 from app.market_data.symbols import TIMEFRAME_SECONDS
 
 from .models import Outcome, Resolution
 
-#: base timeframe -> lower timeframes to try, in preference order.
-LOWER_TIMEFRAME_PREFERENCE: dict[str, tuple[str, ...]] = {
-    "H4": ("M15", "H1"),
-    "H1": ("M15",),
-    "M15": (),
-}
+#: base timeframe -> lower timeframes to try, in preference order. Frozen part of
+#: ``backtest-v0.1`` — a read-only ``MappingProxyType`` over immutable tuples so
+#: a caller cannot change outcome resolution at runtime while the report still
+#: says ``backtest_version = "backtest-v0.1"``. No registry, no env override.
+LOWER_TIMEFRAME_PREFERENCE: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "H4": ("M15", "H1"),
+        "H1": ("M15",),
+        "M15": (),
+    }
+)
 
 
 @dataclass(frozen=True)
