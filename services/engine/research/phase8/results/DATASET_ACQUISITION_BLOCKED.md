@@ -18,10 +18,14 @@ No empirical baseline numbers were produced or fabricated.
 
 ## Blocker
 
-Binance Spot suspended all trading for roughly 90 minutes on **2023-03-24**
-(exchange-wide matching-engine incident). Binance never backfilled the missing
-15-minute klines. The M15 series therefore has a real 5-candle gap for **every
-official symbol**:
+Binance externally documented an exchange-wide Spot trading interruption on
+**2023-03-24** (matching-engine incident); this project has not sourced its exact
+duration. Separately and concretely, the VSignal acquisition observed its own
+provider-history discontinuity around the incident: Binance never backfilled the
+missing 15-minute klines, and the pre-gap M15 candle is truncated. The M15
+series therefore has a real 5-candle gap of absent kline opens for **every
+official symbol** — a quantity that must not be equated with the outage
+duration:
 
 ```
 BTCUSDT / ETHUSDT / BNBUSDT / SOLUSDT, interval 15m:

@@ -143,6 +143,172 @@ def snapshot_path(symbol: str, timeframe: str, data_dir: Path | None = None) -> 
     return (data_dir or DATA_DIR) / f"{symbol}_{timeframe}.jsonl.gz"
 
 
+def seg_snapshot_path(
+    symbol: str, timeframe: str, segment: str, data_dir: Path | None = None
+) -> Path:
+    return (data_dir or DATA_DIR) / f"{symbol}_{timeframe}_{segment}.jsonl.gz"
+
+
+# --------------------------------------------------------------------------- #
+# baseline-eval-v0.2 — segmented acquisition around the frozen incident interval
+# --------------------------------------------------------------------------- #
+
+def acquire_segment_series(
+    service: MarketDataService,
+    *,
+    symbol: str,
+    timeframe: str,
+    segment: str,
+    seg_start: datetime,
+    seg_end: datetime,
+    incident_start: datetime,
+    incident_end: datetime,
+    expected_count: int,
+    reference_time: datetime = REFERENCE_TIME,
+) -> list[Candle]:
+    # never request a range that touches the excluded incident interval
+    if not (seg_end <= incident_start or seg_start >= incident_end):
+        raise AcquisitionError(
+            f"{symbol} {timeframe} {segment}: requested range overlaps the excluded "
+            f"incident interval [{incident_start.isoformat()}, {incident_end.isoformat()})"
+        )
+    interval_seconds = TIMEFRAME_SECONDS[timeframe]
+    candles: list[Candle] = []
+    for chunk_start, chunk_end in chunk_ranges(
+        seg_start, seg_end, interval_seconds=interval_seconds, max_candles=MAX_CANDLES_PER_CALL
+    ):
+        try:
+            candles.extend(
+                service.get_candles(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    start=chunk_start,
+                    end=chunk_end,
+                    reference_time=reference_time,
+                )
+            )
+        except MarketDataError as exc:
+            raise AcquisitionError(
+                f"{symbol} {timeframe} {segment} chunk {chunk_start.isoformat()}.."
+                f"{chunk_end.isoformat()} failed: {type(exc).__name__}: {exc}"
+            ) from exc
+    _validate_full_series(
+        candles,
+        symbol=f"{symbol} {segment}",
+        timeframe=timeframe,
+        interval_seconds=interval_seconds,
+        expected_count=expected_count,
+        window_start=seg_start,
+        window_end=seg_end,
+    )
+    # no candle may sit inside the excluded interval
+    for c in candles:
+        if incident_start <= c.open_time < incident_end:
+            raise AcquisitionError(
+                f"{symbol} {timeframe} {segment}: candle {c.open_time.isoformat()} is inside "
+                "the excluded incident interval"
+            )
+    return candles
+
+
+def acquire_segmented(service: MarketDataService, *, resume: bool = True) -> dict:
+    """Acquire (or resume) all 24 official v0.2 series (12 x 2 segments), write
+    per-segment snapshots + the v0.2 manifest, and return the manifest dict."""
+    from . import protocol_v0_2 as V2
+    from .dataset_io import (
+        build_manifest_v2,
+        content_sha256,
+        read_snapshot,
+        segment_series_identity,
+    )
+
+    identities: list[dict] = []
+    for symbol in V2.SYMBOLS:
+        for timeframe in V2.TIMEFRAMES:
+            for seg_name, seg_start, seg_end in V2.SEGMENTS:
+                expected = V2.EXPECTED_SEGMENT_COUNTS[(seg_name, timeframe)]
+                path = seg_snapshot_path(symbol, timeframe, seg_name)
+                candles: list[Candle] | None = None
+                if resume and path.exists():
+                    try:
+                        existing = read_snapshot(path)
+                        _validate_full_series(
+                            existing,
+                            symbol=f"{symbol} {seg_name}",
+                            timeframe=timeframe,
+                            interval_seconds=TIMEFRAME_SECONDS[timeframe],
+                            expected_count=expected,
+                            window_start=seg_start,
+                            window_end=seg_end,
+                        )
+                        candles = existing
+                        print(f"resume  {symbol} {timeframe} {seg_name}: {len(candles)} candles")
+                    except AcquisitionError:
+                        candles = None
+                if candles is None:
+                    candles = acquire_segment_series(
+                        service,
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        segment=seg_name,
+                        seg_start=seg_start,
+                        seg_end=seg_end,
+                        incident_start=V2.INCIDENT_START,
+                        incident_end=V2.INCIDENT_END,
+                        expected_count=expected,
+                    )
+                    digest = write_snapshot(path, candles)
+                    assert digest == content_sha256(candles)
+                    print(f"fetched {symbol} {timeframe} {seg_name}: {len(candles)} candles")
+                identities.append(
+                    segment_series_identity(
+                        symbol, timeframe, seg_name, seg_start, seg_end, candles
+                    )
+                )
+
+    manifest = build_manifest_v2(
+        identities,
+        prefix=V2.PHASE8_DATASET_PREFIX,
+        incident_id=V2.INCIDENT_ID,
+        incident_start=V2.INCIDENT_START,
+        incident_end=V2.INCIDENT_END,
+        segments=V2.SEGMENTS,
+        expected_included_total=V2.EXPECTED_INCLUDED_TOTAL,
+    )
+    if manifest["actual_included_candles"] != V2.EXPECTED_INCLUDED_TOTAL:
+        raise AcquisitionError(
+            f"included candle total {manifest['actual_included_candles']} != "
+            f"{V2.EXPECTED_INCLUDED_TOTAL}"
+        )
+    out_dir = RESULTS_DIR / "baseline-eval-v0.2"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "DATASET_MANIFEST.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return manifest
+
+
+def main_v0_2() -> int:
+    provider = BinanceSpotProvider(settings.binance_base_url)
+    try:
+        with provider:
+            manifest = acquire_segmented(MarketDataService(provider))
+    except AcquisitionError as exc:
+        print(f"V0.2 ACQUISITION BLOCKED: {exc}", file=sys.stderr)
+        return 2
+    print(f"phase8 dataset id : {manifest['phase8_dataset_id']}")
+    print(
+        f"included candles   : {manifest['actual_included_candles']} / "
+        f"{manifest['expected_included_candles']}"
+    )
+    for s in manifest["series"]:
+        print(
+            f"  {s['symbol']:8} {s['timeframe']:3} {s['segment']:10} {s['candle_count']:>7}  "
+            f"{s['canonical_content_sha256'][:12]}"
+        )
+    return 0
+
+
 def acquire_all(
     service: MarketDataService, *, resume: bool = True
 ) -> dict:

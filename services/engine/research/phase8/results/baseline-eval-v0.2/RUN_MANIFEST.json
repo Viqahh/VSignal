@@ -1,0 +1,100 @@
+{
+  "backtest_version": "backtest-v0.1",
+  "baseline_evaluation_version": "baseline-eval-v0.2",
+  "benchmark_version": "mirror-direction-v0.1",
+  "cost_scenarios": [
+    "ZERO_COST_DIAGNOSTIC",
+    "BASE",
+    "STRESS_MEDIUM",
+    "STRESS_HIGH"
+  ],
+  "feature_version": "features-v0.1",
+  "generated_at_utc": "2026-09-10T18:32:04.766449+00:00",
+  "git_experiment_head": "8cd29a0ffbda73279bea799bb49f6d36ffdf63bd",
+  "git_starting_sha": "faf2569c76edef7e65054cbe48fa47c362f5c619",
+  "git_worktree_clean": false,
+  "incident_exclusion": {
+    "actual_included_total": 736176,
+    "excluded_interval": {
+      "end": "2023-03-24T16:00:00+00:00",
+      "start": "2023-03-24T08:00:00+00:00"
+    },
+    "expected_included_total": 736176,
+    "incident_id": "BINANCE_SPOT_2023_03_24",
+    "segments": [
+      {
+        "end": "2023-03-24T08:00:00+00:00",
+        "name": "SEGMENT_A",
+        "start": "2022-01-01T00:00:00+00:00"
+      },
+      {
+        "end": "2026-01-01T00:00:00+00:00",
+        "name": "SEGMENT_B",
+        "start": "2023-03-24T16:00:00+00:00"
+      }
+    ]
+  },
+  "leakage": {
+    "critical_fail": false,
+    "has_fail": false
+  },
+  "official_window": {
+    "end": "2026-01-01T00:00:00+00:00",
+    "start": "2022-01-01T00:00:00+00:00"
+  },
+  "per_symbol_segment_phase7_dataset_versions": {
+    "BNBUSDT": {
+      "SEGMENT_A": "vsignal-dataset-v1:e1e17547eee530626992471a16be13cccf2684b97b4ef48233a365438f3f3714",
+      "SEGMENT_B": "vsignal-dataset-v1:bc8f500062bc6ae9761acc15a46f1f0d0f8accf1ebca662e86c6ec463b7eadde"
+    },
+    "BTCUSDT": {
+      "SEGMENT_A": "vsignal-dataset-v1:1a162ba220d18dc7a6c2ecc45e3476e24eb619b1a120b4707976df5940c51ef7",
+      "SEGMENT_B": "vsignal-dataset-v1:048a5c48b07f457599ed2483bc39dccfe20a714e949e38cb8af72a694a8d91ad"
+    },
+    "ETHUSDT": {
+      "SEGMENT_A": "vsignal-dataset-v1:b996653088d838315638f0997f3033a9c34a017e7a8f5871fbab7597c8933223",
+      "SEGMENT_B": "vsignal-dataset-v1:2f55c0d2cc29e049b9a626aafaaba971cac1cc36fa1db0943604746b93564eab"
+    },
+    "SOLUSDT": {
+      "SEGMENT_A": "vsignal-dataset-v1:81821fd8d7a2854524c45ddb7dc08e8c29d09691f606f920c36c457ff10a27be",
+      "SEGMENT_B": "vsignal-dataset-v1:e639612364877576a0287a992e1b15bb32ee8bd71c5c5c40ce8723f0b1bc4667"
+    }
+  },
+  "period_buckets": [
+    "2022",
+    "2023",
+    "2024",
+    "2025"
+  ],
+  "phase8_dataset_id": "phase8-dataset-v2:d219eefa267591d4fb1734fae364147c40c6e97122c07cfcb405cb47c17a73ec",
+  "python_version": "3.12.6",
+  "report_file_sha256": {
+    "BASELINE_EVALUATION.json": "e24803f15d40d234cf9f0fa1af9b798e0da23cc8b78d50a467e2715db4c590b9",
+    "BASELINE_EVALUATION.md": "635ee05e1a1b101d821be9af0ce8ed2bc25415cfc648560e6a9934397e456397",
+    "DATASET_MANIFEST.json": "4adf4f2e150fe78c9e1179b59a85de5dd053c725c30a6037033ae58a83b904a9",
+    "LEAKAGE_REVIEW.md": "5d0270113dea258b0b9f8a826932b33b5d9dec0a01df9ef052b9018cbfae5507"
+  },
+  "research_disposition": {
+    "overall": "NOT_SUPPORTED",
+    "tp1": "NOT_SUPPORTED",
+    "tp2": "NOT_SUPPORTED",
+    "tp3": "NOT_SUPPORTED"
+  },
+  "risk_version": "risk-v0.1",
+  "sample_guardrails": {
+    "MIN_OVERALL_EVALUATED": 100,
+    "MIN_SUBGROUP_EVALUATED": 30
+  },
+  "strategy_version": "trend-baseline-v0.1",
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "SOLUSDT"
+  ],
+  "timeframes": [
+    "M15",
+    "H1",
+    "H4"
+  ]
+}

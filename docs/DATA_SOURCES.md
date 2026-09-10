@@ -65,3 +65,23 @@ questionable proxies.
   redistribution. Permitted use, display/redistribution rights, and
   historical-data rights are verified per provider before that provider is added
   (spec §8.3).
+
+## Historical discontinuities (Phase 8)
+
+- **2023-03-24 Binance Spot exchange halt** — Binance externally documented an
+  exchange-wide Spot trading interruption on 2023-03-24 (matching-engine
+  incident; exact duration not sourced by this project). The VSignal acquisition
+  additionally observed a concrete provider-history discontinuity around it:
+  Binance never backfilled the 15-minute klines, so the M15 series has **5
+  absent kline opens** (`12:45..13:45Z`) for **every official symbol**
+  (BTCUSDT/ETHUSDT/BNBUSDT/SOLUSDT) and the pre-gap `12:30Z` M15 candle is
+  truncated. H1/H4 open-time spacing for that window is intact.
+- **`baseline-eval-v0.1`** requires the exact gap-free official counts and is
+  therefore **BLOCKED** by this discontinuity — Phase 8 never fills,
+  interpolates, or substitutes a source.
+  (`services/engine/research/phase8/results/DATASET_ACQUISITION_BLOCKED.md`).
+- **`baseline-eval-v0.2`** (externally approved) uses a fixed, H4-aligned
+  **protocol exclusion** of `[2023-03-24T08:00Z, 2023-03-24T16:00Z)` and
+  evaluates two clean contiguous segments (`SEGMENT_A` / `SEGMENT_B`), never
+  concatenated. The excluded 8 hours are a protocol rule, not "missing data"
+  (`docs/BASELINE_EVALUATION.md`).

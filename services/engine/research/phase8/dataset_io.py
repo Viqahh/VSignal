@@ -172,3 +172,91 @@ def build_manifest(identities: Sequence[dict]) -> dict:
         "phase8_dataset_id": phase8_dataset_id(ordered),
         "series": ordered,
     }
+
+
+# --------------------------------------------------------------------------- #
+# baseline-eval-v0.2 — segmented, exchange-halt exclusion
+# --------------------------------------------------------------------------- #
+
+def segment_series_identity(
+    symbol: str,
+    timeframe: str,
+    segment: str,
+    seg_start: datetime,
+    seg_end: datetime,
+    candles: Sequence[Candle],
+) -> dict:
+    if not candles:
+        raise ValueError(f"empty series {symbol} {timeframe} {segment}")
+    return {
+        "provider": PROVIDER,
+        "market": MARKET,
+        "symbol": symbol,
+        "timeframe": timeframe,
+        "segment": segment,
+        "requested_start": _iso(seg_start),
+        "requested_end": _iso(seg_end),
+        "candle_count": len(candles),
+        "first_open_time": _iso(candles[0].open_time),
+        "last_open_time": _iso(candles[-1].open_time),
+        "last_close_time": _iso(candles[-1].close_time),
+        "canonical_content_sha256": content_sha256(candles),
+    }
+
+
+def phase8_dataset_id_v2(
+    identities: Sequence[dict],
+    *,
+    prefix: str,
+    incident_id: str,
+    segments: Sequence[tuple[str, datetime, datetime]],
+) -> str:
+    hasher = hashlib.sha256()
+    hasher.update(f"{prefix}\n".encode())
+    hasher.update(f"INCIDENT\x1f{incident_id}\n".encode())
+    for name, lo, hi in segments:
+        hasher.update(f"SEGMENT\x1f{name}\x1f{_iso(lo)}\x1f{_iso(hi)}\n".encode())
+    for ident in sorted(identities, key=lambda d: (d["symbol"], d["timeframe"], d["segment"])):
+        line = "\x1f".join(
+            (
+                ident["provider"],
+                ident["market"],
+                ident["symbol"],
+                ident["timeframe"],
+                ident["segment"],
+                str(ident["candle_count"]),
+                ident["first_open_time"],
+                ident["last_open_time"],
+                ident["last_close_time"],
+                ident["canonical_content_sha256"],
+            )
+        )
+        hasher.update((line + "\n").encode("utf-8"))
+    return f"{prefix}:{hasher.hexdigest()}"
+
+
+def build_manifest_v2(
+    identities: Sequence[dict],
+    *,
+    prefix: str,
+    incident_id: str,
+    incident_start: datetime,
+    incident_end: datetime,
+    segments: Sequence[tuple[str, datetime, datetime]],
+    expected_included_total: int,
+) -> dict:
+    ordered = sorted(identities, key=lambda d: (d["symbol"], d["timeframe"], d["segment"]))
+    actual = sum(d["candle_count"] for d in ordered)
+    return {
+        "baseline_evaluation_version": "baseline-eval-v0.2",
+        "official_window": {"start": _iso(OFFICIAL_START), "end": _iso(OFFICIAL_END)},
+        "incident_id": incident_id,
+        "excluded_interval": {"start": _iso(incident_start), "end": _iso(incident_end)},
+        "segments": [{"name": n, "start": _iso(lo), "end": _iso(hi)} for n, lo, hi in segments],
+        "expected_included_candles": expected_included_total,
+        "actual_included_candles": actual,
+        "phase8_dataset_id": phase8_dataset_id_v2(
+            ordered, prefix=prefix, incident_id=incident_id, segments=segments
+        ),
+        "series": ordered,
+    }

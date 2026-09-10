@@ -1,5 +1,14 @@
 """Frozen Phase 8 evaluation protocol — ``baseline-eval-v0.1``.
 
+``baseline-eval-v0.1`` is **BLOCKED** — the real Binance Spot history for the
+frozen window is not gap-free (2023-03-24 exchange-halt discontinuity), and
+Phase 8 forbids filling / interpolating / substituting a source. Its blocked
+evidence is preserved verbatim in
+``research/phase8/results/DATASET_ACQUISITION_BLOCKED.md``. This module keeps
+v0.1's frozen identity unchanged; the active protocol is
+``research/phase8/protocol_v0_2.py`` (``baseline-eval-v0.2``, segmented
+exchange-halt exclusion).
+
 Every value here is fixed **before** any result is seen. Changing an official
 date, a period bucket, a cost scenario, a sample guardrail, an outlier
 diagnostic, the benchmark definition, or a disposition rule requires a new

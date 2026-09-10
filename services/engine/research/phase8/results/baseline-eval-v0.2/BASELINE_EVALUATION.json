@@ -1,0 +1,2299 @@
+{
+  "backtest_version": "backtest-v0.1",
+  "baseline_evaluation_version": "baseline-eval-v0.2",
+  "benchmark_version": "mirror-direction-v0.1",
+  "feature_version": "features-v0.1",
+  "header": {
+    "baseline_evaluation_version": "baseline-eval-v0.2",
+    "benchmark_version": "mirror-direction-v0.1",
+    "cost_scenarios": [
+      "ZERO_COST_DIAGNOSTIC",
+      "BASE",
+      "STRESS_MEDIUM",
+      "STRESS_HIGH"
+    ],
+    "git_experiment_head": "8cd29a0ffbda73279bea799bb49f6d36ffdf63bd",
+    "git_starting_sha": "faf2569c76edef7e65054cbe48fa47c362f5c619",
+    "git_worktree_clean": false,
+    "incident_exclusion": {
+      "excluded_interval": {
+        "end": "2023-03-24T16:00:00+00:00",
+        "start": "2023-03-24T08:00:00+00:00"
+      },
+      "incident_id": "BINANCE_SPOT_2023_03_24",
+      "segments": [
+        {
+          "end": "2023-03-24T08:00:00+00:00",
+          "name": "SEGMENT_A",
+          "start": "2022-01-01T00:00:00+00:00"
+        },
+        {
+          "end": "2026-01-01T00:00:00+00:00",
+          "name": "SEGMENT_B",
+          "start": "2023-03-24T16:00:00+00:00"
+        }
+      ]
+    },
+    "market": "CRYPTO",
+    "official_window": {
+      "end": "2026-01-01T00:00:00+00:00",
+      "start": "2022-01-01T00:00:00+00:00"
+    },
+    "per_symbol_phase7_dataset_versions": {
+      "BNBUSDT": {
+        "SEGMENT_A": "vsignal-dataset-v1:e1e17547eee530626992471a16be13cccf2684b97b4ef48233a365438f3f3714",
+        "SEGMENT_B": "vsignal-dataset-v1:bc8f500062bc6ae9761acc15a46f1f0d0f8accf1ebca662e86c6ec463b7eadde"
+      },
+      "BTCUSDT": {
+        "SEGMENT_A": "vsignal-dataset-v1:1a162ba220d18dc7a6c2ecc45e3476e24eb619b1a120b4707976df5940c51ef7",
+        "SEGMENT_B": "vsignal-dataset-v1:048a5c48b07f457599ed2483bc39dccfe20a714e949e38cb8af72a694a8d91ad"
+      },
+      "ETHUSDT": {
+        "SEGMENT_A": "vsignal-dataset-v1:b996653088d838315638f0997f3033a9c34a017e7a8f5871fbab7597c8933223",
+        "SEGMENT_B": "vsignal-dataset-v1:2f55c0d2cc29e049b9a626aafaaba971cac1cc36fa1db0943604746b93564eab"
+      },
+      "SOLUSDT": {
+        "SEGMENT_A": "vsignal-dataset-v1:81821fd8d7a2854524c45ddb7dc08e8c29d09691f606f920c36c457ff10a27be",
+        "SEGMENT_B": "vsignal-dataset-v1:e639612364877576a0287a992e1b15bb32ee8bd71c5c5c40ce8723f0b1bc4667"
+      }
+    },
+    "phase8_dataset_id": "phase8-dataset-v2:d219eefa267591d4fb1734fae364147c40c6e97122c07cfcb405cb47c17a73ec",
+    "provider": "BINANCE",
+    "python_version": "3.12.6",
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "BNBUSDT",
+      "SOLUSDT"
+    ],
+    "timeframes": [
+      "M15",
+      "H1",
+      "H4"
+    ]
+  },
+  "leakage": {
+    "critical_fail": false,
+    "critical_item_indices": [
+      1,
+      2,
+      3,
+      4,
+      9,
+      10,
+      13,
+      14
+    ],
+    "has_fail": false,
+    "items": [
+      {
+        "critical": true,
+        "evidence": "`features-v0.1` frozen; causal contract in `docs/FEATURE_SPEC.md`; `tests/features/test_causality.py` prefix invariance.",
+        "index": 1,
+        "status": "PASS",
+        "title": "Features use data only through closed candle t"
+      },
+      {
+        "critical": true,
+        "evidence": "`app/backtest/engine.py` `series[i+1]`; `docs/BACKTEST_METHOD.md` \u00a7Signal timing; `tests/backtest/test_engine.py`.",
+        "index": 2,
+        "status": "PASS",
+        "title": "Historical entry is next candle open"
+      },
+      {
+        "critical": true,
+        "evidence": "`tests/backtest/test_no_lookahead.py` (mutate strictly after decision+entry; decision byte-for-byte identical).",
+        "index": 3,
+        "status": "PASS",
+        "title": "Future mutation cannot change historical FeatureRow/SignalDecision/RiskDecision"
+      },
+      {
+        "critical": true,
+        "evidence": "`app/backtest/barriers.py` `_covering_slice` / `_resolve_ambiguous`; `tests/backtest/test_barriers.py`, `test_base_series.py`.",
+        "index": 4,
+        "status": "PASS",
+        "title": "Lower-timeframe auxiliary data affects outcome ambiguity only"
+      },
+      {
+        "critical": false,
+        "evidence": "`research/phase8/protocol_v0_2.py` outer window `OFFICIAL_START/OFFICIAL_END` (2022-01-01 .. 2026-01-01), inherited unchanged from v0.1.",
+        "index": 5,
+        "status": "PASS",
+        "title": "Official window frozen before results"
+      },
+      {
+        "critical": false,
+        "evidence": "`YEAR_BUCKETS` (2022/2023/2024/2025), inherited unchanged.",
+        "index": 6,
+        "status": "PASS",
+        "title": "Calendar buckets frozen before results"
+      },
+      {
+        "critical": false,
+        "evidence": "`COST_SCENARIOS` ZERO/BASE/STRESS_MEDIUM/STRESS_HIGH, inherited unchanged; `BASE == BACKTEST_V0_1`.",
+        "index": 7,
+        "status": "PASS",
+        "title": "Cost scenarios frozen before results"
+      },
+      {
+        "critical": false,
+        "evidence": "`mirror-direction-v0.1` mirror geometry, no RNG; `tests/phase8/test_benchmark.py`.",
+        "index": 8,
+        "status": "PASS",
+        "title": "Benchmark frozen before results"
+      },
+      {
+        "critical": true,
+        "evidence": "`git diff faf2569c76ed -- services/engine/app/features/ services/engine/app/signals/ services/engine/app/risk/ services/engine/app/backtest/ 0001_phase6_initial.py 0002_phase7_backtest_runs.py` is empty",
+        "index": 9,
+        "status": "PASS",
+        "title": "Strategy/risk/backtest code not changed to improve metrics"
+      },
+      {
+        "critical": true,
+        "evidence": "Phase 8 runs the single frozen `trend-baseline-v0.1` / `risk-v0.1` / `backtest-v0.1`; no threshold / RSI / ADX / EMA / ATR / TP / horizon tuning.",
+        "index": 10,
+        "status": "PASS",
+        "title": "No parameter search / grid search"
+      },
+      {
+        "critical": false,
+        "evidence": "`app/backtest/metrics.py` counts WIN/LOSS/EXPIRED; outlier code removes only the highest *positive* observations (`analysis._trimmed_positive_expectancy`), never a loss.",
+        "index": 11,
+        "status": "PASS",
+        "title": "Losses / expired outcomes retained"
+      },
+      {
+        "critical": false,
+        "evidence": "`app/backtest/barriers.py` truncated horizon -> INSUFFICIENT_DATA; excluded from evaluated denominators by `group_metrics`; segment-boundary INSUFFICIENT_DATA reported.",
+        "index": 12,
+        "status": "PASS",
+        "title": "INSUFFICIENT_DATA handled exactly by Phase 7"
+      },
+      {
+        "critical": true,
+        "evidence": "`research/phase8/acquire.py` uses `MarketDataService` / `BinanceSpotProvider` only (no ccxt / yfinance / scraping / API key / second exchange). Missing candles are **never** filled, interpolated, or synthesized; the incident interval is a protocol exclusion, and no candle inside it is supplied to Phase 7.",
+        "index": 13,
+        "status": "PASS",
+        "title": "Acquisition uses authoritative Phase 2 Binance normalization; no forbidden source"
+      },
+      {
+        "critical": true,
+        "evidence": "actual included total 736176 == expected 736176; per-segment exact-count and `validate_sequence` (no in-segment gaps) enforced in `acquire._validate_full_series`",
+        "index": 14,
+        "status": "PASS",
+        "title": "Dataset gap / count validation passed"
+      },
+      {
+        "critical": false,
+        "evidence": "phase8 dataset id `phase8-dataset-v2:d219eefa267591d4fb1734fae364147c40c6e97122c07cfcb405cb47c17a73ec`; per-series content sha256 [BNBUSDT/H1/SEGMENT_A=ebece980365c; BNBUSDT/H1/SEGMENT_B=6511fa5bc832; BNBUSDT/H4/SEGMENT_A=c49c1a3f9f9f; BNBUSDT/H4/SEGMENT_B=df1455a2b957; BNBUSDT/M15/SEGMENT_A=a07cc0887cd4; BNBUSDT/M15/SEGMENT_B=cc64e053872b; BTCUSDT/H1/SEGMENT_A=eb2233b85491; BTCUSDT/H1/SEGMENT_B=ade134185fe9; BTCUSDT/H4/SEGMENT_A=7b64aca0f3d5; BTCUSDT/H4/SEGMENT_B=4913048abfa9; BTCUSDT/M15/SEGMENT_A=3f5364892c11; BTCUSDT/M15/SEGMENT_B=52218187236d; ETHUSDT/H1/SEGMENT_A=c23f5ec69af6; ETHUSDT/H1/SEGMENT_B=05f49f9eb469; ETHUSDT/H4/SEGMENT_A=ad9e95ca2070; ETHUSDT/H4/SEGMENT_B=35c888c25282; ETHUSDT/M15/SEGMENT_A=b2e0c091d1e5; ETHUSDT/M15/SEGMENT_B=ddeadad579f1; SOLUSDT/H1/SEGMENT_A=cf98c5fcb135; SOLUSDT/H1/SEGMENT_B=21683c7703fc; SOLUSDT/H4/SEGMENT_A=8f35095b13bc; SOLUSDT/H4/SEGMENT_B=6bd5f72b877d; SOLUSDT/M15/SEGMENT_A=5e40198acd13; SOLUSDT/M15/SEGMENT_B=109adda05c05]; per-symbol/segment Phase 7 dataset_version [BNBUSDT/SEGMENT_A=vsignal-dataset-v1:e1e17547eee530626992471a16be13cccf2684b97b4ef48233a365438f3f3714; BNBUSDT/SEGMENT_B=vsignal-dataset-v1:bc8f500062bc6ae9761acc15a46f1f0d0f8accf1ebca662e86c6ec463b7eadde; BTCUSDT/SEGMENT_A=vsignal-dataset-v1:1a162ba220d18dc7a6c2ecc45e3476e24eb619b1a120b4707976df5940c51ef7; BTCUSDT/SEGMENT_B=vsignal-dataset-v1:048a5c48b07f457599ed2483bc39dccfe20a714e949e38cb8af72a694a8d91ad; ETHUSDT/SEGMENT_A=vsignal-dataset-v1:b996653088d838315638f0997f3033a9c34a017e7a8f5871fbab7597c8933223; ETHUSDT/SEGMENT_B=vsignal-dataset-v1:2f55c0d2cc29e049b9a626aafaaba971cac1cc36fa1db0943604746b93564eab; SOLUSDT/SEGMENT_A=vsignal-dataset-v1:81821fd8d7a2854524c45ddb7dc08e8c29d09691f606f920c36c457ff10a27be; SOLUSDT/SEGMENT_B=vsignal-dataset-v1:e639612364877576a0287a992e1b15bb32ee8bd71c5c5c40ce8723f0b1bc4667].",
+        "index": 15,
+        "status": "PASS",
+        "title": "Dataset and per-symbol/segment Phase 7 hashes recorded"
+      }
+    ]
+  },
+  "official_window": {
+    "end": "2026-01-01T00:00:00+00:00",
+    "start": "2022-01-01T00:00:00+00:00"
+  },
+  "overall": {
+    "accepted_signals": 186158,
+    "decision_opportunities": 733800,
+    "signal_coverage": "0.2536903788498228400109021532"
+  },
+  "per_symbol": [
+    {
+      "counters": {
+        "accepted_signals": 44982,
+        "decision_opportunities": 183450,
+        "incomplete_signal_entries": 4,
+        "phase4_directional_candidates": 125692,
+        "phase4_no_trade": 57758,
+        "phase5_no_trade": 80706
+      },
+      "phase7_dataset_versions": {
+        "SEGMENT_A": "vsignal-dataset-v1:e1e17547eee530626992471a16be13cccf2684b97b4ef48233a365438f3f3714",
+        "SEGMENT_B": "vsignal-dataset-v1:bc8f500062bc6ae9761acc15a46f1f0d0f8accf1ebca662e86c6ec463b7eadde"
+      },
+      "post_incident_warmup_excluded_rows": 297,
+      "range": {
+        "end": "2025-12-31T23:59:59.999000+00:00",
+        "start": "2022-01-01T00:00:00+00:00"
+      },
+      "segment_counters": {
+        "SEGMENT_A": {
+          "accepted_signals": 14694,
+          "decision_opportunities": 56067,
+          "incomplete_signal_entries": 2,
+          "phase4_directional_candidates": 39075,
+          "phase4_no_trade": 16992,
+          "phase5_no_trade": 24379
+        },
+        "SEGMENT_B": {
+          "accepted_signals": 30288,
+          "decision_opportunities": 127383,
+          "incomplete_signal_entries": 2,
+          "phase4_directional_candidates": 86617,
+          "phase4_no_trade": 40766,
+          "phase5_no_trade": 56327
+        }
+      },
+      "symbol": "BNBUSDT"
+    },
+    {
+      "counters": {
+        "accepted_signals": 45744,
+        "decision_opportunities": 183450,
+        "incomplete_signal_entries": 5,
+        "phase4_directional_candidates": 124042,
+        "phase4_no_trade": 59408,
+        "phase5_no_trade": 78293
+      },
+      "phase7_dataset_versions": {
+        "SEGMENT_A": "vsignal-dataset-v1:1a162ba220d18dc7a6c2ecc45e3476e24eb619b1a120b4707976df5940c51ef7",
+        "SEGMENT_B": "vsignal-dataset-v1:048a5c48b07f457599ed2483bc39dccfe20a714e949e38cb8af72a694a8d91ad"
+      },
+      "post_incident_warmup_excluded_rows": 297,
+      "range": {
+        "end": "2025-12-31T23:59:59.999000+00:00",
+        "start": "2022-01-01T00:00:00+00:00"
+      },
+      "segment_counters": {
+        "SEGMENT_A": {
+          "accepted_signals": 16019,
+          "decision_opportunities": 56067,
+          "incomplete_signal_entries": 3,
+          "phase4_directional_candidates": 38765,
+          "phase4_no_trade": 17302,
+          "phase5_no_trade": 22743
+        },
+        "SEGMENT_B": {
+          "accepted_signals": 29725,
+          "decision_opportunities": 127383,
+          "incomplete_signal_entries": 2,
+          "phase4_directional_candidates": 85277,
+          "phase4_no_trade": 42106,
+          "phase5_no_trade": 55550
+        }
+      },
+      "symbol": "BTCUSDT"
+    },
+    {
+      "counters": {
+        "accepted_signals": 46972,
+        "decision_opportunities": 183450,
+        "incomplete_signal_entries": 3,
+        "phase4_directional_candidates": 127590,
+        "phase4_no_trade": 55860,
+        "phase5_no_trade": 80615
+      },
+      "phase7_dataset_versions": {
+        "SEGMENT_A": "vsignal-dataset-v1:b996653088d838315638f0997f3033a9c34a017e7a8f5871fbab7597c8933223",
+        "SEGMENT_B": "vsignal-dataset-v1:2f55c0d2cc29e049b9a626aafaaba971cac1cc36fa1db0943604746b93564eab"
+      },
+      "post_incident_warmup_excluded_rows": 297,
+      "range": {
+        "end": "2025-12-31T23:59:59.999000+00:00",
+        "start": "2022-01-01T00:00:00+00:00"
+      },
+      "segment_counters": {
+        "SEGMENT_A": {
+          "accepted_signals": 15245,
+          "decision_opportunities": 56067,
+          "incomplete_signal_entries": 3,
+          "phase4_directional_candidates": 39862,
+          "phase4_no_trade": 16205,
+          "phase5_no_trade": 24614
+        },
+        "SEGMENT_B": {
+          "accepted_signals": 31727,
+          "decision_opportunities": 127383,
+          "incomplete_signal_entries": 0,
+          "phase4_directional_candidates": 87728,
+          "phase4_no_trade": 39655,
+          "phase5_no_trade": 56001
+        }
+      },
+      "symbol": "ETHUSDT"
+    },
+    {
+      "counters": {
+        "accepted_signals": 48460,
+        "decision_opportunities": 183450,
+        "incomplete_signal_entries": 1,
+        "phase4_directional_candidates": 132041,
+        "phase4_no_trade": 51409,
+        "phase5_no_trade": 83580
+      },
+      "phase7_dataset_versions": {
+        "SEGMENT_A": "vsignal-dataset-v1:81821fd8d7a2854524c45ddb7dc08e8c29d09691f606f920c36c457ff10a27be",
+        "SEGMENT_B": "vsignal-dataset-v1:e639612364877576a0287a992e1b15bb32ee8bd71c5c5c40ce8723f0b1bc4667"
+      },
+      "post_incident_warmup_excluded_rows": 297,
+      "range": {
+        "end": "2025-12-31T23:59:59.999000+00:00",
+        "start": "2022-01-01T00:00:00+00:00"
+      },
+      "segment_counters": {
+        "SEGMENT_A": {
+          "accepted_signals": 15360,
+          "decision_opportunities": 56067,
+          "incomplete_signal_entries": 0,
+          "phase4_directional_candidates": 40690,
+          "phase4_no_trade": 15377,
+          "phase5_no_trade": 25330
+        },
+        "SEGMENT_B": {
+          "accepted_signals": 33100,
+          "decision_opportunities": 127383,
+          "incomplete_signal_entries": 1,
+          "phase4_directional_candidates": 91351,
+          "phase4_no_trade": 36032,
+          "phase5_no_trade": 58250
+        }
+      },
+      "symbol": "SOLUSDT"
+    }
+  ],
+  "phase8_dataset_id": "phase8-dataset-v2:d219eefa267591d4fb1734fae364147c40c6e97122c07cfcb405cb47c17a73ec",
+  "policies": [
+    {
+      "annual": [
+        {
+          "average_gross_r": "0.01972481987362633091821220081",
+          "average_net_r": "-0.2205831675847953867892330768",
+          "evaluated_signals": 49727,
+          "expired": 28229,
+          "expired_rate": "0.5676795302350835562169445171",
+          "flags": [],
+          "gross_expectancy_r": "0.01972481987362633091821220081",
+          "gross_profit_factor": "1.050492013428864132179628812",
+          "insufficient_data": 0,
+          "longest_losing_streak": 100,
+          "loss_rate": "0.3157037424336879361312767712",
+          "losses": 15699,
+          "maximum_drawdown_r": "10969.14363157343255523029949",
+          "median_gross_r": "-0.1251231607378148656750956657",
+          "median_net_r": "-0.3394744529358993472835261216",
+          "net_expectancy_r": "-0.2205831675847953867892330768",
+          "net_profit_factor": "0.5925313601878105701592101585",
+          "win_rate": "0.1166167273312285076517787118",
+          "wins": 5799,
+          "year": "2022"
+        },
+        {
+          "average_gross_r": "0.01166897986423329198061603711",
+          "average_net_r": "-0.3624632619747270154368442094",
+          "evaluated_signals": 47356,
+          "expired": 26977,
+          "expired_rate": "0.569663822958020103049244024",
+          "flags": [],
+          "gross_expectancy_r": "0.01166897986423329198061603711",
+          "gross_profit_factor": "1.029901705546627847277287159",
+          "insufficient_data": 56,
+          "longest_losing_streak": 105,
+          "loss_rate": "0.3090210321817721091308387533",
+          "losses": 14634,
+          "maximum_drawdown_r": "17165.91755827766010799960644",
+          "median_gross_r": "-0.1378289778874307312952945454",
+          "median_net_r": "-0.4608312148827040135894245609",
+          "net_expectancy_r": "-0.3624632619747270154368442094",
+          "net_profit_factor": "0.4297227317785346343902902833",
+          "win_rate": "0.1213151448602077878199172227",
+          "wins": 5745,
+          "year": "2023"
+        },
+        {
+          "average_gross_r": "0.01324370328571208396776163189",
+          "average_net_r": "-0.2532293578280304734389894847",
+          "evaluated_signals": 45624,
+          "expired": 25486,
+          "expired_rate": "0.5586095037699456426442223391",
+          "flags": [],
+          "gross_expectancy_r": "0.01324370328571208396776163189",
+          "gross_profit_factor": "1.032944994492564762586685613",
+          "insufficient_data": 0,
+          "longest_losing_streak": 93,
+          "loss_rate": "0.3224399438891811327371558829",
+          "losses": 14711,
+          "maximum_drawdown_r": "11607.68627025083559601608084",
+          "median_gross_r": "-0.1454540732381572169339182271",
+          "median_net_r": "-0.3777988346722011476791351877",
+          "net_expectancy_r": "-0.2532293578280304734389894847",
+          "net_profit_factor": "0.5517436204325685632118194509",
+          "win_rate": "0.118950552340873224618621778",
+          "wins": 5427,
+          "year": "2024"
+        },
+        {
+          "average_gross_r": "0.01637301458931768655067612575",
+          "average_net_r": "-0.2783145243165336932940819761",
+          "evaluated_signals": 43368,
+          "expired": 24036,
+          "expired_rate": "0.5542335362479247371333702269",
+          "flags": [],
+          "gross_expectancy_r": "0.01637301458931768655067612575",
+          "gross_profit_factor": "1.040452154267059179142179385",
+          "insufficient_data": 27,
+          "longest_losing_streak": 86,
+          "loss_rate": "0.326000737871241468363770522",
+          "losses": 14138,
+          "maximum_drawdown_r": "12071.96281334648746749291819",
+          "median_gross_r": "-0.1486181247738241787102954991",
+          "median_net_r": "-0.406978874578040912220527889",
+          "net_expectancy_r": "-0.2783145243165336932940819761",
+          "net_profit_factor": "0.5272735746341048889905787028",
+          "win_rate": "0.1197657258808337945028592511",
+          "wins": 5194,
+          "year": "2025"
+        }
+      ],
+      "benchmark": {
+        "benchmark_evaluated": 186060,
+        "benchmark_insufficient_data_count": 98,
+        "benchmark_version": "mirror-direction-v0.1",
+        "invalid_mirror_geometry_count": 0,
+        "metrics": {
+          "average_gross_r": "-0.01168442950129139900939012197",
+          "average_net_r": "-0.305162977986369910070158333",
+          "evaluated_signals": 186060,
+          "expired": 105592,
+          "expired_rate": "0.5675158551005052133720305278",
+          "gross_expectancy_r": "-0.01168442950129139900939012197",
+          "gross_profit_factor": "0.9708066500718514082539852755",
+          "insufficient_data": 98,
+          "longest_losing_streak": 167,
+          "loss_rate": "0.3451950983553692357304095453",
+          "losses": 64227,
+          "maximum_drawdown_r": "56827.16200245156775627159752",
+          "median_gross_r": "-0.07441300113443004100649215855",
+          "median_net_r": "-0.3405328197182411079748711872",
+          "net_expectancy_r": "-0.305162977986369910070158333",
+          "net_profit_factor": "0.4749393595069636110166749479",
+          "win_rate": "0.08728904654412555089755992691",
+          "wins": 16241
+        },
+        "vsignal_evaluated": 186075,
+        "vsignal_minus_benchmark_net_expectancy_r": "0.0270115341026144981510204021"
+      },
+      "by_side": [
+        [
+          "BUY",
+          {
+            "average_gross_r": "0.005725656736308426385027573244",
+            "average_net_r": "-0.2900847014879451555094949108",
+            "evaluated_signals": 86471,
+            "expired": 48077,
+            "expired_rate": "0.5559898694359958830128019799",
+            "gross_expectancy_r": "0.005725656736308426385027573244",
+            "gross_profit_factor": "1.014269159173078680731258352",
+            "insufficient_data": 71,
+            "longest_losing_streak": 105,
+            "loss_rate": "0.3306889014814215170403950457",
+            "losses": 28595,
+            "maximum_drawdown_r": "25088.33820727013529813393791",
+            "median_gross_r": "-0.1323776341404453059398024797",
+            "median_net_r": "-0.3932862761099400593517725463",
+            "net_expectancy_r": "-0.2900847014879451555094949108",
+            "net_profit_factor": "0.5072101787190242043082530544",
+            "win_rate": "0.1133212290825825999468029744",
+            "wins": 9799
+          }
+        ],
+        [
+          "SELL",
+          {
+            "average_gross_r": "0.02361998192921950869381903064",
+            "average_net_r": "-0.2677916117656487965422277831",
+            "evaluated_signals": 99604,
+            "expired": 56651,
+            "expired_rate": "0.5687622987028633388217340669",
+            "gross_expectancy_r": "0.02361998192921950869381903064",
+            "gross_profit_factor": "1.060165711749964865574841624",
+            "insufficient_data": 12,
+            "longest_losing_streak": 135,
+            "loss_rate": "0.3070860608007710533713505482",
+            "losses": 30587,
+            "maximum_drawdown_r": "26791.99724475322711516425662",
+            "median_gross_r": "-0.142514286157298740846795206",
+            "median_net_r": "-0.3983026245891232978694014424",
+            "net_expectancy_r": "-0.2677916117656487965422277831",
+            "net_profit_factor": "0.5355016674704474497209614552",
+            "win_rate": "0.1241516404963656078069153849",
+            "wins": 12366
+          }
+        ]
+      ],
+      "by_symbol": [
+        [
+          "BNBUSDT",
+          {
+            "average_gross_r": "0.007927223385128238735958904612",
+            "average_net_r": "-0.3120787927088539416979079919",
+            "evaluated_signals": 44967,
+            "expired": 25609,
+            "expired_rate": "0.5695065270086952654168612538",
+            "gross_expectancy_r": "0.007927223385128238735958904612",
+            "gross_profit_factor": "1.019810149295115888906006107",
+            "insufficient_data": 15,
+            "longest_losing_streak": 76,
+            "loss_rate": "0.3162763804567794160161896502",
+            "losses": 14222,
+            "maximum_drawdown_r": "14063.40923327815480458909833",
+            "median_gross_r": "-0.1517068829117941358695373112",
+            "median_net_r": "-0.4347782960246672534353159139",
+            "net_expectancy_r": "-0.3120787927088539416979079919",
+            "net_profit_factor": "0.4811094891034096586960130979",
+            "win_rate": "0.114217092534525318566949096",
+            "wins": 5136
+          }
+        ],
+        [
+          "BTCUSDT",
+          {
+            "average_gross_r": "0.01939750440891276595760251528",
+            "average_net_r": "-0.3694365051166645191884833368",
+            "evaluated_signals": 45711,
+            "expired": 26310,
+            "expired_rate": "0.5755726192820108945330445626",
+            "gross_expectancy_r": "0.01939750440891276595760251528",
+            "gross_profit_factor": "1.050289329629433523020043126",
+            "insufficient_data": 33,
+            "longest_losing_streak": 87,
+            "loss_rate": "0.3052656909715385793353897311",
+            "losses": 13954,
+            "maximum_drawdown_r": "16887.31208538785183662476181",
+            "median_gross_r": "-0.1281413201831378581718689102",
+            "median_net_r": "-0.4616470763081874913477204678",
+            "net_expectancy_r": "-0.3694365051166645191884833368",
+            "net_profit_factor": "0.4225387429687629960671811312",
+            "win_rate": "0.1191616897464505261315657063",
+            "wins": 5447
+          }
+        ],
+        [
+          "ETHUSDT",
+          {
+            "average_gross_r": "0.007481181876879637322735335847",
+            "average_net_r": "-0.2861927898176706945613429059",
+            "evaluated_signals": 46952,
+            "expired": 25586,
+            "expired_rate": "0.5449395126938149599591071733",
+            "gross_expectancy_r": "0.007481181876879637322735335847",
+            "gross_profit_factor": "1.018522950634110136356857043",
+            "insufficient_data": 20,
+            "longest_losing_streak": 75,
+            "loss_rate": "0.3310828079741012097461237008",
+            "losses": 15545,
+            "maximum_drawdown_r": "13438.54740409380037760279555",
+            "median_gross_r": "-0.1449406279404710306652061842",
+            "median_net_r": "-0.4011608474795796900551201434",
+            "net_expectancy_r": "-0.2861927898176706945613429059",
+            "net_profit_factor": "0.5147885492076048375229923611",
+            "win_rate": "0.1239776793320838302947691259",
+            "wins": 5821
+          }
+        ],
+        [
+          "SOLUSDT",
+          {
+            "average_gross_r": "0.02587158043647807192432589483",
+            "average_net_r": "-0.1527329321090644398566379877",
+            "evaluated_signals": 48445,
+            "expired": 27223,
+            "expired_rate": "0.5619362163277944060274538136",
+            "gross_expectancy_r": "0.02587158043647807192432589483",
+            "gross_profit_factor": "1.065240062520827896507711841",
+            "insufficient_data": 15,
+            "longest_losing_streak": 55,
+            "loss_rate": "0.3191454226442357312416142017",
+            "losses": 15461,
+            "maximum_drawdown_r": "7403.126290376662298555748217",
+            "median_gross_r": "-0.1290787389728997368253725654",
+            "median_net_r": "-0.2864854388946591856518533306",
+            "net_expectancy_r": "-0.1527329321090644398566379877",
+            "net_profit_factor": "0.6960439183663588567115442296",
+            "win_rate": "0.1189183610279698627309319847",
+            "wins": 5761
+          }
+        ]
+      ],
+      "by_timeframe": [
+        [
+          "M15",
+          {
+            "average_gross_r": "0.01398384772409741157331919249",
+            "average_net_r": "-0.3280491032389003965327339485",
+            "evaluated_signals": 140752,
+            "expired": 80850,
+            "expired_rate": "0.5744145731499374786859156531",
+            "gross_expectancy_r": "0.01398384772409741157331919249",
+            "gross_profit_factor": "1.035688536584503684360266926",
+            "insufficient_data": 17,
+            "longest_losing_streak": 106,
+            "loss_rate": "0.3104893713766056610208025463",
+            "losses": 43702,
+            "maximum_drawdown_r": "46173.56737908170861277536872",
+            "median_gross_r": "-0.1337345343929630417353409231",
+            "median_net_r": "-0.4285961002774112322419309514",
+            "net_expectancy_r": "-0.3280491032389003965327339485",
+            "net_profit_factor": "0.4621610375651543992727341375",
+            "win_rate": "0.1150960554734568602932818006",
+            "wins": 16200
+          }
+        ],
+        [
+          "H1",
+          {
+            "average_gross_r": "0.02198291771683983753520879743",
+            "average_net_r": "-0.1377151813527579814900677563",
+            "evaluated_signals": 36601,
+            "expired": 21287,
+            "expired_rate": "0.5815961312532444468730362558",
+            "gross_expectancy_r": "0.02198291771683983753520879743",
+            "gross_profit_factor": "1.057264337728569912202172926",
+            "insufficient_data": 13,
+            "longest_losing_streak": 92,
+            "loss_rate": "0.3052375618152509494276112675",
+            "losses": 11172,
+            "maximum_drawdown_r": "5202.349363801510223630829239",
+            "median_gross_r": "-0.1173320811460696024360580301",
+            "median_net_r": "-0.2600858922424156775157342449",
+            "net_expectancy_r": "-0.1377151813527579814900677563",
+            "net_profit_factor": "0.7120119979473203988146489586",
+            "win_rate": "0.1131663069315046036993524767",
+            "wins": 4142
+          }
+        ],
+        [
+          "H4",
+          {
+            "average_gross_r": "0.008587094417231382078063503772",
+            "average_net_r": "-0.0622505375941051111626062162",
+            "evaluated_signals": 8722,
+            "expired": 2591,
+            "expired_rate": "0.2970648933730795689062141711",
+            "gross_expectancy_r": "0.008587094417231382078063503772",
+            "gross_profit_factor": "1.016286397392781216258802023",
+            "insufficient_data": 53,
+            "longest_losing_streak": 104,
+            "loss_rate": "0.493923412061453795001146526",
+            "losses": 4308,
+            "maximum_drawdown_r": "665.6099307127186124580713899",
+            "median_gross_r": "-0.696884193826087193428342039",
+            "median_net_r": "-0.738536803918333283775827595",
+            "net_expectancy_r": "-0.0622505375941051111626062162",
+            "net_profit_factor": "0.8908130967498014329733995278",
+            "win_rate": "0.2090116945654666360926393029",
+            "wins": 1823
+          }
+        ]
+      ],
+      "concentration": {
+        "by_side": [
+          {
+            "bucket": "BUY",
+            "count_share": "0.46471046620986161494021228",
+            "evaluated_count": 86471,
+            "flags": [],
+            "net_expectancy_r": "-0.2900847014879451555094949108",
+            "share_of_total_negative_net_r": "0.4698979053148782543577425382",
+            "share_of_total_positive_net_r": "0.4564028186099589618520687407",
+            "total_net_r": "-25083.91422236410554206153443"
+          },
+          {
+            "bucket": "SELL",
+            "count_share": "0.53528953379013838505978772",
+            "evaluated_count": 99604,
+            "flags": [],
+            "net_expectancy_r": "-0.2677916117656487965422277831",
+            "share_of_total_negative_net_r": "0.5301020946851217456422574584",
+            "share_of_total_positive_net_r": "0.5435971813900410381479312551",
+            "total_net_r": "-26673.11569830568273079205611"
+          }
+        ],
+        "by_symbol": [
+          {
+            "bucket": "BNBUSDT",
+            "count_share": "0.2416606207174526400644901249",
+            "evaluated_count": 44967,
+            "flags": [],
+            "net_expectancy_r": "-0.3120787927088539416979079919",
+            "share_of_total_negative_net_r": "0.2496619588591936827285873986",
+            "share_of_total_positive_net_r": "0.2300134037828449783290761835",
+            "total_net_r": "-14033.24707173903519632982867"
+          },
+          {
+            "bucket": "BTCUSDT",
+            "count_share": "0.2456590084643288996372430472",
+            "evaluated_count": 45711,
+            "flags": [],
+            "net_expectancy_r": "-0.3694365051166645191884833368",
+            "share_of_total_negative_net_r": "0.2699650903082794827686421329",
+            "share_of_total_positive_net_r": "0.2184394089227424166229467978",
+            "total_net_r": "-16887.31208538785183662476181"
+          },
+          {
+            "bucket": "ETHUSDT",
+            "count_share": "0.2523283622195351336826548435",
+            "evaluated_count": 46952,
+            "flags": [],
+            "net_expectancy_r": "-0.2861927898176706945613429059",
+            "share_of_total_negative_net_r": "0.2556534595441094624025829677",
+            "share_of_total_positive_net_r": "0.2520213887833887069589675024",
+            "total_net_r": "-13437.32386751927445104417212"
+          },
+          {
+            "bucket": "SOLUSDT",
+            "count_share": "0.2603520085986833266156119844",
+            "evaluated_count": 48445,
+            "flags": [],
+            "net_expectancy_r": "-0.1527329321090644398566379877",
+            "share_of_total_negative_net_r": "0.2247194912884173721001874935",
+            "share_of_total_positive_net_r": "0.2995257985110238980890095207",
+            "total_net_r": "-7399.146896023626788854827314"
+          }
+        ],
+        "by_timeframe": [
+          {
+            "bucket": "H1",
+            "count_share": "0.1967002552734112589009807873",
+            "evaluated_count": 36601,
+            "flags": [],
+            "net_expectancy_r": "-0.1377151813527579814900677563",
+            "share_of_total_negative_net_r": "0.1615735642773320375321228594",
+            "share_of_total_positive_net_r": "0.2202999840921135155548195712",
+            "total_net_r": "-5040.513352692294880517969949"
+          },
+          {
+            "bucket": "H4",
+            "count_share": "0.04687357248421335483004164987",
+            "evaluated_count": 8722,
+            "flags": [],
+            "net_expectancy_r": "-0.0622505375941051111626062162",
+            "share_of_total_negative_net_r": "0.04590484980552162520336206053",
+            "share_of_total_positive_net_r": "0.07830725719706425790927927419",
+            "total_net_r": "-542.9491888957847795602514177"
+          },
+          {
+            "bucket": "M15",
+            "count_share": "0.7564261722423753862689775628",
+            "evaluated_count": 140752,
+            "flags": [],
+            "net_expectancy_r": "-0.3280491032389003965327339485",
+            "share_of_total_negative_net_r": "0.792521585917146337264515072",
+            "share_of_total_positive_net_r": "0.7013927587108222265359011543",
+            "total_net_r": "-46173.56737908170861277536872"
+          }
+        ],
+        "extremes": {
+          "by_side": {
+            "largest_negative": "SELL",
+            "largest_positive": "BUY"
+          },
+          "by_symbol": {
+            "largest_negative": "BTCUSDT",
+            "largest_positive": "SOLUSDT"
+          },
+          "by_timeframe": {
+            "largest_negative": "M15",
+            "largest_positive": "H4"
+          }
+        }
+      },
+      "cost_sensitivity": {
+        "BASE": {
+          "average_gross_r": "0.01530430172631092775428655086",
+          "average_net_r": "-0.2781514438837554119191379309",
+          "evaluated_signals": 186075,
+          "expired": 104728,
+          "expired_rate": "0.5628268171436248824398763939",
+          "gross_expectancy_r": "0.01530430172631092775428655086",
+          "gross_profit_factor": "1.038587273201926138807774847",
+          "insufficient_data": 83,
+          "longest_losing_streak": 105,
+          "loss_rate": "0.3180545478973532177885261319",
+          "losses": 59182,
+          "maximum_drawdown_r": "51759.04844345684252956876155",
+          "median_gross_r": "-0.1381735024425820443163044476",
+          "median_net_r": "-0.3960266531611295916916140511",
+          "net_expectancy_r": "-0.2781514438837554119191379309",
+          "net_profit_factor": "0.5222075561679142263419990571",
+          "win_rate": "0.1191186349590218997715974741",
+          "wins": 22165
+        },
+        "STRESS_HIGH": {
+          "average_gross_r": "0.01530430172631092775428655086",
+          "average_net_r": "-0.7794716459966945281690045331",
+          "evaluated_signals": 186075,
+          "expired": 104728,
+          "expired_rate": "0.5628268171436248824398763939",
+          "gross_expectancy_r": "0.01530430172631092775428655086",
+          "gross_profit_factor": "1.038587273201926138807774847",
+          "insufficient_data": 83,
+          "longest_losing_streak": 204,
+          "loss_rate": "0.3180545478973532177885261319",
+          "losses": 59182,
+          "maximum_drawdown_r": "145040.1865288349343290475185",
+          "median_gross_r": "-0.1381735024425820443163044476",
+          "median_net_r": "-0.8372729381620655294158994681",
+          "net_expectancy_r": "-0.7794716459966945281690045331",
+          "net_profit_factor": "0.1928428816067143330631787325",
+          "win_rate": "0.1191186349590218997715974741",
+          "wins": 22165
+        },
+        "STRESS_MEDIUM": {
+          "average_gross_r": "0.01530430172631092775428655086",
+          "average_net_r": "-0.3759700206523436163733035086",
+          "evaluated_signals": 186075,
+          "expired": 104728,
+          "expired_rate": "0.5628268171436248824398763939",
+          "gross_expectancy_r": "0.01530430172631092775428655086",
+          "gross_profit_factor": "1.038587273201926138807774847",
+          "insufficient_data": 83,
+          "longest_losing_streak": 116,
+          "loss_rate": "0.3180545478973532177885261319",
+          "losses": 59182,
+          "maximum_drawdown_r": "69958.62159288483841666245036",
+          "median_gross_r": "-0.1381735024425820443163044476",
+          "median_net_r": "-0.4824510586167299263385986907",
+          "net_expectancy_r": "-0.3759700206523436163733035086",
+          "net_profit_factor": "0.4229885684272511021342034721",
+          "win_rate": "0.1191186349590218997715974741",
+          "wins": 22165
+        },
+        "ZERO_COST_DIAGNOSTIC": {
+          "average_gross_r": "0.01530430172631092775428655086",
+          "average_net_r": "0.01530430172631092775428655086",
+          "evaluated_signals": 186075,
+          "expired": 104728,
+          "expired_rate": "0.5628268171436248824398763939",
+          "gross_expectancy_r": "0.01530430172631092775428655086",
+          "gross_profit_factor": "1.038587273201926138807774847",
+          "insufficient_data": 83,
+          "longest_losing_streak": 78,
+          "loss_rate": "0.3180545478973532177885261319",
+          "losses": 59182,
+          "maximum_drawdown_r": "710.7436662598898260685180484",
+          "median_gross_r": "-0.1381735024425820443163044476",
+          "median_net_r": "-0.1381735024425820443163044476",
+          "net_expectancy_r": "0.01530430172631092775428655086",
+          "net_profit_factor": "1.038587273201926138807774847",
+          "win_rate": "0.1191186349590218997715974741",
+          "wins": 22165
+        }
+      },
+      "gate": {
+        "classification": "NOT_SUPPORTED",
+        "criteria": {
+          "base_net_expectancy_positive": false,
+          "base_net_profit_factor_gt_1": false,
+          "beats_mirror_direction_benchmark": true,
+          "evaluated_ge_100": true,
+          "leakage_review_no_fail": true,
+          "net_expectancy_positive_in_ge_3_of_4_years": false,
+          "stress_medium_net_expectancy_positive": false
+        },
+        "notes": []
+      },
+      "outliers": {
+        "best_trade_net_r": "1.987804421682210934533995713",
+        "best_trade_share_of_positive_r": "0.00003513989273947899433385250659",
+        "evaluated_signals": 186075,
+        "expectancy_without_best_trade": "-0.2781636215972756563721321902",
+        "expectancy_without_top_1pct_positive_trades": "-0.3005549112960784796815692154",
+        "positive_trade_count": 64090,
+        "top_5pct_share_of_positive_r": "0.3052566548107964732870097453",
+        "top_5pct_trade_count": 9304,
+        "total_net_r": "-51757.02992066978827285359115",
+        "worst_trade_net_r": "-6.590100982097098740697259092"
+      },
+      "overall_base": {
+        "average_gross_r": "0.01530430172631092775428655086",
+        "average_net_r": "-0.2781514438837554119191379309",
+        "evaluated_signals": 186075,
+        "expired": 104728,
+        "expired_rate": "0.5628268171436248824398763939",
+        "gross_expectancy_r": "0.01530430172631092775428655086",
+        "gross_profit_factor": "1.038587273201926138807774847",
+        "insufficient_data": 83,
+        "longest_losing_streak": 105,
+        "loss_rate": "0.3180545478973532177885261319",
+        "losses": 59182,
+        "maximum_drawdown_r": "51759.04844345684252956876155",
+        "median_gross_r": "-0.1381735024425820443163044476",
+        "median_net_r": "-0.3960266531611295916916140511",
+        "net_expectancy_r": "-0.2781514438837554119191379309",
+        "net_profit_factor": "0.5222075561679142263419990571",
+        "win_rate": "0.1191186349590218997715974741",
+        "wins": 22165
+      },
+      "sample_flags": [],
+      "segment_boundary_insufficient_data": 56,
+      "target_level": 1,
+      "target_rr": 2
+    },
+    {
+      "annual": [
+        {
+          "average_gross_r": "0.02081771575522967709246827196",
+          "average_net_r": "-0.2194885921490223306727275235",
+          "evaluated_signals": 49727,
+          "expired": 31498,
+          "expired_rate": "0.6334184648179057654795181692",
+          "flags": [],
+          "gross_expectancy_r": "0.02081771575522967709246827196",
+          "gross_profit_factor": "1.052707502349009311292800268",
+          "insufficient_data": 0,
+          "longest_losing_streak": 103,
+          "loss_rate": "0.3196251533372212279043577936",
+          "losses": 15894,
+          "maximum_drawdown_r": "10914.71367887874579372482784",
+          "median_gross_r": "-0.1362936090830564037632470543",
+          "median_net_r": "-0.3526698940804907740404569279",
+          "net_expectancy_r": "-0.2194885921490223306727275235",
+          "net_profit_factor": "0.5995128416484383908057748849",
+          "win_rate": "0.04695638184487300661612403724",
+          "wins": 2335,
+          "year": "2022"
+        },
+        {
+          "average_gross_r": "0.01762780838240401557163350556",
+          "average_net_r": "-0.3565465400418855606388364291",
+          "evaluated_signals": 47350,
+          "expired": 29749,
+          "expired_rate": "0.6282787750791974656810982049",
+          "flags": [],
+          "gross_expectancy_r": "0.01762780838240401557163350556",
+          "gross_profit_factor": "1.044573580553631236227921146",
+          "insufficient_data": 62,
+          "longest_losing_streak": 105,
+          "loss_rate": "0.3136853220696937697993664203",
+          "losses": 14853,
+          "maximum_drawdown_r": "16882.47867098328129624890492",
+          "median_gross_r": "-0.1499571429694424262266762764",
+          "median_net_r": "-0.4801362030148841579200801882",
+          "net_expectancy_r": "-0.3565465400418855606388364291",
+          "net_profit_factor": "0.4481552513930199081754756364",
+          "win_rate": "0.05803590285110876451953537487",
+          "wins": 2748,
+          "year": "2023"
+        },
+        {
+          "average_gross_r": "0.01402521215418299694495140916",
+          "average_net_r": "-0.2524497826606364204961018501",
+          "evaluated_signals": 45624,
+          "expired": 28489,
+          "expired_rate": "0.6244301244958793617394353849",
+          "flags": [],
+          "gross_expectancy_r": "0.01402521215418299694495140916",
+          "gross_profit_factor": "1.034469886054544288143251496",
+          "insufficient_data": 0,
+          "longest_losing_streak": 93,
+          "loss_rate": "0.3267359284587059442398737507",
+          "losses": 14907,
+          "maximum_drawdown_r": "11568.33912105295489815128072",
+          "median_gross_r": "-0.1616103996770828416107466506",
+          "median_net_r": "-0.3953041566836886520458269982",
+          "net_expectancy_r": "-0.2524497826606364204961018501",
+          "net_profit_factor": "0.559372039202153396473199486",
+          "win_rate": "0.04883394704541469402069086446",
+          "wins": 2228,
+          "year": "2024"
+        },
+        {
+          "average_gross_r": "0.02008176608208122284903486991",
+          "average_net_r": "-0.2746073413078878556694859389",
+          "evaluated_signals": 43368,
+          "expired": 26845,
+          "expired_rate": "0.6190047961630695443645083933",
+          "flags": [],
+          "gross_expectancy_r": "0.02008176608208122284903486991",
+          "gross_profit_factor": "1.049056135203775657885323805",
+          "insufficient_data": 27,
+          "longest_losing_streak": 86,
+          "loss_rate": "0.3299206788415421508946688803",
+          "losses": 14308,
+          "maximum_drawdown_r": "11911.10899805784084853871244",
+          "median_gross_r": "-0.1628958747946385891561033708",
+          "median_net_r": "-0.425305621488389024144445531",
+          "net_expectancy_r": "-0.2746073413078878556694859389",
+          "net_profit_factor": "0.540022082253307485203159783",
+          "win_rate": "0.05107452499538830474082272643",
+          "wins": 2215,
+          "year": "2025"
+        }
+      ],
+      "benchmark": {
+        "benchmark_evaluated": 186055,
+        "benchmark_insufficient_data_count": 103,
+        "benchmark_version": "mirror-direction-v0.1",
+        "invalid_mirror_geometry_count": 0,
+        "metrics": {
+          "average_gross_r": "-0.01312930855755017835652384552",
+          "average_net_r": "-0.3066167552308178355958292699",
+          "evaluated_signals": 186055,
+          "expired": 115250,
+          "expired_rate": "0.6194404880277337346483566687",
+          "gross_expectancy_r": "-0.01312930855755017835652384552",
+          "gross_profit_factor": "0.9674982440398051297739370947",
+          "insufficient_data": 103,
+          "longest_losing_streak": 167,
+          "loss_rate": "0.3485367230120125769261777431",
+          "losses": 64847,
+          "maximum_drawdown_r": "57084.85727600832769231799566",
+          "median_gross_r": "-0.08588994563397518557468217841",
+          "median_net_r": "-0.3545199008660790610068000845",
+          "net_expectancy_r": "-0.3066167552308178355958292699",
+          "net_profit_factor": "0.4780953638827990402495799705",
+          "win_rate": "0.03202278896025368842546558813",
+          "wins": 5958
+        },
+        "vsignal_evaluated": 186069,
+        "vsignal_minus_benchmark_net_expectancy_r": "0.0313214187979511500813156056"
+      },
+      "by_side": [
+        [
+          "BUY",
+          {
+            "average_gross_r": "0.01033337806688651314645627285",
+            "average_net_r": "-0.2854973124314683180303465714",
+            "evaluated_signals": 86465,
+            "expired": 53235,
+            "expired_rate": "0.6156826461574047302376684207",
+            "gross_expectancy_r": "0.01033337806688651314645627285",
+            "gross_profit_factor": "1.025415125928635129443156104",
+            "insufficient_data": 77,
+            "longest_losing_streak": 109,
+            "loss_rate": "0.3355346093795177239345399873",
+            "losses": 29012,
+            "maximum_drawdown_r": "24689.86840172324394171559497",
+            "median_gross_r": "-0.147134367878704991673233142",
+            "median_net_r": "-0.4120295284567137840422616554",
+            "net_expectancy_r": "-0.2854973124314683180303465714",
+            "net_profit_factor": "0.5221268849030093854102748409",
+            "win_rate": "0.04878274446307754582779159197",
+            "wins": 4218
+          }
+        ],
+        [
+          "SELL",
+          {
+            "average_gross_r": "0.02497084509140132380244851524",
+            "average_net_r": "-0.2664391272974997308191049205",
+            "evaluated_signals": 99604,
+            "expired": 63346,
+            "expired_rate": "0.6359784747600497971968997229",
+            "gross_expectancy_r": "0.02497084509140132380244851524",
+            "gross_profit_factor": "1.062922460878518622203248331",
+            "insufficient_data": 12,
+            "longest_losing_streak": 152,
+            "loss_rate": "0.3107304927512951287096903739",
+            "losses": 30950,
+            "maximum_drawdown_r": "26684.65110500729654081891503",
+            "median_gross_r": "-0.1556093960280266704706824543",
+            "median_net_r": "-0.4140571412762973153152125906",
+            "net_expectancy_r": "-0.2664391272974997308191049205",
+            "net_profit_factor": "0.5441625351132162497574371339",
+            "win_rate": "0.05329103248865507409340990322",
+            "wins": 5308
+          }
+        ]
+      ],
+      "by_symbol": [
+        [
+          "BNBUSDT",
+          {
+            "average_gross_r": "0.0157610967154356677661137185",
+            "average_net_r": "-0.3042430717055268914001698141",
+            "evaluated_signals": 44967,
+            "expired": 28347,
+            "expired_rate": "0.6303956234572019480952698646",
+            "gross_expectancy_r": "0.0157610967154356677661137185",
+            "gross_profit_factor": "1.039031923617684840010101312",
+            "insufficient_data": 15,
+            "longest_losing_streak": 82,
+            "loss_rate": "0.3194342517846420708519581026",
+            "losses": 14364,
+            "maximum_drawdown_r": "13724.79281517509430805863856",
+            "median_gross_r": "-0.1628140695137816013176526593",
+            "median_net_r": "-0.4479562621413970373128129117",
+            "net_expectancy_r": "-0.3042430717055268914001698141",
+            "net_profit_factor": "0.4998611440348014278556559038",
+            "win_rate": "0.05017012475815598105277203282",
+            "wins": 2256
+          }
+        ],
+        [
+          "BTCUSDT",
+          {
+            "average_gross_r": "0.0177481207077216420366525845",
+            "average_net_r": "-0.3710864394698947811254518689",
+            "evaluated_signals": 45711,
+            "expired": 29092,
+            "expired_rate": "0.6364332436393865809105029424",
+            "gross_expectancy_r": "0.0177481207077216420366525845",
+            "gross_profit_factor": "1.04526337190095837937354967",
+            "insufficient_data": 33,
+            "longest_losing_streak": 106,
+            "loss_rate": "0.3110411060794994640239767233",
+            "losses": 14218,
+            "maximum_drawdown_r": "16962.73223460836034002553038",
+            "median_gross_r": "-0.1445047041517871354394346677",
+            "median_net_r": "-0.4844425996739096968466272829",
+            "net_expectancy_r": "-0.3710864394698947811254518689",
+            "net_profit_factor": "0.4307253467386992352366094305",
+            "win_rate": "0.05252565028111395506552033427",
+            "wins": 2401
+          }
+        ],
+        [
+          "ETHUSDT",
+          {
+            "average_gross_r": "0.009461445418478832180391952944",
+            "average_net_r": "-0.2842436869820334795987465303",
+            "evaluated_signals": 46946,
+            "expired": 28632,
+            "expired_rate": "0.6098922165892727814936309803",
+            "gross_expectancy_r": "0.009461445418478832180391952944",
+            "gross_profit_factor": "1.023114860539163172800244642",
+            "insufficient_data": 26,
+            "longest_losing_streak": 75,
+            "loss_rate": "0.3359391641460401312145869723",
+            "losses": 15771,
+            "maximum_drawdown_r": "13344.63119796016440880134011",
+            "median_gross_r": "-0.1607444084458548738157339076",
+            "median_net_r": "-0.4204358673152461289328804114",
+            "net_expectancy_r": "-0.2842436869820334795987465303",
+            "net_profit_factor": "0.525798762082953317269357524",
+            "win_rate": "0.05416861926468708729178204746",
+            "wins": 2543
+          }
+        ],
+        [
+          "SOLUSDT",
+          {
+            "average_gross_r": "0.029238951197186766603580993",
+            "average_net_r": "-0.1493692514331249769458214771",
+            "evaluated_signals": 48445,
+            "expired": 30510,
+            "expired_rate": "0.6297863556610589328104035504",
+            "gross_expectancy_r": "0.029238951197186766603580993",
+            "gross_profit_factor": "1.073067896800945801798804635",
+            "insufficient_data": 15,
+            "longest_losing_streak": 56,
+            "loss_rate": "0.3222004334812674166580658479",
+            "losses": 15609,
+            "maximum_drawdown_r": "7241.38584157055190490292612",
+            "median_gross_r": "-0.1392206860443169872300056528",
+            "median_net_r": "-0.2994270194448477613406158947",
+            "net_expectancy_r": "-0.1493692514331249769458214771",
+            "net_profit_factor": "0.7056615965085673081394915198",
+            "win_rate": "0.04801321085767365053153060171",
+            "wins": 2326
+          }
+        ]
+      ],
+      "by_timeframe": [
+        [
+          "M15",
+          {
+            "average_gross_r": "0.0142037380058183396434953259",
+            "average_net_r": "-0.3278332922166089387416162393",
+            "evaluated_signals": 140752,
+            "expired": 89693,
+            "expired_rate": "0.6372413891099238376719336137",
+            "gross_expectancy_r": "0.0142037380058183396434953259",
+            "gross_profit_factor": "1.03584451437893749685190766",
+            "insufficient_data": 17,
+            "longest_losing_streak": 116,
+            "loss_rate": "0.314375639422530408093668296",
+            "losses": 44249,
+            "maximum_drawdown_r": "46143.19154607214134575996892",
+            "median_gross_r": "-0.1461474459235060191061139803",
+            "median_net_r": "-0.4448421582755609077530943294",
+            "net_expectancy_r": "-0.3278332922166089387416162393",
+            "net_profit_factor": "0.4700571005212556441741829772",
+            "win_rate": "0.04838297146754575423439809026",
+            "wins": 6810
+          }
+        ],
+        [
+          "H1",
+          {
+            "average_gross_r": "0.03342770801565924543649725158",
+            "average_net_r": "-0.1262635306049511967812043512",
+            "evaluated_signals": 36601,
+            "expired": 23530,
+            "expired_rate": "0.6428786098740471571814977733",
+            "gross_expectancy_r": "0.03342770801565924543649725158",
+            "gross_profit_factor": "1.08624606158130306417900641",
+            "insufficient_data": 13,
+            "longest_losing_streak": 92,
+            "loss_rate": "0.3083522308133657550340154641",
+            "losses": 11286,
+            "maximum_drawdown_r": "4821.921708409790899616690465",
+            "median_gross_r": "-0.126953685078197221213891491",
+            "median_net_r": "-0.2723013005686610440771337963",
+            "net_expectancy_r": "-0.1262635306049511967812043512",
+            "net_profit_factor": "0.7388104708642475125278953076",
+            "win_rate": "0.04876915931258708778448676266",
+            "wins": 1785
+          }
+        ],
+        [
+          "H4",
+          {
+            "average_gross_r": "0.01812523131725479939248893904",
+            "average_net_r": "-0.05270363985579522806920760524",
+            "evaluated_signals": 8716,
+            "expired": 3358,
+            "expired_rate": "0.3852684717760440569068379991",
+            "gross_expectancy_r": "0.01812523131725479939248893904",
+            "gross_profit_factor": "1.033449983609133720739790196",
+            "insufficient_data": 59,
+            "longest_losing_streak": 106,
+            "loss_rate": "0.5079164754474529600734281781",
+            "losses": 4427,
+            "maximum_drawdown_r": "662.080246941599227646476868",
+            "median_gross_r": "-1",
+            "median_net_r": "-1.021074064229762152281763644",
+            "net_expectancy_r": "-0.05270363985579522806920760524",
+            "net_profit_factor": "0.9101137075417297516332162185",
+            "win_rate": "0.1068150527765029830197338229",
+            "wins": 931
+          }
+        ]
+      ],
+      "concentration": {
+        "by_side": [
+          {
+            "bucket": "BUY",
+            "count_share": "0.464693205208820383836103811",
+            "evaluated_count": 86465,
+            "flags": [],
+            "net_expectancy_r": "-0.2854973124314683180303465714",
+            "share_of_total_negative_net_r": "0.4701393912811815824284901798",
+            "share_of_total_positive_net_r": "0.459856070772977821474461817",
+            "total_net_r": "-24685.5251193869081184939163"
+          },
+          {
+            "bucket": "SELL",
+            "count_share": "0.535306794791179616163896189",
+            "evaluated_count": 99604,
+            "flags": [],
+            "net_expectancy_r": "-0.2664391272974997308191049205",
+            "share_of_total_negative_net_r": "0.5298606087188184175715098189",
+            "share_of_total_positive_net_r": "0.5401439292270221785255381829",
+            "total_net_r": "-26538.4028353401631885061265"
+          }
+        ],
+        "by_symbol": [
+          {
+            "bucket": "BNBUSDT",
+            "count_share": "0.241668413330538671138126179",
+            "evaluated_count": 44967,
+            "flags": [],
+            "net_expectancy_r": "-0.3042430717055268914001698141",
+            "share_of_total_negative_net_r": "0.2489550175723691130711766821",
+            "share_of_total_positive_net_r": "0.233125343964417777708587327",
+            "total_net_r": "-13680.89820538242772559143603"
+          },
+          {
+            "bucket": "BTCUSDT",
+            "count_share": "0.2456669300098350611869790239",
+            "evaluated_count": 45711,
+            "flags": [],
+            "net_expectancy_r": "-0.3710864394698947811254518689",
+            "share_of_total_negative_net_r": "0.2711882244888030249734127082",
+            "share_of_total_positive_net_r": "0.2188217487240595752395268305",
+            "total_net_r": "-16962.73223460836034002553038"
+          },
+          {
+            "bucket": "ETHUSDT",
+            "count_share": "0.2523042527234520527331258834",
+            "evaluated_count": 46946,
+            "flags": [],
+            "net_expectancy_r": "-0.2842436869820334795987465303",
+            "share_of_total_negative_net_r": "0.2561082729184117561230130409",
+            "share_of_total_positive_net_r": "0.2522681336334116718367527064",
+            "total_net_r": "-13344.10412905854373324275461"
+          },
+          {
+            "bucket": "SOLUSDT",
+            "count_share": "0.2603604039361742149417689137",
+            "evaluated_count": 48445,
+            "flags": [],
+            "net_expectancy_r": "-0.1493692514331249769458214771",
+            "share_of_total_negative_net_r": "0.2237484850204161058323975633",
+            "share_of_total_positive_net_r": "0.2957847736781109752151331482",
+            "total_net_r": "-7236.19338567773950814032146"
+          }
+        ],
+        "by_timeframe": [
+          {
+            "bucket": "H1",
+            "count_share": "0.1967065980899558765834179794",
+            "evaluated_count": 36601,
+            "flags": [],
+            "net_expectancy_r": "-0.1262635306049511967812043512",
+            "share_of_total_negative_net_r": "0.1610319256372899025504455995",
+            "share_of_total_positive_net_r": "0.2228764879520340220988598448",
+            "total_net_r": "-4621.37148367181875338886046"
+          },
+          {
+            "bucket": "H4",
+            "count_share": "0.0468428378719722253572599412",
+            "evaluated_count": 8716,
+            "flags": [],
+            "net_expectancy_r": "-0.05270363985579522806920760524",
+            "share_of_total_negative_net_r": "0.04651159496590157090711770302",
+            "share_of_total_positive_net_r": "0.07930053465202622149322022395",
+            "total_net_r": "-459.3649249831112078512134873"
+          },
+          {
+            "bucket": "M15",
+            "count_share": "0.7564505640380718980593220794",
+            "evaluated_count": 140752,
+            "flags": [],
+            "net_expectancy_r": "-0.3278332922166089387416162393",
+            "share_of_total_negative_net_r": "0.7924564793968085265424366906",
+            "share_of_total_positive_net_r": "0.6978229773959397564079199324",
+            "total_net_r": "-46143.19154607214134575996892"
+          }
+        ],
+        "extremes": {
+          "by_side": {
+            "largest_negative": "SELL",
+            "largest_positive": "BUY"
+          },
+          "by_symbol": {
+            "largest_negative": "BTCUSDT",
+            "largest_positive": "SOLUSDT"
+          },
+          "by_timeframe": {
+            "largest_negative": "M15",
+            "largest_positive": "H4"
+          }
+        }
+      },
+      "cost_sensitivity": {
+        "BASE": {
+          "average_gross_r": "0.01816891362364112138629983245",
+          "average_net_r": "-0.2752953364328666855145136643",
+          "evaluated_signals": 186069,
+          "expired": 116581,
+          "expired_rate": "0.6265471411143178068350988074",
+          "gross_expectancy_r": "0.01816891362364112138629983245",
+          "gross_profit_factor": "1.045266816435945507500654023",
+          "insufficient_data": 89,
+          "longest_losing_streak": 105,
+          "loss_rate": "0.3222567972096372850931643638",
+          "losses": 59962,
+          "maximum_drawdown_r": "51225.86577494443163086448924",
+          "median_gross_r": "-0.1511956713295563346115125388",
+          "median_net_r": "-0.4130962121705258940912948509",
+          "net_expectancy_r": "-0.2752953364328666855145136643",
+          "net_profit_factor": "0.5338027079369045535732959819",
+          "win_rate": "0.05119606167604490807173682881",
+          "wins": 9526
+        },
+        "STRESS_HIGH": {
+          "average_gross_r": "0.01816891362364112138629983245",
+          "average_net_r": "-0.7766300613652783426728739774",
+          "evaluated_signals": 186069,
+          "expired": 116581,
+          "expired_rate": "0.6265471411143178068350988074",
+          "gross_expectancy_r": "0.01816891362364112138629983245",
+          "gross_profit_factor": "1.045266816435945507500654023",
+          "insufficient_data": 89,
+          "longest_losing_streak": 204,
+          "loss_rate": "0.3222567972096372850931643638",
+          "losses": 59962,
+          "maximum_drawdown_r": "144506.7788881759759427989881",
+          "median_gross_r": "-0.1511956713295563346115125388",
+          "median_net_r": "-0.8615542223191161666905190258",
+          "net_expectancy_r": "-0.7766300613652783426728739774",
+          "net_profit_factor": "0.2089070703654998944227962313",
+          "win_rate": "0.05119606167604490807173682881",
+          "wins": 9526
+        },
+        "STRESS_MEDIUM": {
+          "average_gross_r": "0.01816891362364112138629983245",
+          "average_net_r": "-0.3731167470620647466010777033",
+          "evaluated_signals": 186069,
+          "expired": 116581,
+          "expired_rate": "0.6265471411143178068350988074",
+          "gross_expectancy_r": "0.01816891362364112138629983245",
+          "gross_profit_factor": "1.045266816435945507500654023",
+          "insufficient_data": 89,
+          "longest_losing_streak": 116,
+          "loss_rate": "0.3222567972096372850931643638",
+          "losses": 59962,
+          "maximum_drawdown_r": "69426.8096139912547744212929",
+          "median_gross_r": "-0.1511956713295563346115125388",
+          "median_net_r": "-0.5005813580703156178048662118",
+          "net_expectancy_r": "-0.3731167470620647466010777033",
+          "net_profit_factor": "0.4360022596214852991850228989",
+          "win_rate": "0.05119606167604490807173682881",
+          "wins": 9526
+        },
+        "ZERO_COST_DIAGNOSTIC": {
+          "average_gross_r": "0.01816891362364112138629983245",
+          "average_net_r": "0.01816891362364112138629983245",
+          "evaluated_signals": 186069,
+          "expired": 116581,
+          "expired_rate": "0.6265471411143178068350988074",
+          "gross_expectancy_r": "0.01816891362364112138629983245",
+          "gross_profit_factor": "1.045266816435945507500654023",
+          "insufficient_data": 89,
+          "longest_losing_streak": 79,
+          "loss_rate": "0.3222567972096372850931643638",
+          "losses": 59962,
+          "maximum_drawdown_r": "768.1787326886129908184144941",
+          "median_gross_r": "-0.1511956713295563346115125388",
+          "median_net_r": "-0.1511956713295563346115125388",
+          "net_expectancy_r": "0.01816891362364112138629983245",
+          "net_profit_factor": "1.045266816435945507500654023",
+          "win_rate": "0.05119606167604490807173682881",
+          "wins": 9526
+        }
+      },
+      "gate": {
+        "classification": "NOT_SUPPORTED",
+        "criteria": {
+          "base_net_expectancy_positive": false,
+          "base_net_profit_factor_gt_1": false,
+          "beats_mirror_direction_benchmark": true,
+          "evaluated_ge_100": true,
+          "leakage_review_no_fail": true,
+          "net_expectancy_positive_in_ge_3_of_4_years": false,
+          "stress_medium_net_expectancy_positive": false
+        },
+        "notes": []
+      },
+      "outliers": {
+        "best_trade_net_r": "2.979422187805280938668061697",
+        "best_trade_share_of_positive_r": "0.00005079817894501110292559448425",
+        "evaluated_signals": 186069,
+        "expectancy_without_best_trade": "-0.2753128285192234913469200076",
+        "expectancy_without_top_1pct_positive_trades": "-0.3074053012615518502308280594",
+        "positive_trade_count": 62253,
+        "top_5pct_share_of_positive_r": "0.4239546623683952528425598071",
+        "top_5pct_trade_count": 9304,
+        "total_net_r": "-51223.92795472707130700004391",
+        "worst_trade_net_r": "-5.615629548940993998558225603"
+      },
+      "overall_base": {
+        "average_gross_r": "0.01816891362364112138629983245",
+        "average_net_r": "-0.2752953364328666855145136643",
+        "evaluated_signals": 186069,
+        "expired": 116581,
+        "expired_rate": "0.6265471411143178068350988074",
+        "gross_expectancy_r": "0.01816891362364112138629983245",
+        "gross_profit_factor": "1.045266816435945507500654023",
+        "insufficient_data": 89,
+        "longest_losing_streak": 105,
+        "loss_rate": "0.3222567972096372850931643638",
+        "losses": 59962,
+        "maximum_drawdown_r": "51225.86577494443163086448924",
+        "median_gross_r": "-0.1511956713295563346115125388",
+        "median_net_r": "-0.4130962121705258940912948509",
+        "net_expectancy_r": "-0.2752953364328666855145136643",
+        "net_profit_factor": "0.5338027079369045535732959819",
+        "win_rate": "0.05119606167604490807173682881",
+        "wins": 9526
+      },
+      "sample_flags": [],
+      "segment_boundary_insufficient_data": 62,
+      "target_level": 2,
+      "target_rr": 3
+    },
+    {
+      "annual": [
+        {
+          "average_gross_r": "0.01903562605516604441083956329",
+          "average_net_r": "-0.2212648002028610104481253554",
+          "evaluated_signals": 49727,
+          "expired": 32780,
+          "expired_rate": "0.6591992277836989965210046856",
+          "flags": [],
+          "gross_expectancy_r": "0.01903562605516604441083956329",
+          "gross_profit_factor": "1.048056128222686591257384472",
+          "insufficient_data": 0,
+          "longest_losing_streak": 103,
+          "loss_rate": "0.3206507531119914734450097533",
+          "losses": 15945,
+          "maximum_drawdown_r": "11024.11837450285557621804719",
+          "median_gross_r": "-0.138943455029199853131101905",
+          "median_net_r": "-0.3564718799768334379902930028",
+          "net_expectancy_r": "-0.2212648002028610104481253554",
+          "net_profit_factor": "0.5976040752467133399703842703",
+          "win_rate": "0.02015001910430953003398556116",
+          "wins": 1002,
+          "year": "2022"
+        },
+        {
+          "average_gross_r": "0.02515662060439237611262595434",
+          "average_net_r": "-0.3490258805217991479825406509",
+          "evaluated_signals": 47350,
+          "expired": 30887,
+          "expired_rate": "0.6523125659978880675818373812",
+          "flags": [],
+          "gross_expectancy_r": "0.02515662060439237611262595434",
+          "gross_profit_factor": "1.063368559183868752335512044",
+          "insufficient_data": 62,
+          "longest_losing_streak": 105,
+          "loss_rate": "0.3151636747624076029567053854",
+          "losses": 14923,
+          "maximum_drawdown_r": "16526.37544270718965697329982",
+          "median_gross_r": "-0.1526968455377241255042758784",
+          "median_net_r": "-0.4843841071822244605623581326",
+          "net_expectancy_r": "-0.3490258805217991479825406509",
+          "net_profit_factor": "0.461979408805495178312115704",
+          "win_rate": "0.03252375923970432946145723337",
+          "wins": 1540,
+          "year": "2023"
+        },
+        {
+          "average_gross_r": "0.01514001404440588638445377618",
+          "average_net_r": "-0.2513347025325096717549911913",
+          "evaluated_signals": 45624,
+          "expired": 29619,
+          "expired_rate": "0.649197790636507101525512888",
+          "flags": [],
+          "gross_expectancy_r": "0.01514001404440588638445377618",
+          "gross_profit_factor": "1.037104332161098487248627334",
+          "insufficient_data": 0,
+          "longest_losing_streak": 93,
+          "loss_rate": "0.3278099246010871471155532176",
+          "losses": 14956,
+          "maximum_drawdown_r": "11520.61150191254712411466965",
+          "median_gross_r": "-0.1643800173156732771500052402",
+          "median_net_r": "-0.399504434944100034815507349",
+          "net_expectancy_r": "-0.2513347025325096717549911913",
+          "net_profit_factor": "0.5627791831026058178062522793",
+          "win_rate": "0.02299228476240575135893389444",
+          "wins": 1049,
+          "year": "2024"
+        },
+        {
+          "average_gross_r": "0.01989733252167619154711867715",
+          "average_net_r": "-0.2747965602054177548243183495",
+          "evaluated_signals": 43368,
+          "expired": 27961,
+          "expired_rate": "0.6447380557092787308614646744",
+          "flags": [],
+          "gross_expectancy_r": "0.01989733252167619154711867715",
+          "gross_profit_factor": "1.048434847154913629838867951",
+          "insufficient_data": 27,
+          "longest_losing_streak": 86,
+          "loss_rate": "0.3312811289429994465965688987",
+          "losses": 14367,
+          "maximum_drawdown_r": "11918.79699343031295762568055",
+          "median_gross_r": "-0.1670114575569254349968228748",
+          "median_net_r": "-0.4299592779065409991627486308",
+          "net_expectancy_r": "-0.2747965602054177548243183495",
+          "net_profit_factor": "0.5414758915172575938268795366",
+          "win_rate": "0.02398081534772182254196642686",
+          "wins": 1040,
+          "year": "2025"
+        }
+      ],
+      "benchmark": {
+        "benchmark_evaluated": 186048,
+        "benchmark_insufficient_data_count": 110,
+        "benchmark_version": "mirror-direction-v0.1",
+        "invalid_mirror_geometry_count": 0,
+        "metrics": {
+          "average_gross_r": "-0.01236679357326921595518145018",
+          "average_net_r": "-0.3058590660952848847726077174",
+          "evaluated_signals": 186048,
+          "expired": 118451,
+          "expired_rate": "0.6366690316477468180254557964",
+          "gross_expectancy_r": "-0.01236679357326921595518145018",
+          "gross_profit_factor": "0.9694402004019632889392949073",
+          "insufficient_data": 110,
+          "longest_losing_streak": 167,
+          "loss_rate": "0.3492055813553491572067423461",
+          "losses": 64969,
+          "maximum_drawdown_r": "56925.31142017997964826585026",
+          "median_gross_r": "-0.08828432296050160163605105945",
+          "median_net_r": "-0.3568469387083175532750451402",
+          "net_expectancy_r": "-0.3058590660952848847726077174",
+          "net_profit_factor": "0.480436425521893536564630113",
+          "win_rate": "0.01412538699690402476780185759",
+          "wins": 2628
+        },
+        "vsignal_evaluated": 186069,
+        "vsignal_minus_benchmark_net_expectancy_r": "0.0322321757818708417084864192"
+      },
+      "by_side": [
+        [
+          "BUY",
+          {
+            "average_gross_r": "0.01352028184114175620267331055",
+            "average_net_r": "-0.2823142323043614264147483844",
+            "evaluated_signals": 86465,
+            "expired": 55299,
+            "expired_rate": "0.6395535765916844966171283178",
+            "gross_expectancy_r": "0.01352028184114175620267331055",
+            "gross_profit_factor": "1.033144300394394264576941231",
+            "insufficient_data": 77,
+            "longest_losing_streak": 133,
+            "loss_rate": "0.3368183658127566067194818713",
+            "losses": 29123,
+            "maximum_drawdown_r": "24414.12532875734200071309386",
+            "median_gross_r": "-0.1502470195851297289095927324",
+            "median_net_r": "-0.4163881526715958332927124159",
+            "net_expectancy_r": "-0.2823142323043614264147483844",
+            "net_profit_factor": "0.5291179674335695082443641261",
+            "win_rate": "0.02362805759555889666338981091",
+            "wins": 2043
+          }
+        ],
+        [
+          "SELL",
+          {
+            "average_gross_r": "0.02532403227411475628193919804",
+            "average_net_r": "-0.2660855162195296056779523569",
+            "evaluated_signals": 99604,
+            "expired": 65948,
+            "expired_rate": "0.6621019236175254005863218345",
+            "gross_expectancy_r": "0.02532403227411475628193919804",
+            "gross_profit_factor": "1.06360612638420748531494444",
+            "insufficient_data": 12,
+            "longest_losing_streak": 152,
+            "loss_rate": "0.3119151841291514397012168186",
+            "losses": 31068,
+            "maximum_drawdown_r": "26698.78359687267042168756895",
+            "median_gross_r": "-0.1590108943902853215242445658",
+            "median_net_r": "-0.4184004446994678060196884466",
+            "net_expectancy_r": "-0.2660855162195296056779523569",
+            "net_profit_factor": "0.5464757421738496298485781523",
+            "win_rate": "0.02598289225332315971246134693",
+            "wins": 2588
+          }
+        ]
+      ],
+      "by_symbol": [
+        [
+          "BNBUSDT",
+          {
+            "average_gross_r": "0.01883229632020199737914180814",
+            "average_net_r": "-0.3011741513364192515754225043",
+            "evaluated_signals": 44967,
+            "expired": 29459,
+            "expired_rate": "0.6551248693486334423021326751",
+            "gross_expectancy_r": "0.01883229632020199737914180814",
+            "gross_profit_factor": "1.046530447774354072215723268",
+            "insufficient_data": 15,
+            "longest_losing_streak": 82,
+            "loss_rate": "0.3202570774123245935908555163",
+            "losses": 14401,
+            "maximum_drawdown_r": "13616.07672164453086966612372",
+            "median_gross_r": "-0.1649719823642084343699040987",
+            "median_net_r": "-0.4509193125339808462682008027",
+            "net_expectancy_r": "-0.3011741513364192515754225043",
+            "net_profit_factor": "0.5062672126932614992337430894",
+            "win_rate": "0.02461805323904196410701180866",
+            "wins": 1107
+          }
+        ],
+        [
+          "BTCUSDT",
+          {
+            "average_gross_r": "0.01618794408834771384619151131",
+            "average_net_r": "-0.3726487903361494072324414008",
+            "evaluated_signals": 45711,
+            "expired": 30236,
+            "expired_rate": "0.6614600424405504145610465752",
+            "gross_expectancy_r": "0.01618794408834771384619151131",
+            "gross_profit_factor": "1.041070357251132211065333199",
+            "insufficient_data": 33,
+            "longest_losing_streak": 106,
+            "loss_rate": "0.3129881210211983986349018836",
+            "losses": 14307,
+            "maximum_drawdown_r": "17034.14885505572555400212887",
+            "median_gross_r": "-0.1491442178179828071592564952",
+            "median_net_r": "-0.4900773625017963988192850728",
+            "net_expectancy_r": "-0.3726487903361494072324414008",
+            "net_profit_factor": "0.4313389034831715526218386603",
+            "win_rate": "0.0255518365382511868040515412",
+            "wins": 1168
+          }
+        ],
+        [
+          "ETHUSDT",
+          {
+            "average_gross_r": "0.01287873834189700022310422978",
+            "average_net_r": "-0.2808279040743560908650826398",
+            "evaluated_signals": 46946,
+            "expired": 29805,
+            "expired_rate": "0.634878370894218889788267371",
+            "gross_expectancy_r": "0.01287873834189700022310422978",
+            "gross_profit_factor": "1.031349163274336076910420081",
+            "insufficient_data": 26,
+            "longest_losing_streak": 75,
+            "loss_rate": "0.3373663357900566608443743876",
+            "losses": 15838,
+            "maximum_drawdown_r": "13184.27385357634171731075511",
+            "median_gross_r": "-0.1649571394622708437761900402",
+            "median_net_r": "-0.4260465030744853747761539834",
+            "net_expectancy_r": "-0.2808279040743560908650826398",
+            "net_profit_factor": "0.53343505924347474232127789",
+            "win_rate": "0.02775529331572444936735824138",
+            "wins": 1303
+          }
+        ],
+        [
+          "SOLUSDT",
+          {
+            "average_gross_r": "0.03096298583906628131954667786",
+            "average_net_r": "-0.1476455392889137474982281481",
+            "evaluated_signals": 48445,
+            "expired": 31747,
+            "expired_rate": "0.6553204665084116007843946744",
+            "gross_expectancy_r": "0.03096298583906628131954667786",
+            "gross_profit_factor": "1.077222681522832502923765171",
+            "insufficient_data": 15,
+            "longest_losing_streak": 56,
+            "loss_rate": "0.3229435442254102590566621942",
+            "losses": 15645,
+            "maximum_drawdown_r": "7156.01468564631537645493773",
+            "median_gross_r": "-0.1410199413281978536078190278",
+            "median_net_r": "-0.3016381919063972433425148163",
+            "net_expectancy_r": "-0.1476455392889137474982281481",
+            "net_profit_factor": "0.7096689970859851781287279166",
+            "win_rate": "0.02173598926617814015894313139",
+            "wins": 1053
+          }
+        ]
+      ],
+      "by_timeframe": [
+        [
+          "M15",
+          {
+            "average_gross_r": "0.01358412338183848128877081062",
+            "average_net_r": "-0.3284537042708789320247670066",
+            "evaluated_signals": 140752,
+            "expired": 93134,
+            "expired_rate": "0.6616886438558599522564510629",
+            "gross_expectancy_r": "0.01358412338183848128877081062",
+            "gross_profit_factor": "1.034175436060573426067296158",
+            "insufficient_data": 17,
+            "longest_losing_streak": 123,
+            "loss_rate": "0.3155123905877003523928612027",
+            "losses": 44409,
+            "maximum_drawdown_r": "46230.51578353475144035000571",
+            "median_gross_r": "-0.1493631210252815978643322832",
+            "median_net_r": "-0.4488300799159369402949016184",
+            "net_expectancy_r": "-0.3284537042708789320247670066",
+            "net_profit_factor": "0.4709749815822152299357285716",
+            "win_rate": "0.02279896555643969535068773445",
+            "wins": 3209
+          }
+        ],
+        [
+          "H1",
+          {
+            "average_gross_r": "0.04142519726738888230723624103",
+            "average_net_r": "-0.1182674944523175950936192169",
+            "evaluated_signals": 36601,
+            "expired": 24406,
+            "expired_rate": "0.6668123821753504002622879156",
+            "gross_expectancy_r": "0.04142519726738888230723624103",
+            "gross_profit_factor": "1.106650317381030695019084505",
+            "insufficient_data": 13,
+            "longest_losing_streak": 92,
+            "loss_rate": "0.3091718805497117565093849895",
+            "losses": 11316,
+            "maximum_drawdown_r": "4549.202508834665593064359525",
+            "median_gross_r": "-0.1285608893685850323329805804",
+            "median_net_r": "-0.275107586457877151381148971",
+            "net_expectancy_r": "-0.1182674944523175950936192169",
+            "net_profit_factor": "0.7558906692906962784680179355",
+            "win_rate": "0.02401573727493784322832709489",
+            "wins": 879
+          }
+        ],
+        [
+          "H4",
+          {
+            "average_gross_r": "0.03019847413963030462209694596",
+            "average_net_r": "-0.0406445050186564755078502683",
+            "evaluated_signals": 8716,
+            "expired": 3707,
+            "expired_rate": "0.4253097751262046810463515374",
+            "gross_expectancy_r": "0.03019847413963030462209694596",
+            "gross_profit_factor": "1.055248222694920476475198785",
+            "insufficient_data": 59,
+            "longest_losing_streak": 113,
+            "loss_rate": "0.5123910050481872418540614961",
+            "losses": 4466,
+            "maximum_drawdown_r": "609.6767431148939825070222204",
+            "median_gross_r": "-1",
+            "median_net_r": "-1.0234861072203284239249645",
+            "net_expectancy_r": "-0.0406445050186564755078502683",
+            "net_profit_factor": "0.931305543431906507438796665",
+            "win_rate": "0.0622992198256080770995869665",
+            "wins": 543
+          }
+        ]
+      ],
+      "concentration": {
+        "by_side": [
+          {
+            "bucket": "BUY",
+            "count_share": "0.464693205208820383836103811",
+            "evaluated_count": 86465,
+            "flags": [],
+            "net_expectancy_r": "-0.2823142323043614264147483844",
+            "share_of_total_negative_net_r": "0.4700811713771811125181239513",
+            "share_of_total_positive_net_r": "0.4620488916897980231101323608",
+            "total_net_r": "-24410.30009619661073495121906"
+          },
+          {
+            "bucket": "SELL",
+            "count_share": "0.535306794791179616163896189",
+            "evaluated_count": 99604,
+            "flags": [],
+            "net_expectancy_r": "-0.2660855162195296056779523569",
+            "share_of_total_negative_net_r": "0.5299188286228188874818760581",
+            "share_of_total_positive_net_r": "0.5379511083102019768898676407",
+            "total_net_r": "-26503.18175753002684394676656"
+          }
+        ],
+        "by_symbol": [
+          {
+            "bucket": "BNBUSDT",
+            "count_share": "0.241668413330538671138126179",
+            "evaluated_count": 44967,
+            "flags": [],
+            "net_expectancy_r": "-0.3011741513364192515754225043",
+            "share_of_total_negative_net_r": "0.2487319062806153088212612782",
+            "share_of_total_positive_net_r": "0.2339235077665746220725745845",
+            "total_net_r": "-13542.89806314476448559202375"
+          },
+          {
+            "bucket": "BTCUSDT",
+            "count_share": "0.2456669300098350611869790239",
+            "evaluated_count": 45711,
+            "flags": [],
+            "net_expectancy_r": "-0.3726487903361494072324414008",
+            "share_of_total_negative_net_r": "0.2716306526061145336006957998",
+            "share_of_total_positive_net_r": "0.2176506529030744691636485124",
+            "total_net_r": "-17034.14885505572555400212887"
+          },
+          {
+            "bucket": "ETHUSDT",
+            "count_share": "0.2523042527234520527331258834",
+            "evaluated_count": 46946,
+            "flags": [],
+            "net_expectancy_r": "-0.2808279040743560908650826398",
+            "share_of_total_negative_net_r": "0.2562350930203236444889425935",
+            "share_of_total_positive_net_r": "0.2539117108764003013647279678",
+            "total_net_r": "-13183.74678467472104175216961"
+          },
+          {
+            "bucket": "SOLUSDT",
+            "count_share": "0.2603604039361742149417689137",
+            "evaluated_count": 48445,
+            "flags": [],
+            "net_expectancy_r": "-0.1476455392889137474982281481",
+            "share_of_total_negative_net_r": "0.223402348092946513089100333",
+            "share_of_total_positive_net_r": "0.29451412845395060739904895",
+            "total_net_r": "-7152.688150851426497551662633"
+          }
+        ],
+        "by_timeframe": [
+          {
+            "bucket": "H1",
+            "count_share": "0.1967065980899558765834179794",
+            "evaluated_count": 36601,
+            "flags": [],
+            "net_expectancy_r": "-0.1182674944523175950936192169",
+            "share_of_total_negative_net_r": "0.1607999185858714483891523371",
+            "share_of_total_positive_net_r": "0.2257913895267079456599535712",
+            "total_net_r": "-4328.708564449276298021556956"
+          },
+          {
+            "bucket": "H4",
+            "count_share": "0.0468428378719722253572599412",
+            "evaluated_count": 8716,
+            "flags": [],
+            "net_expectancy_r": "-0.0406445050186564755078502683",
+            "share_of_total_negative_net_r": "0.04676373872584620046517203574",
+            "share_of_total_positive_net_r": "0.08090287975458439543662191866",
+            "total_net_r": "-354.2575057426098405264229385"
+          },
+          {
+            "bucket": "M15",
+            "count_share": "0.7564505640380718980593220794",
+            "evaluated_count": 140752,
+            "flags": [],
+            "net_expectancy_r": "-0.3284537042708789320247670066",
+            "share_of_total_negative_net_r": "0.7924363426882823511456756309",
+            "share_of_total_positive_net_r": "0.6933057307187076589034245114",
+            "total_net_r": "-46230.51578353475144035000571"
+          }
+        ],
+        "extremes": {
+          "by_side": {
+            "largest_negative": "SELL",
+            "largest_positive": "BUY"
+          },
+          "by_symbol": {
+            "largest_negative": "BTCUSDT",
+            "largest_positive": "SOLUSDT"
+          },
+          "by_timeframe": {
+            "largest_negative": "M15",
+            "largest_positive": "H4"
+          }
+        }
+      },
+      "cost_sensitivity": {
+        "BASE": {
+          "average_gross_r": "0.01983890965193153150052088042",
+          "average_net_r": "-0.2736268903134140430641212982",
+          "evaluated_signals": 186069,
+          "expired": 121247,
+          "expired_rate": "0.6516238599659266186199743106",
+          "gross_expectancy_r": "0.01983890965193153150052088042",
+          "gross_profit_factor": "1.049266622292802668327942342",
+          "insufficient_data": 89,
+          "longest_losing_streak": 105,
+          "loss_rate": "0.3234875234456035126754053604",
+          "losses": 60191,
+          "maximum_drawdown_r": "50935.98082189926709860463957",
+          "median_gross_r": "-0.1551181911617002829570342155",
+          "median_net_r": "-0.417437862274502422085317142",
+          "net_expectancy_r": "-0.2736268903134140430641212982",
+          "net_profit_factor": "0.5383161790914375046294689824",
+          "win_rate": "0.02488861658846986870462032902",
+          "wins": 4631
+        },
+        "STRESS_HIGH": {
+          "average_gross_r": "0.01983890965193153150052088042",
+          "average_net_r": "-0.7749642597363479979128024609",
+          "evaluated_signals": 186069,
+          "expired": 121247,
+          "expired_rate": "0.6516238599659266186199743106",
+          "gross_expectancy_r": "0.01983890965193153150052088042",
+          "gross_profit_factor": "1.049266622292802668327942342",
+          "insufficient_data": 89,
+          "longest_losing_streak": 204,
+          "loss_rate": "0.3234875234456035126754053604",
+          "losses": 60191,
+          "maximum_drawdown_r": "144196.8248448825356236372411",
+          "median_gross_r": "-0.1551181911617002829570342155",
+          "median_net_r": "-0.8683730360988762799178281466",
+          "net_expectancy_r": "-0.7749642597363479979128024609",
+          "net_profit_factor": "0.2143291441418394057052288529",
+          "win_rate": "0.02488861658846986870462032902",
+          "wins": 4631
+        },
+        "STRESS_MEDIUM": {
+          "average_gross_r": "0.01983890965193153150052088042",
+          "average_net_r": "-0.3714488170222260172751581876",
+          "evaluated_signals": 186069,
+          "expired": 121247,
+          "expired_rate": "0.6516238599659266186199743106",
+          "gross_expectancy_r": "0.01983890965193153150052088042",
+          "gross_profit_factor": "1.049266622292802668327942342",
+          "insufficient_data": 89,
+          "longest_losing_streak": 116,
+          "loss_rate": "0.3234875234456035126754053604",
+          "losses": 60191,
+          "maximum_drawdown_r": "69116.10213937436283753036935",
+          "median_gross_r": "-0.1551181911617002829570342155",
+          "median_net_r": "-0.504867651543691620398601396",
+          "net_expectancy_r": "-0.3714488170222260172751581876",
+          "net_profit_factor": "0.4406946680178758307234406004",
+          "win_rate": "0.02488861658846986870462032902",
+          "wins": 4631
+        },
+        "ZERO_COST_DIAGNOSTIC": {
+          "average_gross_r": "0.01983890965193153150052088042",
+          "average_net_r": "0.01983890965193153150052088042",
+          "evaluated_signals": 186069,
+          "expired": 121247,
+          "expired_rate": "0.6516238599659266186199743106",
+          "gross_expectancy_r": "0.01983890965193153150052088042",
+          "gross_profit_factor": "1.049266622292802668327942342",
+          "insufficient_data": 89,
+          "longest_losing_streak": 79,
+          "loss_rate": "0.3234875234456035126754053604",
+          "losses": 60191,
+          "maximum_drawdown_r": "732.247444186312050334152249",
+          "median_gross_r": "-0.1551181911617002829570342155",
+          "median_net_r": "-0.1551181911617002829570342155",
+          "net_expectancy_r": "0.01983890965193153150052088042",
+          "net_profit_factor": "1.049266622292802668327942342",
+          "win_rate": "0.02488861658846986870462032902",
+          "wins": 4631
+        }
+      },
+      "gate": {
+        "classification": "NOT_SUPPORTED",
+        "criteria": {
+          "base_net_expectancy_positive": false,
+          "base_net_profit_factor_gt_1": false,
+          "beats_mirror_direction_benchmark": true,
+          "evaluated_ge_100": true,
+          "leakage_review_no_fail": true,
+          "net_expectancy_positive_in_ge_3_of_4_years": false,
+          "stress_medium_net_expectancy_positive": false
+        },
+        "notes": []
+      },
+      "outliers": {
+        "best_trade_net_r": "3.974559550902727957456464524",
+        "best_trade_share_of_positive_r": "0.00006695198118341949466983344859",
+        "evaluated_signals": 186069,
+        "expectancy_without_best_trade": "-0.2736497216785129109081381162",
+        "expectancy_without_top_1pct_positive_trades": "-0.3152229148099905194403974589",
+        "positive_trade_count": 61849,
+        "top_5pct_share_of_positive_r": "0.4676870049146620946049155063",
+        "top_5pct_trade_count": 9304,
+        "total_net_r": "-50913.48185372663757889798655",
+        "worst_trade_net_r": "-5.615629548940993998558225603"
+      },
+      "overall_base": {
+        "average_gross_r": "0.01983890965193153150052088042",
+        "average_net_r": "-0.2736268903134140430641212982",
+        "evaluated_signals": 186069,
+        "expired": 121247,
+        "expired_rate": "0.6516238599659266186199743106",
+        "gross_expectancy_r": "0.01983890965193153150052088042",
+        "gross_profit_factor": "1.049266622292802668327942342",
+        "insufficient_data": 89,
+        "longest_losing_streak": 105,
+        "loss_rate": "0.3234875234456035126754053604",
+        "losses": 60191,
+        "maximum_drawdown_r": "50935.98082189926709860463957",
+        "median_gross_r": "-0.1551181911617002829570342155",
+        "median_net_r": "-0.417437862274502422085317142",
+        "net_expectancy_r": "-0.2736268903134140430641212982",
+        "net_profit_factor": "0.5383161790914375046294689824",
+        "win_rate": "0.02488861658846986870462032902",
+        "wins": 4631
+      },
+      "sample_flags": [],
+      "segment_boundary_insufficient_data": 62,
+      "target_level": 3,
+      "target_rr": 4
+    }
+  ],
+  "reconciliation": {
+    "all_ok": true,
+    "checks": [
+      {
+        "check": "tp1:cost_scenario_wle_matches_base:ZERO_COST_DIAGNOSTIC",
+        "detail": "(22165, 59182, 104728) vs BASE (22165, 59182, 104728)",
+        "ok": true
+      },
+      {
+        "check": "tp1:cost_scenario_wle_matches_base:BASE",
+        "detail": "(22165, 59182, 104728) vs BASE (22165, 59182, 104728)",
+        "ok": true
+      },
+      {
+        "check": "tp1:cost_scenario_wle_matches_base:STRESS_MEDIUM",
+        "detail": "(22165, 59182, 104728) vs BASE (22165, 59182, 104728)",
+        "ok": true
+      },
+      {
+        "check": "tp1:cost_scenario_wle_matches_base:STRESS_HIGH",
+        "detail": "(22165, 59182, 104728) vs BASE (22165, 59182, 104728)",
+        "ok": true
+      },
+      {
+        "check": "tp1:wins+losses+expired==evaluated",
+        "detail": "22165+59182+104728 vs 186075",
+        "ok": true
+      },
+      {
+        "check": "tp1:by_symbol_reconciles_to_overall",
+        "detail": "sum=186075 overall=186075",
+        "ok": true
+      },
+      {
+        "check": "tp1:by_timeframe_reconciles_to_overall",
+        "detail": "sum=186075 overall=186075",
+        "ok": true
+      },
+      {
+        "check": "tp1:by_side_reconciles_to_overall",
+        "detail": "sum=186075 overall=186075",
+        "ok": true
+      },
+      {
+        "check": "tp1:calendar_years_reconcile_to_overall",
+        "detail": "years_sum=186075 overall=186075",
+        "ok": true
+      },
+      {
+        "check": "tp1:benchmark_observation_per_vsignal_trade",
+        "detail": "bench_obs=186158 vsignal_trades=186158",
+        "ok": true
+      },
+      {
+        "check": "tp1:benchmark_evaluated_accounted",
+        "detail": "bench_eval=186060 valid_geometry=186158 bench_insufficient=98 vsignal_eval=186075 invalid_geom=0",
+        "ok": true
+      },
+      {
+        "check": "tp2:cost_scenario_wle_matches_base:ZERO_COST_DIAGNOSTIC",
+        "detail": "(9526, 59962, 116581) vs BASE (9526, 59962, 116581)",
+        "ok": true
+      },
+      {
+        "check": "tp2:cost_scenario_wle_matches_base:BASE",
+        "detail": "(9526, 59962, 116581) vs BASE (9526, 59962, 116581)",
+        "ok": true
+      },
+      {
+        "check": "tp2:cost_scenario_wle_matches_base:STRESS_MEDIUM",
+        "detail": "(9526, 59962, 116581) vs BASE (9526, 59962, 116581)",
+        "ok": true
+      },
+      {
+        "check": "tp2:cost_scenario_wle_matches_base:STRESS_HIGH",
+        "detail": "(9526, 59962, 116581) vs BASE (9526, 59962, 116581)",
+        "ok": true
+      },
+      {
+        "check": "tp2:wins+losses+expired==evaluated",
+        "detail": "9526+59962+116581 vs 186069",
+        "ok": true
+      },
+      {
+        "check": "tp2:by_symbol_reconciles_to_overall",
+        "detail": "sum=186069 overall=186069",
+        "ok": true
+      },
+      {
+        "check": "tp2:by_timeframe_reconciles_to_overall",
+        "detail": "sum=186069 overall=186069",
+        "ok": true
+      },
+      {
+        "check": "tp2:by_side_reconciles_to_overall",
+        "detail": "sum=186069 overall=186069",
+        "ok": true
+      },
+      {
+        "check": "tp2:calendar_years_reconcile_to_overall",
+        "detail": "years_sum=186069 overall=186069",
+        "ok": true
+      },
+      {
+        "check": "tp2:benchmark_observation_per_vsignal_trade",
+        "detail": "bench_obs=186158 vsignal_trades=186158",
+        "ok": true
+      },
+      {
+        "check": "tp2:benchmark_evaluated_accounted",
+        "detail": "bench_eval=186055 valid_geometry=186158 bench_insufficient=103 vsignal_eval=186069 invalid_geom=0",
+        "ok": true
+      },
+      {
+        "check": "tp3:cost_scenario_wle_matches_base:ZERO_COST_DIAGNOSTIC",
+        "detail": "(4631, 60191, 121247) vs BASE (4631, 60191, 121247)",
+        "ok": true
+      },
+      {
+        "check": "tp3:cost_scenario_wle_matches_base:BASE",
+        "detail": "(4631, 60191, 121247) vs BASE (4631, 60191, 121247)",
+        "ok": true
+      },
+      {
+        "check": "tp3:cost_scenario_wle_matches_base:STRESS_MEDIUM",
+        "detail": "(4631, 60191, 121247) vs BASE (4631, 60191, 121247)",
+        "ok": true
+      },
+      {
+        "check": "tp3:cost_scenario_wle_matches_base:STRESS_HIGH",
+        "detail": "(4631, 60191, 121247) vs BASE (4631, 60191, 121247)",
+        "ok": true
+      },
+      {
+        "check": "tp3:wins+losses+expired==evaluated",
+        "detail": "4631+60191+121247 vs 186069",
+        "ok": true
+      },
+      {
+        "check": "tp3:by_symbol_reconciles_to_overall",
+        "detail": "sum=186069 overall=186069",
+        "ok": true
+      },
+      {
+        "check": "tp3:by_timeframe_reconciles_to_overall",
+        "detail": "sum=186069 overall=186069",
+        "ok": true
+      },
+      {
+        "check": "tp3:by_side_reconciles_to_overall",
+        "detail": "sum=186069 overall=186069",
+        "ok": true
+      },
+      {
+        "check": "tp3:calendar_years_reconcile_to_overall",
+        "detail": "years_sum=186069 overall=186069",
+        "ok": true
+      },
+      {
+        "check": "tp3:benchmark_observation_per_vsignal_trade",
+        "detail": "bench_obs=186158 vsignal_trades=186158",
+        "ok": true
+      },
+      {
+        "check": "tp3:benchmark_evaluated_accounted",
+        "detail": "bench_eval=186048 valid_geometry=186158 bench_insufficient=110 vsignal_eval=186069 invalid_geom=0",
+        "ok": true
+      }
+    ]
+  },
+  "research_disposition": {
+    "overall": "NOT_SUPPORTED",
+    "tp1": "NOT_SUPPORTED",
+    "tp2": "NOT_SUPPORTED",
+    "tp3": "NOT_SUPPORTED"
+  },
+  "risk_version": "risk-v0.1",
+  "segments": {
+    "actual_included_total": 736176,
+    "excluded_interval": {
+      "end": "2023-03-24T16:00:00+00:00",
+      "start": "2023-03-24T08:00:00+00:00"
+    },
+    "expected_included_per_symbol": {
+      "H1": 35056,
+      "H4": 8764,
+      "M15": 140224
+    },
+    "expected_included_total": 736176,
+    "incident_id": "BINANCE_SPOT_2023_03_24",
+    "post_incident_warmup_excluded_rows_total": 1188,
+    "segment_boundary_incomplete_entries": {
+      "SEGMENT_A": 8,
+      "SEGMENT_B": 5
+    },
+    "segments": [
+      {
+        "end": "2023-03-24T08:00:00+00:00",
+        "name": "SEGMENT_A",
+        "start": "2022-01-01T00:00:00+00:00"
+      },
+      {
+        "end": "2026-01-01T00:00:00+00:00",
+        "name": "SEGMENT_B",
+        "start": "2023-03-24T16:00:00+00:00"
+      }
+    ]
+  },
+  "strategy_version": "trend-baseline-v0.1"
+}

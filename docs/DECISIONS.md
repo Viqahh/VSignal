@@ -714,3 +714,68 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   A blocked/negative baseline outcome is a valid scientific result.
 - **Status:** ACCEPTED (protocol + code); experiment BLOCKED
 - **Date:** 2026-09-11
+
+### D53 — Phase 8 v0.2: documented exchange-halt exclusion, segmented evaluation
+- **Decision:** external review accepted `baseline-eval-v0.1` as legitimately
+  BLOCKED and approved a **new** protocol `baseline-eval-v0.2` — a documented,
+  predeclared **exchange-halt exclusion with segmented evaluation** — rather than
+  filling candles, interpolating, substituting a provider/exchange, or shortening
+  the multi-year window.
+  1. **Versioned, not mutated.** v0.1 is preserved verbatim
+     (`research/phase8/protocol.py` + `results/DATASET_ACQUISITION_BLOCKED.md`,
+     BLOCKED); v0.2 lives in `research/phase8/protocol_v0_2.py`.
+     `BASELINE_EVALUATION_VERSION = "baseline-eval-v0.2"`,
+     `PHASE8_DATASET_PREFIX = "phase8-dataset-v2"`. `mirror-direction-v0.1`, the
+     outer 2022–2025 window, symbols, timeframes, cost scenarios, guardrails,
+     calendar buckets, and the TP gates are inherited **unchanged**.
+  2. **Frozen incident exclusion** `BINANCE_SPOT_2023_03_24`, interval
+     `[2023-03-24T08:00Z, 2023-03-24T16:00Z)` — fixed, H4-aligned (so M15/H1/H4
+     share segment boundaries and no H4 base candle straddles it), and
+     deliberately broader than the raw missing-open set. It is a protocol rule,
+     not a data-cleaning heuristic; no candle inside it is ever supplied to
+     Phase 7.
+  3. **Two official segments** `SEGMENT_A [2022-01-01, 2023-03-24T08:00)` and
+     `SEGMENT_B [2023-03-24T16:00, 2026-01-01)`, each independently satisfying
+     Phase 7 (gap-free, canonical close-time, exact spacing), **never
+     concatenated**. Frozen expected *included* counts: `M15 140224`, `H1 35056`,
+     `H4 8764` per symbol; `736176` total. Protocol-excluded bars are not
+     described as "missing data".
+  4. **Segmented Phase 7 run.** Per symbol, `run_backtest()` runs twice (one per
+     segment, M15+H1+H4 base); eight Phase 7 `dataset_version`s
+     (symbol × segment); trades aggregated deterministically. Segment-boundary
+     consequences are reported, not hidden: Phase 3 warm-up restarts at
+     SEGMENT_B; SEGMENT_A signals whose holding horizon would cross the incident
+     become `INSUFFICIENT_DATA`; indicator state is never carried across the
+     outage.
+  5. **Three pre-run corrections** to the Phase 8 harness (research code only,
+     no production contract touched):
+     - outlier `expectancy_without_top_1pct_positive_trades` removes only
+       `min(k, n_positive)` of the **highest positive** net-R observations
+       (`k = max(1, ceil(n·0.01))`), never a loss; equals the base expectancy
+       when there are no positives;
+     - all empirical sign / threshold decisions are Decimal-exact — no
+       `float(...)` in `analysis` / `evaluate` / `report`;
+     - one `LeakageEvidence` object, derived from the run (official counts,
+       per-series + per-symbol/segment Phase 7 hashes, a live frozen-code audit
+       vs `faf2569…`, no parameter search, the accepted no-lookahead test, no
+       forbidden source), is consumed by **both** the gate/disposition and
+       `LEAKAGE_REVIEW.md` — no hardcoded `leakage_has_fail=False`.
+  6. **Mandatory real run.** v0.2 is only `REVIEW_PENDING` after the official
+     segmented acquisition + evaluation actually completes and evidence is
+     generated. Another unexpected in-segment provider gap → BLOCKED again, with
+     no new exception invented.
+- **Result:** the official v0.2 experiment completed — `736176 / 736176`
+  included candles, reconciliation all 33 checks OK, leakage review all 15 items
+  PASS (live frozen-code audit vs `faf2569…` passed). `186158` accepted signals;
+  BASE net expectancy ≈ −0.27 R and net profit factor ≈ 0.53 for every TP
+  policy, negative in every symbol / timeframe / side / calendar year. Per §31
+  every TP policy is `NOT_SUPPORTED`; per §32 the overall research disposition is
+  **`NOT_SUPPORTED`** — a valid negative outcome: `trend-baseline-v0.1` under
+  `backtest-v0.1` has no historical evidence of positive net expectancy after
+  the predefined BASE costs. This is not production readiness, financial advice,
+  or a future-profitability statement, and it selects no TP policy as a default.
+  Evidence: `research/phase8/results/baseline-eval-v0.2/`.
+- **Reason:** Phase 8 v0.2 unblock prompt §§1-27; master spec §17 baseline gate.
+- **Status:** ACCEPTED (protocol + code + harness corrections); v0.2 experiment
+  completed with a `NOT_SUPPORTED` disposition.
+- **Date:** 2026-09-11

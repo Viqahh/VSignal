@@ -13,21 +13,24 @@ import json
 import platform
 import subprocess
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from .protocol import (
-    BASELINE_EVALUATION_VERSION,
     COST_SCENARIO_ORDER,
     MIN_OVERALL_EVALUATED,
     MIN_SUBGROUP_EVALUATED,
-    OFFICIAL_END,
-    OFFICIAL_START,
     SYMBOLS,
     TIMEFRAMES,
     YEAR_BUCKETS,
 )
 
 GIT_STARTING_SHA = "faf2569c76edef7e65054cbe48fa47c362f5c619"
+
+
+def _is_pos(value) -> bool:
+    """Decimal-exact positivity. Empirical decisions never go through float."""
+    return value is not None and Decimal(str(value)) > 0
 
 
 def _sha256_file(path: Path) -> str:
@@ -53,21 +56,26 @@ def _git(*args: str) -> str | None:
 # JSON evidence
 # --------------------------------------------------------------------------- #
 
-def _header(manifest: dict) -> dict:
-    return {
-        "baseline_evaluation_version": BASELINE_EVALUATION_VERSION,
-        "benchmark_version": "mirror-direction-v0.1",
+def _expected_candles(manifest: dict) -> int:
+    return manifest.get("expected_total_candles") or manifest.get("expected_included_candles")
+
+
+def _actual_candles(manifest: dict) -> int:
+    return manifest.get("actual_total_candles") or manifest.get("actual_included_candles")
+
+
+def build_json(result: dict, manifest: dict) -> dict:
+    header = {
+        "baseline_evaluation_version": result["baseline_evaluation_version"],
+        "benchmark_version": result["benchmark_version"],
         "provider": "BINANCE",
         "market": "CRYPTO",
         "symbols": list(SYMBOLS),
         "timeframes": list(TIMEFRAMES),
-        "official_window": {
-            "start": OFFICIAL_START.isoformat(),
-            "end": OFFICIAL_END.isoformat(),
-        },
+        "official_window": result["official_window"],
         "phase8_dataset_id": manifest["phase8_dataset_id"],
         "per_symbol_phase7_dataset_versions": {
-            s["symbol"]: None for s in manifest["series"]
+            r["symbol"]: r["phase7_dataset_versions"] for r in result["per_symbol"]
         },
         "python_version": platform.python_version(),
         "git_starting_sha": GIT_STARTING_SHA,
@@ -75,12 +83,12 @@ def _header(manifest: dict) -> dict:
         "git_worktree_clean": (_git("status", "--porcelain") == ""),
         "cost_scenarios": list(COST_SCENARIO_ORDER),
     }
-
-
-def build_json(result: dict, manifest: dict) -> dict:
-    header = _header(manifest)
-    per_symbol_versions = {r["symbol"]: r["phase7_dataset_version"] for r in result["per_symbol"]}
-    header["per_symbol_phase7_dataset_versions"] = per_symbol_versions
+    if "segments" in result:
+        header["incident_exclusion"] = {
+            "incident_id": result["segments"]["incident_id"],
+            "excluded_interval": result["segments"]["excluded_interval"],
+            "segments": result["segments"]["segments"],
+        }
     return {"header": header, **result}
 
 
@@ -158,11 +166,68 @@ def build_markdown(result: dict, manifest: dict) -> str:
     L.append("- **provider / market**: BINANCE / CRYPTO")
     L.append(f"- **symbols**: {', '.join(SYMBOLS)}")
     L.append(f"- **timeframes**: {', '.join(TIMEFRAMES)}")
-    L.append(f"- **expected / actual candles**: {manifest['expected_total_candles']} / {manifest['actual_total_candles']}")
-    L.append("- **per-symbol Phase 7 `dataset_version`**:")
+    L.append(
+        f"- **expected / actual included candles**: {_expected_candles(manifest)} / "
+        f"{_actual_candles(manifest)}"
+    )
+    L.append("- **per-symbol/segment Phase 7 `dataset_version`**:")
     for r in result["per_symbol"]:
-        L.append(f"  - {r['symbol']}: `{r['phase7_dataset_version']}`")
+        for seg, ver in r["phase7_dataset_versions"].items():
+            L.append(f"  - {r['symbol']} / {seg}: `{ver}`")
     L.append("")
+
+    if "segments" in result:
+        s = result["segments"]
+        ei = s["excluded_interval"]
+        L.append("## Incident exclusion & segments")
+        L.append("")
+        L.append(f"- **incident_id**: `{s['incident_id']}`")
+        L.append(
+            f"- **excluded interval** (protocol rule, H4-aligned): {ei['start']} .. {ei['end']} — "
+            "these bars are **protocol-excluded**, not 'missing data'."
+        )
+        for seg in s["segments"]:
+            L.append(f"- **{seg['name']}**: {seg['start']} .. {seg['end']}")
+        L.append(
+            "- Binance externally documented a Spot trading interruption on 2023-03-24; the "
+            "VSignal acquisition additionally observed its own concrete kline discontinuity "
+            "around the incident (missing M15 opens + a truncated pre-gap M15 candle). The "
+            "exclusion is deliberately broader and H4-aligned. No candle inside the interval "
+            "is ever supplied to Phase 7; the two segments are never concatenated."
+        )
+        L.append("")
+        L.append("## Segment-boundary effects (not hidden)")
+        L.append("")
+        L.append(
+            f"- Phase 3 warm-up restarts at SEGMENT_B; rows excluded by that restart "
+            f"(sum over symbols/timeframes): **{s['post_incident_warmup_excluded_rows_total']}**"
+        )
+        bi = s["segment_boundary_incomplete_entries"]
+        L.append(
+            f"- incomplete signal entries — SEGMENT_A end: {bi['SEGMENT_A']}, "
+            f"SEGMENT_B end (dataset end): {bi['SEGMENT_B']}"
+        )
+        L.append(
+            "- segment-boundary `INSUFFICIENT_DATA` (SEGMENT_A signals whose holding horizon "
+            "would cross the incident): "
+            + ", ".join(
+                f"TP{p['target_level']}={p['segment_boundary_insufficient_data']}"
+                for p in result["policies"]
+            )
+        )
+        L.append("- indicator state is never carried across the outage; continuity is never fabricated.")
+        L.append("")
+        L.append("## Per-segment counters")
+        L.append("")
+        for r in result["per_symbol"]:
+            for seg, sc in r["segment_counters"].items():
+                L.append(
+                    f"- {r['symbol']} / {seg}: opp={sc['decision_opportunities']} "
+                    f"p4_dir={sc['phase4_directional_candidates']} p5_no_trade={sc['phase5_no_trade']} "
+                    f"accepted={sc['accepted_signals']} incomplete={sc['incomplete_signal_entries']}"
+                )
+        L.append("")
+
     L.append("## Overall counters")
     L.append("")
     ov = result["overall"]
@@ -219,7 +284,7 @@ def build_markdown(result: dict, manifest: dict) -> str:
         )
         pos_years = sum(
             1 for y in pol["annual"]
-            if y["net_expectancy_r"] is not None and float(y["net_expectancy_r"]) > 0
+            if _is_pos(y["net_expectancy_r"])
         )
         L.append("")
         L.append(f"Positive net-expectancy years: {pos_years} / 4.")
@@ -324,7 +389,7 @@ def _eight_questions(result: dict) -> list[str]:
     )
     # 2 positive expectancy after costs
     def pos(v):
-        return v is not None and float(v) > 0
+        return _is_pos(v)
     out.append(
         "2. **Positive expectancy after costs (BASE)?** "
         + ", ".join(
@@ -367,80 +432,43 @@ def _eight_questions(result: dict) -> list[str]:
             f"7. **Naive mirror benchmark similar (TP{p['target_level']})?** "
             f"VSignal − benchmark net expectancy = {_fmt(d)}"
         )
-    # 8 leakage
-    out.append("8. **Leakage evidence?** NO — see `LEAKAGE_REVIEW.md` (no FAIL).")
+    # 8 leakage — derived from the shared leakage-evidence object, not a Boolean
+    leak = result["leakage"]
+    verdict = "YES — leakage-critical FAIL" if leak["critical_fail"] else (
+        "PARTIAL — a non-critical FAIL" if leak["has_fail"] else "NO"
+    )
+    out.append(f"8. **Leakage evidence?** {verdict} — see `LEAKAGE_REVIEW.md`.")
     return out
 
 
 # --------------------------------------------------------------------------- #
-# Leakage review
+# Leakage review — rendered from the SAME evidence object the gate consumed
 # --------------------------------------------------------------------------- #
 
-_LEAKAGE_ITEMS = [
-    ("Features use data only through closed candle t",
-     "PASS", "`docs/FEATURE_SPEC.md` causal contract; `tests/features/test_causality.py` (prefix invariance). Frozen `features-v0.1`."),
-    ("Historical entry is next candle open",
-     "PASS", "`app/backtest/engine.py` `entry_candle = series[i+1]`; `tests/backtest/test_engine.py`, `docs/BACKTEST_METHOD.md` §Signal timing."),
-    ("Future mutation cannot change historical FeatureRow/SignalDecision/RiskDecision",
-     "PASS", "`tests/backtest/test_no_lookahead.py` (mutate strictly after decision+entry; decision byte-for-byte identical)."),
-    ("Lower-timeframe auxiliary data affects outcome ambiguity only",
-     "PASS", "`app/backtest/barriers.py` `_covering_slice`/`_resolve_ambiguous`; `tests/backtest/test_barriers.py`, `test_base_series.py`."),
-    ("Official window frozen before results",
-     "PASS", "`research/phase8/protocol.py` `OFFICIAL_START/OFFICIAL_END` (2022-01-01 .. 2026-01-01); `baseline-eval-v0.1`."),
-    ("Calendar buckets frozen before results",
-     "PASS", "`research/phase8/protocol.py` `YEAR_BUCKETS` (2022/2023/2024/2025)."),
-    ("Cost scenarios frozen before results",
-     "PASS", "`research/phase8/protocol.py` `COST_SCENARIOS` (ZERO_COST_DIAGNOSTIC/BASE/STRESS_MEDIUM/STRESS_HIGH)."),
-    ("Benchmark frozen before results",
-     "PASS", "`research/phase8/benchmark.py` `mirror-direction-v0.1` mirror geometry; no RNG."),
-    ("Strategy/risk/backtest code not changed to improve metrics",
-     "PASS", "Frozen-code audit vs `faf2569…`: no diff under app/features, app/signals, app/risk, app/backtest, migrations 0001/0002 (see RUN_MANIFEST + Phase 8 report)."),
-    ("No parameter search / grid search",
-     "PASS", "Phase 8 runs the single frozen `trend-baseline-v0.1`/`risk-v0.1`/`backtest-v0.1`; no threshold/RSI/ADX/EMA/ATR/TP/horizon tuning."),
-    ("Losses / expired outcomes retained",
-     "PASS", "`app/backtest/metrics.py` counts WIN/LOSS/EXPIRED; concentration/outlier code only ever removes highest *positive* observations, never losses."),
-    ("INSUFFICIENT_DATA handled exactly by Phase 7",
-     "PASS", "`app/backtest/barriers.py` truncated horizon -> INSUFFICIENT_DATA; excluded from evaluated denominators by `group_metrics`."),
-    ("Acquisition uses authoritative Phase 2 Binance normalization",
-     "PASS", "`research/phase8/acquire.py` uses `MarketDataService`/`BinanceSpotProvider` only; no second provider / ccxt / scraping / API key."),
-    ("Dataset gap / count validation passed",
-     None, None),  # filled from the run
-    ("Dataset and per-symbol Phase 7 hashes recorded",
-     None, None),  # filled from the run
-]
-
-
 def build_leakage_review(result: dict, manifest: dict) -> str:
-    items = list(_LEAKAGE_ITEMS)
-    total = manifest["actual_total_candles"]
-    expected = manifest["expected_total_candles"]
-    per_counts = ", ".join(f"{s['symbol']}/{s['timeframe']}={s['candle_count']}" for s in manifest["series"])
-    items[13] = (
-        items[13][0],
-        "PASS" if total == expected else "FAIL",
-        f"12 series, exact per-series counts ({per_counts}); actual total {total} == expected {expected}; "
-        f"`validate_sequence` (no gaps) enforced per series in `acquire._validate_full_series`.",
+    leak = result["leakage"]
+    header = "FAIL — leakage-critical" if leak["critical_fail"] else (
+        "FAIL — non-critical" if leak["has_fail"] else "NO LEAKAGE-CRITICAL FAILURE"
     )
-    hashes = "; ".join(
-        f"{s['symbol']}/{s['timeframe']}={s['canonical_content_sha256'][:12]}" for s in manifest["series"]
-    )
-    p7 = "; ".join(f"{r['symbol']}={r['phase7_dataset_version']}" for r in result["per_symbol"])
-    items[14] = (
-        items[14][0],
-        "PASS",
-        f"phase8 dataset id `{manifest['phase8_dataset_id']}`; per-series content sha256 [{hashes}]; "
-        f"per-symbol Phase 7 dataset_version [{p7}].",
-    )
-
-    any_fail = any(status == "FAIL" for _, status, _ in items)
-    L: list[str] = ["# VSignal Phase 8 — Leakage Review", "", f"`{BASELINE_EVALUATION_VERSION}`", ""]
-    L.append(f"Overall: **{'FAIL — positive disposition blocked' if any_fail else 'NO LEAKAGE-CRITICAL FAILURE'}**")
-    L.append("")
-    for i, (title, status, evidence) in enumerate(items, start=1):
-        L.append(f"## {i}. {title}")
+    L: list[str] = [
+        "# VSignal Phase 8 — Leakage Review",
+        "",
+        f"`{result['baseline_evaluation_version']}` — dataset `{manifest['phase8_dataset_id']}`",
+        "",
+        f"Overall: **{header}**",
+        "",
+        "A leakage-critical FAIL makes `SUPPORTED` and an overall positive disposition "
+        "impossible. The gate and this review consume the *same* leakage-evidence object.",
+        "",
+        f"Critical items: {leak['critical_item_indices']}",
+        "",
+    ]
+    for item in leak["items"]:
+        crit = " (critical)" if item["critical"] else ""
+        L.append(f"## {item['index']}. {item['title']}{crit}")
         L.append("")
-        L.append(f"- **{status}**")
-        L.append(f"- Evidence: {evidence}")
+        L.append(f"- **{item['status']}**")
+        L.append(f"- Evidence: {item['evidence']}")
         L.append("")
     return "\n".join(L) + "\n"
 
@@ -450,8 +478,8 @@ def build_leakage_review(result: dict, manifest: dict) -> str:
 # --------------------------------------------------------------------------- #
 
 def build_run_manifest(result: dict, manifest: dict, report_paths: dict[str, Path]) -> dict:
-    return {
-        "baseline_evaluation_version": BASELINE_EVALUATION_VERSION,
+    out = {
+        "baseline_evaluation_version": result["baseline_evaluation_version"],
         "phase8_dataset_id": manifest["phase8_dataset_id"],
         "strategy_version": result["strategy_version"],
         "feature_version": result["feature_version"],
@@ -462,7 +490,7 @@ def build_run_manifest(result: dict, manifest: dict, report_paths: dict[str, Pat
         "git_experiment_head": _git("rev-parse", "HEAD"),
         "git_worktree_clean": (_git("status", "--porcelain") == ""),
         "python_version": platform.python_version(),
-        "official_window": {"start": OFFICIAL_START.isoformat(), "end": OFFICIAL_END.isoformat()},
+        "official_window": result["official_window"],
         "symbols": list(SYMBOLS),
         "timeframes": list(TIMEFRAMES),
         "cost_scenarios": list(COST_SCENARIO_ORDER),
@@ -471,12 +499,26 @@ def build_run_manifest(result: dict, manifest: dict, report_paths: dict[str, Pat
             "MIN_SUBGROUP_EVALUATED": MIN_SUBGROUP_EVALUATED,
         },
         "period_buckets": [b[0] for b in YEAR_BUCKETS],
-        "per_symbol_phase7_dataset_versions": {
-            r["symbol"]: r["phase7_dataset_version"] for r in result["per_symbol"]
+        "per_symbol_segment_phase7_dataset_versions": {
+            r["symbol"]: r["phase7_dataset_versions"] for r in result["per_symbol"]
         },
+        "leakage": {
+            "has_fail": result["leakage"]["has_fail"],
+            "critical_fail": result["leakage"]["critical_fail"],
+        },
+        "research_disposition": result["research_disposition"],
         "report_file_sha256": {name: _sha256_file(p) for name, p in report_paths.items()},
         "generated_at_utc": datetime.now(tz=UTC).isoformat(),
     }
+    if "segments" in result:
+        out["incident_exclusion"] = {
+            "incident_id": result["segments"]["incident_id"],
+            "excluded_interval": result["segments"]["excluded_interval"],
+            "segments": result["segments"]["segments"],
+            "expected_included_total": result["segments"]["expected_included_total"],
+            "actual_included_total": result["segments"]["actual_included_total"],
+        }
+    return out
 
 
 # --------------------------------------------------------------------------- #

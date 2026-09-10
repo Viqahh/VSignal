@@ -161,7 +161,8 @@ def outlier_row(pairs: Sequence[Pair]) -> dict:
         }
     net_rs = sorted((o.net_r for o in evaluated), reverse=True)  # highest first
     total = sum(net_rs, _ZERO)
-    positives = [r for r in net_rs if r > 0]
+    positives = [r for r in net_rs if r > 0]  # already highest-first
+    n_pos = len(positives)
     total_pos = sum(positives, _ZERO)
     best = net_rs[0]
     worst = net_rs[-1]
@@ -170,25 +171,43 @@ def outlier_row(pairs: Sequence[Pair]) -> dict:
     k1 = max(1, math.ceil(n * 0.01))
     top5_pos = sum((r for r in net_rs[:k5] if r > 0), _ZERO)
 
-    without_best = (total - best) / Decimal(n - 1) if n > 1 else None
-    removed_top1 = net_rs[k1:] if k1 < n else []
-    without_top1 = (
-        sum(removed_top1, _ZERO) / Decimal(len(removed_top1)) if removed_top1 else None
-    )
+    # §13: remove only *positive* observations, never a loss, never more than
+    # exist. With zero positives the trimmed expectancy equals the base.
+    without_best = _trimmed_positive_expectancy(net_rs, total, n, positives, 1)
+    without_top1 = _trimmed_positive_expectancy(net_rs, total, n, positives, k1)
 
     return {
         "evaluated_signals": n,
         "total_net_r": _d(total),
         "best_trade_net_r": _d(best),
         "worst_trade_net_r": _d(worst),
-        "best_trade_share_of_positive_r": _d(best / total_pos) if total_pos > 0 else None,
+        "best_trade_share_of_positive_r": _d(positives[0] / total_pos) if total_pos > 0 else None,
         "top_5pct_trade_count": k5,
         "top_5pct_share_of_positive_r": _d(top5_pos / total_pos) if total_pos > 0 else None,
-        "expectancy_without_best_trade": _d(without_best) if without_best is not None else None,
-        "expectancy_without_top_1pct_positive_trades": (
-            _d(without_top1) if without_top1 is not None else None
-        ),
+        "positive_trade_count": n_pos,
+        "expectancy_without_best_trade": _d(without_best),
+        "expectancy_without_top_1pct_positive_trades": _d(without_top1),
     }
+
+
+def _trimmed_positive_expectancy(
+    net_rs: Sequence[Decimal],
+    total: Decimal,
+    n: int,
+    positives: Sequence[Decimal],
+    k: int,
+) -> Decimal:
+    """Mean net R after removing up to ``k`` of the *highest positive*
+    observations. Removes nothing (returns the base expectancy) when there are
+    no positive trades or ``k <= 0``."""
+    remove_count = min(max(k, 0), len(positives))
+    if remove_count == 0:
+        return total / Decimal(n)
+    removed_sum = sum(positives[:remove_count], _ZERO)  # positives is highest-first
+    kept_n = n - remove_count
+    if kept_n == 0:
+        return _ZERO
+    return (total - removed_sum) / Decimal(kept_n)
 
 
 # --------------------------------------------------------------------------- #
