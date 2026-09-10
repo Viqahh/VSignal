@@ -45,3 +45,8 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# The Phase 8 research report generator is intentionally long-f-string heavy
+# (it renders human-readable Markdown tables); line length is not meaningful there.
+"research/phase8/report.py" = ["E501"]

@@ -79,15 +79,19 @@ what is tested now and what is planned.
 | Engine — backtest persistence (PostgreSQL) | `persist_backtest_run(report)` → one `backtest_runs` row; versions / dataset hash / sorted symbols+timeframes / date range / canonical config JSON (incl. **`base_series`**) stored; Decimals as context-independent canonical strings; `created_at` UTC; `backtest_version` and `start_date <= end_date` CHECK constraints; **`metrics_json` carries per-policy `overall` + `by_symbol` / `by_timeframe` / `by_side` (ordered `[[key, group], …]`) that equal the report's breakdowns and round-trip deterministically**; **`signals` / `signal_events` / `generation_runs` stay empty** | `tests/persistence/test_backtest_run_persistence.py` |
 | Web — lint | `pnpm lint` (eslint-config-next) passes | CI + local |
 | Web — typecheck | `pnpm typecheck` (`tsc --noEmit`) passes | CI + local |
+| Engine — Phase 8 baseline evaluation (research, no DB, no live HTTP) | frozen `baseline-eval-v0.1` protocol (official window 2022–2025, exact counts `M15 140256`/`H1 35064`/`H4 8766` per symbol = `736344`, 4 cost scenarios with `BASE == BACKTEST_V0_1`, calendar buckets, guardrails 100/30); `chunk_ranges` contiguous ≤ 45000-candle chunks; acquisition against a fake Phase-2 provider — deterministic `reference_time`, exact-count / gap / malformed / provider-error failure, multi-chunk seam integrity; canonical gzipped-JSONL snapshot round-trip + `mtime=0` byte-determinism + content hash sensitivity; order-independent `phase8-dataset-v1` id; per-symbol aggregation determinism, all-TP preservation, annual filtering by `analysis_open_time`, reconciliation (`w+l+e==evaluated`, subgroup/year sums, cost W/L/E == BASE, benchmark accounting); **cost re-pricing exactly equals a full `run_backtest(config=...)` rerun**; higher adverse cost never improves a trade's net R; `mirror-direction-v0.1` BUY/SELL mirror geometry, determinism, non-mutation of the VSignal result, invalid geometry marked (not fabricated); outlier / concentration formulas, zero-denominator → None; gate + overall-disposition rules (§31/§32) | `tests/phase8/` (42 tests) |
 | Web — build | `pnpm build` (`next build`) succeeds | CI + local |
 
 Runner: `pytest` for the engine (config in `services/engine/pyproject.toml`).
-**761 tests** with a PostgreSQL test database (460 through the Phase 5 hardening
+**803 tests** with a PostgreSQL test database (460 through the Phase 5 hardening
 patches, +127 for Phase 6 persistence incl. its hardening patch, +174 for Phase 7
-backtesting incl. its contract-hardening and final methodology-integrity
-patches); **672 + 89 skipped** without one — the Phase 6/7 integration tests
-skip cleanly when `VSIGNAL_TEST_DATABASE_URL` is unset, and Phases 1–5 stay green
-either way. HTTP is faked with `httpx.MockTransport`; feature / signal / risk /
+backtesting incl. its contract-hardening and final methodology-integrity patches,
++42 for the Phase 8 baseline-evaluation research code); **714 + 89 skipped**
+without one — the Phase 6/7 integration tests skip cleanly when
+`VSIGNAL_TEST_DATABASE_URL` is unset, and Phases 1–5 and the Phase 8 research
+tests stay green either way. The Phase 8 tests use a fake in-process Binance
+provider and synthetic candles — **no live Binance in CI**; the official Phase 8
+experiment is run outside pytest. HTTP is faked with `httpx.MockTransport`; feature / signal / risk /
 backtest tests use small deterministic synthetic-candle / controlled-`FeatureRow`
 / aligned-input factories with fixed reference times, so the suite is
 deterministic and **never calls Binance**. Persistence integration tests run

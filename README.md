@@ -16,9 +16,9 @@ The current implementation task is:
 
 ## Current phase
 
-**Phase 7 — Reproducible Historical Backtesting Engine** (implementation complete, review pending — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md)). Phases 1–6 accepted.
+**Phase 8 — Baseline Evaluation** (research / evaluation — see [`CURRENT_PHASE.md`](CURRENT_PHASE.md) and [`docs/BASELINE_EVALUATION.md`](docs/BASELINE_EVALUATION.md)). Phases 1–7 accepted.
 
-Phase 7 replays validated historical candle datasets through the frozen Phase 3→4→5 pipeline: `run_backtest(datasets, config) -> BacktestReport`, pure and deterministic under `backtest-v0.1`. Decision on closed candle `t`, execution at `Candle[t+1].open`, Decimal fee/slippage/spread accounting (gross **and** net R), TP1/TP2/TP3 triple-barrier outcomes with a frozen `LOWER_TIMEFRAME_THEN_SL_FIRST` ambiguity policy, exact expiry, and per-policy metrics (expectancy, profit factor, signal-level max drawdown in R, losing streak) with symbol/timeframe/side breakdowns. A `vsignal-dataset-v1` SHA-256 hash makes runs reproducible. It reports **mechanics and metrics only** — no profitability or readiness verdict (Phase 8) — adds no HTTP endpoint and no dependency, stores only a `backtest_runs` summary (Alembic `0002`; `0001` frozen), and never writes simulated trades into the Phase 6 tables.
+Phase 8 measures the frozen deterministic baseline (`trend-baseline-v0.1` under `backtest-v0.1`) honestly over the real Binance history — it changes **no** contract and develops **no** feature. The frozen `baseline-eval-v0.1` protocol, deterministic Phase-2-only acquisition, memory-bounded per-symbol evaluation, cost sensitivity, calendar-year stability, concentration/outlier analysis, a `mirror-direction-v0.1` naive benchmark, and a 15-item leakage review all live under `services/engine/research/phase8/` with 42 deterministic tests. **The official empirical experiment is currently BLOCKED**: Binance Spot halted trading on 2023-03-24 and never backfilled the 15-minute klines, leaving a real 5-candle M15 gap in all four official symbols, so the frozen exact-count contract (`736344` candles) cannot be met — and Phase 8's rules forbid filling, interpolating, or substituting a source. No baseline numbers were fabricated; Phase 8 stays ACTIVE, Phase 9 LOCKED.
 
 ## Repository layout
 
@@ -74,6 +74,7 @@ Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binanc
 - [`docs/RISK_SPEC.md`](docs/RISK_SPEC.md) — risk-engine formula contract (`risk-v0.1`)
 - [`docs/PERSISTENCE_SPEC.md`](docs/PERSISTENCE_SPEC.md) — PostgreSQL schema, lifecycle, duplicate/concurrency semantics, and `backtest_runs`
 - [`docs/BACKTEST_METHOD.md`](docs/BACKTEST_METHOD.md) — backtest methodology contract (`backtest-v0.1`, Phase 7)
+- [`docs/BASELINE_EVALUATION.md`](docs/BASELINE_EVALUATION.md) — Phase 8 baseline-evaluation protocol (`baseline-eval-v0.1`) and status pointer
 
 ## Intended implementation workflow
 

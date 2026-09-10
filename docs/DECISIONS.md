@@ -675,3 +675,42 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   persistence/audit-completeness gaps. Final integrity patch §§1-4.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-10
+
+### D52 — Phase 8 baseline evaluation: frozen protocol; official experiment BLOCKED by real Binance gap
+- **Decision:**
+  1. **Frozen evaluation protocol** `baseline-eval-v0.1`
+     (`services/engine/research/phase8/protocol.py`): official window
+     `2022-01-01T00:00:00Z .. 2026-01-01T00:00:00Z`, four calendar years,
+     BINANCE/CRYPTO, BTCUSDT/ETHUSDT/BNBUSDT/SOLUSDT × M15/H1/H4, exact expected
+     counts (`M15 140256`, `H1 35064`, `H4 8766` per symbol; `736344` total),
+     four cost scenarios (`ZERO_COST_DIAGNOSTIC`/`BASE`/`STRESS_MEDIUM`/
+     `STRESS_HIGH`, `BASE == BACKTEST_V0_1`), calendar buckets 2022–2025, sample
+     guardrails 100/30, `mirror-direction-v0.1` naive benchmark, 15-item leakage
+     review, and the §31/§32 disposition rules — all fixed before any result.
+  2. **Research-only code** under `services/engine/research/phase8/` +
+     `services/engine/tests/phase8/` (42 deterministic tests, no live HTTP).
+     Acquisition uses **only** the accepted Phase 2 `MarketDataService` /
+     `BinanceSpotProvider` (deterministic ≤ 45000-candle chunks, fixed
+     `reference_time = 2026-01-01T00:00:00Z`, whole-series `validate_sequence` +
+     exact-count check, canonical gzipped-JSONL snapshots hashed over the
+     uncompressed bytes, `phase8-dataset-v1` manifest). Evaluation is
+     memory-bounded per symbol and reuses `run_backtest` / `resolve_target` /
+     `execute` / `group_metrics` / `canonical_decimal` verbatim; cost
+     re-pricing is proven equivalent to a full `run_backtest(config=...)` rerun.
+     No new migration, no new dependency, no HTTP endpoint. Frozen-code audit vs
+     `faf2569c76edef7e65054cbe48fa47c362f5c619` is clean under `app/features`,
+     `app/signals`, `app/risk`, `app/backtest`, migrations `0001`/`0002`.
+  3. **Official experiment BLOCKED, not fabricated.** Binance Spot halted all
+     trading for ~90 minutes on 2023-03-24 and never backfilled the 15-minute
+     klines, leaving a real 5-candle M15 gap (`12:45..13:45Z`) in every official
+     symbol. The frozen exact-count contract cannot be satisfied, and Phase 8's
+     rules forbid filling / interpolating / substituting a source. Per the
+     prompt (§34/§37/§45/§52) the result is `Status: BLOCKED` with the exact
+     command/error recorded; **no empirical baseline numbers were produced**.
+     Phase 8 stays ACTIVE; Phase 9 stays LOCKED. Any unblock (documented gap
+     exception, different window, or an approved gap-free source) is a protocol
+     change requiring a new `baseline_evaluation_version` and external approval.
+- **Reason:** Phase 8 prompt §§4-52; master spec §17 baseline-evaluation gate.
+  A blocked/negative baseline outcome is a valid scientific result.
+- **Status:** ACCEPTED (protocol + code); experiment BLOCKED
+- **Date:** 2026-09-11
