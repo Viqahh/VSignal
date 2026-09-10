@@ -6,12 +6,14 @@
 - raw SQLAlchemy / Phase 6 ``PersistenceError`` never escapes as the public API.
 """
 
+from datetime import timedelta, timezone
 from decimal import Decimal
 
 import pytest
 
 from app.backtest import (
     BacktestCalculationError,
+    BacktestInputError,
     BacktestPersistenceError,
     persist_backtest_run,
     run_backtest,
@@ -85,10 +87,56 @@ def test_non_report_is_rejected_at_persistence_boundary():
         persist_backtest_run({"not": "a report"})
 
 
-def test_corrupted_report_is_rejected():
-    bad = _report().model_copy(update={"backtest_version": "backtest-v9.9"})
+@pytest.mark.parametrize(
+    "update",
+    [
+        pytest.param({"backtest_version": "backtest-v9.9"}, id="backtest_version"),
+        pytest.param({"strategy_version": "trend-baseline-v9.9"}, id="strategy_version"),
+        pytest.param({"feature_version": "features-v9.9"}, id="feature_version"),
+        pytest.param({"risk_version": "risk-v9.9"}, id="risk_version"),
+        pytest.param({"symbols": ("ETHUSDT",)}, id="symbols-vs-base_series"),
+        pytest.param({"timeframes": ("H4",)}, id="timeframes-vs-base_series"),
+        pytest.param({"base_series": (("btcusdt", "H1"),)}, id="non-canonical-base_series"),
+        pytest.param({"dataset_version": "vsignal-dataset-v1:xyz"}, id="malformed-dataset_version"),
+        pytest.param({"dataset_version": "sha256:" + "a" * 64}, id="wrong-prefix"),
+    ],
+)
+def test_corrupted_report_is_rejected(update):
+    bad = _report().model_copy(update=update)
     with pytest.raises(BacktestPersistenceError):
         persist_backtest_run(bad)
+
+
+@pytest.mark.parametrize(
+    "tz",
+    [None, timezone(timedelta(hours=8))],
+    ids=["naive", "offset"],
+)
+def test_naive_or_non_utc_dates_rejected(tz):
+    r = _report()
+    if tz is None:
+        bad = r.model_copy(update={"start_date": r.start_date.replace(tzinfo=None)})
+    else:
+        bad = r.model_copy(update={"start_date": r.start_date.astimezone(tz)})
+    with pytest.raises(BacktestPersistenceError):
+        persist_backtest_run(bad)
+
+
+def test_corrupted_config_serialization_is_wrapped_with_cause():
+    r = _report()
+    bad = r.model_copy(update={"config": r.config.model_copy(update={"fee_bps": D("NaN")})})
+    with pytest.raises(BacktestPersistenceError) as excinfo:
+        persist_backtest_run(bad)
+    assert isinstance(excinfo.value.__cause__, BacktestInputError)
+
+
+def test_corrupted_metric_serialization_is_wrapped_with_cause():
+    r = _report()
+    bad_overall = r.tp1.overall.model_copy(update={"net_expectancy_r": D("Infinity")})
+    bad = r.model_copy(update={"tp1": r.tp1.model_copy(update={"overall": bad_overall})})
+    with pytest.raises(BacktestPersistenceError) as excinfo:
+        persist_backtest_run(bad)
+    assert isinstance(excinfo.value.__cause__, BacktestInputError)
 
 
 def test_database_failure_is_wrapped_as_backtest_persistence_error(monkeypatch):

@@ -638,3 +638,40 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   run-scope gaps. Hardening patch §§1-7.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-09
+
+### D51 — Phase 7 final methodology-integrity patch
+- **Decision:** four narrow correctness / audit-completeness closures before
+  `backtest-v0.1` is externally accepted; no engine redesign, no change to
+  entry / cost / TP-SL / preference-order / metric formulas or to migrations
+  `0001` / `0002`:
+  1. **Lower-timeframe price consistency.** A lower slice may resolve an
+     ambiguous base candle only if — on top of every temporal-completeness rule
+     — it reconstructs the base OHLC exactly (`lower[0].open == base.open`,
+     `lower[-1].close == base.close`, `max(lower.high) == base.high`,
+     `min(lower.low) == base.low`, exact `Decimal`, no volume aggregation). An
+     inconsistent-but-complete lower timeframe falls through to the next
+     preference (`H4 → M15 then H1`; `H1 → M15`), else `AMBIGUOUS_SL_FIRST`. One
+     inconsistent base candle never fails the whole backtest.
+  2. **Gap outcome timestamps.** `STOP_GAP` / `TARGET_GAP_CAPPED` →
+     `occurred_at = candle.open_time` (observable at the open); `TARGET_INTRABAR`
+     / `STOP_INTRABAR` / `AMBIGUOUS_SL_FIRST` keep `candle.close_time`; a
+     lower-timeframe gap uses that lower candle's `open_time`. Exit prices and
+     classifications unchanged.
+  3. **Persisted policy breakdowns.** `backtest_runs.metrics_json` now stores,
+     per TP policy, `overall` **and** `by_symbol` / `by_timeframe` / `by_side`
+     as deterministic `[[key, group], …]` arrays (JSONB-order-stable), Decimals
+     as canonical strings — sufficient to reconstruct the report's breakdown
+     summaries. No migration change; no per-trade rows.
+  4. **Strengthened persistence boundary.** Every failure after entering
+     `persist_backtest_run` (report-coherence validation, canonical config /
+     metrics serialization, DB configuration, SQLAlchemy / DB write) becomes
+     `BacktestPersistenceError` except an already-raised one; chaining
+     preserved; no secret / URL in the message. Pre-insert validation now also
+     checks the four pipeline versions against the authoritative constants,
+     canonical `base_series` keys, `symbols`/`timeframes` derived exactly from
+     `base_series`, the `dataset_version` format (never recomputed), and
+     timezone-aware UTC `start_date <= end_date`.
+- **Reason:** external Phase 7 review — two methodology-correctness issues + two
+  persistence/audit-completeness gaps. Final integrity patch §§1-4.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-10

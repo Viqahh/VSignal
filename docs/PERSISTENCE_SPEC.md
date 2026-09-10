@@ -337,23 +337,33 @@ history. Columns: `id` (UUID PK), `backtest_version`, `strategy_version`,
 `timeframes` (JSONB array), `start_date` / `end_date` (`timestamptz`),
 `configuration_json` (JSONB — canonical cost assumptions + policy identifiers +
 the deterministic **`base_series`** run-scope selection, Decimals as
-context-independent canonical strings), `metrics_json` (JSONB — counters,
-coverage, and the TP1 / TP2 / TP3 overall metrics, Decimals as canonical
-strings), `created_at` (`timestamptz`, DB default). CHECK:
-`backtest_version = 'backtest-v0.1'`, `start_date <= end_date`,
+context-independent canonical strings), `metrics_json` (JSONB — `counters`,
+`signal_coverage`, and for each of `tp1` / `tp2` / `tp3` an `overall` group
+**plus** `by_symbol` / `by_timeframe` / `by_side` breakdowns as deterministic
+`[[key, group], …]` arrays — enough to reconstruct the report's breakdown
+summaries; Decimals as canonical strings), `created_at` (`timestamptz`, DB
+default). CHECK: `backtest_version = 'backtest-v0.1'`, `start_date <= end_date`,
 `jsonb_array_length(symbols) > 0`, `jsonb_array_length(timeframes) > 0`. Index
-`ix_backtest_runs_created_at`.
+`ix_backtest_runs_created_at`. Migration `0002` is unchanged by this — no
+migration change is required.
 
 `app/backtest/persistence.py::persist_backtest_run(report)` inserts one row and
-returns a frozen `BacktestRunRecord`. It rejects a non-`BacktestReport` or a
-corrupted report and wraps any database / configuration failure as
-`BacktestPersistenceError` (no raw SQLAlchemy / Phase 6 `PersistenceError`
-escapes; no secret or URL in the message). The pure `run_backtest` engine
-imports no database. Individual simulated `BacktestTrade`s are **never** written
-to the database, and **never** to `signals` / `signal_events` /
-`generation_runs` — those remain the real generated-signal / lifecycle audit
-tables. `backtest_runs` mirrors into `app/persistence/schema.py` (query layer)
-without changing any Phase 6 table.
+returns a frozen `BacktestRunRecord`. **Every** failure after entering it —
+report-coherence validation, canonical config / metrics serialization, missing
+database configuration, or a SQLAlchemy / database write failure — is re-raised
+as `BacktestPersistenceError` (except an already-raised one), chaining
+preserved, no secret or database URL in the message; no raw SQLAlchemy / Phase 6
+`PersistenceError` escapes. Before the insert it validates: the four pipeline
+versions equal the authoritative constants; `base_series` non-empty with
+canonical keys; `symbols` / `timeframes` exactly the canonical unique values
+derived from `base_series`; `dataset_version` matches
+`^vsignal-dataset-v1:[0-9a-f]{64}$` (never recomputed here); `start_date` /
+`end_date` timezone-aware UTC with `start_date <= end_date`. The pure
+`run_backtest` engine imports no database. Individual simulated `BacktestTrade`s
+are **never** written to the database, and **never** to `signals` /
+`signal_events` / `generation_runs` — those remain the real generated-signal /
+lifecycle audit tables. `backtest_runs` mirrors into
+`app/persistence/schema.py` (query layer) without changing any Phase 6 table.
 
 ## Phase 6 / Phase 7 boundary
 

@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import text
 
 from app.backtest import BACKTEST_VERSION, persist_backtest_run, run_backtest
-from app.backtest.persistence import _metrics_json
+from app.backtest.persistence import _group_json, _metrics_json, _policy_json
 from app.market_data.models import Candle
 from app.market_data.symbols import TIMEFRAME_SECONDS
 from app.persistence.db import get_engine
@@ -59,6 +59,15 @@ def _report():
     return run_backtest({("BTCUSDT", "H1"): _uptrend()})
 
 
+def _multi_symbol_report():
+    return run_backtest(
+        {
+            ("BTCUSDT", "H1"): _uptrend(symbol="BTCUSDT"),
+            ("ETHUSDT", "H1"): _uptrend(symbol="ETHUSDT"),
+        }
+    )
+
+
 def test_persist_stores_summary_and_returns_record():
     report = _report()
     record = persist_backtest_run(report)
@@ -83,11 +92,40 @@ def test_persist_stores_summary_and_returns_record():
 
 
 def test_persist_does_not_write_phase6_tables():
-    persist_backtest_run(_report())
+    persist_backtest_run(_multi_symbol_report())
     with get_engine().connect() as conn:
         for table in ("signals", "signal_events", "generation_runs"):
             n = conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one()
             assert n == 0, table
+
+
+def test_persisted_metrics_include_policy_breakdowns():
+    report = _multi_symbol_report()
+    record = persist_backtest_run(report)
+
+    for policy_key, pm in (("tp1", report.tp1), ("tp2", report.tp2), ("tp3", report.tp3)):
+        persisted = record.metrics_json[policy_key]
+        assert set(persisted) == {"overall", "by_symbol", "by_timeframe", "by_side"}
+        # persisted overall equals the report's overall
+        assert persisted["overall"] == _group_json(pm.overall)
+        # persisted breakdowns equal the report's breakdowns (ordered array form)
+        assert persisted["by_symbol"] == [[k, _group_json(g)] for k, g in pm.by_symbol]
+        assert persisted["by_timeframe"] == [[k, _group_json(g)] for k, g in pm.by_timeframe]
+        assert persisted["by_side"] == [[k, _group_json(g)] for k, g in pm.by_side]
+        # the whole policy object round-trips exactly
+        assert persisted == _policy_json(pm)
+
+    # by_symbol actually carries both symbols, reconciling to the overall
+    btc_eth = {k for k, _ in report.tp1.by_symbol}
+    assert btc_eth == {"BTCUSDT", "ETHUSDT"}
+
+
+def test_persisted_metrics_serialization_is_deterministic():
+    report = _multi_symbol_report()
+    assert _metrics_json(report) == _metrics_json(report)
+    a = persist_backtest_run(report).metrics_json
+    b = persist_backtest_run(report).metrics_json
+    assert a == b
 
 
 def test_backtest_version_check_constraint():

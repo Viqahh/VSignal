@@ -189,6 +189,20 @@ the candle **open** and may be worse than −1R. All equality boundaries are
 inclusive. A barrier on the final horizon candle wins over expiry; a barrier
 after `expires_at` does not count.
 
+### Outcome timestamps (`occurred_at`)
+
+- **Gap** outcomes — `STOP_GAP`, `TARGET_GAP_CAPPED` — are observable at the
+  open, so `occurred_at = candle.open_time`.
+- **Intrabar / fallback** outcomes — `TARGET_INTRABAR`, `STOP_INTRABAR`,
+  `AMBIGUOUS_SL_FIRST` — carry the deterministic `occurred_at = candle.close_time`.
+- `TIME_EXPIRED` uses the final horizon candle's `close_time`;
+  `INSUFFICIENT_DATA` has no `occurred_at`.
+- For a lower-timeframe resolution the timestamp comes from the resolving
+  **lower** candle: its `open_time` for a lower gap, its `close_time` for a
+  lower intrabar touch.
+
+Exit prices and classifications are unchanged by this convention.
+
 ## Ambiguous candles
 
 If one candle's range spans both target and stop, OHLC cannot show the order.
@@ -199,13 +213,22 @@ Frozen policy `LOWER_TIMEFRAME_THEN_SL_FIRST`:
   `MappingProxyType` over immutable tuples — genuinely read-only, part of frozen
   `backtest-v0.1`, with no registry, runtime configuration, or environment
   override; a caller cannot reassign or delete an entry.
-- A lower series may be used only if it **fully covers** the ambiguous candle:
-  first lower `open == base open_time`, final lower `close == base close_time`,
-  contiguous, every lower candle contained, exact expected bar count. Partial or
-  misaligned lower data is **never** used.
-- Complete lower candles are scanned with the same open-first logic. A lower
-  candle that is itself ambiguous, or the absence of complete lower data, →
-  **stop wins**.
+- A lower series may be used only if it is **temporally complete** *and*
+  **price-consistent** with the ambiguous candle:
+  - temporal: first lower `open_time == base.open_time`, final lower
+    `close_time == base.close_time`, contiguous, every lower candle contained,
+    exact expected bar count;
+  - price (exact `Decimal` equality, no volume aggregation):
+    `lower[0].open == base.open`, `lower[-1].close == base.close`,
+    `max(lower.high) == base.high`, `min(lower.low) == base.low`.
+  Partial, misaligned, or OHLC-inconsistent lower data is **never** used — and a
+  single inconsistent base candle never fails the whole backtest.
+- If a temporally-complete lower timeframe is not price-consistent, resolution
+  falls through to the next configured lower-timeframe preference
+  (`H4 → M15 then H1`; `H1 → M15`), and otherwise to `AMBIGUOUS_SL_FIRST`.
+- Consistent complete lower candles are scanned with the same open-first logic
+  (including the gap-timestamp convention). A lower candle that is itself
+  ambiguous, or the absence of consistent complete lower data, → **stop wins**.
 - Resolution codes: `TARGET_INTRABAR`, `STOP_INTRABAR`, `TARGET_GAP_CAPPED`,
   `STOP_GAP`, `LOWER_TIMEFRAME_TARGET`, `LOWER_TIMEFRAME_STOP`,
   `AMBIGUOUS_SL_FIRST`, `TIME_EXPIRED`, `INSUFFICIENT_DATA`.
@@ -265,10 +288,13 @@ frozen pipeline versions ⇒ identical `BacktestReport`. `backtest_runs` records
 `backtest_version`, `strategy_version`, `feature_version`, `risk_version`,
 `dataset_version`, sorted `symbols` / `timeframes`, historical `start_date` /
 `end_date`, the canonical configuration JSON (cost assumptions + policy
-identifiers + `base_series` selection), and a compact metrics JSON (Decimals as
-context-independent canonical strings). Individual simulated trades are **not**
-stored in the database, and never enter `signals` / `signal_events` /
-`generation_runs`.
+identifiers + `base_series` selection), and a compact metrics JSON: for each TP
+policy an `overall` group **and** `by_symbol` / `by_timeframe` / `by_side`
+breakdowns (deterministic `[[key, group], …]` array form so JSONB round-trips
+preserve order), Decimals as context-independent canonical strings. This is
+sufficient to reconstruct the report's breakdown summaries. Individual simulated
+trades are **not** stored in the database, and never enter `signals` /
+`signal_events` / `generation_runs`.
 
 A zero-accepted-trade backtest still records the exact versions of the pipeline
 it actually ran — `strategy_version` / `feature_version` / `risk_version` come
@@ -282,12 +308,19 @@ config / base-series selection — malformed input, never repaired) →
 `BacktestCalculationError` (an already-validated series unexpectedly made the
 reused Phase 3/4/5 pipeline raise its own domain error — carries symbol,
 timeframe, historical index / open_time, and phase; chaining preserved; the
-signal is never silently skipped) → `BacktestPersistenceError`
-(`persist_backtest_run` boundary — a non-`BacktestReport` or corrupted report,
-missing database configuration, or a database failure; raw SQLAlchemy / Phase 6
-`PersistenceError` is wrapped, chaining preserved, and no secret or database URL
-appears in the message). A normal Phase 4 / Phase 5 `NO_TRADE` is control flow,
-not an error.
+signal is never silently skipped) → `BacktestPersistenceError`. **Every** failure
+after entering `persist_backtest_run` — report-coherence validation, canonical
+config serialization, canonical metrics serialization, database configuration, or
+a SQLAlchemy / database write failure — becomes `BacktestPersistenceError`
+(except an already-raised one), with chaining preserved and no secret or
+database URL in the message. Before the insert it validates at minimum:
+`backtest_version` / `strategy_version` / `feature_version` / `risk_version`
+equal the authoritative constants; `base_series` non-empty with canonical keys;
+`symbols` / `timeframes` exactly the unique canonical values derived from
+`base_series`; `dataset_version` matches `^vsignal-dataset-v1:[0-9a-f]{64}$`
+(the hash is **not** recomputed at persistence time); `start_date` / `end_date`
+timezone-aware UTC with `start_date <= end_date`. A normal Phase 4 / Phase 5
+`NO_TRADE` is control flow, not an error.
 
 ## Baseline evaluation gate (Phase 8)
 

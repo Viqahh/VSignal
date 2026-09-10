@@ -54,20 +54,14 @@ def test_auxiliary_m15_still_resolves_an_ambiguous_h4_outcome():
     trade = r0.trades[0]
     idx = next(i for i, c in enumerate(base) if c.open_time == trade.analysis_open_time)
 
-    stop = trade.stop
-    tp1 = trade.target_outcomes[0].target_price
-    # make one later H4 candle span BOTH stop and TP1 (open strictly between)
+    stop = float(trade.stop)
+    tp1 = float(trade.target_outcomes[0].target_price)
+    # clean round OHLC that survives Decimal<->float and spans both barriers
+    assert stop < 107.0 < 108.0 < tp1 < 120.0
     amb_i = idx + 3
-    amb = base[amb_i]
-    open_px = amb.open
     mutated = list(base)
-    mutated[amb_i] = amb.model_copy(
-        update={
-            "open": open_px,
-            "high": tp1 + D("1"),
-            "low": stop - D("1"),
-            "close": open_px,
-        }
+    mutated[amb_i] = base[amb_i].model_copy(
+        update={"open": D("108"), "high": D("120"), "low": D("100"), "close": D("108")}
     )
 
     no_aux = run_backtest({("BTCUSDT", "H4"): mutated}, base_series=[("BTCUSDT", "H4")])
@@ -75,13 +69,10 @@ def test_auxiliary_m15_still_resolves_an_ambiguous_h4_outcome():
     assert t_no_aux.target_outcomes[0].outcome is Outcome.LOSS
     assert t_no_aux.target_outcomes[0].resolution is Resolution.AMBIGUOUS_SL_FIRST
 
-    # 16 M15 candles fully covering that H4 candle; the first shows TARGET first
-    m15 = covering_lower(
-        mutated[amb_i],
-        "M15",
-        [(float(open_px), float(tp1) + 1.0, float(open_px) - 0.5, float(tp1) + 0.5)]
-        + [(float(open_px), float(open_px) + 0.5, float(open_px) - 0.5, float(open_px))] * 15,
-    )
+    # 16 M15 candles that EXACTLY reconstruct the mutated H4 candle's OHLC
+    # (open 108, close 108, max high 120, min low 100) and show TARGET first.
+    m15_rows = [(108, 120, 107, 114), (108, 109, 100, 108)] + [(108, 109, 107, 108)] * 14
+    m15 = covering_lower(mutated[amb_i], "M15", m15_rows)
     with_aux = run_backtest(
         {("BTCUSDT", "H4"): mutated, ("BTCUSDT", "M15"): m15},
         base_series=[("BTCUSDT", "H4")],

@@ -75,31 +75,34 @@ def _scan(
     """
     for candle in candles:
         o, h, low = candle.open, candle.high, candle.low
-        at = candle.close_time
+        # A gap is observable at the open; an intrabar touch is timestamped
+        # deterministically at the close.
+        gap_at = candle.open_time
+        intrabar_at = candle.close_time
 
         if side == "BUY":
             if o <= stop:
-                return _Hit(Outcome.LOSS, o, at, Resolution.STOP_GAP)
+                return _Hit(Outcome.LOSS, o, gap_at, Resolution.STOP_GAP)
             if o >= target:
-                return _Hit(Outcome.WIN, target, at, Resolution.TARGET_GAP_CAPPED)
+                return _Hit(Outcome.WIN, target, gap_at, Resolution.TARGET_GAP_CAPPED)
             target_hit = h >= target
             stop_hit = low <= stop
         else:  # SELL
             if o >= stop:
-                return _Hit(Outcome.LOSS, o, at, Resolution.STOP_GAP)
+                return _Hit(Outcome.LOSS, o, gap_at, Resolution.STOP_GAP)
             if o <= target:
-                return _Hit(Outcome.WIN, target, at, Resolution.TARGET_GAP_CAPPED)
+                return _Hit(Outcome.WIN, target, gap_at, Resolution.TARGET_GAP_CAPPED)
             target_hit = low <= target
             stop_hit = h >= stop
 
         if target_hit and stop_hit:
             if on_ambiguous == _ESCALATE:
                 return candle
-            return _Hit(Outcome.LOSS, stop, at, Resolution.AMBIGUOUS_SL_FIRST)
+            return _Hit(Outcome.LOSS, stop, intrabar_at, Resolution.AMBIGUOUS_SL_FIRST)
         if target_hit:
-            return _Hit(Outcome.WIN, target, at, Resolution.TARGET_INTRABAR)
+            return _Hit(Outcome.WIN, target, intrabar_at, Resolution.TARGET_INTRABAR)
         if stop_hit:
-            return _Hit(Outcome.LOSS, stop, at, Resolution.STOP_INTRABAR)
+            return _Hit(Outcome.LOSS, stop, intrabar_at, Resolution.STOP_INTRABAR)
 
     return None
 
@@ -111,11 +114,19 @@ def _scan(
 def _covering_slice(
     base: Candle, lower: Sequence[Candle], *, ratio: int
 ) -> list[Candle] | None:
-    """Return the lower candles that *fully cover* ``base``, or ``None``.
+    """Return the lower candles that *fully and consistently cover* ``base``, or
+    ``None``.
 
-    Requires: exact expected bar count, first lower open == base open_time,
-    final lower close == base close_time, every lower candle contained. The
-    lower series is already globally gap-free, so those checks imply contiguity.
+    Temporal completeness: exact expected bar count, first lower open ==
+    ``base.open_time``, final lower close == ``base.close_time``, every lower
+    candle contained. The lower series is already globally gap-free, so those
+    checks imply contiguity.
+
+    Price consistency (exact ``Decimal`` equality, no volume aggregation):
+    ``lower[0].open == base.open``, ``lower[-1].close == base.close``,
+    ``max(lower.high) == base.high``, ``min(lower.low) == base.low``. A lower
+    slice that is temporally complete but does not reconstruct the base
+    candle's OHLC is unusable for ambiguity resolution.
     """
     sub = [
         c
@@ -127,6 +138,14 @@ def _covering_slice(
     if sub[0].open_time != base.open_time:
         return None
     if sub[-1].close_time != base.close_time:
+        return None
+    if sub[0].open != base.open:
+        return None
+    if sub[-1].close != base.close:
+        return None
+    if max(c.high for c in sub) != base.high:
+        return None
+    if min(c.low for c in sub) != base.low:
         return None
     return sub
 

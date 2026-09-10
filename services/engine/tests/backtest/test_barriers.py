@@ -129,101 +129,170 @@ def test_buy_barrier_after_expires_at_does_not_count():
 
 
 # --------------------------------------------------------------------------- #
-# Lower-timeframe ambiguity resolution
+# Lower-timeframe ambiguity resolution — temporal completeness AND exact
+# Decimal OHLC consistency (lower[0].open == base.open, lower[-1].close ==
+# base.close, max(high) == base.high, min(low) == base.low).
 # --------------------------------------------------------------------------- #
 
 def _ambiguous_base():
     return _h1(0, 100, 111, 94, 105)  # spans both 110 and 95
 
 
-def test_complete_lower_data_resolves_target_first():
-    base = _ambiguous_base()
-    m15 = [
-        _m15(0, 100, 111, 99, 108),   # hits target first
-        _m15(1, 108, 109, 94, 96),    # would have hit stop, but later
-        _m15(2, 96, 100, 95.5, 99),
-        _m15(3, 99, 105, 98, 104),
-    ]
-    r = _resolve("BUY", [base], lower=[(M15, m15)])
+#: 4 M15 candles that exactly reconstruct _ambiguous_base()'s OHLC
+#: (open 100, close 105, max high 111, min low 94) and show the TARGET first.
+_M15_TARGET_FIRST = [
+    (100, 111, 99, 108), (108, 109, 94, 96), (96, 100, 95, 99), (99, 105, 96, 105),
+]
+#: ...and the STOP first.
+_M15_STOP_FIRST = [
+    (100, 104, 94, 96), (96, 111, 95, 108), (108, 109, 100, 105), (105, 106, 100, 105),
+]
+
+
+def _m15_series(rows):
+    return [_m15(i, *r) for i, r in enumerate(rows)]
+
+
+def test_consistent_complete_lower_data_resolves_target_first():
+    r = _resolve("BUY", [_ambiguous_base()], lower=[(M15, _m15_series(_M15_TARGET_FIRST))])
     assert r.outcome is Outcome.WIN
     assert r.resolution is Resolution.LOWER_TIMEFRAME_TARGET
 
 
-def test_complete_lower_data_resolves_stop_first():
-    base = _ambiguous_base()
-    m15 = [
-        _m15(0, 100, 104, 94, 96),    # hits stop first
-        _m15(1, 96, 111, 95, 108),    # target later
-        _m15(2, 108, 109, 100, 105),
-        _m15(3, 105, 106, 100, 103),
-    ]
-    r = _resolve("BUY", [base], lower=[(M15, m15)])
+def test_consistent_complete_lower_data_resolves_stop_first():
+    r = _resolve("BUY", [_ambiguous_base()], lower=[(M15, _m15_series(_M15_STOP_FIRST))])
     assert r.outcome is Outcome.LOSS
     assert r.resolution is Resolution.LOWER_TIMEFRAME_STOP
     assert r.exit_reference == STOP
 
 
+@pytest.mark.parametrize(
+    "rows, why",
+    [
+        pytest.param(
+            [(100, 110, 99, 108), (108, 109, 94, 96), (96, 100, 95, 99), (99, 105, 96, 105)],
+            "max(high) 110 != base.high 111",
+            id="max-high-mismatch",
+        ),
+        pytest.param(
+            [(100, 111, 95, 108), (108, 109, 96, 96), (96, 100, 95, 99), (99, 105, 96, 105)],
+            "min(low) 95 != base.low 94",
+            id="min-low-mismatch",
+        ),
+        pytest.param(
+            [(99, 111, 99, 108), (108, 109, 94, 96), (96, 100, 95, 99), (99, 105, 96, 105)],
+            "lower[0].open 99 != base.open 100",
+            id="first-open-mismatch",
+        ),
+        pytest.param(
+            [(100, 111, 99, 108), (108, 109, 94, 96), (96, 100, 95, 99), (99, 105, 96, 104)],
+            "lower[-1].close 104 != base.close 105",
+            id="final-close-mismatch",
+        ),
+    ],
+)
+def test_ohlc_inconsistent_complete_lower_data_is_ignored(rows, why):
+    r = _resolve("BUY", [_ambiguous_base()], lower=[(M15, _m15_series(rows))])
+    assert r.resolution is Resolution.AMBIGUOUS_SL_FIRST, why
+    assert r.outcome is Outcome.LOSS
+
+
 def test_partial_lower_data_is_never_used():
-    base = _ambiguous_base()
-    only_three = [_m15(0, 100, 111, 99, 108), _m15(1, 108, 109, 94, 96), _m15(2, 96, 100, 95, 99)]
-    r = _resolve("BUY", [base], lower=[(M15, only_three)])
-    assert r.resolution is Resolution.AMBIGUOUS_SL_FIRST  # fell back, did not peek
+    only_three = _m15_series(_M15_TARGET_FIRST[:3])
+    r = _resolve("BUY", [_ambiguous_base()], lower=[(M15, only_three)])
+    assert r.resolution is Resolution.AMBIGUOUS_SL_FIRST
     assert r.outcome is Outcome.LOSS
 
 
 def test_misaligned_lower_data_is_never_used():
-    base = _ambiguous_base()
     shifted = [_m15(i, 100, 111, 94, 105) for i in range(1, 5)]  # starts 15m late
-    r = _resolve("BUY", [base], lower=[(M15, shifted)])
+    r = _resolve("BUY", [_ambiguous_base()], lower=[(M15, shifted)])
     assert r.resolution is Resolution.AMBIGUOUS_SL_FIRST
 
 
 def test_lower_candle_still_ambiguous_falls_to_sl_first():
-    base = _ambiguous_base()
-    m15 = [
-        _m15(0, 100, 111, 94, 100),   # this M15 itself spans both -> SL first
-        _m15(1, 100, 101, 99, 100),
-        _m15(2, 100, 101, 99, 100),
-        _m15(3, 100, 101, 99, 100),
-    ]
-    r = _resolve("BUY", [base], lower=[(M15, m15)])
+    # consistent aggregate OHLC, but the first M15 itself spans both barriers
+    m15 = _m15_series(
+        [(100, 111, 94, 100), (100, 101, 99, 100), (100, 101, 99, 100), (100, 101, 99, 105)]
+    )
+    r = _resolve("BUY", [_ambiguous_base()], lower=[(M15, m15)])
     assert r.resolution is Resolution.AMBIGUOUS_SL_FIRST
     assert r.outcome is Outcome.LOSS
 
 
-def test_h4_prefers_m15_over_h1_when_both_complete():
-    # base H4 ambiguous candle; both M15 (16 bars) and H1 (4 bars) fully cover it.
-    base = candle(open_time=START, timeframe="H4", o=100, h=111, low=94, c=105)
-    m15 = [
-        candle(
-            open_time=START + timedelta(minutes=15) * i,
-            timeframe="M15",
-            o=100,
-            h=(111 if i == 0 else 101),
-            low=99,
-            c=(108 if i == 0 else 100),
-        )
+def _h4_ambiguous():
+    return candle(open_time=START, timeframe="H4", o=100, h=111, low=94, c=105)
+
+
+def _h1_consistent_stop_first():
+    rows = [(100, 104, 94, 96), (96, 111, 95, 108), (108, 109, 100, 105), (105, 106, 100, 105)]
+    return [
+        candle(open_time=START + timedelta(hours=i), timeframe="H1", o=o, h=h, low=low, c=c)
+        for i, (o, h, low, c) in enumerate(rows)
+    ]
+
+
+def _m15_16_consistent_target_first():
+    rows = [(100, 111, 99, 108), (100, 101, 94, 100)] + [(100, 101, 99, 100)] * 13 + [
+        (100, 101, 99, 105)
+    ]
+    return [
+        candle(open_time=START + timedelta(minutes=15) * i, timeframe="M15", o=o, h=h, low=low, c=c)
+        for i, (o, h, low, c) in enumerate(rows)
+    ]
+
+
+def test_h4_prefers_consistent_m15_over_consistent_h1():
+    r = resolve_target(
+        side="BUY", stop=STOP, target=TARGET, series=[_h4_ambiguous()], entry_index=0,
+        expires_at=_h4_ambiguous().close_time, base_timeframe="H4",
+        lower_candidates=[
+            ("M15", _m15_16_consistent_target_first()),
+            ("H1", _h1_consistent_stop_first()),
+        ],
+    )
+    assert r.outcome is Outcome.WIN
+    assert r.resolution is Resolution.LOWER_TIMEFRAME_TARGET
+
+
+def test_h4_inconsistent_m15_falls_through_to_consistent_h1():
+    # M15 aggregate high is wrong (110 not 111) -> skip M15, use H1 (stop first)
+    bad_m15 = [
+        candle(open_time=START + timedelta(minutes=15) * i, timeframe="M15",
+               o=100, h=(110 if i == 0 else 101), low=(94 if i == 1 else 99),
+               c=(108 if i == 0 else (105 if i == 15 else 100)))
         for i in range(16)
     ]
-    h1 = [
-        candle(
-            open_time=START + timedelta(hours=i),
-            timeframe="H1",
-            o=(100 if i == 0 else 96),
-            h=(104 if i == 0 else 100),
-            low=(94 if i == 0 else 95),
-            c=(96 if i == 0 else 99),
-        )
+    r = resolve_target(
+        side="BUY", stop=STOP, target=TARGET, series=[_h4_ambiguous()], entry_index=0,
+        expires_at=_h4_ambiguous().close_time, base_timeframe="H4",
+        lower_candidates=[("M15", bad_m15), ("H1", _h1_consistent_stop_first())],
+    )
+    assert r.outcome is Outcome.LOSS
+    assert r.resolution is Resolution.LOWER_TIMEFRAME_STOP
+
+
+def test_h4_inconsistent_m15_and_no_valid_h1_is_sl_first():
+    bad_m15 = [
+        candle(open_time=START + timedelta(minutes=15) * i, timeframe="M15",
+               o=100, h=(110 if i == 0 else 101), low=(94 if i == 1 else 99),
+               c=(108 if i == 0 else (105 if i == 15 else 100)))
+        for i in range(16)
+    ]
+    # H1 aggregate low is wrong (95 not 94)
+    bad_h1 = [
+        candle(open_time=START + timedelta(hours=i), timeframe="H1",
+               o=(100 if i == 0 else 96), h=(104 if i == 0 else (111 if i == 1 else 100)),
+               low=95, c=(96 if i == 0 else (105 if i == 3 else 99)))
         for i in range(4)
     ]
     r = resolve_target(
-        side="BUY", stop=STOP, target=TARGET, series=[base], entry_index=0,
-        expires_at=base.close_time, base_timeframe="H4",
-        lower_candidates=[("M15", m15), ("H1", h1)],
+        side="BUY", stop=STOP, target=TARGET, series=[_h4_ambiguous()], entry_index=0,
+        expires_at=_h4_ambiguous().close_time, base_timeframe="H4",
+        lower_candidates=[("M15", bad_m15), ("H1", bad_h1)],
     )
-    # M15 (preferred) shows target first -> WIN, not the H1 stop-first LOSS
-    assert r.outcome is Outcome.WIN
-    assert r.resolution is Resolution.LOWER_TIMEFRAME_TARGET
+    assert r.resolution is Resolution.AMBIGUOUS_SL_FIRST
+    assert r.outcome is Outcome.LOSS
 
 
 # --------------------------------------------------------------------------- #
@@ -289,6 +358,44 @@ def test_buy_sell_symmetry_for_mirrored_candles():
     )
     assert buy.outcome is Outcome.WIN and sell.outcome is Outcome.WIN
     assert buy.resolution is sell.resolution is Resolution.TARGET_INTRABAR
+
+
+# --------------------------------------------------------------------------- #
+# occurred_at convention: gap -> candle.open_time, intrabar -> candle.close_time
+# --------------------------------------------------------------------------- #
+
+_OPEN_T = START
+_CLOSE_T = START + IV - timedelta(milliseconds=1)
+
+
+def test_buy_gap_outcomes_are_timestamped_at_open():
+    assert _resolve("BUY", [_h1(0, 93, 94, 90, 92)]).occurred_at == _OPEN_T      # STOP_GAP
+    assert _resolve("BUY", [_h1(0, 112, 115, 111, 113)]).occurred_at == _OPEN_T  # TARGET_GAP
+
+
+def test_sell_gap_outcomes_are_timestamped_at_open():
+    assert _resolve_sell([_h1(0, 112, 115, 111, 113)]).occurred_at == _OPEN_T    # STOP_GAP
+    assert _resolve_sell([_h1(0, 93, 94, 90, 92)]).occurred_at == _OPEN_T        # TARGET_GAP
+
+
+def test_intrabar_outcomes_keep_close_time_timestamp():
+    intrabar_target = _resolve("BUY", [_h1(0, 100, 111, 99, 105)])
+    intrabar_stop = _resolve("BUY", [_h1(0, 100, 104, 94, 96)])
+    sl_first = _resolve("BUY", [_h1(0, 100, 111, 94, 105)], lower=())
+    assert intrabar_target.occurred_at == _CLOSE_T
+    assert intrabar_stop.occurred_at == _CLOSE_T
+    assert sl_first.occurred_at == _CLOSE_T
+
+
+def test_lower_timeframe_gap_uses_that_lower_candle_open_time():
+    base = _h1(0, 100, 111, 90, 105)  # ambiguous (open 100 between 95 and 110)
+    m15 = _m15_series(
+        [(100, 105, 96, 96), (94, 96, 90, 95), (95, 111, 95, 108), (108, 109, 100, 105)]
+    )
+    r = _resolve("BUY", [base], lower=[(M15, m15)])
+    assert r.resolution is Resolution.LOWER_TIMEFRAME_STOP
+    assert r.exit_reference == D("94")  # the lower candle's gapped open
+    assert r.occurred_at == START + timedelta(minutes=15)  # m15[1].open_time
 
 
 def test_lower_timeframe_preference_is_read_only_and_unchanged():
