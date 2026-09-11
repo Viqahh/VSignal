@@ -116,3 +116,12 @@ performance, and it selects **no** TP policy as a production default.
 Full evidence: `research/phase8/results/baseline-eval-v0.2/BASELINE_EVALUATION.md`
 (human), `.json` (machine), `RUN_MANIFEST.json`, `DATASET_MANIFEST.json`,
 `LEAKAGE_REVIEW.md`.
+
+### Post-acceptance correction (D54)
+
+`leakage.py`'s frozen-code audit (leakage item 9, leakage-critical) had a
+repo-root path bug that made it report `PASS` unconditionally regardless of
+whether the frozen paths actually changed — see
+[`docs/DECISIONS.md`](DECISIONS.md) D54. Fixed; the frozen paths genuinely have
+not changed since `faf2569c76ed`, so the fix does not change the committed
+evidence or the `NOT_SUPPORTED` disposition above.

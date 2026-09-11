@@ -779,3 +779,38 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
 - **Status:** ACCEPTED (protocol + code + harness corrections); v0.2 experiment
   completed with a `NOT_SUPPORTED` disposition.
 - **Date:** 2026-09-11
+
+### D54 — Phase 8 v0.2 leakage frozen-code audit: repo-root path bug fix
+- **Decision:** fix a real correctness bug found in already-accepted
+  `research/phase8/leakage.py` (part of `baseline-eval-v0.2`, commit
+  `a6382c16`): `_REPO_ROOT` was computed as `Path(__file__).resolve().parents[3]`
+  = `.../VSignal/services` instead of the actual git repo root
+  `.../VSignal`. Since `_frozen_code_audit()`'s pathspecs
+  (`services/engine/app/features/`, …) are repo-root-relative, running
+  `git diff` with that wrong `cwd` meant the pathspecs never matched anything
+  under `.../VSignal/services/services/...`; Git silently treats an unmatched
+  pathspec as "no changes" and exits `0` with empty output rather than erroring
+  — so leakage item 9 ("Strategy/risk/backtest code not changed to improve
+  metrics"), a **leakage-critical** item, reported `PASS` unconditionally,
+  never because a real audit ran. Verified directly: appending a real line to
+  a frozen file (`app/features/__init__.py`) and calling
+  `_frozen_code_audit()` still returned `PASS` before the fix, and correctly
+  returned `FAIL` with the actual diff after changing `parents[3]` to
+  `parents[4]`; a clean tree still returns `PASS`. Added
+  `tests/phase8/test_leakage_frozen_audit.py` (repo-root identity +
+  real-diff-detection regression, always restores the file, never
+  git add/commit).
+- **Why no evidence regeneration:** the fix does not change the audit's output
+  message format, and the frozen production paths genuinely have not changed
+  since `faf2569c76ed` — re-running the full official `baseline-eval-v0.2`
+  evaluation would reproduce byte-identical committed evidence (same PASS, same
+  message text). The already-committed `BASELINE_EVALUATION.json` /
+  `LEAKAGE_REVIEW.md` and the `NOT_SUPPORTED` disposition are therefore
+  unchanged and not regenerated; only the audit's future correctness (it can
+  now actually detect a real frozen-path diff) is fixed.
+- **Reason:** found while independently re-verifying Phase 8 v0.2's leakage
+  machinery ahead of Research Interlude R1; a leakage-critical check that can
+  never fail is a real defect regardless of whether it happened to report the
+  right answer this run.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-11

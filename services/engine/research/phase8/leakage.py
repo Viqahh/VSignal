@@ -13,7 +13,13 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+#: repo root (the git top level), NOT the ``services/`` directory — the frozen
+#: pathspecs below are repo-root-relative, so ``git diff`` must run with this
+#: exact cwd or an unmatched pathspec silently reports an empty (false-PASS)
+#: diff instead of erroring. ``leakage.py`` lives at
+#: ``<root>/services/engine/research/phase8/leakage.py``, four directories
+#: below ``<root>``.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
 _FROZEN_PATHS = (
     "services/engine/app/features/",
     "services/engine/app/signals/",
