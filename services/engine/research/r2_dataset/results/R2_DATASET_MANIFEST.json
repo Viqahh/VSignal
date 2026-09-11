@@ -1,0 +1,42 @@
+{
+  "2025_model_performance_consumed": false,
+  "2026_holdout_accessed": false,
+  "BUY_count": 259532,
+  "NO_TRADE_count": 19078,
+  "SELL_count": 267327,
+  "barrier_atr_multiple": 1.0,
+  "candidate_opportunity_count": 549840,
+  "canonical_rows_sha256": "38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac",
+  "dataset_protocol_version": "r2-full-market-dataset-v0.1",
+  "dataset_version": "vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac",
+  "development_end": "2025-01-01T00:00:00+00:00",
+  "development_start": "2022-01-01T00:00:00+00:00",
+  "feature_schema_version": "r2-market-features-v0.1",
+  "feature_version": "features-v0.1",
+  "first_analysis_time": "2022-01-02T00:45:00+00:00",
+  "horizon_mapping": {
+    "H1": 12,
+    "H4": 30,
+    "M15": 12
+  },
+  "label_available_count": 545937,
+  "label_version": "r2-first-touch-direction-v0.1",
+  "last_analysis_time": "2024-12-31T23:45:00+00:00",
+  "schema_sha256": "368b6574726b161f5db63ad80b9693d7131fd6c8980c87b54fdcc3feaccb6a93",
+  "source_phase8_dataset_id": "phase8-dataset-v2:d219eefa267591d4fb1734fae364147c40c6e97122c07cfcb405cb47c17a73ec",
+  "source_snapshot_hashes_sha256": "2137d938939303837db4a2d2568e8be3dccd8b018d9052c1cf24b02743d2ef87",
+  "split_manifest_sha256": "16a21d4764f9a69afed3eeab27a9e221f7214d299c96e8e09bdabcd23b308b38",
+  "split_version": "r2-chronological-split-v0.1",
+  "symbols": [
+    "BNBUSDT",
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+  ],
+  "timeframes": [
+    "H1",
+    "H4",
+    "M15"
+  ],
+  "unavailable_count": 3903
+}

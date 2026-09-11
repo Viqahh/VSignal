@@ -1160,3 +1160,104 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   the three wording issues during its review of D59's evidence.
 - **Status:** ACCEPTED (documentation-only cleanup commit)
 - **Date:** 2026-09-11
+
+### D61 — R2A: independent full-market direction dataset (`r2-full-market-dataset-v0.1`)
+
+- **Decision:** with Phase 12A and Phase 12R both externally reviewed and
+  accepted as valid negative results, test the R2 hypothesis that the ML
+  studies may have been constrained not by the model/target but by
+  `trend-baseline-v0.1`'s own candidate universe, which `baseline-eval-v0.2`
+  already found economically unsupported. Implement **R2A only**: build and
+  freeze a new, independent candidate universe and dataset. **No model is
+  trained in R2A**; R2B (model development on this dataset) remains locked
+  pending external schema/leakage review. New package
+  `research/r2_dataset/`: `R2_DATASET_PROTOCOL_VERSION =
+  "r2-full-market-dataset-v0.1"`, `R2_FEATURE_SCHEMA_VERSION =
+  "r2-market-features-v0.1"`, `R2_LABEL_VERSION =
+  "r2-first-touch-direction-v0.1"`, `R2_SPLIT_VERSION =
+  "r2-chronological-split-v0.1"`. Candidate universe: every closed,
+  feature-ready (`FeatureRow.is_ready`) candle in the approved 2022–2024
+  segments is a prediction opportunity —
+  `trend-baseline-v0.1`/`risk-v0.1` never gate row inclusion, the defining
+  R2 change; `research/r2_dataset/collector.py` never imports or calls
+  `app.signals.evaluate_signal()` or `app.risk.evaluate_risk()`, verified
+  both by source inspection and by a real test that breaks both in the test
+  environment and shows identical candidate rows still result. New,
+  independent model input: exactly 23 causal market-state features
+  (`R2_FEATURE_COLUMNS_V0_1`, no absolute price level) + symbol/timeframe
+  categorical context — `side`/`raw_score`/`technical_score`/
+  `signal_strength` explicitly excluded (R2 is specifically testing whether
+  the old baseline-gated universe was the bottleneck; reintroducing
+  baseline score/side into X would weaken that independence), enforced by
+  an allowlist loader, never "all numeric columns except label." New
+  first-touch direction label: for label construction only,
+  `reference_entry = next base candle open` (the accepted Phase 7
+  next-bar-open convention, future information relative to prediction time,
+  never a model feature); a symmetric causal-ATR barrier
+  (`D = ATR14(t) * R2_DIRECTION_BARRIER_ATR`, `R2_DIRECTION_BARRIER_ATR =
+  1.0`, requiring `ATR14(t) > 0`/`reference_entry > 0`/`lower_barrier > 0`);
+  the accepted temporal-style horizon (`M15`/`H1`→12 bars, `H4`→30 bars,
+  reused as an independent frozen R2 constant so a future
+  `risk-v0.1` change can never silently move this label's horizon);
+  `BUY`/`SELL`/`NO_TRADE`/`UNAVAILABLE` classes, open-first gap/intrabar
+  evaluation with the identical gap/intrabar-timestamp convention as the
+  accepted Phase 7 scan. A dedicated research-only resolver
+  (`research/r2_dataset/resolver.py`), never modifying
+  `app/backtest/barriers.py`: unresolved same-bar ambiguity uses the exact
+  accepted lower-timeframe hierarchy (`H4`→`M15`,`H1`; `H1`→`M15`) and the
+  identical temporal-completeness + exact-OHLC-reconstruction coverage
+  contract, but deliberately diverges from Phase 7's `AMBIGUOUS_SL_FIRST`
+  fallback — appropriate for conservative trade P&L but would bias a
+  symmetric label — into `UNAVAILABLE_AMBIGUOUS`; **never a guessed
+  direction**. A truncated future horizon is always
+  `UNAVAILABLE_TRUNCATED`, never silently `NO_TRADE`. Reuses only the
+  accepted Phase 8 v0.2 segmented snapshots
+  (`phase8-dataset-v2:d219eefa267591d4fb1734fae364147c40c6e97122c07cfcb405cb47c17a73ec`),
+  re-deriving the source identity directly from the local snapshot files
+  with the accepted Phase 8 hashing code unmodified and comparing it to the
+  frozen id before any row is built; the 2023-03-24 incident segmentation
+  (`SEGMENT_A`/`SEGMENT_B`, never concatenated or crossed) is preserved
+  exactly. Builds only `2022-01-01T00:00:00Z <= analysis_open_time <
+  2025-01-01T00:00:00Z`; a row's `label_expires_at` is checked against that
+  boundary *before* any horizon scan runs, so a row whose deterministic
+  expiry would reach 2025-01-01 is marked `UNAVAILABLE_BOUNDARY` without
+  ever reading a 2025 candle. Chronological, purged `r2-chronological-split
+  -v0.1` WF1/WF2 folds (no 2025 fold — that period is reserved for a
+  future, separately reviewed R2 protocol), purging on theoretical
+  `label_expires_at`, strict inequalities throughout. A 30-item leakage
+  audit (all items leakage-critical), including an empty `git diff` against
+  the R2A starting SHA (`715d0bc5008de9ffc1b5b7c5ac2544119203de5d`) for
+  `app/`, `alembic/`, and all five prior accepted evidence directories; a
+  real second end-to-end build — with source-symbol processing order
+  reversed (§38) — required to reproduce an identical dataset hash, row
+  IDs, row order, class distribution, and split manifest.
+- **Dependencies:** none added — R2A uses only existing project
+  dependencies (no pandas, no new ML library; no model is trained).
+- **Result:** the real build completed (twice, reproducibly, with reversed
+  source-symbol order on the second run — identical dataset hash both
+  times). `549840` candidate opportunities (== the feature-ready count in
+  every symbol/timeframe/segment reconciliation cell); `545937`
+  label-available (`99.29%`), `3903` unavailable (`3611` ambiguous, `216`
+  boundary, `64` truncated, `12` missing-entry, `0` invalid-barrier).
+  `BUY=259532` / `SELL=267327` / `NO_TRADE=19078` — roughly balanced
+  BUY/SELL, as expected from a symmetric barrier; directional share ≈
+  `95.8%`. WF1 train/validation `181128`/`180933`; WF2 train/validation
+  `362277`/`183444`. Dataset:
+  `vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`.
+  Leakage audit 30/30 PASS. 2025 model performance not computed or used;
+  2026 not accessed. **No model trained** — R2A stops at a reviewed, frozen
+  dataset per the prompt; R2B (label/horizon/model-family/direction-
+  encoding/class-construction/sampling/target/dataset-version decisions)
+  is not defined here and awaits a separate, externally reviewed R2B
+  prompt after schema/leakage review of R2A.
+- **Reason:** R2A prompt §§1-52; `baseline-eval-v0.2`'s
+  `NOT_SUPPORTED` disposition on the deterministic candidate universe,
+  combined with Phase 12A/12R both failing to find positive after-cost
+  expectancy when ranking/filtering that same universe, raised the
+  question of whether the universe itself — not the ranking/filtering
+  objective — was the limiting factor; an independent full-market universe
+  isolates that variable.
+- **Status:** REVIEW_PENDING (protocol + code + real dataset build
+  completed; no model trained; R2B remains locked pending external
+  schema/leakage review)
+- **Date:** 2026-09-12

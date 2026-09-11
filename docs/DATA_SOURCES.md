@@ -89,3 +89,11 @@ questionable proxies.
   exact same accepted `phase8-dataset-v2` segmented snapshots, re-verifying
   every local raw snapshot's content hash against the committed
   `DATASET_MANIFEST.json` before reuse (`docs/ML_DATASET_SPEC.md`).
+- **R2A** (`r2-full-market-dataset-v0.1`) also acquires **no new data**. It
+  reuses the exact same accepted `phase8-dataset-v2` segmented snapshots as
+  Phase 11/12A/12R, re-deriving the Phase 8 v0.2 dataset identity directly
+  from the local snapshot files (using the accepted Phase 8 hashing code
+  unmodified) and comparing it to the frozen `SOURCE_PHASE8_DATASET_ID`
+  before any row is built. The same 2023-03-24 incident segmentation
+  (`SEGMENT_A`/`SEGMENT_B`, never concatenated) is preserved exactly — see
+  `docs/R2_CANDIDATE_UNIVERSE_SPEC.md`.

@@ -1,0 +1,309 @@
+{
+  "by_calendar_year": {
+    "2022": {
+      "BUY": 85996,
+      "NO_TRADE": 5737,
+      "SELL": 89611,
+      "UNAVAILABLE": 1428,
+      "buy_sell_ratio": 0.959658970438897,
+      "directional_share": 0.9607981528899394,
+      "no_trade_share": 0.031388834175913156,
+      "total": 182772,
+      "unavailable_share": 0.007813012934147462
+    },
+    "2023": {
+      "BUY": 85686,
+      "NO_TRADE": 7442,
+      "SELL": 88021,
+      "UNAVAILABLE": 1455,
+      "buy_sell_ratio": 0.9734722395791914,
+      "directional_share": 0.9512770804582594,
+      "no_trade_share": 0.04075485750585967,
+      "total": 182604,
+      "unavailable_share": 0.007968062035880923
+    },
+    "2024": {
+      "BUY": 87850,
+      "NO_TRADE": 5899,
+      "SELL": 89695,
+      "UNAVAILABLE": 1020,
+      "buy_sell_ratio": 0.9794302915435643,
+      "directional_share": 0.9624913262208344,
+      "no_trade_share": 0.031979139561106776,
+      "total": 184464,
+      "unavailable_share": 0.005529534218058808
+    }
+  },
+  "by_symbol": {
+    "BNBUSDT": {
+      "BUY": 64404,
+      "NO_TRADE": 4370,
+      "SELL": 67891,
+      "UNAVAILABLE": 795,
+      "buy_sell_ratio": 0.9486382583847638,
+      "directional_share": 0.9624254328531937,
+      "no_trade_share": 0.03179106649207042,
+      "total": 137460,
+      "unavailable_share": 0.005783500654735923
+    },
+    "BTCUSDT": {
+      "BUY": 64621,
+      "NO_TRADE": 6206,
+      "SELL": 65283,
+      "UNAVAILABLE": 1350,
+      "buy_sell_ratio": 0.989859534641484,
+      "directional_share": 0.9450312818274407,
+      "no_trade_share": 0.04514767932489452,
+      "total": 137460,
+      "unavailable_share": 0.009821038847664776
+    },
+    "ETHUSDT": {
+      "BUY": 65080,
+      "NO_TRADE": 4790,
+      "SELL": 66506,
+      "UNAVAILABLE": 1084,
+      "buy_sell_ratio": 0.9785583255646108,
+      "directional_share": 0.9572675687472719,
+      "no_trade_share": 0.03484650080023279,
+      "total": 137460,
+      "unavailable_share": 0.007885930452495271
+    },
+    "SOLUSDT": {
+      "BUY": 65427,
+      "NO_TRADE": 3712,
+      "SELL": 67647,
+      "UNAVAILABLE": 674,
+      "buy_sell_ratio": 0.9671825801587653,
+      "directional_share": 0.9680925360104757,
+      "no_trade_share": 0.0270042194092827,
+      "total": 137460,
+      "unavailable_share": 0.004903244580241525
+    }
+  },
+  "by_symbol_timeframe": {
+    "BNBUSDT:H1": {
+      "BUY": 12313,
+      "NO_TRADE": 749,
+      "SELL": 13002,
+      "UNAVAILABLE": 34,
+      "buy_sell_ratio": 0.947008152591909,
+      "directional_share": 0.9699977009732547,
+      "no_trade_share": 0.028699517204383476,
+      "total": 26098,
+      "unavailable_share": 0.0013027818223618668
+    },
+    "BNBUSDT:H4": {
+      "BUY": 3070,
+      "NO_TRADE": 9,
+      "SELL": 3261,
+      "UNAVAILABLE": 36,
+      "buy_sell_ratio": 0.9414290095062864,
+      "directional_share": 0.9929422835633626,
+      "no_trade_share": 0.0014115432873274781,
+      "total": 6376,
+      "unavailable_share": 0.0056461731493099125
+    },
+    "BNBUSDT:M15": {
+      "BUY": 49021,
+      "NO_TRADE": 3612,
+      "SELL": 51628,
+      "UNAVAILABLE": 725,
+      "buy_sell_ratio": 0.9495041450375765,
+      "directional_share": 0.958689730059246,
+      "no_trade_share": 0.034404587278303776,
+      "total": 104986,
+      "unavailable_share": 0.006905682662450232
+    },
+    "BTCUSDT:H1": {
+      "BUY": 12297,
+      "NO_TRADE": 1629,
+      "SELL": 12068,
+      "UNAVAILABLE": 104,
+      "buy_sell_ratio": 1.018975803778588,
+      "directional_share": 0.9335964441719672,
+      "no_trade_share": 0.06241857613610238,
+      "total": 26098,
+      "unavailable_share": 0.003984979691930416
+    },
+    "BTCUSDT:H4": {
+      "BUY": 3161,
+      "NO_TRADE": 6,
+      "SELL": 3164,
+      "UNAVAILABLE": 45,
+      "buy_sell_ratio": 0.9990518331226296,
+      "directional_share": 0.9920012547051443,
+      "no_trade_share": 0.0009410288582183187,
+      "total": 6376,
+      "unavailable_share": 0.007057716436637391
+    },
+    "BTCUSDT:M15": {
+      "BUY": 49163,
+      "NO_TRADE": 4571,
+      "SELL": 50051,
+      "UNAVAILABLE": 1201,
+      "buy_sell_ratio": 0.9822580967413238,
+      "directional_share": 0.9450212409273617,
+      "no_trade_share": 0.04353913855180691,
+      "total": 104986,
+      "unavailable_share": 0.01143962052083135
+    },
+    "ETHUSDT:H1": {
+      "BUY": 12584,
+      "NO_TRADE": 1036,
+      "SELL": 12391,
+      "UNAVAILABLE": 87,
+      "buy_sell_ratio": 1.0155758211605197,
+      "directional_share": 0.956969882749636,
+      "no_trade_share": 0.03969652846961453,
+      "total": 26098,
+      "unavailable_share": 0.0033335887807494826
+    },
+    "ETHUSDT:H4": {
+      "BUY": 3094,
+      "NO_TRADE": 4,
+      "SELL": 3241,
+      "UNAVAILABLE": 37,
+      "buy_sell_ratio": 0.9546436285097192,
+      "directional_share": 0.9935696361355082,
+      "no_trade_share": 0.0006273525721455458,
+      "total": 6376,
+      "unavailable_share": 0.0058030112923462985
+    },
+    "ETHUSDT:M15": {
+      "BUY": 49402,
+      "NO_TRADE": 3750,
+      "SELL": 50874,
+      "UNAVAILABLE": 960,
+      "buy_sell_ratio": 0.971065770334552,
+      "directional_share": 0.9551368753929095,
+      "no_trade_share": 0.03571904825405292,
+      "total": 104986,
+      "unavailable_share": 0.009144076353037548
+    },
+    "SOLUSDT:H1": {
+      "BUY": 12528,
+      "NO_TRADE": 731,
+      "SELL": 12787,
+      "UNAVAILABLE": 52,
+      "buy_sell_ratio": 0.979745053570032,
+      "directional_share": 0.9699977009732547,
+      "no_trade_share": 0.028009809180780137,
+      "total": 26098,
+      "unavailable_share": 0.001992489845965208
+    },
+    "SOLUSDT:H4": {
+      "BUY": 3105,
+      "NO_TRADE": 2,
+      "SELL": 3233,
+      "UNAVAILABLE": 36,
+      "buy_sell_ratio": 0.960408289514383,
+      "directional_share": 0.9940401505646174,
+      "no_trade_share": 0.0003136762860727729,
+      "total": 6376,
+      "unavailable_share": 0.0056461731493099125
+    },
+    "SOLUSDT:M15": {
+      "BUY": 49794,
+      "NO_TRADE": 2979,
+      "SELL": 51627,
+      "UNAVAILABLE": 586,
+      "buy_sell_ratio": 0.96449532221512,
+      "directional_share": 0.9660430914598137,
+      "no_trade_share": 0.02837521193301964,
+      "total": 104986,
+      "unavailable_share": 0.00558169660716667
+    }
+  },
+  "by_timeframe": {
+    "H1": {
+      "BUY": 49722,
+      "NO_TRADE": 4145,
+      "SELL": 50248,
+      "UNAVAILABLE": 277,
+      "buy_sell_ratio": 0.9895319216685241,
+      "directional_share": 0.9576404322170281,
+      "no_trade_share": 0.03970610774772013,
+      "total": 104392,
+      "unavailable_share": 0.0026534600352517436
+    },
+    "H4": {
+      "BUY": 12430,
+      "NO_TRADE": 21,
+      "SELL": 12899,
+      "UNAVAILABLE": 154,
+      "buy_sell_ratio": 0.9636405922939763,
+      "directional_share": 0.9931383312421581,
+      "no_trade_share": 0.0008234002509410289,
+      "total": 25504,
+      "unavailable_share": 0.006038268506900878
+    },
+    "M15": {
+      "BUY": 197380,
+      "NO_TRADE": 14912,
+      "SELL": 204180,
+      "UNAVAILABLE": 3472,
+      "buy_sell_ratio": 0.9666960525026937,
+      "directional_share": 0.9562227344598327,
+      "no_trade_share": 0.03550949650429581,
+      "total": 419944,
+      "unavailable_share": 0.00826776903587145
+    }
+  },
+  "by_walk_forward_fold": {
+    "WF1_train": {
+      "BUY": 85996,
+      "NO_TRADE": 5737,
+      "SELL": 89611,
+      "UNAVAILABLE": 1428,
+      "buy_sell_ratio": 0.959658970438897,
+      "directional_share": 0.9607981528899394,
+      "no_trade_share": 0.031388834175913156,
+      "total": 182772,
+      "unavailable_share": 0.007813012934147462
+    },
+    "WF1_validation": {
+      "BUY": 85686,
+      "NO_TRADE": 7442,
+      "SELL": 88021,
+      "UNAVAILABLE": 1455,
+      "buy_sell_ratio": 0.9734722395791914,
+      "directional_share": 0.9512770804582594,
+      "no_trade_share": 0.04075485750585967,
+      "total": 182604,
+      "unavailable_share": 0.007968062035880923
+    },
+    "WF2_train": {
+      "BUY": 171682,
+      "NO_TRADE": 13179,
+      "SELL": 177632,
+      "UNAVAILABLE": 2883,
+      "buy_sell_ratio": 0.9665037831021438,
+      "directional_share": 0.9560398055701524,
+      "no_trade_share": 0.036069692590646345,
+      "total": 365376,
+      "unavailable_share": 0.007890501839201262
+    },
+    "WF2_validation": {
+      "BUY": 87850,
+      "NO_TRADE": 5899,
+      "SELL": 89695,
+      "UNAVAILABLE": 1020,
+      "buy_sell_ratio": 0.9794302915435643,
+      "directional_share": 0.9624913262208344,
+      "no_trade_share": 0.031979139561106776,
+      "total": 184464,
+      "unavailable_share": 0.005529534218058808
+    }
+  },
+  "overall": {
+    "BUY": 259532,
+    "NO_TRADE": 19078,
+    "SELL": 267327,
+    "UNAVAILABLE": 3903,
+    "buy_sell_ratio": 0.9708409550849708,
+    "directional_share": 0.9582042048595956,
+    "no_trade_share": 0.03469736650662011,
+    "total": 549840,
+    "unavailable_share": 0.0070984286337843734
+  }
+}

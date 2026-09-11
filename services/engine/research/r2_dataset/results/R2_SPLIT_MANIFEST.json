@@ -1,0 +1,105 @@
+{
+  "external_holdout": {
+    "end": "2026-09-01T00:00:00+00:00",
+    "note": "Not part of R2A artifacts; not acquired, read, inspected, hashed, summarized, or labeled.",
+    "start": "2026-01-01T00:00:00+00:00"
+  },
+  "reserved_2025_internal_test": {
+    "end": "2026-01-01T00:00:00+00:00",
+    "note": "Reserved for a future, separately reviewed R2 one-shot internal test. Not built or evaluated by R2A.",
+    "start": "2025-01-01T00:00:00+00:00"
+  },
+  "split_version": "r2-chronological-split-v0.1",
+  "walk_forward_folds": [
+    {
+      "class_counts_train": {
+        "BUY": 85915,
+        "NO_TRADE": 5737,
+        "SELL": 89476,
+        "total": 181128
+      },
+      "class_counts_validation": {
+        "BUY": 85577,
+        "NO_TRADE": 7442,
+        "SELL": 87914,
+        "total": 180933
+      },
+      "eligible_train_rows": 181128,
+      "eligible_validation_rows": 180933,
+      "fold_id": "WF1",
+      "purged_train_rows": 216,
+      "purged_validation_rows": 216,
+      "train_counts_by_symbol": {
+        "BNBUSDT": 45340,
+        "BTCUSDT": 45168,
+        "ETHUSDT": 45214,
+        "SOLUSDT": 45406
+      },
+      "train_counts_by_timeframe": {
+        "H1": 34483,
+        "H4": 8232,
+        "M15": 138413
+      },
+      "train_end": "2023-01-01T00:00:00+00:00",
+      "train_start": "2022-01-01T00:00:00+00:00",
+      "validation_counts_by_symbol": {
+        "BNBUSDT": 45322,
+        "BTCUSDT": 45067,
+        "ETHUSDT": 45180,
+        "SOLUSDT": 45364
+      },
+      "validation_counts_by_timeframe": {
+        "H1": 34462,
+        "H4": 8214,
+        "M15": 138257
+      },
+      "validation_end": "2024-01-01T00:00:00+00:00",
+      "validation_start": "2023-01-01T00:00:00+00:00"
+    },
+    {
+      "class_counts_train": {
+        "BUY": 171573,
+        "NO_TRADE": 13179,
+        "SELL": 177525,
+        "total": 362277
+      },
+      "class_counts_validation": {
+        "BUY": 87850,
+        "NO_TRADE": 5899,
+        "SELL": 89695,
+        "total": 183444
+      },
+      "eligible_train_rows": 362277,
+      "eligible_validation_rows": 183444,
+      "fold_id": "WF2",
+      "purged_train_rows": 216,
+      "purged_validation_rows": 0,
+      "train_counts_by_symbol": {
+        "BNBUSDT": 90716,
+        "BTCUSDT": 90289,
+        "ETHUSDT": 90448,
+        "SOLUSDT": 90824
+      },
+      "train_counts_by_timeframe": {
+        "H1": 68993,
+        "H4": 16566,
+        "M15": 276718
+      },
+      "train_end": "2024-01-01T00:00:00+00:00",
+      "train_start": "2022-01-01T00:00:00+00:00",
+      "validation_counts_by_symbol": {
+        "BNBUSDT": 45895,
+        "BTCUSDT": 45767,
+        "ETHUSDT": 45874,
+        "SOLUSDT": 45908
+      },
+      "validation_counts_by_timeframe": {
+        "H1": 35074,
+        "H4": 8664,
+        "M15": 139706
+      },
+      "validation_end": "2025-01-01T00:00:00+00:00",
+      "validation_start": "2024-01-01T00:00:00+00:00"
+    }
+  ]
+}

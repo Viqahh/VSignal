@@ -1,0 +1,12 @@
+{
+  "barrier_atr_multiple": 1.0,
+  "dataset_protocol_version": "r2-full-market-dataset-v0.1",
+  "development_end": "2025-01-01T00:00:00+00:00",
+  "development_start": "2022-01-01T00:00:00+00:00",
+  "horizon_mapping": {
+    "H1": 12,
+    "H4": 30,
+    "M15": 12
+  },
+  "source_phase8_dataset_id": "phase8-dataset-v2:d219eefa267591d4fb1734fae364147c40c6e97122c07cfcb405cb47c17a73ec"
+}

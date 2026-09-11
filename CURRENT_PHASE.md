@@ -1,13 +1,12 @@
 # Current Phase
 
-**Phase 12R — Cost-Aware Economic Target: DONE / ACCEPTED** (walk-forward
-regression development on WF1/WF2 only, target = realized TP1 BASE net R;
-2025 model performance UNCONSUMED, 2026 external holdout UNTOUCHED; no
-production inference). Phase 12A and Phase 12R are both externally reviewed
-and **accepted** as valid negative results
-(`NOT_SUPPORTED_FOR_INTERNAL_TEST`). **Phase 12B is LOCKED / DO NOT RUN.**
-**Next research direction: R2 — Candidate Universe Redesign — is NEXT /
-LOCKED pending external kickoff** (not yet defined or implemented).
+**R2A — Independent Full-Market Direction Dataset: REVIEW_PENDING**
+(`r2-full-market-dataset-v0.1` — every closed, feature-ready candle in the
+approved 2022–2024 window is a prediction opportunity; `trend-baseline-v0.1`
+and `risk-v0.1` never gate row inclusion; no model trained). Phase 12A and
+Phase 12R are both externally reviewed and **accepted** as valid negative
+results (`NOT_SUPPORTED_FOR_INTERNAL_TEST`). **Phase 12B is LOCKED / DO NOT
+RUN. R2B is LOCKED pending external schema/leakage review of R2A.**
 
 Primary prompts:
 
@@ -19,11 +18,13 @@ Primary prompts:
 - `prompts/PHASE_12A_CLAUDE_PROMPT.md`
 - `prompts/PHASE_12R_CLAUDE_PROMPT.md`
 - `prompts/PHASE_12R_ACCEPTANCE_CLEANUP.md`
+- `prompts/R2A_CANDIDATE_UNIVERSE_REDESIGN_PROMPT.md`
 
 Protocol / evidence: `services/engine/research/ml_model/` +
-`docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted); the newer
+`docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
 `services/engine/research/ml_economic_target/` + `docs/ML_ECONOMIC_TARGET_RESEARCH.md`
-(Phase 12R).
+(Phase 12R, accepted); the newer `services/engine/research/r2_dataset/` +
+`docs/R2_CANDIDATE_UNIVERSE_SPEC.md` (R2A).
 
 ## Status
 
@@ -46,13 +47,13 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   independent validation of Phase 12A.
 - Phase 12B — **LOCKED / DO NOT RUN** — the one-shot 2025 `INTERNAL_TEST`
   has **not** been read.
-- R2 — Candidate Universe Redesign — **NEXT / LOCKED pending external
-  kickoff**. Direction only (move beyond meta-labeling/filtering of
-  `trend-baseline-v0.1` candidates and design an independent full-market
-  prediction candidate universe); label/horizon/model-family/direction-
-  encoding/class-construction/sampling/target/dataset-version decisions are
-  **not** made here and belong to a separate, externally reviewed R2
-  prompt. R2 is **not** ACTIVE.
+- R2A — Independent Full-Market Direction Dataset — **REVIEW_PENDING**. An
+  independent candidate universe (every closed, feature-ready candle in
+  2022–2024 is a prediction opportunity; `trend-baseline-v0.1`/`risk-v0.1`
+  never gate inclusion) and a new first-touch ±1.0 ATR direction label
+  (`BUY`/`SELL`/`NO_TRADE`/`UNAVAILABLE`). Real build completed; **no model
+  trained**.
+- R2B — **LOCKED pending external schema/leakage review of R2A**.
 - Phase 13+ — **LOCKED / FUTURE**.
 - `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,
   model predictions, regression/classification metrics, economic metrics,
@@ -222,11 +223,56 @@ evidence: `research/ml_economic_target/results/`,
 `docs/ML_ECONOMIC_TARGET_RESEARCH.md`.
 
 **Externally reviewed and accepted** as a valid negative result, matching
-Phase 12A's conclusion under a different objective. **Next research
-direction (not yet defined or implemented): R2 — Candidate Universe
-Redesign** — move beyond meta-labeling/filtering of `trend-baseline-v0.1`
-candidates and design an independent full-market prediction candidate
-universe. R2 is **NEXT / LOCKED pending external kickoff**, not ACTIVE.
+Phase 12A's conclusion under a different objective.
+
+## R2A — Independent Full-Market Direction Dataset (`r2-full-market-dataset-v0.1`) — REVIEW_PENDING
+
+R2 hypothesis: the ML studies (Phase 12A, Phase 12R) may be constrained
+because they only rank/filter candidates already selected by
+`trend-baseline-v0.1`, whose candidate universe itself is economically
+unsupported (`baseline-eval-v0.2`, `NOT_SUPPORTED`). R2A builds and freezes
+an **independent** candidate universe: every closed, feature-ready candle in
+the approved 2022–2024 development window is a prediction opportunity —
+`trend-baseline-v0.1`/`risk-v0.1` never gate row inclusion, and
+`research/r2_dataset/collector.py` never imports or calls
+`evaluate_signal()`/`evaluate_risk()` (verified structurally and by a real
+test that breaks both and shows identical candidate rows). New independent
+model input: 23 causal market-state features
+(`R2_FEATURE_COLUMNS_V0_1`) + symbol/timeframe — `side`/`raw_score`/
+`technical_score`/`signal_strength` explicitly excluded. New first-touch
+direction label: next-bar-open reference, symmetric ±1.0 `ATR14(t)` barriers
+(`BUY`=upper first, `SELL`=lower first, `NO_TRADE`=neither within the
+complete horizon), reusing the accepted temporal-style horizon
+(`M15`/`H1`→12 bars, `H4`→30 bars). Unresolved same-bar ambiguity uses the
+accepted lower-timeframe hierarchy (`H4`→`M15`,`H1`; `H1`→`M15`) with the
+identical OHLC-consistency contract as Phase 7's own resolver, but —
+deliberately diverging from Phase 7's SL-first fallback, which would bias a
+symmetric label — an unresolved candle becomes `UNAVAILABLE_AMBIGUOUS`,
+**never a guessed direction**. Reuses only the accepted Phase 8 v0.2
+segmented snapshots (source identity re-derived from local files and
+verified against the frozen id before any row is built) with the 2023
+incident segmentation preserved exactly. Builds only 2022–2024; a row whose
+deterministic `label_expires_at` would reach 2025-01-01 is marked
+`UNAVAILABLE_BOUNDARY` before any horizon scan runs, so no 2025 candle is
+ever read to resolve a label. 2026 untouched.
+
+**Real result:** `549840` candidate opportunities (== feature-ready count in
+every symbol/timeframe/segment cell); `545937` label-available (`99.29%`),
+`3903` unavailable (`3611` ambiguous, `216` boundary, `64` truncated, `12`
+missing-entry, `0` invalid-barrier). `BUY=259532` / `SELL=267327` /
+`NO_TRADE=19078` (directional share ≈ `95.8%`, roughly balanced BUY/SELL —
+expected from a symmetric barrier). WF1 train/validation
+`181128`/`180933`; WF2 train/validation `362277`/`183444`. Dataset:
+`vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`.
+Leakage audit 30/30 PASS; a real second end-to-end build — with source-symbol
+processing order reversed — reproduced an identical dataset hash, row IDs,
+row order, class distribution, and split manifest. 2025 model performance
+UNCONSUMED; 2026 external holdout UNTOUCHED.
+
+**R2A does not train a predictive model.** Per the prompt, R2A stops at a
+reviewed, frozen dataset — **R2B remains LOCKED pending external
+schema/leakage review.** Full evidence: `research/r2_dataset/results/`,
+`docs/R2_CANDIDATE_UNIVERSE_SPEC.md`.
 
 ## Frozen contracts
 
@@ -234,9 +280,9 @@ universe. R2 is **NEXT / LOCKED pending external kickoff**, not ACTIVE.
 services/engine/alembic services/engine/research/phase8/results
 services/engine/research/baseline_diagnosis/results
 services/engine/research/ml_dataset/results
-services/engine/research/ml_model/results` is **empty** (verified as part of
-Phase 12R's leakage audit item 3/4). No new migration, no new HTTP endpoint,
-no production inference code. New file:
-`services/engine/research/constraints-ml-v0.1.txt` (exact pinned ML
-dependency versions for the Phase 12R real experiment). No unrelated
-production dependency changes.
+services/engine/research/ml_model/results
+services/engine/research/ml_economic_target/results` is **empty** (verified
+as part of R2A's leakage audit items 28/29, against the R2A starting SHA
+`715d0bc5008de9ffc1b5b7c5ac2544119203de5d`). No new migration, no new HTTP
+endpoint, no production inference code. New dependency: none (R2A uses only
+existing project dependencies).

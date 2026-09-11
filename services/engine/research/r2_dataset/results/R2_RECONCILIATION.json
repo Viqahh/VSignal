@@ -1,0 +1,411 @@
+{
+  "by_symbol_timeframe_segment": {
+    "BNBUSDT": {
+      "H1": {
+        "SEGMENT_A": {
+          "ambiguous_count": 11,
+          "boundary_unavailable_count": 0,
+          "buy_count": 5064,
+          "candidate_opportunities": 10637,
+          "feature_ready_count": 10637,
+          "invalid_barrier_count": 0,
+          "label_available_count": 10622,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 271,
+          "sell_count": 5287,
+          "source_candle_count": 10736,
+          "truncated_count": 3,
+          "unavailable_count": 15
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 7,
+          "boundary_unavailable_count": 12,
+          "buy_count": 7249,
+          "candidate_opportunities": 15461,
+          "feature_ready_count": 15461,
+          "invalid_barrier_count": 0,
+          "label_available_count": 15442,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 478,
+          "sell_count": 7715,
+          "source_candle_count": 15560,
+          "truncated_count": 0,
+          "unavailable_count": 19
+        }
+      },
+      "H4": {
+        "SEGMENT_A": {
+          "ambiguous_count": 0,
+          "boundary_unavailable_count": 0,
+          "buy_count": 1227,
+          "candidate_opportunities": 2585,
+          "feature_ready_count": 2585,
+          "invalid_barrier_count": 0,
+          "label_available_count": 2580,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 5,
+          "sell_count": 1348,
+          "source_candle_count": 2684,
+          "truncated_count": 4,
+          "unavailable_count": 5
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 1,
+          "boundary_unavailable_count": 30,
+          "buy_count": 1843,
+          "candidate_opportunities": 3791,
+          "feature_ready_count": 3791,
+          "invalid_barrier_count": 0,
+          "label_available_count": 3760,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 4,
+          "sell_count": 1913,
+          "source_candle_count": 3890,
+          "truncated_count": 0,
+          "unavailable_count": 31
+        }
+      },
+      "M15": {
+        "SEGMENT_A": {
+          "ambiguous_count": 373,
+          "boundary_unavailable_count": 0,
+          "buy_count": 20129,
+          "candidate_opportunities": 42845,
+          "feature_ready_count": 42845,
+          "invalid_barrier_count": 0,
+          "label_available_count": 42466,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 1421,
+          "sell_count": 20916,
+          "source_candle_count": 42944,
+          "truncated_count": 5,
+          "unavailable_count": 379
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 334,
+          "boundary_unavailable_count": 12,
+          "buy_count": 28892,
+          "candidate_opportunities": 62141,
+          "feature_ready_count": 62141,
+          "invalid_barrier_count": 0,
+          "label_available_count": 61795,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 2191,
+          "sell_count": 30712,
+          "source_candle_count": 62240,
+          "truncated_count": 0,
+          "unavailable_count": 346
+        }
+      }
+    },
+    "BTCUSDT": {
+      "H1": {
+        "SEGMENT_A": {
+          "ambiguous_count": 52,
+          "boundary_unavailable_count": 0,
+          "buy_count": 4894,
+          "candidate_opportunities": 10637,
+          "feature_ready_count": 10637,
+          "invalid_barrier_count": 0,
+          "label_available_count": 10573,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 650,
+          "sell_count": 5029,
+          "source_candle_count": 10736,
+          "truncated_count": 11,
+          "unavailable_count": 64
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 28,
+          "boundary_unavailable_count": 12,
+          "buy_count": 7403,
+          "candidate_opportunities": 15461,
+          "feature_ready_count": 15461,
+          "invalid_barrier_count": 0,
+          "label_available_count": 15421,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 979,
+          "sell_count": 7039,
+          "source_candle_count": 15560,
+          "truncated_count": 0,
+          "unavailable_count": 40
+        }
+      },
+      "H4": {
+        "SEGMENT_A": {
+          "ambiguous_count": 11,
+          "boundary_unavailable_count": 0,
+          "buy_count": 1234,
+          "candidate_opportunities": 2585,
+          "feature_ready_count": 2585,
+          "invalid_barrier_count": 0,
+          "label_available_count": 2570,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 3,
+          "sell_count": 1333,
+          "source_candle_count": 2684,
+          "truncated_count": 3,
+          "unavailable_count": 15
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 0,
+          "boundary_unavailable_count": 30,
+          "buy_count": 1927,
+          "candidate_opportunities": 3791,
+          "feature_ready_count": 3791,
+          "invalid_barrier_count": 0,
+          "label_available_count": 3761,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 3,
+          "sell_count": 1831,
+          "source_candle_count": 3890,
+          "truncated_count": 0,
+          "unavailable_count": 30
+        }
+      },
+      "M15": {
+        "SEGMENT_A": {
+          "ambiguous_count": 543,
+          "boundary_unavailable_count": 0,
+          "buy_count": 19875,
+          "candidate_opportunities": 42845,
+          "feature_ready_count": 42845,
+          "invalid_barrier_count": 0,
+          "label_available_count": 42300,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 2004,
+          "sell_count": 20421,
+          "source_candle_count": 42944,
+          "truncated_count": 1,
+          "unavailable_count": 545
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 644,
+          "boundary_unavailable_count": 12,
+          "buy_count": 29288,
+          "candidate_opportunities": 62141,
+          "feature_ready_count": 62141,
+          "invalid_barrier_count": 0,
+          "label_available_count": 61485,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 2567,
+          "sell_count": 29630,
+          "source_candle_count": 62240,
+          "truncated_count": 0,
+          "unavailable_count": 656
+        }
+      }
+    },
+    "ETHUSDT": {
+      "H1": {
+        "SEGMENT_A": {
+          "ambiguous_count": 56,
+          "boundary_unavailable_count": 0,
+          "buy_count": 5112,
+          "candidate_opportunities": 10637,
+          "feature_ready_count": 10637,
+          "invalid_barrier_count": 0,
+          "label_available_count": 10569,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 439,
+          "sell_count": 5018,
+          "source_candle_count": 10736,
+          "truncated_count": 11,
+          "unavailable_count": 68
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 7,
+          "boundary_unavailable_count": 12,
+          "buy_count": 7472,
+          "candidate_opportunities": 15461,
+          "feature_ready_count": 15461,
+          "invalid_barrier_count": 0,
+          "label_available_count": 15442,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 597,
+          "sell_count": 7373,
+          "source_candle_count": 15560,
+          "truncated_count": 0,
+          "unavailable_count": 19
+        }
+      },
+      "H4": {
+        "SEGMENT_A": {
+          "ambiguous_count": 3,
+          "boundary_unavailable_count": 0,
+          "buy_count": 1237,
+          "candidate_opportunities": 2585,
+          "feature_ready_count": 2585,
+          "invalid_barrier_count": 0,
+          "label_available_count": 2578,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 3,
+          "sell_count": 1338,
+          "source_candle_count": 2684,
+          "truncated_count": 3,
+          "unavailable_count": 7
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 0,
+          "boundary_unavailable_count": 30,
+          "buy_count": 1857,
+          "candidate_opportunities": 3791,
+          "feature_ready_count": 3791,
+          "invalid_barrier_count": 0,
+          "label_available_count": 3761,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 1,
+          "sell_count": 1903,
+          "source_candle_count": 3890,
+          "truncated_count": 0,
+          "unavailable_count": 30
+        }
+      },
+      "M15": {
+        "SEGMENT_A": {
+          "ambiguous_count": 488,
+          "boundary_unavailable_count": 0,
+          "buy_count": 20101,
+          "candidate_opportunities": 42845,
+          "feature_ready_count": 42845,
+          "invalid_barrier_count": 0,
+          "label_available_count": 42355,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 1486,
+          "sell_count": 20768,
+          "source_candle_count": 42944,
+          "truncated_count": 1,
+          "unavailable_count": 490
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 458,
+          "boundary_unavailable_count": 12,
+          "buy_count": 29301,
+          "candidate_opportunities": 62141,
+          "feature_ready_count": 62141,
+          "invalid_barrier_count": 0,
+          "label_available_count": 61671,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 2264,
+          "sell_count": 30106,
+          "source_candle_count": 62240,
+          "truncated_count": 0,
+          "unavailable_count": 470
+        }
+      }
+    },
+    "SOLUSDT": {
+      "H1": {
+        "SEGMENT_A": {
+          "ambiguous_count": 13,
+          "boundary_unavailable_count": 0,
+          "buy_count": 5024,
+          "candidate_opportunities": 10637,
+          "feature_ready_count": 10637,
+          "invalid_barrier_count": 0,
+          "label_available_count": 10612,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 317,
+          "sell_count": 5271,
+          "source_candle_count": 10736,
+          "truncated_count": 11,
+          "unavailable_count": 25
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 15,
+          "boundary_unavailable_count": 12,
+          "buy_count": 7504,
+          "candidate_opportunities": 15461,
+          "feature_ready_count": 15461,
+          "invalid_barrier_count": 0,
+          "label_available_count": 15434,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 414,
+          "sell_count": 7516,
+          "source_candle_count": 15560,
+          "truncated_count": 0,
+          "unavailable_count": 27
+        }
+      },
+      "H4": {
+        "SEGMENT_A": {
+          "ambiguous_count": 0,
+          "boundary_unavailable_count": 0,
+          "buy_count": 1200,
+          "candidate_opportunities": 2585,
+          "feature_ready_count": 2585,
+          "invalid_barrier_count": 0,
+          "label_available_count": 2580,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 2,
+          "sell_count": 1378,
+          "source_candle_count": 2684,
+          "truncated_count": 4,
+          "unavailable_count": 5
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 1,
+          "boundary_unavailable_count": 30,
+          "buy_count": 1905,
+          "candidate_opportunities": 3791,
+          "feature_ready_count": 3791,
+          "invalid_barrier_count": 0,
+          "label_available_count": 3760,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 0,
+          "sell_count": 1855,
+          "source_candle_count": 3890,
+          "truncated_count": 0,
+          "unavailable_count": 31
+        }
+      },
+      "M15": {
+        "SEGMENT_A": {
+          "ambiguous_count": 292,
+          "boundary_unavailable_count": 0,
+          "buy_count": 20102,
+          "candidate_opportunities": 42845,
+          "feature_ready_count": 42845,
+          "invalid_barrier_count": 0,
+          "label_available_count": 42545,
+          "missing_next_entry_count": 1,
+          "no_trade_count": 1266,
+          "sell_count": 21177,
+          "source_candle_count": 42944,
+          "truncated_count": 7,
+          "unavailable_count": 300
+        },
+        "SEGMENT_B": {
+          "ambiguous_count": 274,
+          "boundary_unavailable_count": 12,
+          "buy_count": 29692,
+          "candidate_opportunities": 62141,
+          "feature_ready_count": 62141,
+          "invalid_barrier_count": 0,
+          "label_available_count": 61855,
+          "missing_next_entry_count": 0,
+          "no_trade_count": 1713,
+          "sell_count": 30450,
+          "source_candle_count": 62240,
+          "truncated_count": 0,
+          "unavailable_count": 286
+        }
+      }
+    }
+  },
+  "totals": {
+    "ambiguous_count": 3611,
+    "boundary_unavailable_count": 216,
+    "buy_count": 259532,
+    "candidate_opportunities": 549840,
+    "feature_ready_count": 549840,
+    "invalid_barrier_count": 0,
+    "label_available_count": 545937,
+    "missing_next_entry_count": 12,
+    "no_trade_count": 19078,
+    "sell_count": 267327,
+    "source_candle_count": 552216,
+    "truncated_count": 64,
+    "unavailable_count": 3903
+  }
+}

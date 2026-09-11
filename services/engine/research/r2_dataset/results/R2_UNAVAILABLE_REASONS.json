@@ -1,0 +1,15 @@
+{
+  "ambiguous_count": 3611,
+  "boundary_unavailable_count": 216,
+  "buy_count": 259532,
+  "candidate_opportunities": 549840,
+  "feature_ready_count": 549840,
+  "invalid_barrier_count": 0,
+  "label_available_count": 545937,
+  "missing_next_entry_count": 12,
+  "no_trade_count": 19078,
+  "sell_count": 267327,
+  "source_candle_count": 552216,
+  "truncated_count": 64,
+  "unavailable_count": 3903
+}
