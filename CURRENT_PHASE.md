@@ -1,7 +1,7 @@
 # Current Phase
 
-**Phase 11 — ML Dataset Pipeline** (research data pipeline, not model
-training)
+**Phase 11 — ML Dataset Pipeline: DONE / ACCEPTED** (research data pipeline,
+no model trained). **Phase 12 is LOCKED / NEXT** — not yet started.
 
 Primary prompts:
 
@@ -9,6 +9,7 @@ Primary prompts:
 - `prompts/PHASE_8_PROTOCOL_V0_2_UNBLOCK.md`
 - `prompts/R1_BASELINE_DIAGNOSIS_PROMPT.md`
 - `prompts/PHASE_11_CLAUDE_PROMPT.md`
+- `prompts/PHASE_11_ACCEPTANCE_CLEANUP.md`
 
 Protocol / evidence: `services/engine/research/ml_dataset/` and
 `docs/ML_DATASET_SPEC.md`.
@@ -21,8 +22,11 @@ Protocol / evidence: `services/engine/research/ml_dataset/` and
   **`ABANDON_RULE_BASELINE_REDESIGN_AND_PROCEED_TO_ML_RESEARCH`**.
 - Phase 9 (LLM Explanation) — **DEFERRED**, not implemented.
 - Phase 10 (Chart Vision) — **DEFERRED**, not implemented.
-- Phase 11 — **ACTIVE**
-- Phase 12+ — **LOCKED**
+- Phase 11 — **DONE / ACCEPTED** — externally reviewed; a small
+  acceptance-cleanup pass (test-count documentation, explicit model-input
+  contract, an explicit loader helper) followed, with no dataset rebuild and
+  no evidence change.
+- Phase 12 — **LOCKED / NEXT** — not started.
 
 The roadmap order was deliberately changed: the deterministic baseline did
 not justify building explanation/vision layers before a quantitative
@@ -62,19 +66,34 @@ symbols but stayed net-negative, improving 0/4 calendar years — all
 ML research is prioritized over further rule-threshold tuning. Full evidence:
 `research/baseline_diagnosis/results/`.
 
-## Phase 11 — ML Dataset Pipeline (`ml-dataset-v0.1`)
+## Phase 11 — ML Dataset Pipeline (`ml-dataset-v0.1`) — DONE / ACCEPTED
 
 A leakage-resistant meta-labeling dataset: given an accepted
 `trend-baseline-v0.1` candidate + `risk-v0.1` plan at closed candle `t`,
 predict whether TP1 is reached before SL within the frozen horizon. Reuses
 the accepted Phase 3→4→5→7 pipeline and Phase 8's segmented snapshots;
 every TP1/TP2/TP3 outcome is taken verbatim from the accepted `BacktestTrade`
-— no second barrier resolver. 26 frozen causal feature columns (no absolute
-price level); `identity`/`features`/`label`/`audit` kept explicitly separate.
-Chronological, purged walk-forward splits (`ml-chronological-split-v0.1`); no
-preprocessing/scaler/encoder/rebalancing in Phase 11. Frozen future holdout
-(`2026-01-01T00:00:00Z .. 2026-09-01T00:00:00Z`) reserved, never accessed.
-Changes no production contract, no Phase 8/R1 evidence.
+— no second barrier resolver. `identity`/`features`/`label`/`audit` kept
+explicitly separate. Chronological, purged walk-forward splits
+(`ml-chronological-split-v0.1`); no preprocessing/scaler/encoder/rebalancing
+in Phase 11. Frozen future holdout (`2026-01-01T00:00:00Z ..
+2026-09-01T00:00:00Z`) reserved, never accessed. Changes no production
+contract, no Phase 8/R1 evidence.
+
+**Frozen Phase 12 model-input contract** (clarified during acceptance
+cleanup, D57): the model input is **both**
+- **A.** the 26 numeric/boolean causal columns in `row.features`
+  (`MODEL_FEATURE_COLUMNS_V0_1`, no absolute price level), and
+- **B.** the 3 categorical context fields in `row.identity` — `symbol`,
+  `timeframe`, `side` — known at decision time and a valid model input even
+  though they live outside `features`.
+
+No future/audit/label field may enter either component. Categorical
+encoding is a Phase 12 concern, fit on **TRAIN data only**; Phase 11 performs
+no encoding. `load_labeled_model_rows(...)` (alongside the original
+`load_labeled_feature_rows`) returns `(numeric_features, categorical_context,
+label, row)` explicitly, so Phase 12 cannot accidentally drop the
+categorical fields.
 
 See `docs/ML_DATASET_SPEC.md`, `docs/ML_MODEL_DEVELOPMENT_PROTOCOL.md` (Phase
 12 pre-registration, nothing executed), and
@@ -82,18 +101,19 @@ See `docs/ML_DATASET_SPEC.md`, `docs/ML_MODEL_DEVELOPMENT_PROTOCOL.md` (Phase
 real-build evidence.
 
 **Real build (42/42 reconciliation checks OK, leakage audit 17/17 PASS,
-2026 holdout accessed: NO):** `186158` candidate rows; `186075` labeled
-(`83` unavailable — exact match to Phase 8); positive (TP1 WIN) `22165` /
-negative `163910` (positive rate ≈ `0.119`, a meaningfully imbalanced
-target — not model accuracy). WF1 train/validation `49652`/`47318`
-(purged `75`/`38`); WF2 `97045`/`45566` (purged `38`/`58`); internal
-refit/test `142649`/`43343` (purged `58`/`25`) — purged rows stay in the
-master dataset. Dataset:
+2026 holdout accessed: NO), unchanged by the acceptance cleanup:** `186158`
+candidate rows; `186075` labeled (`83` unavailable — exact match to Phase 8);
+positive (TP1 WIN) `22165` / negative `163910` (positive rate ≈ `0.119`, a
+meaningfully imbalanced target — not model accuracy). WF1 train/validation
+`49652`/`47318` (purged `75`/`38`); WF2 `97045`/`45566` (purged `38`/`58`);
+internal refit/test `142649`/`43343` (purged `58`/`25`) — purged rows stay in
+the master dataset. Dataset (unchanged):
 `vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78`.
 
 ## Frozen contracts
 
-`git diff 0fb40e4c14ad156c9e27caa885deed12b1dab005 --` is **empty** under
-`app/`, `alembic/`, `research/phase8/results/`, and
-`research/baseline_diagnosis/results/`. No new migration, no new dependency,
-no HTTP endpoint.
+`git diff a8d8a240ca6a5fc205aeaf86a3dd2b182a081e68 -- services/engine/app
+services/engine/alembic services/engine/research/phase8/results
+services/engine/research/baseline_diagnosis/results
+services/engine/research/ml_dataset/results` is **empty**. No new migration,
+no new dependency, no HTTP endpoint.

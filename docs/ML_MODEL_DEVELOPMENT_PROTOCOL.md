@@ -4,6 +4,29 @@ This is a **declaration, not an implementation**. No model is trained under
 this document — it freezes the Phase 12 plan now, before any model result
 can bias it.
 
+## Model input
+
+The frozen model input is **both** of the following, never just one (see
+`docs/ML_DATASET_SPEC.md` § Phase 12 model-input contract):
+
+```text
+A. 26 numeric/boolean causal feature fields from MODEL_FEATURE_COLUMNS_V0_1
+   (row.features)
++
+B. 3 categorical causal context fields: symbol, timeframe, side
+   (row.identity)
+```
+
+Both are known at prediction time and both are valid inputs — the
+categorical fields are **not** to be discarded merely because they live in
+`row.identity` instead of `row.features`. No future/audit/label field may
+enter either component. Categorical encoding (one-hot or otherwise) is a
+Phase 12 concern and must be **fit on TRAIN data only**; Phase 11 performs
+no encoding of any kind. Use
+`research.ml_dataset.loader.load_labeled_model_rows(...)` to load
+`(numeric_features, categorical_context, label, row)` explicitly rather than
+selecting `row.features` alone.
+
 ## Models
 
 - **First model:** Logistic Regression (simple benchmark).

@@ -11,7 +11,7 @@ migrations `0001`/`0002` are all frozen).
   (`protocol.py` [v0.1], `protocol_v0_2.py` [v0.2], `dataset_io.py`, `acquire.py`,
   `acquire_v0_2.py`, `benchmark.py`, `analysis.py`, `leakage.py`, `evaluate.py`,
   `evaluate_v0_2.py`, `report.py`).
-- Tests: `services/engine/tests/phase8/` (67 deterministic tests; no live HTTP).
+- Tests: `services/engine/tests/phase8/` (69 deterministic tests; no live HTTP).
 - Committed evidence:
   - v0.1 (BLOCKED): `research/phase8/results/DATASET_ACQUISITION_BLOCKED.md`
   - v0.2: `research/phase8/results/baseline-eval-v0.2/`

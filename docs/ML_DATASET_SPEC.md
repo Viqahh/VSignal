@@ -44,11 +44,8 @@ R, or any Phase 8/R1 diagnostic derived from future outcomes.
 
 ## Frozen model feature schema — `ml-features-v0.1`
 
-Categorical context (known at decision time, not one-hot-encoded here):
-`symbol`, `timeframe`, `side`.
-
 `MODEL_FEATURE_COLUMNS_V0_1` (exactly these 26, causal/relative only — no
-absolute price level):
+absolute price level), stored in `row.features`:
 
 ```text
 close_vs_ema20, close_vs_ema50, close_vs_ema100, ema20_slope, ema50_slope,
@@ -59,12 +56,43 @@ volume_change_1, volume_zscore20, return_1, return_3, return_12,
 return_24h_equivalent, raw_score, technical_score, signal_strength
 ```
 
+**Categorical context** — `symbol`, `timeframe`, `side` — is known at
+decision time and lives in `row.identity`, not `row.features`. It is not
+one-hot-encoded in Phase 11 (Phase 12 preprocessing fits encoders on
+training data only).
+
+## Phase 12 model-input contract
+
+The frozen model input for Phase 12 consists of **both** components, never
+just one:
+
+```text
+A. 26 numeric/boolean causal feature fields from MODEL_FEATURE_COLUMNS_V0_1
+   (row.features)
++
+B. 3 categorical causal context fields: symbol, timeframe, side
+   (row.identity)
+```
+
+- Only the 26 fields in (A) live in `row.features`.
+- The 3 fields in (B) live in `row.identity` — they are **not** to be
+  discarded merely because they live outside `features`; both (A) and (B)
+  are valid, causal model inputs known at prediction time.
+- No future/audit/label field may enter either component.
+- Categorical encoders (B) are fit on **TRAIN data only**, in Phase 12 —
+  Phase 11 itself performs no encoding of any kind.
+- `research.ml_dataset.loader.load_labeled_model_rows(...)` returns
+  `(numeric_features, categorical_context, label, row)` explicitly, so a
+  Phase 12 consumer cannot accidentally select only `row.features` and
+  silently drop `symbol`/`timeframe`/`side`.
+
 ## Row shape
 
 Every row keeps `identity` / `features` / `label` / `audit` explicitly
 separate, so a loader cannot accidentally flatten future/audit fields into
-`X`. Only `row.features` may become `X`; only `row.label_tp1_success` may
-become the initial `y`. `row_id = vsignal-ml-row-v1:<sha256 of
+the model input. Only `row.features` (A) and `row.identity`'s
+`symbol`/`timeframe`/`side` (B) may become `X`; only `row.label_tp1_success`
+may become the initial `y`. `row_id = vsignal-ml-row-v1:<sha256 of
 symbol/timeframe/side/analysis_open_time/feature_version/strategy_version/
 risk_version>`.
 

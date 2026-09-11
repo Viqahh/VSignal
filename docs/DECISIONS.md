@@ -911,3 +911,52 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   R1's accepted recommendation to proceed to ML research.
 - **Status:** ACCEPTED (protocol + code + real dataset build completed)
 - **Date:** 2026-09-11
+
+### D57 — Phase 11 acceptance cleanup: model-input contract + test-count fix
+- **Decision:** following Phase 11's external leakage/schema review
+  acceptance, apply two documentation/contract cleanups, with **no** Phase 11
+  dataset rebuild and **no** evidence change:
+  1. **Test-count correction.** The PostgreSQL CI total was stale (`944`);
+     the actual GitHub Actions result for `a8d8a240...` is `946`. The two
+     post-acceptance leakage-audit regression tests
+     (`tests/phase8/test_leakage_frozen_audit.py`, added alongside D54) were
+     always collected and counted by pytest, but the Phase 8 subtotal used
+     in the documentation's manual arithmetic had omitted them (`67` instead
+     of `69`); `docs/TESTING_STRATEGY.md`, `docs/ROADMAP.md`, and
+     `docs/BASELINE_EVALUATION.md` corrected
+     (`460+127+174+69+54+62=946` for `a8d8a240...` itself). This very
+     cleanup then adds 6 more tests (item 4 below), so the documentation
+     reflects the resulting current total:
+     `460+127+174+69+54+68=952` with PostgreSQL; locally
+     `863 passed + 89 skipped` without one.
+  2. **Explicit Phase 12 model-input contract.** The frozen model input is
+     **both** the 26 `MODEL_FEATURE_COLUMNS_V0_1` numeric/boolean fields in
+     `row.features` **and** the 3 categorical context fields
+     (`symbol`/`timeframe`/`side`) in `row.identity` — the latter are known
+     at prediction time and are a valid model input despite living outside
+     `features`; they must not be discarded. Categorical encoding remains a
+     Phase 12 concern, fit on **TRAIN data only**; Phase 11 performs no
+     encoding. Clarified in `docs/ML_DATASET_SPEC.md` and
+     `docs/ML_MODEL_DEVELOPMENT_PROTOCOL.md`.
+  3. **Unambiguous loader contract.** Added
+     `research.ml_dataset.loader.load_labeled_model_rows(...)` (alongside the
+     existing `load_labeled_feature_rows`), returning an explicit
+     `ModelInputRow(numeric_features, categorical_context, label, row)` so a
+     Phase 12 consumer cannot accidentally select only `row.features` and
+     silently drop `symbol`/`timeframe`/`side`. Also added
+     `categorical_context_of(row)`. Both reuse the existing fold-eligibility
+     (`_eligible`) and holdout-rejection logic unchanged.
+  4. **Tests.** 6 new tests (`tests/ml_dataset/test_loader.py`,
+     `test_dataset_version.py`) proving: categorical context is exactly
+     `{symbol, timeframe, side}`; the full model-input contract never
+     contains a future/audit/label field; fold eligibility via the new
+     loader matches `SPLIT_MANIFEST.json`'s own counts; the new loader still
+     rejects a holdout row; and the **committed** dataset hash
+     (`vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78`)
+     is read from the existing manifest file and asserted unchanged (no
+     rebuild).
+- **Reason:** Phase 11 Acceptance Cleanup prompt; external review found the
+  documentation stale and the model-input contract implicit enough that a
+  Phase 12 implementation could accidentally drop the categorical fields.
+- **Status:** ACCEPTED
+- **Date:** 2026-09-11

@@ -1,10 +1,19 @@
 """Simple deterministic local loader (§36). No pandas dependency.
 
 ``load_ml_rows`` yields the full row (identity/features/label/audit intact —
-never flattened). ``load_labeled_feature_rows`` is the only function that may
-hand back a bare ``(X, y)``-shaped pair, and it does so by selecting
-*exactly* the frozen feature schema rather than "every column except the
-label" — the explicit anti-leakage discipline §25 requires.
+never flattened). Two functions may hand back a bare model-input shape, and
+both do so by selecting *exactly* the frozen schema rather than "every column
+except the label" — the explicit anti-leakage discipline §25 requires:
+
+- ``load_labeled_feature_rows`` — numeric/boolean features only
+  (``MODEL_FEATURE_COLUMNS_V0_1``), for callers that intentionally want the
+  26-column matrix alone.
+- ``load_labeled_model_rows`` — the **full frozen Phase 12 model-input
+  contract**: the 26 numeric/boolean features *and* the 3 categorical
+  context fields (``symbol``/``timeframe``/``side``) kept in a separate
+  dict, so a caller cannot accidentally select only ``row.features`` and
+  silently drop the categorical context. Categorical encoding itself is a
+  Phase 12 concern, fit on TRAIN data only — this loader never encodes.
 """
 
 from __future__ import annotations
@@ -12,8 +21,10 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from .protocol import (
+    CATEGORICAL_CONTEXT_FIELDS,
     INTERNAL_FINAL,
     ML_FEATURE_SCHEMA_VERSION,
     WALK_FORWARD_FOLDS,
@@ -82,8 +93,52 @@ def load_labeled_feature_rows(
 ) -> Iterator[tuple[dict, int, MLDatasetRow]]:
     """Yield ``(features, label, row)`` for every row eligible inside
     ``fold_spec`` (chronologically in-window, labeled, and not purged by the
-    conservative ``expires_at`` boundary rule)."""
+    conservative ``expires_at`` boundary rule).
+
+    ``features`` is exactly the 26-column ``MODEL_FEATURE_COLUMNS_V0_1``
+    matrix — it intentionally does **not** include the categorical context
+    (``symbol``/``timeframe``/``side``). Use ``load_labeled_model_rows``
+    when the caller needs the full frozen Phase 12 model-input contract.
+    """
     window_start, window_end = _resolve_fold_window(fold_spec)
     for row in load_ml_rows(path, schema_manifest=schema_manifest):
         if _eligible(row, window_start, window_end) is True:
             yield dict(row.features), row.label_tp1_success, row
+
+
+class ModelInputRow(NamedTuple):
+    """The full frozen Phase 12 model-input contract for one eligible row."""
+
+    numeric_features: dict
+    categorical_context: dict
+    label: int
+    row: MLDatasetRow
+
+
+def categorical_context_of(row: MLDatasetRow) -> dict:
+    """Exactly ``{"symbol", "timeframe", "side"}`` — the causal categorical
+    context known at prediction time. Never an audit/future field."""
+    return {name: getattr(row, name) for name in CATEGORICAL_CONTEXT_FIELDS}
+
+
+def load_labeled_model_rows(
+    path: Path, fold_spec: FoldSpec, *, schema_manifest: dict | None = None
+) -> Iterator[ModelInputRow]:
+    """Yield the full frozen Phase 12 model-input contract for every row
+    eligible inside ``fold_spec``: the 26 numeric/boolean causal features
+    (``MODEL_FEATURE_COLUMNS_V0_1``) **and** the 3 categorical context
+    fields (``symbol``/``timeframe``/``side``), kept in two separate dicts
+    so a caller cannot accidentally select only the numeric features and
+    silently drop the categorical context. No future/audit/label field is
+    ever present in either component. Categorical encoding is a Phase 12
+    concern, fit on TRAIN data only — never performed here.
+    """
+    window_start, window_end = _resolve_fold_window(fold_spec)
+    for row in load_ml_rows(path, schema_manifest=schema_manifest):
+        if _eligible(row, window_start, window_end) is True:
+            yield ModelInputRow(
+                numeric_features=dict(row.features),
+                categorical_context=categorical_context_of(row),
+                label=row.label_tp1_success,
+                row=row,
+            )

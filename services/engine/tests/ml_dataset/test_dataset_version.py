@@ -4,10 +4,30 @@ dict order changed -> identical dataset."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from research.ml_dataset.collector import collect
 from research.ml_dataset.serialize import canonical_bytes, dataset_version
 from research.phase8 import protocol_v0_2 as V2
 from tests.baseline_diagnosis.conftest import write_v0_2_dataset
+
+_COMMITTED_DATASET_VERSION = (
+    "vsignal-ml-dataset-v1:"
+    "2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78"
+)
+_MANIFEST_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "research" / "ml_dataset" / "results" / "ML_DATASET_MANIFEST.json"
+)
+
+
+def test_committed_dataset_hash_is_unchanged():
+    """This is an acceptance-cleanup task: no Phase 11 artifact is rebuilt or
+    regenerated, so the committed, accepted dataset hash must be exactly the
+    one external review already reviewed."""
+    manifest = json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert manifest["dataset_version"] == _COMMITTED_DATASET_VERSION
 
 
 def test_rebuild_from_same_snapshots_is_byte_identical(tmp_path, monkeypatch):
