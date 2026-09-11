@@ -2,8 +2,15 @@
 
 Walk-forward (WF1/WF2) regression development over the accepted Phase 11
 dataset (`vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78`,
-unchanged). Trains on WF1/WF2 development folds only; the 2025
-`INTERNAL_TEST` and the 2026 external holdout were **not accessed**.
+unchanged). Trains on WF1/WF2 development folds only. **2025 model
+performance: UNCONSUMED** — no 2025 target statistics, model predictions,
+regression/classification metrics, economic metrics, threshold/filter-policy
+selection, or model selection were computed or used; the frozen Phase 11
+dataset file may be parsed only for integrity / fold filtering. **2026
+external holdout: UNTOUCHED.**
+
+**Status: DONE / ACCEPTED.** Externally reviewed and accepted as a valid
+negative research result (`NOT_SUPPORTED_FOR_INTERNAL_TEST`).
 
 ## Relationship to Phase 12A
 
@@ -48,12 +55,17 @@ overall/by-fold/by-symbol/by-timeframe/by-side breakdown:
 
 Mean BASE net R when the old Phase 12A binary label = 1 (TP1 hit): `≈ 1.651`;
 when = 0: `≈ -0.538`. Only `0.32%` of old-positive rows have BASE net R ≤ 0
-(TP1 hitting but the trade still losing after costs is rare), while
-`25.4%` of old-negative rows still have BASE net R > 0 (TP1 missing does not
-always mean a losing trade — TP2/TP3/partial paths and stop slippage can
-still net positive). The two targets are correlated but not interchangeable;
-this motivated testing the economic target directly, and is diagnostic
-only — it did not change the (already-frozen) target.
+(TP1 hitting but the trade still losing after costs is rare), while `25.4%`
+of old-negative rows still have BASE net R > 0. Broken out by accepted TP1
+resolution, that is explained entirely by `EXPIRED` outcomes: positive-net-R
+rate ≈ `99.68%` for `WIN`, `0%` for `LOSS`, and ≈ `39.58%` for `EXPIRED`
+(`80653` rows). In other words, a substantial share of TP1-negative rows are
+still BASE-net-positive because `EXPIRED` outcomes can finish with positive
+net R even though TP1 was not hit; `LOSS` outcomes show no positive-net-R
+rows at all in the accepted development sample. The two targets are
+correlated but not interchangeable; this motivated testing the economic
+target directly, and is diagnostic only — it did not change the
+(already-frozen) target.
 Full detail: `research/ml_economic_target/results/TARGET_ALIGNMENT_DIAGNOSIS.json`.
 
 ## Ridge Regression development
@@ -79,11 +91,21 @@ Full detail: `research/ml_economic_target/results/TARGET_ALIGNMENT_DIAGNOSIS.jso
 
 ## Naive mean comparator
 
-Constant prediction = TRAIN-fold mean BASE net R: MAE ≈ `0.845` (WF1) /
-`0.822` (WF2). Both winning configs beat the naive comparator's MAE in both
-folds, and both have positive Spearman rank correlation with realized net R
-in both folds — real, if modest, ranking signal (stronger for XGBoost:
-mean Spearman ≈ `0.209` vs Ridge's `0.166`).
+Constant prediction = TRAIN-fold mean BASE net R: MAE = `0.8453` (WF1) /
+`0.8225` (WF2). The two winning configs do **not** both beat the naive
+comparator's MAE in both folds:
+
+- **Ridge (`RIDGE_A_0_1`):** MAE `0.8339` (WF1) / `0.8236` (WF2) — beats
+  naive in WF1 (`0.8339 < 0.8453`), but is **slightly worse** than naive in
+  WF2 (`0.8236 > 0.8225`).
+- **XGBoost Regression (`XGBR_D3_LR005`):** MAE `0.8025` (WF1) / `0.8217`
+  (WF2) — beats naive in **both** folds.
+
+Both winning configs have positive Spearman rank correlation with realized
+net R in both folds — real, if modest, ranking signal (stronger for
+XGBoost: mean Spearman ≈ `0.209` vs Ridge's `0.166`). It is this positive
+Spearman correlation, not a clean win against the naive MAE comparator in
+every fold, that is the evidence for real (if insufficient) ranking signal.
 
 ## Retention-policy (filter) economics — preregistered winners only
 
@@ -128,7 +150,7 @@ net R. Criteria B/C/D (positive BASE net expectancy, BASE net PF > 1,
 positive STRESS_MEDIUM net expectancy, all in both folds): fail — the
 retained subset's BASE net expectancy and profit factor stay negative/below
 1 in both WF1 and WF2. Criterion F (no leakage-critical FAIL): pass — see
-the 29-item leakage audit.
+the leakage audit (28 PASS, 1 `NOT_APPLICABLE`, 0 FAIL, 0 critical FAIL).
 
 ## Reproducibility and leakage audit
 
@@ -137,23 +159,35 @@ A real, independent second end-to-end development run reproduced identical
 for both winners, an identical preferred family/config/policy, identical
 selected validation row ids, identical TRAIN-derived cutoffs, and
 regression metrics equal within `1e-9` (`all_ok=True`). The 29-item leakage
-audit is 29/29 PASS (1 `NOT_APPLICABLE`: no-calibration, since regression
-targets have no probability-calibration step) — no critical FAIL, including
-an empty `git diff` against the starting reviewed HEAD
+audit result is:
+
+- 28 PASS
+- 1 `NOT_APPLICABLE` (probability calibration does not apply to regression)
+- 0 FAIL
+- 0 critical FAIL
+
+— including an empty `git diff` against the starting reviewed HEAD
 (`98da38317bac1147b4c8da206c2a024b9001b52f`) for `app/`, `alembic/`, and all
 four prior accepted evidence directories (including Phase 12A's own
 `research/ml_model/results/`).
 
 ## 2025 / 2026 access
 
-**2025 model-performance data: UNCONSUMED.** No `INTERNAL_REFIT` or
-`INTERNAL_TEST` fold spec was ever loaded; every row reaching the target,
-model, or evaluation layer is guarded by `reject_non_development_timestamp`
-(`< 2025-01-01T00:00:00Z`); the target-distribution and alignment-diagnosis
-reports are built only from `WF2_TRAIN ∪ WF2_VALIDATION`
-(`[2022-01-01, 2025-01-01)`), never from any 2025 row.
+**2025 MODEL PERFORMANCE = UNCONSUMED.** No 2025 target statistics, model
+predictions, regression/classification metrics, economic metrics,
+threshold/filter-policy selection, or model selection were computed or
+used. No `INTERNAL_REFIT` or `INTERNAL_TEST` fold spec was ever loaded;
+every row reaching the target, model, or evaluation layer is guarded by
+`reject_non_development_timestamp` (`< 2025-01-01T00:00:00Z`); the
+target-distribution and alignment-diagnosis reports are built only from
+`WF2_TRAIN ∪ WF2_VALIDATION` (`[2022-01-01, 2025-01-01)`), never from any
+2025 row. The frozen Phase 11 dataset file may be, and is, parsed for
+integrity / fold filtering (the loader reads the full file and applies
+purged walk-forward fold membership before any 2025 row would ever reach
+this package's target/model/evaluation layer) — that parsing is not a
+model-performance access and is explicitly permitted.
 
-**2026 external holdout: UNTOUCHED.** Phase 11's own
+**2026 EXTERNAL HOLDOUT = UNTOUCHED.** Phase 11's own
 `reject_holdout_timestamp` guard remains active inside the shared loader.
 
 ## Conclusion and stop rule
@@ -165,7 +199,18 @@ and no additional target/model/grid is added "to see what happens". Two
 independently-motivated objectives (binary TP1-success, and now realized
 BASE net R) both produced real but insufficient ranking signal and stayed
 net-negative after costs on the same 2022–2024 development data — a
-consistent, cross-checked negative result, returned here for external
-review.
+consistent, cross-checked negative result.
+
+**Status: DONE / ACCEPTED.** Externally reviewed and accepted as a valid
+`NOT_SUPPORTED_FOR_INTERNAL_TEST` result. Phase 12B remains **LOCKED / DO
+NOT RUN**.
+
+**Next research direction (not yet defined or implemented): R2 — Candidate
+Universe Redesign**, **NEXT / LOCKED pending external kickoff**, not
+ACTIVE — move beyond meta-labeling/filtering of `trend-baseline-v0.1`
+candidates and design an independent full-market prediction candidate
+universe. Label, horizon, model family, direction encoding, class
+construction, sampling, target, and dataset-version choices are not decided
+here and belong to a separate, externally reviewed R2 prompt.
 
 Full evidence: `services/engine/research/ml_economic_target/results/`.

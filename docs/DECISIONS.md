@@ -1071,7 +1071,8 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   B: Phase 12A's accepted preferred classifier result, read directly from
   its committed `MODEL_FAMILY_SELECTION.json` — descriptive only, never used
   to alter the Phase 12R grid. A 29-item leakage audit (all items
-  leakage-critical except the not-applicable no-calibration item), including
+  leakage-critical except the `NOT_APPLICABLE` no-calibration item: 28 PASS,
+  1 `NOT_APPLICABLE`, 0 FAIL, 0 critical FAIL), including
   an empty `git diff` against the Phase 12A starting SHA
   (`98da38317bac1147b4c8da206c2a024b9001b52f`) for `app/`, `alembic/`, and
   all four prior accepted evidence directories (now including Phase 12A's
@@ -1099,8 +1100,17 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   folds. Development gate: A/E/F PASS, B/C/D FAIL →
   **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** — a second, consistent valid
   negative research outcome under a different training objective, not an
-  implementation failure. Leakage audit 29/29 PASS (1 not-applicable). 2025
-  `INTERNAL_TEST` and the 2026 holdout were not accessed; per the Phase 12R
+  implementation failure. Both winning configs do not uniformly beat the
+  naive TRAIN-mean MAE comparator: XGBoost Regression beats it in both
+  folds, but Ridge beats it only in WF1 and is slightly worse than naive in
+  WF2 — the evidence for real ranking signal is the positive Spearman
+  correlation in both folds, not a clean naive-MAE win in every fold.
+  Leakage audit: 28 PASS, 1 `NOT_APPLICABLE`, 0 FAIL, 0 critical FAIL. 2025
+  model performance: `UNCONSUMED` (no 2025 target statistics, model
+  predictions, regression/classification metrics, economic metrics,
+  threshold/filter-policy selection, or model selection computed or used;
+  the frozen Phase 11 dataset file may be parsed only for integrity / fold
+  filtering); 2026 external holdout: `UNTOUCHED`. Per the Phase 12R
   prompt's own stop rule (§24), Phase 12R stops here rather than reading
   2025 "to see what happens" after a negative gate, and does not begin
   Phase 12B.
@@ -1111,7 +1121,42 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   quantity directly, on the same frozen development data, isolates that
   variable while changing nothing else (same features, same folds, same
   cost model, same 2025/2026 guards).
-- **Status:** REVIEW_PENDING (protocol + code + real development run
-  completed with disposition `NOT_SUPPORTED_FOR_INTERNAL_TEST`; Phase 12B
-  remains locked pending external review)
+- **Status:** DONE / ACCEPTED (protocol + code + real development run
+  completed with disposition `NOT_SUPPORTED_FOR_INTERNAL_TEST`; externally
+  reviewed and accepted; Phase 12B remains `LOCKED / DO NOT RUN`)
+- **Date:** 2026-09-11
+
+### D60 — Phase 12R acceptance cleanup: documentation corrections, R2 next-step recorded
+
+- **Decision:** following external review, correct three Phase 12R
+  documentation wording issues that do not change the accepted evidence,
+  model selection, development gate, or disposition — (A) the naive
+  MAE-comparator claim overstated both winners as beating naive in both
+  folds (Ridge is slightly worse than naive in WF2); (B) "2025/2026 not
+  accessed" was too broad, since the frozen Phase 11 dataset file may be,
+  and is, parsed for integrity/fold filtering — replaced with `2025 MODEL
+  PERFORMANCE = UNCONSUMED` (no 2025 target statistics/predictions/metrics/
+  selection computed or used) + `2026 EXTERNAL HOLDOUT = UNTOUCHED`; (C) an
+  unsupported "TP2/TP3/partial paths and stop slippage" explanation for
+  old-negative-but-net-positive rows was replaced with the accepted
+  evidence: positive-net-R rate ≈ `99.68%` for `WIN`, `0%` for `LOSS`, ≈
+  `39.58%` for `EXPIRED` — the effect is fully explained by `EXPIRED`
+  outcomes. Leakage-audit wording corrected from "29/29 PASS" to "28 PASS,
+  1 `NOT_APPLICABLE`, 0 FAIL, 0 critical FAIL" throughout. Phase 12R marked
+  `DONE / ACCEPTED`; Phase 12B remains `LOCKED / DO NOT RUN`. The external
+  review's next research direction is recorded as a pointer only — **R2 —
+  Candidate Universe Redesign**, **NEXT / LOCKED pending external
+  kickoff**, not `ACTIVE` — without defining or implementing any R2
+  protocol detail (label/horizon/model-family/direction-encoding/
+  class-construction/sampling/target/dataset-version remain undecided,
+  reserved for a separate externally reviewed R2 prompt).
+- **Scope:** documentation only. No Phase 12R accepted result artifact
+  under `services/engine/research/ml_economic_target/results/` was
+  modified (verified byte-identical by SHA-256 before/after); no research
+  selection/model code changed; the Phase 12R real experiment was not
+  rerun; 2025 model performance was not computed or used; 2026 was not
+  accessed; Phase 12B was not begun; R2 was not begun.
+- **Reason:** Phase 12R Acceptance Cleanup prompt; external review found
+  the three wording issues during its review of D59's evidence.
+- **Status:** ACCEPTED (documentation-only cleanup commit)
 - **Date:** 2026-09-11

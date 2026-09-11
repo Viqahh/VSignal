@@ -1,11 +1,13 @@
 # Current Phase
 
-**Phase 12R — Cost-Aware Economic Target: REVIEW_PENDING** (walk-forward
+**Phase 12R — Cost-Aware Economic Target: DONE / ACCEPTED** (walk-forward
 regression development on WF1/WF2 only, target = realized TP1 BASE net R;
-no 2025/2026 access; no production inference). Phase 12A is externally
-reviewed and **accepted** as a valid negative result
-(`NOT_SUPPORTED_FOR_INTERNAL_TEST`). **Phase 12B is LOCKED pending external
-review of Phase 12R.**
+2025 model performance UNCONSUMED, 2026 external holdout UNTOUCHED; no
+production inference). Phase 12A and Phase 12R are both externally reviewed
+and **accepted** as valid negative results
+(`NOT_SUPPORTED_FOR_INTERNAL_TEST`). **Phase 12B is LOCKED / DO NOT RUN.**
+**Next research direction: R2 — Candidate Universe Redesign — is NEXT /
+LOCKED pending external kickoff** (not yet defined or implemented).
 
 Primary prompts:
 
@@ -16,6 +18,7 @@ Primary prompts:
 - `prompts/PHASE_11_ACCEPTANCE_CLEANUP.md`
 - `prompts/PHASE_12A_CLAUDE_PROMPT.md`
 - `prompts/PHASE_12R_CLAUDE_PROMPT.md`
+- `prompts/PHASE_12R_ACCEPTANCE_CLEANUP.md`
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted); the newer
@@ -36,15 +39,27 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   evidence change.
 - Phase 12A — **DONE / ACCEPTED** — externally reviewed and accepted as a
   valid negative result: **`NOT_SUPPORTED_FOR_INTERNAL_TEST`**.
-- Phase 12R — **REVIEW_PENDING** — a separately-versioned target/objective
-  redesign (train directly on realized TP1 BASE net R instead of the
-  binary TP1-success label); real development completed with disposition
-  **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (a valid negative result).
-- Phase 12B — **LOCKED pending external review** — the one-shot 2025
-  `INTERNAL_TEST` has **not** been read.
+- Phase 12R — **DONE / ACCEPTED** — externally reviewed and accepted as a
+  valid negative result: **`NOT_SUPPORTED_FOR_INTERNAL_TEST`**. A
+  separately-versioned target/objective redesign (train directly on
+  realized TP1 BASE net R instead of the binary TP1-success label), not an
+  independent validation of Phase 12A.
+- Phase 12B — **LOCKED / DO NOT RUN** — the one-shot 2025 `INTERNAL_TEST`
+  has **not** been read.
+- R2 — Candidate Universe Redesign — **NEXT / LOCKED pending external
+  kickoff**. Direction only (move beyond meta-labeling/filtering of
+  `trend-baseline-v0.1` candidates and design an independent full-market
+  prediction candidate universe); label/horizon/model-family/direction-
+  encoding/class-construction/sampling/target/dataset-version decisions are
+  **not** made here and belong to a separate, externally reviewed R2
+  prompt. R2 is **not** ACTIVE.
 - Phase 13+ — **LOCKED / FUTURE**.
-- `2025 INTERNAL_TEST` = **LOCKED / UNCONSUMED**.
-- `2026 EXTERNAL HOLDOUT` = **LOCKED / UNTOUCHED**.
+- `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,
+  model predictions, regression/classification metrics, economic metrics,
+  threshold/filter-policy selection, or model selection have been computed
+  or used. The frozen Phase 11 dataset file may be parsed only for
+  integrity / fold filtering.
+- `2026 EXTERNAL HOLDOUT` = **UNTOUCHED**.
 
 The roadmap order was deliberately changed: the deterministic baseline did
 not justify building explanation/vision layers before a quantitative
@@ -128,7 +143,7 @@ internal refit/test `142649`/`43343` (purged `58`/`25`) — purged rows stay in
 the master dataset. Dataset (unchanged):
 `vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78`.
 
-## Phase 12A — Predictive Model Development (`ml-model-development-v0.1`) — REVIEW_PENDING
+## Phase 12A — Predictive Model Development (`ml-model-development-v0.1`) — DONE / ACCEPTED
 
 Walk-forward (WF1/WF2) selection over the frozen 26 `MODEL_FEATURE_COLUMNS_V0_1`
 + 3 categorical context fields, reusing `load_labeled_model_rows(...)`
@@ -150,7 +165,10 @@ baseline −0.362; WF2 −0.131 vs baseline −0.253) but stays net-negative.
 Development gate: A✓ E✓ F✓, **B✗ C✗ D✗** →
 **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** — a valid negative research outcome.
 Leakage audit 23/23 PASS; a real second end-to-end run reproduced identical
-selected configs/threshold/row-ids (`all_ok=True`). 2025/2026 not accessed.
+selected configs/threshold/row-ids (`all_ok=True`). 2025 model performance
+UNCONSUMED (no 2025 target/prediction/metric/economic/selection computed or
+used; the frozen dataset file may be parsed only for integrity / fold
+filtering); 2026 external holdout UNTOUCHED.
 
 Per the Phase 11 preregistration, Phase 12A stops here — the 2025
 `INTERNAL_TEST` is not read "to see what happens". Full evidence:
@@ -158,7 +176,7 @@ Per the Phase 11 preregistration, Phase 12A stops here — the 2025
 
 **Externally reviewed and accepted** as a valid negative classifier study.
 
-## Phase 12R — Cost-Aware Economic Target (`ml-economic-target-v0.1`) — REVIEW_PENDING
+## Phase 12R — Cost-Aware Economic Target (`ml-economic-target-v0.1`) — DONE / ACCEPTED
 
 A separately-versioned target/objective redesign, not an independent
 validation: reuses the same accepted `ml-dataset-v0.1` 2022–2024 development
@@ -187,15 +205,28 @@ profit factor < 1 in both folds. Development gate: A✓ E✓ F✓, **B✗ C✗ D
 matching Phase 12A's conclusion under a different objective (the model has
 real, positive rank correlation with realized net R — Spearman ≈ 0.19/0.15
 in WF1/WF2 — but that ranking signal is not strong enough to produce a
-profitable retained subset after costs). Leakage audit
-29/29 PASS; a real second end-to-end run reproduced identical frozen
-selections (`all_ok=True`). 2025/2026 not accessed.
+profitable retained subset after costs). Leakage audit: 28 PASS, 1
+`NOT_APPLICABLE` (probability calibration does not apply to regression), 0
+FAIL, 0 critical FAIL; a real second end-to-end run reproduced identical
+frozen selections (`all_ok=True`). 2025 model performance UNCONSUMED (no
+2025 target statistics, model predictions, regression/classification
+metrics, economic metrics, threshold/filter-policy selection, or model
+selection were computed or used; the frozen Phase 11 dataset file may be
+parsed only for integrity / fold filtering); 2026 external holdout
+UNTOUCHED.
 
 Per §24 of the Phase 12R prompt, a `NOT_SUPPORTED_FOR_INTERNAL_TEST`
 disposition is a stop rule: the 2025 `INTERNAL_TEST` is not inspected, and
 no further target/model/grid is added "to see what happens". Full
 evidence: `research/ml_economic_target/results/`,
 `docs/ML_ECONOMIC_TARGET_RESEARCH.md`.
+
+**Externally reviewed and accepted** as a valid negative result, matching
+Phase 12A's conclusion under a different objective. **Next research
+direction (not yet defined or implemented): R2 — Candidate Universe
+Redesign** — move beyond meta-labeling/filtering of `trend-baseline-v0.1`
+candidates and design an independent full-market prediction candidate
+universe. R2 is **NEXT / LOCKED pending external kickoff**, not ACTIVE.
 
 ## Frozen contracts
 
