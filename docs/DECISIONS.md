@@ -1026,3 +1026,92 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
 - **Status:** ACCEPTED (protocol + code + real development run completed;
   Phase 12B remains locked pending external review)
 - **Date:** 2026-09-11
+
+### D59 — Phase 12R: cost-aware economic target (`ml-economic-target-v0.1`)
+
+- **Decision:** with Phase 12A externally reviewed and accepted as a valid
+  negative result, test whether training directly on the realized,
+  already-cost-adjusted TP1 BASE net R — instead of Phase 12A's binary
+  TP1-success label — produces positive after-cost expectancy on the same
+  WF1/WF2 development data. New package
+  `research/ml_economic_target/`: `ECONOMIC_MODEL_PROTOCOL_VERSION =
+  "ml-economic-target-v0.1"`, `ECONOMIC_TARGET_VERSION =
+  "tp1-base-net-r-v0.1"`. Primary target `y_base_net_r =
+  Decimal(row.audit["tp1_net_r_base"])` taken verbatim — never recomputed,
+  never a second cost formula, never a new execution formula; a row is
+  target-available only under the same `label_available` rule Phase 11/12A
+  already enforce (TP1 outcome ≠ `INSUFFICIENT_DATA`). Model input X
+  unchanged: exactly the frozen 26 `MODEL_FEATURE_COLUMNS_V0_1` + 3
+  categorical context fields, reused via Phase 12A's own
+  `design_matrix_columns()`/`fit_categorical_encoder`/`fit_numeric_scaler`
+  unmodified — no economic/audit/future field ever enters X. Same
+  2025-development-boundary guard (`reject_non_development_timestamp`)
+  wired into the target-extraction layer, in addition to Phase 11's own
+  2026 holdout guard. Frozen Ridge Regression grid
+  (`RIDGE_A_0_1`/`RIDGE_A_1`/`RIDGE_A_10`, fresh per-fold TRAIN-only
+  `StandardScaler`) and XGBoost Regression grid (`XGBR_D3_LR005`/
+  `XGBR_D3_LR010`/`XGBR_D5_LR005`/`XGBR_D5_LR010`, same depth/learning-rate
+  grid as Phase 12A's classifier, `objective="reg:squarederror"`,
+  `n_jobs=1`, `random_state=1729`, no early stopping); hyperparameters
+  selected on WF1+WF2 regression metrics alone (lowest mean MAE, then
+  RMSE/Spearman/lexicographic id) — no economic metric, no 2025. Frozen
+  retention-policy grid `TOP_05`/`TOP_10`/`TOP_20`/`TOP_30`: TRAIN
+  predicted-score cutoff via `numpy.quantile(train_predictions,
+  1-retention_fraction, method="higher")`, applied to validation as
+  `predicted_net_r >= cutoff`, with the same 1000-row-per-fold minimum
+  eligibility rule as Phase 12A's threshold grid — validation predictions
+  never influence the cutoff. Retention-policy and then model-family ranked
+  by worst-fold BASE net expectancy, then mean STRESS_MEDIUM, then mean
+  BASE profit factor, then mean Spearman (Ridge preferred on an exact tie),
+  frozen strictly in that order before the next freeze. Economics reused by
+  identity from `research.ml_model.economics` (`reprice_row`,
+  `economics_for_subset`, `concentration_for_subset`, `retention_rate`,
+  `BASE_CONFIG`/`STRESS_MEDIUM_CONFIG`) — not a copy, never a second cost
+  formula. Comparator A: the full unfiltered fold candidate set. Comparator
+  B: Phase 12A's accepted preferred classifier result, read directly from
+  its committed `MODEL_FAMILY_SELECTION.json` — descriptive only, never used
+  to alter the Phase 12R grid. A 29-item leakage audit (all items
+  leakage-critical except the not-applicable no-calibration item), including
+  an empty `git diff` against the Phase 12A starting SHA
+  (`98da38317bac1147b4c8da206c2a024b9001b52f`) for `app/`, `alembic/`, and
+  all four prior accepted evidence directories (now including Phase 12A's
+  own `research/ml_model/results/`); a real second end-to-end development
+  run required to reproduce identical selected configs/policy/family/row-ids
+  and metrics within tolerance.
+- **Dependencies:** added
+  `services/engine/research/constraints-ml-v0.1.txt` pinning the exact
+  versions the real Phase 12A run used (`numpy==2.5.3`,
+  `scikit-learn==1.9.1`, `xgboost==3.4.1`); `verify_dependency_versions()`
+  checks these exactly and raises before the real run proceeds — no new ML
+  library, no unrelated production dependency change.
+- **Result:** the real WF1/WF2 development run completed (reproducible — a
+  second independent run matched exactly). `BEST_RIDGE_CONFIG =
+  RIDGE_A_0_1` (mean MAE ≈ 0.829, mean Spearman ≈ 0.166),
+  `BEST_XGBR_CONFIG = XGBR_D3_LR005` (mean MAE ≈ 0.812, mean Spearman ≈
+  0.209); both winners' best eligible retention policy = `TOP_20`
+  (`TOP_05`/`TOP_10` ineligible: < 1000 selected in at least one
+  validation fold). Preferred: **`RIDGE_REGRESSION` / `RIDGE_A_0_1` /
+  `TOP_20`**. The `TOP_20` filter improves BASE net expectancy over the
+  unfiltered baseline in both folds (Ridge: WF1 −0.134 vs baseline −0.362;
+  WF2 −0.134 vs baseline −0.253) and both winners show real positive
+  Spearman rank correlation with realized net R in both folds, but BASE net
+  expectancy stays negative and BASE net profit factor stays < 1 in both
+  folds. Development gate: A/E/F PASS, B/C/D FAIL →
+  **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** — a second, consistent valid
+  negative research outcome under a different training objective, not an
+  implementation failure. Leakage audit 29/29 PASS (1 not-applicable). 2025
+  `INTERNAL_TEST` and the 2026 holdout were not accessed; per the Phase 12R
+  prompt's own stop rule (§24), Phase 12R stops here rather than reading
+  2025 "to see what happens" after a negative gate, and does not begin
+  Phase 12B.
+- **Reason:** Phase 12R prompt §§1-42; Phase 12A's classifier had real
+  ranking signal (PR AUC > prevalence) but no positive expectancy, raising
+  the question of whether the proxy classification objective — rather than
+  the underlying economics — was the limiting factor; testing the economic
+  quantity directly, on the same frozen development data, isolates that
+  variable while changing nothing else (same features, same folds, same
+  cost model, same 2025/2026 guards).
+- **Status:** REVIEW_PENDING (protocol + code + real development run
+  completed with disposition `NOT_SUPPORTED_FOR_INTERNAL_TEST`; Phase 12B
+  remains locked pending external review)
+- **Date:** 2026-09-11

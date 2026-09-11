@@ -1,0 +1,8 @@
+# Exact ML dependency versions Phase 12A used and Phase 12R's real experiment
+# must reproduce exactly. Not a production requirements file — the real
+# Phase 12R run verifies these against the installed environment before
+# executing and stops (does not silently run a different experiment) if
+# they diverge.
+numpy==2.5.3
+scikit-learn==1.9.1
+xgboost==3.4.1

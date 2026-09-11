@@ -1,0 +1,606 @@
+{
+  "baseline_comparator_by_fold": {
+    "WF1": {
+      "base": {
+        "average_gross_r": "0.01216639837466914517179936804",
+        "average_net_r": "-0.3622080960134307659909231586",
+        "evaluated_signals": 47318,
+        "expired": 26964,
+        "expired_rate": "0.5698465700156388689293714865",
+        "gross_expectancy_r": "0.01216639837466914517179936804",
+        "gross_profit_factor": "1.031197194631126776713216808",
+        "insufficient_data": 0,
+        "longest_losing_streak": 105,
+        "loss_rate": "0.3087619933217802950251489919",
+        "losses": 14610,
+        "maximum_drawdown_r": "17141.80219617166201847444082",
+        "median_gross_r": "-0.137411002435417384616362641",
+        "median_net_r": "-0.460365726638842162497613465",
+        "net_expectancy_r": "-0.3622080960134307659909231586",
+        "net_profit_factor": "0.4300253145792061441742931354",
+        "win_rate": "0.1213914366625808360454795215",
+        "wins": 5744
+      },
+      "stress_medium": {
+        "average_gross_r": "0.01216639837466914517179936804",
+        "average_net_r": "-0.4869995900873312781554489342",
+        "evaluated_signals": 47318,
+        "expired": 26964,
+        "expired_rate": "0.5698465700156388689293714865",
+        "gross_expectancy_r": "0.01216639837466914517179936804",
+        "gross_profit_factor": "1.031197194631126776713216808",
+        "insufficient_data": 0,
+        "longest_losing_streak": 105,
+        "loss_rate": "0.3087619933217802950251489919",
+        "losses": 14610,
+        "maximum_drawdown_r": "23044.85031712311648880333046",
+        "median_gross_r": "-0.137411002435417384616362641",
+        "median_net_r": "-0.56552328842420558434634758",
+        "net_expectancy_r": "-0.4869995900873312781554489342",
+        "net_profit_factor": "0.3321243570082640571459012062",
+        "win_rate": "0.1213914366625808360454795215",
+        "wins": 5744
+      },
+      "total_candidates": 47318
+    },
+    "WF2": {
+      "base": {
+        "average_gross_r": "0.01396041007364120874623417522",
+        "average_net_r": "-0.2526879389176796762362462231",
+        "evaluated_signals": 45566,
+        "expired": 25460,
+        "expired_rate": "0.5587499451345301321160514419",
+        "gross_expectancy_r": "0.01396041007364120874623417522",
+        "gross_profit_factor": "1.034751586497882590677271558",
+        "insufficient_data": 0,
+        "longest_losing_streak": 93,
+        "loss_rate": "0.3221480928762673923539481192",
+        "losses": 14679,
+        "maximum_drawdown_r": "11568.32867342776540321641999",
+        "median_gross_r": "-0.1445715374890107504315624653",
+        "median_net_r": "-0.3771232369307084444263555137",
+        "net_expectancy_r": "-0.2526879389176796762362462231",
+        "net_profit_factor": "0.5525330200943138156919718271",
+        "win_rate": "0.1191019619892024755300004389",
+        "wins": 5427
+      },
+      "stress_medium": {
+        "average_gross_r": "0.01396041007364120874623417522",
+        "average_net_r": "-0.341570717261316613350003435",
+        "evaluated_signals": 45566,
+        "expired": 25460,
+        "expired_rate": "0.5587499451345301321160514419",
+        "gross_expectancy_r": "0.01396041007364120874623417522",
+        "gross_profit_factor": "1.034751586497882590677271558",
+        "insufficient_data": 0,
+        "longest_losing_streak": 93,
+        "loss_rate": "0.3221480928762673923539481192",
+        "losses": 14679,
+        "maximum_drawdown_r": "15606.54684944786507390736412",
+        "median_gross_r": "-0.1445715374890107504315624653",
+        "median_net_r": "-0.4566877599766819411673302767",
+        "net_expectancy_r": "-0.341570717261316613350003435",
+        "net_profit_factor": "0.4534541958344659671970072529",
+        "win_rate": "0.1191019619892024755300004389",
+        "wins": 5427
+      },
+      "total_candidates": 45566
+    }
+  },
+  "candidates": {
+    "RIDGE_REGRESSION": {
+      "config_id": "RIDGE_A_0_1",
+      "policy_id": "TOP_20"
+    },
+    "XGBOOST_REGRESSION": {
+      "config_id": "XGBR_D3_LR005",
+      "policy_id": "TOP_20"
+    }
+  },
+  "concentration": {
+    "WF1": {
+      "by_side": [
+        {
+          "bucket": "BUY",
+          "count_share": "0.24633343310386111942532176",
+          "evaluated_count": 1646,
+          "flags": [],
+          "net_expectancy_r": "0.04069543399465654215330492592",
+          "share_of_total_negative_net_r": "0.2065013257550618839970682401",
+          "share_of_total_positive_net_r": "0.3272222243550784556452351159",
+          "total_net_r": "66.98468435520466838433990806"
+        },
+        {
+          "bucket": "SELL",
+          "count_share": "0.75366656689613888057467824",
+          "evaluated_count": 5036,
+          "flags": [],
+          "net_expectancy_r": "-0.1913454854423552050760013376",
+          "share_of_total_negative_net_r": "0.7934986742449381160029317591",
+          "share_of_total_positive_net_r": "0.6727777756449215443547648836",
+          "total_net_r": "-963.6158646877008127627427361"
+        }
+      ],
+      "by_symbol": [
+        {
+          "bucket": "BNBUSDT",
+          "count_share": "0.1234660281352888356779407363",
+          "evaluated_count": 825,
+          "flags": [],
+          "net_expectancy_r": "-0.1852736533397790148227925073",
+          "share_of_total_negative_net_r": "0.1257839119669774339307788061",
+          "share_of_total_positive_net_r": "0.1065994906173540841664071861",
+          "total_net_r": "-152.8507640053176872288038185"
+        },
+        {
+          "bucket": "BTCUSDT",
+          "count_share": "0.03606704579467225381622268782",
+          "evaluated_count": 241,
+          "flags": [],
+          "net_expectancy_r": "-0.2410661976331539433840852885",
+          "share_of_total_negative_net_r": "0.03725079870169960085246290907",
+          "share_of_total_positive_net_r": "0.02542638189643222582679286649",
+          "total_net_r": "-58.09695362959010035556455452"
+        },
+        {
+          "bucket": "ETHUSDT",
+          "count_share": "0.1652199940137683328344806944",
+          "evaluated_count": 1104,
+          "flags": [],
+          "net_expectancy_r": "-0.1996340004027801623557784431",
+          "share_of_total_negative_net_r": "0.1845733053343504525751716393",
+          "share_of_total_positive_net_r": "0.1582871796489954870922277048",
+          "total_net_r": "-220.3959364446692992407794012"
+        },
+        {
+          "bucket": "SOLUSDT",
+          "count_share": "0.6752469320562705776713558815",
+          "evaluated_count": 4512,
+          "flags": [],
+          "net_expectancy_r": "-0.1031222354283951811953136198",
+          "share_of_total_negative_net_r": "0.6523919839969725126415866434",
+          "share_of_total_positive_net_r": "0.7096869478372182029145722433",
+          "total_net_r": "-465.2875262529190575532550526"
+        }
+      ],
+      "by_timeframe": [
+        {
+          "bucket": "H1",
+          "count_share": "0.5374139479197844956599820413",
+          "evaluated_count": 3591,
+          "flags": [],
+          "net_expectancy_r": "-0.1388300179426364883388326959",
+          "share_of_total_negative_net_r": "0.5317836776475599994141649827",
+          "share_of_total_positive_net_r": "0.5213821892086558482782021851",
+          "total_net_r": "-498.5385944320076296247482108"
+        },
+        {
+          "bucket": "H4",
+          "count_share": "0.102364561508530380125710865",
+          "evaluated_count": 684,
+          "flags": [],
+          "net_expectancy_r": "-0.04355898536857099952927859699",
+          "share_of_total_negative_net_r": "0.1314359525013872723565211087",
+          "share_of_total_positive_net_r": "0.1735954560662106953587163692",
+          "total_net_r": "-29.79434599210256367802656034"
+        },
+        {
+          "bucket": "M15",
+          "count_share": "0.3602214905716851242143070937",
+          "evaluated_count": 2407,
+          "flags": [],
+          "net_expectancy_r": "-0.1530113169540448488058280254",
+          "share_of_total_negative_net_r": "0.3367803698510527282293139143",
+          "share_of_total_positive_net_r": "0.3050223547251334563630814488",
+          "total_net_r": "-368.2982399083859510756280572"
+        }
+      ]
+    },
+    "WF2": {
+      "by_side": [
+        {
+          "bucket": "BUY",
+          "count_share": "0.4220194358852808722446077269",
+          "evaluated_count": 3561,
+          "flags": [],
+          "net_expectancy_r": "-0.09893689274281070142618956147",
+          "share_of_total_negative_net_r": "0.4189253693720449251646548026",
+          "share_of_total_positive_net_r": "0.4613838640075458688061897561",
+          "total_net_r": "-352.3142750571489077786610284"
+        },
+        {
+          "bucket": "SELL",
+          "count_share": "0.5779805641147191277553922731",
+          "evaluated_count": 4877,
+          "flags": [],
+          "net_expectancy_r": "-0.158979022088980451833891621",
+          "share_of_total_negative_net_r": "0.5810746306279550748353451982",
+          "share_of_total_positive_net_r": "0.5386161359924541311938102443",
+          "total_net_r": "-775.3406907279576635938894358"
+        }
+      ],
+      "by_symbol": [
+        {
+          "bucket": "BNBUSDT",
+          "count_share": "0.1429248637117800426641384214",
+          "evaluated_count": 1206,
+          "flags": [],
+          "net_expectancy_r": "-0.242428406402231109336688058",
+          "share_of_total_negative_net_r": "0.1586844616186728701345973325",
+          "share_of_total_positive_net_r": "0.1185812543414874276981895799",
+          "total_net_r": "-292.3686581210907178600457979"
+        },
+        {
+          "bucket": "BTCUSDT",
+          "count_share": "0.06506281109267598957098838587",
+          "evaluated_count": 549,
+          "flags": [],
+          "net_expectancy_r": "-0.07318120537084397751783483093",
+          "share_of_total_negative_net_r": "0.06019190730420657695165999456",
+          "share_of_total_positive_net_r": "0.06998520447298517145719491774",
+          "total_net_r": "-40.17648174859334365729132218"
+        },
+        {
+          "bucket": "ETHUSDT",
+          "count_share": "0.1894998814885043849253377578",
+          "evaluated_count": 1599,
+          "flags": [],
+          "net_expectancy_r": "-0.1462535529138104994210795922",
+          "share_of_total_negative_net_r": "0.1981003675587631411183159282",
+          "share_of_total_positive_net_r": "0.194398408522453837713492461",
+          "total_net_r": "-233.8594311091829885743062679"
+        },
+        {
+          "bucket": "SOLUSDT",
+          "count_share": "0.6025124437070395828395354349",
+          "evaluated_count": 5084,
+          "flags": [],
+          "net_expectancy_r": "-0.1103954356424546658695725959",
+          "share_of_total_negative_net_r": "0.583023263518357411795426749",
+          "share_of_total_positive_net_r": "0.6170351326630735631311230459",
+          "total_net_r": "-561.2503948062395212809070776"
+        }
+      ],
+      "by_timeframe": [
+        {
+          "bucket": "H1",
+          "count_share": "0.5266650865133917990045034368",
+          "evaluated_count": 4444,
+          "flags": [],
+          "net_expectancy_r": "-0.1160079841688904922660024018",
+          "share_of_total_negative_net_r": "0.5052619299529233740350784814",
+          "share_of_total_positive_net_r": "0.5244324565068259310026816862",
+          "total_net_r": "-515.5394816465493476301146737"
+        },
+        {
+          "bucket": "H4",
+          "count_share": "0.1846409101682863237734060204",
+          "evaluated_count": 1558,
+          "flags": [],
+          "net_expectancy_r": "-0.1365157772094350561788486685",
+          "share_of_total_negative_net_r": "0.2335753524096707762091033503",
+          "share_of_total_positive_net_r": "0.2515010637388692769498837452",
+          "total_net_r": "-212.6915808922998175266462255"
+        },
+        {
+          "bucket": "M15",
+          "count_share": "0.2886940033183218772220905428",
+          "evaluated_count": 2436,
+          "flags": [],
+          "net_expectancy_r": "-0.1639671195592189680688791324",
+          "share_of_total_negative_net_r": "0.2611627176374058497558181679",
+          "share_of_total_positive_net_r": "0.2240664797543047920474345717",
+          "total_net_r": "-399.4239032462574062157895665"
+        }
+      ]
+    }
+  },
+  "phase12a_comparator": {
+    "baseline_comparator_by_fold": {
+      "WF1": {
+        "base": {
+          "average_gross_r": "0.01216639837466914517179936804",
+          "average_net_r": "-0.3622080960134307659909231586",
+          "evaluated_signals": 47318,
+          "expired": 26964,
+          "expired_rate": "0.5698465700156388689293714865",
+          "gross_expectancy_r": "0.01216639837466914517179936804",
+          "gross_profit_factor": "1.031197194631126776713216808",
+          "insufficient_data": 0,
+          "longest_losing_streak": 105,
+          "loss_rate": "0.3087619933217802950251489919",
+          "losses": 14610,
+          "maximum_drawdown_r": "17141.80219617166201847444082",
+          "median_gross_r": "-0.137411002435417384616362641",
+          "median_net_r": "-0.460365726638842162497613465",
+          "net_expectancy_r": "-0.3622080960134307659909231586",
+          "net_profit_factor": "0.4300253145792061441742931354",
+          "win_rate": "0.1213914366625808360454795215",
+          "wins": 5744
+        },
+        "stress_medium": {
+          "average_gross_r": "0.01216639837466914517179936804",
+          "average_net_r": "-0.4869995900873312781554489342",
+          "evaluated_signals": 47318,
+          "expired": 26964,
+          "expired_rate": "0.5698465700156388689293714865",
+          "gross_expectancy_r": "0.01216639837466914517179936804",
+          "gross_profit_factor": "1.031197194631126776713216808",
+          "insufficient_data": 0,
+          "longest_losing_streak": 105,
+          "loss_rate": "0.3087619933217802950251489919",
+          "losses": 14610,
+          "maximum_drawdown_r": "23044.85031712311648880333046",
+          "median_gross_r": "-0.137411002435417384616362641",
+          "median_net_r": "-0.56552328842420558434634758",
+          "net_expectancy_r": "-0.4869995900873312781554489342",
+          "net_profit_factor": "0.3321243570082640571459012062",
+          "win_rate": "0.1213914366625808360454795215",
+          "wins": 5744
+        },
+        "total_candidates": 47318
+      },
+      "WF2": {
+        "base": {
+          "average_gross_r": "0.01396041007364120874623417522",
+          "average_net_r": "-0.2526879389176796762362462231",
+          "evaluated_signals": 45566,
+          "expired": 25460,
+          "expired_rate": "0.5587499451345301321160514419",
+          "gross_expectancy_r": "0.01396041007364120874623417522",
+          "gross_profit_factor": "1.034751586497882590677271558",
+          "insufficient_data": 0,
+          "longest_losing_streak": 93,
+          "loss_rate": "0.3221480928762673923539481192",
+          "losses": 14679,
+          "maximum_drawdown_r": "11568.32867342776540321641999",
+          "median_gross_r": "-0.1445715374890107504315624653",
+          "median_net_r": "-0.3771232369307084444263555137",
+          "net_expectancy_r": "-0.2526879389176796762362462231",
+          "net_profit_factor": "0.5525330200943138156919718271",
+          "win_rate": "0.1191019619892024755300004389",
+          "wins": 5427
+        },
+        "stress_medium": {
+          "average_gross_r": "0.01396041007364120874623417522",
+          "average_net_r": "-0.341570717261316613350003435",
+          "evaluated_signals": 45566,
+          "expired": 25460,
+          "expired_rate": "0.5587499451345301321160514419",
+          "gross_expectancy_r": "0.01396041007364120874623417522",
+          "gross_profit_factor": "1.034751586497882590677271558",
+          "insufficient_data": 0,
+          "longest_losing_streak": 93,
+          "loss_rate": "0.3221480928762673923539481192",
+          "losses": 14679,
+          "maximum_drawdown_r": "15606.54684944786507390736412",
+          "median_gross_r": "-0.1445715374890107504315624653",
+          "median_net_r": "-0.4566877599766819411673302767",
+          "net_expectancy_r": "-0.341570717261316613350003435",
+          "net_profit_factor": "0.4534541958344659671970072529",
+          "win_rate": "0.1191019619892024755300004389",
+          "wins": 5427
+        },
+        "total_candidates": 45566
+      }
+    },
+    "candidates": {
+      "LOGISTIC_REGRESSION": {
+        "config_id": "LR_C_10",
+        "threshold": 0.2
+      },
+      "XGBOOST": {
+        "config_id": "XGB_D3_LR005",
+        "threshold": 0.2
+      }
+    },
+    "concentration": {
+      "WF1": {
+        "by_side": [
+          {
+            "bucket": "BUY",
+            "count_share": "0.3401582131223825034899953467",
+            "evaluated_count": 731,
+            "flags": [],
+            "net_expectancy_r": "-0.2673070081465094440104532854",
+            "share_of_total_negative_net_r": "0.3748838979983447390247467023",
+            "share_of_total_positive_net_r": "0.3735805155101246138163846331",
+            "total_net_r": "-195.4014229550984035716413516"
+          },
+          {
+            "bucket": "SELL",
+            "count_share": "0.6598417868776174965100046533",
+            "evaluated_count": 1418,
+            "flags": [],
+            "net_expectancy_r": "-0.2273859025813383960931885953",
+            "share_of_total_negative_net_r": "0.6251161020016552609752533015",
+            "share_of_total_positive_net_r": "0.6264194844898753861836153668",
+            "total_net_r": "-322.4332098603378456601414282"
+          }
+        ],
+        "by_symbol": [
+          {
+            "bucket": "BNBUSDT",
+            "count_share": "0.2684969753373662168450442066",
+            "evaluated_count": 577,
+            "flags": [],
+            "net_expectancy_r": "-0.1843224488408066192499167534",
+            "share_of_total_negative_net_r": "0.2569021079917844210929206373",
+            "share_of_total_positive_net_r": "0.2842056485976954016488687483",
+            "total_net_r": "-106.3540529811454193072019667"
+          },
+          {
+            "bucket": "BTCUSDT",
+            "count_share": "0.1526291298278268962308050256",
+            "evaluated_count": 328,
+            "flags": [],
+            "net_expectancy_r": "-0.1504082658722403390922251466",
+            "share_of_total_negative_net_r": "0.1464633398518672070302177162",
+            "share_of_total_positive_net_r": "0.1735940483813563734670179534",
+            "total_net_r": "-49.3339112060948312222498481"
+          },
+          {
+            "bucket": "ETHUSDT",
+            "count_share": "0.3196835737552349930200093067",
+            "evaluated_count": 687,
+            "flags": [],
+            "net_expectancy_r": "-0.2686943815920162526819929822",
+            "share_of_total_negative_net_r": "0.3290350328748068554412911415",
+            "share_of_total_positive_net_r": "0.3144950099231885756830756134",
+            "total_net_r": "-184.5930401537151655925291788"
+          },
+          {
+            "bucket": "SOLUSDT",
+            "count_share": "0.2591903210795718939041414611",
+            "evaluated_count": 557,
+            "flags": [],
+            "net_expectancy_r": "-0.3187677351426944939134681966",
+            "share_of_total_negative_net_r": "0.2675995192815415164355705088",
+            "share_of_total_positive_net_r": "0.2277052930977596492010376854",
+            "total_net_r": "-177.5536284744808331098017855"
+          }
+        ],
+        "by_timeframe": [
+          {
+            "bucket": "H1",
+            "count_share": "0.2005583992554676593764541647",
+            "evaluated_count": 431,
+            "flags": [],
+            "net_expectancy_r": "-0.2931477126134945458620318754",
+            "share_of_total_negative_net_r": "0.1856473165497307111729964568",
+            "share_of_total_positive_net_r": "0.1547277319285296360499724613",
+            "total_net_r": "-126.3466641364161492665357383"
+          },
+          {
+            "bucket": "H4",
+            "count_share": "0.5500232666356444858073522569",
+            "evaluated_count": 1182,
+            "flags": [],
+            "net_expectancy_r": "-0.1146098778470076645260645755",
+            "share_of_total_negative_net_r": "0.5100509933913952915556425569",
+            "share_of_total_positive_net_r": "0.6417170918899237695033611237",
+            "total_net_r": "-135.4688756151630594698083282"
+          },
+          {
+            "bucket": "M15",
+            "count_share": "0.2494183341088878548161935784",
+            "evaluated_count": 536,
+            "flags": [],
+            "net_expectancy_r": "-0.477647561686300448685519986",
+            "share_of_total_negative_net_r": "0.3043016900588739972713609906",
+            "share_of_total_positive_net_r": "0.2035551761815465944466664155",
+            "total_net_r": "-256.0190930638570404954387125"
+          }
+        ],
+        "warnings": []
+      },
+      "WF2": {
+        "by_side": [
+          {
+            "bucket": "BUY",
+            "count_share": "0.5557729941291585127201565558",
+            "evaluated_count": 852,
+            "flags": [],
+            "net_expectancy_r": "-0.06581079720740549338385295062",
+            "share_of_total_negative_net_r": "0.5348297112883658482709106734",
+            "share_of_total_positive_net_r": "0.5989460547984033260971785531",
+            "total_net_r": "-56.07079922070948036304271393"
+          },
+          {
+            "bucket": "SELL",
+            "count_share": "0.4442270058708414872798434442",
+            "evaluated_count": 681,
+            "flags": [],
+            "net_expectancy_r": "-0.2136377608735142286454730075",
+            "share_of_total_negative_net_r": "0.4651702887116341517290893247",
+            "share_of_total_positive_net_r": "0.4010539452015966739028214469",
+            "total_net_r": "-145.4873151548631897075671181"
+          }
+        ],
+        "by_symbol": [
+          {
+            "bucket": "BNBUSDT",
+            "count_share": "0.1761252446183953033268101761",
+            "evaluated_count": 270,
+            "flags": [],
+            "net_expectancy_r": "-0.4427916527138271074941854985",
+            "share_of_total_negative_net_r": "0.2168233795508283019883170623",
+            "share_of_total_positive_net_r": "0.1228073778577255245833303665",
+            "total_net_r": "-119.5537462327333190234300846"
+          },
+          {
+            "bucket": "BTCUSDT",
+            "count_share": "0.183953033268101761252446184",
+            "evaluated_count": 282,
+            "flags": [],
+            "net_expectancy_r": "0.3536491840723519727007289562",
+            "share_of_total_negative_net_r": "0.1295802060908734762798767554",
+            "share_of_total_positive_net_r": "0.2855649165807922177627590763",
+            "total_net_r": "99.72906990840325630160556566"
+          },
+          {
+            "bucket": "ETHUSDT",
+            "count_share": "0.3333333333333333333333333333",
+            "evaluated_count": 511,
+            "flags": [],
+            "net_expectancy_r": "-0.2396658635203107006079558395",
+            "share_of_total_negative_net_r": "0.3493649621319836757457240557",
+            "share_of_total_positive_net_r": "0.284847716171248619276896461",
+            "total_net_r": "-122.469256258878768010665434"
+          },
+          {
+            "bucket": "SOLUSDT",
+            "count_share": "0.3065883887801696020874103066",
+            "evaluated_count": 470,
+            "flags": [],
+            "net_expectancy_r": "-0.1260940038135400836981274026",
+            "share_of_total_negative_net_r": "0.3042314522263145459860821247",
+            "share_of_total_positive_net_r": "0.306779989390233638377014096",
+            "total_net_r": "-59.26418179236383933811987921"
+          }
+        ],
+        "by_timeframe": [
+          {
+            "bucket": "H1",
+            "count_share": "0.1180691454664057403783431181",
+            "evaluated_count": 181,
+            "flags": [],
+            "net_expectancy_r": "-0.2277538909574478891730448483",
+            "share_of_total_negative_net_r": "0.1196097272315642133282554481",
+            "share_of_total_positive_net_r": "0.09839586912180156861453707904",
+            "total_net_r": "-41.22345426329806794032111754"
+          },
+          {
+            "bucket": "H4",
+            "count_share": "0.7201565557729941291585127202",
+            "evaluated_count": 1104,
+            "flags": [],
+            "net_expectancy_r": "-0.08989446153261006263939305736",
+            "share_of_total_negative_net_r": "0.7040435391335489909323216055",
+            "share_of_total_positive_net_r": "0.7569224373206238836037234851",
+            "total_net_r": "-99.24348553200150915388993532"
+          },
+          {
+            "bucket": "M15",
+            "count_share": "0.1617742987606001304631441618",
+            "evaluated_count": 248,
+            "flags": [],
+            "net_expectancy_r": "-0.2463353813720689232919305632",
+            "share_of_total_negative_net_r": "0.1763467336348867957394229448",
+            "share_of_total_positive_net_r": "0.1446816935575745477817394356",
+            "total_net_r": "-61.09117458027309297639877967"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    "preferred_config_id": "LR_C_10",
+    "preferred_family": "LOGISTIC_REGRESSION",
+    "preferred_threshold": 0.2,
+    "ranking_rule": "1. higher worst-fold BASE net expectancy; 2. higher mean STRESS_MEDIUM net expectancy; 3. higher mean BASE net profit factor; 4. higher mean PR AUC; 5. exact tie -> prefer Logistic Regression"
+  },
+  "preferred_config_id": "RIDGE_A_0_1",
+  "preferred_family": "RIDGE_REGRESSION",
+  "preferred_policy_id": "TOP_20",
+  "ranking_rule": "1. higher worst-fold BASE net expectancy; 2. higher mean STRESS_MEDIUM net expectancy; 3. higher mean BASE net profit factor; 4. higher mean Spearman correlation; 5. exact tie -> prefer Ridge Regression"
+}

@@ -90,23 +90,25 @@ never contains a future/audit/label field, fold eligibility matches
 **committed** dataset hash is read from the existing manifest and asserted
 unchanged (no rebuild) | `tests/ml_dataset/` (68 tests) |
 | Engine — Phase 12A predictive model development (research, no DB, no live HTTP) | frozen `ml-model-development-v0.1`/`ml-preprocess-v0.1`/`ml-filter-threshold-v0.1` identities; dev-boundary guard raises on/after `2025-01-01` alongside Phase 11's own 2026 guard; LR grid exactly `{LR_C_0_1,LR_C_1,LR_C_10}`, XGB grid exactly the 4 frozen `max_depth`/`learning_rate` configs, threshold grid exactly `0.10..0.30`; `StandardScaler`/`OneHotEncoder` fit on TRAIN only and never refit on validation, frozen canonical category order, unknown category raises rather than being silently learned; hyperparameter ranking (mean PR AUC, then log loss/Brier/lexicographic id), threshold ranking (worst-fold BASE net expectancy, then mean STRESS_MEDIUM/BASE PF/retention/lower threshold) and the A–F development gate all exercised directly; economics reuse the accepted Phase 7 `execute()` exactly (repriced STRESS_MEDIUM matches a direct `execute()` call; BASE reuses the committed net R verbatim); no relabeling (outcome/resolution taken verbatim from Phase 11 audit); real (small, hand-built) end-to-end development run incl. reproducibility and preferred-spec serialization with no 2025/2026 field ever present; no `INTERNAL_REFIT`/`INTERNAL_TEST` loader call; frozen production/evidence diff | `tests/ml_model/` (53 tests) |
+| Engine — Phase 12R cost-aware economic target (research, no DB, no live HTTP) | frozen `ml-economic-target-v0.1`/`ml-economic-preprocess-v0.1`/`ml-economic-filter-v0.1` identities; exact dependency-version pins (`numpy==2.5.3`/`scikit-learn==1.9.1`/`xgboost==3.4.1`) verified, mismatch raises; target extraction reads `row.audit["tp1_net_r_base"]` verbatim (Decimal->float64 boundary exact), raises on an unavailable label or a 2025+ row; Ridge grid exactly `{RIDGE_A_0_1,RIDGE_A_1,RIDGE_A_10}`, XGBoost Regression grid exactly the 4 frozen `max_depth`/`learning_rate` configs, retention grid exactly `{TOP_05,TOP_10,TOP_20,TOP_30}`; preprocessing re-exported unmodified from Phase 12A (TRAIN-only fit, frozen categories); regression metrics (MAE/RMSE/R²/Spearman/Pearson, negative R² never hidden) and the naive-mean comparator exercised directly; hyperparameter ranking (lowest mean MAE, then RMSE/Spearman/lexicographic id), retention-policy ranking (worst-fold BASE net expectancy, then mean STRESS_MEDIUM/BASE PF/Spearman/retention/nominal fraction), family ranking (Ridge tie-break), and the A–F development gate all exercised directly; economics reuse Phase 12A's module by identity (`is`), not a copy; 29-item leakage audit incl. a deferred-then-updated reproducibility item; real (small, hand-built) end-to-end development run incl. reproducibility and preferred-spec serialization with no 2025/2026 field ever present; no `INTERNAL_REFIT`/`INTERNAL_TEST` loader call; frozen production/evidence diff against Phase 12A's own accepted evidence | `tests/ml_economic_target/` (53 tests) |
 | Web — build | `pnpm build` (`next build`) succeeds | CI + local |
 
 Runner: `pytest` for the engine (config in `services/engine/pyproject.toml`).
-**1005 tests** with a PostgreSQL test database (460 through the Phase 5 hardening
+**1058 tests** with a PostgreSQL test database (460 through the Phase 5 hardening
 patches, +127 for Phase 6 persistence incl. its hardening patch, +174 for Phase 7
 backtesting incl. its contract-hardening and final methodology-integrity patches,
 +69 for the Phase 8 baseline-evaluation research code incl. the v0.2 segmented
 protocol and the post-acceptance leakage-audit regression tests, +54 for the R1
 baseline-diagnosis research code, +68 for the Phase 11 ML dataset pipeline incl.
 its acceptance-cleanup loader tests, +53 for the Phase 12A model-development
-research code); **916 + 89 skipped**
+research code, +53 for the Phase 12R economic-target research code); **969 + 89
+skipped**
 without one — the Phase 6/7 integration tests skip cleanly when
 `VSIGNAL_TEST_DATABASE_URL` is unset, and Phases 1–5 and the Phase 8 / R1 / 11
-/ 12A research tests stay green either way. The Phase 8 / R1 / 11 tests use a
-fake in-process Binance provider and synthetic candles, and Phase 12A trains
+/ 12A / 12R research tests stay green either way. The Phase 8 / R1 / 11 tests use a
+fake in-process Binance provider and synthetic candles, and Phase 12A/12R train
 only on small hand-built synthetic rows — **no live Binance in CI**; the
-official Phase 8 / R1 / 11 / 12A runs are executed outside pytest. HTTP is faked
+official Phase 8 / R1 / 11 / 12A / 12R runs are executed outside pytest. HTTP is faked
 with `httpx.MockTransport`; feature / signal / risk /
 backtest tests use small deterministic synthetic-candle / controlled-`FeatureRow`
 / aligned-input factories with fixed reference times, so the suite is

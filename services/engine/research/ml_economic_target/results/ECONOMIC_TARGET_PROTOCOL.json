@@ -1,0 +1,81 @@
+{
+  "canonical_categories": {
+    "side": [
+      "BUY",
+      "SELL"
+    ],
+    "symbol": [
+      "BNBUSDT",
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT"
+    ],
+    "timeframe": [
+      "H1",
+      "H4",
+      "M15"
+    ]
+  },
+  "dependency_versions": {
+    "numpy": "2.5.3",
+    "python": "3.12.6",
+    "scikit_learn": "1.9.1",
+    "xgboost": "3.4.1"
+  },
+  "economic_filter_policy_version": "ml-economic-filter-v0.1",
+  "economic_model_protocol_version": "ml-economic-target-v0.1",
+  "economic_preprocess_version": "ml-economic-preprocess-v0.1",
+  "economic_target_version": "tp1-base-net-r-v0.1",
+  "retention_policies": {
+    "TOP_05": 0.05,
+    "TOP_10": 0.1,
+    "TOP_20": 0.2,
+    "TOP_30": 0.3
+  },
+  "ridge_fixed_params": {
+    "random_state": 1729
+  },
+  "ridge_grid": {
+    "RIDGE_A_0_1": {
+      "alpha": 0.1
+    },
+    "RIDGE_A_1": {
+      "alpha": 1.0
+    },
+    "RIDGE_A_10": {
+      "alpha": 10.0
+    }
+  },
+  "seed": 1729,
+  "xgbr_fixed_params": {
+    "colsample_bytree": 0.8,
+    "eval_metric": "rmse",
+    "min_child_weight": 5,
+    "n_estimators": 300,
+    "n_jobs": 1,
+    "objective": "reg:squarederror",
+    "random_state": 1729,
+    "reg_alpha": 0.0,
+    "reg_lambda": 1.0,
+    "subsample": 0.8,
+    "tree_method": "hist"
+  },
+  "xgbr_grid": {
+    "XGBR_D3_LR005": {
+      "learning_rate": 0.05,
+      "max_depth": 3
+    },
+    "XGBR_D3_LR010": {
+      "learning_rate": 0.1,
+      "max_depth": 3
+    },
+    "XGBR_D5_LR005": {
+      "learning_rate": 0.05,
+      "max_depth": 5
+    },
+    "XGBR_D5_LR010": {
+      "learning_rate": 0.1,
+      "max_depth": 5
+    }
+  }
+}

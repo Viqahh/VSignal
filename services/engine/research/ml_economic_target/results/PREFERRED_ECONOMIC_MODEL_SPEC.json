@@ -1,0 +1,69 @@
+{
+  "created_from_commit": "98da38317bac1147b4c8da206c2a024b9001b52f",
+  "dataset_version": "vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78",
+  "dependency_versions": {
+    "numpy": "2.5.3",
+    "python": "3.12.6",
+    "scikit_learn": "1.9.1",
+    "xgboost": "3.4.1"
+  },
+  "development_disposition": "NOT_SUPPORTED_FOR_INTERNAL_TEST",
+  "development_fold_ids": [
+    "WF1",
+    "WF2"
+  ],
+  "economic_model_protocol_version": "ml-economic-target-v0.1",
+  "economic_target_version": "tp1-base-net-r-v0.1",
+  "exact_hyperparameters": {
+    "alpha": 0.1,
+    "random_state": 1729
+  },
+  "feature_schema_version": "ml-features-v0.1",
+  "filter_policy_id": "TOP_20",
+  "filter_policy_version": "ml-economic-filter-v0.1",
+  "fold_train_cutoffs": {
+    "WF1": -0.12569249662513365,
+    "WF2": -0.1689744851281979
+  },
+  "model_config_id": "RIDGE_A_0_1",
+  "model_family": "RIDGE_REGRESSION",
+  "model_input": {
+    "categorical_context_names": [
+      "symbol",
+      "timeframe",
+      "side"
+    ],
+    "numeric_feature_names": [
+      "close_vs_ema20",
+      "close_vs_ema50",
+      "close_vs_ema100",
+      "ema20_slope",
+      "ema50_slope",
+      "rsi14",
+      "atr14_pct",
+      "bb_position20",
+      "bb_width20",
+      "return_volatility20",
+      "adx14",
+      "plus_di14",
+      "minus_di14",
+      "distance_to_structure_high20",
+      "distance_to_structure_low20",
+      "breakout_high20",
+      "breakdown_low20",
+      "volume_change_1",
+      "volume_zscore20",
+      "return_1",
+      "return_3",
+      "return_12",
+      "return_24h_equivalent",
+      "raw_score",
+      "technical_score",
+      "signal_strength"
+    ]
+  },
+  "nominal_retention_fraction": 0.2,
+  "preprocess_version": "ml-economic-preprocess-v0.1",
+  "seed": 1729,
+  "split_version": "ml-chronological-split-v0.1"
+}

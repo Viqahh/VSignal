@@ -1,0 +1,7 @@
+{
+  "best_config": {
+    "RIDGE_REGRESSION": "RIDGE_A_0_1",
+    "XGBOOST_REGRESSION": "XGBR_D3_LR005"
+  },
+  "ranking_rule": "lowest mean MAE across WF1+WF2; ties: lowest mean RMSE, highest mean Spearman, lexicographically earlier config id"
+}

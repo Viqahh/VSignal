@@ -28,7 +28,8 @@ Status legend:
 | 9 — LLM Explanation | Optional structured explanation (Gemini API) | Gemini `gemini-3.7-flash` where available/appropriate; strict JSON output, numeric fields immutable, timeout/fallback, usage + version logging. Not the predictive model; not a confidence source. | DEFERRED |
 | 10 — Chart Vision | Screenshot interpretation (Gemini API) | Image validation, structural extraction, symbol/timeframe mismatch detection, market-data reconciliation | DEFERRED |
 | 11 — ML Dataset Pipeline | Training-ready data | `research/ml_dataset/` (`ml-dataset-v0.1`): leakage-resistant meta-labeling dataset (TP1 barrier-success) over the accepted `trend-baseline-v0.1`/`risk-v0.1` candidate universe; reuses Phase 3→4→5→7 verbatim (every outcome taken from the accepted `BacktestTrade`, no second barrier resolver); 26 frozen causal feature columns (no absolute price level) + 3 categorical context fields (symbol/timeframe/side, known at decision time, encoded only in Phase 12 on TRAIN data); `identity`/`features`/`label`/`audit` kept explicitly separate; chronological purged walk-forward splits (`ml-chronological-split-v0.1`); no preprocessing; frozen 2026-01-01..2026-09-01 holdout reserved, never accessed; 17-item leakage audit; externally reviewed and accepted; Phase 12 model-development protocol pre-registered (not executed). Pointer: `docs/ML_DATASET_SPEC.md` | DONE |
-| 12A — Predictive Model Development | Walk-forward model selection/freeze | `research/ml_model/` (`ml-model-development-v0.1`): frozen LR (3 configs) / XGBoost (4 configs) grids trained/selected on WF1+WF2 only; fresh per-fold preprocessing (one-hot frozen categories, TRAIN-only `StandardScaler` for LR, raw for XGBoost); frozen 8-value threshold grid, `MIN_SELECTED_PER_VALIDATION_FOLD=1000`; economics reuse the accepted Phase 7 `execute()` / Phase 8 cost scenarios directly; explicit 2025-boundary guard alongside Phase 11's 2026 guard; 23-item leakage audit; reproducible. Preferred `LOGISTIC_REGRESSION`/`LR_C_10`/threshold `0.20`; development gate **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (valid negative result) — 2025/2026 not accessed. Pointer: `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` | REVIEW_PENDING |
+| 12A — Predictive Model Development | Walk-forward model selection/freeze | `research/ml_model/` (`ml-model-development-v0.1`): frozen LR (3 configs) / XGBoost (4 configs) grids trained/selected on WF1+WF2 only; fresh per-fold preprocessing (one-hot frozen categories, TRAIN-only `StandardScaler` for LR, raw for XGBoost); frozen 8-value threshold grid, `MIN_SELECTED_PER_VALIDATION_FOLD=1000`; economics reuse the accepted Phase 7 `execute()` / Phase 8 cost scenarios directly; explicit 2025-boundary guard alongside Phase 11's 2026 guard; 23-item leakage audit; reproducible. Preferred `LOGISTIC_REGRESSION`/`LR_C_10`/threshold `0.20`; development gate **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (valid negative result) — 2025/2026 not accessed; externally reviewed and accepted. Pointer: `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` | DONE |
+| 12R — Cost-Aware Economic Target | New target/objective redesign, same WF1/WF2 development data | `research/ml_economic_target/` (`ml-economic-target-v0.1`): frozen Ridge (3 configs) / XGBoost Regression (4 configs) grids trained/selected on WF1+WF2 only against realized TP1 BASE net R (verbatim from `row.audit["tp1_net_r_base"]`), not a binary label; same frozen 26+3 model input; frozen `TOP_05`/`TOP_10`/`TOP_20`/`TOP_30` retention grid, TRAIN-only quantile cutoffs, `MIN_SELECTED_PER_VALIDATION_FOLD=1000`; economics reuse Phase 12A's economics module directly; pinned exact dependency versions; 29-item leakage audit; reproducible. Preferred `RIDGE_REGRESSION`/`RIDGE_A_0_1`/`TOP_20`; development gate **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (real positive Spearman rank correlation but net-negative economics in both folds) — 2025/2026 not accessed. Pointer: `docs/ML_ECONOMIC_TARGET_RESEARCH.md` | REVIEW_PENDING |
 | 12B — One-Shot Internal Test | Single 2025 `INTERNAL_TEST` read | Refit the frozen preferred model on 2022–2024; evaluate once on 2025 | LOCKED pending external review |
 | 13 — Probability Calibration | Trustworthy confidence | Calibrated probability, reliability curve, Brier score | FUTURE |
 | 14 — Daily Scanner | Scheduled watchlist scan | Candle-close scheduler, dedup, publication | FUTURE |
@@ -68,13 +69,26 @@ Status legend:
   numeric/boolean features + 3 categorical context fields); see
   [`CURRENT_PHASE.md`](../CURRENT_PHASE.md) and
   [`docs/ML_DATASET_SPEC.md`](ML_DATASET_SPEC.md).
-- Phase 12A — **REVIEW_PENDING** — walk-forward (WF1/WF2) development
+- Phase 12A — **DONE** (accepted) — walk-forward (WF1/WF2) development
   (`ml-model-development-v0.1`) completed; preferred
   `LOGISTIC_REGRESSION`/`LR_C_10`/threshold `0.20` frozen; development gate
   **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (a valid negative result — the filter
   improves net expectancy over the unfiltered baseline in both folds but
   stays net-negative); leakage audit 23/23 PASS, reproducible; 2025
-  `INTERNAL_TEST` and 2026 holdout not accessed. See
+  `INTERNAL_TEST` and 2026 holdout not accessed; externally reviewed and
+  accepted. See
   [`docs/ML_MODEL_DEVELOPMENT_RESULTS.md`](ML_MODEL_DEVELOPMENT_RESULTS.md).
+- Phase 12R — **REVIEW_PENDING** — a separately-versioned target redesign
+  (`ml-economic-target-v0.1`) reusing Phase 12A's WF1/WF2 development data
+  and 26+3 model input: trains Ridge Regression / XGBoost Regression
+  directly on realized TP1 BASE net R instead of a binary label, with
+  frozen `TOP_05`/`TOP_10`/`TOP_20`/`TOP_30` retention policies (TRAIN-only
+  cutoffs). Preferred `RIDGE_REGRESSION`/`RIDGE_A_0_1`/`TOP_20`; development
+  gate **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (real positive Spearman rank
+  correlation in both folds, but BASE net expectancy/PF stay
+  negative/below 1 in both folds — a second, consistent negative result);
+  leakage audit 29/29 PASS, reproducible; 2025 `INTERNAL_TEST` and 2026
+  holdout not accessed. See
+  [`docs/ML_ECONOMIC_TARGET_RESEARCH.md`](ML_ECONOMIC_TARGET_RESEARCH.md).
 - Phase 12B — **LOCKED pending external review**.
 - Phase 13+ — **LOCKED / FUTURE**

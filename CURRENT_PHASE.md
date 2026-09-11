@@ -1,8 +1,11 @@
 # Current Phase
 
-**Phase 12A — Predictive Model Development: REVIEW_PENDING** (walk-forward
-model selection/freeze on WF1/WF2 only; no 2025/2026 access; no production
-inference). **Phase 12B is LOCKED pending external review.**
+**Phase 12R — Cost-Aware Economic Target: REVIEW_PENDING** (walk-forward
+regression development on WF1/WF2 only, target = realized TP1 BASE net R;
+no 2025/2026 access; no production inference). Phase 12A is externally
+reviewed and **accepted** as a valid negative result
+(`NOT_SUPPORTED_FOR_INTERNAL_TEST`). **Phase 12B is LOCKED pending external
+review of Phase 12R.**
 
 Primary prompts:
 
@@ -12,9 +15,12 @@ Primary prompts:
 - `prompts/PHASE_11_CLAUDE_PROMPT.md`
 - `prompts/PHASE_11_ACCEPTANCE_CLEANUP.md`
 - `prompts/PHASE_12A_CLAUDE_PROMPT.md`
+- `prompts/PHASE_12R_CLAUDE_PROMPT.md`
 
-Protocol / evidence: `services/engine/research/ml_model/` and
-`docs/ML_MODEL_DEVELOPMENT_RESULTS.md`.
+Protocol / evidence: `services/engine/research/ml_model/` +
+`docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted); the newer
+`services/engine/research/ml_economic_target/` + `docs/ML_ECONOMIC_TARGET_RESEARCH.md`
+(Phase 12R).
 
 ## Status
 
@@ -28,8 +34,11 @@ Protocol / evidence: `services/engine/research/ml_model/` and
   acceptance-cleanup pass (test-count documentation, explicit model-input
   contract, an explicit loader helper), with no dataset rebuild and no
   evidence change.
-- Phase 12A — **REVIEW_PENDING** — walk-forward development completed; a
-  preferred model/threshold is frozen with disposition
+- Phase 12A — **DONE / ACCEPTED** — externally reviewed and accepted as a
+  valid negative result: **`NOT_SUPPORTED_FOR_INTERNAL_TEST`**.
+- Phase 12R — **REVIEW_PENDING** — a separately-versioned target/objective
+  redesign (train directly on realized TP1 BASE net R instead of the
+  binary TP1-success label); real development completed with disposition
   **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (a valid negative result).
 - Phase 12B — **LOCKED pending external review** — the one-shot 2025
   `INTERNAL_TEST` has **not** been read.
@@ -147,11 +156,56 @@ Per the Phase 11 preregistration, Phase 12A stops here — the 2025
 `INTERNAL_TEST` is not read "to see what happens". Full evidence:
 `research/ml_model/results/`, `docs/ML_MODEL_DEVELOPMENT_RESULTS.md`.
 
+**Externally reviewed and accepted** as a valid negative classifier study.
+
+## Phase 12R — Cost-Aware Economic Target (`ml-economic-target-v0.1`) — REVIEW_PENDING
+
+A separately-versioned target/objective redesign, not an independent
+validation: reuses the same accepted `ml-dataset-v0.1` 2022–2024 development
+history and the same frozen 26+3 model input as Phase 12A. New primary
+target: realized TP1 **BASE net R** taken verbatim from
+`row.audit["tp1_net_r_base"]` (`ECONOMIC_TARGET_VERSION =
+"tp1-base-net-r-v0.1"`) — never recomputed, never a second cost formula.
+Two preregistered regression families — Ridge (3 configs) and XGBoost
+Regression (4 configs, same depth/learning-rate grid as Phase 12A's
+classifier) — and four preregistered retention (filter) policies (`TOP_05`
+/ `TOP_10` / `TOP_20` / `TOP_30`), with cutoffs fit from TRAIN predictions
+only (`numpy.quantile(train_pred, 1-fraction, method="higher")`,
+`MIN_SELECTED_PER_VALIDATION_FOLD = 1000`). Exact dependency versions
+pinned and verified before the real run (`numpy==2.5.3`,
+`scikit-learn==1.9.1`, `xgboost==3.4.1`).
+
+**Real result:** `BEST_RIDGE_CONFIG = RIDGE_A_0_1` (mean MAE ≈ 0.829, mean
+Spearman ≈ 0.166); `BEST_XGBR_CONFIG = XGBR_D3_LR005` (mean MAE ≈ 0.812,
+mean Spearman ≈ 0.209). Both winners' best eligible retention policy is
+`TOP_20` (`TOP_05`/`TOP_10` ineligible: < 1000 selected). Preferred:
+**`RIDGE_REGRESSION` / `RIDGE_A_0_1` / `TOP_20`** (Ridge tied/edged XGBR on
+the frozen ranking). BASE net expectancy stayed negative in both folds
+(WF1 ≈ −0.134 R, WF2 ≈ −0.134 R) despite training directly on the after-cost target — net
+profit factor < 1 in both folds. Development gate: A✓ E✓ F✓, **B✗ C✗ D✗** →
+**`NOT_SUPPORTED_FOR_INTERNAL_TEST`** — a valid negative research outcome,
+matching Phase 12A's conclusion under a different objective (the model has
+real, positive rank correlation with realized net R — Spearman ≈ 0.19/0.15
+in WF1/WF2 — but that ranking signal is not strong enough to produce a
+profitable retained subset after costs). Leakage audit
+29/29 PASS; a real second end-to-end run reproduced identical frozen
+selections (`all_ok=True`). 2025/2026 not accessed.
+
+Per §24 of the Phase 12R prompt, a `NOT_SUPPORTED_FOR_INTERNAL_TEST`
+disposition is a stop rule: the 2025 `INTERNAL_TEST` is not inspected, and
+no further target/model/grid is added "to see what happens". Full
+evidence: `research/ml_economic_target/results/`,
+`docs/ML_ECONOMIC_TARGET_RESEARCH.md`.
+
 ## Frozen contracts
 
-`git diff 1978a2f4518118db2ab987f393870d174486c072 -- services/engine/app
+`git diff 98da38317bac1147b4c8da206c2a024b9001b52f -- services/engine/app
 services/engine/alembic services/engine/research/phase8/results
 services/engine/research/baseline_diagnosis/results
-services/engine/research/ml_dataset/results` is **empty**. No new migration,
-no new HTTP endpoint, no production inference code. New dependency: optional
-`ml` extra (`scikit-learn`, `xgboost`) for research only.
+services/engine/research/ml_dataset/results
+services/engine/research/ml_model/results` is **empty** (verified as part of
+Phase 12R's leakage audit item 3/4). No new migration, no new HTTP endpoint,
+no production inference code. New file:
+`services/engine/research/constraints-ml-v0.1.txt` (exact pinned ML
+dependency versions for the Phase 12R real experiment). No unrelated
+production dependency changes.
