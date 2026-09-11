@@ -1,0 +1,17 @@
+{
+  "diagnosis_version": "baseline-diagnosis-v0.1",
+  "discovery_window": {
+    "end": "2026-01-01T00:00:00+00:00",
+    "start": "2022-01-01T00:00:00+00:00"
+  },
+  "frozen_future_holdout": {
+    "end": "2026-09-01T00:00:00+00:00",
+    "start": "2026-01-01T00:00:00+00:00"
+  },
+  "incident_id": "BINANCE_SPOT_2023_03_24",
+  "note": "Exploratory diagnosis on already-observed 2022-2025 data. No result here is out-of-sample evidence. The 2026 holdout is reserved, not accessed.",
+  "sample_thresholds": {
+    "MIN_CANDIDATE_COUNT": 1000,
+    "MIN_DIAGNOSTIC_COUNT": 100
+  }
+}

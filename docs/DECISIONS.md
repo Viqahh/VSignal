@@ -814,3 +814,63 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   right answer this run.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-11
+
+### D55 — Research Interlude R1: baseline diagnosis, ≤3 candidate hypotheses
+- **Decision:** diagnose why the accepted `baseline-eval-v0.2` baseline's small
+  pre-cost edge disappears after BASE costs, using only the already-observed
+  2022-2025 dataset (discovery only), and propose at most three candidate
+  hypotheses for a future `trend-baseline-v0.2` / `risk-v0.2` — diagnosis and
+  candidate design only, no new strategy implemented.
+  `research/baseline_diagnosis/` (`baseline-diagnosis-v0.1`): reuses the
+  accepted Phase 3→4→5→7 pipeline and the Phase 8 v0.2 segmented snapshots;
+  replays each accepted trade to re-derive the score/feature/risk-geometry
+  context `BacktestTrade` does not persist, asserting the replay reproduces
+  the accepted identity exactly; every outcome (WIN/LOSS/EXPIRED/
+  INSUFFICIENT_DATA, resolution, gross R, net R) is taken verbatim from the
+  accepted trade, never recomputed. A frozen future holdout
+  (`2026-01-01T00:00:00Z .. 2026-09-01T00:00:00Z`) is reserved and a runtime
+  guard refuses any diagnostic timestamp on/after it.
+- **Reconciliation discipline:** the accepted `baseline-eval-v0.2` evaluation
+  is reproduced from the collector's own runs (never a second redundant
+  segmented backtest) and diffed byte-for-byte against the committed
+  `BASELINE_EVALUATION.json` — 86 checks, all OK, including every `by_symbol`
+  / `by_timeframe` / `by_side` net-expectancy bucket, not just the overall
+  figure.
+- **Real bug found and fixed during this work (Decimal summation order):**
+  ``Decimal`` addition rounds to the ambient 28-significant-digit context
+  precision on every step, so a sequential mean over ~186k trades is
+  summation-order-dependent at that boundary. The collector's first
+  multi-symbol aggregate (symbol-major insertion order) reproduced every
+  individual trade's outcome correctly (verified directly, 0/186158
+  mismatches against Phase 8's own repriced values) yet still diverged from
+  the committed overall `net_expectancy_r` once combined — because it wasn't
+  sorted the same way Phase 8's own `evaluate_from_runs` sorts before
+  aggregating. Fixed by sorting `collect()`'s combined records by Phase 8's
+  own `(analysis_open_time, symbol, timeframe, side)` key; added a
+  regression test and extended reconciliation to check every breakdown
+  bucket's net expectancy exactly, not just its count.
+- **Separately found and fixed (not an R1 result, a Phase 8 v0.2 audit bug):**
+  `research/phase8/leakage.py`'s frozen-code audit had a repo-root path bug
+  that made it report `PASS` unconditionally; see D54. CI's `actions/checkout`
+  was also shallow (`fetch-depth: 1`), which would have made the same audit
+  report `NOT_APPLICABLE` in CI (unable to resolve the ancestor SHA) — fixed
+  by fetching full history for the engine job.
+- **Result:** `186158` accepted signals (unchanged from Phase 8); BASE net
+  expectancy TP1 ≈ −0.278 R, TP2 ≈ −0.275 R, TP3 ≈ −0.274 R (exact match to
+  the committed evidence). Cost drag is large relative to R (cost-to-risk
+  verdict **YES** for all three TP policies) and concentrated in the smallest
+  `risk_distance_bps` bins; M15 contributes ~76% of accepted signals at the
+  smallest median R-in-bps and the largest absolute cost drag; score
+  monotonicity is **MIXED** (net expectancy does not rank cleanly across
+  score 4..8). Three candidates (stronger score threshold, minimum
+  risk-distance-bps filter, H1/H4-only scope) each improve discovery net
+  expectancy over the full baseline and improve across all 4 symbols, but
+  remain net-negative and improve 0/4 calendar years — all ranked
+  `SECONDARY`, none `PRIMARY`. **Recommended next action:**
+  `MORE_DIAGNOSIS_REQUIRED`. No candidate implemented; the 2026 holdout was
+  not accessed.
+- **Reason:** R1 prompt §§1-35; master spec §17 baseline gate; the
+  discovery/holdout separation exists specifically to prevent turning this
+  diagnosis into post-hoc overfitting.
+- **Status:** ACCEPTED (protocol + code + real diagnosis run completed)
+- **Date:** 2026-09-11

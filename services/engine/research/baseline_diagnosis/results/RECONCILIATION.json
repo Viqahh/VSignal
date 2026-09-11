@@ -1,0 +1,435 @@
+{
+  "checks": [
+    {
+      "check": "snapshot_hash:BNBUSDT:H1:SEGMENT_A",
+      "detail": "BNBUSDT/H1/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:H1:SEGMENT_B",
+      "detail": "BNBUSDT/H1/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:H4:SEGMENT_A",
+      "detail": "BNBUSDT/H4/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:H4:SEGMENT_B",
+      "detail": "BNBUSDT/H4/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:M15:SEGMENT_A",
+      "detail": "BNBUSDT/M15/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:M15:SEGMENT_B",
+      "detail": "BNBUSDT/M15/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:H1:SEGMENT_A",
+      "detail": "BTCUSDT/H1/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:H1:SEGMENT_B",
+      "detail": "BTCUSDT/H1/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:H4:SEGMENT_A",
+      "detail": "BTCUSDT/H4/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:H4:SEGMENT_B",
+      "detail": "BTCUSDT/H4/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:M15:SEGMENT_A",
+      "detail": "BTCUSDT/M15/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:M15:SEGMENT_B",
+      "detail": "BTCUSDT/M15/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:H1:SEGMENT_A",
+      "detail": "ETHUSDT/H1/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:H1:SEGMENT_B",
+      "detail": "ETHUSDT/H1/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:H4:SEGMENT_A",
+      "detail": "ETHUSDT/H4/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:H4:SEGMENT_B",
+      "detail": "ETHUSDT/H4/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:M15:SEGMENT_A",
+      "detail": "ETHUSDT/M15/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:M15:SEGMENT_B",
+      "detail": "ETHUSDT/M15/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:H1:SEGMENT_A",
+      "detail": "SOLUSDT/H1/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:H1:SEGMENT_B",
+      "detail": "SOLUSDT/H1/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:H4:SEGMENT_A",
+      "detail": "SOLUSDT/H4/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:H4:SEGMENT_B",
+      "detail": "SOLUSDT/H4/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:M15:SEGMENT_A",
+      "detail": "SOLUSDT/M15/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:M15:SEGMENT_B",
+      "detail": "SOLUSDT/M15/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "diagnostic_accepted_signals_matches_committed",
+      "detail": "186158 vs 186158",
+      "ok": true
+    },
+    {
+      "check": "diagnostic_accepted_signals_equals_186158",
+      "detail": "186158 vs 186158",
+      "ok": true
+    },
+    {
+      "check": "diagnostic_decision_opportunities_matches_committed",
+      "detail": "733800 vs 733800",
+      "ok": true
+    },
+    {
+      "check": "tp1_evaluated_matches_committed",
+      "detail": "186075 vs 186075",
+      "ok": true
+    },
+    {
+      "check": "tp1_insufficient_data_matches_committed",
+      "detail": "83 vs 83",
+      "ok": true
+    },
+    {
+      "check": "tp1_base_net_expectancy_exact_match_committed",
+      "detail": "'-0.2781514438837554119191379309' vs '-0.2781514438837554119191379309'",
+      "ok": true
+    },
+    {
+      "check": "tp1_gate_classification_matches_committed",
+      "detail": "'NOT_SUPPORTED' vs 'NOT_SUPPORTED'",
+      "ok": true
+    },
+    {
+      "check": "tp2_evaluated_matches_committed",
+      "detail": "186069 vs 186069",
+      "ok": true
+    },
+    {
+      "check": "tp2_insufficient_data_matches_committed",
+      "detail": "89 vs 89",
+      "ok": true
+    },
+    {
+      "check": "tp2_base_net_expectancy_exact_match_committed",
+      "detail": "'-0.2752953364328666855145136643' vs '-0.2752953364328666855145136643'",
+      "ok": true
+    },
+    {
+      "check": "tp2_gate_classification_matches_committed",
+      "detail": "'NOT_SUPPORTED' vs 'NOT_SUPPORTED'",
+      "ok": true
+    },
+    {
+      "check": "tp3_evaluated_matches_committed",
+      "detail": "186069 vs 186069",
+      "ok": true
+    },
+    {
+      "check": "tp3_insufficient_data_matches_committed",
+      "detail": "89 vs 89",
+      "ok": true
+    },
+    {
+      "check": "tp3_base_net_expectancy_exact_match_committed",
+      "detail": "'-0.2736268903134140430641212982' vs '-0.2736268903134140430641212982'",
+      "ok": true
+    },
+    {
+      "check": "tp3_gate_classification_matches_committed",
+      "detail": "'NOT_SUPPORTED' vs 'NOT_SUPPORTED'",
+      "ok": true
+    },
+    {
+      "check": "research_disposition_matches_committed",
+      "detail": "'NOT_SUPPORTED' vs 'NOT_SUPPORTED'",
+      "ok": true
+    },
+    {
+      "check": "reproduced_reconciliation_all_ok",
+      "detail": "True vs True",
+      "ok": true
+    },
+    {
+      "check": "tp1_diagnostic_evaluated_matches_committed",
+      "detail": "186075 vs 186075",
+      "ok": true
+    },
+    {
+      "check": "tp1_diagnostic_net_expectancy_exact_match_committed",
+      "detail": "-0.2781514438837554119191379309 vs -0.2781514438837554119191379309",
+      "ok": true
+    },
+    {
+      "check": "tp1_timeframe_sums_to_overall",
+      "detail": "sum=186075 overall=186075",
+      "ok": true
+    },
+    {
+      "check": "tp1_symbol_sums_to_overall",
+      "detail": "sum=186075 overall=186075",
+      "ok": true
+    },
+    {
+      "check": "tp1_side_sums_to_overall",
+      "detail": "sum=186075 overall=186075",
+      "ok": true
+    },
+    {
+      "check": "tp1_abs_technical_score_sums_to_overall",
+      "detail": "sum=186075 overall=186075",
+      "ok": true
+    },
+    {
+      "check": "tp1_symbol_BNBUSDT_net_expectancy_exact_match",
+      "detail": "-0.3120787927088539416979079919 vs -0.3120787927088539416979079919",
+      "ok": true
+    },
+    {
+      "check": "tp1_symbol_BTCUSDT_net_expectancy_exact_match",
+      "detail": "-0.3694365051166645191884833368 vs -0.3694365051166645191884833368",
+      "ok": true
+    },
+    {
+      "check": "tp1_symbol_ETHUSDT_net_expectancy_exact_match",
+      "detail": "-0.2861927898176706945613429059 vs -0.2861927898176706945613429059",
+      "ok": true
+    },
+    {
+      "check": "tp1_symbol_SOLUSDT_net_expectancy_exact_match",
+      "detail": "-0.1527329321090644398566379877 vs -0.1527329321090644398566379877",
+      "ok": true
+    },
+    {
+      "check": "tp1_timeframe_M15_net_expectancy_exact_match",
+      "detail": "-0.3280491032389003965327339485 vs -0.3280491032389003965327339485",
+      "ok": true
+    },
+    {
+      "check": "tp1_timeframe_H1_net_expectancy_exact_match",
+      "detail": "-0.1377151813527579814900677563 vs -0.1377151813527579814900677563",
+      "ok": true
+    },
+    {
+      "check": "tp1_timeframe_H4_net_expectancy_exact_match",
+      "detail": "-0.0622505375941051111626062162 vs -0.0622505375941051111626062162",
+      "ok": true
+    },
+    {
+      "check": "tp1_side_BUY_net_expectancy_exact_match",
+      "detail": "-0.2900847014879451555094949108 vs -0.2900847014879451555094949108",
+      "ok": true
+    },
+    {
+      "check": "tp1_side_SELL_net_expectancy_exact_match",
+      "detail": "-0.2677916117656487965422277831 vs -0.2677916117656487965422277831",
+      "ok": true
+    },
+    {
+      "check": "tp2_diagnostic_evaluated_matches_committed",
+      "detail": "186069 vs 186069",
+      "ok": true
+    },
+    {
+      "check": "tp2_diagnostic_net_expectancy_exact_match_committed",
+      "detail": "-0.2752953364328666855145136643 vs -0.2752953364328666855145136643",
+      "ok": true
+    },
+    {
+      "check": "tp2_timeframe_sums_to_overall",
+      "detail": "sum=186069 overall=186069",
+      "ok": true
+    },
+    {
+      "check": "tp2_symbol_sums_to_overall",
+      "detail": "sum=186069 overall=186069",
+      "ok": true
+    },
+    {
+      "check": "tp2_side_sums_to_overall",
+      "detail": "sum=186069 overall=186069",
+      "ok": true
+    },
+    {
+      "check": "tp2_abs_technical_score_sums_to_overall",
+      "detail": "sum=186069 overall=186069",
+      "ok": true
+    },
+    {
+      "check": "tp2_symbol_BNBUSDT_net_expectancy_exact_match",
+      "detail": "-0.3042430717055268914001698141 vs -0.3042430717055268914001698141",
+      "ok": true
+    },
+    {
+      "check": "tp2_symbol_BTCUSDT_net_expectancy_exact_match",
+      "detail": "-0.3710864394698947811254518689 vs -0.3710864394698947811254518689",
+      "ok": true
+    },
+    {
+      "check": "tp2_symbol_ETHUSDT_net_expectancy_exact_match",
+      "detail": "-0.2842436869820334795987465303 vs -0.2842436869820334795987465303",
+      "ok": true
+    },
+    {
+      "check": "tp2_symbol_SOLUSDT_net_expectancy_exact_match",
+      "detail": "-0.1493692514331249769458214771 vs -0.1493692514331249769458214771",
+      "ok": true
+    },
+    {
+      "check": "tp2_timeframe_M15_net_expectancy_exact_match",
+      "detail": "-0.3278332922166089387416162393 vs -0.3278332922166089387416162393",
+      "ok": true
+    },
+    {
+      "check": "tp2_timeframe_H1_net_expectancy_exact_match",
+      "detail": "-0.1262635306049511967812043512 vs -0.1262635306049511967812043512",
+      "ok": true
+    },
+    {
+      "check": "tp2_timeframe_H4_net_expectancy_exact_match",
+      "detail": "-0.05270363985579522806920760524 vs -0.05270363985579522806920760524",
+      "ok": true
+    },
+    {
+      "check": "tp2_side_BUY_net_expectancy_exact_match",
+      "detail": "-0.2854973124314683180303465714 vs -0.2854973124314683180303465714",
+      "ok": true
+    },
+    {
+      "check": "tp2_side_SELL_net_expectancy_exact_match",
+      "detail": "-0.2664391272974997308191049205 vs -0.2664391272974997308191049205",
+      "ok": true
+    },
+    {
+      "check": "tp3_diagnostic_evaluated_matches_committed",
+      "detail": "186069 vs 186069",
+      "ok": true
+    },
+    {
+      "check": "tp3_diagnostic_net_expectancy_exact_match_committed",
+      "detail": "-0.2736268903134140430641212982 vs -0.2736268903134140430641212982",
+      "ok": true
+    },
+    {
+      "check": "tp3_timeframe_sums_to_overall",
+      "detail": "sum=186069 overall=186069",
+      "ok": true
+    },
+    {
+      "check": "tp3_symbol_sums_to_overall",
+      "detail": "sum=186069 overall=186069",
+      "ok": true
+    },
+    {
+      "check": "tp3_side_sums_to_overall",
+      "detail": "sum=186069 overall=186069",
+      "ok": true
+    },
+    {
+      "check": "tp3_abs_technical_score_sums_to_overall",
+      "detail": "sum=186069 overall=186069",
+      "ok": true
+    },
+    {
+      "check": "tp3_symbol_BNBUSDT_net_expectancy_exact_match",
+      "detail": "-0.3011741513364192515754225043 vs -0.3011741513364192515754225043",
+      "ok": true
+    },
+    {
+      "check": "tp3_symbol_BTCUSDT_net_expectancy_exact_match",
+      "detail": "-0.3726487903361494072324414008 vs -0.3726487903361494072324414008",
+      "ok": true
+    },
+    {
+      "check": "tp3_symbol_ETHUSDT_net_expectancy_exact_match",
+      "detail": "-0.2808279040743560908650826398 vs -0.2808279040743560908650826398",
+      "ok": true
+    },
+    {
+      "check": "tp3_symbol_SOLUSDT_net_expectancy_exact_match",
+      "detail": "-0.1476455392889137474982281481 vs -0.1476455392889137474982281481",
+      "ok": true
+    },
+    {
+      "check": "tp3_timeframe_M15_net_expectancy_exact_match",
+      "detail": "-0.3284537042708789320247670066 vs -0.3284537042708789320247670066",
+      "ok": true
+    },
+    {
+      "check": "tp3_timeframe_H1_net_expectancy_exact_match",
+      "detail": "-0.1182674944523175950936192169 vs -0.1182674944523175950936192169",
+      "ok": true
+    },
+    {
+      "check": "tp3_timeframe_H4_net_expectancy_exact_match",
+      "detail": "-0.0406445050186564755078502683 vs -0.0406445050186564755078502683",
+      "ok": true
+    },
+    {
+      "check": "tp3_side_BUY_net_expectancy_exact_match",
+      "detail": "-0.2823142323043614264147483844 vs -0.2823142323043614264147483844",
+      "ok": true
+    },
+    {
+      "check": "tp3_side_SELL_net_expectancy_exact_match",
+      "detail": "-0.2660855162195296056779523569 vs -0.2660855162195296056779523569",
+      "ok": true
+    }
+  ],
+  "status": "OK"
+}
