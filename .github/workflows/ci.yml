@@ -50,7 +50,13 @@ jobs:
       # tests. Not a production credential.
       VSIGNAL_TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/vsignal_test
     steps:
+      # Full history (not the default shallow fetch-depth: 1): the Phase 8
+      # frozen-code leakage audit (research/phase8/leakage.py) runs a real
+      # `git diff` against an older ancestor commit and must be able to
+      # resolve it.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from research.phase8 import leakage
 
 
@@ -24,6 +26,14 @@ def test_repo_root_is_the_actual_git_top_level():
 
 
 def test_frozen_code_audit_detects_a_real_change_under_a_frozen_path():
+    status, _evidence = leakage._frozen_code_audit()
+    if status == "NOT_APPLICABLE":
+        pytest.skip(
+            f"{leakage.GIT_STARTING_SHA} unresolvable in this checkout "
+            "(e.g. a shallow clone missing that ancestor) — nothing to assert here"
+        )
+    assert status == "PASS"  # clean tree before the probe
+
     target = leakage._REPO_ROOT / "services/engine/app/features/__init__.py"
     original = target.read_text(encoding="utf-8")
     try:
