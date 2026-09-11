@@ -1,7 +1,8 @@
 # Current Phase
 
-**Phase 11 — ML Dataset Pipeline: DONE / ACCEPTED** (research data pipeline,
-no model trained). **Phase 12 is LOCKED / NEXT** — not yet started.
+**Phase 12A — Predictive Model Development: REVIEW_PENDING** (walk-forward
+model selection/freeze on WF1/WF2 only; no 2025/2026 access; no production
+inference). **Phase 12B is LOCKED pending external review.**
 
 Primary prompts:
 
@@ -10,9 +11,10 @@ Primary prompts:
 - `prompts/R1_BASELINE_DIAGNOSIS_PROMPT.md`
 - `prompts/PHASE_11_CLAUDE_PROMPT.md`
 - `prompts/PHASE_11_ACCEPTANCE_CLEANUP.md`
+- `prompts/PHASE_12A_CLAUDE_PROMPT.md`
 
-Protocol / evidence: `services/engine/research/ml_dataset/` and
-`docs/ML_DATASET_SPEC.md`.
+Protocol / evidence: `services/engine/research/ml_model/` and
+`docs/ML_MODEL_DEVELOPMENT_RESULTS.md`.
 
 ## Status
 
@@ -22,11 +24,18 @@ Protocol / evidence: `services/engine/research/ml_dataset/` and
   **`ABANDON_RULE_BASELINE_REDESIGN_AND_PROCEED_TO_ML_RESEARCH`**.
 - Phase 9 (LLM Explanation) — **DEFERRED**, not implemented.
 - Phase 10 (Chart Vision) — **DEFERRED**, not implemented.
-- Phase 11 — **DONE / ACCEPTED** — externally reviewed; a small
+- Phase 11 — **DONE / ACCEPTED** — externally reviewed, incl. the
   acceptance-cleanup pass (test-count documentation, explicit model-input
-  contract, an explicit loader helper) followed, with no dataset rebuild and
-  no evidence change.
-- Phase 12 — **LOCKED / NEXT** — not started.
+  contract, an explicit loader helper), with no dataset rebuild and no
+  evidence change.
+- Phase 12A — **REVIEW_PENDING** — walk-forward development completed; a
+  preferred model/threshold is frozen with disposition
+  **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (a valid negative result).
+- Phase 12B — **LOCKED pending external review** — the one-shot 2025
+  `INTERNAL_TEST` has **not** been read.
+- Phase 13+ — **LOCKED / FUTURE**.
+- `2025 INTERNAL_TEST` = **LOCKED / UNCONSUMED**.
+- `2026 EXTERNAL HOLDOUT` = **LOCKED / UNTOUCHED**.
 
 The roadmap order was deliberately changed: the deterministic baseline did
 not justify building explanation/vision layers before a quantitative
@@ -110,10 +119,39 @@ internal refit/test `142649`/`43343` (purged `58`/`25`) — purged rows stay in
 the master dataset. Dataset (unchanged):
 `vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78`.
 
+## Phase 12A — Predictive Model Development (`ml-model-development-v0.1`) — REVIEW_PENDING
+
+Walk-forward (WF1/WF2) selection over the frozen 26 `MODEL_FEATURE_COLUMNS_V0_1`
++ 3 categorical context fields, reusing `load_labeled_model_rows(...)`
+unchanged. Frozen LR grid (3 configs) and XGBoost grid (4 configs); fresh
+preprocessing fit per fold (one-hot on frozen canonical categories,
+`StandardScaler` TRAIN-only for LR, raw values for XGBoost); frozen
+probability-threshold grid (8 values, `MIN_SELECTED_PER_VALIDATION_FOLD =
+1000`); economics reuse the accepted Phase 7 `execute()` directly (BASE /
+STRESS_MEDIUM, identical to Phase 8). An explicit runtime guard rejects any
+row ≥ `2025-01-01T00:00:00Z`, in addition to Phase 11's own 2026 guard.
+
+**Real result:** `BEST_LR_CONFIG = LR_C_10` (mean PR AUC ≈ 0.173);
+`BEST_XGB_CONFIG = XGB_D3_LR005` (mean PR AUC ≈ 0.176); both winners' best
+threshold = `0.20` (selecting 2149 / 1533 rows in WF1 / WF2 validation — all
+thresholds ≥ `0.25` are `THRESHOLD_INELIGIBLE_LOW_SAMPLE`). Preferred:
+**`LOGISTIC_REGRESSION` / `LR_C_10` / `0.20`**. The filter improves net
+expectancy over the full unfiltered baseline in both folds (WF1 −0.241 vs
+baseline −0.362; WF2 −0.131 vs baseline −0.253) but stays net-negative.
+Development gate: A✓ E✓ F✓, **B✗ C✗ D✗** →
+**`NOT_SUPPORTED_FOR_INTERNAL_TEST`** — a valid negative research outcome.
+Leakage audit 23/23 PASS; a real second end-to-end run reproduced identical
+selected configs/threshold/row-ids (`all_ok=True`). 2025/2026 not accessed.
+
+Per the Phase 11 preregistration, Phase 12A stops here — the 2025
+`INTERNAL_TEST` is not read "to see what happens". Full evidence:
+`research/ml_model/results/`, `docs/ML_MODEL_DEVELOPMENT_RESULTS.md`.
+
 ## Frozen contracts
 
-`git diff a8d8a240ca6a5fc205aeaf86a3dd2b182a081e68 -- services/engine/app
+`git diff 1978a2f4518118db2ab987f393870d174486c072 -- services/engine/app
 services/engine/alembic services/engine/research/phase8/results
 services/engine/research/baseline_diagnosis/results
 services/engine/research/ml_dataset/results` is **empty**. No new migration,
-no new dependency, no HTTP endpoint.
+no new HTTP endpoint, no production inference code. New dependency: optional
+`ml` extra (`scikit-learn`, `xgboost`) for research only.

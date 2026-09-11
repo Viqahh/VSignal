@@ -1,0 +1,88 @@
+{
+  "canonical_categories": {
+    "side": [
+      "BUY",
+      "SELL"
+    ],
+    "symbol": [
+      "BNBUSDT",
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT"
+    ],
+    "timeframe": [
+      "H1",
+      "H4",
+      "M15"
+    ]
+  },
+  "dependency_versions": {
+    "numpy": "2.5.3",
+    "python": "3.12.6",
+    "scikit_learn": "1.9.1",
+    "xgboost": "3.4.1"
+  },
+  "lr_fixed_params": {
+    "class_weight": null,
+    "max_iter": 3000,
+    "penalty": "l2",
+    "random_state": 1729,
+    "solver": "lbfgs"
+  },
+  "lr_grid": {
+    "LR_C_0_1": {
+      "C": 0.1
+    },
+    "LR_C_1": {
+      "C": 1.0
+    },
+    "LR_C_10": {
+      "C": 10.0
+    }
+  },
+  "model_protocol_version": "ml-model-development-v0.1",
+  "preprocess_version": "ml-preprocess-v0.1",
+  "seed": 1729,
+  "threshold_grid": [
+    0.1,
+    0.12,
+    0.14,
+    0.16,
+    0.18,
+    0.2,
+    0.25,
+    0.3
+  ],
+  "threshold_policy_version": "ml-filter-threshold-v0.1",
+  "xgb_fixed_params": {
+    "colsample_bytree": 0.8,
+    "eval_metric": "logloss",
+    "min_child_weight": 5,
+    "n_estimators": 300,
+    "n_jobs": 1,
+    "objective": "binary:logistic",
+    "random_state": 1729,
+    "reg_alpha": 0.0,
+    "reg_lambda": 1.0,
+    "subsample": 0.8,
+    "tree_method": "hist"
+  },
+  "xgb_grid": {
+    "XGB_D3_LR005": {
+      "learning_rate": 0.05,
+      "max_depth": 3
+    },
+    "XGB_D3_LR010": {
+      "learning_rate": 0.1,
+      "max_depth": 3
+    },
+    "XGB_D5_LR005": {
+      "learning_rate": 0.05,
+      "max_depth": 5
+    },
+    "XGB_D5_LR010": {
+      "learning_rate": 0.1,
+      "max_depth": 5
+    }
+  }
+}

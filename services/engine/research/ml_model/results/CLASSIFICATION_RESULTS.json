@@ -1,0 +1,352 @@
+{
+  "LOGISTIC_REGRESSION:LR_C_0_1": {
+    "config_id": "LR_C_0_1",
+    "family": "LOGISTIC_REGRESSION",
+    "mean": {
+      "brier_score": 0.10425901741304122,
+      "log_loss": 0.360592584953012,
+      "pr_auc": 0.1725676275670848,
+      "roc_auc": 0.6044488530004354
+    },
+    "per_fold": {
+      "WF1": {
+        "metrics": {
+          "brier_score": 0.10567677072723287,
+          "log_loss": 0.36547482953598426,
+          "n": 47318,
+          "pr_auc": 0.1638750289067625,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5872733242854671
+        },
+        "naive_comparator": {
+          "brier_score": 0.10667726185062011,
+          "log_loss": 0.3697922648280838,
+          "n": 47318,
+          "pr_auc": 0.12139143666258084,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11673245790703295
+      },
+      "WF2": {
+        "metrics": {
+          "brier_score": 0.10284126409884956,
+          "log_loss": 0.35571034037003973,
+          "n": 45566,
+          "pr_auc": 0.1812602262274071,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.6216243817154037
+        },
+        "naive_comparator": {
+          "brier_score": 0.10491670933331408,
+          "log_loss": 0.365132004241263,
+          "n": 45566,
+          "pr_auc": 0.11910196198920248,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11894481941367407
+      }
+    }
+  },
+  "LOGISTIC_REGRESSION:LR_C_1": {
+    "config_id": "LR_C_1",
+    "family": "LOGISTIC_REGRESSION",
+    "mean": {
+      "brier_score": 0.10427265478309461,
+      "log_loss": 0.36063747670253,
+      "pr_auc": 0.17269505284603448,
+      "roc_auc": 0.6047277507008032
+    },
+    "per_fold": {
+      "WF1": {
+        "metrics": {
+          "brier_score": 0.10569946184306302,
+          "log_loss": 0.36554726453257047,
+          "n": 47318,
+          "pr_auc": 0.16419527876908582,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.587698188403321
+        },
+        "naive_comparator": {
+          "brier_score": 0.10667726185062011,
+          "log_loss": 0.3697922648280838,
+          "n": 47318,
+          "pr_auc": 0.12139143666258084,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11673245790703295
+      },
+      "WF2": {
+        "metrics": {
+          "brier_score": 0.10284584772312622,
+          "log_loss": 0.3557276888724895,
+          "n": 45566,
+          "pr_auc": 0.18119482692298317,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.6217573129982854
+        },
+        "naive_comparator": {
+          "brier_score": 0.10491670933331408,
+          "log_loss": 0.365132004241263,
+          "n": 45566,
+          "pr_auc": 0.11910196198920248,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11894481941367407
+      }
+    }
+  },
+  "LOGISTIC_REGRESSION:LR_C_10": {
+    "config_id": "LR_C_10",
+    "family": "LOGISTIC_REGRESSION",
+    "mean": {
+      "brier_score": 0.10427350615687975,
+      "log_loss": 0.36063925013138964,
+      "pr_auc": 0.17271439355453108,
+      "roc_auc": 0.6047654599564523
+    },
+    "per_fold": {
+      "WF1": {
+        "metrics": {
+          "brier_score": 0.10570018464936123,
+          "log_loss": 0.36554769631482825,
+          "n": 47318,
+          "pr_auc": 0.1642403333999709,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5877726520606341
+        },
+        "naive_comparator": {
+          "brier_score": 0.10667726185062011,
+          "log_loss": 0.3697922648280838,
+          "n": 47318,
+          "pr_auc": 0.12139143666258084,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11673245790703295
+      },
+      "WF2": {
+        "metrics": {
+          "brier_score": 0.10284682766439826,
+          "log_loss": 0.3557308039479511,
+          "n": 45566,
+          "pr_auc": 0.18118845370909126,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.6217582678522703
+        },
+        "naive_comparator": {
+          "brier_score": 0.10491670933331408,
+          "log_loss": 0.365132004241263,
+          "n": 45566,
+          "pr_auc": 0.11910196198920248,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11894481941367407
+      }
+    }
+  },
+  "XGBOOST:XGB_D3_LR005": {
+    "config_id": "XGB_D3_LR005",
+    "family": "XGBOOST",
+    "mean": {
+      "brier_score": 0.10402985289692879,
+      "log_loss": 0.35815514624118805,
+      "pr_auc": 0.17565157788244723,
+      "roc_auc": 0.6264735807552032
+    },
+    "per_fold": {
+      "WF1": {
+        "metrics": {
+          "brier_score": 0.10604327917098999,
+          "log_loss": 0.3650778532028198,
+          "n": 47318,
+          "pr_auc": 0.15994916949279903,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.602487679116461
+        },
+        "naive_comparator": {
+          "brier_score": 0.10667726185062011,
+          "log_loss": 0.3697922648280838,
+          "n": 47318,
+          "pr_auc": 0.12139143666258084,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11673245790703295
+      },
+      "WF2": {
+        "metrics": {
+          "brier_score": 0.10201642662286758,
+          "log_loss": 0.3512324392795563,
+          "n": 45566,
+          "pr_auc": 0.1913539862720954,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.6504594823939455
+        },
+        "naive_comparator": {
+          "brier_score": 0.10491670933331408,
+          "log_loss": 0.365132004241263,
+          "n": 45566,
+          "pr_auc": 0.11910196198920248,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11894481941367407
+      }
+    }
+  },
+  "XGBOOST:XGB_D3_LR010": {
+    "config_id": "XGB_D3_LR010",
+    "family": "XGBOOST",
+    "mean": {
+      "brier_score": 0.10467849299311638,
+      "log_loss": 0.36037762463092804,
+      "pr_auc": 0.17351451167499926,
+      "roc_auc": 0.6219868789460579
+    },
+    "per_fold": {
+      "WF1": {
+        "metrics": {
+          "brier_score": 0.10718725621700287,
+          "log_loss": 0.36919429898262024,
+          "n": 47318,
+          "pr_auc": 0.15735258221466444,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5955657310828641
+        },
+        "naive_comparator": {
+          "brier_score": 0.10667726185062011,
+          "log_loss": 0.3697922648280838,
+          "n": 47318,
+          "pr_auc": 0.12139143666258084,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11673245790703295
+      },
+      "WF2": {
+        "metrics": {
+          "brier_score": 0.10216972976922989,
+          "log_loss": 0.35156095027923584,
+          "n": 45566,
+          "pr_auc": 0.18967644113533405,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.6484080268092517
+        },
+        "naive_comparator": {
+          "brier_score": 0.10491670933331408,
+          "log_loss": 0.365132004241263,
+          "n": 45566,
+          "pr_auc": 0.11910196198920248,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11894481941367407
+      }
+    }
+  },
+  "XGBOOST:XGB_D5_LR005": {
+    "config_id": "XGB_D5_LR005",
+    "family": "XGBOOST",
+    "mean": {
+      "brier_score": 0.10483050346374512,
+      "log_loss": 0.36095042526721954,
+      "pr_auc": 0.17169312531596181,
+      "roc_auc": 0.6211285900096297
+    },
+    "per_fold": {
+      "WF1": {
+        "metrics": {
+          "brier_score": 0.10734894126653671,
+          "log_loss": 0.37026339769363403,
+          "n": 47318,
+          "pr_auc": 0.15669264294741803,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5934353594315764
+        },
+        "naive_comparator": {
+          "brier_score": 0.10667726185062011,
+          "log_loss": 0.3697922648280838,
+          "n": 47318,
+          "pr_auc": 0.12139143666258084,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11673245790703295
+      },
+      "WF2": {
+        "metrics": {
+          "brier_score": 0.10231206566095352,
+          "log_loss": 0.35163745284080505,
+          "n": 45566,
+          "pr_auc": 0.18669360768450557,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.648821820587683
+        },
+        "naive_comparator": {
+          "brier_score": 0.10491670933331408,
+          "log_loss": 0.365132004241263,
+          "n": 45566,
+          "pr_auc": 0.11910196198920248,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11894481941367407
+      }
+    }
+  },
+  "XGBOOST:XGB_D5_LR010": {
+    "config_id": "XGB_D5_LR010",
+    "family": "XGBOOST",
+    "mean": {
+      "brier_score": 0.10631377249956131,
+      "log_loss": 0.36722293496131897,
+      "pr_auc": 0.1665295159966645,
+      "roc_auc": 0.6111868311298703
+    },
+    "per_fold": {
+      "WF1": {
+        "metrics": {
+          "brier_score": 0.1093754768371582,
+          "log_loss": 0.37933504581451416,
+          "n": 47318,
+          "pr_auc": 0.1534590810526723,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5831311273598389
+        },
+        "naive_comparator": {
+          "brier_score": 0.10667726185062011,
+          "log_loss": 0.3697922648280838,
+          "n": 47318,
+          "pr_auc": 0.12139143666258084,
+          "prevalence": 0.12139143666258084,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11673245790703295
+      },
+      "WF2": {
+        "metrics": {
+          "brier_score": 0.10325206816196442,
+          "log_loss": 0.3551108241081238,
+          "n": 45566,
+          "pr_auc": 0.17959995094065667,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.6392425348999016
+        },
+        "naive_comparator": {
+          "brier_score": 0.10491670933331408,
+          "log_loss": 0.365132004241263,
+          "n": 45566,
+          "pr_auc": 0.11910196198920248,
+          "prevalence": 0.11910196198920248,
+          "roc_auc": 0.5
+        },
+        "train_positive_rate": 0.11894481941367407
+      }
+    }
+  }
+}

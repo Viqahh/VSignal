@@ -1,0 +1,68 @@
+{
+  "created_from_commit": "1978a2f4518118db2ab987f393870d174486c072",
+  "dataset_version": "vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78",
+  "dependency_versions": {
+    "numpy": "2.5.3",
+    "python": "3.12.6",
+    "scikit_learn": "1.9.1",
+    "xgboost": "3.4.1"
+  },
+  "development_disposition": "NOT_SUPPORTED_FOR_INTERNAL_TEST",
+  "development_fold_ids": [
+    "WF1",
+    "WF2"
+  ],
+  "exact_hyperparameters": {
+    "C": 10.0,
+    "class_weight": null,
+    "max_iter": 3000,
+    "penalty": "l2",
+    "random_state": 1729,
+    "solver": "lbfgs"
+  },
+  "feature_schema_version": "ml-features-v0.1",
+  "label_version": "tp1-barrier-success-v0.1",
+  "model_config_id": "LR_C_10",
+  "model_family": "LOGISTIC_REGRESSION",
+  "model_input": {
+    "categorical_context_names": [
+      "symbol",
+      "timeframe",
+      "side"
+    ],
+    "numeric_feature_names": [
+      "close_vs_ema20",
+      "close_vs_ema50",
+      "close_vs_ema100",
+      "ema20_slope",
+      "ema50_slope",
+      "rsi14",
+      "atr14_pct",
+      "bb_position20",
+      "bb_width20",
+      "return_volatility20",
+      "adx14",
+      "plus_di14",
+      "minus_di14",
+      "distance_to_structure_high20",
+      "distance_to_structure_low20",
+      "breakout_high20",
+      "breakdown_low20",
+      "volume_change_1",
+      "volume_zscore20",
+      "return_1",
+      "return_3",
+      "return_12",
+      "return_24h_equivalent",
+      "raw_score",
+      "technical_score",
+      "signal_strength"
+    ]
+  },
+  "model_protocol_version": "ml-model-development-v0.1",
+  "preprocess_version": "ml-preprocess-v0.1",
+  "raw_probability_threshold": 0.2,
+  "seed": 1729,
+  "split_version": "ml-chronological-split-v0.1",
+  "threshold_policy_version": "ml-filter-threshold-v0.1"
+}

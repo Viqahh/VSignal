@@ -19,6 +19,12 @@ dev = [
     "pytest>=8.2,<9.0",
     "ruff>=0.6,<1.0",
 ]
+# Phase 12 is the first phase allowed to add ML libraries (research only;
+# no production inference code under app/ yet).
+ml = [
+    "scikit-learn>=1.6,<2.0",
+    "xgboost>=2.1,<4.0",
+]
 
 [build-system]
 requires = ["setuptools>=68"]

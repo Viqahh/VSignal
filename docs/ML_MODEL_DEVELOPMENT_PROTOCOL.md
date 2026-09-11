@@ -1,8 +1,13 @@
 # ML Model Development Protocol — Pre-registration for Phase 12
 
-This is a **declaration, not an implementation**. No model is trained under
-this document — it freezes the Phase 12 plan now, before any model result
-can bias it.
+This document's Phase 12A slice (walk-forward development on WF1/WF2 only —
+first model family, primary metrics, economic-filter evaluation, and
+model-selection discipline through the internal-test boundary) was executed
+under `ml-model-development-v0.1`; see
+[`docs/ML_MODEL_DEVELOPMENT_RESULTS.md`](ML_MODEL_DEVELOPMENT_RESULTS.md) for
+the real, frozen outcome (`NOT_SUPPORTED_FOR_INTERNAL_TEST` — a valid
+negative result). The Phase 12B one-shot 2025 internal test and Phase 13
+calibration remain **declarations only, not executed**.
 
 ## Model input
 

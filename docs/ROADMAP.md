@@ -28,7 +28,8 @@ Status legend:
 | 9 — LLM Explanation | Optional structured explanation (Gemini API) | Gemini `gemini-3.7-flash` where available/appropriate; strict JSON output, numeric fields immutable, timeout/fallback, usage + version logging. Not the predictive model; not a confidence source. | DEFERRED |
 | 10 — Chart Vision | Screenshot interpretation (Gemini API) | Image validation, structural extraction, symbol/timeframe mismatch detection, market-data reconciliation | DEFERRED |
 | 11 — ML Dataset Pipeline | Training-ready data | `research/ml_dataset/` (`ml-dataset-v0.1`): leakage-resistant meta-labeling dataset (TP1 barrier-success) over the accepted `trend-baseline-v0.1`/`risk-v0.1` candidate universe; reuses Phase 3→4→5→7 verbatim (every outcome taken from the accepted `BacktestTrade`, no second barrier resolver); 26 frozen causal feature columns (no absolute price level) + 3 categorical context fields (symbol/timeframe/side, known at decision time, encoded only in Phase 12 on TRAIN data); `identity`/`features`/`label`/`audit` kept explicitly separate; chronological purged walk-forward splits (`ml-chronological-split-v0.1`); no preprocessing; frozen 2026-01-01..2026-09-01 holdout reserved, never accessed; 17-item leakage audit; externally reviewed and accepted; Phase 12 model-development protocol pre-registered (not executed). Pointer: `docs/ML_DATASET_SPEC.md` | DONE |
-| 12 — Predictive Model | First models | Logistic baseline, XGBoost, out-of-sample comparison vs deterministic strategy | FUTURE |
+| 12A — Predictive Model Development | Walk-forward model selection/freeze | `research/ml_model/` (`ml-model-development-v0.1`): frozen LR (3 configs) / XGBoost (4 configs) grids trained/selected on WF1+WF2 only; fresh per-fold preprocessing (one-hot frozen categories, TRAIN-only `StandardScaler` for LR, raw for XGBoost); frozen 8-value threshold grid, `MIN_SELECTED_PER_VALIDATION_FOLD=1000`; economics reuse the accepted Phase 7 `execute()` / Phase 8 cost scenarios directly; explicit 2025-boundary guard alongside Phase 11's 2026 guard; 23-item leakage audit; reproducible. Preferred `LOGISTIC_REGRESSION`/`LR_C_10`/threshold `0.20`; development gate **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (valid negative result) — 2025/2026 not accessed. Pointer: `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` | REVIEW_PENDING |
+| 12B — One-Shot Internal Test | Single 2025 `INTERNAL_TEST` read | Refit the frozen preferred model on 2022–2024; evaluate once on 2025 | LOCKED pending external review |
 | 13 — Probability Calibration | Trustworthy confidence | Calibrated probability, reliability curve, Brier score | FUTURE |
 | 14 — Daily Scanner | Scheduled watchlist scan | Candle-close scheduler, dedup, publication | FUTURE |
 | 15 — Product Frontend | Full VSignal workflows | Analisa Sendiri / Chart / Signal Harian / Riwayat, every number from the backend contract | FUTURE |
@@ -67,4 +68,13 @@ Status legend:
   numeric/boolean features + 3 categorical context fields); see
   [`CURRENT_PHASE.md`](../CURRENT_PHASE.md) and
   [`docs/ML_DATASET_SPEC.md`](ML_DATASET_SPEC.md).
-- Phase 12+ — **LOCKED / NEXT**
+- Phase 12A — **REVIEW_PENDING** — walk-forward (WF1/WF2) development
+  (`ml-model-development-v0.1`) completed; preferred
+  `LOGISTIC_REGRESSION`/`LR_C_10`/threshold `0.20` frozen; development gate
+  **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (a valid negative result — the filter
+  improves net expectancy over the unfiltered baseline in both folds but
+  stays net-negative); leakage audit 23/23 PASS, reproducible; 2025
+  `INTERNAL_TEST` and 2026 holdout not accessed. See
+  [`docs/ML_MODEL_DEVELOPMENT_RESULTS.md`](ML_MODEL_DEVELOPMENT_RESULTS.md).
+- Phase 12B — **LOCKED pending external review**.
+- Phase 13+ — **LOCKED / FUTURE**

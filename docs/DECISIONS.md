@@ -960,3 +960,69 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12 implementation could accidentally drop the categorical fields.
 - **Status:** ACCEPTED
 - **Date:** 2026-09-11
+
+### D58 — Phase 12A: walk-forward predictive model development (`ml-model-development-v0.1`)
+- **Decision:** build and freeze a preferred predictive-model filter over
+  the accepted `trend-baseline-v0.1`/`risk-v0.1` candidate universe, trained
+  and selected on the Phase 11 WF1/WF2 development folds **only** — the 2025
+  `INTERNAL_TEST` and the 2026 external holdout are never read in Phase 12A.
+  `research/ml_model/`: frozen model input (26 `MODEL_FEATURE_COLUMNS_V0_1`
+  + 3 categorical context fields via `load_labeled_model_rows`, unchanged);
+  fresh preprocessing fit per fold (one-hot on the frozen canonical
+  categories with `handle_unknown="error"`, `StandardScaler` TRAIN-only for
+  Logistic Regression, raw values for XGBoost; no imputation/SMOTE/
+  rebalancing; `class_weight`/`scale_pos_weight` not used in v0.1); frozen LR
+  grid (`LR_C_0_1`/`LR_C_1`/`LR_C_10`) and XGBoost grid (4 `max_depth`/
+  `learning_rate` configs, `n_jobs=1`, `tree_method="hist"`,
+  `random_state=1729`, no early stopping); hyperparameters selected on
+  WF1+WF2 classification metrics alone (mean PR AUC, then log loss/Brier/
+  lexicographic id) — no economic metric, no 2025; frozen 8-value threshold
+  grid with a 1000-row-per-fold minimum-sample eligibility rule; threshold
+  and then model-family ranked by worst-fold BASE net expectancy, then mean
+  STRESS_MEDIUM, then mean BASE profit factor (then mean PR AUC for family,
+  retention for threshold), frozen strictly in that order before the next
+  freeze; economics reuse the accepted Phase 7 `execute()` directly — BASE
+  net R taken verbatim from the Phase 11 audit, STRESS_MEDIUM repriced by
+  reconstructing the exact theoretical exit price from the committed
+  `gross_r` (the exact algebraic inverse of Phase 7's own
+  `gross_pnl = exit_reference - reference_entry`) and re-pricing through
+  that same `execute()` — never a second cost formula; the full unfiltered
+  fold candidate set reported as the frozen comparator; concentration
+  diagnostics with the frozen 70%/85%/70% warning thresholds (warnings only,
+  never auto-failing); naive constant-probability comparator per fold, never
+  given an economic threshold; no calibration, no field named `confidence`,
+  no feature-selection redesign; an explicit 2025-development-boundary guard
+  (`reject_non_development_timestamp`) enforced in addition to, never
+  instead of, Phase 11's own 2026 holdout guard; a 23-item leakage audit (all
+  items leakage-critical); a real second end-to-end development run required
+  to reproduce identical selected configs/family/threshold/row-ids and
+  metrics within tolerance.
+- **Dependencies:** added the optional `ml` extra
+  (`scikit-learn>=1.6,<2.0`, `xgboost>=2.1,<4.0`) — the first ML libraries in
+  the project, research-only, no production inference code under `app/`, no
+  pandas. CI installs `.[dev,ml]`; full history fetch already required for
+  the Phase 8 leakage audit covers the Phase 12A audit's own `git diff`
+  starting SHA too.
+- **Result:** the real WF1/WF2 development run completed (reproducible — a
+  second independent run matched exactly). `BEST_LR_CONFIG = LR_C_10` (mean
+  PR AUC ≈ 0.173), `BEST_XGB_CONFIG = XGB_D3_LR005` (mean PR AUC ≈ 0.176);
+  both winners' best eligible threshold = `0.20` (selecting 2149/1533 rows in
+  WF1/WF2 validation; thresholds ≥ 0.25 are
+  `THRESHOLD_INELIGIBLE_LOW_SAMPLE`). Preferred:
+  **`LOGISTIC_REGRESSION` / `LR_C_10` / `0.20`**. The filter improves BASE
+  net expectancy over the unfiltered baseline in both folds (WF1 −0.241 vs
+  baseline −0.362; WF2 −0.131 vs baseline −0.253) and clears the naive
+  comparator on PR AUC (> prevalence in both folds), but stays net-negative
+  and PF < 1 in both folds. Development gate: A/E/F PASS, B/C/D FAIL →
+  **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** — a valid negative research outcome,
+  not an implementation failure. Leakage audit 23/23 PASS. No concentration
+  warning. 2025 `INTERNAL_TEST` and the 2026 holdout were not accessed; per
+  the Phase 11 preregistration, Phase 12A stops here rather than reading 2025
+  "to see what happens" after a negative gate.
+- **Reason:** Phase 12A prompt §§1-48; Phase 11's own preregistration
+  requiring model/threshold selection to be frozen on WF1/WF2 alone before
+  any 2025 result can exist; master spec §20 predictive ML, §21 calibration
+  (deferred to Phase 13).
+- **Status:** ACCEPTED (protocol + code + real development run completed;
+  Phase 12B remains locked pending external review)
+- **Date:** 2026-09-11

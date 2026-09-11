@@ -1,0 +1,7 @@
+{
+  "best_config": {
+    "LOGISTIC_REGRESSION": "LR_C_10",
+    "XGBOOST": "XGB_D3_LR005"
+  },
+  "ranking_rule": "highest mean PR AUC across WF1+WF2; ties: lower mean log loss, lower mean Brier score, lexicographically earlier config id"
+}
