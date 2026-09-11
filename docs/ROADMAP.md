@@ -23,9 +23,9 @@ Status legend:
 | 7 — Backtesting Engine | Reproducible historical replay | `app/backtest/`: pure `run_backtest(datasets, config) -> BacktestReport` under frozen `backtest-v0.1`; Phase 2 dataset validation + `vsignal-dataset-v1` SHA-256 hash (excludes `fetched_at`); Phase 3→4→5 reused verbatim, features once per series; `NEXT_BAR_OPEN` reference entry; Decimal fee/slippage/spread with gross **and** net R; TP1/TP2/TP3 triple barrier, open-first, target-gap capped / stop-gap at open; `LOWER_TIMEFRAME_THEN_SL_FIRST` ambiguity (complete lower series only); exact expiry, truncated→`INSUFFICIENT_DATA`≠`EXPIRED`; per-policy metrics (expectancy, profit factor, signal-level max drawdown in R, losing streak) + symbol/timeframe/side breakdowns; deterministic ordering; no-lookahead audit; `backtest_runs` summary (Alembic `0002`, `0001` frozen); simulated trades never touch Phase 6 tables. Contract in `docs/BACKTEST_METHOD.md` | DONE |
 | 8 — Baseline Evaluation | Honest baseline assessment (no feature work) | `research/phase8/`: `baseline-eval-v0.1` **BLOCKED** by a real 5-candle Binance Spot M15 discontinuity (2023-03-24, all 4 symbols; no fill/interpolation/substitution) — blocked evidence preserved. Externally-approved **`baseline-eval-v0.2`**: fixed H4-aligned protocol exclusion `[2023-03-24T08:00Z, 16:00Z)`, two clean contiguous segments (`SEGMENT_A`/`SEGMENT_B`, never concatenated), same outer 2022–2025 window + Binance provider + frozen `trend-baseline-v0.1`/`risk-v0.1`/`backtest-v0.1`/`mirror-direction-v0.1`; `736176` included candles; segmented per-symbol `run_backtest` (8 Phase 7 dataset versions), cost re-pricing, calendar-year stability, concentration, corrected outliers, segment-boundary effects surfaced, one real leakage-evidence object wired into the gate; 67 deterministic tests; frozen-code audit clean. Externally reviewed and accepted as a valid `NOT_SUPPORTED` result. Pointer: `docs/BASELINE_EVALUATION.md` | DONE |
 | R1 — Baseline Diagnosis | Why the pre-cost edge disappears; ≤3 candidate hypotheses | `research/baseline_diagnosis/` (`baseline-diagnosis-v0.1`): reuses the accepted Phase 3→4→5→7 pipeline and the Phase 8 v0.2 segmented dataset; enriches every accepted trade with score/feature/risk-geometry/outcome diagnostics `BacktestTrade` does not persist; predeclared dimensions (timeframe, symbol, side, score, strength, trend-stack, breakout, ADX, risk-distance bps, ATR bps, R/ATR, resolution) + 5 allowed interactions; cost-drag, score-monotonicity, cost-to-risk, frequency, rule-contribution, expiry, and gap/ambiguity diagnoses; ≤3 candidate hypotheses (never implemented); frozen 2026-01-01..2026-09-01 holdout reserved and never accessed; changes no production contract; 86/86 reconciliation checks OK; recommended next action `MORE_DIAGNOSIS_REQUIRED` (3 candidates, all SECONDARY, none PRIMARY). Pointer: `docs/BASELINE_DIAGNOSIS.md` | DONE |
-| 9 — LLM Explanation | Optional structured explanation (Gemini API) | Gemini `gemini-3.7-flash` where available/appropriate; strict JSON output, numeric fields immutable, timeout/fallback, usage + version logging. Not the predictive model; not a confidence source. | FUTURE |
-| 10 — Chart Vision | Screenshot interpretation (Gemini API) | Image validation, structural extraction, symbol/timeframe mismatch detection, market-data reconciliation | FUTURE |
-| 11 — ML Dataset Pipeline | Training-ready data | Feature matrix, labels, dataset versioning, chronological splits, leakage checks | FUTURE |
+| 9 — LLM Explanation | Optional structured explanation (Gemini API) | Gemini `gemini-3.7-flash` where available/appropriate; strict JSON output, numeric fields immutable, timeout/fallback, usage + version logging. Not the predictive model; not a confidence source. | DEFERRED |
+| 10 — Chart Vision | Screenshot interpretation (Gemini API) | Image validation, structural extraction, symbol/timeframe mismatch detection, market-data reconciliation | DEFERRED |
+| 11 — ML Dataset Pipeline | Training-ready data | `research/ml_dataset/` (`ml-dataset-v0.1`): leakage-resistant meta-labeling dataset (TP1 barrier-success) over the accepted `trend-baseline-v0.1`/`risk-v0.1` candidate universe; reuses Phase 3→4→5→7 verbatim (every outcome taken from the accepted `BacktestTrade`, no second barrier resolver); 26 frozen causal feature columns (no absolute price level); `identity`/`features`/`label`/`audit` kept explicitly separate; chronological purged walk-forward splits (`ml-chronological-split-v0.1`); no preprocessing; frozen 2026-01-01..2026-09-01 holdout reserved, never accessed; 17-item leakage audit; Phase 12 model-development protocol pre-registered (not executed). Pointer: `docs/ML_DATASET_SPEC.md` | see CURRENT_PHASE |
 | 12 — Predictive Model | First models | Logistic baseline, XGBoost, out-of-sample comparison vs deterministic strategy | FUTURE |
 | 13 — Probability Calibration | Trustworthy confidence | Calibrated probability, reliability curve, Brier score | FUTURE |
 | 14 — Daily Scanner | Scheduled watchlist scan | Candle-close scheduler, dedup, publication | FUTURE |
@@ -52,9 +52,14 @@ Status legend:
   Binance Spot M15 gap (2023-03-24 halt); no fabricated results. See
   [`CURRENT_PHASE.md`](../CURRENT_PHASE.md) and
   `services/engine/research/phase8/results/DATASET_ACQUISITION_BLOCKED.md`.
-- Research Interlude R1 — **ACTIVE** (under external review) — baseline
-  diagnosis completed on the same discovery dataset; 86/86 reconciliation
-  checks OK; ≤3 candidate hypotheses, all SECONDARY; recommended next action
-  `MORE_DIAGNOSIS_REQUIRED`; frozen 2026 holdout reserved, not accessed. See
+- Research Interlude R1 — **DONE** (accepted) — baseline diagnosis completed
+  on the same discovery dataset; 86/86 reconciliation checks OK; 3 candidate
+  hypotheses, all SECONDARY, none PRIMARY. External review decision:
+  `ABANDON_RULE_BASELINE_REDESIGN_AND_PROCEED_TO_ML_RESEARCH`. See
   [`docs/BASELINE_DIAGNOSIS.md`](BASELINE_DIAGNOSIS.md).
-- Phase 9+ — **LOCKED / FUTURE**
+- Phase 9 (LLM Explanation) — **DEFERRED**, not implemented.
+- Phase 10 (Chart Vision) — **DEFERRED**, not implemented.
+- Phase 11 — **ACTIVE** — ML dataset pipeline (`ml-dataset-v0.1`); see
+  [`CURRENT_PHASE.md`](../CURRENT_PHASE.md) and
+  [`docs/ML_DATASET_SPEC.md`](ML_DATASET_SPEC.md).
+- Phase 12+ — **LOCKED / FUTURE**

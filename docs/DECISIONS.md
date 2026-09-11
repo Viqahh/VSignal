@@ -874,3 +874,40 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   diagnosis into post-hoc overfitting.
 - **Status:** ACCEPTED (protocol + code + real diagnosis run completed)
 - **Date:** 2026-09-11
+
+### D56 — Phase 11: leakage-resistant ML dataset pipeline (`ml-dataset-v0.1`)
+- **Decision:** following R1's external review decision
+  `ABANDON_RULE_BASELINE_REDESIGN_AND_PROCEED_TO_ML_RESEARCH`, build Phase
+  11 — a leakage-resistant meta-labeling dataset only, no model trained.
+  Phase 9 (LLM Explanation) and Phase 10 (Chart Vision) recorded DEFERRED,
+  not DONE. `research/ml_dataset/` (`ml-dataset-v0.1`): candidate universe
+  is exactly the accepted `trend-baseline-v0.1` + `risk-v0.1` signals on the
+  Phase 8 v0.2 discovery data (no Phase 4 `NO_TRADE`, no invented plans);
+  label `tp1-barrier-success-v0.1` (TP1 `WIN->1`, `LOSS`/`EXPIRED->0`,
+  `INSUFFICIENT_DATA->` unlabeled) taken verbatim from the accepted
+  `BacktestTrade` — no second barrier resolver; 26 frozen causal feature
+  columns (`ml-features-v0.1`, no absolute price level); `identity`/
+  `features`/`label`/`audit` kept explicitly separate so a loader cannot
+  flatten future fields into `X`; deterministic `row_id`
+  (`vsignal-ml-row-v1:<sha256>`); canonical sorted-key JSONL hashing
+  (`vsignal-ml-dataset-v1:<sha256>`); chronological, purged walk-forward
+  splits (`ml-chronological-split-v0.1`) using the maximum theoretical
+  label horizon (`expires_at`), never actual early `occurred_at`; no
+  preprocessing/scaler/encoder/rebalancing; 17-item leakage audit; frozen
+  2026-01-01..2026-09-01 holdout reserved and never accessed; Phase 12
+  model-development protocol pre-registered in
+  `docs/ML_MODEL_DEVELOPMENT_PROTOCOL.md` (declared, not executed).
+- **Result:** the real 2022-2025 build completed — `186158` candidate rows,
+  `186075` labeled (`83` unavailable, exact match to Phase 8); positive
+  (TP1 WIN) `22165` / negative `163910` (positive rate ≈ 0.119); WF1
+  train/validation `49652`/`47318` (purged 75/38); WF2 `97045`/`45566`
+  (purged 38/58); internal refit/test `142649`/`43343` (purged 58/25).
+  42/42 reconciliation checks OK against committed Phase 8 evidence;
+  leakage audit 17/17 PASS; 2026 holdout not accessed. Dataset:
+  `vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78`.
+  A real second build from the same verified snapshots reproduced an
+  identical row count/order/hash/`dataset_version` (§29 determinism).
+- **Reason:** Phase 11 prompt §§1-47; master spec §20 predictive ML;
+  R1's accepted recommendation to proceed to ML research.
+- **Status:** ACCEPTED (protocol + code + real dataset build completed)
+- **Date:** 2026-09-11

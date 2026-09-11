@@ -1,0 +1,134 @@
+{
+  "external_holdout": {
+    "end": "2026-09-01T00:00:00+00:00",
+    "note": "Not part of Phase 11 artifacts; not acquired, read, inspected, hashed, summarized, or labeled.",
+    "start": "2026-01-01T00:00:00+00:00"
+  },
+  "internal_final": {
+    "class_counts_internal_test": {
+      "negative": 38152,
+      "positive": 5191,
+      "total": 43343
+    },
+    "class_counts_refit": {
+      "negative": 125678,
+      "positive": 16971,
+      "total": 142649
+    },
+    "fold_id": "INTERNAL_FINAL",
+    "internal_test_eligible_rows": 43343,
+    "note": "Not the external untouched holdout \u2014 Phase 8/R1 already examined aggregate 2025 behavior. May be read only once Phase 12 model/threshold selection is frozen using only the walk-forward development folds.",
+    "purged_internal_test_rows": 25,
+    "purged_refit_rows": 58,
+    "refit_eligible_rows": 142649,
+    "refit_end": "2025-01-01T00:00:00+00:00",
+    "refit_start": "2022-01-01T00:00:00+00:00",
+    "test_end": "2026-01-01T00:00:00+00:00",
+    "test_start": "2025-01-01T00:00:00+00:00"
+  },
+  "split_version": "ml-chronological-split-v0.1",
+  "walk_forward_folds": [
+    {
+      "class_counts_train": {
+        "negative": 43856,
+        "positive": 5796,
+        "total": 49652
+      },
+      "class_counts_validation": {
+        "negative": 41574,
+        "positive": 5744,
+        "total": 47318
+      },
+      "eligible_train_rows": 49652,
+      "eligible_validation_rows": 47318,
+      "fold_id": "WF1",
+      "purged_train_rows": 75,
+      "purged_validation_rows": 38,
+      "train_counts_by_side": {
+        "BUY": 21586,
+        "SELL": 28066
+      },
+      "train_counts_by_symbol": {
+        "BNBUSDT": 11886,
+        "BTCUSDT": 12966,
+        "ETHUSDT": 12507,
+        "SOLUSDT": 12293
+      },
+      "train_counts_by_timeframe": {
+        "H1": 9591,
+        "H4": 2173,
+        "M15": 37888
+      },
+      "train_end": "2023-01-01T00:00:00+00:00",
+      "train_start": "2022-01-01T00:00:00+00:00",
+      "validation_counts_by_side": {
+        "BUY": 22340,
+        "SELL": 24978
+      },
+      "validation_counts_by_symbol": {
+        "BNBUSDT": 11932,
+        "BTCUSDT": 11603,
+        "ETHUSDT": 10960,
+        "SOLUSDT": 12823
+      },
+      "validation_counts_by_timeframe": {
+        "H1": 9198,
+        "H4": 2132,
+        "M15": 35988
+      },
+      "validation_end": "2024-01-01T00:00:00+00:00",
+      "validation_start": "2023-01-01T00:00:00+00:00"
+    },
+    {
+      "class_counts_train": {
+        "negative": 85502,
+        "positive": 11543,
+        "total": 97045
+      },
+      "class_counts_validation": {
+        "negative": 40139,
+        "positive": 5427,
+        "total": 45566
+      },
+      "eligible_train_rows": 97045,
+      "eligible_validation_rows": 45566,
+      "fold_id": "WF2",
+      "purged_train_rows": 38,
+      "purged_validation_rows": 58,
+      "train_counts_by_side": {
+        "BUY": 43960,
+        "SELL": 53085
+      },
+      "train_counts_by_symbol": {
+        "BNBUSDT": 23841,
+        "BTCUSDT": 24581,
+        "ETHUSDT": 23482,
+        "SOLUSDT": 25141
+      },
+      "train_counts_by_timeframe": {
+        "H1": 18807,
+        "H4": 4342,
+        "M15": 73896
+      },
+      "train_end": "2024-01-01T00:00:00+00:00",
+      "train_start": "2022-01-01T00:00:00+00:00",
+      "validation_counts_by_side": {
+        "BUY": 22203,
+        "SELL": 23363
+      },
+      "validation_counts_by_symbol": {
+        "BNBUSDT": 11034,
+        "BTCUSDT": 10935,
+        "ETHUSDT": 11774,
+        "SOLUSDT": 11823
+      },
+      "validation_counts_by_timeframe": {
+        "H1": 9145,
+        "H4": 2112,
+        "M15": 34309
+      },
+      "validation_end": "2025-01-01T00:00:00+00:00",
+      "validation_start": "2024-01-01T00:00:00+00:00"
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+{
+  "checks": [
+    {
+      "check": "snapshot_hash:BNBUSDT:H1:SEGMENT_A",
+      "detail": "BNBUSDT/H1/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:H1:SEGMENT_B",
+      "detail": "BNBUSDT/H1/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:H4:SEGMENT_A",
+      "detail": "BNBUSDT/H4/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:H4:SEGMENT_B",
+      "detail": "BNBUSDT/H4/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:M15:SEGMENT_A",
+      "detail": "BNBUSDT/M15/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BNBUSDT:M15:SEGMENT_B",
+      "detail": "BNBUSDT/M15/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:H1:SEGMENT_A",
+      "detail": "BTCUSDT/H1/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:H1:SEGMENT_B",
+      "detail": "BTCUSDT/H1/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:H4:SEGMENT_A",
+      "detail": "BTCUSDT/H4/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:H4:SEGMENT_B",
+      "detail": "BTCUSDT/H4/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:M15:SEGMENT_A",
+      "detail": "BTCUSDT/M15/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:BTCUSDT:M15:SEGMENT_B",
+      "detail": "BTCUSDT/M15/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:H1:SEGMENT_A",
+      "detail": "ETHUSDT/H1/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:H1:SEGMENT_B",
+      "detail": "ETHUSDT/H1/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:H4:SEGMENT_A",
+      "detail": "ETHUSDT/H4/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:H4:SEGMENT_B",
+      "detail": "ETHUSDT/H4/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:M15:SEGMENT_A",
+      "detail": "ETHUSDT/M15/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:ETHUSDT:M15:SEGMENT_B",
+      "detail": "ETHUSDT/M15/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:H1:SEGMENT_A",
+      "detail": "SOLUSDT/H1/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:H1:SEGMENT_B",
+      "detail": "SOLUSDT/H1/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:H4:SEGMENT_A",
+      "detail": "SOLUSDT/H4/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:H4:SEGMENT_B",
+      "detail": "SOLUSDT/H4/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:M15:SEGMENT_A",
+      "detail": "SOLUSDT/M15/SEGMENT_A: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "snapshot_hash:SOLUSDT:M15:SEGMENT_B",
+      "detail": "SOLUSDT/M15/SEGMENT_B: matches manifest",
+      "ok": true
+    },
+    {
+      "check": "reproduced_accepted_signals_matches_committed",
+      "detail": "186158 vs 186158",
+      "ok": true
+    },
+    {
+      "check": "reproduced_tp1_evaluated_matches_committed",
+      "detail": "186075 vs 186075",
+      "ok": true
+    },
+    {
+      "check": "reproduced_tp1_net_expectancy_exact_match_committed",
+      "detail": "'-0.2781514438837554119191379309' vs '-0.2781514438837554119191379309'",
+      "ok": true
+    },
+    {
+      "check": "reproduced_tp2_evaluated_matches_committed",
+      "detail": "186069 vs 186069",
+      "ok": true
+    },
+    {
+      "check": "reproduced_tp2_net_expectancy_exact_match_committed",
+      "detail": "'-0.2752953364328666855145136643' vs '-0.2752953364328666855145136643'",
+      "ok": true
+    },
+    {
+      "check": "reproduced_tp3_evaluated_matches_committed",
+      "detail": "186069 vs 186069",
+      "ok": true
+    },
+    {
+      "check": "reproduced_tp3_net_expectancy_exact_match_committed",
+      "detail": "'-0.2736268903134140430641212982' vs '-0.2736268903134140430641212982'",
+      "ok": true
+    },
+    {
+      "check": "candidate_rows_equals_186158",
+      "detail": "186158 vs 186158",
+      "ok": true
+    },
+    {
+      "check": "candidate_rows_equals_phase8_accepted_signals",
+      "detail": "186158 vs 186158",
+      "ok": true
+    },
+    {
+      "check": "tp1_labeled_rows_equals_186075",
+      "detail": "186075 vs 186075",
+      "ok": true
+    },
+    {
+      "check": "tp1_labeled_rows_equals_phase8_tp1_evaluated",
+      "detail": "186075 vs 186075",
+      "ok": true
+    },
+    {
+      "check": "tp1_unavailable_rows_equals_83",
+      "detail": "83 vs 83",
+      "ok": true
+    },
+    {
+      "check": "tp1_unavailable_rows_equals_phase8_tp1_insufficient_data",
+      "detail": "83 vs 83",
+      "ok": true
+    },
+    {
+      "check": "win_count_equals_phase8_tp1_wins",
+      "detail": "22165 vs 22165",
+      "ok": true
+    },
+    {
+      "check": "loss_plus_expired_count_equals_phase8_tp1_losses_plus_expired",
+      "detail": "163910 vs 163910",
+      "ok": true
+    },
+    {
+      "check": "symbol_counts_sum_to_candidate_total",
+      "detail": "{'BNBUSDT': 44982, 'BTCUSDT': 45744, 'ETHUSDT': 46972, 'SOLUSDT': 48460}",
+      "ok": true
+    },
+    {
+      "check": "timeframe_counts_sum_to_candidate_total",
+      "detail": "{'M15': 140769, 'H1': 36614, 'H4': 8775}",
+      "ok": true
+    },
+    {
+      "check": "side_counts_sum_to_candidate_total",
+      "detail": "{'BUY': 86542, 'SELL': 99616}",
+      "ok": true
+    }
+  ],
+  "status": "OK"
+}

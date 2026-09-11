@@ -1,0 +1,124 @@
+{
+  "by_calendar_year": {
+    "2022": {
+      "negative_count": 43928,
+      "negative_rate": 0.8833832726687715,
+      "positive_count": 5799,
+      "positive_rate": 0.1166167273312285
+    },
+    "2023": {
+      "negative_count": 41611,
+      "negative_rate": 0.8786848551397922,
+      "positive_count": 5745,
+      "positive_rate": 0.1213151448602078
+    },
+    "2024": {
+      "negative_count": 40197,
+      "negative_rate": 0.8810494476591267,
+      "positive_count": 5427,
+      "positive_rate": 0.11895055234087322
+    },
+    "2025": {
+      "negative_count": 38174,
+      "negative_rate": 0.8802342741191662,
+      "positive_count": 5194,
+      "positive_rate": 0.1197657258808338
+    }
+  },
+  "by_side": {
+    "BUY": {
+      "negative_count": 76672,
+      "negative_rate": 0.8866787709174174,
+      "positive_count": 9799,
+      "positive_rate": 0.1133212290825826
+    },
+    "SELL": {
+      "negative_count": 87238,
+      "negative_rate": 0.8758483595036344,
+      "positive_count": 12366,
+      "positive_rate": 0.12415164049636561
+    }
+  },
+  "by_symbol": {
+    "BNBUSDT": {
+      "negative_count": 39831,
+      "negative_rate": 0.8857829074654747,
+      "positive_count": 5136,
+      "positive_rate": 0.11421709253452532
+    },
+    "BTCUSDT": {
+      "negative_count": 40264,
+      "negative_rate": 0.8808383102535495,
+      "positive_count": 5447,
+      "positive_rate": 0.11916168974645053
+    },
+    "ETHUSDT": {
+      "negative_count": 41131,
+      "negative_rate": 0.8760223206679162,
+      "positive_count": 5821,
+      "positive_rate": 0.12397767933208383
+    },
+    "SOLUSDT": {
+      "negative_count": 42684,
+      "negative_rate": 0.8810816389720302,
+      "positive_count": 5761,
+      "positive_rate": 0.11891836102796986
+    }
+  },
+  "by_timeframe": {
+    "H1": {
+      "negative_count": 32459,
+      "negative_rate": 0.8868336930684954,
+      "positive_count": 4142,
+      "positive_rate": 0.1131663069315046
+    },
+    "H4": {
+      "negative_count": 6899,
+      "negative_rate": 0.7909883054345334,
+      "positive_count": 1823,
+      "positive_rate": 0.20901169456546664
+    },
+    "M15": {
+      "negative_count": 124552,
+      "negative_rate": 0.8849039445265431,
+      "positive_count": 16200,
+      "positive_rate": 0.11509605547345686
+    }
+  },
+  "by_walk_forward_fold": {
+    "INTERNAL_FINAL_internal_test": {
+      "negative_count": 38152,
+      "positive_count": 5191
+    },
+    "INTERNAL_FINAL_refit": {
+      "negative_count": 125678,
+      "positive_count": 16971
+    },
+    "WF1_train": {
+      "negative_count": 43856,
+      "positive_count": 5796,
+      "positive_rate": 0.11673245790703295
+    },
+    "WF1_validation": {
+      "negative_count": 41574,
+      "positive_count": 5744,
+      "positive_rate": 0.12139143666258084
+    },
+    "WF2_train": {
+      "negative_count": 85502,
+      "positive_count": 11543,
+      "positive_rate": 0.11894481941367407
+    },
+    "WF2_validation": {
+      "negative_count": 40139,
+      "positive_count": 5427,
+      "positive_rate": 0.11910196198920248
+    }
+  },
+  "overall": {
+    "negative_count": 163910,
+    "negative_rate": 0.8808813650409781,
+    "positive_count": 22165,
+    "positive_rate": 0.1191186349590219
+  }
+}

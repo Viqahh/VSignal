@@ -1,0 +1,53 @@
+{
+  "backtest_version": "backtest-v0.1",
+  "candidate_row_count": 186158,
+  "canonical_rows_sha256": "2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78",
+  "dataset_protocol_version": "ml-dataset-v0.1",
+  "dataset_version": "vsignal-ml-dataset-v1:2a0225b068e5d5da1e33ecbfe5dea749a409e21bbe026980cd7a7ff7bdfd5d78",
+  "feature_schema_version": "ml-features-v0.1",
+  "feature_version": "features-v0.1",
+  "first_analysis_time": "2022-01-02T00:45:00+00:00",
+  "label_version": "tp1-barrier-success-v0.1",
+  "labeled_row_count": 186075,
+  "last_analysis_time": "2025-12-31T23:30:00+00:00",
+  "phase7_dataset_versions_by_symbol_segment": {
+    "BNBUSDT": {
+      "SEGMENT_A": "vsignal-dataset-v1:e1e17547eee530626992471a16be13cccf2684b97b4ef48233a365438f3f3714",
+      "SEGMENT_B": "vsignal-dataset-v1:bc8f500062bc6ae9761acc15a46f1f0d0f8accf1ebca662e86c6ec463b7eadde"
+    },
+    "BTCUSDT": {
+      "SEGMENT_A": "vsignal-dataset-v1:1a162ba220d18dc7a6c2ecc45e3476e24eb619b1a120b4707976df5940c51ef7",
+      "SEGMENT_B": "vsignal-dataset-v1:048a5c48b07f457599ed2483bc39dccfe20a714e949e38cb8af72a694a8d91ad"
+    },
+    "ETHUSDT": {
+      "SEGMENT_A": "vsignal-dataset-v1:b996653088d838315638f0997f3033a9c34a017e7a8f5871fbab7597c8933223",
+      "SEGMENT_B": "vsignal-dataset-v1:2f55c0d2cc29e049b9a626aafaaba971cac1cc36fa1db0943604746b93564eab"
+    },
+    "SOLUSDT": {
+      "SEGMENT_A": "vsignal-dataset-v1:81821fd8d7a2854524c45ddb7dc08e8c29d09691f606f920c36c457ff10a27be",
+      "SEGMENT_B": "vsignal-dataset-v1:e639612364877576a0287a992e1b15bb32ee8bd71c5c5c40ce8723f0b1bc4667"
+    }
+  },
+  "risk_version": "risk-v0.1",
+  "schema_sha256": "b9a3fe7358b894dd4a41da794a045f1a76149c61efa2fe65cf5b3207286131c2",
+  "sides": [
+    "BUY",
+    "SELL"
+  ],
+  "source_phase8_dataset_id": "phase8-dataset-v2:d219eefa267591d4fb1734fae364147c40c6e97122c07cfcb405cb47c17a73ec",
+  "source_phase8_manifest_sha256": "2137d938939303837db4a2d2568e8be3dccd8b018d9052c1cf24b02743d2ef87",
+  "split_manifest_sha256": "938a80e4659a2a212de4542ed3bc3340ab9d5692b3e84c3475d38499e2eacf26",
+  "strategy_version": "trend-baseline-v0.1",
+  "symbols": [
+    "BNBUSDT",
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+  ],
+  "timeframes": [
+    "H1",
+    "H4",
+    "M15"
+  ],
+  "unlabeled_insufficient_count": 83
+}

@@ -85,3 +85,7 @@ questionable proxies.
   evaluates two clean contiguous segments (`SEGMENT_A` / `SEGMENT_B`), never
   concatenated. The excluded 8 hours are a protocol rule, not "missing data"
   (`docs/BASELINE_EVALUATION.md`).
+- **Phase 11** (`ml-dataset-v0.1`) acquires **no new data**. It reuses the
+  exact same accepted `phase8-dataset-v2` segmented snapshots, re-verifying
+  every local raw snapshot's content hash against the committed
+  `DATASET_MANIFEST.json` before reuse (`docs/ML_DATASET_SPEC.md`).
