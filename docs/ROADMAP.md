@@ -31,8 +31,8 @@ Status legend:
 | 12A — Predictive Model Development | Walk-forward model selection/freeze | `research/ml_model/` (`ml-model-development-v0.1`): frozen LR (3 configs) / XGBoost (4 configs) grids trained/selected on WF1+WF2 only; fresh per-fold preprocessing (one-hot frozen categories, TRAIN-only `StandardScaler` for LR, raw for XGBoost); frozen 8-value threshold grid, `MIN_SELECTED_PER_VALIDATION_FOLD=1000`; economics reuse the accepted Phase 7 `execute()` / Phase 8 cost scenarios directly; explicit 2025-boundary guard alongside Phase 11's 2026 guard; 23-item leakage audit; reproducible. Preferred `LOGISTIC_REGRESSION`/`LR_C_10`/threshold `0.20`; development gate **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (valid negative result) — 2025 model performance UNCONSUMED, 2026 external holdout UNTOUCHED; externally reviewed and accepted. Pointer: `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` | DONE |
 | 12R — Cost-Aware Economic Target | New target/objective redesign, same WF1/WF2 development data | `research/ml_economic_target/` (`ml-economic-target-v0.1`): frozen Ridge (3 configs) / XGBoost Regression (4 configs) grids trained/selected on WF1+WF2 only against realized TP1 BASE net R (verbatim from `row.audit["tp1_net_r_base"]`), not a binary label; same frozen 26+3 model input; frozen `TOP_05`/`TOP_10`/`TOP_20`/`TOP_30` retention grid, TRAIN-only quantile cutoffs, `MIN_SELECTED_PER_VALIDATION_FOLD=1000`; economics reuse Phase 12A's economics module directly; pinned exact dependency versions; leakage audit 28 PASS / 1 `NOT_APPLICABLE` / 0 FAIL / 0 critical FAIL; reproducible. Preferred `RIDGE_REGRESSION`/`RIDGE_A_0_1`/`TOP_20` (XGBoost Regression beats the naive MAE comparator in both folds; Ridge beats it in WF1 only); development gate **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (real positive Spearman rank correlation but net-negative economics in both folds) — 2025 model performance UNCONSUMED, 2026 external holdout UNTOUCHED; externally reviewed and accepted. Pointer: `docs/ML_ECONOMIC_TARGET_RESEARCH.md` | DONE |
 | 12B — One-Shot Internal Test | Single 2025 `INTERNAL_TEST` read | Refit the frozen preferred model on 2022–2024; evaluate once on 2025 | LOCKED / DO NOT RUN |
-| R2A — Independent Full-Market Direction Dataset | Independent full-market candidate universe, no model | `research/r2_dataset/` (`r2-full-market-dataset-v0.1`): every closed, feature-ready candle in 2022–2024 is a candidate opportunity, `trend-baseline-v0.1`/`risk-v0.1` never gate inclusion; new 23-feature + symbol/timeframe model input (`side`/`raw_score`/`technical_score`/`signal_strength` excluded); new next-bar-open, symmetric ±1.0 `ATR14(t)` first-touch direction label (`BUY`/`SELL`/`NO_TRADE`/`UNAVAILABLE`), unresolved ambiguity → `UNAVAILABLE_AMBIGUOUS` via the accepted lower-timeframe hierarchy, never a guessed direction; 2023 incident segmentation preserved; 2022–2024 only, 2025-boundary rows never scan a 2025 candle; 30-item leakage audit; reproducible (incl. reversed source-symbol order). Real build (hardened, post-review boundary-guard correction — see D62): `549840` candidate opportunities, `545937` label-available (BUY `259532`/SELL `267327`/NO_TRADE `19078`), `3903` unavailable. **No model trained.** Pointer: `docs/R2_CANDIDATE_UNIVERSE_SPEC.md` | REVIEW_PENDING |
-| R2B — Model Development on R2A | One-shot model selection on the R2A dataset | Not yet defined — pending external schema/leakage review of R2A | LOCKED pending external review |
+| R2A — Independent Full-Market Direction Dataset | Independent full-market candidate universe, no model | `research/r2_dataset/` (`r2-full-market-dataset-v0.1`): every closed, feature-ready candle in 2022–2024 is a candidate opportunity, `trend-baseline-v0.1`/`risk-v0.1` never gate inclusion; new 23-feature + symbol/timeframe model input (`side`/`raw_score`/`technical_score`/`signal_strength` excluded); new next-bar-open, symmetric ±1.0 `ATR14(t)` first-touch direction label (`BUY`/`SELL`/`NO_TRADE`/`UNAVAILABLE`), unresolved ambiguity → `UNAVAILABLE_AMBIGUOUS` via the accepted lower-timeframe hierarchy, never a guessed direction; 2023 incident segmentation preserved; 2022–2024 only, 2025-boundary guard runs before any next-bar read (hardened, D62); 30-item leakage audit; reproducible (incl. reversed source-symbol order). Accepted real build: `549840` candidate opportunities, `545937` label-available (BUY `259532`/SELL `267327`/NO_TRADE `19078`), `3903` unavailable (`216` boundary). Accepted, frozen dataset: `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c` (the earlier `38cd94a2...` hash is superseded, not accepted). **No model trained.** Pointer: `docs/R2_CANDIDATE_UNIVERSE_SPEC.md` | DONE |
+| R2B — Model Development on R2A | Predictive-model development over the accepted R2A dataset | Not yet defined — model family/decomposition/loss/class-weighting/threshold/trade-mapping/economic-gate/hyperparameter choices belong to a separate, externally reviewed R2B prompt | NEXT / LOCKED pending explicit external kickoff |
 | 13 — Probability Calibration | Trustworthy confidence | Calibrated probability, reliability curve, Brier score | FUTURE |
 | 14 — Daily Scanner | Scheduled watchlist scan | Candle-close scheduler, dedup, publication | FUTURE |
 | 15 — Product Frontend | Full VSignal workflows | Analisa Sendiri / Chart / Signal Harian / Riwayat, every number from the backend contract | FUTURE |
@@ -94,16 +94,23 @@ Status legend:
   UNTOUCHED; externally reviewed and accepted. See
   [`docs/ML_ECONOMIC_TARGET_RESEARCH.md`](ML_ECONOMIC_TARGET_RESEARCH.md).
 - Phase 12B — **LOCKED / DO NOT RUN**.
-- R2A — **REVIEW_PENDING** — an independent full-market candidate universe
+- R2A — **DONE** (accepted) — an independent full-market candidate universe
   (`r2-full-market-dataset-v0.1`): every closed, feature-ready candle in
   2022–2024 is a prediction opportunity, `trend-baseline-v0.1`/`risk-v0.1`
   never gate row inclusion; new independent model input (23 causal
   market-state features + symbol/timeframe) and a new first-touch ±1.0 ATR
   direction label (`BUY`/`SELL`/`NO_TRADE`/`UNAVAILABLE`, never a guessed
-  direction on unresolved ambiguity). Real build: `549840` candidate
-  opportunities, `545937` label-available, leakage audit 30/30 PASS,
-  reproducible (incl. reversed source-symbol order); 2025/2026 untouched.
-  **No model trained.** See
+  direction on unresolved ambiguity). Accepted real build: `549840`
+  candidate opportunities, `545937` label-available, leakage audit 30/30
+  PASS, reproducible (incl. reversed source-symbol order); 2025/2026
+  untouched. **No model trained.** Accepted, frozen dataset:
+  `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`
+  (an earlier `38cd94a2...` hash is superseded / not accepted — see D62).
+  Externally reviewed and accepted. See
   [`docs/R2_CANDIDATE_UNIVERSE_SPEC.md`](R2_CANDIDATE_UNIVERSE_SPEC.md).
-- R2B — **LOCKED pending external schema/leakage review of R2A**.
+- R2B — **NEXT / LOCKED pending explicit external kickoff**, not ACTIVE.
+  Predictive-model development over the accepted R2A dataset; model
+  family/decomposition/loss/class-weighting/threshold/trade-mapping/
+  economic-gate/hyperparameter decisions are not made here and belong to a
+  separate, externally reviewed R2B prompt.
 - Phase 13+ — **LOCKED / FUTURE**

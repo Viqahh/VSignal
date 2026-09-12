@@ -1345,3 +1345,71 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
 - **Status:** REVIEW_PENDING (R2A remains pending external review; the
   hardened dataset supersedes the D61 build for review purposes)
 - **Date:** 2026-09-12
+
+### D63 — R2A acceptance: hardened full-market dataset accepted, R2B next
+
+- **Decision:** external review accepted the hardened R2A dataset produced
+  by D62. Accepted identity:
+  - `dataset protocol: r2-full-market-dataset-v0.1`
+  - `feature schema: r2-market-features-v0.1`
+  - `label: r2-first-touch-direction-v0.1`
+  - `split: r2-chronological-split-v0.1`
+  - `dataset: vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`
+  The earlier
+  `vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`
+  hash is explicitly **superseded and not accepted** (D62's pre-fix build,
+  whose `UNAVAILABLE_BOUNDARY` rows could carry 2025-derived audit values).
+  R2A is marked `DONE / ACCEPTED`. R2B (predictive-model development over
+  this accepted dataset) is recorded as a pointer only — `NEXT / LOCKED
+  pending explicit external kickoff`, not `ACTIVE` — with no model
+  family/decomposition/loss/class-weighting/threshold/trade-mapping/
+  economic-gate/hyperparameter decision made here; those belong to a
+  separate, externally reviewed R2B prompt. This is a documentation-only
+  acceptance cleanup: no R2A rebuild, no evidence regeneration, no research
+  code or test change beyond what D62 already made.
+- **Accepted empirical facts (frozen, not recomputed):** candidate
+  opportunities `549840`; label-available `545937`; unavailable `3903`;
+  `BUY=259532` / `SELL=267327` / `NO_TRADE=19078`;
+  `UNAVAILABLE_BOUNDARY=216`. WF1 train `181128` / validation `180933`; WF2
+  train `362277` / validation `183444`.
+- **Accepted methodological contract (frozen, unchanged by this cleanup):**
+  candidate universe = every eligible closed feature-ready candle in
+  2022–2024; no Phase 4 or Phase 5 gating; model input = 23 causal
+  market-state features + symbol/timeframe, excluding
+  side/raw_score/technical_score/signal_strength and all future/audit/label
+  fields; label reference = next-bar open; direction barriers = entry ±
+  1.0 × ATR14(t); horizon M15/H1→12 bars, H4→30 bars; labels
+  BUY/SELL/NO_TRADE/UNAVAILABLE; ambiguity = lower timeframe first,
+  unresolved → UNAVAILABLE, never SL-first; 2023 incident segmentation
+  preserved; 2025 boundary guard runs before any next-bar read (D62); 2026
+  untouched.
+- **2025/2026 wording:** `2025 MODEL PERFORMANCE = UNCONSUMED` — no 2025
+  candle value enters any accepted R2A development feature/label/audit row,
+  and no 2025 target statistics, model predictions, model metrics,
+  threshold selection, filter-policy selection, or model selection have
+  been computed or used. This is a claim about the accepted R2A row
+  generator specifically, not a broader claim that the Phase 8 v0.2 source
+  snapshot file itself can never be parsed in an integrity/fold-filtering
+  workflow (it is, for horizon lookups and for Phase 12A/12R's own reuse of
+  the Phase 11 dataset file — see D59/D60 for that distinction). `2026
+  EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Leakage:** `30/30 PASS`, `0 FAIL`, `0 critical FAIL`. Item 23
+  (corrected in D62) is preserved verbatim: the theoretical-expiry 2025
+  boundary guard executes before `series[index + 1]`, `reference_entry`,
+  entry-derived barriers, and the future horizon scan; all 216
+  `UNAVAILABLE_BOUNDARY` rows contain null `reference_entry`/
+  `upper_barrier`/`lower_barrier`/`barrier_distance`/`occurred_at`.
+- **Evidence immutability:** nothing under
+  `services/engine/research/r2_dataset/results/` was modified by this
+  cleanup (verified byte-identical by SHA-256 before/after); no prior
+  accepted evidence
+  (`phase8`/`baseline_diagnosis`/`ml_dataset`/`ml_model`/
+  `ml_economic_target` `results/`) changed; no production/Alembic drift.
+- **Scope:** documentation only. R2A dataset not rebuilt; no R2 model
+  trained; R2B not begun; no 2025 model performance computed or used; 2026
+  not accessed.
+- **Reason:** R2A Acceptance Cleanup prompt; external review's verdict on
+  the D62 hardened evidence.
+- **Status:** ACCEPTED (documentation-only cleanup commit; R2A is now
+  `DONE / ACCEPTED`; R2B is `NEXT / LOCKED` pending explicit kickoff)
+- **Date:** 2026-09-12

@@ -1,12 +1,12 @@
 # Current Phase
 
-**R2A — Independent Full-Market Direction Dataset: REVIEW_PENDING**
+**R2A — Independent Full-Market Direction Dataset: DONE / ACCEPTED**
 (`r2-full-market-dataset-v0.1` — every closed, feature-ready candle in the
 approved 2022–2024 window is a prediction opportunity; `trend-baseline-v0.1`
-and `risk-v0.1` never gate row inclusion; no model trained). Phase 12A and
-Phase 12R are both externally reviewed and **accepted** as valid negative
-results (`NOT_SUPPORTED_FOR_INTERNAL_TEST`). **Phase 12B is LOCKED / DO NOT
-RUN. R2B is LOCKED pending external schema/leakage review of R2A.**
+and `risk-v0.1` never gate row inclusion; no model trained). Phase 12A,
+Phase 12R, and R2A are all externally reviewed and **accepted**. **Phase
+12B is LOCKED / DO NOT RUN. R2B is NEXT / LOCKED pending explicit external
+kickoff** (not yet defined or implemented).
 
 Primary prompts:
 
@@ -19,6 +19,8 @@ Primary prompts:
 - `prompts/PHASE_12R_CLAUDE_PROMPT.md`
 - `prompts/PHASE_12R_ACCEPTANCE_CLEANUP.md`
 - `prompts/R2A_CANDIDATE_UNIVERSE_REDESIGN_PROMPT.md`
+- `prompts/R2A_BOUNDARY_HARDENING_PROMPT.md`
+- `prompts/R2A_ACCEPTANCE_CLEANUP_PROMPT.md`
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
@@ -47,19 +49,27 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   independent validation of Phase 12A.
 - Phase 12B — **LOCKED / DO NOT RUN** — the one-shot 2025 `INTERNAL_TEST`
   has **not** been read.
-- R2A — Independent Full-Market Direction Dataset — **REVIEW_PENDING**. An
-  independent candidate universe (every closed, feature-ready candle in
+- R2A — Independent Full-Market Direction Dataset — **DONE / ACCEPTED**.
+  An independent candidate universe (every closed, feature-ready candle in
   2022–2024 is a prediction opportunity; `trend-baseline-v0.1`/`risk-v0.1`
   never gate inclusion) and a new first-touch ±1.0 ATR direction label
-  (`BUY`/`SELL`/`NO_TRADE`/`UNAVAILABLE`). Real build completed; **no model
-  trained**.
-- R2B — **LOCKED pending external schema/leakage review of R2A**.
+  (`BUY`/`SELL`/`NO_TRADE`/`UNAVAILABLE`). Real build completed and
+  hardened (2025-boundary-integrity fix); externally reviewed and accepted.
+  **No model trained.** Frozen, accepted dataset:
+  `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`.
+- R2B — Predictive-model development over the accepted R2A full-market
+  dataset — **NEXT / LOCKED pending explicit external kickoff**. Not
+  ACTIVE. No model family/decomposition/loss/class-weighting/threshold/
+  trade-mapping/economic-gate/hyperparameter decision has been made; those
+  belong to a separate, externally reviewed R2B prompt.
 - Phase 13+ — **LOCKED / FUTURE**.
 - `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,
   model predictions, regression/classification metrics, economic metrics,
   threshold/filter-policy selection, or model selection have been computed
-  or used. The frozen Phase 11 dataset file may be parsed only for
-  integrity / fold filtering.
+  or used anywhere in the project. The frozen Phase 11 dataset file (reused
+  by Phase 12A/12R) may be parsed only for integrity / fold filtering; for
+  R2A specifically, no 2025 candle value enters any accepted development
+  feature/label/audit row.
 - `2026 EXTERNAL HOLDOUT` = **UNTOUCHED**.
 
 The roadmap order was deliberately changed: the deterministic baseline did
@@ -225,7 +235,7 @@ evidence: `research/ml_economic_target/results/`,
 **Externally reviewed and accepted** as a valid negative result, matching
 Phase 12A's conclusion under a different objective.
 
-## R2A — Independent Full-Market Direction Dataset (`r2-full-market-dataset-v0.1`) — REVIEW_PENDING
+## R2A — Independent Full-Market Direction Dataset (`r2-full-market-dataset-v0.1`) — DONE / ACCEPTED
 
 R2 hypothesis: the ML studies (Phase 12A, Phase 12R) may be constrained
 because they only rank/filter candidates already selected by
@@ -262,12 +272,13 @@ ever read for such a row and its audit stores no future-derived value
 `occurred_at` all `null`; `atr14` is retained only because it is already
 causally available from the analysis `FeatureRow` itself). 2026 untouched.
 
-**Post-acceptance correction (D62):** an earlier build of this dataset
+**Superseded / not accepted:** an earlier build of this dataset
 (`vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`)
 read the next-bar entry candle *before* the 2025 boundary check, so a
 late-2024 `UNAVAILABLE_BOUNDARY` row's audit could contain values derived
-from a 2025 candle — external review caught this before acceptance. Fixed
-and the real dataset regenerated; see D62.
+from a 2025 candle — external review caught this before acceptance and
+that hash was **never accepted**. Fixed (see D62) and the real dataset
+regenerated; the hardened dataset below is the one externally accepted.
 
 **Real result (regenerated, hardened):** `549840` candidate opportunities
 (== feature-ready count in every symbol/timeframe/segment cell); `545937`
@@ -290,8 +301,13 @@ including audit metadata for boundary-unavailable rows; 2026 external
 holdout UNTOUCHED.
 
 **R2A does not train a predictive model.** Per the prompt, R2A stops at a
-reviewed, frozen dataset — **R2B remains LOCKED pending external
-schema/leakage review.** Full evidence: `research/r2_dataset/results/`,
+reviewed, frozen dataset. **Externally reviewed and accepted** — the
+hardened dataset (hash above) is frozen accepted evidence; the pre-fix hash
+is explicitly superseded and not accepted. **R2B — predictive-model
+development over this accepted dataset — is NEXT / LOCKED pending explicit
+external kickoff**, not ACTIVE; no model family/decomposition/loss/
+class-weighting/threshold/trade-mapping/economic-gate/hyperparameter
+decision is made here. Full evidence: `research/r2_dataset/results/`,
 `docs/R2_CANDIDATE_UNIVERSE_SPEC.md`.
 
 ## Frozen contracts
@@ -305,4 +321,6 @@ services/engine/research/ml_economic_target/results` is **empty** (verified
 as part of R2A's leakage audit items 28/29, against the R2A starting SHA
 `715d0bc5008de9ffc1b5b7c5ac2544119203de5d`). No new migration, no new HTTP
 endpoint, no production inference code. New dependency: none (R2A uses only
-existing project dependencies).
+existing project dependencies). `services/engine/research/r2_dataset/results/`
+is now itself frozen, accepted evidence — no further regeneration without a
+new externally reviewed R2 prompt.

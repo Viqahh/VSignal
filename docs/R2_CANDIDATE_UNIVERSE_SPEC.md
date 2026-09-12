@@ -1,13 +1,30 @@
 # R2A Candidate Universe Spec — Independent Full-Market Direction Dataset (`r2-full-market-dataset-v0.1`)
 
+**Status: DONE / ACCEPTED.** Externally reviewed and accepted, after a
+boundary-integrity hardening fix (see "2025 boundary integrity" below and
+`docs/DECISIONS.md` D62). Accepted, frozen dataset:
+
+```text
+vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c
+```
+
+An earlier build,
+`vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`,
+is **superseded and not accepted** — a late-2024 `UNAVAILABLE_BOUNDARY` row's
+audit could contain a value derived from a 2025 candle before the hardening
+fix. It is preserved here only as audit history of what was corrected, never
+as an alternative accepted identity.
+
 R2 hypothesis under test: the ML studies (Phase 12A, Phase 12R) may be
 constrained because they only rank/filter candidates already selected by
 `trend-baseline-v0.1`, whose candidate universe itself is economically
 unsupported (`baseline-eval-v0.2`, `NOT_SUPPORTED`). This prompt implements
 **R2A only** — building and freezing a new, independent candidate universe
-and dataset. **R2A does not train a predictive model.** R2B (model
-development on this dataset) remains locked pending external schema/leakage
-review.
+and dataset. **R2A does not train a predictive model.** R2B (predictive-model
+development over this accepted dataset) is **NEXT / LOCKED pending explicit
+external kickoff**, not ACTIVE — no model family/decomposition/loss/
+class-weighting/threshold/trade-mapping/economic-gate/hyperparameter
+decision is made here.
 
 ## R2A removes Phase 4/Phase 5 gating
 
@@ -226,5 +243,6 @@ are gitignored under `services/engine/research/r2_dataset/data/`. See
 The R2A label means "first ±1 ATR direction within horizon" — nothing more.
 It is a research label, not a production recommendation, and class balance
 alone never supports a claim of profitability, a validated edge, or
-positive expectancy. No R2 model is trained in R2A; R2B (model development
-on this dataset) remains locked pending external review.
+positive expectancy. No R2 model is trained in R2A; R2B (predictive-model
+development over this accepted dataset) is next but remains locked pending
+explicit external kickoff.
