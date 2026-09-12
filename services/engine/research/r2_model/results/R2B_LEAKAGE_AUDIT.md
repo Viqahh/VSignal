@@ -3,6 +3,8 @@
 has_fail: **False**
 critical_fail: **False**
 
+**Protocol-compliance note:** the predicted-side concentration diagnostic (§34 — `by_symbol`/`by_timeframe`/`by_predicted_side`, `>70%` predicted-direction warning threshold) is complete; see `R2B_MODEL_FAMILY_SELECTION.json`'s `concentration` field for the preferred selected subsets' `by_predicted_side` shares and any warnings.
+
 ## 1. Accepted R2A dataset hash exact (CRITICAL)
 **PASS** — vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c vs vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c
 

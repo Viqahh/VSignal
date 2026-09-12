@@ -194,7 +194,17 @@ def build_family_candidate(
     )
 
 
-def build_concentration_report(selected_rows_by_fold: dict[str, list[R2DatasetRow]]) -> dict:
+def build_concentration_report(
+    selected_rows_by_fold: dict[str, list[R2DatasetRow]],
+    preferred_by_fold: dict[str, PolicyFoldResult],
+) -> dict:
+    """§34 concentration diagnostics for the preferred selected validation
+    subsets, by symbol/timeframe/predicted side. ``by_predicted_side`` is
+    derived from the frozen preferred policy's own selected-metrics counts
+    (``predicted_BUY_count``/``predicted_SELL_count``/``selected_count`` —
+    the same numbers already reported per fold/policy), never from true
+    labels. Warnings are diagnostic only — they never alter the frozen
+    policy or the development gate."""
     from .protocol import (
         CONCENTRATION_WARN_SIDE,
         CONCENTRATION_WARN_SYMBOL,
@@ -205,7 +215,10 @@ def build_concentration_report(selected_rows_by_fold: dict[str, list[R2DatasetRo
     for fold_id, rows in selected_rows_by_fold.items():
         total = len(rows)
         if total == 0:
-            out[fold_id] = {"warnings": [], "by_symbol": {}, "by_timeframe": {}, "by_side": {}}
+            out[fold_id] = {
+                "warnings": [], "by_symbol": {}, "by_timeframe": {}, "by_predicted_side": {},
+                "total_selected": 0,
+            }
             continue
 
         def _shares(key, rows=rows, total=total):
@@ -217,6 +230,17 @@ def build_concentration_report(selected_rows_by_fold: dict[str, list[R2DatasetRo
 
         by_symbol = _shares(lambda r: r.symbol)
         by_timeframe = _shares(lambda r: r.timeframe)
+
+        selected = preferred_by_fold[fold_id].selected
+        assert selected["selected_count"] == total, (
+            f"{fold_id}: selected_count {selected['selected_count']} != "
+            f"len(selected_rows_by_fold) {total}"
+        )
+        by_predicted_side = {
+            "BUY": selected["predicted_BUY_count"] / total,
+            "SELL": selected["predicted_SELL_count"] / total,
+        }
+
         warnings: list[str] = []
         for sym, share in by_symbol.items():
             if share > CONCENTRATION_WARN_SYMBOL:
@@ -226,9 +250,15 @@ def build_concentration_report(selected_rows_by_fold: dict[str, list[R2DatasetRo
                 warnings.append(
                     f"timeframe {tf} share {share:.3f} > {CONCENTRATION_WARN_TIMEFRAME}"
                 )
+        for side, share in by_predicted_side.items():
+            if share > CONCENTRATION_WARN_SIDE:
+                warnings.append(
+                    f"predicted side {side} share {share:.3f} > {CONCENTRATION_WARN_SIDE}"
+                )
+
         out[fold_id] = {
             "warnings": warnings, "by_symbol": by_symbol, "by_timeframe": by_timeframe,
-            "total_selected": total, "concentration_warn_side": CONCENTRATION_WARN_SIDE,
+            "by_predicted_side": by_predicted_side, "total_selected": total,
         }
     return out
 
@@ -328,7 +358,7 @@ def run_development(rows_path: Path = ROWS_PATH, *, strict: bool = True) -> dict
             r for r, s in zip(fold_data.val_rows, selected, strict=True) if s
         ]
 
-    concentration = build_concentration_report(selected_rows_by_fold)
+    concentration = build_concentration_report(selected_rows_by_fold, preferred_by_fold)
 
     leak = build_leakage_evidence(
         dataset_version_actual=actual_version, all_fold_rows=all_fold_rows,

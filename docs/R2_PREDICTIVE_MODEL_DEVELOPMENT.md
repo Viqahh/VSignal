@@ -1,5 +1,9 @@
 # R2B Full-Market Predictive Model Development (`r2-multiclass-model-v0.1`)
 
+**Status: DONE / ACCEPTED — `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`** (externally
+reviewed and accepted, including the predicted-side concentration
+acceptance-cleanup fix below). **R2C is LOCKED / DO NOT RUN.**
+
 Predictive-model development over the accepted, frozen R2A full-market
 dataset
 (`vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`).
@@ -97,6 +101,31 @@ directional accuracy, which is the central negative finding.
 **Preferred: `XGBOOST_MULTICLASS` / `R2_XGB_D3_LR005` / `TOP_10`** (higher
 worst-fold directional hit rate than the Logistic Regression winner).
 
+## Predicted-side concentration diagnostic (acceptance-cleanup fix)
+
+External review found that the required concentration diagnostics for the
+preferred selected validation subsets computed `by_symbol` and
+`by_timeframe`, but never `by_predicted_side`, even though
+`CONCENTRATION_WARN_SIDE = 0.70` was already defined and the action-policy
+evidence already recorded the predicted BUY/SELL counts needed to compute
+it. This did not change the negative disposition, but was fixed before
+final acceptance by reusing the already-computed preferred fold-policy
+`predicted_BUY_count`/`predicted_SELL_count`/`selected_count` — no new
+research choice, no change to selection or gate logic.
+
+For the preferred (`XGBOOST_MULTICLASS`/`R2_XGB_D3_LR005`/`TOP_10`) selected
+validation subsets:
+
+```text
+WF1: predicted BUY=6938, SELL=11450, total selected=18388  (BUY≈37.73%, SELL≈62.27%)
+WF2: predicted BUY=5573, SELL=9383,  total selected=14956  (BUY≈37.26%, SELL≈62.74%)
+```
+
+Neither fold's predicted-side share exceeds the frozen `>70%` warning
+threshold, so no side-concentration warning fires in either fold. See
+`R2B_MODEL_FAMILY_SELECTION.json`'s `concentration` field for the full
+`by_symbol`/`by_timeframe`/`by_predicted_side`/`warnings` evidence.
+
 ## Predictive development gate
 
 ```text
@@ -138,13 +167,16 @@ call re-verifies `analysis_open_time < 2025-01-01T00:00:00Z` in addition to
 R2A's own guard. The 2026 external holdout remains untouched — no allowed
 fold-spec window reaches `2026-01-01T00:00:00Z`.
 
-## R2C is allowed only if R2B is supported and externally accepted
+## R2C is LOCKED / DO NOT RUN
 
-Because R2B's disposition is `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`, per the
-prompt's stop rule this phase halts here: the 2025 internal test is not
-opened, and no additional model family, grid, or class-weighting scheme is
-added "to see what happens." A valid outcome of R2B is exactly this —
-`NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH` — and the correct response is to stop
-and report it for external review, not to keep tuning.
+Because R2B's disposition is `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH` and the
+preregistered gate failed, R2C is not next — per the frozen stop rule this
+phase halts here: the 2025 internal test is not opened; R2C is not started;
+no additional model family, grid, or class-weighting scheme is added "to
+see what happens"; and the label/features/policies are not retuned on the
+same development history merely to search for a passing result. A valid
+outcome of R2B is exactly this — `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH` — and
+this result is accepted. Any future predictive redesign requires a separate
+research decision and a new externally reviewed protocol.
 
 Full evidence: `services/engine/research/r2_model/results/`.

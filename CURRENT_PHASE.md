@@ -1,12 +1,14 @@
 # Current Phase
 
-**R2B — Full-Market Predictive Model Development: REVIEW_PENDING**
+**R2B — Full-Market Predictive Model Development: DONE / ACCEPTED**
 (`r2-multiclass-model-v0.1` — multinomial Logistic Regression + XGBoost
 multiclass over the accepted, frozen R2A dataset; real development
 disposition `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`, no profitability claim).
-Phase 12A, Phase 12R, and R2A are all externally reviewed and **accepted**.
-**Phase 12B is LOCKED / DO NOT RUN. R2C is LOCKED pending external review
-of R2B.**
+Phase 12A, Phase 12R, R2A, and R2B are all externally reviewed and
+**accepted**. **Phase 12B is LOCKED / DO NOT RUN. R2C is LOCKED / DO NOT
+RUN** — because the preregistered R2B gate failed, R2C is not next; any
+future predictive redesign requires a separate research decision and a new
+externally reviewed protocol.
 
 Primary prompts:
 
@@ -22,6 +24,7 @@ Primary prompts:
 - `prompts/R2A_BOUNDARY_HARDENING_PROMPT.md`
 - `prompts/R2A_ACCEPTANCE_CLEANUP_PROMPT.md`
 - `prompts/R2B_PREDICTIVE_MODEL_DEVELOPMENT_PROMPT.md`
+- `prompts/R2B_CONCENTRATION_HARDENING_ACCEPTANCE_PROMPT.md`
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
@@ -60,14 +63,22 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   hardened (2025-boundary-integrity fix); externally reviewed and accepted.
   **No model trained.** Frozen, accepted dataset:
   `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`.
-- R2B — Full-Market Predictive Model Development — **REVIEW_PENDING**.
+- R2B — Full-Market Predictive Model Development — **DONE / ACCEPTED**.
   Multinomial Logistic Regression + XGBoost multiclass trained over the
   accepted R2A WF1/WF2 development folds; frozen directional-margin
-  abstention policies (`TOP_05`/`TOP_10`/`TOP_20`/`TOP_30`). Real
-  development disposition: **`NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`**. No
-  profitability claim; no economic strategy optimized; no model trained on
-  2025.
-- R2C — **LOCKED pending external review of R2B**.
+  abstention policies (`TOP_05`/`TOP_10`/`TOP_20`/`TOP_30`). Preferred:
+  `XGBOOST_MULTICLASS`/`R2_XGB_D3_LR005`/`TOP_10`. Predicted-side
+  concentration diagnostic (`by_predicted_side`, `>70%` warning threshold)
+  is complete: WF1 BUY≈37.73%/SELL≈62.27%, WF2 BUY≈37.26%/SELL≈62.74%,
+  no warning triggered in either fold. Real development disposition:
+  **`NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`** (gate A✓ B✓ C✗ D✓ E✓ F✓; WF1's
+  Wilson 95% lower bound remains below 50%). NO_TRADE recall = 0 for the
+  preferred model. No profitability claim; no economic strategy optimized;
+  no model trained on 2025.
+- R2C — **LOCKED / DO NOT RUN**. Per the frozen stop rule: do not open 2025;
+  do not start R2C; do not add another model family; do not retune the
+  label/features/policies on the same development history merely to search
+  for a passing result.
 - Phase 13+ — **LOCKED / FUTURE**.
 - `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,
   model predictions, regression/classification metrics, economic metrics,
@@ -312,7 +323,7 @@ hardened dataset (hash above) is frozen accepted evidence; the pre-fix hash
 is explicitly superseded and not accepted. Full evidence:
 `research/r2_dataset/results/`, `docs/R2_CANDIDATE_UNIVERSE_SPEC.md`.
 
-## R2B — Full-Market Predictive Model Development (`r2-multiclass-model-v0.1`) — REVIEW_PENDING
+## R2B — Full-Market Predictive Model Development (`r2-multiclass-model-v0.1`) — DONE / ACCEPTED
 
 Predictive-model development over the accepted, frozen R2A dataset — no
 model/feature/label change, no economic optimization, no calibration.
@@ -342,14 +353,32 @@ end-to-end development run reproduced identical frozen
 selections/cutoffs/row-ids (`all_ok=True`). 2025 model performance
 UNCONSUMED; 2026 external holdout UNTOUCHED.
 
+**Predicted-side concentration diagnostic (acceptance-cleanup fix):**
+external review found the concentration report computed `by_symbol`/
+`by_timeframe` but never `by_predicted_side`, even though the frozen
+`CONCENTRATION_WARN_SIDE = 0.70` threshold was already defined. Fixed by
+reusing the already-computed preferred fold-policy
+`predicted_BUY_count`/`predicted_SELL_count`/`selected_count` — no new
+research choice introduced, no change to selection or gate logic. For the
+preferred selected subsets: WF1 predicted BUY=6938/SELL=11450 of 18388
+selected (≈37.73%/62.27%); WF2 predicted BUY=5573/SELL=9383 of 14956
+selected (≈37.26%/62.74%). Neither fold exceeds the `>70%` warning
+threshold — no side-concentration warning fires. This omission did not
+change the negative disposition; it is a protocol-compliance fix completed
+before final acceptance.
+
 **No profitability claim is made.** No stop-loss/take-profit/position-
 sizing/fee-threshold/risk-reward/portfolio-allocation/drawdown-gate/profit-
 factor/economic-expectancy was defined or optimized. No probability
 calibration; no field named "confidence" anywhere in this package. Per the
 prompt's stop rule, a `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH` disposition
-means R2B halts here: the 2025 internal test is not opened, and **R2C
-remains LOCKED pending external review of this result.** Full evidence:
-`research/r2_model/results/`, `docs/R2_PREDICTIVE_MODEL_DEVELOPMENT.md`.
+means R2B halts here: the 2025 internal test is not opened, and **R2C is
+LOCKED / DO NOT RUN** — not next. Do not open 2025; do not start R2C; do
+not add another model family; do not retune the label/features/policies on
+the same development history merely to search for a passing result. Any
+future predictive redesign requires a separate research decision and a new
+externally reviewed protocol. Full evidence: `research/r2_model/results/`,
+`docs/R2_PREDICTIVE_MODEL_DEVELOPMENT.md`.
 
 ## Frozen contracts
 

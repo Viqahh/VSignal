@@ -46,6 +46,10 @@ Accepted dataset: `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837
 ## Preferred R2 model
 family=XGBOOST_MULTICLASS config=R2_XGB_D3_LR005 policy=TOP_10
 
+## Concentration diagnostics (by symbol/timeframe/predicted side)
+- WF1: by_predicted_side={'BUY': 0.3773112899717207, 'SELL': 0.6226887100282793} warnings=[]
+- WF2: by_predicted_side={'BUY': 0.37262637068734955, 'SELL': 0.6273736293126504} warnings=[]
+
 ## Predictive development gate
 criteria: {'A': True, 'B': True, 'C': False, 'D': True, 'E': True, 'F': True}
 disposition: **NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH**

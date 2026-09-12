@@ -11,6 +11,10 @@
   },
   "concentration": {
     "WF1": {
+      "by_predicted_side": {
+        "BUY": 0.3773112899717207,
+        "SELL": 0.6226887100282793
+      },
       "by_symbol": {
         "BNBUSDT": 0.23009571459647596,
         "BTCUSDT": 0.24972808353273873,
@@ -22,11 +26,14 @@
         "H4": 0.138840548183598,
         "M15": 0.666956710898412
       },
-      "concentration_warn_side": 0.7,
       "total_selected": 18388,
       "warnings": []
     },
     "WF2": {
+      "by_predicted_side": {
+        "BUY": 0.37262637068734955,
+        "SELL": 0.6273736293126504
+      },
       "by_symbol": {
         "BNBUSDT": 0.31358652046001606,
         "BTCUSDT": 0.22893821877507356,
@@ -38,7 +45,6 @@
         "H4": 0.1347953998395293,
         "M15": 0.6567263974324685
       },
-      "concentration_warn_side": 0.7,
       "total_selected": 14956,
       "warnings": []
     }

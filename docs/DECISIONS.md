@@ -1502,7 +1502,70 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   be justified; this isolates the predictive question from the economic
   question, per the project's standing discipline of never optimizing
   trading P&L before a predictive result is reviewed.
-- **Status:** REVIEW_PENDING (protocol + code + real development run
-  completed with disposition `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C
-  remains locked pending external review)
+- **Status:** DONE / ACCEPTED (protocol + code + real development run
+  completed with disposition `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`;
+  externally reviewed and accepted — see D65 for the predicted-side
+  concentration acceptance-cleanup fix; R2C is `LOCKED / DO NOT RUN`)
+- **Date:** 2026-09-12
+
+### D65 — R2B acceptance cleanup: predicted-side concentration diagnostic hardening
+
+- **Decision:** following external review, fix one non-blocking
+  protocol-compliance omission in R2B's concentration diagnostics before
+  final acceptance — `build_concentration_report()` computed `by_symbol`
+  and `by_timeframe` for the preferred selected validation subsets, and
+  imported `CONCENTRATION_WARN_SIDE = 0.70`, but never actually computed
+  `by_predicted_side` or applied that threshold. The fix reuses the
+  already-computed preferred fold-policy metrics
+  (`predicted_BUY_count`/`predicted_SELL_count`/`selected_count`, already
+  present in every `PolicyFoldResult.selected` dict) to compute
+  `by_predicted_side = {"BUY": predicted_BUY_count / selected_count,
+  "SELL": predicted_SELL_count / selected_count}` and warn only when a
+  share is strictly greater than `0.70` — no new research choice, no
+  change to model selection, policy selection, or the development gate. A
+  defensive assertion (`selected["selected_count"] == len(selected_rows)`)
+  and five new regression tests were added
+  (`tests/r2_model/test_concentration.py`): predicted-side shares emitted;
+  the strict `>70%` boundary (exactly `0.70` does not warn); an
+  above-threshold case warns; real-count reconciliation; and the new
+  assertion firing on a mismatch. A protocol-compliance note was added to
+  `R2B_LEAKAGE_AUDIT.md` without inventing a new leakage item (still
+  35/35 PASS).
+- **Result:** regenerating R2B evidence with the fix applied reproduced
+  every previously frozen result exactly — `BEST_R2_LR_CONFIG = R2_LR_C_10`,
+  `BEST_R2_XGB_CONFIG = R2_XGB_D3_LR005`, both winners' preferred policy
+  `TOP_10`, preferred `XGBOOST_MULTICLASS`/`R2_XGB_D3_LR005`/`TOP_10`,
+  development gate A✓ B✓ **C✗** D✓ E✓ F✓ →
+  `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`, `NO_TRADE` recall `0`,
+  reproducibility `all_ok=True`, and leakage audit 35/35 PASS. The new
+  `by_predicted_side` evidence: WF1 predicted BUY `6938` / SELL `11450` of
+  `18388` selected (`≈37.73%`/`≈62.27%`); WF2 predicted BUY `5573` / SELL
+  `9383` of `14956` selected (`≈37.26%`/`≈62.74%`) — neither fold exceeds
+  the `>70%` threshold, so no side-concentration warning fires in either
+  fold, exactly as external review anticipated from the already-recorded
+  action-policy counts.
+- **Scope:** `services/engine/research/r2_model/develop.py` (concentration
+  report only) and `services/engine/research/r2_model/report.py`
+  (leakage-audit note + a concentration-diagnostics section in the
+  development report), plus the regenerated R2B evidence files under
+  `services/engine/research/r2_model/results/` and the new test file. No
+  change to `services/engine/app/`, `services/engine/alembic/`, any prior
+  accepted evidence directory (R2A, Phase 8, baseline diagnosis, ML
+  dataset/model/economic-target), or the accepted R2A dataset hash
+  (`vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`)
+  — verified via an empty `git diff` against the R2B starting SHA
+  (`8980ac3516fc64ea58b7a6e9085e91a5b542e223`) on all of those paths. 2025
+  model performance not computed or used; 2026 not accessed; R2C not
+  begun; no other model family added; no retuning of label/features/
+  policies.
+- **Reason:** VSignal R2B Predicted-Side Concentration Hardening +
+  Acceptance Cleanup prompt; external review accepted the substantive
+  `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH` result but required the
+  already-specified predicted-side concentration diagnostic to actually be
+  computed before marking R2B `DONE / ACCEPTED`.
+- **Status:** ACCEPTED (R2B is now `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C is `LOCKED / DO NOT RUN` — not
+  next, since the preregistered gate failed; any future predictive
+  redesign requires a separate research decision and a new externally
+  reviewed protocol)
 - **Date:** 2026-09-12

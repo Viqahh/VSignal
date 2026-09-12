@@ -188,6 +188,14 @@ def build_leakage_audit_md(evidence_dict: dict) -> str:
     lines.append(f"has_fail: **{evidence_dict['has_fail']}**")
     lines.append(f"critical_fail: **{evidence_dict['critical_fail']}**")
     lines.append("")
+    lines.append(
+        "**Protocol-compliance note:** the predicted-side concentration diagnostic "
+        "(§34 — `by_symbol`/`by_timeframe`/`by_predicted_side`, `>70%` predicted-direction "
+        "warning threshold) is complete; see `R2B_MODEL_FAMILY_SELECTION.json`'s "
+        "`concentration` field for the preferred selected subsets' `by_predicted_side` shares "
+        "and any warnings."
+    )
+    lines.append("")
     for item in evidence_dict["items"]:
         lines.append(f"## {item['index']}. {item['title']} (CRITICAL)")
         lines.append(f"**{item['status']}** — {item['evidence']}")
@@ -225,6 +233,11 @@ def build_development_report_md(result: dict) -> str:
     lines.append(
         f"family={preferred.family} config={preferred.config_id} policy={preferred.policy_id}"
     )
+    lines.append("")
+    lines.append("## Concentration diagnostics (by symbol/timeframe/predicted side)")
+    for fold_id, conc in result["concentration"].items():
+        lines.append(f"- {fold_id}: by_predicted_side={conc['by_predicted_side']} "
+                      f"warnings={conc['warnings']}")
     lines.append("")
     lines.append("## Predictive development gate")
     lines.append(f"criteria: {result['gate'].criteria}")
