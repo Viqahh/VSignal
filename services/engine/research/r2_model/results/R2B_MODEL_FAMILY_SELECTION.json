@@ -1,0 +1,50 @@
+{
+  "candidates": {
+    "MULTINOMIAL_LOGISTIC_REGRESSION": {
+      "config_id": "R2_LR_C_10",
+      "policy_id": "TOP_10"
+    },
+    "XGBOOST_MULTICLASS": {
+      "config_id": "R2_XGB_D3_LR005",
+      "policy_id": "TOP_10"
+    }
+  },
+  "concentration": {
+    "WF1": {
+      "by_symbol": {
+        "BNBUSDT": 0.23009571459647596,
+        "BTCUSDT": 0.24972808353273873,
+        "ETHUSDT": 0.2427126386773983,
+        "SOLUSDT": 0.277463563193387
+      },
+      "by_timeframe": {
+        "H1": 0.19420274091799,
+        "H4": 0.138840548183598,
+        "M15": 0.666956710898412
+      },
+      "concentration_warn_side": 0.7,
+      "total_selected": 18388,
+      "warnings": []
+    },
+    "WF2": {
+      "by_symbol": {
+        "BNBUSDT": 0.31358652046001606,
+        "BTCUSDT": 0.22893821877507356,
+        "ETHUSDT": 0.25060176517785504,
+        "SOLUSDT": 0.20687349558705537
+      },
+      "by_timeframe": {
+        "H1": 0.20847820272800213,
+        "H4": 0.1347953998395293,
+        "M15": 0.6567263974324685
+      },
+      "concentration_warn_side": 0.7,
+      "total_selected": 14956,
+      "warnings": []
+    }
+  },
+  "preferred_config_id": "R2_XGB_D3_LR005",
+  "preferred_family": "XGBOOST_MULTICLASS",
+  "preferred_policy_id": "TOP_10",
+  "ranking_rule": "1. higher worst-fold directional_hit_rate; 2. higher mean directional_hit_rate; 3. higher mean Wilson lower bound; 4. lower mean NO_TRADE contamination; 5. lower mean multiclass log loss; 6. exact tie -> prefer MULTINOMIAL_LOGISTIC_REGRESSION"
+}

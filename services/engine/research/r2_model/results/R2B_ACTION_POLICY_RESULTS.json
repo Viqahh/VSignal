@@ -1,0 +1,1438 @@
+{
+  "MULTINOMIAL_LOGISTIC_REGRESSION": {
+    "config_id": "R2_LR_C_10",
+    "frozen_policy_results": {
+      "TOP_05": [
+        {
+          "fold_id": "WF1",
+          "nominal_retention": 0.05,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.01684762261325346,
+            "actual_retention_rate": 0.044287111803816885,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5175438596491229,
+                "selected_count": 1254,
+                "wilson_lower": 0.48987569972826583,
+                "wilson_upper": 0.5451048613682439
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5000739754401539,
+                "selected_count": 6759,
+                "wilson_lower": 0.48815730253435496,
+                "wilson_upper": 0.5119905643062458
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5183867141162515,
+                "selected_count": 1686,
+                "wilson_lower": 0.49452161513553916,
+                "wilson_upper": 0.5421682173196716
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5088062622309197,
+                "selected_count": 1533,
+                "wilson_lower": 0.4837902160483558,
+                "wilson_upper": 0.5337782844921739
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5303514376996805,
+                "selected_count": 1565,
+                "wilson_lower": 0.5055809892964814,
+                "wilson_upper": 0.5549732492888578
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.4784763084546299,
+                "selected_count": 3229,
+                "wilson_lower": 0.4612822624799526,
+                "wilson_upper": 0.49572150594774333
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.496098104793757,
+                "selected_count": 897,
+                "wilson_lower": 0.4634649271566096,
+                "wilson_upper": 0.5287645601394527
+              },
+              "H4": {
+                "directional_hit_rate": 0.5120521172638437,
+                "selected_count": 4605,
+                "wilson_lower": 0.4976110822474715,
+                "wilson_upper": 0.5264730614558363
+              },
+              "M15": {
+                "directional_hit_rate": 0.48825169255276785,
+                "selected_count": 2511,
+                "wilson_lower": 0.46873330502522154,
+                "wilson_upper": 0.5078059715192061
+              }
+            },
+            "by_year": {
+              "2023": {
+                "directional_hit_rate": 0.502807937102209,
+                "selected_count": 8013,
+                "wilson_lower": 0.4918617469381598,
+                "wilson_upper": 0.5137514362875716
+              }
+            },
+            "directional_hit_count": 4029,
+            "directional_hit_rate": 0.502807937102209,
+            "directional_only_accuracy": 0.5114242193450115,
+            "predicted_BUY_count": 1254,
+            "predicted_SELL_count": 6759,
+            "selected_count": 8013,
+            "true_BUY_count": 3937,
+            "true_NO_TRADE_count": 135,
+            "true_SELL_count": 3941,
+            "wilson_lower": 0.4918617469381598,
+            "wilson_upper": 0.5137514362875716
+          },
+          "train_cutoff": 0.0669002982233185
+        },
+        {
+          "fold_id": "WF2",
+          "nominal_retention": 0.05,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.01714474118034949,
+            "actual_retention_rate": 0.03306731209524433,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5079962370649106,
+                "selected_count": 1063,
+                "wilson_lower": 0.47796802782670433,
+                "wilson_upper": 0.5379668609606063
+              },
+              "SELL": {
+                "directional_hit_rate": 0.49170497701379173,
+                "selected_count": 5003,
+                "wilson_lower": 0.4778636795189051,
+                "wilson_upper": 0.5055590030879554
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.4775747508305648,
+                "selected_count": 2408,
+                "wilson_lower": 0.45767588504262496,
+                "wilson_upper": 0.4975450522188117
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.4692513368983957,
+                "selected_count": 748,
+                "wilson_lower": 0.43373571126698807,
+                "wilson_upper": 0.5050811769741131
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5212355212355212,
+                "selected_count": 1036,
+                "wilson_lower": 0.4907941231920269,
+                "wilson_upper": 0.5515200196292269
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5117395944503735,
+                "selected_count": 1874,
+                "wilson_lower": 0.4891072149312327,
+                "wilson_upper": 0.5343239431110616
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5048543689320388,
+                "selected_count": 1133,
+                "wilson_lower": 0.4757744770714591,
+                "wilson_upper": 0.5339014543564913
+              },
+              "H4": {
+                "directional_hit_rate": 0.5081521739130435,
+                "selected_count": 3312,
+                "wilson_lower": 0.4911264914801379,
+                "wilson_upper": 0.5251589674812219
+              },
+              "M15": {
+                "directional_hit_rate": 0.459592843923504,
+                "selected_count": 1621,
+                "wilson_lower": 0.4354561580081176,
+                "wilson_upper": 0.4839205914655945
+              }
+            },
+            "by_year": {
+              "2024": {
+                "directional_hit_rate": 0.49455984174085066,
+                "selected_count": 6066,
+                "wilson_lower": 0.4819855123351822,
+                "wilson_upper": 0.5071410570410099
+              }
+            },
+            "directional_hit_count": 3000,
+            "directional_hit_rate": 0.49455984174085066,
+            "directional_only_accuracy": 0.5031868500503187,
+            "predicted_BUY_count": 1063,
+            "predicted_SELL_count": 5003,
+            "selected_count": 6066,
+            "true_BUY_count": 3024,
+            "true_NO_TRADE_count": 104,
+            "true_SELL_count": 2938,
+            "wilson_lower": 0.4819855123351822,
+            "wilson_upper": 0.5071410570410099
+          },
+          "train_cutoff": 0.05127072111557801
+        }
+      ],
+      "TOP_10": [
+        {
+          "fold_id": "WF1",
+          "nominal_retention": 0.1,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.027610208816705336,
+            "actual_retention_rate": 0.09528388961659841,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5028949545078577,
+                "selected_count": 2418,
+                "wilson_lower": 0.4829773039726192,
+                "wilson_upper": 0.5228034212474442
+              },
+              "SELL": {
+                "directional_hit_rate": 0.4987181217109702,
+                "selected_count": 14822,
+                "wilson_lower": 0.4906701012906535,
+                "wilson_upper": 0.5067668064150206
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.509628802679319,
+                "selected_count": 3583,
+                "wilson_lower": 0.4932585564098139,
+                "wilson_upper": 0.5259784243132443
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5153873363990096,
+                "selected_count": 2827,
+                "wilson_lower": 0.4969564108484556,
+                "wilson_upper": 0.5337765006429014
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5089779005524862,
+                "selected_count": 2896,
+                "wilson_lower": 0.4907706312241655,
+                "wilson_upper": 0.5271613835905848
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.48537937988404334,
+                "selected_count": 7934,
+                "wilson_lower": 0.4743918101051454,
+                "wilson_upper": 0.4963811007417705
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.50187265917603,
+                "selected_count": 2403,
+                "wilson_lower": 0.48189446221054594,
+                "wilson_upper": 0.5218448783957979
+              },
+              "H4": {
+                "directional_hit_rate": 0.5119791666666667,
+                "selected_count": 5760,
+                "wilson_lower": 0.4990667926505325,
+                "wilson_upper": 0.5248755730418498
+              },
+              "M15": {
+                "directional_hit_rate": 0.49058058830009915,
+                "selected_count": 9077,
+                "wilson_lower": 0.4803025634617423,
+                "wilson_upper": 0.500866582506124
+              }
+            },
+            "by_year": {
+              "2023": {
+                "directional_hit_rate": 0.49930394431554526,
+                "selected_count": 17240,
+                "wilson_lower": 0.49184131894781835,
+                "wilson_upper": 0.5067668798078179
+              }
+            },
+            "directional_hit_count": 8608,
+            "directional_hit_rate": 0.49930394431554526,
+            "directional_only_accuracy": 0.5134812693867812,
+            "predicted_BUY_count": 2418,
+            "predicted_SELL_count": 14822,
+            "selected_count": 17240,
+            "true_BUY_count": 8271,
+            "true_NO_TRADE_count": 476,
+            "true_SELL_count": 8493,
+            "wilson_lower": 0.49184131894781835,
+            "wilson_upper": 0.5067668798078179
+          },
+          "train_cutoff": 0.05405211912844399
+        },
+        {
+          "fold_id": "WF2",
+          "nominal_retention": 0.1,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.020830298616168974,
+            "actual_retention_rate": 0.07484572948692789,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5129993658845909,
+                "selected_count": 1577,
+                "wilson_lower": 0.488328528287351,
+                "wilson_upper": 0.53760702633214
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5017691105076936,
+                "selected_count": 12153,
+                "wilson_lower": 0.4928805319328641,
+                "wilson_upper": 0.5106565710346835
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.49543014652546064,
+                "selected_count": 6893,
+                "wilson_lower": 0.4836328865060836,
+                "wilson_upper": 0.5072324972531115
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.4741613780598368,
+                "selected_count": 1103,
+                "wilson_lower": 0.4448341667420223,
+                "wilson_upper": 0.5036679429813236
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5299319727891156,
+                "selected_count": 1470,
+                "wilson_lower": 0.5043730340553755,
+                "wilson_upper": 0.5553348805736606
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5136022514071295,
+                "selected_count": 4264,
+                "wilson_lower": 0.49859477109932326,
+                "wilson_upper": 0.5285852451030719
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5295332507228419,
+                "selected_count": 2421,
+                "wilson_lower": 0.5096200853115304,
+                "wilson_upper": 0.5493528423740377
+              },
+              "H4": {
+                "directional_hit_rate": 0.5060886507549927,
+                "selected_count": 4106,
+                "wilson_lower": 0.49079768006215263,
+                "wilson_upper": 0.5213682393537138
+              },
+              "M15": {
+                "directional_hit_rate": 0.49243370817714843,
+                "selected_count": 7203,
+                "wilson_lower": 0.4808953469275566,
+                "wilson_upper": 0.5039801355396496
+              }
+            },
+            "by_year": {
+              "2024": {
+                "directional_hit_rate": 0.5030589949016752,
+                "selected_count": 13730,
+                "wilson_lower": 0.4946960662721414,
+                "wilson_upper": 0.5114202122834152
+              }
+            },
+            "directional_hit_count": 6907,
+            "directional_hit_rate": 0.5030589949016752,
+            "directional_only_accuracy": 0.5137607854805117,
+            "predicted_BUY_count": 1577,
+            "predicted_SELL_count": 12153,
+            "selected_count": 13730,
+            "true_BUY_count": 6640,
+            "true_NO_TRADE_count": 286,
+            "true_SELL_count": 6804,
+            "wilson_lower": 0.4946960662721414,
+            "wilson_upper": 0.5114202122834152
+          },
+          "train_cutoff": 0.043864979160073425
+        }
+      ],
+      "TOP_20": [
+        {
+          "fold_id": "WF1",
+          "nominal_retention": 0.2,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.03310523895815866,
+            "actual_retention_rate": 0.204346360254901,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.49893491124260353,
+                "selected_count": 4225,
+                "wilson_lower": 0.4838661162202866,
+                "wilson_upper": 0.5140056413077172
+              },
+              "SELL": {
+                "directional_hit_rate": 0.49459508977647487,
+                "selected_count": 32748,
+                "wilson_lower": 0.4891810179633168,
+                "wilson_upper": 0.5000104294719336
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5084526757833531,
+                "selected_count": 9287,
+                "wilson_lower": 0.49828368593138517,
+                "wilson_upper": 0.5186146758258209
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.49251170046801873,
+                "selected_count": 6410,
+                "wilson_lower": 0.4802810071438996,
+                "wilson_upper": 0.5047513637657407
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.49203769905752354,
+                "selected_count": 6154,
+                "wilson_lower": 0.47955593380950784,
+                "wilson_upper": 0.5045293985824747
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.48922100251289513,
+                "selected_count": 15122,
+                "wilson_lower": 0.4812574262676938,
+                "wilson_upper": 0.49719005376920083
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.48717071501881626,
+                "selected_count": 5846,
+                "wilson_lower": 0.4743704963847672,
+                "wilson_upper": 0.4999877830564947
+              },
+              "H4": {
+                "directional_hit_rate": 0.5125597164432116,
+                "selected_count": 6489,
+                "wilson_lower": 0.5003942413680288,
+                "wilson_upper": 0.5247103297251959
+              },
+              "M15": {
+                "directional_hit_rate": 0.4923695105122169,
+                "selected_count": 24638,
+                "wilson_lower": 0.48612859683884496,
+                "wilson_upper": 0.49861280324570884
+              }
+            },
+            "by_year": {
+              "2023": {
+                "directional_hit_rate": 0.49509101236037106,
+                "selected_count": 36973,
+                "wilson_lower": 0.4899954890195924,
+                "wilson_upper": 0.5001875556732794
+              }
+            },
+            "directional_hit_count": 18305,
+            "directional_hit_rate": 0.49509101236037106,
+            "directional_only_accuracy": 0.5120422948893676,
+            "predicted_BUY_count": 4225,
+            "predicted_SELL_count": 32748,
+            "selected_count": 36973,
+            "true_BUY_count": 17612,
+            "true_NO_TRADE_count": 1224,
+            "true_SELL_count": 18137,
+            "wilson_lower": 0.4899954890195924,
+            "wilson_upper": 0.5001875556732794
+          },
+          "train_cutoff": 0.043172659886280496
+        },
+        {
+          "fold_id": "WF2",
+          "nominal_retention": 0.2,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.02178761920155164,
+            "actual_retention_rate": 0.16863456967793986,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.51762882603642,
+                "selected_count": 2581,
+                "wilson_lower": 0.49833929374451535,
+                "wilson_upper": 0.536865960213891
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5008111730267334,
+                "selected_count": 28354,
+                "wilson_lower": 0.4949916265729903,
+                "wilson_upper": 0.5066304997114378
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.49662328094302555,
+                "selected_count": 16288,
+                "wilson_lower": 0.48894651914027837,
+                "wilson_upper": 0.5043016351412353
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.49237243556023147,
+                "selected_count": 1901,
+                "wilson_lower": 0.469936686116166,
+                "wilson_upper": 0.5148389497428131
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5275068279360124,
+                "selected_count": 2563,
+                "wilson_lower": 0.5081521450371692,
+                "wilson_upper": 0.5467791790286267
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5066286948836296,
+                "selected_count": 10183,
+                "wilson_lower": 0.4969175156384519,
+                "wilson_upper": 0.5163348747659463
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5212408614898242,
+                "selected_count": 5061,
+                "wilson_lower": 0.5074671338691183,
+                "wilson_upper": 0.5349823685976501
+              },
+              "H4": {
+                "directional_hit_rate": 0.5070394207562349,
+                "selected_count": 4972,
+                "wilson_lower": 0.49314272055252284,
+                "wilson_upper": 0.5209252517852835
+              },
+              "M15": {
+                "directional_hit_rate": 0.49645966893120275,
+                "selected_count": 20902,
+                "wilson_lower": 0.48968275926610094,
+                "wilson_upper": 0.5032378796715126
+              }
+            },
+            "by_year": {
+              "2024": {
+                "directional_hit_rate": 0.5022143203491192,
+                "selected_count": 30935,
+                "wilson_lower": 0.49664267782252636,
+                "wilson_upper": 0.5077854130024759
+              }
+            },
+            "directional_hit_count": 15536,
+            "directional_hit_rate": 0.5022143203491192,
+            "directional_only_accuracy": 0.5134000859191699,
+            "predicted_BUY_count": 2581,
+            "predicted_SELL_count": 28354,
+            "selected_count": 30935,
+            "true_BUY_count": 14903,
+            "true_NO_TRADE_count": 674,
+            "true_SELL_count": 15358,
+            "wilson_lower": 0.49664267782252636,
+            "wilson_upper": 0.5077854130024759
+          },
+          "train_cutoff": 0.03589068006869395
+        }
+      ],
+      "TOP_30": [
+        {
+          "fold_id": "WF1",
+          "nominal_retention": 0.3,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.036049772169645986,
+            "actual_retention_rate": 0.31536535623683903,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.49385346664481233,
+                "selected_count": 6101,
+                "wilson_lower": 0.48131587416344945,
+                "wilson_upper": 0.5063987945128953
+              },
+              "SELL": {
+                "directional_hit_rate": 0.49221923507133186,
+                "selected_count": 50959,
+                "wilson_lower": 0.4878793322549909,
+                "wilson_upper": 0.4965603108791
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5026106252447461,
+                "selected_count": 15322,
+                "wilson_lower": 0.4946940761073838,
+                "wilson_upper": 0.510525865663184
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.4911012235817575,
+                "selected_count": 10788,
+                "wilson_lower": 0.4816724399087142,
+                "wilson_upper": 0.5005363424633555
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.479344453064391,
+                "selected_count": 10312,
+                "wilson_lower": 0.46971174600980614,
+                "wilson_upper": 0.48899254372743634
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.49200503924798916,
+                "selected_count": 20638,
+                "wilson_lower": 0.4851864645324237,
+                "wilson_upper": 0.49882658969733923
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.4869491704533446,
+                "selected_count": 9463,
+                "wilson_lower": 0.47688590045451024,
+                "wilson_upper": 0.497023031994141
+              },
+              "H4": {
+                "directional_hit_rate": 0.5113916702945871,
+                "selected_count": 6891,
+                "wilson_lower": 0.4995863758993004,
+                "wilson_upper": 0.5231842709585975
+              },
+              "M15": {
+                "directional_hit_rate": 0.4904436692379502,
+                "selected_count": 40706,
+                "wilson_lower": 0.4855884549031428,
+                "wilson_upper": 0.49530068708020364
+              }
+            },
+            "by_year": {
+              "2023": {
+                "directional_hit_rate": 0.49239397125832457,
+                "selected_count": 57060,
+                "wilson_lower": 0.48829256181834063,
+                "wilson_upper": 0.49649640475296214
+              }
+            },
+            "directional_hit_count": 28096,
+            "directional_hit_rate": 0.49239397125832457,
+            "directional_only_accuracy": 0.5108085013544715,
+            "predicted_BUY_count": 6101,
+            "predicted_SELL_count": 50959,
+            "selected_count": 57060,
+            "true_BUY_count": 27103,
+            "true_NO_TRADE_count": 2057,
+            "true_SELL_count": 27900,
+            "wilson_lower": 0.48829256181834063,
+            "wilson_upper": 0.49649640475296214
+          },
+          "train_cutoff": 0.03629137947511618
+        },
+        {
+          "fold_id": "WF2",
+          "nominal_retention": 0.3,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.024710127300737857,
+            "actual_retention_rate": 0.26892130568456857,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.515766969535008,
+                "selected_count": 3742,
+                "wilson_lower": 0.49974683539867804,
+                "wilson_upper": 0.5317547647884131
+              },
+              "SELL": {
+                "directional_hit_rate": 0.49684141259048037,
+                "selected_count": 45590,
+                "wilson_lower": 0.4922522742056335,
+                "wilson_upper": 0.5014310832219235
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.49549399892022095,
+                "selected_count": 24079,
+                "wilson_lower": 0.489180106724884,
+                "wilson_upper": 0.501809328621811
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.4792980531944064,
+                "selected_count": 3647,
+                "wilson_lower": 0.4631148213143562,
+                "wilson_upper": 0.4955248507439379
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5046875,
+                "selected_count": 5120,
+                "wilson_lower": 0.49099405711246263,
+                "wilson_upper": 0.5183739142398452
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5045493145699381,
+                "selected_count": 16486,
+                "wilson_lower": 0.4969170715218136,
+                "wilson_upper": 0.5121794380094993
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5106278412581399,
+                "selected_count": 8139,
+                "wilson_lower": 0.4997652728805245,
+                "wilson_upper": 0.5214803820760262
+              },
+              "H4": {
+                "directional_hit_rate": 0.5054338143595225,
+                "selected_count": 5613,
+                "wilson_lower": 0.4923549570342473,
+                "wilson_upper": 0.5185052391182016
+              },
+              "M15": {
+                "directional_hit_rate": 0.49432265317594154,
+                "selected_count": 35580,
+                "wilson_lower": 0.489128527642217,
+                "wilson_upper": 0.4995180045072833
+              }
+            },
+            "by_year": {
+              "2024": {
+                "directional_hit_rate": 0.4982769804589313,
+                "selected_count": 49332,
+                "wilson_lower": 0.49386512738695454,
+                "wilson_upper": 0.5026891018513997
+              }
+            },
+            "directional_hit_count": 24581,
+            "directional_hit_rate": 0.4982769804589313,
+            "directional_only_accuracy": 0.5109014195747511,
+            "predicted_BUY_count": 3742,
+            "predicted_SELL_count": 45590,
+            "selected_count": 49332,
+            "true_BUY_count": 23778,
+            "true_NO_TRADE_count": 1219,
+            "true_SELL_count": 24335,
+            "wilson_lower": 0.49386512738695454,
+            "wilson_upper": 0.5026891018513997
+          },
+          "train_cutoff": 0.030033206298140325
+        }
+      ]
+    },
+    "selected_policy": "TOP_10"
+  },
+  "XGBOOST_MULTICLASS": {
+    "config_id": "R2_XGB_D3_LR005",
+    "frozen_policy_results": {
+      "TOP_05": [
+        {
+          "fold_id": "WF1",
+          "nominal_retention": 0.05,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.03885866548240258,
+            "actual_retention_rate": 0.04978085810769733,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5068147400302877,
+                "selected_count": 3962,
+                "wilson_lower": 0.4912481201826007,
+                "wilson_upper": 0.5223681578660072
+              },
+              "SELL": {
+                "directional_hit_rate": 0.49554013875123887,
+                "selected_count": 5045,
+                "wilson_lower": 0.4817522397368769,
+                "wilson_upper": 0.5093348244209049
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5005854800936768,
+                "selected_count": 1708,
+                "wilson_lower": 0.47689847694263265,
+                "wilson_upper": 0.5242698555508318
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5257417102966842,
+                "selected_count": 2292,
+                "wilson_lower": 0.5052731811832776,
+                "wilson_upper": 0.5461240960749758
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5088659793814433,
+                "selected_count": 2425,
+                "wilson_lower": 0.48897040266785124,
+                "wilson_upper": 0.5287335112059173
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.4701781564678544,
+                "selected_count": 2582,
+                "wilson_lower": 0.4509851443183969,
+                "wilson_upper": 0.4894597737276486
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.49703504043126684,
+                "selected_count": 1855,
+                "wilson_lower": 0.4743116982482007,
+                "wilson_upper": 0.5197706373120472
+              },
+              "H4": {
+                "directional_hit_rate": 0.5256081946222791,
+                "selected_count": 1562,
+                "wilson_lower": 0.5008124584244659,
+                "wilson_upper": 0.5502782823075184
+              },
+              "M15": {
+                "directional_hit_rate": 0.49463327370304117,
+                "selected_count": 5590,
+                "wilson_lower": 0.4815349464512863,
+                "wilson_upper": 0.5077389719388412
+              }
+            },
+            "by_year": {
+              "2023": {
+                "directional_hit_rate": 0.5004996114133452,
+                "selected_count": 9007,
+                "wilson_lower": 0.49017570249541764,
+                "wilson_upper": 0.5108230943473778
+              }
+            },
+            "directional_hit_count": 4508,
+            "directional_hit_rate": 0.5004996114133452,
+            "directional_only_accuracy": 0.5207346655885411,
+            "predicted_BUY_count": 3962,
+            "predicted_SELL_count": 5045,
+            "selected_count": 9007,
+            "true_BUY_count": 4329,
+            "true_NO_TRADE_count": 350,
+            "true_SELL_count": 4328,
+            "wilson_lower": 0.49017570249541764,
+            "wilson_upper": 0.5108230943473778
+          },
+          "train_cutoff": 0.12882375717163086
+        },
+        {
+          "fold_id": "WF2",
+          "nominal_retention": 0.05,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.028132992327365727,
+            "actual_retention_rate": 0.03836593183750899,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.536725188104622,
+                "selected_count": 2791,
+                "wilson_lower": 0.5181877094524552,
+                "wilson_upper": 0.5551617105488144
+              },
+              "SELL": {
+                "directional_hit_rate": 0.49988226983753237,
+                "selected_count": 4247,
+                "wilson_lower": 0.4848516269881449,
+                "wilson_upper": 0.5149131254709417
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5035194744251525,
+                "selected_count": 2131,
+                "wilson_lower": 0.48230392904157227,
+                "wilson_upper": 0.5247223538414135
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5262587980508934,
+                "selected_count": 1847,
+                "wilson_lower": 0.503456728362473,
+                "wilson_upper": 0.5489518664081487
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5291762013729977,
+                "selected_count": 1748,
+                "wilson_lower": 0.5057382969793316,
+                "wilson_upper": 0.5524861499227667
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.4961890243902439,
+                "selected_count": 1312,
+                "wilson_lower": 0.469185227131878,
+                "wilson_upper": 0.5232150731224078
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5179704016913319,
+                "selected_count": 1419,
+                "wilson_lower": 0.4919585826780289,
+                "wilson_upper": 0.5438851859188397
+              },
+              "H4": {
+                "directional_hit_rate": 0.5045795170691091,
+                "selected_count": 1201,
+                "wilson_lower": 0.4763333489186051,
+                "wilson_upper": 0.5327964829936922
+              },
+              "M15": {
+                "directional_hit_rate": 0.5160706201901313,
+                "selected_count": 4418,
+                "wilson_lower": 0.5013270144105716,
+                "wilson_upper": 0.5307863033830228
+              }
+            },
+            "by_year": {
+              "2024": {
+                "directional_hit_rate": 0.5144927536231884,
+                "selected_count": 7038,
+                "wilson_lower": 0.5028115768069203,
+                "wilson_upper": 0.5261581182924299
+              }
+            },
+            "directional_hit_count": 3621,
+            "directional_hit_rate": 0.5144927536231884,
+            "directional_only_accuracy": 0.5293859649122807,
+            "predicted_BUY_count": 2791,
+            "predicted_SELL_count": 4247,
+            "selected_count": 7038,
+            "true_BUY_count": 3495,
+            "true_NO_TRADE_count": 198,
+            "true_SELL_count": 3345,
+            "wilson_lower": 0.5028115768069203,
+            "wilson_upper": 0.5261581182924299
+          },
+          "train_cutoff": 0.10588246583938599
+        }
+      ],
+      "TOP_10": [
+        {
+          "fold_id": "WF1",
+          "nominal_retention": 0.1,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.03774200565586252,
+            "actual_retention_rate": 0.10162877971403779,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.510521764197175,
+                "selected_count": 6938,
+                "wilson_lower": 0.4987565563312825,
+                "wilson_upper": 0.5222753270480887
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5017467248908297,
+                "selected_count": 11450,
+                "wilson_lower": 0.4925894205784769,
+                "wilson_upper": 0.5109028575488056
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.506735996218388,
+                "selected_count": 4231,
+                "wilson_lower": 0.4916721339991445,
+                "wilson_upper": 0.5217876378847061
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5265679442508711,
+                "selected_count": 4592,
+                "wilson_lower": 0.5121105599276021,
+                "wilson_upper": 0.5409809146557293
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5057136455299126,
+                "selected_count": 4463,
+                "wilson_lower": 0.4910468574892204,
+                "wilson_upper": 0.5203706061638246
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.48373186985495886,
+                "selected_count": 5102,
+                "wilson_lower": 0.47003672446082134,
+                "wilson_upper": 0.4974514944079367
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5035004200504061,
+                "selected_count": 3571,
+                "wilson_lower": 0.4871066541401636,
+                "wilson_upper": 0.519886662986758
+              },
+              "H4": {
+                "directional_hit_rate": 0.5217391304347826,
+                "selected_count": 2553,
+                "wilson_lower": 0.5023442139116541,
+                "wilson_upper": 0.5410687241948787
+              },
+              "M15": {
+                "directional_hit_rate": 0.5020384866275277,
+                "selected_count": 12264,
+                "wilson_lower": 0.4931901478804045,
+                "wilson_upper": 0.5108855487421704
+              }
+            },
+            "by_year": {
+              "2023": {
+                "directional_hit_rate": 0.5050576462910594,
+                "selected_count": 18388,
+                "wilson_lower": 0.49783083422784663,
+                "wilson_upper": 0.5122823455979177
+              }
+            },
+            "directional_hit_count": 9287,
+            "directional_hit_rate": 0.5050576462910594,
+            "directional_only_accuracy": 0.5248671866169323,
+            "predicted_BUY_count": 6938,
+            "predicted_SELL_count": 11450,
+            "selected_count": 18388,
+            "true_BUY_count": 8780,
+            "true_NO_TRADE_count": 694,
+            "true_SELL_count": 8914,
+            "wilson_lower": 0.49783083422784663,
+            "wilson_upper": 0.5122823455979177
+          },
+          "train_cutoff": 0.09793174266815186
+        },
+        {
+          "fold_id": "WF2",
+          "nominal_retention": 0.1,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.028751002941963092,
+            "actual_retention_rate": 0.08152896796842633,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5280818230755427,
+                "selected_count": 5573,
+                "wilson_lower": 0.5149604560580755,
+                "wilson_upper": 0.5411645032600594
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5053820739635511,
+                "selected_count": 9383,
+                "wilson_lower": 0.4952656326249139,
+                "wilson_upper": 0.5154941101962554
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5081023454157783,
+                "selected_count": 4690,
+                "wilson_lower": 0.49379371009585055,
+                "wilson_upper": 0.522397718751236
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5186915887850467,
+                "selected_count": 3424,
+                "wilson_lower": 0.5019441679235792,
+                "wilson_upper": 0.5353971156619332
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5210779082177162,
+                "selected_count": 3748,
+                "wilson_lower": 0.5050714235276049,
+                "wilson_upper": 0.537041230147709
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5084033613445378,
+                "selected_count": 3094,
+                "wilson_lower": 0.49078829741669555,
+                "wilson_upper": 0.5259975842015959
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5285439384220654,
+                "selected_count": 3118,
+                "wilson_lower": 0.5109980666080037,
+                "wilson_upper": 0.5460195630019383
+              },
+              "H4": {
+                "directional_hit_rate": 0.503968253968254,
+                "selected_count": 2016,
+                "wilson_lower": 0.48215622347460935,
+                "wilson_upper": 0.5257651903225615
+              },
+              "M15": {
+                "directional_hit_rate": 0.5111993484015476,
+                "selected_count": 9822,
+                "wilson_lower": 0.5013111621697763,
+                "wilson_upper": 0.52107877775771
+              }
+            },
+            "by_year": {
+              "2024": {
+                "directional_hit_rate": 0.5138405990906659,
+                "selected_count": 14956,
+                "wilson_lower": 0.5058278625310287,
+                "wilson_upper": 0.521846227541356
+              }
+            },
+            "directional_hit_count": 7685,
+            "directional_hit_rate": 0.5138405990906659,
+            "directional_only_accuracy": 0.5290513561889026,
+            "predicted_BUY_count": 5573,
+            "predicted_SELL_count": 9383,
+            "selected_count": 14956,
+            "true_BUY_count": 7289,
+            "true_NO_TRADE_count": 430,
+            "true_SELL_count": 7237,
+            "wilson_lower": 0.5058278625310287,
+            "wilson_upper": 0.521846227541356
+          },
+          "train_cutoff": 0.08498188853263855
+        }
+      ],
+      "TOP_20": [
+        {
+          "fold_id": "WF1",
+          "nominal_retention": 0.2,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.037399631872382426,
+            "actual_retention_rate": 0.2071871908385977,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5074300699300699,
+                "selected_count": 11440,
+                "wilson_lower": 0.4982678127734142,
+                "wilson_upper": 0.516587338847807
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5008638230890313,
+                "selected_count": 26047,
+                "wilson_lower": 0.49479204793713255,
+                "wilson_upper": 0.5069353434821093
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5082501313715186,
+                "selected_count": 9515,
+                "wilson_lower": 0.49820372140806596,
+                "wilson_upper": 0.5182898824279887
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5068858285206574,
+                "selected_count": 9004,
+                "wilson_lower": 0.4965584507368581,
+                "wilson_upper": 0.5172073332821951
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.49510585021625314,
+                "selected_count": 8786,
+                "wilson_lower": 0.4846558115984994,
+                "wilson_upper": 0.5055601666528833
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5009821253191907,
+                "selected_count": 10182,
+                "wilson_lower": 0.49127176449551735,
+                "wilson_upper": 0.5106917453510531
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5052127359819667,
+                "selected_count": 7098,
+                "wilson_lower": 0.49358180938298535,
+                "wilson_upper": 0.5168380233363284
+              },
+              "H4": {
+                "directional_hit_rate": 0.5189326556543837,
+                "selected_count": 3935,
+                "wilson_lower": 0.5033106710095266,
+                "wilson_upper": 0.5345177111576022
+              },
+              "M15": {
+                "directional_hit_rate": 0.49984879413321237,
+                "selected_count": 26454,
+                "wilson_lower": 0.49382404055777407,
+                "wilson_upper": 0.5058735916163225
+              }
+            },
+            "by_year": {
+              "2023": {
+                "directional_hit_rate": 0.5028676607890735,
+                "selected_count": 37487,
+                "wilson_lower": 0.49780622686026826,
+                "wilson_upper": 0.5079285070543106
+              }
+            },
+            "directional_hit_count": 18851,
+            "directional_hit_rate": 0.5028676607890735,
+            "directional_only_accuracy": 0.5224054316197866,
+            "predicted_BUY_count": 11440,
+            "predicted_SELL_count": 26047,
+            "selected_count": 37487,
+            "true_BUY_count": 17796,
+            "true_NO_TRADE_count": 1402,
+            "true_SELL_count": 18289,
+            "wilson_lower": 0.49780622686026826,
+            "wilson_upper": 0.5079285070543106
+          },
+          "train_cutoff": 0.07084721326828003
+        },
+        {
+          "fold_id": "WF2",
+          "nominal_retention": 0.2,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.027335921843687376,
+            "actual_retention_rate": 0.17409127581169184,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5126888802789616,
+                "selected_count": 10324,
+                "wilson_lower": 0.5030442396994594,
+                "wilson_upper": 0.5223240815557273
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5055062002591153,
+                "selected_count": 21612,
+                "wilson_lower": 0.4988401367430262,
+                "wilson_upper": 0.5121703067066726
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5032410741845869,
+                "selected_count": 9719,
+                "wilson_lower": 0.493301487464831,
+                "wilson_upper": 0.5131780998314162
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5178098322048866,
+                "selected_count": 6794,
+                "wilson_lower": 0.5059213923023046,
+                "wilson_upper": 0.529678143442382
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5062420382165606,
+                "selected_count": 7850,
+                "wilson_lower": 0.49518183511773456,
+                "wilson_upper": 0.5172961351231767
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5064043311765483,
+                "selected_count": 7573,
+                "wilson_lower": 0.4951436767374053,
+                "wilson_upper": 0.5176584916235383
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5180557671796434,
+                "selected_count": 6563,
+                "wilson_lower": 0.5059599270504654,
+                "wilson_upper": 0.530130482849968
+              },
+              "H4": {
+                "directional_hit_rate": 0.5031786395422759,
+                "selected_count": 3146,
+                "wilson_lower": 0.4857139290075851,
+                "wilson_upper": 0.5206355969166461
+              },
+              "M15": {
+                "directional_hit_rate": 0.5054663247401808,
+                "selected_count": 22227,
+                "wilson_lower": 0.4988931283747772,
+                "wilson_upper": 0.5120376319587945
+              }
+            },
+            "by_year": {
+              "2024": {
+                "directional_hit_rate": 0.5078281563126252,
+                "selected_count": 31936,
+                "wilson_lower": 0.5023444642203826,
+                "wilson_upper": 0.5133099653936353
+              }
+            },
+            "directional_hit_count": 16218,
+            "directional_hit_rate": 0.5078281563126252,
+            "directional_only_accuracy": 0.5221002478833339,
+            "predicted_BUY_count": 10324,
+            "predicted_SELL_count": 21612,
+            "selected_count": 31936,
+            "true_BUY_count": 15370,
+            "true_NO_TRADE_count": 873,
+            "true_SELL_count": 15693,
+            "wilson_lower": 0.5023444642203826,
+            "wilson_upper": 0.5133099653936353
+          },
+          "train_cutoff": 0.06376296281814575
+        }
+      ],
+      "TOP_30": [
+        {
+          "fold_id": "WF1",
+          "nominal_retention": 0.3,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.037800564507485084,
+            "actual_retention_rate": 0.30938524205092494,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.504079254079254,
+                "selected_count": 15444,
+                "wilson_lower": 0.4961938198222152,
+                "wilson_upper": 0.5119626595367862
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5018996398085558,
+                "selected_count": 40534,
+                "wilson_lower": 0.4970321986151119,
+                "wilson_upper": 0.5067667209735505
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5106516290726817,
+                "selected_count": 14364,
+                "wilson_lower": 0.5024749853192017,
+                "wilson_upper": 0.5188225770792295
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5019400089538875,
+                "selected_count": 13402,
+                "wilson_lower": 0.49347560636088156,
+                "wilson_upper": 0.5104032997234348
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.4954289197013561,
+                "selected_count": 13126,
+                "wilson_lower": 0.4868782075056116,
+                "wilson_upper": 0.5039823066615732
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5013920190905475,
+                "selected_count": 15086,
+                "wilson_lower": 0.49341403133614414,
+                "wilson_upper": 0.5093692981053622
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5011892303301303,
+                "selected_count": 10511,
+                "wilson_lower": 0.49163192972193687,
+                "wilson_upper": 0.5107456619990517
+              },
+              "H4": {
+                "directional_hit_rate": 0.5204309819068916,
+                "selected_count": 4919,
+                "wilson_lower": 0.506459468899767,
+                "wilson_upper": 0.5343706089488403
+              },
+              "M15": {
+                "directional_hit_rate": 0.500665877478544,
+                "selected_count": 40548,
+                "wilson_lower": 0.4957993626689244,
+                "wilson_upper": 0.5055322661315788
+              }
+            },
+            "by_year": {
+              "2023": {
+                "directional_hit_rate": 0.5025009825288507,
+                "selected_count": 55978,
+                "wilson_lower": 0.4983590113989928,
+                "wilson_upper": 0.5066426104252191
+              }
+            },
+            "directional_hit_count": 28129,
+            "directional_hit_rate": 0.5025009825288507,
+            "directional_only_accuracy": 0.522242025918087,
+            "predicted_BUY_count": 15444,
+            "predicted_SELL_count": 40534,
+            "selected_count": 55978,
+            "true_BUY_count": 26407,
+            "true_NO_TRADE_count": 2116,
+            "true_SELL_count": 27455,
+            "wilson_lower": 0.4983590113989928,
+            "wilson_upper": 0.5066426104252191
+          },
+          "train_cutoff": 0.05557537078857422
+        },
+        {
+          "fold_id": "WF2",
+          "nominal_retention": 0.3,
+          "selected": {
+            "NO_TRADE_contamination_rate": 0.027767234663097544,
+            "actual_retention_rate": 0.27288436798150933,
+            "by_predicted_side": {
+              "BUY": {
+                "directional_hit_rate": 0.5107113985448666,
+                "selected_count": 14844,
+                "wilson_lower": 0.502668058318965,
+                "wilson_upper": 0.5187491962282328
+              },
+              "SELL": {
+                "directional_hit_rate": 0.5084481045009229,
+                "selected_count": 35215,
+                "wilson_lower": 0.5032260041970629,
+                "wilson_upper": 0.5136683618682065
+              }
+            },
+            "by_symbol": {
+              "BNBUSDT": {
+                "directional_hit_rate": 0.5043253184387985,
+                "selected_count": 14681,
+                "wilson_lower": 0.4962375635660601,
+                "wilson_upper": 0.5124108103613082
+              },
+              "BTCUSDT": {
+                "directional_hit_rate": 0.5177573633866843,
+                "selected_count": 10559,
+                "wilson_lower": 0.5082217644153636,
+                "wilson_upper": 0.5272800464810642
+              },
+              "ETHUSDT": {
+                "directional_hit_rate": 0.5078555564695237,
+                "selected_count": 12157,
+                "wilson_lower": 0.49896755820473465,
+                "wilson_upper": 0.5167385917888138
+              },
+              "SOLUSDT": {
+                "directional_hit_rate": 0.5086874111514769,
+                "selected_count": 12662,
+                "wilson_lower": 0.49997843822711774,
+                "wilson_upper": 0.5173911144169183
+              }
+            },
+            "by_timeframe": {
+              "H1": {
+                "directional_hit_rate": 0.5101186322400558,
+                "selected_count": 10031,
+                "wilson_lower": 0.5003339689957924,
+                "wilson_upper": 0.5198955484144265
+              },
+              "H4": {
+                "directional_hit_rate": 0.507651202331795,
+                "selected_count": 4117,
+                "wilson_lower": 0.4923798597407661,
+                "wilson_upper": 0.5229082799825293
+              },
+              "M15": {
+                "directional_hit_rate": 0.5090083818328646,
+                "selected_count": 35911,
+                "wilson_lower": 0.5038371791930352,
+                "wilson_upper": 0.5141776573959509
+              }
+            },
+            "by_year": {
+              "2024": {
+                "directional_hit_rate": 0.5091192392976288,
+                "selected_count": 50059,
+                "wilson_lower": 0.50473940682276,
+                "wilson_upper": 0.5134976722841259
+              }
+            },
+            "directional_hit_count": 25486,
+            "directional_hit_rate": 0.5091192392976288,
+            "directional_only_accuracy": 0.523659824528961,
+            "predicted_BUY_count": 14844,
+            "predicted_SELL_count": 35215,
+            "selected_count": 50059,
+            "true_BUY_count": 23907,
+            "true_NO_TRADE_count": 1390,
+            "true_SELL_count": 24762,
+            "wilson_lower": 0.50473940682276,
+            "wilson_upper": 0.5134976722841259
+          },
+          "train_cutoff": 0.05036109685897827
+        }
+      ]
+    },
+    "selected_policy": "TOP_10"
+  }
+}

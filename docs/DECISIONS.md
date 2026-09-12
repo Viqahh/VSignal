@@ -1413,3 +1413,96 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
 - **Status:** ACCEPTED (documentation-only cleanup commit; R2A is now
   `DONE / ACCEPTED`; R2B is `NEXT / LOCKED` pending explicit kickoff)
 - **Date:** 2026-09-12
+
+### D64 — R2B: full-market predictive model development (`r2-multiclass-model-v0.1`)
+
+- **Decision:** with R2A externally reviewed, accepted, and frozen
+  (`vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`),
+  implement **R2B only** — predictive-model development testing whether the
+  frozen 23-causal-feature + symbol/timeframe input predicts the
+  independent R2A first-touch direction label (`BUY`/`SELL`/`NO_TRADE`)
+  with repeatable walk-forward value on the WF1/WF2 development validation
+  periods. **R2B does not perform the 2025 internal test and makes no
+  profitability claim.** New package `research/r2_model/`:
+  `R2_MODEL_PROTOCOL_VERSION = "r2-multiclass-model-v0.1"`,
+  `R2_PREPROCESS_VERSION = "r2-multiclass-preprocess-v0.1"`,
+  `R2_ACTION_POLICY_VERSION = "r2-directional-margin-policy-v0.1"`,
+  `R2_CLASS_ORDER = (BUY, SELL, NO_TRADE) -> (0, 1, 2)` — `UNAVAILABLE` is
+  never a training class, excluded from every model matrix (the accepted
+  R2A loader already filters to `label_available` rows only; re-verified
+  defensively). Model input is exactly the accepted R2A input: the 23
+  `R2_FEATURE_COLUMNS_V0_1` fields + `symbol`/`timeframe`, with
+  `side`/`raw_score`/`technical_score`/`signal_strength` and every R2A
+  audit/future field explicitly prohibited via an allowlist loader — no
+  feature added, none dropped. Two preregistered families: multinomial
+  Logistic Regression (`lbfgs`, `max_iter=3000`, `class_weight=None`;
+  `R2_LR_C_0_1`/`R2_LR_C_1`/`R2_LR_C_10`) and XGBoost multiclass
+  (`multi:softprob`, `num_class=3`, same fixed params/grid shape as Phase
+  12A's classifier; `R2_XGB_D3_LR005`/`R2_XGB_D3_LR010`/`R2_XGB_D5_LR005`/
+  `R2_XGB_D5_LR010`); `class_weight=None` throughout, no resampling/SMOTE —
+  the empirical class prior (`BUY≈47.2%`/`SELL≈48.7%`/`NO_TRADE≈3.7%`) is
+  preserved by design. Fresh TRAIN-only preprocessing per fold (frozen
+  canonical `symbol`/`timeframe` categories, `OneHotEncoder` for both
+  families, `StandardScaler` for Logistic Regression only); hyperparameters
+  selected on WF1+WF2 classification metrics alone (lowest mean multiclass
+  log loss, then macro PR AUC/balanced accuracy/lexicographic id) — no
+  action-policy metric, no 2025. A frozen, abstaining directional-margin
+  policy (`directional_margin = p(predicted_direction) -
+  max(p(opposite_direction), p(NO_TRADE))`, frozen `BUY`/`SELL`/`NO_TRADE`
+  tie-break order, a row predicted `NO_TRADE` never action-eligible) with
+  four frozen retention policies (`TOP_05`/`TOP_10`/`TOP_20`/`TOP_30`),
+  cutoffs fit via `numpy.quantile(train_margins, 1-fraction,
+  method="higher")` on TRAIN-eligible rows only, `MIN_SELECTED_PER_
+  VALIDATION_FOLD = 1000`. `directional_hit` is strict: a selected true-
+  `NO_TRADE` row is always a miss, never a successful direction call.
+  Retention-policy and then model-family ranked by worst-fold
+  `directional_hit_rate`, then mean hit rate, mean Wilson 95% lower bound,
+  mean `NO_TRADE` contamination (LR preferred on an exact family tie),
+  frozen strictly in that order before the next freeze. A 35-item leakage
+  audit (all items leakage-critical), including an empty `git diff` against
+  the R2B starting SHA (`0226a2225bfb4e2a313ba83881ecb78b27029d10`) for
+  `app/`, `alembic/`, and all six prior accepted evidence directories
+  (including R2A's own `research/r2_dataset/results/`); a real second
+  end-to-end development run required to reproduce identical selected
+  configs/policy/family/cutoffs/row-ids and metrics within tolerance. No
+  economic optimization (no stop-loss/take-profit/position-sizing/
+  fee-threshold/risk-reward/portfolio-allocation/drawdown-gate/profit-
+  factor/economic-expectancy anywhere in this package) and no probability
+  calibration (no field named "confidence").
+- **Dependencies:** none added — reuses the already-established research ML
+  environment (`numpy==2.5.3`, `scikit-learn==1.9.1`, `xgboost==3.4.1`,
+  verified exactly before the real run, same as Phase 12A/12R/R2A).
+- **Result:** the real WF1/WF2 development run completed (reproducible — a
+  second independent run matched exactly). `BEST_R2_LR_CONFIG = R2_LR_C_10`
+  (mean log loss ≈ 0.8192), `BEST_R2_XGB_CONFIG = R2_XGB_D3_LR005` (mean log
+  loss ≈ 0.8181) — both narrowly clear the TRAIN-prevalence naive
+  comparator's log loss in both folds. `NO_TRADE` recall is 0 in every
+  evaluated configuration — reported honestly, not hidden (`NO_TRADE`
+  prevalence is only ≈3-4%, and no model ever predicts it). Preferred:
+  **`XGBOOST_MULTICLASS` / `R2_XGB_D3_LR005` / `TOP_10`** — WF1: `18388`
+  selected (`10.16%` retention), directional hit rate `50.51%`, Wilson 95%
+  LB `49.78%`; WF2: `14956` selected (`8.15%` retention), hit rate `51.38%`,
+  Wilson LB `50.58%`. Development gate: A✓ B✓ **C✗** D✓ E✓ F✓ →
+  **`NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`** — the point-estimate directional
+  hit rate clears 50% in both folds, but WF1's Wilson 95% lower bound
+  (`49.78%`) does not, so the apparent edge is not statistically
+  distinguishable from chance at the frozen confidence level; a close but
+  genuine negative result, reported without further tuning. Leakage audit
+  35/35 PASS. Concentration diagnostics raised no warnings (best-effort
+  spread across symbol/timeframe; M15 ≈66% by volume, under the 85%
+  threshold). 2025 model performance not computed or used; 2026 not
+  accessed. Per the prompt's stop rule, R2B stops here: the 2025 internal
+  test is not opened, no additional model family/grid/class-weighting
+  scheme is added "to see what happens," and R2C (economic trade/execution
+  mapping) is not opened.
+- **Reason:** R2B prompt §§1-44; R2A's `baseline-eval-v0.2`-motivated
+  hypothesis (an independent full-market candidate universe might reveal
+  learnable directional structure the old baseline-gated universe
+  couldn't) required a predictive test before any economic mapping could
+  be justified; this isolates the predictive question from the economic
+  question, per the project's standing discipline of never optimizing
+  trading P&L before a predictive result is reviewed.
+- **Status:** REVIEW_PENDING (protocol + code + real development run
+  completed with disposition `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C
+  remains locked pending external review)
+- **Date:** 2026-09-12

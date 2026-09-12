@@ -32,7 +32,8 @@ Status legend:
 | 12R — Cost-Aware Economic Target | New target/objective redesign, same WF1/WF2 development data | `research/ml_economic_target/` (`ml-economic-target-v0.1`): frozen Ridge (3 configs) / XGBoost Regression (4 configs) grids trained/selected on WF1+WF2 only against realized TP1 BASE net R (verbatim from `row.audit["tp1_net_r_base"]`), not a binary label; same frozen 26+3 model input; frozen `TOP_05`/`TOP_10`/`TOP_20`/`TOP_30` retention grid, TRAIN-only quantile cutoffs, `MIN_SELECTED_PER_VALIDATION_FOLD=1000`; economics reuse Phase 12A's economics module directly; pinned exact dependency versions; leakage audit 28 PASS / 1 `NOT_APPLICABLE` / 0 FAIL / 0 critical FAIL; reproducible. Preferred `RIDGE_REGRESSION`/`RIDGE_A_0_1`/`TOP_20` (XGBoost Regression beats the naive MAE comparator in both folds; Ridge beats it in WF1 only); development gate **`NOT_SUPPORTED_FOR_INTERNAL_TEST`** (real positive Spearman rank correlation but net-negative economics in both folds) — 2025 model performance UNCONSUMED, 2026 external holdout UNTOUCHED; externally reviewed and accepted. Pointer: `docs/ML_ECONOMIC_TARGET_RESEARCH.md` | DONE |
 | 12B — One-Shot Internal Test | Single 2025 `INTERNAL_TEST` read | Refit the frozen preferred model on 2022–2024; evaluate once on 2025 | LOCKED / DO NOT RUN |
 | R2A — Independent Full-Market Direction Dataset | Independent full-market candidate universe, no model | `research/r2_dataset/` (`r2-full-market-dataset-v0.1`): every closed, feature-ready candle in 2022–2024 is a candidate opportunity, `trend-baseline-v0.1`/`risk-v0.1` never gate inclusion; new 23-feature + symbol/timeframe model input (`side`/`raw_score`/`technical_score`/`signal_strength` excluded); new next-bar-open, symmetric ±1.0 `ATR14(t)` first-touch direction label (`BUY`/`SELL`/`NO_TRADE`/`UNAVAILABLE`), unresolved ambiguity → `UNAVAILABLE_AMBIGUOUS` via the accepted lower-timeframe hierarchy, never a guessed direction; 2023 incident segmentation preserved; 2022–2024 only, 2025-boundary guard runs before any next-bar read (hardened, D62); 30-item leakage audit; reproducible (incl. reversed source-symbol order). Accepted real build: `549840` candidate opportunities, `545937` label-available (BUY `259532`/SELL `267327`/NO_TRADE `19078`), `3903` unavailable (`216` boundary). Accepted, frozen dataset: `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c` (the earlier `38cd94a2...` hash is superseded, not accepted). **No model trained.** Pointer: `docs/R2_CANDIDATE_UNIVERSE_SPEC.md` | DONE |
-| R2B — Model Development on R2A | Predictive-model development over the accepted R2A dataset | Not yet defined — model family/decomposition/loss/class-weighting/threshold/trade-mapping/economic-gate/hyperparameter choices belong to a separate, externally reviewed R2B prompt | NEXT / LOCKED pending explicit external kickoff |
+| R2B — Full-Market Predictive Model Development | Predictive-model development over the accepted R2A dataset | `research/r2_model/` (`r2-multiclass-model-v0.1`): multinomial Logistic Regression (3 configs) / XGBoost multiclass (4 configs) trained on the accepted WF1/WF2 folds only, over the identical 23+2 model input, `class_weight=None`, no resampling, TRAIN-only preprocessing; frozen `TOP_05`/`TOP_10`/`TOP_20`/`TOP_30` directional-margin abstention policies, TRAIN-only quantile cutoffs; 35-item leakage audit; reproducible. Preferred `XGBOOST_MULTICLASS`/`R2_XGB_D3_LR005`/`TOP_10`: directional hit rate `50.51%`/`51.38%` (WF1/WF2), but WF1's Wilson 95% lower bound (`49.78%`) does not clear 50%; `NO_TRADE` recall 0 in every config (reported honestly). Development gate A✓ B✓ **C✗** D✓ E✓ F✓ → **`NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`**. No profitability claim; no economic optimization; no calibration. Pointer: `docs/R2_PREDICTIVE_MODEL_DEVELOPMENT.md` | REVIEW_PENDING |
+| R2C — Economic Research on R2B | Economic trade/execution mapping, only if R2B is supported and accepted | Not applicable — R2B disposition is `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C is not opened | LOCKED pending external review of R2B |
 | 13 — Probability Calibration | Trustworthy confidence | Calibrated probability, reliability curve, Brier score | FUTURE |
 | 14 — Daily Scanner | Scheduled watchlist scan | Candle-close scheduler, dedup, publication | FUTURE |
 | 15 — Product Frontend | Full VSignal workflows | Analisa Sendiri / Chart / Signal Harian / Riwayat, every number from the backend contract | FUTURE |
@@ -108,9 +109,19 @@ Status legend:
   (an earlier `38cd94a2...` hash is superseded / not accepted — see D62).
   Externally reviewed and accepted. See
   [`docs/R2_CANDIDATE_UNIVERSE_SPEC.md`](R2_CANDIDATE_UNIVERSE_SPEC.md).
-- R2B — **NEXT / LOCKED pending explicit external kickoff**, not ACTIVE.
-  Predictive-model development over the accepted R2A dataset; model
-  family/decomposition/loss/class-weighting/threshold/trade-mapping/
-  economic-gate/hyperparameter decisions are not made here and belong to a
-  separate, externally reviewed R2B prompt.
+- R2B — **REVIEW_PENDING** — predictive-model development
+  (`r2-multiclass-model-v0.1`) over the accepted, frozen R2A dataset's
+  WF1/WF2 folds only: multinomial Logistic Regression + XGBoost multiclass,
+  identical 23+2 model input, `class_weight=None`, no resampling, TRAIN-only
+  preprocessing, frozen `TOP_05`/`TOP_10`/`TOP_20`/`TOP_30`
+  directional-margin abstention policies. Preferred
+  `XGBOOST_MULTICLASS`/`R2_XGB_D3_LR005`/`TOP_10`: directional hit rate
+  `50.51%`/`51.38%` (WF1/WF2), but WF1's Wilson 95% lower bound (`49.78%`)
+  does not clear 50%. Development gate A✓ B✓ **C✗** D✓ E✓ F✓ →
+  **`NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`**; leakage audit 35/35 PASS,
+  reproducible; 2025/2026 untouched; no profitability claim, no economic
+  optimization, no calibration. See
+  [`docs/R2_PREDICTIVE_MODEL_DEVELOPMENT.md`](R2_PREDICTIVE_MODEL_DEVELOPMENT.md).
+- R2C — **LOCKED pending external review of R2B** — not opened, since R2B's
+  disposition is `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`.
 - Phase 13+ — **LOCKED / FUTURE**

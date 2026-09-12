@@ -1,0 +1,52 @@
+{
+  "accepted_r2_dataset_version": "vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c",
+  "action_policy_id": "TOP_10",
+  "action_policy_version": "r2-directional-margin-policy-v0.1",
+  "class_order": [
+    "BUY",
+    "SELL",
+    "NO_TRADE"
+  ],
+  "created_from_commit": "0226a2225bfb4e2a313ba83881ecb78b27029d10",
+  "dataset_protocol_version": "r2-full-market-dataset-v0.1",
+  "dependency_versions": {
+    "numpy": "2.5.3",
+    "python": "3.12.6",
+    "scikit_learn": "1.9.1",
+    "xgboost": "3.4.1"
+  },
+  "development_disposition": "NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH",
+  "development_fold_ids": [
+    "WF1",
+    "WF2"
+  ],
+  "exact_hyperparameters": {
+    "colsample_bytree": 0.8,
+    "eval_metric": "mlogloss",
+    "learning_rate": 0.05,
+    "max_depth": 3,
+    "min_child_weight": 5,
+    "n_estimators": 300,
+    "n_jobs": 1,
+    "num_class": 3,
+    "objective": "multi:softprob",
+    "random_state": 1729,
+    "reg_alpha": 0.0,
+    "reg_lambda": 1.0,
+    "subsample": 0.8,
+    "tree_method": "hist"
+  },
+  "feature_schema_version": "r2-market-features-v0.1",
+  "fold_train_cutoffs": {
+    "WF1": 0.09793174266815186,
+    "WF2": 0.08498188853263855
+  },
+  "label_version": "r2-first-touch-direction-v0.1",
+  "model_config_id": "R2_XGB_D3_LR005",
+  "model_family": "XGBOOST_MULTICLASS",
+  "nominal_retention_fraction": 0.1,
+  "preprocess_version": "r2-multiclass-preprocess-v0.1",
+  "r2_model_protocol_version": "r2-multiclass-model-v0.1",
+  "seed": 1729,
+  "split_version": "r2-chronological-split-v0.1"
+}

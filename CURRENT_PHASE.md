@@ -1,12 +1,12 @@
 # Current Phase
 
-**R2A — Independent Full-Market Direction Dataset: DONE / ACCEPTED**
-(`r2-full-market-dataset-v0.1` — every closed, feature-ready candle in the
-approved 2022–2024 window is a prediction opportunity; `trend-baseline-v0.1`
-and `risk-v0.1` never gate row inclusion; no model trained). Phase 12A,
-Phase 12R, and R2A are all externally reviewed and **accepted**. **Phase
-12B is LOCKED / DO NOT RUN. R2B is NEXT / LOCKED pending explicit external
-kickoff** (not yet defined or implemented).
+**R2B — Full-Market Predictive Model Development: REVIEW_PENDING**
+(`r2-multiclass-model-v0.1` — multinomial Logistic Regression + XGBoost
+multiclass over the accepted, frozen R2A dataset; real development
+disposition `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`, no profitability claim).
+Phase 12A, Phase 12R, and R2A are all externally reviewed and **accepted**.
+**Phase 12B is LOCKED / DO NOT RUN. R2C is LOCKED pending external review
+of R2B.**
 
 Primary prompts:
 
@@ -21,12 +21,15 @@ Primary prompts:
 - `prompts/R2A_CANDIDATE_UNIVERSE_REDESIGN_PROMPT.md`
 - `prompts/R2A_BOUNDARY_HARDENING_PROMPT.md`
 - `prompts/R2A_ACCEPTANCE_CLEANUP_PROMPT.md`
+- `prompts/R2B_PREDICTIVE_MODEL_DEVELOPMENT_PROMPT.md`
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
 `services/engine/research/ml_economic_target/` + `docs/ML_ECONOMIC_TARGET_RESEARCH.md`
-(Phase 12R, accepted); the newer `services/engine/research/r2_dataset/` +
-`docs/R2_CANDIDATE_UNIVERSE_SPEC.md` (R2A).
+(Phase 12R, accepted); `services/engine/research/r2_dataset/` +
+`docs/R2_CANDIDATE_UNIVERSE_SPEC.md` (R2A, accepted); the newer
+`services/engine/research/r2_model/` + `docs/R2_PREDICTIVE_MODEL_DEVELOPMENT.md`
+(R2B).
 
 ## Status
 
@@ -57,11 +60,14 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   hardened (2025-boundary-integrity fix); externally reviewed and accepted.
   **No model trained.** Frozen, accepted dataset:
   `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`.
-- R2B — Predictive-model development over the accepted R2A full-market
-  dataset — **NEXT / LOCKED pending explicit external kickoff**. Not
-  ACTIVE. No model family/decomposition/loss/class-weighting/threshold/
-  trade-mapping/economic-gate/hyperparameter decision has been made; those
-  belong to a separate, externally reviewed R2B prompt.
+- R2B — Full-Market Predictive Model Development — **REVIEW_PENDING**.
+  Multinomial Logistic Regression + XGBoost multiclass trained over the
+  accepted R2A WF1/WF2 development folds; frozen directional-margin
+  abstention policies (`TOP_05`/`TOP_10`/`TOP_20`/`TOP_30`). Real
+  development disposition: **`NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`**. No
+  profitability claim; no economic strategy optimized; no model trained on
+  2025.
+- R2C — **LOCKED pending external review of R2B**.
 - Phase 13+ — **LOCKED / FUTURE**.
 - `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,
   model predictions, regression/classification metrics, economic metrics,
@@ -303,12 +309,47 @@ holdout UNTOUCHED.
 **R2A does not train a predictive model.** Per the prompt, R2A stops at a
 reviewed, frozen dataset. **Externally reviewed and accepted** — the
 hardened dataset (hash above) is frozen accepted evidence; the pre-fix hash
-is explicitly superseded and not accepted. **R2B — predictive-model
-development over this accepted dataset — is NEXT / LOCKED pending explicit
-external kickoff**, not ACTIVE; no model family/decomposition/loss/
-class-weighting/threshold/trade-mapping/economic-gate/hyperparameter
-decision is made here. Full evidence: `research/r2_dataset/results/`,
-`docs/R2_CANDIDATE_UNIVERSE_SPEC.md`.
+is explicitly superseded and not accepted. Full evidence:
+`research/r2_dataset/results/`, `docs/R2_CANDIDATE_UNIVERSE_SPEC.md`.
+
+## R2B — Full-Market Predictive Model Development (`r2-multiclass-model-v0.1`) — REVIEW_PENDING
+
+Predictive-model development over the accepted, frozen R2A dataset — no
+model/feature/label change, no economic optimization, no calibration.
+Multinomial Logistic Regression (`R2_LR_C_0_1`/`R2_LR_C_1`/`R2_LR_C_10`) and
+XGBoost multiclass (`R2_XGB_D3_LR005`/`R2_XGB_D3_LR010`/`R2_XGB_D5_LR005`/
+`R2_XGB_D5_LR010`) trained on the accepted WF1/WF2 folds only
+(`181128`/`180933`/`362277`/`183444`), over the identical accepted 23
+causal features + symbol/timeframe input, `class_weight=None`, no
+resampling. A frozen, abstaining directional-margin retention policy
+(`TOP_05`/`TOP_10`/`TOP_20`/`TOP_30`; TRAIN-only quantile cutoffs) — never
+trading P&L.
+
+**Real result:** `BEST_R2_LR_CONFIG = R2_LR_C_10` (mean log loss ≈ 0.8192);
+`BEST_R2_XGB_CONFIG = R2_XGB_D3_LR005` (mean log loss ≈ 0.8181). Both clear
+the TRAIN-prevalence naive comparator's log loss narrowly in both folds;
+**`NO_TRADE` recall is 0 in every configuration** (reported honestly, not
+hidden — `NO_TRADE` prevalence is only ≈3-4%). Preferred:
+**`XGBOOST_MULTICLASS` / `R2_XGB_D3_LR005` / `TOP_10`** — WF1: `18388`
+selected, directional hit rate `50.51%`, Wilson 95% LB `49.78%`; WF2:
+`14956` selected, hit rate `51.38%`, Wilson LB `50.58%`. Development gate:
+A✓ B✓ **C✗** D✓ E✓ F✓ →
+**`NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`** — the point-estimate hit rate
+clears 50% in both folds, but WF1's Wilson lower bound does not, so the
+apparent edge is not statistically distinguishable from chance at the
+frozen confidence level. Leakage audit 35/35 PASS; a real second
+end-to-end development run reproduced identical frozen
+selections/cutoffs/row-ids (`all_ok=True`). 2025 model performance
+UNCONSUMED; 2026 external holdout UNTOUCHED.
+
+**No profitability claim is made.** No stop-loss/take-profit/position-
+sizing/fee-threshold/risk-reward/portfolio-allocation/drawdown-gate/profit-
+factor/economic-expectancy was defined or optimized. No probability
+calibration; no field named "confidence" anywhere in this package. Per the
+prompt's stop rule, a `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH` disposition
+means R2B halts here: the 2025 internal test is not opened, and **R2C
+remains LOCKED pending external review of this result.** Full evidence:
+`research/r2_model/results/`, `docs/R2_PREDICTIVE_MODEL_DEVELOPMENT.md`.
 
 ## Frozen contracts
 
@@ -317,10 +358,12 @@ services/engine/alembic services/engine/research/phase8/results
 services/engine/research/baseline_diagnosis/results
 services/engine/research/ml_dataset/results
 services/engine/research/ml_model/results
-services/engine/research/ml_economic_target/results` is **empty** (verified
-as part of R2A's leakage audit items 28/29, against the R2A starting SHA
-`715d0bc5008de9ffc1b5b7c5ac2544119203de5d`). No new migration, no new HTTP
-endpoint, no production inference code. New dependency: none (R2A uses only
+services/engine/research/ml_economic_target/results
+services/engine/research/r2_dataset/results` is **empty** (verified as part
+of R2B's leakage audit items 3/4/5, against the R2B starting SHA
+`0226a2225bfb4e2a313ba83881ecb78b27029d10`). No new migration, no new HTTP
+endpoint, no production inference code. New dependency: none (R2B uses only
 existing project dependencies). `services/engine/research/r2_dataset/results/`
-is now itself frozen, accepted evidence — no further regeneration without a
-new externally reviewed R2 prompt.
+and `services/engine/research/r2_model/results/` are now both frozen
+evidence — no further regeneration without a new externally reviewed R2
+prompt.

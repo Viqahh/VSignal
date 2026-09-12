@@ -1,0 +1,109 @@
+{
+  "action_policy_version": "r2-directional-margin-policy-v0.1",
+  "canonical_categories": {
+    "symbol": [
+      "BNBUSDT",
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT"
+    ],
+    "timeframe": [
+      "H1",
+      "H4",
+      "M15"
+    ]
+  },
+  "class_order": [
+    "BUY",
+    "SELL",
+    "NO_TRADE"
+  ],
+  "dependency_versions": {
+    "numpy": "2.5.3",
+    "python": "3.12.6",
+    "scikit_learn": "1.9.1",
+    "xgboost": "3.4.1"
+  },
+  "lr_fixed_params": {
+    "class_weight": null,
+    "max_iter": 3000,
+    "solver": "lbfgs"
+  },
+  "lr_grid": {
+    "R2_LR_C_0_1": {
+      "C": 0.1
+    },
+    "R2_LR_C_1": {
+      "C": 1.0
+    },
+    "R2_LR_C_10": {
+      "C": 10.0
+    }
+  },
+  "model_feature_columns": [
+    "close_vs_ema20",
+    "close_vs_ema50",
+    "close_vs_ema100",
+    "ema20_slope",
+    "ema50_slope",
+    "rsi14",
+    "atr14_pct",
+    "bb_position20",
+    "bb_width20",
+    "return_volatility20",
+    "adx14",
+    "plus_di14",
+    "minus_di14",
+    "distance_to_structure_high20",
+    "distance_to_structure_low20",
+    "breakout_high20",
+    "breakdown_low20",
+    "volume_change_1",
+    "volume_zscore20",
+    "return_1",
+    "return_3",
+    "return_12",
+    "return_24h_equivalent"
+  ],
+  "preprocess_version": "r2-multiclass-preprocess-v0.1",
+  "r2_model_protocol_version": "r2-multiclass-model-v0.1",
+  "retention_policies": {
+    "TOP_05": 0.05,
+    "TOP_10": 0.1,
+    "TOP_20": 0.2,
+    "TOP_30": 0.3
+  },
+  "seed": 1729,
+  "xgb_fixed_params": {
+    "colsample_bytree": 0.8,
+    "eval_metric": "mlogloss",
+    "min_child_weight": 5,
+    "n_estimators": 300,
+    "n_jobs": 1,
+    "num_class": 3,
+    "objective": "multi:softprob",
+    "random_state": 1729,
+    "reg_alpha": 0.0,
+    "reg_lambda": 1.0,
+    "subsample": 0.8,
+    "tree_method": "hist"
+  },
+  "xgb_grid": {
+    "R2_XGB_D3_LR005": {
+      "learning_rate": 0.05,
+      "max_depth": 3
+    },
+    "R2_XGB_D3_LR010": {
+      "learning_rate": 0.1,
+      "max_depth": 3
+    },
+    "R2_XGB_D5_LR005": {
+      "learning_rate": 0.05,
+      "max_depth": 5
+    },
+    "R2_XGB_D5_LR010": {
+      "learning_rate": 0.1,
+      "max_depth": 5
+    }
+  }
+}

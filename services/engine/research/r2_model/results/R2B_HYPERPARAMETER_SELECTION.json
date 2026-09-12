@@ -1,0 +1,7 @@
+{
+  "best_config": {
+    "MULTINOMIAL_LOGISTIC_REGRESSION": "R2_LR_C_10",
+    "XGBOOST_MULTICLASS": "R2_XGB_D3_LR005"
+  },
+  "ranking_rule": "lowest mean multiclass log loss across WF1+WF2; ties: higher mean macro PR AUC, higher mean balanced accuracy, lexicographically earlier config id"
+}
