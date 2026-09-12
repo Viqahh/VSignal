@@ -127,6 +127,27 @@ close — identical to `risk-v0.1`'s own `TIMEFRAME_HORIZON_BARS`, reused here
 as a frozen, independent R2 constant so a future production risk-config
 change can never silently move this label's horizon.
 
+### 2025 boundary integrity (hardened)
+
+`label_expires_at` is a pure function of the analysis candle's own close
+time and the frozen horizon — it needs no future read at all. `_build_row()`
+computes and checks it **before** `series[index + 1]` (the next-bar entry
+candle), `reference_entry`, the entry-derived barrier computation, or
+`resolve_direction()`'s future horizon scan is ever touched: a row whose
+`label_expires_at >= DEVELOPMENT_END` returns `UNAVAILABLE_BOUNDARY`
+immediately, with `reference_entry`/`upper_barrier`/`lower_barrier`/
+`barrier_distance`/`occurred_at` all `null` in its audit record. `atr14` is
+the one exception retained in a boundary row's audit, and only because it
+is already causally available from the analysis `FeatureRow` itself (a
+dedicated `_causal_atr14()` helper reads only `row.atr14`, never
+`series[index + 1]`). An earlier build order — checking the boundary
+*after* reading the next-bar entry — let a late-2024 row's audit record a
+value derived from an actual 2025 candle before being marked unavailable;
+external review caught this before acceptance, and the dataset was
+regenerated (see `docs/DECISIONS.md` D62). `tests/r2_dataset/
+test_boundary_hardening.py` proves the corrected order directly, including
+a sentinel next-bar candle that raises if ever touched.
+
 Every future candle is evaluated open-first: an open at/beyond a barrier is
 a gap resolution (`UPPER_GAP`/`LOWER_GAP`, timestamped at `open_time`);
 otherwise a high/low touch is an intrabar resolution

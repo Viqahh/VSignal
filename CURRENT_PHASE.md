@@ -253,21 +253,41 @@ segmented snapshots (source identity re-derived from local files and
 verified against the frozen id before any row is built) with the 2023
 incident segmentation preserved exactly. Builds only 2022–2024; a row whose
 deterministic `label_expires_at` would reach 2025-01-01 is marked
-`UNAVAILABLE_BOUNDARY` before any horizon scan runs, so no 2025 candle is
-ever read to resolve a label. 2026 untouched.
+`UNAVAILABLE_BOUNDARY` **before `series[index + 1]`, `reference_entry`, the
+entry-derived barrier computation, or any future horizon scan is ever
+touched** — the boundary guard is a pure function of the analysis candle's
+own close time and the frozen horizon, checked first, so no 2025 price is
+ever read for such a row and its audit stores no future-derived value
+(`reference_entry`/`upper_barrier`/`lower_barrier`/`barrier_distance`/
+`occurred_at` all `null`; `atr14` is retained only because it is already
+causally available from the analysis `FeatureRow` itself). 2026 untouched.
 
-**Real result:** `549840` candidate opportunities (== feature-ready count in
-every symbol/timeframe/segment cell); `545937` label-available (`99.29%`),
-`3903` unavailable (`3611` ambiguous, `216` boundary, `64` truncated, `12`
-missing-entry, `0` invalid-barrier). `BUY=259532` / `SELL=267327` /
-`NO_TRADE=19078` (directional share ≈ `95.8%`, roughly balanced BUY/SELL —
-expected from a symmetric barrier). WF1 train/validation
-`181128`/`180933`; WF2 train/validation `362277`/`183444`. Dataset:
-`vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`.
-Leakage audit 30/30 PASS; a real second end-to-end build — with source-symbol
-processing order reversed — reproduced an identical dataset hash, row IDs,
-row order, class distribution, and split manifest. 2025 model performance
-UNCONSUMED; 2026 external holdout UNTOUCHED.
+**Post-acceptance correction (D62):** an earlier build of this dataset
+(`vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`)
+read the next-bar entry candle *before* the 2025 boundary check, so a
+late-2024 `UNAVAILABLE_BOUNDARY` row's audit could contain values derived
+from a 2025 candle — external review caught this before acceptance. Fixed
+and the real dataset regenerated; see D62.
+
+**Real result (regenerated, hardened):** `549840` candidate opportunities
+(== feature-ready count in every symbol/timeframe/segment cell); `545937`
+label-available (`99.29%`), `3903` unavailable (`3611` ambiguous, `216`
+boundary, `64` truncated, `12` missing-entry, `0` invalid-barrier).
+`BUY=259532` / `SELL=267327` / `NO_TRADE=19078` (directional share ≈
+`95.8%`, roughly balanced BUY/SELL — expected from a symmetric barrier;
+these counts are unchanged by the boundary fix, which only affects
+boundary-row audit contents). WF1 train/validation `181128`/`180933`; WF2
+train/validation `362277`/`183444`. Dataset:
+`vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`
+(changed from the pre-fix hash above, as expected, because the removed
+audit fields are part of the canonical row bytes). Leakage audit 30/30
+PASS — item 23 now empirically verifies every `UNAVAILABLE_BOUNDARY` row's
+audit contains no non-null future-derived field, not just trusted control
+flow. A real second end-to-end build — with source-symbol processing order
+reversed — reproduced an identical dataset hash, row IDs, row order, class
+distribution, and split manifest. 2025 model performance UNCONSUMED,
+including audit metadata for boundary-unavailable rows; 2026 external
+holdout UNTOUCHED.
 
 **R2A does not train a predictive model.** Per the prompt, R2A stops at a
 reviewed, frozen dataset — **R2B remains LOCKED pending external

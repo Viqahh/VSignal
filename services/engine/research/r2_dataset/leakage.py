@@ -133,6 +133,32 @@ def _no_2025_boundary_crossing(rows: Sequence[R2DatasetRow]) -> tuple[str, str]:
     )
 
 
+_BOUNDARY_AUDIT_FIELDS_MUST_BE_NULL = (
+    "reference_entry", "upper_barrier", "lower_barrier", "barrier_distance", "occurred_at",
+)
+
+
+def _boundary_rows_carry_no_future_audit(rows: Sequence[R2DatasetRow]) -> tuple[str, str]:
+    """Empirical proof (not just trusted control flow) that every
+    ``UNAVAILABLE_BOUNDARY`` row's audit record contains no next-bar-derived
+    value — the exact defect class the boundary-hardening fix closed
+    (``_build_row()`` previously called ``_reference_entry_and_atr()``,
+    reading ``series[index + 1]``, before this check)."""
+    boundary_rows = [r for r in rows if r.resolution == "UNAVAILABLE_BOUNDARY"]
+    for r in boundary_rows:
+        for field in _BOUNDARY_AUDIT_FIELDS_MUST_BE_NULL:
+            if r.audit.get(field) is not None:
+                return "FAIL", (
+                    f"{r.row_id}: UNAVAILABLE_BOUNDARY row has non-null audit.{field} "
+                    f"= {r.audit.get(field)!r} — forbidden future-derived value"
+                )
+    return "PASS", (
+        f"{len(boundary_rows)} UNAVAILABLE_BOUNDARY row(s) checked: "
+        f"{', '.join(_BOUNDARY_AUDIT_FIELDS_MUST_BE_NULL)} are all null "
+        "(verified empirically, per tests.r2_dataset.test_boundary_hardening)"
+    )
+
+
 def _no_holdout_rows(rows: Sequence[R2DatasetRow]) -> tuple[str, str]:
     offenders = [r for r in rows if r.analysis_open_time >= HOLDOUT_START]
     if offenders:
@@ -208,6 +234,7 @@ def build_leakage_evidence(
     symbols_status, symbols_evidence = _only_approved_symbols_timeframes(rows)
     window_status, window_evidence = _only_development_window(rows)
     boundary_status, boundary_evidence = _no_2025_boundary_crossing(rows)
+    boundary_audit_status, boundary_audit_evidence = _boundary_rows_carry_no_future_audit(rows)
     holdout_status, holdout_evidence = _no_holdout_rows(rows)
     schema_status, schema_evidence = _feature_schema_clean(rows)
     ambiguous_status, ambiguous_evidence = _no_synthetic_direction_guess(rows)
@@ -268,11 +295,15 @@ def build_leakage_evidence(
                     "SEGMENT_A and SEGMENT_B series are never concatenated or crossed"),
         LeakageItem(22, "Truncated horizon != NO_TRADE", truncated_status, truncated_evidence),
         LeakageItem(
-            23, "2025 boundary does not use 2025 candles to resolve labels", boundary_status,
-            "label_expires_at is checked against DEVELOPMENT_END before any horizon scan "
-            "runs; a row whose deterministic expiry reaches 2025-01-01 is marked "
-            "UNAVAILABLE_BOUNDARY before resolve_direction() is ever called, so its "
-            "horizon scan never executes",
+            23, "2025 boundary does not use 2025 candles to resolve labels",
+            _b(boundary_status == "PASS" and boundary_audit_status == "PASS"),
+            "label_expires_at is checked against DEVELOPMENT_END before series[index + 1], "
+            "reference_entry, _reference_entry_and_atr(), or resolve_direction() is ever "
+            "read/called (research/r2_dataset/collector.py::_build_row — hardened; see "
+            "tests.r2_dataset.test_boundary_hardening for the regression proof that "
+            "_reference_entry_and_atr is never invoked for a boundary-crossing row); a row "
+            "whose deterministic expiry reaches 2025-01-01 is marked UNAVAILABLE_BOUNDARY "
+            f"before any next-bar/future read. {boundary_evidence}. {boundary_audit_evidence}",
         ),
         LeakageItem(24, "Fold purge uses theoretical expiry", purge_status, purge_evidence),
         LeakageItem(25, "Deterministic dataset hash", determinism_status, determinism_evidence),

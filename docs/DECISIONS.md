@@ -1261,3 +1261,87 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   completed; no model trained; R2B remains locked pending external
   schema/leakage review)
 - **Date:** 2026-09-12
+- **Post-acceptance correction (D62):** `collector.py::_build_row()` read
+  the next-bar entry candle before checking the 2025 boundary, so a
+  late-2024 `UNAVAILABLE_BOUNDARY` row's audit could contain values derived
+  from a 2025 candle; fixed, dataset regenerated
+  (`vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`).
+  The candidate/class-distribution numbers in this entry (`549840` /
+  `545937` / `259532`/`267327`/`19078`) are unchanged by the fix — only the
+  audit contents of `UNAVAILABLE_BOUNDARY` rows and the resulting dataset
+  hash changed. See D62.
+
+### D62 — R2A boundary hardening: 2025 boundary guard moved before next-bar entry read
+
+- **Decision:** external review found a critical R2A boundary-integrity
+  bug: `research/r2_dataset/collector.py::_build_row()` called
+  `_reference_entry_and_atr()` — which reads `series[index + 1]`, the
+  next-bar entry candle — *before* computing/checking whether the row's
+  deterministic `label_expires_at` crosses the frozen 2025 development
+  boundary. For a late-2024 analysis row, `series[index + 1]` can already
+  be a 2025 candle, so the pre-fix code could read a forbidden 2025 open
+  price and record audit values derived from it
+  (`reference_entry`/`upper_barrier`/`lower_barrier`/`barrier_distance`)
+  on a row that was then marked `UNAVAILABLE_BOUNDARY` anyway — contradicting
+  the frozen R2A contract ("R2A must not use 2025 candles to label late-2024
+  rows") and making the prior leakage-audit item 23 and build-report claim
+  ("no 2025 candle is ever read to resolve a label") too strong. Fixed by
+  reordering `_build_row()`: `label_expires_at` is now computed from the
+  analysis candle's own close time and the frozen horizon (pure, causal,
+  no future read) immediately after loading the analysis `FeatureRow`, and
+  compared against `DEVELOPMENT_END` *before* `series[index + 1]`,
+  `reference_entry`, `_reference_entry_and_atr()`, or `resolve_direction()`
+  are ever touched. A `UNAVAILABLE_BOUNDARY` row's audit now stores
+  `reference_entry`/`upper_barrier`/`lower_barrier`/`barrier_distance`/
+  `occurred_at` as `null`; `atr14` is retained only because it is already
+  causally available from the analysis `FeatureRow` itself (a new
+  `_causal_atr14()` helper reads only `row.atr14`, never touching
+  `series[index + 1]`). No frozen label/feature/split/horizon protocol
+  constant changed (`r2-full-market-dataset-v0.1`, `r2-market-features-v0.1`,
+  `r2-first-touch-direction-v0.1`, `r2-chronological-split-v0.1`, `±1.0`
+  ATR, `M15`/`H1`→12 bars, `H4`→30 bars, `LOWER_TIMEFRAME_THEN_UNAVAILABLE`
+  all unchanged) — this is an implementation/integrity correction, not a
+  new label experiment. Leakage-audit item 23 rewritten to assert the
+  corrected control-flow order and to empirically verify (a new
+  `_boundary_rows_carry_no_future_audit()` check) that every
+  `UNAVAILABLE_BOUNDARY` row's audit contains no non-null future-derived
+  field — not just trusted control flow.
+- **Regression tests** (`tests/r2_dataset/test_boundary_hardening.py`,
+  would fail against `98e2c81e0cd5e3221d620b9d52dc4e4b5c4d6dee`): (A) a
+  late-2024 row with `_reference_entry_and_atr` monkeypatched to raise
+  still resolves `UNAVAILABLE_BOUNDARY` without the patched helper ever
+  being called; (B) a boundary row's audit has `reference_entry`/
+  `upper_barrier`/`lower_barrier`/`barrier_distance`/`occurred_at` all
+  `None` (`atr14` retained, causal); (C) a sentinel object standing in for
+  the forbidden 2025 next-bar candle (raises on any attribute access) is
+  never touched; (D) strict-inequality boundary semantics preserved
+  (`label_expires_at == DEVELOPMENT_END` → unavailable;
+  one microsecond earlier → eligible).
+- **Real dataset regeneration:** the full real R2A build was rerun (twice,
+  with source-symbol processing order reversed on the second run,
+  identical dataset hash both times). Candidate/label-available/unavailable
+  counts and the BUY/SELL/NO_TRADE class distribution are **unchanged**
+  from the pre-fix build (`549840` / `545937` / `3903`; `259532`/`267327`/
+  `19078`; `216` boundary-unavailable) — the fix only changes what is
+  *stored in the audit* for `UNAVAILABLE_BOUNDARY` rows, not which rows are
+  classified as boundary-unavailable. The canonical row bytes and dataset
+  hash changed as expected because the removed audit fields are part of
+  the canonical row:
+  - Old (contaminated): `vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`
+  - New (hardened): `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`
+  Leakage audit 30/30 PASS (0 FAIL, 0 critical FAIL). 2025 model
+  performance not computed or used, including audit metadata for
+  boundary-unavailable rows; 2026 not accessed. Empty `git diff` against
+  the R2A starting SHA (`715d0bc5008de9ffc1b5b7c5ac2544119203de5d`) for
+  `app/`, `alembic/`, and all five prior accepted evidence directories —
+  unchanged.
+- **Scope:** R2A research code/results/tests/docs only. No model trained;
+  R2B not begun; no 2025 candle value used in any regenerated R2A row,
+  including boundary-row audit metadata; 2026 not accessed.
+- **Reason:** external review of D61's evidence found the ordering bug
+  before external acceptance of R2A; R2A was still `REVIEW_PENDING`, so
+  this is a pre-acceptance correction to the same phase, not a
+  post-acceptance amendment.
+- **Status:** REVIEW_PENDING (R2A remains pending external review; the
+  hardened dataset supersedes the D61 build for review purposes)
+- **Date:** 2026-09-12

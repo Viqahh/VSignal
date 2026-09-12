@@ -8,6 +8,6 @@
 6. **Why is unresolved same-bar ambiguity UNAVAILABLE, not a guess?** A symmetric direction label has no conservative default side (unlike Phase 7's SL-first P&L convention) — `UNAVAILABLE_AMBIGUOUS` after exhausting the frozen lower-timeframe hierarchy, never a guessed direction.
 7. **Was any 2025 candle used to resolve a label?** No — `label_expires_at` is checked against the frozen 2025-01-01 boundary before any horizon scan runs.
 8. **Was any 2026 data accessed?** No.
-9. **What dataset version was produced?** `vsignal-r2-dataset-v1:38cd94a2ad85c26dd103b487dafcce2499b2f4f21d9c4237f20887781dfeecac`.
+9. **What dataset version was produced?** `vsignal-r2-dataset-v1:4916fa68a3d1249b29ab9f5838c83b8e4969837950a6503c618b4d74f8d75c3c`.
 
 Leakage audit: has_fail=False, critical_fail=False.

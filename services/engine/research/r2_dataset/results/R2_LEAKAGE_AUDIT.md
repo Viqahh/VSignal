@@ -70,7 +70,7 @@ critical_fail: **False**
 **PASS** — no row converts a truncated future horizon into NO_TRADE
 
 ## 23. 2025 boundary does not use 2025 candles to resolve labels (CRITICAL)
-**PASS** — label_expires_at is checked against DEVELOPMENT_END before any horizon scan runs; a row whose deterministic expiry reaches 2025-01-01 is marked UNAVAILABLE_BOUNDARY before resolve_direction() is ever called, so its horizon scan never executes
+**PASS** — label_expires_at is checked against DEVELOPMENT_END before series[index + 1], reference_entry, _reference_entry_and_atr(), or resolve_direction() is ever read/called (research/r2_dataset/collector.py::_build_row — hardened; see tests.r2_dataset.test_boundary_hardening for the regression proof that _reference_entry_and_atr is never invoked for a boundary-crossing row); a row whose deterministic expiry reaches 2025-01-01 is marked UNAVAILABLE_BOUNDARY before any next-bar/future read. 0 labeled rows cross the 2025 boundary; 216 rows explicitly marked UNAVAILABLE_BOUNDARY instead. 216 UNAVAILABLE_BOUNDARY row(s) checked: reference_entry, upper_barrier, lower_barrier, barrier_distance, occurred_at are all null (verified empirically, per tests.r2_dataset.test_boundary_hardening)
 
 ## 24. Fold purge uses theoretical expiry (CRITICAL)
 **PASS** — purge counts reproduced deterministically from label_expires_at vs fold boundary

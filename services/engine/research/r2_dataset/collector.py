@@ -80,18 +80,33 @@ class _SegmentData:
             self.features[timeframe] = calculate_features(series)
 
 
+def _causal_atr14(row: FeatureRow) -> Decimal | None:
+    """``ATR14(t)`` from the causal analysis ``FeatureRow`` only — never
+    reads any future candle. Safe to call before the 2025-boundary check."""
+    if row.atr14 is None:  # pragma: no cover - implied false by is_ready gating upstream
+        return None
+    return Decimal(str(row.atr14))
+
+
 def _reference_entry_and_atr(
     *, series: list[Candle], features: list[FeatureRow], index: int,
 ) -> tuple[Decimal | None, Decimal | None, Candle | None, int]:
-    """Returns (reference_entry, atr14_decimal, entry_candle, entry_index)."""
+    """Returns (reference_entry, atr14_decimal, entry_candle, entry_index).
+
+    Reads ``series[index + 1]`` — the next-bar entry candle — which is
+    future information relative to analysis candle ``t``. Callers MUST NOT
+    invoke this before confirming ``label_expires_at < DEVELOPMENT_END``:
+    for a late-2024 row, ``series[index + 1]`` can already be a 2025
+    candle, and reading it before the boundary check would leak forbidden
+    2025 data into a row this function has no way to mark UNAVAILABLE_BOUNDARY
+    for."""
     entry_index = index + 1
     if entry_index >= len(series):
         return None, None, None, entry_index
     entry_candle = series[entry_index]
-    row: FeatureRow = features[index]
-    if row.atr14 is None:  # pragma: no cover - implied false by is_ready gating upstream
+    atr14 = _causal_atr14(features[index])
+    if atr14 is None:  # pragma: no cover - implied false by is_ready gating upstream
         return None, None, entry_candle, entry_index
-    atr14 = Decimal(str(row.atr14))
     return entry_candle.open, atr14, entry_candle, entry_index
 
 
@@ -117,10 +132,6 @@ def _build_row(
 
     reject_holdout_timestamp(candle.open_time)
 
-    reference_entry, atr14, entry_candle, entry_index = _reference_entry_and_atr(
-        series=series, features=features, index=index
-    )
-
     row_id = compute_row_id(
         symbol=symbol, timeframe=timeframe, analysis_open_time=candle.open_time,
         feature_version=row.feature_version,
@@ -132,6 +143,33 @@ def _build_row(
         "timeframe": timeframe,
         "segment": seg_name,
     }
+
+    # §19 / boundary hardening: the 2025 boundary guard is deterministic from
+    # analysis candle `t` alone (close_time + frozen horizon) and MUST run
+    # before series[index + 1] / reference_entry / _reference_entry_and_atr()
+    # / resolve_direction() are ever touched — otherwise a late-2024 row
+    # could read a 2025 candle's open before being marked UNAVAILABLE_BOUNDARY.
+    # No 2025 price is read for a row that fails this check. `atr14(t)` is
+    # retained in the audit only because it is already causally available
+    # from the analysis FeatureRow itself — never from a future candle.
+    label_expires_at = _label_expires_at(candle.close_time, timeframe)
+    if label_expires_at >= DEVELOPMENT_END:
+        causal_atr14 = _causal_atr14(row)
+        return R2DatasetRow(
+            row_id=row_id, **base_identity, features=_features_dict(row),
+            label_available=False, direction_class="UNAVAILABLE",
+            resolution="UNAVAILABLE_BOUNDARY", label_expires_at=None,
+            audit={
+                "reference_entry": None,
+                "atr14": None if causal_atr14 is None else str(causal_atr14),
+                "barrier_distance": None, "upper_barrier": None,
+                "lower_barrier": None, "occurred_at": None,
+            },
+        )
+
+    reference_entry, atr14, entry_candle, entry_index = _reference_entry_and_atr(
+        series=series, features=features, index=index
+    )
 
     if reference_entry is None:
         return R2DatasetRow(
@@ -159,21 +197,11 @@ def _build_row(
             },
         )
 
-    label_expires_at = _label_expires_at(candle.close_time, timeframe)
-
     audit_base = {
         "reference_entry": str(reference_entry), "atr14": str(atr14),
         "barrier_distance": str(atr14), "upper_barrier": str(upper_barrier),
         "lower_barrier": str(lower_barrier),
     }
-
-    if label_expires_at >= DEVELOPMENT_END:
-        return R2DatasetRow(
-            row_id=row_id, **base_identity, features=_features_dict(row),
-            label_available=False, direction_class="UNAVAILABLE",
-            resolution="UNAVAILABLE_BOUNDARY", label_expires_at=None,
-            audit={**audit_base, "occurred_at": None},
-        )
 
     lower_candidates: list[tuple[str, list[Candle]]] = [
         (lower_tf, seg_data.series[lower_tf])
