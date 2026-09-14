@@ -22,7 +22,25 @@ Any future `ExplanationProvider`/`ChartVisionProvider` implementation is
 required to enforce these five principles mechanically (schema validation +
 numeric-immutability checks), not merely by prompt instruction.
 
-## 2. AI Explanation — required sections
+**Numeric grounding is not one rule — it is split by layer, because A1 and
+A2 have structurally different sources of truth.** A1 Explanation never
+receives numbers from anywhere but the server; A2 Chart Review's entire
+purpose is to extract numbers from an image the server did not produce. See
+§2 (A1 source of input) and §6 (the split grounding rule) for the precise,
+non-conflicting statement of each layer's rule.
+
+## 2. AI Explanation — server-owned `AnalysisContext`, required sections
+
+**A1 Explanation consumes an internal, server-built `AnalysisContext` —
+never a client-resubmitted copy of analysis facts.** Per
+`docs/PRODUCT_ARCHITECTURE.md` §3 (Authoritative-input trust boundary), the
+explanation layer never trusts client-supplied authoritative facts, even
+when their JSON shape matches a server response. `ExplanationService`
+receives its structured input as an internally-constructed `AnalysisContext`
+object — built by the server from the same authoritative sources as
+`GET /api/v1/analysis/{symbol}` — not as a public request body a client can
+edit. A1 therefore requires no public `POST /api/v1/explanations` endpoint
+(see `docs/PRODUCT_ARCHITECTURE.md` §7).
 
 An AI Explanation response is structured prose organized into exactly these
 sections — no additional free-form sections, and no numeric prediction
@@ -66,7 +84,9 @@ Data Timestamp / Provider
 
 The following is illustrative only; a future A1 implementation must inspect
 the actual domain models (`FeatureRow`, `SignalDecision`, `RiskDecision`)
-before freezing exact field names and types.
+before freezing exact field names and types. The whole object below is the
+server-built `AnalysisContext` (§2) — it is never accepted as a
+client-supplied request body; `ExplanationService` receives it internally.
 
 ```json
 {
@@ -91,7 +111,11 @@ before freezing exact field names and types.
   },
   "risk_scenario": {
     "engine": "risk-v0.1",
-    "entry": "...",
+    "status": "AVAILABLE",
+    "analysis_price": "...",
+    "reference_entry": "...",
+    "entry_source": "...",
+    "entry_as_of": "...",
     "stop": "...",
     "targets": []
   },
@@ -141,6 +165,8 @@ Phase 13).
     "prompt_version": "...",
     "response_schema_version": "...",
     "status": "AVAILABLE",
+    "source": "IMAGE_EXTRACTION",
+    "authoritative": false,
     "visible_symbol": "...",
     "visible_timeframe": "...",
     "visible_price_levels": [],
@@ -163,6 +189,15 @@ in `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7
 always a separate object from `authoritative_market_snapshot` — the chart
 reading never overwrites or is merged into the authoritative snapshot.
 
+Every numeric value inside `ai_chart_reading` (e.g. entries in
+`visible_price_levels`) carries `source = IMAGE_EXTRACTION` and
+`authoritative = false` at the object level — it is a labeled image-derived
+observation, never a backend market fact, and it is reconciled against
+`authoritative_market_snapshot` (§6) before any user-facing use. If a
+number cannot be reconciled, it remains inside `ai_chart_reading`, still
+labeled non-authoritative, and is never promoted into
+`authoritative_market_snapshot` or presented as a backend fact.
+
 ## 5. Status enum (both AI Explanation and Chart Review)
 
 ```text
@@ -181,22 +216,74 @@ unavailable — analysis below is unaffected"). It never blocks or degrades
 the deterministic sections of the response (product spec §5,
 `docs/PRODUCT_ARCHITECTURE.md` §1 "Graceful AI fallback").
 
-## 6. Numeric immutability enforcement (design requirement for A1/A2)
+## 6. Numeric grounding rules, split by layer (design requirement for A1/A2)
+
+**A1 Explanation and A2 Chart Review have different, non-conflicting
+numeric-grounding rules — they are not one shared rule applied to two
+layers.** A1's entire structured input is server-owned (§2), so any number
+it mentions must already exist there. A2's entire purpose is to read
+numbers out of an image the server did not produce, so those numbers cannot
+be pre-supplied — instead they are contained, labeled, and reconciled.
+
+### A1 Explanation — strict grounding
+
+```text
+AI Explanation may mention only numeric values already present in the
+server-built AnalysisContext.
+
+An unknown/mutated number => GROUNDING_FAILURE.
+```
 
 A future implementation must enforce, not merely document, that:
 
-1. Every number the AI response mentions must be traceable to a number
-   present in the structured input sent to the provider (a "grounding
+1. Every number the A1 response mentions must be traceable to a number
+   present in the `AnalysisContext` sent to the provider (a "grounding
    check").
 2. Any AI-emitted number that does not match a supplied fact within a
    defined tolerance is treated as a `GROUNDING_FAILURE`, not silently
    accepted.
-3. Schema validation rejects any AI response that attempts to add fields
-   outside the frozen `ai_explanation`/`ai_chart_reading` shape (no
-   provider-specific fields leak into the persisted/returned contract).
-4. Future implementation must include tests for numeric mutation/
-   hallucination — this is a design requirement recorded now, not
-   implemented in A0.
+3. Schema validation rejects any A1 response that attempts to add fields
+   outside the frozen `ai_explanation` shape (no provider-specific fields
+   leak into the persisted/returned contract).
+
+### A2 Chart Review — contained, labeled, reconciled numbers
+
+```text
+AI-extracted numeric observations from the uploaded image are allowed only
+inside ai_chart_reading, carrying source = IMAGE_EXTRACTION and
+authoritative = false.
+
+They must never overwrite authoritative market values.
+
+Before user-facing use, extracted numbers must be reconciled against
+authoritative backend data where comparable; any material conflict
+surfaces as DATA_CONFLICT.
+
+If a number cannot be reconciled, it remains a labeled image-derived
+observation and must not be presented as a backend market fact.
+```
+
+A future implementation must enforce, not merely document, that:
+
+1. Every numeric field inside `ai_chart_reading` carries `source`/
+   `authoritative` (or an equivalent object-level marker) — there is no
+   "bare" numeric field that could be mistaken for an authoritative one.
+2. Schema validation rejects any A2 response that attempts to add fields
+   outside the frozen `ai_chart_reading` shape, or that attempts to write
+   directly into `authoritative_market_snapshot`.
+3. The reconciliation step (`docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7) is
+   the only path by which an extracted number's *relationship* to
+   authoritative data is expressed (`MATCH`/`DATA_CONFLICT`/etc.) — the
+   extracted number itself is never rewritten to equal the authoritative
+   value.
+
+### Both layers
+
+Future implementation must include tests for numeric mutation/
+hallucination in A1 and for authoritative-value overwrite in A2 — these are
+design requirements recorded now, not implemented in A0. Do not weaken A1's
+strict rule to accommodate A2's — they remain two distinct rules for two
+distinct layers.
 
 ## 7. Reliability requirements (design requirements for A1/A2)
 

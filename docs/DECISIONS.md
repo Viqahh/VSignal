@@ -1645,3 +1645,89 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D67 — A0 contract hardening: authoritative-input trust, risk-entry sourcing, chart numeric semantics, UX copy consistency
+
+- **Decision:** external review found four specification inconsistencies in
+  A0 that had to be corrected before A0 could be marked `DONE / ACCEPTED`
+  or A1 implementation could start. All four are fixed as documentation
+  hardening, with no implementation change:
+  1. **Authoritative-input trust boundary.** A0's original
+     `POST /api/v1/explanations` proposal allowed a client to resubmit a
+     copy of `GET /api/v1/analysis/{symbol}`'s structured facts and called
+     that copy "authoritative," even though a normal HTTP client can edit
+     any field before resubmitting it. Frozen invariant: the explanation
+     layer never trusts client-supplied authoritative facts merely because
+     their JSON shape matches a server response. A1 now consumes an
+     internal, server-built `AnalysisContext` via `ExplanationService` and
+     requires no public `/explanations` endpoint; a future A3 public
+     endpoint, if any, must resolve input via a server-resolved
+     `analysis_id` snapshot or server recomputation, never arbitrary
+     client-authored numbers. User-entered numbers (`POST /api/v1/
+     risk-plans`) are explicitly classified `USER_DEFINED_SCENARIO`, never
+     `AUTHORITATIVE_MARKET_DATA`.
+  2. **System risk-scenario entry source.** `risk-v0.1` requires an
+     explicit `entry_price` argument (`docs/RISK_SPEC.md`: supplied by the
+     caller), but A0's `GET /api/v1/analysis/{symbol}` proposal listed only
+     `symbol`/`timeframe`/`style` as input while claiming it always returns
+     a system Risk Scenario — with no frozen source for `entry_price`, this
+     would have forced a silent substitution (candle close, next-bar open,
+     an AI-extracted price, or an arbitrary client price). Frozen rule:
+     Technical Analysis renders fully without a risk scenario; a system
+     Risk Scenario is produced only when an authoritative fresh reference
+     quote is explicitly passed as `entry_price`, and the response records
+     `analysis_price`/`reference_entry`/`entry_source`/`entry_as_of`; absent
+     a suitable quote, `risk_scenario.status =
+     UNAVAILABLE_NO_REFERENCE_ENTRY` and Market Overview + Technical
+     Analysis still render normally. `risk-v0.1` itself is unmodified; no
+     execution-deviation cutoff is invented; sourcing the actual live quote
+     is deferred to a future A3 (or another explicitly approved) component.
+  3. **Split numeric grounding by layer.** `AI_EXPLANATION_CONTRACT.md`
+     stated globally that every AI-mentioned number must be traceable to
+     the structured input — correct for A1 text explanation, but in direct
+     conflict with A2 Chart Review, whose entire purpose is extracting
+     numbers from an image the server did not produce. A1's strict rule
+     (every number traceable to the server-owned `AnalysisContext`; an
+     unknown/mutated number is a `GROUNDING_FAILURE`) is kept unweakened.
+     A2's distinct rule: image-extracted numbers exist only inside
+     `ai_chart_reading`, carrying `source = IMAGE_EXTRACTION` /
+     `authoritative = false`, are reconciled against authoritative backend
+     data (`docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7), any material
+     conflict surfaces as `DATA_CONFLICT`, and an unreconciled number stays
+     a labeled image-derived observation, never promoted to a backend fact.
+  4. **UX copy contradiction.** `PRODUCT_UX_CONTENT_GUIDE.md` both required
+     disclosures containing "jaminan"/"pasti" (denying a guarantee) and a
+     style rule banning those same words outright — a literal
+     self-contradiction. Corrected to a semantic rule: "jaminan"/"pasti"/
+     "profit tervalidasi" (or equivalent) are forbidden only as an
+     affirmative/promotional claim; the same words remain required in
+     negative safety disclosures that explicitly deny certainty or a
+     guarantee.
+  Additionally, `quality_reasons` (Phase 4's own-scoring caveats —
+  `FEATURES_NOT_READY`/`SCORE_BELOW_BUY_SELL_THRESHOLD`/
+  `RSI_EXTREME_REDUCED_CANDIDATE`) is now labeled "Quality Notes," not
+  "Invalidation Conditions" — the latter is reserved exclusively for the
+  system Risk Scenario's actual stop/invalidation logic, so a Phase 4
+  scoring caveat is never conflated with a tradeable invalidation trigger.
+- **Scope:** documentation only. No file under `services/engine/app/`,
+  `services/engine/alembic/`, `services/engine/research/*/`, or
+  `apps/web/` was modified (verified via empty `git diff` against the
+  starting reviewed HEAD, `31b0273a8dff064a04f42ba40a9e77233045d3ce`, on
+  each of those paths). No LLM/vision provider was integrated or called; A1
+  was not implemented; no database migration was added; no model was
+  trained or retuned; R2C was not begun; Phase 12B was not run; 2025
+  predictive-model performance was not accessed; 2026 was not accessed;
+  `risk-v0.1` was not modified.
+- **Reason:** VSignal Option A A0 Contract Hardening prompt; external
+  review found the trust-boundary ambiguity, the undefined risk-entry
+  source, the numeric-grounding conflict, and the UX copy contradiction
+  during its review of D66's A0 specification, and required all four fixed
+  before A0 could be marked `DONE / ACCEPTED`.
+- **Status:** A0 remains `REVIEW_PENDING` (hardening applied, still awaiting
+  external review — not marked `DONE` before that review). A1 remains
+  `LOCKED pending external review of A0`. Research status unchanged: R2A =
+  `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`; Phase
+  12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14

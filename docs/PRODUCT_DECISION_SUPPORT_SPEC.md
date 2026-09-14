@@ -92,8 +92,21 @@ Signal Strength        (0-100 deterministic rule-quality score)
 Trend Structure
 Indicator Context
 Rule Contributions
-Invalidation Conditions
+Quality Notes          (was: quality_reasons — see note below)
 ```
+
+**`quality_reasons` is labeled "Quality Notes," never "Invalidation
+Conditions."** `services/engine/app/signals/` `quality_reasons`
+(`FEATURES_NOT_READY`/`SCORE_BELOW_BUY_SELL_THRESHOLD`/
+`RSI_EXTREME_REDUCED_CANDIDATE`) explains why Phase 4's rule engine reduced
+or withheld a directional call at generation time — it is a statement about
+the *deterministic scoring process itself*, not a price/action condition
+that would invalidate an already-open scenario. "Invalidation Conditions"
+is reserved exclusively for the system Risk Scenario's actual stop/
+invalidation logic (Module 3, `risk-v0.1`'s stop price and the AI
+Explanation's "Risk / Invalidation" section, `docs/AI_EXPLANATION_CONTRACT.md`
+§2) — conflating the two would misrepresent a scoring caveat as a tradeable
+invalidation trigger.
 
 `services/engine/app/signals/` (`trend-baseline-v0.1`) already emits
 `direction` (BUY/SELL/NO_TRADE), `technical_score`, `signal_strength`
@@ -197,18 +210,35 @@ Two distinct concepts, never merged:
 
 **System-generated scenario** — from `risk-v0.1`: reference entry,
 structure/ATR stop scenario, 2R/3R/4R target scenarios, expiry/horizon, risk
-distance. Labeled **"system scenario,"** never "prediction."
+distance. Labeled **"system scenario,"** never "prediction." **Produced
+only from an authoritative fresh reference quote, never a silent
+substitution** (`risk-v0.1` requires an explicit `entry_price`;
+`docs/RISK_SPEC.md` — the caller supplies it, `risk-v0.1` never invents
+one). Technical Analysis renders fully from the latest closed candle with
+or without a system scenario; when no authoritative reference quote is
+available, the scenario is marked
+`risk_scenario.status = UNAVAILABLE_NO_REFERENCE_ENTRY` rather than
+silently substituting the analysis candle's close, the next-bar open, an
+AI-extracted price, or an arbitrary client-supplied price. Full contract:
+[`docs/PRODUCT_ARCHITECTURE.md`](PRODUCT_ARCHITECTURE.md) §4.
 
 **User-defined scenario** (future UI, contract only in A0) — user-entered
-entry, stop, account size, risk %, optional target; the product computes
-risk amount, risk distance, R multiple, position-sizing inputs, and
-risk-reward from these user inputs. No calculator implementation happens in
-A0.
+entry, stop, account size, risk %, optional target, explicitly classified
+`USER_DEFINED_SCENARIO` and never merged with `AUTHORITATIVE_MARKET_DATA`
+([`docs/PRODUCT_ARCHITECTURE.md`](PRODUCT_ARCHITECTURE.md) §3); the product
+computes risk amount, risk distance, R multiple, position-sizing inputs,
+and risk-reward from these user inputs. No calculator implementation
+happens in A0.
 
 ### Module 4 — AI Explanation (reopens deferred Phase 9, renamed A1)
 
 AI receives **structured backend facts** and explains them — it is never the
-source of authoritative numeric values. Full contract:
+source of authoritative numeric values. **Those facts are a server-owned
+`AnalysisContext`, never a client-resubmitted copy** — the explanation
+layer never trusts client-supplied authoritative facts merely because their
+JSON shape matches a server response
+([`docs/PRODUCT_ARCHITECTURE.md`](PRODUCT_ARCHITECTURE.md) §3). A1 requires
+no public explanation-triggering endpoint for this reason. Full contract:
 [`docs/AI_EXPLANATION_CONTRACT.md`](AI_EXPLANATION_CONTRACT.md).
 
 Frozen principles:
@@ -230,10 +260,17 @@ free-form prediction probability.
 
 User uploads a chart screenshot. AI may extract: visible symbol, visible
 timeframe, visible price levels, trend structure, support/resistance
-candidates, visible indicators, chart annotations — then **reconciles**
-these against authoritative backend market data. Full reconciliation
-contract: [§7](#7-chart-review-reconciliation-contract) below and
-[`docs/AI_EXPLANATION_CONTRACT.md`](AI_EXPLANATION_CONTRACT.md).
+candidates, visible indicators, chart annotations. **Every extracted number
+exists only as a labeled, non-authoritative image observation
+(`source = IMAGE_EXTRACTION`, `authoritative = false`) — this is a
+different, and deliberately looser, numeric rule than Module 4's strict A1
+grounding rule** (`docs/AI_EXPLANATION_CONTRACT.md` §6): A2 numbers come
+from the image itself, not from server-supplied facts, so they cannot be
+pre-validated against a structured input the way A1's can. They are then
+**reconciled** against authoritative backend market data and never allowed
+to overwrite it. Full reconciliation contract:
+[§7](#7-chart-review-reconciliation-contract) below and
+[`docs/AI_EXPLANATION_CONTRACT.md`](AI_EXPLANATION_CONTRACT.md) §4/§6.
 
 Must detect/report: symbol mismatch, timeframe mismatch, stale chart,
 unreadable chart, missing context, conflict with authoritative market data.

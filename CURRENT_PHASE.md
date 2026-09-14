@@ -33,6 +33,7 @@ Primary prompts:
 - `prompts/RESEARCH_DECISION_CHECKPOINT_PROMPT.md`
 - `prompts/CHECKPOINT_2025_WORDING_CLEANUP_PROMPT.md`
 - `prompts/OPTION_A_PRODUCT_PIVOT_A0_PROMPT.md`
+- `prompts/OPTION_A_A0_CONTRACT_HARDENING_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
@@ -101,9 +102,20 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   — **REVIEW_PENDING**. Repositions VSignal as an AI-assisted trading
   decision-support product rather than a validated autonomous predictor.
   Documentation only: no frontend, no LLM provider integration, no DB
-  migration. See `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
-  `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
-  `docs/PRODUCT_UX_CONTENT_GUIDE.md`.
+  migration. Hardened per external review: client-supplied JSON can never
+  become authoritative (A1 Explanation consumes a server-owned
+  `AnalysisContext`, no public `/explanations` endpoint in A1); the system
+  Risk Scenario requires an explicit authoritative reference entry passed
+  to `risk-v0.1` — never a silent candle-close/next-bar-open/AI/client-price
+  substitution — and is optional/statused
+  (`UNAVAILABLE_NO_REFERENCE_ENTRY`) without blocking Technical Analysis;
+  A1's strict numeric grounding is kept separate from A2 Chart Review's
+  labeled, non-authoritative, reconciled image numbers; the UX "jaminan/
+  pasti" rule now bars only affirmative/promotional use, not the mandatory
+  negative disclosures; `quality_reasons` is "Quality Notes," distinct from
+  actual risk-scenario "Invalidation Conditions." See
+  `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`, `docs/PRODUCT_ARCHITECTURE.md`,
+  `docs/AI_EXPLANATION_CONTRACT.md`, `docs/PRODUCT_UX_CONTENT_GUIDE.md`.
 - A1 (Structured AI Explanation, was Phase 9) — **LOCKED pending external
   review of A0**.
 - A2 (Chart Review / Vision, was Phase 10) — **LOCKED / FUTURE**.

@@ -124,3 +124,48 @@ Decision Checkpoint accepted).
       pivot`.
 - [ ] Pushed to `origin/main`, no amend, no force push.
 - [ ] CI verified green.
+
+## Contract hardening (A0 cleanup — `docs/DECISIONS.md` D67)
+- [ ] Client-supplied copies of analysis numbers (price/indicator values/technical score/
+      signal strength/entry/stop/targets/timestamps/provider/version metadata) can never
+      become authoritative merely because their JSON shape matches a server response.
+- [ ] A1 Explanation consumes an internal, server-built `AnalysisContext` — never a public
+      `POST /api/v1/explanations` endpoint accepting client-resubmitted facts.
+- [ ] A future A3 public explanation endpoint, if any, resolves input only via a
+      server-resolved `analysis_id` snapshot or server recomputation — never arbitrary
+      client-authored market/technical/risk numbers.
+- [ ] User-entered numbers are explicitly classified `USER_DEFINED_SCENARIO`, never
+      `AUTHORITATIVE_MARKET_DATA`.
+- [ ] `risk-v0.1`'s `entry_price` is sourced only from an authoritative fresh reference
+      quote, explicitly passed — no silent substitution of candle close, next-bar open,
+      AI-derived price, or arbitrary client price; `risk-v0.1` itself is not modified.
+- [ ] Technical Analysis renders fully without a risk scenario; a missing reference entry
+      yields `risk_scenario.status = UNAVAILABLE_NO_REFERENCE_ENTRY`, never a blocked
+      response.
+- [ ] The proposed `GET /api/v1/analysis/{symbol}` records `analysis_price`,
+      `reference_entry`, `entry_source`, `entry_as_of` and treats the risk scenario as
+      optional/statused, not guaranteed.
+- [ ] A1 Explanation numeric grounding remains strict (every number traceable to the
+      `AnalysisContext`; unknown/mutated number => `GROUNDING_FAILURE`) — not weakened by
+      the A2 split.
+- [ ] A2 Chart Review numeric rule is distinct: image-extracted numbers exist only inside
+      `ai_chart_reading` with `source = IMAGE_EXTRACTION` / `authoritative = false`, are
+      reconciled against authoritative data, and never overwrite it; unreconciled numbers
+      stay labeled, never presented as backend fact.
+- [ ] `quality_reasons` is labeled "Quality Notes," not "Invalidation Conditions" —
+      "Invalidation Conditions" is reserved for the system Risk Scenario's actual
+      stop/invalidation logic.
+- [ ] UX style rule on "jaminan"/"pasti"/"profit tervalidasi" prohibits affirmative/
+      promotional use only; it no longer contradicts the mandatory negative-disclosure
+      copy that denies a guarantee.
+- [ ] A0 remains `REVIEW_PENDING` (not marked `DONE`); A1 remains `LOCKED pending external
+      review`.
+- [ ] Research boundaries unchanged: R2B = `DONE / ACCEPTED,
+      NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`; Phase 12B =
+      `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
+      `UNTOUCHED`.
+- [ ] No `services/engine/app/`, `services/engine/alembic/`, `services/engine/research/`,
+      or `apps/web/` change (verified via empty `git diff` against
+      `31b0273a8dff064a04f42ba40a9e77233045d3ce`).
+- [ ] Separate commit, preferred message `docs: harden VSignal A0 product contracts`,
+      pushed to `origin/main`, no amend, no force push, CI verified green.

@@ -16,8 +16,8 @@ for the terminology this copy must stay consistent with.
 | `signals/` `signal_strength` | Signal Strength | Confidence, Win Probability, Probability of Profit |
 | `signals/` `confidence` (always `null`) | *(not displayed while null)* | Confidence |
 | `signals/` `contributions` | Rule Contributions | — |
-| `signals/` `quality_reasons` | Invalidation Conditions / Quality Notes | — |
-| `risk/` system scenario (entry/stop/TP1-3) | System Scenario | Prediction, Guaranteed Target |
+| `signals/` `quality_reasons` | Quality Notes | Invalidation Conditions (reserved for actual risk-scenario invalidation — see below) |
+| `risk/` system scenario (entry/stop/TP1-3, invalidation = the stop price/condition) | System Scenario / Invalidation Conditions | Prediction, Guaranteed Target |
 | Future AI text output | AI Explanation / AI Summary | AI Prediction, AI Confidence |
 | Future chart AI output | AI Chart Review | AI Prediction |
 | Old "Analisa Sendiri" | Technical Analysis / Market Analysis | — |
@@ -102,14 +102,22 @@ analysis and risk scenario below remain valid."
 
 ## 5. Style rules for future copywriting (A1+)
 
-1. Never use the words "jaminan" (guarantee), "pasti" (certain/definitely),
-   or "profit tervalidasi" (validated profit) anywhere in product copy.
+1. **Do not use "jaminan," "pasti," "profit tervalidasi," or equivalent
+   language as an affirmative/promotional claim** (e.g. never "sinyal ini
+   pasti profit," never "jaminan keuntungan"). **These words may still
+   appear in negative safety/disclosure copy that explicitly denies
+   certainty or a guarantee** — §2.1's "bukan jaminan hasil" and §2.2's
+   "tidak ... menghasilkan jaminan prediksi" are required disclosures, not
+   violations of this rule, because both deny a guarantee rather than
+   asserting one. The rule is semantic (no promotional use of these words),
+   not a literal word-ban — it does not contradict the mandatory
+   disclosures in §2.
 2. Every screen that shows a Technical Bias or a system risk scenario must
    show its corresponding disclosure (§2.1/§2.4) at least once per view —
    not just in a one-time onboarding modal.
 3. AI-generated text is never styled or positioned to look more prominent
    than the deterministic Technical Bias / Risk Scenario sections it
-   accompanies (`docs/PRODUCT_ARCHITECTURE.md` §6, UX hierarchy F/G after
+   accompanies (`docs/PRODUCT_ARCHITECTURE.md` §8, UX hierarchy F/G after
    A–D).
 4. Refine exact wording during A1/A4 implementation and localization
    review — the copy above states required intent and meaning, not

@@ -23,6 +23,8 @@ for product positioning and terminology.
 | No predictive-confidence claim | `signal_strength` is never relabeled "confidence"; AI is never allowed to state a probability of profit; see `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §1, §3.B/C. |
 | Graceful AI fallback | A provider outage, timeout, schema-validation failure, or grounding failure degrades the AI Explanation/Chart Review section to a clear unavailable state; it never blocks, delays, or corrupts the deterministic sections of the response. See `docs/AI_EXPLANATION_CONTRACT.md` §Fallback and status enum. |
 | History/version preservation | Same principle as Auditability: history is additive-only, matching the existing `signal_events` append-only design (DB-trigger-enforced in Phase 6). |
+| Authoritative-input trust boundary | The explanation layer never trusts client-supplied authoritative facts, even when their JSON shape matches a server response. See §3 below. |
+| Explicit, non-substituted risk-scenario entry | A system Risk Scenario is produced only from an authoritative fresh reference quote explicitly passed as `entry_price` to `risk-v0.1` — never a silent substitution of candle close, next-bar open, an AI-derived price, or an arbitrary client price. See §4 below. |
 
 ## 2. Existing-engine reuse inventory
 
@@ -37,7 +39,102 @@ for product positioning and terminology.
 | Phase 8/R1 — baseline evaluation & diagnosis | Accepted research evidence | No — evidence only | Internal/admin research-status reference only (§13 of the product spec) | No |
 | Phase 11/12/R2 research code (`research/ml_dataset`, `research/ml_model`, `research/ml_economic_target`, `research/r2_dataset`, `research/r2_model`) | Accepted research evidence, all negative/inconclusive dispositions | No — evidence only, never imported by product runtime | None in the product | No — see §8 of the product spec (mandatory product/research runtime separation) |
 
-## 3. Product-state and research-state separation
+## 3. Authoritative-input trust boundary (hardened)
+
+**Frozen invariant: the explanation layer never trusts client-supplied
+authoritative facts — even when their JSON shape matches a server
+response.**
+
+A0's original API boundary proposal allowed `POST /api/v1/explanations` to
+receive either an `analysis_id` **or** a client-resubmitted copy of the
+structured facts from `GET /api/v1/analysis/{symbol}`, and called that
+resubmitted copy "authoritative." That is unsafe: a normal HTTP client can
+edit any numeric field before resubmitting it, and nothing in that shape
+distinguishes an honest echo from a tampered one. A client-supplied copy of
+price, indicator values, technical score, signal strength, entry, stop,
+targets, timestamps, provider metadata, or version metadata must never
+become authoritative merely because its JSON shape matches the server
+response.
+
+**Correction:** a future A1/A3 implementation may use exactly one of these
+patterns, and no other:
+
+```text
+A. server-owned AnalysisContext passed internally
+B. analysis_id resolved to a server-owned immutable snapshot
+C. cryptographically/server-verifiably signed analysis snapshot
+D. server recomputation from authoritative symbol/timeframe inputs
+```
+
+For **A1**, the simplest and preferred boundary is:
+
+```text
+ExplanationService consumes an internal server-built AnalysisContext.
+```
+
+**A1 does not require, and should not expose, a public
+`POST /api/v1/explanations` endpoint.** The explanation call is an internal
+service invocation over a server-built `AnalysisContext` — see §7 below for
+the corresponding revision to the API boundary proposal.
+
+If/when a future **A3** exposes a public explanation endpoint, that endpoint
+must resolve its input via pattern B (an `analysis_id` resolved server-side
+to an immutable snapshot) or D (server recomputation from
+symbol/timeframe) — it must never accept arbitrary client-authored
+market/technical/risk numbers as the source of truth for that snapshot.
+
+User-entered numbers (e.g. from Module 3's user-defined risk scenario,
+`POST /api/v1/risk-plans`) may still exist as user inputs, but must be
+explicitly classified as `USER_DEFINED_SCENARIO`, never
+`AUTHORITATIVE_MARKET_DATA` — the two are never merged into one trust level.
+
+## 4. System risk-scenario entry source (hardened)
+
+`services/engine/app/risk/` (`risk-v0.1`) requires an explicit
+`entry_price` argument (`evaluate_risk(signal, features, analysis_candle,
+entry_price)`); `docs/RISK_SPEC.md` states this is supplied explicitly by
+the caller — Phase 7 backtesting supplies the historical next executable
+price, and a future live orchestration would supply a fresh provider quote.
+A0's original `GET /api/v1/analysis/{symbol}` proposal listed only
+`symbol`/`timeframe`/`style` as input while also claiming it always returns
+a system Risk Scenario — with no frozen source for `entry_price`, this
+would have forced an undocumented, silent substitution (candle close,
+next-bar open, an AI-extracted price, or an arbitrary client price), none
+of which `risk-v0.1` is designed to receive as a stand-in for a real
+reference quote.
+
+**Correction — frozen product-level rule:**
+
+```text
+Technical Analysis can be produced from the latest closed candle without a
+risk scenario.
+
+A system Risk Scenario is produced only when an authoritative fresh
+reference quote is available and is explicitly passed as entry_price to
+risk-v0.1.
+
+The response records:
+- analysis_price       (the analysis candle's own close — never the entry)
+- reference_entry      (the entry_price actually passed to risk-v0.1)
+- entry_source         (where reference_entry came from)
+- entry_as_of          (the reference quote's own timestamp)
+- market_data/provider metadata
+
+If no suitable authoritative reference quote is available:
+risk_scenario.status = UNAVAILABLE_NO_REFERENCE_ENTRY
+and Market Overview + Technical Analysis still render normally.
+```
+
+This is a product-level contract, not a `risk-v0.1` change — `risk-v0.1`
+itself is not modified; it continues to require an explicit `entry_price`
+exactly as today. No execution-deviation cutoff is invented here. The
+concrete mechanism for sourcing a fresh authoritative reference quote (a
+live provider quote, a defined staleness bound, etc.) is a future A3 (or
+another explicitly approved) product component's decision, not frozen in
+A0. See §7 below for the corresponding revision to
+`GET /api/v1/analysis/{symbol}`.
+
+## 5. Product-state and research-state separation
 
 Restated as an architecture-level invariant (product spec §8): product
 runtime code (anything that serves an end-user HTTP request) must never
@@ -46,7 +143,7 @@ evidence to a user-visible surface is a human writing documentation — never
 a live code import. This is consistent with the existing repository: no
 `app/` module has ever imported from `research/`.
 
-## 4. LLM/vision provider abstraction
+## 6. LLM/vision provider abstraction
 
 ```text
 ExplanationProvider   — text explanation over structured facts
@@ -72,7 +169,7 @@ fallback/error status
 No external AI API is called in A0 — this is a contract/interface proposal
 only.
 
-## 5. API boundary proposal (not implemented)
+## 7. API boundary proposal (not implemented)
 
 Today's only implemented HTTP surface is
 `GET /api/v1/market-data/{symbol}/candles` (`services/engine/app/api/
@@ -86,43 +183,57 @@ are implemented in A0:
 
 ### `GET /api/v1/analysis/{symbol}`
 
-Composes Market Overview + Technical Analysis + system Risk Scenario for one
-symbol/timeframe.
+Composes Market Overview + Technical Analysis for one symbol/timeframe.
+System Risk Scenario is **optional and statused** (hardened per §4) — it is
+never guaranteed just because the endpoint was called.
 
 - **Authoritative inputs:** `symbol`, `timeframe`, optional `style`.
 - **Authoritative outputs:** latest closed candle, `FeatureRow` fields,
   `SignalDecision` fields (`direction`, `technical_score`, `signal_strength`,
-  `contributions`, `quality_reasons`), `RiskDecision` fields (entry, stop,
-  TP1-3, risk distance, horizon) — all taken verbatim from the frozen
-  engines, no AI involved.
+  `contributions`, `quality_reasons`) — all taken verbatim from the frozen
+  engines, no AI involved, always present.
+- **Risk scenario (optional/statused):** when an authoritative fresh
+  reference quote is available, `RiskDecision` fields (`reference_entry`,
+  `stop`, TP1-3, risk distance, horizon) plus `analysis_price`,
+  `entry_source`, `entry_as_of`; when no such quote is available,
+  `risk_scenario.status = UNAVAILABLE_NO_REFERENCE_ENTRY` and Market
+  Overview + Technical Analysis fields above are still returned normally
+  (§4).
 - **Derived outputs:** none beyond what `features`/`signals`/`risk` already
   compute.
 - **AI-generated outputs:** none — this endpoint never calls an
   `ExplanationProvider`/`ChartVisionProvider`.
 - **Version metadata:** `feature_version`, `strategy_version`,
   `risk_version` (already-existing constants, reused verbatim).
-- **Provider metadata:** `market_data` provider/source (Binance Spot).
+- **Provider metadata:** `market_data` provider/source (Binance Spot); when
+  present, the risk scenario's own `entry_source`/`entry_as_of`.
 - **Timestamp semantics:** `analysis_open_time` (closed-candle open time),
-  `market_data_as_of` (freshness), both causal — never a future timestamp.
+  `market_data_as_of` (freshness), both causal — never a future timestamp;
+  a present risk scenario's `entry_as_of` is reported separately and is
+  never conflated with `analysis_open_time`.
 - **Error/fallback behavior:** standard HTTP error on invalid
   symbol/timeframe or provider outage; this endpoint has no AI dependency,
-  so it has no AI fallback path.
+  so it has no AI fallback path; a missing reference entry degrades only
+  the risk-scenario portion of the response (§4), never the whole request.
 
-### `POST /api/v1/explanations`
+### AI Explanation (internal, A1 — no public endpoint)
 
-Requests an AI Explanation over an already-computed analysis (identified by
-`analysis_id` or by re-supplying the same structured facts returned by
-`GET /api/v1/analysis/{symbol}`).
+**Hardened per §3: A1 does not expose a public
+`POST /api/v1/explanations` endpoint.** The AI Explanation call is an
+internal `ExplanationService` invocation over a server-built
+`AnalysisContext` — the same trusted object the server itself produced for
+`GET /api/v1/analysis/{symbol}`, never a client-resubmitted copy of it.
 
-- **Authoritative inputs:** the structured facts produced by
-  `GET /api/v1/analysis/{symbol}` (never re-derived from user-supplied
-  numbers).
-- **Authoritative outputs:** echoes back the same structured facts unchanged
-  (for client-side reconciliation/display), see
-  `docs/AI_EXPLANATION_CONTRACT.md`.
+- **Authoritative inputs:** the server-owned `AnalysisContext` built
+  internally from the same authoritative sources as
+  `GET /api/v1/analysis/{symbol}` (never accepted as client-supplied JSON).
+- **Authoritative outputs:** the same `AnalysisContext` facts, returned
+  alongside the explanation for client-side display (never re-derived from
+  anything the client sent).
 - **Derived outputs:** none.
 - **AI-generated outputs:** `ai_explanation` object — see
-  `docs/AI_EXPLANATION_CONTRACT.md` for the full schema.
+  `docs/AI_EXPLANATION_CONTRACT.md` for the full schema and its strict
+  numeric-grounding rule (every number traceable to the `AnalysisContext`).
 - **Version metadata:** `prompt_version`, `response_schema_version`.
 - **Provider metadata:** `provider`, `model`.
 - **Timestamp semantics:** `generated_at` (AI response time) is always
@@ -130,14 +241,16 @@ Requests an AI Explanation over an already-computed analysis (identified by
   `market_data_as_of`.
 - **Error/fallback behavior:** see `docs/AI_EXPLANATION_CONTRACT.md` status
   enum (`AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
-  `GROUNDING_FAILURE`/`PROVIDER_ERROR`); a non-`AVAILABLE` status is returned
-  with the same HTTP success envelope as `AVAILABLE` when the deterministic
-  analysis was already served — the endpoint never fails the whole request
-  just because AI failed, if the caller already has the deterministic
-  analysis in hand. When this endpoint is called standalone (no prior
-  analysis), a provider outage returns a clear `ai_explanation.status`
-  failure rather than an HTTP 5xx, so the client can still render "AI
-  Explanation unavailable" without treating the whole request as failed.
+  `GROUNDING_FAILURE`/`PROVIDER_ERROR`); a non-`AVAILABLE` status never fails
+  the deterministic analysis that was already produced — the client always
+  has `GET /api/v1/analysis/{symbol}`'s result regardless of AI
+  availability.
+
+**If/when A3 exposes a public explanation-triggering endpoint**, it must
+resolve its input via an `analysis_id` the server resolves to its own
+immutable snapshot, or by server recomputation from authoritative
+symbol/timeframe — never by accepting a client-resubmitted copy of
+analysis facts as authoritative (§3).
 
 ### `POST /api/v1/chart-review`
 
@@ -153,8 +266,12 @@ Uploads a chart image for AI Chart Review.
   `MISSING_CONTEXT`/`DATA_CONFLICT`).
 - **AI-generated outputs:** extracted chart reading (visible symbol,
   timeframe, price levels, trend structure, support/resistance candidates,
-  visible indicators, annotations) — always in a separate object from the
-  authoritative market data.
+  visible indicators, annotations) inside `ai_chart_reading`, each carrying
+  `source = IMAGE_EXTRACTION` / `authoritative = false` (per
+  `docs/AI_EXPLANATION_CONTRACT.md` §4 numeric semantics) — always in a
+  separate object from, and never overwriting, the authoritative market
+  data; any material conflict is surfaced as `DATA_CONFLICT`, never
+  silently resolved in the image's favor.
 - **Version metadata:** `prompt_version`, `response_schema_version`.
 - **Provider metadata:** `provider`, `model` (vision-capable).
 - **Timestamp semantics:** the chart's own visible/implied timestamp (if
@@ -169,11 +286,14 @@ Computes a **user-defined** risk scenario (Module 3, second half) from
 user-supplied entry/stop/account-size/risk-%/optional-target. Pure
 deterministic computation, no AI, no persistence required to use it.
 
-- **Authoritative inputs:** user-entered numeric fields.
-- **Authoritative outputs:** risk amount, risk distance, R multiple,
+- **Inputs (classified `USER_DEFINED_SCENARIO`, never
+  `AUTHORITATIVE_MARKET_DATA` — §3):** user-entered entry/stop/account-size/
+  risk-%/optional-target.
+- **Derived outputs:** risk amount, risk distance, R multiple,
   position-sizing inputs, risk-reward — computed deterministically from the
-  user's own inputs, not from `risk-v0.1`'s system scenario.
-- **Derived/AI outputs:** none.
+  user's own inputs, not from `risk-v0.1`'s system scenario, and never
+  labeled or merged as authoritative market/technical/risk data.
+- **AI outputs:** none.
 - **Version metadata:** a versioned calculation contract (not decided in
   A0).
 - **Error/fallback behavior:** input validation errors only (e.g.
@@ -199,7 +319,7 @@ response object (`ai_explanation`, `ai_chart_reading`) from authoritative
 numeric values in every endpoint above — never interleaved into the same
 object as market/technical/risk fields.
 
-## 6. UX information hierarchy (target, not implemented)
+## 8. UX information hierarchy (target, not implemented)
 
 On an analysis page/response, information is ordered:
 
