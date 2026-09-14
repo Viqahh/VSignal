@@ -1,14 +1,19 @@
 # Current Phase
 
-**R2B — Full-Market Predictive Model Development: DONE / ACCEPTED**
-(`r2-multiclass-model-v0.1` — multinomial Logistic Regression + XGBoost
-multiclass over the accepted, frozen R2A dataset; real development
-disposition `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`, no profitability claim).
-Phase 12A, Phase 12R, R2A, and R2B are all externally reviewed and
-**accepted**. **Phase 12B is LOCKED / DO NOT RUN. R2C is LOCKED / DO NOT
-RUN** — because the preregistered R2B gate failed, R2C is not next; any
-future predictive redesign requires a separate research decision and a new
-externally reviewed protocol.
+**A0 — Decision-Support Product Specification: REVIEW_PENDING**
+(`decision-support-v0.1` — documentation/specification only, following the
+externally accepted Research Decision Checkpoint recommendation: Primary
+Option A, pivot VSignal toward AI-assisted decision support; Secondary
+Option C, pause predictive research). **A1 is LOCKED pending external
+review of A0. A2+ are LOCKED / FUTURE.**
+
+All predictive research remains as previously accepted: Phase 12A, Phase
+12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
+is LOCKED / DO NOT RUN. R2C is LOCKED / DO NOT RUN** — because the
+preregistered R2B gate failed, R2C is not next; any future predictive
+redesign requires a separate research decision and a new externally
+reviewed protocol. **2025 MODEL PERFORMANCE = UNCONSUMED. 2026 EXTERNAL
+HOLDOUT = UNTOUCHED.**
 
 Primary prompts:
 
@@ -25,6 +30,14 @@ Primary prompts:
 - `prompts/R2A_ACCEPTANCE_CLEANUP_PROMPT.md`
 - `prompts/R2B_PREDICTIVE_MODEL_DEVELOPMENT_PROMPT.md`
 - `prompts/R2B_CONCENTRATION_HARDENING_ACCEPTANCE_PROMPT.md`
+- `prompts/RESEARCH_DECISION_CHECKPOINT_PROMPT.md`
+- `prompts/CHECKPOINT_2025_WORDING_CLEANUP_PROMPT.md`
+- `prompts/OPTION_A_PRODUCT_PIVOT_A0_PROMPT.md`
+
+Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
+`docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
+`docs/PRODUCT_UX_CONTENT_GUIDE.md` (A0, `REVIEW_PENDING`); decision basis:
+`docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
@@ -79,7 +92,28 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   do not start R2C; do not add another model family; do not retune the
   label/features/policies on the same development history merely to search
   for a passing result.
-- Phase 13+ — **LOCKED / FUTURE**.
+- Research Decision Checkpoint — **externally accepted**
+  (`docs/RESEARCH_DECISION_CHECKPOINT.md`). Recommended: Primary Option A
+  (product pivot toward AI-assisted decision support), Secondary Option C
+  (pause predictive research); Option B only under a genuinely new,
+  preregistered, externally reviewed hypothesis.
+- **A0 — Decision-Support Product Specification** (`decision-support-v0.1`)
+  — **REVIEW_PENDING**. Repositions VSignal as an AI-assisted trading
+  decision-support product rather than a validated autonomous predictor.
+  Documentation only: no frontend, no LLM provider integration, no DB
+  migration. See `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
+  `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
+  `docs/PRODUCT_UX_CONTENT_GUIDE.md`.
+- A1 (Structured AI Explanation, was Phase 9) — **LOCKED pending external
+  review of A0**.
+- A2 (Chart Review / Vision, was Phase 10) — **LOCKED / FUTURE**.
+- A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**.
+- A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
+- A5 (History / Journal) — **LOCKED / FUTURE**.
+- A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
+- A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**.
+- Phase 13 (Probability Calibration) — **LOCKED / FUTURE** — no accepted
+  predictive probability model exists to calibrate.
 - `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,
   model predictions, regression/classification metrics, economic metrics,
   threshold/filter-policy selection, or model selection have been computed

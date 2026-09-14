@@ -1569,3 +1569,79 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   redesign requires a separate research decision and a new externally
   reviewed protocol)
 - **Date:** 2026-09-12
+
+### D66 — Research Decision Checkpoint accepted; Option A Product Track A0 specified (`decision-support-v0.1`)
+
+- **Decision:** with R2B's `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH` result
+  accepted and every predictive research effort to date (Phase 8, R1,
+  Phase 12A, Phase 12R, R2A, R2B) producing a negative or statistically
+  inconclusive result, a Research Decision Checkpoint
+  (`docs/RESEARCH_DECISION_CHECKPOINT.md`) synthesized that evidence into a
+  three-option decision matrix and was externally accepted with the
+  recommendation: **Primary — Option A**, pivot VSignal's product toward
+  AI-assisted decision support; **Secondary — Option C**, pause predictive
+  research; **Option B**, a genuinely new predictive hypothesis, only under
+  a separate, preregistered, externally reviewed protocol. Following that
+  acceptance, Product Track A0 (`decision-support-v0.1`) was specified —
+  documentation only, no implementation. A0 freezes: the canonical product
+  statement and forbidden-claims list (no guaranteed BUY/SELL, no validated
+  profit probability/confidence, no claim AI knows future price, no proven
+  edge, no personalized investment advice); a five-layer information model
+  (observed data / deterministic technical analysis / user-defined scenario
+  / LLM explanation / unvalidated directional research — the last never a
+  product feature); terminology redesign (`Technical Bias` replaces
+  "signal"/"prediction" for `signals/` `direction`; `Signal Strength` never
+  relabeled "confidence"/"win probability"/"probability of profit"); seven
+  product modules (Market Overview, Technical Analysis, Risk Planner, AI
+  Explanation, Chart Review, Scanner, History/Journal) each mapped to
+  specific frozen production engines (`features-v0.1`, `trend-baseline-v0.1`,
+  `risk-v0.1`) or marked research-only; a migration table from the original
+  Indonesian product concepts (Analisa Sendiri -> Technical Analysis /
+  Market Analysis; Analisa Chart -> AI Chart Review; Signal Harian -> Daily
+  Market Scanner / Watchlist; Riwayat -> Analysis History / Journal); a
+  Chart Review reconciliation contract (`MATCH`/`SYMBOL_MISMATCH`/
+  `TIMEFRAME_MISMATCH`/`STALE_CHART`/`UNREADABLE_CHART`/`MISSING_CONTEXT`/
+  `DATA_CONFLICT`); a structured AI Explanation contract with five frozen
+  grounding principles, a required-sections list, a six-value status enum
+  (`AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
+  `GROUNDING_FAILURE`/`PROVIDER_ERROR`), and numeric-immutability
+  enforcement requirements; a provider abstraction
+  (`ExplanationProvider`/`ChartVisionProvider`, no vendor integrated); a
+  proposed (unimplemented) API boundary
+  (`GET /api/v1/analysis/{symbol}`, `POST /api/v1/explanations`,
+  `POST /api/v1/chart-review`, `POST /api/v1/risk-plans`,
+  `GET /api/v1/history`) with AI prose always in a response object separate
+  from authoritative numeric fields; mandatory product/research runtime
+  separation (product code never imports `research/ml_model`,
+  `research/ml_economic_target`, `research/r2_dataset`, `research/r2_model`);
+  Indonesian disclosure copy for technical analysis, AI explanation, chart
+  review, system risk scenario, and the daily scanner; allowed product KPIs
+  (analysis completion rate, AI explanation availability, AI latency,
+  schema-validation failure rate, chart mismatch rate, save-to-history
+  rate, scanner usage, provider error rate, data freshness failures) with
+  profitability/win-rate/prediction-accuracy explicitly excluded; and the
+  **A0–A7** product roadmap (A1 = old Phase 9, A2 = old Phase 10, A4 = old
+  Phase 15, A6 = old Phase 14, A7 = old Phase 17; Phase 13 Probability
+  Calibration remains `LOCKED / FUTURE` — there is no accepted predictive
+  probability model to calibrate).
+- **Scope:** documentation only. No file under `services/engine/app/`,
+  `services/engine/alembic/`, `services/engine/research/*/results/`, or
+  `apps/web/` was modified (verified via empty `git diff` against the
+  starting reviewed HEAD, `8f51add0668ca95de9574359a49c295e10dda4a4`, on
+  each of those paths). No LLM/vision provider was called or integrated; no
+  frontend component was implemented; no database migration was added; no
+  model was trained or retuned; R2C was not begun; Phase 12B was not run;
+  2025 predictive-model performance was not accessed; 2026 was not
+  accessed.
+- **Reason:** VSignal Option A Product Pivot Kickoff (Product Track A0)
+  prompt; the externally accepted Research Decision Checkpoint recommended
+  beginning the product track, and A0 is the specification step that must
+  precede any A1+ implementation.
+- **Status:** A0 = `REVIEW_PENDING` (documentation complete, awaiting
+  external review — not marked `DONE` before that review, per the prompt).
+  A1 = `LOCKED pending external review of A0`. A2–A7 = `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14
