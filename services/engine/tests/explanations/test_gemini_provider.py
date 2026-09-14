@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
 import pytest
 
 from app.explanations.facts import build_fact_catalog
@@ -26,7 +25,9 @@ from .gemini_fakes import (
     FakeInteraction,
     FakeInteractionsResource,
     FakeUsage,
-    make_genai_error,
+    make_connection_error,
+    make_status_error,
+    make_timeout_error,
 )
 
 
@@ -124,9 +125,9 @@ def test_token_usage_none_when_unavailable():
     assert response.token_usage is None
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 404])
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 422])
 def test_non_retryable_status_codes(status):
-    resource = FakeInteractionsResource(exc_factory=lambda s=status: make_genai_error(s))
+    resource = FakeInteractionsResource(exc_factory=lambda s=status: make_status_error(s))
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     with pytest.raises(ProviderError) as excinfo:
         run(provider.generate(_request()))
@@ -135,7 +136,7 @@ def test_non_retryable_status_codes(status):
 
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
 def test_retryable_status_codes(status):
-    resource = FakeInteractionsResource(exc_factory=lambda s=status: make_genai_error(s))
+    resource = FakeInteractionsResource(exc_factory=lambda s=status: make_status_error(s))
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     with pytest.raises(ProviderError) as excinfo:
         run(provider.generate(_request()))
@@ -143,7 +144,7 @@ def test_retryable_status_codes(status):
 
 
 def test_transport_timeout_is_retryable():
-    resource = FakeInteractionsResource(exc_factory=lambda: httpx.ConnectTimeout("timed out"))
+    resource = FakeInteractionsResource(exc_factory=make_timeout_error)
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     with pytest.raises(ProviderError) as excinfo:
         run(provider.generate(_request()))
@@ -151,9 +152,7 @@ def test_transport_timeout_is_retryable():
 
 
 def test_connection_error_is_retryable():
-    resource = FakeInteractionsResource(
-        exc_factory=lambda: httpx.ConnectError("connection refused")
-    )
+    resource = FakeInteractionsResource(exc_factory=make_connection_error)
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     with pytest.raises(ProviderError) as excinfo:
         run(provider.generate(_request()))
@@ -163,7 +162,7 @@ def test_connection_error_is_retryable():
 def test_sanitized_error_contains_no_secret_or_raw_body():
     secret = "sk-super-secret-12345"
     resource = FakeInteractionsResource(
-        exc_factory=lambda: make_genai_error(429, body=f"leaked {secret} in body")
+        exc_factory=lambda: make_status_error(429, body=f"leaked {secret} in body")
     )
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     with pytest.raises(ProviderError) as excinfo:
@@ -175,7 +174,7 @@ def test_sanitized_error_contains_no_secret_or_raw_body():
 
 
 def test_adapter_does_not_independently_retry():
-    resource = FakeInteractionsResource(exc_factory=lambda: make_genai_error(429))
+    resource = FakeInteractionsResource(exc_factory=lambda: make_status_error(429))
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     with pytest.raises(ProviderError):
         run(provider.generate(_request()))

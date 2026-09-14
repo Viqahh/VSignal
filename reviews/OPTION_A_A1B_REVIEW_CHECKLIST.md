@@ -98,25 +98,51 @@ externally accepted after the D70 hardening pass).
 - [ ] No thought summaries requested; no thought content exposed; no
       background generation.
 
-## SDK retries disabled — A1A remains sole retry owner
-- [ ] Client constructed with
-      `http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1))`.
+## SDK retries disabled — A1A remains sole retry owner (D72 hardening)
+- [ ] `GEMINI_SDK_RETRY_ATTEMPTS == 0`; `build_gemini_provider()` applies a
+      post-construction correction
+      (`client._api_client._http_options.retry_options.attempts = 0`)
+      AFTER `genai.Client()` construction and BEFORE `.interactions` is
+      ever accessed — a naive `attempts=0`/`attempts=1` passed only to
+      `HttpRetryOptions` at construction is verified NOT sufficient (the
+      SDK's own `retry_args()` helper coerces `attempts=0` -> `1` at
+      `Client.__init__`).
 - [ ] Constructed client's resolved `http_options.retry_options.attempts ==
-      1` verified directly in a test.
+      0` verified directly in a test.
+- [ ] The Interactions bridge's OWN resolved
+      `client.aio.interactions.sdk_configuration.retry_config.max_retries
+      == 0` verified directly in a test (not just the `HttpRetryOptions`
+      field) — both via a fake-client-adjacent direct inspection and via a
+      real `genai.Client` against an `httpx.MockTransport`.
+- [ ] A real `genai.Client`/`httpx.MockTransport` test proves exactly one
+      actual HTTP attempt occurs per `generate()` call under a retryable
+      status failure AND under a transport failure.
 - [ ] The adapter calls `interactions.create()` exactly once per
       `generate()` call regardless of failure — verified directly in a
       test.
 - [ ] A1A's frozen `MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=10.0` unchanged by
       this task.
 
-## Error mapping
-- [ ] Mapping is by HTTP status code
-      (`google.genai._gaos.errors.GenAiError.status_code`), not message
-      substring matching.
-- [ ] 400/401/403/404 -> non-retryable `ProviderError`.
+## Error mapping (D72 hardening)
+- [ ] The adapter catches the REAL translated exception surface
+      (`google.genai._gaos.lib.compat_errors.APITimeoutError`/
+      `APIConnectionError`/`APIError`), never a raw, untranslated
+      `GenAiError` or raw `httpx.TimeoutException`/`httpx.TransportError`
+      (confirmed the real SDK's `async_wrap_sdk_call` never lets those
+      reach the adapter).
+- [ ] Mapping is by `.status_code` on the translated `APIError`/
+      `APIStatusError`, not message substring matching, and never reads
+      the exception's own `str()`/`repr()` (which embeds the raw response
+      body).
+- [ ] 400/401/403/404/409/422 -> non-retryable `ProviderError`.
 - [ ] 408/429/5xx -> retryable `ProviderError`.
-- [ ] `httpx.TimeoutException`/`httpx.TransportError` -> retryable
-      `ProviderError`.
+- [ ] `APITimeoutError`/`APIConnectionError` -> retryable `ProviderError`
+      (`APITimeoutError` caught before the broader `APIConnectionError`,
+      since it is a subclass).
+- [ ] At least one real-SDK-offline test (via `httpx.MockTransport` against
+      a real `genai.Client`, not only hand-built fakes) independently
+      confirms this translation and classification for every status code
+      in the policy.
 - [ ] An unexpected ordinary exception beyond this mapping relies on A1A's
       existing D70 safety boundary (no adapter-level catch-all needed or
       added); `BaseException` never caught.
@@ -156,13 +182,15 @@ externally accepted after the D70 hardening pass).
 ## Offline tests
 - [ ] `tests/explanations/test_gemini_config.py`,
       `test_gemini_prompt.py`, `test_gemini_provider.py`,
-      `gemini_fakes.py` cover every item in the A1B prompt §18 checklist.
+      `test_gemini_sdk_compat.py`, `gemini_fakes.py` cover every item in
+      the A1B prompt §18 checklist plus the D72 hardening §3 A/B/C/D
+      real-SDK-offline requirements.
 - [ ] No `GEMINI_API_KEY` and no real network call anywhere in the offline
-      suite.
+      suite (the `httpx.MockTransport`-based real-SDK tests included).
 - [ ] All prior A1A tests (96) retained and passing unchanged; suite grew
-      to 139 tests (+43).
-- [ ] Full engine suite passes: 1244 passed, 89 skipped (was 1201 before
-      this task).
+      to 160 tests (+64 total A1B, +21 from the D72 hardening pass).
+- [ ] Full engine suite passes: 1265 passed, 89 skipped (was 1244 before
+      this hardening task).
 - [ ] `./.venv/bin/ruff check .` clean.
 
 ## Live smoke (manual, gated only)
@@ -176,6 +204,9 @@ externally accepted after the D70 hardening pass).
       `gemini-3.8-flash`, prints no secret/full payload, reports only
       operational metadata (model/status/latency/token usage) plus a short
       safe preview.
+- [ ] On a non-`AVAILABLE` result, raw `result.failure_detail` is never
+      printed (it can embed provider-generated text) — only the status
+      category and the detail's presence/length (D72 hardening).
 
 ## Documentation
 - [ ] `docs/A1B_GEMINI_PROVIDER.md` created, documenting provider/version/
@@ -199,3 +230,11 @@ externally accepted after the D70 hardening pass).
       explanation provider`.
 - [ ] Pushed to `origin/main`, no amend, no force push.
 - [ ] CI verified green.
+
+## Git — D72 external review hardening (separate commit)
+- [ ] Separate commit on top of the A1B implementation commit, preferred
+      message `fix: harden Gemini Interactions error and retry handling`.
+- [ ] Pushed to `origin/main`, no amend, no force push.
+- [ ] CI verified green.
+- [ ] `A1B` still marked `REVIEW_PENDING` (not `DONE`/`ACCEPTED`) — this
+      hardening pass does not itself constitute external acceptance.

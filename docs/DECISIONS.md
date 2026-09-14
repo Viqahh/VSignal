@@ -2109,3 +2109,127 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D72 — A1B external review hardening: real SDK exception surface, verified zero-retry mechanism
+
+- **Decision:** an external review of D71's A1B implementation surfaced two
+  confirmed defects, both fixed without touching any frozen A1A contract or
+  the provider choice/model/version freezes.
+  1. **Wrong exception surface.** The adapter caught a raw `GenAiError`
+     (plus raw `httpx.TimeoutException`/`httpx.TransportError`), but
+     `client.aio.interactions.create(...)` never actually lets those reach
+     a caller — the SDK's own `async_wrap_sdk_call` (in
+     `_gaos/google_genai.py`) translates every failure first, via
+     `google.genai._gaos.lib.compat_errors` (read in full: 610 lines).
+     Confirmed empirically with `httpx.MockTransport` against the real
+     `genai.Client`: a 429 response raises `compat_errors.RateLimitError`
+     (an `APIStatusError`/`APIError` subclass with `.status_code`), a
+     connect timeout raises `APITimeoutError`, a connection failure raises
+     `APIConnectionError` — never the types the adapter was catching. This
+     meant every previously-written "error mapping" test exercised a code
+     path the real SDK could never trigger. Fixed: `gemini.py` now imports
+     and catches `APITimeoutError` / `APIConnectionError` / `APIError` (the
+     latter branching on `.status_code`), extending the retryable/non-
+     retryable policy to explicitly cover 409 (non-retryable) and 422
+     (non-retryable) alongside the existing 400/401/403/404 (non-retryable)
+     and 408/429/5xx (retryable).
+  2. **SDK retry-disable did not work.** `HttpRetryOptions(attempts=1)` was
+     believed (per the SDK's own docstring, `"if 0 or 1, it means no
+     retries"`) to disable SDK-level retries for the Interactions bridge.
+     Empirically false: `attempts=1` resolves to
+     `RetryConfig.max_retries=1` (one retry) for `client.aio.interactions`,
+     confirmed via `httpx.MockTransport` call counting (2 actual HTTP
+     attempts on a 429, not 1). Attempting the documented "zero retries"
+     value, `attempts=0`, does not fix it either — a genuine
+     `google-genai==2.23.0` defect: `_api_client.py`'s `retry_args()`
+     helper (written for the legacy tenacity-based `Models`/`Files` retry
+     path, but called unconditionally during `BaseApiClient.__init__`)
+     mutates the *shared* `HttpRetryOptions` object in place, silently
+     coercing `attempts=0` → `attempts=1`, before the lazily-constructed
+     Interactions bridge (`client.aio.interactions`, built via
+     `_translate_retry_config()` on first access) ever reads it. The only
+     verified fix: correct `client._api_client._http_options.retry_
+     options.attempts` back to `0` *after* `genai.Client()` construction
+     (once the SDK's one-time coercion has already run) and *before*
+     `.interactions` is ever accessed — exploiting that the property is
+     lazy. Verified end-to-end: `client.aio.interactions.sdk_configuration.
+     retry_config.max_retries == 0`, and exactly 1 actual HTTP attempt
+     occurs under a mocked 429/timeout response. `GEMINI_SDK_RETRY_ATTEMPTS`
+     is now `0` (was `1`), with `build_gemini_provider()` applying the
+     post-construction correction and a detailed comment explaining the
+     verified SDK defect. A1A's `MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=10.0`
+     remain the sole retry owner, unchanged.
+  Also fixed per this review: `scripts/smoke_gemini_explanation.py` no
+  longer prints raw `result.failure_detail` on a non-`AVAILABLE` result
+  (that field can embed provider-generated text — e.g. an unsupported
+  claim's own sentence, taken verbatim from Gemini's output, via
+  `service.py`'s `f"unsupported claim: {claim_hit}"` — which must never be
+  dumped to terminal/CI logs); it now reports only the status category and
+  the detail's presence/length.
+- **Unchanged:** `google-genai==2.23.0`, the Interactions API, `gemini-3.8-
+  flash`, `thinking_level="low"`, `store=false`, `max_output_tokens=4096`,
+  native structured JSON output, no tools/external grounding, no
+  `previous_interaction_id`, no background mode, `SecretStr` API-key
+  handling, one reused `AsyncClient` with explicit `aclose()`, no public
+  endpoint. A1A's schema/grounding/claims validation is never weakened or
+  bypassed.
+- **Tests:** all previously-accepted A1A (96) and prior A1B (43) tests
+  retained; `gemini_fakes.py`'s `make_genai_error()` (raw, untranslated)
+  replaced with `make_status_error()`/`make_timeout_error()`/
+  `make_connection_error()` (constructing the REAL translated
+  `compat_errors` types via `APIError.generate(...)`, the same call the
+  SDK's own `wrap_sdk_error()` makes); added 409/422 status-mapping cases;
+  added a new `test_gemini_sdk_compat.py` with real-SDK-offline
+  compatibility tests (not just fakes) per the review's requirement: (A)
+  status-code translation for 400/401/403/404/408/409/422/429/500/502/503/
+  504 through the real compat layer via `httpx.MockTransport`; (B) real
+  transport timeout/connection-error translation; (C) the Interactions
+  bridge's own resolved `sdk_configuration.retry_config.max_retries == 0`;
+  (D) exactly one actual SDK HTTP attempt per `generate()` call under both
+  a retryable status failure and a transport failure. `services/engine/
+  tests/explanations/` grew from 139 to 160 tests (21 new — 2 in
+  `test_gemini_config.py`, 19 in the new `test_gemini_sdk_compat.py` plus
+  409/422 parametrization in `test_gemini_provider.py`). Full engine
+  suite: 1265 passed, 89 skipped (was 1244 passed before this task). Ruff
+  clean.
+- **Live smoke:** no `GEMINI_API_KEY` available in this session — the
+  (now-sanitized) script was run once and correctly reported
+  `LIVE_SMOKE = NOT_RUN_NO_KEY` (exit code 0); no key was fabricated, and
+  normal CI was not affected. **A1B remains `REVIEW_PENDING`** — this
+  hardening pass does not itself constitute acceptance, which still
+  requires the live Gemini smoke gate to pass and be externally accepted.
+- **Scope:** `services/engine/app/explanations/gemini.py`/
+  `gemini_config.py` (modified, no new files), `services/engine/tests/
+  explanations/gemini_fakes.py`/`test_gemini_config.py`/
+  `test_gemini_provider.py` (modified) + `test_gemini_sdk_compat.py` (new),
+  `services/engine/scripts/smoke_gemini_explanation.py` (modified), plus
+  docs/prompts/reviews. No change to `services/engine/app/market_data|
+  features|signals|risk|persistence|backtest|api/`, `app/main.py`,
+  `app/config.py`, `services/engine/alembic/`, `services/engine/
+  research/*/results/`, or `apps/web/` — verified via empty `git diff`
+  against the starting HEAD, `d3100492c511bd0ea77d1c58e869ff00502de8c9`, on
+  each of those paths. No historical guard baseline SHA moved. No public
+  endpoint added; no frontend; no DB migration; no user authentication; A2
+  not begun; no 2025/2026 access; `risk-v0.1` not modified. A1A's semantics
+  are unchanged — only its consumer (`gemini.py`) was corrected.
+- **Reason:** an external review of D71's A1B implementation identified
+  that the adapter's exception handling could never fire against a real
+  Gemini call (wrong exception types) and that the SDK-retry-disable
+  configuration silently left one extra SDK-level retry enabled — both
+  would have caused either every real Gemini failure to escape as an
+  unhandled exception, or the SDK to retry independently of and in
+  addition to A1A's own retry loop, undermining "A1A is the sole retry
+  owner." Fixing this before external acceptance keeps the review process
+  meaningful: A1B is not marked accepted while these gaps exist, and the
+  fix is grounded in direct inspection of the pinned SDK's real source and
+  empirical `httpx.MockTransport` verification, not assumption.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `ACTIVE`. A1A = `DONE /
+  ACCEPTED`. **A1B = `REVIEW_PENDING`** (hardening applied, offline +
+  real-SDK-compat tests complete, live smoke `NOT_RUN_NO_KEY`, still
+  awaiting external review — not marked `DONE` before that review). A2 =
+  `LOCKED pending A1 completion/review`. Research status unchanged: R2A =
+  `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`; Phase
+  12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14

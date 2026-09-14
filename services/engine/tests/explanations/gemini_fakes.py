@@ -9,16 +9,34 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
-from google.genai._gaos.errors import GenAiError
+from google.genai._gaos.lib.compat_errors import (
+    APIConnectionError,
+    APIError,
+    APITimeoutError,
+)
 
 
-def make_genai_error(status_code: int, *, body: str = "raw body from gemini") -> GenAiError:
-    response = httpx.Response(
-        status_code,
-        request=httpx.Request("POST", "https://example.invalid/v1/interactions"),
-        text=body,
-    )
-    return GenAiError("boom", response, body)
+def make_status_error(status_code: int, *, body: str = "raw body from gemini") -> APIError:
+    """Build the REAL translated exception the Interactions bridge raises
+    for an HTTP-status failure (`compat_errors.APIError.generate(...)`, the
+    same call `wrap_sdk_error()` makes internally) — not the raw, untranslated
+    `GenAiError` the SDK never actually lets reach the adapter."""
+    request = httpx.Request("POST", "https://example.invalid/v1/interactions")
+    response = httpx.Response(status_code, request=request, text=body)
+    return APIError.generate(status_code, body, None, response)
+
+
+def make_timeout_error() -> APITimeoutError:
+    """Build the REAL translated exception for a client-side timeout."""
+    request = httpx.Request("POST", "https://example.invalid/v1/interactions")
+    return APITimeoutError(request)
+
+
+def make_connection_error() -> APIConnectionError:
+    """Build the REAL translated exception for a transport connection
+    failure."""
+    request = httpx.Request("POST", "https://example.invalid/v1/interactions")
+    return APIConnectionError(message="connection refused", request=request)
 
 
 class FakeUsage:

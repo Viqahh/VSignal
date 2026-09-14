@@ -25,7 +25,7 @@ GEMINI_PROVIDER_VERSION = "gemini-interactions-v0.1"
 GEMINI_MODEL            = "gemini-3.8-flash"
 GEMINI_THINKING_LEVEL   = "low"
 GEMINI_STORE_INTERACTION = false
-GEMINI_SDK_RETRY_ATTEMPTS = 1
+GEMINI_SDK_RETRY_ATTEMPTS = 0
 GEMINI_MAX_OUTPUT_TOKENS  = 4096
 ```
 
@@ -113,46 +113,89 @@ generation.
 ## Retry ownership — A1A remains the sole owner
 
 `google-genai`'s default retry behavior (confirmed by inspecting
-`_gaos/google_genai.py`) retries up to 4 additional times (5 total
-attempts) on `408`/`409`/`429`/`5XX` with exponential backoff — which would
-silently multiply A1A's own `MAX_ATTEMPTS=2` retry loop. The adapter
-disables this at client construction:
+`_gaos/google_genai.py`) retries additional times on `408`/`409`/`429`/
+`5XX` with exponential backoff — which would silently multiply A1A's own
+`MAX_ATTEMPTS=2` retry loop. Disabling this is **not** as simple as passing
+`HttpRetryOptions(attempts=0)` (or `1`) at `genai.Client()` construction:
+`google-genai==2.23.0` has a verified SDK-internal defect where
+`_api_client.py`'s `retry_args()` helper (built for the legacy tenacity-
+based `Models`/`Files` retry path, but called unconditionally during
+`BaseApiClient.__init__`) mutates the *shared* `HttpRetryOptions` object in
+place, coercing `attempts=0` → `attempts=1` — and `attempts=1` itself
+resolves to `RetryConfig.max_retries=1` (one retry), not zero, for the
+Interactions bridge specifically. This was confirmed empirically with
+`httpx.MockTransport`: a naive `attempts=0`/`attempts=1` construction made
+2 actual HTTP attempts on a 429 response, not 1.
+
+Because `client.aio.interactions` is a *lazy* property — only built (via
+`_translate_retry_config()`) on first access — the adapter corrects the
+value a second time, immediately after `Client.__init__`'s one-time
+coercion has already run and before `.interactions` is ever accessed:
 
 ```python
-genai.Client(
+client = genai.Client(
     api_key=...,
     http_options=types.HttpOptions(
-        retry_options=types.HttpRetryOptions(attempts=1)  # 1 = no retries
+        retry_options=types.HttpRetryOptions(attempts=GEMINI_SDK_RETRY_ATTEMPTS)  # 0
     ),
 )
+# Work around the SDK's own attempts=0->1 coercion (see gemini_config.py).
+client._api_client._http_options.retry_options.attempts = GEMINI_SDK_RETRY_ATTEMPTS
 ```
 
-Verified directly: `test_configured_provider_disables_sdk_retries` inspects
-the constructed client's resolved `http_options.retry_options.attempts ==
-1`, and `test_adapter_does_not_independently_retry` proves the adapter
+Verified directly against the pinned SDK, not just fakes:
+`test_configured_provider_disables_sdk_retries` inspects the constructed
+client's resolved `http_options.retry_options.attempts == 0`;
+`test_configured_provider_resolves_zero_max_retries_for_interactions` and
+`test_real_sdk_interactions_resolved_max_retries_is_zero` inspect the
+Interactions bridge's own `sdk_configuration.retry_config.max_retries == 0`
+(the field that actually governs SDK retry behavior); and
+`test_real_sdk_makes_exactly_one_http_attempt_on_retryable_failure`/
+`test_real_sdk_makes_exactly_one_http_attempt_on_transport_failure` drive a
+real `genai.Client` against an `httpx.MockTransport` and count actual HTTP
+attempts. `test_adapter_does_not_independently_retry` proves the adapter
 itself calls `interactions.create()` exactly once per `generate()` call
 regardless of the failure. A1A's frozen `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`
 are unchanged.
 
 ## Error mapping
 
-Gemini transport/API failures are translated into A1A's existing
-`ProviderError(message, retryable=...)`, classified by HTTP status
-(`google.genai._gaos.errors.GenAiError.status_code`) — never fragile
-message substring matching:
+`client.aio.interactions.create(...)` never lets a raw `GenAiError` or raw
+`httpx` exception reach the adapter — the SDK's own `async_wrap_sdk_call`
+(in `_gaos/google_genai.py`) translates every failure first, via
+`google.genai._gaos.lib.compat_errors`. Confirmed by reading that module in
+full and by empirical `httpx.MockTransport` testing. The adapter catches
+the REAL translated exception surface:
+
+```text
+google.genai._gaos.lib.compat_errors:
+  APITimeoutError(APIConnectionError)  — client-side timeout, no status_code
+  APIConnectionError(APIError)          — transport failure, no status_code
+  APIError / APIStatusError subclasses  — carries .status_code
+    (BadRequestError=400, AuthenticationError=401, PermissionDeniedError=403,
+     NotFoundError=404, ConflictError=409, UnprocessableEntityError=422,
+     RateLimitError=429, InternalServerError=5xx)
+```
+
+These are translated into A1A's existing `ProviderError(message,
+retryable=...)`, classified by `.status_code` — never fragile message
+substring matching, and never the exception's own `str()`/`repr()` (which
+the real SDK embeds the raw response body in):
 
 ```text
 retryable:
-  408, 429, 5xx (500-599), httpx.TimeoutException, httpx.TransportError
+  408, 429, 5xx (500-599), APITimeoutError, APIConnectionError
 non-retryable:
-  400, 401, 403, 404, other 4xx
+  400, 401, 403, 404, 409, 422, other 4xx
 ```
 
-An unexpected ordinary exception not covered above is already caught by
-A1A's D70 safety boundary (`_generate_with_retry()`'s last-resort
-`except Exception`) and becomes a safe `PROVIDER_ERROR` — the adapter does
-not need, and does not add, its own catch-all. `BaseException` is never
-caught.
+`APITimeoutError` is caught before the broader `APIConnectionError` (it is
+a subclass); `APIConnectionError`/`APIError` are caught before the more
+general status-mapping branch. An unexpected ordinary exception not covered
+above is already caught by A1A's D70 safety boundary
+(`_generate_with_retry()`'s last-resort `except Exception`) and becomes a
+safe `PROVIDER_ERROR` — the adapter does not need, and does not add, its
+own catch-all. `BaseException` is never caught.
 
 ## Error-message sanitization
 
@@ -223,22 +266,42 @@ added.
 
 ## Offline test strategy
 
-`services/engine/tests/explanations/` — 43 new tests (139 total, up from
-96), all fully offline via dependency injection: `gemini_fakes.py` provides
-a `FakeGeminiClient`/`FakeInteractionsResource`/`FakeInteraction`/
-`FakeUsage` and a `make_genai_error(status_code)` helper (constructs a real
-`google.genai._gaos.errors.GenAiError` from a locally-built `httpx.Response`
-— no network call, since `httpx.Response` construction is pure object
-creation). No `GEMINI_API_KEY` and no real SDK network call anywhere in CI.
-Covers: configuration with/without a key; secret never exposed by repr;
-exact model/`store`/`thinking_level`/`max_output_tokens`; absence of
+`services/engine/tests/explanations/` — 64 A1B tests (160 total in the
+package, up from 96 pre-A1B), all fully offline, in two layers:
+
+1. **Fake-client tests** (`test_gemini_provider.py`, `test_gemini_config.py`)
+   — dependency-injected `gemini_fakes.py` doubles
+   (`FakeGeminiClient`/`FakeInteractionsResource`/`FakeInteraction`/
+   `FakeUsage`) plus `make_status_error(status_code)`/`make_timeout_error()`/
+   `make_connection_error()` helpers that construct the REAL translated
+   `google.genai._gaos.lib.compat_errors` exception types (via
+   `APIError.generate(...)`, the same call the SDK's own `wrap_sdk_error()`
+   makes) — never a raw, untranslated `GenAiError`, which the real adapter
+   path can never actually receive. No network call, since these are pure
+   offline object constructions.
+2. **Real-SDK compatibility tests** (`test_gemini_sdk_compat.py`) — a real
+   `google.genai.Client`/`AsyncClient` wired to an `httpx.MockTransport`, so
+   HTTP responses/failures pass through the actual pinned SDK's
+   `async_wrap_sdk_call`/`compat_errors` translation and retry-config
+   resolution before reaching the adapter. Covers: every retryable/non-
+   retryable status code translated through the real compat layer
+   (400/401/403/404/409/422 vs. 408/429/500/502/503/504); real transport
+   timeout/connection-error translation; the Interactions bridge's resolved
+   `sdk_configuration.retry_config.max_retries == 0`; and exactly one actual
+   HTTP attempt per `generate()` call under both a retryable status failure
+   and a transport failure. Fully offline — the mock transport never makes a
+   real network call.
+
+No `GEMINI_API_KEY` and no real network call anywhere in CI. Also covers:
+configuration with/without a key; secret never exposed by repr; exact
+model/`store`/`thinking_level`/`max_output_tokens`; absence of
 `tools`/`background`/`previous_interaction_id`; the exact structured-output
 schema sent; deterministic serialized input; valid-JSON → `ProviderResponse`
-with exact provider/model/token-usage mapping; every retryable/non-
-retryable status code (400/401/403/404 vs. 408/429/500/502/503/504);
-transport timeout/connection errors; sanitized error messages; the adapter
-never retrying independently; missing output/malformed JSON/incomplete-or-
-failed interaction handling; client reuse; `aclose()`; and concurrent-call
+with exact provider/model/token-usage mapping; sanitized error messages
+(including that a fake secret embedded in a raw response body never
+survives translation into `ProviderError.message`); the adapter never
+retrying independently; missing output/malformed JSON/incomplete-or-failed
+interaction handling; client reuse; `aclose()`; and concurrent-call
 isolation.
 
 ## Live smoke procedure (manual, gated only)
@@ -250,10 +313,13 @@ isolation.
 through `GeminiExplanationProvider`; confirms `ExplanationStatus.AVAILABLE`,
 `provider == "GEMINI"`, `model == "gemini-3.8-flash"`; prints no secret and
 no full request payload — only `model`/`status`/`latency_ms`/`token_usage`
-and a short, safe explanation preview. If no key is available, it reports
-`LIVE_SMOKE = NOT_RUN_NO_KEY` and exits `0` — never fabricates a key, never
-fails CI. Run once, after all offline tests pass, only when a key is
-available.
+and a short, safe explanation preview. On a non-`AVAILABLE` result, it never
+prints `failure_detail` raw (that field can embed provider-generated text,
+e.g. an unsupported claim's own sentence verbatim from Gemini's output) —
+only the status category and the detail's presence/length. If no key is
+available, it reports `LIVE_SMOKE = NOT_RUN_NO_KEY` and exits `0` — never
+fabricates a key, never fails CI. Run once, after all offline tests pass,
+only when a key is available.
 
 ## A1B limitations (deferred to A3)
 

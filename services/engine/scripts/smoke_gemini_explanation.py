@@ -128,9 +128,14 @@ async def _run() -> str:
 
     try:
         if result.status != ExplanationStatus.AVAILABLE:
+            # `failure_detail` can embed provider-generated text (e.g. an
+            # unsupported claim's own sentence, verbatim from Gemini's
+            # output) — never print it raw. Report only the status category
+            # and a bounded length, never the content itself.
+            detail_len = len(result.failure_detail) if result.failure_detail else 0
             print(f"LIVE_SMOKE = FAIL (status={result.status.value})")
-            if result.failure_detail:
-                print(f"failure_detail: {result.failure_detail}")
+            print(f"failure_detail_present: {detail_len > 0}")
+            print(f"failure_detail_length: {detail_len}")
             return "FAIL"
 
         if result.provider != "GEMINI" or result.model != "gemini-3.8-flash":

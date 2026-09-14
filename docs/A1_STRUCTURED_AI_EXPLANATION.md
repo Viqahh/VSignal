@@ -46,7 +46,7 @@ services/engine/app/explanations/
 
 Tests: `services/engine/tests/explanations/` (96 A1A-core tests, fully
 offline — every provider is a deterministic fake; no network call
-anywhere; 43 further A1B Gemini-adapter tests are documented in
+anywhere; 64 further A1B Gemini-adapter tests are documented in
 `docs/A1B_GEMINI_PROVIDER.md`).
 
 **Hardened after external review** (UTC correctness, risk alignment,

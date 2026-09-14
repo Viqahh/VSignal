@@ -166,16 +166,26 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     `services/engine/app/explanations/gemini.py`/`gemini_config.py`/
     `gemini_prompt.py`. Every call stateless (`store=false`), no
     tools/grounding, native structured JSON output via
-    `ProviderExplanationOutput.model_json_schema()`, SDK retries disabled
-    (`HttpRetryOptions(attempts=1)`) so A1A remains the sole retry owner,
-    sanitized status-mapped error handling (408/429/5xx retryable;
-    400/401/403/404 non-retryable), `GEMINI_API_KEY` via `SecretStr` (never
-    logged/exposed). 43 new tests (139 total), fully offline via a fake
-    Gemini client — no key, no network call in CI. A gated
-    `scripts/smoke_gemini_explanation.py` reported
-    `LIVE_SMOKE = NOT_RUN_NO_KEY` (no key available in this environment; not
-    fabricated). No public endpoint; no frontend; no DB migration; no auth.
-    See `docs/A1B_GEMINI_PROVIDER.md`.
+    `ProviderExplanationOutput.model_json_schema()`, sanitized status-mapped
+    error handling against the REAL translated `google.genai._gaos.lib.
+    compat_errors` exception surface (408/429/5xx/`APITimeoutError`/
+    `APIConnectionError` retryable; 400/401/403/404/409/422 non-retryable),
+    `GEMINI_API_KEY` via `SecretStr` (never logged/exposed). **External
+    review hardening:** the adapter previously caught the wrong exception
+    types (a raw `GenAiError`/`httpx` error the real SDK never actually lets
+    reach it) and `HttpRetryOptions(attempts=1)` did not truly disable SDK
+    retries for the Interactions bridge (a verified `google-genai==2.23.0`
+    defect coerces `attempts=0` -> `1` at client construction); both fixed —
+    a post-construction correction now makes the Interactions bridge's
+    resolved `max_retries == 0`, verified against the real pinned SDK via
+    `httpx.MockTransport`, so A1A remains the sole retry owner. 64 A1B tests
+    (160 total in the package), fully offline via both fake-client doubles
+    and a real `genai.Client`/`AsyncClient` against a mock transport — no
+    key, no network call in CI. A gated `scripts/smoke_gemini_explanation.py`
+    (now sanitized — never prints raw `failure_detail`, which can embed
+    provider-generated text) reported `LIVE_SMOKE = NOT_RUN_NO_KEY` (no key
+    available in this environment; not fabricated). No public endpoint; no
+    frontend; no DB migration; no auth. See `docs/A1B_GEMINI_PROVIDER.md`.
 - A2 (Chart Review / Vision, was Phase 10) — **LOCKED pending A1 completion/review.**
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.

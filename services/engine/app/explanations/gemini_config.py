@@ -14,10 +14,29 @@ GEMINI_PROVIDER_VERSION = "gemini-interactions-v0.1"
 GEMINI_MODEL = "gemini-3.8-flash"
 GEMINI_THINKING_LEVEL = "low"
 GEMINI_STORE_INTERACTION = False
-#: 1 attempt = no SDK-level retry (per `HttpRetryOptions` semantics: "if 0 or
-#: 1, it means no retries"). A1A (`MAX_ATTEMPTS`/`TIMEOUT_SECONDS`) is the
-#: single retry owner — the SDK must never silently multiply attempts.
-GEMINI_SDK_RETRY_ATTEMPTS = 1
+#: Intended SDK-level attempt count for the Interactions bridge: 0 extra
+#: retries (exactly one HTTP attempt per `generate()` call). A1A
+#: (`MAX_ATTEMPTS`/`TIMEOUT_SECONDS`) is the single retry owner — the SDK
+#: must never silently multiply attempts.
+#:
+#: This value is NOT simply passed to `HttpRetryOptions(attempts=...)` at
+#: `genai.Client` construction, because `google-genai==2.23.0` has a verified
+#: defect: `_api_client.py`'s `retry_args()` helper (built for the legacy
+#: tenacity-based `Models`/`Files` retry path) is called unconditionally
+#: during `BaseApiClient.__init__` and mutates the *shared*
+#: `HttpRetryOptions` object in place, coercing `attempts=0` -> `attempts=1`
+#: before the lazily-constructed Interactions bridge (`client.aio.
+#: interactions`, built on first access via `_translate_retry_config()`)
+#: ever reads it. Passing `attempts=1` at construction does not help either:
+#: it resolves to `RetryConfig.max_retries=1` (one retry), not 0.
+#:
+#: The only verified way to make the Interactions bridge's resolved
+#: `RetryConfig.max_retries == 0` is to correct
+#: `client._api_client._http_options.retry_options.attempts` back to this
+#: value *after* `genai.Client(...)` construction (once the SDK's one-time
+#: coercion has already run) and *before* `client.aio.interactions` is first
+#: accessed. See `build_gemini_provider()` in `gemini.py`.
+GEMINI_SDK_RETRY_ATTEMPTS = 0
 #: Bounded output budget for the frozen explanation schema.
 GEMINI_MAX_OUTPUT_TOKENS = 4096
 
