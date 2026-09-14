@@ -1731,3 +1731,97 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D68 — A0 accepted; A1A structured explanation core implemented (`ai-explanation-v0.1`)
+
+- **Decision:** with A0 externally accepted after the D67 contract-hardening
+  pass, begin the product track's first implementation slice: **A1A —
+  Structured AI Explanation Core**, a new production package
+  `services/engine/app/explanations/` that makes A0's guarantees
+  mechanically executable, without connecting to any external LLM/vision
+  provider (a concrete adapter is deferred to a separately reviewed A1B).
+  Freezes four new versions distinct from every predictive-model version
+  name: `ANALYSIS_CONTEXT_VERSION = "analysis-context-v0.1"`,
+  `EXPLANATION_CONTRACT_VERSION = "ai-explanation-v0.1"`,
+  `EXPLANATION_SCHEMA_VERSION = "ai-explanation-schema-v0.1"`,
+  `EXPLANATION_PROMPT_VERSION = "decision-support-explanation-v0.1"`. The
+  package implements: a server-owned, immutable `AnalysisContext`
+  (`build_analysis_context`) built only from already-trusted domain objects
+  (a closed `Candle`, aligned `FeatureRow`/`SignalDecision`, an optional
+  `RiskDecision`) — never from client-supplied JSON — with alignment
+  validation (symbol/timeframe/analysis-open-time/feature_version/
+  strategy_version/risk_version, UTC-aware timestamps, closed-candle
+  requirement) and the hardened D67 risk-scenario semantics
+  (`AVAILABLE`/`UNAVAILABLE_NO_REFERENCE_ENTRY`/`NOT_APPLICABLE`, an
+  `AVAILABLE` scenario requiring explicit `entry_source`/`entry_as_of`
+  provenance); an explicit, deterministically-ordered fact catalog
+  (`build_fact_catalog`) drawn only from an allowlist of
+  `market.*`/`feature.*`/`technical.*`/`risk.*` identifiers, with no
+  research metric, future candle, or backtest outcome ever reachable; a
+  deterministic, provider-neutral `ExplanationProviderRequest`
+  (`build_provider_request`) carrying only versions, Technical Bias
+  terminology, the fact catalog, the allowed-fact-id allowlist, required
+  output sections, and a fixed set of prompt constraints; an
+  `ExplanationProvider` `Protocol` with no concrete implementation; a strict
+  `extra="forbid"` `ProviderExplanationOutput` schema (`market_context`,
+  `why_technical_bias_exists`, `supporting_evidence`,
+  `contradicting_evidence` — a required field — `risk_invalidation`,
+  `what_would_change_interpretation`, `limitations`) that structurally
+  cannot carry `confidence`/`probability`/`win_rate`/`expected_profit`/
+  `predicted_price`/new entry-stop-target values; two independent grounding
+  checks (`validate_fact_references`, `validate_numeric_grounding` — the
+  latter via a regex requiring a standalone number not adjacent to a word
+  character or leading period, so identifiers like `EMA20`/`RSI14`/`M15`/
+  `H1`/`H4`/`risk-v0.1` are never treated as numeric claims, with numeric
+  equivalence via `Decimal` equality and no "magical" percent conversion for
+  a unit not present in the catalog); a deliberately narrow, deterministic
+  unsupported-claim checker (`claims.py`) that rejects literal affirmative
+  phrases (`guaranteed profit`, `pasti naik`, `win probability`, etc.)
+  without flagging negative safety disclosures that merely contain
+  "guarantee"/"jaminan"/"pasti"; and an `ExplanationService` orchestrating a
+  bounded timeout (`TIMEOUT_SECONDS = 10.0`) and retry
+  (`MAX_ATTEMPTS = 2`, retrying only a timeout or an explicitly retryable
+  `ProviderError`, never a schema/grounding/claims failure) into the six
+  frozen statuses (`AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
+  `GROUNDING_FAILURE`/`PROVIDER_ERROR`), always carrying a deterministic,
+  never-partial `ExplanationProvenance` and never carrying `sections` on any
+  non-`AVAILABLE` result.
+- **Dependencies:** none added — no LLM/vision SDK
+  (`google-generativeai`/`google-genai`/`openai`/`anthropic`), existing
+  Pydantic v2 + stdlib only.
+- **Tests:** `services/engine/tests/explanations/` — 65 new tests, all
+  offline (every provider is a deterministic fake; `HangingProvider`/
+  `RaisingProvider`/`FlakyThenSucceedsProvider`/`FakeProvider` cover
+  timeout-exhausted, non-retryable/retryable-exhausted/retry-then-succeed
+  provider errors, invalid schema, grounding failure, and unsupported-claim
+  paths without a single network call), plus a structural guard
+  (`test_boundaries.py`) proving no module under `app/explanations/`
+  imports `research`/`ml_model`/`ml_economic_target`/`r2_dataset`/
+  `r2_model`, and that `app/main.py` registers no explanation route. Full
+  engine suite: 1164 passed, 89 skipped (was 1099 passed before this task).
+  Ruff clean.
+- **Scope:** `services/engine/app/explanations/` (new),
+  `services/engine/tests/explanations/` (new),
+  `services/engine/pyproject.toml` (added `"app.explanations"` to the
+  packages list only), plus docs/prompts/reviews. No change to
+  `services/engine/app/market_data|features|signals|risk|persistence|
+  backtest/`, no change to `services/engine/alembic/`, no change to
+  `services/engine/research/`, no change to `apps/web/` — verified via
+  empty `git diff` against the starting reviewed HEAD,
+  `963bd34e28f1f78a6c28704c618188045980216a`, on each of those paths. No
+  LLM API called; no provider credential required; no DB migration; no
+  frontend; no model trained or retuned; R2C not begun; Phase 12B not run;
+  2025 predictive-model performance not accessed; 2026 not accessed.
+- **Reason:** VSignal Option A Product Track A1A prompt; A0's external
+  acceptance (after D67 hardening) unblocked the first product
+  implementation slice, scoped narrowly to the provider-neutral core so a
+  concrete external-provider integration can be reviewed separately (A1B)
+  once the trust/grounding/fallback mechanics are independently verified.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `ACTIVE`. A1A = `REVIEW_PENDING`
+  (implementation + tests complete, awaiting external review — not marked
+  `DONE` before that review). A1B = `LOCKED pending external review of
+  A1A`. A2–A7 = `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE /
+  ACCEPTED`; R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`;
+  R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
+  PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14

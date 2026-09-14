@@ -35,6 +35,7 @@ packages = [
     "app",
     "app.api",
     "app.backtest",
+    "app.explanations",
     "app.features",
     "app.market_data",
     "app.persistence",

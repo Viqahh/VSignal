@@ -1,11 +1,14 @@
 # Current Phase
 
-**A0 — Decision-Support Product Specification: REVIEW_PENDING**
-(`decision-support-v0.1` — documentation/specification only, following the
-externally accepted Research Decision Checkpoint recommendation: Primary
-Option A, pivot VSignal toward AI-assisted decision support; Secondary
-Option C, pause predictive research). **A1 is LOCKED pending external
-review of A0. A2+ are LOCKED / FUTURE.**
+**A1A — Structured AI Explanation Core: REVIEW_PENDING**
+(provider-neutral explanation domain/service over a server-owned
+`AnalysisContext`; no external LLM/vision provider integrated, no public
+endpoint). **A0 — Decision-Support Product Specification
+(`decision-support-v0.1`) is DONE / ACCEPTED**, externally reviewed
+including the contract-hardening pass (client-input trust boundary,
+risk-entry sourcing, split numeric grounding, UX copy consistency). **A1 is
+ACTIVE. A1B is LOCKED pending external review of A1A. A2+ are LOCKED /
+FUTURE.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -34,11 +37,14 @@ Primary prompts:
 - `prompts/CHECKPOINT_2025_WORDING_CLEANUP_PROMPT.md`
 - `prompts/OPTION_A_PRODUCT_PIVOT_A0_PROMPT.md`
 - `prompts/OPTION_A_A0_CONTRACT_HARDENING_PROMPT.md`
+- `prompts/OPTION_A_A1A_STRUCTURED_EXPLANATION_CORE_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
-`docs/PRODUCT_UX_CONTENT_GUIDE.md` (A0, `REVIEW_PENDING`); decision basis:
-`docs/RESEARCH_DECISION_CHECKPOINT.md`.
+`docs/PRODUCT_UX_CONTENT_GUIDE.md` (A0, `DONE / ACCEPTED`);
+`docs/A1_STRUCTURED_AI_EXPLANATION.md` +
+`services/engine/app/explanations/` (A1A, `REVIEW_PENDING`); decision
+basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
@@ -99,25 +105,40 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   (pause predictive research); Option B only under a genuinely new,
   preregistered, externally reviewed hypothesis.
 - **A0 — Decision-Support Product Specification** (`decision-support-v0.1`)
-  — **REVIEW_PENDING**. Repositions VSignal as an AI-assisted trading
+  — **DONE / ACCEPTED**. Repositions VSignal as an AI-assisted trading
   decision-support product rather than a validated autonomous predictor.
   Documentation only: no frontend, no LLM provider integration, no DB
-  migration. Hardened per external review: client-supplied JSON can never
-  become authoritative (A1 Explanation consumes a server-owned
-  `AnalysisContext`, no public `/explanations` endpoint in A1); the system
-  Risk Scenario requires an explicit authoritative reference entry passed
-  to `risk-v0.1` — never a silent candle-close/next-bar-open/AI/client-price
-  substitution — and is optional/statused
-  (`UNAVAILABLE_NO_REFERENCE_ENTRY`) without blocking Technical Analysis;
-  A1's strict numeric grounding is kept separate from A2 Chart Review's
-  labeled, non-authoritative, reconciled image numbers; the UX "jaminan/
-  pasti" rule now bars only affirmative/promotional use, not the mandatory
-  negative disclosures; `quality_reasons` is "Quality Notes," distinct from
-  actual risk-scenario "Invalidation Conditions." See
+  migration. Hardened and accepted per external review: client-supplied
+  JSON can never become authoritative (A1 Explanation consumes a
+  server-owned `AnalysisContext`, no public `/explanations` endpoint in
+  A1); the system Risk Scenario requires an explicit authoritative
+  reference entry passed to `risk-v0.1` — never a silent
+  candle-close/next-bar-open/AI/client-price substitution — and is
+  optional/statused (`UNAVAILABLE_NO_REFERENCE_ENTRY`) without blocking
+  Technical Analysis; A1's strict numeric grounding is kept separate from
+  A2 Chart Review's labeled, non-authoritative, reconciled image numbers;
+  the UX "jaminan/pasti" rule bars only affirmative/promotional use, not
+  the mandatory negative disclosures; `quality_reasons` is "Quality Notes,"
+  distinct from actual risk-scenario "Invalidation Conditions." See
   `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`, `docs/PRODUCT_ARCHITECTURE.md`,
   `docs/AI_EXPLANATION_CONTRACT.md`, `docs/PRODUCT_UX_CONTENT_GUIDE.md`.
-- A1 (Structured AI Explanation, was Phase 9) — **LOCKED pending external
-  review of A0**.
+- **A1 — Structured AI Explanation (was Phase 9) — ACTIVE.**
+  - **A1A — Structured AI Explanation Core — REVIEW_PENDING.** Provider-neutral
+    explanation domain/service: `services/engine/app/explanations/` builds a
+    server-owned `AnalysisContext` (never client-authored), an explicit
+    deterministic fact catalog, a deterministic `ExplanationProviderRequest`,
+    a strict `extra=forbid` raw output schema, fact-reference + numeric
+    grounding checks (identifier false-positives like `EMA20`/`M15`/
+    `risk-v0.1` excluded; unsupported percent conversion rejected), a
+    deterministic unsupported-claim policy, and a bounded timeout/retry
+    (`MAX_ATTEMPTS=2`, `TIMEOUT_SECONDS=10.0`) service producing
+    `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
+    `GROUNDING_FAILURE`/`PROVIDER_ERROR`. No external LLM/vision provider
+    integrated or called; no public endpoint; no research import (guarded by
+    a structural test); no DB migration; no frontend. 65 new tests, fully
+    offline. See `docs/A1_STRUCTURED_AI_EXPLANATION.md`.
+  - **A1B — Concrete provider adapter — LOCKED pending external review of
+    A1A.**
 - A2 (Chart Review / Vision, was Phase 10) — **LOCKED / FUTURE**.
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.

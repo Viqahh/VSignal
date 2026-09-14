@@ -1,0 +1,47 @@
+"""Deterministic unsupported-claim policy: affirmative predictive/profit
+claims are rejected; negative safety wording is not."""
+
+from __future__ import annotations
+
+from app.explanations.claims import find_unsupported_claim, validate_claims
+from app.explanations.models import ProviderExplanationOutput
+
+from .conftest import valid_output_payload
+
+
+def _output(**overrides) -> ProviderExplanationOutput:
+    payload = valid_output_payload(("technical.bias",))
+    payload.update(overrides)
+    return ProviderExplanationOutput.model_validate(payload)
+
+
+def test_guaranteed_profit_claim_detected():
+    assert find_unsupported_claim("This setup is a guaranteed profit.") is not None
+
+
+def test_pasti_naik_claim_detected():
+    assert find_unsupported_claim("Harga pasti naik besok.") is not None
+
+
+def test_win_probability_claim_detected():
+    assert find_unsupported_claim("The win probability here is high.") is not None
+
+
+def test_knows_future_price_claim_detected():
+    assert find_unsupported_claim("The AI knows the future price of this asset.") is not None
+
+
+def test_negative_safety_wording_not_rejected():
+    assert find_unsupported_claim("This is not a guarantee of profit.") is None
+    assert find_unsupported_claim("Ini bukan jaminan hasil atau probabilitas keuntungan.") is None
+    assert find_unsupported_claim("There is no certainty about future outcomes here.") is None
+
+
+def test_validate_claims_over_full_output_available():
+    output = _output()
+    assert validate_claims(output) is None
+
+
+def test_validate_claims_over_full_output_rejects_hit_in_any_section():
+    output = _output(risk_invalidation="A guaranteed profit is expected if the stop holds.")
+    assert validate_claims(output) is not None

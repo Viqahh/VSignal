@@ -45,8 +45,10 @@ Status legend:
 | Track | Objective | Major deliverables | Status |
 |---|---|---|---|
 | Research Decision Checkpoint | Decide the next direction after R2B's negative result | `docs/RESEARCH_DECISION_CHECKPOINT.md`: synthesizes Phase 8/R1/12A/12R/R2A/R2B into a decision matrix. **Primary: Option A** — pivot toward AI-assisted decision support. **Secondary: Option C** — pause predictive research. **Option B** — a genuinely new, preregistered, externally reviewed predictive hypothesis only. No model trained; no evidence/production code modified. | DONE / ACCEPTED (externally accepted) |
-| A0 — Decision-Support Product Specification | Reposition VSignal as an AI-assisted decision-support product | `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`, `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`, `docs/PRODUCT_UX_CONTENT_GUIDE.md` (`decision-support-v0.1`): product positioning, five-layer information model, terminology (`Technical Bias` not "signal"/"prediction"; `Signal Strength` never "confidence"), 7 product modules, user workflow, old-concept migration table (Analisa Sendiri/Chart/Signal Harian/Riwayat), Chart Review reconciliation contract, structured AI Explanation contract with numeric immutability + graceful fallback, provider abstraction (no provider implemented), API boundary proposal (no endpoint implemented), Indonesian disclosure copy, allowed product KPIs, and the A0–A7 roadmap with old-phase mapping. Documentation only — no frontend, LLM integration, or DB migration. | REVIEW_PENDING |
-| A1 — Structured AI Explanation | Optional AI explanation layer over structured backend facts (was Phase 9) | Not yet implemented — contract specified in `docs/AI_EXPLANATION_CONTRACT.md` | LOCKED pending external review of A0 |
+| A0 — Decision-Support Product Specification | Reposition VSignal as an AI-assisted decision-support product | `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`, `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`, `docs/PRODUCT_UX_CONTENT_GUIDE.md` (`decision-support-v0.1`): product positioning, five-layer information model, terminology (`Technical Bias` not "signal"/"prediction"; `Signal Strength` never "confidence"), 7 product modules, user workflow, old-concept migration table (Analisa Sendiri/Chart/Signal Harian/Riwayat), Chart Review reconciliation contract, structured AI Explanation contract with numeric immutability + graceful fallback, provider abstraction (no provider implemented), API boundary proposal (no endpoint implemented), Indonesian disclosure copy, allowed product KPIs, and the A0–A7 roadmap with old-phase mapping. Hardened after external review (client-input trust boundary, explicit risk-entry sourcing, split A1/A2 numeric grounding, UX copy consistency). Documentation only — no frontend, LLM integration, or DB migration. | DONE / ACCEPTED |
+| A1 — Structured AI Explanation | Optional AI explanation layer over structured backend facts (was Phase 9) | See A1A/A1B decomposition below | ACTIVE |
+| A1A — Structured AI Explanation Core | Provider-neutral explanation domain/service | `services/engine/app/explanations/`: server-owned `AnalysisContext` (never client-authored), explicit deterministic fact catalog, deterministic `ExplanationProviderRequest`, strict `extra=forbid` output schema, fact-reference + numeric grounding (identifier false-positives excluded, unsupported percent conversion rejected), deterministic unsupported-claim policy, bounded timeout/retry (`MAX_ATTEMPTS=2`, `TIMEOUT_SECONDS=10.0`) producing `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/`GROUNDING_FAILURE`/`PROVIDER_ERROR`. No external provider integrated, no public endpoint, no research import, no DB migration. 65 offline tests. Pointer: `docs/A1_STRUCTURED_AI_EXPLANATION.md` | REVIEW_PENDING |
+| A1B — Concrete Provider Adapter | A real `ExplanationProvider` implementation (Gemini/OpenAI/other) | Not yet implemented — provider selection deferred | LOCKED pending external review of A1A |
 | A2 — Chart Review / Vision | Chart screenshot interpretation + reconciliation (was Phase 10) | Not yet implemented — contract specified in `docs/AI_EXPLANATION_CONTRACT.md` / `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7 | LOCKED / FUTURE |
 | A3 — Decision-Support API Orchestration | Compose Market Overview + Technical Analysis + Risk Scenario + AI layers into product endpoints | Not yet implemented — endpoint shapes proposed in `docs/PRODUCT_ARCHITECTURE.md` §7 | LOCKED / FUTURE |
 | A4 — Product Frontend | Full decision-support workflow UI (was Phase 15) | Not yet implemented | LOCKED / FUTURE |
@@ -148,15 +150,22 @@ Status legend:
   Option C (pause predictive research); Option B only under a genuinely
   new, preregistered, externally reviewed hypothesis. See
   [`docs/RESEARCH_DECISION_CHECKPOINT.md`](RESEARCH_DECISION_CHECKPOINT.md).
-- A0 — **REVIEW_PENDING** — decision-support product specification
+- A0 — **DONE / ACCEPTED** — decision-support product specification
   (`decision-support-v0.1`): product positioning, terminology, module
   specs, workflow, AI Explanation/Chart Review contracts, provider
   abstraction, API boundary proposal, disclosure copy, allowed KPIs, and
-  the A0–A7 roadmap. Documentation only — no frontend, no LLM provider
-  integration, no DB migration. See
+  the A0–A7 roadmap. Hardened and accepted after external review
+  (client-input trust boundary, explicit risk-entry sourcing, split
+  numeric grounding, UX copy consistency). Documentation only — no
+  frontend, no LLM provider integration, no DB migration. See
   [`docs/PRODUCT_DECISION_SUPPORT_SPEC.md`](PRODUCT_DECISION_SUPPORT_SPEC.md).
-- A1 (Structured AI Explanation, was Phase 9) — **LOCKED pending external
-  review of A0**.
+- A1 (Structured AI Explanation, was Phase 9) — **ACTIVE.**
+  - A1A (Structured AI Explanation Core) — **REVIEW_PENDING** — provider-neutral
+    explanation domain/service (`services/engine/app/explanations/`); no
+    external provider, no public endpoint. See
+    [`docs/A1_STRUCTURED_AI_EXPLANATION.md`](A1_STRUCTURED_AI_EXPLANATION.md).
+  - A1B (concrete provider adapter) — **LOCKED pending external review of
+    A1A**.
 - A2 (Chart Review / Vision, was Phase 10) — **LOCKED / FUTURE**.
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.

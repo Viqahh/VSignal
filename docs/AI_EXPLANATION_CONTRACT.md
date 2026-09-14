@@ -1,10 +1,15 @@
 # VSignal AI Explanation & Chart Review Contract (Track A0)
 
-**Status: A0 — REVIEW_PENDING.** This is a structured-contract proposal
-only. No LLM/vision provider is called, integrated, or configured to
-produce this document; no `ExplanationProvider`/`ChartVisionProvider`
-implementation exists yet. This contract governs the future A1 (Structured
-AI Explanation) and A2 (Chart Review / Vision) product tracks.
+**Status: A0 — DONE / ACCEPTED.** This document remains the frozen A1/A2
+contract proposal. The A1 explanation half (§1–3, §5–8) is now implemented
+as the provider-neutral **A1A — Structured AI Explanation Core**
+(`services/engine/app/explanations/`, **REVIEW_PENDING**) — see
+[`docs/A1_STRUCTURED_AI_EXPLANATION.md`](A1_STRUCTURED_AI_EXPLANATION.md)
+for the concrete implementation detail. No LLM/vision provider is called,
+integrated, or configured — A1A defines the `ExplanationProvider`
+`Protocol` with no concrete implementation; a real adapter is a separately
+reviewed **A1B** slice. The A2 (Chart Review / Vision) half of this
+contract (§4) remains a proposal only — not implemented in A1A.
 
 ---
 
