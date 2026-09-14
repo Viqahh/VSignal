@@ -1,0 +1,201 @@
+# Option A / A1B Review Checklist — Gemini Explanation Provider Adapter (`gemini-interactions-v0.1`)
+
+Starting reviewed HEAD: `6bb17ca6b6ef9abbbee3c1e13f5c04f82595492d` (A1A
+externally accepted after the D70 hardening pass).
+
+## Scope discipline
+- [ ] No public explanation API route added (`POST /api/v1/explanations` or
+      otherwise); `app/main.py` router registration untouched.
+- [ ] No A2 (Chart Review / Vision) started.
+- [ ] No frontend implementation.
+- [ ] No authentication (users/sessions/JWT/OAuth/login pages/tenant
+      tables).
+- [ ] No DB migration.
+- [ ] No change to Phase 2–7 frozen engine logic
+      (`market_data`/`features`/`signals`/`risk`/`persistence`/`backtest`/
+      `api`), `app/main.py`, or `app/config.py`.
+- [ ] No accepted research evidence modified; no historical guard baseline
+      SHA moved.
+- [ ] No 2025 predictive-model performance accessed; no 2026 access.
+
+## Provider choice
+- [ ] Provider frozen as Google Gemini API; SDK `google-genai==2.23.0`;
+      Interactions API (`client.aio.interactions.create`, not legacy
+      `generateContent`); model `gemini-3.8-flash`.
+- [ ] `GEMINI_PROVIDER_VERSION`/`GEMINI_MODEL`/`GEMINI_THINKING_LEVEL`/
+      `GEMINI_STORE_INTERACTION`/`GEMINI_SDK_RETRY_ATTEMPTS`/
+      `GEMINI_MAX_OUTPUT_TOKENS` frozen constants present and correct.
+- [ ] Pinned SDK version's actual wheel was inspected directly (not
+      assumed) to ground the adapter design in the real API surface.
+
+## Dependency
+- [ ] `google-genai==2.23.0` added to `pyproject.toml` dependencies (not
+      optional-dependencies).
+- [ ] No `google-generativeai`/`openai`/`anthropic` added; no agent
+      framework (LangChain/LlamaIndex) added.
+
+## Package layout
+- [ ] Gemini-specific code confined to `gemini.py`/`gemini_config.py`/
+      `gemini_prompt.py` under `services/engine/app/explanations/`.
+- [ ] No Gemini SDK type appears in `context.py`/`facts.py`/`models.py`/
+      `grounding.py`/`claims.py`/`service.py`/`provider.py` — those files
+      are unmodified by this task.
+
+## Configuration and secrets
+- [ ] `GEMINI_API_KEY` resolved via `pydantic.SecretStr`
+      (`GeminiSettings`), never hardcoded, never committed.
+- [ ] Secret never exposed by `repr()`/`str()` of the settings object or the
+      `SecretStr` itself.
+- [ ] Secret never appears in `ProviderError.message`/`failure_detail`, in
+      logs, or in the request payload sent to Gemini.
+- [ ] No API key appears in any test — offline tests use explicit
+      placeholder strings with `_env_file=None`, never a real credential.
+- [ ] `build_gemini_provider()` returns `None` (not a crash) when no key is
+      configured — compatible with `ExplanationService(None) ->
+      UNAVAILABLE`.
+- [ ] Application startup does not crash merely because Gemini is
+      unavailable.
+
+## Privacy — stateless contract
+- [ ] Every production call sets `store=False`.
+- [ ] `previous_interaction_id` is never sent.
+- [ ] `background=True` is never sent.
+- [ ] No Gemini interaction state is persisted by A1B.
+
+## No external grounding/tools
+- [ ] No `tools` parameter is ever set (no Google Search, URL Context, Code
+      Execution, File Search, Maps, function calling, Computer Use).
+- [ ] The only information sent to Gemini is the eight already-approved
+      `ExplanationProviderRequest` fields — no research metric, no
+      product/user data outside that request.
+
+## Deterministic provider input
+- [ ] `build_gemini_input()` serializes only the approved request fields,
+      with sorted keys and stable compact separators (UTF-8), deterministic
+      across repeated calls for the same request.
+- [ ] No internal Python object repr sent.
+
+## System instruction
+- [ ] Static, versioned, contains no secret or user identifier.
+- [ ] Reinforces (does not replace) A1A's mechanical validation — explicit
+      no-prediction/no-profitability/no-confidence/no-invented-numbers/
+      no-outside-knowledge/fact-ref-required/contradiction-required/
+      no-invented-risk-levels constraints present.
+
+## Structured output
+- [ ] `response_format = {"type": "text", "mime_type": "application/json",
+      "schema": ProviderExplanationOutput.model_json_schema()}` sent
+      exactly.
+- [ ] Adapter extracts `interaction.output_text` and JSON-decodes it into
+      the raw dict handed to `ProviderResponse.output`.
+- [ ] A1A's full schema/grounding/claims validation still runs afterward —
+      the adapter never bypasses it.
+
+## Generation configuration
+- [ ] `model="gemini-3.8-flash"`, `generation_config.thinking_level="low"`,
+      `generation_config.max_output_tokens=4096`, `store=False`,
+      `stream=False` sent exactly.
+- [ ] No thought summaries requested; no thought content exposed; no
+      background generation.
+
+## SDK retries disabled — A1A remains sole retry owner
+- [ ] Client constructed with
+      `http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1))`.
+- [ ] Constructed client's resolved `http_options.retry_options.attempts ==
+      1` verified directly in a test.
+- [ ] The adapter calls `interactions.create()` exactly once per
+      `generate()` call regardless of failure — verified directly in a
+      test.
+- [ ] A1A's frozen `MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=10.0` unchanged by
+      this task.
+
+## Error mapping
+- [ ] Mapping is by HTTP status code
+      (`google.genai._gaos.errors.GenAiError.status_code`), not message
+      substring matching.
+- [ ] 400/401/403/404 -> non-retryable `ProviderError`.
+- [ ] 408/429/5xx -> retryable `ProviderError`.
+- [ ] `httpx.TimeoutException`/`httpx.TransportError` -> retryable
+      `ProviderError`.
+- [ ] An unexpected ordinary exception beyond this mapping relies on A1A's
+      existing D70 safety boundary (no adapter-level catch-all needed or
+      added); `BaseException` never caught.
+
+## Error-message sanitization
+- [ ] `ProviderError.message` is a stable, sanitized string in every
+      status-mapped case.
+- [ ] A response body containing a fake secret/marker text is proven, in a
+      test, to never appear in the resulting error message.
+
+## Provider metadata
+- [ ] `ProviderResponse.provider == "GEMINI"` always (never Gemini-
+      generated).
+- [ ] `ProviderResponse.model` is the actual SDK-reported model identifier,
+      falling back to the configured constant.
+- [ ] `token_usage` mapped from `interaction.usage.total_tokens` when
+      present, else `None` — never invented.
+
+## Interaction completion checks
+- [ ] Success requires `interaction.status == "completed"` and non-empty
+      `output_text`.
+- [ ] Any other status, missing output, or malformed JSON maps to a
+      sanitized non-retryable `ProviderError` — never returned as a
+      partial/truncated `AVAILABLE` result.
+
+## Client lifecycle
+- [ ] One `AsyncClient` reference reused across all `generate()` calls — no
+      new HTTP client constructed per call.
+- [ ] `provider.aclose()` closes the underlying client explicitly.
+
+## Concurrency
+- [ ] No mutable per-request shared state on `GeminiExplanationProvider`.
+- [ ] A concurrency test proves concurrent `generate()` calls do not
+      overwrite each other's request payload, model metadata, token
+      accounting, or output.
+
+## Offline tests
+- [ ] `tests/explanations/test_gemini_config.py`,
+      `test_gemini_prompt.py`, `test_gemini_provider.py`,
+      `gemini_fakes.py` cover every item in the A1B prompt §18 checklist.
+- [ ] No `GEMINI_API_KEY` and no real network call anywhere in the offline
+      suite.
+- [ ] All prior A1A tests (96) retained and passing unchanged; suite grew
+      to 139 tests (+43).
+- [ ] Full engine suite passes: 1244 passed, 89 skipped (was 1201 before
+      this task).
+- [ ] `./.venv/bin/ruff check .` clean.
+
+## Live smoke (manual, gated only)
+- [ ] `scripts/smoke_gemini_explanation.py` lives outside `testpaths`, not
+      collected by pytest, never run in normal CI.
+- [ ] Requires a real `GEMINI_API_KEY`; uses a synthetic/trusted
+      `AnalysisContext` only; no live Binance call.
+- [ ] If no key is available: does not fabricate one, does not fail normal
+      CI, reports `LIVE_SMOKE = NOT_RUN_NO_KEY`.
+- [ ] If a key is available: confirms `AVAILABLE`/`GEMINI`/
+      `gemini-3.8-flash`, prints no secret/full payload, reports only
+      operational metadata (model/status/latency/token usage) plus a short
+      safe preview.
+
+## Documentation
+- [ ] `docs/A1B_GEMINI_PROVIDER.md` created, documenting provider/version/
+      model, SDK/API, stateless contract, structured output, thinking
+      level, retry ownership, error mapping, secret handling, client
+      lifecycle, offline test strategy, live smoke procedure, and A1B
+      limitations.
+- [ ] `CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md`,
+      `docs/DECISIONS.md` (new D71), `docs/TESTING_STRATEGY.md`,
+      `docs/A1_STRUCTURED_AI_EXPLANATION.md`,
+      `reviews/OPTION_A_A1A_REVIEW_CHECKLIST.md` updated to mark A1A =
+      `DONE / ACCEPTED`, A1B = `REVIEW_PENDING`, A2 = `LOCKED pending A1
+      completion/review`.
+- [ ] Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+      ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+      RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+      `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+
+## Git
+- [ ] Separate commit, preferred message `feat: integrate Gemini
+      explanation provider`.
+- [ ] Pushed to `origin/main`, no amend, no force push.
+- [ ] CI verified green.

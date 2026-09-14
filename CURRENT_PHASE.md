@@ -1,14 +1,13 @@
 # Current Phase
 
-**A1A — Structured AI Explanation Core: REVIEW_PENDING**
-(provider-neutral explanation domain/service over a server-owned
-`AnalysisContext`; no external LLM/vision provider integrated, no public
-endpoint). **A0 — Decision-Support Product Specification
-(`decision-support-v0.1`) is DONE / ACCEPTED**, externally reviewed
-including the contract-hardening pass (client-input trust boundary,
-risk-entry sourcing, split numeric grounding, UX copy consistency). **A1 is
-ACTIVE. A1B is LOCKED pending external review of A1A. A2+ are LOCKED /
-FUTURE.**
+**A1B — Gemini Explanation Provider Adapter: REVIEW_PENDING**
+(Google Gemini `gemini-3.8-flash` via `google-genai==2.23.0`'s Interactions
+API, integrated behind the accepted, unchanged A1A provider-neutral core;
+no public endpoint, no frontend, no auth). **A0 — Decision-Support Product
+Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, and **A1A —
+Structured AI Explanation Core is DONE / ACCEPTED** (including the D70
+external-review hardening pass). **A1 is ACTIVE. A2 is LOCKED pending A1
+completion/review.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -38,13 +37,18 @@ Primary prompts:
 - `prompts/OPTION_A_PRODUCT_PIVOT_A0_PROMPT.md`
 - `prompts/OPTION_A_A0_CONTRACT_HARDENING_PROMPT.md`
 - `prompts/OPTION_A_A1A_STRUCTURED_EXPLANATION_CORE_PROMPT.md`
+- `prompts/OPTION_A_A1A_EXTERNAL_REVIEW_HARDENING_PROMPT.md`
+- `prompts/HISTORICAL_GUARD_SCOPE_ADAPTATION_PROMPT.md`
+- `prompts/OPTION_A_A1B_GEMINI_PROVIDER_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
 `docs/PRODUCT_UX_CONTENT_GUIDE.md` (A0, `DONE / ACCEPTED`);
 `docs/A1_STRUCTURED_AI_EXPLANATION.md` +
-`services/engine/app/explanations/` (A1A, `REVIEW_PENDING`); decision
-basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
+`services/engine/app/explanations/` core (A1A, `DONE / ACCEPTED`);
+`docs/A1B_GEMINI_PROVIDER.md` +
+`services/engine/app/explanations/gemini*.py` (A1B, `REVIEW_PENDING`);
+decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
@@ -123,7 +127,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`, `docs/PRODUCT_ARCHITECTURE.md`,
   `docs/AI_EXPLANATION_CONTRACT.md`, `docs/PRODUCT_UX_CONTENT_GUIDE.md`.
 - **A1 — Structured AI Explanation (was Phase 9) — ACTIVE.**
-  - **A1A — Structured AI Explanation Core — REVIEW_PENDING.** Provider-neutral
+  - **A1A — Structured AI Explanation Core — DONE / ACCEPTED.** Provider-neutral
     explanation domain/service: `services/engine/app/explanations/` builds a
     server-owned `AnalysisContext` (never client-authored), an explicit
     deterministic fact catalog, a deterministic `ExplanationProviderRequest`,
@@ -133,35 +137,46 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     deterministic unsupported-claim policy, and a bounded timeout/retry
     (`MAX_ATTEMPTS=2`, `TIMEOUT_SECONDS=10.0`) service producing
     `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
-    `GROUNDING_FAILURE`/`PROVIDER_ERROR`. No external LLM/vision provider
-    integrated or called; no public endpoint; no research import (guarded by
-    a structural test); no DB migration; no frontend. See
-    `docs/A1_STRUCTURED_AI_EXPLANATION.md`. **Compatibility fix (D69):** six
-    pre-existing Phase 8/R1/11/12A/12R/R2A/R2B "production unchanged since
-    my baseline" guards diffed the whole `services/engine/app` tree and so
-    incorrectly treated `app/explanations/`'s mere existence as a
+    `GROUNDING_FAILURE`/`PROVIDER_ERROR`. No public endpoint; no research
+    import (guarded by a structural test); no DB migration; no frontend.
+    See `docs/A1_STRUCTURED_AI_EXPLANATION.md`. **Compatibility fix (D69):**
+    six pre-existing Phase 8/R1/11/12A/12R/R2A/R2B "production unchanged
+    since my baseline" guards diffed the whole `services/engine/app` tree
+    and so incorrectly treated `app/explanations/`'s mere existence as a
     leakage-critical violation; narrowed to an explicit frozen legacy-path
     allowlist (verified byte-identical across all six historical
     baselines), protecting the actual frozen engines while no longer
     blocking new, separately reviewed product-track packages. No baseline
-    SHA moved; no research evidence touched; A1A code unchanged. **External
-    review hardening (D70):** exact UTC enforcement
-    (`utcoffset() == timedelta(0)`, not merely timezone-aware) on every
-    context/provenance timestamp; risk alignment now also validates
-    `candidate_direction`/`risk_version` even when `entry is None`; every
-    evidence statement requires >=1 fact reference and
-    `contradicting_evidence` requires >=1 item; `ExplanationProvenance`
-    preserves the authoritative `market_data_provider`; an unexpected
-    ordinary provider exception safely becomes `PROVIDER_ERROR`; retry
-    configuration is fail-fast validated (`timeout_seconds > 0`,
-    `max_attempts >= 1`); numeric grounding now covers scientific notation;
-    the unsupported-claim checker is negation-aware (a denial like "not
-    guaranteed profit" is no longer misflagged). 96 tests total, fully
-    offline (was 65; +31 hardening tests). No provider integrated; no A1B
-    started.
-  - **A1B — Concrete provider adapter — LOCKED pending external review of
-    A1A.**
-- A2 (Chart Review / Vision, was Phase 10) — **LOCKED / FUTURE**.
+    SHA moved; no research evidence touched. **External review hardening
+    (D70):** exact UTC enforcement (`utcoffset() == timedelta(0)`, not
+    merely timezone-aware) on every context/provenance timestamp; risk
+    alignment now also validates `candidate_direction`/`risk_version` even
+    when `entry is None`; every evidence statement requires >=1 fact
+    reference and `contradicting_evidence` requires >=1 item;
+    `ExplanationProvenance` preserves the authoritative
+    `market_data_provider`; an unexpected ordinary provider exception
+    safely becomes `PROVIDER_ERROR`; retry configuration is fail-fast
+    validated (`timeout_seconds > 0`, `max_attempts >= 1`); numeric
+    grounding now covers scientific notation; the unsupported-claim checker
+    is negation-aware. 96 core tests, fully offline. **Externally accepted.**
+  - **A1B — Gemini Explanation Provider Adapter — REVIEW_PENDING.** Concrete
+    `ExplanationProvider` for Google Gemini
+    (`gemini-3.8-flash`/`google-genai==2.23.0`/Interactions API,
+    `client.aio.interactions.create`) behind the unchanged A1A core:
+    `services/engine/app/explanations/gemini.py`/`gemini_config.py`/
+    `gemini_prompt.py`. Every call stateless (`store=false`), no
+    tools/grounding, native structured JSON output via
+    `ProviderExplanationOutput.model_json_schema()`, SDK retries disabled
+    (`HttpRetryOptions(attempts=1)`) so A1A remains the sole retry owner,
+    sanitized status-mapped error handling (408/429/5xx retryable;
+    400/401/403/404 non-retryable), `GEMINI_API_KEY` via `SecretStr` (never
+    logged/exposed). 43 new tests (139 total), fully offline via a fake
+    Gemini client — no key, no network call in CI. A gated
+    `scripts/smoke_gemini_explanation.py` reported
+    `LIVE_SMOKE = NOT_RUN_NO_KEY` (no key available in this environment; not
+    fabricated). No public endpoint; no frontend; no DB migration; no auth.
+    See `docs/A1B_GEMINI_PROVIDER.md`.
+- A2 (Chart Review / Vision, was Phase 10) — **LOCKED pending A1 completion/review.**
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
 - A5 (History / Journal) — **LOCKED / FUTURE**.

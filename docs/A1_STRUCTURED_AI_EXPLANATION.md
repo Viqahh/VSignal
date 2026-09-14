@@ -1,17 +1,18 @@
 # A1 Structured AI Explanation — A1A Core (`ai-explanation-v0.1`)
 
-**Status: A1A — REVIEW_PENDING.** A1A implements the provider-neutral
-explanation domain/service that makes the accepted A0 guarantees executable.
-No external LLM/vision provider is integrated or called — a concrete adapter
-is a separately reviewed **A1B** slice. No public HTTP endpoint exists yet;
-A1A is an internal service package.
+**Status: A1A — DONE / ACCEPTED.** A1A implements the provider-neutral
+explanation domain/service that makes the accepted A0 guarantees executable,
+including the D70 external-review hardening pass. A concrete Gemini provider
+now integrates behind this unchanged core as **A1B** — see
+[`docs/A1B_GEMINI_PROVIDER.md`](A1B_GEMINI_PROVIDER.md). No public HTTP
+endpoint exists yet; both A1A and A1B remain internal service packages.
 
 ```text
 A0  = DONE / ACCEPTED   (decision-support-v0.1)
 A1  = ACTIVE
-A1A = REVIEW_PENDING    (this document)
-A1B = LOCKED pending external review of A1A
-A2+ = LOCKED / FUTURE
+A1A = DONE / ACCEPTED   (this document)
+A1B = REVIEW_PENDING    (docs/A1B_GEMINI_PROVIDER.md)
+A2  = LOCKED pending A1 completion/review
 ```
 
 ## Frozen versions
@@ -43,8 +44,10 @@ services/engine/app/explanations/
   service.py     # ExplanationService — orchestration, retry/timeout
 ```
 
-Tests: `services/engine/tests/explanations/` (96 tests, fully offline —
-every provider is a deterministic fake; no network call anywhere).
+Tests: `services/engine/tests/explanations/` (96 A1A-core tests, fully
+offline — every provider is a deterministic fake; no network call
+anywhere; 43 further A1B Gemini-adapter tests are documented in
+`docs/A1B_GEMINI_PROVIDER.md`).
 
 **Hardened after external review** (UTC correctness, risk alignment,
 evidence grounding, deterministic provenance, provider-failure safety —
@@ -294,17 +297,15 @@ provider. No module under `app/explanations/` imports from
 `r2_model`), enforced by a structural test
 (`tests/explanations/test_boundaries.py`).
 
-## Deferred to A1B
+## A1B — concrete Gemini provider (implemented, `REVIEW_PENDING`)
 
-- Selecting and implementing a concrete `ExplanationProvider` (Gemini,
-  OpenAI, or another candidate).
-- Provider credentials/configuration.
-- The external HTTP/SDK adapter itself.
-- A real provider smoke test (network-dependent, out of scope for A1A's
-  fully-offline test suite).
-
-A1B requires its own separate external review before any of the above is
-implemented — A1A does not pre-select a provider.
+A1B implements the first concrete `ExplanationProvider` — Google Gemini via
+`google-genai`'s Interactions API — behind this unchanged A1A core. See
+[`docs/A1B_GEMINI_PROVIDER.md`](A1B_GEMINI_PROVIDER.md) for the full detail
+(provider/model, stateless `store=false` contract, structured output, retry
+ownership, error mapping, secret handling, client lifecycle, offline test
+strategy, and the gated live-smoke procedure). A1B awaits its own external
+review before acceptance; the public HTTP endpoint remains deferred to A3.
 
 ## Research boundaries (unchanged)
 

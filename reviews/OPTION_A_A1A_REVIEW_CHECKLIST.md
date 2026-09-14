@@ -1,5 +1,10 @@
 # Option A / A1A Review Checklist — Structured AI Explanation Core (`ai-explanation-v0.1`)
 
+**Status: A1A = DONE / ACCEPTED** (externally accepted, including the D70
+hardening pass in this checklist's last section). A1B (Gemini provider
+adapter) is now implemented behind this unchanged core — see
+`reviews/OPTION_A_A1B_REVIEW_CHECKLIST.md`.
+
 Starting reviewed HEAD: `963bd34e28f1f78a6c28704c618188045980216a` (A0
 externally accepted after contract hardening).
 

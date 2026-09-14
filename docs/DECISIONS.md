@@ -2001,3 +2001,111 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D71 — A1A accepted; A1B Gemini provider adapter implemented (`gemini-interactions-v0.1`)
+
+- **Decision:** with A1A externally accepted after the D70 hardening pass,
+  implement **A1B — Gemini Explanation Provider Adapter**: the first
+  concrete `ExplanationProvider` behind the unchanged, accepted A1A
+  provider-neutral core. Freezes the provider choice as **Google Gemini
+  API**, SDK `google-genai==2.23.0`, the **Interactions API**
+  (`client.aio.interactions.create`, not the legacy `generateContent`
+  path), model `gemini-3.8-flash`. New versions:
+  `GEMINI_PROVIDER_VERSION = "gemini-interactions-v0.1"`,
+  `GEMINI_MODEL = "gemini-3.8-flash"`, `GEMINI_THINKING_LEVEL = "low"`,
+  `GEMINI_STORE_INTERACTION = false`, `GEMINI_SDK_RETRY_ATTEMPTS = 1`,
+  `GEMINI_MAX_OUTPUT_TOKENS = 4096`. Before writing any adapter code, the
+  pinned SDK version was downloaded and its actual wheel inspected
+  directly (not assumed from training knowledge, since this SDK release
+  postdates the assistant's knowledge cutoff) — confirming a genuine
+  `interactions` resource, `gemini-3.8-flash` as a real `Model` literal,
+  and `HttpRetryOptions(attempts=1)` as the real SDK-retry-disable
+  mechanism (`"if 0 or 1, it means no retries"`), all verified by
+  constructing real (offline, no-network) SDK objects in a Python REPL
+  before design.
+  New files: `services/engine/app/explanations/gemini_config.py` (frozen
+  constants; `GeminiSettings` resolves `GEMINI_API_KEY` as a
+  `pydantic.SecretStr`, masked by construction, never relied on ambiguous
+  SDK environment auto-detection), `gemini_prompt.py`
+  (`GEMINI_SYSTEM_INSTRUCTION` — reinforces but never replaces A1A's
+  mechanical validation; `build_gemini_input()` — canonical sorted-key,
+  compact-separator JSON serialization of only the eight already-approved
+  `ExplanationProviderRequest` fields), and `gemini.py`
+  (`GeminiExplanationProvider` implementing the `ExplanationProvider`
+  protocol; `build_gemini_provider()` factory returning `None` when
+  unconfigured, compatible with A1A's existing
+  `ExplanationService(None) -> UNAVAILABLE` path). Every call sets
+  `store=false` (never `previous_interaction_id`/`background=true`); no
+  Gemini tool is ever enabled (no Search/URL Context/Code Execution/File
+  Search/Maps/function calling/Computer Use) — VSignal's own backend
+  market data remains the sole authoritative source; uses Gemini's native
+  structured-JSON output (`response_format` with
+  `ProviderExplanationOutput.model_json_schema()`), with A1A's full schema/
+  grounding/claims validation still running on the result afterward — the
+  adapter never bypasses it. SDK-level HTTP retries are disabled at client
+  construction (`http_options=types.HttpOptions(retry_options=types.
+  HttpRetryOptions(attempts=1))`) so A1A's frozen `MAX_ATTEMPTS=2`/
+  `TIMEOUT_SECONDS=10.0` remain the single retry policy — the default SDK
+  behavior (up to 5 total attempts on 408/409/429/5xx) would otherwise
+  silently multiply A1A's own retries. Gemini failures are mapped to A1A's
+  `ProviderError(message, retryable=...)` by HTTP status
+  (`google.genai._gaos.errors.GenAiError.status_code`): 408/429/5xx
+  retryable; 400/401/403/404 non-retryable; `httpx.TimeoutException`/
+  `httpx.TransportError` retryable. Every `ProviderError.message` is a
+  stable, sanitized string (e.g. `"gemini rate limited (429)"`) — never
+  the raw response body, headers, request payload, API key, or full
+  exception repr. An unexpected ordinary exception beyond this mapping is
+  already caught by A1A's D70 safety boundary. `GeminiExplanationProvider`
+  owns one reused `AsyncClient` reference (`client.aio`) with an explicit
+  `aclose()`; holds no mutable per-request state, so concurrent
+  `generate()` calls cannot cross-contaminate request payload, model
+  metadata, token accounting, or output.
+- **Live smoke:** `scripts/smoke_gemini_explanation.py` — a manual, opt-in
+  script outside `testpaths=["tests"]`, never collected by pytest or run
+  in normal CI. Requires a real `GEMINI_API_KEY`; builds a synthetic,
+  trusted `AnalysisContext` (no live Binance call); confirms
+  `ExplanationStatus.AVAILABLE`, `provider == "GEMINI"`,
+  `model == "gemini-3.8-flash"`; prints no secret and no full request
+  payload. No `GEMINI_API_KEY` was available in this session — the script
+  was run once and correctly reported `LIVE_SMOKE = NOT_RUN_NO_KEY` (exit
+  code 0); no key was fabricated, and normal CI was not affected.
+- **Tests:** `services/engine/tests/explanations/` grew from 96 to 139
+  tests — 43 new (`test_gemini_config.py`, `test_gemini_prompt.py`,
+  `test_gemini_provider.py`, `gemini_fakes.py`), all fully offline via a
+  `FakeGeminiClient`/`FakeInteractionsResource` dependency-injection double
+  (including a real, offline-constructible
+  `google.genai._gaos.errors.GenAiError` built from a locally-constructed
+  `httpx.Response` — no network call) — no `GEMINI_API_KEY` and no real
+  SDK network call anywhere in the test suite. Full engine suite: 1244
+  passed, 89 skipped (was 1201 passed before this task); the `google-genai`
+  install's `websockets` downgrade (17.1 → 16.1.1) did not break any
+  existing test. Ruff clean.
+- **Scope:** `services/engine/app/explanations/`
+  (`gemini.py`/`gemini_config.py`/`gemini_prompt.py`, new),
+  `services/engine/tests/explanations/` (4 new files),
+  `services/engine/scripts/smoke_gemini_explanation.py` (new),
+  `services/engine/pyproject.toml` (added `"google-genai==2.23.0"` as a
+  real, non-optional dependency), plus docs/prompts/reviews. No change to
+  `services/engine/app/market_data|features|signals|risk|persistence|
+  backtest|api/`, `app/main.py`, `app/config.py`, `services/engine/
+  alembic/`, `services/engine/research/*/results/`, or `apps/web/` —
+  verified via empty `git diff` against the starting HEAD,
+  `6bb17ca6b6ef9abbbee3c1e13f5c04f82595492d`, on each of those paths. No
+  historical guard baseline SHA moved. No public endpoint added; no
+  frontend; no DB migration; no user authentication; A2 not begun; no
+  2025/2026 access; `risk-v0.1` not modified.
+- **Reason:** VSignal Option A Product Track A1B prompt; A1A's external
+  acceptance unblocked the first concrete provider integration, scoped
+  narrowly to the adapter itself (stateless, tool-free, retry-owned by
+  A1A, sanitized failures) so the public orchestration/auth boundary (A3)
+  can be designed and reviewed separately once a working provider exists
+  behind the already-hardened core.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `ACTIVE`. A1A = `DONE /
+  ACCEPTED`. A1B = `REVIEW_PENDING` (implementation + offline tests
+  complete, live smoke `NOT_RUN_NO_KEY`, awaiting external review — not
+  marked `DONE` before that review). A2 = `LOCKED pending A1 completion/
+  review`. Research status unchanged: R2A = `DONE / ACCEPTED`; R2B =
+  `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED /
+  DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14
