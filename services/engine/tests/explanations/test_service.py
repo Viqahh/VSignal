@@ -240,7 +240,11 @@ def test_negative_max_attempts_rejected():
 
 
 def test_frozen_defaults_unchanged():
+    """TIMEOUT_SECONDS was raised from 10.0 to 15.0 after a controlled A1B
+    live-latency diagnostic observed a valid AVAILABLE Gemini response at
+    10.947s elapsed -- above the old 10.0s per-attempt budget. MAX_ATTEMPTS
+    is unchanged; A1A remains the sole retry owner."""
     from app.explanations.service import MAX_ATTEMPTS, TIMEOUT_SECONDS
 
-    assert TIMEOUT_SECONDS == 10.0
+    assert TIMEOUT_SECONDS == 15.0
     assert MAX_ATTEMPTS == 2

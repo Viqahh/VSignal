@@ -115,6 +115,35 @@ externally accepted after the D70 hardening pass).
 - [ ] No live Gemini request was made during this hardening task; normal
       CI stayed fully offline.
 
+## Timeout-policy hardening (D74, post-live-diagnostic)
+- [ ] A controlled A1B live-latency diagnostic (real
+      `GeminiExplanationProvider`, one real Gemini request, the existing
+      synthetic smoke `AnalysisContext`, `timeout_seconds=30.0`/
+      `max_attempts=1` diagnostic-only `ExplanationService`, no live
+      Binance) observed `FINAL_STATUS: AVAILABLE` at `ELAPSED_MS: 10947.2`
+      — above the old `TIMEOUT_SECONDS=10.0` per-attempt budget.
+- [ ] `services/engine/app/explanations/service.py`'s `TIMEOUT_SECONDS` is
+      exactly `15.0` (raised from `10.0`); `MAX_ATTEMPTS` is unchanged at
+      `2`.
+- [ ] `grounding.py`, `facts.py`, `gemini.py`, `gemini_config.py`,
+      `gemini_prompt.py`, and provider error mapping are byte-for-byte
+      unchanged by this fix — this is a timeout-*value* adjustment only,
+      not a retry-ownership, SDK-retry, grounding, schema, claims, or
+      prompt change.
+- [ ] `test_frozen_defaults_unchanged` (and any other test asserting the
+      constant) is updated to `TIMEOUT_SECONDS == 15.0`/`MAX_ATTEMPTS == 2`;
+      `test_timeout_exhausted_yields_timeout` (and every other timeout/
+      retry-bound test) still passes, unaffected since it overrides
+      `timeout_seconds` explicitly rather than relying on the default.
+- [ ] SDK-retry-zero tests (`test_configured_provider_resolves_zero_max_
+      retries_for_interactions`, `test_real_sdk_interactions_resolved_max_
+      retries_is_zero`) and the adapter's own single-call-per-`generate()`
+      test (`test_adapter_does_not_independently_retry`) still pass
+      unchanged — A1A remains the sole retry owner.
+- [ ] No live Gemini request was made during this implementation task
+      (the diagnostic itself was a separate, prior, user-run step); normal
+      CI stayed fully offline.
+
 ## Structured output
 - [ ] `response_format = {"type": "text", "mime_type": "application/json",
       "schema": ProviderExplanationOutput.model_json_schema()}` sent
@@ -153,8 +182,12 @@ externally accepted after the D70 hardening pass).
 - [ ] The adapter calls `interactions.create()` exactly once per
       `generate()` call regardless of failure — verified directly in a
       test.
-- [ ] A1A's frozen `MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=10.0` unchanged by
-      this task.
+- [ ] A1A's `MAX_ATTEMPTS=2` retry ownership unchanged by this task (D72
+      SDK-retry hardening). `TIMEOUT_SECONDS` was separately raised from
+      `10.0` to `15.0` after a controlled A1B live-latency diagnostic
+      observed a valid `AVAILABLE` response at `10.947s` elapsed — see the
+      "Timeout-policy hardening (D74)" section below; `MAX_ATTEMPTS`
+      remains `2` for that change too.
 
 ## Error mapping (D72 hardening)
 - [ ] The adapter catches the REAL translated exception surface

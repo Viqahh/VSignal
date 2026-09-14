@@ -31,8 +31,17 @@ from .provider import ExplanationProvider, ProviderError
 
 #: Frozen A1A retry/timeout policy. A future A1B provider adapter does not
 #: change these values without a new, separately reviewed decision.
+#:
+#: TIMEOUT_SECONDS was raised from 10.0 to 15.0 after a controlled A1B
+#: live-latency diagnostic (real GeminiExplanationProvider, real Gemini
+#: request, synthetic AnalysisContext, no live Binance) observed a valid
+#: AVAILABLE response at 10.947s elapsed -- above the old 10.0s per-attempt
+#: budget, which was demonstrably too aggressive for real Gemini latency.
+#: 15.0 gives that observed latency bounded headroom without moving to a
+#: per-attempt budget as large as the two-attempt worst case (~30s) would
+#: allow if raised further. MAX_ATTEMPTS is unchanged.
 MAX_ATTEMPTS = 2
-TIMEOUT_SECONDS = 10.0
+TIMEOUT_SECONDS = 15.0
 
 
 class ExplanationService:

@@ -188,8 +188,15 @@ Interactions bridge's own `sdk_configuration.retry_config.max_retries == 0`
 real `genai.Client` against an `httpx.MockTransport` and count actual HTTP
 attempts. `test_adapter_does_not_independently_retry` proves the adapter
 itself calls `interactions.create()` exactly once per `generate()` call
-regardless of the failure. A1A's frozen `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`
-are unchanged.
+regardless of the failure. A1A's `MAX_ATTEMPTS`/`TIMEOUT_SECONDS` retry
+*ownership* was unchanged by this SDK-retry hardening pass. A later
+timeout-*value* adjustment (`TIMEOUT_SECONDS: 10.0 -> 15.0`, `MAX_ATTEMPTS`
+still `2`) was made separately, after a controlled A1B live-latency
+diagnostic observed a valid `AVAILABLE` Gemini response at `10.947s`
+elapsed — see `docs/A1_STRUCTURED_AI_EXPLANATION.md`'s "Retry and timeout
+policy" section and `docs/DECISIONS.md` D74. That change is a timeout-
+value adjustment only; A1A remains the sole retry owner and this adapter's
+own zero-SDK-retry behavior is untouched by it.
 
 ## Error mapping
 

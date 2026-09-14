@@ -135,11 +135,17 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     grounding checks (identifier false-positives like `EMA20`/`M15`/
     `risk-v0.1` excluded; unsupported percent conversion rejected), a
     deterministic unsupported-claim policy, and a bounded timeout/retry
-    (`MAX_ATTEMPTS=2`, `TIMEOUT_SECONDS=10.0`) service producing
+    (`MAX_ATTEMPTS=2`, `TIMEOUT_SECONDS=15.0`) service producing
     `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
     `GROUNDING_FAILURE`/`PROVIDER_ERROR`. No public endpoint; no research
     import (guarded by a structural test); no DB migration; no frontend.
-    See `docs/A1_STRUCTURED_AI_EXPLANATION.md`. **Compatibility fix (D69):**
+    See `docs/A1_STRUCTURED_AI_EXPLANATION.md`. **Timeout-policy hardening
+    (D74):** `TIMEOUT_SECONDS` was raised from `10.0` to `15.0` (`MAX_
+    ATTEMPTS` unchanged at `2`) after a controlled A1B live-latency
+    diagnostic — real `GeminiExplanationProvider`, one real Gemini request,
+    the existing synthetic smoke `AnalysisContext`, no live Binance —
+    observed a valid `AVAILABLE` response at `10.947s` elapsed, above the
+    old per-attempt budget. **Compatibility fix (D69):**
     six pre-existing Phase 8/R1/11/12A/12R/R2A/R2B "production unchanged
     since my baseline" guards diffed the whole `services/engine/app` tree
     and so incorrectly treated `app/explanations/`'s mere existence as a

@@ -261,8 +261,19 @@ unvalidated AI prose on any failure path.
 
 ```text
 MAX_ATTEMPTS    = 2
-TIMEOUT_SECONDS = 10.0
+TIMEOUT_SECONDS = 15.0
 ```
+
+`TIMEOUT_SECONDS` was raised from `10.0` to `15.0` after a controlled A1B
+live-latency diagnostic (real `GeminiExplanationProvider`, one real Gemini
+request, the existing synthetic smoke `AnalysisContext`, no live Binance)
+observed a valid `AVAILABLE` response at `10.947s` elapsed — demonstrating
+the old `10.0s` per-attempt budget was below real Gemini response latency.
+`15.0` gives that observed latency bounded headroom while keeping the
+two-attempt worst-case service budget near `30s`, rather than raising the
+per-attempt budget further. `MAX_ATTEMPTS` is unchanged; this is a timeout-
+policy adjustment only — no change to retry ownership, grounding, schema,
+claims, or provider error mapping. See `docs/DECISIONS.md` D74.
 
 `ExplanationService.__init__` validates its configuration fail-fast:
 `timeout_seconds` must be `> 0` and `max_attempts` must be `>= 1`, or

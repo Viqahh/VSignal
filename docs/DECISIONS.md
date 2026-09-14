@@ -2333,3 +2333,99 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D74 — A1 timeout-policy hardening: TIMEOUT_SECONDS 10.0 -> 15.0 on real-latency evidence
+
+- **Decision:** two prior real-provider diagnostics established the
+  evidence for this change. First, a live smoke run at the default
+  production `TIMEOUT_SECONDS=10.0` failed with `ExplanationStatus.
+  TIMEOUT`. Second, a controlled diagnostic — real
+  `GeminiExplanationProvider`, the same synthetic smoke `AnalysisContext`,
+  a diagnostic-only `ExplanationService(provider, timeout_seconds=30.0,
+  max_attempts=1)` (never the frozen production constants), exactly one
+  real Gemini request, no `GEMINI_API_KEY` printed/inspected, no full
+  response printed, no live Binance — observed:
+  ```
+  DIAGNOSTIC_STATUS: COMPLETED
+  ELAPSED_MS: 10947.2
+  FINAL_STATUS: AVAILABLE
+  PROVIDER: GEMINI
+  MODEL: gemini-3.8-flash
+  TOKEN_USAGE: 2434
+  ```
+  This is direct, real-provider evidence that the accepted A1A/A1B
+  validation path works end-to-end (a genuine Gemini call reached
+  `AVAILABLE`, through A1B's adapter and A1A's full grounding/schema/claims
+  validation, unmodified) and that the prior `TIMEOUT_SECONDS=10.0`
+  per-attempt budget was demonstrably below a valid real Gemini response
+  latency (`10.947s` observed vs. a `10.0s` limit).
+  `services/engine/app/explanations/service.py`'s `TIMEOUT_SECONDS` is
+  raised from `10.0` to `15.0` — giving the observed latency bounded
+  headroom without raising the per-attempt budget as far as the two-
+  attempt worst case would allow if pushed higher (e.g. to `30.0`).
+  `MAX_ATTEMPTS` is unchanged at `2`, keeping the worst-case service budget
+  near `30s` (`2 x 15.0s`).
+- **NOT changed (deliberately):** `MAX_ATTEMPTS` (still `2`);
+  `GEMINI_SDK_RETRY_ATTEMPTS`/the SDK-level zero-retry mechanism
+  (`gemini.py`/`gemini_config.py` untouched — A1A remains the sole retry
+  owner); the Gemini model/prompt/system instruction
+  (`gemini_prompt.py` untouched — the D73 numeric-rendering hardening
+  stands as-is); `grounding.py`/`facts.py` (A1A's numeric-grounding
+  contract untouched); provider error mapping
+  (`compat_errors`-based translation in `gemini.py` untouched); the
+  per-attempt timeout is not raised beyond `15.0` (a full `30.0s` per
+  attempt was considered and explicitly rejected, to keep worst-case
+  service latency bounded rather than doubling it).
+- **Tests:** `test_frozen_defaults_unchanged`
+  (`tests/explanations/test_service.py`) updated to assert
+  `TIMEOUT_SECONDS == 15.0`/`MAX_ATTEMPTS == 2` (was `10.0`/`2`). No test
+  relies on the *default* timeout for hang/latency behavior —
+  `test_timeout_exhausted_yields_timeout` and every other timeout-path
+  test already override `timeout_seconds` explicitly (e.g. `0.01`), so
+  they are unaffected by the constant change and continue to prove
+  `TIMEOUT` is still returned safely under a bounded timeout. SDK-retry-
+  zero tests (`test_configured_provider_resolves_zero_max_retries_for_
+  interactions`, `test_real_sdk_interactions_resolved_max_retries_is_
+  zero`) and the single-call-per-`generate()` test
+  (`test_adapter_does_not_independently_retry`) pass unchanged, confirming
+  A1A remains the sole retry owner and SDK retries remain zero.
+  `services/engine/tests/explanations/` test count is unchanged at 165
+  (two existing tests' assertions updated, no test added or removed). Full
+  engine suite: 1270 passed, 89 skipped (unchanged from before this task —
+  no test count delta). Ruff clean. **No live Gemini request was made
+  during this implementation task** — the two diagnostics that produced
+  the evidence above were separate, prior, user-run steps; this task only
+  changes a constant, a doc set, and two test assertions.
+- **Scope:** `services/engine/app/explanations/service.py` (`TIMEOUT_
+  SECONDS` constant and its comment only — no other change to
+  `ExplanationService`'s orchestration logic), `services/engine/tests/
+  explanations/test_service.py` (one test's assertion updated), plus
+  docs/reviews. No change to `gemini.py`, `gemini_config.py`,
+  `gemini_prompt.py`, `grounding.py`, `facts.py`, `claims.py`,
+  `context.py`, `models.py`, `provider.py`, `prompt.py`, or any research
+  path — verified via `git diff` against the starting HEAD,
+  `da69133cc0176c8555bacceec6e4ec617fe5a179`. No historical guard baseline
+  SHA moved. No public endpoint added; no frontend; no DB migration; no
+  user authentication; A2 not begun; no 2025/2026 access; `risk-v0.1` not
+  modified.
+- **Reason:** the prior `TIMEOUT_SECONDS=10.0` value was set before any
+  real Gemini latency data existed for this adapter; the first real
+  live-smoke attempt at that value failed with `TIMEOUT`, and a controlled
+  diagnostic at a higher timeout confirmed the underlying request/response/
+  validation path is correct and simply needed more time per attempt. A
+  narrow, evidence-based timeout increase — bounded well below the
+  diagnostic's permissive `30.0s`/`max_attempts=1` setting, and without
+  touching retry ownership, SDK behavior, prompt, or grounding — is the
+  minimal change that makes the production path viable for real Gemini
+  latency while preserving every other reviewed guarantee.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `ACTIVE`. A1A = `DONE /
+  ACCEPTED` (timeout constant adjusted per this decision; no other A1A
+  contract element changed). **A1B = `REVIEW_PENDING`** (this timeout
+  adjustment does not itself constitute acceptance; a subsequent live-smoke
+  re-run at the new timeout, and external review, remain outstanding). A2 =
+  `LOCKED pending A1 completion/review`. Research status unchanged: R2A =
+  `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`; Phase
+  12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14
