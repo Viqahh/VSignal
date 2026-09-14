@@ -178,14 +178,30 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     defect coerces `attempts=0` -> `1` at client construction); both fixed —
     a post-construction correction now makes the Interactions bridge's
     resolved `max_retries == 0`, verified against the real pinned SDK via
-    `httpx.MockTransport`, so A1A remains the sole retry owner. 64 A1B tests
-    (160 total in the package), fully offline via both fake-client doubles
-    and a real `genai.Client`/`AsyncClient` against a mock transport — no
-    key, no network call in CI. A gated `scripts/smoke_gemini_explanation.py`
-    (now sanitized — never prints raw `failure_detail`, which can embed
-    provider-generated text) reported `LIVE_SMOKE = NOT_RUN_NO_KEY` (no key
-    available in this environment; not fabricated). No public endpoint; no
-    frontend; no DB migration; no auth. See `docs/A1B_GEMINI_PROVIDER.md`.
+    `httpx.MockTransport`, so A1A remains the sole retry owner. A real live
+    smoke afterward reached Gemini but failed with `GROUNDING_FAILURE` /
+    "unsupported numeric claim"; a local (no-live-call) diagnostic plus one
+    externally-run confirmatory call determined the cause was Gemini's own
+    prose rescaling a supplied number (e.g. into a percentage), not a
+    `grounding.py`/`facts.py` defect — the fact catalog's zero
+    `unit="percent"` facts is intentional, accepted A1A contract state
+    (`test_unsupported_percent_conversion_rejected`), left untouched.
+    `GEMINI_SYSTEM_INSTRUCTION` now mechanically forbids numeric-
+    representation transformation (no rescale/round/convert/normalize/
+    unit-change/fraction-to-percent; no `%` suffix without a matching
+    `unit="percent"` fact; `EMA20`/`RSI14`/`M15`/`H1`/`H4` kept as
+    identifiers; `signal_strength` declared a non-percent score; omit a
+    number rather than transform it). 69 A1B tests (165 total in the
+    package), fully offline via fake-client doubles, a real
+    `genai.Client`/`AsyncClient` against a mock transport, and static
+    instruction-content assertions — no key, no network call in CI. A gated
+    `scripts/smoke_gemini_explanation.py` (sanitized — never prints raw
+    `failure_detail`, which can embed provider-generated text) reported
+    `LIVE_SMOKE = NOT_RUN_NO_KEY` in this environment (no key available; not
+    fabricated) for the offline hardening tasks; a separate live run (key
+    available elsewhere) surfaced the grounding failure this entry
+    addresses. No public endpoint; no frontend; no DB migration; no auth.
+    See `docs/A1B_GEMINI_PROVIDER.md`.
 - A2 (Chart Review / Vision, was Phase 10) — **LOCKED pending A1 completion/review.**
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.

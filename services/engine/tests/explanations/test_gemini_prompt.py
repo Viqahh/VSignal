@@ -75,3 +75,64 @@ def test_system_instruction_forbids_predictive_claims():
 def test_system_instruction_has_no_secret_or_user_identifier():
     for forbidden in ("api_key", "GEMINI_API_KEY", "user_id", "session"):
         assert forbidden.lower() not in GEMINI_SYSTEM_INSTRUCTION.lower()
+
+
+def test_system_instruction_forbids_numeric_transformation():
+    lowered = GEMINI_SYSTEM_INSTRUCTION.lower()
+    for required in (
+        "already exist, exactly as given, as an authoritative numeric value "
+        "in fact_catalog",
+        "do not rescale, round, convert, normalize, or change the unit",
+        "never convert a fraction or ratio into a percentage",
+        'never append a "%" sign to a number unless the specific fact you '
+        'are citing itself explicitly has unit="percent"',
+        'the current fact_catalog contains no fact with unit="percent"',
+        "therefore do not output any percent-suffixed numeric claim at all",
+        "omit the transformed number and describe that point qualitatively "
+        "instead",
+        "do not invent period lengths, percentages, ratios, prices, "
+        "thresholds",
+    ):
+        assert required in lowered
+
+
+def test_system_instruction_keeps_identifiers_safe():
+    lowered = GEMINI_SYSTEM_INSTRUCTION.lower()
+    # Each identifier is named as something that must stay as-is...
+    for identifier in ('"ema20"', '"rsi14"', '"m15"', '"h1"', '"h4"'):
+        assert identifier in lowered
+    # ...and its numeric-prose rewrite is named explicitly as forbidden.
+    for forbidden_rewrite in (
+        '"20-period"',
+        '"14-period"',
+        '"15-minute"',
+        '"1-hour"',
+        '"4-hour"',
+    ):
+        assert forbidden_rewrite in lowered
+
+
+def test_system_instruction_declares_signal_strength_non_percent():
+    lowered = GEMINI_SYSTEM_INSTRUCTION.lower()
+    assert (
+        "signal_strength is a deterministic score, not a confidence, "
+        "probability, or percentage" in lowered
+    )
+
+
+def test_synthetic_fact_catalog_has_no_percent_facts():
+    """Guards the premise the hardened instruction depends on: the current
+    fact_catalog genuinely carries zero unit="percent" facts, by design
+    (see A1A's accepted numeric-grounding contract) — this is not an A1A
+    defect and must not be "fixed" by adding percent facts."""
+    request = _request()
+    assert not any(fact.unit == "percent" for fact in request.fact_catalog)
+
+
+def test_signal_strength_fact_has_no_unit():
+    """signal_strength is a plain deterministic score — never tagged with a
+    percent/probability unit."""
+    request = _request()
+    matches = [f for f in request.fact_catalog if f.fact_id == "technical.signal_strength"]
+    assert matches
+    assert all(fact.unit is None for fact in matches)

@@ -2233,3 +2233,103 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D73 — A1B: align Gemini provider prose with the accepted numeric-grounding contract
+
+- **Decision:** a real live-smoke run (`GEMINI_API_KEY` available outside
+  this environment) reached Gemini successfully but failed with
+  `ExplanationStatus.GROUNDING_FAILURE`, `failure_detail = "unsupported
+  numeric claim"`. A local, offline-first diagnostic (reusing the existing
+  synthetic smoke `AnalysisContext`, at most one additional live Gemini
+  request, no `GEMINI_API_KEY` printed/inspected, no full response/prose
+  printed) found that the fact catalog built by `build_fact_catalog()`
+  carries zero `unit="percent"` facts — for any `AnalysisContext`, not
+  just this one — so `validate_numeric_grounding()`'s percent pool is
+  always empty and any `%`-suffixed prose number is unconditionally
+  rejected.
+  **External review corrected the diagnosis's framing**: this is not an
+  A1A defect. It is the accepted A1A contract, deliberately: a
+  percent-suffixed numeric claim is checked only against facts explicitly
+  carrying `unit="percent"`; the catalog intentionally has none; a
+  percent transformation of a plain/fractional value (`5 -> "5%"`) must
+  therefore be rejected even when the bare digits match a plain fact —
+  proven by the pre-existing regression test
+  `test_unsupported_percent_conversion_rejected`. The real integration gap
+  is that A1B's `GEMINI_SYSTEM_INSTRUCTION` never told Gemini this
+  mechanically, so the model naturally rendered a supplied number (RSI14,
+  `bb_position20`, a `return_*` fraction, or `signal_strength` are the
+  likely candidates given this fact catalog) in a rescaled/percent form
+  that A1A's grounding then — correctly — rejected.
+  **Fix, scoped to the provider prompt only:** `GEMINI_SYSTEM_INSTRUCTION`
+  (`gemini_prompt.py`) now explicitly instructs the model: every prose
+  number must already exist, unchanged, in `fact_catalog`; never rescale/
+  round/convert/normalize/change the unit of a supplied number; never
+  convert a fraction/ratio into a percentage; never append `%` unless the
+  specific cited fact itself has `unit="percent"` (none currently do, so
+  no percent-suffixed claim should ever be produced); keep digit-bearing
+  identifiers (`EMA20`/`RSI14`/`M15`/`H1`/`H4`) as identifiers, never
+  rewritten as period-length prose (`"20-period"`, `"14-period"`,
+  `"15-minute"`, `"1-hour"`, `"4-hour"`); `signal_strength` is a
+  deterministic score, not a confidence/probability/percentage; when a
+  natural explanation would require transforming a number, omit the
+  transformed number and describe the point qualitatively via its
+  `fact_id` instead.
+- **NOT changed (deliberately):** `grounding.py` (`validate_numeric_
+  grounding()`/`_matches_any()`/`_NUMBER_PATTERN` byte-for-byte unchanged),
+  `facts.py` (`build_fact_catalog()` byte-for-byte unchanged — no fact
+  gains `unit="percent"`, no derived percent fact added for `return_*`/
+  `rsi14`/`bb_position20`/`signal_strength`), the accepted A1A numeric-
+  grounding contract, or any other A1A mechanical-validation behavior.
+  `test_unsupported_percent_conversion_rejected` and every other existing
+  grounding/claims test pass unchanged, byte-for-byte, with no test
+  modification.
+- **Tests:** `test_gemini_prompt.py` gained 5 new deterministic, fully
+  offline tests: the system instruction contains every numeric-rendering
+  constraint verbatim; `EMA20`/`RSI14`/`M15`/`H1`/`H4` are named as
+  identifiers to preserve and their forbidden period-length rewrites are
+  named explicitly; `signal_strength` is declared non-percent;
+  the synthetic fact catalog is asserted to carry zero `unit="percent"`
+  facts (a standing guard on the premise this hardening depends on, so a
+  future change cannot silently "fix" the diagnostic by adding percent
+  facts); `technical.signal_strength` itself is asserted to carry no unit.
+  `services/engine/tests/explanations/` grew from 160 to 165 tests (+5).
+  Full engine suite: 1270 passed, 89 skipped (was 1265 passed before this
+  task). Ruff clean. **No live Gemini request was made during this
+  implementation task** — this is a prompt-text change plus static
+  string-content tests only.
+- **Scope:** `services/engine/app/explanations/gemini_prompt.py` (system
+  instruction only, no serialization/version-freeze change), `services/
+  engine/tests/explanations/test_gemini_prompt.py` (5 new tests, no
+  existing test modified), plus docs/reviews. No change to `gemini.py`,
+  `gemini_config.py`, `grounding.py`, `facts.py`, `service.py`, `claims.py`,
+  `context.py`, `models.py`, `provider.py`, `prompt.py`, or any file
+  outside `services/engine/app/explanations/`/`services/engine/tests/
+  explanations/`/docs/reviews — verified via `git diff` against the
+  starting HEAD, `82f63302f9b1c6336b4335a8fce1ec4e4bd161e8`. No historical
+  guard baseline SHA moved. No public endpoint added; no frontend; no DB
+  migration; no user authentication; A2 not begun; no 2025/2026 access;
+  `risk-v0.1` not modified.
+- **Reason:** a real live-smoke run surfaced a grounding failure that
+  looked, on first (uncorrected) diagnosis, like it might indicate an A1A
+  gap — but the accepted A1A contract already covers this case
+  intentionally and correctly (its own regression test proves it). The
+  actual gap was that A1B's prompt never told Gemini about A1A's numeric-
+  grounding contract mechanically, so the model had no reason not to
+  naturally rescale/convert a number when writing prose. Fixing this at
+  the prompt layer — rather than loosening grounding to tolerate
+  transformed numbers — keeps A1A's byte-for-byte numeric fidelity
+  guarantee intact while giving the provider a real chance to comply with
+  it, since a non-compliant response still correctly fails as
+  `GROUNDING_FAILURE` regardless of what the instruction says.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `ACTIVE`. A1A = `DONE /
+  ACCEPTED`. **A1B = `REVIEW_PENDING`** (prompt hardening applied, offline
+  tests complete, live smoke gate still not satisfied — the actual
+  outstanding requirement is a subsequent live-smoke re-run confirming
+  Gemini's prose now complies, which is out of scope for this
+  implementation-only task; not marked `DONE` before that re-run and
+  external review). A2 = `LOCKED pending A1 completion/review`. Research
+  status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`; Phase
+  12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14

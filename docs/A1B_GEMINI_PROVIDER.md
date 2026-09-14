@@ -87,6 +87,39 @@ contradicting evidence always addressed; no invented risk levels when
 `risk.status != AVAILABLE`; return only the requested JSON. No secret or
 user identifier appears in it.
 
+**Numeric rendering rules (added after an A1B live-smoke diagnostic).** A
+live smoke run failed with `GROUNDING_FAILURE` / "unsupported numeric
+claim". Diagnosis found the cause was Gemini's own prose, not a defect in
+`grounding.py`/`facts.py`: `validate_numeric_grounding()` checks a
+percent-suffixed number only against a fact explicitly carrying
+`unit="percent"`, and the fact catalog built by `build_fact_catalog()`
+**intentionally carries zero `unit="percent"` facts** — this is the
+accepted A1A contract, proven by the existing regression test
+`test_unsupported_percent_conversion_rejected` (`5 -> "5%"` must be
+rejected even when the bare digits match a plain fact). Gemini had
+rendered a supplied plain/fractional value as a percentage (or otherwise
+rescaled/converted it) in prose, which A1A's grounding correctly rejects.
+**The fix is on the provider side, not the grounding side**: the fact
+catalog is not modified (no fact gains `unit="percent"`, no derived
+percent fact is added for `return_*`/`rsi14`/`bb_position20`/
+`signal_strength`), and `grounding.py`'s check is unchanged. Instead,
+`GEMINI_SYSTEM_INSTRUCTION` now explicitly instructs the model: every
+prose number must already exist, unchanged, in `fact_catalog`; never
+rescale/round/convert/normalize/change-unit a supplied number; never
+convert a fraction/ratio into a percentage; never append `%` unless the
+cited fact itself has `unit="percent"` (none currently do, so no
+percent-suffixed claim should ever be produced); keep digit-bearing
+identifiers (`EMA20`/`RSI14`/`M15`/`H1`/`H4`) as identifiers, never
+rewritten as period-length prose (`"20-period"`, `"14-period"`,
+`"15-minute"`, `"1-hour"`, `"4-hour"`); `signal_strength` is a
+deterministic score, not a confidence/probability/percentage; when a
+natural explanation would require transforming a number, omit the
+transformed number and describe the point qualitatively via its
+`fact_id` instead. This is prompt-side hardening only — `ExplanationService`
+still enforces the same mechanical grounding on every response regardless
+of what the instruction says, so a non-compliant response still correctly
+fails as `GROUNDING_FAILURE`.
+
 ## Structured output
 
 `response_format = {"type": "text", "mime_type": "application/json",
@@ -266,7 +299,7 @@ added.
 
 ## Offline test strategy
 
-`services/engine/tests/explanations/` — 64 A1B tests (160 total in the
+`services/engine/tests/explanations/` — 69 A1B tests (165 total in the
 package, up from 96 pre-A1B), all fully offline, in two layers:
 
 1. **Fake-client tests** (`test_gemini_provider.py`, `test_gemini_config.py`)
@@ -302,7 +335,16 @@ with exact provider/model/token-usage mapping; sanitized error messages
 survives translation into `ProviderError.message`); the adapter never
 retrying independently; missing output/malformed JSON/incomplete-or-failed
 interaction handling; client reuse; `aclose()`; and concurrent-call
-isolation.
+isolation. `test_gemini_prompt.py` additionally proves (statically, no
+Gemini call): the system instruction contains every numeric-rendering
+constraint above verbatim; `EMA20`/`RSI14`/`M15`/`H1`/`H4` are named as
+identifiers to keep, and their period-length prose rewrites are named as
+explicitly forbidden; `signal_strength` is declared non-percent; and — as
+a standing guard on the premise this hardening depends on — the existing
+synthetic fact catalog carries zero `unit="percent"` facts and
+`technical.signal_strength` itself carries no unit, so this remains
+intentional A1A contract state, not something a future change should
+silently "fix" by adding percent facts.
 
 ## Live smoke procedure (manual, gated only)
 

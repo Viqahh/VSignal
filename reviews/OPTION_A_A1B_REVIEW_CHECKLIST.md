@@ -82,6 +82,39 @@ externally accepted after the D70 hardening pass).
       no-outside-knowledge/fact-ref-required/contradiction-required/
       no-invented-risk-levels constraints present.
 
+## Numeric-rendering hardening (post-live-smoke)
+- [ ] A live-smoke `GROUNDING_FAILURE` / "unsupported numeric claim" was
+      diagnosed to a provider-side cause (Gemini rescaling/converting a
+      supplied number in prose, e.g. into a percentage), not a
+      `grounding.py`/`facts.py` defect.
+- [ ] Confirmed and preserved: the fact catalog intentionally carries zero
+      `unit="percent"` facts, and a percent-suffixed prose number is
+      correctly rejected even when the bare digits match a plain fact —
+      per the accepted A1A contract and its regression test
+      `test_unsupported_percent_conversion_rejected`. No percent unit was
+      added to any fact; no derived percent fact was added for
+      `return_*`/`rsi14`/`bb_position20`/`signal_strength`;
+      `signal_strength` carries no unit (not percent, not probability).
+      `grounding.py`/`facts.py` are byte-for-byte unchanged by this fix.
+- [ ] `GEMINI_SYSTEM_INSTRUCTION` explicitly instructs: every prose number
+      must already exist unchanged in `fact_catalog`; never rescale/round/
+      convert/normalize/change-unit a supplied number; never convert a
+      fraction/ratio to a percentage; never append `%` unless the cited
+      fact itself has `unit="percent"`; keep `EMA20`/`RSI14`/`M15`/`H1`/
+      `H4` as identifiers, never rewritten as period-length prose;
+      `signal_strength` described only as a deterministic score; when a
+      natural explanation would require transforming a number, omit the
+      transformed number and describe the point qualitatively via its
+      `fact_id` instead.
+- [ ] Deterministic offline tests prove every constraint above is present
+      in the instruction text, that `EMA20`/`RSI14`/`M15`/`H1`/`H4` and
+      their forbidden period-length rewrites are both named, that
+      `signal_strength` is declared non-percent, and that the synthetic
+      fact catalog still carries zero percent facts (guarding the premise
+      this hardening depends on).
+- [ ] No live Gemini request was made during this hardening task; normal
+      CI stayed fully offline.
+
 ## Structured output
 - [ ] `response_format = {"type": "text", "mime_type": "application/json",
       "schema": ProviderExplanationOutput.model_json_schema()}` sent
@@ -188,8 +221,9 @@ externally accepted after the D70 hardening pass).
 - [ ] No `GEMINI_API_KEY` and no real network call anywhere in the offline
       suite (the `httpx.MockTransport`-based real-SDK tests included).
 - [ ] All prior A1A tests (96) retained and passing unchanged; suite grew
-      to 160 tests (+64 total A1B, +21 from the D72 hardening pass).
-- [ ] Full engine suite passes: 1265 passed, 89 skipped (was 1244 before
+      to 165 tests (+69 total A1B, +21 from the D72 hardening pass, +5
+      from the numeric-rendering prompt hardening).
+- [ ] Full engine suite passes: 1270 passed, 89 skipped (was 1265 before
       this hardening task).
 - [ ] `./.venv/bin/ruff check .` clean.
 
