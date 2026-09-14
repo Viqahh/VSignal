@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from app.explanations.facts import build_fact_catalog
 from app.explanations.grounding import validate_fact_references, validate_numeric_grounding
-from app.explanations.models import ProviderExplanationOutput
+from app.explanations.models import Fact, ProviderExplanationOutput
 
 from .conftest import make_context, valid_output_payload
 
@@ -87,3 +87,36 @@ def test_negative_signed_number_grounded():
     output = _output(risk_invalidation="A move is not expected given a score of 5, not -5.")
     # -5 is not present in the catalog -> must fail.
     assert not validate_numeric_grounding(output, catalog)
+
+
+# --------------------------------------------------------------------------- #
+# Finding 8 — scientific notation is grounded via Decimal, never ignored.
+# --------------------------------------------------------------------------- #
+
+
+def test_grounded_scientific_notation_number_accepted():
+    catalog = (Fact(fact_id="feature.atr14_pct", category="feature", value="1e-5"),)
+    output = _output(why_technical_bias_exists="ATR14 percent is 1e-5 of price.")
+    assert validate_numeric_grounding(output, catalog)
+
+
+def test_grounded_scientific_notation_uppercase_and_equivalent_form_accepted():
+    catalog = (Fact(fact_id="feature.volume_zscore20", category="feature", value="9000000000"),)
+    output = _output(why_technical_bias_exists="Volume z-score scaled is 9E9 in this context.")
+    assert validate_numeric_grounding(output, catalog)
+
+
+def test_invented_scientific_notation_number_rejected():
+    catalog = (Fact(fact_id="feature.atr14_pct", category="feature", value="1e-5"),)
+    output = _output(why_technical_bias_exists="ATR14 percent is actually 2e-5 here.")
+    assert not validate_numeric_grounding(output, catalog)
+
+
+def test_scientific_notation_does_not_break_identifier_exclusions():
+    catalog = (Fact(fact_id="feature.atr14_pct", category="feature", value="1e-5"),)
+    output = _output(
+        why_technical_bias_exists=(
+            "Using EMA20, RSI14, M15, H1, H4 under risk-v0.1 with ATR% = 1e-5."
+        )
+    )
+    assert validate_numeric_grounding(output, catalog)

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from app.explanations.models import ExplanationStatus
 from app.explanations.provider import ProviderError
 from app.explanations.service import ExplanationService
@@ -162,3 +164,83 @@ def test_context_domain_objects_remain_immutable_after_explain():
     assert context.candle is candle_before
     assert context.features is features_before
     assert context.signal is signal_before
+
+
+# --------------------------------------------------------------------------- #
+# Finding E — market_data_provider survives every result status.
+# --------------------------------------------------------------------------- #
+
+
+def test_market_data_provider_preserved_on_every_status():
+    context = make_context()
+    expected = context.candle.provider
+    from app.explanations.facts import build_fact_catalog
+
+    available_payload = valid_output_payload(tuple(f.fact_id for f in build_fact_catalog(context)))
+    grounding_failure_payload = valid_output_payload(("technical.bias",))
+    grounding_failure_payload["why_technical_bias_exists"] = "The technical score is 999 today."
+
+    providers_and_max_attempts = [
+        (None, 1),
+        (FakeProvider(available_payload), 1),
+        (HangingProvider(), 1),
+        (FakeProvider(grounding_failure_payload), 1),
+        (FakeProvider({"market_context": "incomplete"}), 1),
+        (RaisingProvider(lambda: ProviderError("boom", retryable=False)), 1),
+    ]
+    for provider, max_attempts in providers_and_max_attempts:
+        kwargs = {"timeout_seconds": 0.01} if isinstance(provider, HangingProvider) else {}
+        service = ExplanationService(provider, max_attempts=max_attempts, **kwargs)
+        result = run(service.explain(context))
+        assert result.provenance.market_data_provider == expected
+
+
+# --------------------------------------------------------------------------- #
+# Finding F — an unexpected ordinary provider exception is a safe
+# PROVIDER_ERROR, never an escaped application exception.
+# --------------------------------------------------------------------------- #
+
+
+def test_unexpected_runtime_error_becomes_safe_provider_error():
+    context = make_context()
+    provider = RaisingProvider(lambda: RuntimeError("boom, unexpected SDK failure"))
+    service = ExplanationService(provider, max_attempts=2)
+
+    result = run(service.explain(context))  # must not raise
+
+    assert result.status is ExplanationStatus.PROVIDER_ERROR
+    assert result.sections is None
+    assert provider.calls == 1  # not retried: an unexpected exception is non-retryable
+    assert result.provenance.symbol == context.candle.symbol
+
+
+# --------------------------------------------------------------------------- #
+# Finding G — fail-fast validation of retry configuration.
+# --------------------------------------------------------------------------- #
+
+
+def test_zero_timeout_seconds_rejected():
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        ExplanationService(None, timeout_seconds=0)
+
+
+def test_negative_timeout_seconds_rejected():
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        ExplanationService(None, timeout_seconds=-1.0)
+
+
+def test_zero_max_attempts_rejected():
+    with pytest.raises(ValueError, match="max_attempts"):
+        ExplanationService(None, max_attempts=0)
+
+
+def test_negative_max_attempts_rejected():
+    with pytest.raises(ValueError, match="max_attempts"):
+        ExplanationService(None, max_attempts=-1)
+
+
+def test_frozen_defaults_unchanged():
+    from app.explanations.service import MAX_ATTEMPTS, TIMEOUT_SECONDS
+
+    assert TIMEOUT_SECONDS == 10.0
+    assert MAX_ATTEMPTS == 2

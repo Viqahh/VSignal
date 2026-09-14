@@ -1890,3 +1890,114 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
   PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D70 — A1A external-review hardening: UTC correctness, risk alignment, evidence grounding, provider-failure safety
+
+- **Decision:** external review of A1A (D68) found nine gaps between the
+  documented A0/A1A contract and its actual mechanical enforcement, fixed
+  as an A1A hardening pass with no new provider, no public endpoint, and no
+  scope broadening:
+  1. **UTC correctness.** `_require_utc()` previously accepted any
+     timezone-aware datetime (checking only that `utcoffset()` was not
+     `None`), so a `+07:00`/`+08:00` timestamp would pass despite the
+     contract requiring UTC. Now enforces `utcoffset() == timedelta(0)`
+     exactly, checked on `candle.open_time`/`close_time`/`fetched_at`,
+     `features.open_time`, `signal.analysis_open_time`,
+     `market_data_as_of`, `entry_as_of` (when risk is present),
+     `risk.analysis_open_time` (when a risk object is supplied), and
+     `risk.expires_at` (when an `AVAILABLE` risk scenario's `RiskDecision`
+     carries one).
+  2. **Risk alignment.** Validation previously checked risk symbol/
+     timeframe/open-time/strategy/feature versions but not that the
+     `RiskDecision` actually belongs to the same Technical Bias, and
+     skipped alignment entirely when `risk.entry is None`. New
+     `_validate_risk_alignment()` additionally checks
+     `risk.candidate_direction == signal.direction` (the frozen Phase 4
+     direction copied into `risk-v0.1` — deliberately not
+     `risk.direction`, which may legitimately be `NO_TRADE` for a
+     directional candidate risk-v0.1 rejected on its own rules) and
+     `risk.risk_version == app.risk.config.RISK_VERSION` (the production
+     constant, not a duplicated magic string), and runs for **every**
+     supplied risk object — including one whose `entry` is `None` — before
+     deriving whether the scenario is `AVAILABLE` or
+     `UNAVAILABLE_NO_REFERENCE_ENTRY`.
+  3. **Evidence fact-reference requirement.** `EvidenceItem.fact_refs`
+     previously defaulted to `()` and an empty list passed schema
+     validation, so an evidence statement with zero citations could reach
+     the grounding checker undetected as ungrounded. Now
+     `Field(min_length=1)` — a zero-reference evidence item is a schema
+     failure (`INVALID_RESPONSE`), never reaching grounding.
+  4. **Non-empty contradicting evidence.** `contradicting_evidence` was
+     required as a field but could be an empty list, satisfying presence
+     while asserting nothing. Now `Field(min_length=1)` — the provider must
+     state at least one grounded item, e.g. that no material contradiction
+     is present, never an empty list; no synthetic contradiction fact is
+     invented on the provider's behalf.
+  5. **Market-data provenance.** `ExplanationProvenance` recorded
+     timestamps/versions but not the authoritative market-data source. New
+     `market_data_provider` field, populated directly from the trusted
+     `Candle.provider` (never restated or invented by the LLM), present on
+     every result status.
+  6. **Provider-failure boundary.** `_generate_with_retry()` previously
+     handled only `TimeoutError`/`ProviderError`; an unexpected ordinary
+     `Exception` from a future provider adapter could escape `explain()` as
+     an application exception. Now caught and converted to a non-retryable
+     `PROVIDER_ERROR` with no partial AI prose;
+     `BaseException` (cancellation, `KeyboardInterrupt`, `SystemExit`) is
+     deliberately not caught.
+  7. **Retry-configuration validation.** `ExplanationService.__init__`
+     previously accepted any `timeout_seconds`/`max_attempts`, including
+     `0` or negative. Now fails fast with `ValueError` unless
+     `timeout_seconds > 0` and `max_attempts >= 1`; frozen defaults
+     (`TIMEOUT_SECONDS = 10.0`, `MAX_ATTEMPTS = 2`) unchanged.
+  8. **Scientific-notation grounding.** The numeric-grounding regex ignored
+     scientific notation (`1e-5`, `9E9`), which `FeatureRow` floats may
+     naturally serialize as — a blind spot an invented scientific-notation
+     number could exploit. The regex now matches an optional
+     `[eE][+-]?\d+` exponent suffix and grounds it via the same `Decimal`
+     equality as every other numeric claim; identifier exclusions
+     (`EMA20`/`RSI14`/`M15`/`H1`/`H4`/`risk-v0.1`) remain unaffected.
+  9. **Negation-aware claim checking.** The unsupported-claim checker could
+     misflag a denial whose wording happens to contain a prohibited phrase
+     as a literal substring (e.g. "this is not guaranteed profit" contains
+     "guaranteed profit"). `find_unsupported_claim` now performs a small,
+     local 24-character lookback for a negation word ("not"/"never"/"no"/
+     "bukan"/"tidak") immediately before each match; a genuinely separate
+     affirmative claim elsewhere in the same text is still caught. Bare
+     affirmative claims (`guaranteed profit`, `pasti profit`, etc.) remain
+     rejected exactly as before.
+- **Scope:** `services/engine/app/explanations/` (`claims.py`,
+  `context.py`, `grounding.py`, `models.py`, `service.py`) and
+  `services/engine/tests/explanations/` (31 new tests; all prior 65
+  retained and passing unchanged in behavior). No new dependency. No change
+  to `services/engine/app/risk/` (only a read-only import of the existing
+  `RISK_VERSION` constant from `app.risk.config`), `services/engine/
+  research/*/results/`, `services/engine/alembic/`, `apps/web/`, or the
+  other frozen engines (`market_data`/`features`/`signals`/`persistence`/
+  `backtest`) — verified via empty `git diff` against the starting HEAD,
+  `41c4ea6897570993ff327ef5552f9b22a484689c`, on each of those paths. No
+  historical guard baseline SHA moved (D69's six SHAs unchanged). No
+  public endpoint added; no LLM/vision provider integrated; no A1B begun;
+  no DB migration; no frontend; no 2025/2026 access.
+- **Tests:** `tests/explanations/` grew from 65 to 96 tests (all offline,
+  deterministic fake providers only). Full engine suite: 1201 passed, 89
+  skipped (was 1170 passed before this task). Ruff clean.
+- **Reason:** VSignal A1A External Review Hardening prompt; external review
+  of the D68 A1A commit found these nine gaps between the documented
+  contract and its mechanical enforcement, each with a concrete failure
+  scenario (a `+07:00` timestamp passing as "UTC"; an unaligned risk object
+  silently accepted because its entry happened to be `None`; an ungrounded
+  evidence statement or an empty contradiction list passing schema
+  validation; the market-data source silently absent from provenance; an
+  unexpected provider exception crashing the caller; a zero/negative
+  timeout silently accepted; an invented scientific-notation number
+  bypassing grounding; and a safety denial being misflagged as an
+  affirmative claim) — all fixed before A1A can be marked accepted.
+- **Status:** A1A remains `REVIEW_PENDING` (hardening applied, still
+  awaiting external review — not marked `DONE` before that review). A1B
+  remains `LOCKED pending external review of A1A`. A0 = `DONE / ACCEPTED`.
+  A1 = `ACTIVE`. Research status unchanged: R2A = `DONE / ACCEPTED`; R2B =
+  `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO
+  NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14

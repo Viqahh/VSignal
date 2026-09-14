@@ -188,7 +188,7 @@ def valid_output_payload(fact_ids: tuple[str, ...]) -> dict:
             {"statement": "Technical Bias favors the upside.", "fact_refs": [ref]}
         ],
         "contradicting_evidence": [
-            {"statement": "No significant contradicting evidence was found.", "fact_refs": []}
+            {"statement": "No significant contradicting evidence was found.", "fact_refs": [ref]}
         ],
         "risk_invalidation": "A close back below the stop level would invalidate this scenario.",
         "what_would_change_interpretation": (

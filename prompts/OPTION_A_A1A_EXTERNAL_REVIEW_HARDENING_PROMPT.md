@@ -1,0 +1,606 @@
+# VSignal — A1A External Review Hardening Prompt
+## UTC Correctness, Risk Alignment, Evidence Grounding, Provider-Failure Safety
+
+Use **Ponytail FULL**.
+
+Repository:
+`Viqahh/VSignal`
+
+Starting HEAD:
+`41c4ea6897570993ff327ef5552f9b22a484689c`
+
+Current state:
+
+```text
+A0 = DONE / ACCEPTED
+A1 = ACTIVE
+A1A = REVIEW_PENDING
+A1B = LOCKED
+```
+
+Historical guard compatibility fix is accepted and CI is green.
+
+This task is an **A1A hardening pass only**.
+
+Do NOT:
+- start A1B;
+- integrate Gemini/OpenAI/Anthropic/any external provider;
+- add a public explanation endpoint;
+- add a DB migration;
+- modify accepted research evidence;
+- change research baseline SHAs;
+- access 2025 model performance;
+- access 2026;
+- alter frozen Phase 2–7 engine logic.
+
+---
+
+# 1. Finding A — `_require_utc()` does not actually require UTC
+
+Current A1A `context.py` accepts any timezone-aware datetime because it only
+checks that `tzinfo` and `utcoffset()` are not `None`.
+
+That means e.g. `+07:00` / `+08:00` timestamps can pass despite the contract
+saying timestamps are timezone-aware UTC.
+
+## Required correction
+
+Enforce actual UTC semantics:
+
+```text
+utcoffset() == timedelta(0)
+```
+
+for every timestamp that A1A treats as authoritative context/provenance.
+
+At minimum validate:
+
+```text
+candle.open_time
+candle.close_time
+candle.fetched_at
+features.open_time
+signal.analysis_open_time
+market_data_as_of
+entry_as_of when present
+risk.analysis_open_time when present
+risk.expires_at when present
+```
+
+Do not merely check timezone awareness.
+
+Add tests with a timezone-aware non-UTC offset that must be rejected.
+
+Retain rejection of naive timestamps.
+
+---
+
+# 2. Finding B — risk alignment is incomplete
+
+Current context validation checks risk symbol/timeframe/open-time/strategy/
+feature versions, but it does not fully prove the RiskDecision belongs to the
+same Technical Bias.
+
+## Required correction
+
+For a supplied `RiskDecision`, validate:
+
+```text
+risk.candidate_direction == signal.direction
+```
+
+because `candidate_direction` is the frozen Phase 4 direction copied into
+`risk-v0.1`.
+
+Do NOT require:
+
+```text
+risk.direction == signal.direction
+```
+
+because `risk-v0.1` may legitimately reduce a directional candidate to
+`NO_TRADE`.
+
+Also enforce the current frozen risk contract when a risk object is accepted:
+
+```text
+risk.risk_version == RISK_VERSION
+```
+
+using the production constant from `app.risk.config`, not a duplicated magic
+string.
+
+If an unavailable/rejected RiskDecision object is supplied, do not silently
+skip alignment validation just because `risk.entry is None`.
+
+Validate identity/version/candidate-direction first, then derive whether the
+scenario is `AVAILABLE` or `UNAVAILABLE_NO_REFERENCE_ENTRY`.
+
+Add tests for:
+- mismatched candidate direction;
+- mismatched risk version;
+- mismatched identity on an entry=None risk object;
+- legitimate candidate BUY -> final risk NO_TRADE remains valid as an
+  unavailable scenario if it matches the rest of the contract.
+
+---
+
+# 3. Finding C — evidence items can pass with zero fact references
+
+A0/A1A freezes:
+
+```text
+use fact references for every evidentiary statement
+```
+
+but the current schema allows:
+
+```json
+{"statement": "...", "fact_refs": []}
+```
+
+and the grounding checker passes it.
+
+## Required correction
+
+Every item in:
+
+```text
+supporting_evidence
+contradicting_evidence
+```
+
+must contain at least one valid `fact_ref`.
+
+Implement structurally via Pydantic constraints/validators where practical.
+
+Unknown refs must still produce:
+
+```text
+GROUNDING_FAILURE
+```
+
+Do not fuzzy-match or auto-correct.
+
+Add tests proving:
+- empty `fact_refs` is invalid;
+- one known ref passes;
+- unknown ref still fails grounding.
+
+---
+
+# 4. Finding D — `contradicting_evidence` is required by field name but may be empty
+
+The contract says the provider must explicitly address contradiction even when
+there is no material contradiction.
+
+Current schema permits:
+
+```json
+"contradicting_evidence": []
+```
+
+which satisfies field presence while providing no contradiction assessment.
+
+## Required correction
+
+Require at least one `contradicting_evidence` item.
+
+The provider may state that no material contradiction is present, but that
+statement must itself be grounded in at least one supplied fact reference.
+
+Do not invent a synthetic contradiction fact.
+
+Add tests:
+- empty contradicting_evidence rejected;
+- one grounded "no material contradiction..." item accepted.
+
+If a more semantically precise schema is needed, keep it minimal and version-
+compatible within A1A hardening; do not broaden provider capabilities.
+
+---
+
+# 5. Finding E — market-data provider is not preserved in final provenance
+
+`AnalysisContext` contains a `Candle` whose provider is authoritative
+(`BINANCE` in the current product), but `ExplanationProvenance` currently
+records timestamps/versions without the authoritative market-data provider.
+
+A0 requires provider/timestamp provenance to remain deterministic rather than
+being regenerated by the LLM.
+
+## Required correction
+
+Add deterministic market-data provenance to the final result, at minimum:
+
+```text
+market_data_provider
+```
+
+derived directly from the trusted `Candle.provider`.
+
+Do not ask the LLM to restate or invent this field.
+
+Update tests to verify provider provenance survives:
+- AVAILABLE;
+- UNAVAILABLE;
+- TIMEOUT;
+- GROUNDING_FAILURE / INVALID_RESPONSE;
+- PROVIDER_ERROR.
+
+Do not confuse market-data provider with the external LLM provider.
+
+---
+
+# 6. Finding F — unexpected provider exceptions can escape the service
+
+`ExplanationService._generate_with_retry()` currently handles:
+
+```text
+TimeoutError
+ProviderError
+```
+
+but an unexpected ordinary `Exception` raised by a future provider adapter can
+bubble out and violate the A0 rule that AI/provider failure must not break
+deterministic analysis.
+
+## Required correction
+
+Treat an unexpected ordinary provider exception as a safe:
+
+```text
+PROVIDER_ERROR
+```
+
+without returning partial AI prose.
+
+Do NOT catch `BaseException`.
+Do NOT swallow task cancellation/system-exit semantics.
+
+A concrete A1B adapter should still translate its expected SDK/network errors
+into `ProviderError`, but A1A must provide a last-resort safe boundary for an
+ordinary unexpected exception.
+
+Recommended behavior:
+
+```text
+unexpected Exception -> non-retryable PROVIDER_ERROR
+```
+
+unless there is a stronger, explicitly justified deterministic policy.
+
+Add a fake provider that raises an ordinary `RuntimeError` and verify:
+- `explain()` does not raise;
+- result is `PROVIDER_ERROR`;
+- no `sections`;
+- deterministic provenance preserved;
+- no retry unless explicitly wrapped as retryable `ProviderError`.
+
+---
+
+# 7. Finding G — retry configuration accepts invalid values
+
+Current constructor accepts arbitrary:
+
+```text
+timeout_seconds
+max_attempts
+```
+
+including `0` or negative values.
+
+## Required correction
+
+Validate:
+
+```text
+timeout_seconds > 0
+max_attempts >= 1
+```
+
+Fail fast at service construction for invalid configuration.
+
+Do not change frozen defaults:
+
+```text
+TIMEOUT_SECONDS = 10.0
+MAX_ATTEMPTS = 2
+```
+
+Add focused tests.
+
+---
+
+# 8. Numeric grounding hardening — scientific notation
+
+Current numeric regex intentionally handles signed integers/decimals but ignores
+scientific notation such as:
+
+```text
+1e-5
+9E9
+```
+
+Because FeatureRow floats may naturally serialize using scientific notation,
+A1B should not enter production with a blind spot where an invented scientific-
+notation number is ignored by grounding.
+
+## Required correction
+
+Choose and document one deterministic policy:
+
+### Preferred
+Support scientific notation as a numeric claim and normalize with `Decimal`.
+
+or
+
+### Acceptable alternative
+Explicitly reject provider prose containing scientific-notation numeric forms.
+
+Do not silently ignore scientific-notation numbers.
+
+Keep identifier exclusions working:
+
+```text
+EMA20
+RSI14
+M15
+H1
+H4
+risk-v0.1
+```
+
+Add tests for grounded and ungrounded scientific notation.
+
+---
+
+# 9. Negative safety wording in unsupported-claim checker
+
+Current phrase matching correctly avoids rejecting examples such as:
+
+```text
+this is not a guarantee of profit
+bukan jaminan hasil
+```
+
+but a sentence such as:
+
+```text
+this is not guaranteed profit
+```
+
+contains the literal substring `guaranteed profit` and may be rejected.
+
+## Required correction
+
+Do not weaken affirmative-claim rejection.
+
+Add a small deterministic negation-aware test/policy so obvious negative safety
+denials are not rejected merely because an affirmative phrase appears inside
+the denied clause.
+
+Keep the checker deliberately narrow; do not attempt general NLP classification.
+
+At minimum test:
+- `guaranteed profit` -> reject;
+- `this is not guaranteed profit` -> do not reject;
+- `this is not a guarantee of profit` -> do not reject;
+- `pasti profit` -> reject;
+- negative Indonesian denial remains allowed.
+
+---
+
+# 10. Do not broaden A1A scope
+
+Keep unchanged:
+- no public explanation route;
+- no external provider SDK;
+- no live network call;
+- no frontend;
+- no DB migration;
+- no research imports;
+- no predictive probabilities/confidence;
+- no 2025 model-performance access;
+- no 2026 access.
+
+Do not add A1B configuration or credentials.
+
+---
+
+# 11. Required tests
+
+Add regression coverage for every finding above.
+
+A1A focused suite should prove at minimum:
+
+```text
+non-UTC aware timestamp rejected
+naive timestamp rejected
+risk candidate-direction mismatch rejected
+risk_version mismatch rejected
+entry=None risk still identity/version checked
+legitimate risk-filter NO_TRADE handled correctly
+
+evidence item requires >=1 fact_ref
+contradicting_evidence requires >=1 item
+unknown ref remains GROUNDING_FAILURE
+
+market_data_provider preserved on every result status
+
+unexpected RuntimeError -> PROVIDER_ERROR, no exception escape
+invalid timeout/max_attempts rejected
+
+scientific notation cannot bypass numeric grounding
+identifier false-positive protections still pass
+
+affirmative guarantee rejected
+obvious negative guarantee denial accepted
+```
+
+Retain all existing 65 A1A tests.
+
+Run:
+
+```bash
+cd services/engine
+./.venv/bin/ruff check .
+./.venv/bin/pytest -q tests/explanations
+./.venv/bin/pytest -q
+```
+
+---
+
+# 12. Documentation
+
+Update:
+
+```text
+docs/A1_STRUCTURED_AI_EXPLANATION.md
+docs/AI_EXPLANATION_CONTRACT.md
+docs/DECISIONS.md
+docs/TESTING_STRATEGY.md
+CURRENT_PHASE.md
+reviews/OPTION_A_A1A_REVIEW_CHECKLIST.md
+```
+
+only as needed to reflect the hardened executable contract.
+
+Save this prompt as:
+
+```text
+prompts/OPTION_A_A1A_EXTERNAL_REVIEW_HARDENING_PROMPT.md
+```
+
+Do not mark A1A accepted yet.
+
+After implementation:
+
+```text
+A1A = REVIEW_PENDING
+A1B = LOCKED
+```
+
+until external review of the hardening commit.
+
+---
+
+# 13. Scope audit
+
+Expected implementation changes:
+
+```text
+services/engine/app/explanations/
+services/engine/tests/explanations/
+docs / prompt / review checklist
+```
+
+Expected unchanged:
+
+```text
+services/engine/research/*/results/
+services/engine/alembic/
+apps/web/
+services/engine/app/market_data/
+services/engine/app/features/
+services/engine/app/signals/
+services/engine/app/risk/
+services/engine/app/persistence/
+services/engine/app/backtest/
+```
+
+Historical guard baseline SHAs must remain unchanged.
+
+---
+
+# 14. Git
+
+Create a separate commit on top of:
+
+```text
+41c4ea6897570993ff327ef5552f9b22a484689c
+```
+
+Preferred message:
+
+```text
+fix: harden VSignal A1A explanation contracts
+```
+
+No amend.
+No force push.
+
+Push to:
+
+```text
+origin/main
+```
+
+Verify CI.
+
+---
+
+# 15. Required final report
+
+Return:
+
+# VSignal A1A External Review Hardening Report
+
+## Status
+PASS / FAIL
+
+## UTC
+Confirm exact UTC offset enforcement and list timestamps checked.
+
+## Risk alignment
+Confirm candidate-direction, risk-version, identity/version checks including
+entry=None risk objects.
+
+## Evidence grounding
+Confirm every evidence statement has >=1 known fact reference and
+contradicting_evidence cannot be empty.
+
+## Deterministic provenance
+Confirm market-data provider + timestamp/version provenance survives every
+result status.
+
+## Provider failure boundary
+Confirm unexpected ordinary provider exceptions become safe PROVIDER_ERROR
+results, never application exceptions.
+
+## Retry configuration
+Confirm exact frozen defaults and fail-fast validation.
+
+## Numeric grounding
+Describe scientific-notation policy and regression coverage.
+
+## Unsupported claims
+Confirm affirmative claims still fail and obvious negative denials remain
+allowed.
+
+## Tests
+Report focused A1A tests, full engine tests, ruff, and CI.
+
+## Scope
+Confirm no research result, Alembic, web, frozen legacy engine, 2025 model
+performance, or 2026 access.
+
+## Git
+- full SHA
+- commit message
+- push
+- working tree
+
+## Project state
+Keep:
+
+```text
+A0 = DONE / ACCEPTED
+A1 = ACTIVE
+A1A = REVIEW_PENDING
+A1B = LOCKED
+```
+
+End exactly:
+
+`A1A hardening is ready for external review. UTC semantics, risk alignment, evidence grounding, deterministic provenance, provider-failure fallback, and numeric/claim safeguards are now mechanically enforced; A1B remains locked pending external approval.`

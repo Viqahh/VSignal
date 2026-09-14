@@ -19,13 +19,19 @@ from decimal import Decimal, InvalidOperation
 
 from .models import Fact, ProviderExplanationOutput
 
-#: A standalone signed integer/decimal, not immediately preceded or followed
-#: by a word character or a leading period — this excludes digits embedded in
-#: identifiers such as EMA20, RSI14, M15, H1, H4, or risk-v0.1, while still
-#: matching a plain number like "-3", "5", or "62.5". An optional trailing
-#: "%" is captured separately so percent semantics are never conflated with
-#: plain numeric grounding.
-_NUMBER_PATTERN = re.compile(r"(?<![\w.])([+-]?\d+(?:\.\d+)?)(%)?(?![\w])")
+#: A standalone signed integer/decimal, optionally in scientific notation
+#: (e.g. "1e-5", "9E9" — `FeatureRow` floats may naturally serialize this
+#: way), not immediately preceded or followed by a word character or a
+#: leading period — this excludes digits embedded in identifiers such as
+#: EMA20, RSI14, M15, H1, H4, or risk-v0.1, while still matching a plain
+#: number like "-3", "5", "62.5", or "1e-5". Scientific-notation numbers are
+#: never silently ignored: they are parsed and grounded via `Decimal` just
+#: like any other numeric claim, so an invented scientific-notation number
+#: cannot bypass grounding. An optional trailing "%" is captured separately
+#: so percent semantics are never conflated with plain numeric grounding.
+_NUMBER_PATTERN = re.compile(
+    r"(?<![\w.])([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(%)?(?![\w])"
+)
 
 
 def validate_fact_references(

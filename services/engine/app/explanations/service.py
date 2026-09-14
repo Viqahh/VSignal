@@ -43,6 +43,10 @@ class ExplanationService:
         timeout_seconds: float = TIMEOUT_SECONDS,
         max_attempts: int = MAX_ATTEMPTS,
     ) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be > 0")
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be >= 1")
         self._provider = provider
         self._timeout_seconds = timeout_seconds
         self._max_attempts = max_attempts
@@ -139,6 +143,20 @@ class ExplanationService:
                 if not exc.retryable:
                     break
                 continue
+            except Exception as exc:  # noqa: BLE001 - last-resort provider-failure boundary
+                # An ordinary, unexpected exception from a future provider
+                # adapter must never escape as an application exception or
+                # break deterministic analysis (A0 §"graceful AI fallback").
+                # A well-behaved adapter should translate its own expected
+                # SDK/network failures into ProviderError instead of
+                # reaching this branch; this is the safety net for the
+                # unexpected case only. BaseException (CancelledError,
+                # KeyboardInterrupt, SystemExit) is deliberately not caught.
+                timed_out = False
+                provider_error = ProviderError(
+                    f"unexpected provider exception: {exc!r}", retryable=False
+                )
+                break
 
         return None, timed_out, provider_error
 
@@ -153,6 +171,7 @@ def _build_provenance(context: AnalysisContext) -> ExplanationProvenance:
         timeframe=context.candle.timeframe,
         analysis_open_time=context.candle.open_time,
         market_data_as_of=context.market_data_as_of,
+        market_data_provider=context.candle.provider,
         technical_bias=context.signal.direction.value,
         strategy_version=context.signal.strategy_version,
         feature_version=context.features.feature_version,

@@ -3,10 +3,17 @@ predictive/profit claims.
 
 This is deliberately narrow — a fixed set of literal phrase patterns, not a
 general financial-advice classifier. Negative safety language that *denies*
-a guarantee (e.g. "this is not a guarantee of profit") must never be
-rejected merely for containing a word like "guarantee"/"jaminan"/"pasti" —
-each pattern below requires the specific affirmative phrase, not the bare
-word, so a denial naturally does not match.
+a guarantee must never be rejected merely for containing a word like
+"guarantee"/"jaminan"/"pasti". Most denials (e.g. "this is not a guarantee
+of profit") already fail to match any pattern below, since each pattern
+requires the specific affirmative phrase, not the bare word. The remaining
+case — a denial whose wording happens to contain the affirmative phrase as
+a literal substring (e.g. "this is not guaranteed profit" contains
+"guaranteed profit") — is handled by a small, local negation check: a match
+immediately preceded by a negation word ("not"/"never"/"no"/"bukan"/
+"tidak") within a short character window is treated as a denial, not an
+affirmative claim, and is not rejected. This is a narrow, deterministic
+lookback, not general negation/NLP handling.
 """
 
 from __future__ import annotations
@@ -34,10 +41,21 @@ _PROHIBITED_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(phrase, re.IGNORECASE) for phrase in _PROHIBITED_PHRASES
 )
 
+#: A negation word immediately before a matched affirmative phrase turns it
+#: into a denial (e.g. "not guaranteed profit"), not an affirmative claim.
+_NEGATION_PATTERN = re.compile(r"\b(?:not|never|no|bukan|tidak)\b", re.IGNORECASE)
+#: How many characters immediately before a match are inspected for a
+#: negation word — a short, local lookback, not whole-text scanning.
+_NEGATION_LOOKBACK_CHARS = 24
+
 
 def find_unsupported_claim(text: str) -> str | None:
     for pattern in _PROHIBITED_PATTERNS:
-        if pattern.search(text):
+        for match in pattern.finditer(text):
+            window_start = max(0, match.start() - _NEGATION_LOOKBACK_CHARS)
+            preceding = text[window_start : match.start()]
+            if _NEGATION_PATTERN.search(preceding):
+                continue
             return pattern.pattern
     return None
 

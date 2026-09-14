@@ -3,7 +3,7 @@ risk-scenario optionality/provenance."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -187,3 +187,131 @@ def test_context_is_frozen():
     context = make_context()
     with pytest.raises(Exception):  # noqa: B017 - pydantic frozen model raises its own error type
         context.candle = make_candle(symbol="ETHUSDT")
+
+
+# --------------------------------------------------------------------------- #
+# Finding A — _require_utc must reject non-UTC offsets, not just tz-awareness.
+# --------------------------------------------------------------------------- #
+
+
+def test_non_utc_aware_offset_rejected_for_candle_open_time():
+    plus_seven = OPEN_TIME.replace(tzinfo=timezone(timedelta(hours=7)))
+    with pytest.raises(ContextAlignmentError, match="UTC"):
+        build_analysis_context(
+            candle=make_candle(open_time=plus_seven, close_time=plus_seven + timedelta(hours=1)),
+            features=make_feature_row(open_time=plus_seven),
+            signal=make_signal(analysis_open_time=plus_seven),
+            risk=None,
+            market_data_as_of=OPEN_TIME,
+        )
+
+
+def test_non_utc_aware_offset_rejected_for_market_data_as_of():
+    plus_eight = OPEN_TIME.replace(tzinfo=timezone(timedelta(hours=8)))
+    with pytest.raises(ContextAlignmentError, match="UTC"):
+        build_analysis_context(
+            candle=make_candle(),
+            features=make_feature_row(),
+            signal=make_signal(),
+            risk=None,
+            market_data_as_of=plus_eight,
+        )
+
+
+def test_non_utc_aware_offset_rejected_for_entry_as_of():
+    plus_seven = OPEN_TIME.replace(tzinfo=timezone(timedelta(hours=7)))
+    with pytest.raises(ContextAlignmentError, match="UTC"):
+        build_analysis_context(
+            candle=make_candle(),
+            features=make_feature_row(),
+            signal=make_signal(),
+            risk=make_risk_decision(),
+            entry_source="X",
+            entry_as_of=plus_seven,
+            market_data_as_of=OPEN_TIME,
+        )
+
+
+def test_utc_enforced_for_candle_close_time_and_fetched_at():
+    naive_close = OPEN_TIME.replace(tzinfo=None) + timedelta(hours=1)
+    with pytest.raises(ContextAlignmentError, match="UTC"):
+        build_analysis_context(
+            candle=make_candle(close_time=naive_close),
+            features=make_feature_row(),
+            signal=make_signal(),
+            risk=None,
+            market_data_as_of=OPEN_TIME,
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Finding B — risk alignment: candidate_direction, risk_version, and identity
+# checked even when entry is None.
+# --------------------------------------------------------------------------- #
+
+
+def test_risk_candidate_direction_mismatch_rejected():
+    with pytest.raises(ContextAlignmentError, match="candidate_direction"):
+        build_analysis_context(
+            candle=make_candle(),
+            features=make_feature_row(),
+            signal=make_signal(Direction.BUY),
+            risk=make_risk_decision(candidate_direction=Direction.SELL),
+            entry_source="X",
+            entry_as_of=OPEN_TIME,
+            market_data_as_of=OPEN_TIME,
+        )
+
+
+def test_risk_version_mismatch_rejected():
+    with pytest.raises(ContextAlignmentError, match="risk_version"):
+        build_analysis_context(
+            candle=make_candle(),
+            features=make_feature_row(),
+            signal=make_signal(),
+            risk=make_risk_decision(risk_version="risk-v9.9"),
+            entry_source="X",
+            entry_as_of=OPEN_TIME,
+            market_data_as_of=OPEN_TIME,
+        )
+
+
+def test_entry_none_risk_still_identity_checked():
+    """A risk object with entry=None must not silently skip alignment
+    validation — a symbol mismatch must still be caught."""
+    with pytest.raises(ContextAlignmentError, match="symbol"):
+        build_analysis_context(
+            candle=make_candle(symbol="BTCUSDT"),
+            features=make_feature_row(symbol="BTCUSDT"),
+            signal=make_signal(symbol="BTCUSDT"),
+            risk=make_risk_decision(symbol="ETHUSDT", entry=None),
+            market_data_as_of=OPEN_TIME,
+        )
+
+
+def test_entry_none_risk_candidate_direction_still_checked():
+    with pytest.raises(ContextAlignmentError, match="candidate_direction"):
+        build_analysis_context(
+            candle=make_candle(),
+            features=make_feature_row(),
+            signal=make_signal(Direction.BUY),
+            risk=make_risk_decision(candidate_direction=Direction.SELL, entry=None),
+            market_data_as_of=OPEN_TIME,
+        )
+
+
+def test_legitimate_candidate_buy_reduced_to_no_trade_is_unavailable_not_error():
+    """risk.direction may legitimately be NO_TRADE (risk-v0.1 rejected a
+    directional candidate) while candidate_direction still agrees with the
+    Technical Bias — this is a valid UNAVAILABLE_NO_REFERENCE_ENTRY scenario,
+    not an alignment error."""
+    context = build_analysis_context(
+        candle=make_candle(),
+        features=make_feature_row(),
+        signal=make_signal(Direction.BUY),
+        risk=make_risk_decision(
+            candidate_direction=Direction.BUY, direction=Direction.NO_TRADE, entry=None
+        ),
+        market_data_as_of=OPEN_TIME,
+    )
+    assert context.risk.status is RiskContextStatus.UNAVAILABLE_NO_REFERENCE_ENTRY

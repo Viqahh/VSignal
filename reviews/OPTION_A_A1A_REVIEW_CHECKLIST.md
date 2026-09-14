@@ -151,3 +151,49 @@ externally accepted after contract hardening).
       explanation core`.
 - [ ] Pushed to `origin/main`, no amend, no force push.
 - [ ] CI verified green.
+
+## External-review hardening (D70)
+- [ ] `_require_utc()` enforces `utcoffset() == timedelta(0)` exactly — a
+      `+07:00`/`+08:00` timestamp is rejected, not just a naive one.
+- [ ] UTC checked on: candle open/close/fetched_at, features open_time,
+      signal analysis_open_time, market_data_as_of, entry_as_of, risk
+      analysis_open_time (when risk supplied), risk expires_at (when
+      AVAILABLE).
+- [ ] Risk alignment validates `candidate_direction == signal.direction`
+      and `risk_version == app.risk.config.RISK_VERSION` for every supplied
+      risk object, including one whose `entry is None` — never skipped.
+- [ ] `risk.direction` (post-filter) is NOT required to equal the Technical
+      Bias — only `candidate_direction` is checked.
+- [ ] A legitimate candidate-BUY-reduced-to-NO_TRADE risk object is a valid
+      `UNAVAILABLE_NO_REFERENCE_ENTRY`, not an alignment error.
+- [ ] `EvidenceItem.fact_refs` requires >=1 entry (`Field(min_length=1)`) —
+      an empty list is a schema failure, never reaches grounding.
+- [ ] `contradicting_evidence` requires >=1 item (`Field(min_length=1)`) —
+      an empty list is rejected, not merely "present."
+- [ ] `ExplanationProvenance.market_data_provider` is populated from the
+      trusted `Candle.provider` and present on every result status
+      (AVAILABLE/UNAVAILABLE/TIMEOUT/GROUNDING_FAILURE/INVALID_RESPONSE/
+      PROVIDER_ERROR).
+- [ ] An unexpected ordinary `Exception` from a provider is caught and
+      becomes a safe, non-retried `PROVIDER_ERROR` — `explain()` never
+      raises; `BaseException` is not caught.
+- [ ] `ExplanationService.__init__` raises `ValueError` for
+      `timeout_seconds <= 0` or `max_attempts < 1`; frozen defaults
+      (`TIMEOUT_SECONDS=10.0`, `MAX_ATTEMPTS=2`) unchanged.
+- [ ] Numeric grounding matches scientific notation (`1e-5`, `9E9`) via
+      `Decimal` equality; identifier exclusions (`EMA20`/`RSI14`/`M15`/
+      `H1`/`H4`/`risk-v0.1`) still hold; an invented scientific-notation
+      number is still rejected.
+- [ ] Unsupported-claim checker is negation-aware: "this is not guaranteed
+      profit" / "this is not a guarantee of profit" / Indonesian negative
+      denials are not rejected; bare affirmative claims remain rejected; a
+      genuinely separate affirmative claim elsewhere in the same text is
+      still caught.
+- [ ] All prior 65 A1A tests retained and passing; suite grew to 96 tests.
+- [ ] No new provider integrated; no public endpoint added; no A1B begun;
+      no scope broadened beyond the nine findings.
+- [ ] A1A remains `REVIEW_PENDING`; A1B remains `LOCKED pending external
+      review of A1A`.
+- [ ] Separate commit, preferred message `fix: harden VSignal A1A
+      explanation contracts`, pushed to `origin/main`, no amend, no force
+      push, CI verified green.

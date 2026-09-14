@@ -12,7 +12,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 ANALYSIS_CONTEXT_VERSION = "analysis-context-v0.1"
 EXPLANATION_CONTRACT_VERSION = "ai-explanation-v0.1"
@@ -54,7 +54,11 @@ class EvidenceItem(BaseModel):
     model_config = {"frozen": True, "extra": "forbid"}
 
     statement: str
-    fact_refs: tuple[str, ...] = ()
+    #: Every evidentiary statement must cite at least one fact — an empty
+    #: list is a schema-validation failure (`INVALID_RESPONSE`), not a
+    #: grounding failure, so an ungrounded evidence item can never reach
+    #: the grounding checker in the first place.
+    fact_refs: tuple[str, ...] = Field(min_length=1)
 
 
 class ProviderExplanationOutput(BaseModel):
@@ -71,7 +75,11 @@ class ProviderExplanationOutput(BaseModel):
     market_context: str
     why_technical_bias_exists: str
     supporting_evidence: tuple[EvidenceItem, ...]
-    contradicting_evidence: tuple[EvidenceItem, ...]
+    #: Must contain at least one item — the provider must explicitly state
+    #: there is no material contradiction (itself grounded in a fact
+    #: reference) rather than omitting the section. A synthetic
+    #: contradiction fact is never invented on the provider's behalf.
+    contradicting_evidence: tuple[EvidenceItem, ...] = Field(min_length=1)
     risk_invalidation: str
     what_would_change_interpretation: str
     limitations: tuple[str, ...] = ()
@@ -116,6 +124,11 @@ class ExplanationProvenance(BaseModel):
     timeframe: str
     analysis_open_time: datetime
     market_data_as_of: datetime
+    #: The authoritative market-data source (e.g. "BINANCE"), taken verbatim
+    #: from the trusted `Candle.provider` — never restated or invented by
+    #: the LLM. Distinct from `provider`/`model` on `ExplanationResult`,
+    #: which identify the *explanation* provider, not the market-data source.
+    market_data_provider: str
 
     technical_bias: str
     strategy_version: str

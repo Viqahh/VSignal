@@ -45,3 +45,39 @@ def test_validate_claims_over_full_output_available():
 def test_validate_claims_over_full_output_rejects_hit_in_any_section():
     output = _output(risk_invalidation="A guaranteed profit is expected if the stop holds.")
     assert validate_claims(output) is not None
+
+
+# --------------------------------------------------------------------------- #
+# Finding 9 — negation-aware: a denial whose wording contains the affirmative
+# phrase as a literal substring must not be rejected.
+# --------------------------------------------------------------------------- #
+
+
+def test_bare_affirmative_guarantee_still_rejected():
+    assert find_unsupported_claim("This setup offers guaranteed profit.") is not None
+
+
+def test_not_guaranteed_profit_denial_not_rejected():
+    assert find_unsupported_claim("This is not guaranteed profit.") is None
+
+
+def test_not_a_guarantee_of_profit_denial_not_rejected():
+    assert find_unsupported_claim("This is not a guarantee of profit.") is None
+
+
+def test_bare_pasti_profit_still_rejected():
+    assert find_unsupported_claim("Sinyal ini pasti profit besok.") is not None
+
+
+def test_indonesian_negative_denial_not_rejected():
+    assert find_unsupported_claim("Ini bukan jaminan hasil atau probabilitas keuntungan.") is None
+
+
+def test_negation_does_not_suppress_an_unrelated_later_affirmative_claim():
+    """A negation near one occurrence must not blanket-suppress a genuinely
+    separate affirmative claim elsewhere in the same text."""
+    text = (
+        "This is not guaranteed profit in general. "
+        "However, our other product offers guaranteed profit with zero risk."
+    )
+    assert find_unsupported_claim(text) is not None

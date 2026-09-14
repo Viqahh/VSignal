@@ -11,6 +11,19 @@ integrated, or configured — A1A defines the `ExplanationProvider`
 reviewed **A1B** slice. The A2 (Chart Review / Vision) half of this
 contract (§4) remains a proposal only — not implemented in A1A.
 
+**A1A has since been hardened per external review**: UTC timestamp
+enforcement is now exact (`utcoffset() == timedelta(0)`, not merely
+timezone-aware), risk alignment validates `candidate_direction`/
+`risk_version` even when a risk object's `entry` is `None`, every evidence
+statement requires at least one fact reference and `contradicting_evidence`
+requires at least one item, `ExplanationProvenance` preserves the
+authoritative `market_data_provider`, an unexpected ordinary provider
+exception safely becomes `PROVIDER_ERROR`, retry configuration is
+fail-fast validated, numeric grounding now covers scientific notation, and
+the unsupported-claim checker is negation-aware. See
+[`docs/A1_STRUCTURED_AI_EXPLANATION.md`](A1_STRUCTURED_AI_EXPLANATION.md)
+for the full detail — none of these changes weaken any A0 invariant.
+
 ---
 
 ## 1. Grounding principles (frozen, non-negotiable)

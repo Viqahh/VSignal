@@ -43,8 +43,12 @@ services/engine/app/explanations/
   service.py     # ExplanationService — orchestration, retry/timeout
 ```
 
-Tests: `services/engine/tests/explanations/` (65 tests, fully offline —
+Tests: `services/engine/tests/explanations/` (96 tests, fully offline —
 every provider is a deterministic fake; no network call anywhere).
+
+**Hardened after external review** (UTC correctness, risk alignment,
+evidence grounding, deterministic provenance, provider-failure safety —
+see the sections below for each).
 
 ## `AnalysisContext` — server-owned, never client-authored
 
@@ -62,10 +66,45 @@ Construction rejects:
 - symbol/timeframe/analysis-open-time mismatch across candle/features/signal
   (and risk, when present);
 - `feature_version`/`strategy_version` mismatch between features/signal/risk;
-- a naive (non-UTC-aware) timestamp anywhere;
+- any timestamp that is not exactly UTC (see below — naive **and**
+  non-UTC-offset timestamps are both rejected);
 - a risk scenario supplied for a `NO_TRADE` Technical Bias (not applicable);
+- a supplied `RiskDecision` whose `candidate_direction` does not match the
+  Technical Bias, or whose `risk_version` does not match the frozen
+  `risk-v0.1` production constant — checked for **every** supplied risk
+  object, including one whose `entry` is `None` (a legitimate risk-filter
+  rejection down to `NO_TRADE`), never skipped merely because there is no
+  reference entry to promote to `AVAILABLE`;
 - an `AVAILABLE` risk scenario without explicit `entry_source`/`entry_as_of`
   provenance.
+
+### UTC enforcement is exact, not merely timezone-aware
+
+`_require_utc()` rejects anything whose `utcoffset()` is not exactly
+`timedelta(0)` — a naive datetime (`utcoffset() is None`) and a
+timezone-aware datetime at a non-zero offset (e.g. `+07:00`) are both
+rejected; only a genuine UTC (`+00:00`) timestamp passes. Checked:
+`candle.open_time`, `candle.close_time`, `candle.fetched_at`,
+`features.open_time`, `signal.analysis_open_time`, `market_data_as_of`,
+`entry_as_of` (when a risk scenario is present), `risk.analysis_open_time`
+(when a risk object is supplied), and `risk.expires_at` (when an
+`AVAILABLE` risk scenario's `RiskDecision` carries one).
+
+### Risk alignment covers identity, versions, and direction
+
+`_validate_risk_alignment()` validates, for **any** supplied `RiskDecision`
+— before deriving whether the scenario is `AVAILABLE` or
+`UNAVAILABLE_NO_REFERENCE_ENTRY` — that: `symbol`/`timeframe` match the
+candle; `analysis_open_time` matches the candle's (and is itself exactly
+UTC); `strategy_version` matches the signal's; `feature_version` matches
+the features'; `candidate_direction` (the frozen Phase 4 direction copied
+verbatim into `risk-v0.1`) matches the signal's `direction`; and
+`risk_version` matches `app.risk.config.RISK_VERSION`, the production
+constant, never a duplicated magic string. `risk.direction` (the *final*
+direction after risk filters, which may legitimately be `NO_TRADE` for a
+directional candidate risk-v0.1 rejected on its own stop-too-wide/
+ATR-too-small rules) is deliberately **not** checked against the Technical
+Bias — only `candidate_direction` is.
 
 ### Risk-scenario status (hardened A0 semantics)
 
@@ -130,10 +169,18 @@ a concrete adapter (Gemini/OpenAI/other) behind this interface.
 `market_context`, `why_technical_bias_exists`, `supporting_evidence`,
 `contradicting_evidence`, `risk_invalidation`,
 `what_would_change_interpretation`, `limitations`. `supporting_evidence`/
-`contradicting_evidence` are lists of `{statement, fact_refs[]}`.
-`contradicting_evidence` is a required field — a provider must say there is
-no material contradiction rather than omit the section. A provider can never
-smuggle in `confidence`, `probability`, `win_rate`, `expected_profit`,
+`contradicting_evidence` are lists of `{statement, fact_refs[]}` where
+**every `EvidenceItem.fact_refs` must contain at least one entry**
+(`Field(min_length=1)`) — an evidence statement with zero fact references is
+a schema-validation failure (`INVALID_RESPONSE`), not a grounding failure,
+so an ungrounded evidence item can never even reach the grounding checker.
+`contradicting_evidence` itself must contain **at least one item**
+(`Field(min_length=1)`, not merely be present-but-possibly-empty) — a
+provider must explicitly state there is no material contradiction, itself
+grounded in a real fact reference, rather than submit an empty list that
+satisfies field presence while asserting nothing; no synthetic contradiction
+fact is invented on the provider's behalf. A provider can never smuggle in
+`confidence`, `probability`, `win_rate`, `expected_profit`,
 `predicted_price`, or new entry/stop/target values as extra fields — schema
 validation rejects any field beyond this frozen shape.
 
@@ -146,16 +193,19 @@ validation rejects any field beyond this frozen shape.
 2. **Numeric grounding** (`validate_numeric_grounding`) — every standalone
    number in the provider's free-text prose must equal a numeric value
    already present in the fact catalog. A dedicated regex
-   (`(?<![\w.])([+-]?\d+(?:\.\d+)?)(%)?(?![\w])`) matches a plain signed
-   integer/decimal only when it is not immediately adjacent to a word
+   (`(?<![\w.])([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(%)?(?![\w])`) matches a
+   plain signed integer/decimal, **including scientific notation** (`1e-5`,
+   `9E9` — `FeatureRow` floats may naturally serialize this way, so a blind
+   spot here would let an invented scientific-notation number bypass
+   grounding entirely), only when it is not immediately adjacent to a word
    character or leading period — so digits embedded in identifiers such as
    `EMA20`, `RSI14`, `M15`, `H1`, `H4`, or `risk-v0.1` are never treated as
-   standalone numeric claims. Numerically equivalent forms (`70` vs `70.0`)
-   are matched via `Decimal` equality, not string comparison. A number
-   followed immediately by `%` is checked only against facts explicitly
-   carrying `unit="percent"` — since no such fact currently exists in the
-   catalog, any percent-suffixed claim is rejected outright rather than
-   "magically" converted against a same-digit non-percent fact.
+   standalone numeric claims. Numerically equivalent forms (`70` vs `70.0`,
+   or `9000000000` vs `9E9`) are matched via `Decimal` equality, not string
+   comparison. A number followed immediately by `%` is checked only against
+   facts explicitly carrying `unit="percent"` — since no such fact currently
+   exists in the catalog, any percent-suffixed claim is rejected outright
+   rather than "magically" converted against a same-digit non-percent fact.
 
 Either failure produces `GROUNDING_FAILURE`, never a partial or
 auto-corrected result.
@@ -167,12 +217,19 @@ A deliberately narrow, deterministic set of literal phrase patterns
 `guaranteed profit`, `guaranteed buy/sell`, `certain profit`, `pasti
 profit/naik/turun`, `probability of profit`, `win probability`, `validated
 confidence`, `proven trading edge`, `knows (the) future price`. This is not
-a general financial-advice classifier — it is intentionally narrow. Negative
-safety language that *denies* a guarantee (e.g. "this is not a guarantee of
-profit", "bukan jaminan hasil") is never rejected merely for containing a
-word like "guarantee"/"jaminan"/"pasti", because each pattern requires the
-specific affirmative phrase, not the bare word. A hit produces
-`INVALID_RESPONSE`, not `AVAILABLE`.
+a general financial-advice classifier — it is intentionally narrow. Most
+negative safety language that *denies* a guarantee (e.g. "bukan jaminan
+hasil") is never rejected merely for containing a word like "guarantee"/
+"jaminan"/"pasti", because each pattern requires the specific affirmative
+phrase, not the bare word. The remaining case — a denial whose wording
+happens to contain the affirmative phrase as a literal substring (e.g.
+"this is not guaranteed profit" contains "guaranteed profit") — is handled
+by a small, local **negation lookback**: a match immediately preceded (within
+24 characters) by a negation word ("not"/"never"/"no"/"bukan"/"tidak") is
+treated as a denial, not an affirmative claim, and is not rejected. This is a
+narrow, per-match, local check — not general negation/NLP handling — so a
+genuinely separate affirmative claim elsewhere in the same text is still
+caught. A hit produces `INVALID_RESPONSE`, not `AVAILABLE`.
 
 ## Result statuses and fallback
 
@@ -188,9 +245,14 @@ PROVIDER_ERROR      — a non-retryable provider error, or a retryable one exhau
 Every result — success or failure — carries a deterministic
 `ExplanationProvenance` (context/contract/prompt/schema versions, symbol,
 timeframe, analysis timestamps, Technical Bias, strategy/feature/risk
-versions, risk status), never mutated and never partial. A non-`AVAILABLE`
-result never carries `sections` — there is no partial, unvalidated AI prose
-on any failure path.
+versions, risk status, and **`market_data_provider`** — the authoritative
+market-data source, e.g. `"BINANCE"`, taken verbatim from the trusted
+`Candle.provider` and never restated or invented by the LLM), never mutated
+and never partial. `market_data_provider` is distinct from the `provider`/
+`model` fields on `ExplanationResult`, which identify the *explanation*
+provider (e.g. a future Gemini/OpenAI adapter), not the market-data source.
+A non-`AVAILABLE` result never carries `sections` — there is no partial,
+unvalidated AI prose on any failure path.
 
 ## Retry and timeout policy (frozen for A1A)
 
@@ -199,14 +261,26 @@ MAX_ATTEMPTS    = 2
 TIMEOUT_SECONDS = 10.0
 ```
 
-Each attempt is wrapped in a bounded `asyncio.wait_for`. A timeout is
-retried up to `MAX_ATTEMPTS`, then becomes `TIMEOUT`. A `ProviderError` with
-`retryable=True` is retried up to `MAX_ATTEMPTS`, then becomes
-`PROVIDER_ERROR`. A `ProviderError` with `retryable=False` fails immediately
-on the first attempt — never retried. Schema `INVALID_RESPONSE`,
-`GROUNDING_FAILURE`, and an unsupported-claim hit are never retried (they
-happen after a successful `generate()` call, outside the retry loop). There
-is no infinite retry and no background retry task.
+`ExplanationService.__init__` validates its configuration fail-fast:
+`timeout_seconds` must be `> 0` and `max_attempts` must be `>= 1`, or
+construction raises `ValueError` immediately — invalid values are never
+silently accepted. Each attempt is wrapped in a bounded `asyncio.wait_for`.
+A timeout is retried up to `MAX_ATTEMPTS`, then becomes `TIMEOUT`. A
+`ProviderError` with `retryable=True` is retried up to `MAX_ATTEMPTS`, then
+becomes `PROVIDER_ERROR`. A `ProviderError` with `retryable=False` fails
+immediately on the first attempt — never retried. **An unexpected ordinary
+`Exception` raised by a provider adapter** (anything other than
+`TimeoutError`/`ProviderError` — e.g. a future A1B adapter's untranslated
+SDK error) **is caught and converted to a non-retryable `PROVIDER_ERROR`**,
+never allowed to escape `explain()` as an application exception and never
+returned as partial AI prose; `BaseException` (task cancellation,
+`KeyboardInterrupt`, `SystemExit`) is deliberately not caught. A
+well-behaved A1B adapter should still translate its own expected SDK/
+network errors into `ProviderError`; this is the last-resort safety net for
+the unexpected case. Schema `INVALID_RESPONSE`, `GROUNDING_FAILURE`, and an
+unsupported-claim hit are never retried (they happen after a successful
+`generate()` call, outside the retry loop). There is no infinite retry and
+no background retry task.
 
 ## No public endpoint, no provider SDK, no research import
 

@@ -52,3 +52,51 @@ def test_output_is_frozen():
     output = ProviderExplanationOutput.model_validate(_base_payload())
     with pytest.raises(Exception):  # noqa: B017 - pydantic frozen model raises its own error type
         output.market_context = "mutated"
+
+
+# --------------------------------------------------------------------------- #
+# Findings C/D — every evidence item requires >=1 fact_ref, and
+# contradicting_evidence itself requires >=1 item.
+# --------------------------------------------------------------------------- #
+
+
+def test_empty_fact_refs_on_supporting_evidence_rejected():
+    payload = _base_payload()
+    payload["supporting_evidence"] = [{"statement": "Ungrounded claim.", "fact_refs": []}]
+    with pytest.raises(ValidationError):
+        ProviderExplanationOutput.model_validate(payload)
+
+
+def test_empty_fact_refs_on_contradicting_evidence_rejected():
+    payload = _base_payload()
+    payload["contradicting_evidence"] = [{"statement": "Ungrounded denial.", "fact_refs": []}]
+    with pytest.raises(ValidationError):
+        ProviderExplanationOutput.model_validate(payload)
+
+
+def test_one_known_fact_ref_passes_schema():
+    payload = _base_payload()
+    payload["supporting_evidence"] = [
+        {"statement": "Grounded claim.", "fact_refs": ["technical.bias"]}
+    ]
+    output = ProviderExplanationOutput.model_validate(payload)
+    assert output.supporting_evidence[0].fact_refs == ("technical.bias",)
+
+
+def test_empty_contradicting_evidence_list_rejected():
+    payload = _base_payload()
+    payload["contradicting_evidence"] = []
+    with pytest.raises(ValidationError):
+        ProviderExplanationOutput.model_validate(payload)
+
+
+def test_single_grounded_no_contradiction_item_accepted():
+    payload = _base_payload()
+    payload["contradicting_evidence"] = [
+        {
+            "statement": "No material contradiction is present in the supplied facts.",
+            "fact_refs": ["technical.bias"],
+        }
+    ]
+    output = ProviderExplanationOutput.model_validate(payload)
+    assert len(output.contradicting_evidence) == 1
