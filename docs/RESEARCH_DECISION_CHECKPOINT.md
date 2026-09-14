@@ -17,31 +17,37 @@ Across five independent, externally reviewed research efforts — a
 deterministic rule baseline, a meta-label classifier, an economic-target
 regressor, and a full-market classifier trained on an independent candidate
 universe — VSignal has consistently found **weak-to-real but economically
-insufficient predictive signal** in its frozen 23–26 causal feature set over
-2022–2024 Binance Spot data. Every one of these efforts cleared some form of
-statistical naive comparator (PR AUC, log loss, or Spearman correlation
-above chance), yet none reached positive after-cost expectancy, and the one
-effort with a preregistered *statistical* gate (R2B) failed it on a
-walk-forward confidence-interval criterion, not merely a point estimate.
+insufficient predictive signal** in its frozen 23–26 causal feature set.
+The deterministic-baseline evidence (Phase 8/R1) spans 2022–2025; the
+predictive-model development (Phase 11/12A/12R/R2A/R2B) trains only on
+2022–2024, with the 2025 predictive-model internal test kept unconsumed (see
+§8). Every one of these efforts cleared some form of statistical naive
+comparator (PR AUC, log loss, or Spearman correlation above chance), yet
+none reached positive after-cost expectancy, and the one effort with a
+preregistered *statistical* gate (R2B) failed it on a walk-forward
+confidence-interval criterion, not merely a point estimate.
 
 This is not a data-pipeline failure, a leakage failure, or an
-under-tuned-model failure — the leakage audits (15/15, 17/17, 23/23,
-29/29, 30/30, 35/35, all PASS) and repeated independent reproducibility
-checks (`all_ok=True` in every phase) rule those out. It is evidence that,
-within the frozen feature/label/candidate-universe design space explored so
-far, the market-state features available to VSignal do not carry enough
-economically exploitable directional information to clear a preregistered
-statistical bar — on the discovery data already observed.
+under-tuned-model failure — the leakage audits (Phase 8: 15/15; Phase 11:
+17/17; Phase 12A: 23/23; Phase 12R: 28 PASS + 1 `NOT_APPLICABLE`, 0 FAIL;
+R2A: 30/30; R2B: 35/35 — all PASS or `NOT_APPLICABLE`, none FAIL) rule those
+out, and each model/dataset phase with an explicit reproducibility check
+passed its own frozen reproducibility requirement on an independent second
+run. It is evidence that, within the frozen feature/label/candidate-universe
+design space explored so far, the market-state features available to
+VSignal do not carry enough economically exploitable directional
+information to clear a preregistered statistical bar — on the discovery
+data already observed.
 
 Continuing to iterate model families, thresholds, or label definitions on
-this same 2022–2024 development history without a genuinely new hypothesis
-would consume researcher degrees of freedom and produce an apparent
-improvement that is more likely a discovery-data artifact than a real
-result. This checkpoint recommends pivoting the product toward AI-assisted
-decision support (Option A) as the primary direction, with a full pause of
-predictive research (Option C) as an acceptable secondary path, while
-leaving open — under a strict, separately reviewed protocol — the
-possibility of a genuinely new predictive hypothesis (Option B).
+the same 2022–2024 predictive-development history without a genuinely new
+hypothesis would consume researcher degrees of freedom and produce an
+apparent improvement that is more likely a discovery-data artifact than a
+real result. This checkpoint recommends pivoting the product toward
+AI-assisted decision support (Option A) as the primary direction, with a
+full pause of predictive research (Option C) as an acceptable secondary
+path, while leaving open — under a strict, separately reviewed protocol —
+the possibility of a genuinely new predictive hypothesis (Option B).
 
 ---
 
@@ -57,9 +63,17 @@ possibility of a genuinely new predictive hypothesis (Option B).
 | R2A | `r2-full-market-dataset-v0.1` | Independent full-market candidates (no baseline gate) | First-touch ±1.0 ATR direction dataset (no model) | `DONE / ACCEPTED` |
 | R2B | `r2-multiclass-model-v0.1` | Same R2A full-market candidates | Multiclass BUY/SELL/NO_TRADE classifier + directional-margin policy | `DONE / ACCEPTED`, `NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH` |
 
-Every step used the same 2022–2024 discovery window (with Phase 8's
-documented 2023-03-24 exchange-halt exclusion); the 2025 internal test and
-the 2026 external holdout have never been read by any of these steps.
+Not every step used the same window. Phase 8/R1's deterministic-baseline
+evidence spans the full accepted outer window
+`2022-01-01T00:00:00Z .. 2026-01-01T00:00:00Z` — i.e. calendar years 2022,
+2023, 2024, **and 2025** — with Phase 8's documented 2023-03-24 exchange-halt
+exclusion. Phase 11/Phase 12A/Phase 12R/R2A/R2B predictive-model development
+trains only on the 2022–2024 development folds; the separate **2025
+predictive-model internal test** (model predictions, model metrics,
+hyperparameter/threshold/policy selection, model selection) has never been
+read by any of these steps, and the 2026 external holdout has never been
+read by any step, predictive or deterministic. See §8 for the precise
+distinction.
 
 ---
 
@@ -108,11 +122,12 @@ the 2026 external holdout have never been read by any of these steps.
   effort has come to a supported result, and it still fails on statistical
   rigor, not by a wide margin on a point estimate.
 - **None of these negative results are leakage or reproducibility
-  artifacts.** Every phase's independent leakage audit passed in full
-  (Phase 8: 15/15; R1: 86/86 reconciliation checks; Phase 11: 17/17; Phase
-  12A: 23/23; Phase 12R: 28 PASS/1 N/A; R2A: 30/30; R2B: 35/35), and every
-  phase with a model reproduced identical selections/metrics on an
-  independent second run.
+  artifacts.** Every phase's independent leakage audit passed in full:
+  Phase 8: 15/15 PASS; R1: 86/86 reconciliation checks OK; Phase 11: 17/17
+  PASS; Phase 12A: 23/23 PASS; Phase 12R: 28 PASS + 1 `NOT_APPLICABLE`, 0
+  FAIL; R2A: 30/30 PASS; R2B: 35/35 PASS. Each model/dataset phase with an
+  explicit reproducibility check reproduced identical selections/metrics on
+  an independent second run.
 
 ---
 
@@ -155,12 +170,14 @@ statistical/economic negative result under a preregistered gate.
   choice among the many defensible variants that could have been chosen, is
   not resolvable from the current evidence — resolving it by trying nearby
   variants now would be p-hacking (see §7), not diagnosis.
-- **The 2025 internal test and 2026 external holdout remain fully
-  unconsumed.** No evidence exists yet on whether any accepted or
-  near-accepted model/policy combination would perform consistently outside
-  the 2022–2024 discovery window. This is by design (per each phase's
-  preregistered stop rule) but means true out-of-sample performance is
-  still completely unknown.
+- **The 2025 predictive-model internal test and the 2026 external holdout
+  remain fully unconsumed.** No evidence exists yet on whether any accepted
+  or near-accepted predictive model/policy combination would perform
+  consistently outside its 2022–2024 development folds — this is distinct
+  from the deterministic baseline, whose own accepted evidence already
+  covers 2025 (see §8). This is by design (per each predictive phase's
+  preregistered stop rule) but means true predictive-model out-of-sample
+  performance is still completely unknown.
 - **`NO_TRADE` recall is 0 in every classifier evaluated across Phase 12A
   and R2B.** No model has ever successfully identified a genuine
   no-opportunity condition; every prediction is directional. Whether this
@@ -232,8 +249,8 @@ infrastructure by swapping one component.
 
 Freeze the quantitative predictive track as a valid, cross-checked negative
 research program. Preserve all seven accepted evidence sets untouched, keep
-the 2025 internal test unconsumed and the 2026 holdout untouched
-indefinitely, and redirect engineering/product effort toward
+the 2025 predictive-model internal test unconsumed and the 2026 holdout
+untouched indefinitely, and redirect engineering/product effort toward
 infrastructure, UX, explainability, testing, and monitoring — the same
 capability list as Option A, but without necessarily committing to a
 product narrative change yet.
@@ -243,9 +260,9 @@ product narrative change yet.
 | Dimension | Option A | Option B | Option C |
 |---|---|---|---|
 | Uses existing negative evidence honestly | Yes | Yes (as motivation only) | Yes |
-| Risk of p-hacking on 2022–2024 data | None | Only if protocol discipline lapses | None |
+| Risk of p-hacking on 2022–2024 predictive-development data | None | Only if protocol discipline lapses | None |
 | Delivers near-term product value | Yes | No (research-only until proven) | No |
-| Preserves 2025/2026 for a future real test | Yes | Yes (new protocol would define its own use) | Yes |
+| Preserves the 2025 predictive-model internal test and 2026 holdout for a future real test | Yes | Yes (new protocol would define its own use) | Yes |
 | Requires new external review before starting | For Phase 9/10 unlock only | Yes, mandatory | No |
 
 ---
@@ -253,10 +270,10 @@ product narrative change yet.
 ## 7. Anti-p-hacking constraints
 
 The following are **not** valid immediate next steps against the same
-2022–2024 development history, because each would consume researcher
-degrees of freedom after already observing R2B's (or any prior phase's)
-validation results, turning a preregistered test into an uncontrolled
-search:
+2022–2024 predictive-development history, because each would consume
+researcher degrees of freedom after already observing R2B's (or any prior
+predictive phase's) validation results, turning a preregistered test into
+an uncontrolled search:
 
 ```text
 try LightGBM
@@ -281,25 +298,44 @@ edge. This is precisely the scenario Option B's "genuinely new hypothesis"
 requirement, and the frozen stop rule already recorded for R2B, exist to
 prevent.
 
-Inspecting the 2025 internal test to see whether a modified configuration
-"actually works" would additionally destroy its value as a one-shot
-internal test — once read, it can never again serve as unbiased evidence
-for any future model built on the same development history.
+Inspecting the 2025 predictive-model internal test to see whether a
+modified configuration "actually works" would additionally destroy its
+value as a one-shot internal test — once read, it can never again serve as
+unbiased evidence for any future model built on the same development
+history.
 
 ---
 
 ## 8. 2025/2026 preservation
 
-```text
-2025 MODEL PERFORMANCE = UNCONSUMED
-2026 EXTERNAL HOLDOUT = UNTOUCHED
-```
+**Precise distinction (do not conflate these two):**
 
-Neither period was accessed in the course of producing this checkpoint. No
-2025 target statistic, model prediction, or metric was computed. No 2026
-data was acquired, read, inspected, hashed, summarized, or labeled. This
-checkpoint synthesizes only already-committed, externally reviewed 2022–2024
-evidence.
+- **Phase 8/R1 deterministic-baseline evidence already includes 2025.** The
+  accepted `baseline-eval-v0.2` outer window is
+  `2022-01-01T00:00:00Z .. 2026-01-01T00:00:00Z`, so the committed,
+  externally reviewed baseline evidence (and R1's diagnosis over it) already
+  covers calendar year 2025 — this is not new information disclosed by this
+  checkpoint; it has been accepted evidence since Phase 8/R1. 2025 is
+  therefore **not** a globally pristine, never-observed period.
+- **2025 MODEL PERFORMANCE = UNCONSUMED** refers specifically to the
+  separate **predictive-model internal test**: no 2025 predictive-model
+  predictions, evaluation metrics, hyperparameter selection, threshold/
+  policy selection, or model-selection evidence have been computed or used
+  by Phase 11, Phase 12A, Phase 12R, R2A, or R2B. Every fold-loading call in
+  that predictive-development code re-verifies
+  `analysis_open_time < 2025-01-01T00:00:00Z` in addition to each phase's
+  own guards.
+- **2026 EXTERNAL HOLDOUT = UNTOUCHED.** No 2026 data was acquired, read,
+  inspected, hashed, summarized, or labeled by any phase, deterministic or
+  predictive.
+
+Neither the 2025 predictive-model internal test nor the 2026 external
+holdout was accessed in the course of producing this checkpoint. No 2025
+predictive-model target statistic, prediction, or metric was computed. This
+checkpoint synthesizes only already-committed, externally reviewed
+evidence: the deterministic-baseline evidence (Phase 8/R1, which spans
+2022–2025) and the predictive-model development evidence (Phase 11/12A/
+12R/R2A/R2B, which spans 2022–2024 only).
 
 ---
 
@@ -337,7 +373,9 @@ This checkpoint is a documentation artifact only. It does not:
 
 - train, retrain, or fine-tune any model;
 - retune any feature, label, ATR barrier, horizon, or policy;
-- open, access, or compute any statistic over the 2025 internal-test period;
+- open, access, or compute any statistic over the 2025 predictive-model
+  internal-test period (distinct from the already-accepted 2025
+  deterministic-baseline evidence in Phase 8/R1, see §8);
 - access, acquire, or inspect the 2026 external holdout;
 - begin R2C or any economic trade/execution mapping;
 - modify any accepted research evidence file;
