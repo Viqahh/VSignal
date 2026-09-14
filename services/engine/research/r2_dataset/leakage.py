@@ -23,7 +23,24 @@ from .protocol import (
 from .schema import R2DatasetRow, validate_feature_schema
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
-_PRODUCTION_PATHS = ("services/engine/app", "services/engine/alembic")
+#: The frozen legacy production surface that existed at the R2A baseline —
+#: not the whole future `app/` namespace. A new, separately reviewed
+#: product-track package (e.g. `app/explanations/`) added beside these
+#: paths is not a production-integrity violation; a change *inside* any of
+#: these paths still is.
+_FROZEN_LEGACY_PRODUCTION_PATHS = (
+    "services/engine/app/__init__.py",
+    "services/engine/app/api",
+    "services/engine/app/backtest",
+    "services/engine/app/config.py",
+    "services/engine/app/features",
+    "services/engine/app/main.py",
+    "services/engine/app/market_data",
+    "services/engine/app/persistence",
+    "services/engine/app/risk",
+    "services/engine/app/signals",
+    "services/engine/alembic",
+)
 _FROZEN_EVIDENCE_PATHS = (
     "services/engine/research/phase8/results",
     "services/engine/research/baseline_diagnosis/results",
@@ -240,7 +257,7 @@ def build_leakage_evidence(
     ambiguous_status, ambiguous_evidence = _no_synthetic_direction_guess(rows)
     truncated_status, truncated_evidence = _truncated_never_no_trade(rows)
     purge_status, purge_evidence = _purge_boundaries_respected(rows, split_manifest)
-    production_status, production_evidence = _git_diff_empty(_PRODUCTION_PATHS)
+    production_status, production_evidence = _git_diff_empty(_FROZEN_LEGACY_PRODUCTION_PATHS)
     evidence_status, evidence_evidence = _git_diff_empty(_FROZEN_EVIDENCE_PATHS)
     determinism_status, determinism_evidence = _determinism(second_build_matches)
 

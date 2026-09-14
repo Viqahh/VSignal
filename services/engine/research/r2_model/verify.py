@@ -23,7 +23,24 @@ from .protocol import (
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
-_PRODUCTION_PATHS = ("services/engine/app", "services/engine/alembic")
+#: The frozen legacy production surface that existed at the R2B baseline —
+#: not the whole future `app/` namespace. A new, separately reviewed
+#: product-track package (e.g. `app/explanations/`) added beside these
+#: paths is not a production-integrity violation; a change *inside* any of
+#: these paths still is.
+_FROZEN_LEGACY_PRODUCTION_PATHS = (
+    "services/engine/app/__init__.py",
+    "services/engine/app/api",
+    "services/engine/app/backtest",
+    "services/engine/app/config.py",
+    "services/engine/app/features",
+    "services/engine/app/main.py",
+    "services/engine/app/market_data",
+    "services/engine/app/persistence",
+    "services/engine/app/risk",
+    "services/engine/app/signals",
+    "services/engine/alembic",
+)
 _FROZEN_EVIDENCE_PATHS = (
     "services/engine/research/phase8/results",
     "services/engine/research/baseline_diagnosis/results",
@@ -122,7 +139,7 @@ def build_leakage_evidence(
 
     dataset_status = _b(dataset_version_actual == ACCEPTED_R2_DATASET_VERSION)
     evidence_status, evidence_evidence = _git_diff_empty(_FROZEN_EVIDENCE_PATHS)
-    production_status, production_evidence = _git_diff_empty(_PRODUCTION_PATHS)
+    production_status, production_evidence = _git_diff_empty(_FROZEN_LEGACY_PRODUCTION_PATHS)
     available_status, available_evidence = _rows_are_available_only(all_fold_rows)
     determinism_status, determinism_evidence = _determinism(second_run_matches)
 

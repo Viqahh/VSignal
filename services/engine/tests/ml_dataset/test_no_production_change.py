@@ -10,7 +10,24 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _STARTING_SHA = "0fb40e4c14ad156c9e27caa885deed12b1dab005"
-_PRODUCTION_PATHS = ("services/engine/app", "services/engine/alembic")
+#: The frozen legacy production surface that existed at the R1 baseline —
+#: not the whole future `app/` namespace. A new, separately reviewed
+#: product-track package (e.g. `app/explanations/`) added beside these
+#: paths is not a production-integrity violation; a change *inside* any of
+#: these paths still is.
+_FROZEN_LEGACY_PRODUCTION_PATHS = (
+    "services/engine/app/__init__.py",
+    "services/engine/app/api",
+    "services/engine/app/backtest",
+    "services/engine/app/config.py",
+    "services/engine/app/features",
+    "services/engine/app/main.py",
+    "services/engine/app/market_data",
+    "services/engine/app/persistence",
+    "services/engine/app/risk",
+    "services/engine/app/signals",
+    "services/engine/alembic",
+)
 _PHASE8_EVIDENCE = "services/engine/research/phase8/results"
 _R1_EVIDENCE = "services/engine/research/baseline_diagnosis/results"
 
@@ -27,10 +44,10 @@ def _git_diff(paths) -> str | None:
 
 
 def test_no_production_code_change_since_r1():
-    diff = _git_diff(_PRODUCTION_PATHS)
+    diff = _git_diff(_FROZEN_LEGACY_PRODUCTION_PATHS)
     if diff is None:
         pytest.skip("git history unavailable")
-    assert diff == "", f"unexpected production diff vs {_STARTING_SHA}:\n{diff}"
+    assert diff == "", f"unexpected frozen legacy production diff vs {_STARTING_SHA}:\n{diff}"
 
 
 def test_phase8_evidence_unchanged():

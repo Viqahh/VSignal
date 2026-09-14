@@ -136,7 +136,15 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     `GROUNDING_FAILURE`/`PROVIDER_ERROR`. No external LLM/vision provider
     integrated or called; no public endpoint; no research import (guarded by
     a structural test); no DB migration; no frontend. 65 new tests, fully
-    offline. See `docs/A1_STRUCTURED_AI_EXPLANATION.md`.
+    offline. See `docs/A1_STRUCTURED_AI_EXPLANATION.md`. **Compatibility
+    fix (D69):** six pre-existing Phase 8/R1/11/12A/12R/R2A/R2B "production
+    unchanged since my baseline" guards diffed the whole `services/engine/
+    app` tree and so incorrectly treated `app/explanations/`'s mere
+    existence as a leakage-critical violation; narrowed to an explicit
+    frozen legacy-path allowlist (verified byte-identical across all six
+    historical baselines), protecting the actual frozen engines while no
+    longer blocking new, separately reviewed product-track packages. No
+    baseline SHA moved; no research evidence touched; A1A code unchanged.
   - **A1B — Concrete provider adapter — LOCKED pending external review of
     A1A.**
 - A2 (Chart Review / Vision, was Phase 10) — **LOCKED / FUTURE**.

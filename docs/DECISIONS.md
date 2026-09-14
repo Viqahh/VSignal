@@ -1825,3 +1825,68 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
   PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D69 — Historical research guards scoped to the frozen legacy production surface
+
+- **Decision:** six pre-existing "production unchanged since my baseline"
+  regression guards (`tests/baseline_diagnosis/test_no_production_change.py`,
+  `tests/ml_dataset/test_no_production_change.py`,
+  `research/ml_model/verify.py`, `research/ml_economic_target/verify.py`,
+  `research/r2_dataset/leakage.py`, `research/r2_model/verify.py`) diffed the
+  *entire* `services/engine/app` tree against their own historical baseline
+  SHA — an assumption valid only because no phase between Phase 8 and R2B
+  ever added anything under `app/`. D68's A1A commit added
+  `services/engine/app/explanations/`, a new, separately reviewed
+  product-track package, which correctly-by-old-logic but incorrectly-by-
+  intent tripped all six guards and cascaded into `R2A = BLOCKED` in CI
+  (11 failing tests, CI run `34821096044`). Externally authorized as a
+  compatibility fix: replace each guard's whole-tree path with an identical,
+  explicit `_FROZEN_LEGACY_PRODUCTION_PATHS` allowlist (`app/__init__.py`,
+  `app/api`, `app/backtest`, `app/config.py`, `app/features`, `app/main.py`,
+  `app/market_data`, `app/persistence`, `app/risk`, `app/signals`,
+  `alembic`) — verified via `git ls-tree` to be byte-for-byte identical
+  across all six historical baseline SHAs, so one allowlist correctly
+  applies to every guard. The invariant that remains protected: the
+  production engines/infrastructure each accepted research phase actually
+  depended on remain byte-for-byte unchanged relative to that phase's
+  frozen baseline. The invariant that is explicitly *not* asserted: no new
+  production package may ever be added after research acceptance — the
+  whole point of the Option A pivot is that new product-track packages will
+  keep being added beside these frozen modules.
+- **Not changed:** no historical baseline SHA was moved (all six remain
+  exactly as before); no accepted research result, disposition, or
+  `results/` artifact was touched or regenerated; the R2A/R2B/Phase 12A/
+  Phase 12R/R1 leakage-item *titles* and counts are unchanged (only the
+  path list each already-existing "production unchanged" check diffs
+  against was narrowed); `services/engine/app/explanations/` (A1A) itself
+  was not modified by this task.
+- **New coverage:** `tests/test_historical_guard_scope.py` (6 tests) proves,
+  in a self-contained temporary git repository, that (a) all six guards
+  share the identical frozen-legacy allowlist, (b) none of the six baseline
+  SHAs were moved, (c) a mutation inside a frozen legacy path (including
+  `alembic/`) is still detected as a non-empty diff even alongside an
+  unrelated new sibling package in the same commit, and (d) a new sibling
+  product package's mere existence does not produce a diff against the
+  frozen allowlist.
+- **Scope:** the six files listed above, plus the new regression test file.
+  No change to `services/engine/research/*/results/`,
+  `services/engine/alembic/`, `apps/web/`, `services/engine/app/
+  explanations/`, or the frozen engines (`market_data`/`features`/
+  `signals`/`risk`/`persistence`/`backtest`) — verified via empty `git diff`
+  against the starting HEAD, `9b45a57ce2ec303bf3c925c32cdd8408671f1321`, on
+  each of those paths. Full engine suite: 1170 passed, 89 skipped (was 1164
+  passed before this task, +6 new). Ruff clean. No 2025/2026 access; R2C
+  not begun; A1B not begun.
+- **Reason:** VSignal Historical Research Guard Scope Adaptation prompt;
+  external review authorized narrowing these six guards' scope so the
+  Option A product track can keep adding new `app/` packages without
+  perpetually blocking every previously-accepted research package's CI
+  check, while keeping the actual frozen engines those packages depended on
+  fully protected.
+- **Status:** ACCEPTED (compatibility fix). A0 = `DONE / ACCEPTED`. A1 =
+  `ACTIVE`. A1A = `REVIEW_PENDING` (unchanged by this task). A1B = `LOCKED
+  pending external review of A1A`. Research status unchanged: R2A = `DONE /
+  ACCEPTED`; R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`;
+  R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
+  PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-14
