@@ -1,14 +1,15 @@
 # Current Phase
 
-**A2A — Provider-Neutral Chart Review Core: DONE / ACCEPTED** (deterministic
-Chart Review domain/reconciliation core under `services/engine/app/
-chart_review/`; no Gemini SDK, no live vision call, no public upload
-endpoint yet; behind the accepted A0/A1 core; see D79 for the acceptance
-basis). **A0 — Decision-Support Product Specification
-(`decision-support-v0.1`) is DONE / ACCEPTED**, and **A1 — Structured AI
+**A2B — Gemini Chart Vision Provider Adapter: REVIEW_PENDING** (concrete
+`ChartVisionProvider` for Google Gemini `gemini-3.8-flash` via
+`google-genai==2.23.0`'s Interactions API, integrated behind the accepted,
+unchanged A2A provider-neutral core; no live Gemini call made yet, no
+public upload endpoint). **A0 — Decision-Support Product Specification
+(`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 — Structured AI
 Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for the A1B
-acceptance basis). **A2 is ACTIVE. A2A is DONE / ACCEPTED. A2B is
-UNLOCKED / NEXT.**
+acceptance basis), and **A2A — Provider-Neutral Chart Review Core is
+DONE / ACCEPTED** (see D79 for the acceptance basis). **A2 is ACTIVE. A2A
+is DONE / ACCEPTED. A2B is REVIEW_PENDING.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -43,6 +44,7 @@ Primary prompts:
 - `prompts/OPTION_A_A1B_GEMINI_PROVIDER_PROMPT.md`
 - `prompts/OPTION_A_A1B_EXTERNAL_REVIEW_HARDENING_PROMPT.md`
 - `prompts/OPTION_A_A2A_CHART_REVIEW_CORE_PROMPT.md`
+- `prompts/OPTION_A_A2B_GEMINI_VISION_PROVIDER_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
@@ -53,6 +55,8 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `services/engine/app/explanations/gemini*.py` (A1B, `DONE / ACCEPTED`);
 `docs/A2_CHART_REVIEW.md` +
 `services/engine/app/chart_review/` (A2A, `DONE / ACCEPTED`);
+`docs/A2B_GEMINI_VISION_PROVIDER.md` +
+`services/engine/app/chart_review/gemini*.py` (A2B, `REVIEW_PENDING`);
 decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
@@ -234,7 +238,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   positioning (never "AI Prediction"/"AI Confidence"/"Guaranteed Signal").
   Split into two reviewed slices: **A2A** (provider-neutral Chart Review
   domain + deterministic reconciliation core) and **A2B** (concrete Gemini
-  multimodal adapter + real vision smoke, `UNLOCKED / NEXT`).
+  multimodal adapter + real vision smoke, `REVIEW_PENDING`).
   - **A2A — Provider-Neutral Chart Review Core — DONE / ACCEPTED (D79).**
     `services/engine/app/chart_review/`: server-owned `ChartReviewContext`
     (never client-authored) built only from trusted `app.market_data`/
@@ -307,9 +311,38 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     extraction accuracy, real-provider latency/reliability, public upload
     security, or multi-user isolation** — those remain A2B/A3/A7
     responsibilities. See `docs/A2_CHART_REVIEW.md`.
-  - **A2B — Concrete Gemini Multimodal Adapter — UNLOCKED / NEXT.** Not
-    started; will collect real vision-latency evidence before revising
-    A2A's frozen `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`.
+  - **A2B — Gemini Chart Vision Provider Adapter — REVIEW_PENDING.**
+    `services/engine/app/chart_review/gemini.py`/`gemini_config.py`/
+    `gemini_prompt.py`: concrete `ChartVisionProvider` for Google Gemini
+    (`gemini-3.8-flash`/`google-genai==2.23.0`'s Interactions API,
+    `client.aio.interactions.create`) behind the unchanged A2A core — no
+    accepted A2A file was modified to build it. Every call is stateless
+    (`store=false`), no tools/grounding, no `previous_interaction_id`; the
+    image travels **inline as base64** (no Files API, no GCS, no URL) in a
+    frozen text-then-image content list, with `resolution="high"`; native
+    structured JSON output via `ChartReading.model_json_schema()` directly
+    (no translation layer needed), still fully validated/reconciled by
+    `ChartReviewService` afterward — the adapter never reconciles, never
+    sets `authoritative=true`; SDK-level retries independently disabled
+    and verified `max_retries==0` against the real pinned SDK (same
+    verified `attempts=0->1` coercion defect as A1B's D72, re-applied
+    independently, not shared code) so `ChartReviewService` remains the
+    sole retry owner; sanitized status-mapped error handling against the
+    real translated `compat_errors` exception surface (408/429/5xx/
+    `APITimeoutError`/`APIConnectionError` retryable; 400/401/403/404/
+    409/422 non-retryable); `GEMINI_API_KEY` (same env-var name as A1B,
+    independent settings class, no shared code) via `SecretStr`, never
+    logged/exposed. A2A's frozen `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0`
+    deliberately **not** revised — real A2B latency evidence must come
+    first. 90 new tests (239 total in the package), fully offline via
+    both fake-client doubles and a real `genai.Client`/`AsyncClient`
+    against a mock transport — no key, no network call in CI. A gated
+    `scripts/smoke_gemini_chart_review.py` (prepared only — sanitized,
+    never prints API key/raw image/base64/raw SDK exception/full
+    response) was **not executed** in this implementation task; the first
+    real invocation is a separately authorized step after external code
+    review. No public endpoint; no frontend; no DB migration; no auth.
+    See `docs/A2B_GEMINI_VISION_PROVIDER.md`.
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**. Per D75,
   A3 must: expose deterministic analysis independently of AI availability;
   gracefully represent AI explanation as temporarily unavailable rather

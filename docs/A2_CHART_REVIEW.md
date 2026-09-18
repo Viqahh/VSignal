@@ -1,8 +1,10 @@
 # A2A Chart Review Core (`chart-review-v0.1`)
 
 **Status: A2A — DONE / ACCEPTED (D79).** A2A implements the provider-neutral
-Chart Review domain/reconciliation core. No concrete vision provider, no
-public HTTP endpoint, no frontend, no auth — those belong to A2B/A3/A4.
+Chart Review domain/reconciliation core. A concrete vision provider now
+exists behind this unchanged core as **A2B** (`REVIEW_PENDING`) — see
+`docs/A2B_GEMINI_VISION_PROVIDER.md`. No public HTTP endpoint, no
+frontend, no auth — those belong to A3/A4.
 **Two external-review hardening passes applied** — round 1 (image-byte
 provider boundary, timestamp validation, sanitized failure details, frozen
 version enforcement, screenshot-annotation claims scope) and round 2
@@ -18,7 +20,7 @@ A0  = DONE / ACCEPTED
 A1  = DONE / ACCEPTED   (A1A + A1B)
 A2  = ACTIVE
 A2A = DONE / ACCEPTED   (this document; D79)
-A2B = UNLOCKED / NEXT
+A2B = REVIEW_PENDING    (docs/A2B_GEMINI_VISION_PROVIDER.md)
 A3+ = LOCKED / FUTURE
 ```
 
@@ -688,10 +690,14 @@ fallback, load testing) responsibilities — see "A2A limitations" below.
 
 ## A2A limitations (deferred to A2B/A3/A7)
 
-1. No concrete vision provider exists yet — A2B implements a real Gemini
-   multimodal adapter and collects real vision-latency evidence before any
-   revision to `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`. **A2A's acceptance does
-   not evaluate Gemini Vision output quality in any way.**
+1. **A2B now exists** (`REVIEW_PENDING`; see
+   `docs/A2B_GEMINI_VISION_PROVIDER.md`) as a real Gemini multimodal
+   adapter, offline-implemented and offline-tested only — no live Gemini
+   request has been made yet, and real vision-latency evidence must be
+   collected (via a separately authorized live smoke) before any revision
+   to `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`. **A2A's own acceptance (D79) does
+   not evaluate Gemini Vision output quality in any way, and A2B's
+   implementation does not change that — A2B is not yet accepted either.**
 2. No public upload endpoint, authentication, authorization, per-user
    isolation, upload rate limiting, or public error redaction — all A3.
 3. `ChartReviewResult`/`failure_detail` is internal diagnostic

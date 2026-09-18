@@ -3118,3 +3118,158 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-18
+
+### D80 — A2B: concrete Gemini chart vision provider adapter (implementation only, not accepted)
+
+- **Decision:** with A2A externally accepted (D79) and A2B unlocked,
+  implement **A2B — Gemini Chart Vision Provider Adapter**: the first
+  concrete `ChartVisionProvider` behind the unchanged, accepted A2A
+  provider-neutral core. No accepted A2A file
+  (`context.py`/`image.py`/`models.py`/`provider.py`/`prompt.py`/
+  `reconciliation.py`/`service.py`/`claims.py`/`__init__.py`) was
+  modified — verified via `git diff`; the accepted contract
+  (`ChartVisionProvider.generate(request, payload) ->
+  ChartVisionProviderResponse`) was implementable exactly as specified,
+  with no SDK constraint forcing a redesign. New files:
+  `services/engine/app/chart_review/gemini_config.py` (frozen constants;
+  `GeminiChartSettings` resolves `GEMINI_API_KEY` — the **same**
+  environment variable name A1B uses, not a second key — as a
+  `pydantic.SecretStr`, via an independent settings class deliberately
+  not importing `app.explanations`, matching A2A's own self-contained
+  pattern), `gemini_prompt.py` (`GEMINI_CHART_SYSTEM_INSTRUCTION` —
+  establishes the model as a chart-reading extractor/reviewer, never a
+  predictor; `build_gemini_chart_text_prompt()` — canonical sorted-key,
+  compact-separator JSON serialization of only the already-approved
+  `ChartVisionProviderRequest` fields; `build_gemini_chart_content()` —
+  the frozen text-then-image Interactions `input` content list), and
+  `gemini.py` (`GeminiChartVisionProvider` implementing the
+  `ChartVisionProvider` protocol + `build_gemini_chart_vision_provider()`
+  factory).
+- **Image transport — inline base64 only, frozen order.** A2A already
+  bounds screenshots to `<= MAX_CHART_IMAGE_BYTES` (8 MiB) and the image
+  is transient, one-request input — no Gemini Files API, no GCS, no
+  external URL. `base64.b64encode(payload.data)` happens only inside
+  `gemini_prompt.py`, immediately before use in one content list, whose
+  frozen order is **text, then exactly one image** content item
+  (`resolution="high"`, exact `payload.envelope.mime_type` preserved, no
+  `file_id`/`uri`/`url` key). The base64 string and raw bytes are never
+  returned from any helper intended for logging and never appear in an
+  exception message — verified directly with marker-byte tests. A2A's own
+  `ChartImagePayload` already guarantees `payload.data` never appears in
+  `repr()`/`str()` (D78); this task adds the equivalent guarantee for the
+  derived base64 string.
+- **Structured output — A2A's own schema, unmodified.**
+  `response_format = {"type": "text", "mime_type": "application/json",
+  "schema": ChartReading.model_json_schema()}` — taken directly from
+  A2A's accepted `ChartReading` model with **no Gemini-specific
+  translation layer**, since the real SDK's request construction does not
+  locally validate the schema shape (it only serializes and transmits it)
+  — confirmed by the offline `httpx.MockTransport` tests exercising real
+  request construction without a live call. `ChartReading` was not
+  weakened to satisfy Gemini. The adapter never reconciles, never decides
+  a classification, and never sets `authoritative=true` — `ChartReading`
+  validation, claims validation, and reconciliation remain
+  `ChartReviewService`'s exclusive responsibility, exactly as before.
+- **Retry ownership — independently re-verified, not shared code with
+  A1B.** The same `google-genai==2.23.0` defect A1B's D72 verified
+  (`_api_client.py`'s `retry_args()` helper mutates the shared
+  `HttpRetryOptions` object in place at `Client.__init__`, coercing
+  `attempts=0` -> `attempts=1` before the lazily-built Interactions
+  bridge reads it) was independently re-confirmed for the chart-vision
+  client and worked around identically: `client._api_client._http_
+  options.retry_options.attempts = GEMINI_CHART_SDK_RETRY_ATTEMPTS` (0)
+  applied after `genai.Client()` construction, before `.interactions` is
+  first accessed. Verified directly: the constructed client's resolved
+  `attempts == 0`; the Interactions bridge's own
+  `sdk_configuration.retry_config.max_retries == 0`; a real
+  `genai.Client` + `httpx.MockTransport` test proves exactly one actual
+  HTTP attempt occurs under both a retryable status failure and a
+  transport failure. `ChartReviewService`'s frozen `MAX_ATTEMPTS=1` is
+  unchanged and remains the sole retry owner.
+- **Error mapping mirrors A1B's translated exception surface,
+  independently implemented.** The adapter catches
+  `google.genai._gaos.lib.compat_errors.APITimeoutError`/
+  `APIConnectionError`/`APIError` (never a raw `GenAiError`/raw `httpx`
+  exception) and maps by `.status_code` to a sanitized
+  `ChartVisionProviderError`: 408/429/5xx/timeout/connection retryable;
+  400/401/403/404/409/422/other-4xx non-retryable. A completed-but-
+  non-`"completed"` interaction status, a missing/empty `output_text`,
+  and malformed JSON each map to a sanitized non-retryable error. No raw
+  response body/headers/request body ever appears in an exception
+  message. `ChartReviewService`'s own existing fixed `failure_detail`
+  mapping (`"chart vision provider error"`, etc.) is unchanged by this
+  task — the adapter's own sanitized message only affects the
+  `retryable` flag and adapter-level debugging.
+- **Timeout/retry policy deliberately not revised.** A2A's frozen
+  `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0` are unchanged — real A2B vision
+  latency has not yet been measured (no live call was made in this task),
+  exactly mirroring how A1B's own `TIMEOUT_SECONDS` was only revised
+  (D74) after real-latency evidence existed, not before.
+- **Live smoke prepared, not executed.**
+  `services/engine/scripts/smoke_gemini_chart_review.py` accepts a local
+  image path and runs it through the real `ChartReviewService` against
+  one synthetic, deterministic, trusted `ChartReviewContext` (used only
+  for reconciliation plumbing, never described as live market data, no
+  live Binance call). Prints no API key, no raw image, no base64, no raw
+  SDK exception, no full raw provider response; on failure prints only
+  the safe status and the fixed sanitized `failure_detail`. **This
+  script was not executed against the real API during this
+  implementation task** — the first real invocation is a separately
+  authorized step after external code review, using the existing default
+  `TIMEOUT_SECONDS=20.0`/`MAX_ATTEMPTS=1` (not preemptively raised).
+- **Tests:** `services/engine/tests/chart_review/` grew from 149 to 239
+  tests (+90): `test_gemini_config.py` (frozen constants, secret
+  handling, SDK retry-zero resolution), `test_gemini_prompt.py`
+  (deterministic text prompt, frozen content order, base64 fidelity, MIME
+  preservation, `resolution="high"`, exactly-one-image, no File API/URI,
+  hint-vs-fact system-instruction requirements), `test_gemini.py` (fake-
+  client tests for request shape/structured-response/error-
+  mapping/lifecycle/concurrency, plus real-SDK `httpx.MockTransport`
+  tests independently confirming status-code translation, transport-
+  failure translation, `max_retries == 0` resolution, and
+  exactly-one-actual-HTTP-attempt behavior; sentinel-secret tests proving
+  a fake secret embedded in a translated SDK exception's raw body never
+  leaks through the sanitized adapter exception; a structural guard
+  proving none of the three new modules imports `research`/`ml_model`/
+  `ml_economic_target`/`r2_dataset`/`r2_model` or `app.explanations`).
+  Full engine suite: 1509 passed, 89 skipped (was 1419 passed before this
+  task). Ruff clean. **No live Gemini request was made during this
+  implementation task.**
+- **Scope:** `services/engine/app/chart_review/gemini.py`/
+  `gemini_config.py`/`gemini_prompt.py` (new),
+  `services/engine/tests/chart_review/gemini_fakes.py`/
+  `test_gemini_config.py`/`test_gemini_prompt.py`/`test_gemini.py` (new),
+  `services/engine/scripts/smoke_gemini_chart_review.py` (new), plus
+  `docs/A2B_GEMINI_VISION_PROVIDER.md` (new),
+  `reviews/OPTION_A_A2B_REVIEW_CHECKLIST.md` (new), and updates to
+  `CURRENT_PHASE.md`, `docs/ROADMAP.md`, `docs/A2_CHART_REVIEW.md`,
+  `docs/DECISIONS.md` (this entry), `docs/TESTING_STRATEGY.md`,
+  `README.md`, `prompts/OPTION_A_A2B_GEMINI_VISION_PROVIDER_PROMPT.md`
+  (new). No change to any accepted A2A implementation file, to
+  `services/engine/app/explanations/` (A1/A1B), `app/market_data/`,
+  `app/features/`, `app/signals/`, `app/risk/`, `app/api/`,
+  `app/main.py`, `app/config.py`, `services/engine/alembic/`,
+  `services/engine/research/*/results/`, or `apps/web/` — verified via
+  empty `git diff` against the starting HEAD,
+  `350c65d65de537b14272049dd5695b2fa5a0d715`, on each of those paths. No
+  historical guard baseline SHA moved. No public endpoint added; no
+  frontend; no DB migration; no user authentication; A3 not begun; no
+  2025/2026 access.
+- **Reason:** A2A's acceptance (D79) unblocked the next A2 slice, exactly
+  as A1A's acceptance unblocked A1B. Implementing A2B as an isolated,
+  fully offline-testable adapter — never touching accepted A2A code,
+  never making a live call — lets the concrete provider be reviewed for
+  correctness and safety on its own merits before any real-provider
+  evidence exists, mirroring the A1A/A1B split that worked well
+  previously and the D75 acceptance pattern that scoped A1B's acceptance
+  honestly to what offline+real-provider evidence actually supported.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `ACTIVE`. A2A = `DONE / ACCEPTED`. **A2B = `REVIEW_PENDING`**
+  (implementation + offline tests complete, no live Gemini request made,
+  awaiting external code review AND a separately authorized real-image
+  smoke — not marked `DONE` before both). A3–A7 remain `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-18
