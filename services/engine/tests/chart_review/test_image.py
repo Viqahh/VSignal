@@ -10,6 +10,8 @@ import pytest
 from app.chart_review.image import (
     ALLOWED_CHART_IMAGE_MIME_TYPES,
     MAX_CHART_IMAGE_BYTES,
+    ChartImageInput,
+    ChartImagePayload,
     ChartImageValidationError,
     build_chart_image_input,
     build_chart_image_payload,
@@ -120,3 +122,56 @@ def test_chart_image_payload_envelope_matches_build_chart_image_input():
     payload = build_chart_image_payload(data, mime_type="image/jpeg")
     envelope = build_chart_image_input(data, mime_type="image/jpeg")
     assert payload.envelope == envelope
+
+
+# --- Finding 1 (second-round hardening): direct ChartImagePayload
+# construction cannot bypass validation -- envelope is derived, not
+# caller-supplied. -----------------------------------------------------
+
+
+def test_direct_construction_still_rejects_empty_bytes():
+    with pytest.raises(ChartImageValidationError, match="empty"):
+        ChartImagePayload(mime_type="image/png", data=b"")
+
+
+def test_direct_construction_still_rejects_over_max_bytes():
+    data = b"x" * (MAX_CHART_IMAGE_BYTES + 1)
+    with pytest.raises(ChartImageValidationError, match="exceeds"):
+        ChartImagePayload(mime_type="image/png", data=data)
+
+
+def test_direct_construction_still_rejects_unsupported_mime():
+    with pytest.raises(ChartImageValidationError, match="unsupported"):
+        ChartImagePayload(mime_type="image/gif", data=b"some bytes")
+
+
+def test_envelope_is_not_a_constructor_parameter():
+    """`envelope` cannot be supplied by a caller at all -- it is
+    `field(init=False)`, so a metadata/data mismatch is impossible by
+    construction, not merely discouraged."""
+    with pytest.raises(TypeError):
+        ChartImagePayload(  # type: ignore[call-arg]
+            mime_type="image/png",
+            data=b"real bytes",
+            envelope=ChartImageInput(
+                mime_type="image/png", byte_length=999, content_digest="f" * 64
+            ),
+        )
+
+
+def test_direct_construction_envelope_always_derived_from_actual_bytes():
+    data = b"the real bytes that must be digested"
+    payload = ChartImagePayload(mime_type="image/png", data=data)
+    assert payload.envelope.content_digest == hashlib.sha256(data).hexdigest()
+    assert payload.envelope.byte_length == len(data)
+
+
+def test_no_caller_supplied_digest_can_become_authoritative_for_different_bytes():
+    """There is no code path -- builder or direct construction -- through
+    which a caller-chosen digest/length can end up describing bytes other
+    than the ones actually carried by the payload."""
+    real_bytes = b"AAAA-real-chart-bytes-AAAA"
+    payload = build_chart_image_payload(real_bytes, mime_type="image/png")
+    forged_digest = "0" * 64
+    assert payload.envelope.content_digest != forged_digest
+    assert payload.envelope.content_digest == hashlib.sha256(real_bytes).hexdigest()

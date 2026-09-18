@@ -280,8 +280,25 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     VSignal claim), while provider-authored `trend_structure` still is;
     `ImageObservation` now forbids extra fields and `ChartReviewResult`
     mechanically enforces its `AVAILABLE`/non-`AVAILABLE` status
-    invariants. 127 tests, fully offline (was 96, +31). A2A remains
-    `REVIEW_PENDING`. See `docs/A2_CHART_REVIEW.md`.
+    invariants. **Second external-review hardening pass:** direct
+    `ChartImagePayload(mime_type=..., data=...)` construction could
+    previously bypass validation by supplying a mismatched `envelope` —
+    fixed by making `envelope` a derived, non-constructor field
+    (`field(init=False)`, always computed from the payload's own actual
+    bytes in `__post_init__`), so a metadata/data mismatch is now
+    impossible by construction; `build_chart_review_context()` now
+    requires the selected symbol/timeframe to be exactly the canonical
+    product universe (`app.market_data.symbols.SUPPORTED_SYMBOLS`/
+    `TIMEFRAME_SECONDS`), never silently normalized, closing a path where
+    an unsupported timeframe could otherwise reach `reconcile()`'s
+    `TIMEFRAME_SECONDS[...]` lookup and `KeyError`; the current-price
+    comparison now surfaces a dedicated `CHART_PRICE_COMPARISON_
+    UNAVAILABLE` warning (no new classification) whenever it cannot be
+    safely executed (no exact reference candle, no valid ATR), rather than
+    silently returning `MATCH` with no warning at all — a `MATCH` carrying
+    this warning means no conflict was *detected*, not that current price
+    was *verified*. 149 tests, fully offline (was 96, +31 round 1, +22
+    round 2). A2A remains `REVIEW_PENDING`. See `docs/A2_CHART_REVIEW.md`.
   - **A2B — Concrete Gemini Multimodal Adapter — LOCKED.** Not started.
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**. Per D75,
   A3 must: expose deterministic analysis independently of AI availability;

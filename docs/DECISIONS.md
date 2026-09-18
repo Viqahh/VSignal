@@ -2848,3 +2848,152 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-18
+
+### D78 — A2A external review hardening, round 2: payload validation bypass, canonical product universe, price-comparison-unavailable surfacing
+
+- **Decision:** a second, final external review of A2A (after D77's
+  hardening pass) found three P1 issues, all fixed without starting A2B,
+  adding Gemini, making a network call, adding a public route, or
+  touching A1/research/DB-Alembic/`apps/web`. A2A remains `REVIEW_PENDING`.
+  1. **P1 — `ChartImagePayload` validation could be bypassed by direct
+     construction.** D77 introduced `ChartImagePayload(envelope, data)` as
+     a frozen dataclass to carry the raw bytes a future A2B adapter needs
+     — but `envelope` was a plain constructor field, so a caller could
+     construct `ChartImagePayload(envelope=..., data=...)` with an
+     envelope describing different bytes than `data`, making the claim
+     "provider invocation structurally happens only after validation" not
+     mechanically true. Fixed: `envelope` is now `field(init=False)` — not
+     a constructor parameter at all — and `__post_init__` (which runs
+     unconditionally, on every construction path) calls
+     `build_chart_image_input(self.data, mime_type=self.mime_type)` and
+     assigns the result via `object.__setattr__` (required since the
+     dataclass is frozen). `build_chart_image_payload()` is now a
+     one-line wrapper (`ChartImagePayload(mime_type=mime_type,
+     data=data)`) — direct construction and the builder are equivalent,
+     and both validate and self-derive their envelope identically. A
+     metadata/data mismatch is now impossible by construction, not merely
+     discouraged. `ChartImageInput.model_config` also gained
+     `extra="forbid"`.
+  2. **P1 — context did not enforce the canonical product universe.**
+     `ChartReviewContext` validated cross-object equality
+     (candle/features/signal all agreeing) and, since D77, the accepted
+     production feature/strategy versions — but never checked that the
+     selected `symbol`/`timeframe` themselves were within the actual
+     supported product universe. A manually constructed but internally
+     self-consistent trusted-domain object set (e.g.
+     `symbol="DOGEUSDT"`, `timeframe="D1"`) could satisfy every prior
+     check. Worse, `reconciliation._is_stale()` performs a bare
+     `TIMEFRAME_SECONDS[context.selected_timeframe]` lookup, so an
+     unsupported timeframe could have escaped as an unhandled `KeyError`
+     at reconciliation time. Fixed: `build_chart_review_context()` now
+     requires `symbol in app.market_data.symbols.SUPPORTED_SYMBOLS` and
+     `timeframe in app.market_data.symbols.TIMEFRAME_SECONDS` — reusing
+     those canonical constants, not duplicating the literal sets.
+     Deliberately does not call `validate_symbol()`/`validate_timeframe()`
+     (those normalize case/whitespace before checking membership) — a
+     lowercase or otherwise non-canonical selection is rejected outright,
+     never silently normalized. Because every `ChartReviewContext` a
+     correctly-written caller passes to `reconcile()` is built through
+     this function, an unsupported timeframe can now never reach the
+     `TIMEFRAME_SECONDS[...]` lookup — the `KeyError` class of bug is
+     closed structurally.
+  3. **P1 — an unreconcilable current price could silently produce
+     `MATCH` with no warning.** The prior current-price check returned a
+     bare `bool` (`price_conflict`), overloading `False` to mean both
+     "compared and found no conflict" and "could not compare at all" (no
+     exact reference candle; a recent-candle match with no ATR at that
+     time; `atr14` unavailable/invalid) — contradicting the A2A spec's own
+     explicit rule to "preserve a warning" / "record that the comparison
+     was unavailable" in exactly those cases. Fixed: the internal check
+     (`reconciliation._compare_current_price()`) now returns one of four
+     explicit `_PriceComparison` outcomes (`NOT_APPLICABLE`/`NO_CONFLICT`/
+     `CONFLICT`/`UNAVAILABLE`). `UNAVAILABLE` appends a new warning,
+     `CHART_PRICE_COMPARISON_UNAVAILABLE`, alongside whatever
+     `classification` the unchanged, frozen precedence order produces —
+     **no new `ReconciliationClassification` value was added.** A result
+     of `classification=MATCH`, `warnings=
+     ("CHART_PRICE_COMPARISON_UNAVAILABLE",)` is now a legitimate,
+     explicitly documented outcome meaning: no mismatch/conflict was
+     detected by the checks that could run, but current-price consistency
+     was specifically NOT verified — recorded in `docs/A2_CHART_REVIEW.md`
+     so future A4 UI work does not render this as a fully verified match.
+     `NOT_APPLICABLE` (no `visible_current_price` supplied at all) never
+     manufactures the warning — a chart with only support/resistance
+     levels is not penalized for lacking a current-price marker to begin
+     with.
+- **NOT changed (deliberately):** the accepted seven-value reconciliation
+  classification set and its precedence order
+  (`UNREADABLE_CHART`>`MISSING_CONTEXT`>`SYMBOL_MISMATCH`>
+  `TIMEFRAME_MISMATCH`>`STALE_CHART`>`DATA_CONFLICT`>`MATCH`);
+  `STALE_AFTER_BARS=2` (strict `<`); `CURRENT_PRICE_CONFLICT_ATR_
+  MULTIPLIER=1.0` (strict `>`); `MAX_ATTEMPTS=1`; `TIMEOUT_SECONDS=20.0`;
+  `source=IMAGE_EXTRACTION`/`authoritative=False` on every image
+  observation; the D77 sanitized-`failure_detail`/claims-scope/version-
+  alignment fixes. A2B not started; no Gemini/OpenAI/Anthropic/image-
+  generation/OCR SDK added; no network call made anywhere in this task;
+  no public upload/API route added; `app/explanations/` (A1),
+  `app/market_data/` (imported from only — `SUPPORTED_SYMBOLS`/
+  `TIMEFRAME_SECONDS` reused, not modified), `app/features/`,
+  `app/signals/`, `app/risk/`, `app/api/`, `app/main.py`, `app/config.py`,
+  `services/engine/alembic/`, `services/engine/research/`, and
+  `apps/web/` are all byte-for-byte unchanged.
+- **Tests:** `services/engine/tests/chart_review/` grew from 127 to 149
+  tests (+22): direct `ChartImagePayload` construction proven to still
+  reject empty/over-8-MiB/unsupported-MIME bytes; `envelope` proven
+  rejected as a constructor keyword argument (`TypeError`); the resolved
+  digest/length proven always derived from the payload's own actual
+  bytes; an end-to-end test proving the bytes a fake provider actually
+  receives hash/length exactly to `request.image`; an unsupported
+  selected symbol/timeframe proven rejected even when candle/features/
+  signal are all internally self-consistent with it; a lowercase/non-
+  canonical selection proven rejected rather than normalized; all four
+  canonical symbols and all three canonical timeframes proven accepted;
+  an unsupported timeframe proven to never reach `reconcile()`'s
+  `TIMEFRAME_SECONDS[...]` lookup; every `CHART_PRICE_COMPARISON_
+  UNAVAILABLE` trigger (no exact reference candle, a recent-candle match
+  with no ATR at that time, `atr14=None`/non-finite/`<=0`) proven to
+  surface the warning; the exact-boundary/no-conflict/support-resistance-
+  alone cases proven to carry no such warning; a higher-precedence
+  problem proven to still preserve the warning alongside it. Full engine
+  suite: 1419 passed, 89 skipped (was 1397 passed before this task). Ruff
+  clean. No live external request made during this task.
+- **Scope:** `services/engine/app/chart_review/context.py`/`image.py`/
+  `reconciliation.py` (modified, no new module), `services/engine/tests/
+  chart_review/test_context.py`/`test_image.py`/`test_reconciliation.py`/
+  `test_service.py` (modified, no new file), plus
+  `docs/A2_CHART_REVIEW.md`, `docs/DECISIONS.md` (this entry),
+  `docs/TESTING_STRATEGY.md`, `CURRENT_PHASE.md`,
+  `reviews/OPTION_A_A2A_REVIEW_CHECKLIST.md`. No change to any file under
+  `services/engine/app/explanations|market_data|features|signals|risk|
+  persistence|backtest|api/`, `app/main.py`, `app/config.py`,
+  `services/engine/alembic/`, `services/engine/research/*/results/`, or
+  `apps/web/` — verified via empty `git diff` against the starting HEAD,
+  `83121ed76b8400152195d2a9b069744f6d67a7e4`, on each of those paths. No
+  historical guard baseline SHA moved.
+- **Reason:** the payload-bypass finding closes a genuine gap between what
+  the D77 docstrings claimed ("provider invocation structurally happens
+  only after validation") and what the type system actually enforced —
+  closing it at the type boundary (no constructor parameter for
+  `envelope`) rather than relying on callers to only ever use the builder
+  function is the same discipline D77 itself established for
+  `authoritative=True`. The canonical-universe finding closes a real,
+  concrete crash class (`KeyError` on an unsupported timeframe reaching
+  reconciliation) that a hand-built trusted-domain object set could
+  trigger, even though no such object is currently produced by the
+  accepted market-data/signal engines — defense in depth against a
+  parameter-construction mistake, not a defect in those frozen engines
+  themselves. The price-comparison finding corrects a case where A2A's
+  own mechanical rigor (documented in D76/D77) was undermined by a single
+  overloaded boolean silently collapsing "verified consistent" and
+  "never checked" into the same observable result — exactly the kind of
+  gap that would mislead a future A4 UI into showing unverified data as
+  confirmed.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `ACTIVE`. **A2A = `REVIEW_PENDING`** (both hardening rounds
+  applied, offline tests complete, awaiting external review — not marked
+  `DONE` before that review). **A2B = `LOCKED`.** A3–A7 remain
+  `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE / ACCEPTED`;
+  R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C =
+  `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
+  PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-18

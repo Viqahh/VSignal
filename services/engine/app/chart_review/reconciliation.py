@@ -23,6 +23,7 @@ import math
 import re
 from datetime import timedelta
 from decimal import Decimal
+from enum import Enum
 
 from app.market_data.symbols import TIMEFRAME_SECONDS
 
@@ -44,6 +45,14 @@ CHART_APPEARS_STALE = "CHART_APPEARS_STALE"
 CHART_READING_UNAVAILABLE = "CHART_READING_UNAVAILABLE"
 CHART_CONTEXT_INCOMPLETE = "CHART_CONTEXT_INCOMPLETE"
 CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA = "CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA"
+#: Surfaced when a visible current price was supplied but could not
+#: actually be reconciled against authoritative data (no exact-timestamp
+#: reference candle, or no valid ATR at that reference time) — distinct
+#: from "compared and found no conflict". A `MATCH` classification with
+#: this warning present means: no mismatch/conflict was detected by the
+#: checks that could run, but current-price consistency was NOT verified.
+#: A4/UI must not render this as a fully verified match.
+CHART_PRICE_COMPARISON_UNAVAILABLE = "CHART_PRICE_COMPARISON_UNAVAILABLE"
 
 _SYMBOL_ALIAS_STRIP = re.compile(r"[\s/\-]")
 
@@ -58,6 +67,29 @@ _TIMEFRAME_ALIASES: dict[str, str] = {
     "H1": "H1",
     "H4": "H4",
 }
+
+
+class _PriceComparison(Enum):
+    """Outcome of attempting to reconcile `visible_current_price` against
+    authoritative data. `False`/`None` is deliberately never overloaded to
+    mean both "no conflict" and "could not compare" — those are distinct
+    outcomes with distinct warning behavior."""
+
+    #: `visible_current_price` was not supplied — no warning is ever
+    #: manufactured solely because current-price comparison is
+    #: inapplicable.
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    #: A reference candle and valid ATR were both resolved, and the
+    #: visible price is within the frozen tolerance.
+    NO_CONFLICT = "NO_CONFLICT"
+    #: A reference candle and valid ATR were both resolved, and the
+    #: visible price strictly exceeds the frozen tolerance.
+    CONFLICT = "CONFLICT"
+    #: The comparison could not be safely executed at all (no exact
+    #: chart-time reference candle inside the supplied window, or no
+    #: valid ATR at that reference time) — never invented, never silently
+    #: treated as "no conflict".
+    UNAVAILABLE = "UNAVAILABLE"
 
 
 def normalize_visible_symbol(raw: str) -> str:
@@ -113,9 +145,12 @@ def reconcile(context: ChartReviewContext, reading: ChartReading) -> Reconciliat
     if stale:
         warnings.append(CHART_APPEARS_STALE)
 
-    price_conflict = _has_price_conflict(context, reading)
+    price_comparison = _compare_current_price(context, reading)
+    price_conflict = price_comparison is _PriceComparison.CONFLICT
     if price_conflict:
         warnings.append(CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA)
+    elif price_comparison is _PriceComparison.UNAVAILABLE:
+        warnings.append(CHART_PRICE_COMPARISON_UNAVAILABLE)
 
     if symbol_mismatch:
         classification = ReconciliationClassification.SYMBOL_MISMATCH
@@ -143,9 +178,15 @@ def _is_stale(context: ChartReviewContext, reading: ChartReading) -> bool:
     return reading.visible_timestamp.value < threshold
 
 
-def _has_price_conflict(context: ChartReviewContext, reading: ChartReading) -> bool:
-    if reading.visible_timestamp is None or reading.visible_current_price is None:
-        return False
+def _compare_current_price(
+    context: ChartReviewContext, reading: ChartReading
+) -> _PriceComparison:
+    if reading.visible_current_price is None:
+        return _PriceComparison.NOT_APPLICABLE
+    if reading.visible_timestamp is None:
+        # Unreachable in `reconcile()`'s own flow (MISSING_CONTEXT catches
+        # this first) — defensive guard for safe, independent unit testing.
+        return _PriceComparison.UNAVAILABLE
 
     reference_candle = None
     if reading.visible_timestamp.value == context.candle.open_time:
@@ -159,19 +200,19 @@ def _has_price_conflict(context: ChartReviewContext, reading: ChartReading) -> b
     if reference_candle is None:
         # No exact chart-time candle available inside the supplied
         # authoritative window — never invent one; comparison unavailable.
-        return False
+        return _PriceComparison.UNAVAILABLE
 
     # ATR14 is only known for `context.candle` itself (the sole FeatureRow
     # supplied) — an older `recent_candles` match has a close but no known
     # ATR, so the conflict check is unavailable for it, same as a missing
     # ATR on the current candle.
     if reference_candle is not context.candle:
-        return False
+        return _PriceComparison.UNAVAILABLE
 
     atr = context.features.atr14
     if atr is None or not math.isfinite(atr) or atr <= 0:
-        return False
+        return _PriceComparison.UNAVAILABLE
 
     diff = abs(reading.visible_current_price.value - reference_candle.close)
     threshold = Decimal(str(atr)) * Decimal(str(CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER))
-    return diff > threshold
+    return _PriceComparison.CONFLICT if diff > threshold else _PriceComparison.NO_CONFLICT

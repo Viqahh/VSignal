@@ -44,6 +44,94 @@ def test_valid_context_builds():
     assert context.context_version == "chart-review-context-v0.1"
 
 
+# --- Finding 2 (external review): the authoritative selection must be the
+# exact canonical product universe, never silently normalized. -----------
+
+
+def test_unsupported_selected_symbol_rejected():
+    """A manually constructed trusted-domain object set can otherwise be
+    internally self-consistent (candle/features/signal all agree) while
+    still naming a symbol outside the supported product universe -- that
+    must still be rejected."""
+    with pytest.raises(ChartReviewContextError, match="unsupported selected symbol"):
+        _build(
+            symbol="DOGEUSDT",
+            candle=make_candle(symbol="DOGEUSDT"),
+            features=make_feature_row(symbol="DOGEUSDT"),
+            signal=make_signal(symbol="DOGEUSDT"),
+        )
+
+
+def test_unsupported_selected_timeframe_rejected():
+    with pytest.raises(ChartReviewContextError, match="unsupported selected timeframe"):
+        _build(
+            timeframe="D1",
+            candle=make_candle(timeframe="D1"),
+            features=make_feature_row(timeframe="D1"),
+            signal=make_signal(timeframe="D1"),
+        )
+
+
+def test_lowercase_selected_symbol_rejected_not_silently_normalized():
+    """Require canonical values rather than silently normalizing an
+    authoritative selection after construction."""
+    with pytest.raises(ChartReviewContextError, match="unsupported selected symbol"):
+        _build(
+            symbol="btcusdt",
+            candle=make_candle(symbol="btcusdt"),
+            features=make_feature_row(symbol="btcusdt"),
+            signal=make_signal(symbol="btcusdt"),
+        )
+
+
+def test_lowercase_selected_timeframe_rejected_not_silently_normalized():
+    with pytest.raises(ChartReviewContextError, match="unsupported selected timeframe"):
+        _build(
+            timeframe="h1",
+            candle=make_candle(timeframe="h1"),
+            features=make_feature_row(timeframe="h1"),
+            signal=make_signal(timeframe="h1"),
+        )
+
+
+@pytest.mark.parametrize("symbol", ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"])
+def test_canonical_symbols_accepted(symbol):
+    context = _build(
+        symbol=symbol,
+        candle=make_candle(symbol=symbol),
+        features=make_feature_row(symbol=symbol),
+        signal=make_signal(symbol=symbol),
+    )
+    assert context.selected_symbol == symbol
+
+
+@pytest.mark.parametrize("timeframe", ["M15", "H1", "H4"])
+def test_canonical_timeframes_accepted(timeframe):
+    context = _build(
+        timeframe=timeframe,
+        candle=make_candle(timeframe=timeframe),
+        features=make_feature_row(timeframe=timeframe),
+        signal=make_signal(timeframe=timeframe),
+    )
+    assert context.selected_timeframe == timeframe
+
+
+def test_unsupported_timeframe_never_reaches_reconcile_or_timeframe_seconds():
+    """An unsupported timeframe is rejected at context-build time, before
+    a ChartReviewContext carrying it could ever be passed to reconcile()
+    and trigger a TIMEFRAME_SECONDS[...] KeyError."""
+    from app.market_data.symbols import TIMEFRAME_SECONDS
+
+    assert "D1" not in TIMEFRAME_SECONDS
+    with pytest.raises(ChartReviewContextError):
+        _build(
+            timeframe="D1",
+            candle=make_candle(timeframe="D1"),
+            features=make_feature_row(timeframe="D1"),
+            signal=make_signal(timeframe="D1"),
+        )
+
+
 def test_selected_symbol_mismatch_rejected():
     with pytest.raises(ChartReviewContextError, match="symbol"):
         _build(symbol="ETHUSDT")

@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from app.features.models import FEATURE_VERSION, FeatureRow
 from app.market_data.models import Candle
+from app.market_data.symbols import SUPPORTED_SYMBOLS, TIMEFRAME_SECONDS
 from app.signals import STRATEGY_VERSION
 from app.signals.models import SignalDecision
 
@@ -68,6 +69,23 @@ def build_chart_review_context(
     market_data_as_of: datetime,
     recent_candles: tuple[Candle, ...] = (),
 ) -> ChartReviewContext:
+    # Require the exact canonical product universe — never silently
+    # normalize (e.g. lowercase/aliased) an authoritative selection.
+    # Reuses app.market_data.symbols' own canonical constants rather than
+    # duplicating the literal symbol/timeframe sets, and deliberately does
+    # NOT call validate_symbol()/validate_timeframe() (those normalize
+    # case/whitespace before checking membership).
+    if symbol not in SUPPORTED_SYMBOLS:
+        raise ChartReviewContextError(
+            f"unsupported selected symbol: {symbol!r}; "
+            f"allowed: {', '.join(sorted(SUPPORTED_SYMBOLS))}"
+        )
+    if timeframe not in TIMEFRAME_SECONDS:
+        raise ChartReviewContextError(
+            f"unsupported selected timeframe: {timeframe!r}; "
+            f"allowed: {', '.join(TIMEFRAME_SECONDS)}"
+        )
+
     _require_utc(candle.open_time, "candle.open_time")
     _require_utc(candle.close_time, "candle.close_time")
     _require_utc(candle.fetched_at, "candle.fetched_at")

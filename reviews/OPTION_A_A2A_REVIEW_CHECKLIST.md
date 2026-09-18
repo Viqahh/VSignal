@@ -49,6 +49,11 @@ externally accepted, D75).
       open-time/feature-version alignment, UTC-only timestamps (candle,
       features, signal, market_data_as_of, and every `recent_candles`
       entry), and that the candle is closed.
+- [ ] The selected `symbol`/`timeframe` must be exactly the canonical
+      product universe (`app.market_data.symbols.SUPPORTED_SYMBOLS`/
+      `TIMEFRAME_SECONDS`) — not merely mutually consistent across candle/
+      features/signal, and never silently normalized (a lowercase or
+      otherwise non-canonical selection is rejected outright).
 - [ ] Every image-derived observation is wrapped in `ImageObservation[T]`
       with `source=IMAGE_EXTRACTION`/`authoritative=False` — pydantic
       rejects any attempt to construct one with `authoritative=True`.
@@ -124,19 +129,26 @@ externally accepted, D75).
       chart-visible-timestamp match; no candle is invented when no exact
       match exists inside the supplied window.
 - [ ] ATR14 is used only for the resolved reference candle when it is
-      `context.candle` itself; a missing/non-finite/non-positive ATR
-      leaves the comparison unavailable (no conflict, no warning), never
-      guessed — proven in a test.
+      `context.candle` itself; a missing/non-finite/non-positive ATR, or
+      an unresolvable reference candle, leaves the comparison
+      `UNAVAILABLE` (corrected per external review, Finding 3 — this now
+      surfaces `CHART_PRICE_COMPARISON_UNAVAILABLE` rather than silently
+      returning `MATCH` with no warning), never guessed — proven in a
+      test. The comparison never overloads a bare boolean to mean both
+      "no conflict" and "could not compare".
 - [ ] Support/resistance levels alone never cause `DATA_CONFLICT` in v0.1
       — proven in a test.
 - [ ] Visual trend structure is never auto-equated with Technical Bias
       BUY/SELL/NO_TRADE.
 - [ ] When multiple problems exist simultaneously, every detected warning
-      is preserved while the top-level classification still obeys
-      precedence — proven in a test.
-- [ ] Every non-`MATCH` classification produces at least one of the six
-      frozen warning codes; no raw provider error ever leaks into a
-      warning.
+      (including `CHART_PRICE_COMPARISON_UNAVAILABLE` when applicable) is
+      preserved while the top-level classification still obeys precedence
+      — proven in a test.
+- [ ] Every non-`MATCH` classification produces at least one of the seven
+      frozen warning codes; `MATCH` may also legitimately carry
+      `CHART_PRICE_COMPARISON_UNAVAILABLE`; no raw provider error ever
+      leaks into a warning. No new `ReconciliationClassification` value
+      was added for this.
 
 ## Claims
 - [ ] A narrow, deterministic phrase check (not general NLP) rejects:
@@ -263,16 +275,83 @@ externally accepted, D75).
       accepted. A2B still `LOCKED`. No Gemini SDK added; no network call
       made anywhere in this task.
 
+## External-review hardening, round 2 (final narrow pass)
+- [ ] **Finding 1 (P1, payload validation bypass):** `ChartImagePayload`
+      is now `mime_type: str` + `data: bytes = field(repr=False)` +
+      `envelope: ChartImageInput = field(init=False)`; `__post_init__`
+      always runs `build_chart_image_input(self.data, mime_type=self.
+      mime_type)` and assigns the result via `object.__setattr__`.
+      `envelope` is proven to be rejected as a constructor keyword
+      argument (`TypeError`); direct construction
+      (`ChartImagePayload(mime_type=..., data=...)`) is proven to still
+      reject empty/over-8-MiB/unsupported-MIME bytes exactly like the
+      builder; the resolved digest/length are proven always derived from
+      the payload's own actual bytes — a metadata/data mismatch is
+      impossible by construction, not merely discouraged.
+      `ChartImageInput.model_config` includes `extra="forbid"`.
+- [ ] Proof (end-to-end): the bytes a fake `ChartVisionProvider` actually
+      receives (`payload.data`) hash/length exactly to `request.image`
+      (`content_digest`/`byte_length`) — no caller-supplied digest/length
+      can become authoritative metadata for different bytes.
+- [ ] **Finding 2 (P1, canonical product universe):**
+      `build_chart_review_context()` now requires `symbol in
+      app.market_data.symbols.SUPPORTED_SYMBOLS` and `timeframe in
+      app.market_data.symbols.TIMEFRAME_SECONDS` — reused, not
+      duplicated. Deliberately does NOT call `validate_symbol()`/
+      `validate_timeframe()` (those normalize case/whitespace before
+      checking); a lowercase/non-canonical selection is proven rejected
+      outright, never silently normalized. An unsupported symbol/
+      timeframe is proven rejected even when candle/features/signal are
+      all internally self-consistent with it. All four canonical symbols
+      and all three canonical timeframes proven accepted. An unsupported
+      timeframe is proven to never reach `reconcile()`'s
+      `TIMEFRAME_SECONDS[...]` lookup (structurally impossible — every
+      `ChartReviewContext` a correctly-written caller passes to
+      `reconcile()` was built through the now-guarded builder), closing
+      the prior potential `KeyError`. Existing symbol/timeframe
+      cross-object mismatch tests remain green, unmodified in behavior.
+- [ ] **Finding 3 (P1, price-comparison-unavailable surfaced):** the
+      current-price check now resolves one of four explicit outcomes
+      (`_PriceComparison`: `NOT_APPLICABLE`/`NO_CONFLICT`/`CONFLICT`/
+      `UNAVAILABLE`) instead of overloading a bare `bool` to mean both
+      "no conflict" and "could not compare". `UNAVAILABLE` appends a new
+      warning, `CHART_PRICE_COMPARISON_UNAVAILABLE`; no new
+      `ReconciliationClassification` value was added, and the existing
+      frozen precedence is unchanged. Proven: exact candle + valid ATR +
+      within threshold -> `MATCH`, no unavailable warning; exact candle +
+      valid ATR + >1 ATR -> `DATA_CONFLICT`; exactly 1 ATR -> no
+      `DATA_CONFLICT`; no exact reference candle + a visible current price
+      -> unavailable warning; a recent-candle match with no ATR at that
+      time -> unavailable warning; `atr14=None`/non-finite/`<=0` -> each
+      independently triggers the unavailable warning; a higher-precedence
+      problem (e.g. `STALE_CHART`/`SYMBOL_MISMATCH`) still preserves the
+      unavailable warning alongside it when applicable, while the
+      top-level classification still obeys precedence; `visible_current_
+      price` absent (only other price levels present) never manufactures
+      the warning merely because the comparison is inapplicable.
+      Documented explicitly (`docs/A2_CHART_REVIEW.md`): a
+      `classification=MATCH` result carrying this warning means no
+      mismatch/conflict was detected by the checks that could run, but
+      current-price consistency was NOT verified — future A4 UI work must
+      not render it as a fully verified match.
+- [ ] No new reconciliation classification added; the accepted seven-value
+      set and its precedence order are byte-for-byte unchanged.
+      `STALE_AFTER_BARS=2` (strict `<`), `CURRENT_PRICE_CONFLICT_ATR_
+      MULTIPLIER=1.0` (strict `>`), `MAX_ATTEMPTS=1`,
+      `TIMEOUT_SECONDS=20.0` all unchanged. A2B not started; no Gemini SDK
+      added; no network call made anywhere in this task; no public
+      route/auth/DB/frontend work. A2A still `REVIEW_PENDING`.
+
 ## Offline tests
 - [ ] `tests/chart_review/` (`test_models.py`/`test_image.py`/
       `test_context.py`/`test_reconciliation.py`/`test_service.py`/
-      `test_claims.py`) cover every item in this checklist, including the
-      hardening items above.
+      `test_claims.py`) cover every item in this checklist, including both
+      hardening rounds above.
 - [ ] No `GEMINI_API_KEY`, no network call, no live Binance call anywhere
       in the suite.
-- [ ] `services/engine/tests/chart_review/` — 127 tests, fully offline
-      (was 96 before this hardening pass, +31).
-- [ ] Full engine suite passes: 1397 passed, 89 skipped (was 1366 before
+- [ ] `services/engine/tests/chart_review/` — 149 tests, fully offline
+      (was 96 before round 1, 127 after round 1, +22 in round 2).
+- [ ] Full engine suite passes: 1419 passed, 89 skipped (was 1397 before
       this task).
 - [ ] `./.venv/bin/ruff check .` clean.
 
@@ -313,3 +392,16 @@ externally accepted, D75).
 - [ ] Changes confined to `services/engine/app/chart_review/` and
       `services/engine/tests/chart_review/`; no A1/research/DB-Alembic/
       apps-web change; no historical guard baseline SHA moved.
+
+## Git — external-review hardening pass, round 2 (separate commit)
+- [ ] Separate commit on top of `83121ed76b8400152195d2a9b069744f6d67a7e4`
+      (the round-1 hardening commit), preferred message `fix: close chart
+      review validation gaps`.
+- [ ] Pushed to `origin/main`, no amend, no force push.
+- [ ] CI verified green.
+- [ ] `A2A` still marked `REVIEW_PENDING` (not `DONE`/`ACCEPTED`) — this
+      hardening pass does not itself constitute external acceptance.
+- [ ] Changes confined to `services/engine/app/chart_review/` and
+      `services/engine/tests/chart_review/`; no A1/research/DB-Alembic/
+      apps-web change; no historical guard baseline SHA moved; A2B not
+      started; no Gemini integration; no network call.

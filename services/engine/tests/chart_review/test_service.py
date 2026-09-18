@@ -4,6 +4,8 @@ image-byte delivery to the provider, and failure_detail sanitization."""
 
 from __future__ import annotations
 
+import hashlib
+
 from pydantic import ValidationError
 
 from app.chart_review.image import build_chart_image_payload
@@ -159,6 +161,24 @@ def test_actual_image_bytes_reach_the_fake_provider():
     service = ChartReviewService(resource)
     run(service.review(make_context(), payload))
     assert resource.received_bytes == [marker]
+
+
+def test_provider_receives_bytes_matching_request_image_metadata():
+    """End-to-end: the bytes the fake provider actually received hash/
+    length exactly to `request.image` (the byte-free metadata the
+    provider also receives) -- not a caller-chosen, potentially mismatched
+    value."""
+    data = b"end-to-end chart screenshot bytes for digest cross-check"
+    payload = build_chart_image_payload(data, mime_type="image/png")
+    resource = FakeChartVisionResource(result=make_provider_response(readable_reading_payload()))
+    service = ChartReviewService(resource)
+    run(service.review(make_context(), payload))
+
+    request, received_payload = resource.calls[0]
+    assert received_payload.data == data
+    assert request.image.byte_length == len(data)
+    assert request.image.content_digest == hashlib.sha256(data).hexdigest()
+    assert request.image.content_digest == received_payload.envelope.content_digest
 
 
 def test_image_bytes_absent_from_request_repr():

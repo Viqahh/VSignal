@@ -3,11 +3,15 @@
 **Status: A2A — REVIEW_PENDING.** A2A implements the provider-neutral
 Chart Review domain/reconciliation core. No concrete vision provider, no
 public HTTP endpoint, no frontend, no auth — those belong to A2B/A3/A4.
-**External-review hardening pass applied** (image-byte provider boundary,
-timestamp validation, sanitized failure details, frozen version
-enforcement, screenshot-annotation claims scope) — A2A remains
-`REVIEW_PENDING`, not yet accepted; see `docs/DECISIONS.md` for the
-hardening decision entry.
+**Two external-review hardening passes applied** — round 1 (image-byte
+provider boundary, timestamp validation, sanitized failure details, frozen
+version enforcement, screenshot-annotation claims scope) and round 2
+(direct `ChartImagePayload` construction can no longer bypass validation,
+the authoritative selection must be the exact canonical product universe,
+and an unreconcilable current price now surfaces a dedicated
+`CHART_PRICE_COMPARISON_UNAVAILABLE` warning instead of a silent
+`MATCH`) — A2A remains `REVIEW_PENDING`, not yet accepted; see
+`docs/DECISIONS.md` for both hardening decision entries.
 
 ```text
 A0  = DONE / ACCEPTED
@@ -114,6 +118,32 @@ app.signals.STRATEGY_VERSION`, reusing the canonical production constants
 rather than duplicating literal version strings. `app.features.models`/
 `app.signals` are not modified by this fix.
 
+**Hardened again after a second external-review pass (Finding 2)**: the
+selected `symbol`/`timeframe` themselves were validated only for
+cross-object agreement (candle/features/signal all matching each other),
+never against the actual supported product universe — a manually
+constructed but internally self-consistent trusted-domain object set
+(e.g. `symbol="DOGEUSDT"`, `timeframe="D1"`) could pass every prior check.
+Worse, `reconciliation._is_stale()` performs a bare
+`TIMEFRAME_SECONDS[context.selected_timeframe]` lookup, so an unsupported
+timeframe could have escaped as an unhandled `KeyError` at reconciliation
+time rather than a clean, early `ChartReviewContextError`. Fixed:
+`build_chart_review_context()` now requires `symbol in
+app.market_data.symbols.SUPPORTED_SYMBOLS` and `timeframe in
+app.market_data.symbols.TIMEFRAME_SECONDS` — the exact canonical product
+universe (`BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT`; `M15`/`H1`/`H4`),
+reusing those canonical constants rather than duplicating the literal
+sets. This deliberately does **not** call `app.market_data.symbols`'
+`validate_symbol()`/`validate_timeframe()` helpers, since those normalize
+case/whitespace before checking membership — a lowercase or otherwise
+non-canonical authoritative selection must be rejected outright, never
+silently normalized after the fact. Because every `ChartReviewContext` a
+correctly-written caller ever passes to `reconcile()` was built through
+this function, `selected_timeframe` is guaranteed to be a
+`TIMEFRAME_SECONDS` key before reconciliation ever runs — the `KeyError`
+class of bug is closed structurally, not just tested against.
+`app.market_data`/its other modules are not modified by this fix.
+
 Every value the AI reads from the screenshot is instead wrapped in
 `ImageObservation[T]` (`models.py`):
 
@@ -189,9 +219,10 @@ to actually send).** Two distinct objects now exist deliberately:
   into `ChartReviewResult`/`ChartReviewProvenance`; always safe to log,
   repr, or serialize.
 - **`ChartImagePayload`** — an ephemeral, provider-bound `@dataclass`
-  carrying `envelope: ChartImageInput` and `data: bytes`. It exists only
-  for the duration of one `ChartReviewService.review()` call and is passed
-  to `ChartVisionProvider.generate()` as a **second, separate argument** —
+  carrying `mime_type: str`, `data: bytes`, and a **derived**
+  `envelope: ChartImageInput`. It exists only for the duration of one
+  `ChartReviewService.review()` call and is passed to
+  `ChartVisionProvider.generate()` as a **second, separate argument** —
   deliberately never merged into the pydantic `ChartVisionProviderRequest`,
   so that request stays safe to serialize while a concrete A2B adapter
   still receives the real bytes it needs to send to a vision API. `data`
@@ -203,13 +234,34 @@ to actually send).** Two distinct objects now exist deliberately:
 
 `build_chart_image_input(data, *, mime_type)` rejects, in order: a
 zero-byte input, an over-limit input, and an unsupported MIME type —
-before any provider invocation. `build_chart_image_payload(data, *,
-mime_type)` calls it internally and returns the ephemeral payload. EXIF
-and filename metadata are never inspected or trusted.
-`ChartReviewService.review()` only ever accepts an already-validated
-`ChartImagePayload` — since the only way to construct one is via
-`build_chart_image_payload()` (or by already holding one), the provider is
-structurally invoked only after validation succeeds. `payload` (and its
+before any provider invocation, and computes `ChartImageInput`'s digest
+from the exact bytes passed to it. EXIF and filename metadata are never
+inspected or trusted.
+
+**Hardened again after a second external-review pass (Finding 1,
+round 2): direct `ChartImagePayload` construction could bypass
+validation.** `ChartImagePayload.envelope` was previously a plain
+constructor field, so `ChartImagePayload(envelope=..., data=...)` let a
+caller supply an envelope describing bytes other than `data` — the
+statement "provider invocation structurally happens only after
+validation" was not mechanically true. Fixed: `envelope` is now
+`field(init=False)` — **not a constructor parameter at all** — and is
+always derived inside `__post_init__`, which calls
+`build_chart_image_input(self.data, mime_type=self.mime_type)` and
+assigns the result via `object.__setattr__` (required since the dataclass
+is frozen). `__post_init__` runs unconditionally on every construction
+path — direct (`ChartImagePayload(mime_type=..., data=...)`) and via the
+builder (`build_chart_image_payload(data, *, mime_type)`, now a thin
+one-line wrapper) alike — so validation and digest/length derivation
+cannot be skipped or forged by either path. `ChartImageInput` also gained
+`extra="forbid"`.
+
+`ChartReviewService.review()` only ever accepts a `ChartImagePayload` —
+since every construction path validates and self-derives its envelope
+from its own bytes, the provider is structurally invoked only after
+validation succeeds, and `request.image`'s digest/length are guaranteed
+to describe the exact bytes the provider receives via `payload.data` —
+never a caller-chosen value for different bytes. `payload` (and its
 bytes) is discarded at the end of the call — never stored, returned, or
 persisted; only `payload.envelope` reaches provenance/results.
 
@@ -321,15 +373,36 @@ own `open_time`, or (for close-only comparison eligibility) an entry in
 `context.recent_candles`. ATR14 is only known for `context.candle` (the
 sole supplied `FeatureRow`) — if the resolved reference candle is not
 `context.candle` itself, or if `atr14` is `None`/non-finite/non-positive,
-the comparison is **not performed** and is recorded as unavailable (no
-`DATA_CONFLICT`, no warning) rather than guessed. **v0.1 deliberately does
-not** compare support/resistance levels or trend structure to backend
-data: those remain descriptive, non-authoritative image observations —
+the comparison is **not performed**. **v0.1 deliberately does not**
+compare support/resistance levels or trend structure to backend data:
+those remain descriptive, non-authoritative image observations —
 support/resistance may legitimately sit far from the current price, and
 there is no directly comparable "visual trend" field on the deterministic
 Technical Bias engine to equate against.
 
-Warning codes (`19`):
+**Hardened after external review (Finding 3)**: when the comparison could
+not be performed, the original implementation silently returned "no
+conflict" — a `MATCH` with no warning at all, indistinguishable from a
+genuinely verified match. This overloaded a single `False`/absent-warning
+signal to mean both "compared and consistent" and "could not compare",
+violating the A2A spec's own explicit rule ("do not invent one; preserve
+a warning" / "do not perform this conflict check; record that the
+comparison was unavailable"). Fixed: the internal comparison now resolves
+one of four explicit outcomes (`reconciliation._PriceComparison`:
+`NOT_APPLICABLE` — no `visible_current_price` supplied, so no warning is
+manufactured merely because the comparison is inapplicable; `NO_CONFLICT`
+— compared, within tolerance; `CONFLICT` — compared, exceeds tolerance;
+`UNAVAILABLE` — could not be safely executed at all). `UNAVAILABLE`
+surfaces a new warning, `CHART_PRICE_COMPARISON_UNAVAILABLE`, alongside
+whatever `classification` the existing frozen precedence produces (no new
+classification value was added). **A result of `classification=MATCH`,
+`warnings=("CHART_PRICE_COMPARISON_UNAVAILABLE",)` means: no mismatch or
+conflict was detected by the checks that *could* run, but current-price
+consistency was specifically NOT verified — future A4 UI work must not
+render this as a fully verified match**, e.g. it should surface the
+warning rather than a bare "matched" indicator.
+
+Warning codes (`19`, +1 in this hardening pass):
 
 ```text
 CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET
@@ -338,9 +411,11 @@ CHART_APPEARS_STALE
 CHART_READING_UNAVAILABLE
 CHART_CONTEXT_INCOMPLETE
 CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA
+CHART_PRICE_COMPARISON_UNAVAILABLE
 ```
 
-Every non-`MATCH` classification carries at least one of these. No raw
+Every non-`MATCH` classification carries at least one of these; `MATCH`
+may also legitimately carry `CHART_PRICE_COMPARISON_UNAVAILABLE`. No raw
 provider error ever leaks into a warning. A3/A4 own final Indonesian
 public copy.
 
@@ -484,8 +559,25 @@ No module under `app/chart_review/` imports `research`/`ml_model`/
 
 ## Offline test strategy
 
-`services/engine/tests/chart_review/` — 127 tests, fully offline (no
-network, no Gemini key, no live Binance):
+`services/engine/tests/chart_review/` — 149 tests, fully offline (no
+network, no Gemini key, no live Binance). In addition to the coverage
+below, the second external-review hardening pass added: direct
+`ChartImagePayload(mime_type=..., data=...)` construction proven to still
+reject empty/over-limit/unsupported-MIME bytes, `envelope` proven to be
+rejected as a constructor keyword argument at all (`TypeError`, not a
+validation error), and its digest/length proven always derived from the
+payload's own actual bytes; an unsupported selected symbol/timeframe (even
+when internally self-consistent across candle/features/signal) and a
+lowercase/non-canonical selection both proven rejected at context-build
+time, the four canonical symbols and three canonical timeframes proven
+accepted, and an unsupported timeframe proven never able to reach
+`reconcile()`'s `TIMEFRAME_SECONDS` lookup; every `CHART_PRICE_
+COMPARISON_UNAVAILABLE` trigger (no exact reference candle, a recent-
+candle match with no ATR at that time, `atr14=None`/non-finite/`<= 0`)
+proven to surface the warning rather than silently return `MATCH` with no
+warning, the exact-boundary/no-conflict/support-resistance-alone cases
+proven to carry no such warning, and an end-to-end test proving the bytes
+a fake provider actually receives hash/length exactly to `request.image`:
 
 - **Domain/provenance** (`test_models.py`): every `ImageObservation` is
   `source=IMAGE_EXTRACTION`; `authoritative` cannot be constructed `True`

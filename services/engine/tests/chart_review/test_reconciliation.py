@@ -12,6 +12,7 @@ from app.chart_review.models import ChartReading, ImageObservation, Reconciliati
 from app.chart_review.reconciliation import (
     CHART_APPEARS_STALE,
     CHART_CONTEXT_INCOMPLETE,
+    CHART_PRICE_COMPARISON_UNAVAILABLE,
     CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA,
     CHART_READING_UNAVAILABLE,
     CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET,
@@ -224,15 +225,23 @@ def test_current_price_conflict_over_one_atr():
     outcome = reconcile(context, _reading(visible_current_price=_obs__decimal("102.0")))
     assert outcome.classification is ReconciliationClassification.DATA_CONFLICT
     assert CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA in outcome.warnings
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE not in outcome.warnings
 
 
 def test_exactly_one_atr_is_not_a_conflict_strict_greater_than():
+    """Exact current candle + valid ATR + within threshold: MATCH, no
+    unavailable warning — the comparison ran and found no conflict."""
     context = make_context()  # atr14 == 1.0, close == 100.5
     outcome = reconcile(context, _reading(visible_current_price=_obs__decimal("101.5")))
     assert outcome.classification is ReconciliationClassification.MATCH
+    assert CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA not in outcome.warnings
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE not in outcome.warnings
 
 
 def test_support_resistance_alone_never_causes_conflict():
+    """visible_current_price absent, only other price levels present: no
+    comparison-unavailable warning is manufactured merely because current-
+    price comparison is inapplicable."""
     context = make_context()
     reading = _reading(
         visible_current_price=None,
@@ -242,16 +251,32 @@ def test_support_resistance_alone_never_causes_conflict():
     )
     outcome = reconcile(context, reading)
     assert outcome.classification is ReconciliationClassification.MATCH
-
-
-def test_no_atr_means_comparison_unavailable_not_guessed():
-    context = make_context(features=make_feature_row(atr14=None))
-    outcome = reconcile(context, _reading(visible_current_price=_obs__decimal("999")))
-    assert outcome.classification is ReconciliationClassification.MATCH
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE not in outcome.warnings
     assert CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA not in outcome.warnings
 
 
-def test_chart_timestamp_not_matching_any_authoritative_candle_skips_comparison():
+def test_no_exact_reference_candle_surfaces_comparison_unavailable():
+    """No exact reference candle exists for visible_timestamp + a visible
+    current price was supplied: MATCH with CHART_PRICE_COMPARISON_UNAVAILABLE,
+    never silently MATCH with no warning."""
+    context = make_context()
+    unrelated_timestamp = OPEN_TIME - timedelta(minutes=30)  # not stale, no exact candle
+    outcome = reconcile(
+        context,
+        _reading(
+            visible_timestamp=_obs(unrelated_timestamp),
+            visible_current_price=_obs__decimal("999"),
+        ),
+    )
+    assert outcome.classification is ReconciliationClassification.MATCH
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE in outcome.warnings
+    assert CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA not in outcome.warnings
+
+
+def test_chart_timestamp_not_matching_any_authoritative_candle_preserves_warning_when_stale():
+    """Higher-precedence STALE_CHART still wins the top-level
+    classification, but the comparison-unavailable warning is preserved
+    alongside it when applicable."""
     context = make_context()
     unrelated_timestamp = OPEN_TIME - timedelta(days=30)
     outcome = reconcile(
@@ -261,25 +286,49 @@ def test_chart_timestamp_not_matching_any_authoritative_candle_skips_comparison(
             visible_current_price=_obs__decimal("999"),
         ),
     )
-    # unrelated_timestamp is also stale, so classification is STALE_CHART,
-    # but the price comparison itself must never have been "guessed" —
-    # covered directly by the price-conflict helper tests above; here we
-    # only assert no crash and a deterministic, precedence-correct result.
     assert outcome.classification is ReconciliationClassification.STALE_CHART
+    assert CHART_APPEARS_STALE in outcome.warnings
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE in outcome.warnings
 
 
-def test_recent_candle_match_without_atr_leaves_comparison_unavailable():
+def test_recent_candle_match_without_atr_surfaces_comparison_unavailable():
+    """A recent (non-current) candle matches the visible timestamp
+    exactly, but ATR is only known for context.candle — the comparison is
+    unavailable, not guessed as "no conflict"."""
     earlier_time = OPEN_TIME - timedelta(hours=1)
     recent = make_candle(open_time=earlier_time, close_time=earlier_time + timedelta(minutes=59))
     context = make_context(recent_candles=(recent,))
-    # earlier_time is > STALE_AFTER_BARS*3600s before OPEN_TIME? STALE_AFTER_BARS=2 -> boundary is
-    # OPEN_TIME - 2h; earlier_time = OPEN_TIME - 1h is within the non-stale window.
+    # earlier_time is within the non-stale window
+    # (STALE_AFTER_BARS=2 -> boundary is OPEN_TIME - 2h).
     outcome = reconcile(
         context,
         _reading(visible_timestamp=_obs(earlier_time), visible_current_price=_obs__decimal("999")),
     )
     assert outcome.classification is ReconciliationClassification.MATCH
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE in outcome.warnings
     assert CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA not in outcome.warnings
+
+
+def test_atr_none_surfaces_comparison_unavailable():
+    context = make_context(features=make_feature_row(atr14=None))
+    outcome = reconcile(context, _reading(visible_current_price=_obs__decimal("999")))
+    assert outcome.classification is ReconciliationClassification.MATCH
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE in outcome.warnings
+    assert CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA not in outcome.warnings
+
+
+def test_atr_non_finite_surfaces_comparison_unavailable():
+    context = make_context(features=make_feature_row(atr14=float("nan")))
+    outcome = reconcile(context, _reading(visible_current_price=_obs__decimal("999")))
+    assert outcome.classification is ReconciliationClassification.MATCH
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE in outcome.warnings
+
+
+def test_atr_non_positive_surfaces_comparison_unavailable():
+    context = make_context(features=make_feature_row(atr14=0.0))
+    outcome = reconcile(context, _reading(visible_current_price=_obs__decimal("999")))
+    assert outcome.classification is ReconciliationClassification.MATCH
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE in outcome.warnings
 
 
 # --- multiple issues preserve all warnings -------------------------------
@@ -299,3 +348,7 @@ def test_multiple_issues_preserve_all_warnings_precedence_still_applies():
     assert CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET in outcome.warnings
     assert CHART_TIMEFRAME_DIFFERS_FROM_SELECTED_TIMEFRAME in outcome.warnings
     assert CHART_APPEARS_STALE in outcome.warnings
+    # the stale timestamp also has no exact reference candle, so the
+    # comparison-unavailable warning is preserved too, even though
+    # SYMBOL_MISMATCH wins the top-level classification.
+    assert CHART_PRICE_COMPARISON_UNAVAILABLE in outcome.warnings
