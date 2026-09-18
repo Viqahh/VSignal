@@ -254,7 +254,12 @@ analysis facts as authoritative (§3).
 
 ### `POST /api/v1/chart-review`
 
-Uploads a chart image for AI Chart Review.
+Uploads a chart image for AI Chart Review. Not yet implemented — this
+route belongs to A3. The domain/reconciliation logic it will call is
+already executable as of A2A; see
+[`docs/A2_CHART_REVIEW.md`](A2_CHART_REVIEW.md) for the frozen version
+constants, the exact reconciliation precedence order, and the frozen
+`STALE_AFTER_BARS`/`CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER` numeric rules.
 
 - **Authoritative inputs:** the uploaded image, plus the user's selected
   symbol/timeframe if provided.

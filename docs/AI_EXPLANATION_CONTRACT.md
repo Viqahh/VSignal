@@ -281,19 +281,25 @@ If a number cannot be reconciled, it remains a labeled image-derived
 observation and must not be presented as a backend market fact.
 ```
 
-A future implementation must enforce, not merely document, that:
+A2A (`docs/A2_CHART_REVIEW.md`) is this implementation, and enforces, not
+merely documents, that:
 
 1. Every numeric field inside `ai_chart_reading` carries `source`/
    `authoritative` (or an equivalent object-level marker) — there is no
    "bare" numeric field that could be mistaken for an authoritative one.
+   Enforced by `ImageObservation[T]`'s fixed `Literal` fields, which
+   pydantic rejects any attempt to set `authoritative=True` on.
 2. Schema validation rejects any A2 response that attempts to add fields
    outside the frozen `ai_chart_reading` shape, or that attempts to write
-   directly into `authoritative_market_snapshot`.
+   directly into `authoritative_market_snapshot`. Enforced by
+   `ChartReading`'s `extra=forbid` schema; `AuthoritativeMarketSnapshot` is
+   built only from trusted context and has no provider-writable path.
 3. The reconciliation step (`docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7) is
    the only path by which an extracted number's *relationship* to
    authoritative data is expressed (`MATCH`/`DATA_CONFLICT`/etc.) — the
    extracted number itself is never rewritten to equal the authoritative
-   value.
+   value. Enforced by `reconcile()`, which only ever reads a `ChartReading`
+   and never mutates it (frozen models).
 
 ### Both layers
 

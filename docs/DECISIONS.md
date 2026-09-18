@@ -2520,3 +2520,168 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-18
+
+### D76 — A2A: provider-neutral Chart Review domain + deterministic reconciliation core
+
+- **Decision:** with A1 (A1A + A1B) externally accepted (D75), begin
+  **A2 — AI Chart Review / Vision** — the old deferred Chart Vision phase,
+  reopened under the accepted "AI Chart Review" positioning (never "AI
+  Prediction"/"AI Confidence"/"Guaranteed Signal"). Split into two
+  reviewed slices, mirroring the A1A/A1B pattern: **A2A** (this task —
+  provider-neutral Chart Review domain + deterministic reconciliation
+  core) and **A2B** (a future, separately reviewed concrete Gemini
+  multimodal adapter + real vision smoke, `LOCKED`). New package:
+  `services/engine/app/chart_review/`
+  (`models.py`/`image.py`/`context.py`/`provider.py`/`prompt.py`/
+  `reconciliation.py`/`claims.py`/`service.py`). New frozen versions:
+  `CHART_REVIEW_CONTEXT_VERSION = "chart-review-context-v0.1"`,
+  `CHART_READING_SCHEMA_VERSION = "chart-reading-schema-v0.1"`,
+  `CHART_REVIEW_CONTRACT_VERSION = "chart-review-v0.1"`,
+  `CHART_RECONCILIATION_VERSION = "chart-reconciliation-v0.1"`,
+  `CHART_REVIEW_PROMPT_VERSION = "chart-review-prompt-v0.1"`.
+- **Domain boundary.** `ChartReviewContext` (`context.py`) is the only
+  trusted input, built exclusively from `app.market_data`/`app.features`/
+  `app.signals` objects — no research package imported, no client JSON
+  deserializer for authoritative facts. It validates exact symbol/
+  timeframe/analysis-open-time/feature-version alignment and UTC-only
+  timestamps (candle, features, signal, market_data_as_of, and every
+  optional `recent_candles` entry), mirroring A1A's `AnalysisContext`
+  discipline. Every image-derived value is wrapped in a generic
+  `ImageObservation[T]` (`models.py`) whose `source="IMAGE_EXTRACTION"`/
+  `authoritative=False` are fixed `Literal`s — pydantic rejects any
+  attempt to construct one with `authoritative=True`, so a chart
+  screenshot can never overwrite or mutate authoritative backend market
+  data by construction, not merely by convention. The raw provider-output
+  schema `ChartReading` is `extra=forbid` and never decides final
+  reconciliation status; every field but `readable` is nullable/empty — a
+  provider is never forced to invent information it did not see.
+  `ChartReviewResult` keeps `authoritative_market_snapshot` (populated on
+  every result, including every failure, before the provider is ever
+  invoked) and `ai_chart_reading` (populated only on `AVAILABLE`)
+  structurally separate — never flattened into one merged object. A1A's
+  `GROUNDING_FAILURE` status is deliberately never reused: a valid
+  image-derived number that merely differs from backend data is a
+  reconciliation classification (`DATA_CONFLICT`), not a service-level
+  grounding failure — `status` (did the AI layer mechanically succeed) and
+  `classification` (how the successfully-obtained reading compares to
+  authoritative data) are kept distinct.
+- **Image validation (`image.py`).** Frozen
+  `ALLOWED_CHART_IMAGE_MIME_TYPES = {"image/png","image/jpeg","image/webp"}`,
+  `MAX_CHART_IMAGE_BYTES = 8 * 1024 * 1024`. `build_chart_image_input()`
+  rejects a zero-byte input, an over-limit input, and an unsupported MIME
+  type — in that order, before any provider invocation. `ChartImageInput`
+  never holds raw bytes, only `mime_type`/`byte_length`/`content_digest`
+  (SHA-256, deterministic); raw bytes exist only as a transient local
+  function argument and never appear in a model's `repr()`, an error
+  message, or result provenance — verified directly with an embedded
+  marker-string test. EXIF/filename metadata is never inspected or
+  trusted. Since `ChartReviewService.review()` only ever accepts an
+  already-validated `ChartImageInput`, provider invocation is structurally
+  gated behind successful image validation.
+- **Provider abstraction (`provider.py`, `prompt.py`).**
+  `ChartVisionProvider` is a provider-neutral `async` Protocol, distinct
+  from A1A's `ExplanationProvider` by design — A2A does **not** reuse A1's
+  "every number must already exist in backend facts" numeric-grounding
+  rule, since image extraction is inherently new, non-authoritative
+  information rather than a restatement of supplied facts.
+  `ChartVisionProviderRequest` carries only frozen versions, positioning
+  constraints, the byte-free image envelope, optional non-binding
+  user-selected symbol/timeframe hints, and the required output-section
+  list. No `google.genai`/OpenAI/Anthropic/image-generation SDK/external
+  OCR library is imported anywhere in the package — no live provider
+  exists in A2A.
+- **Reconciliation (`reconciliation.py`).** One documented, deterministic
+  precedence order: `UNREADABLE_CHART` > `MISSING_CONTEXT` >
+  `SYMBOL_MISMATCH` > `TIMEFRAME_MISMATCH` > `STALE_CHART` >
+  `DATA_CONFLICT` > `MATCH`. Symbol/timeframe normalization uses only the
+  explicit aliases named in the accepted A0 contract
+  (`"btc/usdt"`/`"BTC-USDT"` -> `"BTCUSDT"`; `"15m"`/`"1h"`/`"4h"` ->
+  `"M15"`/`"H1"`/`"H4"`) — never a fuzzy mapper; an unrecognized value
+  normalizes to a mismatch, never a guess. Two previously-undetermined
+  numeric thresholds are frozen as explicit v0.1 rules (the accepted A0
+  contract said "materially older"/"materially disagree" without a
+  number):
+  ```
+  STALE_AFTER_BARS = 2
+  chart_visible_timestamp < latest_closed_candle_open_time - 2*timeframe_duration
+      => STALE_CHART (strict <, exact boundary is NOT stale)
+
+  CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER = 1.0
+  abs(visible_current_price - reference_close) > atr14 * 1.0
+      => DATA_CONFLICT (strict >, exactly 1.0 ATR is NOT a conflict)
+  ```
+  The price-conflict reference candle is resolved only by an exact
+  chart-visible-timestamp match against `context.candle` or
+  `context.recent_candles`; no candle is ever invented. ATR14 is only
+  known for `context.candle` itself (the sole supplied `FeatureRow`) — if
+  the resolved reference candle is not `context.candle`, or ATR is
+  `None`/non-finite/non-positive, the comparison is recorded as
+  unavailable (no conflict, no warning), never guessed. v0.1 deliberately
+  does **not** compare support/resistance levels or trend structure to
+  backend data — those remain descriptive, non-authoritative observations,
+  since support/resistance may legitimately sit far from price and no
+  directly comparable "visual trend" field exists on the deterministic
+  Technical Bias engine. When multiple problems exist simultaneously,
+  every detected warning is preserved while the top-level classification
+  still follows the precedence above.
+- **Claims (`claims.py`).** A narrow, deterministic phrase check —
+  self-contained, does not import `app.explanations` — rejects guaranteed
+  profit/buy/sell, win probability, probability of profit, validated
+  confidence, certain to rise/fall, and pasti profit/naik/turun, with the
+  same short negation-lookback technique as A1A's claims checker so a
+  denial (e.g. "not guaranteed profit") is never misclassified as an
+  affirmative claim. A safe screenshot annotation that passes this check
+  remains a labeled `IMAGE_EXTRACTION` observation — never promoted into
+  VSignal's own interpretation.
+- **Service (`service.py`).** Frozen A2A offline-core policy
+  `MAX_ATTEMPTS = 1`, `TIMEOUT_SECONDS = 20.0` — deliberately not copied
+  from A1's values: chart-vision requests are heavier than text
+  explanation, A1's own live evidence already showed Gemini text latency
+  can exceed 10s, and A2B will collect real vision-latency evidence before
+  this is revised; no second A2A application-level retry, to avoid
+  duplicate image-model cost during initial vision integration. An
+  unexpected ordinary exception from a provider adapter is caught (never
+  `BaseException`) and safely becomes a non-retryable `PROVIDER_ERROR`,
+  exactly like A1A's D70 safety boundary. Provider failure never damages
+  or mutates the authoritative context.
+- **Tests:** `services/engine/tests/chart_review/` — 96 new tests, fully
+  offline (no `GEMINI_API_KEY`, no network call, no live Binance):
+  domain/provenance (`test_models.py`), image validation (`test_image.py`),
+  context alignment (`test_context.py`, incl. the research-import
+  structural guard), reconciliation precedence/boundary rules
+  (`test_reconciliation.py`), service orchestration
+  (`test_service.py`), and claims (`test_claims.py`). Full engine suite:
+  1366 passed, 89 skipped (was 1270 passed before this task). Ruff clean.
+- **Scope:** `services/engine/app/chart_review/` (new package),
+  `services/engine/tests/chart_review/` (new test package),
+  `docs/A2_CHART_REVIEW.md` (new), `reviews/OPTION_A_A2A_REVIEW_CHECKLIST.md`
+  (new), plus updates to `CURRENT_PHASE.md`, `docs/ROADMAP.md`, `docs/
+  PRODUCT_DECISION_SUPPORT_SPEC.md`, `docs/PRODUCT_ARCHITECTURE.md`, `docs/
+  AI_EXPLANATION_CONTRACT.md`, `docs/DECISIONS.md` (this entry), `docs/
+  TESTING_STRATEGY.md`, `README.md`, and `prompts/
+  OPTION_A_A2A_CHART_REVIEW_CORE_PROMPT.md` (new). No change to
+  `services/engine/app/explanations/`, `services/engine/app/market_data|
+  features|signals|risk|persistence|backtest|api/`, `app/main.py`,
+  `app/config.py`, `services/engine/alembic/`, `services/engine/
+  research/*/results/`, or `apps/web/` — verified via empty `git diff`
+  against the starting HEAD, `3e1f684667997e5161d64809550914072c905598`,
+  on each of those paths. No historical guard baseline SHA moved. No
+  public endpoint added; no frontend; no DB migration; no user
+  authentication; A2B not begun; no 2025/2026 access.
+- **Reason:** A1's acceptance (D75) unblocked the next product-track
+  slice. Splitting A2 into A2A/A2B mirrors the A1A/A1B pattern that worked
+  well for A1 — a provider-neutral, fully offline-testable domain core
+  reviewed and accepted on its own merits before any real vision provider
+  or its real-latency/real-failure evidence exists, so the deterministic
+  reconciliation contract (precedence order, stale/conflict thresholds,
+  non-authoritative image-observation guarantee) can be reviewed
+  independently of any one vendor's behavior.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  **A2 = `ACTIVE`.** **A2A = `REVIEW_PENDING`** (implementation + offline
+  tests complete, awaiting external review — not marked `DONE` before that
+  review). **A2B = `LOCKED`.** A3–A7 remain `LOCKED / FUTURE`. Research
+  status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`; Phase
+  12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-18

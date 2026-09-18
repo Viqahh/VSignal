@@ -366,6 +366,14 @@ DATA_CONFLICT            — AI-read price levels or trend structure materially 
    in the reconciled response; the AI's chart reading is descriptive
    context only, never a replacement value.
 
+A2A (`docs/A2_CHART_REVIEW.md`) freezes this contract's previously
+undetermined numeric thresholds as an explicit v0.1 rule, with a
+documented deterministic precedence order across the seven
+classifications above: `STALE_AFTER_BARS = 2` bars for "materially older"
+and `CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER = 1.0` ATR for "materially
+disagree" on current price (support/resistance/trend-structure comparison
+is deliberately out of scope for v0.1 `DATA_CONFLICT`).
+
 ## 8. Product-state and research-state separation (mandatory)
 
 Product runtime **must not import** research experiment packages:
@@ -434,15 +442,18 @@ See [`docs/ROADMAP.md`](ROADMAP.md) for the canonical roadmap entry and
 old-phase mapping. Summary:
 
 ```text
-A0 — Decision-Support Product Specification   (this document; REVIEW_PENDING)
-A1 — Structured AI Explanation                 (was: Phase 9 — LOCKED pending external review)
-A2 — Chart Review / Vision                     (was: Phase 10 — LOCKED / FUTURE)
+A0 — Decision-Support Product Specification   (this document; DONE / ACCEPTED)
+A1 — Structured AI Explanation                 (was: Phase 9 — DONE / ACCEPTED; A1A+A1B)
+A2 — AI Chart Review / Vision                   (was: Phase 10 — ACTIVE; A2A REVIEW_PENDING, A2B LOCKED)
 A3 — Decision-Support API Orchestration        (new — LOCKED / FUTURE)
 A4 — Product Frontend                          (was: Phase 15 — LOCKED / FUTURE)
 A5 — History / Journal                         (new, reuses Phase 6 philosophy — LOCKED / FUTURE)
 A6 — Daily Scanner                             (was: Phase 14 — LOCKED / FUTURE)
 A7 — Production Hardening                      (was: Phase 17 — LOCKED / FUTURE)
 ```
+
+See [`docs/A2_CHART_REVIEW.md`](A2_CHART_REVIEW.md) for A2A's now-executable
+Chart Review domain/reconciliation contract.
 
 Phase 13 (Probability Calibration) remains **LOCKED / FUTURE** indefinitely
 under the product track — there is no accepted predictive probability model

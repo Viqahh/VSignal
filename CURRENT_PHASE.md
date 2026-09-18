@@ -1,13 +1,13 @@
 # Current Phase
 
-**A1B — Gemini Explanation Provider Adapter: DONE / ACCEPTED**
-(Google Gemini `gemini-3.8-flash` via `google-genai==2.23.0`'s Interactions
-API, integrated behind the accepted, unchanged A1A provider-neutral core;
-no public endpoint, no frontend, no auth). **A0 — Decision-Support Product
-Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, and **A1A —
-Structured AI Explanation Core is DONE / ACCEPTED** (including the D70
-external-review hardening pass). **A1 is DONE / ACCEPTED (A1A + A1B both
-accepted; see D75 for the A1B acceptance basis). A2 is UNLOCKED / NEXT.**
+**A2A — Provider-Neutral Chart Review Core: REVIEW_PENDING** (deterministic
+Chart Review domain/reconciliation core under `services/engine/app/
+chart_review/`; no Gemini SDK, no live vision call, no public upload
+endpoint yet; behind the accepted A0/A1 core). **A0 — Decision-Support
+Product Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, and
+**A1 — Structured AI Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75
+for the A1B acceptance basis). **A2 is ACTIVE. A2A is REVIEW_PENDING. A2B
+is LOCKED.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -40,6 +40,8 @@ Primary prompts:
 - `prompts/OPTION_A_A1A_EXTERNAL_REVIEW_HARDENING_PROMPT.md`
 - `prompts/HISTORICAL_GUARD_SCOPE_ADAPTATION_PROMPT.md`
 - `prompts/OPTION_A_A1B_GEMINI_PROVIDER_PROMPT.md`
+- `prompts/OPTION_A_A1B_EXTERNAL_REVIEW_HARDENING_PROMPT.md`
+- `prompts/OPTION_A_A2A_CHART_REVIEW_CORE_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
@@ -48,6 +50,8 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `services/engine/app/explanations/` core (A1A, `DONE / ACCEPTED`);
 `docs/A1B_GEMINI_PROVIDER.md` +
 `services/engine/app/explanations/gemini*.py` (A1B, `DONE / ACCEPTED`);
+`docs/A2_CHART_REVIEW.md` +
+`services/engine/app/chart_review/` (A2A, `REVIEW_PENDING`);
 decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
@@ -224,8 +228,43 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     `failure_detail`) remains the gated manual live-smoke procedure. No
     public endpoint; no frontend; no DB migration; no auth. See
     `docs/A1B_GEMINI_PROVIDER.md`.
-- A2 (Chart Review / Vision, was Phase 10) — **UNLOCKED / NEXT** — A1 (A1A +
-  A1B) is `DONE / ACCEPTED`.
+- **A2 — AI Chart Review / Vision (was Phase 10) — ACTIVE.** Reopens the
+  old deferred Chart Vision phase under the accepted "AI Chart Review"
+  positioning (never "AI Prediction"/"AI Confidence"/"Guaranteed Signal").
+  Split into two reviewed slices: **A2A** (provider-neutral Chart Review
+  domain + deterministic reconciliation core, this task) and **A2B**
+  (concrete Gemini multimodal adapter + real vision smoke, `LOCKED`).
+  - **A2A — Provider-Neutral Chart Review Core — REVIEW_PENDING.**
+    `services/engine/app/chart_review/`: server-owned `ChartReviewContext`
+    (never client-authored) built only from trusted `app.market_data`/
+    `app.features`/`app.signals` objects, with exact symbol/timeframe/
+    analysis-open-time/feature-version alignment and UTC-only timestamp
+    validation. Every image-derived value is wrapped in a generic
+    `ImageObservation[T]` whose `source="IMAGE_EXTRACTION"`/
+    `authoritative=False` are fixed `Literal`s — pydantic mechanically
+    rejects any attempt to set `authoritative=True`. The strict
+    `extra=forbid` `ChartReading` provider-output schema never decides
+    final reconciliation status and has no field for confidence/
+    probability/win-rate/predicted-price. Deterministic,
+    precedence-ordered reconciliation (`UNREADABLE_CHART` >
+    `MISSING_CONTEXT` > `SYMBOL_MISMATCH` > `TIMEFRAME_MISMATCH` >
+    `STALE_CHART` > `DATA_CONFLICT` > `MATCH`) with frozen v0.1 rules —
+    `STALE_AFTER_BARS=2` (strict `<`, exact boundary not stale) and
+    `CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER=1.0` (strict `>`, exactly 1.0
+    ATR not a conflict, comparison unavailable rather than guessed when no
+    exact-timestamp authoritative candle or ATR exists). `ChartReviewResult`
+    keeps `authoritative_market_snapshot` (populated on every result,
+    including failures) and `ai_chart_reading` (populated only on
+    `AVAILABLE`) structurally separate — never flattened. Frozen image
+    validation (`image/png`/`image/jpeg`/`image/webp`,
+    `MAX_CHART_IMAGE_BYTES=8 MiB`, SHA-256 digest, no raw bytes ever in
+    repr/error/provenance) and a narrow prohibited-claims check (self-
+    contained, not imported from A1). Frozen offline-core policy
+    `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0` (A2B revises only on real
+    vision-latency evidence). No Gemini SDK, no live vision call, no
+    public upload endpoint, no research import. 96 tests, fully offline.
+    See `docs/A2_CHART_REVIEW.md`.
+  - **A2B — Concrete Gemini Multimodal Adapter — LOCKED.** Not started.
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**. Per D75,
   A3 must: expose deterministic analysis independently of AI availability;
   gracefully represent AI explanation as temporarily unavailable rather

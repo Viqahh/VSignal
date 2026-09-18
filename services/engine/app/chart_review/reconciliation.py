@@ -1,0 +1,171 @@
+"""Deterministic reconciliation of an AI `ChartReading` against a trusted
+`ChartReviewContext`.
+
+One documented precedence order so the same inputs always produce the same
+classification:
+
+    1. UNREADABLE_CHART   — provider explicitly could not read the chart
+    2. MISSING_CONTEXT    — readable but lacks minimum reconcilable context
+    3. SYMBOL_MISMATCH    — identity mismatch precedes freshness/content
+    4. TIMEFRAME_MISMATCH — identity mismatch precedes freshness/content
+    5. STALE_CHART        — freshness precedes semantic content comparison
+    6. DATA_CONFLICT      — semantic content comparison
+    7. MATCH              — only after every applicable check passes
+
+If multiple problems exist, every detected warning is preserved, while the
+top-level classification always uses this precedence. The image reading is
+never silently corrected.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import timedelta
+from decimal import Decimal
+
+from app.market_data.symbols import TIMEFRAME_SECONDS
+
+from .context import ChartReviewContext
+from .models import ChartReading, ReconciliationClassification, ReconciliationOutcome
+
+#: A2A v0.1 freeze: a chart is stale if its visible timestamp is strictly
+#: before (latest authoritative closed-candle open_time - this many bars).
+STALE_AFTER_BARS = 2
+
+#: A2A v0.1 freeze: a material current-price conflict exists when the
+#: absolute difference between the image-visible current price and the
+#: authoritative reference close strictly exceeds this many ATR14 units.
+CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER = 1.0
+
+CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET = "CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET"
+CHART_TIMEFRAME_DIFFERS_FROM_SELECTED_TIMEFRAME = "CHART_TIMEFRAME_DIFFERS_FROM_SELECTED_TIMEFRAME"
+CHART_APPEARS_STALE = "CHART_APPEARS_STALE"
+CHART_READING_UNAVAILABLE = "CHART_READING_UNAVAILABLE"
+CHART_CONTEXT_INCOMPLETE = "CHART_CONTEXT_INCOMPLETE"
+CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA = "CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA"
+
+_SYMBOL_ALIAS_STRIP = re.compile(r"[\s/\-]")
+
+#: Only the explicit aliases named in the accepted A0 contract, plus the
+#: canonical forms themselves. Never a fuzzy/general symbol or timeframe
+#: mapper.
+_TIMEFRAME_ALIASES: dict[str, str] = {
+    "15M": "M15",
+    "1H": "H1",
+    "4H": "H4",
+    "M15": "M15",
+    "H1": "H1",
+    "H4": "H4",
+}
+
+
+def normalize_visible_symbol(raw: str) -> str:
+    """Strip safe display formatting (slash/dash/whitespace) and uppercase
+    — e.g. ``"btc/usdt"``/``"BTC-USDT"`` -> ``"BTCUSDT"``. Never a fuzzy
+    map of unrelated symbols."""
+    return _SYMBOL_ALIAS_STRIP.sub("", raw).upper()
+
+
+def normalize_visible_timeframe(raw: str) -> str | None:
+    """Return the canonical timeframe for an explicit alias, or `None` if
+    the value is not one of the accepted aliases/canonical forms — a
+    `None` result is treated as a mismatch, never guessed."""
+    return _TIMEFRAME_ALIASES.get(raw.strip().upper())
+
+
+def reconcile(context: ChartReviewContext, reading: ChartReading) -> ReconciliationOutcome:
+    warnings: list[str] = []
+
+    if not reading.readable:
+        return ReconciliationOutcome(
+            classification=ReconciliationClassification.UNREADABLE_CHART,
+            warnings=(CHART_READING_UNAVAILABLE,),
+        )
+
+    has_symbol = reading.visible_symbol is not None
+    has_timeframe = reading.visible_timeframe is not None
+    has_price_context = (
+        reading.visible_current_price is not None or len(reading.visible_price_levels) > 0
+    )
+    if not (has_symbol and has_timeframe and has_price_context):
+        return ReconciliationOutcome(
+            classification=ReconciliationClassification.MISSING_CONTEXT,
+            warnings=(CHART_CONTEXT_INCOMPLETE,),
+        )
+
+    normalized_symbol = normalize_visible_symbol(reading.visible_symbol.value)
+    symbol_mismatch = normalized_symbol != context.selected_symbol
+    if symbol_mismatch:
+        warnings.append(CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET)
+
+    normalized_timeframe = normalize_visible_timeframe(reading.visible_timeframe.value)
+    timeframe_mismatch = normalized_timeframe != context.selected_timeframe
+    if timeframe_mismatch:
+        warnings.append(CHART_TIMEFRAME_DIFFERS_FROM_SELECTED_TIMEFRAME)
+
+    stale = _is_stale(context, reading)
+    if stale:
+        warnings.append(CHART_APPEARS_STALE)
+
+    price_conflict = _has_price_conflict(context, reading)
+    if price_conflict:
+        warnings.append(CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA)
+
+    if symbol_mismatch:
+        classification = ReconciliationClassification.SYMBOL_MISMATCH
+    elif timeframe_mismatch:
+        classification = ReconciliationClassification.TIMEFRAME_MISMATCH
+    elif stale:
+        classification = ReconciliationClassification.STALE_CHART
+    elif price_conflict:
+        classification = ReconciliationClassification.DATA_CONFLICT
+    else:
+        classification = ReconciliationClassification.MATCH
+
+    return ReconciliationOutcome(classification=classification, warnings=tuple(warnings))
+
+
+def _is_stale(context: ChartReviewContext, reading: ChartReading) -> bool:
+    # No visible timestamp is never guessed — the staleness check is
+    # simply skipped (no STALE_CHART verdict is ever inferred from an
+    # absent timestamp).
+    if reading.visible_timestamp is None:
+        return False
+    timeframe_seconds = TIMEFRAME_SECONDS[context.selected_timeframe]
+    threshold = context.candle.open_time - timedelta(seconds=timeframe_seconds * STALE_AFTER_BARS)
+    return reading.visible_timestamp.value < threshold
+
+
+def _has_price_conflict(context: ChartReviewContext, reading: ChartReading) -> bool:
+    if reading.visible_timestamp is None or reading.visible_current_price is None:
+        return False
+
+    reference_candle = None
+    if reading.visible_timestamp.value == context.candle.open_time:
+        reference_candle = context.candle
+    else:
+        for candle in context.recent_candles:
+            if candle.open_time == reading.visible_timestamp.value:
+                reference_candle = candle
+                break
+
+    if reference_candle is None:
+        # No exact chart-time candle available inside the supplied
+        # authoritative window — never invent one; comparison unavailable.
+        return False
+
+    # ATR14 is only known for `context.candle` itself (the sole FeatureRow
+    # supplied) — an older `recent_candles` match has a close but no known
+    # ATR, so the conflict check is unavailable for it, same as a missing
+    # ATR on the current candle.
+    if reference_candle is not context.candle:
+        return False
+
+    atr = context.features.atr14
+    if atr is None or not math.isfinite(atr) or atr <= 0:
+        return False
+
+    diff = abs(reading.visible_current_price.value - reference_candle.close)
+    threshold = Decimal(str(atr)) * Decimal(str(CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER))
+    return diff > threshold
