@@ -3273,3 +3273,112 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-18
+
+### D81 — A2B external-review hardening: sanitized Gemini schema, base64 repr redaction, smoke token-usage wrapper
+
+- **Decision:** with A2B implemented but `REVIEW_PENDING` (D80), apply one
+  narrow hardening pass addressing three external-review findings, without
+  reopening A2A or changing any accepted A2A implementation file, and
+  without making a live Gemini request.
+- **Findings addressed:**
+  1. The raw `ChartReading.model_json_schema()` sent as Gemini's
+     structured-output schema contained JSON-Schema keywords outside
+     Gemini's documented Interactions subset (`const`/`default` from
+     `ImageObservation` `Literal` fields with defaults; `pattern` from the
+     Decimal string-validation branch) — offline `MockTransport` tests
+     only proved google-genai could serialize/send the request, not that
+     Gemini's Interactions service would accept those keywords. Added
+     `build_gemini_chart_response_schema()` in `gemini_prompt.py`, which
+     recursively strips exactly `{"const", "default", "pattern"}` from a
+     copy of `ChartReading.model_json_schema()` — `ChartReading` itself is
+     never modified, and every other structural keyword (`$defs`/`$ref`/
+     `type`/`format`/`title`/`description`/`enum`/`items`/`prefixItems`/
+     `minItems`/`maxItems`/`minimum`/`maximum`/`anyOf`/`oneOf`/
+     `properties`/`additionalProperties`/`required`) is preserved
+     verbatim. `ChartReviewService`'s `ChartReading.model_validate()`
+     remains the sole authoritative validator of whatever Gemini actually
+     returns.
+  2. `build_gemini_chart_content()` placed a plain `str` containing the
+     full base64-encoded screenshot into the image content dict, so
+     `repr(content)`/`repr(kwargs)` exposed the encoded image (existing
+     tests checked only raw bytes, never the encoded form). Added
+     `_SensitiveBase64(str)` in `gemini_prompt.py`, overriding only
+     `__repr__()` to return `"<redacted-inline-image>"` — equality,
+     hashing, `str()`, `isinstance()`, and `json.dumps()` are all
+     unaffected, so the real transmitted bytes are unchanged.
+  3. The live smoke script printed a fixed placeholder,
+     `"TOKEN_USAGE: not exposed by ChartReviewResult"`, even though the
+     A2B provider already receives `token_usage` on
+     `ChartVisionProviderResponse` — A2A's `ChartReviewResult`/
+     `AiChartReading` just doesn't surface it, and that gap is not being
+     closed by modifying any accepted A2A model. Added
+     `_TokenUsageCapturingProvider` to `scripts/smoke_gemini_chart_review.py`
+     only — a narrow diagnostic decorator around the real
+     `GeminiChartVisionProvider` that delegates `generate()` unchanged and
+     retains only `last_provider`/`last_model`/`last_token_usage`, never
+     the output dict, image bytes, base64, request, or raw SDK
+     interaction. Also fixed in the same script: the synthetic candle's
+     `close_time` was always `open_time + 1 hour` regardless of the
+     selected `--timeframe`; `_synthetic_context()` now derives the
+     duration from `app.market_data.symbols.TIMEFRAME_SECONDS`
+     (M15/H1/H4), guarded by a new `_validate_timeframe()`.
+- **Verification:** the schema-sanitization and base64-redaction proofs
+  both go beyond fake-double inspection — `test_gemini.py`'s
+  `test_real_sdk_transmits_sanitized_schema_and_exact_image_bytes` wires a
+  real `google.genai.Client` to `httpx.MockTransport`, captures the actual
+  serialized outbound HTTP request body, and asserts (a) no
+  `const`/`default`/`pattern` keyword appears anywhere in the transmitted
+  schema, (b) the transmitted schema equals
+  `build_gemini_chart_response_schema()`'s output, (c) the raw
+  `ChartReading.model_json_schema()` still contains those keywords
+  (proving `ChartReading` is unmodified and the sanitizer does real work),
+  and (d) the transmitted base64 image data decodes to the exact original
+  screenshot bytes. `test_gemini_prompt.py` adds a recursive schema-walk
+  test, a raw-vs-sanitized keyword-presence test, and fake-resource +
+  JSON-round-trip tests proving the base64 string is absent from every
+  `repr()` while still serializing identically to a plain `str`. A new
+  `tests/chart_review/test_smoke_gemini_chart_review.py` (loaded by file
+  path via `importlib`, since the smoke script lives outside `testpaths`,
+  same pattern the script itself uses for its own imports) tests the
+  wrapper's token-usage capture and the corrected candle duration for all
+  three timeframes. Full engine suite and CI both green (see report for
+  exact counts). Ruff clean. **No live Gemini request was made during
+  this task.**
+- **Scope:** `services/engine/app/chart_review/gemini.py`/
+  `gemini_prompt.py` (modified — schema/content construction only, no
+  change to `gemini_config.py`),
+  `services/engine/tests/chart_review/test_gemini.py`/
+  `test_gemini_prompt.py` (modified),
+  `services/engine/tests/chart_review/test_smoke_gemini_chart_review.py`
+  (new), `services/engine/scripts/smoke_gemini_chart_review.py`
+  (modified), plus `docs/A2B_GEMINI_VISION_PROVIDER.md`,
+  `docs/DECISIONS.md` (this entry), `docs/TESTING_STRATEGY.md`,
+  `CURRENT_PHASE.md`, `reviews/OPTION_A_A2B_REVIEW_CHECKLIST.md`. No
+  change to any accepted A2A implementation file
+  (`context.py`/`image.py`/`models.py`/`provider.py`/`reconciliation.py`/
+  `service.py`/`claims.py`, all byte-for-byte unchanged — verified via
+  `git diff --stat`), to `app/explanations/` (A1/A1B), `app/market_data/`,
+  `app/features/`, `app/signals/`, `app/risk/`, `app/api/`, `app/main.py`,
+  `app/config.py`, `services/engine/alembic/`,
+  `services/engine/research/*/results/`, or `apps/web/`. No historical
+  guard baseline SHA moved. No public endpoint added; no frontend; no DB
+  migration; no user authentication; A3 not begun.
+- **Reason:** external review flagged that the offline `MockTransport`
+  suite proved google-genai could serialize a request, not that Gemini's
+  Interactions service would accept the raw Pydantic schema's
+  provider-irrelevant keywords, and separately flagged a base64-in-repr
+  privacy gap and a smoke script that silently discarded already-available
+  token-usage metadata. All three are narrow, mechanically verifiable
+  fixes that harden the existing A2B implementation without expanding its
+  scope, reopening A2A's accepted contract, or requiring a live call —
+  consistent with the A2A D77/D78 hardening-round pattern (external review
+  -> narrow fix -> re-verify -> still not accepted) applied one level up.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `ACTIVE`. A2A = `DONE / ACCEPTED`. **A2B = `REVIEW_PENDING`**
+  (hardened, still awaiting external code review AND a separately
+  authorized real-image smoke — not marked `DONE` before both). A3–A7
+  remain `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE /
+  ACCEPTED`; R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`;
+  R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025
+  MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-18

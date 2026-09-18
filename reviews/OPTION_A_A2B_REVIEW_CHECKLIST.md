@@ -123,10 +123,13 @@ externally accepted, D79).
       metric is ever included in the prompt.
 
 ## Structured output
-- [ ] `response_format = {"type": "text", "mime_type": "application/json",
-      "schema": ChartReading.model_json_schema()}` sent exactly — A2A's
-      own accepted schema, unmodified, no Gemini-specific translation
-      layer needed.
+- [x] `response_format = {"type": "text", "mime_type": "application/json",
+      "schema": build_gemini_chart_response_schema()}` sent exactly —
+      **revised by the D81 hardening pass**: no longer the raw
+      `ChartReading.model_json_schema()` directly; now a sanitized
+      derivative with `const`/`default`/`pattern` recursively stripped
+      (Gemini's documented Interactions structured-output subset).
+      `ChartReading` itself remains unmodified.
 - [ ] Adapter extracts `interaction.output_text` and JSON-decodes it into
       the raw dict handed to `ChartVisionProviderResponse.output`.
 - [ ] A2A's full `ChartReading` validation, claims validation, and
@@ -200,15 +203,24 @@ externally accepted, D79).
       changed by this task.)
 
 ## Privacy
-- [ ] Raw image bytes never appear in request repr/str — verified with an
+- [x] Raw image bytes never appear in request repr/str — verified with an
       embedded marker-byte test.
-- [ ] The base64-encoded image string never appears in an
-      exception/result repr — verified directly.
-- [ ] API key never appears in any repr (settings, provider, or
+- [x] The base64-encoded image string never appears in request/kwargs/
+      exception/result repr — **revised by the D81 hardening pass**: the
+      prior version only checked raw bytes, not the encoded form; the
+      image content dict's `"data"` value is now a `_SensitiveBase64(str)`
+      whose `__repr__()` is redacted, verified directly against both the
+      fake-resource kwargs and the raw content list.
+- [x] API key never appears in any repr (settings, provider, or
       constructed SDK client).
-- [ ] A fake secret embedded in a translated SDK exception's raw body
+- [x] A fake secret embedded in a translated SDK exception's raw body
       never leaks through the sanitized adapter exception — verified
       directly in a test.
+- [x] The `_SensitiveBase64` redaction is proven transparent to real
+      transport: a real `genai.Client` + `httpx.MockTransport` test
+      decodes the actual outbound HTTP body's base64 image data and
+      proves it matches the exact original bytes — redaction affects only
+      `repr()`, never the JSON/HTTP-serialized value.
 
 ## Provider builder
 - [ ] `build_gemini_chart_vision_provider()` implemented; returns `None`
@@ -221,17 +233,53 @@ externally accepted, D79).
       image bytes or request metadata across calls.
 
 ## Offline tests
-- [ ] `tests/chart_review/test_gemini_config.py`/`test_gemini_prompt.py`/
-      `test_gemini.py`/`gemini_fakes.py` cover every item in this
-      checklist.
-- [ ] No `GEMINI_API_KEY` and no real network call anywhere in the
+- [x] `tests/chart_review/test_gemini_config.py`/`test_gemini_prompt.py`/
+      `test_gemini.py`/`test_smoke_gemini_chart_review.py`/
+      `gemini_fakes.py` cover every item in this checklist.
+- [x] No `GEMINI_API_KEY` and no real network call anywhere in the
       offline suite (the `httpx.MockTransport`-based real-SDK tests
       included).
-- [ ] All prior A2A tests (149) retained and passing unchanged; suite
-      grew to 239 tests (+90 for A2B).
-- [ ] Full engine suite passes: 1509 passed, 89 skipped (was 1419 before
-      this task).
-- [ ] `./.venv/bin/ruff check .` clean.
+- [x] All prior A2A tests (149) retained and passing unchanged; suite
+      grew to 262 tests (239 pre-hardening, +23 for the D81 hardening
+      pass).
+- [x] Full engine suite passes (see final report for exact counts; was
+      1509 passed / 89 skipped pre-hardening).
+- [x] `./.venv/bin/ruff check .` clean.
+
+## External-review hardening round 1 (D81)
+- [x] Finding 1 (sanitized schema): `_UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS =
+      {"const", "default", "pattern"}`, stripped recursively everywhere,
+      never any other keyword, never by property name.
+- [x] A recursive schema-key walk over the actual schema built for Gemini
+      proves no unsupported keyword remains anywhere in the tree.
+- [x] The raw `ChartReading.model_json_schema()` is proven to still
+      contain `const`/`default`/`pattern` — proving `ChartReading` is
+      unmodified and the sanitizer performs real, necessary work.
+- [x] `ChartReviewService`'s `ChartReading.model_validate()` remains the
+      final authoritative validator of whatever Gemini actually returns —
+      confirmed unchanged.
+- [x] The system instruction was adjusted to tell the model to supply only
+      `"value"` for image-observation fields, never inventing/promoting
+      `"source"`/`"authoritative"` — without modifying any accepted A2A
+      model.
+- [x] A real `genai.Client` + `httpx.MockTransport` test inspects the
+      actual serialized outbound HTTP request body (not the fake
+      resource) and proves the sanitized schema is what google-genai
+      actually transmits.
+- [x] Finding 2 (base64 repr redaction): `_SensitiveBase64(str)` overrides
+      only `__repr__()`; equality/hashing/`str()`/`isinstance()`/
+      `json.dumps()` all unaffected — proven directly.
+- [x] Finding 3 (smoke token usage): `_TokenUsageCapturingProvider` added
+      to the smoke script only, retaining only
+      `last_provider`/`last_model`/`last_token_usage`; wired into
+      `ChartReviewService` in place of the real provider for that one
+      smoke invocation; `TOKEN_USAGE: <int or None>` now printed for real.
+      No accepted A2A model changed.
+- [x] Smoke script synthetic candle duration now follows the selected
+      `--timeframe` (M15/H1/H4) via `app.market_data.symbols.
+      TIMEFRAME_SECONDS`, guarded by a new `_validate_timeframe()`.
+- [x] No live Gemini request made during this hardening pass.
+- [x] A2B remains `REVIEW_PENDING` after this pass — not marked accepted.
 
 ## Smoke script (prepared, not executed)
 - [ ] `scripts/smoke_gemini_chart_review.py` lives outside `testpaths`,

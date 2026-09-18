@@ -44,11 +44,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.chart_review.context import build_chart_review_context
 from app.chart_review.gemini import build_gemini_chart_vision_provider
 from app.chart_review.gemini_config import GeminiChartSettings
-from app.chart_review.image import ALLOWED_CHART_IMAGE_MIME_TYPES, build_chart_image_payload
-from app.chart_review.models import ChartReviewStatus
+from app.chart_review.image import (
+    ALLOWED_CHART_IMAGE_MIME_TYPES,
+    ChartImagePayload,
+    build_chart_image_payload,
+)
+from app.chart_review.models import ChartReviewStatus, ChartVisionProviderResponse
+from app.chart_review.prompt import ChartVisionProviderRequest
+from app.chart_review.provider import ChartVisionProvider
 from app.chart_review.service import ChartReviewService
 from app.features.models import FeatureRow
 from app.market_data.models import Candle
+from app.market_data.symbols import TIMEFRAME_SECONDS
 from app.signals.models import Contribution, Direction, SignalDecision
 
 _OPEN_TIME = datetime(2024, 6, 1, tzinfo=UTC)
@@ -61,14 +68,51 @@ _MIME_BY_EXTENSION = {
 }
 
 
+class _TokenUsageCapturingProvider:
+    """A narrow diagnostic wrapper around a real `ChartVisionProvider`,
+    used only by this opt-in smoke script — never in production/service
+    code, never in `ChartReviewService`/`app.chart_review` itself.
+    Delegates `generate()` unchanged and retains only safe, minimal
+    metadata (`provider`/`model`/`token_usage`) from the single response
+    this smoke script makes. Never retains the output dict, image bytes,
+    base64, the request object, or the raw SDK interaction — nothing
+    beyond three scalar fields ever survives past one `generate()` call.
+    Production/provider concurrency semantics are unchanged: this wrapper
+    holds no state that could leak between concurrent callers beyond the
+    same last-call metadata any single-caller script already relies on."""
+
+    def __init__(self, delegate: ChartVisionProvider) -> None:
+        self._delegate = delegate
+        self.last_provider: str | None = None
+        self.last_model: str | None = None
+        self.last_token_usage: int | None = None
+
+    async def generate(
+        self, request: ChartVisionProviderRequest, payload: ChartImagePayload
+    ) -> ChartVisionProviderResponse:
+        response = await self._delegate.generate(request, payload)
+        self.last_provider = response.provider
+        self.last_model = response.model
+        self.last_token_usage = response.token_usage
+        return response
+
+    async def aclose(self) -> None:
+        await self._delegate.aclose()
+
+
 def _synthetic_context(symbol: str, timeframe: str):
     """A trusted, synthetic authoritative context for reconciliation
-    plumbing only — never live market data, never a live Binance call."""
+    plumbing only — never live market data, never a live Binance call.
+    The candle duration follows the canonical selected-timeframe duration
+    (`app.market_data.symbols.TIMEFRAME_SECONDS`) rather than always
+    assuming H1, so an M15/H4 smoke run still gets a correctly-sized
+    synthetic candle."""
+    timeframe_seconds = TIMEFRAME_SECONDS[timeframe]
     candle = Candle(
         symbol=symbol,
         timeframe=timeframe,
         open_time=_OPEN_TIME,
-        close_time=_OPEN_TIME + timedelta(hours=1) - timedelta(milliseconds=1),
+        close_time=_OPEN_TIME + timedelta(seconds=timeframe_seconds) - timedelta(milliseconds=1),
         open=Decimal("100"),
         high=Decimal("101"),
         low=Decimal("99"),
@@ -153,13 +197,26 @@ def _mime_type_for(path: str) -> str:
     return mime_type
 
 
+def _validate_timeframe(timeframe: str) -> str:
+    if timeframe not in TIMEFRAME_SECONDS:
+        raise SystemExit(
+            f"unsupported --timeframe {timeframe!r}; allowed: {sorted(TIMEFRAME_SECONDS)}"
+        )
+    return timeframe
+
+
 async def _run(image_path: str, symbol: str, timeframe: str) -> str:
     settings = GeminiChartSettings()
     if settings.gemini_api_key is None:
         return "NOT_RUN_NO_KEY"
 
-    provider = build_gemini_chart_vision_provider(settings)
-    assert provider is not None
+    real_provider = build_gemini_chart_vision_provider(settings)
+    assert real_provider is not None
+    # Diagnostic-only wrapper (this script only — never in production
+    # service code) so this smoke can report the real token_usage without
+    # any change to accepted A2A ChartReviewResult/AiChartReading/
+    # ChartReviewService.
+    provider = _TokenUsageCapturingProvider(real_provider)
     service = ChartReviewService(provider)
 
     mime_type = _mime_type_for(image_path)
@@ -192,11 +249,7 @@ async def _run(image_path: str, symbol: str, timeframe: str) -> str:
         print("LIVE_SMOKE = PASS")
         print(f"PROVIDER: {reading.provider}")
         print(f"MODEL: {reading.model}")
-        # A2A's accepted ChartReviewResult/AiChartReading contract does not
-        # currently surface the provider's token_usage (unlike A1A's
-        # ExplanationResult) -- not an A2B omission, and not something this
-        # task may add without altering accepted A2A models.
-        print("TOKEN_USAGE: not exposed by ChartReviewResult")
+        print(f"TOKEN_USAGE: {provider.last_token_usage}")
         print(f"CLASSIFICATION: {result.classification.value if result.classification else None}")
         print(f"WARNINGS: {list(result.warnings)}")
         print(f"READABLE: {reading.reading.readable}")
@@ -216,8 +269,9 @@ def main() -> None:
     parser.add_argument("--symbol", default="BTCUSDT")
     parser.add_argument("--timeframe", default="H1")
     args = parser.parse_args()
+    timeframe = _validate_timeframe(args.timeframe)
 
-    outcome = asyncio.run(_run(args.image, args.symbol, args.timeframe))
+    outcome = asyncio.run(_run(args.image, args.symbol, timeframe))
     if outcome == "NOT_RUN_NO_KEY":
         print("LIVE_SMOKE = NOT_RUN_NO_KEY (GEMINI_API_KEY not set; not fabricating one)")
     sys.exit(0 if outcome in ("PASS", "NOT_RUN_NO_KEY") else 1)

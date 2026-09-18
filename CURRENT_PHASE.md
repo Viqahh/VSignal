@@ -334,15 +334,28 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     independent settings class, no shared code) via `SecretStr`, never
     logged/exposed. A2A's frozen `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0`
     deliberately **not** revised — real A2B latency evidence must come
-    first. 90 new tests (239 total in the package), fully offline via
+    first. **Hardened after external review (D81):** structured output now
+    uses `build_gemini_chart_response_schema()` — a sanitized derivative of
+    `ChartReading.model_json_schema()` with provider-unsupported keywords
+    (`const`/`default`/`pattern`) recursively stripped, never the raw
+    schema, and never a modified `ChartReading`; the base64 image string is
+    wrapped in `_SensitiveBase64` so `repr()` never exposes it while the
+    real transmitted bytes are unchanged (proven against a real
+    `genai.Client` + `httpx.MockTransport` request body, not just fakes).
+    262 tests in the package (was 239 pre-hardening), fully offline via
     both fake-client doubles and a real `genai.Client`/`AsyncClient`
     against a mock transport — no key, no network call in CI. A gated
     `scripts/smoke_gemini_chart_review.py` (prepared only — sanitized,
     never prints API key/raw image/base64/raw SDK exception/full
-    response) was **not executed** in this implementation task; the first
+    response) was **not executed** in this or any prior task; the first
     real invocation is a separately authorized step after external code
-    review. No public endpoint; no frontend; no DB migration; no auth.
-    See `docs/A2B_GEMINI_VISION_PROVIDER.md`.
+    review. It now wraps the real provider in a diagnostic-only
+    `_TokenUsageCapturingProvider` (script-local, no A2A change) so the
+    smoke can print the real `TOKEN_USAGE` instead of a placeholder, and
+    its synthetic candle duration now follows the selected M15/H1/H4
+    timeframe instead of always assuming H1. No public endpoint; no
+    frontend; no DB migration; no auth. See
+    `docs/A2B_GEMINI_VISION_PROVIDER.md`.
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**. Per D75,
   A3 must: expose deterministic analysis independently of AI availability;
   gracefully represent AI explanation as temporarily unavailable rather

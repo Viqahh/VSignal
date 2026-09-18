@@ -151,21 +151,103 @@ metric is ever included in the prompt — none of those are fields on
 ## Structured output
 
 `response_format = {"type": "text", "mime_type": "application/json",
-"schema": ChartReading.model_json_schema()}` — the schema is taken
-**directly** from A2A's own accepted `ChartReading` model, unmodified; no
-Gemini-specific translation layer was needed (the real SDK's request
-construction does not locally validate schema shape against the model it
-targets — it only serializes and sends the schema as request-body JSON,
-so this was verified safe by direct inspection of the schema output and
-by the offline `httpx.MockTransport` tests exercising real request
-construction, without requiring a live call). `ChartReading` was never
-weakened to satisfy Gemini. The adapter extracts `interaction.output_text`
-and `json.loads()`s it into the raw dict handed to
-`ChartVisionProviderResponse.output` — **A2A's full `ChartReading`
-validation, claims validation, and reconciliation still run afterward in
-`ChartReviewService`** — the adapter never bypasses them, never
-reconciles, never decides a classification, and never sets
-`authoritative=true` anywhere.
+"schema": build_gemini_chart_response_schema()}` — **not** the raw
+`ChartReading.model_json_schema()` (see "External-review hardening" below
+for why). `build_gemini_chart_response_schema()` derives the sent schema
+deterministically from `ChartReading.model_json_schema()` by recursively
+stripping keywords outside Gemini's documented Interactions
+structured-output subset — `ChartReading` itself is never modified. The
+adapter extracts `interaction.output_text` and `json.loads()`s it into the
+raw dict handed to `ChartVisionProviderResponse.output` — **A2A's full
+`ChartReading` validation, claims validation, and reconciliation still run
+afterward in `ChartReviewService`**, against the accepted, unmodified
+model, regardless of the sanitized request schema — the adapter never
+bypasses them, never reconciles, never decides a classification, and never
+sets `authoritative=true` anywhere.
+
+## External-review hardening (post-D80)
+
+A narrow hardening pass addressed three external-review findings without
+reopening A2A or A2B's accepted design:
+
+1. **Sanitized structured-output schema** (`gemini_prompt.py`,
+   `build_gemini_chart_response_schema()`). The raw
+   `ChartReading.model_json_schema()` carries JSON-Schema keywords outside
+   Gemini's documented Interactions structured-output subset —
+   `const`/`default` (from `ImageObservation.source`/`.authoritative`
+   `Literal` fields with defaults) and `pattern` (from the Decimal
+   string-validation branch). `_strip_unsupported_schema_keywords()`
+   recursively removes exactly `{"const", "default", "pattern"}` —
+   everywhere they occur, and no other keyword — leaving all structural
+   keywords (`$defs`/`$ref`/`type`/`format`/`title`/`description`/`enum`/
+   `items`/`prefixItems`/`minItems`/`maxItems`/`minimum`/`maximum`/
+   `anyOf`/`oneOf`/`properties`/`additionalProperties`/`required`) intact.
+   `ChartReading` itself is never edited; `ChartReviewService`'s
+   `ChartReading.model_validate()` remains the sole authoritative
+   validator of whatever Gemini actually returns — the sanitized schema
+   only shapes the outbound request. Proven two ways:
+   `test_gemini_prompt.py`'s `test_sanitized_schema_contains_no_
+   unsupported_gemini_keywords` recursively walks the built schema, and
+   `test_raw_chart_reading_schema_still_contains_unsupported_keywords`
+   proves the raw schema still carries `const`/`default`/`pattern` (so the
+   sanitizer does real, necessary work). `test_gemini.py`'s
+   `test_real_sdk_transmits_sanitized_schema_and_exact_image_bytes` wires a
+   real `genai.Client` to `httpx.MockTransport`, captures the actual
+   serialized HTTP request body, and asserts the sanitized schema — not
+   the raw one — is what google-genai actually transmits. The system
+   instruction was also adjusted to tell the model to supply only the
+   extracted `"value"` for image-observation fields, never inventing or
+   promoting its own `"source"`/`"authoritative"` — those remain assigned
+   mechanically by A2A after parsing, as before.
+
+2. **Base64 image redacted from `repr()`** (`gemini_prompt.py`,
+   `_SensitiveBase64`). `build_gemini_chart_content()` previously placed a
+   plain `str` containing the full base64 screenshot into the image
+   content dict, so `repr(content)`/`repr(kwargs)` exposed it (the
+   existing tests checked only raw bytes, never the encoded form).
+   `_SensitiveBase64(str)` overrides only `__repr__()` to return
+   `"<redacted-inline-image>"` — equality, hashing, `str()`,
+   `isinstance(x, str)`, and `json.dumps()` all still see the identical
+   underlying character data, so the real HTTP body is byte-for-byte
+   unchanged. Never converted back to a plain `str` before reaching the
+   SDK. Proven via fake-resource repr checks
+   (`test_base64_encoded_image_never_in_request_or_kwargs_repr`,
+   `test_base64_encoded_image_never_appears_literally_in_content_repr`), a
+   JSON round-trip check
+   (`test_sensitive_base64_serializes_identically_to_plain_str_in_json`),
+   and the same real `genai.Client` + `httpx.MockTransport` body-inspection
+   test above, which decodes the transmitted base64 back to the exact
+   original screenshot bytes.
+
+3. **Live smoke reports actual `TOKEN_USAGE`**
+   (`scripts/smoke_gemini_chart_review.py`,
+   `_TokenUsageCapturingProvider`). The smoke previously printed
+   `"TOKEN_USAGE: not exposed by ChartReviewResult"` even though the A2B
+   provider already receives `token_usage` on
+   `ChartVisionProviderResponse` — A2A's `ChartReviewResult`/
+   `AiChartReading` just doesn't surface it. Rather than modifying any
+   accepted A2A model, the smoke script (only) now wraps the real
+   `GeminiChartVisionProvider` in a narrow diagnostic decorator that
+   delegates `generate()` unchanged and retains only
+   `last_provider`/`last_model`/`last_token_usage` — never the output
+   dict, image bytes, base64, request, or raw SDK interaction. The wrapper
+   is passed into `ChartReviewService` in place of the real provider; the
+   smoke now prints the real `TOKEN_USAGE: <int or None>` after the
+   service call completes. Production/provider concurrency semantics are
+   unchanged — this wrapper exists only in the opt-in smoke script.
+   Also fixed in the same script: the synthetic candle's `close_time` was
+   always `open_time + 1 hour` regardless of the selected `--timeframe`;
+   `_synthetic_context()` now derives the duration from
+   `app.market_data.symbols.TIMEFRAME_SECONDS` (M15/H1/H4), and
+   `_validate_timeframe()` rejects an unsupported `--timeframe` before the
+   run starts. This remains synthetic reconciliation-plumbing data only —
+   never live market data.
+
+None of these three changes touch `ChartReading`, any other accepted A2A
+model, or any accepted A2A implementation file; A2B's frozen constants
+(model/thinking-level/media-resolution/store/max-output-tokens/SDK-retry-
+attempts) and A2A's `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0` are all
+unchanged. A2B remains `REVIEW_PENDING`.
 
 ## Generation configuration
 
@@ -263,7 +345,12 @@ else `None` — never invented. **Note**: A2A's own `ChartReviewResult`/
 `AiChartReading` contract does not currently surface `token_usage` in the
 final result (unlike A1A's `ExplanationResult`) — this is an accepted A2A
 model shape, not an A2B omission, and is not something this task may
-change without altering accepted A2A models.
+change without altering accepted A2A models. The opt-in smoke script now
+works around this without touching A2A: it wraps the real provider in a
+diagnostic `_TokenUsageCapturingProvider` (see "External-review hardening"
+above) that observes `ChartVisionProviderResponse.token_usage` directly,
+at the adapter boundary, and prints it — `ChartReviewResult` itself still
+carries no `token_usage` field.
 
 ## Secret handling
 
@@ -296,9 +383,12 @@ confirms no cross-contamination.
 
 ## Offline test strategy
 
-`services/engine/tests/chart_review/` — 90 A2B tests (239 total in the
-package, up from 149 pre-A2B), all fully offline, in the same two-layer
-pattern A1B established:
+`services/engine/tests/chart_review/` — 113 A2B tests (262 total in the
+package, up from 239 pre-hardening), all fully offline, in the same
+two-layer pattern A1B established, now joined by a third file,
+`test_smoke_gemini_chart_review.py`, covering the smoke script's
+diagnostic-only helpers (loaded by file path via `importlib`, since the
+script lives outside `testpaths`):
 
 1. **Fake-client tests** (`test_gemini_config.py`, `test_gemini_prompt.py`,
    `test_gemini.py`) — `gemini_fakes.py` doubles
@@ -318,9 +408,13 @@ bytes; exact MIME type preserved; `resolution="high"` present; exactly one
 image content item; no File API/URI reference; user hints proven
 text-only and never promoted into `visible_symbol`/`visible_timeframe`;
 raw image bytes and base64 proven absent from request/exception/result
-repr; a fake secret embedded in a translated SDK exception's body proven
-never to leak through the sanitized adapter exception; structured schema
-equals `ChartReading.model_json_schema()` exactly; valid JSON ->
+repr (including the encoded form, not just raw bytes); a fake secret
+embedded in a translated SDK exception's body proven never to leak
+through the sanitized adapter exception; structured schema equals
+`build_gemini_chart_response_schema()` — the sanitized derivative, never
+the raw `ChartReading.model_json_schema()` — with a recursive walk proving
+no unsupported keyword remains and the raw schema still carries
+`const`/`default`/`pattern`; valid JSON ->
 `ChartVisionProviderResponse` with provider/model/token-usage mapped;
 malformed JSON/missing output/non-`"completed"` status each map to a
 sanitized non-retryable error; every retryable/non-retryable status code

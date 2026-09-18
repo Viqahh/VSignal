@@ -8,13 +8,27 @@ import base64
 import json
 
 from app.chart_review.gemini_prompt import (
+    _UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS,
     GEMINI_CHART_SYSTEM_INSTRUCTION,
     build_gemini_chart_content,
+    build_gemini_chart_response_schema,
     build_gemini_chart_text_prompt,
 )
 from app.chart_review.image import build_chart_image_payload
+from app.chart_review.models import ChartReading
 
 from .conftest import make_image_payload
+
+
+def _walk_schema_keys(node):
+    """Yield every dict key anywhere in a JSON-schema tree, recursively."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield key
+            yield from _walk_schema_keys(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk_schema_keys(item)
 
 
 def _request(**overrides):
@@ -132,6 +146,90 @@ def test_raw_bytes_never_appear_literally_in_content_repr():
     request = _request(payload=payload)
     content = build_gemini_chart_content(request, payload)
     assert marker not in repr(content).encode()
+
+
+def test_base64_encoded_image_never_appears_literally_in_content_repr():
+    marker = b"MARKER_BASE64_NEVER_LITERAL_IN_REPR_5566"
+    payload = build_chart_image_payload(marker, mime_type="image/png")
+    request = _request(payload=payload)
+    content = build_gemini_chart_content(request, payload)
+    b64_marker = base64.b64encode(marker).decode("utf-8")
+    assert b64_marker not in repr(content)
+    image_item = content[1]
+    assert b64_marker not in repr(image_item)
+    assert "<redacted-inline-image>" in repr(image_item)
+    # The full base64 string is still the real value used for JSON/HTTP
+    # serialization -- only repr() is redacted.
+    assert image_item["data"] == b64_marker
+    assert str(image_item["data"]) == b64_marker
+
+
+def test_sensitive_base64_serializes_identically_to_plain_str_in_json():
+    import json
+
+    marker = b"MARKER_JSON_ROUNDTRIP_CHECK_778899"
+    payload = build_chart_image_payload(marker, mime_type="image/png")
+    request = _request(payload=payload)
+    content = build_gemini_chart_content(request, payload)
+    image_item = content[1]
+    serialized = json.dumps(image_item)
+    b64_marker = base64.b64encode(marker).decode("utf-8")
+    assert f'"data": "{b64_marker}"' in serialized or f'"data":"{b64_marker}"' in serialized
+    assert "<redacted-inline-image>" not in serialized
+
+
+# --- sanitized structured-output schema ------------------------------------
+
+
+def test_sanitized_schema_contains_no_unsupported_gemini_keywords():
+    """Recursively walks the ACTUAL schema built for Gemini and proves no
+    unsupported keyword remains anywhere in the tree."""
+    schema = build_gemini_chart_response_schema()
+    keys = set(_walk_schema_keys(schema))
+    assert not keys & _UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS
+    assert _UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS == {"const", "default", "pattern"}
+
+
+def test_raw_chart_reading_schema_still_contains_unsupported_keywords():
+    """Proves ChartReading itself is unmodified: the RAW schema still
+    contains const/default/pattern (from ImageObservation Literal fields
+    and Decimal validation) -- the sanitizer is doing real, necessary work,
+    not sanitizing an already-clean schema."""
+    raw_keys = set(_walk_schema_keys(ChartReading.model_json_schema()))
+    assert raw_keys & _UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS
+    assert "const" in raw_keys
+    assert "default" in raw_keys
+    assert "pattern" in raw_keys
+
+
+def test_sanitized_schema_preserves_structural_keywords():
+    schema = build_gemini_chart_response_schema()
+    keys = set(_walk_schema_keys(schema))
+    preserved = {
+        "$defs",
+        "$ref",
+        "type",
+        "title",
+        "description",
+        "properties",
+        "additionalProperties",
+        "required",
+        "anyOf",
+    }
+    assert preserved & keys == preserved
+
+
+def test_sanitized_schema_is_deterministic():
+    first = build_gemini_chart_response_schema()
+    second = build_gemini_chart_response_schema()
+    assert first == second
+
+
+def test_sanitized_schema_does_not_mutate_chart_reading_schema():
+    before = ChartReading.model_json_schema()
+    build_gemini_chart_response_schema()
+    after = ChartReading.model_json_schema()
+    assert before == after
 
 
 # --- system instruction ----------------------------------------------------

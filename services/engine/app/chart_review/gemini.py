@@ -41,9 +41,13 @@ from .gemini_config import (
     GEMINI_CHART_THINKING_LEVEL,
     GeminiChartSettings,
 )
-from .gemini_prompt import GEMINI_CHART_SYSTEM_INSTRUCTION, build_gemini_chart_content
+from .gemini_prompt import (
+    GEMINI_CHART_SYSTEM_INSTRUCTION,
+    build_gemini_chart_content,
+    build_gemini_chart_response_schema,
+)
 from .image import ChartImagePayload
-from .models import ChartReading, ChartVisionProviderResponse
+from .models import ChartVisionProviderResponse
 from .prompt import ChartVisionProviderRequest
 from .provider import ChartVisionProviderError
 
@@ -119,7 +123,13 @@ class GeminiChartVisionProvider:
         self, request: ChartVisionProviderRequest, payload: ChartImagePayload
     ) -> ChartVisionProviderResponse:
         content = build_gemini_chart_content(request, payload)
-        schema = ChartReading.model_json_schema()
+        # Sanitized for Gemini's documented structured-output subset —
+        # never the raw ChartReading.model_json_schema() (which contains
+        # provider-unsupported keywords like const/default/pattern).
+        # ChartReading itself is unmodified; ChartReviewService's own
+        # ChartReading.model_validate() remains the final authoritative
+        # validator of whatever Gemini actually returns.
+        schema = build_gemini_chart_response_schema()
 
         try:
             interaction = await self._client.interactions.create(

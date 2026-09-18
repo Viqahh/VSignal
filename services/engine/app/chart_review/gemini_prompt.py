@@ -1,5 +1,6 @@
-"""Gemini-specific system instruction and deterministic multimodal input
-construction for the chart-vision adapter.
+"""Gemini-specific system instruction, sanitized structured-output schema,
+and deterministic multimodal input construction for the chart-vision
+adapter.
 
 The frozen content order is **text, then image** — one text content item
 carrying the deterministic, already-approved request metadata, followed by
@@ -9,7 +10,9 @@ exactly one inline image content item. This order is frozen and tested
 The base64-encoded image bytes are built and returned only inside the
 content list this module constructs for immediate use in one Interactions
 call — never returned from any helper intended for logging, never included
-in an exception message, never retained beyond the call that needs it.
+in an exception message, never retained beyond the call that needs it, and
+mechanically hidden from `repr()` (see `_SensitiveBase64`) even though the
+underlying string value transmitted over the wire is unchanged.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from typing import Any
 
 from .gemini_config import GEMINI_CHART_MEDIA_RESOLUTION
 from .image import ChartImagePayload
+from .models import ChartReading
 from .prompt import ChartVisionProviderRequest
 
 #: The model is a chart-reading extractor/reviewer, never a predictor.
@@ -63,8 +67,67 @@ annotations are literal chart/user annotations visible in the screenshot.
 limitations explain extraction uncertainty qualitatively, with no numeric \
 confidence score.
 
+For every image-observation object (any field with value/source/\
+authoritative), provide only the extracted "value". Do not invent or \
+promote your own "source" or "authoritative" fields — those are assigned \
+mechanically by VSignal after your response is parsed, not authored by \
+you.
+
 Return only the requested structured JSON.\
 """
+
+
+class _SensitiveBase64(str):
+    """A base64-encoded inline image string that behaves exactly like
+    `str` for equality, hashing, and JSON serialization — the SDK
+    transmits the identical underlying character data — but whose
+    `repr()` is redacted, so a stray `repr(content)`/`repr(kwargs)`/log
+    statement can never expose the inline image data. Never converted
+    back into a plain `str` before it reaches the SDK; only ever
+    constructed once, immediately before being placed on the image
+    content item."""
+
+    def __repr__(self) -> str:  # noqa: D105 - intentional redaction, not a doc gap
+        return "<redacted-inline-image>"
+
+
+#: JSON-Schema keywords `ChartReading.model_json_schema()` can emit that
+#: are outside Gemini's documented Interactions structured-output subset
+#: (`const`/`default` come from `ImageObservation.source`/`.authoritative`
+#: `Literal` fields and their defaults; `pattern` comes from the Decimal
+#: string-validation branch). Stripped recursively, everywhere they occur
+#: — never any other keyword, and never a property name (no field in
+#: `ChartReading` is named `const`/`default`/`pattern`). Structural
+#: keywords are all preserved verbatim: `$defs`/`$ref`/`type`/`format`/
+#: `title`/`description`/`enum`/`items`/`prefixItems`/`minItems`/
+#: `maxItems`/`minimum`/`maximum`/`anyOf`/`oneOf`/`properties`/
+#: `additionalProperties`/`required`.
+_UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS = frozenset({"const", "default", "pattern"})
+
+
+def _strip_unsupported_schema_keywords(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {
+            key: _strip_unsupported_schema_keywords(value)
+            for key, value in node.items()
+            if key not in _UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS
+        }
+    if isinstance(node, list):
+        return [_strip_unsupported_schema_keywords(item) for item in node]
+    return node
+
+
+def build_gemini_chart_response_schema() -> dict[str, Any]:
+    """Derive a Gemini-Interactions-compatible response schema
+    deterministically from the accepted `ChartReading.model_json_schema()`
+    — `ChartReading` itself is never modified. Only
+    `_UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS` are removed, recursively,
+    everywhere they appear; no structural constraint is weakened.
+    `ChartReviewService` (via `ChartReading.model_validate()`) remains the
+    final authoritative validator of whatever Gemini actually returns —
+    this sanitized schema only shapes the request sent to Gemini, it does
+    not relax runtime validation of the response."""
+    return _strip_unsupported_schema_keywords(ChartReading.model_json_schema())
 
 
 def build_gemini_chart_text_prompt(request: ChartVisionProviderRequest) -> str:
@@ -90,14 +153,16 @@ def build_gemini_chart_content(
 ) -> list[dict[str, Any]]:
     """Build the frozen text-then-image Interactions `input` content list.
     Exactly one image content item; no Files API, no URL/URI reference —
-    the image travels inline as base64."""
+    the image travels inline as base64, wrapped in `_SensitiveBase64` so a
+    stray repr of this content list (or the kwargs it is embedded in)
+    never exposes the encoded screenshot."""
     text_content = {
         "type": "text",
         "text": build_gemini_chart_text_prompt(request),
     }
     image_content = {
         "type": "image",
-        "data": base64.b64encode(payload.data).decode("utf-8"),
+        "data": _SensitiveBase64(base64.b64encode(payload.data).decode("utf-8")),
         "mime_type": payload.envelope.mime_type,
         "resolution": GEMINI_CHART_MEDIA_RESOLUTION,
     }

@@ -30,6 +30,7 @@ from app.chart_review.gemini_config import (
     GEMINI_CHART_STORE_INTERACTION,
     GEMINI_CHART_THINKING_LEVEL,
 )
+from app.chart_review.gemini_prompt import build_gemini_chart_response_schema
 from app.chart_review.image import build_chart_image_payload
 from app.chart_review.models import ChartReading
 from app.chart_review.prompt import build_chart_vision_request
@@ -111,7 +112,7 @@ def test_no_tools_no_background_no_previous_interaction_id():
     assert kwargs["stream"] is False
 
 
-def test_structured_response_schema_matches_chart_reading():
+def test_structured_response_schema_is_sanitized_gemini_schema():
     resource = FakeInteractionsResource(result=FakeInteraction(output_text="{}"))
     provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
     payload = _payload()
@@ -119,7 +120,12 @@ def test_structured_response_schema_matches_chart_reading():
     response_format = resource.calls[0]["response_format"]
     assert response_format["type"] == "text"
     assert response_format["mime_type"] == "application/json"
-    assert response_format["schema"] == ChartReading.model_json_schema()
+    assert response_format["schema"] == build_gemini_chart_response_schema()
+    # The schema actually sent is never the raw, unmodified ChartReading
+    # schema — it must be the sanitized derivative, since the raw schema
+    # still carries provider-unsupported keywords (see
+    # test_gemini_prompt.py for the full recursive-walk proof).
+    assert response_format["schema"] != ChartReading.model_json_schema()
 
 
 # --- input: bytes/mime/resolution/hints ---------------------------------
@@ -210,6 +216,25 @@ def test_raw_image_bytes_never_in_request_repr():
     provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
     run(provider.generate(_request(payload), payload))
     assert marker not in repr(resource.calls[0]).encode()
+
+
+def test_base64_encoded_image_never_in_request_or_kwargs_repr():
+    marker = b"MARKER_BASE64_NEVER_IN_KWARGS_REPR_09182"
+    payload = build_chart_image_payload(marker, mime_type="image/png")
+    resource = FakeInteractionsResource(result=FakeInteraction(output_text="{}"))
+    provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
+    run(provider.generate(_request(payload), payload))
+    kwargs = resource.calls[0]
+    b64_marker = base64.b64encode(marker).decode("utf-8")
+    assert b64_marker not in repr(kwargs)
+    assert marker not in repr(kwargs).encode()
+    content = kwargs["input"]
+    assert b64_marker not in repr(content)
+    image_item = next(item for item in content if item["type"] == "image")
+    assert b64_marker not in repr(image_item)
+    # The real data is still there, just not exposed by repr() -- the SDK
+    # (and json.dumps) must still see the full underlying string.
+    assert image_item["data"] == b64_marker
 
 
 def test_base64_image_never_in_exception_or_result_repr():
@@ -554,6 +579,49 @@ def test_real_sdk_connect_error_is_retryable():
     with pytest.raises(ChartVisionProviderError) as excinfo:
         run(provider.generate(_request(payload), payload))
     assert excinfo.value.retryable is True
+
+
+def test_real_sdk_transmits_sanitized_schema_and_exact_image_bytes():
+    """Inspects the REAL serialized httpx.MockTransport request body (not
+    the fake resource) and proves: (1) the sanitized schema -- not the raw
+    ChartReading.model_json_schema() -- is what google-genai actually
+    transmits over the wire, and (2) the outbound base64 image data decodes
+    to the exact original screenshot bytes. Fully offline."""
+    marker = b"MARKER_REAL_HTTP_BODY_CHECK_0123456789"
+    captured: dict[str, bytes] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = request.content
+        return httpx.Response(
+            200,
+            json={
+                "id": "interaction-1",
+                "status": "completed",
+                "model": "gemini-3.8-flash",
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": "{}"}]}],
+            },
+            request=request,
+        )
+
+    client = _build_client(handler)
+    provider = GeminiChartVisionProvider(client.aio)
+    payload = build_chart_image_payload(marker, mime_type="image/png")
+    run(provider.generate(_request(payload), payload))
+
+    body = json.loads(captured["body"])
+    sent_schema = body["response_format"]["schema"]
+
+    for unsupported in ("const", "default", "pattern"):
+        assert unsupported not in json.dumps(sent_schema)
+    assert sent_schema == build_gemini_chart_response_schema()
+
+    raw_schema_text = json.dumps(ChartReading.model_json_schema())
+    assert any(kw in raw_schema_text for kw in ("const", "default", "pattern"))
+
+    sent_content = body["input"][0]["content"]
+    image_item = next(item for item in sent_content if item["type"] == "image")
+    assert base64.b64decode(image_item["data"]) == marker
+    assert image_item["data"] == base64.b64encode(marker).decode("utf-8")
 
 
 # --- boundary ---------------------------------------------------------
