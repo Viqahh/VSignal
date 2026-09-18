@@ -1,13 +1,13 @@
 # Current Phase
 
-**A1B — Gemini Explanation Provider Adapter: REVIEW_PENDING**
+**A1B — Gemini Explanation Provider Adapter: DONE / ACCEPTED**
 (Google Gemini `gemini-3.8-flash` via `google-genai==2.23.0`'s Interactions
 API, integrated behind the accepted, unchanged A1A provider-neutral core;
 no public endpoint, no frontend, no auth). **A0 — Decision-Support Product
 Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, and **A1A —
 Structured AI Explanation Core is DONE / ACCEPTED** (including the D70
-external-review hardening pass). **A1 is ACTIVE. A2 is LOCKED pending A1
-completion/review.**
+external-review hardening pass). **A1 is DONE / ACCEPTED (A1A + A1B both
+accepted; see D75 for the A1B acceptance basis). A2 is UNLOCKED / NEXT.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -47,7 +47,7 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/A1_STRUCTURED_AI_EXPLANATION.md` +
 `services/engine/app/explanations/` core (A1A, `DONE / ACCEPTED`);
 `docs/A1B_GEMINI_PROVIDER.md` +
-`services/engine/app/explanations/gemini*.py` (A1B, `REVIEW_PENDING`);
+`services/engine/app/explanations/gemini*.py` (A1B, `DONE / ACCEPTED`);
 decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
@@ -126,7 +126,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   distinct from actual risk-scenario "Invalidation Conditions." See
   `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`, `docs/PRODUCT_ARCHITECTURE.md`,
   `docs/AI_EXPLANATION_CONTRACT.md`, `docs/PRODUCT_UX_CONTENT_GUIDE.md`.
-- **A1 — Structured AI Explanation (was Phase 9) — ACTIVE.**
+- **A1 — Structured AI Explanation (was Phase 9) — DONE / ACCEPTED.**
   - **A1A — Structured AI Explanation Core — DONE / ACCEPTED.** Provider-neutral
     explanation domain/service: `services/engine/app/explanations/` builds a
     server-owned `AnalysisContext` (never client-authored), an explicit
@@ -165,7 +165,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     validated (`timeout_seconds > 0`, `max_attempts >= 1`); numeric
     grounding now covers scientific notation; the unsupported-claim checker
     is negation-aware. 96 core tests, fully offline. **Externally accepted.**
-  - **A1B — Gemini Explanation Provider Adapter — REVIEW_PENDING.** Concrete
+  - **A1B — Gemini Explanation Provider Adapter — DONE / ACCEPTED.** Concrete
     `ExplanationProvider` for Google Gemini
     (`gemini-3.8-flash`/`google-genai==2.23.0`/Interactions API,
     `client.aio.interactions.create`) behind the unchanged A1A core:
@@ -200,20 +200,47 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     number rather than transform it). 69 A1B tests (165 total in the
     package), fully offline via fake-client doubles, a real
     `genai.Client`/`AsyncClient` against a mock transport, and static
-    instruction-content assertions — no key, no network call in CI. A gated
-    `scripts/smoke_gemini_explanation.py` (sanitized — never prints raw
-    `failure_detail`, which can embed provider-generated text) reported
-    `LIVE_SMOKE = NOT_RUN_NO_KEY` in this environment (no key available; not
-    fabricated) for the offline hardening tasks; a separate live run (key
-    available elsewhere) surfaced the grounding failure this entry
-    addresses. No public endpoint; no frontend; no DB migration; no auth.
-    See `docs/A1B_GEMINI_PROVIDER.md`.
-- A2 (Chart Review / Vision, was Phase 10) — **LOCKED pending A1 completion/review.**
-- A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**.
+    instruction-content assertions — no key, no network call in CI.
+    **Timeout-policy hardening (D74):** `TIMEOUT_SECONDS` raised from
+    `10.0` to `15.0` (`MAX_ATTEMPTS` unchanged at `2`) after a controlled
+    live-latency diagnostic observed a valid `AVAILABLE` response at
+    `10.947s` elapsed.
+    **Accepted (D75)** on the following real-provider evidence: a
+    controlled real Gemini request reached `provider=GEMINI`,
+    `model=gemini-3.8-flash`, `FINAL_STATUS=AVAILABLE`, `10947.2ms`
+    elapsed, `token_usage=2434`, completing A1A's full schema/grounding/
+    claims validation end-to-end; separately, production/default smoke has
+    also observed `TIMEOUT`, a Gemini high-demand HTTP `500` was observed,
+    and a controlled single-request diagnostic observed
+    `FINAL_STATUS=PROVIDER_ERROR` /
+    `SANITIZED_PROVIDER_ERROR="gemini transient server error (500)"` — in
+    every failure case the adapter surfaced the failure safely (sanitized,
+    no raw Gemini payload/API key exposed) without breaking deterministic
+    analysis. **This acceptance is of A1B's integration correctness and
+    graceful-failure behavior — not a claim of 100% Gemini availability; a
+    Gemini-side availability SLA is explicitly not required for, and is not
+    established by, this acceptance** (see D75). `scripts/
+    smoke_gemini_explanation.py` (sanitized — never prints raw
+    `failure_detail`) remains the gated manual live-smoke procedure. No
+    public endpoint; no frontend; no DB migration; no auth. See
+    `docs/A1B_GEMINI_PROVIDER.md`.
+- A2 (Chart Review / Vision, was Phase 10) — **UNLOCKED / NEXT** — A1 (A1A +
+  A1B) is `DONE / ACCEPTED`.
+- A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**. Per D75,
+  A3 must: expose deterministic analysis independently of AI availability;
+  gracefully represent AI explanation as temporarily unavailable rather
+  than blocking on it; never expose raw internal `failure_detail`/
+  `ProviderError` text to public clients. Not implemented by this
+  closeout.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
-- A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**.
+- A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,
+  A7 must: define provider availability/latency SLOs; add monitoring/
+  metrics; evaluate circuit-breaker behavior; evaluate provider/model
+  fallback; evaluate stable Gemini fallback candidates separately;
+  perform concurrency/load/quota tests before public launch. Not
+  implemented by this closeout.
 - Phase 13 (Probability Calibration) — **LOCKED / FUTURE** — no accepted
   predictive probability model exists to calibrate.
 - `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,

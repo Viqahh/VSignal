@@ -2429,3 +2429,94 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-14
+
+### D75 — A1/A1B acceptance closeout: accepted on real-provider integration evidence, not an availability SLA
+
+- **Decision:** external review accepts **A1B — Gemini Explanation
+  Provider Adapter** (`gemini-interactions-v0.1`), and with it closes out
+  **A1 — Structured AI Explanation** (A1A + A1B), on the accumulated
+  real-provider evidence from the D72/D73/D74 hardening passes and their
+  diagnostics:
+  - **Success evidence:** a controlled real Gemini request — the real
+    `GeminiExplanationProvider`, the existing synthetic smoke
+    `AnalysisContext`, no live Binance — reached `provider == "GEMINI"`,
+    `model == "gemini-3.8-flash"`, `FINAL_STATUS == AVAILABLE`,
+    `10947.2ms` elapsed, `token_usage == 2434`, completing A1A's full
+    schema/grounding/claims validation path end-to-end with no bypass.
+  - **Failure/resilience evidence:** the default production smoke has also
+    observed `TIMEOUT` (the trigger for D74's timeout-policy hardening); a
+    Gemini high-demand HTTP `500` was observed directly; and a controlled
+    single-request diagnostic observed `FINAL_STATUS == PROVIDER_ERROR` /
+    `SANITIZED_PROVIDER_ERROR == "gemini transient server error (500)"`.
+    In every failure case, the adapter's sanitized `ProviderError` ->
+    `ExplanationResult` path surfaced the failure safely — no escaped
+    exception, no raw Gemini payload/headers/API key exposed, no break in
+    deterministic (non-AI) analysis.
+  - **Acceptance interpretation, stated explicitly:** this acceptance
+    establishes A1B's **integration correctness and graceful-failure
+    behavior** — the adapter correctly reaches Gemini, correctly completes
+    A1A's validation on success, and correctly/safely degrades on Gemini
+    failure or overload. **It is not, and does not establish, a claim that
+    external Gemini provider availability meets any SLA; 100% external
+    provider availability is explicitly not required for A1B acceptance.**
+    Provider reliability at production scale is a separate, deferred
+    concern (see below).
+- **Deferred, NOT implemented by this closeout** (documentation-only
+  decision, no executable change):
+  - **A3 must:** expose deterministic (non-AI) analysis independently of
+    AI provider availability; gracefully represent AI explanation as
+    temporarily unavailable rather than blocking the rest of the response
+    on it; never expose raw internal `failure_detail`/`ProviderError` text
+    to public clients.
+  - **A7 must, before public launch:** define provider availability/
+    latency SLOs; add monitoring/metrics for provider failures and
+    latency; evaluate circuit-breaker behavior; evaluate provider/model
+    fallback; evaluate stable Gemini fallback model candidates separately;
+    perform concurrency/load/quota testing.
+  These are recorded as mandatory forward requirements on A3/A7, not
+  implemented here — this closeout is documentation/status only.
+- **NOT changed (deliberately):** no executable production logic —
+  `service.py` (timeout/retry constants), `gemini.py`, `gemini_config.py`,
+  `gemini_prompt.py`, `grounding.py`, `facts.py`, `claims.py`,
+  `context.py`, `models.py`, `provider.py`, `prompt.py` are all
+  byte-for-byte unchanged by this task. No new Gemini API request was made
+  during this closeout — the evidence above was gathered across the prior
+  D72/D73/D74 diagnostics (each already recorded in its own decision
+  entry) and is only being formally recorded as the acceptance basis here.
+- **Tests:** the existing offline suite is unaffected — no test added,
+  removed, or modified by this closeout. Full engine suite unchanged at
+  1270 passed, 89 skipped. `ruff check .` clean. No live external request
+  in CI or in this task.
+- **Scope:** `CURRENT_PHASE.md`, `docs/ROADMAP.md`, `docs/
+  A1_STRUCTURED_AI_EXPLANATION.md`, `docs/A1B_GEMINI_PROVIDER.md`, `docs/
+  DECISIONS.md` (this entry), `reviews/OPTION_A_A1B_REVIEW_CHECKLIST.md` —
+  documentation and status only. No change to any file under `services/
+  engine/app/`, `services/engine/tests/`, `services/engine/scripts/`,
+  `services/engine/research/*/results/`, `services/engine/alembic/`, or
+  `apps/web/` — verified via `git diff` against the starting HEAD,
+  `08f3556b1fe3a8316563445e2229ec46708a723e`. No historical guard baseline
+  SHA moved. No public endpoint added; no frontend; no DB migration; no
+  user authentication; A2 not begun (only unlocked); no 2025/2026 access;
+  `risk-v0.1` not modified.
+- **Reason:** A1B's remaining open item before this closeout was external
+  acceptance itself — its integration correctness (real request reaching
+  `AVAILABLE` through the full validation path) and its failure-handling
+  safety (multiple real failure modes surfaced sanitized, without breaking
+  deterministic analysis) are now both demonstrated with real-provider
+  evidence, not merely offline fakes. Accepting on this evidence, while
+  explicitly scoping the acceptance to integration correctness rather than
+  provider availability, keeps the review honest: it does not claim
+  something not yet tested (production-scale reliability), and it
+  explicitly hands the reliability work to A3/A7 as mandatory forward
+  requirements rather than leaving it implicit.
+- **Status:** A0 = `DONE / ACCEPTED`. **A1 = `DONE / ACCEPTED`** (A1A +
+  A1B). A1A = `DONE / ACCEPTED`. **A1B = `DONE / ACCEPTED`** (accepted on
+  integration-correctness and graceful-failure evidence; not an
+  availability SLA — see interpretation above). **A2 = `UNLOCKED / NEXT`**
+  — A1 completion/review is satisfied; A2 has not been started. A3–A7
+  remain `LOCKED / FUTURE`, with the A3/A7 forward requirements above now
+  recorded. Research status unchanged: R2A = `DONE / ACCEPTED`; R2B =
+  `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED /
+  DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-18

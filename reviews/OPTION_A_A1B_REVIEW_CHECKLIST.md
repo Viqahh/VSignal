@@ -3,6 +3,13 @@
 Starting reviewed HEAD: `6bb17ca6b6ef9abbbee3c1e13f5c04f82595492d` (A1A
 externally accepted after the D70 hardening pass).
 
+**A1B ACCEPTED (D75), 2026-09-18.** See "Acceptance evidence (D75)" near
+the end of this checklist for the real-provider evidence basis. This
+acceptance covers integration correctness and graceful-failure behavior —
+explicitly **not** a Gemini provider-availability SLA; provider
+reliability (SLOs, monitoring, circuit breaking, fallback, load/quota
+testing) is a mandatory, separate A7 requirement before public launch.
+
 ## Scope discipline
 - [ ] No public explanation API route added (`POST /api/v1/explanations` or
       otherwise); `app/main.py` router registration untouched.
@@ -303,5 +310,52 @@ externally accepted after the D70 hardening pass).
       message `fix: harden Gemini Interactions error and retry handling`.
 - [ ] Pushed to `origin/main`, no amend, no force push.
 - [ ] CI verified green.
-- [ ] `A1B` still marked `REVIEW_PENDING` (not `DONE`/`ACCEPTED`) — this
-      hardening pass does not itself constitute external acceptance.
+- [x] `A1B` marked `REVIEW_PENDING` at the time of this hardening pass (not
+      yet `DONE`/`ACCEPTED`) — that hardening pass did not itself
+      constitute external acceptance. (Superseded: A1B is now `DONE /
+      ACCEPTED` per D75, on the evidence below.)
+
+## Acceptance evidence (D75)
+- [x] **Success evidence:** a controlled real Gemini request — the real
+      `GeminiExplanationProvider`, the existing synthetic smoke
+      `AnalysisContext`, no live Binance — reached `provider == "GEMINI"`,
+      `model == "gemini-3.8-flash"`, `FINAL_STATUS == AVAILABLE`,
+      `10947.2ms` elapsed, `token_usage == 2434`, completing A1A's full
+      schema/grounding/claims validation path end-to-end with no bypass.
+- [x] **Failure/resilience evidence:** production/default smoke has also
+      observed `TIMEOUT` (the D74 timeout-policy hardening trigger); a
+      Gemini high-demand HTTP `500` was observed directly; a controlled
+      single-request diagnostic observed `FINAL_STATUS == PROVIDER_ERROR`
+      / `SANITIZED_PROVIDER_ERROR == "gemini transient server error
+      (500)"`. Every failure surfaced through the normal sanitized
+      `ProviderError`/`ExplanationResult` path — no escaped exception, no
+      raw Gemini payload/headers/API key exposed, no break in
+      deterministic (non-AI) analysis.
+- [x] **Acceptance interpretation recorded explicitly:** this acceptance
+      is of A1B's integration correctness and graceful-failure behavior.
+      **It is not, and does not establish, a Gemini provider-availability
+      SLA**; 100% external provider availability was not, and is not,
+      required for this acceptance.
+- [x] **A3/A7 forward requirements recorded, not implemented here:** A3
+      must expose deterministic analysis independently of AI availability,
+      gracefully represent AI explanation as temporarily unavailable, and
+      never expose raw `failure_detail`/`ProviderError` to public clients.
+      A7 must define provider availability/latency SLOs, add monitoring/
+      metrics, evaluate circuit-breaker behavior, evaluate provider/model
+      fallback and stable Gemini fallback candidates separately, and
+      perform concurrency/load/quota testing before public launch.
+- [x] No executable production code changed by this closeout
+      (`service.py`/`gemini.py`/`gemini_config.py`/`gemini_prompt.py`/
+      `grounding.py`/`facts.py`/`claims.py` all byte-for-byte unchanged);
+      no new live Gemini request was made — the evidence above was
+      gathered across the prior D72/D73/D74 diagnostics and is only
+      formally recorded as the acceptance basis here. See `docs/
+      DECISIONS.md` D75 for full detail.
+
+## Git — D75 acceptance closeout (separate commit)
+- [ ] Separate commit, preferred message `docs: accept VSignal A1 Gemini
+      integration`, documentation/status only.
+- [ ] Pushed to `origin/main`, no amend, no force push.
+- [ ] CI verified green.
+- [ ] `A0`/`A1`/`A1A`/`A1B` = `DONE / ACCEPTED`; `A2` = `UNLOCKED / NEXT`;
+      `A3`–`A7` remain `LOCKED / FUTURE`.

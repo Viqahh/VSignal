@@ -46,15 +46,15 @@ Status legend:
 |---|---|---|---|
 | Research Decision Checkpoint | Decide the next direction after R2B's negative result | `docs/RESEARCH_DECISION_CHECKPOINT.md`: synthesizes Phase 8/R1/12A/12R/R2A/R2B into a decision matrix. **Primary: Option A** — pivot toward AI-assisted decision support. **Secondary: Option C** — pause predictive research. **Option B** — a genuinely new, preregistered, externally reviewed predictive hypothesis only. No model trained; no evidence/production code modified. | DONE / ACCEPTED (externally accepted) |
 | A0 — Decision-Support Product Specification | Reposition VSignal as an AI-assisted decision-support product | `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`, `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`, `docs/PRODUCT_UX_CONTENT_GUIDE.md` (`decision-support-v0.1`): product positioning, five-layer information model, terminology (`Technical Bias` not "signal"/"prediction"; `Signal Strength` never "confidence"), 7 product modules, user workflow, old-concept migration table (Analisa Sendiri/Chart/Signal Harian/Riwayat), Chart Review reconciliation contract, structured AI Explanation contract with numeric immutability + graceful fallback, provider abstraction (no provider implemented), API boundary proposal (no endpoint implemented), Indonesian disclosure copy, allowed product KPIs, and the A0–A7 roadmap with old-phase mapping. Hardened after external review (client-input trust boundary, explicit risk-entry sourcing, split A1/A2 numeric grounding, UX copy consistency). Documentation only — no frontend, LLM integration, or DB migration. | DONE / ACCEPTED |
-| A1 — Structured AI Explanation | Optional AI explanation layer over structured backend facts (was Phase 9) | See A1A/A1B decomposition below | ACTIVE |
-| A1A — Structured AI Explanation Core | Provider-neutral explanation domain/service | `services/engine/app/explanations/`: server-owned `AnalysisContext` (never client-authored) with exact-UTC enforcement and full risk-identity/candidate-direction/version alignment, explicit deterministic fact catalog, deterministic `ExplanationProviderRequest`, strict `extra=forbid` output schema (>=1 fact_ref per evidence item, non-empty `contradicting_evidence`), fact-reference + numeric grounding (identifier false-positives excluded, scientific notation grounded, unsupported percent conversion rejected), deterministic negation-aware unsupported-claim policy, deterministic provenance (incl. `market_data_provider`), bounded fail-fast-validated timeout/retry (`MAX_ATTEMPTS=2`, `TIMEOUT_SECONDS=10.0`) producing `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/`GROUNDING_FAILURE`/`PROVIDER_ERROR`, with an unexpected provider exception safely mapped to `PROVIDER_ERROR`. No public endpoint, no research import, no DB migration. 96 offline tests. Pointer: `docs/A1_STRUCTURED_AI_EXPLANATION.md` | DONE / ACCEPTED |
-| A1B — Concrete Provider Adapter | A real `ExplanationProvider` implementation | `services/engine/app/explanations/gemini*.py`: Google Gemini `gemini-3.8-flash` via `google-genai==2.23.0`'s Interactions API; stateless (`store=false`, no tools/grounding); native structured JSON output (`ProviderExplanationOutput.model_json_schema()`), still validated by A1A afterward; SDK retries disabled (A1A remains sole retry owner); sanitized status-mapped error handling (408/429/5xx retryable, 400/401/403/404 non-retryable); `GEMINI_API_KEY` via `SecretStr`, never exposed. 43 offline tests (139 total); gated live-smoke script reports `NOT_RUN_NO_KEY` when unconfigured. No public endpoint. Pointer: `docs/A1B_GEMINI_PROVIDER.md` | REVIEW_PENDING |
-| A2 — Chart Review / Vision | Chart screenshot interpretation + reconciliation (was Phase 10) | Not yet implemented — contract specified in `docs/AI_EXPLANATION_CONTRACT.md` / `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7 | LOCKED pending A1 completion/review |
-| A3 — Decision-Support API Orchestration | Compose Market Overview + Technical Analysis + Risk Scenario + AI layers into product endpoints | Not yet implemented — endpoint shapes proposed in `docs/PRODUCT_ARCHITECTURE.md` §7 | LOCKED / FUTURE |
+| A1 — Structured AI Explanation | Optional AI explanation layer over structured backend facts (was Phase 9) | See A1A/A1B decomposition below | DONE / ACCEPTED |
+| A1A — Structured AI Explanation Core | Provider-neutral explanation domain/service | `services/engine/app/explanations/`: server-owned `AnalysisContext` (never client-authored) with exact-UTC enforcement and full risk-identity/candidate-direction/version alignment, explicit deterministic fact catalog, deterministic `ExplanationProviderRequest`, strict `extra=forbid` output schema (>=1 fact_ref per evidence item, non-empty `contradicting_evidence`), fact-reference + numeric grounding (identifier false-positives excluded, scientific notation grounded, unsupported percent conversion rejected), deterministic negation-aware unsupported-claim policy, deterministic provenance (incl. `market_data_provider`), bounded fail-fast-validated timeout/retry (`MAX_ATTEMPTS=2`, `TIMEOUT_SECONDS=15.0`, raised from `10.0` per D74 real-latency evidence) producing `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/`GROUNDING_FAILURE`/`PROVIDER_ERROR`, with an unexpected provider exception safely mapped to `PROVIDER_ERROR`. No public endpoint, no research import, no DB migration. 96 offline tests. Pointer: `docs/A1_STRUCTURED_AI_EXPLANATION.md` | DONE / ACCEPTED |
+| A1B — Concrete Provider Adapter | A real `ExplanationProvider` implementation | `services/engine/app/explanations/gemini*.py`: Google Gemini `gemini-3.8-flash` via `google-genai==2.23.0`'s Interactions API; stateless (`store=false`, no tools/grounding); native structured JSON output (`ProviderExplanationOutput.model_json_schema()`), still validated by A1A afterward; SDK retries disabled and verified `max_retries==0` (A1A remains sole retry owner, D72); sanitized status-mapped error handling against the real translated `compat_errors` exception surface (408/429/5xx retryable, 400/401/403/404/409/422 non-retryable); numeric-rendering prompt hardening (D73); `GEMINI_API_KEY` via `SecretStr`, never exposed. 69 offline tests (165 total in `tests/explanations/`); gated live-smoke script reports `NOT_RUN_NO_KEY` when unconfigured. No public endpoint. **Accepted (D75)** on real-provider evidence: a controlled real Gemini request reached `AVAILABLE` end-to-end (`10947.2ms`, `token_usage=2434`); observed failures (`TIMEOUT`, Gemini `500` high-demand) were surfaced safely, no raw payload/key exposed. Acceptance covers integration correctness and graceful-failure behavior, not a Gemini availability SLA. Pointer: `docs/A1B_GEMINI_PROVIDER.md` | DONE / ACCEPTED |
+| A2 — Chart Review / Vision | Chart screenshot interpretation + reconciliation (was Phase 10) | Not yet implemented — contract specified in `docs/AI_EXPLANATION_CONTRACT.md` / `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7 | UNLOCKED / NEXT |
+| A3 — Decision-Support API Orchestration | Compose Market Overview + Technical Analysis + Risk Scenario + AI layers into product endpoints | Not yet implemented — endpoint shapes proposed in `docs/PRODUCT_ARCHITECTURE.md` §7. Per D75: must expose deterministic analysis independently of AI availability, gracefully represent AI explanation as temporarily unavailable, and never expose raw internal `failure_detail`/`ProviderError` to public clients. | LOCKED / FUTURE |
 | A4 — Product Frontend | Full decision-support workflow UI (was Phase 15) | Not yet implemented | LOCKED / FUTURE |
 | A5 — History / Journal | Auditable analysis history (reuses Phase 6 philosophy) | Not yet implemented — concept in `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` Module 7 | LOCKED / FUTURE |
 | A6 — Daily Scanner | Watchlist / condition scanner, not a validated signal feed (was Phase 14) | Not yet implemented | LOCKED / FUTURE |
-| A7 — Production Hardening | Operational readiness for the product (was Phase 17) | Not yet implemented | LOCKED / FUTURE |
+| A7 — Production Hardening | Operational readiness for the product (was Phase 17) | Not yet implemented. Per D75: must define provider availability/latency SLOs, add monitoring/metrics, evaluate circuit-breaker behavior, evaluate provider/model fallback and stable Gemini fallback candidates, and perform concurrency/load/quota tests before public launch. | LOCKED / FUTURE |
 
 ## Current status
 
@@ -159,23 +159,40 @@ Status legend:
   numeric grounding, UX copy consistency). Documentation only — no
   frontend, no LLM provider integration, no DB migration. See
   [`docs/PRODUCT_DECISION_SUPPORT_SPEC.md`](PRODUCT_DECISION_SUPPORT_SPEC.md).
-- A1 (Structured AI Explanation, was Phase 9) — **ACTIVE.**
+- A1 (Structured AI Explanation, was Phase 9) — **DONE / ACCEPTED.**
   - A1A (Structured AI Explanation Core) — **DONE / ACCEPTED** —
     provider-neutral explanation domain/service
     (`services/engine/app/explanations/`), incl. the D69 historical-guard
-    compatibility fix and D70 external-review hardening pass; no public
-    endpoint. See
+    compatibility fix, D70 external-review hardening pass, and D74
+    timeout-policy hardening (`TIMEOUT_SECONDS: 10.0 -> 15.0`,
+    `MAX_ATTEMPTS` unchanged at `2`); no public endpoint. See
     [`docs/A1_STRUCTURED_AI_EXPLANATION.md`](A1_STRUCTURED_AI_EXPLANATION.md).
-  - A1B (Gemini provider adapter) — **REVIEW_PENDING** — Google Gemini
-    `gemini-3.8-flash` via `google-genai`'s Interactions API behind the
-    unchanged A1A core; still no public endpoint. See
+  - A1B (Gemini provider adapter) — **DONE / ACCEPTED (D75)** — Google
+    Gemini `gemini-3.8-flash` via `google-genai==2.23.0`'s Interactions
+    API behind the unchanged A1A core, incl. the D72 SDK-retry/error-
+    surface hardening and D73 numeric-rendering prompt hardening; still no
+    public endpoint. Accepted on real-provider evidence: a controlled real
+    Gemini request reached `AVAILABLE` end-to-end through A1A's full
+    validation path (`10947.2ms`, `token_usage=2434`), and observed
+    failures (`TIMEOUT`, a Gemini high-demand HTTP `500`) were surfaced
+    safely without breaking deterministic analysis or exposing raw
+    payloads. **This acceptance covers integration correctness and
+    graceful-failure behavior, not a Gemini availability SLA** — see
+    `docs/DECISIONS.md` D75. See
     [`docs/A1B_GEMINI_PROVIDER.md`](A1B_GEMINI_PROVIDER.md).
-- A2 (Chart Review / Vision, was Phase 10) — **LOCKED pending A1
-  completion/review.**
-- A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**.
+- A2 (Chart Review / Vision, was Phase 10) — **UNLOCKED / NEXT** — A1 (A1A
+  + A1B) is `DONE / ACCEPTED`.
+- A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**. Must (per
+  D75): expose deterministic analysis independently of AI availability;
+  gracefully represent AI explanation as temporarily unavailable; never
+  expose raw internal `failure_detail`/`ProviderError` to public clients.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
-- A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**.
+- A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Must (per
+  D75): define provider availability/latency SLOs; add monitoring/metrics;
+  evaluate circuit-breaker behavior; evaluate provider/model fallback and
+  stable Gemini fallback candidates; perform concurrency/load/quota tests
+  before public launch.
 - Phase 13 (Probability Calibration) — **LOCKED / FUTURE** — no accepted
   predictive probability model exists to calibrate.

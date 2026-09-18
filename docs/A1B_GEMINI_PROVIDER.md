@@ -1,16 +1,18 @@
 # A1B Gemini Provider Adapter (`gemini-interactions-v0.1`)
 
-**Status: A1B — REVIEW_PENDING.** A1B implements the first concrete
+**Status: A1B — DONE / ACCEPTED (D75).** A1B implements the first concrete
 `ExplanationProvider` behind A1A's accepted, unchanged provider-neutral core
 (`context.py`/`facts.py`/`models.py`/`grounding.py`/`claims.py`/
-`service.py`/`provider.py`). No public HTTP endpoint exists yet.
+`service.py`/`provider.py`). No public HTTP endpoint exists yet. Externally
+accepted on real-provider evidence — see "Acceptance basis (D75)" below and
+`docs/DECISIONS.md` D75.
 
 ```text
 A0  = DONE / ACCEPTED
-A1  = ACTIVE
+A1  = DONE / ACCEPTED   (A1A + A1B both accepted)
 A1A = DONE / ACCEPTED
-A1B = REVIEW_PENDING    (this document)
-A2  = LOCKED pending A1 completion/review
+A1B = DONE / ACCEPTED   (this document; D75)
+A2  = UNLOCKED / NEXT
 ```
 
 ## Provider / SDK / API / model
@@ -370,7 +372,40 @@ available, it reports `LIVE_SMOKE = NOT_RUN_NO_KEY` and exits `0` — never
 fabricates a key, never fails CI. Run once, after all offline tests pass,
 only when a key is available.
 
-## A1B limitations (deferred to A3)
+## Acceptance basis (D75)
+
+A1B was externally accepted on the following real-provider evidence (full
+detail in `docs/DECISIONS.md` D75):
+
+**Success evidence.** A controlled real Gemini request — the real
+`GeminiExplanationProvider`, the existing synthetic smoke
+`AnalysisContext`, no live Binance — reached `provider == "GEMINI"`,
+`model == "gemini-3.8-flash"`, `FINAL_STATUS == AVAILABLE`, `10947.2ms`
+elapsed, `token_usage == 2434`, completing A1A's full schema/grounding/
+claims validation path end-to-end with no bypass.
+
+**Failure/resilience evidence.** Separately observed: the default
+production smoke (`TIMEOUT_SECONDS=15.0` after D74) has also produced
+`TIMEOUT`; a Gemini high-demand HTTP `500` ("gemini-3.8-flash is currently
+experiencing high demand") was observed; a controlled single-request
+diagnostic observed `FINAL_STATUS == PROVIDER_ERROR` /
+`SANITIZED_PROVIDER_ERROR == "gemini transient server error (500)"`. In
+every case the failure was surfaced through the normal, sanitized
+`ExplanationResult`/`ProviderError` path — never an escaped exception,
+never raw Gemini payload/headers/API key exposed — and never broke
+deterministic (non-AI) analysis.
+
+**Interpretation.** This acceptance establishes A1B's **integration
+correctness and graceful-failure behavior**: the adapter correctly reaches
+Gemini, correctly completes A1A's validation when Gemini succeeds, and
+correctly/safely degrades when Gemini is unavailable or overloaded. **It
+is explicitly not a claim that Gemini is 100%-available, and no Gemini
+availability SLA is established or required by this acceptance.** Provider
+reliability — availability/latency SLOs, monitoring, circuit breaking,
+fallback, and load/quota behavior — remains a mandatory, separate A7
+requirement before public launch (see "A1B limitations" below).
+
+## A1B limitations (deferred to A3/A7)
 
 1. A system risk scenario must only be constructed after the server obtains
    an authoritative reference entry — unchanged from A1A/A0.
@@ -382,6 +417,18 @@ only when a key is available.
    clients.
 4. Public/multi-user authentication and authorization are mandatory before
    product launch, but are explicitly not part of A1B.
+5. A3 must expose deterministic (non-AI) analysis independently of AI
+   provider availability, and gracefully represent AI explanation as
+   temporarily unavailable rather than blocking the rest of the response on
+   it.
+6. A7 must, before public launch: define provider availability/latency
+   SLOs; add monitoring/metrics for provider failures and latency;
+   evaluate circuit-breaker behavior; evaluate provider/model fallback,
+   including stable Gemini fallback model candidates evaluated separately;
+   and perform concurrency/load/quota testing. None of this is implemented
+   by A1B's acceptance (D75) — A1B's real-provider evidence demonstrates
+   correctness and safe degradation on the request volume exercised during
+   diagnosis, not production-scale reliability.
 
 `risk-v0.1` is not modified by A1B.
 

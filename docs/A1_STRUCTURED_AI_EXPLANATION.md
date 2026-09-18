@@ -2,17 +2,18 @@
 
 **Status: A1A — DONE / ACCEPTED.** A1A implements the provider-neutral
 explanation domain/service that makes the accepted A0 guarantees executable,
-including the D70 external-review hardening pass. A concrete Gemini provider
-now integrates behind this unchanged core as **A1B** — see
+including the D70 external-review hardening pass and the D74 timeout-policy
+hardening. A concrete Gemini provider now integrates behind this unchanged
+core as **A1B**, itself accepted (D75) — see
 [`docs/A1B_GEMINI_PROVIDER.md`](A1B_GEMINI_PROVIDER.md). No public HTTP
 endpoint exists yet; both A1A and A1B remain internal service packages.
 
 ```text
 A0  = DONE / ACCEPTED   (decision-support-v0.1)
-A1  = ACTIVE
+A1  = DONE / ACCEPTED   (A1A + A1B both accepted)
 A1A = DONE / ACCEPTED   (this document)
-A1B = REVIEW_PENDING    (docs/A1B_GEMINI_PROVIDER.md)
-A2  = LOCKED pending A1 completion/review
+A1B = DONE / ACCEPTED   (docs/A1B_GEMINI_PROVIDER.md; D75)
+A2  = UNLOCKED / NEXT
 ```
 
 ## Frozen versions
@@ -308,15 +309,24 @@ provider. No module under `app/explanations/` imports from
 `r2_model`), enforced by a structural test
 (`tests/explanations/test_boundaries.py`).
 
-## A1B — concrete Gemini provider (implemented, `REVIEW_PENDING`)
+## A1B — concrete Gemini provider (`DONE / ACCEPTED`, D75)
 
 A1B implements the first concrete `ExplanationProvider` — Google Gemini via
 `google-genai`'s Interactions API — behind this unchanged A1A core. See
 [`docs/A1B_GEMINI_PROVIDER.md`](A1B_GEMINI_PROVIDER.md) for the full detail
 (provider/model, stateless `store=false` contract, structured output, retry
 ownership, error mapping, secret handling, client lifecycle, offline test
-strategy, and the gated live-smoke procedure). A1B awaits its own external
-review before acceptance; the public HTTP endpoint remains deferred to A3.
+strategy, and the gated live-smoke procedure). A1B was externally accepted
+(D75) on real-provider evidence — a controlled real Gemini request reached
+`AVAILABLE` end-to-end through this document's own validation path, and
+observed provider failures were surfaced safely without breaking
+deterministic analysis. **This acceptance is of integration correctness and
+graceful-failure behavior, not a Gemini availability SLA** — provider
+reliability (SLOs, monitoring, circuit breaking, fallback, load/quota
+testing) remains a mandatory A7 requirement before public launch, and A3
+must still expose deterministic analysis independently of AI availability
+and never surface raw internal failure detail to public clients. See
+`docs/DECISIONS.md` D75. The public HTTP endpoint remains deferred to A3.
 
 ## Research boundaries (unchanged)
 
