@@ -3,6 +3,15 @@
 Starting reviewed HEAD: `3e1f684667997e5161d64809550914072c905598` (A1B
 externally accepted, D75).
 
+**A2A ACCEPTED (D79), 2026-09-18.** Accepted after two external-review
+hardening rounds (D77, D78) — see "Acceptance evidence (D79)" near the end
+of this checklist. This acceptance covers the provider-neutral domain, the
+privacy boundary, non-authoritative image semantics, deterministic
+reconciliation, and safe failure behavior — explicitly **not** Gemini
+Vision correctness, real screenshot extraction accuracy, real-provider
+latency/reliability, public upload security, or multi-user isolation;
+those remain A2B/A3/A7 responsibilities.
+
 ## Scope discipline
 - [ ] No public chart-review API route added (`POST /.../chart-review` or
       otherwise); `app/main.py` router registration untouched.
@@ -405,3 +414,44 @@ externally accepted, D75).
       `services/engine/tests/chart_review/`; no A1/research/DB-Alembic/
       apps-web change; no historical guard baseline SHA moved; A2B not
       started; no Gemini integration; no network call.
+
+## Acceptance evidence (D79)
+- [x] **All accepted guarantees confirmed** (see "Acceptance basis (D79)"
+      in `docs/A2_CHART_REVIEW.md` for the full list): mechanical
+      `source=IMAGE_EXTRACTION`/`authoritative=False`; structural
+      separation of authoritative data and AI observations; raw bytes
+      confined to the ephemeral `ChartImagePayload` with a self-derived,
+      non-caller-suppliable envelope; raw bytes absent from result/
+      provenance/request serialization/errors; canonical product universe
+      enforced at the context builder; frozen feature/strategy versions
+      enforced; UTC-only visible timestamps; the exact seven-value
+      classification set and precedence; `STALE_AFTER_BARS=2`/
+      `CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER=1.0` frozen and strict;
+      explicit `NOT_APPLICABLE`/`NO_CONFLICT`/`CONFLICT`/`UNAVAILABLE`
+      price-comparison outcome; `CHART_PRICE_COMPARISON_UNAVAILABLE`
+      documented as never implying a verified match; screenshot
+      annotations/indicator labels non-authoritative and unscanned;
+      sanitized fixed `failure_detail`; provider failure cannot mutate
+      authoritative data; no Gemini/upload/auth/frontend/DB/research
+      integration present.
+- [x] **Validation evidence accepted:** focused A2A 149 passed; full local
+      1419 passed, 89 skipped, 33 warnings; CI run `35340583758`
+      (`engine`=success, `web`=success), actual CI pytest 1508 passed, 33
+      warnings.
+- [x] **Acceptance scope recorded explicitly:** proves the provider-neutral
+      domain, privacy boundary, non-authoritative image semantics,
+      deterministic reconciliation, and safe failure behavior. Does NOT
+      prove Gemini Vision correctness, real screenshot extraction
+      accuracy, real-provider latency/reliability, public upload
+      security, or multi-user isolation — those remain A2B/A3/A7.
+- [x] No executable production code changed by this closeout; no live
+      provider/network request made. See `docs/DECISIONS.md` D79 for full
+      detail.
+
+## Git — D79 acceptance closeout (separate commit)
+- [ ] Separate commit, preferred message `docs: accept VSignal A2A chart
+      review core`, documentation/status only.
+- [ ] Pushed to `origin/main`, no amend, no force push.
+- [ ] CI verified green.
+- [ ] `A0`/`A1`/`A2A` = `DONE / ACCEPTED`; `A2` = `ACTIVE`; `A2B` =
+      `UNLOCKED / NEXT`; `A3`–`A7` remain `LOCKED / FUTURE`.

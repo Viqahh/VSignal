@@ -1,6 +1,6 @@
 # A2A Chart Review Core (`chart-review-v0.1`)
 
-**Status: A2A — REVIEW_PENDING.** A2A implements the provider-neutral
+**Status: A2A — DONE / ACCEPTED (D79).** A2A implements the provider-neutral
 Chart Review domain/reconciliation core. No concrete vision provider, no
 public HTTP endpoint, no frontend, no auth — those belong to A2B/A3/A4.
 **Two external-review hardening passes applied** — round 1 (image-byte
@@ -10,15 +10,15 @@ version enforcement, screenshot-annotation claims scope) and round 2
 the authoritative selection must be the exact canonical product universe,
 and an unreconcilable current price now surfaces a dedicated
 `CHART_PRICE_COMPARISON_UNAVAILABLE` warning instead of a silent
-`MATCH`) — A2A remains `REVIEW_PENDING`, not yet accepted; see
-`docs/DECISIONS.md` for both hardening decision entries.
+`MATCH`) — accepted after both rounds; see "Acceptance basis (D79)" below
+and `docs/DECISIONS.md` for all three decision entries.
 
 ```text
 A0  = DONE / ACCEPTED
 A1  = DONE / ACCEPTED   (A1A + A1B)
 A2  = ACTIVE
-A2A = REVIEW_PENDING    (this document)
-A2B = LOCKED
+A2A = DONE / ACCEPTED   (this document; D79)
+A2B = UNLOCKED / NEXT
 A3+ = LOCKED / FUTURE
 ```
 
@@ -633,11 +633,65 @@ a fake provider actually receives hash/length exactly to `request.image`:
   cause `INVALID_RESPONSE`, while the same phrase in `trend_structure`
   (the provider's own interpretation) is still rejected.
 
+## Acceptance basis (D79)
+
+A2A was externally accepted after two hardening rounds (D77, D78) on the
+strength of the accepted guarantees this document describes:
+
+- every image-derived observation remains mechanically
+  `source=IMAGE_EXTRACTION`/`authoritative=False`;
+- authoritative backend data (`AuthoritativeMarketSnapshot`) and AI image
+  observations (`ai_chart_reading`) remain structurally separate, never
+  flattened;
+- raw chart bytes reach the provider only through the ephemeral
+  `ChartImagePayload`, whose metadata is derived from its own actual
+  bytes on every normal construction path and cannot accept a
+  caller-supplied envelope;
+- raw image bytes never enter `ChartReviewResult`/provenance/request
+  serialization/error surfaces;
+- the canonical production symbol/timeframe universe is enforced at
+  `build_chart_review_context()`, never silently normalized;
+- frozen `FEATURE_VERSION`/`STRATEGY_VERSION` remain enforced;
+- image-visible timestamps require exact UTC;
+- the seven reconciliation classifications and their precedence order are
+  exact and unchanged;
+- `STALE_AFTER_BARS=2` (strict `<`) and
+  `CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER=1.0` (strict `>`) are frozen;
+- current-price reconciliation distinguishes `NOT_APPLICABLE`/
+  `NO_CONFLICT`/`CONFLICT`/`UNAVAILABLE`, surfacing
+  `CHART_PRICE_COMPARISON_UNAVAILABLE` rather than a silent unverified
+  `MATCH`;
+- screenshot annotations/visible-indicator labels remain literal,
+  non-authoritative image observations, never scanned as claims;
+- `failure_detail` is always one of a small fixed, sanitized set;
+- a provider failure can never mutate or replace authoritative market
+  data;
+- A2A contains no concrete Gemini provider, public upload endpoint, auth,
+  frontend, DB migration, or research integration.
+
+**This acceptance proves the provider-neutral domain, the privacy
+boundary, non-authoritative image semantics, deterministic
+reconciliation, and safe failure behavior. It does NOT prove:**
+
+- **Gemini Vision correctness** — no concrete vision model has been
+  exercised;
+- **real screenshot extraction accuracy** — every test uses a
+  deterministic fake `ChartVisionProvider`;
+- **real-provider latency/reliability** — `MAX_ATTEMPTS=1`/
+  `TIMEOUT_SECONDS=20.0` are a frozen placeholder policy, not evidence;
+- **public upload security** — no upload endpoint exists yet;
+- **multi-user isolation** — no auth/per-user boundary exists yet.
+
+These remain A2B (concrete provider + real vision-latency evidence) and
+A3/A7 (public orchestration, upload security, auth, SLOs, monitoring,
+fallback, load testing) responsibilities — see "A2A limitations" below.
+
 ## A2A limitations (deferred to A2B/A3/A7)
 
 1. No concrete vision provider exists yet — A2B implements a real Gemini
    multimodal adapter and collects real vision-latency evidence before any
-   revision to `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`.
+   revision to `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`. **A2A's acceptance does
+   not evaluate Gemini Vision output quality in any way.**
 2. No public upload endpoint, authentication, authorization, per-user
    isolation, upload rate limiting, or public error redaction — all A3.
 3. `ChartReviewResult`/`failure_detail` is internal diagnostic

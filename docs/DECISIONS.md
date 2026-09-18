@@ -2997,3 +2997,124 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
   PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-18
+
+### D79 — A2A acceptance closeout: accepted on the provider-neutral domain, privacy boundary, and reconciliation guarantees, not real-provider evidence
+
+- **Decision:** external review accepts **A2A — Provider-Neutral Chart
+  Review Core** (`chart-review-v0.1`) after two hardening rounds (D77,
+  D78), on the accepted guarantees the accumulated D76/D77/D78 work
+  establishes:
+  - Every image-derived observation remains mechanically
+    `source=IMAGE_EXTRACTION`/`authoritative=False` (a fixed `Literal`
+    pair pydantic enforces at construction, not a convention).
+  - Authoritative backend data (`AuthoritativeMarketSnapshot`) and AI
+    image observations (`ai_chart_reading`) remain structurally separate
+    — never flattened into one merged object.
+  - Raw chart bytes reach the provider only through the ephemeral
+    `ChartImagePayload`; its metadata (`envelope`) is derived from its
+    own actual bytes on every normal construction path (`__post_init__`
+    runs unconditionally; `envelope` is `field(init=False)`, not a
+    constructor parameter) and cannot accept a caller-supplied envelope
+    describing different bytes (D78).
+  - Raw image bytes never enter `ChartReviewResult`/provenance/request
+    serialization/error surfaces — verified directly with sentinel-marker
+    tests (D77).
+  - The canonical production symbol/timeframe universe
+    (`app.market_data.symbols.SUPPORTED_SYMBOLS`/`TIMEFRAME_SECONDS`) is
+    enforced at `build_chart_review_context()`, never silently normalized
+    (D78) — closing a real `KeyError` risk at
+    `reconciliation._is_stale()`'s `TIMEFRAME_SECONDS[...]` lookup.
+  - Frozen `app.features.models.FEATURE_VERSION`/`app.signals.
+    STRATEGY_VERSION` remain enforced, reused rather than duplicated
+    (D77).
+  - Image-visible timestamps require exact UTC, rejected at
+    schema-validation time before ever reaching `reconcile()` (D77).
+  - The seven reconciliation classifications
+    (`MATCH`/`SYMBOL_MISMATCH`/`TIMEFRAME_MISMATCH`/`STALE_CHART`/
+    `UNREADABLE_CHART`/`MISSING_CONTEXT`/`DATA_CONFLICT`) and their
+    precedence order are exact and unchanged since D76.
+  - `STALE_AFTER_BARS=2` (strict `<`) and `CURRENT_PRICE_CONFLICT_ATR_
+    MULTIPLIER=1.0` (strict `>`) remain frozen and unchanged.
+  - Current-price reconciliation explicitly distinguishes
+    `NOT_APPLICABLE`/`NO_CONFLICT`/`CONFLICT`/`UNAVAILABLE` (D78);
+    `CHART_PRICE_COMPARISON_UNAVAILABLE` is surfaced whenever a visible
+    current price cannot actually be compared, and is documented
+    (`docs/A2_CHART_REVIEW.md`) as never implying a verified price
+    match — a `MATCH` carrying it means no conflict was *detected*, not
+    that current price was *verified*.
+  - Screenshot annotations/visible-indicator labels remain literal,
+    non-authoritative image observations, never scanned as claims (D77).
+  - `failure_detail` is always one of a small fixed, sanitized `Literal`
+    set — never `str(exc)`/`repr(exc)`/raw validation input/raw claims
+    text (D77).
+  - A provider failure can never mutate or replace authoritative market
+    data — `authoritative_market_snapshot` is built before the provider
+    is ever invoked and is identical across every failure mode.
+  - A2A contains no concrete Gemini provider, public upload endpoint,
+    auth, frontend, DB migration, or research integration.
+  - **Validation evidence accepted:** focused A2A 149 passed; full local
+    1419 passed, 89 skipped, 33 warnings; CI run `35340583758`
+    (`engine`=success, `web`=success), actual CI pytest 1508 passed, 33
+    warnings.
+- **Acceptance interpretation, stated explicitly:** this acceptance
+  proves the provider-neutral domain, the privacy boundary,
+  non-authoritative image semantics, deterministic reconciliation, and
+  safe failure behavior — entirely offline, entirely against deterministic
+  fake providers. **It does NOT prove:** Gemini Vision correctness (no
+  concrete vision model has been exercised); real screenshot extraction
+  accuracy (every test uses a fake `ChartVisionProvider`); real-provider
+  latency/reliability (`MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0` is a frozen
+  placeholder policy, not evidence — contrast with A1B's D75 acceptance,
+  which had real Gemini request evidence); public upload security (no
+  upload endpoint exists); or multi-user isolation (no auth/per-user
+  boundary exists). These remain **A2B** (concrete provider + real
+  vision-latency evidence, analogous to A1B) and **A3/A7** (public
+  orchestration, upload security, auth, SLOs, monitoring, fallback, load
+  testing) responsibilities.
+- **Deferred, NOT implemented by this closeout** (documentation-only
+  decision, no executable change): A2B's concrete Gemini multimodal
+  adapter and real vision smoke; A3's public upload/auth/orchestration
+  boundary; A7's provider reliability/SLO/monitoring/fallback/load
+  requirements (mirroring A1B's D75 A3/A7 forward requirements).
+- **NOT changed (deliberately):** no executable production logic —
+  `services/engine/app/chart_review/` is byte-for-byte unchanged by this
+  task. No new Gemini API/network request was made during this closeout.
+- **Tests:** the existing offline suite is unaffected — no test added,
+  removed, or modified by this closeout. Full engine suite unchanged at
+  1419 passed, 89 skipped. `ruff check .` clean. No live external request
+  in CI or in this task.
+- **Scope:** `CURRENT_PHASE.md`, `docs/ROADMAP.md`, `docs/
+  A2_CHART_REVIEW.md`, `docs/DECISIONS.md` (this entry),
+  `reviews/OPTION_A_A2A_REVIEW_CHECKLIST.md` — documentation and status
+  only. No change to any file under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/research/*/results/`,
+  `services/engine/alembic/`, or `apps/web/` — verified via `git diff`
+  against the starting HEAD, `8b0029ab8748f3201964369376203377859be1c0`.
+  No historical guard baseline SHA moved. No public endpoint added; no
+  frontend; no DB migration; no user authentication; A2B not begun (only
+  unlocked); no 2025/2026 access; `risk-v0.1` not modified.
+- **Reason:** A2A's remaining open item before this closeout was external
+  acceptance itself. Two hardening rounds closed every P0/P1 finding an
+  external review raised — a real, structural image-byte gap that would
+  have blocked A2B outright; a mechanical bypass of the boundary meant to
+  guarantee "validation happens before provider invocation"; a version-
+  alignment and claims-scope gap relative to the accepted A0 contract; a
+  canonical-universe gap with a concrete crash-class consequence; and a
+  silently-overloaded boolean that could have misrepresented an
+  unverified price comparison as a verified match. With those closed, the
+  provider-neutral domain and reconciliation core are sound on their own
+  terms — accepting now, while being explicit that this says nothing
+  about a real vision provider's behavior, keeps the review meaningful
+  and sets the correct expectation for A2B rather than implying more
+  confidence than offline-only evidence supports.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `ACTIVE`. **A2A = `DONE / ACCEPTED`** (accepted on provider-neutral
+  domain, privacy boundary, and deterministic reconciliation evidence; not
+  real-provider evidence — see interpretation above). **A2B = `UNLOCKED /
+  NEXT`** — A2A completion/review is satisfied; A2B has not been started.
+  A3–A7 remain `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE /
+  ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`; Phase
+  12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-18
