@@ -12,6 +12,7 @@ from app.chart_review.image import (
     MAX_CHART_IMAGE_BYTES,
     ChartImageValidationError,
     build_chart_image_input,
+    build_chart_image_payload,
 )
 
 
@@ -91,3 +92,31 @@ def test_raw_bytes_never_appear_in_error_text():
         assert secret_marker not in str(exc)
     else:
         raise AssertionError("expected ChartImageValidationError")
+
+
+# --- Finding 1: ChartImagePayload — ephemeral bytes are accessible to a
+# provider but mechanically hidden from repr()/str(). ----------------------
+
+
+def test_chart_image_payload_data_is_accessible():
+    marker = b"MARKER_ACCESSIBLE_BYTES_1234567890"
+    payload = build_chart_image_payload(marker, mime_type="image/png")
+    assert payload.data == marker
+    assert payload.envelope.byte_length == len(marker)
+
+
+def test_chart_image_payload_bytes_never_in_repr_or_str():
+    secret_marker = "MARKER_" + "p" * 40
+    data = secret_marker.encode()
+    payload = build_chart_image_payload(data, mime_type="image/png")
+    assert secret_marker not in repr(payload)
+    assert secret_marker not in str(payload)
+    # the safe envelope's own digest/metadata is still visible
+    assert payload.envelope.content_digest in repr(payload)
+
+
+def test_chart_image_payload_envelope_matches_build_chart_image_input():
+    data = b"identical bytes for envelope comparison"
+    payload = build_chart_image_payload(data, mime_type="image/jpeg")
+    envelope = build_chart_image_input(data, mime_type="image/jpeg")
+    assert payload.envelope == envelope

@@ -2685,3 +2685,166 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-18
+
+### D77 — A2A external review hardening: provider image boundary, timestamp validation, sanitized failures, version alignment, claim scope
+
+- **Decision:** an external review of D76's A2A implementation found five
+  blocking/high-priority issues, all fixed without starting A2B, adding
+  Gemini, making a network call, adding a public route, or touching A1/
+  research/DB-Alembic/`apps/web`. A2A remains `REVIEW_PENDING`.
+  1. **P0 — the provider request had no actual image
+     (`gemini.py`-equivalent problem, but for A2).** `build_chart_image_
+     input()` computed metadata and discarded the raw bytes;
+     `ChartVisionProviderRequest` carried only that metadata — a future
+     A2B adapter would have nothing to send to a real vision API. Fixed by
+     introducing `ChartImagePayload` (`image.py`): an ephemeral
+     `@dataclass(frozen=True)` carrying `envelope: ChartImageInput` +
+     `data: bytes`, with `data: bytes = field(repr=False)` — a mechanical
+     guarantee (verified empirically: `repr()`/`str()` of a payload built
+     from a marker-containing byte string never contain the marker) that
+     the raw bytes never leak into logs. `ChartVisionProvider.generate()`
+     now takes `(request, payload)` as two separate arguments — the
+     payload is deliberately never merged into the pydantic
+     `ChartVisionProviderRequest`, so that request stays byte-free and
+     safe to serialize (`model_dump_json()`) while a concrete adapter
+     still receives the real bytes via the second argument. No
+     base64/other obfuscation is used — the bytes are simply never placed
+     on any logged/serialized object. `ChartReviewService.review()` now
+     takes a `ChartImagePayload`; only `payload.envelope` ever reaches
+     `ChartReviewResult`/`ChartReviewProvenance`; `payload` itself is
+     discarded at the end of the call, never stored.
+  2. **P1 — provider timestamp validation / MISSING_CONTEXT.**
+     `ChartReading.visible_timestamp` accepted an arbitrary datetime,
+     including naive or non-UTC-offset ones, which could reach
+     `reconcile()` and risk an unsafe naive-vs-aware comparison. Fixed
+     with a pydantic `field_validator` on `ChartReading` rejecting
+     anything but exactly UTC (`utcoffset() != timedelta(0)`) at
+     schema-validation time — safely contained as `INVALID_RESPONSE`,
+     never a crash. Separately, `reconcile()`'s minimum MATCH-capable
+     context previously excluded the visible timestamp from its
+     `MISSING_CONTEXT` bar, so a readable chart with no visible timestamp
+     silently reconciled as `MATCH` — contradicting the A2A spec's own
+     frozen rule ("an absent visible timestamp contributes to
+     `MISSING_CONTEXT` and is never guessed"). Fixed: the minimum bar now
+     requires a visible timestamp alongside symbol/timeframe/price
+     context. `STALE_AFTER_BARS = 2` and the strict-`<`-exact-boundary-
+     not-stale rule are unchanged.
+  3. **P1 — `failure_detail` could leak raw provider content.** The
+     original code stored `str(provider_error)`,
+     `f"unexpected provider exception: {exc!r}"`, and
+     `str(ValidationError)` directly — a concrete SDK exception can embed
+     request/response bodies or internal IDs, and pydantic's
+     `ValidationError` echoes back the raw (possibly provider-supplied)
+     value it rejected. Fixed: `ChartReviewResult.failure_detail` is now
+     `models.FailureDetail`, a pydantic `Literal` type covering exactly
+     four fixed strings (`"provider produced no response"`, `"chart
+     vision provider error"`, `"invalid chart vision response"`, `"chart
+     vision response violates content policy"`) — a mechanical guarantee,
+     since pydantic itself rejects `ChartReviewResult` construction with
+     any other string. Every `service.py` call site now uses one of these
+     fixed constants regardless of the underlying cause; the unexpected-
+     exception branch in `_generate_with_retry()` no longer embeds
+     `repr(exc)` into the `ChartVisionProviderError` it raises. A future
+     A2B may add its own provider-specific sanitized error classification
+     (analogous to A1B's status-code mapping), but A2A itself must never
+     trust arbitrary provider exception messages.
+  4. **Authoritative version alignment.** `ChartReviewContext` construction
+     checked `signal.feature_version == features.feature_version` (mutual
+     agreement) but never verified either was the *accepted* production
+     version. Fixed: added
+     `features.feature_version == app.features.models.FEATURE_VERSION`,
+     `signal.feature_version == FEATURE_VERSION`, and
+     `signal.strategy_version == app.signals.STRATEGY_VERSION` — reusing
+     the canonical production constants (no duplicated literal version
+     strings). `app.features`/`app.signals` implementations unmodified.
+  5. **Screenshot annotations are observations, not claims.** The claims
+     validator scanned `visible_indicators`/`annotations` alongside
+     `trend_structure`/`limitations`, so a literal screenshot annotation
+     like `"win probability 95%"` — the user's/chart's own content, not a
+     VSignal claim — rejected the entire response. Fixed:
+     `validate_chart_reading_claims()` now scans only `trend_structure`
+     and `limitations` (the provider's own interpretive prose).
+     `visible_indicators`/`annotations` are never scanned, are preserved
+     verbatim, stay `source=IMAGE_EXTRACTION`/`authoritative=False`, and
+     (independently, via `reconcile()` never reading them and
+     `authoritative=True` remaining mechanically impossible) can never be
+     promoted into `trend_structure`, the authoritative snapshot,
+     Technical Bias, or reconciliation interpretation. A provider-authored
+     `trend_structure = "guaranteed buy"` is still rejected.
+  - **Additional hardening (mechanical model validation, not scope
+    creep):** `ImageObservation` now carries `extra="forbid"` — a provider
+    can no longer smuggle an extra field (`confidence`/`verified`)
+    alongside a legitimate observation, including nested inside
+    `ChartReading`; it is rejected as `INVALID_RESPONSE`, not silently
+    ignored. `authoritative=True` remains mechanically impossible (a fixed
+    `Literal`, unchanged). `ChartReviewResult` gained a
+    `model_validator(mode="after")` status invariant: `AVAILABLE` requires
+    both `ai_chart_reading` and `classification`; every other status
+    forbids both — enforced at construction by pydantic, not left to
+    service-code convention.
+- **NOT changed (deliberately):** A2B not started; no Gemini/OpenAI/
+  Anthropic/image-generation/OCR SDK added; no network call made anywhere
+  in this task; no public upload/API route added; `app/explanations/`
+  (A1), `app/market_data/`, `app/features/`, `app/signals/`, `app/risk/`,
+  `app/api/`, `app/main.py`, `app/config.py`,
+  `services/engine/alembic/`, `services/engine/research/`, and `apps/web/`
+  are all byte-for-byte unchanged. The accepted A0 reconciliation
+  classification set (`MATCH`/`SYMBOL_MISMATCH`/`TIMEFRAME_MISMATCH`/
+  `STALE_CHART`/`UNREADABLE_CHART`/`MISSING_CONTEXT`/`DATA_CONFLICT`) and
+  its precedence order are unchanged; `CURRENT_PRICE_CONFLICT_
+  ATR_MULTIPLIER=1.0` (strict `>`), `STALE_AFTER_BARS=2` (strict `<`),
+  `MAX_ATTEMPTS=1`, `TIMEOUT_SECONDS=20.0` are all unchanged.
+- **Tests:** `services/engine/tests/chart_review/` grew from 96 to 127
+  tests (+31): real image bytes proven to reach a fake
+  `ChartVisionProvider` and a sentinel byte marker proven absent from
+  request/payload repr, request JSON serialization, and result
+  repr/JSON/provenance; a naive/non-UTC `visible_timestamp` proven
+  rejected at schema-validation time before it can reach `reconcile()`; an
+  absent visible timestamp proven `MISSING_CONTEXT` (regression on the
+  prior, now-corrected `MATCH` behavior); sentinel-secret tests proving a
+  `ChartVisionProviderError` message, an unexpected exception's text, and
+  a `ValidationError`'s rejected input value cannot appear in
+  `failure_detail` or `repr(result)`; an unsupported `feature_version`/
+  `strategy_version` proven rejected even when internally self-consistent,
+  and the accepted frozen production versions proven to pass; a literal
+  `annotations`/`visible_indicators` observation containing a prohibited
+  phrase proven preserved and non-rejecting, contrasted with a
+  provider-authored `trend_structure` still being rejected; a nested
+  `ImageObservation` extra field proven rejected; `ChartReviewResult`'s
+  status invariants and `FailureDetail`'s fixed-`Literal` type proven to
+  reject invalid construction. Full engine suite: 1397 passed, 89 skipped
+  (was 1366 passed before this task). Ruff clean. No live external request
+  made during this task.
+- **Scope:** `services/engine/app/chart_review/` (all 8 modules touched;
+  no new module beyond the 2 additions the D76 implementation already
+  made — `image.py`, `claims.py`), `services/engine/tests/chart_review/`
+  (all 6 test files touched, no new file), plus
+  `docs/A2_CHART_REVIEW.md`, `docs/DECISIONS.md` (this entry),
+  `docs/TESTING_STRATEGY.md`, `CURRENT_PHASE.md`,
+  `reviews/OPTION_A_A2A_REVIEW_CHECKLIST.md`. No change to any file under
+  `services/engine/app/explanations|market_data|features|signals|risk|
+  persistence|backtest|api/`, `app/main.py`, `app/config.py`,
+  `services/engine/alembic/`, `services/engine/research/*/results/`, or
+  `apps/web/` — verified via empty `git diff` against the starting HEAD,
+  `e2b8a8b79ac1e6a07a086b8bc8ae81ae6fac7ccc`, on each of those paths. No
+  historical guard baseline SHA moved.
+- **Reason:** the P0 image-payload gap was a genuine hard blocker — A2B
+  could not have been built on the D76 design at all, since the adapter
+  would have had no image to send. The P1 timestamp and failure-detail
+  findings are both instances of the same underlying discipline A1B's own
+  D72/D73 hardening passes established: trust nothing from a provider or
+  an exception without translating it through an explicit, reviewed,
+  sanitized boundary first. The version-alignment and claims-scope
+  findings correct two places where the original v0.1 freeze was either
+  under-specified (version alignment) or over-broad (claims scope in a way
+  that would have silently destroyed legitimate non-authoritative
+  observations) relative to the accepted A0 contract's own intent.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  **A2 = `ACTIVE`.** **A2A = `REVIEW_PENDING`** (hardening applied,
+  offline tests complete, awaiting external review — not marked `DONE`
+  before that review). **A2B = `LOCKED`.** A3–A7 remain `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-18

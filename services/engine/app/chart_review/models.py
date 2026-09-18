@@ -10,13 +10,24 @@ or merge into the authoritative backend market snapshot.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
 
 from app.market_data.models import DecimalStr
+
+#: The exact, fixed sanitized `failure_detail` strings A2A may ever store —
+#: never `str(exc)`/`repr(exc)`/raw validation input/provider prose. A
+#: mechanical guarantee (pydantic rejects any other string), not merely a
+#: service-level convention.
+FailureDetail = Literal[
+    "provider produced no response",
+    "chart vision provider error",
+    "invalid chart vision response",
+    "chart vision response violates content policy",
+]
 
 CHART_REVIEW_CONTEXT_VERSION = "chart-review-context-v0.1"
 CHART_READING_SCHEMA_VERSION = "chart-reading-schema-v0.1"
@@ -55,9 +66,11 @@ class ImageObservation[T](BaseModel):
     `authoritative` are fixed `Literal`s — pydantic rejects any attempt to
     construct one with `authoritative=True`, so no caller or provider can
     ever promote an image observation into authoritative data merely by
-    setting a field."""
+    setting a field. `extra="forbid"` rejects any additional field (e.g. a
+    provider trying to smuggle in `confidence`/`verified`) rather than
+    silently ignoring it."""
 
-    model_config = {"frozen": True}
+    model_config = {"frozen": True, "extra": "forbid"}
 
     value: T
     source: Literal["IMAGE_EXTRACTION"] = "IMAGE_EXTRACTION"
@@ -93,6 +106,20 @@ class ChartReading(BaseModel):
     #: Qualitative extraction limitations — plain text, not a numeric
     #: confidence score.
     limitations: tuple[str, ...] = ()
+
+    @field_validator("visible_timestamp")
+    @classmethod
+    def _visible_timestamp_must_be_utc(
+        cls, value: ImageObservation[datetime] | None
+    ) -> ImageObservation[datetime] | None:
+        """A naive datetime, or one at a non-zero UTC offset, must never
+        reach `reconcile()` — it would be unsafe to compare against the
+        authoritative UTC candle. Rejected here as a schema-validation
+        failure (`INVALID_RESPONSE`), safely contained by
+        `ChartReviewService`, never a crash."""
+        if value is not None and value.value.utcoffset() != timedelta(0):
+            raise ValueError("visible_timestamp must be a timezone-aware UTC (+00:00) datetime")
+        return value
 
 
 class ChartVisionProviderResponse(BaseModel):
@@ -186,5 +213,21 @@ class ChartReviewResult(BaseModel):
     warnings: tuple[str, ...] = ()
     ai_chart_reading: AiChartReading | None = None
 
-    # Populated only for a non-AVAILABLE status; never partial AI prose.
-    failure_detail: str | None = None
+    # Populated only for a non-AVAILABLE status; a fixed sanitized code
+    # only (see `FailureDetail`) — never str(exc)/repr(exc)/raw provider
+    # or validation content.
+    failure_detail: FailureDetail | None = None
+
+    @model_validator(mode="after")
+    def _status_invariants(self) -> ChartReviewResult:
+        if self.status is ChartReviewStatus.AVAILABLE:
+            if self.ai_chart_reading is None or self.classification is None:
+                raise ValueError(
+                    "an AVAILABLE ChartReviewResult must carry ai_chart_reading and classification"
+                )
+        elif self.ai_chart_reading is not None or self.classification is not None:
+            raise ValueError(
+                "a non-AVAILABLE ChartReviewResult must not carry "
+                "ai_chart_reading/classification"
+            )
+        return self

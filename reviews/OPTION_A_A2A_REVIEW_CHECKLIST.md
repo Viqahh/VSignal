@@ -102,9 +102,10 @@ externally accepted, D75).
       regardless of any other field — proven to take precedence over a
       simultaneous symbol mismatch in a test.
 - [ ] `MISSING_CONTEXT` fires when the reading lacks a visible symbol,
-      visible timeframe, or any visible price information (current price
-      or at least one price level) — proven to precede a symbol mismatch
-      in a test.
+      visible timeframe, **visible timestamp** (corrected per external
+      review, Finding 2 — an absent timestamp is never a silent `MATCH`),
+      or any visible price information (current price or at least one
+      price level) — proven to precede a symbol mismatch in a test.
 - [ ] Symbol normalization strips only safe display formatting
       (slash/dash/whitespace) and uppercases; no fuzzy mapping of
       unrelated symbols.
@@ -143,12 +144,20 @@ externally accepted, D75).
       validated confidence, certain to rise/fall, pasti profit/naik/turun.
 - [ ] Obvious negative safety wording (e.g. "not guaranteed profit",
       "tidak pasti naik") is not rejected — proven directly in a test.
-- [ ] Trend-structure/annotation/indicator/limitations text is all
-      scanned.
-- [ ] A safe screenshot annotation is preserved as a labeled
-      `IMAGE_EXTRACTION` observation, not promoted into VSignal's own
-      interpretation, and not rejected merely for existing.
-- [ ] A claims hit maps to `INVALID_RESPONSE`, never silently dropped.
+- [ ] **Corrected per external review (Finding 5):** only
+      `trend_structure`/`limitations` (the provider's own interpretive
+      prose) are scanned. `visible_indicators`/`annotations` (literal
+      chart-visible content) are never scanned — a literal annotation
+      containing a prohibited phrase (e.g. "win probability 95%") is
+      preserved verbatim as a labeled `IMAGE_EXTRACTION`/
+      `authoritative=False` observation and must NOT cause
+      `INVALID_RESPONSE` — proven directly in a test — while the same
+      phrase in `trend_structure` is still rejected — proven in a
+      contrasting test.
+- [ ] A claims hit maps to `INVALID_RESPONSE` with a fixed sanitized
+      `failure_detail` ("chart vision response violates content policy")
+      — never the matched phrase or any provider prose, never silently
+      dropped.
 
 ## Service behavior
 - [ ] `MAX_ATTEMPTS = 1`, `TIMEOUT_SECONDS = 20.0` frozen for the A2A
@@ -191,14 +200,79 @@ externally accepted, D75).
       isolation, upload limits, public error redaction, rate limiting) are
       documented as deferred, not implemented.
 
+## External-review hardening (post-A2A implementation)
+- [ ] **Finding 1 (P0, image bytes):** `ChartImagePayload` (`image.py`) is
+      an ephemeral `@dataclass` carrying `envelope: ChartImageInput` +
+      `data: bytes`, built via `build_chart_image_payload()`; `data` is
+      excluded from `__repr__`/`str()` via `field(repr=False)` — a
+      mechanical guarantee, not a comment. `ChartVisionProvider.generate()`
+      takes `(request, payload)` as two separate arguments — the payload
+      is never merged into the pydantic `ChartVisionProviderRequest`, so
+      that request stays safe to serialize. `ChartReviewService.review()`
+      now takes a `ChartImagePayload`; only `payload.envelope` ever reaches
+      `ChartReviewResult`/provenance. No base64 or other bytes-hiding
+      transform used — the bytes are simply never placed on a
+      logged/serialized object.
+- [ ] Real image bytes proven to reach a fake `ChartVisionProvider`
+      (`resource.received_bytes`), and a sentinel byte marker proven absent
+      from request repr/str, request JSON serialization, result repr, and
+      result JSON/provenance.
+- [ ] **Finding 2 (P1, timestamp validation):** `ChartReading.
+      visible_timestamp` has a `field_validator` rejecting a naive or
+      non-zero-UTC-offset datetime at schema-validation time (never reaches
+      `reconcile()`, never a `TypeError`) — safely contained as
+      `INVALID_RESPONSE`. `reconcile()`'s minimum MATCH-capable context now
+      also requires a visible timestamp — its absence is `MISSING_CONTEXT`,
+      never a silent `MATCH`. `STALE_AFTER_BARS = 2` and the strict `<`
+      exact-boundary-not-stale rule are unchanged.
+- [ ] **Finding 3 (P1, failure_detail sanitization):** `failure_detail` is
+      a fixed `Literal` type (`models.FailureDetail`) — pydantic itself
+      rejects any other string at `ChartReviewResult` construction. Every
+      call site in `service.py` uses one of the fixed sanitized strings
+      (`"provider produced no response"`/`"chart vision provider
+      error"`/`"invalid chart vision response"`/`"chart vision response
+      violates content policy"`); no `str(exc)`/`repr(exc)`/raw
+      `ValidationError` text/raw claims-hit text is ever stored. Sentinel-
+      secret tests prove a `ChartVisionProviderError` message, an
+      unexpected exception's text, and a `ValidationError`'s rejected input
+      value cannot appear in `failure_detail` or `repr(result)`.
+- [ ] **Finding 4 (version alignment):** `ChartReviewContext` construction
+      enforces `features.feature_version == app.features.models.
+      FEATURE_VERSION`, `signal.feature_version == FEATURE_VERSION`, and
+      `signal.strategy_version == app.signals.STRATEGY_VERSION` — reusing
+      the canonical production constants, no duplicated literal version
+      strings. `app.features`/`app.signals` implementations unmodified.
+- [ ] **Finding 5 (screenshot annotations):** `validate_chart_reading_
+      claims()` scans only `trend_structure`/`limitations` (the provider's
+      own interpretive prose); `visible_indicators`/`annotations` (literal
+      chart-visible content) are never scanned, never rejected, and remain
+      labeled `IMAGE_EXTRACTION`/`authoritative=False` verbatim — proven by
+      a regression test with `annotation = "win probability 95%"`. A
+      provider-authored `trend_structure = "guaranteed buy"` is still
+      rejected — proven by a contrasting test.
+- [ ] **Additional hardening:** `ImageObservation` now carries
+      `extra="forbid"` — a nested extra field (e.g. `confidence`/
+      `verified`) inside any observation is rejected as
+      `INVALID_RESPONSE`, not silently ignored; `authoritative=True`
+      remains mechanically impossible. `ChartReviewResult` carries a
+      `model_validator(mode="after")` status invariant: `AVAILABLE`
+      requires both `ai_chart_reading` and `classification`; every other
+      status forbids both — enforced at construction, not by service
+      convention.
+- [ ] A2A still `REVIEW_PENDING` after this hardening pass — not marked
+      accepted. A2B still `LOCKED`. No Gemini SDK added; no network call
+      made anywhere in this task.
+
 ## Offline tests
 - [ ] `tests/chart_review/` (`test_models.py`/`test_image.py`/
       `test_context.py`/`test_reconciliation.py`/`test_service.py`/
-      `test_claims.py`) cover every item in this checklist.
+      `test_claims.py`) cover every item in this checklist, including the
+      hardening items above.
 - [ ] No `GEMINI_API_KEY`, no network call, no live Binance call anywhere
       in the suite.
-- [ ] `services/engine/tests/chart_review/` — 96 tests, fully offline.
-- [ ] Full engine suite passes: 1366 passed, 89 skipped (was 1270 before
+- [ ] `services/engine/tests/chart_review/` — 127 tests, fully offline
+      (was 96 before this hardening pass, +31).
+- [ ] Full engine suite passes: 1397 passed, 89 skipped (was 1366 before
       this task).
 - [ ] `./.venv/bin/ruff check .` clean.
 
@@ -227,3 +301,15 @@ externally accepted, D75).
 - [ ] `A2` marked `ACTIVE`, `A2A` marked `REVIEW_PENDING` (not `DONE`/
       `ACCEPTED`) — this task does not itself constitute external
       acceptance.
+
+## Git — external-review hardening pass (separate commit)
+- [ ] Separate commit on top of `e2b8a8b79ac1e6a07a086b8bc8ae81ae6fac7ccc`
+      (the A2A implementation commit), preferred message `fix: harden
+      chart review provider boundary`.
+- [ ] Pushed to `origin/main`, no amend, no force push.
+- [ ] CI verified green.
+- [ ] `A2A` still marked `REVIEW_PENDING` (not `DONE`/`ACCEPTED`) — this
+      hardening pass does not itself constitute external acceptance.
+- [ ] Changes confined to `services/engine/app/chart_review/` and
+      `services/engine/tests/chart_review/`; no A1/research/DB-Alembic/
+      apps-web change; no historical guard baseline SHA moved.

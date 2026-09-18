@@ -16,8 +16,9 @@ from datetime import datetime, timedelta
 
 from pydantic import BaseModel
 
-from app.features.models import FeatureRow
+from app.features.models import FEATURE_VERSION, FeatureRow
 from app.market_data.models import Candle
+from app.signals import STRATEGY_VERSION
 from app.signals.models import SignalDecision
 
 from .models import CHART_REVIEW_CONTEXT_VERSION
@@ -93,6 +94,21 @@ def build_chart_review_context(
         raise ChartReviewContextError("analysis open_time mismatch across candle/features/signal")
     if signal.feature_version != features.feature_version:
         raise ChartReviewContextError("feature_version mismatch between features and signal")
+    if features.feature_version != FEATURE_VERSION:
+        raise ChartReviewContextError(
+            f"unsupported feature_version: expected {FEATURE_VERSION!r}, "
+            f"got {features.feature_version!r}"
+        )
+    if signal.feature_version != FEATURE_VERSION:
+        raise ChartReviewContextError(
+            f"unsupported feature_version: expected {FEATURE_VERSION!r}, "
+            f"got {signal.feature_version!r}"
+        )
+    if signal.strategy_version != STRATEGY_VERSION:
+        raise ChartReviewContextError(
+            f"unsupported strategy_version: expected {STRATEGY_VERSION!r}, "
+            f"got {signal.strategy_version!r}"
+        )
 
     for recent in recent_candles:
         _require_utc(recent.open_time, "recent_candles[].open_time")

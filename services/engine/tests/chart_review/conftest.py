@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.chart_review.context import ChartReviewContext, build_chart_review_context
-from app.chart_review.image import ChartImageInput
+from app.chart_review.image import ChartImageInput, ChartImagePayload, build_chart_image_payload
 from app.chart_review.models import ChartVisionProviderResponse
 from app.chart_review.prompt import ChartVisionProviderRequest
 from app.features.models import FeatureRow
@@ -142,13 +142,22 @@ def make_image_input(**overrides) -> ChartImageInput:
     return ChartImageInput(**data)
 
 
+def make_image_payload(
+    data: bytes = b"fake-chart-screenshot-bytes", **overrides
+) -> ChartImagePayload:
+    mime_type = overrides.pop("mime_type", "image/png")
+    return build_chart_image_payload(data, mime_type=mime_type)
+
+
 def run(coro):
     return asyncio.run(coro)
 
 
 class FakeChartVisionResource:
-    """Records every call's request; can be configured to return a fixed
-    result or raise a fixed exception."""
+    """Records every call's (request, payload); can be configured to
+    return a fixed result or raise a fixed exception. Exposes the raw
+    bytes it actually received so tests can prove the provider truly got
+    the image content, not just its metadata envelope."""
 
     def __init__(
         self,
@@ -160,10 +169,14 @@ class FakeChartVisionResource:
         self._result = result
         self._exc_factory = exc_factory
         self._delay = delay
-        self.calls: list[ChartVisionProviderRequest] = []
+        self.calls: list[tuple[ChartVisionProviderRequest, ChartImagePayload]] = []
+        self.received_bytes: list[bytes] = []
 
-    async def generate(self, request: ChartVisionProviderRequest) -> ChartVisionProviderResponse:
-        self.calls.append(request)
+    async def generate(
+        self, request: ChartVisionProviderRequest, payload: ChartImagePayload
+    ) -> ChartVisionProviderResponse:
+        self.calls.append((request, payload))
+        self.received_bytes.append(payload.data)
         if self._delay:
             await asyncio.sleep(self._delay)
         if self._exc_factory is not None:

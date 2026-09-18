@@ -85,10 +85,15 @@ def reconcile(context: ChartReviewContext, reading: ChartReading) -> Reconciliat
 
     has_symbol = reading.visible_symbol is not None
     has_timeframe = reading.visible_timeframe is not None
+    has_timestamp = reading.visible_timestamp is not None
     has_price_context = (
         reading.visible_current_price is not None or len(reading.visible_price_levels) > 0
     )
-    if not (has_symbol and has_timeframe and has_price_context):
+    # An absent visible timestamp is never guessed and is itself part of
+    # the frozen minimum MATCH-capable context (A2A spec): without it,
+    # staleness/current-price reconciliation cannot be performed at all,
+    # so the reading is MISSING_CONTEXT rather than silently MATCH.
+    if not (has_symbol and has_timeframe and has_timestamp and has_price_context):
         return ReconciliationOutcome(
             classification=ReconciliationClassification.MISSING_CONTEXT,
             warnings=(CHART_CONTEXT_INCOMPLETE,),
@@ -127,9 +132,10 @@ def reconcile(context: ChartReviewContext, reading: ChartReading) -> Reconciliat
 
 
 def _is_stale(context: ChartReviewContext, reading: ChartReading) -> bool:
-    # No visible timestamp is never guessed — the staleness check is
-    # simply skipped (no STALE_CHART verdict is ever inferred from an
-    # absent timestamp).
+    # In `reconcile()`'s own flow this is unreachable (an absent timestamp
+    # is already caught as MISSING_CONTEXT above) — kept as a defensive
+    # guard so this helper stays safe and independently unit-testable: no
+    # visible timestamp is ever guessed, never inferred as stale.
     if reading.visible_timestamp is None:
         return False
     timeframe_seconds = TIMEFRAME_SECONDS[context.selected_timeframe]

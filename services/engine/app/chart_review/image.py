@@ -1,14 +1,28 @@
-"""Provider-neutral chart-screenshot input envelope and validation.
+"""Provider-neutral chart-screenshot input envelope, ephemeral raw-byte
+payload, and validation.
 
-Raw image bytes never cross into a persisted domain object: they are read
-once here to compute `byte_length`/`content_digest`, then discarded. The
-resulting `ChartImageInput` carries no bytes, so it is always safe to log,
-repr, or embed in error text or result provenance.
+Two distinct objects exist deliberately:
+
+- `ChartImageInput` — the SAFE metadata envelope (`mime_type`/
+  `byte_length`/`content_digest`). Never holds raw bytes. Always safe to
+  log, repr, serialize, or embed in error text/result provenance — it is
+  the only image-derived object that ever crosses into
+  `ChartReviewResult`/`ChartReviewProvenance`.
+- `ChartImagePayload` — an ephemeral, provider-bound carrier of the raw
+  bytes plus its `envelope`. It exists only for the duration of one
+  `ChartReviewService.review()` call, is passed directly to
+  `ChartVisionProvider.generate()` as a second, separate argument (never
+  merged into the pydantic `ChartVisionProviderRequest`, so it can never
+  be swept into a `model_dump()`/JSON serialization of that request), and
+  is never stored, returned, or persisted anywhere. Its raw bytes are
+  hidden from `repr()`/`str()` mechanically (a dataclass field with
+  `repr=False`), not merely by convention.
 """
 
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
@@ -35,6 +49,21 @@ class ChartImageInput(BaseModel):
     content_digest: str
 
 
+@dataclass(frozen=True)
+class ChartImagePayload:
+    """Ephemeral service->provider carrier of the actual raw image bytes.
+
+    `data` is excluded from the dataclass-generated `__repr__` (and, since
+    no `__str__` is defined, from the default `str()` too) by
+    `field(repr=False)` — a mechanical guarantee, not a comment. This
+    object is never a pydantic model field, so it can never be swept into
+    any `model_dump()`/JSON serialization, and it is never assigned to any
+    `ChartReviewResult`/`ChartReviewProvenance` field."""
+
+    envelope: ChartImageInput
+    data: bytes = field(repr=False)
+
+
 class ChartImageValidationError(ValueError):
     """Raised when raw image bytes fail A2A's validation rules. The raised
     message never contains the raw bytes themselves."""
@@ -57,3 +86,12 @@ def build_chart_image_input(data: bytes, *, mime_type: str) -> ChartImageInput:
 
     digest = hashlib.sha256(data).hexdigest()
     return ChartImageInput(mime_type=mime_type, byte_length=len(data), content_digest=digest)
+
+
+def build_chart_image_payload(data: bytes, *, mime_type: str) -> ChartImagePayload:
+    """Validate raw chart-image bytes (via `build_chart_image_input`) and
+    return an ephemeral payload carrying both the safe envelope and the
+    raw bytes themselves — the only object in A2A that legitimately holds
+    raw image bytes."""
+    envelope = build_chart_image_input(data, mime_type=mime_type)
+    return ChartImagePayload(envelope=envelope, data=data)

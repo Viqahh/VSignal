@@ -79,6 +79,36 @@ def test_feature_version_mismatch_rejected():
         _build(signal=make_signal(feature_version="features-v9.9"))
 
 
+def test_unsupported_feature_version_rejected_even_if_signal_and_features_agree():
+    """Finding 4 (external review): agreement between features/signal is
+    not enough -- both must equal the accepted production
+    app.features.models.FEATURE_VERSION."""
+    with pytest.raises(ChartReviewContextError, match="feature_version"):
+        _build(
+            features=make_feature_row(feature_version="features-v9.9"),
+            signal=make_signal(feature_version="features-v9.9"),
+        )
+
+
+def test_unsupported_strategy_version_rejected():
+    """Finding 4: signal.strategy_version must equal the accepted
+    production app.signals.STRATEGY_VERSION."""
+    with pytest.raises(ChartReviewContextError, match="strategy_version"):
+        _build(signal=make_signal(strategy_version="trend-baseline-v9.9"))
+
+
+def test_accepted_frozen_versions_pass():
+    from app.features.models import FEATURE_VERSION
+    from app.signals import STRATEGY_VERSION
+
+    context = _build(
+        features=make_feature_row(feature_version=FEATURE_VERSION),
+        signal=make_signal(feature_version=FEATURE_VERSION, strategy_version=STRATEGY_VERSION),
+    )
+    assert context.features.feature_version == FEATURE_VERSION
+    assert context.signal.strategy_version == STRATEGY_VERSION
+
+
 def test_naive_candle_open_time_rejected():
     naive_candle = make_candle().model_copy(update={"open_time": OPEN_TIME.replace(tzinfo=None)})
     with pytest.raises(ChartReviewContextError, match="UTC"):

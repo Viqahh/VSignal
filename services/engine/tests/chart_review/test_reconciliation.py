@@ -120,6 +120,19 @@ def test_missing_context_when_no_price_information():
     assert outcome.classification is ReconciliationClassification.MISSING_CONTEXT
 
 
+def test_missing_context_when_timestamp_absent():
+    """Frozen A2A spec: an absent visible timestamp is part of the minimum
+    MATCH-capable context — it must never be silently treated as MATCH,
+    since staleness/current-price reconciliation cannot be performed
+    without it."""
+    context = make_context()
+    reading = _reading(visible_timestamp=None)
+    outcome = reconcile(context, reading)
+    assert outcome.classification is ReconciliationClassification.MISSING_CONTEXT
+    assert CHART_CONTEXT_INCOMPLETE in outcome.warnings
+    assert CHART_APPEARS_STALE not in outcome.warnings
+
+
 def test_missing_context_precedes_symbol_mismatch():
     context = make_context()
     reading = _reading(visible_timeframe=None, visible_symbol=_obs("WRONG"))
@@ -174,10 +187,14 @@ def test_exact_boundary_is_not_stale():
     assert outcome.classification is ReconciliationClassification.MATCH
 
 
-def test_absent_timestamp_never_guessed_as_stale():
+def test_absent_timestamp_is_missing_context_not_guessed_stale():
+    """Superseded interpretation, kept as an explicit regression: an absent
+    timestamp must classify as MISSING_CONTEXT (see
+    `test_missing_context_when_timestamp_absent`), never as a guessed
+    STALE_CHART and never as a silent MATCH."""
     context = make_context()
     outcome = reconcile(context, _reading(visible_timestamp=None))
-    assert outcome.classification is ReconciliationClassification.MATCH
+    assert outcome.classification is ReconciliationClassification.MISSING_CONTEXT
     assert CHART_APPEARS_STALE not in outcome.warnings
 
 

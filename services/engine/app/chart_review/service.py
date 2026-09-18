@@ -1,5 +1,6 @@
 """`ChartReviewService` — orchestrates one AI Chart Review over a
-server-owned `ChartReviewContext` and an already-validated `ChartImageInput`.
+server-owned `ChartReviewContext` and an already-validated
+`ChartImagePayload`.
 
 No public FastAPI route calls this yet; it is an internal service consumed
 directly by trusted server code (A3 will decide how/whether to expose it).
@@ -14,7 +15,7 @@ from pydantic import ValidationError
 
 from .claims import validate_chart_reading_claims
 from .context import ChartReviewContext
-from .image import ChartImageInput
+from .image import ChartImageInput, ChartImagePayload
 from .models import (
     CHART_READING_SCHEMA_VERSION,
     CHART_RECONCILIATION_VERSION,
@@ -41,6 +42,16 @@ from .reconciliation import reconcile
 MAX_ATTEMPTS = 1
 TIMEOUT_SECONDS = 20.0
 
+#: Fixed, sanitized `failure_detail` strings only — see `models.FailureDetail`.
+#: Never `str(exc)`/`repr(exc)`/raw provider text/raw pydantic validation
+#: input; a concrete SDK exception or provider response can contain
+#: request/response bodies, internal IDs, or user-derived content that must
+#: never reach a `ChartReviewResult`.
+_NO_RESPONSE_DETAIL = "provider produced no response"
+_PROVIDER_ERROR_DETAIL = "chart vision provider error"
+_INVALID_RESPONSE_DETAIL = "invalid chart vision response"
+_CONTENT_POLICY_DETAIL = "chart vision response violates content policy"
+
 
 class ChartReviewService:
     def __init__(
@@ -61,15 +72,19 @@ class ChartReviewService:
     async def review(
         self,
         context: ChartReviewContext,
-        image: ChartImageInput,
+        payload: ChartImagePayload,
         *,
         user_selected_symbol: str | None = None,
         user_selected_timeframe: str | None = None,
     ) -> ChartReviewResult:
-        """`image` must already be a validated `ChartImageInput` (built via
-        `build_chart_image_input`) — the provider is never invoked with
-        anything else, so image validation structurally precedes provider
-        invocation."""
+        """`payload` must already be a validated `ChartImagePayload` (built
+        via `build_chart_image_payload`) — the provider is never invoked
+        with anything else, so image validation structurally precedes
+        provider invocation. Only `payload.envelope` (the byte-free
+        `ChartImageInput`) ever reaches `ChartReviewResult`/provenance;
+        `payload` itself (carrying the raw bytes) is passed to the
+        provider and discarded at the end of this call — never stored."""
+        image = payload.envelope
         snapshot = _build_snapshot(context)
         provenance = _build_provenance(context, image)
 
@@ -86,7 +101,7 @@ class ChartReviewService:
             user_selected_timeframe=user_selected_timeframe,
         )
 
-        response, timed_out, provider_error = await self._generate_with_retry(request)
+        response, timed_out, provider_error = await self._generate_with_retry(request, payload)
 
         if response is None:
             if timed_out:
@@ -95,8 +110,7 @@ class ChartReviewService:
                     provenance=provenance,
                     authoritative_market_snapshot=snapshot,
                 )
-            no_response_detail = "provider produced no response"
-            detail = str(provider_error) if provider_error is not None else no_response_detail
+            detail = _PROVIDER_ERROR_DETAIL if provider_error is not None else _NO_RESPONSE_DETAIL
             return ChartReviewResult(
                 status=ChartReviewStatus.PROVIDER_ERROR,
                 provenance=provenance,
@@ -108,21 +122,25 @@ class ChartReviewService:
 
         try:
             reading = ChartReading.model_validate(output.output)
-        except ValidationError as exc:
+        except ValidationError:
+            # Never str(exc): pydantic's ValidationError echoes the raw
+            # input value(s) it rejected, which may be arbitrary
+            # provider-supplied content.
             return ChartReviewResult(
                 status=ChartReviewStatus.INVALID_RESPONSE,
                 provenance=provenance,
                 authoritative_market_snapshot=snapshot,
-                failure_detail=str(exc),
+                failure_detail=_INVALID_RESPONSE_DETAIL,
             )
 
         claim_hit = validate_chart_reading_claims(reading)
         if claim_hit is not None:
+            # Never echo the matched phrase/pattern or any provider prose.
             return ChartReviewResult(
                 status=ChartReviewStatus.INVALID_RESPONSE,
                 provenance=provenance,
                 authoritative_market_snapshot=snapshot,
-                failure_detail=f"unsupported claim: {claim_hit}",
+                failure_detail=_CONTENT_POLICY_DETAIL,
             )
 
         outcome = reconcile(context, reading)
@@ -145,7 +163,7 @@ class ChartReviewService:
         )
 
     async def _generate_with_retry(
-        self, request: ChartVisionProviderRequest
+        self, request: ChartVisionProviderRequest, payload: ChartImagePayload
     ) -> tuple[
         tuple[float, ChartVisionProviderResponse] | None,
         bool,
@@ -160,7 +178,7 @@ class ChartReviewService:
             attempts += 1
             try:
                 output = await asyncio.wait_for(
-                    self._provider.generate(request), timeout=self._timeout_seconds
+                    self._provider.generate(request, payload), timeout=self._timeout_seconds
                 )
                 latency_ms = (time.monotonic() - start) * 1000.0
                 return (latency_ms, output), False, None
@@ -174,17 +192,21 @@ class ChartReviewService:
                 if not exc.retryable:
                     break
                 continue
-            except Exception as exc:  # noqa: BLE001 - last-resort provider-failure boundary
+            except Exception:  # noqa: BLE001 - last-resort provider-failure boundary
                 # An ordinary, unexpected exception from a future provider
                 # adapter must never escape as an application exception or
                 # corrupt the authoritative context. A well-behaved adapter
                 # should translate its own expected SDK/network failures
                 # into ChartVisionProviderError instead of reaching this
                 # branch; this is the safety net for the unexpected case
-                # only. BaseException is deliberately not caught.
+                # only. BaseException is deliberately not caught. The
+                # exception's own message/repr is deliberately discarded —
+                # it may contain arbitrary SDK/request/response content —
+                # `review()` always maps PROVIDER_ERROR to the fixed
+                # `_PROVIDER_ERROR_DETAIL` regardless of cause.
                 timed_out = False
                 provider_error = ChartVisionProviderError(
-                    f"unexpected provider exception: {exc!r}", retryable=False
+                    "unexpected provider exception", retryable=False
                 )
                 break
 

@@ -3,6 +3,11 @@
 **Status: A2A — REVIEW_PENDING.** A2A implements the provider-neutral
 Chart Review domain/reconciliation core. No concrete vision provider, no
 public HTTP endpoint, no frontend, no auth — those belong to A2B/A3/A4.
+**External-review hardening pass applied** (image-byte provider boundary,
+timestamp validation, sanitized failure details, frozen version
+enforcement, screenshot-annotation claims scope) — A2A remains
+`REVIEW_PENDING`, not yet accepted; see `docs/DECISIONS.md` for the
+hardening decision entry.
 
 ```text
 A0  = DONE / ACCEPTED
@@ -99,6 +104,16 @@ candle is closed. There is no client JSON deserializer for authoritative
 market facts — a provider/image-extracted value can never construct or
 mutate this context.
 
+**Hardened after external review (Finding 4)**: agreement between
+`features.feature_version`/`signal.feature_version` was previously
+sufficient — both could agree on an unsupported/stale version string and
+still pass. Now also enforced: `features.feature_version ==
+app.features.models.FEATURE_VERSION`, `signal.feature_version ==
+FEATURE_VERSION`, and `signal.strategy_version ==
+app.signals.STRATEGY_VERSION`, reusing the canonical production constants
+rather than duplicating literal version strings. `app.features.models`/
+`app.signals` are not modified by this fix.
+
 Every value the AI reads from the screenshot is instead wrapped in
 `ImageObservation[T]` (`models.py`):
 
@@ -112,8 +127,13 @@ class ImageObservation[T](BaseModel):
 `source`/`authoritative` are fixed `Literal`s — pydantic rejects any
 attempt to construct one with `authoritative=True`, so no caller or
 provider can ever promote an observation into authoritative data merely by
-setting a field. The raw provider output schema, `ChartReading`
-(`extra=forbid`), wraps every extracted numeric/text field this way:
+setting a field. `ImageObservation` also carries `extra="forbid"`
+(added after external review, Additional Hardening) — a provider cannot
+smuggle in an extra field like `confidence`/`verified` alongside a
+legitimate observation; it is rejected as a schema-validation failure
+(`INVALID_RESPONSE`), not silently ignored. The raw provider output
+schema, `ChartReading` (`extra=forbid`), wraps every extracted
+numeric/text field this way:
 `visible_symbol`/`visible_timeframe`/`visible_timestamp`/
 `visible_current_price`/`visible_price_levels`/`trend_structure`/
 `support_candidates`/`resistance_candidates`/`visible_indicators`/
@@ -152,31 +172,54 @@ reporting `readable=false` is still a valid, schema-conformant response —
 image-derived numbers that merely differ from backend numbers are a
 reconciliation classification (`DATA_CONFLICT`), not a grounding failure.
 
-## Image validation (`image.py`)
+## Image validation and the ephemeral payload (`image.py`)
 
 ```text
 ALLOWED_CHART_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
 MAX_CHART_IMAGE_BYTES          = 8 * 1024 * 1024  # 8 MiB
 ```
 
-`build_chart_image_input(data: bytes, *, mime_type: str) -> ChartImageInput`
-rejects, in order: a zero-byte input, an over-limit input, and an
-unsupported MIME type — before any provider invocation. EXIF and filename
-metadata are never inspected or trusted. `ChartImageInput` itself never
-holds raw bytes — only `mime_type`/`byte_length`/`content_digest`
-(SHA-256 hex over the raw bytes, deterministic — same bytes always produce
-the same digest). Raw bytes exist only as a transient local function
-argument; they never appear in a model's `repr()`, an error message, or
-result provenance. `ChartReviewService.review()` only ever accepts an
-already-validated `ChartImageInput` — since the only way to construct one
-is via `build_chart_image_input()` (or by already holding one), the
-provider is structurally invoked only after validation succeeds.
+**Hardened after external review (Finding 1: the original design discarded
+the raw bytes after validation, leaving a future A2B adapter with no image
+to actually send).** Two distinct objects now exist deliberately:
+
+- **`ChartImageInput`** — the SAFE metadata envelope
+  (`mime_type`/`byte_length`/`content_digest`, SHA-256 hex, deterministic).
+  Never holds raw bytes. The only image-derived object that ever crosses
+  into `ChartReviewResult`/`ChartReviewProvenance`; always safe to log,
+  repr, or serialize.
+- **`ChartImagePayload`** — an ephemeral, provider-bound `@dataclass`
+  carrying `envelope: ChartImageInput` and `data: bytes`. It exists only
+  for the duration of one `ChartReviewService.review()` call and is passed
+  to `ChartVisionProvider.generate()` as a **second, separate argument** —
+  deliberately never merged into the pydantic `ChartVisionProviderRequest`,
+  so that request stays safe to serialize while a concrete A2B adapter
+  still receives the real bytes it needs to send to a vision API. `data`
+  is excluded from the dataclass-generated `__repr__` (and therefore from
+  the default `str()`, which falls back to `__repr__`) via
+  `field(repr=False)` — a mechanical guarantee, not a comment. No
+  base64/other obfuscation is used to "hide" the bytes; they are simply
+  never placed on any object that gets printed, logged, or serialized.
+
+`build_chart_image_input(data, *, mime_type)` rejects, in order: a
+zero-byte input, an over-limit input, and an unsupported MIME type —
+before any provider invocation. `build_chart_image_payload(data, *,
+mime_type)` calls it internally and returns the ephemeral payload. EXIF
+and filename metadata are never inspected or trusted.
+`ChartReviewService.review()` only ever accepts an already-validated
+`ChartImagePayload` — since the only way to construct one is via
+`build_chart_image_payload()` (or by already holding one), the provider is
+structurally invoked only after validation succeeds. `payload` (and its
+bytes) is discarded at the end of the call — never stored, returned, or
+persisted; only `payload.envelope` reaches provenance/results.
 
 ## Provider abstraction (`provider.py`, `prompt.py`)
 
 ```python
 class ChartVisionProvider(Protocol):
-    async def generate(self, request: ChartVisionProviderRequest) -> ChartVisionProviderResponse: ...
+    async def generate(
+        self, request: ChartVisionProviderRequest, payload: ChartImagePayload
+    ) -> ChartVisionProviderResponse: ...
 ```
 
 Provider-neutral, `async`, separate from A1's `ExplanationProvider` by
@@ -186,11 +229,13 @@ inherently new, non-authoritative information). `ChartVisionProviderRequest`
 carries only: frozen contract/prompt/schema versions, positioning
 constraints, the `ChartImageInput` envelope (metadata only, no bytes),
 optional non-binding `user_selected_symbol`/`user_selected_timeframe`
-hints, and the required output-section list. No Gemini SDK, no OpenAI, no
-Anthropic, no image-generation SDK, no OCR library is imported by this
-package — no live provider exists in A2A. `ChartVisionProviderError`
-(`message`, `retryable`) is the adapter-facing exception, analogous to
-A1A's `ProviderError`.
+hints, and the required output-section list — it is deliberately **not**
+where the raw image lives (see above); `generate()`'s separate `payload`
+argument carries the actual bytes a concrete A2B adapter needs. No Gemini
+SDK, no OpenAI, no Anthropic, no image-generation SDK, no OCR library is
+imported by this package — no live provider exists in A2A.
+`ChartVisionProviderError` (`message`, `retryable`) is the adapter-facing
+exception, analogous to A1A's `ProviderError`.
 
 The provider's raw output must never decide final reconciliation status,
 and must never emit confidence/probability/win-rate/expected-profit/
@@ -224,12 +269,24 @@ timeframe alias normalizes to `None` (treated as a mismatch, never
 guessed). `normalize_visible_timeframe()` accepts only
 `{"15M":"M15","1H":"H1","4H":"H4"}` plus the canonical forms themselves.
 
-**MISSING_CONTEXT minimum bar**: the reading must supply a visible symbol,
-a visible timeframe, and either a visible current price or at least one
-visible price level. An absent visible timestamp does **not** by itself
-trigger `MISSING_CONTEXT` (the accepted minimum bar has no timestamp
-requirement) — its absence instead means the staleness/price-conflict
-checks below are simply skipped, never guessed.
+**MISSING_CONTEXT minimum bar (corrected after external review, Finding
+2)**: the reading must supply a visible symbol, a visible timeframe, a
+**visible timestamp**, and either a visible current price or at least one
+visible price level. An absent visible timestamp is itself part of this
+minimum bar — the A2A spec explicitly freezes this: "an absent visible
+timestamp contributes to `MISSING_CONTEXT` and is never guessed." Without
+a timestamp, staleness/current-price reconciliation cannot be performed at
+all, so the reading is `MISSING_CONTEXT` rather than silently `MATCH`
+(the original v0.1 implementation incorrectly excluded the timestamp from
+this minimum bar and returned `MATCH`; fixed).
+
+**`ChartReading.visible_timestamp` must be exactly UTC (Finding 2)**: a
+naive datetime or one at a non-zero UTC offset is rejected at
+schema-validation time (a pydantic `field_validator` on `ChartReading`,
+`utcoffset() != timedelta(0)`) — before it can ever reach `reconcile()`
+and risk an unsafe naive-vs-aware datetime comparison. This surfaces as a
+normal `INVALID_RESPONSE` (sanitized, see Error/failure handling below),
+never a crash, never an escaped exception.
 
 **`STALE_CHART` rule (v0.1 freeze)**:
 
@@ -243,7 +300,10 @@ chart visible timestamp < latest authoritative closed-candle open_time
 
 Strict `<` — exact-boundary equality is **not** stale (covered directly by
 `test_exact_boundary_is_not_stale`). Comparison is UTC-only; a timestamp is
-never inferred/guessed when absent.
+never inferred/guessed when absent (and, per the corrected minimum bar
+above, an absent timestamp is `MISSING_CONTEXT` before this rule is ever
+reached in `reconcile()`'s own flow — the helper still guards against
+`None` independently for safe, direct unit testing).
 
 **`DATA_CONFLICT` rule (v0.1 freeze, current price only)**:
 
@@ -286,27 +346,40 @@ public copy.
 
 ## Claims policy (`claims.py`)
 
-A narrow, deterministic phrase check — not general NLP — scans
-`trend_structure`, every `visible_indicators`/`annotations` observation,
-and `limitations` for a fixed prohibited-phrase list (`guaranteed profit`/
-`guaranteed buy`/`guaranteed sell`/`win probability`/`probability of
-profit`/`validated confidence`/`certain to rise`/`certain to fall`/`pasti
-profit`/`pasti naik`/`pasti turun`), each case-insensitive. A short local
-negation lookback (24 chars, `not`/`never`/`no`/`bukan`/`tidak`) prevents a
-denial (e.g. "this is not guaranteed profit") from being misclassified as
-an affirmative claim. A hit maps to `INVALID_RESPONSE`, never silently
-dropped. This module is self-contained — it does not import
-`app.explanations` — A2 has its own distinct prohibited-phrase list.
-Screenshot annotations that pass this check remain labeled
-`IMAGE_EXTRACTION` observations; they are never promoted into VSignal's
-own interpretation.
+A narrow, deterministic phrase check — not general NLP — for a fixed
+prohibited-phrase list (`guaranteed profit`/`guaranteed buy`/`guaranteed
+sell`/`win probability`/`probability of profit`/`validated confidence`/
+`certain to rise`/`certain to fall`/`pasti profit`/`pasti naik`/`pasti
+turun`), each case-insensitive. A short local negation lookback (24 chars,
+`not`/`never`/`no`/`bukan`/`tidak`) prevents a denial (e.g. "this is not
+guaranteed profit") from being misclassified as an affirmative claim. This
+module is self-contained — it does not import `app.explanations` — A2 has
+its own distinct prohibited-phrase list.
+
+**Scope corrected after external review (Finding 5)**: only `trend_structure`
+and `limitations` — the provider's own interpretive judgment — are
+scanned. `visible_indicators` and `annotations` are **never** scanned:
+they are literal chart-visible content (labels/text/annotations the
+provider claims to have read directly off the screenshot), not the
+provider's own recommendation or claim. Rejecting the whole response for a
+literal, user-drawn "win probability 95%" annotation would both
+misattribute the claim to VSignal and destroy a legitimate, correctly
+non-authoritative observation. Such content is preserved verbatim, stays
+`source=IMAGE_EXTRACTION`/`authoritative=False`, and — independently of
+this module — is never read by `reconcile()` at all and can never be
+promoted into `trend_structure`, the authoritative snapshot, Technical
+Bias, or reconciliation interpretation (`authoritative=True` remains
+mechanically impossible on any `ImageObservation`, enforced by pydantic).
+A hit on `trend_structure`/`limitations` still maps to `INVALID_RESPONSE`,
+with a fixed sanitized `failure_detail` — never the matched phrase or any
+provider prose (see Error/failure handling below).
 
 ## Service behavior (`service.py`)
 
 ```text
-trusted ChartReviewContext + validated ChartImageInput
-        -> build_chart_vision_request()
-        -> provider.generate()
+trusted ChartReviewContext + validated ChartImagePayload
+        -> build_chart_vision_request()          (byte-free request)
+        -> provider.generate(request, payload)   (payload carries the real bytes)
         -> ChartReading.model_validate() (strict schema)
         -> validate_chart_reading_claims()
         -> reconcile()
@@ -332,10 +405,52 @@ On provider failure (`None`, `UNAVAILABLE`; timeout, `TIMEOUT`;
 `ChartVisionProviderError`, `PROVIDER_ERROR`; schema violation,
 `INVALID_RESPONSE`; claims hit, `INVALID_RESPONSE`), the authoritative
 context is never touched and `ai_chart_reading`/`classification` remain
-unset — no partial AI prose ever reaches a result. An unexpected ordinary
-exception from a provider adapter is caught (never `BaseException`) and
-safely converted to a non-retryable `PROVIDER_ERROR`, exactly like A1A's
-D70 safety boundary.
+unset — no partial AI prose ever reaches a result (mechanically enforced —
+see "Result status invariants" below). An unexpected ordinary exception
+from a provider adapter is caught (never `BaseException`) and safely
+converted to a non-retryable `PROVIDER_ERROR`, exactly like A1A's D70
+safety boundary.
+
+### Error/failure-detail handling (hardened after external review, Finding 3)
+
+The original implementation stored `str(exc)`/`f"...{exc!r}"`/raw
+`pydantic.ValidationError` text directly in `failure_detail` — a concrete
+SDK exception can embed request/response bodies or internal IDs, and
+`ValidationError` echoes back the raw (possibly provider-supplied) input
+value it rejected. Both are unacceptable: A2A must never trust or relay
+arbitrary provider/exception/validation content. `failure_detail` is now
+always one of a small, fixed set of sanitized strings — mechanically
+enforced by `models.FailureDetail`, a pydantic `Literal` type, so
+`ChartReviewResult` construction itself fails if any future code path ever
+tries to store a different string:
+
+```text
+UNAVAILABLE      -> failure_detail = None
+TIMEOUT          -> failure_detail = None
+PROVIDER_ERROR   -> "provider produced no response"  (no provider_error at all)
+                     "chart vision provider error"    (any ChartVisionProviderError
+                                                        or unexpected ordinary exception)
+INVALID_RESPONSE -> "invalid chart vision response"              (schema validation failure)
+                     "chart vision response violates content policy"  (claims hit)
+```
+
+The unexpected-exception branch in `_generate_with_retry()` no longer
+embeds `repr(exc)` into the `ChartVisionProviderError` it raises — the
+message is a fixed, generic string, since `review()` maps every
+`PROVIDER_ERROR` cause to the same fixed detail regardless of content.
+A future A2B may add its own provider-specific sanitized error
+classification, analogous to A1B's status-code mapping — but A2A itself
+must never trust arbitrary provider exception messages.
+
+### Result status invariants (mechanical model validation)
+
+`ChartReviewResult` carries a `model_validator(mode="after")`: an
+`AVAILABLE` result must have both `ai_chart_reading` and `classification`
+set; every other status must have both unset. This is enforced at
+construction time by pydantic, not merely by service-code convention —
+`ChartReviewService` itself would fail loudly (a `ValidationError`, caught
+nowhere, since this is an internal invariant bug class) if it ever tried
+to construct an invalid combination.
 
 ## Privacy boundary
 
@@ -369,41 +484,62 @@ No module under `app/chart_review/` imports `research`/`ml_model`/
 
 ## Offline test strategy
 
-`services/engine/tests/chart_review/` — 96 tests, fully offline (no
+`services/engine/tests/chart_review/` — 127 tests, fully offline (no
 network, no Gemini key, no live Binance):
 
 - **Domain/provenance** (`test_models.py`): every `ImageObservation` is
-  `source=IMAGE_EXTRACTION`; `authoritative` cannot be constructed `True`;
-  models are frozen; `ChartReading` rejects extra fields; frozen version
-  constants exact.
+  `source=IMAGE_EXTRACTION`; `authoritative` cannot be constructed `True`
+  (mechanically impossible); `ImageObservation`/`ChartReading` reject extra
+  fields (`confidence`/`verified` smuggling, incl. nested inside
+  `ChartReading`); models are frozen; frozen version constants exact;
+  `visible_timestamp` rejects a naive or non-zero-UTC-offset datetime at
+  schema-validation time (never reaches `reconcile()`); `ChartReviewResult`
+  status invariants (`AVAILABLE` requires `ai_chart_reading`+
+  `classification`, every other status forbids both) and the
+  `FailureDetail` fixed-`Literal` type are proven to reject an invalid
+  construction.
 - **Image validation** (`test_image.py`): PNG/JPEG/WEBP accepted,
   unsupported MIME/empty/over-limit rejected, the exact 8 MiB boundary
   accepted, digest deterministic and content-sensitive, raw bytes absent
-  from repr/error text.
+  from `ChartImageInput` repr/error text; `ChartImagePayload`'s bytes are
+  accessible via `.data` but absent from its `repr()`/`str()`, and its
+  `envelope` matches `build_chart_image_input()`'s own output byte-for-byte.
 - **Context** (`test_context.py`): symbol/timeframe/open-time/
   feature-version mismatch rejected at construction, naive/non-UTC
   timestamps rejected (including inside `recent_candles`), non-closed
-  candle rejected, the research-import structural guard.
+  candle rejected, the research-import structural guard, an unsupported
+  `feature_version`/`strategy_version` rejected even when internally
+  self-consistent, and the accepted frozen production versions pass.
 - **Reconciliation** (`test_reconciliation.py`): exact `MATCH`; every
-  precedence level individually and in combination; the stale rule's exact
-  boundary (not stale); the price-conflict rule's exact boundary (not a
-  conflict at exactly 1.0 ATR); support/resistance alone never causes
-  `DATA_CONFLICT`; a missing/non-finite ATR leaves the comparison
-  unavailable rather than guessed; multiple simultaneous issues preserve
-  every warning while `classification` still obeys precedence.
+  precedence level individually and in combination; an absent visible
+  timestamp is `MISSING_CONTEXT` (not a guessed stale/silent match); the
+  stale rule's exact boundary (not stale); the price-conflict rule's exact
+  boundary (not a conflict at exactly 1.0 ATR); support/resistance alone
+  never causes `DATA_CONFLICT`; a missing/non-finite ATR leaves the
+  comparison unavailable rather than guessed; multiple simultaneous issues
+  preserve every warning while `classification` still obeys precedence.
 - **Service** (`test_service.py`): no provider -> `UNAVAILABLE`; valid
   response -> `AVAILABLE`/`MATCH`; malformed/extra-field response ->
   `INVALID_RESPONSE`; timeout -> `TIMEOUT`; provider error ->
   `PROVIDER_ERROR`; an unexpected ordinary exception safely contained; no
   partial AI reading on any failure path; exactly one attempt under the
   frozen policy; the authoritative snapshot never reflects an
-  image-derived value even when the provider reports a wildly different
-  price; provider invocation is structurally gated behind successful image
-  validation.
-- **Claims** (`test_claims.py`): every prohibited phrase rejected, every
-  negative-safety-wording example allowed, a safe annotation preserved as
-  a labeled `IMAGE_EXTRACTION` observation rather than rejected or
-  promoted.
+  image-derived value; provider invocation is structurally gated behind
+  successful image validation; **actual image bytes reach the fake
+  provider** (`resource.received_bytes`); a sentinel byte marker is proven
+  absent from request/payload repr, request JSON serialization, and result
+  repr/JSON/provenance; sentinel-secret tests prove a `ChartVisionProviderError`
+  message, an unexpected exception's text, and a `ValidationError`'s
+  rejected input value can none of them appear anywhere in `failure_detail`
+  or `repr(result)` — every failure path yields only the fixed sanitized
+  string.
+- **Claims** (`test_claims.py`): every prohibited phrase rejected in
+  `trend_structure`/`limitations`, every negative-safety-wording example
+  allowed; a literal screenshot `annotations`/`visible_indicators`
+  observation containing a prohibited phrase (e.g. `"win probability
+  95%"`) is proven preserved verbatim, non-authoritative, and does **not**
+  cause `INVALID_RESPONSE`, while the same phrase in `trend_structure`
+  (the provider's own interpretation) is still rejected.
 
 ## A2A limitations (deferred to A2B/A3/A7)
 

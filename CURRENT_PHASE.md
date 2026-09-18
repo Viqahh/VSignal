@@ -262,8 +262,26 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     contained, not imported from A1). Frozen offline-core policy
     `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0` (A2B revises only on real
     vision-latency evidence). No Gemini SDK, no live vision call, no
-    public upload endpoint, no research import. 96 tests, fully offline.
-    See `docs/A2_CHART_REVIEW.md`.
+    public upload endpoint, no research import. **External-review
+    hardening:** the provider request originally carried only image
+    metadata, leaving a future A2B adapter with no actual image to send —
+    fixed by introducing an ephemeral `ChartImagePayload` (bytes hidden
+    from `repr()`/`str()` via a dataclass `field(repr=False)`, passed to
+    `provider.generate(request, payload)` as a second argument, never
+    merged into the byte-free pydantic request); `visible_timestamp` now
+    rejects a naive/non-UTC datetime at schema-validation time and an
+    absent timestamp is `MISSING_CONTEXT` (was incorrectly `MATCH`);
+    `failure_detail` is now a fixed sanitized `Literal` set — never
+    `str(exc)`/raw validation input/raw claims text; `feature_version`/
+    `strategy_version` must equal the canonical `app.features`/
+    `app.signals` production constants, not merely agree with each other;
+    literal screenshot `annotations`/`visible_indicators` are no longer
+    scanned for prohibited phrases (they are image/user content, not a
+    VSignal claim), while provider-authored `trend_structure` still is;
+    `ImageObservation` now forbids extra fields and `ChartReviewResult`
+    mechanically enforces its `AVAILABLE`/non-`AVAILABLE` status
+    invariants. 127 tests, fully offline (was 96, +31). A2A remains
+    `REVIEW_PENDING`. See `docs/A2_CHART_REVIEW.md`.
   - **A2B — Concrete Gemini Multimodal Adapter — LOCKED.** Not started.
 - A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**. Per D75,
   A3 must: expose deterministic analysis independently of AI availability;
