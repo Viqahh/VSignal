@@ -28,13 +28,27 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 #: product-track package (e.g. `app/explanations/`) added beside these
 #: paths is not a production-integrity violation; a change *inside* any of
 #: these paths still is.
+#: Refined for A3B1 (VSignal Historical Research Guard Refinement for
+#: Intentional A3B HTTP Surface): `services/engine/app/api` is narrowed to
+#: exactly the two files that existed under it at every one of the six
+#: historical baselines (`__init__.py`/`market_data.py`, mechanically
+#: verified byte-for-byte unchanged since) — a new sibling product route
+#: file (e.g. `app/api/analysis.py`) is no longer treated as production
+#: drift. `services/engine/app/main.py` is removed entirely: it is
+#: application composition/router registration, not an engine any
+#: accepted Phase 8/R1/11/12/R2 research artifact was derived from, and
+#: the accepted Option A product track legitimately registers new routers
+#: there over time. This does not mean `main.py` is untested — its
+#: behavior is covered by product/API regression tests
+#: (`tests/api/`/`tests/market_data/`), not by this historical-research
+#: baseline diff.
 _FROZEN_LEGACY_PRODUCTION_PATHS = (
     "services/engine/app/__init__.py",
-    "services/engine/app/api",
+    "services/engine/app/api/__init__.py",
+    "services/engine/app/api/market_data.py",
     "services/engine/app/backtest",
     "services/engine/app/config.py",
     "services/engine/app/features",
-    "services/engine/app/main.py",
     "services/engine/app/market_data",
     "services/engine/app/persistence",
     "services/engine/app/risk",

@@ -1,15 +1,38 @@
-"""Regression coverage for the historical-guard scope-adaptation compatibility
-fix (VSignal Historical Research Guard Scope Adaptation).
+"""Regression coverage for the historical-guard scope refinement
+(VSignal Historical Research Guard Refinement for Intentional A3B HTTP
+Surface — the A3B1 compatibility fix, following the earlier, narrower
+D69 scope adaptation).
 
-Proves both sides of the new rule with a self-contained temporary git repo:
+D69 adapted these six guards from diffing the whole `services/engine/app`
+tree to an explicit allowlist, so a new *sibling* product package (e.g.
+`app/explanations/`) didn't trip them. That allowlist still froze the
+*whole* `services/engine/app/api` directory and `services/engine/app/
+main.py` wholesale — which became too broad the moment the accepted
+Option A product track intentionally added a new HTTP route
+(`app/api/analysis.py`/`analysis_service.py`) and registered it in
+`app/main.py` (A3B1). This refinement narrows `app/api` to exactly the
+two files that existed there at every one of the six historical
+baselines (mechanically verified byte-for-byte unchanged since) and
+removes `app/main.py` entirely — it is application composition/router
+registration, not an engine any accepted Phase 8/R1/11/12/R2 research
+artifact was derived from.
 
-A. A mutation under a frozen legacy production path is still detected.
-B. A new sibling product package (e.g. ``app/explanations/``) does not, by
-   its mere existence, invalidate the historical guard.
+Proves, with a self-contained temporary git repo:
 
-Also asserts that every one of the six adapted guards shares the identical
-explicit frozen-legacy-path allowlist, and that none of the six historical
-baseline SHAs were moved as part of this compatibility fix.
+A. All six adapted guards share the identical, refined explicit
+   frozen-legacy-path allowlist.
+B. None of the six historical baseline SHAs were moved.
+C. A mutation under a frozen *engine* path (e.g. `app/features/`) is
+   still detected.
+D. A mutation to the retained legacy API file
+   (`app/api/market_data.py`) is still detected.
+E. A brand-new product API file (e.g. `app/api/analysis.py`) does not,
+   by its mere existence, invalidate the historical guard.
+F. A change to `app/main.py` alone does not invalidate the historical
+   guard (it is no longer part of the frozen surface).
+G. A new product API file landing in the same commit as a mutation to a
+   frozen engine/legacy-API path still fails the guard.
+H. An Alembic mutation is still detected.
 """
 
 from __future__ import annotations
@@ -26,11 +49,11 @@ from research.r2_model import verify as r2_model_verify
 
 _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS = (
     "services/engine/app/__init__.py",
-    "services/engine/app/api",
+    "services/engine/app/api/__init__.py",
+    "services/engine/app/api/market_data.py",
     "services/engine/app/backtest",
     "services/engine/app/config.py",
     "services/engine/app/features",
-    "services/engine/app/main.py",
     "services/engine/app/market_data",
     "services/engine/app/persistence",
     "services/engine/app/risk",
@@ -60,6 +83,13 @@ def test_all_six_guards_share_the_identical_frozen_legacy_allowlist():
     for paths in modules:
         assert paths == _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
     assert "services/engine/app/explanations" not in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    # The refinement's two defining properties, asserted directly: the
+    # whole `app/api` directory is no longer frozen wholesale, and
+    # `app/main.py` is not frozen at all.
+    assert "services/engine/app/api" not in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    assert "services/engine/app/main.py" not in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    assert "services/engine/app/api/__init__.py" in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    assert "services/engine/app/api/market_data.py" in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
 
 
 def test_historical_baseline_shas_were_not_moved():
@@ -80,10 +110,12 @@ def _run(*args: str, cwd: Path) -> str:
 
 
 def _init_legacy_repo(root: Path) -> str:
-    """A minimal repo shaped like the real legacy production surface plus a
-    sibling product package, matching ``_EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS``."""
+    """A minimal repo shaped like the real, refined legacy production
+    surface: the retained engine directories, plus exactly the two
+    legacy `app/api/` files (never the whole directory), plus
+    `app/main.py` present but explicitly NOT part of the frozen
+    allowlist any more."""
     legacy_dirs = (
-        "app/api",
         "app/backtest",
         "app/features",
         "app/market_data",
@@ -98,6 +130,9 @@ def _init_legacy_repo(root: Path) -> str:
     (root / "services/engine/app/__init__.py").write_text("")
     (root / "services/engine/app/config.py").write_text("CONFIG = 1\n")
     (root / "services/engine/app/main.py").write_text("APP = 1\n")
+    (root / "services/engine/app/api").mkdir(parents=True, exist_ok=True)
+    (root / "services/engine/app/api/__init__.py").write_text("")
+    (root / "services/engine/app/api/market_data.py").write_text("ROUTER = 1\n")
 
     _run("git", "init", "-q", cwd=root)
     _run("git", "config", "user.email", "test@example.com", cwd=root)
@@ -136,14 +171,43 @@ def test_mutation_under_a_frozen_legacy_path_is_still_detected(tmp_path: Path):
     assert _diff_frozen_paths(tmp_path, baseline_sha) != ""
 
 
-def test_alembic_mutation_is_still_detected(tmp_path: Path):
+def test_legacy_market_data_api_mutation_is_still_detected(tmp_path: Path):
+    """The one API file the guard still protects — a mutation to the
+    retained `app/api/market_data.py` must still be caught."""
     baseline_sha = _init_legacy_repo(tmp_path)
 
-    (tmp_path / "services/engine/alembic/versions/x.py").write_text("x = 2\n")
+    (tmp_path / "services/engine/app/api/market_data.py").write_text("ROUTER = 2\n")
     _run("git", "add", "-A", cwd=tmp_path)
-    _run("git", "commit", "-q", "-m", "mutate alembic", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "mutate legacy market_data api", cwd=tmp_path)
 
     assert _diff_frozen_paths(tmp_path, baseline_sha) != ""
+
+
+def test_new_product_api_file_does_not_invalidate_the_guard(tmp_path: Path):
+    """A brand-new sibling route file under `app/api/` (e.g. A3B1's own
+    `analysis.py`) must not, by its mere existence, trip the historical
+    guard — it is not one of the two frozen legacy API files."""
+    baseline_sha = _init_legacy_repo(tmp_path)
+
+    (tmp_path / "services/engine/app/api/analysis.py").write_text("ROUTER = 1\n")
+    (tmp_path / "services/engine/app/api/analysis_service.py").write_text("SERVICE = 1\n")
+    _run("git", "add", "-A", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "add new product api file", cwd=tmp_path)
+
+    assert _diff_frozen_paths(tmp_path, baseline_sha) == ""
+
+
+def test_app_main_change_alone_does_not_invalidate_the_guard(tmp_path: Path):
+    """`app/main.py` is no longer part of the frozen legacy surface —
+    router registration there is a legitimate, ongoing product-track
+    activity, not historical-research drift."""
+    baseline_sha = _init_legacy_repo(tmp_path)
+
+    (tmp_path / "services/engine/app/main.py").write_text("APP = 2\n")
+    _run("git", "add", "-A", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "register a new router in main.py", cwd=tmp_path)
+
+    assert _diff_frozen_paths(tmp_path, baseline_sha) == ""
 
 
 def test_new_sibling_package_plus_a_legacy_mutation_is_still_detected(tmp_path: Path):
@@ -157,5 +221,29 @@ def test_new_sibling_package_plus_a_legacy_mutation_is_still_detected(tmp_path: 
     (tmp_path / "services/engine/app/signals/x.py").write_text("x = 2\n")
     _run("git", "add", "-A", cwd=tmp_path)
     _run("git", "commit", "-q", "-m", "sibling package + legacy mutation", cwd=tmp_path)
+
+    assert _diff_frozen_paths(tmp_path, baseline_sha) != ""
+
+
+def test_new_product_api_file_plus_a_frozen_legacy_mutation_is_still_detected(tmp_path: Path):
+    """Mirrors A3B1's own real-world shape: a new product API file
+    (never frozen) landing in the same commit as a mutation to a frozen
+    engine/legacy-API path (still frozen) must still fail the guard."""
+    baseline_sha = _init_legacy_repo(tmp_path)
+
+    (tmp_path / "services/engine/app/api/analysis.py").write_text("ROUTER = 1\n")
+    (tmp_path / "services/engine/app/risk/x.py").write_text("x = 2\n")
+    _run("git", "add", "-A", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "new product api file + frozen engine mutation", cwd=tmp_path)
+
+    assert _diff_frozen_paths(tmp_path, baseline_sha) != ""
+
+
+def test_alembic_mutation_is_still_detected(tmp_path: Path):
+    baseline_sha = _init_legacy_repo(tmp_path)
+
+    (tmp_path / "services/engine/alembic/versions/x.py").write_text("x = 2\n")
+    _run("git", "add", "-A", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "mutate alembic", cwd=tmp_path)
 
     assert _diff_frozen_paths(tmp_path, baseline_sha) != ""

@@ -580,6 +580,28 @@ in the suite.
 A3B1 remains `REVIEW_PENDING` — see `docs/DECISIONS.md` D86 and
 `reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md`.
 
+### Historical research-guard compatibility fix (D87)
+
+A3B1's required `app/main.py` router registration and new
+`app/api/analysis.py`/`analysis_service.py` files initially tripped six
+pre-existing historical "production code unchanged since my baseline"
+guards (`tests/baseline_diagnosis/`, `tests/ml_dataset/`,
+`research/ml_model/verify.py`, `research/ml_economic_target/verify.py`,
+`research/r2_dataset/leakage.py`, `research/r2_model/verify.py`), because
+those guards' own `_FROZEN_LEGACY_PRODUCTION_PATHS` allowlist (from D69's
+original scope adaptation) named the *whole* `services/engine/app/api`
+directory and `services/engine/app/main.py` wholesale — too broad once
+the product track intentionally began adding new HTTP routes there. D87
+mechanically verified, across all six historical baseline SHAs, that only
+`app/api/__init__.py`/`app/api/market_data.py` ever existed under that
+directory and were byte-for-byte unchanged since, narrowed the frozen
+allowlist to exactly those two files, and removed `app/main.py` entirely
+(router composition is not a research-relevant engine). No baseline SHA
+moved, no accepted research evidence changed, no leakage-gate logic/item/
+criticality changed, and A3B1's own executable code was not touched by
+D87. See `docs/DECISIONS.md` D87 for the full mechanical verification and
+rationale.
+
 ## Scope discipline
 
 No public FastAPI route beyond `GET /api/v1/analysis/{symbol}` (A3B1); no

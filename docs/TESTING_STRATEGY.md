@@ -122,29 +122,37 @@ provider-neutral Chart Review core incl. two external-review hardening
 passes, +90 for the A2B Gemini chart vision provider adapter, +23 for the
 A2B external-review hardening pass, +45 for the A3A decision-support
 analysis orchestration core, +20 for the A3A external-review hardening
-pass, +36 for the A3B1 deterministic analysis HTTP boundary); **1622
-passed + 11 failed + 89 skipped as of A3B1 (D86)** — the 11 failures are
-six pre-existing historical "production code unchanged since my
-baseline" guards (`tests/baseline_diagnosis/test_no_production_change.py`,
+pass, +36 for the A3B1 deterministic analysis HTTP boundary, +4 for the
+D87 historical-guard regression suite refinement); **1637 + 89 skipped,
+fully green as of the D87 historical-guard compatibility fix.**
+A3B1's required `app/main.py` router registration and new
+`app/api/analysis.py`/`analysis_service.py` files had briefly tripped six
+pre-existing historical "production code unchanged since my baseline"
+guards (`tests/baseline_diagnosis/test_no_production_change.py`,
 `tests/ml_dataset/test_no_production_change.py`,
 `tests/ml_economic_target/test_verify.py`,
 `tests/ml_model/test_verify.py`, `tests/r2_dataset/test_leakage.py` +
-`test_build_integration.py`, `tests/r2_model/test_verify.py`), each of
-which lists `services/engine/app/api`/`app/main.py` in its own frozen
-`_FROZEN_LEGACY_PRODUCTION_PATHS` diffed against a pre-Option-A baseline
-SHA — A3B1's required new endpoint there is real, disclosed production
-drift the guards correctly detect, not a leakage risk to any accepted
-research evidence/dataset/model artifact (all of which remain
-independently verified unchanged); resolving these 11 failures requires
-a separate, explicitly authorized guard-scope adaptation inside
-`services/engine/research/` (mirroring D69's narrower precedent), which
-was out of scope for A3B1. **Every test this repository's own
-non-historical-guard suites own — including `tests/api`/`tests/analysis`
-— remains green.**
+`test_build_integration.py`, `tests/r2_model/test_verify.py`, 11 test
+functions), because each listed the *whole* `services/engine/app/api`
+directory and `app/main.py` wholesale in its own frozen
+`_FROZEN_LEGACY_PRODUCTION_PATHS`, diffed against a pre-Option-A baseline
+SHA — real, correctly-detected production drift, never a leakage risk to
+any accepted research evidence/dataset/model artifact. D87 mechanically
+verified, across all six baselines, that only
+`app/api/__init__.py`/`app/api/market_data.py` ever existed under that
+directory and were byte-for-byte unchanged since, narrowed each guard's
+allowlist to exactly those two files, and removed `app/main.py` entirely
+(router composition, not a research-relevant engine) — without moving
+any baseline SHA, touching any accepted research evidence, or changing
+any leakage-gate logic/item/criticality. `tests/test_historical_guard_
+scope.py` (10 tests, up from 6) proves the refined allowlist is shared
+identically across all six guards and still detects a mutation to the
+retained `app/api/market_data.py`, a frozen-engine-path mutation, and an
+Alembic mutation, while correctly ignoring a brand-new product API file
+and an `app/main.py`-only change (including both combinations together).
 without one — the Phase 6/7 integration tests skip cleanly when
 `VSIGNAL_TEST_DATABASE_URL` is unset, and Phases 1–5 and the Phase 8 / R1 / 11
-/ 12A / 12R / R2A / R2B research tests stay green either way (except the
-six historical "production unchanged" guards noted above, as of A3B1). The Phase 8 / R1 /
+/ 12A / 12R / R2A / R2B research tests stay green either way. The Phase 8 / R1 /
 11 / R2A tests use a fake in-process Binance provider and synthetic candles, and
 Phase 12A/12R/R2B train only on small hand-built synthetic rows — **no live
 Binance in CI**; the official Phase 8 / R1 / 11 / 12A / 12R / R2A / R2B runs are

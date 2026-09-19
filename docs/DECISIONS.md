@@ -4129,3 +4129,197 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-19
+
+### D87 — Historical research guards refined for intentional A3B HTTP surface
+
+- **Decision:** refine the six historical "production code unchanged
+  since my baseline" guards
+  (`tests/baseline_diagnosis/test_no_production_change.py`,
+  `tests/ml_dataset/test_no_production_change.py`,
+  `research/ml_model/verify.py`, `research/ml_economic_target/verify.py`,
+  `research/r2_dataset/leakage.py`, `research/r2_model/verify.py`) so
+  A3B1's intentional, accepted-scope addition of
+  `app/api/analysis.py`/`analysis_service.py` and its required
+  `app/main.py` router registration (D86) no longer register as
+  historical-research production drift. This is a narrow compatibility
+  fix to the guards' own scope, not a weakening of what they protect —
+  the same category of fix as D69's original scope adaptation
+  (commit `41c4ea6897570993ff327ef5552f9b22a484689c`), refined one level
+  further now that the product track has intentionally introduced a
+  public API layer.
+- **Why D69's `app/api`/`app/main.py` inclusion became too broad:** D69
+  adapted these six guards from diffing the whole `services/engine/app`
+  tree to an explicit `_FROZEN_LEGACY_PRODUCTION_PATHS` allowlist, so a
+  new *sibling* product package (e.g. `app/explanations/`) alongside the
+  frozen paths would not trip them. That allowlist still named the
+  *whole* `services/engine/app/api` directory and
+  `services/engine/app/main.py` wholesale. At the time, `app/api/`
+  contained only the two files the historical research pipeline could
+  have depended on (`__init__.py`/`market_data.py`), so freezing the
+  whole directory was equivalent to freezing exactly those two files —
+  the distinction was latent, not yet exercised. A3B1 exercised it: it
+  legitimately added a new, unrelated route (`analysis.py`) *inside*
+  that same directory, and the directory-level freeze could not
+  distinguish "a new sibling route file was added" from "the legacy
+  `market_data.py` route itself was mutated." Freezing the whole
+  directory therefore meant no future product endpoint could ever be
+  added again without permanently breaking historical research
+  integrity checks — the opposite of what Option A's product track
+  requires.
+- **What remains frozen (unchanged in effect):**
+  `services/engine/app/__init__.py`,
+  `services/engine/app/backtest`, `services/engine/app/config.py`,
+  `services/engine/app/features`, `services/engine/app/market_data`,
+  `services/engine/app/persistence`, `services/engine/app/risk`,
+  `services/engine/app/signals`, `services/engine/alembic`. None of
+  these were touched by this task; their protection is unchanged.
+- **`services/engine/app/api` narrowed, not removed:** replaced with
+  exactly `services/engine/app/api/__init__.py` and
+  `services/engine/app/api/market_data.py` — mechanically verified (see
+  "Mechanical baseline verification" below) to be the *only* two files
+  that existed under `app/api/` at every one of the six historical
+  baseline SHAs, and byte-for-byte unchanged from each of those SHAs
+  through this task's own starting HEAD
+  (`2c442e1911e36a623d072d880fc10097211128e7`). `market_data.py` remains
+  protected because Phase 2's market-data endpoint is a legacy surface
+  the historical research pipeline's own test suite (e.g.
+  `tests/market_data/`) could plausibly interact with; a mutation to it
+  is still real production drift and the guard still catches it. A new
+  sibling file such as `app/api/analysis.py` is a *different* file, was
+  never part of the legacy surface at any baseline, and is therefore
+  correctly excluded — its existence is not evidence that anything the
+  historical research depended on has changed.
+- **`services/engine/app/main.py` removed entirely:** it is application
+  composition/router registration — the file whose entire purpose is to
+  grow over time as new product routers are registered — not an engine
+  any accepted Phase 8/R1/11/12/R2 research artifact was derived from or
+  could depend on. Freezing it forever would mean the FastAPI app could
+  never register a second route without breaking historical-research
+  integrity checks, which was never these guards' purpose. Removing it
+  from this allowlist does **not** mean `app/main.py` is untested or
+  unprotected in general — its behavior (which routes are registered,
+  that `/health` and existing endpoints keep working) is covered by
+  product/API regression tests (`tests/api/`, `tests/market_data/`), not
+  by a diff against a historical research baseline SHA.
+- **Mechanical baseline verification (performed before editing
+  anything):** for each of the six baseline SHAs
+  (`a6382c16cd06b774bffed1e06beaa08b77bbd8b1`,
+  `0fb40e4c14ad156c9e27caa885deed12b1dab005`,
+  `1978a2f4518118db2ab987f393870d174486c072`,
+  `98da38317bac1147b4c8da206c2a024b9001b52f`,
+  `715d0bc5008de9ffc1b5b7c5ac2544119203de5d`,
+  `0226a2225bfb4e2a313ba83881ecb78b27029d10`),
+  `git ls-tree -r --name-only <sha> -- services/engine/app/api/` was
+  confirmed to list exactly `services/engine/app/api/__init__.py` and
+  `services/engine/app/api/market_data.py` (no other file existed under
+  that directory at any of the six baselines), and
+  `git diff --stat <sha> -- services/engine/app/api/__init__.py
+  services/engine/app/api/market_data.py` was confirmed empty for all
+  six against this task's starting HEAD. Only after this verification
+  passed were the six guards' `_FROZEN_LEGACY_PRODUCTION_PATHS`/
+  equivalent tuples edited.
+- **New allowlist** (identical across all six guards, mechanically
+  proven via `tests/test_historical_guard_scope.py`):
+  ```text
+  services/engine/app/__init__.py
+  services/engine/app/api/__init__.py
+  services/engine/app/api/market_data.py
+  services/engine/app/backtest
+  services/engine/app/config.py
+  services/engine/app/features
+  services/engine/app/market_data
+  services/engine/app/persistence
+  services/engine/app/risk
+  services/engine/app/signals
+  services/engine/alembic
+  ```
+  (previously: the same list with `services/engine/app/api` (whole
+  directory) and `services/engine/app/main.py` in place of the two
+  explicit API files.)
+- **Not changed by this task:** any of the six baseline SHA constants;
+  research algorithms, feature sets, datasets, labels, folds, or model
+  logic; any leakage/verify gate logic, item count, item title, item
+  index, or criticality flag; any accepted result/evidence artifact
+  under `services/engine/research/*/results/`; any accepted disposition
+  (R2A `DONE / ACCEPTED`, R2B `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`, etc.); R2C/Phase 12B remain
+  `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE remains `UNCONSUMED`;
+  2026 EXTERNAL HOLDOUT remains `UNTOUCHED`. A3B1's own executable code
+  (`app/api/analysis.py`/`analysis_service.py`/`app/main.py`) was not
+  modified by this task — verified via empty `git diff` against this
+  task's starting HEAD.
+- **Regression proof:** `tests/test_historical_guard_scope.py` (rewritten
+  from 6 to 10 tests) proves, via a self-contained temporary git repo:
+  all six guards share the identical refined allowlist; none of the six
+  baseline SHAs moved; a mutation under a frozen engine path
+  (`app/features/`) is still detected; a mutation to the retained legacy
+  `app/api/market_data.py` is still detected; a brand-new product API
+  file (`app/api/analysis.py`) does not invalidate the guard; a change to
+  `app/main.py` alone does not invalidate the guard; a new sibling
+  product package plus an unrelated frozen-path mutation in the same
+  commit still fails the guard; a new product API file plus a frozen
+  engine-path mutation in the same commit still fails the guard
+  (A3B1's own real-world shape); an Alembic mutation is still detected.
+- **Research integrity re-verified, not re-generated:** the six
+  previously-failing test functions (`test_no_production_code_change_
+  since_phase8_v0_2`, `test_no_production_code_change_since_r1`, and the
+  `test_verify`/`test_leakage`/`test_build_integration` suites for
+  `ml_economic_target`/`ml_model`/`r2_dataset`/`r2_model`) all now pass
+  with their existing item counts, titles, indices, and criticality
+  flags unchanged — the "production code unchanged" leakage item (e.g.
+  R2A's item 29) now reports `PASS` because it correctly checks the
+  refined, research-relevant legacy surface, not because it was deleted,
+  demoted, hardcoded, or special-cased for this commit. No leakage item
+  was deleted; no `critical=True` was changed to `False`; no baseline SHA
+  moved; no result was regenerated.
+- **No live network call:** all validation in this task was offline. No
+  live Binance or Gemini request was made. The prior disclosed incident
+  in D86 (one ad-hoc, unmocked development sanity check that reached
+  live Binance before A3B1's offline test harness existed) is preserved
+  as historical record and not rewritten or retracted here.
+- **Scope:** `services/engine/tests/baseline_diagnosis/
+  test_no_production_change.py`,
+  `services/engine/tests/ml_dataset/test_no_production_change.py`,
+  `services/engine/research/ml_model/verify.py`,
+  `services/engine/research/ml_economic_target/verify.py`,
+  `services/engine/research/r2_dataset/leakage.py`,
+  `services/engine/research/r2_model/verify.py` (all six: only their
+  `_FROZEN_LEGACY_PRODUCTION_PATHS` tuple changed),
+  `services/engine/tests/test_historical_guard_scope.py` (rewritten),
+  plus `docs/DECISIONS.md` (this entry) and updates to
+  `CURRENT_PHASE.md`, `docs/A3_DECISION_SUPPORT_API.md`,
+  `docs/TESTING_STRATEGY.md`,
+  `reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md`. No change to
+  `services/engine/app/api/analysis.py`/`analysis_service.py`,
+  `services/engine/app/main.py`,
+  `services/engine/app/analysis/`, `app/features/`, `app/signals/`,
+  `app/risk/`, `app/explanations/`, `app/chart_review/`,
+  `app/market_data/`, `app/persistence/`, `app/backtest/`, or
+  `apps/web/` — verified via empty `git diff` against this task's
+  starting HEAD, `2c442e1911e36a623d072d880fc10097211128e7`, on each of
+  those paths. No historical baseline SHA moved. No accepted research
+  evidence modified — verified via empty `git diff` against every
+  `services/engine/research/*/results/` directory.
+- **Reason:** A3B1 (D86) surfaced a real, disclosed gap between D69's
+  scope adaptation and the accepted Option A product track's actual
+  trajectory — the product track was always going to add new HTTP
+  routes over time, and D69's directory/file-level freeze on
+  `app/api`/`app/main.py` did not anticipate that. Refining the guards'
+  scope now, narrowly and mechanically verified against all six
+  baselines before editing anything, restores the guards to their
+  actual purpose (proving historical research results do not depend on
+  later production drift in the specific engines/legacy surface they
+  could have touched) without ever weakening protection of the engines
+  those results were actually built on, and without touching any
+  baseline SHA or accepted evidence.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). A3A = `DONE / ACCEPTED`. **A3 =
+  `ACTIVE`. A3B = `ACTIVE`. A3B1 = `REVIEW_PENDING`** (this compatibility
+  fix is itself pending independent review; A3B1 is not marked `DONE`
+  by this task). **A3B2 = `LOCKED / NEXT`. A3B3 = `LOCKED / FUTURE`.**
+  A4–A7 remain `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE
+  / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-19

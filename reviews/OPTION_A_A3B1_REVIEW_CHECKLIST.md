@@ -155,25 +155,72 @@ externally accepted, D85).
 - [ ] `./.venv/bin/ruff check .` clean.
 - [ ] No `GEMINI_API_KEY`, no `VSIGNAL_TEST_DATABASE_URL` dependency, and
       no real network call anywhere in `tests/api/`.
-- [ ] **Known, disclosed exception:** six pre-existing historical
-      "production code unchanged since my baseline" guards
+- [x] **Historical-guard compatibility fix applied (D87):** the six
+      pre-existing historical "production code unchanged since my
+      baseline" guards
       (`baseline_diagnosis`/`ml_dataset`/`ml_economic_target`/`ml_model`/
-      `r2_dataset`/`r2_model`, 11 test functions total) now fail, because
-      `services/engine/app/api`/`services/engine/app/main.py` — modified
-      by this task, as explicitly required — are listed in each guard's
-      own `_FROZEN_LEGACY_PRODUCTION_PATHS` and diffed against a
-      pre-Option-A baseline SHA. This is the guard correctly detecting
-      real production drift, not a leakage risk to any accepted research
-      evidence/dataset/model artifact (independently verified unchanged)
-      and not a defect introduced by this task's own scope. Resolving it
-      requires a separate, explicitly authorized follow-up that adapts
-      the guards' frozen-path lists inside `services/engine/research/`
-      (mirroring D69's prior, narrower adaptation) — out of scope here,
-      since this task was explicitly forbidden from modifying
-      `services/engine/research/`. See `docs/DECISIONS.md` D86.
+      `r2_dataset`/`r2_model`, 11 test functions total) that initially
+      failed because their `_FROZEN_LEGACY_PRODUCTION_PATHS` listed the
+      *whole* `services/engine/app/api` directory and
+      `services/engine/app/main.py` have been refined: narrowed to
+      exactly `app/api/__init__.py`/`app/api/market_data.py` (mechanically
+      verified byte-for-byte unchanged across all six historical baseline
+      SHAs before editing), with `app/main.py` removed entirely (router
+      composition, not a research-relevant engine). All 11 previously
+      failing test functions now pass. No baseline SHA moved, no accepted
+      research evidence changed, no leakage-gate logic/item/criticality
+      changed. See `docs/DECISIONS.md` D86/D87 and the dedicated
+      "Historical-guard compatibility fix (D87)" section below.
+
+## Historical-guard compatibility fix (D87)
+- [x] Six historical baseline SHAs mechanically confirmed unmoved:
+      `a6382c16cd06b774bffed1e06beaa08b77bbd8b1` (baseline_diagnosis),
+      `0fb40e4c14ad156c9e27caa885deed12b1dab005` (ml_dataset),
+      `1978a2f4518118db2ab987f393870d174486c072` (ml_model),
+      `98da38317bac1147b4c8da206c2a024b9001b52f` (ml_economic_target),
+      `715d0bc5008de9ffc1b5b7c5ac2544119203de5d` (r2_dataset),
+      `0226a2225bfb4e2a313ba83881ecb78b27029d10` (r2_model).
+- [x] `git ls-tree -r --name-only <sha> -- services/engine/app/api/`
+      mechanically confirmed to list exactly `__init__.py`/
+      `market_data.py` (no other file) at every one of the six baselines,
+      *before* any guard file was edited.
+- [x] `git diff --stat <sha> -- services/engine/app/api/__init__.py
+      services/engine/app/api/market_data.py` mechanically confirmed
+      empty for all six baselines against this task's starting HEAD.
+- [x] All six guards' `_FROZEN_LEGACY_PRODUCTION_PATHS` (or equivalent)
+      tuples updated identically: `services/engine/app/api` (whole
+      directory) replaced with the two explicit files;
+      `services/engine/app/main.py` removed.
+- [x] No baseline SHA constant changed in any of the six files.
+- [x] No leakage/verify item count, title, index, or `critical` flag
+      changed in any of the six files.
+- [x] No research algorithm, feature set, dataset, label, fold, or model
+      logic changed.
+- [x] No accepted result/evidence artifact under
+      `services/engine/research/*/results/` changed (verified via empty
+      `git diff` against this task's starting HEAD on each `results/`
+      directory).
+- [x] `tests/test_historical_guard_scope.py` rewritten (6 -> 10 tests),
+      proving: (A) all six guards share the identical refined allowlist;
+      (B) no baseline SHA moved; (C) a frozen-engine-path mutation is
+      still detected; (D) a mutation to the retained
+      `app/api/market_data.py` is still detected; (E) a brand-new product
+      API file (`app/api/analysis.py`) does not invalidate the guard; (F)
+      an `app/main.py`-only change does not invalidate the guard; (G) a
+      new product API file plus a frozen-path mutation in the same commit
+      still fails the guard; (H) an Alembic mutation is still detected.
+- [x] All 11 previously-failing test functions now pass, with their
+      underlying leakage/verify item semantics otherwise unchanged.
+- [x] `services/engine/app/api/analysis.py`/`analysis_service.py`/
+      `app/main.py` and every accepted A1/A2/A3A/frozen-engine file
+      remain byte-for-byte unchanged by this task (verified via empty
+      `git diff` against this task's starting HEAD).
+- [x] No live Binance/Gemini request made during this task; the D86
+      disclosure of one prior ad-hoc development sanity check is
+      preserved, not rewritten.
 
 ## Documentation
-- [ ] `docs/A3_DECISION_SUPPORT_API.md` updated to document the A3B1
+- [x] `docs/A3_DECISION_SUPPORT_API.md` updated to document the A3B1
       endpoint, its trust boundary, the server-owned acquisition window,
       the injected clock, the response shape, the risk behavior, the
       error contract, and the offline test strategy.

@@ -513,18 +513,22 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       overriding the market-data and clock dependencies — no live
       Binance/Gemini request, no AI provider referenced, no persistence
       write, no auth. No accepted A1/A2/A3A/frozen-engine file modified.
-      **Disclosed side effect:** the required `app/main.py`/`app/api`
-      change trips six pre-existing historical "production code
-      unchanged since my baseline" guards (11 test functions across
+      **Historical-guard side effect resolved (D87):** the required
+      `app/main.py`/`app/api` change originally tripped six pre-existing
+      historical "production code unchanged since my baseline" guards
+      (11 test functions across
       `baseline_diagnosis`/`ml_dataset`/`ml_economic_target`/`ml_model`/
-      `r2_dataset`/`r2_model`), since those guards list
-      `app/api`/`app/main.py` as frozen legacy production paths against
-      a pre-Option-A baseline SHA — real, correctly-detected production
-      drift, not a risk to any accepted research evidence, and not
-      resolvable without a separate, explicitly authorized change inside
-      `services/engine/research/` (out of scope here). `tests/api`/
-      `tests/analysis` themselves are fully green. See D86 and
-      `docs/A3_DECISION_SUPPORT_API.md`.
+      `r2_dataset`/`r2_model`), since those guards listed the *whole*
+      `app/api` directory and `app/main.py` as frozen legacy production
+      paths against a pre-Option-A baseline SHA. D87 mechanically
+      verified, across all six baselines, that only
+      `app/api/__init__.py`/`app/api/market_data.py` ever existed under
+      that directory, narrowed the frozen allowlist to exactly those two
+      files, and removed `app/main.py` entirely (router
+      composition, not a research-relevant engine) — without moving any
+      baseline SHA, touching any accepted research evidence, or changing
+      any leakage-gate logic/item/criticality. Full suite is green. See
+      D86/D87 and `docs/A3_DECISION_SUPPORT_API.md`.
     - **A3B2 — Concrete Authoritative `ReferenceQuote` Integration —
       LOCKED / NEXT.** Not yet started.
     - **A3B3 — AI Explanation + Chart Review HTTP Orchestration —
