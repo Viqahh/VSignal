@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.chart_review.context import ChartReviewContext
 from app.chart_review.context import build_chart_review_context as _build_chart_review_context
@@ -32,6 +32,7 @@ from app.signals.models import Direction, SignalDecision
 
 from .errors import (
     EmptyMarketDataError,
+    ExplanationContextUnrepresentableRiskStateError,
     InsufficientFeatureHistoryError,
     InvalidMarketDataError,
     MisalignedAnalysisInputError,
@@ -46,6 +47,21 @@ from .models import (
     TechnicalAnalysis,
     _canonical_versions,
 )
+
+
+def _require_utc(value: datetime, name: str) -> None:
+    """Reject anything that is not exactly UTC — a naive datetime (whose
+    `utcoffset()` is `None`) or a timezone-aware datetime at a non-zero
+    offset (e.g. `+07:00`) are both rejected. Only an offset of exactly
+    `timedelta(0)` passes. The same semantic rule A1's/A2's own accepted
+    context builders already enforce (`_require_utc` in
+    `app.explanations.context`/`app.chart_review.context`) — applied here,
+    at the A3A boundary, so a snapshot can never be built from a candle
+    whose timestamps would later fail those builders."""
+    if value.utcoffset() != timedelta(0):
+        raise InvalidMarketDataError(
+            f"{name} must be a timezone-aware UTC (+00:00) datetime, got {value!r}"
+        )
 
 
 @dataclass(frozen=True)
@@ -72,7 +88,35 @@ class AnalysisBuildResult:
         requires `risk=None` whenever the Technical Bias is `NO_TRADE`
         (risk-v0.1's own fast-path carries no meaningful trade-level
         data for a non-directional signal); this mirrors that invariant
-        rather than forwarding a `RiskDecision` A1 would reject."""
+        rather than forwarding a `RiskDecision` A1 would reject.
+
+        Raises `ExplanationContextUnrepresentableRiskStateError` instead
+        of silently building a misleading A1 context when the Technical
+        Bias is directional, A3A's own `risk_scenario.status` is
+        `AVAILABLE` (a trusted quote existed and `evaluate_risk()` ran),
+        but `risk_decision.entry` is `None` — A1 v0.1 cannot distinguish
+        that state from "no reference quote was ever supplied" and would
+        otherwise report `RiskContextStatus.UNAVAILABLE_NO_REFERENCE_
+        ENTRY`, contradicting this result's own `risk_scenario.status`.
+        This never affects the deterministic snapshot itself (`self.
+        analysis` remains fully valid) — only building A1's context for a
+        subsequent AI Explanation call is refused; a future A3B must
+        catch this and degrade only AI Explanation to unavailable."""
+        risk_scenario = self.analysis.risk_scenario
+        if (
+            self.signal.direction is not Direction.NO_TRADE
+            and risk_scenario.status is RiskScenarioStatus.AVAILABLE
+            and self.risk_decision is not None
+            and self.risk_decision.entry is None
+        ):
+            raise ExplanationContextUnrepresentableRiskStateError(
+                "a trusted reference quote existed and evaluate_risk() ran "
+                "for this directional Technical Bias, but the resulting "
+                "RiskDecision.entry is None — A1 v0.1's AnalysisContext "
+                "cannot represent this without falsely reporting "
+                "UNAVAILABLE_NO_REFERENCE_ENTRY; degrade only AI "
+                "Explanation to unavailable for this analysis"
+            )
         risk_for_context = (
             None if self.signal.direction is Direction.NO_TRADE else self.risk_decision
         )
@@ -81,19 +125,32 @@ class AnalysisBuildResult:
             features=self.features,
             signal=self.signal,
             risk=risk_for_context,
-            entry_source=self.analysis.risk_scenario.entry_source,
-            entry_as_of=self.analysis.risk_scenario.entry_as_of,
+            entry_source=risk_scenario.entry_source,
+            entry_as_of=risk_scenario.entry_as_of,
             market_data_as_of=self.market_data_as_of,
         )
 
     def build_chart_review_context(
-        self, *, recent_candles: tuple[Candle, ...] | None = None
+        self, *, max_recent_bars: int | None = None
     ) -> ChartReviewContext:
         """Build A2's server-owned `ChartReviewContext` from this result's
-        own candle/features/signal. `recent_candles` defaults to this
-        result's own trusted window (derived from the same input candles
-        `build_analysis_snapshot()` was given) — never a client-supplied
-        window."""
+        own candle/features/signal. `recent_candles` is always derived
+        from this result's own trusted window (the same input candles
+        `build_analysis_snapshot()` was given) — there is no parameter
+        that accepts caller-supplied `Candle` objects. `max_recent_bars`
+        is a harmless, non-authoritative sizing option: when given, only
+        the most recent `max_recent_bars` entries of this result's own
+        trusted window are used; it can only shrink the window, never
+        substitute a different one."""
+        if max_recent_bars is None:
+            recent_candles = self.recent_candles
+        elif max_recent_bars < 0:
+            raise ValueError("max_recent_bars must be >= 0")
+        elif max_recent_bars == 0:
+            recent_candles = ()
+        else:
+            recent_candles = self.recent_candles[-max_recent_bars:]
+
         return _build_chart_review_context(
             symbol=self.candle.symbol,
             timeframe=self.candle.timeframe,
@@ -101,7 +158,7 @@ class AnalysisBuildResult:
             features=self.features,
             signal=self.signal,
             market_data_as_of=self.market_data_as_of,
-            recent_candles=recent_candles if recent_candles is not None else self.recent_candles,
+            recent_candles=recent_candles,
         )
 
 
@@ -121,6 +178,11 @@ def build_analysis_snapshot(
     candle_list = list(candles)
     if not candle_list:
         raise EmptyMarketDataError("candle sequence must not be empty")
+
+    for i, candle in enumerate(candle_list):
+        _require_utc(candle.open_time, f"candles[{i}].open_time")
+        _require_utc(candle.close_time, f"candles[{i}].close_time")
+        _require_utc(candle.fetched_at, f"candles[{i}].fetched_at")
 
     try:
         feature_rows = calculate_features(candle_list)

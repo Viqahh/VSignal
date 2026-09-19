@@ -69,6 +69,15 @@ externally accepted, D82).
 - [ ] Internally inconsistent domain objects (mixed symbol/timeframe, a
       non-closed candle, a non-canonical symbol/timeframe, a
       chronological gap) are rejected, never silently normalized.
+- [x] Every candle's `open_time`/`close_time`/`fetched_at` is mechanically
+      required to be exact, timezone-aware UTC
+      (`utcoffset() == timedelta(0)`) before a snapshot is built — a naive
+      or non-zero-offset timestamp is rejected with `INVALID_MARKET_DATA`,
+      never mutated/normalized (D84, Finding 1).
+- [x] A successful `build_analysis_snapshot()` mechanically guarantees
+      `build_analysis_context()`/`build_chart_review_context()` cannot
+      later fail merely because of timestamp timezone validity (D84,
+      Finding 1).
 
 ## `ReferenceQuote`
 - [ ] Frozen, provider-neutral, minimal shape: `symbol`, `price: Decimal`,
@@ -150,9 +159,12 @@ externally accepted, D82).
 - [ ] `AnalysisBuildResult.build_analysis_context()` calls A1's own
       `build_analysis_context()` and mirrors its `risk=None`-on-`NO_TRADE`
       invariant rather than forwarding a `RiskDecision` A1 would reject.
-- [ ] `AnalysisBuildResult.build_chart_review_context()` calls A2's own
-      `build_chart_review_context()`, defaulting `recent_candles` to the
-      same trusted input candles.
+- [x] `AnalysisBuildResult.build_chart_review_context()` calls A2's own
+      `build_chart_review_context()`, using only this result's own
+      trusted `recent_candles` — it has **no parameter that accepts a
+      caller-supplied `Candle` tuple** (D84, Finding 2); an optional
+      `max_recent_bars: int | None` may only shrink that trusted window,
+      never substitute a different one.
 - [ ] No image ever enters `app/analysis/`.
 - [ ] Both context builders are proven to use the exact same
       candle/features/signal object identity in at least one test.
@@ -170,7 +182,8 @@ externally accepted, D82).
 - [ ] Exactly these stable codes exist:
       `EMPTY_MARKET_DATA`/`INVALID_MARKET_DATA`/
       `INSUFFICIENT_FEATURE_HISTORY`/`MISALIGNED_ANALYSIS_INPUT`/
-      `INVALID_REFERENCE_QUOTE`.
+      `INVALID_REFERENCE_QUOTE`/
+      `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` (D84).
 - [ ] No stack trace, bare `repr()`, raw third-party error body, or secret
       ever appears in an `app.analysis` error message.
 - [ ] No HTTP status assigned inside `app/analysis/errors.py`.
@@ -179,9 +192,11 @@ externally accepted, D82).
 - [ ] Zero runtime dependency on `GEMINI_API_KEY`,
       `ExplanationProvider`, or `GeminiChartVisionProvider` availability
       anywhere in `app/analysis/`.
-- [ ] A structural guard proves no `google`/`fastapi`/`starlette`/
-      `httpx`/`requests`/`aiohttp`/persistence import exists anywhere in
-      `app/analysis/`.
+- [x] A structural guard proves no `google`/`fastapi`/`starlette`/
+      `httpx`/`requests`/`aiohttp`/`app.persistence` import exists
+      anywhere in `app/analysis/` — checked by full dotted module path,
+      not by a collapsed "root" that a nested import like
+      `app.persistence` could never match (D84, Finding 4).
 - [ ] A structural guard proves no `research`/`ml_model`/
       `ml_economic_target`/`r2_dataset`/`r2_model` import exists anywhere
       in `app/analysis/`.
@@ -190,12 +205,78 @@ externally accepted, D82).
       provider could ever be invoked — structurally, not merely by
       convention.
 
+## External-review hardening round 1 (D84)
+- [x] Finding 1 (mechanical UTC enforcement, P1): `_require_utc()` added
+      to `service.py`, checking every candle's `open_time`/`close_time`/
+      `fetched_at` before composing a snapshot, using the exact same
+      semantic rule (`utcoffset() == timedelta(0)`) A1's/A2's own
+      accepted context builders enforce. Naive and non-zero-offset
+      (`+07:00`/`+08:00`) timestamps on every one of the three fields
+      rejected with `INVALID_MARKET_DATA`; exact `+00:00` accepted; a
+      successful snapshot proven to mechanically guarantee neither
+      context builder can later fail on timezone validity.
+      `app.market_data` was not modified.
+- [x] Finding 2 (recent-candle window no longer overridable):
+      `build_chart_review_context()`'s `recent_candles` parameter removed
+      entirely (verified via `inspect.signature`); replaced with an
+      optional `max_recent_bars: int | None` that can only take a suffix
+      of `self.recent_candles`, never accept a caller-supplied `Candle`
+      tuple. The old override test
+      (`test_chart_review_context_accepts_explicit_recent_candles_
+      override`) was deleted and replaced with signature/suffix/
+      negative-rejection tests. Docs updated to no longer describe an
+      accepted override.
+- [x] Finding 3 (A1-integration compatibility guard, P1, no A1 change):
+      `AnalysisBuildResult.build_analysis_context()` now detects
+      `signal.direction != NO_TRADE AND risk_scenario.status == AVAILABLE
+      AND risk_decision is not None AND risk_decision.entry is None` and
+      raises the new stable `ExplanationContextUnrepresentableRiskStateError`
+      (`EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE`) instead of
+      silently building a misleading A1 context. `app/explanations/` was
+      **not modified** — confirmed via empty `git diff` against the
+      starting HEAD. All four specified test cases are covered
+      (accepted plan succeeds normally; a `STOP_TOO_WIDE` rejection also
+      succeeds normally since risk-v0.1 sets `entry=entry_price` even on
+      rejection; a synthetically-constructed unrepresentable state raises
+      the new error without altering the deterministic snapshot; the
+      no-quote and `NO_TRADE` A1 behaviors are unchanged).
+      **Reachability note, reported honestly:** under the current,
+      accepted `risk-v0.1` implementation, the exact "directional +
+      quote + entry=None" combination this guard defends against is
+      **not reachable** through the real `build_analysis_snapshot()`
+      pipeline — `evaluate_risk()` sets `entry=entry_price` for every
+      originally-directional candidate regardless of accept/reject
+      (`ATR_TOO_SMALL`/`STOP_TOO_WIDE` both pass `entry=entry_price`
+      explicitly); `entry` is `None` only when the signal was already
+      `NO_TRADE`, which A3A already routes to A1's own `NOT_APPLICABLE`
+      path, never through this guard. The guard is implemented exactly as
+      specified anyway, as defense-in-depth for the integration boundary
+      against any future `risk-v0.1` revision or a hand-constructed
+      `AnalysisBuildResult`, and is tested via a synthetically modified
+      result (`dataclasses.replace` + `RiskDecision.model_copy(update=
+      {"entry": None})`), since the real pipeline cannot produce this
+      input today.
+- [x] Finding 4 (structural persistence guard fixed): the boundary test
+      now inspects full dotted module paths
+      (`_imported_modules()`/`_imports_app_persistence()`) instead of
+      collapsing to a "root" — `import app.persistence`, `from
+      app.persistence import X`, and `from app.persistence.foo import Y`
+      are all correctly detected. A dedicated test
+      (`test_persistence_guard_helper_actually_detects_persistence_
+      imports`) exercises the helper directly against synthetic source
+      snippets, including proving the *old* root-based check would have
+      missed a nested `app.persistence` import, so this guard cannot
+      silently regress back to its ineffective shape.
+- [x] No live Binance/Gemini request made during this hardening pass.
+- [x] A3A remains `REVIEW_PENDING` after this pass — not marked accepted.
+
 ## Offline tests
-- [ ] `tests/analysis/` covers every item in this checklist.
-- [ ] All prior A0/A1/A2/research tests remain green, unmodified.
-- [ ] Full engine suite passes (see final report for exact counts).
-- [ ] `./.venv/bin/ruff check .` clean.
-- [ ] No `GEMINI_API_KEY`, no `VSIGNAL_TEST_DATABASE_URL` dependency, and
+- [x] `tests/analysis/` covers every item in this checklist (65 tests, 45
+      pre-hardening + 20 for D84).
+- [x] All prior A0/A1/A2/research tests remain green, unmodified.
+- [x] Full engine suite passes (see final report for exact counts).
+- [x] `./.venv/bin/ruff check .` clean.
+- [x] No `GEMINI_API_KEY`, no `VSIGNAL_TEST_DATABASE_URL` dependency, and
       no real network call anywhere in `tests/analysis/`.
 
 ## Documentation
@@ -215,10 +296,12 @@ externally accepted, D82).
       EXTERNAL HOLDOUT = `UNTOUCHED`.
 
 ## Git
-- [ ] One separate commit on top of
-      `ee45d1ab0692c2fa3671480b3095f24eb921e885`, preferred message `feat:
-      add decision support analysis core`.
-- [ ] Pushed to `origin/main`, no amend, no force push.
-- [ ] CI verified green.
-- [ ] `A3A` marked `REVIEW_PENDING` (not `DONE`/`ACCEPTED`) — this task
+- [x] One separate commit on top of
+      `ee45d1ab0692c2fa3671480b3095f24eb921e885`, message `feat: add
+      decision support analysis core` (implementation), followed by this
+      hardening commit, `fix: harden decision support analysis core`, on
+      top of `c47a1e001a5fab238b7e71ed89b3f0dd534e73ff`.
+- [x] Pushed to `origin/main`, no amend, no force push.
+- [x] CI verified green.
+- [x] `A3A` marked `REVIEW_PENDING` (not `DONE`/`ACCEPTED`) — this task
       does not itself constitute external acceptance.

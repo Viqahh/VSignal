@@ -5,10 +5,14 @@ lookalike dictionary."""
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import pytest
+
 from app.analysis import ReferenceQuote, build_analysis_snapshot
+from app.analysis.service import AnalysisBuildResult
 from app.chart_review.context import ChartReviewContext
 from app.explanations.context import AnalysisContext, RiskContextStatus
 
@@ -61,12 +65,35 @@ def test_chart_review_context_recent_candles_derived_from_trusted_input():
     assert len(ctx.recent_candles) == len(candles)
 
 
-def test_chart_review_context_accepts_explicit_recent_candles_override():
+def test_chart_review_context_has_no_raw_recent_candles_override_parameter():
+    """Finding 2 (external-review hardening): `build_chart_review_context()`
+    must never accept a caller-supplied `Candle` tuple — mechanically
+    verified via the method's own signature, not just by convention."""
+    signature = inspect.signature(AnalysisBuildResult.build_chart_review_context)
+    assert "recent_candles" not in signature.parameters
+    assert "max_recent_bars" in signature.parameters
+
+
+def test_chart_review_context_window_is_always_a_suffix_of_trusted_input():
     candles = make_candles(wavy_closes(140))
     result = build_analysis_snapshot(candles)
-    window = tuple(candles[-5:])
-    ctx = result.build_chart_review_context(recent_candles=window)
-    assert ctx.recent_candles == window
+
+    full = result.build_chart_review_context()
+    assert full.recent_candles == tuple(candles)
+
+    bounded = result.build_chart_review_context(max_recent_bars=5)
+    assert bounded.recent_candles == tuple(candles[-5:])
+    assert bounded.recent_candles == full.recent_candles[-5:]
+
+    empty = result.build_chart_review_context(max_recent_bars=0)
+    assert empty.recent_candles == ()
+
+
+def test_chart_review_context_max_recent_bars_rejects_negative():
+    candles = make_candles(wavy_closes(140))
+    result = build_analysis_snapshot(candles)
+    with pytest.raises(ValueError, match="max_recent_bars"):
+        result.build_chart_review_context(max_recent_bars=-1)
 
 
 def test_no_client_shaped_authoritative_request_model_exists():

@@ -430,13 +430,30 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     (`EMPTY_MARKET_DATA`/`INVALID_MARKET_DATA`/
     `INSUFFICIENT_FEATURE_HISTORY`/`MISALIGNED_ANALYSIS_INPUT`/
     `INVALID_REFERENCE_QUOTE`), no HTTP status assigned (deferred to
-    A3B). 45 offline tests, exercising the real `calculate_features`/
-    `evaluate_signal`/`evaluate_risk` engines end-to-end over synthetic
-    candle sequences — no live Binance/Gemini request, no
-    `GEMINI_API_KEY` dependency, no FastAPI/`google-genai`/persistence
-    import anywhere in the package (structurally guarded). No public
-    endpoint; `app/main.py` unchanged; no accepted A1/A2 file modified.
-    See D83 and `docs/A3_DECISION_SUPPORT_API.md`.
+    A3B). No public endpoint; `app/main.py` unchanged; no accepted A1/A2
+    file modified. **Hardened after external review (D84):** every
+    candle's `open_time`/`close_time`/`fetched_at` is now mechanically
+    required to be exact, timezone-aware UTC before a snapshot builds
+    (`INVALID_MARKET_DATA` otherwise), guaranteeing A1's/A2's own context
+    builders cannot later fail on timezone validity;
+    `build_chart_review_context()` no longer accepts a caller-supplied
+    `recent_candles` override at all (only a size-limiting
+    `max_recent_bars`); a new stable
+    `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` error (raised only
+    by `build_analysis_context()`, never affecting the deterministic
+    snapshot) guards against A1 v0.1 misreporting
+    `UNAVAILABLE_NO_REFERENCE_ENTRY` for a directional, quote-evaluated
+    risk state — defense-in-depth, since this combination is not
+    reachable through the current `risk-v0.1` implementation, and
+    `app/explanations/` was not modified; and the persistence structural
+    guard now checks full module paths instead of a collapsed root that
+    could never have caught a real `app.persistence` import. 65 offline
+    tests (45 pre-hardening, +20), exercising the real
+    `calculate_features`/`evaluate_signal`/`evaluate_risk` engines
+    end-to-end over synthetic candle sequences — no live Binance/Gemini
+    request, no `GEMINI_API_KEY` dependency, no FastAPI/`google-genai`/
+    `app.persistence` import anywhere in the package (structurally
+    guarded). See D83/D84 and `docs/A3_DECISION_SUPPORT_API.md`.
   - **A3B — Public FastAPI Boundary + AI/Chart-Review HTTP Orchestration
     — LOCKED / NEXT.** Not yet started. Will expose A3A's
     `DecisionSupportAnalysis` (and, per D75/D79, A1/A2's AI layers)

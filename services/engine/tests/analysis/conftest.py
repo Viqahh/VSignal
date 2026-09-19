@@ -82,6 +82,16 @@ def flat_closes(n: int) -> list[float]:
     return [100.0] * n
 
 
+def tight_uptrend_closes(n: int) -> list[float]:
+    """A steady, tight monotonic uptrend: `structure_low20` stays close
+    enough to the latest close, relative to ATR, that an entry at
+    `candle.close` yields a genuinely *accepted* `risk-v0.1` BUY plan
+    (not a `STOP_TOO_WIDE`/`ATR_TOO_SMALL` rejection) — unlike
+    `wavy_closes()`, whose wide oscillation pushes `structure_low20` far
+    below any realistic entry."""
+    return [100.0 + 0.05 * i for i in range(n)]
+
+
 def ready_candles(
     n: int = READY_CANDLE_COUNT, *, closes: Sequence[float] | None = None, **kwargs
 ) -> list[Candle]:

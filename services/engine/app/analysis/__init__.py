@@ -12,6 +12,7 @@ call lives here — see `docs/A3_DECISION_SUPPORT_API.md`.
 from .errors import (
     AnalysisError,
     EmptyMarketDataError,
+    ExplanationContextUnrepresentableRiskStateError,
     InsufficientFeatureHistoryError,
     InvalidMarketDataError,
     InvalidReferenceQuoteError,
@@ -37,6 +38,7 @@ __all__ = [
     "AnalysisVersions",
     "DecisionSupportAnalysis",
     "EmptyMarketDataError",
+    "ExplanationContextUnrepresentableRiskStateError",
     "InsufficientFeatureHistoryError",
     "InvalidMarketDataError",
     "InvalidReferenceQuoteError",

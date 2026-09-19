@@ -236,10 +236,86 @@ chart_review_context = result.build_chart_review_context()  # A2
 `build_analysis_context()` mirrors A1's own invariant that `risk=None`
 whenever `signal.direction is Direction.NO_TRADE` (risk-v0.1's fast path
 carries no meaningful trade-level data for a non-directional signal) —
-it does not forward a `RiskDecision` A1's own builder would reject.
-`build_chart_review_context()` defaults its `recent_candles` window to the
-same trusted candles `build_analysis_snapshot()` was given, but accepts an
-explicit override. No image ever enters A3A.
+it does not forward a `RiskDecision` A1's own builder would reject. It
+also refuses (via `ExplanationContextUnrepresentableRiskStateError`, D84)
+to build a misleading A1 context for the unrepresentable case described
+below. `build_chart_review_context()` uses only this result's own trusted
+`recent_candles` window — it has **no parameter that accepts a
+caller-supplied `Candle` tuple** (D84); an optional `max_recent_bars: int
+| None` may only *shrink* that trusted window (`self.recent_candles[
+-max_recent_bars:]`), never substitute a different one. No image ever
+enters A3A.
+
+## External-review hardening (D84)
+
+Four findings from external review were addressed without starting A3B,
+adding any HTTP route, or making any live provider call:
+
+1. **Mechanical UTC enforcement (P1).** `build_analysis_snapshot()` now
+   requires exact, timezone-aware UTC (`utcoffset() == timedelta(0)`) —
+   the same rule A1's/A2's own accepted context builders already enforce
+   — for every trusted candle's `open_time`/`close_time`/`fetched_at`,
+   *before* composing a snapshot. A naive timestamp or a non-zero offset
+   (e.g. `+07:00`) now fails immediately with `InvalidMarketDataError`
+   (`INVALID_MARKET_DATA`), never mutated/normalized. Previously, a
+   snapshot could build successfully from non-UTC candles and only later
+   fail when `build_analysis_context()`/`build_chart_review_context()`
+   was called — violating A3A's purpose as the trusted orchestration
+   boundary. A successful `build_analysis_snapshot()` now mechanically
+   guarantees both context builders cannot fail merely because of
+   timestamp timezone validity. `app.market_data.models.Candle` itself is
+   unchanged — the check lives entirely at the A3A boundary.
+2. **Trusted recent-candle window is no longer caller-overridable.**
+   `build_chart_review_context()` previously accepted an arbitrary
+   `recent_candles: tuple[Candle, ...] | None` override — any caller
+   could substitute an arbitrary `Candle` tuple for A2's reconciliation
+   window, which the A3A contract never intended. That parameter is
+   removed entirely; the method now always derives its window from
+   `self.recent_candles` (the exact candles `build_analysis_snapshot()`
+   was given), optionally narrowed by a harmless `max_recent_bars: int |
+   None` sizing option that can only take a suffix of that same trusted
+   window.
+3. **A1-integration compatibility guard (P1) — no A1 change.** A1's
+   `build_analysis_context()` (v0.1) treats a supplied `RiskDecision`
+   whose `entry is None` as "no reference entry was ever supplied"
+   (`RiskContextStatus.UNAVAILABLE_NO_REFERENCE_ENTRY`) — which would be
+   semantically false in the specific case where the Technical Bias is
+   directional, A3A's own `risk_scenario.status` is `AVAILABLE` (a
+   trusted quote existed and `evaluate_risk()` actually ran), yet the
+   resulting `RiskDecision.entry` is `None`. `build_analysis_context()`
+   now detects exactly that combination and raises the new stable
+   `ExplanationContextUnrepresentableRiskStateError`
+   (`EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE`) instead of silently
+   building a misleading A1 context — **the deterministic snapshot itself
+   (`market_overview`/`technical_analysis`/`risk_scenario`) is never
+   affected; only building A1's own context for a subsequent AI
+   Explanation call is refused.** A future A3B must catch this and
+   degrade *only* AI Explanation to unavailable for that analysis, never
+   the deterministic snapshot already produced. **`app.explanations` was
+   not modified** — under the current, accepted `risk-v0.1`
+   implementation this exact combination is not actually reachable
+   through the normal pipeline (`evaluate_risk()` always sets
+   `entry=entry_price` for any originally-directional candidate, whether
+   accepted, `ATR_TOO_SMALL`, or `STOP_TOO_WIDE`; `entry` is `None` only
+   when the signal was already `NO_TRADE`, which is already routed to
+   A1's own `NOT_APPLICABLE` path) — the guard is defense-in-depth for
+   the integration boundary against any future `risk-v0.1` revision, and
+   is tested directly against a synthetically modified
+   `AnalysisBuildResult`.
+4. **Structural persistence guard fixed.** The original boundary test
+   reduced every import to its first dotted component ("root"), so `from
+   app.persistence import X` reduced to `"app"` — checking `"persistence"
+   not in roots` could never fail regardless of what `app/analysis/`
+   actually imported. The guard now inspects full dotted module paths for
+   `app.persistence`/`app.persistence.*` specifically, with a dedicated
+   test of the inspection helper itself so this cannot silently regress
+   again. The unrelated bare-root checks (`sqlalchemy`/`alembic`/
+   `asyncpg`/`psycopg`/`psycopg2`/`research`/etc.) were already correct
+   and are unchanged.
+
+A3A remains `REVIEW_PENDING` after this hardening pass — see
+`docs/DECISIONS.md` D84 and
+`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`.
 
 ## Versioning
 
@@ -264,10 +340,16 @@ INVALID_MARKET_DATA
 INSUFFICIENT_FEATURE_HISTORY
 MISALIGNED_ANALYSIS_INPUT
 INVALID_REFERENCE_QUOTE
+EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE
 ```
 
-No HTTP status is assigned inside `app.analysis` — that mapping is A3B's
-responsibility, once a public boundary exists to map these codes onto.
+`EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` (D84) is raised only by
+`AnalysisBuildResult.build_analysis_context()`, never by
+`build_analysis_snapshot()` itself — it never invalidates the
+deterministic snapshot, only the ability to build A1's own context for a
+subsequent AI Explanation call. No HTTP status is assigned inside
+`app.analysis` — that mapping is A3B's responsibility, once a public
+boundary exists to map these codes onto.
 
 ## No AI failure coupling
 
@@ -285,11 +367,29 @@ construction, not merely by convention.
 
 ## Offline test strategy
 
-`services/engine/tests/analysis/` — 45 tests, fully offline, exercising
-the **real** `calculate_features`/`evaluate_signal`/`evaluate_risk`
-engines end-to-end over synthetic candle sequences (never a hand-built
+`services/engine/tests/analysis/` — 65 tests (45 pre-hardening, +20 for
+the D84 external-review hardening pass), fully offline, exercising the
+**real** `calculate_features`/`evaluate_signal`/`evaluate_risk` engines
+end-to-end over synthetic candle sequences (never a hand-built
 `FeatureRow`/`SignalDecision` fixture), mirroring the "prove real
 composition" discipline `tests/features/`/`tests/risk/` already use.
+Additionally covers: every naive/non-zero-offset (`+07:00`/`+08:00`)
+`open_time`/`close_time`/`fetched_at` rejected with `INVALID_MARKET_DATA`,
+exact `+00:00` accepted, and a successful snapshot proven to mechanically
+guarantee both context builders will not later fail on timezone validity;
+`build_chart_review_context()`'s signature proven to have no
+`recent_candles` parameter, its window proven always a suffix of the
+snapshot's own trusted input, and a negative `max_recent_bars` rejected;
+all four Finding-3 integration cases (an accepted directional plan, a
+`STOP_TOO_WIDE` rejection — both leave `entry` set, so neither triggers
+the guard — a synthetically-constructed unrepresentable state proven to
+raise `ExplanationContextUnrepresentableRiskStateError` without altering
+the deterministic snapshot, and both the no-quote and `NO_TRADE`
+A1-behavior-preserved cases); the persistence-import guard's own
+full-module-path inspection helper tested directly (`import
+app.persistence`/`from app.persistence import X`/`from
+app.persistence.foo import Y`/`import app.persistence as db` all
+detected; unrelated imports and a bare `persistence` identifier are not).
 Covers: empty/mixed-symbol/mixed-timeframe/non-closed/non-canonical/gapped
 candle sequences all rejected through the existing engine contracts;
 deterministic latest-candle selection; `calculate_features`/

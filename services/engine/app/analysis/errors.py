@@ -30,7 +30,9 @@ class InvalidMarketDataError(AnalysisError):
     """The trusted candle sequence violated an existing engine contract
     (mixed symbol/timeframe, a non-closed candle, a non-canonical
     symbol/timeframe, a chronological gap/duplicate/out-of-order entry, or
-    a non-finite computed feature). Wraps `app.features`'
+    a non-finite computed feature), or carried a candle timestamp
+    (`open_time`/`close_time`/`fetched_at`) that is not exact,
+    timezone-aware UTC. Wraps `app.features`'
     `FeatureInputError`/`FeatureCalculationError` without exposing their
     raw type to callers outside this package."""
 
@@ -62,3 +64,23 @@ class InvalidReferenceQuoteError(AnalysisError):
     or a timestamp that is not exact, timezone-aware UTC."""
 
     code = "INVALID_REFERENCE_QUOTE"
+
+
+class ExplanationContextUnrepresentableRiskStateError(AnalysisError):
+    """A1's `AnalysisContext`/`RiskContext` (v0.1) cannot truthfully
+    represent this analysis's risk state: the Technical Bias is
+    directional, A3A's own `risk_scenario.status` is `AVAILABLE` (a
+    trusted `ReferenceQuote` existed and `evaluate_risk()` actually ran),
+    but the resulting `RiskDecision.entry` is `None` — a combination A1's
+    `build_analysis_context()` cannot distinguish from "no reference
+    quote was ever supplied" (`RiskContextStatus.UNAVAILABLE_NO_REFERENCE_
+    ENTRY`). Raised only by `AnalysisBuildResult.build_analysis_context()`,
+    never by `build_analysis_snapshot()` itself — the deterministic
+    `DecisionSupportAnalysis` snapshot (`market_overview`/
+    `technical_analysis`/`risk_scenario`) is unaffected and remains fully
+    valid; only building A1's *own* context for a subsequent AI
+    Explanation call is refused. A future A3B caller must catch this and
+    degrade *only* AI Explanation to unavailable, never the deterministic
+    snapshot already produced."""
+
+    code = "EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE"

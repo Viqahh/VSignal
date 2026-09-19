@@ -3654,3 +3654,148 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
   PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-19
+
+### D84 — A3A external-review hardening: mechanical UTC enforcement, non-overridable recent-candle window, A1-integration compatibility guard, persistence-guard fix
+
+- **Decision:** with A3A implemented but `REVIEW_PENDING` (D83), apply one
+  narrow hardening pass addressing four external-review findings, without
+  starting A3B, without adding any HTTP route, and without making a live
+  Binance/Gemini request.
+- **Findings addressed:**
+  1. **Mechanical UTC enforcement (P1).** `build_analysis_snapshot()`
+     previously produced a `DecisionSupportAnalysis` from candles whose
+     timestamps could be naive or carry a non-zero UTC offset, because
+     neither `Candle` nor `calculate_features()`'s sequence validation
+     enforces canonical UTC, and A3A added no such check of its own — yet
+     A1's/A2's own accepted context builders both require exact UTC
+     (`utcoffset() == timedelta(0)`). A snapshot could therefore build
+     successfully and only later fail when `build_analysis_context()`/
+     `build_chart_review_context()` was called, violating A3A's purpose
+     as the trusted orchestration boundary. Fixed by adding
+     `_require_utc()` to `service.py`, checking every trusted candle's
+     `open_time`/`close_time`/`fetched_at` — using the identical semantic
+     rule A1's/A2's own `_require_utc()` helpers already use — before any
+     snapshot is composed. A naive timestamp or a non-zero offset fails
+     immediately with the stable `INVALID_MARKET_DATA`, never
+     mutated/normalized. `app.market_data` was not modified.
+  2. **Trusted recent-candle window was caller-overridable.**
+     `AnalysisBuildResult.build_chart_review_context(recent_candles=...)`
+     previously accepted an arbitrary explicit `Candle` tuple, which
+     violated the A3A contract that A2's reconciliation window must be
+     derived from the same trusted candle input used to build the
+     snapshot. The `recent_candles` parameter is removed entirely; the
+     method now always derives its window from `self.recent_candles`
+     (the exact input `build_analysis_snapshot()` was given), with an
+     optional `max_recent_bars: int | None` sizing option that can only
+     take a suffix of that same trusted window — it can never accept a
+     caller-supplied `Candle` object.
+  3. **A1-integration mismatch between A3A risk state and A1 (P1) — no
+     A1 change.** A1's `build_analysis_context()` (v0.1) interprets a
+     supplied `RiskDecision` whose `entry is None` as "no reference entry
+     was ever supplied" (`RiskContextStatus.UNAVAILABLE_NO_REFERENCE_
+     ENTRY`) — semantically false in the specific case where the
+     Technical Bias is directional, A3A's own `risk_scenario.status` is
+     `AVAILABLE` (a trusted `ReferenceQuote` existed and `evaluate_risk()`
+     actually ran), yet `risk_decision.entry` happens to be `None`. Added
+     a narrow compatibility guard entirely inside
+     `AnalysisBuildResult.build_analysis_context()`: it now detects
+     exactly `signal.direction != NO_TRADE AND risk_scenario.status ==
+     AVAILABLE AND risk_decision is not None AND risk_decision.entry is
+     None`, and raises the new stable
+     `ExplanationContextUnrepresentableRiskStateError`
+     (`EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE`) instead of
+     silently building the misleading A1 context. This never invalidates
+     the deterministic snapshot itself (`market_overview`/
+     `technical_analysis`/`risk_scenario` are unaffected) — only building
+     A1's own context for a subsequent AI Explanation call is refused. A
+     future A3B must catch this and degrade *only* AI Explanation to
+     unavailable for that analysis. **`app.explanations` was not
+     modified.**
+  4. **Structural persistence guard was ineffective.** The original
+     boundary test reduced every import to its first dotted component
+     ("root"), so `from app.persistence import X` reduced to `"app"` —
+     the check `"persistence" not in roots` could never fail regardless
+     of what `app/analysis/` actually imported. Fixed by inspecting full
+     dotted module paths (`_imported_modules()`/
+     `_imports_app_persistence()`) instead of a collapsed root, correctly
+     detecting `import app.persistence`, `from app.persistence import
+     X`, and `from app.persistence.foo import Y`. A dedicated test of the
+     inspection helper itself — including a direct demonstration that the
+     *old* root-based check would have missed a nested `app.persistence`
+     import — guards against this regressing silently again. The
+     unrelated bare-root checks (`sqlalchemy`/`alembic`/`asyncpg`/
+     `psycopg`/`psycopg2`/`research`/etc.) were already correct.
+- **Reachability note on Finding 3, reported honestly:** empirical
+  verification against the current, accepted `risk-v0.1` implementation
+  shows the exact "directional Technical Bias + valid quote +
+  `risk_decision.entry is None`" combination this guard defends against
+  is **not reachable** through the real `build_analysis_snapshot()`
+  pipeline today — `evaluate_risk()` sets `entry=entry_price` for *every*
+  originally-directional candidate regardless of whether the resulting
+  plan is accepted, `ATR_TOO_SMALL`, or `STOP_TOO_WIDE` (all three
+  branches pass `entry=entry_price` explicitly in
+  `app/risk/engine.py`'s `_no_trade()` calls); `entry` is `None` only
+  when `signal.direction` was already `NO_TRADE` *before* risk
+  evaluation, and that case is already routed to A1's own
+  `NOT_APPLICABLE` path by the pre-existing `Direction.NO_TRADE` check,
+  never through this new guard. The guard is nonetheless implemented
+  exactly as externally specified, as defense-in-depth for the A1
+  integration boundary against any future `risk-v0.1` revision or a
+  hand-constructed `AnalysisBuildResult` that could produce this
+  combination, and is tested by synthetically modifying a real,
+  successful `AnalysisBuildResult` (`dataclasses.replace()` +
+  `RiskDecision.model_copy(update={"entry": None})`), since the real
+  pipeline cannot construct this input today.
+- **Verification:** `tests/analysis/test_candle_timezone.py` (new, 12
+  tests) proves every naive/`+07:00`/`+08:00` `open_time`/`close_time`/
+  `fetched_at` rejected with `INVALID_MARKET_DATA`, exact `+00:00`
+  accepted, and a successful snapshot mechanically guaranteeing both
+  context builders will not later fail on timezone validity.
+  `tests/analysis/test_context_integrity.py` gained a signature-based
+  proof that `build_chart_review_context()` has no `recent_candles`
+  parameter and that its window is always a suffix of the trusted input,
+  plus a negative-`max_recent_bars` rejection test; the old override test
+  was deleted. `tests/analysis/test_explanation_context_compatibility.py`
+  (new, 5 tests) covers all four specified integration cases. `tests/
+  analysis/test_boundaries.py` gained a full-module-path persistence
+  check and a direct test of its own inspection helper. Focused suite:
+  65 tests (45 pre-hardening, +20). Full engine suite and CI both green
+  (see report for exact counts). Ruff clean. **No live Binance/Gemini
+  request was made during this hardening pass.**
+- **Scope:** `services/engine/app/analysis/errors.py`/`__init__.py`/
+  `service.py` (modified), `services/engine/tests/analysis/
+  test_boundaries.py`/`test_context_integrity.py`/`conftest.py`
+  (modified), `services/engine/tests/analysis/test_candle_timezone.py`/
+  `test_explanation_context_compatibility.py` (new), plus
+  `docs/A3_DECISION_SUPPORT_API.md`, `docs/DECISIONS.md` (this entry),
+  `reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`. No change to any accepted
+  A1/A2 implementation file (including `app/explanations/`, confirmed via
+  empty `git diff`), to `app/market_data/`, `app/features/`,
+  `app/signals/`, `app/risk/`, `app/persistence/`, `app/backtest/`,
+  `services/engine/research/`, `app/api/`, `app/main.py`,
+  `app/config.py`, or `apps/web/` — verified via empty `git diff` against
+  the starting HEAD, `c47a1e001a5fab238b7e71ed89b3f0dd534e73ff`, on each
+  of those paths. No historical guard baseline SHA moved. No public
+  endpoint added; A3B not started; no frontend; no persistence migration
+  or history; no 2025/2026 access.
+- **Reason:** external review flagged a real integration gap (A3A could
+  build a snapshot from timestamps its own A1/A2 context builders would
+  later reject), a trust-boundary leak (an arbitrary `Candle` override
+  reaching A2's reconciliation window), a genuine — if not currently
+  reachable — semantic mismatch between A3A's and A1's risk-availability
+  vocabularies, and a structural test that could never have caught the
+  violation it was written to catch. All four are narrow, mechanically
+  verifiable fixes that harden A3A's own trust boundary without
+  expanding its scope, starting A3B, or touching any accepted A1/A2 file
+  — consistent with the A2A D77/D78 and A2B D81 hardening-round pattern
+  (external review -> narrow fix -> re-verify -> still not accepted)
+  applied one level up.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). **A3 = `ACTIVE`. A3A =
+  `REVIEW_PENDING`** (hardened, still awaiting external code review — not
+  marked `DONE` before it). **A3B = `LOCKED / NEXT`.** A4–A7 remain
+  `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE / ACCEPTED`;
+  R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C =
+  `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
+  PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-19
