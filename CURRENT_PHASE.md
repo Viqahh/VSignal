@@ -7,18 +7,18 @@ reviewed slices: **A3A — Decision-Support Analysis Orchestration Core**
 building; no HTTP endpoint; **DONE / ACCEPTED**, see D85 for the
 acceptance basis) and **A3B — public FastAPI boundary + AI/chart-review
 HTTP orchestration** (`ACTIVE`, split into **A3B1** — deterministic
-analysis HTTP boundary, `REVIEW_PENDING`, see D86 — **A3B2** — concrete
-authoritative `ReferenceQuote` integration, `LOCKED / NEXT` — and
-**A3B3** — AI Explanation + Chart Review HTTP orchestration,
-`LOCKED / FUTURE`). **A0 — Decision-Support Product Specification
-(`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 — Structured AI
-Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for the A1B
-acceptance basis), and **A2 — Chart Review (A2A + A2B) is DONE /
+analysis HTTP boundary, **DONE / ACCEPTED**, see D88 for the acceptance
+basis — **A3B2** — concrete authoritative `ReferenceQuote` integration,
+`UNLOCKED / NEXT` — and **A3B3** — AI Explanation + Chart Review HTTP
+orchestration, `LOCKED / FUTURE`). **A0 — Decision-Support Product
+Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 —
+Structured AI Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for
+the A1B acceptance basis), and **A2 — Chart Review (A2A + A2B) is DONE /
 ACCEPTED** (see D79 for the A2A acceptance basis and D82 for the A2B/A2
 acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
 ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is ACTIVE.
-A3A is DONE / ACCEPTED. A3B is ACTIVE. A3B1 is REVIEW_PENDING. A3B2 is
-LOCKED / NEXT. A3B3 is LOCKED / FUTURE.**
+A3A is DONE / ACCEPTED. A3B is ACTIVE. A3B1 is DONE / ACCEPTED. A3B2 is
+UNLOCKED / NEXT. A3B3 is LOCKED / FUTURE.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -70,7 +70,7 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `services/engine/app/chart_review/gemini*.py` (A2B, `DONE / ACCEPTED`);
 `docs/A3_DECISION_SUPPORT_API.md` +
 `services/engine/app/analysis/` (A3A, `DONE / ACCEPTED`) +
-`services/engine/app/api/analysis*.py` (A3B1, `REVIEW_PENDING`);
+`services/engine/app/api/analysis*.py` (A3B1, `DONE / ACCEPTED`);
 decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
@@ -478,8 +478,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   - **A3B — Public FastAPI Boundary + AI/Chart-Review HTTP Orchestration
     — ACTIVE.** Unlocked by A3A's full acceptance (D85). Split into three
     slices for implementation discipline:
-    - **A3B1 — Deterministic Analysis HTTP Boundary — REVIEW_PENDING
-      (D86).** `GET /api/v1/analysis/{symbol}?timeframe=...`
+    - **A3B1 — Deterministic Analysis HTTP Boundary — DONE / ACCEPTED
+      (D88).** `GET /api/v1/analysis/{symbol}?timeframe=...`
       (`services/engine/app/api/analysis.py`/`analysis_service.py`,
       registered in `app/main.py`). Only `symbol`/`timeframe` are
       accepted from the client — no candle/price/indicator/technical
@@ -527,10 +527,21 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       files, and removed `app/main.py` entirely (router
       composition, not a research-relevant engine) — without moving any
       baseline SHA, touching any accepted research evidence, or changing
-      any leakage-gate logic/item/criticality. Full suite is green. See
-      D86/D87 and `docs/A3_DECISION_SUPPORT_API.md`.
+      any leakage-gate logic/item/criticality. Full suite is green.
+      **Accepted (D88)** after the D86 implementation and D87
+      compatibility fix — proves a working, trust-boundary-correct,
+      deterministic public HTTP endpoint with zero AI/persistence/auth
+      dependency, coexisting with historical research integrity guards.
+      **This acceptance does not prove a live/current authoritative
+      `ReferenceQuote`, reference-quote freshness, a live Risk Scenario
+      entry, AI Explanation HTTP orchestration, chart-upload HTTP
+      security, auth/session, multi-user isolation, persistence/history,
+      rate limiting, production HTTPS/deployment, or load/concurrency
+      readiness** — those remain A3B2/A3B3/A4-A7 responsibilities. See
+      D86/D87/D88 and `docs/A3_DECISION_SUPPORT_API.md`.
     - **A3B2 — Concrete Authoritative `ReferenceQuote` Integration —
-      LOCKED / NEXT.** Not yet started.
+      UNLOCKED / NEXT.** Not yet started. Unlocked by A3B1's full
+      acceptance (D88).
     - **A3B3 — AI Explanation + Chart Review HTTP Orchestration —
       LOCKED / FUTURE.** Not yet started.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.

@@ -1,15 +1,18 @@
 # A3A Decision-Support Analysis Orchestration Core (`decision-support-analysis-v0.1`)
 
 **Status: A3 — ACTIVE. A3A — DONE / ACCEPTED (D85, this document). A3B —
-ACTIVE. A3B1 — REVIEW_PENDING (D86, see "A3B1 — Deterministic Analysis
-HTTP Boundary" below). A3B2 — LOCKED / NEXT. A3B3 — LOCKED / FUTURE.** A3A
-builds the trusted server-side analysis object; A3B1 now exposes it
+ACTIVE. A3B1 — DONE / ACCEPTED (D88, see "A3B1 — Deterministic Analysis
+HTTP Boundary" below). A3B2 — UNLOCKED / NEXT. A3B3 — LOCKED / FUTURE.**
+A3A builds the trusted server-side analysis object; A3B1 now exposes it
 through `GET /api/v1/analysis/{symbol}?timeframe=...` — the first public
 FastAPI endpoint in this slice, still with no live `ReferenceQuote`, no
 AI call, and no persistence. External review accepted A3A after the D83
-implementation and the D84 external-review hardening pass — see
-"External-review hardening (D84)" below and `docs/DECISIONS.md` D85 for
-what that acceptance does and does not prove.
+implementation and the D84 external-review hardening pass (D85), and
+accepted A3B1 after the D86 implementation and the D87 historical-guard
+compatibility fix (D88) — see "External-review hardening (D84)" and
+"A3B1 — Deterministic Analysis HTTP Boundary (D86)" below, and
+`docs/DECISIONS.md` D85/D88 for what each acceptance does and does not
+prove.
 
 ```text
 A0   = DONE / ACCEPTED
@@ -18,8 +21,8 @@ A2   = DONE / ACCEPTED   (A2A + A2B)
 A3   = ACTIVE
 A3A  = DONE / ACCEPTED   (D85, this document)
 A3B  = ACTIVE
-A3B1 = REVIEW_PENDING    (D86, this document)
-A3B2 = LOCKED / NEXT
+A3B1 = DONE / ACCEPTED   (D88, this document)
+A3B2 = UNLOCKED / NEXT
 A3B3 = LOCKED / FUTURE
 A4+  = LOCKED / FUTURE
 ```
@@ -577,8 +580,12 @@ and a structural proof that the market-data dependency is reused
 get_service`), never duplicated. No live Binance/Gemini request anywhere
 in the suite.
 
-A3B1 remains `REVIEW_PENDING` — see `docs/DECISIONS.md` D86 and
-`reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md`.
+A3B1 was `REVIEW_PENDING` immediately after this implementation (D86) —
+see `docs/DECISIONS.md` D86 and
+`reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md`. **A3B1 has since been
+accepted (D88, 2026-09-19)**, after the D87 historical-guard
+compatibility fix below; see `docs/DECISIONS.md` D88 for what that
+acceptance does and does not prove.
 
 ### Historical research-guard compatibility fix (D87)
 
@@ -602,6 +609,11 @@ criticality changed, and A3B1's own executable code was not touched by
 D87. See `docs/DECISIONS.md` D87 for the full mechanical verification and
 rationale.
 
+**A3B1 accepted (D88).** External review accepted A3B1 after this D87
+compatibility fix — see `docs/DECISIONS.md` D88 for the full acceptance
+record and `reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md` for the accepted
+checklist.
+
 ## Scope discipline
 
 No public FastAPI route beyond `GET /api/v1/analysis/{symbol}` (A3B1); no
@@ -610,7 +622,7 @@ Binance/Gemini request; no change to any accepted A1/A2/A3A
 implementation file or to `app/market_data/`, `app/features/`,
 `app/signals/`, `app/risk/`, `app/persistence/`, `app/backtest/`,
 `services/engine/research/`, `app/config.py`, or `apps/web/`. A3A is
-`DONE / ACCEPTED` (D85); A3B1 is `REVIEW_PENDING` (D86) — see
+`DONE / ACCEPTED` (D85); A3B1 is `DONE / ACCEPTED` (D88) — see
 `reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md` and
-`reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md` for the respective
+`reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md` for the respective accepted
 checklists.

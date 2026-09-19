@@ -4323,3 +4323,142 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-19
+
+### D88 — A3B1 acceptance closeout: Deterministic Decision-Support Analysis HTTP Boundary accepted; A3B2 unlocked
+
+- **Decision:** external review accepts A3B1 — `GET /api/v1/analysis/
+  {symbol}?timeframe=...` (`services/engine/app/api/analysis.py`/
+  `analysis_service.py`, registered in `app/main.py`) — after the D86
+  implementation commit (`2c442e1911e36a623d072d880fc10097211128e7`) and
+  the D87 historical-guard compatibility commit
+  (`bd574bbf870b649abb476da14e4444d1656a7d68`). This is a docs/status
+  closeout only — no executable production code, test, or research code
+  was changed to reach this decision.
+- **Accepted contract:** the endpoint accepts only client-selectable
+  `symbol`/`timeframe`; no client-authored candle, current price,
+  indicator, Technical Bias, technical score, signal strength, risk
+  entry/stop/target, provider metadata, timestamp, or feature/strategy/
+  risk version is ever trusted. It returns the accepted A3A
+  `DecisionSupportAnalysis`, composed via `MarketDataService` -> trusted
+  server-owned closed candles -> the unmodified
+  `build_analysis_snapshot(candles, reference_quote=None)`.
+- **Accepted server-owned data acquisition:** the existing
+  `MarketDataService`/`BinanceSpotProvider` dependency is reused, with no
+  duplicated Binance parsing in the API layer; `ANALYSIS_HISTORY_BARS =
+  140` plus the existing margin, with the timeframe duration read from
+  the canonical `TIMEFRAME_SECONDS`; one injectable UTC clock controls
+  both the acquisition window and `MarketDataService`'s own
+  `reference_time`; `MarketDataService` alone owns closed-candle
+  filtering; A3A derives `symbol`/`timeframe`/the latest candle from the
+  trusted candles it is actually given — no user-supplied current price
+  ever reaches A3A.
+- **Accepted risk behavior:** with no concrete authoritative
+  `ReferenceQuote` source in this slice, `reference_quote=None` on every
+  request is accepted as correct — `risk_scenario.status =
+  UNAVAILABLE_NO_REFERENCE_ENTRY`, `reference_entry`/`entry_source`/
+  `entry_as_of`/`decision` all `null`. `analysis_price` may still report
+  the latest closed candle's `.close` as analysis context, but that
+  value is never promoted to `reference_entry`. A3B2 owns the concrete
+  authoritative `ReferenceQuote` integration.
+- **Accepted HTTP/error behavior:** `response_model=
+  DecisionSupportAnalysis` (the real accepted model); `MarketDataError`
+  subclasses use their own existing stable sanitized code/status; A3A's
+  stable `AnalysisError` codes are explicitly mapped
+  (`EMPTY_MARKET_DATA`/`INSUFFICIENT_FEATURE_HISTORY` -> 503,
+  `INVALID_MARKET_DATA` -> 502, `MISALIGNED_ANALYSIS_INPUT` -> 500,
+  `INVALID_REFERENCE_QUOTE`/
+  `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` mapped safely though
+  unreachable in this slice); an unexpected exception returns a generic
+  sanitized `INTERNAL_ERROR`/500, never a traceback, exception `repr()`,
+  provider body, filesystem path, or secret; `/health` and
+  `/api/v1/market-data/...` remain working unchanged.
+- **Accepted boundary:** no runtime dependency on `ExplanationService`,
+  `GeminiExplanationProvider`, `ChartReviewService`, or
+  `GeminiChartVisionProvider`; no chart image endpoint; no persistence
+  write, history save, DB migration, auth/session, JWT, tenant ID, or
+  frontend change introduced in this slice.
+- **Accepted D87 historical-guard compatibility:** the six historical
+  research guards now freeze exactly the research-relevant legacy
+  surface —
+  ```text
+  services/engine/app/__init__.py
+  services/engine/app/api/__init__.py
+  services/engine/app/api/market_data.py
+  services/engine/app/backtest
+  services/engine/app/config.py
+  services/engine/app/features
+  services/engine/app/market_data
+  services/engine/app/persistence
+  services/engine/app/risk
+  services/engine/app/signals
+  services/engine/alembic
+  ```
+  shared identically across all six guards; all six historical baseline
+  SHAs unchanged; no leakage item deleted, demoted, hardcoded, skipped,
+  or marked non-critical; every accepted research result/evidence
+  artifact unchanged. `app/api/analysis.py`/`analysis_service.py` sit
+  correctly outside the historical research guards, and `app/main.py`
+  router composition is correctly outside the historical research
+  integrity definition, remaining covered by current API/product
+  regression tests instead.
+- **Process disclosure preserved:** D86's disclosure — one ad-hoc manual
+  sanity check during A3B1 development accidentally reached the public
+  read-only Binance API before the offline test harness was in place —
+  is preserved verbatim, not rewritten or removed. That incident
+  modified no research evidence or repository state and was not, and is
+  not, an acceptance blocker. No additional live request was made during
+  D87's compatibility hardening or during this closeout.
+- **Test/CI evidence:** A3B1 focused API suite 36 passed; historical-guard
+  focused suite after D87 10 passed; full local after D87 1637 passed, 89
+  skipped; ruff clean. CI run
+  [35437743008](https://github.com/Viqahh/VSignal/actions/runs/35437743008)
+  at head SHA `bd574bbf870b649abb476da14e4444d1656a7d68` — `engine` and
+  `web` jobs both `success`; actual CI pytest count 1726 passed, 33
+  warnings, 0 failed.
+- **What this acceptance proves:** deterministic `DecisionSupportAnalysis`
+  has a working FastAPI boundary; authoritative candles are acquired
+  server-side; client input cannot become authoritative analysis facts;
+  accepted A3A is reused rather than reimplemented; closed-candle
+  analysis reaches the HTTP response; deterministic analysis does not
+  depend on Gemini; risk correctly remains unavailable until a trusted
+  `ReferenceQuote` exists; public errors are sanitized; existing
+  health/market-data routes remain intact; historical research
+  integrity guards and current product API can coexist; full repository
+  CI is green.
+- **What this acceptance does NOT prove:** a live/current authoritative
+  `ReferenceQuote`; reference quote freshness; a live Risk Scenario
+  entry; AI Explanation HTTP orchestration; chart upload HTTP security;
+  auth/session; multi-user isolation; persistence/history; rate
+  limiting; production HTTPS/deployment; load/concurrency readiness.
+  Those remain A3B2/A3B3/A4-A7 responsibilities.
+- **Scope:** docs/status only —
+  `CURRENT_PHASE.md`/`docs/A3_DECISION_SUPPORT_API.md`/`docs/ROADMAP.md`/
+  `docs/DECISIONS.md` (this entry)/
+  `reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md`/`README.md`. No executable
+  production code, test, or research code changed; no live
+  Binance/Gemini request made during this closeout task itself; no
+  research result, baseline SHA, frontend, DB schema, auth, or
+  persistence behavior modified.
+- **Reason:** A3B1's D86 implementation and D87 historical-guard
+  compatibility fix left exactly the deferred acceptance requirement
+  outstanding — external confirmation that the deterministic HTTP
+  boundary, its trust boundary, its risk behavior, its error contract,
+  and its coexistence with historical research integrity guards all hold
+  as specified, with full CI green. That review is now complete. Per
+  the A1A -> A1B (D75), A2A (D79), A2B (D82), and A3A (D85) acceptance
+  patterns, acceptance is recorded honestly on what this evidence
+  actually supports — a working, trust-boundary-correct, deterministic
+  public HTTP endpoint with zero AI/persistence/auth dependency — not on
+  claims about live quote freshness, AI orchestration, or production
+  readiness that this evidence does not establish and that belong to
+  A3B2/A3B3/A4-A7.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). A3A = `DONE / ACCEPTED`. **A3 =
+  `ACTIVE`. A3B = `ACTIVE`. A3B1 = `DONE / ACCEPTED`. A3B2 = `UNLOCKED /
+  NEXT`. A3B3 = `LOCKED / FUTURE`.** A4 = `LOCKED / FUTURE`. A5 =
+  `LOCKED / FUTURE`. A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-19
