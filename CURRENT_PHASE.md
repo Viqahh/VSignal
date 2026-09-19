@@ -9,8 +9,9 @@ acceptance basis) and **A3B — public FastAPI boundary + AI/chart-review
 HTTP orchestration** (`ACTIVE`, split into **A3B1** — deterministic
 analysis HTTP boundary, **DONE / ACCEPTED**, see D88 for the acceptance
 basis — **A3B2** — concrete authoritative `ReferenceQuote` integration,
-`UNLOCKED / NEXT` — and **A3B3** — AI Explanation + Chart Review HTTP
-orchestration, `LOCKED / FUTURE`). **A0 — Decision-Support Product
+implementation complete, **REVIEW_PENDING** (see D89) — and **A3B3** —
+AI Explanation + Chart Review HTTP orchestration, `LOCKED / NEXT`).
+**A0 — Decision-Support Product
 Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 —
 Structured AI Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for
 the A1B acceptance basis), and **A2 — Chart Review (A2A + A2B) is DONE /
@@ -18,7 +19,7 @@ ACCEPTED** (see D79 for the A2A acceptance basis and D82 for the A2B/A2
 acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
 ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is ACTIVE.
 A3A is DONE / ACCEPTED. A3B is ACTIVE. A3B1 is DONE / ACCEPTED. A3B2 is
-UNLOCKED / NEXT. A3B3 is LOCKED / FUTURE.**
+REVIEW_PENDING. A3B3 is LOCKED / NEXT.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -56,6 +57,7 @@ Primary prompts:
 - `prompts/OPTION_A_A2B_GEMINI_VISION_PROVIDER_PROMPT.md`
 - `prompts/OPTION_A_A3A_DECISION_SUPPORT_ORCHESTRATION_PROMPT.md`
 - `prompts/OPTION_A_A3B1_ANALYSIS_HTTP_BOUNDARY_PROMPT.md`
+- `prompts/OPTION_A_A3B2_REFERENCE_QUOTE_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
@@ -71,7 +73,9 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/A3_DECISION_SUPPORT_API.md` +
 `services/engine/app/analysis/` (A3A, `DONE / ACCEPTED`) +
 `services/engine/app/api/analysis*.py` (A3B1, `DONE / ACCEPTED`);
-decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
+`docs/A3B2_REFERENCE_QUOTE.md` +
+`services/engine/app/reference_quotes/` (A3B2, implementation complete,
+`REVIEW_PENDING`); decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
@@ -540,10 +544,44 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       readiness** — those remain A3B2/A3B3/A4-A7 responsibilities. See
       D86/D87/D88 and `docs/A3_DECISION_SUPPORT_API.md`.
     - **A3B2 — Concrete Authoritative `ReferenceQuote` Integration —
-      UNLOCKED / NEXT.** Not yet started. Unlocked by A3B1's full
-      acceptance (D88).
+      implementation complete, REVIEW_PENDING.** Unlocked by A3B1's
+      full acceptance (D88); not yet accepted. New sibling package
+      `services/engine/app/reference_quotes/` (`app/market_data/`,
+      including `app/api/market_data.py`, untouched) fetches Binance
+      Spot's public `GET /api/v3/trades?symbol=<canonical>&limit=1` (no
+      API key, reusing `settings.binance_base_url`) and strictly parses
+      the latest executed trade into a `QuoteObservation`.
+      `ReferenceQuoteService.fetch_reference_quote()` never raises: it
+      checks freshness (`REFERENCE_QUOTE_MAX_AGE_SECONDS = 30`,
+      `REFERENCE_QUOTE_MAX_FUTURE_SKEW_SECONDS = 5`, both boundaries
+      inclusive, using the same injectable clock A3B1 already uses) and
+      builds the accepted A3A `ReferenceQuote` via
+      `build_reference_quote()` on success, or degrades to `None` on
+      any provider/freshness failure — reproducing A3B1's existing
+      `UNAVAILABLE_NO_REFERENCE_ENTRY` behavior exactly, never
+      substituting `candle.close`. A valid, fresh quote instead yields
+      `risk_scenario.status = AVAILABLE` with `reference_entry` the
+      real last-trade price and `entry_source =
+      BINANCE_SPOT_LAST_TRADE`, kept structurally and semantically
+      separate from `analysis_price` (the closed-candle close).
+      `AnalysisHttpService.build_analysis()` validates the canonical
+      symbol before any quote network request, so an invalid symbol
+      never causes Binance quote traffic. A new `get_quote_service`
+      FastAPI dependency in `app/api/analysis.py` mirrors the existing
+      market-data dependency's construct/yield/close lifecycle; the
+      frozen legacy `app/api/market_data.py` is not modified. 59 new
+      offline tests in `tests/reference_quotes/` plus 12 new tests in
+      `tests/api/test_analysis.py` (48 total, 36 pre-existing A3B1
+      tests unchanged) — every `TestClient` test overrides
+      `get_quote_service` by default
+      (`StubQuoteService(result=None)`), with a dedicated structural
+      test proving the focused suite cannot reach the real Binance base
+      URL; concrete provider tests use `httpx.MockTransport`
+      exclusively. No live Binance/Gemini request during
+      implementation or testing. See D89 and
+      `docs/A3B2_REFERENCE_QUOTE.md`.
     - **A3B3 — AI Explanation + Chart Review HTTP Orchestration —
-      LOCKED / FUTURE.** Not yet started.
+      LOCKED / NEXT.** Not yet started. Unlocked once A3B2 is accepted.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.

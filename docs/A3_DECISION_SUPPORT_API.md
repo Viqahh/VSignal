@@ -2,16 +2,21 @@
 
 **Status: A3 — ACTIVE. A3A — DONE / ACCEPTED (D85, this document). A3B —
 ACTIVE. A3B1 — DONE / ACCEPTED (D88, see "A3B1 — Deterministic Analysis
-HTTP Boundary" below). A3B2 — UNLOCKED / NEXT. A3B3 — LOCKED / FUTURE.**
-A3A builds the trusted server-side analysis object; A3B1 now exposes it
+HTTP Boundary" below). A3B2 — implementation complete, REVIEW_PENDING
+(D89, see `docs/A3B2_REFERENCE_QUOTE.md`). A3B3 — LOCKED / NEXT.**
+A3A builds the trusted server-side analysis object; A3B1 exposes it
 through `GET /api/v1/analysis/{symbol}?timeframe=...` — the first public
-FastAPI endpoint in this slice, still with no live `ReferenceQuote`, no
-AI call, and no persistence. External review accepted A3A after the D83
-implementation and the D84 external-review hardening pass (D85), and
-accepted A3B1 after the D86 implementation and the D87 historical-guard
-compatibility fix (D88) — see "External-review hardening (D84)" and
-"A3B1 — Deterministic Analysis HTTP Boundary (D86)" below, and
-`docs/DECISIONS.md` D85/D88 for what each acceptance does and does not
+FastAPI endpoint in this slice; A3B2 now gives that same endpoint a real,
+server-owned, authoritative `ReferenceQuote` (a fresh Binance Spot
+last-trade observation) when one is available, degrading Risk Scenario
+safely to A3B1's original `UNAVAILABLE_NO_REFERENCE_ENTRY` behavior when
+it is not — still with no AI call and no persistence. External review
+accepted A3A after the D83 implementation and the D84 external-review
+hardening pass (D85), and accepted A3B1 after the D86 implementation and
+the D87 historical-guard compatibility fix (D88); A3B2 (D89) is
+implemented and awaits external review — see "External-review hardening
+(D84)" and "A3B1 — Deterministic Analysis HTTP Boundary (D86)" below, and
+`docs/DECISIONS.md` D85/D88/D89 for what each does and does not
 prove.
 
 ```text
@@ -22,10 +27,14 @@ A3   = ACTIVE
 A3A  = DONE / ACCEPTED   (D85, this document)
 A3B  = ACTIVE
 A3B1 = DONE / ACCEPTED   (D88, this document)
-A3B2 = UNLOCKED / NEXT
-A3B3 = LOCKED / FUTURE
+A3B2 = REVIEW_PENDING    (D89, docs/A3B2_REFERENCE_QUOTE.md)
+A3B3 = LOCKED / NEXT
 A4+  = LOCKED / FUTURE
 ```
+
+See `docs/A3B2_REFERENCE_QUOTE.md` for the full A3B2 design and test
+coverage; this document's own A3A/A3B1 content below is otherwise
+unchanged by A3B2.
 
 ## Purpose
 
@@ -616,13 +625,15 @@ checklist.
 
 ## Scope discipline
 
-No public FastAPI route beyond `GET /api/v1/analysis/{symbol}` (A3B1); no
-frontend; no auth; no persistence migration or history; no live
-Binance/Gemini request; no change to any accepted A1/A2/A3A
-implementation file or to `app/market_data/`, `app/features/`,
+No public FastAPI route beyond `GET /api/v1/analysis/{symbol}` (A3B1,
+now enriched by A3B2's `ReferenceQuote` integration); no frontend; no
+auth; no persistence migration or history; no live Binance/Gemini
+request; no change to any accepted A1/A2/A3A implementation file or to
+`app/market_data/` (including `app/api/market_data.py`), `app/features/`,
 `app/signals/`, `app/risk/`, `app/persistence/`, `app/backtest/`,
 `services/engine/research/`, `app/config.py`, or `apps/web/`. A3A is
-`DONE / ACCEPTED` (D85); A3B1 is `DONE / ACCEPTED` (D88) — see
-`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md` and
-`reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md` for the respective accepted
-checklists.
+`DONE / ACCEPTED` (D85); A3B1 is `DONE / ACCEPTED` (D88); A3B2 is
+implementation complete, `REVIEW_PENDING` (D89) — see
+`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`,
+`reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md`, and
+`reviews/OPTION_A_A3B2_REVIEW_CHECKLIST.md`.

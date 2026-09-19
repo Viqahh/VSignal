@@ -4462,3 +4462,179 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-19
+### D89 — A3B2: Concrete Authoritative ReferenceQuote Integration (implementation only, not accepted)
+
+- **Decision:** with A3B1 fully accepted (D88), implement A3B2 — a
+  concrete, server-owned, authoritative `ReferenceQuote` source for the
+  existing `GET /api/v1/analysis/{symbol}?timeframe=...` endpoint — as
+  the only in-scope A3B2 work. A3B3 (AI Explanation + Chart Review HTTP
+  orchestration) remains untouched and unstarted.
+- **New sibling package:** `services/engine/app/reference_quotes/`
+  (`__init__.py`/`errors.py`/`models.py`/`provider.py`/`binance.py`/
+  `service.py`) — never added to the frozen legacy
+  `services/engine/app/market_data/` package (including
+  `app/api/market_data.py`, which remains unmodified). `errors.py`
+  defines four stable sanitized codes:
+  `ReferenceQuoteUnavailable`/`RateLimited`/`Invalid`/`Stale`.
+  `models.py` defines the frozen dataclass `QuoteObservation` (`symbol`,
+  `price: Decimal`, `source`, `as_of: datetime`), the frozen source
+  constant `BINANCE_SPOT_LAST_TRADE`, and the frozen freshness constants
+  `REFERENCE_QUOTE_MAX_AGE_SECONDS = 30` /
+  `REFERENCE_QUOTE_MAX_FUTURE_SKEW_SECONDS = 5`. `provider.py` defines
+  the `ReferenceQuoteProvider` protocol (`fetch_latest(symbol) ->
+  QuoteObservation`).
+- **Concrete provider:** `BinanceReferenceQuoteProvider` (`binance.py`)
+  calls Binance Spot's public `GET /api/v3/trades?symbol=<canonical
+  symbol>&limit=1` on the existing `settings.binance_base_url` (never a
+  second hardcoded base URL) — no API key. Strict payload parsing:
+  top-level array with >=1 item, the selected item an object, `price` a
+  finite `Decimal > 0` parsed from a string (non-string, non-decimal,
+  `"0"`, negative, `"NaN"`/`"Infinity"`, and a raw float all rejected),
+  `time` an integer millisecond epoch converted to exact UTC (a `bool`
+  is explicitly rejected before the `int` check, since `bool` subclasses
+  `int` in Python; an out-of-range/negative value is rejected). Only the
+  first of multiple returned items is used;
+  `qty`/`quoteQty`/`isBuyerMaker`/`isBestMatch` never influence
+  semantics. HTTP/error mapping: timeout/connection failure ->
+  `ReferenceQuoteUnavailable`; HTTP `429`/`418` ->
+  `ReferenceQuoteRateLimited`; HTTP `5xx` or any other non-`200` ->
+  `ReferenceQuoteUnavailable`; malformed JSON or a malformed/empty
+  payload -> `ReferenceQuoteInvalid`. No retry logic in A3B2 (A7 owns
+  production retry/backoff/circuit-breaker policy). Raw response
+  bodies/`repr(exception)`/filesystem paths/env values never appear in a
+  raised error's message — proven with embedded-secret-marker tests.
+  `/api/v3/ticker/price` is deliberately not used (no trade-event
+  timestamp for the freshness contract); `candle.close` is never used as
+  a quote substitute; no Gemini/image extraction is involved anywhere in
+  this package.
+- **Freshness contract (`service.py`):** `check_freshness(observation,
+  reference_time)` uses the same injectable server clock already present
+  in the A3B1 analysis HTTP flow. `age = reference_time -
+  observation.as_of`; accepted when `observation.as_of <= reference_time
+  + 5s` **and** `age <= 30s` — both boundaries inclusive (exactly 30s old
+  accepted, `30s + 1μs` raises `ReferenceQuoteStale`; exactly 5s in the
+  future accepted, `5s + 1μs` raises `ReferenceQuoteStale`). A naive or
+  non-UTC-offset observation or reference timestamp raises
+  `ReferenceQuoteInvalid`. `check_freshness()` never mutates or rewrites
+  `observation.as_of` — the authoritative timestamp always remains
+  Binance's own trade-event time, proven directly by a dedicated test.
+- **Service layer (`ReferenceQuoteService.fetch_reference_quote()`):**
+  never raises to its caller. On success it builds the accepted A3A
+  `ReferenceQuote` through the canonical `build_reference_quote(symbol,
+  price, source=..., as_of=...)` helper (never a hand-constructed
+  lookalike); on any `ReferenceQuoteError` subclass,
+  `InvalidReferenceQuoteError`, or unexpected raw exception (e.g. a bare
+  `RuntimeError` from a misbehaving provider), it returns `None`. No
+  `ReferenceQuote` is ever deserialized from user input.
+- **Analysis service integration
+  (`app/api/analysis_service.py`):**
+  `AnalysisHttpService.build_analysis()` now: (1) validates the
+  canonical symbol via the existing, reused `validate_symbol()` —
+  strictly before any quote network request, so an invalid symbol never
+  causes Binance quote traffic; (2) validates the canonical timeframe;
+  (3) captures one `reference_time = self._clock()`; (4) resolves the
+  `ReferenceQuote` (or `None`) via the optional injected
+  `ReferenceQuoteService`; (5) fetches closed candles via
+  `MarketDataService` using the same `reference_time`; (6) calls
+  `build_analysis_snapshot(candles, reference_quote=resolved_or_none)`.
+  A quote-provider failure never bypasses candle validation.
+- **FastAPI dependency (`app/api/analysis.py`):** a new
+  `get_quote_service()` generator dependency constructs
+  `BinanceReferenceQuoteProvider(settings.binance_base_url)`, yields a
+  `ReferenceQuoteService` wrapping it, and closes the owned HTTP client
+  in a `finally` block — mirroring the existing `get_service` market-data
+  dependency's construct/yield/close lifecycle, not duplicating it. No
+  API key. No new public endpoint — A3B2 enriches the existing `GET
+  /api/v1/analysis/{symbol}?timeframe=...` route only. The frozen legacy
+  `app/api/market_data.py` is not modified.
+- **Graceful degradation (unchanged product contract):** on
+  unavailable/rate-limited/stale/invalid quote, the endpoint stays HTTP
+  `200` if candle analysis succeeded — `risk_scenario.status =
+  UNAVAILABLE_NO_REFERENCE_ENTRY`, `reference_entry = null`,
+  `entry_source = null`, `entry_as_of = null`, `decision = null`, exactly
+  reproducing A3B1's original no-quote behavior. Technical Analysis is
+  never affected. There is no fallback to `candle.close`, a next/
+  in-progress candle, an average price, an AI price, or a client-
+  submitted price. A candle/market-data failure still follows A3B1's
+  existing HTTP error behavior unchanged — quote failure never masks or
+  overrides a candle failure.
+- **Available risk path:** a fresh, valid quote yields
+  `risk_scenario.status = AVAILABLE`, `reference_entry` exactly the
+  Binance last-trade price, `entry_source = "BINANCE_SPOT_LAST_TRADE"`,
+  `entry_as_of` exactly the trade timestamp — with `analysis_price`
+  (the latest closed candle's close) proven to remain separate. A
+  `NO_TRADE` `risk-v0.1` decision does not change the product-level
+  `AVAILABLE` status, since a valid reference quote existed and
+  `evaluate_risk()` actually ran. `risk-v0.1` itself is not modified.
+- **Trust boundary:** client-submitted `?current_price=`,
+  `?reference_entry=`, `?quote_price=`, `?entry_source=` query params
+  are proven never to reach or affect the trusted quote-service call or
+  the response.
+- **Test network safety (per the D86 incident):** every `TestClient`
+  test in `tests/api/test_analysis.py` overrides `get_quote_service` by
+  default via `_use()`'s `StubQuoteService(result=None)` default,
+  preventing any accidental construction of the real
+  `BinanceReferenceQuoteProvider`. A new structural test,
+  `test_no_test_can_reach_the_real_binance_base_url`, proves both
+  `get_quote_service` and `get_service` are present in
+  `app.dependency_overrides` for every request the focused suite makes.
+  Concrete provider tests use `httpx.MockTransport` exclusively — no
+  ad-hoc curl, no manual live sanity request. All empirical verification
+  performed during this task's development (freshness boundary
+  semantics, provider parsing behavior) used standalone
+  `httpx.MockTransport`-backed REPL scripts only, never a real Binance
+  base URL — **no live Binance/Gemini request was made anywhere in this
+  task**, unlike the D86 incident this task was explicitly warned about.
+- **Verification:** `tests/reference_quotes/` (new, 59 tests, fully
+  offline) covers every item in §13/§14 of the implementation prompt —
+  request shape, Decimal precision, UTC timestamp conversion, every
+  HTTP/payload error mapping, freshness boundary semantics, and
+  service-level graceful degradation including an unexpected raw
+  provider exception. `tests/api/test_analysis.py` grew from 36 to 48
+  tests (12 new, all 36 pre-existing A3B1 tests unchanged and still
+  green): valid fresh quote -> `AVAILABLE` with exact
+  `reference_entry`/`entry_source`/`entry_as_of` separate from
+  `analysis_price`; a real end-to-end run through `MarketDataService` +
+  `ReferenceQuoteService` together (not just stubs); quote unavailable/
+  rate-limited/stale/invalid all degrading identically; client
+  spoof-param rejection; no-`candle.close`-substitution proof; the
+  structural no-live-Binance guard. `./.venv/bin/ruff check .` clean.
+  Full local suite: **1708 passed, 89 skipped** (up from 1637 passed, 89
+  skipped at D88, +71 for A3B2: +59 `tests/reference_quotes/` + 12 new
+  `tests/api/test_analysis.py` tests). CI run and result recorded in the
+  A3B2 task's final report rather than duplicated here.
+- **Scope:** executable changes limited to the new
+  `services/engine/app/reference_quotes/` package plus
+  `services/engine/app/api/analysis.py`/`analysis_service.py`, plus
+  their tests. `services/engine/app/market_data/` (including
+  `app/api/market_data.py`), `app/analysis/`, `app/features/`,
+  `app/signals/`, `app/risk/`, `app/explanations/`, `app/chart_review/`,
+  `app/persistence/`, `app/backtest/`, `services/engine/research/`, and
+  `apps/web/` all byte-for-byte unchanged (verified via empty `git diff`
+  against the starting HEAD `bbd89aeefde615b1d329fcaf6b2163cf44a5ee9e`).
+  No auth, persistence, history, frontend, or deployment change. No
+  live Binance/Gemini request.
+- **What this implementation is expected to demonstrate (pending
+  external review):** a working, trust-boundary-correct authoritative
+  reference-quote integration that never destroys deterministic
+  Technical Analysis on quote failure, never substitutes a candle close
+  for a reference entry, keeps `analysis_price`/`reference_entry`
+  structurally separate, and cannot be reached by any test against the
+  real Binance API.
+- **What this implementation does NOT prove:** live Binance quote
+  reliability/latency/rate-limit behavior in production; AI Explanation
+  HTTP orchestration; chart-upload HTTP security; auth/session;
+  multi-user isolation; persistence/history; rate limiting; production
+  HTTPS/deployment; load/concurrency readiness; or that A3B2 has been
+  externally accepted — it has not. Those remain A3B3/A4-A7
+  responsibilities, or (for acceptance) a separate future decision.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). A3A = `DONE / ACCEPTED`. **A3 =
+  `ACTIVE`. A3B = `ACTIVE`. A3B1 = `DONE / ACCEPTED`. A3B2 =
+  `REVIEW_PENDING`. A3B3 = `LOCKED / NEXT`.** A4 = `LOCKED / FUTURE`. A5
+  = `LOCKED / FUTURE`. A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-19

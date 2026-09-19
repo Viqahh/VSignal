@@ -1,9 +1,11 @@
-"""A3B1: deterministic Decision-Support Analysis HTTP boundary.
+"""A3B1 + A3B2: deterministic Decision-Support Analysis HTTP boundary.
 
 ``GET /api/v1/analysis/{symbol}?timeframe=H1`` — fully offline. Every
 test overrides the `MarketDataService` dependency (a `StubMarketDataService`
-or a real `MarketDataService` wired to a fake `WavyKlineProvider`) and/or
-the injectable clock dependency; none makes a real network call.
+or a real `MarketDataService` wired to a fake `WavyKlineProvider`), the
+`ReferenceQuoteService` dependency (a `StubQuoteService`, defaulting to
+`result=None` so no test can accidentally reach the real Binance API),
+and/or the injectable clock dependency; none makes a real network call.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.analysis import DECISION_SUPPORT_ANALYSIS_VERSION, build_analysis_snapshot
-from app.api.analysis import get_clock
+from app.api.analysis import get_clock, get_quote_service
 from app.api.analysis_service import _HISTORY_MARGIN_BARS, ANALYSIS_HISTORY_BARS
 from app.features import FEATURE_VERSION
 from app.main import app
@@ -30,7 +32,9 @@ from app.signals import STRATEGY_VERSION
 
 from .conftest import (
     REFERENCE_TIME,
+    FakeTradesProvider,
     StubMarketDataService,
+    StubQuoteService,
     WavyKlineProvider,
     make_candles,
     wavy_closes,
@@ -39,11 +43,17 @@ from .conftest import (
 PATH = "/api/v1/analysis/BTCUSDT"
 
 
-def _use(*, market_data_service=None, clock=None) -> TestClient:
+def _use(*, market_data_service=None, quote_service=None, clock=None) -> TestClient:
     from app.api.market_data import get_service
 
     if market_data_service is not None:
         app.dependency_overrides[get_service] = lambda: market_data_service
+    # Always overridden -- defaults to a stub returning None so no test
+    # can accidentally construct the real BinanceReferenceQuoteProvider
+    # (the D86 incident this must never repeat).
+    app.dependency_overrides[get_quote_service] = lambda: (
+        quote_service if quote_service is not None else StubQuoteService(result=None)
+    )
     app.dependency_overrides[get_clock] = lambda: (clock or (lambda: REFERENCE_TIME))
     return TestClient(app, raise_server_exceptions=False)
 
@@ -399,6 +409,199 @@ def test_health_still_works():
     resp = client.get("/health")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
+
+
+# --- A3B2 reference-quote integration --------------------------------------
+
+
+def _quote(price="60000.00000000", source="BINANCE_SPOT_LAST_TRADE", as_of=None):
+    from decimal import Decimal
+
+    from app.analysis import build_reference_quote
+
+    return build_reference_quote(
+        "BTCUSDT", Decimal(price), source=source, as_of=as_of or REFERENCE_TIME
+    )
+
+
+def test_valid_fresh_quote_yields_available_risk_with_exact_provenance():
+    candles = _ready_candles()
+    quote = _quote(price="61234.56000000", as_of=REFERENCE_TIME - timedelta(seconds=1))
+    stub_market = StubMarketDataService(result=candles)
+    stub_quote = StubQuoteService(result=quote)
+    client = _use(market_data_service=stub_market, quote_service=stub_quote)
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    assert resp.status_code == 200
+    risk = resp.json()["risk_scenario"]
+    assert risk["status"] == "AVAILABLE"
+    assert risk["reference_entry"] == "61234.56000000"
+    assert risk["entry_source"] == "BINANCE_SPOT_LAST_TRADE"
+    assert risk["entry_as_of"] is not None
+    # analysis_price (candle close) stays separate from reference_entry.
+    assert risk["analysis_price"] == str(candles[-1].close)
+    assert risk["analysis_price"] != risk["reference_entry"]
+    assert risk["decision"] is not None
+
+
+def test_valid_quote_reaches_a3a_via_build_analysis_snapshot():
+    candles = _ready_candles()
+    quote = _quote()
+    stub_quote = StubQuoteService(result=quote)
+    client = _use(
+        market_data_service=StubMarketDataService(result=candles), quote_service=stub_quote
+    )
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    expected = build_analysis_snapshot(candles, reference_quote=quote).analysis
+    assert resp.json() == expected.model_dump(mode="json")
+
+
+def test_quote_service_receives_canonical_symbol_and_reference_time():
+    stub_market = StubMarketDataService(result=_ready_candles())
+    stub_quote = StubQuoteService(result=None)
+    client = _use(
+        market_data_service=stub_market, quote_service=stub_quote, clock=lambda: REFERENCE_TIME
+    )
+    client.get(PATH, params={"timeframe": "H1"})
+    assert stub_quote.calls == [{"symbol": "BTCUSDT", "reference_time": REFERENCE_TIME}]
+
+
+@pytest.mark.parametrize("degraded_quote_result", [None])
+def test_quote_unavailable_degrades_gracefully_to_unavailable_status(degraded_quote_result):
+    candles = _ready_candles()
+    expected_ta = build_analysis_snapshot(candles, reference_quote=None).analysis.technical_analysis
+    stub_market = StubMarketDataService(result=candles)
+    stub_quote = StubQuoteService(result=degraded_quote_result)
+    client = _use(market_data_service=stub_market, quote_service=stub_quote)
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["technical_analysis"] == expected_ta.model_dump(mode="json")
+    risk = body["risk_scenario"]
+    assert risk["status"] == "UNAVAILABLE_NO_REFERENCE_ENTRY"
+    assert risk["reference_entry"] is None
+    assert risk["entry_source"] is None
+    assert risk["entry_as_of"] is None
+    assert risk["decision"] is None
+
+
+def test_quote_rate_limited_degrades_gracefully():
+    # StubQuoteService mirrors the real ReferenceQuoteService's own
+    # never-raises contract: rate limiting is already resolved to `None`
+    # before it ever reaches AnalysisHttpService.
+    stub_quote = StubQuoteService(result=None)
+    client = _use(
+        market_data_service=StubMarketDataService(result=_ready_candles()), quote_service=stub_quote
+    )
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    assert resp.status_code == 200
+    assert resp.json()["risk_scenario"]["status"] == "UNAVAILABLE_NO_REFERENCE_ENTRY"
+
+
+def test_quote_stale_degrades_gracefully():
+    stub_quote = StubQuoteService(result=None)  # stale already resolved to None upstream
+    client = _use(
+        market_data_service=StubMarketDataService(result=_ready_candles()), quote_service=stub_quote
+    )
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    assert resp.status_code == 200
+    assert resp.json()["risk_scenario"]["status"] == "UNAVAILABLE_NO_REFERENCE_ENTRY"
+
+
+def test_quote_invalid_degrades_gracefully():
+    stub_quote = StubQuoteService(result=None)  # invalid payload already resolved to None upstream
+    client = _use(
+        market_data_service=StubMarketDataService(result=_ready_candles()), quote_service=stub_quote
+    )
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    assert resp.status_code == 200
+    assert resp.json()["risk_scenario"]["status"] == "UNAVAILABLE_NO_REFERENCE_ENTRY"
+
+
+def test_client_supplied_price_and_quote_params_never_affect_trusted_quote():
+    candles = _ready_candles()
+    quote = _quote(price="70000.00000000")
+    stub_quote = StubQuoteService(result=quote)
+    client = _use(
+        market_data_service=StubMarketDataService(result=candles), quote_service=stub_quote
+    )
+    resp = client.get(
+        PATH,
+        params={
+            "timeframe": "H1",
+            "current_price": "1",
+            "reference_entry": "1",
+            "quote_price": "999999",
+            "entry_source": "fake",
+        },
+    )
+    assert resp.status_code == 200
+    risk = resp.json()["risk_scenario"]
+    assert risk["reference_entry"] == "70000.00000000"
+    assert risk["entry_source"] == "BINANCE_SPOT_LAST_TRADE"
+    # The extra client params never reached the quote-service call either.
+    assert set(stub_quote.calls[0]) == {"symbol", "reference_time"}
+
+
+def test_no_quote_provider_failure_ever_substitutes_candle_close():
+    candles = _ready_candles()
+    stub_quote = StubQuoteService(result=None)
+    client = _use(
+        market_data_service=StubMarketDataService(result=candles), quote_service=stub_quote
+    )
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    risk = resp.json()["risk_scenario"]
+    assert risk["reference_entry"] is None
+    assert risk["analysis_price"] == str(candles[-1].close)
+
+
+def test_full_end_to_end_valid_quote_and_candles_via_real_services():
+    """Real `MarketDataService` + real `ReferenceQuoteService` +
+    real `app.analysis` pipeline, through the actual HTTP route — proving
+    genuine end-to-end composition, not a hand-built shortcut."""
+    from app.reference_quotes.service import ReferenceQuoteService
+
+    market_provider = WavyKlineProvider()
+    real_market_service = MarketDataService(market_provider)
+    trades_provider = FakeTradesProvider(as_of=REFERENCE_TIME - timedelta(seconds=2))
+    real_quote_service = ReferenceQuoteService(trades_provider)
+
+    client = _use(
+        market_data_service=real_market_service,
+        quote_service=real_quote_service,
+        clock=lambda: REFERENCE_TIME,
+    )
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    assert resp.status_code == 200
+    risk = resp.json()["risk_scenario"]
+    assert risk["status"] == "AVAILABLE"
+    assert risk["reference_entry"] == "65432.10000000"
+    assert trades_provider.calls == ["BTCUSDT"]
+
+
+def test_existing_a3b1_tests_remain_meaningful_with_default_no_quote_stub():
+    """Sanity check that the default `_use()` behavior (no explicit
+    `quote_service`) still reproduces A3B1's original no-quote contract
+    exactly."""
+    stub = StubMarketDataService(result=_ready_candles())
+    client = _use(market_data_service=stub)
+    resp = client.get(PATH, params={"timeframe": "H1"})
+    assert resp.json()["risk_scenario"]["status"] == "UNAVAILABLE_NO_REFERENCE_ENTRY"
+
+
+def test_no_test_can_reach_the_real_binance_base_url():
+    """Structural guard: every route dependency the focused API suite
+    exercises is overridden by `_use()`; the real `get_quote_service`/
+    `get_service` generators (which would construct a live
+    `BinanceReferenceQuoteProvider`/`BinanceSpotProvider` against
+    `settings.binance_base_url`) are never left wired to the app across
+    this test module."""
+    stub = StubMarketDataService(result=_ready_candles())
+    client = _use(market_data_service=stub)
+    assert get_quote_service in app.dependency_overrides
+    from app.api.market_data import get_service
+
+    assert get_service in app.dependency_overrides
+    client.get(PATH, params={"timeframe": "H1"})
 
 
 # --- boundaries -----------------------------------------------------------

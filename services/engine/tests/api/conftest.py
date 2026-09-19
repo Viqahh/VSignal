@@ -1,16 +1,25 @@
-"""Shared helpers for A3B1 analysis-endpoint tests.
+"""Shared helpers for A3B1/A3B2 analysis-endpoint tests.
 
 Two levels, mirroring `tests/market_data/test_api.py`'s own pattern:
 
-- `StubMarketDataService` records the exact kwargs `AnalysisHttpService`
-  passes to `get_candles()` and returns a pre-built `Candle` list — for
-  testing `AnalysisHttpService`'s own acquisition-window/clock logic in
-  isolation.
-- `WavyKlineProvider` is a fake Binance provider (`.fetch_klines(...)`)
-  returning real raw kline rows spanning the exact requested range, so a
-  real `MarketDataService` + the real `app.analysis` pipeline can be
-  exercised end-to-end through the actual HTTP route — proving real
-  composition, not a hand-built shortcut.
+- `StubMarketDataService`/`StubQuoteService` record the exact kwargs
+  `AnalysisHttpService` passes to them and return a pre-built result —
+  for testing `AnalysisHttpService`'s own acquisition-window/clock logic
+  in isolation.
+- `WavyKlineProvider` is a fake Binance klines provider
+  (`.fetch_klines(...)`) returning real raw kline rows spanning the exact
+  requested range, so a real `MarketDataService` + the real
+  `app.analysis` pipeline can be exercised end-to-end through the actual
+  HTTP route — proving real composition, not a hand-built shortcut.
+  `FakeTradesProvider` is the equivalent for A3B2's reference-quote
+  provider (`.fetch_latest(...)`), and `MockBinanceTransport` builds a
+  real `httpx.MockTransport`-backed `BinanceReferenceQuoteProvider` for
+  end-to-end tests that must inspect the actual outbound HTTP request.
+
+**Every A3B1/A3B2 `TestClient` test must override `get_quote_service`**
+(directly or via `tests.api.test_analysis._use()`'s own default
+`StubQuoteService(result=None)`) — see `test_no_test_can_reach_the_real_
+binance_base_url` in `test_analysis.py` for the structural guard.
 """
 
 from __future__ import annotations
@@ -20,8 +29,11 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from app.analysis import ReferenceQuote
 from app.market_data.models import Candle
 from app.market_data.symbols import TIMEFRAME_SECONDS
+from app.reference_quotes.errors import ReferenceQuoteError
+from app.reference_quotes.models import QuoteObservation
 
 REFERENCE_TIME = datetime(2024, 6, 1, tzinfo=UTC)
 
@@ -36,6 +48,44 @@ class StubMarketDataService:
         self.calls.append(kwargs)
         if self.error is not None:
             raise self.error
+        return self.result
+
+
+class StubQuoteService:
+    """Stands in for `ReferenceQuoteService` in `AnalysisHttpService`-level
+    tests. Never touches the network. Matches the real service's own
+    never-raises contract: it always simply returns `self.result`
+    (`ReferenceQuote | None`)."""
+
+    def __init__(self, *, result: ReferenceQuote | None = None):
+        self.result = result
+        self.calls: list[dict] = []
+
+    def fetch_reference_quote(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.result
+
+
+class StubQuoteProvider:
+    """A fake `ReferenceQuoteProvider` for `ReferenceQuoteService`-level
+    tests: returns a fixed `QuoteObservation` or raises a fixed
+    `ReferenceQuoteError`, recording every `fetch_latest()` call."""
+
+    def __init__(
+        self,
+        *,
+        result: QuoteObservation | None = None,
+        error: ReferenceQuoteError | None = None,
+    ) -> None:
+        self.result = result
+        self.error = error
+        self.calls: list[str] = []
+
+    def fetch_latest(self, symbol: str) -> QuoteObservation:
+        self.calls.append(symbol)
+        if self.error is not None:
+            raise self.error
+        assert self.result is not None
         return self.result
 
 
@@ -157,3 +207,31 @@ class WavyKlineProvider:
             open_ms += interval_ms
             i += 1
         return rows
+
+
+class FakeTradesProvider:
+    """A fake `ReferenceQuoteProvider` returning a fixed, real-shaped
+    `GET /api/v3/trades` observation for real end-to-end tests through
+    `MarketDataService`/`ReferenceQuoteService` together — proving real
+    composition rather than a hand-built shortcut."""
+
+    def __init__(
+        self,
+        *,
+        price: str = "65432.10000000",
+        as_of: datetime,
+        symbol: str = "BTCUSDT",
+    ) -> None:
+        self.price = price
+        self.as_of = as_of
+        self.symbol = symbol
+        self.calls: list[str] = []
+
+    def fetch_latest(self, symbol: str) -> QuoteObservation:
+        self.calls.append(symbol)
+        return QuoteObservation(
+            symbol=self.symbol,
+            price=Decimal(self.price),
+            source="BINANCE_SPOT_LAST_TRADE",
+            as_of=self.as_of,
+        )

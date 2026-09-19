@@ -1,4 +1,4 @@
-"""Deterministic Decision-Support Analysis HTTP boundary (A3B1).
+"""Deterministic Decision-Support Analysis HTTP boundary (A3B1 + A3B2).
 
 ``GET /api/v1/analysis/{symbol}?timeframe=H1`` composes the accepted A3A
 `build_analysis_snapshot()` over server-owned, authoritative Binance
@@ -8,16 +8,19 @@ price, indicator, technical score, signal strength, Technical Bias, risk
 entry/stop/target, provider, timestamp, or feature/strategy/risk version
 is ever accepted from the request and trusted as fact.
 
-This slice (A3B1) has no live `ReferenceQuote` source yet, so every
-response is built with `reference_quote=None`: `risk_scenario.status` is
-always `UNAVAILABLE_NO_REFERENCE_ENTRY`, and `candle.close` is never
-substituted as a fabricated reference entry. No AI provider is called, no
-chart image is accepted, and no persistence write occurs.
+A3B2 adds a real, server-owned `ReferenceQuote` — a fresh Binance Spot
+last-executed-trade observation (`app.reference_quotes`) — so
+`risk_scenario` can become `AVAILABLE` when one is usable. A missing,
+rate-limited, stale, or invalid quote degrades only `risk_scenario` to
+`UNAVAILABLE_NO_REFERENCE_ENTRY`; it never fails the request, and
+`candle.close` is never substituted as a fabricated reference entry. No
+AI provider is called, no chart image is accepted, and no persistence
+write occurs.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Annotated
 
@@ -25,8 +28,10 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.analysis import AnalysisError
 from app.analysis.models import DecisionSupportAnalysis
+from app.config import settings
 from app.market_data.errors import MarketDataError
 from app.market_data.service import MarketDataService
+from app.reference_quotes import BinanceReferenceQuoteProvider, ReferenceQuoteService
 
 from .analysis_service import AnalysisHttpService, default_clock
 from .market_data import get_service as get_market_data_service
@@ -34,10 +39,12 @@ from .market_data import get_service as get_market_data_service
 router = APIRouter(prefix="/api/v1/analysis", tags=["analysis"])
 
 #: HTTP status for each stable A3A error code (`app.analysis.errors`).
-#: `INVALID_REFERENCE_QUOTE` and
-#: `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` are not reachable in
-#: A3B1 — this route never builds a `ReferenceQuote` and never calls
-#: `AnalysisBuildResult.build_analysis_context()` — but are still mapped
+#: `INVALID_REFERENCE_QUOTE` is not reachable here — `ReferenceQuoteService`
+#: (see `app.reference_quotes`) already validates any `ReferenceQuote` it
+#: builds and returns `None` rather than propagating that error.
+#: `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` is likewise not
+#: reachable — this route never calls
+#: `AnalysisBuildResult.build_analysis_context()`. Both are still mapped
 #: safely rather than left to fall through to the generic 500 handler.
 _ANALYSIS_ERROR_HTTP_STATUS: dict[str, int] = {
     "EMPTY_MARKET_DATA": 503,
@@ -57,14 +64,32 @@ def get_clock() -> Callable[[], datetime]:
     return default_clock
 
 
+def get_quote_service() -> Iterator[ReferenceQuoteService]:
+    """Server-owned reference-quote dependency: constructs a
+    `BinanceReferenceQuoteProvider` against the same configured
+    `settings.binance_base_url` the frozen legacy market-data dependency
+    uses (no second base URL, no API key), and closes its owned `httpx`
+    client after the request — mirroring
+    `app.api.market_data.get_service`'s own lifecycle pattern, without
+    modifying that frozen module. Every A3B1/A3B2 test overrides this
+    dependency; none may reach the real Binance API (see
+    `tests/api/conftest.py`)."""
+    provider = BinanceReferenceQuoteProvider(settings.binance_base_url)
+    try:
+        yield ReferenceQuoteService(provider)
+    finally:
+        provider.close()
+
+
 @router.get("/{symbol}", response_model=DecisionSupportAnalysis)
 def get_analysis(
     symbol: str,
     timeframe: str,
     market_data_service: Annotated[MarketDataService, Depends(get_market_data_service)],
+    quote_service: Annotated[ReferenceQuoteService, Depends(get_quote_service)],
     clock: Annotated[Callable[[], datetime], Depends(get_clock)],
 ) -> DecisionSupportAnalysis:
-    service = AnalysisHttpService(market_data_service, clock=clock)
+    service = AnalysisHttpService(market_data_service, quote_service=quote_service, clock=clock)
     try:
         result = service.build_analysis(symbol=symbol, timeframe=timeframe)
     except MarketDataError as exc:
