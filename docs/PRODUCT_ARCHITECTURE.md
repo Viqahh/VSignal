@@ -183,6 +183,15 @@ are implemented in A0:
 
 ### `GET /api/v1/analysis/{symbol}`
 
+**A3A now implements this endpoint's internal composition** (not the HTTP
+route itself, which remains A3B's responsibility) —
+`services/engine/app/analysis/build_analysis_snapshot()` produces exactly
+the `DecisionSupportAnalysis` shape described below: `market_overview` +
+`technical_analysis` + an optional/statused `risk_scenario` + explicit
+`versions`. See `docs/A3_DECISION_SUPPORT_API.md` for the full contract;
+this section's proposal is confirmed accurate as of A3A's implementation,
+not superseded by it.
+
 Composes Market Overview + Technical Analysis for one symbol/timeframe.
 System Risk Scenario is **optional and statused** (hardened per §4) — it is
 never guaranteed just because the endpoint was called.

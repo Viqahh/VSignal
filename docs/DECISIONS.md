@@ -3503,3 +3503,154 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-19
+
+### D83 — A3A: Decision-Support Analysis Orchestration Core (implementation only, not accepted)
+
+- **Decision:** with A2 fully accepted (D82) and A3 now unlocked, split
+  A3 into **A3A** (provider-neutral/internal decision-support analysis
+  orchestration core) and **A3B** (public FastAPI boundary + AI/
+  chart-review HTTP orchestration), and implement A3A only. A3A composes
+  the already-accepted, unmodified production engines — `app.features.
+  calculate_features()` -> `app.signals.evaluate_signal()` -> optional
+  `app.risk.evaluate_risk()` — into one deterministic
+  `DecisionSupportAnalysis` (`decision-support-analysis-v0.1`), and
+  retains the exact candle/features/signal/risk objects needed to build
+  A1's `AnalysisContext` and A2's `ChartReviewContext` via their own
+  accepted canonical builders. No public FastAPI endpoint; `app/main.py`
+  unchanged; no live Binance/Gemini request; no accepted A1/A2
+  implementation file modified.
+- **Package:** `services/engine/app/analysis/` (`__init__.py`/
+  `errors.py`/`models.py`/`service.py`) — a new, self-contained package;
+  no A3A orchestration logic inside `app/api/`/`app/features/`/
+  `app/signals/`/`app/risk/`/`app/explanations/`/`app/chart_review/`.
+- **Trust boundary:** A3A has no HTTP parser and defines no Pydantic
+  request DTO that would let a client submit price/candles/features/
+  indicator values/technical score/signal strength/risk levels/
+  market-data timestamps/provider metadata/version fields and have them
+  become authoritative. The only trusted inputs are a non-empty ordered
+  sequence of already-trusted, normalized, closed `Candle` objects and an
+  optional trusted `ReferenceQuote` — `symbol`/`timeframe`/the latest
+  closed candle/`market_data_as_of` are all derived from the candles
+  themselves, never supplied as separately-trusted parameters that could
+  disagree with them. The frozen future pattern is `public symbol/
+  timeframe -> server loads authoritative candles -> A3A builds analysis`
+  — never `client resubmits previously-returned analysis JSON -> server
+  trusts it`.
+- **`ReferenceQuote`:** a small frozen dataclass (`symbol`/`price:
+  Decimal`/`source`/`as_of: datetime`), validated at construction —
+  price must be a finite `Decimal` strictly `> 0`; `symbol` must be
+  exactly one of the canonical `SUPPORTED_SYMBOLS` (never
+  case-normalized); `as_of` must be a timezone-aware, exact UTC
+  (`+00:00`) datetime — raising the stable `InvalidReferenceQuoteError`
+  on any violation. No "authoritative" flag exists on the model; no
+  Binance live-quote adapter and no freshness/staleness threshold are
+  implemented here (deferred to A3B / a concrete quote-source review).
+- **Risk scenario:** A3A's own product-level `RiskScenarioStatus` is
+  frozen to exactly `AVAILABLE`/`UNAVAILABLE_NO_REFERENCE_ENTRY` —
+  deliberately coarser than `RiskDecision.direction`. Absent a
+  `ReferenceQuote`, `evaluate_risk()` is never called and `candle.close`/
+  a next-bar open/an image-extracted/user-entered price is never silently
+  substituted as the reference entry (status stays
+  `UNAVAILABLE_NO_REFERENCE_ENTRY`). Given a valid quote, `evaluate_risk()`
+  is called with exactly `quote.price` regardless of whether
+  `signal.direction` is already `NO_TRADE`, and status is `AVAILABLE`
+  even when risk-v0.1's own filters (or a non-directional signal) reduce
+  `decision.direction` to `NO_TRADE` — the risk evaluation itself still
+  ran, and `decision.risk_reasons` carries why. `reference_entry` (the
+  quote price actually considered) is recorded independently of
+  `decision.entry` (the *accepted* plan's entry, `None` on any
+  `NO_TRADE`).
+- **A1/A2 context integration:** `AnalysisBuildResult.
+  build_analysis_context()`/`build_chart_review_context()` call A1's/A2's
+  own accepted `build_analysis_context()`/`build_chart_review_context()`
+  — never a hand-constructed lookalike dictionary — from the exact
+  candle/features/signal identity A3A itself produced.
+  `build_analysis_context()` mirrors A1's own invariant that `risk=None`
+  whenever the Technical Bias is `NO_TRADE` (A1's builder raises
+  `ContextAlignmentError` otherwise, since risk-v0.1's fast path carries
+  no meaningful trade-level data for a non-directional signal) rather
+  than forwarding a `RiskDecision` A1 would reject.
+  `build_chart_review_context()` defaults its `recent_candles` window to
+  A3A's own trusted input candles. No image ever enters A3A.
+- **Naming/versioning:** `TechnicalAnalysis.technical_bias`/
+  `quality_notes` rename, but never recompute,
+  `SignalDecision.direction`/`quality_reasons`; `signal_strength` (the
+  frozen Phase 4 `trend-baseline-v0.1` scoring magnitude) is never
+  labeled `confidence`/`win_probability`/`profit_probability`, and
+  `SignalDecision.confidence` (always `None`) is never surfaced.
+  `DECISION_SUPPORT_ANALYSIS_VERSION = "decision-support-analysis-v0.1"`
+  is A3A's own contract version; `FEATURE_VERSION`/`STRATEGY_VERSION`/
+  `RISK_VERSION` and every A1/A2 contract version are imported from their
+  owning packages, never duplicated as literals — `DecisionSupportAnalysis.
+  versions` makes every one of them explicit.
+- **Error contract:** five stable, sanitized codes —
+  `EMPTY_MARKET_DATA`/`INVALID_MARKET_DATA`/
+  `INSUFFICIENT_FEATURE_HISTORY`/`MISALIGNED_ANALYSIS_INPUT`/
+  `INVALID_REFERENCE_QUOTE` — never a stack trace, a bare `repr()`, a raw
+  third-party error body, or a secret. No HTTP status is assigned inside
+  `app/analysis/errors.py`; that mapping is deferred to A3B.
+- **No AI failure coupling:** A3A never calls Gemini — deterministic
+  analysis has zero runtime dependency on `GEMINI_API_KEY`,
+  `ExplanationProvider`, or `GeminiChartVisionProvider` availability. A
+  structural test guard proves no `google`/`fastapi`/`starlette`/
+  `httpx`/`requests`/`aiohttp`/persistence/`research` import exists
+  anywhere in `app/analysis/`. The deterministic snapshot is fully built
+  and returned before any A1/A2 provider could ever be invoked — a
+  structural guarantee, not merely a convention.
+- **Tests:** `services/engine/tests/analysis/` — 45 tests, fully offline,
+  exercising the **real** `calculate_features`/`evaluate_signal`/
+  `evaluate_risk` engines end-to-end over synthetic candle sequences
+  (never a hand-built `FeatureRow`/`SignalDecision` fixture) — mirroring
+  `tests/features/`/`tests/risk/`'s own "prove real composition"
+  discipline. Covers every item in `reviews/OPTION_A_A3A_REVIEW_
+  CHECKLIST.md`: empty/mixed-symbol/mixed-timeframe/non-closed/
+  non-canonical/gapped candle sequences all rejected through the existing
+  engine contracts; deterministic latest-candle selection;
+  `calculate_features`/`evaluate_signal` proven actually reused
+  (byte-for-byte equal to a direct call); an unready latest `FeatureRow`
+  producing `InsufficientFeatureHistoryError`; `technical_bias`/
+  `technical_score`/`signal_strength`/`quality_notes` proven to mirror
+  `SignalDecision` exactly, with no `confidence`/`probability`-named
+  field anywhere on `TechnicalAnalysis`; the no-quote/valid-quote/
+  mismatched-quote/invalid-quote/risk-filtered-`NO_TRADE`/
+  signal-level-`NO_TRADE` risk-scenario behaviors above; both server-owned
+  contexts proven built from the exact same candle/features/signal object
+  identity; a structural guard against any client-shaped request-DTO-
+  looking class; canonical version-constant equality; and the full
+  boundary guard above. Full engine suite: see report for exact counts.
+  Ruff clean. **No live Binance/Gemini request was made during this
+  implementation task.**
+- **Scope:** `services/engine/app/analysis/` (new),
+  `services/engine/tests/analysis/` (new), plus
+  `docs/A3_DECISION_SUPPORT_API.md` (new),
+  `reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md` (new),
+  `prompts/OPTION_A_A3A_DECISION_SUPPORT_ORCHESTRATION_PROMPT.md` (new),
+  and updates to `CURRENT_PHASE.md`, `docs/ROADMAP.md`,
+  `docs/PRODUCT_ARCHITECTURE.md`, `docs/DECISIONS.md` (this entry),
+  `docs/TESTING_STRATEGY.md`, `README.md`. No change to any accepted
+  A1/A2 implementation file, to `app/market_data/`, `app/features/`,
+  `app/signals/`, `app/risk/`, `app/persistence/`, `app/backtest/`,
+  `services/engine/research/`, `app/api/`, `app/main.py`,
+  `app/config.py`, or `apps/web/` — verified via empty `git diff` against
+  the starting HEAD, `ee45d1ab0692c2fa3671480b3095f24eb921e885`, on each
+  of those paths. No historical guard baseline SHA moved. No public
+  endpoint added; no frontend; no auth; no persistence migration or
+  history; no 2025/2026 access.
+- **Reason:** A2's full acceptance (D82) unblocked A3, exactly as A1's
+  acceptance unblocked A2 and A0's acceptance unblocked A1. Splitting A3
+  into an isolated, fully offline-testable internal orchestration core
+  (A3A) and a separate public HTTP boundary (A3B) mirrors the A1A/A1B and
+  A2A/A2B pattern that worked well previously — the trust-boundary and
+  composition decisions can be reviewed on their own merits before any
+  public endpoint, request-DTO shape, or concrete data-source adapter is
+  designed.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). **A3 = `ACTIVE`. A3A =
+  `REVIEW_PENDING` (implementation + offline tests complete, no live
+  Binance/Gemini request made, awaiting external code review — not
+  marked `DONE` before it). A3B = `LOCKED / NEXT`.** A4–A7 remain
+  `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE / ACCEPTED`;
+  R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C =
+  `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
+  PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-19
