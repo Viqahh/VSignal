@@ -6,14 +6,19 @@ reviewed slices: **A3A — Decision-Support Analysis Orchestration Core**
 `features`/`signals`/`risk` engines plus server-owned A1/A2 context
 building; no HTTP endpoint; **DONE / ACCEPTED**, see D85 for the
 acceptance basis) and **A3B — public FastAPI boundary + AI/chart-review
-HTTP orchestration** (`UNLOCKED / NEXT`, not yet started). **A0 —
-Decision-Support Product Specification (`decision-support-v0.1`) is DONE /
-ACCEPTED**, **A1 — Structured AI Explanation (A1A + A1B) is DONE /
-ACCEPTED** (see D75 for the A1B acceptance basis), and **A2 — Chart Review
-(A2A + A2B) is DONE / ACCEPTED** (see D79 for the A2A acceptance basis and
-D82 for the A2B/A2 acceptance basis — real-image Gemini Vision evidence).
-**A2 is DONE / ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED.
-A3 is ACTIVE. A3A is DONE / ACCEPTED. A3B is UNLOCKED / NEXT.**
+HTTP orchestration** (`ACTIVE`, split into **A3B1** — deterministic
+analysis HTTP boundary, `REVIEW_PENDING`, see D86 — **A3B2** — concrete
+authoritative `ReferenceQuote` integration, `LOCKED / NEXT` — and
+**A3B3** — AI Explanation + Chart Review HTTP orchestration,
+`LOCKED / FUTURE`). **A0 — Decision-Support Product Specification
+(`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 — Structured AI
+Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for the A1B
+acceptance basis), and **A2 — Chart Review (A2A + A2B) is DONE /
+ACCEPTED** (see D79 for the A2A acceptance basis and D82 for the A2B/A2
+acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
+ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is ACTIVE.
+A3A is DONE / ACCEPTED. A3B is ACTIVE. A3B1 is REVIEW_PENDING. A3B2 is
+LOCKED / NEXT. A3B3 is LOCKED / FUTURE.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -50,6 +55,7 @@ Primary prompts:
 - `prompts/OPTION_A_A2A_CHART_REVIEW_CORE_PROMPT.md`
 - `prompts/OPTION_A_A2B_GEMINI_VISION_PROVIDER_PROMPT.md`
 - `prompts/OPTION_A_A3A_DECISION_SUPPORT_ORCHESTRATION_PROMPT.md`
+- `prompts/OPTION_A_A3B1_ANALYSIS_HTTP_BOUNDARY_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
@@ -63,7 +69,8 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/A2B_GEMINI_VISION_PROVIDER.md` +
 `services/engine/app/chart_review/gemini*.py` (A2B, `DONE / ACCEPTED`);
 `docs/A3_DECISION_SUPPORT_API.md` +
-`services/engine/app/analysis/` (A3A, `DONE / ACCEPTED`);
+`services/engine/app/analysis/` (A3A, `DONE / ACCEPTED`) +
+`services/engine/app/api/analysis*.py` (A3B1, `REVIEW_PENDING`);
 decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
@@ -469,12 +476,59 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     isolation, or concurrency/load readiness** — those remain A3B/A4-A7
     responsibilities. See D83/D84/D85 and `docs/A3_DECISION_SUPPORT_API.md`.
   - **A3B — Public FastAPI Boundary + AI/Chart-Review HTTP Orchestration
-    — UNLOCKED / NEXT.** Not yet started. Unlocked by A3A's full
-    acceptance (D85). Will expose A3A's `DecisionSupportAnalysis` (and,
-    per D75/D79, A1/A2's AI layers) through a public HTTP endpoint, map
-    A3A's stable error codes to HTTP responses, and own the concrete
-    `ReferenceQuote`/candle data-source adapters A3A deliberately does
-    not implement.
+    — ACTIVE.** Unlocked by A3A's full acceptance (D85). Split into three
+    slices for implementation discipline:
+    - **A3B1 — Deterministic Analysis HTTP Boundary — REVIEW_PENDING
+      (D86).** `GET /api/v1/analysis/{symbol}?timeframe=...`
+      (`services/engine/app/api/analysis.py`/`analysis_service.py`,
+      registered in `app/main.py`). Only `symbol`/`timeframe` are
+      accepted from the client — no candle/price/indicator/technical
+      score/signal strength/Technical Bias/risk entry/version can be
+      submitted and trusted. `AnalysisHttpService` fetches server-owned,
+      authoritative candles via the existing, reused
+      `app.market_data.service.MarketDataService`/
+      `app.api.market_data.get_service` dependency (no second
+      `BinanceSpotProvider`/`httpx.Client`), using one injectable clock
+      dependency (production default `datetime.now(tz=UTC)`) to compute
+      a `[reference_time - (ANALYSIS_HISTORY_BARS=140 + margin)*interval,
+      reference_time)` acquisition window from
+      `app.market_data.symbols.TIMEFRAME_SECONDS` — then passes whatever
+      closed candles come back straight into the unmodified
+      `app.analysis.build_analysis_snapshot(candles,
+      reference_quote=None)`. No concrete `ReferenceQuote` source exists
+      yet, so every response's `risk_scenario.status` is
+      `UNAVAILABLE_NO_REFERENCE_ENTRY`, with `candle.close` never
+      promoted into `reference_entry`. The response model is the actual
+      `DecisionSupportAnalysis`, never a lookalike dict; `signal_strength`
+      is never renamed to confidence/probability/win_rate. A3A's stable
+      error codes map to sanitized HTTP statuses
+      (`EMPTY_MARKET_DATA`/`INSUFFICIENT_FEATURE_HISTORY` -> 503,
+      `INVALID_MARKET_DATA` -> 502, `MISALIGNED_ANALYSIS_INPUT` -> 500;
+      `INVALID_REFERENCE_QUOTE`/
+      `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` mapped safely
+      though not reachable in this slice), and any unexpected exception
+      returns a generic sanitized `500` — never `repr()`/a traceback/a
+      secret. 36 offline tests
+      (`services/engine/tests/api/test_analysis.py`), every one
+      overriding the market-data and clock dependencies — no live
+      Binance/Gemini request, no AI provider referenced, no persistence
+      write, no auth. No accepted A1/A2/A3A/frozen-engine file modified.
+      **Disclosed side effect:** the required `app/main.py`/`app/api`
+      change trips six pre-existing historical "production code
+      unchanged since my baseline" guards (11 test functions across
+      `baseline_diagnosis`/`ml_dataset`/`ml_economic_target`/`ml_model`/
+      `r2_dataset`/`r2_model`), since those guards list
+      `app/api`/`app/main.py` as frozen legacy production paths against
+      a pre-Option-A baseline SHA — real, correctly-detected production
+      drift, not a risk to any accepted research evidence, and not
+      resolvable without a separate, explicitly authorized change inside
+      `services/engine/research/` (out of scope here). `tests/api`/
+      `tests/analysis` themselves are fully green. See D86 and
+      `docs/A3_DECISION_SUPPORT_API.md`.
+    - **A3B2 — Concrete Authoritative `ReferenceQuote` Integration —
+      LOCKED / NEXT.** Not yet started.
+    - **A3B3 — AI Explanation + Chart Review HTTP Orchestration —
+      LOCKED / FUTURE.** Not yet started.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.

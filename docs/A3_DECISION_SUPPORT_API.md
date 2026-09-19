@@ -1,21 +1,27 @@
 # A3A Decision-Support Analysis Orchestration Core (`decision-support-analysis-v0.1`)
 
 **Status: A3 — ACTIVE. A3A — DONE / ACCEPTED (D85, this document). A3B —
-UNLOCKED / NEXT.** A3A builds the trusted server-side analysis object a
-future A3B will expose through HTTP. No public FastAPI endpoint exists
-yet; `app/main.py` is unchanged. External review accepted A3A after the
-D83 implementation and the D84 external-review hardening pass — see
+ACTIVE. A3B1 — REVIEW_PENDING (D86, see "A3B1 — Deterministic Analysis
+HTTP Boundary" below). A3B2 — LOCKED / NEXT. A3B3 — LOCKED / FUTURE.** A3A
+builds the trusted server-side analysis object; A3B1 now exposes it
+through `GET /api/v1/analysis/{symbol}?timeframe=...` — the first public
+FastAPI endpoint in this slice, still with no live `ReferenceQuote`, no
+AI call, and no persistence. External review accepted A3A after the D83
+implementation and the D84 external-review hardening pass — see
 "External-review hardening (D84)" below and `docs/DECISIONS.md` D85 for
-what this acceptance does and does not prove.
+what that acceptance does and does not prove.
 
 ```text
-A0  = DONE / ACCEPTED
-A1  = DONE / ACCEPTED   (A1A + A1B)
-A2  = DONE / ACCEPTED   (A2A + A2B)
-A3  = ACTIVE
-A3A = DONE / ACCEPTED   (D85, this document)
-A3B = UNLOCKED / NEXT
-A4+ = LOCKED / FUTURE
+A0   = DONE / ACCEPTED
+A1   = DONE / ACCEPTED   (A1A + A1B)
+A2   = DONE / ACCEPTED   (A2A + A2B)
+A3   = ACTIVE
+A3A  = DONE / ACCEPTED   (D85, this document)
+A3B  = ACTIVE
+A3B1 = REVIEW_PENDING    (D86, this document)
+A3B2 = LOCKED / NEXT
+A3B3 = LOCKED / FUTURE
+A4+  = LOCKED / FUTURE
 ```
 
 ## Purpose
@@ -418,13 +424,171 @@ signal object identity; a structural guard against any client-shaped
 request-DTO-looking class; canonical version-constant equality; and the
 full boundary guard above. No live Binance/Gemini request anywhere.
 
+## A3B1 — Deterministic Analysis HTTP Boundary (D86)
+
+A3B split into three slices for implementation discipline: **A3B1**
+(this section — the deterministic analysis HTTP boundary), **A3B2**
+(concrete authoritative `ReferenceQuote` integration, `LOCKED / NEXT`),
+and **A3B3** (AI Explanation + Chart Review HTTP orchestration,
+`LOCKED / FUTURE`).
+
+### Endpoint
+
+```text
+GET /api/v1/analysis/{symbol}?timeframe=H1
+```
+
+Implemented in `services/engine/app/api/analysis.py` (route) and
+`services/engine/app/api/analysis_service.py` (`AnalysisHttpService`),
+registered in `app/main.py` alongside the existing market-data router.
+Only `symbol` (path) and `timeframe` (query) are accepted — no
+`candles`/current price/indicator/technical score/signal strength/
+Technical Bias/risk entry/stop/targets/provider/timestamp/version can be
+submitted by a client and trusted; there is no separate `style`
+parameter (the accepted engines' own timeframe -> style mapping remains
+authoritative). The response model is the actual accepted A3A
+`DecisionSupportAnalysis` (via FastAPI's `response_model=`), never a
+hand-constructed lookalike dictionary — every field from
+`docs/PRODUCT_ARCHITECTURE.md` §7's proposed shape is retained
+(`contract_version`, `market_overview`, `technical_analysis`,
+`risk_scenario`, `versions`), and `signal_strength` is never renamed to
+`confidence`/`probability`/`win_rate`/`win_probability`.
+
+### Server-owned market-data acquisition
+
+The route never touches `app.features`/`app.signals`/`app.risk` or
+Binance directly. `AnalysisHttpService`:
+
+1. validates `timeframe` (`app.market_data.symbols.validate_timeframe`,
+   reused, not duplicated) to resolve the canonical interval duration
+   from `TIMEFRAME_SECONDS`;
+2. computes `reference_time` from one injectable clock dependency
+   (`get_clock`, production default `datetime.now(tz=UTC)` via
+   `default_clock()`; tests inject a fixed UTC datetime);
+3. requests a `[reference_time - (ANALYSIS_HISTORY_BARS +
+   margin)*interval, reference_time)` window from the existing
+   `app.market_data.service.MarketDataService` (reused via the existing
+   `app.api.market_data.get_service` dependency — no second
+   `BinanceSpotProvider`/`httpx.Client` per layer);
+4. passes whatever closed candles `MarketDataService` returns straight to
+   `app.analysis.build_analysis_snapshot(candles, reference_quote=None)`.
+
+`ANALYSIS_HISTORY_BARS = 140` is a frozen A3B1 *operational* constant —
+intentionally above `features-v0.1`'s EMA100-bound warm-up requirement,
+never a feature-engine contract value. `MarketDataService` remains solely
+responsible for normalization, canonical symbol/timeframe handling,
+parsing, gap validation, and closed-candle filtering — A3B1 never
+constructs or mutates a `Candle`. The same `reference_time` value drives
+the requested range, `MarketDataService`'s own `reference_time` parameter,
+and its closed-candle filtering — never three independently-drifting wall
+clocks.
+
+### Risk behavior (A3B2 not yet implemented)
+
+A3B1 has no concrete, authoritative live quote source, so every request
+calls `build_analysis_snapshot(candles, reference_quote=None)` — per the
+accepted A3A contract, this always yields:
+
+```text
+risk_scenario.status = UNAVAILABLE_NO_REFERENCE_ENTRY
+analysis_price        = latest closed candle.close
+reference_entry        = null
+entry_source           = null
+entry_as_of            = null
+decision               = null
+```
+
+`candle.close` is never promoted into `reference_entry`; no
+in-progress/next candle, AI provider, or user-submitted price is ever
+used as a substitute reference entry. A3B2 will implement the concrete
+`ReferenceQuote` source after a separate review.
+
+### Error contract
+
+Public errors keep the existing stable shape,
+`{"detail": {"code": ..., "message": ...}}` — never a stack trace,
+`repr(exception)`, raw Binance body, raw `httpx` error, secret/env value,
+or filesystem path. `app.market_data.errors.MarketDataError` subclasses
+map via their own existing `exc.http_status`/`exc.code` (reused
+verbatim). A3A's `AnalysisError` codes are mapped explicitly:
+
+```text
+EMPTY_MARKET_DATA                              -> 503
+INSUFFICIENT_FEATURE_HISTORY                   -> 503
+INVALID_MARKET_DATA                            -> 502
+MISALIGNED_ANALYSIS_INPUT                      -> 500
+INVALID_REFERENCE_QUOTE                        -> 500 (not reachable — A3B1
+                                                   never builds a ReferenceQuote)
+EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE -> 500 (not reachable — A3B1
+                                                   never calls
+                                                   build_analysis_context())
+```
+
+Any other unexpected exception returns a generic sanitized `500`
+(`{"code": "INTERNAL_ERROR", "message": "an unexpected internal error
+occurred"}`) — never the exception's own message, type name, or a
+traceback. A Binance acquisition failure returns the sanitized
+`MarketDataError`-derived HTTP failure — never a fabricated
+stale/synthetic analysis, a Gemini fallback, or a second-exchange
+fallback.
+
+### No AI, no persistence, no auth
+
+A3B1 makes no runtime reference to `ExplanationService`,
+`GeminiExplanationProvider`, `ChartReviewService`, or
+`GeminiChartVisionProvider` — no `GEMINI_API_KEY` dependency, no chart
+image accepted, no AI status field anywhere in the response. No
+analysis-history write, DB migration, user/session/JWT/API-key/tenant-ID
+concept — those remain A3B3/A5/A7 responsibilities.
+
+### Offline test strategy
+
+`services/engine/tests/api/` — 36 tests, fully offline. Every test
+overrides the `MarketDataService` dependency (a `StubMarketDataService`
+recording exact `get_candles()` kwargs, or a real `MarketDataService`
+wired to a fake `WavyKlineProvider` returning real-shaped kline rows) and
+the injectable clock dependency — none makes a real network call. Covers:
+the full response shape across supported symbol/timeframe combinations;
+an unsupported symbol/timeframe each rejected with the correct sanitized
+code; extra client-supplied query params proven ignored, never
+influencing the response; `MarketDataService` (never the feature engine)
+proven to be the only thing called from request data; the fixed injected
+clock proven to determine the exact acquisition window
+(`reference_time`/`start`/`end`, matching `ANALYSIS_HISTORY_BARS` plus
+margin exactly); a currently-forming extra candle proven filtered out
+before reaching A3A; response `symbol`/`timeframe` proven to originate
+from the server-owned candles' own canonical fields, not a raw path-param
+echo; `build_analysis_snapshot()` proven actually used (byte-for-byte
+equal to a direct call on the same candles); `technical_bias`/versions/
+latest-candle-used all proven; `signal_strength` proven present under
+its own name only, no `confidence`/`probability`/`win_rate`/
+`win_probability` field anywhere; `reference_quote=None` behavior proven
+(`UNAVAILABLE_NO_REFERENCE_ENTRY`, `reference_entry is None` while
+`analysis_price` holds `candle.close`); every error-mapping case above
+exercised, including a secret-bearing unexpected exception proven never
+to leak into the generic 500; the existing market-data route and
+`/health` proven unaffected by the new router; structural guards proving
+no `google`/`research`/`app.persistence`/`app.explanations`/
+`app.chart_review` import and no `ExplanationService`/
+`GeminiExplanationProvider`/`ChartReviewService`/
+`GeminiChartVisionProvider` reference anywhere in the two new modules;
+and a structural proof that the market-data dependency is reused
+(`app.api.analysis.get_market_data_service is app.api.market_data.
+get_service`), never duplicated. No live Binance/Gemini request anywhere
+in the suite.
+
+A3B1 remains `REVIEW_PENDING` — see `docs/DECISIONS.md` D86 and
+`reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md`.
+
 ## Scope discipline
 
-No public FastAPI route; `app/main.py` unchanged; no frontend; no auth; no
-persistence migration or history; no live Binance/Gemini request; no
-change to any accepted A1/A2 implementation file or to
-`app/market_data/`, `app/features/`, `app/signals/`, `app/risk/`,
-`app/persistence/`, `app/backtest/`, `services/engine/research/`,
-`app/api/`, `app/main.py`, `app/config.py`, or `apps/web/`. A3A is now
-`DONE / ACCEPTED` (D85) — see
-`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md` for the accepted checklist.
+No public FastAPI route beyond `GET /api/v1/analysis/{symbol}` (A3B1); no
+frontend; no auth; no persistence migration or history; no live
+Binance/Gemini request; no change to any accepted A1/A2/A3A
+implementation file or to `app/market_data/`, `app/features/`,
+`app/signals/`, `app/risk/`, `app/persistence/`, `app/backtest/`,
+`services/engine/research/`, `app/config.py`, or `apps/web/`. A3A is
+`DONE / ACCEPTED` (D85); A3B1 is `REVIEW_PENDING` (D86) — see
+`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md` and
+`reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md` for the respective
+checklists.

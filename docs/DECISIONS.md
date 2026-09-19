@@ -3915,3 +3915,217 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-19
+
+### D86 — A3B1: Deterministic Decision-Support Analysis HTTP Boundary (implementation only, not accepted)
+
+- **Decision:** with A3A fully accepted (D85) and A3 now including an
+  active A3B, split A3B into **A3B1** (deterministic analysis HTTP
+  boundary), **A3B2** (concrete authoritative `ReferenceQuote`
+  integration), and **A3B3** (AI Explanation + Chart Review HTTP
+  orchestration), and implement A3B1 only. A3B1 exposes the accepted A3A
+  `DecisionSupportAnalysis` through `GET /api/v1/analysis/{symbol}
+  ?timeframe=...` — the first public FastAPI endpoint built on top of A3.
+  No live `ReferenceQuote` source, no AI call, no persistence write, no
+  auth layer, and no client-trusted authoritative input.
+- **Endpoint:** `services/engine/app/api/analysis.py` (thin FastAPI
+  route) + `services/engine/app/api/analysis_service.py`
+  (`AnalysisHttpService`, no FastAPI import), registered in
+  `services/engine/app/main.py` alongside the existing market-data
+  router (`app.include_router(analysis_router)`; app version bumped
+  `0.2.0` -> `0.3.0`). Only `symbol` (path) and `timeframe` (query) are
+  accepted — no candle/current-price/indicator/technical-score/
+  signal-strength/Technical-Bias/risk-entry/stop/target/provider/
+  timestamp/feature-strategy-risk-version can be submitted by a client
+  and trusted; there is deliberately no separate `style` parameter (the
+  accepted engines' own timeframe -> style mapping remains
+  authoritative). `response_model=DecisionSupportAnalysis` — the actual
+  accepted A3A model is returned directly, never a hand-constructed
+  lookalike response dictionary; `signal_strength` is never renamed to
+  `confidence`/`probability`/`win_rate`/`win_probability`, and no new
+  predictive-confidence field is added anywhere in the response.
+- **Server-owned market-data acquisition:** `AnalysisHttpService` never
+  touches Binance or `app.features`/`app.signals`/`app.risk` directly. It
+  reuses the existing, accepted `app.market_data.service.
+  MarketDataService` via the existing `app.api.market_data.get_service`
+  dependency (imported directly, not reimplemented — no second
+  `BinanceSpotProvider`/`httpx.Client` is constructed per layer), and
+  computes its acquisition window from one injectable clock dependency
+  (`get_clock`; production default `datetime.now(tz=UTC)` via
+  `default_clock()`, tests inject a fixed UTC datetime). The window is
+  `[reference_time - (ANALYSIS_HISTORY_BARS + margin) * interval_seconds,
+  reference_time)`, with `interval_seconds` read from the canonical,
+  reused `app.market_data.symbols.TIMEFRAME_SECONDS` (never a duplicated
+  literal). `ANALYSIS_HISTORY_BARS = 140` is a frozen A3B1 *operational*
+  constant, intentionally above `features-v0.1`'s EMA100-bound warm-up
+  requirement — not a feature-engine contract value. The same
+  `reference_time` also becomes `MarketDataService`'s own
+  `reference_time` parameter, so closed-candle filtering is driven by
+  the identical clock value used to compute the request range.
+  `MarketDataService` remains solely responsible for normalization,
+  canonical symbol/timeframe handling, parsing, gap validation, and
+  closed-candle filtering — A3B1 never constructs or mutates a `Candle`
+  itself, and only candles `MarketDataService` itself returns (already
+  filtered to closed) ever reach `build_analysis_snapshot()`.
+- **A3A reuse:** `app.analysis.build_analysis_snapshot()` is the only
+  entry point into A3A; `reference_quote=None` is passed on every A3B1
+  request, since no concrete authoritative live quote source exists yet.
+  Per the accepted A3A contract, this always yields
+  `risk_scenario.status = UNAVAILABLE_NO_REFERENCE_ENTRY`,
+  `reference_entry = null`, `entry_source = null`, `entry_as_of = null`,
+  `decision = null`, while `analysis_price` still holds the latest closed
+  candle's `.close` — `candle.close` is never promoted into
+  `reference_entry`, and no in-progress/next candle, AI provider, or
+  user-submitted price is ever substituted. `app/analysis/` (and every
+  other accepted A1/A2/engine package) is byte-for-byte unchanged.
+- **Error contract:** public error responses keep the existing stable
+  shape, `{"detail": {"code": ..., "message": ...}}` — never a stack
+  trace, `repr(exception)`, raw Binance body, raw `httpx` error,
+  secret/env value, or filesystem path.
+  `app.market_data.errors.MarketDataError` subclasses map via their own
+  existing `exc.http_status`/`exc.code` (reused verbatim, not
+  reimplemented). A3A's `AnalysisError` codes are mapped explicitly:
+  `EMPTY_MARKET_DATA`/`INSUFFICIENT_FEATURE_HISTORY` -> `503`,
+  `INVALID_MARKET_DATA` -> `502`, `MISALIGNED_ANALYSIS_INPUT` -> `500`,
+  and `INVALID_REFERENCE_QUOTE`/
+  `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` -> `500` (mapped
+  safely though not reachable in this slice — A3B1 never builds a
+  `ReferenceQuote` and never calls
+  `AnalysisBuildResult.build_analysis_context()`). Any other unexpected
+  exception returns a generic sanitized `500`
+  (`{"code": "INTERNAL_ERROR", ...}`) — never the exception's own
+  message, type name, or a traceback. A Binance acquisition failure
+  returns the sanitized `MarketDataError`-derived HTTP failure — never a
+  fabricated stale/synthetic analysis, a Gemini fallback, or a
+  second-exchange fallback.
+- **No AI, no persistence, no auth:** no runtime reference to
+  `ExplanationService`/`GeminiExplanationProvider`/`ChartReviewService`/
+  `GeminiChartVisionProvider` anywhere in the two new modules; no
+  `GEMINI_API_KEY` dependency; no chart image accepted; no AI status
+  field anywhere in the response; no analysis-history write, DB
+  migration, user/session/JWT/API-key/tenant-ID concept introduced.
+- **Resource lifecycle:** the existing `get_service` generator
+  dependency (`BinanceSpotProvider` construction +
+  `finally: provider.close()`) is imported and reused directly as the
+  analysis route's own market-data dependency — proven via a structural
+  test that `app.api.analysis.get_market_data_service is
+  app.api.market_data.get_service` — rather than duplicated.
+- **Verification:** `services/engine/tests/api/test_analysis.py` (new,
+  36 tests), fully offline — every test overrides the `MarketDataService`
+  dependency (a `StubMarketDataService` recording exact `get_candles()`
+  kwargs, or a real `MarketDataService` wired to a fake
+  `WavyKlineProvider` returning real-shaped kline rows) and the
+  injectable clock dependency; none makes a real network call. Covers
+  the full response shape across supported symbol/timeframe
+  combinations; an unsupported symbol/timeframe each rejected with the
+  correct sanitized code; extra client-supplied query params proven
+  ignored; `MarketDataService` proven to be the only thing called from
+  request data; the fixed injected clock proven to determine the exact
+  acquisition window; a currently-forming extra candle proven filtered
+  out before reaching A3A; response `symbol`/`timeframe` proven to
+  originate from the server-owned candles' own canonical fields;
+  `build_analysis_snapshot()` proven actually used (byte-for-byte equal
+  to a direct call); versions/latest-candle/technical-bias all proven;
+  `signal_strength` proven present under its own name only; the
+  `reference_quote=None` risk behavior proven; every error-mapping case
+  exercised, including a secret-bearing unexpected exception proven
+  never to leak into the generic 500; the existing market-data route and
+  `/health` proven unaffected; structural guards proving no
+  `google`/`research`/`app.persistence`/`app.explanations`/
+  `app.chart_review` import and no AI-service-class reference anywhere in
+  the two new modules. Ruff clean. **A necessary, disclosed side effect:**
+  modifying `services/engine/app/main.py`/adding
+  `services/engine/app/api/analysis.py`/`analysis_service.py` — required
+  by this task to register the new endpoint — trips six pre-existing
+  historical "production code unchanged since my baseline" guards
+  (`tests/baseline_diagnosis/test_no_production_change.py`,
+  `tests/ml_dataset/test_no_production_change.py`,
+  `tests/ml_economic_target/test_verify.py`,
+  `tests/ml_model/test_verify.py`, `tests/r2_dataset/test_leakage.py` +
+  `test_build_integration.py`, `tests/r2_model/test_verify.py` — 11 test
+  functions total), because `services/engine/app/api` and
+  `services/engine/app/main.py` are both listed in every one of those
+  six guards' own `_FROZEN_LEGACY_PRODUCTION_PATHS` (defined inside
+  `services/engine/research/*/leakage.py`/`verify.py`, each diffed
+  against its own historical pre-Option-A baseline SHA). This is the
+  guard mechanism working exactly as designed — it correctly detects
+  that production code changed since those baselines — not a bug in
+  A3B1 and not a leakage risk to the frozen research evidence itself
+  (every accepted research *result*/dataset/model artifact is untouched;
+  only the "has production drifted" check trips). Per this task's own
+  scope rules, `services/engine/research/` was **not modified** to
+  adapt these guards' path lists (unlike D69's prior, narrower
+  adaptation for a new sibling package) — that would itself touch
+  accepted, externally-reviewed leakage-check code and requires a
+  separate, explicitly authorized decision, mirroring D69's own
+  precedent. Full engine suite: **1622 passed, 11 failed (all six
+  historical guards above, root-caused as described), 89 skipped.**
+  `tests/api` and `tests/analysis` (this task's own focus) are both
+  fully green. **No live Binance/Gemini request was made during this
+  implementation task's committed test/production code** (one manual,
+  unmocked, ad-hoc sanity check during development did reach live
+  Binance before the
+  offline test suite was written — flagged transparently here and in the
+  task report; no committed test or production code path makes a live
+  call, and no other live call occurred).
+- **Scope:** `services/engine/app/api/analysis.py`/
+  `analysis_service.py` (new), `services/engine/app/main.py` (modified
+  — router registration + version bump only),
+  `services/engine/tests/api/` (new: `__init__.py`/`conftest.py`/
+  `test_analysis.py`), plus `docs/A3_DECISION_SUPPORT_API.md`,
+  `reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md` (new),
+  `prompts/OPTION_A_A3B1_ANALYSIS_HTTP_BOUNDARY_PROMPT.md` (new), and
+  updates to `CURRENT_PHASE.md`, `docs/ROADMAP.md`, `docs/DECISIONS.md`
+  (this entry), `docs/TESTING_STRATEGY.md`, `README.md`. No change to
+  any accepted A3A/A1/A2/frozen-engine implementation file, to
+  `app/market_data/`, `app/features/`, `app/signals/`, `app/risk/`,
+  `app/explanations/`, `app/chart_review/`, `app/persistence/`,
+  `app/backtest/`, `services/engine/research/`, `app/config.py`, or
+  `apps/web/` — verified via empty `git diff` against the starting HEAD,
+  `d8bb5a1f1ce2110d327e62d232bebc396fceb809`, on each of those paths. No
+  historical guard baseline SHA moved, and `services/engine/research/`
+  itself is untouched — but `app/api`/`app/main.py` being frozen legacy
+  production paths inside six pre-existing historical guards means this
+  task's required `app/main.py`/`app/api` change is now flagged by those
+  guards as production drift since their own pre-Option-A baseline SHAs
+  (see "Verification" above) — a known, disclosed, follow-up item, not a
+  defect in this task's own scope discipline. No persistence migration
+  or history; no user authentication; no 2025/2026 access.
+- **Reason:** A3A's full acceptance (D85) unblocked A3B, exactly as A2's
+  acceptance unblocked A3 and A0's acceptance unblocked A1. Splitting
+  A3B into an isolated, fully offline-testable deterministic HTTP
+  boundary (A3B1), a separate concrete-quote integration (A3B2), and a
+  separate AI/chart-review HTTP orchestration slice (A3B3) mirrors the
+  A1A/A1B, A2A/A2B, and A3A-internal-then-HTTP pattern that worked well
+  previously — the public trust boundary and error contract can be
+  reviewed on their own merits before any live quote source or AI-facing
+  endpoint is designed.
+- **Follow-up required (not resolved by this task):** the six historical
+  "production unchanged since my baseline" guards
+  (`baseline_diagnosis`/`ml_dataset`/`ml_economic_target`/`ml_model`/
+  `r2_dataset`/`r2_model`) now correctly report drift in
+  `app/api`/`app/main.py` since their respective pre-Option-A baseline
+  SHAs, because A3B1 legitimately added a new endpoint there. This does
+  **not** put any accepted research *evidence*/dataset/model artifact at
+  risk — those all remain untouched and separately verified — it is only
+  the drift-detection check itself now (correctly) firing. Resolving the
+  11 failing test functions requires a deliberate, explicitly authorized
+  follow-up decision to adapt each guard's `_FROZEN_LEGACY_PRODUCTION_
+  PATHS`/baseline SHA (inside `services/engine/research/*/leakage.py`/
+  `verify.py`), mirroring D69's prior narrower adaptation — out of scope
+  for this task, which was explicitly forbidden from modifying
+  `services/engine/research/`.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). A3A = `DONE / ACCEPTED`. **A3 =
+  `ACTIVE`. A3B = `ACTIVE`. A3B1 = `REVIEW_PENDING`** (implementation +
+  offline tests complete — `tests/api`/`tests/analysis` fully green; 11
+  pre-existing historical-guard test functions now fail as a disclosed,
+  expected side effect described above; no live Binance/Gemini request
+  in any committed test/production path; awaiting external code review —
+  not marked `DONE` before it, and not before the historical-guard
+  follow-up is separately resolved). **A3B2 = `LOCKED / NEXT`. A3B3 =
+  `LOCKED / FUTURE`.** A4–A7 remain `LOCKED / FUTURE`. Research status
+  unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-19
