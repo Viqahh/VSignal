@@ -1,10 +1,11 @@
 # A2A Chart Review Core (`chart-review-v0.1`)
 
-**Status: A2A — DONE / ACCEPTED (D79).** A2A implements the provider-neutral
-Chart Review domain/reconciliation core. A concrete vision provider now
-exists behind this unchanged core as **A2B** (`REVIEW_PENDING`) — see
-`docs/A2B_GEMINI_VISION_PROVIDER.md`. No public HTTP endpoint, no
-frontend, no auth — those belong to A3/A4.
+**Status: A2A — DONE / ACCEPTED (D79). A2 (A2A + A2B) — DONE / ACCEPTED
+(D82).** A2A implements the provider-neutral Chart Review domain/
+reconciliation core. A concrete vision provider exists behind this
+unchanged core as **A2B** (`DONE / ACCEPTED`, D82 — accepted on real-image
+Gemini Vision evidence) — see `docs/A2B_GEMINI_VISION_PROVIDER.md`. No
+public HTTP endpoint, no frontend, no auth — those belong to A3/A4.
 **Two external-review hardening passes applied** — round 1 (image-byte
 provider boundary, timestamp validation, sanitized failure details, frozen
 version enforcement, screenshot-annotation claims scope) and round 2
@@ -18,10 +19,11 @@ and `docs/DECISIONS.md` for all three decision entries.
 ```text
 A0  = DONE / ACCEPTED
 A1  = DONE / ACCEPTED   (A1A + A1B)
-A2  = ACTIVE
+A2  = DONE / ACCEPTED   (A2A + A2B; D82)
 A2A = DONE / ACCEPTED   (this document; D79)
-A2B = REVIEW_PENDING    (docs/A2B_GEMINI_VISION_PROVIDER.md)
-A3+ = LOCKED / FUTURE
+A2B = DONE / ACCEPTED   (docs/A2B_GEMINI_VISION_PROVIDER.md; D82)
+A3  = UNLOCKED / NEXT
+A4+ = LOCKED / FUTURE
 ```
 
 ## Product contract
@@ -684,20 +686,32 @@ reconciliation, and safe failure behavior. It does NOT prove:**
 - **public upload security** — no upload endpoint exists yet;
 - **multi-user isolation** — no auth/per-user boundary exists yet.
 
-These remain A2B (concrete provider + real vision-latency evidence) and
+These remained A2B (concrete provider + real vision-latency evidence) and
 A3/A7 (public orchestration, upload security, auth, SLOs, monitoring,
-fallback, load testing) responsibilities — see "A2A limitations" below.
+fallback, load testing) responsibilities as of A2A's own acceptance
+(D79) — see "A2A limitations" below. **A2B has since been accepted (D82,
+2026-09-19)** on real-image Gemini Vision evidence; see
+`docs/A2B_GEMINI_VISION_PROVIDER.md` and `docs/DECISIONS.md` D82 for what
+that acceptance does and does not prove. Public upload security,
+authentication, per-user isolation, provider SLOs, and load/quota testing
+remain A3/A7.
 
 ## A2A limitations (deferred to A2B/A3/A7)
 
-1. **A2B now exists** (`REVIEW_PENDING`; see
+*(as of A2A's own acceptance, D79 — see the note above for A2B's
+subsequent D82 acceptance)*
+
+1. **A2B now exists** (`REVIEW_PENDING` at the time of A2A's acceptance,
+   later `DONE / ACCEPTED` per D82; see
    `docs/A2B_GEMINI_VISION_PROVIDER.md`) as a real Gemini multimodal
    adapter, offline-implemented and offline-tested only — no live Gemini
-   request has been made yet, and real vision-latency evidence must be
-   collected (via a separately authorized live smoke) before any revision
-   to `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`. **A2A's own acceptance (D79) does
-   not evaluate Gemini Vision output quality in any way, and A2B's
-   implementation does not change that — A2B is not yet accepted either.**
+   request had been made yet, and real vision-latency evidence needed to
+   be collected (via a separately authorized live smoke) before any
+   revision to `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`. **A2A's own acceptance
+   (D79) does not evaluate Gemini Vision output quality in any way** — that
+   evidence was later collected and evaluated separately under A2B's own
+   acceptance (D82), which did not require or trigger any revision to
+   `MAX_ATTEMPTS`/`TIMEOUT_SECONDS`.
 2. No public upload endpoint, authentication, authorization, per-user
    isolation, upload rate limiting, or public error redaction — all A3.
 3. `ChartReviewResult`/`failure_detail` is internal diagnostic
@@ -711,7 +725,10 @@ fallback, load testing) responsibilities — see "A2A limitations" below.
 
 ## Scope discipline
 
-No public FastAPI route; no A2B (concrete provider) started; no frontend;
+*(as of A2A's own acceptance, D79 — A2B, including its concrete provider,
+has since been implemented and accepted per D82)*
+
+No public FastAPI route; no frontend;
 no DB migration; no user auth; no change to
 `services/engine/app/explanations|market_data|features|signals|risk|
 persistence|backtest|api/`, `app/main.py`, `app/config.py`,

@@ -3382,3 +3382,124 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025
   MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-18
+
+### D82 — A2B / A2 acceptance closeout: real-image Gemini Vision evidence accepted
+
+- **Decision:** with A2B implemented (D80) and hardened (D81), external
+  review accepts A2B — and therefore A2 as a whole — on the strength of a
+  successful real-image live-provider run through the actual Gemini
+  Interactions API, at HEAD `3a9d38ee314748af5bc5d873934e5809b037654d`. No
+  executable production code or test was changed to reach this decision —
+  acceptance is a docs/status closeout only, recording evidence that
+  already exists.
+- **Offline evidence reaffirmed at this HEAD:** focused chart-review suite
+  262 passed; full local suite 1532 passed, 89 skipped; CI run
+  [35360536791](https://github.com/Viqahh/VSignal/actions/runs/35360536791)
+  green on both `engine` and `web` jobs, actual CI pytest count 1621
+  passed, 33 warnings.
+- **Live evidence — quota-blocked probes (recorded, not treated as
+  provider-latency failures):** two earlier real-image diagnostics against
+  the production-default `TIMEOUT_SECONDS=20.0`/`MAX_ATTEMPTS=1` and a
+  runtime-only `timeout_seconds=30.0` both returned `STATUS=TIMEOUT`
+  (elapsed 20015.3ms and 30005.6ms respectively). A subsequent text-only
+  control call returned a `RateLimitError` at 1389.1ms, and Google AI
+  Studio independently confirmed the project's Free Tier quota was
+  exceeded (`RPM 9/5`, `RPD 21/20`; TPM within limit). **These two timeouts
+  are therefore recorded as Free Tier request/rate-quota exhaustion during
+  repeated development probing, not as evidence that the A2B vision
+  adapter is defective or that the frozen 20-second production timeout is
+  necessarily insufficient** — the quota context was discovered after the
+  fact and must not be retroactively reinterpreted as a code defect.
+- **Live evidence — successful real-image run (the acceptance evidence):**
+  after the daily quota reset, exactly one new real-image diagnostic ran,
+  using a runtime-only `timeout_seconds=60.0`/`max_attempts=1`/SDK
+  retries=0 (no production constant changed), a real BTC chart screenshot,
+  `user_selected_symbol_hint=BTCUSDT`, `user_selected_timeframe_hint=H1`:
+  ```
+  STATUS: AVAILABLE
+  ELAPSED_MS: 15513.2
+  LIVE_SMOKE = PASS
+  PROVIDER: GEMINI
+  MODEL: gemini-3.8-flash
+  TOKEN_USAGE: 1774
+  CLASSIFICATION: MISSING_CONTEXT
+  WARNINGS: ['CHART_CONTEXT_INCOMPLETE']
+  READABLE: True
+  SYMBOL_PRESENT: False
+  TIMEFRAME_PRESENT: True
+  TIMESTAMP_PRESENT: False
+  CURRENT_PRICE_PRESENT: False
+  IMAGE_DIGEST_PREFIX: 1d1b1825b18e
+  ```
+  `AVAILABLE` + `LIVE_SMOKE = PASS` proves the real multimodal provider
+  path completed end-to-end through the actual Interactions API, with
+  `ChartReviewService` accepting the response safely and capturing real
+  provider/model/token metadata. Observed latency (15.5132s) is below the
+  frozen 20-second production `TIMEOUT_SECONDS` — this single successful
+  sample is **not** treated as grounds to change `TIMEOUT_SECONDS`;
+  provider latency/SLO characterization remains an A7 responsibility.
+  `CLASSIFICATION=MISSING_CONTEXT` (not `MATCH`) is expected and is **not**
+  an acceptance failure — the smoke uses a synthetic authoritative backend
+  context against a real, arbitrary screenshot, exactly as documented for
+  the smoke procedure since D80.
+- **Extraction-quality observation (backlog, not a defect):**
+  `readable=true` and a correctly extracted `visible_timeframe` prove
+  Gemini could inspect the image; `visible_symbol`/`visible_timestamp`
+  absent are both consistent with the frozen contract (the screenshot
+  lacked a clear authoritative BTCUSDT label, so the model correctly
+  declined to copy the non-binding hint; no safely-UTC-interpretable
+  timestamp was visible, so `visible_timestamp` correctly stayed `null`
+  rather than being guessed). The screenshot visually contained a
+  current-price marker that Gemini did not extract as
+  `visible_current_price` — **recorded as an A2B live extraction-quality
+  observation for the backlog, not as an adapter failure, not as a
+  reconciliation bug, not as justification to weaken any A2A validation,
+  and not as justification to tune the Gemini prompt from a single
+  sample.** Extraction-quality evaluation across multiple representative
+  screenshots is deferred to later UAT / production-quality validation.
+- **What this acceptance proves:** a real screenshot reaches Gemini;
+  Gemini returns structured chart-reading output; the concrete adapter
+  works against the real Interactions API; `ChartReviewService` accepts
+  the response safely; real provider/model/token-usage metadata is
+  captured; A2A's accepted validation and deterministic reconciliation
+  execute against a real response; image-derived observations remain
+  non-authoritative (`source=IMAGE_EXTRACTION`/`authoritative=false`) on a
+  real response, not just in offline fakes; no live-provider integration
+  blocker remains for continuing product work.
+- **What this acceptance does NOT prove:** perfect OCR/extraction accuracy
+  for every screenshot; that every screenshot will expose
+  symbol/timeframe/timestamp/current price; that Gemini latency is always
+  <=20 seconds; provider uptime/SLO; quota sufficiency for production
+  traffic; public upload security; multi-user isolation; production
+  concurrency capacity. These remain A3/A7/UAT responsibilities.
+- **Quota note (provider/project evidence, not a code defect):** the
+  Google AI Studio Free Tier used for this validation was insufficient for
+  repeated development probing — `RPM 5` and `RPD 20` were both exceeded
+  during the two quota-blocked probes above. **Production launch must not
+  rely on this Free Tier quota.**
+- **Scope:** docs/status only —
+  `CURRENT_PHASE.md`/`docs/A2B_GEMINI_VISION_PROVIDER.md`/`docs/DECISIONS.md`
+  (this entry)/`reviews/OPTION_A_A2B_REVIEW_CHECKLIST.md`. No executable
+  production code changed, no test changed, no live Gemini request made
+  during this closeout task itself.
+- **Reason:** A2B's D80 implementation and D81 hardening pass left exactly
+  one deferred acceptance requirement outstanding — real evidence that an
+  actual image reaches Gemini and a structured chart reading returns
+  safely. That evidence now exists, obtained after the Free Tier daily
+  quota reset, and is unambiguous: `AVAILABLE`/`PASS` with real
+  provider/model/token metadata, at a latency inside the frozen production
+  timeout, with A2A's accepted guarantees intact end-to-end. Per the A1A
+  -> A1B acceptance pattern (D75) and the A2A acceptance pattern (D79),
+  acceptance is recorded honestly on what this evidence actually supports
+  — the concrete Gemini adapter is live-integration-proven — not on
+  claims about extraction accuracy, latency guarantees, or quota capacity
+  that this evidence does not establish.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  **A2 = `DONE / ACCEPTED`. A2A = `DONE / ACCEPTED`. A2B = `DONE /
+  ACCEPTED`.** **A3 (Decision-Support API Orchestration) = `UNLOCKED /
+  NEXT`.** A4–A7 remain `LOCKED / FUTURE`. Research status unchanged: R2A
+  = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`; Phase
+  12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-19

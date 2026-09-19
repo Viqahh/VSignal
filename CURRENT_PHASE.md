@@ -1,15 +1,18 @@
 # Current Phase
 
-**A2B — Gemini Chart Vision Provider Adapter: REVIEW_PENDING** (concrete
-`ChartVisionProvider` for Google Gemini `gemini-3.8-flash` via
-`google-genai==2.23.0`'s Interactions API, integrated behind the accepted,
-unchanged A2A provider-neutral core; no live Gemini call made yet, no
-public upload endpoint). **A0 — Decision-Support Product Specification
+**A3 — Decision-Support API Orchestration: UNLOCKED / NEXT** (A2 is now
+fully accepted — see below — and A3 is the next slice: expose deterministic
+analysis independently of AI availability, gracefully represent AI
+explanation as temporarily unavailable rather than blocking on it, never
+expose raw internal `failure_detail`/error surfaces to a public caller; not
+yet started). **A0 — Decision-Support Product Specification
 (`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 — Structured AI
 Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for the A1B
-acceptance basis), and **A2A — Provider-Neutral Chart Review Core is
-DONE / ACCEPTED** (see D79 for the acceptance basis). **A2 is ACTIVE. A2A
-is DONE / ACCEPTED. A2B is REVIEW_PENDING.**
+acceptance basis), and **A2 — Chart Review (A2A + A2B) is DONE /
+ACCEPTED** (see D79 for the A2A acceptance basis and D82 for the A2B/A2
+acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
+ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is UNLOCKED /
+NEXT.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -56,7 +59,7 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/A2_CHART_REVIEW.md` +
 `services/engine/app/chart_review/` (A2A, `DONE / ACCEPTED`);
 `docs/A2B_GEMINI_VISION_PROVIDER.md` +
-`services/engine/app/chart_review/gemini*.py` (A2B, `REVIEW_PENDING`);
+`services/engine/app/chart_review/gemini*.py` (A2B, `DONE / ACCEPTED`);
 decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
@@ -233,12 +236,15 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     `failure_detail`) remains the gated manual live-smoke procedure. No
     public endpoint; no frontend; no DB migration; no auth. See
     `docs/A1B_GEMINI_PROVIDER.md`.
-- **A2 — AI Chart Review / Vision (was Phase 10) — ACTIVE.** Reopens the
-  old deferred Chart Vision phase under the accepted "AI Chart Review"
-  positioning (never "AI Prediction"/"AI Confidence"/"Guaranteed Signal").
-  Split into two reviewed slices: **A2A** (provider-neutral Chart Review
-  domain + deterministic reconciliation core) and **A2B** (concrete Gemini
-  multimodal adapter + real vision smoke, `REVIEW_PENDING`).
+- **A2 — AI Chart Review / Vision (was Phase 10) — DONE / ACCEPTED (D82).**
+  Reopens the old deferred Chart Vision phase under the accepted "AI Chart
+  Review" positioning (never "AI Prediction"/"AI Confidence"/"Guaranteed
+  Signal"). Split into two reviewed slices, both now accepted: **A2A**
+  (provider-neutral Chart Review domain + deterministic reconciliation
+  core, `DONE / ACCEPTED`, D79) and **A2B** (concrete Gemini multimodal
+  adapter + real vision smoke, `DONE / ACCEPTED`, D82 — accepted on
+  successful real-image Gemini Vision evidence obtained after the D80
+  implementation and D81 external-review hardening pass).
   - **A2A — Provider-Neutral Chart Review Core — DONE / ACCEPTED (D79).**
     `services/engine/app/chart_review/`: server-owned `ChartReviewContext`
     (never client-authored) built only from trusted `app.market_data`/
@@ -311,7 +317,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     extraction accuracy, real-provider latency/reliability, public upload
     security, or multi-user isolation** — those remain A2B/A3/A7
     responsibilities. See `docs/A2_CHART_REVIEW.md`.
-  - **A2B — Gemini Chart Vision Provider Adapter — REVIEW_PENDING.**
+  - **A2B — Gemini Chart Vision Provider Adapter — DONE / ACCEPTED
+    (D82).**
     `services/engine/app/chart_review/gemini.py`/`gemini_config.py`/
     `gemini_prompt.py`: concrete `ChartVisionProvider` for Google Gemini
     (`gemini-3.8-flash`/`google-genai==2.23.0`'s Interactions API,
@@ -347,21 +354,47 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     against a mock transport — no key, no network call in CI. A gated
     `scripts/smoke_gemini_chart_review.py` (prepared only — sanitized,
     never prints API key/raw image/base64/raw SDK exception/full
-    response) was **not executed** in this or any prior task; the first
-    real invocation is a separately authorized step after external code
-    review. It now wraps the real provider in a diagnostic-only
-    `_TokenUsageCapturingProvider` (script-local, no A2A change) so the
-    smoke can print the real `TOKEN_USAGE` instead of a placeholder, and
-    its synthetic candle duration now follows the selected M15/H1/H4
-    timeframe instead of always assuming H1. No public endpoint; no
-    frontend; no DB migration; no auth. See
+    response) was not executed during D80/D81. It wraps the real provider
+    in a diagnostic-only `_TokenUsageCapturingProvider` (script-local, no
+    A2A change) so the smoke can print the real `TOKEN_USAGE` instead of a
+    placeholder, and its synthetic candle duration follows the selected
+    M15/H1/H4 timeframe instead of always assuming H1. No public endpoint;
+    no frontend; no DB migration; no auth.
+    **Accepted (D82) on real-image Gemini Vision evidence:** after the
+    D80 implementation and D81 hardening pass, external review accepted
+    A2B following one successful real-image run through the actual
+    Interactions API — a runtime-only `timeout_seconds=60.0`/
+    `max_attempts=1`/SDK-retries=0 diagnostic (no production constant
+    changed) against a real BTC chart screenshot returned `STATUS:
+    AVAILABLE`/`LIVE_SMOKE = PASS`/`PROVIDER: GEMINI`/`MODEL:
+    gemini-3.8-flash`/`TOKEN_USAGE: 1774` at `15513.2ms` — below the
+    frozen 20-second production `TIMEOUT_SECONDS`, which was **not**
+    changed on the strength of this one sample.
+    `CLASSIFICATION: MISSING_CONTEXT` is expected, not a failure, since
+    the smoke's authoritative backend context is synthetic. Two earlier
+    real-image probes (against `timeout_seconds=20.0` and `30.0`) had
+    returned `STATUS: TIMEOUT`, but a subsequent text-only control
+    returned a `RateLimitError` and Google AI Studio independently showed
+    the project's Free Tier quota (`RPM 5`/`RPD 20`) was exceeded — those
+    two timeouts are recorded as quota exhaustion during repeated
+    development probing, **not** as vision-adapter defects or as grounds
+    to raise the production timeout; **production launch must not rely on
+    this Free Tier quota.** The successful run's extraction returned
+    `READABLE: True` and a correct `visible_timeframe`, with
+    `visible_symbol`/`visible_timestamp`/`visible_current_price` all
+    absent — each consistent with the frozen non-guessing contract (no
+    clear authoritative symbol label, no safely-UTC timestamp visible) or
+    recorded as an A2B extraction-quality backlog item (a visible
+    current-price marker was not extracted) rather than an adapter defect
+    — not tuned from this single sample; multi-screenshot
+    extraction-quality evaluation is deferred to UAT. See D82 and
     `docs/A2B_GEMINI_VISION_PROVIDER.md`.
-- A3 (Decision-Support API Orchestration) — **LOCKED / FUTURE**. Per D75,
+- **A3 (Decision-Support API Orchestration) — UNLOCKED / NEXT.** Per D75,
   A3 must: expose deterministic analysis independently of AI availability;
   gracefully represent AI explanation as temporarily unavailable rather
   than blocking on it; never expose raw internal `failure_detail`/
-  `ProviderError` text to public clients. Not implemented by this
-  closeout.
+  `ProviderError` text to public clients. Unlocked by A2's full acceptance
+  (D82); not yet implemented.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
