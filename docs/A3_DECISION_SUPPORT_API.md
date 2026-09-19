@@ -1,17 +1,20 @@
 # A3A Decision-Support Analysis Orchestration Core (`decision-support-analysis-v0.1`)
 
-**Status: A3 — ACTIVE. A3A — REVIEW_PENDING (this document). A3B —
-LOCKED / NEXT.** A3A builds the trusted server-side analysis object a
+**Status: A3 — ACTIVE. A3A — DONE / ACCEPTED (D85, this document). A3B —
+UNLOCKED / NEXT.** A3A builds the trusted server-side analysis object a
 future A3B will expose through HTTP. No public FastAPI endpoint exists
-yet; `app/main.py` is unchanged.
+yet; `app/main.py` is unchanged. External review accepted A3A after the
+D83 implementation and the D84 external-review hardening pass — see
+"External-review hardening (D84)" below and `docs/DECISIONS.md` D85 for
+what this acceptance does and does not prove.
 
 ```text
 A0  = DONE / ACCEPTED
 A1  = DONE / ACCEPTED   (A1A + A1B)
 A2  = DONE / ACCEPTED   (A2A + A2B)
 A3  = ACTIVE
-A3A = REVIEW_PENDING    (this document)
-A3B = LOCKED / NEXT
+A3A = DONE / ACCEPTED   (D85, this document)
+A3B = UNLOCKED / NEXT
 A4+ = LOCKED / FUTURE
 ```
 
@@ -313,9 +316,11 @@ adding any HTTP route, or making any live provider call:
    `asyncpg`/`psycopg`/`psycopg2`/`research`/etc.) were already correct
    and are unchanged.
 
-A3A remains `REVIEW_PENDING` after this hardening pass — see
-`docs/DECISIONS.md` D84 and
-`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`.
+A3A remained `REVIEW_PENDING` immediately after this hardening pass (D84)
+— see `docs/DECISIONS.md` D84 and
+`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`. **A3A has since been accepted
+(D85, 2026-09-19)**; see `docs/DECISIONS.md` D85 for what that acceptance
+does and does not prove.
 
 ## Versioning
 
@@ -420,6 +425,6 @@ persistence migration or history; no live Binance/Gemini request; no
 change to any accepted A1/A2 implementation file or to
 `app/market_data/`, `app/features/`, `app/signals/`, `app/risk/`,
 `app/persistence/`, `app/backtest/`, `services/engine/research/`,
-`app/api/`, `app/main.py`, `app/config.py`, or `apps/web/`. A3A is **not**
-marked accepted by this document — see
-`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`.
+`app/api/`, `app/main.py`, `app/config.py`, or `apps/web/`. A3A is now
+`DONE / ACCEPTED` (D85) — see
+`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md` for the accepted checklist.

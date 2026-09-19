@@ -4,16 +4,16 @@
 reviewed slices: **A3A — Decision-Support Analysis Orchestration Core**
 (provider-neutral/internal composition of the already-accepted
 `features`/`signals`/`risk` engines plus server-owned A1/A2 context
-building; no HTTP endpoint; `REVIEW_PENDING`) and **A3B — public FastAPI
-boundary + AI/chart-review HTTP orchestration** (`LOCKED / NEXT`, not yet
-started). **A0 — Decision-Support Product Specification
-(`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 — Structured AI
-Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for the A1B
-acceptance basis), and **A2 — Chart Review (A2A + A2B) is DONE /
-ACCEPTED** (see D79 for the A2A acceptance basis and D82 for the A2B/A2
-acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
-ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is ACTIVE. A3A
-is REVIEW_PENDING. A3B is LOCKED / NEXT.**
+building; no HTTP endpoint; **DONE / ACCEPTED**, see D85 for the
+acceptance basis) and **A3B — public FastAPI boundary + AI/chart-review
+HTTP orchestration** (`UNLOCKED / NEXT`, not yet started). **A0 —
+Decision-Support Product Specification (`decision-support-v0.1`) is DONE /
+ACCEPTED**, **A1 — Structured AI Explanation (A1A + A1B) is DONE /
+ACCEPTED** (see D75 for the A1B acceptance basis), and **A2 — Chart Review
+(A2A + A2B) is DONE / ACCEPTED** (see D79 for the A2A acceptance basis and
+D82 for the A2B/A2 acceptance basis — real-image Gemini Vision evidence).
+**A2 is DONE / ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED.
+A3 is ACTIVE. A3A is DONE / ACCEPTED. A3B is UNLOCKED / NEXT.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -63,7 +63,7 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/A2B_GEMINI_VISION_PROVIDER.md` +
 `services/engine/app/chart_review/gemini*.py` (A2B, `DONE / ACCEPTED`);
 `docs/A3_DECISION_SUPPORT_API.md` +
-`services/engine/app/analysis/` (A3A, `REVIEW_PENDING`);
+`services/engine/app/analysis/` (A3A, `DONE / ACCEPTED`);
 decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
@@ -399,8 +399,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   than blocking on it; never expose raw internal `failure_detail`/
   `ProviderError` text to public clients. Unlocked by A2's full acceptance
   (D82). Split into two reviewed slices:
-  - **A3A — Decision-Support Analysis Orchestration Core — REVIEW_PENDING
-    (D83).** `services/engine/app/analysis/`: `build_analysis_snapshot()`
+  - **A3A — Decision-Support Analysis Orchestration Core — DONE /
+    ACCEPTED (D85).** `services/engine/app/analysis/`: `build_analysis_snapshot()`
     composes the unmodified `app.features.calculate_features()` ->
     `app.signals.evaluate_signal()` -> optional `app.risk.evaluate_risk()`
     pipeline into one deterministic `DecisionSupportAnalysis`
@@ -453,13 +453,28 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     end-to-end over synthetic candle sequences — no live Binance/Gemini
     request, no `GEMINI_API_KEY` dependency, no FastAPI/`google-genai`/
     `app.persistence` import anywhere in the package (structurally
-    guarded). See D83/D84 and `docs/A3_DECISION_SUPPORT_API.md`.
+    guarded). **Accepted (D85)** after the D83 implementation and D84
+    hardening — proves one deterministic decision-support analysis
+    composition reusing (never duplicating) the accepted feature/signal/
+    risk engines, a Technical Bias that stays deterministic rather than a
+    predictive confidence, a risk scenario that never silently invents a
+    reference entry, server-owned A1/A2 contexts buildable from trusted
+    analysis state, exact-UTC enforcement before snapshot creation, zero
+    Gemini dependency, no client-authored authoritative fact, and no
+    public route or persistence dependency in this slice. **This
+    acceptance does not prove public HTTP security, public upload
+    security, auth/session behavior, rate limiting, live quote freshness
+    policy, HTTP error mapping, Gemini graceful-degradation behavior at
+    the public API boundary, production deployment, HTTPS, multi-user
+    isolation, or concurrency/load readiness** — those remain A3B/A4-A7
+    responsibilities. See D83/D84/D85 and `docs/A3_DECISION_SUPPORT_API.md`.
   - **A3B — Public FastAPI Boundary + AI/Chart-Review HTTP Orchestration
-    — LOCKED / NEXT.** Not yet started. Will expose A3A's
-    `DecisionSupportAnalysis` (and, per D75/D79, A1/A2's AI layers)
-    through a public HTTP endpoint, map A3A's stable error codes to HTTP
-    responses, and own the concrete `ReferenceQuote`/candle data-source
-    adapters A3A deliberately does not implement.
+    — UNLOCKED / NEXT.** Not yet started. Unlocked by A3A's full
+    acceptance (D85). Will expose A3A's `DecisionSupportAnalysis` (and,
+    per D75/D79, A1/A2's AI layers) through a public HTTP endpoint, map
+    A3A's stable error codes to HTTP responses, and own the concrete
+    `ReferenceQuote`/candle data-source adapters A3A deliberately does
+    not implement.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.

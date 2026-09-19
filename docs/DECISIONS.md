@@ -3799,3 +3799,119 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
   PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-19
+
+### D85 — A3A acceptance closeout: Decision-Support Analysis Orchestration Core accepted; A3B unlocked
+
+- **Decision:** external review accepts A3A — `services/engine/app/
+  analysis/`, contract version `decision-support-analysis-v0.1` — after
+  the D83 implementation commit
+  (`c47a1e001a5fab238b7e71ed89b3f0dd534e73ff`) and the D84 external-review
+  hardening commit (`8f1e2f0e08c708cdab698ef1f48c0d97bdaf4a7b`). This is a
+  docs/status closeout only — no executable production code or test was
+  changed to reach this decision.
+- **Accepted contract:** A3A composes the accepted engines
+  (`calculate_features()` -> `evaluate_signal()` -> optional
+  `evaluate_risk()` using only a trusted `ReferenceQuote`) into one
+  deterministic `DecisionSupportAnalysis`. A3A performs no network
+  access, exposes no HTTP, trusts no client-authored authoritative fact,
+  calls no Gemini/AI provider, accesses no persistence, imports no
+  research, and modifies no A1/A2/frozen engine.
+- **Accepted trust boundary:** A3A receives trusted internal `Candle`
+  objects only; no client-shaped authoritative request DTO exists;
+  symbol/timeframe/the latest candle are derived from the trusted candle
+  sequence itself; `ReferenceQuote` is trusted/server-owned; no quote
+  means `UNAVAILABLE_NO_REFERENCE_ENTRY` with `candle.close` never
+  silently substituted as the reference entry; the valid quote price is
+  the only entry ever passed to `evaluate_risk()`; `analysis_price` and
+  `reference_entry` remain separate fields; quote provenance
+  (`entry_source`/`entry_as_of`) is retained verbatim.
+- **Accepted A1/A2 context integration:** A1's `AnalysisContext` and A2's
+  `ChartReviewContext` are both built through their own canonical
+  accepted builders, from the exact same authoritative
+  candle/features/signal objects A3A itself used. A2's recent-candle
+  window can never be replaced with caller-supplied `Candle` objects
+  (D84, Finding 2); `max_recent_bars` can only shrink the snapshot's own
+  trusted window.
+- **Accepted D84 external-review hardening**, all four findings:
+  1. **Mechanical UTC enforcement.** Every trusted candle's
+     `open_time`/`close_time`/`fetched_at` is required to satisfy
+     `utcoffset() == timedelta(0)` before a snapshot builds; a
+     naive/non-zero-offset timestamp fails with `INVALID_MARKET_DATA`.
+     This closes the prior gap where A3A could build a snapshot that
+     A1's/A2's own context builders would later reject on timestamp
+     validity.
+  2. **Non-overridable recent-candle window.** The raw `recent_candles`
+     override was removed from `AnalysisBuildResult.
+     build_chart_review_context()`; only `max_recent_bars: int | None`
+     may control window size, and the resulting window is always derived
+     from the snapshot's own trusted `recent_candles`.
+  3. **`EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` compatibility
+     guard, accepted with its reachability caveat recorded accurately.**
+     A3A refuses to construct a misleading A1 context when the Technical
+     Bias is directional, A3A's own risk status is `AVAILABLE`,
+     `evaluate_risk()` ran, and `RiskDecision.entry` is `None` — the
+     deterministic `DecisionSupportAnalysis` itself remains valid
+     regardless; a future A3B must degrade AI Explanation only, for this
+     compatibility condition specifically. **Recorded accurately, not as
+     a currently observed production state:** under the current,
+     accepted `risk-v0.1` implementation this guard is defense-in-depth
+     only — for an originally directional candidate, both
+     `ATR_TOO_SMALL` and `STOP_TOO_WIDE` preserve `entry=entry_price`;
+     `entry=None` occurs only on the upstream `NO_TRADE` path, which A1
+     already maps to `NOT_APPLICABLE` before this guard is ever reached.
+  4. **Structural `app.persistence` guard fixed.** The guard now checks
+     complete dotted module paths and carries a self-test proving it
+     catches `import app.persistence`, `from app.persistence import
+     ...`, and `from app.persistence.foo import ...` — the collapsed-root
+     check it replaced could never have caught any of these.
+- **Test/CI evidence:** A3A initial focused tests 45 passed; after D84
+  hardening, 65 passed; full local suite after hardening 1597 passed, 89
+  skipped; ruff clean. CI run
+  [35432695955](https://github.com/Viqahh/VSignal/actions/runs/35432695955)
+  at exact head SHA `8f1e2f0e08c708cdab698ef1f48c0d97bdaf4a7b` — `engine`
+  and `web` jobs both `success`; actual CI pytest count 1686 passed, 33
+  warnings. No live Binance/Gemini request occurred in either the A3A
+  implementation or its hardening pass.
+- **What this acceptance proves:** the server has one deterministic
+  decision-support analysis composition; existing feature/signal/risk
+  engines are reused rather than duplicated; Technical Bias remains
+  deterministic, not predictive confidence; the risk scenario never
+  silently invents a reference entry; server-owned A1/A2 contexts can be
+  built from trusted analysis state; exact UTC requirements are enforced
+  before snapshot creation; deterministic analysis has no Gemini
+  dependency; no client can directly author authoritative analysis facts
+  through A3A; no public route or persistence dependency exists in this
+  slice.
+- **What this acceptance does NOT prove:** public HTTP security; public
+  upload security; auth/session behavior; rate limiting; live quote
+  freshness policy; HTTP error mapping; Gemini graceful-degradation
+  behavior at the public API boundary; production deployment; HTTPS;
+  multi-user isolation; concurrency/load readiness. Those remain
+  A3B/A4-A7 responsibilities.
+- **Scope:** docs/status only —
+  `CURRENT_PHASE.md`/`docs/A3_DECISION_SUPPORT_API.md`/`docs/ROADMAP.md`/
+  `docs/DECISIONS.md` (this entry)/
+  `reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`/`README.md`. No executable
+  production code changed, no test changed, no live Binance/Gemini
+  request made during this closeout task itself. No frontend,
+  persistence schema, auth, or research change.
+- **Reason:** A3A's D83 implementation and D84 hardening pass left
+  exactly the deferred acceptance requirement outstanding — external
+  confirmation that the trust boundary, the A1/A2 context integration,
+  and the four external-review findings all hold as specified. That
+  review is now complete and the evidence is unambiguous. Per the A1A ->
+  A1B (D75), A2A (D79), and A2B (D82) acceptance patterns, acceptance is
+  recorded honestly on what this evidence actually supports — a
+  provider-neutral, network-free, trust-boundary-correct orchestration
+  core — not on claims about public HTTP security, auth, or load
+  readiness that this evidence does not establish and that belong to
+  A3B/A4-A7.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). **A3 = `ACTIVE`. A3A = `DONE /
+  ACCEPTED`. A3B = `UNLOCKED / NEXT`.** A4 = `LOCKED / FUTURE`. A5 =
+  `LOCKED / FUTURE`. A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-19
