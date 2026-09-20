@@ -116,7 +116,7 @@ def _parse_price(raw: object) -> Decimal:
     except InvalidOperation as exc:
         raise ReferenceQuoteInvalid("Binance trade price is not a valid decimal") from exc
     if not price.is_finite() or price <= 0:
-        raise ReferenceQuoteInvalid(f"Binance trade price must be finite and > 0, got {raw!r}")
+        raise ReferenceQuoteInvalid("Binance trade price must be finite and > 0")
     return price
 
 
@@ -128,8 +128,8 @@ def _parse_trade_time(raw: object) -> datetime:
             "Binance trade time is missing or not an integer millisecond epoch"
         )
     if raw < _MIN_TRADE_TIME_MS or raw > _MAX_TRADE_TIME_MS:
-        raise ReferenceQuoteInvalid(f"Binance trade time is out of range: {raw!r}")
+        raise ReferenceQuoteInvalid("Binance trade time is out of supported range")
     try:
         return datetime.fromtimestamp(raw / 1000, tz=UTC)
     except (OverflowError, OSError, ValueError) as exc:
-        raise ReferenceQuoteInvalid(f"Binance trade time is out of range: {raw!r}") from exc
+        raise ReferenceQuoteInvalid("Binance trade time is out of supported range") from exc

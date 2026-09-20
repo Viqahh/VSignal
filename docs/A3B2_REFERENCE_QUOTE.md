@@ -1,7 +1,8 @@
 # A3B2 — Concrete Authoritative ReferenceQuote Integration
 
 Status: **implementation complete, REVIEW_PENDING** (not yet accepted).
-See `docs/DECISIONS.md` D89 and
+See `docs/DECISIONS.md` D89 (initial implementation) and D90
+(external-review symbol-integrity and sanitization hardening), and
 `reviews/OPTION_A_A3B2_REVIEW_CHECKLIST.md`.
 
 ## Purpose
@@ -61,7 +62,18 @@ Strict parsing of the expected Binance shape (`[{"price": "...", "time":
 epoch (a `bool` is explicitly rejected even though `bool` is a Python
 `int` subclass). Never depends on `qty`/`quoteQty`/`isBuyerMaker`/
 `isBestMatch`. Raw response bodies and exception internals never appear
-in a raised error's message.
+in a raised error's message. **Hardened after external review (D90):**
+per-field validation errors (invalid price, invalid/out-of-range time)
+previously interpolated the raw malformed field value into the error
+message (`f"...got {raw!r}"`); every such message is now a fixed
+diagnostic string (`"Binance trade price must be finite and > 0"`,
+`"Binance trade time is out of supported range"`) that never echoes the
+raw provider-controlled field value, a raw response body, `repr()` of
+any provider content, or an arbitrary provider exception message — only
+non-sensitive metadata (HTTP status code, the stable error code, the
+provider name) is retained. Proven via dedicated secret-marker tests
+covering an invalid price, an invalid/malformed time value, and a very
+large malformed time value.
 
 HTTP mapping inside the provider: timeout/connection failure ->
 `ReferenceQuoteUnavailable`; HTTP `429`/`418` -> `ReferenceQuoteRateLimited`;
@@ -134,6 +146,42 @@ A quote-provider failure never bypasses candle validation, and an
 invalid symbol/timeframe is rejected before any quote or candle network
 call.
 
+## Symbol-integrity boundary (external-review hardening, D90)
+
+`AnalysisHttpService.build_analysis()`'s own `validate_symbol()` call
+prevents an *invalid* symbol from ever reaching the quote service. It
+does not, by itself, prevent a *provider-neutral* quote source from
+returning an observation for a different, individually-valid supported
+symbol (e.g. requested `BTCUSDT`, provider reports `ETHUSDT`) — both are
+supported symbols, so the original implementation's
+`build_reference_quote(observation.symbol, ...)` call would happily
+accept the wrong one, and A3A's own symbol-alignment guard would then
+correctly reject the resulting mismatched `ReferenceQuote` with
+`MISALIGNED_ANALYSIS_INPUT` — turning a quote-provider integrity fault
+into a full HTTP `500`, in violation of A3B2's core contract that a
+quote failure must degrade *only* Risk Scenario.
+
+`ReferenceQuoteService` now owns this provider-neutral symbol-integrity
+boundary directly, defense-in-depth alongside (never replacing)
+`AnalysisHttpService`'s own pre-network `validate_symbol()` call:
+
+1. `fetch_reference_quote()` canonicalizes the requested `symbol` via
+   the existing, reused `app.market_data.symbols.validate_symbol()`
+   **before** the provider is ever called — an unsupported symbol
+   causes zero provider calls.
+2. The provider is called with the canonical symbol.
+3. The returned `observation.symbol` must exactly equal the canonical
+   requested symbol. A mismatch is never silently normalized or
+   accepted — it raises the internal `ReferenceQuoteInvalid` and is
+   treated exactly like any other provider fault: caught by the
+   service's existing never-raises contract and degraded to `None`.
+
+A mismatched observation therefore never reaches
+`build_reference_quote()`/A3A at all, so it can never produce
+`MISALIGNED_ANALYSIS_INPUT` at the HTTP boundary. The accepted A3A
+symbol-alignment check itself is unchanged and still guards the (now
+unreachable through this path) case directly.
+
 ## FastAPI dependency
 
 `app/api/analysis.py` adds `get_quote_service()` — a generator dependency
@@ -173,13 +221,23 @@ this task.
 
 ## Test coverage
 
-- `tests/reference_quotes/` (59 tests, fully offline): request shape,
+- `tests/reference_quotes/` (68 tests, fully offline — 59 from the
+  initial implementation + 9 from D90 hardening): request shape,
   Decimal precision, UTC timestamp conversion, every HTTP/payload error
   mapping (§13 of the implementation prompt), freshness boundary
   semantics (§14), and service-level graceful degradation including an
-  unexpected raw provider exception.
-- `tests/api/test_analysis.py` (48 tests total — 36 pre-existing A3B1
-  tests unchanged + 12 new): valid fresh quote -> `AVAILABLE` with exact
+  unexpected raw provider exception. D90 additions: a requested symbol
+  is canonicalized (lower-case/whitespace) before the provider is
+  called; an unsupported symbol causes zero provider calls; an
+  observation whose symbol matches the canonical requested symbol is
+  accepted; an observation for a different, individually-supported
+  symbol degrades to `None`; the provider is proven to receive the
+  canonical symbol exactly; and four secret-marker tests (invalid
+  price, invalid/malformed time, a very large malformed time value, an
+  out-of-range time value) prove no raw provider-controlled field value
+  ever appears in a raised error's message.
+- `tests/api/test_analysis.py` (49 tests total — 48 pre-existing +
+  1 new): valid fresh quote -> `AVAILABLE` with exact
   `reference_entry`/`entry_source`/`entry_as_of`, separate from
   `analysis_price`; real end-to-end composition through
   `MarketDataService` + `ReferenceQuoteService` together; quote
@@ -188,7 +246,14 @@ this task.
   client-submitted spoof params (`current_price`, `reference_entry`,
   `quote_price`, `entry_source`) proven never to reach or affect the
   trusted quote; no quote failure ever substitutes `candle.close` for
-  `reference_entry`; the structural no-live-Binance guard.
+  `reference_entry`; the structural no-live-Binance guard. D90 addition:
+  `test_wrong_symbol_quote_observation_never_reaches_a3a_misalignment`
+  — a real `MarketDataService` (BTC candles) plus a real
+  `ReferenceQuoteService` wired to a provider that wrongly reports an
+  `ETHUSDT` observation still returns HTTP `200` with an unchanged
+  `technical_analysis` and `risk_scenario.status =
+  UNAVAILABLE_NO_REFERENCE_ENTRY` — never `MISALIGNED_ANALYSIS_INPUT` or
+  a generic `500`.
 
 ## Scope discipline
 

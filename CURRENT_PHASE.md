@@ -9,7 +9,8 @@ acceptance basis) and **A3B — public FastAPI boundary + AI/chart-review
 HTTP orchestration** (`ACTIVE`, split into **A3B1** — deterministic
 analysis HTTP boundary, **DONE / ACCEPTED**, see D88 for the acceptance
 basis — **A3B2** — concrete authoritative `ReferenceQuote` integration,
-implementation complete, **REVIEW_PENDING** (see D89) — and **A3B3** —
+implementation complete, **REVIEW_PENDING** (see D89, hardened per D90)
+— and **A3B3** —
 AI Explanation + Chart Review HTTP orchestration, `LOCKED / NEXT`).
 **A0 — Decision-Support Product
 Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 —
@@ -579,7 +580,32 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       URL; concrete provider tests use `httpx.MockTransport`
       exclusively. No live Binance/Gemini request during
       implementation or testing. See D89 and
-      `docs/A3B2_REFERENCE_QUOTE.md`.
+      `docs/A3B2_REFERENCE_QUOTE.md`. **External-review hardening
+      (D90):** external review found the provider-neutral
+      `observation.symbol` was trusted without being mechanically
+      checked against the requested canonical symbol — a
+      provider-neutral quote source that (accidentally or maliciously)
+      returned an observation for a different, individually supported
+      symbol would previously reach A3A and trip its own
+      `MISALIGNED_ANALYSIS_INPUT` guard, turning a quote-provider fault
+      into a full HTTP `500` rather than degrading only Risk Scenario.
+      Fixed: `ReferenceQuoteService.fetch_reference_quote()` now
+      canonicalizes the requested symbol via the reused
+      `validate_symbol()` *before* calling the provider (so an
+      unsupported symbol causes zero provider calls) and requires
+      `observation.symbol` to exactly equal that canonical symbol,
+      degrading a mismatch to `None` exactly like any other provider
+      fault — never reaching A3A. Also fixed: two provider-layer error
+      messages (`_parse_price`/`_parse_trade_time` in
+      `app/reference_quotes/binance.py`) previously echoed the raw
+      malformed field value; both are now fixed, sanitized diagnostic
+      strings. 68 offline `tests/reference_quotes/` tests (was 59, +9)
+      and 49 `tests/api/test_analysis.py` tests (was 48, +1, including
+      an HTTP-level invariant proving a wrong-symbol quote still yields
+      HTTP `200` with `risk_scenario.status =
+      UNAVAILABLE_NO_REFERENCE_ENTRY`, never `MISALIGNED_ANALYSIS_INPUT`
+      or `500`). No executable change to `app/api/analysis.py`/
+      `analysis_service.py` was needed. A3B2 remains `REVIEW_PENDING`.
     - **A3B3 — AI Explanation + Chart Review HTTP Orchestration —
       LOCKED / NEXT.** Not yet started. Unlocked once A3B2 is accepted.
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.

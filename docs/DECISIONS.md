@@ -4638,3 +4638,124 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-19
+
+### D90 — A3B2 external-review symbol-integrity and sanitization hardening
+
+- **Decision:** external review of the D89 A3B2 implementation
+  (`0a3aedeeab51d5e913a12b40f7e35a5ae8885db8`) found two issues, both
+  fixed in this task. A3B2 remains `REVIEW_PENDING` — this is a
+  hardening pass, not an acceptance. A3B3 was not started.
+- **Finding 1 (P1) — provider observation symbol not aligned with the
+  requested canonical symbol:** the original `ReferenceQuoteService.
+  fetch_reference_quote()` called `provider.fetch_latest(symbol)` and
+  then trusted `observation.symbol` verbatim when constructing the
+  accepted A3A `ReferenceQuote`. A provider-neutral implementation could
+  (accidentally or maliciously) return an observation for a different,
+  individually valid supported symbol — e.g. requested `BTCUSDT`,
+  observation `ETHUSDT` — which `build_reference_quote()` would accept
+  on its own terms (both are individually valid), and A3A's own
+  symbol-alignment guard would then correctly raise
+  `MISALIGNED_ANALYSIS_INPUT` once BTC candles and an ETH
+  `ReferenceQuote` reached `build_analysis_snapshot()` together. At the
+  HTTP boundary that turns a quote-provider integrity fault into a full
+  analysis failure (HTTP `500`), violating A3B2's core contract that a
+  quote failure must degrade *only* Risk Scenario while deterministic
+  Technical Analysis stays available.
+  **Fix:** `ReferenceQuoteService` now owns the provider-neutral
+  symbol-integrity boundary directly, as defense-in-depth alongside
+  (never replacing) `AnalysisHttpService`'s own pre-network
+  `validate_symbol()` call: `fetch_reference_quote()` canonicalizes the
+  requested `symbol` via the existing, reused
+  `app.market_data.symbols.validate_symbol()` **before** the provider is
+  ever called (an unsupported symbol now causes zero provider calls),
+  calls the provider with the canonical symbol, and requires
+  `observation.symbol == canonical_symbol` exactly. A mismatch is never
+  silently normalized — it raises the internal `ReferenceQuoteInvalid`,
+  caught by the service's pre-existing never-raises contract and
+  degraded to `None` exactly like any other provider fault, so it can
+  never reach `build_reference_quote()`/A3A with a foreign symbol. The
+  accepted A3A symbol-alignment check itself is unchanged, remaining
+  defense-in-depth for a path this fix makes unreachable through
+  `ReferenceQuoteService`.
+- **Finding 2 (P2) — sanitized provider errors echo raw field values:**
+  `app/reference_quotes/binance.py`'s `_parse_price`/`_parse_trade_time`
+  previously interpolated the raw malformed field value into their
+  `ReferenceQuoteInvalid` messages (`f"...got {raw!r}"`,
+  `f"...out of range: {raw!r}"`). Although
+  `ReferenceQuoteService.fetch_reference_quote()` already swallows these
+  errors before they reach the HTTP boundary, the error objects
+  themselves were not fully sanitized and could later be logged/
+  observed. **Fix:** both messages are now fixed diagnostic strings
+  (`"Binance trade price must be finite and > 0"`, `"Binance trade time
+  is out of supported range"`) that never include the raw field string,
+  a raw response body, `repr()` of provider content, or an arbitrary
+  provider exception message — only non-sensitive metadata (HTTP status
+  code, the stable error code, provider name) remains where already
+  present.
+- **Graceful-degradation invariant (explicit end-to-end proof):** a new
+  `tests/api/test_analysis.py` test
+  (`test_wrong_symbol_quote_observation_never_reaches_a3a_misalignment`)
+  wires a real `MarketDataService` (server-owned BTC candles) and a real
+  `ReferenceQuoteService` to a provider-neutral fake that structurally
+  reports a valid `ETHUSDT` observation for a `BTCUSDT` request, through
+  the actual HTTP route. Result: HTTP `200`; `market_overview.symbol ==
+  "BTCUSDT"`; `technical_analysis` identical to the no-quote case;
+  `risk_scenario.status == "UNAVAILABLE_NO_REFERENCE_ENTRY"`,
+  `reference_entry`/`entry_source`/`entry_as_of`/`decision` all `null`.
+  No `MISALIGNED_ANALYSIS_INPUT`, no `INTERNAL_ERROR`, no HTTP `500`.
+- **Verification:** `tests/reference_quotes/` grew from 59 to 68 tests
+  (+9: canonicalization-before-provider-call, unsupported-symbol-skips-
+  provider, matching-symbol-accepted, mismatched-symbol-degrades-to-
+  None, provider-receives-canonical-symbol, plus four secret-marker
+  tests for the sanitized price/time error messages — invalid price,
+  invalid/malformed time, a very large malformed time value, and an
+  out-of-range time value). `tests/api/test_analysis.py` grew from 48 to
+  49 tests (+1, the wrong-symbol HTTP invariant above); all 48
+  pre-existing tests remain green unchanged. `./.venv/bin/ruff check .`
+  clean. Full local suite: **1718 passed, 89 skipped** (up from 1708
+  passed, 89 skipped at D89, +9 for the `tests/reference_quotes/`
+  additions and +1 for the new `tests/api/test_analysis.py` invariant
+  test). CI run
+  [PLACEHOLDER_CI_RUN](PLACEHOLDER_CI_RUN) — `engine` and `web` jobs
+  both **PLACEHOLDER_CI_RESULT**; actual CI pytest count
+  **PLACEHOLDER_CI_PYTEST_COUNT**.
+- **Scope:** executable changes limited to
+  `services/engine/app/reference_quotes/binance.py`/`service.py` plus
+  `tests/reference_quotes/test_binance.py`/`test_service.py` and
+  `tests/api/test_analysis.py`. No change to
+  `app/api/analysis.py`/`analysis_service.py` was needed. No change to
+  `app/analysis/`, `app/market_data/` (only its existing
+  `symbols.validate_symbol`/`errors.MarketDataError` are imported —
+  never modified), `app/features/`, `app/signals/`, `app/risk/`,
+  `app/explanations/`, `app/chart_review/`, `app/persistence/`,
+  `app/backtest/`, `services/engine/research/`, `apps/web/` — verified
+  via `git diff` against the D89 starting HEAD
+  `0a3aedeeab51d5e913a12b40f7e35a5ae8885db8`. No auth, persistence,
+  history, frontend, or deployment change. No live Binance/Gemini
+  request. A3B3 not started.
+- **What this hardening pass demonstrates:** the symbol-integrity
+  boundary between a provider-neutral quote source and A3A is now
+  mechanically enforced inside `ReferenceQuoteService` itself, so a
+  wrong-symbol provider fault can never escalate into an HTTP `500` via
+  `MISALIGNED_ANALYSIS_INPUT`; sanitized provider errors no longer echo
+  raw provider-controlled field content, closing a latent
+  logging/observability exposure even though it was already unreachable
+  from the public HTTP response.
+- **What this hardening pass does NOT prove:** that A3B2 has been
+  externally accepted — it has not; live Binance quote reliability/
+  latency in production; AI Explanation HTTP orchestration; chart-upload
+  HTTP security; auth/session; multi-user isolation; persistence/
+  history; rate limiting; production HTTPS/deployment; load/concurrency
+  readiness. Those remain A3B3/A4-A7 responsibilities, or (for A3B2's
+  own acceptance) a separate future decision. The D89 implementation
+  evidence above is preserved, not rewritten, by this entry.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). A3A = `DONE / ACCEPTED`. **A3 =
+  `ACTIVE`. A3B = `ACTIVE`. A3B1 = `DONE / ACCEPTED`. A3B2 =
+  `REVIEW_PENDING`. A3B3 = `LOCKED / NEXT`.** A4 = `LOCKED / FUTURE`. A5
+  = `LOCKED / FUTURE`. A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-20

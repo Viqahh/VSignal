@@ -267,3 +267,53 @@ def test_raw_malformed_body_never_leaked_on_invalid_json():
     with pytest.raises(ReferenceQuoteInvalid) as excinfo:
         _provider(handler).fetch_latest("BTCUSDT")
     assert secret_marker not in str(excinfo.value)
+
+
+def test_invalid_price_secret_marker_never_leaked():
+    secret_marker = "sk-provider-secret-marker-123"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        item = trade_item()
+        item["price"] = secret_marker
+        return httpx.Response(200, json=[item])
+
+    with pytest.raises(ReferenceQuoteInvalid) as excinfo:
+        _provider(handler).fetch_latest("BTCUSDT")
+    assert secret_marker not in str(excinfo.value)
+
+
+def test_invalid_time_secret_marker_never_leaked():
+    secret_marker = "sk-provider-secret-marker-456"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        item = trade_item()
+        item["time"] = secret_marker
+        return httpx.Response(200, json=[item])
+
+    with pytest.raises(ReferenceQuoteInvalid) as excinfo:
+        _provider(handler).fetch_latest("BTCUSDT")
+    assert secret_marker not in str(excinfo.value)
+
+
+def test_very_large_malformed_time_value_never_leaked():
+    secret_marker = 99999999999999999999999999999999999999
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        item = trade_item()
+        item["time"] = secret_marker
+        return httpx.Response(200, json=[item])
+
+    with pytest.raises(ReferenceQuoteInvalid) as excinfo:
+        _provider(handler).fetch_latest("BTCUSDT")
+    assert str(secret_marker) not in str(excinfo.value)
+
+
+def test_out_of_range_time_error_never_leaks_raw_value():
+    def handler(request: httpx.Request) -> httpx.Response:
+        item = trade_item()
+        item["time"] = -999999999999999
+        return httpx.Response(200, json=[item])
+
+    with pytest.raises(ReferenceQuoteInvalid) as excinfo:
+        _provider(handler).fetch_latest("BTCUSDT")
+    assert "-999999999999999" not in str(excinfo.value)

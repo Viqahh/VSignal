@@ -107,3 +107,58 @@ def test_non_positive_price_observation_degrades_to_none():
     provider = _FakeProvider(result=bad)
     service = ReferenceQuoteService(provider)
     assert service.fetch_reference_quote(symbol="BTCUSDT", reference_time=REFERENCE_TIME) is None
+
+
+# --- symbol-integrity boundary (external-review hardening, D90) -----------
+
+
+def test_lowercase_whitespace_symbol_is_canonicalized_before_provider_call():
+    provider = _FakeProvider(result=_observation(REFERENCE_TIME))
+    service = ReferenceQuoteService(provider)
+    quote = service.fetch_reference_quote(symbol=" btcusdt ", reference_time=REFERENCE_TIME)
+    assert quote is not None
+    assert quote.symbol == "BTCUSDT"
+    # The provider must receive the already-canonicalized symbol, never
+    # the raw client-shaped input.
+    assert provider.calls == ["BTCUSDT"]
+
+
+def test_unsupported_symbol_never_invokes_provider():
+    provider = _FakeProvider(result=_observation(REFERENCE_TIME))
+    service = ReferenceQuoteService(provider)
+    result = service.fetch_reference_quote(symbol="DOGEUSDT", reference_time=REFERENCE_TIME)
+    assert result is None
+    assert provider.calls == []
+
+
+def test_observation_matching_requested_canonical_symbol_is_accepted():
+    provider = _FakeProvider(result=_observation(REFERENCE_TIME))
+    service = ReferenceQuoteService(provider)
+    quote = service.fetch_reference_quote(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert quote is not None
+    assert quote.symbol == "BTCUSDT"
+
+
+def test_observation_with_another_supported_symbol_degrades_to_none():
+    """A provider-neutral implementation could (accidentally or
+    maliciously) return an observation for a different, individually
+    valid supported symbol. That must never be silently accepted or
+    normalized -- it is unusable provider data and must degrade exactly
+    like any other provider fault."""
+    mismatched = QuoteObservation(
+        symbol="ETHUSDT",
+        price=Decimal("65432.1"),
+        source=BINANCE_SPOT_LAST_TRADE,
+        as_of=REFERENCE_TIME,
+    )
+    provider = _FakeProvider(result=mismatched)
+    service = ReferenceQuoteService(provider)
+    result = service.fetch_reference_quote(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert result is None
+
+
+def test_provider_receives_canonical_symbol_exactly():
+    provider = _FakeProvider(result=_observation(REFERENCE_TIME))
+    service = ReferenceQuoteService(provider)
+    service.fetch_reference_quote(symbol="btcusdt", reference_time=REFERENCE_TIME)
+    assert provider.calls == ["BTCUSDT"]

@@ -578,6 +578,49 @@ def test_full_end_to_end_valid_quote_and_candles_via_real_services():
     assert trades_provider.calls == ["BTCUSDT"]
 
 
+def test_wrong_symbol_quote_observation_never_reaches_a3a_misalignment():
+    """External-review hardening (D90): a provider-neutral quote source
+    that (accidentally or maliciously) reports the wrong symbol -- BTC
+    candles requested, an ETHUSDT observation returned -- must never
+    propagate a mismatched `ReferenceQuote` into A3A. Before the fix,
+    `ReferenceQuoteService` trusted `observation.symbol` verbatim, so
+    A3A's own symbol-alignment guard would raise
+    `MISALIGNED_ANALYSIS_INPUT`, turning a quote-provider integrity
+    fault into a full HTTP 500 -- destroying deterministic Technical
+    Analysis that would otherwise have succeeded. The fix makes
+    `ReferenceQuoteService` own the symbol-integrity boundary itself:
+    the mismatch is caught before it ever reaches `build_reference_quote`
+    with a foreign symbol, degrading to `None` exactly like any other
+    provider fault."""
+    from app.reference_quotes.service import ReferenceQuoteService
+
+    candles = _ready_candles()
+    wrong_symbol_provider = FakeTradesProvider(
+        as_of=REFERENCE_TIME - timedelta(seconds=2), symbol="ETHUSDT"
+    )
+    real_quote_service = ReferenceQuoteService(wrong_symbol_provider)
+
+    client = _use(
+        market_data_service=StubMarketDataService(result=candles),
+        quote_service=real_quote_service,
+        clock=lambda: REFERENCE_TIME,
+    )
+    resp = client.get(PATH, params={"timeframe": "H1"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["market_overview"]["symbol"] == "BTCUSDT"
+    expected_ta = build_analysis_snapshot(candles, reference_quote=None).analysis.technical_analysis
+    assert body["technical_analysis"] == expected_ta.model_dump(mode="json")
+    risk = body["risk_scenario"]
+    assert risk["status"] == "UNAVAILABLE_NO_REFERENCE_ENTRY"
+    assert risk["reference_entry"] is None
+    assert risk["entry_source"] is None
+    assert risk["entry_as_of"] is None
+    assert risk["decision"] is None
+    assert wrong_symbol_provider.calls == ["BTCUSDT"]
+
+
 def test_existing_a3b1_tests_remain_meaningful_with_default_no_quote_stub():
     """Sanity check that the default `_use()` behavior (no explicit
     `quote_service`) still reproduces A3B1's original no-quote contract

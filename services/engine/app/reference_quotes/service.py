@@ -17,6 +17,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from app.analysis import InvalidReferenceQuoteError, ReferenceQuote, build_reference_quote
+from app.market_data.errors import MarketDataError
+from app.market_data.symbols import validate_symbol
 
 from .errors import ReferenceQuoteError, ReferenceQuoteInvalid, ReferenceQuoteStale
 from .models import (
@@ -62,17 +64,37 @@ class ReferenceQuoteService:
     ) -> ReferenceQuote | None:
         """Return a trusted, fresh `ReferenceQuote` for `symbol`, or
         `None` if no usable one could be obtained right now. Never
-        raises."""
+        raises.
+
+        This service owns the provider-neutral symbol-integrity
+        boundary: the requested `symbol` is canonicalized *before* the
+        provider is ever called (so an unsupported symbol never causes
+        provider traffic), and a provider observation is trusted only
+        when its own `symbol` exactly matches the canonical requested
+        symbol. A provider-neutral implementation could otherwise
+        (accidentally or maliciously) return an observation for a
+        different, individually-valid supported symbol; silently
+        accepting that would let a quote for the wrong instrument reach
+        risk evaluation. Such a mismatch is unusable provider data, not
+        a request error — it degrades to `None` exactly like any other
+        provider fault, never propagating a mismatched symbol into A3A.
+        """
         try:
-            observation = self._provider.fetch_latest(symbol)
+            canonical_symbol = validate_symbol(symbol)
+            observation = self._provider.fetch_latest(canonical_symbol)
+            if observation.symbol != canonical_symbol:
+                raise ReferenceQuoteInvalid(
+                    "reference-quote observation symbol does not match the "
+                    "requested symbol"
+                )
             check_freshness(observation, reference_time)
             return build_reference_quote(
-                observation.symbol,
+                canonical_symbol,
                 observation.price,
                 source=observation.source,
                 as_of=observation.as_of,
             )
-        except (ReferenceQuoteError, InvalidReferenceQuoteError):
+        except (ReferenceQuoteError, InvalidReferenceQuoteError, MarketDataError):
             return None
         except Exception:  # noqa: BLE001 - intentional total safety net; see module docstring
             return None
