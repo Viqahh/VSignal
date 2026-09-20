@@ -6,30 +6,66 @@ import { engineErrorSchema } from "../contracts/common";
 // See tests/unit/boundaries.test.ts for the structural guard.
 
 /**
+ * Frontend-only transport safety ceilings, one per route -- NOT provider
+ * SLOs, NOT production latency guarantees, NOT retry budgets. A7 owns
+ * formal SLO/load/quota/deployment timeout policy.
+ *
+ * These are deliberately *not* one shared value: the accepted backend
+ * orchestration each route sits in front of has its own bounded
+ * worst-case duration, and the BFF ceiling must sit safely outside that
+ * window rather than competing with it and firing first (D96):
+ *
+ * - Analysis: no AI generation, bounded transport protection only.
+ * - Explanation: A1's `ExplanationService` accepts
+ *   `MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=15.0` -- provider waiting alone can
+ *   legitimately approach ~30s -- plus authoritative analysis
+ *   acquisition beforehand.
+ * - Chart Review: A2's `ChartReviewService` accepts
+ *   `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0`, plus authoritative analysis
+ *   acquisition beforehand.
+ *
+ * If the BFF ceiling fired before the backend's own bounded window
+ * elapsed, a legitimate backend `TIMEOUT`/`PROVIDER_ERROR` degradation
+ * (HTTP 200, deterministic/authoritative data intact) could never reach
+ * the browser -- the BFF would report a sanitized 504 first, destroying
+ * the accepted graceful-degradation invariant that AI/provider failure
+ * must never destroy deterministic/authoritative data.
+ */
+export const ANALYSIS_BFF_TIMEOUT_MS = 30_000;
+export const EXPLANATION_BFF_TIMEOUT_MS = 60_000;
+export const CHART_REVIEW_BFF_TIMEOUT_MS = 45_000;
+
+/**
  * Server-only VSIGNAL_ENGINE_BASE_URL resolution. Deliberately read at
  * request time (inside a function), never at module top level / build
  * time, so `next build` never requires a live engine and never bakes a
  * URL into a client bundle. Never prefixed with NEXT_PUBLIC_ -- this
  * value must never reach the browser.
+ *
+ * Fails closed in production (D96): the `http://127.0.0.1:8000` default
+ * is a documented **local development/test convenience only** --
+ * `NODE_ENV === "production"` with no configured
+ * `VSIGNAL_ENGINE_BASE_URL` never silently pretends a local engine
+ * exists. Instead this throws a `BffError` *before* any network access
+ * is attempted, so a production deployment with missing configuration
+ * performs zero upstream fetch calls rather than quietly trying (and
+ * failing against) `localhost`.
  */
 function resolveEngineBaseUrl(): string {
   const configured = process.env.VSIGNAL_ENGINE_BASE_URL;
   if (configured && configured.trim().length > 0) {
-    return configured.replace(/\/+$/, "");
+    return configured.trim().replace(/\/+$/, "");
   }
-  // Documented local-development-only default. Production must configure
-  // VSIGNAL_ENGINE_BASE_URL explicitly -- this is not a silent production
-  // fallback pretending the engine exists; a real request against this
-  // default in a production environment with no engine listening simply
-  // fails and is reported as ENGINE_UPSTREAM_ERROR/502, exactly like any
-  // other unreachable upstream.
-  return "http://127.0.0.1:8000";
+  if (process.env.NODE_ENV !== "production") {
+    // Local development/test convenience only -- see module docstring.
+    return "http://127.0.0.1:8000";
+  }
+  throw new BffError(
+    "ENGINE_UPSTREAM_ERROR",
+    503,
+    "engine configuration is unavailable",
+  );
 }
-
-/** A frontend-only safety ceiling -- NOT a provider availability/latency
- * SLO. A7 owns formal SLOs; this exists only so one hung upstream request
- * cannot hang a BFF route handler indefinitely. */
-const BFF_UPSTREAM_TIMEOUT_MS = 20_000;
 
 export type BffErrorCode =
   | "UNSUPPORTED_SYMBOL"
@@ -65,18 +101,31 @@ export interface EngineFetchResult {
  * a non-JSON/malformed upstream body becomes `ENGINE_UPSTREAM_ERROR`; a
  * network failure or non-2xx status the engine's own stable
  * `{"detail":{"code","message"}}` shape doesn't explain becomes a
- * sanitized 502; a request exceeding the safety-ceiling timeout becomes a
- * sanitized 504. The engine URL, any traceback, and any raw
- * provider/Gemini/Binance content are never included in a thrown
- * `BffError`.
+ * sanitized 502; a request exceeding `timeoutMs` becomes a sanitized
+ * 504. Missing production engine configuration is rejected by
+ * `resolveEngineBaseUrl()` before this function ever constructs a
+ * timer or issues a `fetch()` call. The engine URL, any traceback, and
+ * any raw provider/Gemini/Binance content are never included in a
+ * thrown `BffError`.
+ *
+ * `timeoutMs` is mandatory and route-specific -- see
+ * `ANALYSIS_BFF_TIMEOUT_MS`/`EXPLANATION_BFF_TIMEOUT_MS`/
+ * `CHART_REVIEW_BFF_TIMEOUT_MS` above. There is deliberately no shared
+ * default, so a caller can never forget to pick the ceiling appropriate
+ * to the accepted backend orchestration it is calling into.
  */
 export async function callEngine(
   path: string,
-  init: { method: "GET" | "POST"; body?: BodyInit; headers?: Record<string, string> },
+  init: {
+    method: "GET" | "POST";
+    body?: BodyInit;
+    headers?: Record<string, string>;
+    timeoutMs: number;
+  },
 ): Promise<EngineFetchResult> {
   const baseUrl = resolveEngineBaseUrl();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), BFF_UPSTREAM_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), init.timeoutMs);
 
   let response: Response;
   try {

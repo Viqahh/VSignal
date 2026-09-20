@@ -82,6 +82,43 @@ export function buildChartReviewSymbolMismatchFixture(): ChartReviewResult {
   };
 }
 
+/**
+ * D96 (Finding 2): every accepted `ChartReading` image-derived field
+ * populated non-empty, so a test can prove the UI renders the complete
+ * accepted extraction surface -- not just the subset that happened to be
+ * wired up before the external review.
+ */
+export function buildChartReviewFullExtractionFixture(): ChartReviewResult {
+  const match = buildChartReviewMatchFixture();
+  return {
+    ...match,
+    ai_chart_reading: {
+      ...match.ai_chart_reading!,
+      reading: {
+        ...match.ai_chart_reading!.reading,
+        visible_price_levels: [
+          { value: "81000.00000000", source: "IMAGE_EXTRACTION", authoritative: false },
+          { value: "79500.00000000", source: "IMAGE_EXTRACTION", authoritative: false },
+        ],
+        support_candidates: [
+          { value: "79200.00000000", source: "IMAGE_EXTRACTION", authoritative: false },
+        ],
+        resistance_candidates: [
+          { value: "80900.00000000", source: "IMAGE_EXTRACTION", authoritative: false },
+        ],
+        visible_indicators: [
+          { value: "RSI(14) = 58", source: "IMAGE_EXTRACTION", authoritative: false },
+          { value: "EMA(20) crossing above EMA(50)", source: "IMAGE_EXTRACTION", authoritative: false },
+        ],
+        annotations: [
+          { value: "Garis tren naik tergambar sejak awal sesi", source: "IMAGE_EXTRACTION", authoritative: false },
+        ],
+        limitations: ["Beberapa label harga tertutup oleh kursor pada tangkapan layar."],
+      },
+    },
+  };
+}
+
 export function buildChartReviewUnavailableFixture(): ChartReviewResult {
   return {
     status: "UNAVAILABLE",

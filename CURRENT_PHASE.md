@@ -23,8 +23,8 @@ acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
 ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is DONE /
 ACCEPTED. A3A is DONE / ACCEPTED. A3B is DONE / ACCEPTED. A3B1 is
 DONE / ACCEPTED. A3B2 is DONE / ACCEPTED. A3B3 is DONE / ACCEPTED. A4 —
-Full Product Frontend — implementation complete, REVIEW_PENDING
-(see D95).**
+Full Product Frontend — implementation complete and externally-review
+hardened, still REVIEW_PENDING (see D95, D96).**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -694,7 +694,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       since A3A was already accepted, A3 as a whole is now `DONE /
       ACCEPTED`.**
 - **A4 — Full Product Frontend (was Phase 15) — implementation
-  complete, REVIEW_PENDING (D95).** Unlocked by A3's full acceptance
+  complete and external-review hardened, still REVIEW_PENDING (D95,
+  D96).** Unlocked by A3's full acceptance
   (D93). Builds the real decision-support frontend over
   `apps/web/` (Next.js 16/React 19/App Router; the old Phase-1
   placeholder is fully replaced): a same-origin BFF
@@ -734,6 +735,23 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   network offline/mocked — no live Binance/Gemini request anywhere in
   this task; the app builds and starts with no `GEMINI_API_KEY`
   configured. See D95 and `docs/A4_PRODUCT_FRONTEND.md`.
+  **D96 external-review hardening (on top of D95, still
+  REVIEW_PENDING):** the BFF's single shared 20s timeout was replaced
+  with three frozen, route-specific safety ceilings
+  (`ANALYSIS_BFF_TIMEOUT_MS=30_000`/`EXPLANATION_BFF_TIMEOUT_MS=60_000`/
+  `CHART_REVIEW_BFF_TIMEOUT_MS=45_000`) so the BFF can never preempt
+  A1/A2's own accepted graceful-degradation window; the Chart Review UI
+  now renders every accepted `ChartReading` extraction field
+  (`visible_price_levels`/`support_candidates`/`resistance_candidates`/
+  `visible_indicators`/`annotations`) instead of a subset;
+  `resolveEngineBaseUrl()` now fails closed with zero upstream fetch
+  calls when `NODE_ENV==="production"` and `VSIGNAL_ENGINE_BASE_URL` is
+  missing/blank; and `playwright.config.ts` now sets
+  `reuseExistingServer: false` plus a new server-identity E2E spec,
+  directly motivated by a real Browser-pane preview contamination
+  incident in this session. 101 Vitest tests (11 files) + 10 Playwright
+  scenarios, still fully offline. See D96 and
+  `docs/A4_PRODUCT_FRONTEND.md`.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
 - A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,

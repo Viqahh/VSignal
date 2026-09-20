@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { decisionSupportAnalysisSchema } from "../../../../lib/contracts/analysis";
 import { isSupportedSymbol, isSupportedTimeframe } from "../../../../lib/product/constants";
-import { BffError, callEngine, sanitizedEngineErrorBody } from "../../../../lib/server/engineFetch";
+import {
+  ANALYSIS_BFF_TIMEOUT_MS,
+  BffError,
+  callEngine,
+  sanitizedEngineErrorBody,
+} from "../../../../lib/server/engineFetch";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +49,7 @@ export async function GET(
   try {
     const { httpStatus, json } = await callEngine(
       `/api/v1/analysis/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`,
-      { method: "GET" },
+      { method: "GET", timeoutMs: ANALYSIS_BFF_TIMEOUT_MS },
     );
 
     if (httpStatus < 200 || httpStatus >= 300) {

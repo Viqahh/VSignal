@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import ChartReviewPage from "../../app/chart-review/page";
 import * as apiClient from "../../lib/api/client";
 import {
+  buildChartReviewFullExtractionFixture,
   buildChartReviewMatchFixture,
   buildChartReviewSymbolMismatchFixture,
   buildChartReviewUnavailableFixture,
@@ -118,5 +119,57 @@ describe("Chart Review page", () => {
       ).toBeInTheDocument(),
     );
     expect(screen.getByText("Data Pasar Backend (Otoritatif)")).toBeInTheDocument();
+  });
+
+  it("D96 Finding 2: renders every non-empty accepted ChartReading extraction field", async () => {
+    postChartReviewMock.mockResolvedValueOnce(buildChartReviewFullExtractionFixture());
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+
+    await waitFor(() => expect(screen.getByText("Level Harga Terlihat")).toBeInTheDocument());
+    expect(screen.getByText("81,000, 79,500")).toBeInTheDocument();
+
+    expect(screen.getByText("Kandidat Support")).toBeInTheDocument();
+    expect(screen.getByText("79,200")).toBeInTheDocument();
+
+    expect(screen.getByText("Kandidat Resistance")).toBeInTheDocument();
+    expect(screen.getByText("80,900")).toBeInTheDocument();
+
+    expect(screen.getByText("Indikator Terlihat")).toBeInTheDocument();
+    expect(screen.getByText("RSI(14) = 58, EMA(20) crossing above EMA(50)")).toBeInTheDocument();
+
+    expect(screen.getByText("Anotasi")).toBeInTheDocument();
+    expect(screen.getByText("Garis tren naik tergambar sejak awal sesi")).toBeInTheDocument();
+
+    expect(screen.getByText("Keterbatasan")).toBeInTheDocument();
+    expect(screen.getByText("Dari gambar · non-authoritative")).toBeInTheDocument();
+
+    // The extracted support/resistance values must never leak into the
+    // authoritative snapshot section -- only the backend's own
+    // authoritative fields (symbol/timeframe/close/bias/as-of) appear
+    // there, none of which are these extracted decimal candidates.
+    const authoritativeSection = screen
+      .getByText("Data Pasar Backend (Otoritatif)")
+      .closest("section");
+    expect(authoritativeSection).not.toBeNull();
+    expect(authoritativeSection).not.toHaveTextContent("79,200");
+    expect(authoritativeSection).not.toHaveTextContent("80,900");
+  });
+
+  it("D96 Finding 2: never fabricates rows for empty extraction arrays", async () => {
+    postChartReviewMock.mockResolvedValueOnce(buildChartReviewMatchFixture());
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+
+    await waitFor(() => expect(screen.getByText("Dari gambar · non-authoritative")).toBeInTheDocument());
+    expect(screen.queryByText("Level Harga Terlihat")).not.toBeInTheDocument();
+    expect(screen.queryByText("Kandidat Support")).not.toBeInTheDocument();
+    expect(screen.queryByText("Kandidat Resistance")).not.toBeInTheDocument();
+    expect(screen.queryByText("Indikator Terlihat")).not.toBeInTheDocument();
+    expect(screen.queryByText("Anotasi")).not.toBeInTheDocument();
   });
 });

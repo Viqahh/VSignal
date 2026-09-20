@@ -16,7 +16,13 @@ export default defineConfig({
   webServer: {
     command: "pnpm build && PORT=3155 pnpm start",
     url: "http://127.0.0.1:3155",
-    reuseExistingServer: !process.env.CI,
+    // D96 (Finding 4): never reuse an unrelated pre-existing local
+    // server on this port -- a port collision must fail the test setup
+    // visibly rather than silently run the E2E suite against whatever
+    // unrelated process already holds port 3155. See the "Chart Review
+    // identity" spec in tests/e2e/identity.spec.ts for the mechanical
+    // assertion that the launched app really is VSignal.
+    reuseExistingServer: false,
     timeout: 180_000,
   },
 });

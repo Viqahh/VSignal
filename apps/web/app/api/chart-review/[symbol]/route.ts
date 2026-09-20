@@ -6,7 +6,12 @@ import {
   normalizeMimeType,
 } from "../../../../lib/product/chartImageValidation";
 import { isAllowedChartImageMimeType } from "../../../../lib/product/constants";
-import { BffError, callEngine, sanitizedEngineErrorBody } from "../../../../lib/server/engineFetch";
+import {
+  BffError,
+  CHART_REVIEW_BFF_TIMEOUT_MS,
+  callEngine,
+  sanitizedEngineErrorBody,
+} from "../../../../lib/server/engineFetch";
 import { readBoundedBody } from "../../../../lib/server/boundedBody";
 
 export const dynamic = "force-dynamic";
@@ -95,6 +100,7 @@ export async function POST(
         method: "POST",
         body: body as unknown as BodyInit,
         headers: { "content-type": mimeType },
+        timeoutMs: CHART_REVIEW_BFF_TIMEOUT_MS,
       },
     );
 

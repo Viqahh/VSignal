@@ -5583,3 +5583,110 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-20
+
+### D96 — A4 external-review hardening: BFF timeout alignment, Chart extraction completeness, production engine-config fail-closed, Playwright server isolation
+
+- **Decision:** external review of D95's A4 implementation surfaced four
+  findings, all fixed in this single hardening task on top of D95
+  (`195c8843df4d4b1229e15f0c9106ebb069f292b2`). A4 remains
+  `REVIEW_PENDING` — this task hardens the D95 implementation, it does
+  not accept A4.
+- **Finding 1 (P1) — BFF timeout preempted accepted backend AI
+  degradation:** D95's `apps/web/lib/server/engineFetch.ts` used one
+  shared `BFF_UPSTREAM_TIMEOUT_MS = 20_000` for every route. A1's
+  accepted `ExplanationService` (`MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=15.0`)
+  and A2's accepted `ChartReviewService`
+  (`MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0`) can each legitimately take
+  longer than 20s in provider waiting alone, plus deterministic analysis
+  acquisition beforehand — a 20s BFF ceiling could fire before the
+  backend's own accepted graceful degradation (HTTP 200,
+  `ai_explanation.status=TIMEOUT`/`chart_review.status=TIMEOUT` with
+  deterministic/authoritative data intact), turning a legitimate
+  degradation into a sanitized BFF 504 and destroying the accepted
+  invariant that AI/provider failure must never destroy deterministic
+  data. **Fix:** `callEngine(...)` now takes a mandatory, route-specific
+  `timeoutMs` — no shared default. Three frozen constants:
+  `ANALYSIS_BFF_TIMEOUT_MS = 30_000`, `EXPLANATION_BFF_TIMEOUT_MS =
+  60_000`, `CHART_REVIEW_BFF_TIMEOUT_MS = 45_000` — frontend transport
+  safety ceilings only, not provider SLOs or A7's future deployment
+  timeout policy. A1/A2 timeout values and retry policy are untouched;
+  no frontend retries were added.
+- **Finding 2 (P1/P2) — Chart Review UI silently dropped valid
+  extraction fields:** the accepted `ChartReading` contract's
+  `visible_price_levels`, `support_candidates`, `resistance_candidates`,
+  `visible_indicators`, and `annotations` were parsed correctly by the
+  D95 Zod schema but never rendered by
+  `ChartReviewResultView.tsx`. **Fix:** all five now render when
+  non-empty, using the existing Decimal display formatter for the three
+  Decimal-array fields, under the existing "Dari gambar ·
+  non-authoritative" extraction section — never promoted into the
+  authoritative snapshot section, never fabricating rows for empty
+  arrays.
+- **Finding 3 (P2) — production engine config didn't fail closed:**
+  `resolveEngineBaseUrl()` always fell back to `http://127.0.0.1:8000`
+  when `VSIGNAL_ENGINE_BASE_URL` was absent, which is a reasonable local
+  dev/test convenience but a dangerous silent production fallback.
+  **Fix:** if configured and non-blank, use it; else if
+  `NODE_ENV !== "production"`, use the documented localhost default;
+  else throw a sanitized `BffError("ENGINE_UPSTREAM_ERROR", 503, "engine
+  configuration is unavailable")` *before* any `AbortController`/
+  `fetch()` is constructed — a production deployment with missing or
+  blank configuration now performs zero upstream network calls rather
+  than quietly trying (and failing against) `localhost`. Resolution
+  remains request-time; `pnpm build` still succeeds with no
+  `VSIGNAL_ENGINE_BASE_URL` set.
+- **Finding 4 (P2, test-integrity) — Playwright could reuse an
+  unrelated local server:** directly motivated by a real incident in
+  this session where a Browser-pane preview tool resolved a stale
+  launch config from a fixed session root and surfaced an unrelated
+  local app instead of VSignal. `playwright.config.ts`'s
+  `reuseExistingServer: !process.env.CI` meant a local `pnpm test:e2e`
+  run could silently test whatever unrelated process already held port
+  3155. **Fix:** `reuseExistingServer: false` — a local port collision
+  now fails the test setup visibly. Port kept at 3155. Added
+  `apps/web/tests/e2e/identity.spec.ts`, an explicit mechanical
+  assertion that the launched app's title is "VSignal — Trading
+  Decision Support", that the Analysis workbench's "Analisis Sekarang"
+  control exists, and that no "smartin" text appears anywhere on the
+  page — so a wrong/reused server fails this assertion rather than
+  silently passing.
+- **No regression:** same-origin BFF; the browser never learns
+  `VSIGNAL_ENGINE_BASE_URL`; no direct browser Binance/Gemini calls; no
+  arbitrary query forwarding; `cache: "no-store"`/`Cache-Control:
+  "no-store"`; strict Zod contract validation; Decimal values stay
+  strings end-to-end; 8 MiB bounded chart streaming with MIME/signature
+  checks; object-URL cleanup; `AbortController` race cancellation;
+  Explanation-response analysis replacing the prior snapshot; risk-
+  unavailable and risk-AVAILABLE-with-NO_TRADE semantics; mandatory
+  disclosures; Signal Strength never conflated with confidence; no
+  production mocks; no auth/history/scanner/risk-calculator
+  fabrication.
+- **Scope:** executable changes limited to `apps/web/` (three BFF route
+  files, `lib/server/engineFetch.ts`, `ChartReviewResultView.tsx`,
+  `playwright.config.ts`, and tests/fixtures). Zero executable changes
+  under `services/engine/app/`, `services/engine/tests/`, or
+  `services/engine/research/` (verified via empty `git diff` against
+  the starting HEAD `195c8843df4d4b1229e15f0c9106ebb069f292b2`). Backend
+  A1/A2/A3 contracts were not modified to make frontend tests pass. No
+  live Binance/Gemini request anywhere in this task — every new test is
+  fully offline (fake timers / mocked or delayed `fetch`, `process.env`
+  manipulation with save/restore, or Playwright `page.route`
+  interception).
+- **Verification:** `apps/web/tests/unit/` — 101 Vitest tests across 11
+  files (88 pre-existing D95 tests unchanged, plus 13 new: 7 fake-timer
+  BFF-timeout-ceiling tests proving each route's ceiling and proving a
+  delayed backend `TIMEOUT` payload reaches the browser as HTTP 200
+  with deterministic/authoritative data intact rather than a premature
+  504; 4 production-fail-closed tests with `NODE_ENV`/
+  `VSIGNAL_ENGINE_BASE_URL` stubbed and restored per test; 2 Chart
+  Review extraction-completeness component tests). `apps/web/tests/
+  e2e/` — 10 Playwright scenarios (the 8 D95 scenarios plus a full-
+  extraction DOM-order/non-promotion Chart Review spec and the new
+  server-identity spec), every network call intercepted via
+  `page.route` against local fixtures. `pnpm lint`/`pnpm typecheck`/
+  `pnpm test:run`/`pnpm build`/`pnpm test:e2e` all clean, run from
+  `apps/web`.
+- **Status:** A0-A3 unchanged (`DONE / ACCEPTED`). **A4 =
+  `REVIEW_PENDING`** (hardened per this task, not accepted). A5-A7 =
+  `LOCKED / FUTURE`, untouched. Research status unchanged from D95.
+- **Date:** 2026-09-20

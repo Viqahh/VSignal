@@ -318,3 +318,66 @@ accepted.**
 - [x] Pushed to `origin/main`, no amend, no force push.
 - [x] CI verified — see `docs/DECISIONS.md` D95 for the run URL/result.
 - [x] `A4` marked `REVIEW_PENDING` — **not** accepted by this task.
+
+## D96 — external-review hardening addendum (this task, on top of D95)
+
+Starting reviewed HEAD for this addendum:
+`195c8843df4d4b1229e15f0c9106ebb069f292b2` (A4 D95 implementation,
+`REVIEW_PENDING`). **Status remains REVIEW_PENDING — this task hardens
+D95, it does not accept A4.**
+
+- [x] Finding 1 (P1): `callEngine(...)` now requires a route-specific
+      `timeoutMs` — no shared default.
+      `ANALYSIS_BFF_TIMEOUT_MS=30_000`/`EXPLANATION_BFF_TIMEOUT_MS=60_000`/
+      `CHART_REVIEW_BFF_TIMEOUT_MS=45_000` frozen. Proven with fake-timer
+      Vitest tests (`tests/unit/bff-timeouts.test.ts`) that a delayed
+      backend `TIMEOUT` payload within each route's ceiling reaches the
+      browser as HTTP 200 with deterministic/authoritative data intact,
+      and that exceeding the ceiling still produces a sanitized
+      `ENGINE_UPSTREAM_TIMEOUT`/504 with no raw upstream data/URL
+      leaked. A1/A2 timeout values, retry policy, and engine code
+      untouched; no frontend retries added.
+- [x] Finding 2 (P1/P2): `ChartReviewResultView.tsx` now renders
+      `visible_price_levels`, `support_candidates`,
+      `resistance_candidates`, `visible_indicators`, and `annotations`
+      when non-empty, using the existing Decimal formatter for the
+      three Decimal-array fields — proven via a full-extraction fixture
+      (`buildChartReviewFullExtractionFixture`), a component test
+      (`tests/unit/chartReviewPage.test.tsx`) proving every group
+      renders and empty arrays fabricate no rows, and a Playwright E2E
+      spec proving authoritative -> reconciliation -> extraction DOM
+      order and that an extracted support/resistance value never
+      appears in the authoritative section.
+- [x] Finding 3 (P2): `resolveEngineBaseUrl()` fails closed — missing
+      or blank `VSIGNAL_ENGINE_BASE_URL` under `NODE_ENV==="production"`
+      throws before any `fetch()` call, verified by
+      `tests/unit/bff-production-config.test.ts` (zero fetch calls, no
+      localhost/env-var-name leak in the response). Dev/test default
+      unchanged. `pnpm build` verified green with no
+      `VSIGNAL_ENGINE_BASE_URL` set. `process.env` stubbed/restored per
+      test (`vi.stubEnv`/`vi.unstubAllEnvs` for `NODE_ENV`, manual
+      save/restore for `VSIGNAL_ENGINE_BASE_URL`).
+- [x] Finding 4 (test-integrity, P2): `playwright.config.ts`'s
+      `reuseExistingServer` set to `false` unconditionally. Port 3155
+      unchanged. `tests/e2e/identity.spec.ts` added, asserting the page
+      title, the Analysis-workbench "Analisis Sekarang" control, and the
+      absence of any "smartin" text — directly motivated by this
+      session's real Browser-pane preview contamination incident (see
+      `docs/DECISIONS.md` D96).
+- [x] No regression in same-origin BFF boundary, Decimal-as-string
+      discipline, race-safe request cancellation, risk semantics,
+      mandatory disclosures, or "no production mocks" — verified by the
+      88 pre-existing D95 tests continuing to pass unchanged.
+- [x] Full validation: `pnpm lint`/`pnpm typecheck`/`pnpm test:run`
+      (101 tests, 11 files)/`pnpm build`/`pnpm test:e2e` (10 scenarios)
+      all clean, run from `apps/web`.
+- [x] Zero executable change under `services/engine/app/`,
+      `services/engine/tests/`, `services/engine/research/` — verified
+      via empty `git diff` against `195c8843df4d4b1229e15f0c9106ebb069f292b2`.
+- [x] `docs/DECISIONS.md` D96 entry added (D95's historical evidence not
+      rewritten); `docs/A4_PRODUCT_FRONTEND.md` updated; this checklist
+      addendum added; `CURRENT_PHASE.md` updated.
+- [x] One hardening commit on top of
+      `195c8843df4d4b1229e15f0c9106ebb069f292b2`, pushed to
+      `origin/main`.
+- [x] `A4` remains `REVIEW_PENDING` — **not** accepted by this task.

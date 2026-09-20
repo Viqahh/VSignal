@@ -117,6 +117,46 @@ function ExtractionFields({ reading }: { reading: NonNullable<ChartReviewResult[
         <span className="vs-stat__label">Struktur Tren</span>
         <span className="vs-stat__value">{reading.trend_structure?.value ?? "—"}</span>
       </div>
+      {reading.visible_price_levels.length > 0 && (
+        <div className="vs-stat" style={{ gridColumn: "1 / -1" }}>
+          <span className="vs-stat__label">Level Harga Terlihat</span>
+          <span className="vs-stat__value">
+            {reading.visible_price_levels.map((level) => formatDecimalOrDash(level.value)).join(", ")}
+          </span>
+        </div>
+      )}
+      {reading.support_candidates.length > 0 && (
+        <div className="vs-stat" style={{ gridColumn: "1 / -1" }}>
+          <span className="vs-stat__label">Kandidat Support</span>
+          <span className="vs-stat__value">
+            {reading.support_candidates.map((level) => formatDecimalOrDash(level.value)).join(", ")}
+          </span>
+        </div>
+      )}
+      {reading.resistance_candidates.length > 0 && (
+        <div className="vs-stat" style={{ gridColumn: "1 / -1" }}>
+          <span className="vs-stat__label">Kandidat Resistance</span>
+          <span className="vs-stat__value">
+            {reading.resistance_candidates.map((level) => formatDecimalOrDash(level.value)).join(", ")}
+          </span>
+        </div>
+      )}
+      {reading.visible_indicators.length > 0 && (
+        <div className="vs-stat" style={{ gridColumn: "1 / -1" }}>
+          <span className="vs-stat__label">Indikator Terlihat</span>
+          <span className="vs-stat__value">
+            {reading.visible_indicators.map((indicator) => indicator.value).join(", ")}
+          </span>
+        </div>
+      )}
+      {reading.annotations.length > 0 && (
+        <div className="vs-stat" style={{ gridColumn: "1 / -1" }}>
+          <span className="vs-stat__label">Anotasi</span>
+          <span className="vs-stat__value">
+            {reading.annotations.map((annotation) => annotation.value).join(", ")}
+          </span>
+        </div>
+      )}
       {reading.limitations.length > 0 && (
         <div className="vs-stat" style={{ gridColumn: "1 / -1" }}>
           <span className="vs-stat__label">Keterbatasan</span>

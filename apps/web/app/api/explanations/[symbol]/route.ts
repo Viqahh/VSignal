@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { explanationHttpResponseSchema } from "../../../../lib/contracts/explanation";
 import { isSupportedSymbol, isSupportedTimeframe } from "../../../../lib/product/constants";
-import { BffError, callEngine, sanitizedEngineErrorBody } from "../../../../lib/server/engineFetch";
+import {
+  BffError,
+  EXPLANATION_BFF_TIMEOUT_MS,
+  callEngine,
+  sanitizedEngineErrorBody,
+} from "../../../../lib/server/engineFetch";
 
 export const dynamic = "force-dynamic";
 
@@ -45,7 +50,7 @@ export async function POST(
   try {
     const { httpStatus, json } = await callEngine(
       `/api/v1/explanations/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`,
-      { method: "POST" },
+      { method: "POST", timeoutMs: EXPLANATION_BFF_TIMEOUT_MS },
     );
 
     if (httpStatus < 200 || httpStatus >= 300) {

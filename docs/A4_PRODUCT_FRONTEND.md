@@ -48,10 +48,16 @@ Client Component -> same-origin /api/* -> server-only FastAPI engine
   `next build` never requires a live engine and the value is never baked
   into a client bundle (verified: it appears only in `.next/server/`,
   never in `.next/static/`). A documented `http://127.0.0.1:8000`
-  local-development default applies only when unset; production must
-  configure the variable explicitly, and a real request against an
-  unreachable engine simply fails as a sanitized `ENGINE_UPSTREAM_ERROR`/
-  502 like any other unreachable upstream.
+  local-development/test default applies only when unset **and**
+  `NODE_ENV !== "production"`. In production (`NODE_ENV === "production"`),
+  a missing or blank `VSIGNAL_ENGINE_BASE_URL` **fails closed** (D96):
+  `resolveEngineBaseUrl()` throws a sanitized `ENGINE_UPSTREAM_ERROR`/503
+  *before* any `AbortController`/`fetch()` is constructed, so a
+  misconfigured production deployment performs zero upstream network
+  calls rather than silently trying (and failing against) `localhost`. A
+  real request against a reachable-but-unresponsive engine still fails
+  as a sanitized `ENGINE_UPSTREAM_ERROR`/502 like any other unreachable
+  upstream.
 - `apps/web/.env.example` documents the variable (no secret). The engine
   Gemini API key remains engine-side only — the frontend never reads or
   references `GEMINI_API_KEY`.
@@ -69,10 +75,25 @@ Client Component -> same-origin /api/* -> server-only FastAPI engine
   and passed through as-is; a malformed/non-JSON upstream body becomes a
   fixed `ENGINE_UPSTREAM_ERROR`/502; a network failure becomes a
   sanitized 502; a request exceeding the BFF's own safety-ceiling
-  timeout (20s — a frontend safety ceiling only, **not** a provider
-  availability/latency SLO; A7 owns formal SLOs) becomes a sanitized
-  `ENGINE_UPSTREAM_TIMEOUT`/504. The engine URL, any traceback, and any
-  raw provider/Gemini/Binance content are never included in a BFF error.
+  timeout becomes a sanitized `ENGINE_UPSTREAM_TIMEOUT`/504. The BFF
+  ceiling is **route-specific, not one shared value** (D96), because
+  each route sits in front of a differently-bounded accepted backend
+  orchestration and must never fire before that orchestration's own
+  graceful degradation can complete: `ANALYSIS_BFF_TIMEOUT_MS = 30_000`,
+  `EXPLANATION_BFF_TIMEOUT_MS = 60_000` (A1's `ExplanationService`
+  accepts `MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=15.0`, plus deterministic
+  analysis acquisition beforehand), `CHART_REVIEW_BFF_TIMEOUT_MS =
+  45_000` (A2's `ChartReviewService` accepts
+  `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0`, plus deterministic analysis
+  acquisition beforehand). These are frontend transport safety ceilings
+  only — **not** provider availability/latency SLOs, retry budgets, or
+  deployment execution limits; A7 owns formal SLO/deployment timeout
+  policy. A backend `TIMEOUT`/`PROVIDER_ERROR` degradation that
+  completes within its route's ceiling still reaches the browser as
+  HTTP 200 with deterministic/authoritative data intact — the BFF
+  ceiling never preempts that accepted invariant. The engine URL, any
+  traceback, and any raw provider/Gemini/Binance content are never
+  included in a BFF error.
 
 ## Runtime response validation
 
@@ -184,6 +205,18 @@ verified" — a `MATCH` result may still carry a warning that some
 comparison was unavailable, and warnings are always surfaced, never
 hidden behind a success icon.
 
+**Extraction rendering completeness (D96).** `ChartReviewResultView.tsx`
+renders every accepted `ChartReading` field when present and non-empty:
+Simbol/Timeframe/Waktu/Harga Terlihat, Struktur Tren, **Level Harga
+Terlihat** (`visible_price_levels`), **Kandidat Support**
+(`support_candidates`), **Kandidat Resistance**
+(`resistance_candidates`), **Indikator Terlihat** (`visible_indicators`),
+**Anotasi** (`annotations`), and Keterbatasan. The three Decimal-array
+fields use the existing `formatDecimalOrDash` display formatter. An
+empty array never fabricates a row, and none of these fields are ever
+rendered inside — or promoted into — the authoritative snapshot
+section.
+
 ## Degraded/failure states summary
 
 | Domain | States handled |
@@ -241,10 +274,13 @@ responsive side padding.
 - **Playwright E2E** (`apps/web/tests/e2e/`): all network intercepted via
   `page.route` against local fixtures — no real FastAPI/Binance/Gemini
   call is possible, and no developer `.env` can make these tests hit a
-  real engine. Covers desktop analysis success, AI-unavailable
-  degradation, Explanation snapshot replacement, a Chart Review
-  `SYMBOL_MISMATCH` scenario, 320/375px responsive checks, and a
-  keyboard-navigation flow.
+  real engine. `reuseExistingServer: false` (D96) so a local port
+  collision fails the test run visibly rather than silently testing an
+  unrelated pre-existing local process. Covers desktop analysis success,
+  AI-unavailable degradation, Explanation snapshot replacement, a Chart
+  Review `SYMBOL_MISMATCH` scenario, a full-extraction Chart Review
+  DOM-order/non-promotion scenario (D96), a server-identity check (D96),
+  320/375px responsive checks, and a keyboard-navigation flow.
 
 ## Explicit future scope (not built here)
 
@@ -261,7 +297,8 @@ responsive side padding.
   system Risk Scenario returned by analysis.
 - **A7 production hardening** — no rate limiting, no circuit breaker,
   no production deployment configuration, no formal provider SLOs (the
-  BFF's 20s timeout is a frontend safety ceiling only).
+  BFF's per-route timeouts — 30s/60s/45s, D96 — are frontend transport
+  safety ceilings only).
 
 ## Scope discipline
 
