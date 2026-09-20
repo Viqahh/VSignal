@@ -1,7 +1,8 @@
 # A5 — Analysis History / Journal
 
-Status: **implementation complete, REVIEW_PENDING** (not yet accepted).
-See `docs/DECISIONS.md` D99 and `reviews/OPTION_A_A5_REVIEW_CHECKLIST.md`.
+Status: **implementation complete, externally-review-hardened,
+REVIEW_PENDING** (not yet accepted). See `docs/DECISIONS.md` D99/D100
+and `reviews/OPTION_A_A5_REVIEW_CHECKLIST.md`.
 
 ## Purpose
 
@@ -251,6 +252,68 @@ character max) — the note is rendered as ordinary React text, never
 
 Navigation: `Riwayat` is now an active link (desktop header + mobile
 bottom nav); `Scanner — Segera hadir` remains disabled.
+
+## D100 external-review hardening
+
+A first external review of D99 confirmed the Git lineage, CI, and
+overall architecture as sound, but found seven concrete gaps, all fixed
+in one consolidated hardening pass (`docs/DECISIONS.md` D100) without
+changing any frozen contract:
+
+1. **Signing-config vs. capture-token errors (BLOCKER).** `save_artifact()`
+   now checks `get_history_signing_key() is None` *before* the missing-
+   token/verification-failure checks, so a server-side signing
+   misconfiguration always raises `HistoryUnavailable` (503
+   `HISTORY_UNAVAILABLE`), never `InvalidHistoryCapture` (400) — even
+   when the client supplies a token that was genuinely valid under a
+   previously-configured key. No DB write occurs on any failure branch.
+2. **Idempotency-key churn in `JournalNote`.** `handleSave()` no longer
+   calls `crypto.randomUUID()` on every save attempt; it reuses one key
+   per logical pending mutation (`entryId` + `expected_revision` +
+   draft text, tracked in a `useRef`), regenerating only when that
+   identity changes or after a save resolves — so a transport-failure
+   retry of the same edit replays the same key instead of manufacturing
+   a false `HISTORY_NOTE_CONFLICT`.
+3. **Stale filter state in the History list.** `setFilters()` now
+   synchronously resets `items`, `nextCursor`, and `loadingMore` (in
+   addition to `status`/`errorCode`) before issuing the new filtered
+   request, so a concurrently-stale in-flight "Muat lebih banyak" for
+   the previous filter can never leak rows, a cursor, or a stuck
+   disabled button into the new selection.
+4. **Capture-token MAC decoding leniency.** `signing.py`'s MAC decoder
+   now shares `principal.py`'s strict, canonical base64url decoder
+   (extracted into `app/history/_strict_b64url.py`): the standard
+   alphabet (`+`/`/`), padding (`=`), and any non-canonical re-encoding
+   of the same bytes are all rejected — the emitted token format and the
+   HMAC verification itself are unchanged.
+5. **Cursor timestamp offset leniency.** `decode_cursor()` now rejects
+   any timezone-aware timestamp whose `utcoffset() != timedelta(0)`
+   instead of silently normalizing it via `astimezone(UTC)`, and uses
+   the same strict base64url decoder as the capture token. The cursor
+   still encodes only `(saved_at, id)`.
+6. **BFF-side Idempotency-Key syntax boundary.** `app/api/history/
+   route.ts` and `app/api/history/[id]/notes/route.ts` now validate the
+   `Idempotency-Key` header as a syntactically valid UUID *before* any
+   upstream engine `fetch()`, returning a sanitized 400
+   (`INVALID_HISTORY_ARTIFACT`) with zero engine calls for a missing or
+   malformed key. This is a defense-in-depth syntax check only — the
+   engine remains the sole authority on idempotency semantics.
+7. **History session cookie self-healing.** `lib/server/
+   historySession.ts` now defines its own strict syntax contract for
+   `vsignal_history_session` (canonical unpadded base64url, exactly 32
+   decoded bytes) and only reuses an existing cookie if it passes that
+   check; a corrupted, tampered, or foreign-format cookie is never
+   repaired — it is rotated to a freshly generated valid value, so a bad
+   cookie self-heals on the next request instead of permanently stalling
+   every subsequent History request with `INVALID_HISTORY_SESSION`.
+
+All seven fixes shipped with dedicated new/updated tests (offline unit
+tests for the strict decoders, timestamp/cookie edge cases, and
+idempotency-key reuse; DB-gated integration tests for the 503/400
+distinction). None of the 22 frozen D99 invariants (append-only tables,
+no raw image/session persistence, indistinguishable cross-owner 404,
+exact response-body preservation, etc.) were touched. **A5 remains
+REVIEW_PENDING** — this was a hardening pass, not an acceptance.
 
 ## Explicit non-claims / future (A7) scope
 

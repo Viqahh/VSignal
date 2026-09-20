@@ -6076,3 +6076,145 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025
   MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-20
+
+### D100 — A5 external-review hardening: history retry and validation boundaries
+
+- **Decision:** a first external review of D99's A5 implementation
+  confirmed the Git lineage, CI, and overall architecture as sound, but
+  found seven concrete correctness/resilience/contract gaps. All seven
+  are fixed in this single consolidated hardening task, self-reviewed
+  together, directly on the D99 head
+  (`d73d9c1d4f385c2db00ee6e36c625a7f3096e907`). **A5 remains
+  `REVIEW_PENDING` — this task makes no acceptance decision.**
+- **Finding 1 (BLOCKER) — signing-config vs. capture-token error
+  conflation.** `verify_capture_token()` deliberately returns `False`
+  for both "signing unavailable" and "token invalid" (a correct, narrow
+  contract from D99: it never raises). The bug was at the
+  `save_artifact()` call site, which did not distinguish the two before
+  raising. Fixed by adding an explicit check —
+  `if get_history_signing_key() is None: raise HistoryUnavailable(...)`
+  — as the first statement in `save_artifact()`, before the missing-
+  token and verification-failure branches, reusing the existing helper
+  (no duplicated env parsing). A server misconfiguration now always
+  yields `503 HISTORY_UNAVAILABLE`, never `400 INVALID_HISTORY_CAPTURE`,
+  even when the client's token was genuinely valid under a previously-
+  configured key; a client's own missing/invalid token still yields
+  `400` when signing *is* available. Zero DB write on any failure
+  branch, proven directly (`_count_history_entries()` unchanged across
+  all new failure-path tests). Analysis/Explanation/Chart Review routes
+  are unaffected — unmodified in this task.
+- **Finding 2 (BLOCKER) — idempotency-key churn on note-save retry.**
+  `JournalNote.tsx`'s `handleSave()` called `crypto.randomUUID()` fresh
+  on every invocation, so a transport-failure retry of the *same*
+  logical edit submitted a *different* idempotency key each time —
+  defeating server-side idempotent-replay recognition and risking
+  duplicate note revisions or manufactured conflicts under retry. Fixed
+  with a `useRef<PendingNoteSave | null>` tracking `{entryId,
+  expectedRevision, noteText, idempotencyKey}`; a save reuses the
+  pending key only when `entryId`+`expectedRevision`+`noteText` are
+  unchanged from the last attempt, and generates a fresh key otherwise
+  (draft edited, different entry, or after a prior save resolved/
+  conflicted). The ref is cleared on success and on a genuine
+  `HISTORY_NOTE_CONFLICT`, so neither ever carries a stale key forward.
+- **Finding 3 (BLOCKER) — stale filter state leakage.** The existing
+  `requestId` guard in `useHistoryListWorkflow.ts` already prevented a
+  stale response's *data* from overwriting a newer filter's state, but
+  `setFilters()` itself did not reset `items`/`nextCursor`/
+  `loadingMore` synchronously — so old rows, a stale cursor, or a
+  load-more button stuck disabled (because the stale in-flight request's
+  own `finally` block is guarded by the same `requestId` check and
+  therefore never fires) could all leak into a new filter selection,
+  regardless of whether the new request succeeded, failed, or was still
+  pending. Fixed by having `setFilters()` synchronously call
+  `setItems([])`, `setNextCursor(null)`, and `setLoadingMore(false)` —
+  in addition to the existing `status`/`errorCode` resets — before
+  issuing the new request, independent of what any stale in-flight
+  load-more's own cleanup does or doesn't do.
+- **Finding 4 (HARDENING) — lenient capture-token MAC decoding.**
+  `signing.py` had its own base64url encode/decode pair, more lenient
+  than `principal.py`'s existing strict/canonical decoder (it did not
+  reject the standard alphabet, padding, or non-canonical re-encodings
+  of the same bytes). Extracted the existing correct decoder into a new
+  shared module, `app/history/_strict_b64url.py`
+  (`b64url_encode`/`strict_b64url_decode`), and switched `signing.py`,
+  `cursor.py`, and `principal.py` all to import from it — a single
+  source of truth instead of three independent implementations. The
+  token format, emitted encoding, and HMAC verification logic are
+  unchanged; only malformed/non-canonical *input* is now rejected
+  earlier and more strictly.
+- **Finding 5 (HARDENING) — cursor timestamp offset normalization.**
+  `decode_cursor()` silently normalized any timezone-aware timestamp via
+  `.astimezone(UTC)`, so a cursor carrying a non-UTC offset (e.g.
+  `+07:00`) was accepted rather than rejected. Fixed with an explicit
+  `saved_at.utcoffset() != timedelta(0)` check (in addition to the
+  existing naive-timestamp rejection), so only an exact UTC offset (or a
+  `Z` suffix, which Python 3.12's `datetime.fromisoformat` treats as
+  UTC) is accepted; any other offset is rejected outright, never
+  normalized. `decode_cursor()` also now uses the same strict decoder as
+  Finding 4. The cursor continues to encode only `(saved_at, id)`.
+- **Finding 6 (BOUNDARY HARDENING) — BFF-side Idempotency-Key syntax
+  gap.** `app/api/history/route.ts` and `app/api/history/[id]/notes/
+  route.ts` previously forwarded the `Idempotency-Key` header to the
+  engine unchecked, relying entirely on the engine's own validation. A
+  new `lib/server/idempotencyKey.ts` (`isValidIdempotencyKey`) adds a
+  syntax-only UUID check *before* any upstream engine `fetch()`,
+  returning a sanitized `400 INVALID_HISTORY_ARTIFACT` with zero engine
+  calls for a missing/malformed key — defense-in-depth on top of, never
+  a replacement for, the engine's own authoritative idempotency
+  semantics.
+- **Finding 7 (RESILIENCE HARDENING) — non-self-healing session
+  cookie.** `lib/server/historySession.ts` previously reused whatever
+  `vsignal_history_session` cookie value it found, with no syntax check
+  — the reviewer noted the existing unit tests even used a value like
+  `"abc123"` as a stand-in "existing session," which the engine's own
+  principal parser would reject, meaning a corrupted/tampered/foreign-
+  format cookie would stall every subsequent History request with
+  `INVALID_HISTORY_SESSION` indefinitely. Fixed by adding
+  `isValidHistorySessionCookieValue()` (canonical unpadded base64url,
+  exactly 32 decoded bytes) and having `resolveHistorySession()` reuse
+  an existing cookie only if it passes that check, otherwise **rotating**
+  to a freshly generated valid value (`isNew: true`) — never attempting
+  to repair or decode a malformed value into an identity.
+- **Tests:** all seven findings ship with dedicated new/updated tests,
+  each verified to fail against the pre-fix code (temporarily reverted)
+  and pass against the fix, confirming they are meaningful rather than
+  vacuous: engine — `tests/history/test_http_api.py` (+3),
+  `tests/history/test_service_storage.py` (+4),
+  `tests/history/test_signing.py` (+4), `tests/history/test_cursor.py`
+  (+7); web — `tests/unit/historyDetailPage.test.tsx` (+3),
+  `tests/unit/historyPage.test.tsx` (+4), `tests/unit/bff-history.test.ts`
+  (+3 new, 3 existing fixtures corrected from invalid `abc123`/
+  `super-secret-raw-value` session values to a genuinely valid one),
+  `tests/unit/historySession.test.ts` (new file, 10 tests).
+- **Scope:** zero diff against the D99 head for every frozen path —
+  `app/persistence/`, `app/features/`, `app/signals/`, `app/risk/`,
+  `app/market_data/`, `app/reference_quotes/`, `app/analysis/`,
+  `app/explanations/`, `app/chart_review/`, `0001_phase6_initial.py`,
+  `0002_phase7_backtest_runs.py`, and the three A3 route files
+  (`app/api/analysis.py`/`explanations.py`/`chart_review.py`, untouched
+  — no test-only import adjustment was needed). All 22 D99 frozen
+  invariants (append-only tables, no raw image/session persistence,
+  indistinguishable cross-owner 404, exact response-body preservation,
+  anonymous-capability-not-auth, etc.) hold unchanged.
+- **Verification:** engine `ruff check .` clean; full `pytest -q` —
+  **1980 passed** (was 1962), 0 failed, 33 warnings, against a real
+  disposable PostgreSQL 16 container (`tests/history/` 103 total (+18),
+  `tests/api/` 115 unchanged, `tests/test_historical_guard_scope.py` 14
+  unchanged). Web `pnpm lint`/`pnpm typecheck` clean, `pnpm test:run` —
+  **179 passed** (16 files, was 156), `pnpm build` succeeds with no
+  `VSIGNAL_ENGINE_BASE_URL`/`VSIGNAL_HISTORY_SIGNING_KEY` set, `pnpm
+  test:e2e` — **15 passed** (unchanged). No live Binance/Gemini request
+  anywhere in this task.
+- **Git:** one consolidated hardening commit directly on
+  `d73d9c1d4f385c2db00ee6e36c625a7f3096e907`
+  (`fix: harden history retry and validation boundaries`), pushed to
+  `origin/main`. CI green on both `engine` and `web` jobs.
+- **Status:** A0-A4 unchanged (`DONE / ACCEPTED`). **A5 (Analysis
+  History / Journal) = `REVIEW_PENDING`** — implemented (D99) and now
+  externally-review-hardened (D100), **still not accepted**. A6 =
+  `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`. Research status unchanged
+  from D99: R2A = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

@@ -270,3 +270,79 @@ accepted.**
 - [x] Pushed to `origin/main`, no amend, no force push.
 - [x] CI verified — see `docs/DECISIONS.md` D99 for the run URL/result.
 - [x] `A5` marked `REVIEW_PENDING` — **not** accepted by this task.
+
+## D100 external-review hardening (findings 1–7)
+
+A first external review confirmed lineage/CI/architecture but found
+seven concrete gaps. All seven were fixed in one consolidated hardening
+commit, self-reviewed together, with dedicated new/updated tests. See
+`docs/DECISIONS.md` D100 and `docs/A5_HISTORY_JOURNAL.md`'s "D100
+external-review hardening" section for full detail.
+
+- [x] **Finding 1 (BLOCKER)** — `save_artifact()` distinguishes server
+      signing-configuration unavailability (`HistoryUnavailable`/503)
+      from client capture-token problems (`InvalidHistoryCapture`/400),
+      checked via the existing `get_history_signing_key()` helper before
+      either the missing-token or verification-failure branch. Zero DB
+      write on any failure path. Existing Analysis/Explanation/Chart
+      Review routes unaffected. Tests: HTTP-level 503 with a genuinely
+      valid token and with no token (`tests/history/test_http_api.py`);
+      direct-service 503-vs-400 distinction plus zero-persistence-write
+      proof (`tests/history/test_service_storage.py`).
+- [x] **Finding 2 (BLOCKER)** — `JournalNote.tsx` reuses one
+      idempotency key per logical pending mutation
+      (`entryId`+`expected_revision`+draft text via `useRef`), not a
+      fresh `crypto.randomUUID()` per save attempt. Tests: transport-
+      retry reuses the key, draft change generates a new one,
+      success-then-new-edit generates a new one
+      (`tests/unit/historyDetailPage.test.tsx`).
+- [x] **Finding 3 (BLOCKER)** — `useHistoryListWorkflow.ts`'s
+      `setFilters()` synchronously resets `items`/`nextCursor`/
+      `loadingMore` before issuing the new filtered request. Tests: old
+      rows removed before the new response resolves, a failed new-filter
+      request never shows stale rows, a stale concurrent load-more
+      cannot corrupt the new filter's `loadingMore`/rows, timeframe
+      change has the same semantics as symbol change
+      (`tests/unit/historyPage.test.tsx`).
+- [x] **Finding 4 (HARDENING)** — `signing.py`'s capture-token MAC
+      decoder now shares `principal.py`'s strict, canonical base64url
+      decoder (`app/history/_strict_b64url.py`). Tests: normal token
+      still verifies; padded/standard-alphabet/non-canonical-trailing-
+      bit/disallowed-character MAC variants all rejected
+      (`tests/history/test_signing.py`).
+- [x] **Finding 5 (HARDENING)** — `cursor.py`'s `decode_cursor()`
+      rejects any non-exact-UTC offset (`utcoffset() != timedelta(0)`)
+      instead of normalizing, and uses the same strict base64url
+      decoder. Tests: canonical `+00:00`/`Z` accepted; non-zero
+      positive/negative offsets rejected; padded/standard-alphabet
+      cursor rejected; extra-key payload rejected
+      (`tests/history/test_cursor.py`).
+- [x] **Finding 6 (BOUNDARY HARDENING)** — `app/api/history/route.ts`
+      and `app/api/history/[id]/notes/route.ts` validate
+      `Idempotency-Key` as a syntactically valid UUID before any
+      upstream engine `fetch()`, returning 400
+      `INVALID_HISTORY_ARTIFACT` with zero engine calls for a missing or
+      malformed key (`lib/server/idempotencyKey.ts`,
+      `tests/unit/bff-history.test.ts`).
+- [x] **Finding 7 (RESILIENCE HARDENING)** — `historySession.ts`
+      enforces its own strict cookie syntax contract and rotates
+      (never repairs) an invalid existing cookie to a fresh valid one.
+      Tests: malformed/padded/wrong-length cookies rejected and rotated,
+      not reused or forwarded (`tests/unit/historySession.test.ts`,
+      `tests/unit/bff-history.test.ts`).
+- [x] Every new/modified test was verified to fail against the
+      pre-hardening code (temporarily reverted) and pass against the
+      hardened code, confirming each test is meaningful, not vacuous.
+- [x] Zero diff against the D99/starting HEAD for the 22-item frozen
+      scope (`app/persistence/`, `app/features/`, `app/signals/`,
+      `app/risk/`, `app/market_data/`, `app/reference_quotes/`,
+      `app/analysis/`, `app/explanations/`, `app/chart_review/`,
+      `0001_phase6_initial.py`, `0002_phase7_backtest_runs.py`, and the
+      three A3 route files).
+- [x] One consolidated hardening commit directly on
+      `d73d9c1d4f385c2db00ee6e36c625a7f3096e907`
+      (`fix: harden history retry and validation boundaries`), pushed to
+      `origin/main`; CI green on both `engine` and `web` jobs — see
+      `docs/DECISIONS.md` D100 for the run URL/result.
+- [x] `A5` remains `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.**

@@ -165,6 +165,125 @@ describe("History detail page", () => {
     expect(document.querySelector("script")).toBeNull();
   });
 
+  it("D100 Finding 2: a transport-failure retry with unchanged draft reuses the same Idempotency-Key", async () => {
+    getHistoryDetailMock.mockResolvedValueOnce({
+      id: ENTRY_ID,
+      artifact_type: "ANALYSIS",
+      symbol: "BTCUSDT",
+      timeframe: "H1",
+      saved_at: "2026-09-20T07:05:00Z",
+      artifact: buildAnalysisFixture(),
+      latest_note: null,
+    } as never);
+    // First attempt: the server logically committed the note, but the
+    // client observes a transport/network failure -- never
+    // HISTORY_NOTE_CONFLICT, since that would be a different, real
+    // failure mode covered by a separate test below.
+    saveHistoryNoteMock.mockRejectedValueOnce(new TypeError("network error"));
+    // Second attempt (the user's retry click): the backend's own
+    // idempotent-replay handling recognizes the same key and returns
+    // the already-committed revision.
+    saveHistoryNoteMock.mockResolvedValueOnce({
+      revision: 1,
+      note_text: "catatan pertama",
+      created_at: "2026-09-20T07:06:00Z",
+    });
+
+    render(<HistoryDetailPage />);
+    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
+
+    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), "catatan pertama");
+    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await waitFor(() =>
+      expect(screen.getByText("Catatan belum dapat disimpan. Coba lagi.")).toBeInTheDocument(),
+    );
+
+    // Retry with the exact same draft/revision.
+    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await waitFor(() => expect(screen.getByText(/Revisi 1/)).toBeInTheDocument());
+
+    expect(saveHistoryNoteMock).toHaveBeenCalledTimes(2);
+    const firstKey = saveHistoryNoteMock.mock.calls[0][0].idempotencyKey;
+    const secondKey = saveHistoryNoteMock.mock.calls[1][0].idempotencyKey;
+    expect(secondKey).toBe(firstKey);
+  });
+
+  it("D100 Finding 2: changing the draft after a failed attempt generates a new Idempotency-Key", async () => {
+    getHistoryDetailMock.mockResolvedValueOnce({
+      id: ENTRY_ID,
+      artifact_type: "ANALYSIS",
+      symbol: "BTCUSDT",
+      timeframe: "H1",
+      saved_at: "2026-09-20T07:05:00Z",
+      artifact: buildAnalysisFixture(),
+      latest_note: null,
+    } as never);
+    saveHistoryNoteMock.mockRejectedValueOnce(new TypeError("network error"));
+    saveHistoryNoteMock.mockResolvedValueOnce({
+      revision: 1,
+      note_text: "catatan kedua",
+      created_at: "2026-09-20T07:06:00Z",
+    });
+
+    render(<HistoryDetailPage />);
+    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
+
+    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), "catatan pertama");
+    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await waitFor(() =>
+      expect(screen.getByText("Catatan belum dapat disimpan. Coba lagi.")).toBeInTheDocument(),
+    );
+
+    // Edit the draft before retrying -- this is a NEW logical mutation.
+    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), " catatan kedua");
+    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await waitFor(() => expect(screen.getByText(/Revisi 1/)).toBeInTheDocument());
+
+    expect(saveHistoryNoteMock).toHaveBeenCalledTimes(2);
+    const firstKey = saveHistoryNoteMock.mock.calls[0][0].idempotencyKey;
+    const secondKey = saveHistoryNoteMock.mock.calls[1][0].idempotencyKey;
+    expect(secondKey).not.toBe(firstKey);
+  });
+
+  it("D100 Finding 2: a successful save followed by a new edit generates a new Idempotency-Key", async () => {
+    getHistoryDetailMock.mockResolvedValueOnce({
+      id: ENTRY_ID,
+      artifact_type: "ANALYSIS",
+      symbol: "BTCUSDT",
+      timeframe: "H1",
+      saved_at: "2026-09-20T07:05:00Z",
+      artifact: buildAnalysisFixture(),
+      latest_note: null,
+    } as never);
+    saveHistoryNoteMock.mockResolvedValueOnce({
+      revision: 1,
+      note_text: "first",
+      created_at: "2026-09-20T07:06:00Z",
+    });
+    saveHistoryNoteMock.mockResolvedValueOnce({
+      revision: 2,
+      note_text: "first then second",
+      created_at: "2026-09-20T07:07:00Z",
+    });
+
+    render(<HistoryDetailPage />);
+    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
+
+    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), "first");
+    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await waitFor(() => expect(screen.getByText(/Revisi 1/)).toBeInTheDocument());
+
+    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), " then second");
+    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await waitFor(() => expect(screen.getByText(/Revisi 2/)).toBeInTheDocument());
+
+    expect(saveHistoryNoteMock).toHaveBeenCalledTimes(2);
+    const firstKey = saveHistoryNoteMock.mock.calls[0][0].idempotencyKey;
+    const secondKey = saveHistoryNoteMock.mock.calls[1][0].idempotencyKey;
+    expect(secondKey).not.toBe(firstKey);
+    expect(saveHistoryNoteMock.mock.calls[1][0].expectedRevision).toBe(1);
+  });
+
   it("never renders a delete/archive action on the detail page", async () => {
     getHistoryDetailMock.mockResolvedValueOnce({
       id: ENTRY_ID,

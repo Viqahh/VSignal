@@ -4,6 +4,11 @@ import { GET as listGET, POST as savePOST } from "../../app/api/history/route";
 import { GET as detailGET } from "../../app/api/history/[id]/route";
 import { POST as notePOST } from "../../app/api/history/[id]/notes/route";
 import { HISTORY_SESSION_COOKIE_NAME } from "../../lib/server/historySession";
+
+// A genuinely valid BFF-generated-format cookie (32 raw bytes, canonical
+// unpadded base64url) -- distinct from a malformed value like "abc123",
+// which D100 Finding 7 requires the BFF to rotate rather than reuse.
+const VALID_SESSION_COOKIE = "EzfhBXH43D-cj37Gx0N6_bt0f6u1hAGjtw17PE3R4i8";
 import { buildAnalysisFixture } from "../fixtures/analysis";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -44,24 +49,44 @@ describe("A5 History BFF routes", () => {
       expect(setCookie).toContain("Path=/");
     });
 
-    it("reuses an existing session cookie without setting a new one", async () => {
+    it("reuses an existing valid session cookie without setting a new one", async () => {
       fetchMock.mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }));
       const response = await listGET(
-        req("http://localhost/api/history", { cookie: `${HISTORY_SESSION_COOKIE_NAME}=abc123` }),
+        req("http://localhost/api/history", {
+          cookie: `${HISTORY_SESSION_COOKIE_NAME}=${VALID_SESSION_COOKIE}`,
+        }),
       );
       expect(response.status).toBe(200);
       expect(response.headers.get("set-cookie")).toBeNull();
       const forwardedHeaders = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
-      expect(forwardedHeaders["X-VSignal-History-Session"]).toBe("abc123");
+      expect(forwardedHeaders["X-VSignal-History-Session"]).toBe(VALID_SESSION_COOKIE);
     });
 
     it("the raw session value never appears in the JSON response body", async () => {
       fetchMock.mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }));
       const response = await listGET(
-        req("http://localhost/api/history", { cookie: `${HISTORY_SESSION_COOKIE_NAME}=super-secret-raw-value` }),
+        req("http://localhost/api/history", {
+          cookie: `${HISTORY_SESSION_COOKIE_NAME}=${VALID_SESSION_COOKIE}`,
+        }),
       );
       const text = await response.text();
-      expect(text).not.toContain("super-secret-raw-value");
+      expect(text).not.toContain(VALID_SESSION_COOKIE);
+    });
+
+    it("D100 Finding 7: a malformed existing cookie is rotated, never reused/forwarded", async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null }));
+      const response = await listGET(
+        req("http://localhost/api/history", { cookie: `${HISTORY_SESSION_COOKIE_NAME}=abc123` }),
+      );
+      expect(response.status).toBe(200);
+      const setCookie = response.headers.get("set-cookie") ?? "";
+      expect(setCookie).toContain(HISTORY_SESSION_COOKIE_NAME);
+      expect(setCookie.toLowerCase()).toContain("httponly");
+      expect(setCookie.toLowerCase()).toContain("samesite=lax");
+      expect(setCookie).not.toContain("abc123");
+      const forwardedHeaders = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
+      expect(forwardedHeaders["X-VSignal-History-Session"]).not.toBe("abc123");
+      expect(forwardedHeaders["X-VSignal-History-Session"]).toBeTruthy();
     });
 
     it("only forwards allowlisted filter query parameters", async () => {
@@ -148,9 +173,61 @@ describe("A5 History BFF routes", () => {
 
     it("always attaches Cache-Control: no-store even on error", async () => {
       const response = await savePOST(
-        req("http://localhost/api/history", { method: "POST", body: "not json" }),
+        req("http://localhost/api/history", {
+          method: "POST",
+          headers: { "Idempotency-Key": "33333333-3333-3333-3333-333333333333" },
+          body: "not json",
+        }),
       );
       expect(response.headers.get("Cache-Control")).toBe("no-store");
+    });
+
+    it("D100 Finding 6: missing Idempotency-Key is rejected before any engine fetch", async () => {
+      const response = await savePOST(
+        req("http://localhost/api/history", {
+          method: "POST",
+          body: JSON.stringify({ artifact_type: "ANALYSIS", artifact: buildAnalysisFixture() }),
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+      const body = await response.json();
+      expect(body.detail.code).toBe("INVALID_HISTORY_ARTIFACT");
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    });
+
+    it("D100 Finding 6: a malformed (non-UUID) Idempotency-Key is rejected before any engine fetch", async () => {
+      const response = await savePOST(
+        req("http://localhost/api/history", {
+          method: "POST",
+          headers: { "Idempotency-Key": "not-a-uuid" },
+          body: JSON.stringify({ artifact_type: "ANALYSIS", artifact: buildAnalysisFixture() }),
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("D100 Finding 1: a 503 HISTORY_UNAVAILABLE from the engine (e.g. missing signing key) passes through unchanged", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(
+          { detail: { code: "HISTORY_UNAVAILABLE", message: "history capture verification is unavailable" } },
+          503,
+        ),
+      );
+      const response = await savePOST(
+        req("http://localhost/api/history", {
+          method: "POST",
+          headers: {
+            "X-VSignal-History-Capture": "v1.ANALYSIS.abc.def",
+            "Idempotency-Key": "22222222-2222-2222-2222-222222222222",
+          },
+          body: JSON.stringify({ artifact_type: "ANALYSIS", artifact: buildAnalysisFixture() }),
+        }),
+      );
+      expect(response.status).toBe(503);
+      const body = await response.json();
+      expect(body.detail.code).toBe("HISTORY_UNAVAILABLE");
     });
   });
 
@@ -169,13 +246,13 @@ describe("A5 History BFF routes", () => {
       );
       const response = await detailGET(
         req("http://localhost/api/history/11111111-1111-1111-1111-111111111111", {
-          cookie: `${HISTORY_SESSION_COOKIE_NAME}=abc123`,
+          cookie: `${HISTORY_SESSION_COOKIE_NAME}=${VALID_SESSION_COOKIE}`,
         }),
         { params: Promise.resolve({ id: "11111111-1111-1111-1111-111111111111" }) },
       );
       expect(response.status).toBe(200);
       const forwardedHeaders = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
-      expect(forwardedHeaders["X-VSignal-History-Session"]).toBe("abc123");
+      expect(forwardedHeaders["X-VSignal-History-Session"]).toBe(VALID_SESSION_COOKIE);
     });
 
     it("maps a 404 from the engine straight through", async () => {
@@ -218,6 +295,31 @@ describe("A5 History BFF routes", () => {
         { params: Promise.resolve({ id: "11111111-1111-1111-1111-111111111111" }) },
       );
       expect(response.status).toBe(200);
+    });
+
+    it("D100 Finding 6: missing note Idempotency-Key is rejected before any engine fetch", async () => {
+      const response = await notePOST(
+        req("http://localhost/api/history/11111111-1111-1111-1111-111111111111/notes", {
+          method: "POST",
+          body: JSON.stringify({ expected_revision: 0, note_text: "hello" }),
+        }),
+        { params: Promise.resolve({ id: "11111111-1111-1111-1111-111111111111" }) },
+      );
+      expect(response.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("D100 Finding 6: a malformed note Idempotency-Key is rejected before any engine fetch", async () => {
+      const response = await notePOST(
+        req("http://localhost/api/history/11111111-1111-1111-1111-111111111111/notes", {
+          method: "POST",
+          headers: { "Idempotency-Key": "not-a-uuid" },
+          body: JSON.stringify({ expected_revision: 0, note_text: "hello" }),
+        }),
+        { params: Promise.resolve({ id: "11111111-1111-1111-1111-111111111111" }) },
+      );
+      expect(response.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

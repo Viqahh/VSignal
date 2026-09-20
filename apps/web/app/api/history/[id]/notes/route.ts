@@ -12,6 +12,7 @@ import {
   attachHistorySessionCookie,
   resolveHistorySession,
 } from "../../../../../lib/server/historySession";
+import { isValidIdempotencyKey } from "../../../../../lib/server/idempotencyKey";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,17 @@ export async function POST(
   const { value: sessionValue, isNew } = resolveHistorySession(request);
   const idempotencyKey = request.headers.get("Idempotency-Key");
 
+  // D100 (Finding 6): reject an obviously-malformed Idempotency-Key
+  // before any upstream engine fetch.
+  if (!isValidIdempotencyKey(idempotencyKey)) {
+    const rejected = noStoreJson(
+      { detail: { code: "INVALID_HISTORY_ARTIFACT", message: "Idempotency-Key must be a UUID" } },
+      400,
+    );
+    if (isNew) attachHistorySessionCookie(rejected, sessionValue);
+    return rejected;
+  }
+
   let response: NextResponse;
   try {
     const body = await readBoundedJsonBody(request, MAX_HISTORY_NOTE_BODY_BYTES);
@@ -42,8 +54,8 @@ export async function POST(
     const headers: Record<string, string> = {
       "content-type": "application/json",
       [HISTORY_SESSION_REQUEST_HEADER_NAME]: sessionValue,
+      "Idempotency-Key": idempotencyKey,
     };
-    if (idempotencyKey !== null) headers["Idempotency-Key"] = idempotencyKey;
 
     const { httpStatus, json } = await callEngine(
       `/api/v1/history/${encodeURIComponent(id)}/notes`,

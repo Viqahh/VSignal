@@ -115,6 +115,60 @@ def test_missing_session_rejected():
     assert resp.json()["detail"]["code"] == "INVALID_HISTORY_SESSION"
 
 
+def test_save_with_signing_key_unavailable_returns_503(signing_key, monkeypatch):
+    """D100 Finding 1: when `VSIGNAL_HISTORY_SIGNING_KEY` is unset, save
+    must fail as a SERVER unavailability (503 HISTORY_UNAVAILABLE), never
+    as a client capture-token error -- even when the client supplies a
+    token that was genuinely valid under a previously-configured key."""
+    client = _client()
+    body, token = get_signed_analysis_response(client)
+    assert token is not None
+    session = make_session_header()
+
+    monkeypatch.delenv("VSIGNAL_HISTORY_SIGNING_KEY", raising=False)
+    resp = _save(
+        client, session=session, body=body, token=token, idempotency_key=str(uuid.uuid4())
+    )
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "HISTORY_UNAVAILABLE"
+
+    list_resp = client.get("/api/v1/history", headers={"X-VSignal-History-Session": session})
+    assert list_resp.status_code == 200
+    assert list_resp.json()["items"] == []
+
+
+def test_save_with_signing_key_unavailable_and_no_token_still_returns_503(
+    signing_key, monkeypatch
+):
+    """The server-unavailable check must run before the missing-token
+    check -- a misconfigured server must never tell a client its (absent)
+    capture token was invalid."""
+    client = _client()
+    body, _token = get_signed_analysis_response(client)
+    session = make_session_header()
+
+    monkeypatch.delenv("VSIGNAL_HISTORY_SIGNING_KEY", raising=False)
+    resp = _save(client, session=session, body=body, token=None, idempotency_key=str(uuid.uuid4()))
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "HISTORY_UNAVAILABLE"
+
+
+def test_save_with_blank_signing_key_returns_503(signing_key, monkeypatch):
+    """A present-but-blank/too-short signing key must be treated the same
+    as an absent one -- SERVER unavailability, not a client error."""
+    client = _client()
+    body, token = get_signed_analysis_response(client)
+    assert token is not None
+    session = make_session_header()
+
+    monkeypatch.setenv("VSIGNAL_HISTORY_SIGNING_KEY", "short")
+    resp = _save(
+        client, session=session, body=body, token=token, idempotency_key=str(uuid.uuid4())
+    )
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "HISTORY_UNAVAILABLE"
+
+
 def test_missing_idempotency_key_rejected(signing_key):
     client = _client()
     body, token = get_signed_analysis_response(client)

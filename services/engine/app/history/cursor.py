@@ -9,26 +9,13 @@ cannot be used to read another owner's page even if intercepted.
 
 from __future__ import annotations
 
-import base64
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from ._strict_b64url import b64url_encode, strict_b64url_decode
+
 MAX_CURSOR_LENGTH = 512
-
-
-def _b64url_encode(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-
-def _b64url_decode(text: str) -> bytes | None:
-    if any(c in "+/=" for c in text):
-        return None
-    padding = "=" * (-len(text) % 4)
-    try:
-        return base64.urlsafe_b64decode(text + padding)
-    except Exception:  # noqa: BLE001
-        return None
 
 
 def encode_cursor(saved_at: datetime, entry_id: UUID) -> str:
@@ -39,7 +26,7 @@ def encode_cursor(saved_at: datetime, entry_id: UUID) -> str:
         "id": str(entry_id),
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return _b64url_encode(raw)
+    return b64url_encode(raw)
 
 
 def decode_cursor(cursor: str) -> tuple[datetime, UUID] | None:
@@ -49,7 +36,7 @@ def decode_cursor(cursor: str) -> tuple[datetime, UUID] | None:
     from this parse."""
     if not isinstance(cursor, str) or not cursor or len(cursor) > MAX_CURSOR_LENGTH:
         return None
-    raw = _b64url_decode(cursor)
+    raw = strict_b64url_decode(cursor)
     if raw is None:
         return None
     try:
@@ -66,7 +53,13 @@ def decode_cursor(cursor: str) -> tuple[datetime, UUID] | None:
         saved_at = datetime.fromisoformat(saved_at_raw)
     except ValueError:
         return None
-    if saved_at.tzinfo is None:
+    # D100 (Finding 5): the frozen A5 contract requires an EXACT UTC
+    # timestamp -- a timezone-aware but non-UTC offset (e.g. +07:00)
+    # must be rejected outright, never silently normalized via
+    # `astimezone(UTC)`. `utcoffset()` is `None` for a naive datetime
+    # (already excluded by `tzinfo is None` below) and exactly
+    # `timedelta(0)` only for a true UTC-offset timestamp.
+    if saved_at.tzinfo is None or saved_at.utcoffset() != timedelta(0):
         return None
     try:
         entry_id = UUID(id_raw)

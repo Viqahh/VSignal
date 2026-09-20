@@ -26,7 +26,8 @@ DONE / ACCEPTED. A3B2 is DONE / ACCEPTED. A3B3 is DONE / ACCEPTED. A4 —
 Full Product Frontend — is DONE / ACCEPTED** (D95 implementation, D96
 and D97 external-review hardening, accepted D98 on that evidence — see
 D98 for the acceptance basis). **A5 (Analysis History / Journal) —
-implementation complete, REVIEW_PENDING (D99).**
+implementation complete (D99), externally-review-hardened (D100),
+REVIEW_PENDING — no acceptance decision has been made.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B

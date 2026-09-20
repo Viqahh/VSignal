@@ -71,7 +71,20 @@ export function useHistoryListWorkflow() {
 
   const setFilters = useCallback(
     (next: HistoryListFilters) => {
+      // D100 (Finding 3): reset ALL logical list state synchronously,
+      // in this event handler, before the new request is even issued --
+      // never leave a previous filter's rows/cursor/in-flight
+      // "load more" visible or actionable under a new filter selection,
+      // whether the new request succeeds, fails, or is still pending.
+      // `runFetch`'s own `++requestId.current` (executed synchronously
+      // up to its first `await`) also immediately invalidates any
+      // still-in-flight `loadMore` for the previous filter, so its
+      // `finally` branch's `requestId.current === id` check fails and
+      // it can never resurrect `loadingMore` for the new selection.
       setFiltersState(next);
+      setItems([]);
+      setNextCursor(null);
+      setLoadingMore(false);
       setStatus("loading");
       setErrorCode(null);
       void runFetch(next);

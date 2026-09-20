@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.history import service
+from app.history.errors import HistoryUnavailable, InvalidHistoryCapture
 from app.history.models import HistoryArtifactType
 from app.main import app
 
@@ -218,6 +219,115 @@ def test_payload_digest_matches_canonical_payload(signing_key):
         ).one()
     assert row.payload_digest == expected_digest
     assert json.loads(row.payload_json) == json.loads(canonicalize_artifact(model))
+
+
+def _count_history_entries() -> int:
+    from sqlalchemy import func, select
+
+    from app.history.schema import history_entries
+    from app.persistence.db import get_engine
+
+    with get_engine().connect() as conn:
+        return conn.execute(select(func.count()).select_from(history_entries)).scalar_one()
+
+
+def test_missing_signing_key_raises_history_unavailable_not_invalid_capture(
+    signing_key, monkeypatch
+):
+    """D100 Finding 1: a server signing-configuration problem must raise
+    `HistoryUnavailable`, never `InvalidHistoryCapture`, even when the
+    caller supplies a token that was genuinely valid under a
+    previously-configured key -- and must write nothing."""
+    client = _client()
+    body, token = get_signed_analysis_response(client)
+    assert token is not None
+    owner_key = "6" + "f" * 63
+    before = _count_history_entries()
+
+    monkeypatch.delenv("VSIGNAL_HISTORY_SIGNING_KEY", raising=False)
+    try:
+        service.save_artifact(
+            owner_key=owner_key,
+            artifact_type=HistoryArtifactType.ANALYSIS,
+            raw_artifact=body,
+            capture_token=token,
+            idempotency_key=uuid4(),
+        )
+        raise AssertionError("expected HistoryUnavailable")
+    except HistoryUnavailable:
+        pass
+    assert _count_history_entries() == before
+
+
+def test_blank_signing_key_raises_history_unavailable(signing_key, monkeypatch):
+    client = _client()
+    body, token = get_signed_analysis_response(client)
+    assert token is not None
+    owner_key = "7" + "a" * 63
+    before = _count_history_entries()
+
+    monkeypatch.setenv("VSIGNAL_HISTORY_SIGNING_KEY", "   ")
+    try:
+        service.save_artifact(
+            owner_key=owner_key,
+            artifact_type=HistoryArtifactType.ANALYSIS,
+            raw_artifact=body,
+            capture_token=token,
+            idempotency_key=uuid4(),
+        )
+        raise AssertionError("expected HistoryUnavailable")
+    except HistoryUnavailable:
+        pass
+    assert _count_history_entries() == before
+
+
+def test_missing_signing_key_with_no_token_still_raises_history_unavailable(
+    signing_key, monkeypatch
+):
+    """The server-unavailable check must run first: a misconfigured
+    server must never claim an absent client token was invalid."""
+    client = _client()
+    body, _token = get_signed_analysis_response(client)
+    owner_key = "8" + "b" * 63
+    before = _count_history_entries()
+
+    monkeypatch.delenv("VSIGNAL_HISTORY_SIGNING_KEY", raising=False)
+    try:
+        service.save_artifact(
+            owner_key=owner_key,
+            artifact_type=HistoryArtifactType.ANALYSIS,
+            raw_artifact=body,
+            capture_token=None,
+            idempotency_key=uuid4(),
+        )
+        raise AssertionError("expected HistoryUnavailable")
+    except HistoryUnavailable:
+        pass
+    assert _count_history_entries() == before
+
+
+def test_signing_key_available_but_token_missing_raises_invalid_capture_not_unavailable(
+    signing_key,
+):
+    """The inverse of the above: when signing IS available, a missing
+    token is a genuine CLIENT error, not a server-unavailability."""
+    client = _client()
+    body, _token = get_signed_analysis_response(client)
+    owner_key = "9" + "c" * 63
+    before = _count_history_entries()
+
+    try:
+        service.save_artifact(
+            owner_key=owner_key,
+            artifact_type=HistoryArtifactType.ANALYSIS,
+            raw_artifact=body,
+            capture_token=None,
+            idempotency_key=uuid4(),
+        )
+        raise AssertionError("expected InvalidHistoryCapture")
+    except InvalidHistoryCapture:
+        pass
+    assert _count_history_entries() == before
 
 
 def test_no_raw_image_session_or_capture_token_persisted(signing_key):

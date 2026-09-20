@@ -24,6 +24,7 @@ from app.persistence.errors import PersistenceConfigurationError
 
 from . import HISTORY_SCHEMA_VERSION
 from . import repository as repo
+from .config import get_history_signing_key
 from .cursor import decode_cursor, encode_cursor
 from .errors import (
     HistoryDataIntegrityError,
@@ -199,6 +200,17 @@ def save_artifact(
     capture_token: str | None,
     idempotency_key: UUID,
 ) -> HistoryEntryDetail:
+    # D100 (Finding 1): a server-side signing-configuration problem
+    # (absent/blank/too-short key) is a SERVER unavailability, never a
+    # CLIENT capture-token error -- `verify_capture_token()` itself
+    # returns `False` for both "signing unavailable" and "token
+    # invalid", so this check must happen here, before either the
+    # missing-token or the verification-failure branch, or a
+    # misconfigured server would incorrectly tell every client its own
+    # capture token was invalid.
+    if get_history_signing_key() is None:
+        raise HistoryUnavailable("history capture verification is unavailable")
+
     if capture_token is None:
         raise InvalidHistoryCapture("a valid history capture token is required to save")
 

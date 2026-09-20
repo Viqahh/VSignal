@@ -17,8 +17,9 @@ cannot recover a usable session token from stored history rows.
 
 from __future__ import annotations
 
-import base64
 import hashlib
+
+from ._strict_b64url import strict_b64url_decode
 
 #: The BFF always generates 32 raw bytes; a wider band is still accepted
 #: here (defense in depth against a future BFF change) but a session
@@ -28,28 +29,6 @@ MAX_SESSION_RAW_BYTES = 128
 MAX_SESSION_HEADER_LENGTH = 256
 
 _OWNER_KEY_DOMAIN_SEPARATOR = b"VSignal history owner key\x00v1\x00"
-
-
-def _b64url_decode_strict(text: str) -> bytes | None:
-    if not text or any(c in "+/=" for c in text):
-        # Reject padding and standard (non-urlsafe) alphabet characters
-        # outright -- a well-formed unpadded base64url string never
-        # contains them.
-        return None
-    padding = "=" * (-len(text) % 4)
-    try:
-        decoded = base64.urlsafe_b64decode(text + padding)
-    except Exception:  # noqa: BLE001 - any decode failure is just "invalid"
-        return None
-    # Round-trip check: reject any input that decodes but does not
-    # re-encode to the same unpadded string (e.g. trailing garbage bits).
-    if _b64url_encode(decoded) != text:
-        return None
-    return decoded
-
-
-def _b64url_encode(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
 def validate_session_token_syntax(raw_header_value: str | None) -> bytes | None:
@@ -62,7 +41,7 @@ def validate_session_token_syntax(raw_header_value: str | None) -> bytes | None:
         return None
     if len(raw_header_value) > MAX_SESSION_HEADER_LENGTH:
         return None
-    decoded = _b64url_decode_strict(raw_header_value)
+    decoded = strict_b64url_decode(raw_header_value)
     if decoded is None:
         return None
     if not (MIN_SESSION_RAW_BYTES <= len(decoded) <= MAX_SESSION_RAW_BYTES):

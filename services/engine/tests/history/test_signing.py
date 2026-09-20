@@ -210,6 +210,82 @@ def test_parse_capture_token_rejects_oversized_input():
     assert signing.parse_capture_token(huge) is None
 
 
+def test_padded_mac_variant_is_rejected():
+    """D100 Finding 4: a real, otherwise-valid token whose MAC segment is
+    re-encoded with standard base64 padding (`=`) must be rejected, not
+    silently accepted by a lenient decoder."""
+    model = _analysis()
+    token = signing.sign_artifact("ANALYSIS", model)
+    assert token is not None
+    version, artifact_type, digest_hex, mac_b64 = token.split(".")
+    padding = "=" * (-len(mac_b64) % 4)
+    padded = f"{version}.{artifact_type}.{digest_hex}.{mac_b64}{padding}"
+    canonical = signing.canonicalize_artifact(model)
+    assert not signing.verify_capture_token(
+        padded, expected_artifact_type="ANALYSIS", canonical_payload=canonical
+    )
+
+
+def test_standard_base64_alphabet_mac_variant_is_rejected():
+    """D100 Finding 4: a MAC re-encoded with the standard base64 alphabet
+    (`+`/`/` instead of `-`/`_`) must be rejected outright."""
+    import base64
+
+    from app.history._strict_b64url import strict_b64url_decode
+
+    model = _analysis()
+    token = signing.sign_artifact("ANALYSIS", model)
+    assert token is not None
+    version, artifact_type, digest_hex, mac_b64 = token.split(".")
+    raw_mac = strict_b64url_decode(mac_b64)
+    assert raw_mac is not None
+    standard_b64 = base64.b64encode(raw_mac).decode("ascii")
+    forged = f"{version}.{artifact_type}.{digest_hex}.{standard_b64}"
+    canonical = signing.canonicalize_artifact(model)
+    assert not signing.verify_capture_token(
+        forged, expected_artifact_type="ANALYSIS", canonical_payload=canonical
+    )
+
+
+def test_noncanonical_trailing_bits_mac_variant_is_rejected():
+    """D100 Finding 4: an alternate base64url encoding of the same MAC
+    bytes that sets otherwise-ignored trailing bits differently must be
+    rejected by the round-trip re-encode check, not silently decoded to
+    the same bytes."""
+    model = _analysis()
+    token = signing.sign_artifact("ANALYSIS", model)
+    assert token is not None
+    version, artifact_type, digest_hex, mac_b64 = token.split(".")
+    assert len(mac_b64) % 4 == 3, "SHA-256 digest base64url length must leave one pad slot"
+    canonical_last_char = mac_b64[-1]
+    alt_last_char = "A" if canonical_last_char != "A" else "B"
+    tampered_b64 = mac_b64[:-1] + alt_last_char
+    canonical = signing.canonicalize_artifact(model)
+    forged = f"{version}.{artifact_type}.{digest_hex}.{tampered_b64}"
+    assert not signing.verify_capture_token(
+        forged, expected_artifact_type="ANALYSIS", canonical_payload=canonical
+    )
+
+
+def test_malformed_mac_disallowed_characters_rejected():
+    """D100 Finding 4: `+`, `/`, and `=` must never be accepted anywhere
+    in the MAC segment."""
+    model = _analysis()
+    token = signing.sign_artifact("ANALYSIS", model)
+    assert token is not None
+    version, artifact_type, digest_hex, mac_b64 = token.split(".")
+    for bad_char_variant in (
+        mac_b64[:-1] + "+",
+        mac_b64[:-1] + "/",
+        mac_b64 + "=",
+    ):
+        forged = f"{version}.{artifact_type}.{digest_hex}.{bad_char_variant}"
+        canonical = signing.canonicalize_artifact(model)
+        assert not signing.verify_capture_token(
+            forged, expected_artifact_type="ANALYSIS", canonical_payload=canonical
+        )
+
+
 def test_explanation_and_chart_review_sign_and_verify(monkeypatch: pytest.MonkeyPatch):
     # Only structural sanity here -- the full realistic-artifact
     # sign/verify path for EXPLANATION/CHART_REVIEW is exercised through

@@ -1,12 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../ui/Button";
 import { saveHistoryNote, ApiError } from "../../lib/api/client";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
 import type { HistoryNoteRevision } from "../../lib/contracts/history";
 
 const MAX_NOTE_LENGTH = 4000;
+
+/** The logical identity of one pending note-save attempt (D100 Finding
+ * 2): a transport-failure retry of the exact same attempt must reuse
+ * the exact same `Idempotency-Key`, or the backend's own idempotent-
+ * replay handling can never recognize it as a retry -- it would see a
+ * fresh key with the same `expected_revision` the first (already
+ * committed) attempt already consumed, and correctly, but confusingly,
+ * report `HISTORY_NOTE_CONFLICT`. */
+interface PendingNoteSave {
+  entryId: string;
+  expectedRevision: number;
+  noteText: string;
+  idempotencyKey: string;
+}
 
 /**
  * A5 (D99 §63/§64): plain-text journal note, append-only revisions via
@@ -27,15 +41,38 @@ export function JournalNote({
   const [draft, setDraft] = useState(initialNote?.note_text ?? "");
   const [status, setStatus] = useState<"idle" | "saving" | "conflict" | "error">("idle");
 
+  // Survives across failed-attempt retries (a ref, not state) so a
+  // retry click with an unchanged entry/revision/draft reuses the same
+  // key; a genuinely new logical mutation (draft edited, revision
+  // advanced by a successful save, or a different entry) always gets a
+  // fresh one. Cleared on success and on a real (non-transport)
+  // conflict, since neither is a "retry the same attempt" situation.
+  const pendingSaveRef = useRef<PendingNoteSave | null>(null);
+
   const handleSave = async () => {
+    const pending = pendingSaveRef.current;
+    const isSameLogicalAttempt =
+      pending !== null &&
+      pending.entryId === entryId &&
+      pending.expectedRevision === revision &&
+      pending.noteText === draft;
+    const idempotencyKey = isSameLogicalAttempt ? pending.idempotencyKey : crypto.randomUUID();
+    pendingSaveRef.current = {
+      entryId,
+      expectedRevision: revision,
+      noteText: draft,
+      idempotencyKey,
+    };
+
     setStatus("saving");
     try {
       const result = await saveHistoryNote({
         id: entryId,
         expectedRevision: revision,
         noteText: draft,
-        idempotencyKey: crypto.randomUUID(),
+        idempotencyKey,
       });
+      pendingSaveRef.current = null;
       setRevision(result.revision);
       setSavedText(result.note_text);
       setSavedAt(result.created_at);
@@ -43,8 +80,15 @@ export function JournalNote({
       setStatus("idle");
     } catch (error) {
       if (error instanceof ApiError && error.code === "HISTORY_NOTE_CONFLICT") {
+        // A genuine stale-revision conflict (or an idempotency-key
+        // reused for a different payload) is not a transport failure to
+        // retry identically -- clear the pending key so the user's next
+        // action (after reloading) starts a fresh logical mutation.
+        pendingSaveRef.current = null;
         setStatus("conflict");
       } else {
+        // Transport/unexpected failure: keep `pendingSaveRef` exactly as
+        // set above so an unchanged retry reuses this same key.
         setStatus("error");
       }
     }
