@@ -11,6 +11,7 @@ import {
   attachHistorySessionCookie,
   resolveHistorySession,
 } from "../../../../lib/server/historySession";
+import { isCanonicalUuid } from "../../../../lib/server/uuid";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +34,20 @@ export async function GET(
 ): Promise<NextResponse> {
   const { id } = await params;
   const { value: sessionValue, isNew } = resolveHistorySession(request);
+
+  // D101 Finding B: a malformed History id is rejected same-origin,
+  // before any upstream engine call -- the engine's own 404 semantics
+  // for a nonexistent/invalid id are mirrored exactly here so a
+  // malformed id is indistinguishable from a well-formed-but-unknown
+  // one (never revealing which valid ids exist).
+  if (!isCanonicalUuid(id)) {
+    const response = noStoreJson(
+      { detail: { code: "HISTORY_NOT_FOUND", message: "no such history entry" } },
+      404,
+    );
+    if (isNew) attachHistorySessionCookie(response, sessionValue);
+    return response;
+  }
 
   let response: NextResponse;
   try {

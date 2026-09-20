@@ -10,9 +10,8 @@
  * string, case-insensitive, no other business meaning is inferred here.
  */
 
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isCanonicalUuid } from "./uuid";
 
 export function isValidIdempotencyKey(value: string | null): value is string {
-  return value !== null && UUID_PATTERN.test(value);
+  return isCanonicalUuid(value);
 }

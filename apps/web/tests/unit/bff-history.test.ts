@@ -265,6 +265,46 @@ describe("A5 History BFF routes", () => {
       );
       expect(response.status).toBe(404);
     });
+
+    it("D101 Finding B: a non-UUID id is rejected as 404 HISTORY_NOT_FOUND before any engine fetch", async () => {
+      const response = await detailGET(req("http://localhost/api/history/not-a-uuid"), {
+        params: Promise.resolve({ id: "not-a-uuid" }),
+      });
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+      const body = await response.json();
+      expect(body.detail.code).toBe("HISTORY_NOT_FOUND");
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    });
+
+    it("D101 Finding B: a malformed/encoded-junk id is rejected as 404 before any engine fetch", async () => {
+      const junk = "11111111-1111-1111-1111-11111111111Z%20../../etc";
+      const response = await detailGET(req(`http://localhost/api/history/${encodeURIComponent(junk)}`), {
+        params: Promise.resolve({ id: junk }),
+      });
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("D101 Finding B: a valid canonical UUID (mixed case) still forwards normally", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({
+          id: "11111111-1111-1111-1111-111111111111",
+          artifact_type: "ANALYSIS",
+          symbol: "BTCUSDT",
+          timeframe: "H1",
+          saved_at: "2026-01-01T00:00:00Z",
+          artifact: buildAnalysisFixture(),
+          latest_note: null,
+        }),
+      );
+      const mixedCaseId = "11111111-1111-1111-1111-111111111111".toUpperCase();
+      const response = await detailGET(req(`http://localhost/api/history/${mixedCaseId}`), {
+        params: Promise.resolve({ id: mixedCaseId }),
+      });
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("POST /api/history/[id]/notes", () => {
@@ -320,6 +360,38 @@ describe("A5 History BFF routes", () => {
       );
       expect(response.status).toBe(400);
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("D101 Finding B: a non-UUID history id is rejected as 404 HISTORY_NOT_FOUND before any engine fetch, even with an otherwise-valid Idempotency-Key/body", async () => {
+      const response = await notePOST(
+        req("http://localhost/api/history/not-a-uuid/notes", {
+          method: "POST",
+          headers: { "Idempotency-Key": "66666666-6666-6666-6666-666666666666" },
+          body: JSON.stringify({ expected_revision: 0, note_text: "hello" }),
+        }),
+        { params: Promise.resolve({ id: "not-a-uuid" }) },
+      );
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+      const body = await response.json();
+      expect(body.detail.code).toBe("HISTORY_NOT_FOUND");
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    });
+
+    it("D101 Finding B: a valid canonical UUID history id still forwards a note save normally", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ revision: 1, note_text: "hello", created_at: "2026-01-01T00:00:00Z" }),
+      );
+      const response = await notePOST(
+        req("http://localhost/api/history/11111111-1111-1111-1111-111111111111/notes", {
+          method: "POST",
+          headers: { "Idempotency-Key": "77777777-7777-7777-7777-777777777777" },
+          body: JSON.stringify({ expected_revision: 0, note_text: "hello" }),
+        }),
+        { params: Promise.resolve({ id: "11111111-1111-1111-1111-111111111111" }) },
+      );
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
 });

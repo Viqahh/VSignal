@@ -13,6 +13,7 @@ import {
   resolveHistorySession,
 } from "../../../../../lib/server/historySession";
 import { isValidIdempotencyKey } from "../../../../../lib/server/idempotencyKey";
+import { isCanonicalUuid } from "../../../../../lib/server/uuid";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,18 @@ export async function POST(
   const { id } = await params;
   const { value: sessionValue, isNew } = resolveHistorySession(request);
   const idempotencyKey = request.headers.get("Idempotency-Key");
+
+  // D101 Finding B: reject a malformed History id before any upstream
+  // engine fetch -- mirrors the engine's own 404 semantics exactly, so a
+  // malformed id is indistinguishable from a well-formed-but-unknown one.
+  if (!isCanonicalUuid(id)) {
+    const rejected = noStoreJson(
+      { detail: { code: "HISTORY_NOT_FOUND", message: "no such history entry" } },
+      404,
+    );
+    if (isNew) attachHistorySessionCookie(rejected, sessionValue);
+    return rejected;
+  }
 
   // D100 (Finding 6): reject an obviously-malformed Idempotency-Key
   // before any upstream engine fetch.

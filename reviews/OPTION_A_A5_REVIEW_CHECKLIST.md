@@ -346,3 +346,51 @@ external-review hardening" section for full detail.
       `docs/DECISIONS.md` D100 for the run URL/result.
 - [x] `A5` remains `REVIEW_PENDING` — **no acceptance decision was made
       in this hardening task.**
+
+## D101 external-review hardening (findings A–B)
+
+A second external review found two remaining gaps beyond D100. Both
+fixed in one consolidated hardening commit. See `docs/DECISIONS.md` D101
+and `docs/A5_HISTORY_JOURNAL.md`'s "D101" section for full detail.
+
+- [x] **Finding A** — `save_history_entry`/`save_history_note` (both
+      `async def`, needed for bounded streaming body consumption) called
+      the synchronous `service.save_artifact`/`service.save_note`
+      directly, blocking the FastAPI event loop for the duration of the
+      PostgreSQL transaction. Fixed by offloading only the DB call
+      through `starlette.concurrency.run_in_threadpool`; body streaming,
+      size enforcement, session validation, and UUID/header validation
+      remain on the event loop unchanged. `GET` list/detail remain plain
+      sync `def` (already correctly threadpool-dispatched by FastAPI).
+      No async-SQLAlchemy migration; no rewrite of `app/history`.
+      Tests: structural proof `run_in_threadpool` is invoked with each
+      service function; a deterministic (`threading.Event`-based, no
+      sleep) concurrency test proving an unrelated concurrent request
+      completes while a save is deliberately blocked mid-flight
+      (`tests/history/test_http_api.py`). All three verified to fail
+      against the pre-D101 route.
+- [x] **Finding B** — `app/api/history/[id]/route.ts` and
+      `app/api/history/[id]/notes/route.ts` forwarded an unchecked path
+      `id` straight to `callEngine()`. Fixed with a shared
+      `lib/server/uuid.ts` (`isCanonicalUuid`) applied before any
+      upstream fetch in both routes, returning `404 HISTORY_NOT_FOUND`
+      with zero engine calls for a malformed id;
+      `lib/server/idempotencyKey.ts` now delegates to the same helper
+      instead of a separate regex. Tests: malformed/junk detail id →
+      404 + zero fetch; malformed note-path id (with an otherwise-valid
+      Idempotency-Key/body) → 404 + zero fetch; valid canonical UUID
+      still forwards normally for both routes; all existing D100
+      Idempotency-Key tests still pass (`tests/unit/bff-history.test.ts`).
+      All new tests verified to fail against the pre-D101 (D100) routes.
+- [x] Every new/modified test verified to fail against the pre-D101 code
+      and pass against the fix.
+- [x] Zero diff against the D100 head for the full 22-item D99 frozen
+      scope plus migration `0003_a5_history_journal.py` (no defect
+      found, none modified).
+- [x] One consolidated hardening commit directly on
+      `734095ff35aeb9f2db88ec637a5b316e185e9c1c`
+      (`fix: harden history http concurrency boundary`), pushed to
+      `origin/main`; CI green on both `engine` and `web` jobs — see
+      `docs/DECISIONS.md` D101 for the run URL/result.
+- [x] `A5` remains `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.**

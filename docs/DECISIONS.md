@@ -6218,3 +6218,107 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+### D101 — A5 external-review hardening: history HTTP concurrency and UUID boundary
+
+- **Decision:** a second external review of A5 (after D100) found two
+  further concrete gaps, both closed in this single consolidated
+  hardening task, directly on the D100 head
+  (`734095ff35aeb9f2db88ec637a5b316e185e9c1c`). **A5 remains
+  `REVIEW_PENDING` — this task makes no acceptance decision.**
+- **Finding A — blocking synchronous DB I/O inside async FastAPI
+  routes.** `save_history_entry`/`save_history_note` in
+  `app/api/history.py` are `async def` (required for bounded streaming
+  request-body consumption via `read_bounded_json`), but after body
+  validation they called the synchronous `service.save_artifact`/
+  `service.save_note` directly on the route coroutine. Those service
+  functions run a synchronous SQLAlchemy/PostgreSQL transaction;
+  calling them directly from an `async def` route blocks the single
+  event-loop thread for the full duration of that DB work, so a slow
+  save, a row-lock wait, or a delayed transaction would stall every
+  other concurrent async HTTP request the process was serving — not
+  acceptable for a multi-request HTTP boundary. Fixed by offloading
+  only the DB call itself through
+  `starlette.concurrency.run_in_threadpool` — the same worker-thread
+  mechanism FastAPI already uses to execute a plain sync `def` route —
+  so `service.save_artifact`/`service.save_note` now run on a worker
+  thread while the event loop stays free: `await run_in_threadpool(
+  service.save_artifact, ...)` and `await run_in_threadpool(
+  service.save_note, ...)`. Request-body streaming, size enforcement,
+  session validation, and UUID/header validation all remain on the
+  event loop, unchanged. No async-SQLAlchemy migration; no rewrite of
+  `app/history`; `GET` list/detail remain plain sync `def` handlers
+  (FastAPI's own automatic threadpool dispatch already covered them
+  correctly, so they were left untouched).
+- **Finding B — BFF History path parameter not validated.**
+  `app/api/history/[id]/route.ts` and `app/api/history/[id]/notes/
+  route.ts` forwarded an arbitrary client-supplied path `id` straight
+  to `callEngine()`. The engine already rejects a malformed id safely,
+  but the same-origin BFF should reject it before spending an upstream
+  request — mirroring the D100 Finding 6 rationale for `Idempotency-Key`.
+  Fixed with a new shared `lib/server/uuid.ts` (`isCanonicalUuid`:
+  canonical, unpadded `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` hex,
+  case-insensitive, not a permissive parser) applied before any
+  `callEngine()` call in both routes, returning `404
+  HISTORY_NOT_FOUND` with zero upstream fetch for a malformed id —
+  the exact code the engine itself would eventually return for an
+  unknown id, so a malformed id remains indistinguishable from a
+  well-formed-but-unknown one. `lib/server/idempotencyKey.ts` (D100
+  Finding 6) now delegates to the same shared helper instead of keeping
+  a second, independently-maintained UUID regex.
+- **Tests:** both findings ship with dedicated tests, each verified to
+  fail against the pre-D101 code and pass against the fix. Finding A:
+  a structural proof that `run_in_threadpool` is actually invoked with
+  `service.save_artifact`/`service.save_note` (a mock spy wrapping the
+  real `run_in_threadpool`, asserting the exact function object was
+  passed through it — this fails against the pre-D101 route, which
+  never touches `run_in_threadpool` at all); and one deterministic,
+  non-sleep-based behavioral concurrency test — a synchronous
+  `service.save_artifact` is deliberately blocked mid-flight via a
+  `threading.Event`, and an unrelated concurrent `GET
+  /api/v1/history` on the same event loop (via `httpx.AsyncClient` +
+  `ASGITransport`) is proven to complete promptly; against the pre-D101
+  route, the entire request pipeline deadlocks until the blocking call's
+  own timeout fires, causing the test to fail
+  (`tests/history/test_http_api.py`, +3). Finding B: a malformed/junk
+  detail id and a malformed note-path id (with an otherwise-valid
+  Idempotency-Key/body) both return `404` with the fetch mock never
+  called; a valid canonical UUID (including mixed-case) still forwards
+  normally for both routes; all existing D100 `Idempotency-Key` tests
+  still pass unmodified (`tests/unit/bff-history.test.ts`, +5).
+- **Scope:** zero diff against the D100 head for every frozen path —
+  `app/persistence/`, `app/features/`, `app/signals/`, `app/risk/`,
+  `app/market_data/`, `app/reference_quotes/`, `app/analysis/`,
+  `app/explanations/`, `app/chart_review/`, both frozen Alembic
+  migrations, migration `0003_a5_history_journal.py` (no defect found,
+  none modified), and the three A3 route files. Executable changes are
+  limited to `services/engine/app/api/history.py`,
+  `services/engine/tests/history/test_http_api.py`,
+  `apps/web/app/api/history/[id]/route.ts`,
+  `apps/web/app/api/history/[id]/notes/route.ts`,
+  `apps/web/lib/server/uuid.ts` (new), `apps/web/lib/server/
+  idempotencyKey.ts` (refactored to delegate), and
+  `apps/web/tests/unit/bff-history.test.ts`.
+- **Verification:** engine `ruff check .` clean; `pytest -q
+  tests/history` — **106 passed** (was 103, +3); `pytest -q tests/api`
+  — **115 passed** (unchanged); `pytest -q
+  tests/test_historical_guard_scope.py` — **14 passed** (unchanged);
+  full `pytest -q` — **1983 passed** (was 1980), 0 failed, 33 warnings,
+  against a real disposable PostgreSQL 16 container. Web `pnpm lint`/
+  `pnpm typecheck` clean, `pnpm test:run` — **184 passed** (16 files,
+  was 179), `pnpm build` succeeds with no `VSIGNAL_ENGINE_BASE_URL`/
+  `VSIGNAL_HISTORY_SIGNING_KEY` set, `pnpm test:e2e` — **15 passed**
+  (unchanged). No live Binance/Gemini request anywhere in this task.
+- **Git:** one consolidated hardening commit directly on
+  `734095ff35aeb9f2db88ec637a5b316e185e9c1c`
+  (`fix: harden history http concurrency boundary`), pushed to
+  `origin/main`. CI green on both `engine` and `web` jobs.
+- **Status:** A0-A4 unchanged (`DONE / ACCEPTED`). **A5 (Analysis
+  History / Journal) = `REVIEW_PENDING`** — implemented (D99), hardened
+  once (D100), and now hardened a second time (D101), **still not
+  accepted**. A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`. Research
+  status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

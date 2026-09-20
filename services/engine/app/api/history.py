@@ -21,6 +21,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 from app.history import service
 from app.history.errors import HistoryError
@@ -111,8 +112,15 @@ async def save_history_entry(
             detail={"code": "INVALID_HISTORY_ARTIFACT", "message": "malformed save request"},
         ) from exc
 
+    # D101: `service.save_artifact` runs a synchronous SQLAlchemy/
+    # PostgreSQL transaction -- calling it directly here would block the
+    # event loop for the duration of that DB work. `run_in_threadpool`
+    # offloads it to Starlette's worker-thread pool (the same mechanism
+    # FastAPI itself uses for a plain `def` route) so unrelated async
+    # HTTP work is never stalled by a slow save/lock wait.
     try:
-        return service.save_artifact(
+        return await run_in_threadpool(
+            service.save_artifact,
             owner_key=owner_key,
             artifact_type=save_request.artifact_type,
             raw_artifact=save_request.artifact,
@@ -221,8 +229,11 @@ async def save_history_note(
             detail={"code": "INVALID_HISTORY_ARTIFACT", "message": "malformed note request"},
         ) from exc
 
+    # D101: same event-loop-offload rationale as `save_history_entry`
+    # above -- `service.save_note` is a synchronous DB transaction.
     try:
-        return service.save_note(
+        return await run_in_threadpool(
+            service.save_note,
             owner_key=owner_key,
             entry_id=entry_id,
             expected_revision=note_request.expected_revision,

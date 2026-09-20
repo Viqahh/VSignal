@@ -1,8 +1,8 @@
 # A5 — Analysis History / Journal
 
-Status: **implementation complete, externally-review-hardened,
-REVIEW_PENDING** (not yet accepted). See `docs/DECISIONS.md` D99/D100
-and `reviews/OPTION_A_A5_REVIEW_CHECKLIST.md`.
+Status: **implementation complete, externally-review-hardened (twice),
+REVIEW_PENDING** (not yet accepted). See `docs/DECISIONS.md`
+D99/D100/D101 and `reviews/OPTION_A_A5_REVIEW_CHECKLIST.md`.
 
 ## Purpose
 
@@ -314,6 +314,56 @@ distinction). None of the 22 frozen D99 invariants (append-only tables,
 no raw image/session persistence, indistinguishable cross-owner 404,
 exact response-body preservation, etc.) were touched. **A5 remains
 REVIEW_PENDING** — this was a hardening pass, not an acceptance.
+
+## D101 external-review hardening: HTTP concurrency + UUID boundary
+
+A second external review found two further gaps, closed in this
+consolidated pass without changing any frozen contract:
+
+1. **Blocking synchronous DB I/O inside async FastAPI routes.**
+   `save_history_entry`/`save_history_note` in `app/api/history.py` are
+   `async def` (they perform bounded streaming request-body
+   consumption), but after body validation they called the synchronous
+   `service.save_artifact`/`service.save_note` directly on the route
+   coroutine — blocking the event loop for the full duration of the
+   underlying PostgreSQL transaction, so a slow save or row-lock wait
+   would stall every other concurrent async HTTP request the process was
+   serving. Fixed by offloading only the DB call itself through
+   `starlette.concurrency.run_in_threadpool` (the same worker-thread
+   mechanism FastAPI already uses to execute a plain sync `def` route):
+   `await run_in_threadpool(service.save_artifact, ...)` and
+   `await run_in_threadpool(service.save_note, ...)`. Request-body
+   streaming, size enforcement, session validation, and UUID/header
+   validation all remain on the event loop exactly as before — only the
+   DB transaction itself moves to the worker thread. The synchronous
+   SQLAlchemy/PostgreSQL layer itself is unchanged; this is purely a
+   call-site offload, not an async-DB migration. `GET`
+   list/detail remain plain sync `def` handlers (FastAPI's own automatic
+   threadpool dispatch already covered them correctly).
+2. **BFF History path parameter not validated.** `app/api/history/[id]/
+   route.ts` and `app/api/history/[id]/notes/route.ts` forwarded an
+   arbitrary path `id` straight to `callEngine()` — the engine rejects a
+   malformed id safely, but the same-origin BFF should reject it before
+   spending an upstream request. Fixed with a new shared
+   `lib/server/uuid.ts` (`isCanonicalUuid`, canonical unpadded
+   `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` hex, case-insensitive) applied
+   before any `callEngine()` call in both routes, returning `404
+   HISTORY_NOT_FOUND` with zero upstream fetch for a malformed id —
+   mirroring the engine's own external semantics exactly, so a malformed
+   id is indistinguishable from a well-formed-but-unknown one.
+   `lib/server/idempotencyKey.ts` (D100 Finding 6) now delegates to the
+   same shared helper instead of keeping its own separate regex.
+
+Both findings ship with tests verified to fail against the pre-D101 code
+and pass against the fix: a structural proof that `run_in_threadpool` is
+actually invoked with `service.save_artifact`/`service.save_note`, plus
+a deterministic (non-sleep-based) concurrency test using a
+`threading.Event` to prove an unrelated concurrent request completes
+while a save is deliberately blocked mid-flight; and BFF tests proving a
+malformed detail/note-path id short-circuits to `404` with the fetch
+mock never called, while a valid id still forwards normally. **A5
+remains REVIEW_PENDING** — D101, like D100, is a hardening pass, not an
+acceptance.
 
 ## Explicit non-claims / future (A7) scope
 

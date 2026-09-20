@@ -6,11 +6,16 @@ obtained from the real accepted A3 routes.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import uuid
 
+import httpx
 from fastapi.testclient import TestClient
 
+from app.history import service as history_service
+from app.history.errors import HistoryUnavailable
 from app.main import app
 
 from .conftest import get_signed_analysis_response, make_session_header, requires_db
@@ -293,6 +298,124 @@ def test_note_xss_text_stored_and_returned_verbatim_as_plain_text(signing_key):
         f"/api/v1/history/{entry_id}", headers={"X-VSignal-History-Session": session}
     )
     assert detail_resp.json()["latest_note"]["note_text"] == payload
+
+
+def test_save_history_entry_delegates_through_run_in_threadpool(signing_key, monkeypatch):
+    """D101 Finding A: `service.save_artifact` (a synchronous DB
+    transaction) must never be invoked directly on the async route's
+    coroutine -- it must be offloaded via `run_in_threadpool`. This is a
+    structural proof: it fails against the pre-D101 route, which calls
+    `service.save_artifact` directly and never touches
+    `run_in_threadpool` at all."""
+    from starlette.concurrency import run_in_threadpool as real_run_in_threadpool
+
+    import app.api.history as history_api
+
+    offloaded_funcs = []
+
+    async def spy_run_in_threadpool(func, *args, **kwargs):
+        offloaded_funcs.append(func)
+        return await real_run_in_threadpool(func, *args, **kwargs)
+
+    monkeypatch.setattr(history_api, "run_in_threadpool", spy_run_in_threadpool)
+
+    client = _client()
+    body, token = get_signed_analysis_response(client)
+    session = make_session_header()
+
+    resp = _save(
+        client, session=session, body=body, token=token, idempotency_key=str(uuid.uuid4())
+    )
+    assert resp.status_code == 200, resp.text
+    assert history_service.save_artifact in offloaded_funcs
+
+
+def test_save_history_note_delegates_through_run_in_threadpool(signing_key, monkeypatch):
+    """D101 Finding A: same structural proof as above for
+    `service.save_note` on the notes route."""
+    from starlette.concurrency import run_in_threadpool as real_run_in_threadpool
+
+    import app.api.history as history_api
+
+    offloaded_funcs = []
+
+    async def spy_run_in_threadpool(func, *args, **kwargs):
+        offloaded_funcs.append(func)
+        return await real_run_in_threadpool(func, *args, **kwargs)
+
+    monkeypatch.setattr(history_api, "run_in_threadpool", spy_run_in_threadpool)
+
+    client = _client()
+    body, token = get_signed_analysis_response(client)
+    session = make_session_header()
+    save_resp = _save(
+        client, session=session, body=body, token=token, idempotency_key=str(uuid.uuid4())
+    )
+    entry_id = save_resp.json()["id"]
+
+    note_resp = client.post(
+        f"/api/v1/history/{entry_id}/notes",
+        json={"expected_revision": 0, "note_text": "D101 threadpool proof"},
+        headers={"X-VSignal-History-Session": session, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert note_resp.status_code == 200, note_resp.text
+    assert history_service.save_note in offloaded_funcs
+
+
+def test_save_history_entry_does_not_block_the_event_loop(signing_key, monkeypatch):
+    """D101 Finding A (behavioral): while a synchronous
+    `service.save_artifact` call is deliberately blocked mid-flight (via
+    a `threading.Event`, no sleep-based timing), an unrelated concurrent
+    request on the same event loop must still be served promptly. Against
+    the pre-D101 route -- which runs `service.save_artifact` directly on
+    the event loop's own thread -- the blocking call also blocks the
+    entire thread, so the concurrent GET below can never even be
+    scheduled and this test times out."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocking_save(**kwargs):
+        entered.set()
+        assert release.wait(timeout=5), "release event was never set (test bug, not app bug)"
+        raise HistoryUnavailable("deliberately blocked for D101 concurrency proof")
+
+    monkeypatch.setattr(history_service, "save_artifact", blocking_save)
+
+    client = _client()
+    body, token = get_signed_analysis_response(client)
+    session = make_session_header()
+
+    async def scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            save_task = asyncio.create_task(
+                ac.post(
+                    "/api/v1/history",
+                    json={"artifact_type": "ANALYSIS", "artifact": body},
+                    headers={
+                        "X-VSignal-History-Session": session,
+                        "X-VSignal-History-Capture": token,
+                        "Idempotency-Key": str(uuid.uuid4()),
+                    },
+                )
+            )
+
+            entered_in_time = await asyncio.to_thread(entered.wait, 5)
+            assert entered_in_time, "blocking_save was never entered"
+
+            # The event loop must remain free to schedule and complete an
+            # unrelated request while the save above is still blocked.
+            list_resp = await asyncio.wait_for(
+                ac.get("/api/v1/history", headers={"X-VSignal-History-Session": session}),
+                timeout=2.0,
+            )
+            assert list_resp.status_code == 200
+
+            release.set()
+            save_resp = await asyncio.wait_for(save_task, timeout=5.0)
+            assert save_resp.status_code == 503
+
+    asyncio.run(scenario())
 
 
 def test_error_responses_never_leak_diagnostics(signing_key):
