@@ -5287,3 +5287,84 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
   PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-20
+
+### D94 — Post-D93 architecture-document consistency correction
+
+- **Decision:** external review found the D93 documentation
+  reconciliation incomplete: `docs/PRODUCT_ARCHITECTURE.md`'s §3
+  ("Authoritative-input trust boundary") still carried stale
+  future/historical wording — "a future A1/A3 implementation may use...",
+  "A1 does not require, and should not expose, a public
+  `POST /api/v1/explanations` endpoint", and "If/when a future A3
+  exposes a public explanation endpoint..." — that directly contradicted
+  §7 of the same document, which already correctly states A3B3's
+  accepted, implemented `POST /api/v1/explanations/{symbol}` and
+  `POST /api/v1/chart-review/{symbol}` contracts. **D93's executable
+  acceptance remains valid — no executable defect was found; this is a
+  documentation-only correction of one stale architecture passage.**
+- **Fix:** §3 rewritten to explicitly distinguish two layers, both now
+  implemented and accepted (A3B3, D93): **A1's internal domain layer**
+  (`services/engine/app/explanations/`) uses pattern A (a server-owned
+  `AnalysisContext` passed internally) and always will, regardless of
+  what public HTTP surface calls it — A1 itself does not accept, parse,
+  or trust client-authored `AnalysisContext` JSON, and there is no
+  client-facing request DTO for it anywhere in that package. **A3B3's
+  public HTTP orchestration layer**
+  (`services/engine/app/api/explanations.py`) exposes
+  `POST /api/v1/explanations/{symbol}?timeframe=...` publicly using
+  pattern D (server recomputation from the client's authoritative
+  `symbol`/`timeframe` selection) — since no immutable, persisted
+  `analysis_id` exists yet, the route independently recomputes the
+  deterministic A3A `AnalysisBuildResult` on every request and builds
+  A1's `AnalysisContext` from that exact result; pattern B (an
+  `analysis_id` resolved server-side to an immutable snapshot) is noted
+  explicitly as a possible future **A5** evolution (e.g. a History/
+  Journal record), not the current implementation. The public route is
+  stated explicitly to never accept or trust a client-resubmitted
+  analysis snapshot as authoritative, regardless of whether its JSON
+  shape matches an earlier `GET /api/v1/analysis/{symbol}` response —
+  the trust-boundary principle itself is unchanged and was not
+  weakened, only the stale future-tense wording around it.
+- **Secondary corrections in the same pass (§4):** "a future live
+  orchestration would supply a fresh provider quote" corrected to
+  record that A3B2 (`DONE / ACCEPTED`, D91) now supplies a fresh
+  Binance Spot last-trade provider quote; "is a future A3 (or another
+  explicitly approved) product component's decision, not frozen in A0"
+  corrected to record that this mechanism was implemented and accepted
+  as A3B2 (pointer to `docs/A3B2_REFERENCE_QUOTE.md` added). Both were
+  the same class of stale-future-tense error as the primary §3 fix,
+  found while scanning the rest of the file per this task's own
+  instruction to check for current-state contradictions.
+- **Verified elsewhere in the file:** remaining "not implemented"/
+  "future"/"target, not implemented" phrases (§6's "not implemented in
+  A0" for concrete LLM providers, §7's "At A0 authoring time..." framing,
+  §8's UX hierarchy "target, not implemented", the A5 History section's
+  "A5, not implemented in A0") are all correctly scoped historical
+  narration or genuinely still-future work (A4/A5 remain not started) —
+  left unchanged, per this task's own instruction not to rewrite
+  historical documents merely because they correctly describe their own
+  phase.
+- **`docs/AI_EXPLANATION_CONTRACT.md`:** not modified in this task — its
+  D93 reconciliation was reviewed and found substantially correct; no
+  truly contradictory current-state sentence remained.
+- **Scope:** `docs/PRODUCT_ARCHITECTURE.md` and `docs/DECISIONS.md`
+  (this entry) only. Zero changes under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/research/`, or `apps/web/`
+  — verified via empty `git diff` against the starting HEAD
+  `63e1bc03bab196bddc865e5433167099b335e3bf`. No live Binance/Gemini
+  request. No A4 implementation started.
+- **What this correction does NOT change:** A3B3's accepted executable
+  implementation and contract (D92/D93 unchanged, not rewritten); A3's
+  acceptance status; A4's unlocked-but-not-started status; any frozen
+  grounding/trust-boundary principle (unweakened, only its future-tense
+  wording corrected to present-tense accepted-state wording).
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). **A3 = `DONE / ACCEPTED`. A3A =
+  `DONE / ACCEPTED`. A3B = `DONE / ACCEPTED`. A3B1 = `DONE / ACCEPTED`.
+  A3B2 = `DONE / ACCEPTED`. A3B3 = `DONE / ACCEPTED`. A4 = `UNLOCKED /
+  NEXT`.** A5 = `LOCKED / FUTURE`. A6 = `LOCKED / FUTURE`. A7 =
+  `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE / ACCEPTED`;
+  R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C =
+  `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
+  PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-20

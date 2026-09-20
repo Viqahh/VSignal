@@ -61,7 +61,7 @@ targets, timestamps, provider metadata, or version metadata must never
 become authoritative merely because its JSON shape matches the server
 response.
 
-**Correction:** a future A1/A3 implementation may use exactly one of these
+**Correction:** an A1/A3 implementation may use exactly one of these
 patterns, and no other:
 
 ```text
@@ -71,22 +71,36 @@ C. cryptographically/server-verifiably signed analysis snapshot
 D. server recomputation from authoritative symbol/timeframe inputs
 ```
 
-For **A1**, the simplest and preferred boundary is:
+This distinguishes two separate layers, both now implemented and
+accepted (A3B3, D93) — see §7 below for their full contracts:
+
+**A1's internal domain layer** (`services/engine/app/explanations/`)
+uses pattern A internally and always will, regardless of what public
+HTTP surface calls it:
 
 ```text
 ExplanationService consumes an internal server-built AnalysisContext.
 ```
 
-**A1 does not require, and should not expose, a public
-`POST /api/v1/explanations` endpoint.** The explanation call is an internal
-service invocation over a server-built `AnalysisContext` — see §7 below for
-the corresponding revision to the API boundary proposal.
+A1 itself does not accept, parse, or trust client-authored
+`AnalysisContext` JSON — there is no client-facing request DTO for it
+anywhere in the `app/explanations/` package.
 
-If/when a future **A3** exposes a public explanation endpoint, that endpoint
-must resolve its input via pattern B (an `analysis_id` resolved server-side
-to an immutable snapshot) or D (server recomputation from
-symbol/timeframe) — it must never accept arbitrary client-authored
-market/technical/risk numbers as the source of truth for that snapshot.
+**A3B3's public HTTP orchestration layer**
+(`services/engine/app/api/explanations.py`) exposes
+`POST /api/v1/explanations/{symbol}?timeframe=...` publicly, using
+pattern **D** — server recomputation from the client's authoritative
+`symbol`/`timeframe` selection. There is no immutable, persisted
+`analysis_id` yet (pattern B remains a possible future **A5**
+evolution — e.g. a History/Journal record — not the current
+implementation), so the route independently recomputes the
+deterministic A3A `AnalysisBuildResult` on every request and builds A1's
+`AnalysisContext` from that exact result via
+`AnalysisBuildResult.build_analysis_context()`. The public route never
+accepts, and never trusts, a client-resubmitted analysis snapshot as
+authoritative — regardless of whether the client's JSON shape matches
+an earlier `GET /api/v1/analysis/{symbol}` response, that resubmitted
+copy remains ordinary user input, never a source of truth.
 
 User-entered numbers (e.g. from Module 3's user-defined risk scenario,
 `POST /api/v1/risk-plans`) may still exist as user inputs, but must be
@@ -99,7 +113,8 @@ explicitly classified as `USER_DEFINED_SCENARIO`, never
 `entry_price` argument (`evaluate_risk(signal, features, analysis_candle,
 entry_price)`); `docs/RISK_SPEC.md` states this is supplied explicitly by
 the caller — Phase 7 backtesting supplies the historical next executable
-price, and a future live orchestration would supply a fresh provider quote.
+price, and live orchestration (A3B2, `DONE / ACCEPTED`, D91) now supplies
+a fresh Binance Spot last-trade provider quote.
 A0's original `GET /api/v1/analysis/{symbol}` proposal listed only
 `symbol`/`timeframe`/`style` as input while also claiming it always returns
 a system Risk Scenario — with no frozen source for `entry_price`, this
@@ -134,10 +149,11 @@ This is a product-level contract, not a `risk-v0.1` change — `risk-v0.1`
 itself is not modified; it continues to require an explicit `entry_price`
 exactly as today. No execution-deviation cutoff is invented here. The
 concrete mechanism for sourcing a fresh authoritative reference quote (a
-live provider quote, a defined staleness bound, etc.) is a future A3 (or
-another explicitly approved) product component's decision, not frozen in
-A0. See §7 below for the corresponding revision to
-`GET /api/v1/analysis/{symbol}`.
+live provider quote, a defined staleness bound, etc.) was not frozen in
+A0 and has since been implemented and accepted as **A3B2** — Binance
+Spot's public last-trade endpoint, a frozen 30-second max-age/5-second
+future-skew freshness contract — see `docs/A3B2_REFERENCE_QUOTE.md` and
+§7 below for `GET /api/v1/analysis/{symbol}`'s accepted contract.
 
 ## 5. Product-state and research-state separation
 
