@@ -197,13 +197,14 @@ application `DATABASE_URL`) and `TRUNCATE` the Phase 6/7 tables between tests; C
 starts a `postgres:16` service. A live smoke check against `api.binance.com` is run
 manually and is not a CI dependency.
 
-**Current — A4 Full Product Frontend / A5 Analysis History (D95-D102,
-A4 and A5 both `DONE / ACCEPTED`).** The web app
+**Current — A4 Full Product Frontend / A5 Analysis History / A6 Daily
+Market Scanner (D95-D103, A4 and A5 `DONE / ACCEPTED`, A6
+`REVIEW_PENDING`).** The web app
 (`apps/web/`) is the real product frontend, not a placeholder: `pnpm
 lint`/`pnpm typecheck`/`pnpm test:run` (Vitest + React Testing
 Library)/`pnpm build`/`pnpm test:e2e` (Playwright, `reuseExistingServer:
 false`, its own launched production server as the sole E2E authority)
-are all meaningful CI gates. 184 Vitest tests across 16 files and 15
+are all meaningful CI gates. 230 Vitest tests across 19 files and 21
 Playwright scenarios, all fully offline — every market/AI network call
 is mocked via `page.route`/dependency overrides, never live
 Binance/Gemini. A5 added its own disposable-Postgres-backed engine
@@ -216,8 +217,14 @@ concurrency with real concurrent threads, and direct-SQL append-only-
 trigger rejection) plus 9 offline before/after response-body regression
 tests proving the optional `X-VSignal-History-Capture` header addition
 never changed the accepted A3 route contracts
-(`services/engine/tests/api/test_history_capture_regression.py`). Full
-engine `pytest -q`: 1962 passed.
+(`services/engine/tests/api/test_history_capture_regression.py`). A6
+added a fully offline (no PostgreSQL dependency at all) suite —
+`services/engine/tests/scanner/` (15 pure condition-evaluation tests)
+and `services/engine/tests/api/test_scanner.py` (26 service/HTTP/
+structural/event-loop-concurrency tests, including a deterministic
+blocked-scan test proving an unrelated concurrent request still
+completes while a scan is offloaded via `run_in_threadpool`). Full
+engine `pytest -q`: 2024 passed.
 
 ## Planned (later phases)
 

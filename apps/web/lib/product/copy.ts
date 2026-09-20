@@ -130,3 +130,41 @@ export function chartUploadErrorCopy(code: string | undefined): string {
   if (!code) return "Chart belum dapat diproses.";
   return CHART_UPLOAD_ERROR_COPY[code] ?? "Chart belum dapat diproses.";
 }
+
+/** A6 frozen v0.1 scanner condition -> safe Indonesian UI copy. Never an
+ * affirmative/ranking claim ("Strong Buy"/"Best Opportunity"). */
+export const SCANNER_CONDITION_COPY: Record<string, string> = {
+  TECHNICAL_BIAS_BUY: "Technical Bias: BUY",
+  TECHNICAL_BIAS_SELL: "Technical Bias: SELL",
+  BREAKOUT_HIGH20: "Breakout struktur 20-bar terdeteksi",
+  BREAKDOWN_LOW20: "Breakdown struktur 20-bar terdeteksi",
+};
+
+export function scannerConditionCopy(code: string): string {
+  return SCANNER_CONDITION_COPY[code] ?? readableCode(code);
+}
+
+/** A6 scanner item `unavailable_reason` -> safe Indonesian UI copy. */
+const SCANNER_UNAVAILABLE_REASON_COPY: Record<string, string> = {
+  MARKET_DATA_UNAVAILABLE: "Data pasar belum tersedia untuk snapshot scanner ini.",
+  INSUFFICIENT_HISTORY: "Riwayat data belum cukup untuk snapshot scanner ini.",
+  INVALID_MARKET_DATA: "Data pasar belum tersedia untuk snapshot scanner ini.",
+  SCANNER_ITEM_ERROR: "Data pasar belum tersedia untuk snapshot scanner ini.",
+};
+
+export function scannerUnavailableReasonCopy(code: string | null): string {
+  if (!code) return "Data pasar belum tersedia untuk snapshot scanner ini.";
+  return SCANNER_UNAVAILABLE_REASON_COPY[code] ?? "Data pasar belum tersedia untuk snapshot scanner ini.";
+}
+
+/** Stable backend/BFF error codes for the scanner endpoint -> safe copy. */
+const SCANNER_ERROR_COPY: Record<string, string> = {
+  UNSUPPORTED_TIMEFRAME: "Timeframe tidak didukung.",
+  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
+  ENGINE_UPSTREAM_ERROR: "Scanner sedang tidak tersedia. Coba lagi.",
+};
+
+export function scannerErrorCopy(code: string | undefined): string {
+  if (!code) return "Scanner sedang tidak tersedia. Coba lagi.";
+  return SCANNER_ERROR_COPY[code] ?? "Scanner sedang tidak tersedia. Coba lagi.";
+}

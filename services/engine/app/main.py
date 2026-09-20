@@ -15,6 +15,12 @@ accepted public artifact from Analysis/Explanation/Chart Review, proven
 authentic via an engine-signed capture token — it never recomputes
 market/AI state and never modifies any of the routes above beyond
 optionally emitting one additional response header.
+A6 (D103): the Daily Market Scanner HTTP boundary
+(`app/api/scanner.py`/`app.scanner`) scans the fixed four-symbol
+canonical universe at one client-selected timeframe, reusing the
+accepted `AnalysisHttpService` per symbol — deterministic, no AI, no
+`ReferenceQuote`, no PostgreSQL/History dependency, no background
+scheduler.
 
 No indicators/signal/risk computation, persistence, or AI provider
 implementation lives in this module or under `app/api/` — the analysis
@@ -35,6 +41,7 @@ from app.api.chart_review import router as chart_review_router
 from app.api.explanations import router as explanations_router
 from app.api.history import router as history_router
 from app.api.market_data import router as market_data_router
+from app.api.scanner import router as scanner_router
 from app.config import SERVICE_NAME
 
 app = FastAPI(title="VSignal Engine", version="0.8.0")
@@ -43,6 +50,7 @@ app.include_router(analysis_router)
 app.include_router(explanations_router)
 app.include_router(chart_review_router)
 app.include_router(history_router)
+app.include_router(scanner_router)
 
 
 @app.get("/health")

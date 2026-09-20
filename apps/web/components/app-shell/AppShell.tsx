@@ -7,9 +7,10 @@ const NAV_ITEMS = [
   { href: "/", label: "Analisis" },
   { href: "/chart-review", label: "Review Chart" },
   { href: "/history", label: "Riwayat" },
+  { href: "/scanner", label: "Scanner" },
 ];
 
-const FUTURE_ITEMS = [{ label: "Scanner — Segera hadir" }];
+const FUTURE_ITEMS: { label: string }[] = [];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

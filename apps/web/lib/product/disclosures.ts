@@ -20,3 +20,7 @@ export const RISK_SCENARIO_DISCLOSURE =
 export const CHART_REVIEW_DISCLOSURE =
   "Pembacaan chart dari gambar dapat memiliki keterbatasan. " +
   "Data pasar backend tetap menjadi sumber angka utama.";
+
+export const SCANNER_DISCLOSURE =
+  "Daftar ini menampilkan kondisi pasar yang memenuhi kriteria teknikal " +
+  "tertentu, bukan sinyal yang tervalidasi atau rekomendasi keuntungan.";

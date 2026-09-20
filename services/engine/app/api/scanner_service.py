@@ -1,0 +1,134 @@
+"""A6 Daily Market Scanner orchestration -- no FastAPI import here, kept
+thin and independently testable, exactly like `analysis_service.py`'s own
+`AnalysisHttpService`.
+
+`DailyScannerService.scan()` reuses the accepted `AnalysisHttpService`
+once per canonical symbol -- never reimplementing candle acquisition,
+feature calculation, Technical Bias, or Signal Strength. Every symbol in
+one scan is evaluated against the exact same `scan_reference_time` (the
+injected clock is called exactly once per scan, not once per symbol);
+`quote_service` is never passed to `AnalysisHttpService`, so a scan
+performs zero `ReferenceQuote`/Binance-last-trade calls. A single market
+failure degrades only that market to `UNAVAILABLE` -- it never destroys
+the rest of the scan, and an all-unavailable scan is still a valid `200`
+result, not fabricated data.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+
+from app.analysis import AnalysisError
+from app.market_data.errors import MarketDataError
+from app.market_data.service import MarketDataService
+from app.market_data.symbols import validate_timeframe
+from app.scanner import (
+    CANONICAL_SCANNER_UNIVERSE,
+    DailyScannerResult,
+    ScannerUnavailableReason,
+    build_available_item,
+    build_scanner_result,
+    build_unavailable_item,
+)
+
+from .analysis_service import AnalysisHttpService, default_clock
+
+#: `AnalysisError.code` -> `ScannerUnavailableReason`. Deliberately a
+#: small, independent mapping -- never a reuse of A3B1/A3B2's own HTTP
+#: status table, since a scanner item failure is never itself an HTTP
+#: status (it degrades to one `UNAVAILABLE` item in an otherwise-`200`
+#: response).
+_ANALYSIS_ERROR_REASON: dict[str, ScannerUnavailableReason] = {
+    "EMPTY_MARKET_DATA": ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE,
+    "INSUFFICIENT_FEATURE_HISTORY": ScannerUnavailableReason.INSUFFICIENT_HISTORY,
+    "INVALID_MARKET_DATA": ScannerUnavailableReason.INVALID_MARKET_DATA,
+}
+
+#: `MarketDataError.code` -> `ScannerUnavailableReason`.
+_MARKET_DATA_ERROR_REASON: dict[str, ScannerUnavailableReason] = {
+    "MARKET_DATA_UNAVAILABLE": ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE,
+    "MARKET_DATA_STALE": ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE,
+    "PROVIDER_RATE_LIMITED": ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE,
+    "MARKET_DATA_INVALID": ScannerUnavailableReason.INVALID_MARKET_DATA,
+}
+
+
+class DailyScannerService:
+    """Scans the exact `CANONICAL_SCANNER_UNIVERSE` at one requested
+    timeframe. Sequential, bounded (four symbols) -- no async fanout, no
+    thread pool per symbol, no new provider client per symbol. The
+    caller (the FastAPI route) is responsible for offloading this whole
+    synchronous `scan()` call off the event loop via
+    `starlette.concurrency.run_in_threadpool`."""
+
+    def __init__(
+        self,
+        market_data_service: MarketDataService,
+        *,
+        clock: Callable[[], datetime] = default_clock,
+    ) -> None:
+        self._market_data_service = market_data_service
+        self._clock = clock
+
+    def scan(self, *, timeframe: str) -> DailyScannerResult:
+        # Reject an invalid timeframe before any clock call or provider
+        # work -- the only client-controlled input to the whole scan.
+        canonical_timeframe = validate_timeframe(timeframe)
+
+        # Called exactly once per scan: every one of the four symbols
+        # below is evaluated against this same instant, never four
+        # independent wall-clock reads.
+        scan_reference_time = self._clock()
+        fixed_clock: Callable[[], datetime] = lambda: scan_reference_time  # noqa: E731
+
+        items = []
+        for symbol in CANONICAL_SCANNER_UNIVERSE:
+            # A fresh AnalysisHttpService per symbol (cheap, stateless) --
+            # quote_service is never supplied, so this never resolves a
+            # ReferenceQuote or calls Binance's last-trade endpoint.
+            analysis_service = AnalysisHttpService(
+                self._market_data_service, quote_service=None, clock=fixed_clock
+            )
+            try:
+                build = analysis_service.build_analysis(
+                    symbol=symbol, timeframe=canonical_timeframe
+                )
+            except MarketDataError as exc:
+                reason = _MARKET_DATA_ERROR_REASON.get(
+                    exc.code, ScannerUnavailableReason.SCANNER_ITEM_ERROR
+                )
+                items.append(
+                    build_unavailable_item(
+                        symbol=symbol, timeframe=canonical_timeframe, reason=reason
+                    )
+                )
+            except AnalysisError as exc:
+                reason = _ANALYSIS_ERROR_REASON.get(
+                    exc.code, ScannerUnavailableReason.SCANNER_ITEM_ERROR
+                )
+                items.append(
+                    build_unavailable_item(
+                        symbol=symbol, timeframe=canonical_timeframe, reason=reason
+                    )
+                )
+            except Exception:  # noqa: BLE001 - one bad market must never fail the whole scan
+                items.append(
+                    build_unavailable_item(
+                        symbol=symbol,
+                        timeframe=canonical_timeframe,
+                        reason=ScannerUnavailableReason.SCANNER_ITEM_ERROR,
+                    )
+                )
+            else:
+                items.append(
+                    build_available_item(
+                        symbol=symbol, timeframe=canonical_timeframe, analysis=build.analysis
+                    )
+                )
+
+        return build_scanner_result(
+            timeframe=canonical_timeframe,
+            scan_reference_time=scan_reference_time,
+            items=tuple(items),
+        )

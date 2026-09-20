@@ -28,8 +28,12 @@ and D97 external-review hardening, accepted D98 on that evidence — see
 D98 for the acceptance basis). **A5 (Analysis History / Journal) — DONE
 / ACCEPTED** (D99 implementation, D100/D101 external-review hardening,
 accepted D102 on that evidence — see D102 for the acceptance basis).
-**A6 (Daily Scanner / Watchlist) is UNLOCKED / NEXT** — not yet
-implemented.
+**A6 (Daily Market Scanner / Watchlist) — implementation complete
+(D103), REVIEW_PENDING** — a deterministic, on-demand market-condition
+scanner over the fixed four-symbol canonical universe, deliberately
+excluding background scheduling, personalized watchlists, AI, risk/
+`ReferenceQuote`, and persistence (all A7/future scope) — no acceptance
+decision has been made.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -829,8 +833,44 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   load/concurrency capacity — those remain A7 or later
   production-hardening scope. See D99/D100/D101/D102 and
   `docs/A5_HISTORY_JOURNAL.md`.
-- **A6 (Daily Scanner / Watchlist, was Phase 14) — UNLOCKED / NEXT.**
-  Unlocked by A5's full acceptance (D102). Not yet implemented.
+- **A6 (Daily Market Scanner / Watchlist, was Phase 14) —
+  implementation complete, REVIEW_PENDING (D103).** Unlocked by A5's
+  full acceptance (D102). A deterministic **on-demand** scanner —
+  deliberately not the historical Phase 14 scheduled candle-close
+  concept: no cron/APScheduler/Celery/Redis/Kafka/background daemon/
+  scanner-publication table in v0.1; `DailyScannerService` is designed
+  so a future A7 scheduler can call it directly. Scans exactly the
+  fixed canonical universe (`BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT`, one
+  explicit tuple order) at one client-selected timeframe per request
+  (never all three at once). New sibling engine package
+  (`services/engine/app/scanner/`, no migration, no PostgreSQL/
+  `DATABASE_URL` dependency) reuses the accepted `AnalysisHttpService`
+  per symbol — never reimplementing candle acquisition/features/
+  Technical Bias/Signal Strength — always with `quote_service=None`
+  (zero `ReferenceQuote`/Binance-last-trade calls) and one fixed
+  `scan_reference_time` shared by all four symbols. Exactly four frozen
+  v0.1 conditions (`TECHNICAL_BIAS_BUY`/`TECHNICAL_BIAS_SELL`/
+  `BREAKOUT_HIGH20`/`BREAKDOWN_LOW20`), derived only from already-
+  emitted A3A facts — no new ADX/volatility threshold invented, no AI,
+  no research import. All four canonical markets are always returned
+  (never only qualifying ones); one market's failure degrades only that
+  item to `UNAVAILABLE` with a sanitized reason, never destroying the
+  whole scan; an all-four-unavailable result is still a valid `200`.
+  `GET /api/v1/scanner` offloads the whole synchronous scan through
+  `run_in_threadpool` so it never blocks the FastAPI event loop
+  (verified with a deterministic blocked-scan concurrency test). A
+  same-origin BFF (`GET /api/scanner`, `SCANNER_BFF_TIMEOUT_MS =
+  60_000` on the accepted D97 `callEngine()` lifecycle) forwards only
+  `timeframe`; `/scanner` activates the `Scanner` nav item, has no scan
+  on mount, no auto-polling, race-safe manual rescan (monotonic request
+  ID + `AbortController`, mirroring `useAnalysisWorkflow`), canonical
+  (never ranked) card order, and the mandatory scanner disclosure. Does
+  not modify A5's `HistoryArtifactType`/tables/capture format/session
+  cookie, and offers no "Simpan ke Riwayat" for scanner results. 2024
+  engine pytest passed (was 1983, +41), 230 web Vitest tests passed (19
+  files, was 184, +46), 21 Playwright scenarios (was 15, +6), all
+  offline — no live Binance/Gemini request anywhere in this task. See
+  D103 and `docs/A6_DAILY_SCANNER.md`.
 - A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,
   A7 must: define provider availability/latency SLOs; add monitoring/
   metrics; evaluate circuit-breaker behavior; evaluate provider/model

@@ -79,7 +79,9 @@ English reference: "This risk scenario is generated automatically by the
 
 ### 2.5 Daily Scanner / Watchlist disclosure
 
-Shown on the future Daily Scanner / Watchlist surface (Module 6 / A6).
+Shown on the Daily Market Scanner / Watchlist surface (Module 6 / A6,
+implemented per D103, `REVIEW_PENDING`) — renders unconditionally with
+every scanner result, never tooltip-only or first-use-modal-only.
 
 > **Daftar ini menampilkan kondisi pasar yang memenuhi kriteria teknikal
 > tertentu, bukan sinyal yang tervalidasi atau rekomendasi keuntungan.**

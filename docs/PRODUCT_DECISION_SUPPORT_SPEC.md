@@ -277,15 +277,28 @@ unreadable chart, missing context, conflict with authoritative market data.
 Chart vision must never silently override market data. No model-derived
 profitability claim.
 
-### Module 6 — Scanner (future, renamed A6 "Daily Scanner")
+### Module 6 — Scanner (renamed A6 "Daily Market Scanner / Watchlist" —
+implementation complete, REVIEW_PENDING, D103)
 
 A decision-support **watchlist / condition scanner**, not a validated
-signal feed. Potential output: markets matching deterministic conditions,
-Technical Bias changes, breakout candidates, high-ADX markets, volatility
-changes, watchlist events.
+signal feed. This module was originally scoped at A0 time as a *future*
+concept listing several potential output ideas (breakout candidates,
+high-ADX markets, volatility changes, watchlist events, Technical Bias
+changes). **A6 v0.1 (D103) is now implemented, and deliberately freezes
+only four of those conditions** — `TECHNICAL_BIAS_BUY`/
+`TECHNICAL_BIAS_SELL`/`BREAKOUT_HIGH20`/`BREAKDOWN_LOW20` — derived only
+from facts the accepted A3A `DecisionSupportAnalysis` already emits. A
+high-ADX condition, a volatility-change condition, and a Technical-Bias-
+transition condition remain explicitly **deferred**, not implemented:
+they would require a new threshold/change-window contract that does not
+yet exist, and must not be heuristically approximated (e.g. no invented
+`ADX >= 20` cutoff) merely because ADX/RSI are already displayed as
+context. A6 v0.1 is also an **on-demand** scan the user explicitly
+triggers — not the scheduled candle-close/publication concept this
+module originally implied; background scheduling remains A7 scope. See
+`docs/A6_DAILY_SCANNER.md`.
 
-Forbidden labels: `profitable signals`, `high-confidence predictions`. No
-scheduled implementation in A0 — this module is scoped for A6.
+Forbidden labels: `profitable signals`, `high-confidence predictions`.
 
 ### Module 7 — Analysis History / Journal (renamed A5 — DONE / ACCEPTED, D99/D100/D101/D102)
 

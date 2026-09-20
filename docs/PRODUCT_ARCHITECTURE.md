@@ -394,6 +394,41 @@ response object (`ai_explanation`, `ai_chart_reading`) from authoritative
 numeric values in every endpoint above — never interleaved into the same
 object as market/technical/risk fields.
 
+### `GET /api/v1/scanner` (A6, implementation complete, `REVIEW_PENDING`, D103)
+
+A deterministic, on-demand market-condition scanner — see
+`docs/A6_DAILY_SCANNER.md` for the full design. Reuses the accepted
+`AnalysisHttpService` (A3B1/A3B2/A3B3's own collaborator) once per
+canonical symbol; introduces no new candle/feature/indicator
+computation.
+
+- **Authoritative inputs:** `timeframe` only (`M15`/`H1`/`H4`) — no
+  client-supplied symbol/universe list.
+- **Authoritative outputs:** each item's market snapshot facts
+  (`market_data_as_of`/`market_data_provider`/latest closed candle) and
+  Technical Analysis facts (`technical_bias`/`technical_score`/
+  `signal_strength`/`rsi14`/`adx14`/`breakout_high20`/
+  `breakdown_low20`), all read from the already-produced
+  `DecisionSupportAnalysis` — never recomputed independently of A3A.
+- **Derived outputs:** `matched_conditions`/`qualifies`, computed purely
+  from the four frozen v0.1 conditions in `docs/A6_DAILY_SCANNER.md` —
+  no new score, weight, or ranking.
+- **AI-generated outputs:** none — A6 makes zero Gemini/AI provider
+  calls.
+- **Version metadata:** `scanner_version`/`contract_version =
+  "daily-scanner-v0.1"`, plus each item's own `feature_version`/
+  `strategy_version` (unchanged from A3A).
+- **Error/fallback behavior:** a single market's acquisition failure
+  degrades only that item to `status = UNAVAILABLE` with a fixed
+  sanitized `unavailable_reason` — the whole scan still returns `200`
+  even if all four markets are unavailable, never a fabricated value.
+
+This endpoint deliberately has no `reference_entry`/stop/target/risk
+field — A6 never resolves a `ReferenceQuote` (`quote_service=None` on
+every internal `AnalysisHttpService` construction, proven by a
+structural test) and answers market-condition questions only, not
+trade-plan questions.
+
 ## 8. UX information hierarchy (target, not implemented)
 
 On an analysis page/response, information is ordered:

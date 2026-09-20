@@ -7,10 +7,14 @@ import {
   analysisErrorCopy,
   qualityNoteCopy,
   riskReasonCopy,
+  scannerConditionCopy,
+  scannerErrorCopy,
+  scannerUnavailableReasonCopy,
 } from "../../lib/product/copy";
 import {
   AI_EXPLANATION_DISCLOSURE,
   RISK_SCENARIO_DISCLOSURE,
+  SCANNER_DISCLOSURE,
   TECHNICAL_ANALYSIS_DISCLOSURE,
 } from "../../lib/product/disclosures";
 
@@ -30,6 +34,13 @@ const FORBIDDEN_LABELS = [
   "AI Confidence",
   "Predicted Price",
   "Proven Edge",
+  // A6 scanner-specific forbidden affirmative labels (§64).
+  "Signal Harian",
+  "Signal Feed",
+  "Profitable Signal",
+  "High Confidence",
+  "Best Trade",
+  "Guaranteed",
 ];
 
 function collectSourceFiles(dir: string, files: string[] = []): string[] {
@@ -100,5 +111,46 @@ describe("copy regression", () => {
 
   it("falls back safely for an unknown analysis error code", () => {
     expect(analysisErrorCopy("SOME_FUTURE_ERROR_CODE")).toBe("Analisis belum dapat dimuat.");
+  });
+
+  it("A6 scanner disclosure carries the required negative-disclosure wording", () => {
+    expect(SCANNER_DISCLOSURE).toContain("bukan sinyal yang tervalidasi");
+    for (const label of FORBIDDEN_LABELS) {
+      expect(SCANNER_DISCLOSURE).not.toContain(label);
+    }
+  });
+
+  it("maps every A6 scanner condition to safe, non-affirmative copy", () => {
+    const conditions = [
+      "TECHNICAL_BIAS_BUY",
+      "TECHNICAL_BIAS_SELL",
+      "BREAKOUT_HIGH20",
+      "BREAKDOWN_LOW20",
+    ];
+    for (const condition of conditions) {
+      const copy = scannerConditionCopy(condition);
+      expect(copy).toBeTruthy();
+      for (const label of FORBIDDEN_LABELS) {
+        expect(copy).not.toContain(label);
+      }
+    }
+  });
+
+  it("falls back safely for an unknown scanner condition code", () => {
+    expect(scannerConditionCopy("SOME_FUTURE_CONDITION")).toBe("Some Future Condition");
+  });
+
+  it("falls back safely for an unknown scanner unavailable reason", () => {
+    expect(scannerUnavailableReasonCopy("SOME_FUTURE_REASON")).toBe(
+      "Data pasar belum tersedia untuk snapshot scanner ini.",
+    );
+    expect(scannerUnavailableReasonCopy(null)).toBe(
+      "Data pasar belum tersedia untuk snapshot scanner ini.",
+    );
+  });
+
+  it("falls back safely for an unknown scanner error code", () => {
+    expect(scannerErrorCopy("SOME_FUTURE_ERROR_CODE")).toBe("Scanner sedang tidak tersedia. Coba lagi.");
+    expect(scannerErrorCopy(undefined)).toBe("Scanner sedang tidak tersedia. Coba lagi.");
   });
 });

@@ -46,6 +46,18 @@ export const CHART_REVIEW_BFF_TIMEOUT_MS = 45_000;
 export const HISTORY_BFF_TIMEOUT_MS = 15_000;
 
 /**
+ * A6: the scanner performs four sequential authoritative market-data
+ * acquisitions server-side (one per canonical symbol, reusing the
+ * accepted `AnalysisHttpService`) before responding -- no AI, no
+ * `ReferenceQuote`. This is a frontend transport safety ceiling only,
+ * not an SLO/latency guarantee/provider retry policy; it covers the
+ * complete fetch + response-body lifecycle via the same `callEngine()`
+ * implementation as every other route (D97) -- no alternative fetch
+ * helper exists.
+ */
+export const SCANNER_BFF_TIMEOUT_MS = 60_000;
+
+/**
  * The one upstream response header the BFF ever inspects/forwards (A5,
  * D99) -- never arbitrary FastAPI headers. Its value is proof that a
  * specific accepted public artifact was produced by the engine (see

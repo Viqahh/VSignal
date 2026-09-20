@@ -6522,3 +6522,149 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+### D103 — A6 Daily Market Scanner / Watchlist implementation
+
+- **Decision:** implement A6 (Daily Market Scanner / Watchlist) as a
+  single combined implementation + self-hardening task directly on A5's
+  acceptance (`1d1070b785497506847c6d4a7e098261dfe02bb5`, D102). **A6 =
+  `REVIEW_PENDING` — this task makes no acceptance decision.**
+- **On-demand design, explicit no-scheduler boundary:** historical
+  Phase 14 described a *scheduled* candle-close scanner. A6 v0.1
+  deliberately implements only the product scanner capability — an
+  **on-demand** scan the user explicitly triggers — adding no cron/
+  APScheduler/Celery/Redis/Kafka/background daemon/Next.js or Vercel
+  cron config/scanner-publication database table. Background
+  scheduling, dedup, rate limiting, monitoring, and provider-quota
+  management remain A7 scope; `DailyScannerService` is designed so a
+  future A7 scheduler can call it directly without rewriting scanner
+  logic.
+- **No personalized watchlist:** "Watchlist" means the fixed VSignal
+  market universe, never a user-editable saved list — no Add/Remove
+  Watchlist, favorite/star persistence, watchlist database/
+  `localStorage`, or per-user custom symbol list. Real personalized
+  watchlists require identity/persistence semantics intentionally
+  outside A6.
+- **Fixed four-symbol universe, one timeframe per scan:** exactly
+  `BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT`, an explicit ordered tuple
+  (`app.scanner.CANONICAL_SCANNER_UNIVERSE`, never a `frozenset`
+  iteration order), each member asserted against
+  `app.market_data.symbols.SUPPORTED_SYMBOLS` at import time. The
+  public endpoint accepts no `symbols`/`markets`/`universe` parameter.
+  Exactly one timeframe (`M15`/`H1`/`H4`) is scanned per request — never
+  4×3=12 analyses — keeping network fanout, latency, and UI complexity
+  bounded.
+- **Exact v0.1 condition enum, no invented thresholds:** four frozen
+  conditions only — `TECHNICAL_BIAS_BUY`/`TECHNICAL_BIAS_SELL`/
+  `BREAKOUT_HIGH20`/`BREAKDOWN_LOW20` — derived exclusively from facts
+  the accepted A3A `DecisionSupportAnalysis` already emits. No new ADX/
+  volatility/change-window threshold was invented (e.g. no `ADX >= 20`
+  cutoff) merely because such conventions are common; a high-ADX
+  condition, a volatility-change condition, and a Technical-Bias-
+  transition condition are explicitly **deferred**, not heuristically
+  approximated. `RSI14`/`ADX14` are displayed as context only, never a
+  match condition. No R2B model output/probability/calibration/research
+  ADX bin is used; no research code is imported into `app/scanner`.
+  `qualifies = matched_conditions is non-empty` — never a trade-quality
+  or recommendation claim; a `NO_TRADE`-biased market can still qualify
+  via breakout/breakdown alone without a trade direction being inferred.
+  All four canonical markets are always returned, never only qualifying
+  ones.
+- **No risk/`ReferenceQuote` use, no AI, no DB:** every internal
+  `AnalysisHttpService` construction inside a scan uses
+  `quote_service=None` — proven by a structural spy test asserting this
+  across every one of the four per-scan constructions, so a scan
+  performs zero `ReferenceQuote`/Binance-last-trade calls. A6 makes zero
+  Gemini/AI provider calls (structural AST-based import guard, mirroring
+  A3B1/A3B2's own `test_no_forbidden_imports_in_analysis_api_modules`).
+  A6 creates no table, no migration, and has no PostgreSQL/
+  `DATABASE_URL` dependency at all — proven with `DATABASE_URL` unset;
+  no `app.history`/`app.persistence` import exists in the scanner domain
+  or API modules.
+- **No A5 artifact/schema modification:** `SCANNER` was not added to
+  A5's `HistoryArtifactType`; `history_entries`/
+  `history_note_revisions`/`0003_a5_history_journal.py`/capture-token
+  format/History signing/the History session cookie are all untouched.
+  The `/scanner` page offers no "Simpan ke Riwayat" for scanner results
+  — A5 accepts only `ANALYSIS`/`EXPLANATION`/`CHART_REVIEW`, and A6 does
+  not quietly extend that accepted contract. Opening `/scanner` makes
+  zero requests to `/api/history` and needs no
+  `vsignal_history_session` cookie.
+- **Partial-failure model, single scan reference time, sequential
+  bounded acquisition:** one market's failure degrades only that item to
+  `UNAVAILABLE` with a fixed sanitized `unavailable_reason`
+  (`MARKET_DATA_UNAVAILABLE`/`INSUFFICIENT_HISTORY`/
+  `INVALID_MARKET_DATA`/`SCANNER_ITEM_ERROR`) — never a raw exception,
+  provider body, URL, or stack trace — and the whole scan still returns
+  `200`; an all-four-unavailable scan is still a valid `200` result with
+  no fabricated market value. The injected server clock is called
+  exactly once per scan (never once per symbol); every symbol's analysis
+  shares that same `scan_reference_time` via a frozen wrapper clock
+  passed into each `AnalysisHttpService`. Four symbols are scanned
+  **sequentially inside one worker thread** — no async fanout, no
+  per-symbol thread pool, no per-symbol provider client.
+- **Event-loop offload:** `GET /api/v1/scanner` is `async def`, but the
+  whole synchronous `DailyScannerService.scan()` call is offloaded via
+  `starlette.concurrency.run_in_threadpool` — exactly like A5 D101's
+  `service.save_artifact`/`service.save_note` offload. Proven with both
+  a structural spy test (asserting `run_in_threadpool` is invoked with
+  exactly `DailyScannerService.scan`) and a deterministic (non-sleep,
+  `threading.Event`-based) concurrency test showing an unrelated
+  concurrent `/health` request completes in ~15ms while a scan is
+  deliberately blocked mid-flight — both verified to fail against a
+  route that calls `service.scan()` directly (the unthreaded route
+  deadlocks the whole request pipeline for 5+ seconds).
+- **Same-origin BFF, manual scanner UI:** `GET /api/scanner` forwards
+  only `timeframe` (explicit allowlist, never generic query forwarding)
+  after validating it against the same `M15`/`H1`/`H4` contract; a
+  `symbols`/`confidence`/`min_score`/`sort`/`provider`/`current_price`
+  spoof parameter is silently ignored and proven never forwarded.
+  `cache: "no-store"` upstream, `Cache-Control: no-store` to the
+  browser; `SCANNER_BFF_TIMEOUT_MS = 60_000` reuses the accepted D97
+  `callEngine()` complete fetch+body lifecycle — no alternative fetch
+  helper. `/scanner` activates the `Scanner` nav item (desktop +
+  mobile); no scan on initial mount; no auto-polling/refresh timer.
+  `useScannerWorkflow` mirrors `useAnalysisWorkflow`'s race-safety
+  pattern exactly (monotonic request ID + `AbortController`); changing
+  timeframe aborts the in-flight request and clears the incompatible
+  result, so a stale response can never overwrite a newer one — verified
+  to fail when the request-ID guard is removed. All four canonical cards
+  always render in canonical order, never sorted by Signal Strength/
+  Technical Score/BUY-first/condition count. The mandatory scanner
+  disclosure renders unconditionally with every result.
+- **Tests:** engine — `tests/scanner/test_engine.py` (15 pure
+  condition-evaluation tests) and `tests/api/test_scanner.py` (26
+  service/HTTP/structural/concurrency tests), 41 new, fully offline, no
+  PostgreSQL dependency. Web — `tests/unit/scanner-contracts.test.ts`
+  (14), `tests/unit/bff-scanner.test.ts` (14),
+  `tests/unit/scannerPage.test.tsx` (13), plus 5 new scanner-specific
+  `copyRegression.test.ts` cases (46 new Vitest tests total) and 6 new
+  Playwright scenarios in `tests/e2e/scanner.spec.ts`. No live Binance/
+  Gemini request anywhere in this task.
+- **Scope:** zero diff against the A5 head for
+  `services/engine/app/persistence/`, `app/features/`, `app/signals/`,
+  `app/risk/`, `app/market_data/`, `app/reference_quotes/`,
+  `app/analysis/`, `app/explanations/`, `app/chart_review/`,
+  `app/history/`, `services/engine/alembic/`, and
+  `services/engine/research/`. `pyproject.toml` change limited to
+  adding `app.scanner` to the package list.
+  `tests/test_historical_guard_scope.py` ran unchanged and green — no
+  guard scope loosening was required or performed.
+- **Verification:** engine `ruff check .` clean; full `pytest -q` —
+  **2024 passed** (was 1983), 0 failed, 33 warnings, against a real
+  disposable PostgreSQL 16 container. Web `pnpm lint`/`pnpm typecheck`
+  clean, `pnpm test:run` — **230 passed** (19 files, was 184), `pnpm
+  build` succeeds, `pnpm test:e2e` — **21 passed** (was 15). No live
+  Binance/Gemini request anywhere in this task.
+- **Git:** one implementation + self-hardening commit directly on
+  `1d1070b785497506847c6d4a7e098261dfe02bb5`
+  (`feat: add deterministic daily market scanner`), pushed to
+  `origin/main`. CI green on both `engine` and `web` jobs.
+- **Status:** A0-A5 unchanged (`DONE / ACCEPTED`). **A6 (Daily Market
+  Scanner / Watchlist) = `REVIEW_PENDING`** — implemented and
+  self-hardened in this task, **not accepted**. A7 = `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

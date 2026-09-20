@@ -42,6 +42,7 @@ packages = [
     "app.market_data",
     "app.persistence",
     "app.risk",
+    "app.scanner",
     "app.signals",
 ]
 

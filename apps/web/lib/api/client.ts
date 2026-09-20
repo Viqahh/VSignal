@@ -12,6 +12,7 @@ import {
   type HistoryNoteRevision,
 } from "../contracts/history";
 import type { Symbol, Timeframe } from "../product/constants";
+import { dailyScannerResultSchema, type DailyScannerResult, type ScannerTimeframe } from "../contracts/scanner";
 
 export class ApiError extends Error {
   readonly code: string;
@@ -196,6 +197,32 @@ export async function saveHistoryNote(params: {
   if (!response.ok) throw await parseErrorBody(response);
   const json = await response.json();
   const parsed = historyNoteRevisionSchema.safeParse(json);
+  if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
+  return parsed.data;
+}
+
+// --------------------------------------------------------------------------- #
+// A6 Daily Market Scanner / Watchlist
+// --------------------------------------------------------------------------- #
+
+/**
+ * Runs one on-demand scan of the fixed four-market canonical universe at
+ * `timeframe`. The browser controls only `timeframe` -- there is no
+ * symbol/universe parameter. Never triggers a per-card drill-down
+ * `/api/analysis` call; the scanner response is presented as-is.
+ */
+export async function runScanner(
+  timeframe: ScannerTimeframe,
+  signal?: AbortSignal,
+): Promise<DailyScannerResult> {
+  const response = await fetch(`/api/scanner?timeframe=${timeframe}`, {
+    method: "GET",
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) throw await parseErrorBody(response);
+  const json = await response.json();
+  const parsed = dailyScannerResultSchema.safeParse(json);
   if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
   return parsed.data;
 }
