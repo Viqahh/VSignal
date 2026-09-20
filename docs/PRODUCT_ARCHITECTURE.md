@@ -1,9 +1,14 @@
 # VSignal Product Architecture (Track A0)
 
-**Status: A0 — REVIEW_PENDING.** Architecture decisions and API/contract
-proposals only. No code in `services/engine/app/`, `services/engine/
-alembic/`, `services/engine/research/`, or `apps/web/` was modified to
-produce this document. See
+**Status: A0 — DONE / ACCEPTED.** Architecture decisions and API/contract
+proposals; the proposed `GET /api/v1/analysis/{symbol}`,
+`POST /api/v1/explanations/{symbol}`, and
+`POST /api/v1/chart-review/{symbol}` endpoints in §7 below are now all
+implemented and accepted (A3B1 D88, A3B2 D91, A3B3 D93) — see
+`docs/A3_DECISION_SUPPORT_API.md`/`docs/A3B3_AI_HTTP_ORCHESTRATION.md`
+for their accepted contracts; this document's own architecture
+decisions/principles remain the governing source, updated inline only
+where implementation status changed. See
 [`docs/PRODUCT_DECISION_SUPPORT_SPEC.md`](PRODUCT_DECISION_SUPPORT_SPEC.md)
 for product positioning and terminology.
 
@@ -169,34 +174,42 @@ fallback/error status
 No external AI API is called in A0 — this is a contract/interface proposal
 only.
 
-## 7. API boundary proposal (not implemented)
+## 7. API boundary (A0 proposal; implemented and accepted as of A3B, D93)
 
-Today's only implemented HTTP surface is
+At A0 authoring time, the only implemented HTTP surface was
 `GET /api/v1/market-data/{symbol}/candles` (`services/engine/app/api/
-market_data.py`). The original master spec additionally described
-`POST /api/v1/signals/generate`, `GET /api/v1/signals/{id}`, `GET /api/v1/
-signals`, and (deferred) `POST /api/v1/chart-analysis` / `GET /api/v1/
-daily-signals` — none beyond market-data are implemented yet. A0 proposes
-the following **future** decision-support endpoint shapes; exact paths may
-change after implementation-time repository inspection, and none of these
-are implemented in A0:
+market_data.py`); A0 proposed the decision-support endpoint shapes
+below as **future** work. As of A3B's full acceptance (A3B1 D88, A3B2
+D91, A3B3 D93), all three are now implemented exactly as this section
+originally proposed, with the corrections noted inline below. The
+original master spec additionally described `POST /api/v1/
+signals/generate`, `GET /api/v1/signals/{id}`, `GET /api/v1/signals`,
+and (deferred) `POST /api/v1/chart-analysis`/`GET /api/v1/daily-signals`
+— none of those remain proposed or implemented; they were superseded by
+the Option-A decision-support pivot (`docs/RESEARCH_DECISION_CHECKPOINT.md`).
 
-### `GET /api/v1/analysis/{symbol}`
+### `GET /api/v1/analysis/{symbol}` (A3B1/A3B2, `DONE / ACCEPTED`)
 
-**A3A now implements this endpoint's internal composition** (not the HTTP
-route itself, which remains A3B's responsibility) —
-`services/engine/app/analysis/build_analysis_snapshot()` produces exactly
-the `DecisionSupportAnalysis` shape described below: `market_overview` +
-`technical_analysis` + an optional/statused `risk_scenario` + explicit
-`versions`. See `docs/A3_DECISION_SUPPORT_API.md` for the full contract;
-this section's proposal is confirmed accurate as of A3A's implementation,
-not superseded by it.
+**Implemented and accepted.** A3A's
+`services/engine/app/analysis/build_analysis_snapshot()` produces
+exactly the `DecisionSupportAnalysis` shape described below
+(`market_overview` + `technical_analysis` + an optional/statused
+`risk_scenario` + explicit `versions`); A3B1 (D88) exposes it as this
+HTTP route, and A3B2 (D91) gives it a real, server-owned
+`ReferenceQuote`. Remains completely AI-free — A3B3's explanation/
+chart-review routes never modify it. See `docs/A3_DECISION_SUPPORT_API.md`
+for the full contract; this section's proposal is confirmed accurate as
+of implementation, not superseded by it.
 
 Composes Market Overview + Technical Analysis for one symbol/timeframe.
 System Risk Scenario is **optional and statused** (hardened per §4) — it is
 never guaranteed just because the endpoint was called.
 
-- **Authoritative inputs:** `symbol`, `timeframe`, optional `style`.
+- **Authoritative inputs:** `symbol`, `timeframe`. **Implementation
+  correction (A3B1, D86):** the accepted HTTP endpoint deliberately has
+  no separate `style` parameter — the accepted engines' own
+  timeframe -> style mapping remains authoritative, so `style` was never
+  added as a client-supplied input.
 - **Authoritative outputs:** latest closed candle, `FeatureRow` fields,
   `SignalDecision` fields (`direction`, `technical_score`, `signal_strength`,
   `contributions`, `quality_reasons`) — all taken verbatim from the frozen
@@ -225,59 +238,77 @@ never guaranteed just because the endpoint was called.
   so it has no AI fallback path; a missing reference entry degrades only
   the risk-scenario portion of the response (§4), never the whole request.
 
-### AI Explanation (internal, A1 — no public endpoint)
+### `POST /api/v1/explanations/{symbol}` (A3B3, `DONE / ACCEPTED`)
 
-**Hardened per §3: A1 does not expose a public
-`POST /api/v1/explanations` endpoint.** The AI Explanation call is an
-internal `ExplanationService` invocation over a server-built
-`AnalysisContext` — the same trusted object the server itself produced for
-`GET /api/v1/analysis/{symbol}`, never a client-resubmitted copy of it.
+**Implemented and accepted (A3B3, D93).** Superseding the original "no
+public endpoint" proposal below: A1's `ExplanationService` is now
+publicly orchestrated at `POST /api/v1/explanations/{symbol}
+?timeframe=...`
+(`services/engine/app/api/explanations.py`/`ai_service.py`). The
+client supplies only `symbol`/`timeframe` — there is no authoritative
+request body, and the client never supplies `AnalysisContext` JSON.
+Per §3's own principle (a client-resubmitted copy of analysis facts
+must never become authoritative), and because no immutable persisted
+`analysis_id` exists yet, the endpoint uses the architecture-approved
+**server-recomputation path**: `symbol`/`timeframe` -> the reused
+`AnalysisHttpService` independently re-resolves authoritative candles
+and a fresh `ReferenceQuote` -> the exact resulting
+`AnalysisBuildResult` -> A1's own `build_analysis_context()` -> only
+then, if that succeeded, `ExplanationService`. The response always
+includes the exact `DecisionSupportAnalysis` the explanation was
+grounded against — since a later `GET /api/v1/analysis/{symbol}` call
+may legitimately observe a different fresh quote, the explanation
+response's own included analysis is the authoritative pair for that
+explanation; it is never documented or treated as guaranteed to
+reproduce an earlier client-side `GET` response.
 
-- **Authoritative inputs:** the server-owned `AnalysisContext` built
-  internally from the same authoritative sources as
-  `GET /api/v1/analysis/{symbol}` (never accepted as client-supplied JSON).
-- **Authoritative outputs:** the same `AnalysisContext` facts, returned
-  alongside the explanation for client-side display (never re-derived from
-  anything the client sent).
-- **Derived outputs:** none.
-- **AI-generated outputs:** `ai_explanation` object — see
-  `docs/AI_EXPLANATION_CONTRACT.md` for the full schema and its strict
-  numeric-grounding rule (every number traceable to the `AnalysisContext`).
-- **Version metadata:** `prompt_version`, `response_schema_version`.
-- **Provider metadata:** `provider`, `model`.
-- **Timestamp semantics:** `generated_at` (AI response time) is always
-  distinct from and clearly later than `analysis_open_time`/
-  `market_data_as_of`.
-- **Error/fallback behavior:** see `docs/AI_EXPLANATION_CONTRACT.md` status
-  enum (`AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
-  `GROUNDING_FAILURE`/`PROVIDER_ERROR`); a non-`AVAILABLE` status never fails
-  the deterministic analysis that was already produced — the client always
-  has `GET /api/v1/analysis/{symbol}`'s result regardless of AI
-  availability.
+- **Authoritative inputs:** `symbol`, `timeframe` only. The
+  server-owned `AnalysisContext` is built internally from the same
+  authoritative sources as `GET /api/v1/analysis/{symbol}`.
+- **Authoritative outputs:** the deterministic `DecisionSupportAnalysis`
+  the explanation was grounded against, returned alongside the
+  explanation.
+- **AI-generated outputs:** a `PublicExplanationResult` object — an
+  explicit allowlist over A1's internal `ExplanationResult` that never
+  exposes `failure_detail` (see `docs/AI_EXPLANATION_CONTRACT.md`).
+- **Version metadata:** carried in the result's `provenance`
+  (`prompt_version`/`schema_version`/etc.), reused from A1, never
+  duplicated.
+- **Error/fallback behavior:** the accepted A1 status enum
+  (`AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
+  `GROUNDING_FAILURE`/`PROVIDER_ERROR`), plus A3B3's own
+  `CONTEXT_UNAVAILABLE` reason for A3A's
+  `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` guard. Every one of
+  these is an HTTP `200` with the deterministic analysis fully present
+  whenever deterministic analysis itself succeeded — never an
+  endpoint-fatal error. See `docs/A3B3_AI_HTTP_ORCHESTRATION.md` for
+  the full contract.
 
-**If/when A3 exposes a public explanation-triggering endpoint**, it must
-resolve its input via an `analysis_id` the server resolves to its own
-immutable snapshot, or by server recomputation from authoritative
-symbol/timeframe — never by accepting a client-resubmitted copy of
-analysis facts as authoritative (§3).
+### `POST /api/v1/chart-review/{symbol}` (A3B3, `DONE / ACCEPTED`)
 
-### `POST /api/v1/chart-review`
+**Implemented and accepted (A3B3, D93).** Superseding the "not yet
+implemented" proposal below. Uploads a raw chart image (no
+`multipart/form-data`, no filename — the client's `Content-Type`
+header declares `image/png`/`image/jpeg`/`image/webp`) for AI Chart
+Review, using the domain/reconciliation logic already executable as of
+A2A; see [`docs/A2_CHART_REVIEW.md`](A2_CHART_REVIEW.md) for the frozen
+version constants, the exact reconciliation precedence order, and the
+frozen `STALE_AFTER_BARS`/`CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER`
+numeric rules.
 
-Uploads a chart image for AI Chart Review. Not yet implemented — this
-route belongs to A3. The domain/reconciliation logic it will call is
-already executable as of A2A; see
-[`docs/A2_CHART_REVIEW.md`](A2_CHART_REVIEW.md) for the frozen version
-constants, the exact reconciliation precedence order, and the frozen
-`STALE_AFTER_BARS`/`CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER` numeric rules.
-
-- **Authoritative inputs:** the uploaded image, plus the user's selected
-  symbol/timeframe if provided.
-- **Authoritative outputs:** authoritative market data for the
-  reconciliation symbol/timeframe (loaded independently of the image, per
-  `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7).
+- **Authoritative inputs:** `symbol`/`timeframe` (validated before any
+  image byte is read), the bounded-streamed raw image bytes, and the
+  declared media type. The image is validated (size, MIME/byte-signature
+  consistency, then the accepted A2 `build_chart_image_payload()`)
+  before any market-data or AI-provider work.
+- **Authoritative outputs:** the `authoritative_market_snapshot`,
+  loaded independently of the image via the reused `AnalysisHttpService`
+  (constructed with `quote_service=None` — Chart Review never requests
+  a `ReferenceQuote`, per `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §7)
+  and A2's own `build_chart_review_context()`.
 - **Derived outputs:** reconciliation classification (`MATCH`/
   `SYMBOL_MISMATCH`/`TIMEFRAME_MISMATCH`/`STALE_CHART`/`UNREADABLE_CHART`/
-  `MISSING_CONTEXT`/`DATA_CONFLICT`).
+  `MISSING_CONTEXT`/`DATA_CONFLICT`) — the accepted A2A set, unchanged.
 - **AI-generated outputs:** extracted chart reading (visible symbol,
   timeframe, price levels, trend structure, support/resistance candidates,
   visible indicators, annotations) inside `ai_chart_reading`, each carrying
@@ -286,6 +317,13 @@ constants, the exact reconciliation precedence order, and the frozen
   separate object from, and never overwriting, the authoritative market
   data; any material conflict is surfaced as `DATA_CONFLICT`, never
   silently resolved in the image's favor.
+- **Error/fallback behavior:** `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/
+  `INVALID_RESPONSE`/`PROVIDER_ERROR` (the accepted A2 set — no
+  `GROUNDING_FAILURE`, which is an A1-only status) are all HTTP `200`
+  with `authoritative_market_snapshot` present whenever the
+  authoritative market analysis itself succeeded. See
+  `docs/A3B3_AI_HTTP_ORCHESTRATION.md` for the full contract, including
+  the raw-image bounded-streaming/MIME/signature hardening.
 - **Version metadata:** `prompt_version`, `response_schema_version`.
 - **Provider metadata:** `provider`, `model` (vision-capable).
 - **Timestamp semantics:** the chart's own visible/implied timestamp (if

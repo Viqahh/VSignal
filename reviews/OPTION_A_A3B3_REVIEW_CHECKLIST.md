@@ -1,7 +1,9 @@
 # Option A / A3B3 Review Checklist — AI Explanation + Chart Review HTTP Orchestration
 
 Starting reviewed HEAD: `ba8188d6afb7796f6469d80c1f24d4f4d3bbcaf5` (A3B2
-externally accepted, D91). **Status: REVIEW_PENDING — not yet accepted.**
+externally accepted, D91). Implementation: D92
+(`9cc903b9b1553e8f1d4ec64b463da97fb98baf48`). **Status: DONE / ACCEPTED
+(D93)** — see "External-review acceptance (D93)" below.
 
 ## Scope discipline
 - [x] Executable changes limited to new `services/engine/app/api/
@@ -334,7 +336,52 @@ externally accepted, D91). **Status: REVIEW_PENDING — not yet accepted.**
 
 ## Git
 - [x] One implementation/hardening commit directly on top of
-      `ba8188d6afb7796f6469d80c1f24d4f4d3bbcaf5`.
+      `ba8188d6afb7796f6469d80c1f24d4f4d3bbcaf5`
+      (`9cc903b9b1553e8f1d4ec64b463da97fb98baf48`, D92).
+- [x] Acceptance closeout: docs/status-only commit directly on top of
+      `9cc903b9b1553e8f1d4ec64b463da97fb98baf48` (D93) — no executable
+      production, test, or research code changed.
 - [x] Pushed to `origin/main`, no amend, no force push.
-- [x] CI verified — see `docs/DECISIONS.md` D92 for the run URL/result.
-- [x] `A3B3` marked `REVIEW_PENDING` — **not** accepted by this task.
+- [x] CI verified — see `docs/DECISIONS.md` D92/D93 for the run
+      URLs/results.
+- [x] `A3B3` marked `DONE / ACCEPTED` (D93). A3B and A3 are both `DONE /
+      ACCEPTED`; A4 is `UNLOCKED / NEXT`.
+
+## External-review acceptance (D93)
+- [x] Reviewed SHA: `9cc903b9b1553e8f1d4ec64b463da97fb98baf48`.
+- [x] CI: [35500974821](https://github.com/Viqahh/VSignal/actions/runs/35500974821)
+      — `engine`/`web` both `success`; 1864 passed, 0 failed, 33
+      warnings.
+- [x] Result: **accepted**. No executable hardening was required.
+- [x] No additional live provider smoke was necessary because A1B, A2B,
+      and A3B2 concrete providers had already been separately accepted
+      on controlled real-provider evidence; A3B3 validates HTTP
+      orchestration fully offline. No live Gemini/Binance evidence is
+      invented or implied for A3B3 itself.
+- [x] Every item in this checklist holds as of the accepted state,
+      including the pre-commit self-review section above.
+- [x] This acceptance closeout itself is docs/status only — no
+      executable production, test, or research code was changed to
+      reach it, verified via empty `git diff` against
+      `9cc903b9b1553e8f1d4ec64b463da97fb98baf48` on every executable/
+      test/research path.
+- [x] Documentation reconciliation performed in this closeout:
+      `docs/PRODUCT_ARCHITECTURE.md` (stale "no public endpoint"/
+      "not yet implemented"/optional-`style` claims corrected) and
+      `docs/AI_EXPLANATION_CONTRACT.md` (stale A1A `REVIEW_PENDING`/
+      "no concrete provider"/A2-proposal-only/no-public-endpoint header
+      corrected) — the five frozen grounding principles were preserved
+      verbatim; only stale implementation-status/public-surface
+      language was corrected.
+- [x] A3B3 is A3B's final slice; A3A was already accepted (D85);
+      therefore A3B and A3 as a whole are now `DONE / ACCEPTED`. **A4 —
+      Full Product Frontend is `UNLOCKED / NEXT`** — not started in this
+      closeout.
+- [x] This acceptance does **not** prove frontend UX, auth/session,
+      tenant isolation, saved history/journal, scanner/watchlist,
+      public deployment, HTTPS, rate limiting, abuse controls, Gemini
+      production SLO, caching, circuit breaker, or load/concurrency
+      readiness — those remain A4-A7 responsibilities.
+- [x] D92 historical implementation evidence was not rewritten by this
+      closeout — only forward-looking status pointers and the
+      documentation-reconciliation edits were added.

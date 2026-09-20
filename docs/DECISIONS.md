@@ -5112,3 +5112,178 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-20
+
+### D93 — A3B3 acceptance closeout: AI Explanation + Chart Review HTTP orchestration accepted; A3B complete; A3 complete; A4 unlocked
+
+- **Decision:** external review accepts the A3B3 executable
+  implementation at `9cc903b9b1553e8f1d4ec64b463da97fb98baf48` (parent
+  `ba8188d6afb7796f6469d80c1f24d4f4d3bbcaf5`, commit `feat: add AI
+  explanation and chart review HTTP orchestration`). No executable
+  hardening was required. Because A3B3 is A3B's final slice, and A3A
+  was already accepted (D85), accepting A3B3 also completes A3B (all
+  three slices — A3B1 D88, A3B2 D91, A3B3 D93 — now accepted) and
+  completes A3 as a whole. This closeout is docs/status only — no
+  executable production, test, or research code was changed to reach
+  it.
+- **Reviewed implementation, externally verified:** scope limited to
+  new A3B3 `app/api/` code, `app/main.py` registration, tests, and
+  docs; the accepted executable packages
+  (`app/analysis/`/`app/explanations/`/`app/chart_review/`/
+  `app/reference_quotes/`/`app/market_data/`/`app/features/`/
+  `app/signals/`/`app/risk/`/`app/persistence/`/`app/backtest/`/
+  `services/engine/research/`/`apps/web/`) remain unchanged; no accepted
+  deterministic/AI domain engine was rewritten merely to fit the HTTP
+  layer; no live Binance/Gemini request occurred during A3B3
+  implementation.
+- **Accepted public endpoints:** `POST /api/v1/explanations/{symbol}
+  ?timeframe=H1` and `POST /api/v1/chart-review/{symbol}?timeframe=H1`.
+  The existing deterministic `GET /api/v1/analysis/{symbol}
+  ?timeframe=H1` remains unchanged and AI-free.
+- **Accepted Explanation orchestration:** client symbol/timeframe ->
+  `AnalysisHttpService` -> server-owned `AnalysisBuildResult` ->
+  `AnalysisBuildResult.build_analysis_context()` -> `ExplanationService`
+  -> the public allowlisted `PublicExplanationResult`. The client never
+  authors authoritative candles, price, quote, indicators, Technical
+  Bias, signal strength, `RiskDecision`, entry/stop/targets, feature/
+  strategy/risk versions, or `AnalysisContext` — the endpoint recomputes
+  authoritative analysis server-side on every request. Because there is
+  no persisted immutable `analysis_id` yet, the Explanation response
+  includes the exact `DecisionSupportAnalysis` the explanation was
+  grounded against; this is not documented as guaranteed to describe an
+  earlier client-side `GET /analysis` response.
+- **Accepted public Explanation security:** the internal A1
+  `ExplanationResult` is never returned publicly; `PublicExplanationResult`
+  is an explicit allowlist with no `failure_detail` field and no
+  denylist/`exclude` projection; provider/validation diagnostic text is
+  never exposed; malicious provider markers never reach public JSON.
+  Accepted statuses remain `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/
+  `INVALID_RESPONSE`/`GROUNDING_FAILURE`/`PROVIDER_ERROR`; A3B3 adds the
+  public reason `CONTEXT_UNAVAILABLE` for A3A's
+  `EXPLANATION_CONTEXT_UNREPRESENTABLE_RISK_STATE` — HTTP 200,
+  deterministic analysis preserved, AI Explanation unavailable, zero
+  Gemini provider construction, no deterministic state rewritten merely
+  to make A1 context-compatible.
+- **Accepted AI graceful degradation:** if deterministic analysis
+  succeeded, provider-not-configured, provider-factory-construction
+  failure, AI timeout, provider error, invalid structured response,
+  numeric/fact grounding failure, and A3A's explanation-context
+  incompatibility are all product feature statuses, never
+  endpoint-fatal errors — the deterministic analysis remains present
+  and AI never replaces or mutates authoritative market/technical/risk
+  state.
+- **Accepted provider lifecycle/async boundary:** provider dependencies
+  return factories, not already-created clients; construction occurs
+  only after authoritative analysis/context succeeded, so invalid
+  deterministic input causes zero Gemini construction; the synchronous
+  `AnalysisHttpService.build_analysis()` runs through Starlette's
+  worker-thread boundary rather than directly on the asyncio event
+  loop; actual constructed providers are closed in `finally` blocks;
+  ordinary cleanup failure never replaces an otherwise valid response;
+  `BaseException` is never swallowed.
+- **Accepted Chart Review request contract:** raw image bytes (no
+  `multipart/form-data`), `image/png`/`image/jpeg`/`image/webp`
+  allowed, no authoritative/required filename. Chart Review accepts
+  only symbol, timeframe, raw screenshot bytes, and the declared HTTP
+  image media type — no client-authored authoritative market fact.
+- **Accepted image upload hardening:** `Request.stream()` used, never
+  `request.body()` to materialize an arbitrary body before enforcing
+  limits; the accepted A2 `MAX_CHART_IMAGE_BYTES` (8 MiB) is reused;
+  `Content-Length` is defense-in-depth only, the stream counter remains
+  authoritative; over-limit -> 413, empty -> 422, unsupported media
+  type -> 415, malformed `Content-Length` -> 400; MIME
+  parameters/case normalized; MIME checked against basic PNG/JPEG/WEBP
+  byte signatures (minimal format-consistency validation, explicitly
+  not full image decoding), mismatch -> 422; the accepted A2
+  `build_chart_image_payload()` is still called; raw bytes are never
+  returned/persisted/logged — only the SHA-256 image digest crosses
+  into result provenance.
+- **Accepted Chart Review orchestration:** validated image + server-owned
+  symbol/timeframe -> `AnalysisHttpService` with `quote_service=None` ->
+  `AnalysisBuildResult` -> `build_chart_review_context()` ->
+  `ChartReviewService` -> `ChartReviewResult`. Chart Review intentionally
+  performs no `ReferenceQuote`/Binance last-trade request — risk-entry
+  quote data is unnecessary for A2 reconciliation. Accepted Chart Review
+  statuses remain `AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
+  `PROVIDER_ERROR`; accepted reconciliation classifications remain
+  exactly `MATCH`/`SYMBOL_MISMATCH`/`TIMEFRAME_MISMATCH`/`STALE_CHART`/
+  `UNREADABLE_CHART`/`MISSING_CONTEXT`/`DATA_CONFLICT` — `GROUNDING_FAILURE`
+  was not added to A2. Image-derived values remain `source =
+  IMAGE_EXTRACTION`/`authoritative = false` and never overwrite
+  authoritative backend market data.
+- **Test/CI acceptance evidence:** A3B3 added 57 tests. Focused
+  `tests/api/` 106 passed; historical guard 10 passed; full local 1775
+  passed, 89 skipped; ruff clean. GitHub CI run
+  [35500974821](https://github.com/Viqahh/VSignal/actions/runs/35500974821)
+  at head SHA `9cc903b9b1553e8f1d4ec64b463da97fb98baf48` — `engine` and
+  `web` both `success`; actual CI pytest count 1864 passed, 0 failed,
+  33 warnings. No additional live provider smoke was necessary for this
+  acceptance because A1B, A2B, and A3B2's concrete providers had
+  already been separately accepted on controlled real-provider
+  evidence; A3B3 validates HTTP orchestration fully offline.
+- **Documentation reconciliation (this closeout):**
+  `docs/PRODUCT_ARCHITECTURE.md` — the "A0 — REVIEW_PENDING" header
+  corrected to `DONE / ACCEPTED`; the "AI Explanation (internal, A1 —
+  no public endpoint)" and "If/when A3 exposes a public
+  explanation-triggering endpoint" sections replaced with the accepted
+  `POST /api/v1/explanations/{symbol}` contract (still server-
+  recomputed, still never accepting client-authored `AnalysisContext`
+  JSON); the "`POST /api/v1/chart-review` ... Not yet implemented"
+  section replaced with the accepted contract; the stale claim that
+  `GET /api/v1/analysis/{symbol}` accepts an optional `style` parameter
+  corrected (the accepted A3B1 endpoint accepts only `symbol`/
+  `timeframe`, per D86). `docs/AI_EXPLANATION_CONTRACT.md` — the header
+  corrected from "A1A REVIEW_PENDING, no concrete provider integrated,
+  A2 proposal-only, no public endpoint" to the accepted history (A0/A1A/
+  A1B/A1/A2A/A2B/A2 all `DONE / ACCEPTED`, A3B3 publicly orchestrating
+  both, `DONE / ACCEPTED` D93); the "A1 therefore requires no public
+  `POST /api/v1/explanations` endpoint" statement corrected to describe
+  the accepted A3B3 endpoint while preserving the underlying trust-
+  boundary principle (client never submits `AnalysisContext` JSON). The
+  five frozen grounding principles (LLM never authoritative numeric
+  source; no mutation of entry/stop/target/indicators; no manufactured
+  missing data; A1 numeric grounding; A2 `IMAGE_EXTRACTION` containment;
+  graceful AI failure; no confidence/probability claim) were preserved
+  verbatim — only stale implementation-status/public-surface language
+  was corrected, no principle was weakened or rewritten. D89/D90/D91/D92
+  historical implementation evidence in this file was not rewritten.
+- **A3/A3B/A3B3 acceptance meaning:** proves A1 Structured AI
+  Explanation and A2 Chart Review each have a public HTTP orchestration
+  boundary reusing accepted server-owned contexts; client-resubmitted
+  analysis facts never become authoritative; AI Explanation public
+  output is explicitly sanitized; Chart Review screenshot bytes are
+  bounded and ephemeral; AI/provider failure never replaces
+  deterministic analysis; provider construction is deferred; provider
+  lifecycle cleanup exists; synchronous market acquisition never blocks
+  the async event loop; Chart Review never wastes a `ReferenceQuote`
+  call; `GET /analysis` remains deterministic and AI-free; all
+  automated A3B3 validation is offline; full repository CI is green.
+- **What this acceptance does NOT prove:** frontend UX; login/auth/
+  session; tenant isolation; saved history/journal; scanner/watchlist;
+  public deployment; HTTPS; rate limiting; abuse controls; Gemini
+  production SLO; caching; circuit breaker; load/concurrency readiness.
+  Those remain A4-A7 responsibilities.
+- **Scope:** docs/status only —
+  `CURRENT_PHASE.md`/`README.md`/`docs/A3B3_AI_HTTP_ORCHESTRATION.md`/
+  `docs/A3_DECISION_SUPPORT_API.md`/`docs/PRODUCT_ARCHITECTURE.md`/
+  `docs/AI_EXPLANATION_CONTRACT.md`/`docs/ROADMAP.md`/`docs/DECISIONS.md`
+  (this entry)/`reviews/OPTION_A_A3B3_REVIEW_CHECKLIST.md`. No
+  executable production code, test, or research code changed; no live
+  Binance/Gemini request made during this closeout itself; no research
+  result, baseline SHA, frontend, DB schema, auth, or persistence
+  behavior modified. The D92 historical implementation evidence above is
+  preserved, not rewritten, by this entry.
+- **A3/A3B/A3B3 phase completion; A4 unlocked:** A3B3 is A3B's final
+  slice; A3A was already accepted (D85); therefore A3B (D93) and A3 as
+  a whole (D93) are now `DONE / ACCEPTED`. **A4 — Full Product
+  Frontend** is now `UNLOCKED / NEXT`. A4 implementation was not
+  started in this closeout.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). **A3 = `DONE / ACCEPTED`. A3A =
+  `DONE / ACCEPTED`. A3B = `DONE / ACCEPTED`. A3B1 = `DONE / ACCEPTED`.
+  A3B2 = `DONE / ACCEPTED`. A3B3 = `DONE / ACCEPTED`. A4 = `UNLOCKED /
+  NEXT`.** A5 = `LOCKED / FUTURE`. A6 = `LOCKED / FUTURE`. A7 =
+  `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE / ACCEPTED`;
+  R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C =
+  `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
+  PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-20

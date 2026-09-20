@@ -1,28 +1,35 @@
 # VSignal AI Explanation & Chart Review Contract (Track A0)
 
 **Status: A0 — DONE / ACCEPTED.** This document remains the frozen A1/A2
-contract proposal. The A1 explanation half (§1–3, §5–8) is now implemented
-as the provider-neutral **A1A — Structured AI Explanation Core**
-(`services/engine/app/explanations/`, **REVIEW_PENDING**) — see
-[`docs/A1_STRUCTURED_AI_EXPLANATION.md`](A1_STRUCTURED_AI_EXPLANATION.md)
-for the concrete implementation detail. No LLM/vision provider is called,
-integrated, or configured — A1A defines the `ExplanationProvider`
-`Protocol` with no concrete implementation; a real adapter is a separately
-reviewed **A1B** slice. The A2 (Chart Review / Vision) half of this
-contract (§4) remains a proposal only — not implemented in A1A.
-
-**A1A has since been hardened per external review**: UTC timestamp
-enforcement is now exact (`utcoffset() == timedelta(0)`, not merely
-timezone-aware), risk alignment validates `candidate_direction`/
-`risk_version` even when a risk object's `entry` is `None`, every evidence
-statement requires at least one fact reference and `contradicting_evidence`
-requires at least one item, `ExplanationProvenance` preserves the
-authoritative `market_data_provider`, an unexpected ordinary provider
-exception safely becomes `PROVIDER_ERROR`, retry configuration is
-fail-fast validated, numeric grounding now covers scientific notation, and
-the unsupported-claim checker is negation-aware. See
-[`docs/A1_STRUCTURED_AI_EXPLANATION.md`](A1_STRUCTURED_AI_EXPLANATION.md)
-for the full detail — none of these changes weaken any A0 invariant.
+contract proposal — every grounding/trust principle below is still
+governing and unweakened. Both halves are now fully implemented and
+accepted: **A1 — Structured AI Explanation is `DONE / ACCEPTED`**
+(**A1A** — the provider-neutral core,
+`services/engine/app/explanations/`, `DONE / ACCEPTED`, see
+[`docs/A1_STRUCTURED_AI_EXPLANATION.md`](A1_STRUCTURED_AI_EXPLANATION.md);
+**A1B** — the concrete Google Gemini `ExplanationProvider` adapter,
+`services/engine/app/explanations/gemini*.py`, `DONE / ACCEPTED`, see
+[`docs/A1B_GEMINI_PROVIDER.md`](A1B_GEMINI_PROVIDER.md), accepted on
+real-provider integration/graceful-failure evidence per D75). **A2 —
+Chart Review is `DONE / ACCEPTED`** (**A2A** — the provider-neutral
+core + deterministic reconciliation,
+`services/engine/app/chart_review/`, `DONE / ACCEPTED`, see
+[`docs/A2_CHART_REVIEW.md`](A2_CHART_REVIEW.md); **A2B** — the concrete
+Gemini multimodal `ChartVisionProvider` adapter, `DONE / ACCEPTED`, see
+[`docs/A2B_GEMINI_VISION_PROVIDER.md`](A2B_GEMINI_VISION_PROVIDER.md),
+accepted on real-image Gemini Vision evidence per D82). Both are now
+also **publicly orchestrated (A3B3, `DONE / ACCEPTED`, D93)** at
+`POST /api/v1/explanations/{symbol}` and
+`POST /api/v1/chart-review/{symbol}` — see
+[`docs/A3B3_AI_HTTP_ORCHESTRATION.md`](A3B3_AI_HTTP_ORCHESTRATION.md).
+None of this implementation history weakens any principle recorded
+below; A1A/A1B/A2A/A2B/A3B3 each hardened their own layer strictly
+within these frozen rules (exact UTC enforcement, risk-alignment
+validation, fact-reference/numeric grounding, sanitized provider-error
+containment, and — new in A3B3 — a public-only allowlisted response
+model with no `failure_detail` field). See each package's own
+`docs/DECISIONS.md` entries (D69–D75, D77–D82, D89–D93) for the full
+hardening history.
 
 ---
 
@@ -57,8 +64,12 @@ when their JSON shape matches a server response. `ExplanationService`
 receives its structured input as an internally-constructed `AnalysisContext`
 object — built by the server from the same authoritative sources as
 `GET /api/v1/analysis/{symbol}` — not as a public request body a client can
-edit. A1 therefore requires no public `POST /api/v1/explanations` endpoint
-(see `docs/PRODUCT_ARCHITECTURE.md` §7).
+edit. **A3B3 (D93)** now exposes `POST /api/v1/explanations/{symbol}`
+publicly, but the client still supplies only `symbol`/`timeframe`; the
+server always recomputes/builds `AnalysisContext` itself, exactly as
+described here — a client can never submit `AnalysisContext` JSON and
+have it trusted (see `docs/PRODUCT_ARCHITECTURE.md` §7 and
+`docs/A3B3_AI_HTTP_ORCHESTRATION.md`).
 
 An AI Explanation response is structured prose organized into exactly these
 sections — no additional free-form sections, and no numeric prediction

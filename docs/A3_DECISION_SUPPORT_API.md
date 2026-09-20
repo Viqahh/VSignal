@@ -1,10 +1,11 @@
 # A3A Decision-Support Analysis Orchestration Core (`decision-support-analysis-v0.1`)
 
-**Status: A3 — ACTIVE. A3A — DONE / ACCEPTED (D85, this document). A3B —
-ACTIVE. A3B1 — DONE / ACCEPTED (D88, see "A3B1 — Deterministic Analysis
-HTTP Boundary" below). A3B2 — DONE / ACCEPTED (D91, see
-`docs/A3B2_REFERENCE_QUOTE.md`). A3B3 — implementation complete,
-REVIEW_PENDING (D92, see `docs/A3B3_AI_HTTP_ORCHESTRATION.md`).**
+**Status: A3 — DONE / ACCEPTED (D93). A3A — DONE / ACCEPTED (D85, this
+document). A3B — DONE / ACCEPTED (D93). A3B1 — DONE / ACCEPTED (D88, see
+"A3B1 — Deterministic Analysis HTTP Boundary" below). A3B2 — DONE /
+ACCEPTED (D91, see `docs/A3B2_REFERENCE_QUOTE.md`). A3B3 — DONE /
+ACCEPTED (D93, see `docs/A3B3_AI_HTTP_ORCHESTRATION.md`). A4 — Full
+Product Frontend — UNLOCKED / NEXT.**
 A3A builds the trusted server-side analysis object; A3B1 exposes it
 through `GET /api/v1/analysis/{symbol}?timeframe=...` — the first public
 FastAPI endpoint in this slice; A3B2 gives that same endpoint a real,
@@ -21,25 +22,31 @@ ever replace or mutate the authoritative deterministic result, and
 External review accepted A3A after the D83 implementation and the D84
 external-review hardening pass (D85), accepted A3B1 after the D86
 implementation and the D87 historical-guard compatibility fix (D88),
-and accepted A3B2 after the D89 implementation, D90 external-review
+accepted A3B2 after the D89 implementation, D90 external-review
 hardening (symbol-integrity boundary, sanitized provider errors), and
-one controlled live-provider smoke (D91); A3B3 (D92) is implemented and
-awaits external review — see "External-review hardening (D84)" and
+one controlled live-provider smoke (D91), and accepted A3B3 (D93) after
+the D92 implementation — no additional live provider smoke was
+necessary, since A1B/A2B/A3B2's concrete providers were already
+separately accepted on controlled real-provider evidence and A3B3
+validates HTTP orchestration fully offline. Accepting A3B3 completes
+A3B (all three slices accepted) and, with A3A already accepted,
+completes A3 as a whole — see "External-review hardening (D84)" and
 "A3B1 — Deterministic Analysis HTTP Boundary (D86)" below, and
-`docs/DECISIONS.md` D85/D88/D89/D90/D91/D92 for what each does and does
-not prove.
+`docs/DECISIONS.md` D85/D88/D89/D90/D91/D92/D93 for what each does and
+does not prove.
 
 ```text
 A0   = DONE / ACCEPTED
 A1   = DONE / ACCEPTED   (A1A + A1B)
 A2   = DONE / ACCEPTED   (A2A + A2B)
-A3   = ACTIVE
+A3   = DONE / ACCEPTED   (D93)
 A3A  = DONE / ACCEPTED   (D85, this document)
-A3B  = ACTIVE
+A3B  = DONE / ACCEPTED   (D93)
 A3B1 = DONE / ACCEPTED   (D88, this document)
 A3B2 = DONE / ACCEPTED   (D91, docs/A3B2_REFERENCE_QUOTE.md)
-A3B3 = REVIEW_PENDING    (D92, docs/A3B3_AI_HTTP_ORCHESTRATION.md)
-A4+  = LOCKED / FUTURE
+A3B3 = DONE / ACCEPTED   (D93, docs/A3B3_AI_HTTP_ORCHESTRATION.md)
+A4   = UNLOCKED / NEXT
+A5+  = LOCKED / FUTURE
 ```
 
 See `docs/A3B2_REFERENCE_QUOTE.md`/`docs/A3B3_AI_HTTP_ORCHESTRATION.md`
@@ -648,9 +655,10 @@ implementation file or to `app/market_data/` (including
 `app/api/market_data.py`), `app/features/`, `app/signals/`, `app/risk/`,
 `app/persistence/`, `app/backtest/`, `services/engine/research/`,
 `app/config.py`, or `apps/web/`. A3A is `DONE / ACCEPTED` (D85); A3B1 is
-`DONE / ACCEPTED` (D88); A3B2 is `DONE / ACCEPTED` (D91); A3B3 is
-implementation complete, `REVIEW_PENDING` (D92) — see
-`reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`,
+`DONE / ACCEPTED` (D88); A3B2 is `DONE / ACCEPTED` (D91); A3B3 is `DONE /
+ACCEPTED` (D93) — see `reviews/OPTION_A_A3A_REVIEW_CHECKLIST.md`,
 `reviews/OPTION_A_A3B1_REVIEW_CHECKLIST.md`,
 `reviews/OPTION_A_A3B2_REVIEW_CHECKLIST.md`, and
-`reviews/OPTION_A_A3B3_REVIEW_CHECKLIST.md`.
+`reviews/OPTION_A_A3B3_REVIEW_CHECKLIST.md`. **A3 (A3A + A3B, all
+slices) is DONE / ACCEPTED as of D93; A4 — Full Product Frontend — is
+UNLOCKED / NEXT.**

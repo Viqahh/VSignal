@@ -1,27 +1,29 @@
 # Current Phase
 
-**A3 — Decision-Support API Orchestration: ACTIVE.** Split into two
-reviewed slices: **A3A — Decision-Support Analysis Orchestration Core**
-(provider-neutral/internal composition of the already-accepted
-`features`/`signals`/`risk` engines plus server-owned A1/A2 context
-building; no HTTP endpoint; **DONE / ACCEPTED**, see D85 for the
-acceptance basis) and **A3B — public FastAPI boundary + AI/chart-review
-HTTP orchestration** (`ACTIVE`, split into **A3B1** — deterministic
+**A3 — Decision-Support API Orchestration: DONE / ACCEPTED (D93).**
+Split into two reviewed slices, both now fully accepted: **A3A —
+Decision-Support Analysis Orchestration Core** (provider-neutral/
+internal composition of the already-accepted `features`/`signals`/
+`risk` engines plus server-owned A1/A2 context building; no HTTP
+endpoint; **DONE / ACCEPTED**, see D85 for the acceptance basis) and
+**A3B — public FastAPI boundary + AI/chart-review HTTP orchestration**
+(**DONE / ACCEPTED**, D93 — split into **A3B1** — deterministic
 analysis HTTP boundary, **DONE / ACCEPTED**, see D88 for the acceptance
 basis — **A3B2** — concrete authoritative `ReferenceQuote` integration,
 **DONE / ACCEPTED** (D89 implementation, D90 external-review hardening,
 accepted D91 on that evidence plus one controlled live-provider smoke)
-— and **A3B3** —
-AI Explanation + Chart Review HTTP orchestration, implementation
-complete, **REVIEW_PENDING** (see D92)). **A0 — Decision-Support Product
+— and **A3B3** — AI Explanation + Chart Review HTTP orchestration,
+**DONE / ACCEPTED** (D92 implementation, accepted D93 on that
+evidence)). **A0 — Decision-Support Product
 Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 —
 Structured AI Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for
 the A1B acceptance basis), and **A2 — Chart Review (A2A + A2B) is DONE /
 ACCEPTED** (see D79 for the A2A acceptance basis and D82 for the A2B/A2
 acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
-ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is ACTIVE.
-A3A is DONE / ACCEPTED. A3B is ACTIVE. A3B1 is DONE / ACCEPTED. A3B2 is
-DONE / ACCEPTED. A3B3 is REVIEW_PENDING.**
+ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is DONE /
+ACCEPTED. A3A is DONE / ACCEPTED. A3B is DONE / ACCEPTED. A3B1 is
+DONE / ACCEPTED. A3B2 is DONE / ACCEPTED. A3B3 is DONE / ACCEPTED. A4 —
+Full Product Frontend — is UNLOCKED / NEXT (not yet started).**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -60,6 +62,7 @@ Primary prompts:
 - `prompts/OPTION_A_A3A_DECISION_SUPPORT_ORCHESTRATION_PROMPT.md`
 - `prompts/OPTION_A_A3B1_ANALYSIS_HTTP_BOUNDARY_PROMPT.md`
 - `prompts/OPTION_A_A3B2_REFERENCE_QUOTE_PROMPT.md`
+- `prompts/OPTION_A_A3B3_AI_HTTP_ORCHESTRATION_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
@@ -77,7 +80,11 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `services/engine/app/api/analysis*.py` (A3B1, `DONE / ACCEPTED`);
 `docs/A3B2_REFERENCE_QUOTE.md` +
 `services/engine/app/reference_quotes/` (A3B2, `DONE / ACCEPTED`,
-D91); decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
+D91); `docs/A3B3_AI_HTTP_ORCHESTRATION.md` +
+`services/engine/app/api/ai_models.py`/`ai_dependencies.py`/
+`ai_service.py`/`chart_upload.py`/`errors.py`/`explanations.py`/
+`chart_review.py` (A3B3, `DONE / ACCEPTED`, D93); decision basis:
+`docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
@@ -482,8 +489,9 @@ Protocol / evidence: `services/engine/research/ml_model/` +
     isolation, or concurrency/load readiness** — those remain A3B/A4-A7
     responsibilities. See D83/D84/D85 and `docs/A3_DECISION_SUPPORT_API.md`.
   - **A3B — Public FastAPI Boundary + AI/Chart-Review HTTP Orchestration
-    — ACTIVE.** Unlocked by A3A's full acceptance (D85). Split into three
-    slices for implementation discipline:
+    — DONE / ACCEPTED (D93).** Unlocked by A3A's full acceptance (D85).
+    Split into three slices for implementation discipline, all now
+    accepted:
     - **A3B1 — Deterministic Analysis HTTP Boundary — DONE / ACCEPTED
       (D88).** `GET /api/v1/analysis/{symbol}?timeframe=...`
       (`services/engine/app/api/analysis.py`/`analysis_service.py`,
@@ -624,7 +632,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       no repository modification occurred during that smoke; it was not
       repeated for this closeout. See D91.
     - **A3B3 — AI Explanation + Chart Review HTTP Orchestration —
-      implementation complete, REVIEW_PENDING (D92).** Unlocked by
+      DONE / ACCEPTED (D93).** Unlocked by
       A3B2's full acceptance (D91). Two new public routes:
       `POST /api/v1/explanations/{symbol}?timeframe=...` and
       `POST /api/v1/chart-review/{symbol}?timeframe=...`
@@ -675,8 +683,16 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       `GET /api/v1/analysis/{symbol}` is proven unaffected even when
       both factories are wired to explode if called. No live Binance/
       Gemini request anywhere in this task. See D92 and
-      `docs/A3B3_AI_HTTP_ORCHESTRATION.md`.
-- A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
+      `docs/A3B3_AI_HTTP_ORCHESTRATION.md`. **Accepted (D93)** on the
+      D92 implementation evidence — no additional live provider smoke
+      was necessary, since A1B/A2B/A3B2's concrete providers were
+      already separately accepted on controlled real-provider evidence
+      and A3B3 validates HTTP orchestration fully offline. **Accepting
+      A3B3 completes A3B (all three slices now `DONE / ACCEPTED`), and
+      since A3A was already accepted, A3 as a whole is now `DONE /
+      ACCEPTED`.**
+- **A4 — Full Product Frontend (was Phase 15) — UNLOCKED / NEXT.** Not
+  yet started. Unlocked by A3's full acceptance (D93).
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
 - A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,
