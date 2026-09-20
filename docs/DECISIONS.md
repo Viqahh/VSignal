@@ -5368,3 +5368,218 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
   PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-20
+
+### D95 — A4 Full Product Frontend implementation (implementation only, not accepted)
+
+- **Decision:** with A3 fully accepted (D93/D94), implement A4 — the
+  complete Full Product Frontend slice, including the defensive
+  hardening that would normally be found during external review, in one
+  task. A5-A7 remain untouched and unstarted.
+- **Baseline replaced:** the old Phase-1 foundation placeholder
+  (`apps/web/app/page.tsx`/`layout.tsx`/`globals.css`) is fully replaced
+  by the real product frontend — not preserved for compatibility.
+- **Frontend stack:** Next.js 16.3.4, React 19.2.8, TypeScript, App
+  Router, pnpm (unchanged from the starting baseline). New runtime
+  dependency: `zod` only. New test dependencies: `vitest`, `jsdom`,
+  `@testing-library/react`/`jest-dom`/`user-event`, `@playwright/test` —
+  exactly the allowlisted set; no Tailwind, Redux, React Query, Zustand,
+  chart library, UI component suite, or animation library added.
+- **Routes:** `/` (the Analysis workbench — Market Overview -> Technical
+  Analysis -> System Risk Scenario -> AI Explanation, no marketing gate)
+  and `/chart-review` (a dedicated, non-modal raw-image-upload flow).
+  Business/state logic lives in dedicated hooks
+  (`components/analysis/useAnalysisWorkflow.ts`,
+  `components/chart-review/useChartReviewWorkflow.ts`), not inline in
+  `page.tsx`.
+- **Same-origin BFF architecture:** `app/api/analysis/[symbol]/route.ts`,
+  `app/api/explanations/[symbol]/route.ts`,
+  `app/api/chart-review/[symbol]/route.ts` are the only network path
+  from the browser to the accepted A3 engine — no client component ever
+  calls FastAPI directly (A3 deliberately added no broad CORS policy).
+  `VSIGNAL_ENGINE_BASE_URL` is a server-only environment variable
+  (never `NEXT_PUBLIC_*`), resolved at request time inside
+  `lib/server/engineFetch.ts` — never at module load/build time, so
+  `next build` succeeds with no engine running and with no
+  `GEMINI_API_KEY` configured (verified directly), and the value never
+  reaches a client bundle (verified directly: it appears only in
+  `.next/server/`, never in `.next/static/`, after a real production
+  build). `apps/web/.env.example` documents the variable with no
+  secret. `GEMINI_API_KEY` is never read or referenced anywhere in
+  `apps/web/` — the engine remains the sole holder of that secret.
+- **Trust boundary enforced by the BFF:** every route forwards only the
+  canonical `symbol` (route segment, validated/canonicalized against
+  the exact frontend constants) and `timeframe` (query string) — and,
+  for chart review, the raw bounded body plus the canonical
+  `Content-Type` — to the engine. A spoofed `current_price`/
+  `reference_entry`/`quote_price`/`technical_bias`/`signal_strength`/
+  `confidence`/`provider`/`risk_version`/`style` query parameter or JSON
+  body is silently dropped, never forwarded and never trusted (proven
+  directly by BFF route tests inspecting the exact upstream request).
+- **Cache policy:** every upstream `fetch()` uses `cache: "no-store"`;
+  every BFF response sets `Cache-Control: no-store`. Trading/analysis
+  data and AI responses are never served from an accidental Next cache.
+- **BFF upstream error boundary:** the engine's own stable
+  `{"detail":{"code","message"}}` shape is validated and passed through
+  as-is; a malformed/non-JSON upstream body becomes a fixed
+  `ENGINE_UPSTREAM_ERROR`/502; a network failure becomes a sanitized
+  502; a request exceeding a 20-second frontend-only safety-ceiling
+  timeout (explicitly documented as not a provider availability/latency
+  SLO — A7 owns formal SLOs) becomes a sanitized
+  `ENGINE_UPSTREAM_TIMEOUT`/504. The engine URL, any traceback, and any
+  raw provider/Gemini/Binance content are never included in a BFF error
+  (proven with a rejected-fetch test asserting the response body never
+  contains the configured host/port).
+- **Runtime response validation:** every upstream success response is
+  validated by a hand-written Zod schema under `lib/contracts/`
+  (`analysis.ts`/`explanation.ts`/`chartReview.ts`/`common.ts`) before
+  ever being exposed to a component; TypeScript types are derived via
+  `z.infer<...>`, never hand-maintained separately. Every schema mirrors
+  the actual accepted backend model by direct inspection of
+  `services/engine/app/analysis/models.py`,
+  `market_data/models.py`, `features/models.py`, `signals/models.py`,
+  `risk/models.py`, `api/ai_models.py`, `explanations/models.py`, and
+  `chart_review/models.py` — no field guessed. Every schema is
+  `.strict()` so an unexpected new field fails parsing rather than being
+  silently ignored.
+- **Decimal-string discipline:** every pydantic `Decimal`/`DecimalStr`
+  field (prices, quantities, stop/target levels) was verified
+  empirically to serialize as a JSON **string** under pydantic v2's own
+  default JSON-mode behavior — every such field uses the `decimalString`
+  Zod schema and is never parsed to a JS number as the canonical value;
+  `lib/format/decimal.ts` formats a display copy (thousands separators,
+  trimmed trailing zeros) without ever mutating the source string
+  (tested against `"80380.01000000"`, `"0.000012340000"`, large and
+  negative values).
+- **Supported market selection:** exactly `BTCUSDT`/`ETHUSDT`/
+  `BNBUSDT`/`SOLUSDT` and `M15`/`H1`/`H4`, matching the accepted backend
+  `SUPPORTED_SYMBOLS`/`TIMEFRAME_SECONDS` exactly. "Style" (Scalping/Day
+  Trade/Swing) is display metadata derived client-side from timeframe —
+  never sent to the backend as a separate `style` parameter (the
+  accepted A3B1 endpoint accepts only `symbol`/`timeframe`, per D86).
+  Default `BTCUSDT`/`H1`; no automatic market or AI request on initial
+  page load.
+- **Product positioning / disclosures:** `signal_strength` renders only
+  as "N / 100", never Confidence/Win Probability/Probability of Profit/
+  AI Confidence — enforced by a repository-wide copy-regression test
+  that still permits the required negative "jaminan" disclosures (a
+  naive word-ban would otherwise fail the mandatory safety copy). All
+  four mandatory Indonesian disclosures (Technical Analysis, AI
+  Explanation, System Risk Scenario, Chart Review) render
+  unconditionally, in the same view, never behind a tooltip/settings/
+  first-use modal — verbatim from `docs/PRODUCT_UX_CONTENT_GUIDE.md`
+  §2.
+- **AI Explanation — manual trigger, snapshot replacement:**
+  `POST /api/v1/explanations/{symbol}` is never called automatically
+  after analysis — only via an explicit "Jelaskan dengan AI" click,
+  enabled only once a valid deterministic analysis exists. On every
+  successful Explanation response, the displayed deterministic analysis
+  is replaced with `response.analysis` — even when AI status is
+  non-`AVAILABLE` — before the AI result is shown, since the endpoint
+  recomputes analysis server-side and may observe a different fresh
+  `ReferenceQuote` than an earlier `GET /analysis` call; a visible note
+  appears when the snapshot actually changed. Proven end-to-end
+  (component test with `analysisEntry: X` vs. `Y`, and a matching
+  Playwright E2E scenario). `PublicExplanationResult`'s Zod schema has
+  no `failure_detail` field at all, mirroring the accepted public
+  backend model exactly.
+- **Risk Scenario correctness:** `UNAVAILABLE_NO_REFERENCE_ENTRY` never
+  fabricates an entry/stop/targets from `candle.close`; `AVAILABLE` +
+  `direction = NO_TRADE` (the accepted A3A edge case where a valid
+  reference quote existed and `evaluate_risk()` ran but still rejected
+  the trade) is rendered as a completed evaluation, never as "risk
+  unavailable" — both proven with explicit tests.
+- **Chart Review — bounded upload, authoritative-first display:** the
+  request body is raw bytes (no `multipart/form-data`, no filename);
+  client-side pre-validation (MIME allowlist, 8 MiB ceiling, zero-byte
+  rejection) runs before any BFF request, with the backend remaining
+  authoritative regardless. `lib/server/boundedBody.ts` mirrors the
+  accepted engine's own `app/api/chart_upload.py` hardening exactly:
+  never `await request.arrayBuffer()` on an unbounded body — a present
+  `Content-Length` is an early defense-in-depth check (invalid/negative
+  -> 400, `> 8 MiB` -> 413 **before any chunk is read**, `0` -> 422),
+  and the body is otherwise read via its own `ReadableStream` in bounded
+  chunks, aborting once more than `MAX_CHART_IMAGE_BYTES` has been
+  received — the streaming counter remains authoritative regardless of
+  whether `Content-Length` is absent, understates the real size, or
+  lies (proven directly, including a fake body whose `getReader` is
+  proven never called when `Content-Length` alone already exceeds the
+  limit). MIME/byte-signature consistency (PNG/JPEG/WEBP magic bytes)
+  is checked before forwarding upstream. Display order is always
+  `authoritative_market_snapshot` -> reconciliation classification/
+  warnings -> AI chart reading (proven via DOM position assertions in
+  Playwright); every image-derived group is tagged "Dari gambar ·
+  non-authoritative"; `MATCH` is never described as "fully verified",
+  and non-empty `warnings` are always surfaced, even alongside `MATCH`.
+- **Request race safety:** every async workflow carries a monotonically
+  increasing request ID per resource and an `AbortController`; a
+  response is only applied if its ID still matches the latest request,
+  and every in-flight request is aborted on symbol/timeframe change.
+  `AbortError` never surfaces as a user-visible error. Proven directly:
+  a BTC/H1 analysis request left in flight, then ETHUSDT/H4 selected and
+  re-analyzed, then the late BTC response resolved — the ETH view is
+  never overwritten. Chart Review state is completely isolated from
+  Analysis-page state.
+- **No hidden production mocks:** no runtime code path falls back to
+  fixture/demo data when the engine is unavailable — a backend failure
+  always renders a sanitized error. Fixtures exist only under `tests/`.
+- **Accessibility/responsive:** semantic `header`/`main`/`nav`, one
+  `h1` per page, labeled controls, visible focus rings, `aria-live`/
+  `aria-busy` on async state, BUY/SELL/NO_TRADE always text-labeled
+  (color supplemental only), `aria-disabled="true"` future nav items
+  (Riwayat/Scanner — no fake routes, no fake data), `prefers-reduced-
+  motion` honored, the result heading focused after a successful
+  analysis, 44px minimum touch targets. Audited at 320/375/768/1024/
+  1440px with no horizontal overflow (Playwright-verified at 320/375px
+  via `scrollWidth`/`clientWidth`).
+- **Verification:** `apps/web/tests/unit/` — 88 Vitest tests across 9
+  files (contract parsing incl. strict-extra-field rejection and
+  Decimal-stays-string, formatting helpers, copy mapping + copy-
+  regression, source/network boundaries, 3 BFF route suites, 2 full-page
+  component suites covering the required matrices). `apps/web/tests/
+  e2e/` — 8 Playwright scenarios (desktop analysis success, AI
+  unavailable, Explanation snapshot refresh, Chart Review mismatch,
+  320px/375px responsive, keyboard navigation), every network call
+  intercepted via `page.route` against local fixtures — no real
+  FastAPI/Binance/Gemini call is possible and no developer `.env` can
+  make these tests hit a real engine. `pnpm lint`/`pnpm typecheck`/
+  `pnpm build` all clean. CI run and result recorded in the A4 task's
+  final report rather than duplicated here, per the same convention as
+  D89/D90/D92.
+- **CI hardening:** `.github/workflows/ci.yml`'s `web` job extended with
+  `pnpm test:run`, `pnpm build`, `pnpm exec playwright install --with-
+  deps chromium`, `pnpm test:e2e` — the existing `install`/`lint`/
+  `typecheck` steps and the entire `engine` job are unchanged.
+- **Scope:** executable changes limited to `apps/web/` plus the `web`
+  job of `.github/workflows/ci.yml`, plus tests/docs.
+  `services/engine/app/` and `services/engine/research/` are
+  byte-for-byte unchanged (verified via empty `git diff` against the
+  starting HEAD `fa6830a5dedc6c030731dc8e39570d029b7b7788`). No auth,
+  A5 History, A6 Scanner, or user-defined risk-calculator functionality
+  implemented. No live Binance/Gemini request anywhere in this task —
+  every automated test is fully offline.
+- **What this implementation is expected to demonstrate (pending
+  external review):** a working, trust-boundary-correct product
+  frontend where the browser never learns the engine's location or
+  calls it directly, where every upstream response is runtime-validated
+  against the actual accepted backend contract, where AI is always
+  manually triggered and visually secondary to deterministic data, where
+  a stale in-flight request can never overwrite a newer selection, and
+  where no production code path can silently substitute mock data for a
+  real backend response.
+- **What this implementation does NOT prove:** that A4 has been
+  externally accepted — it has not; production deployment; auth/
+  session; multi-user isolation; persistence/history; a Daily Scanner;
+  rate limiting; abuse controls; formal Gemini/Binance availability
+  SLOs (the BFF's 20s timeout is a frontend safety ceiling only); visual
+  design review beyond this task's own self-review. Those remain
+  A5-A7 responsibilities, or (for A4's own acceptance) a separate future
+  decision.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). A3 = `DONE / ACCEPTED` (A3A + A3B,
+  all three A3B slices). **A4 = `REVIEW_PENDING`.** A5 = `LOCKED /
+  FUTURE`. A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`. Research
+  status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-20

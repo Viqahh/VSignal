@@ -23,7 +23,8 @@ acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
 ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is DONE /
 ACCEPTED. A3A is DONE / ACCEPTED. A3B is DONE / ACCEPTED. A3B1 is
 DONE / ACCEPTED. A3B2 is DONE / ACCEPTED. A3B3 is DONE / ACCEPTED. A4 —
-Full Product Frontend — is UNLOCKED / NEXT (not yet started).**
+Full Product Frontend — implementation complete, REVIEW_PENDING
+(see D95).**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -63,6 +64,7 @@ Primary prompts:
 - `prompts/OPTION_A_A3B1_ANALYSIS_HTTP_BOUNDARY_PROMPT.md`
 - `prompts/OPTION_A_A3B2_REFERENCE_QUOTE_PROMPT.md`
 - `prompts/OPTION_A_A3B3_AI_HTTP_ORCHESTRATION_PROMPT.md`
+- `prompts/OPTION_A_A4_PRODUCT_FRONTEND_PROMPT.md`
 
 Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `docs/PRODUCT_ARCHITECTURE.md`, `docs/AI_EXPLANATION_CONTRACT.md`,
@@ -691,8 +693,47 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       A3B3 completes A3B (all three slices now `DONE / ACCEPTED`), and
       since A3A was already accepted, A3 as a whole is now `DONE /
       ACCEPTED`.**
-- **A4 — Full Product Frontend (was Phase 15) — UNLOCKED / NEXT.** Not
-  yet started. Unlocked by A3's full acceptance (D93).
+- **A4 — Full Product Frontend (was Phase 15) — implementation
+  complete, REVIEW_PENDING (D95).** Unlocked by A3's full acceptance
+  (D93). Builds the real decision-support frontend over
+  `apps/web/` (Next.js 16/React 19/App Router; the old Phase-1
+  placeholder is fully replaced): a same-origin BFF
+  (`app/api/analysis/[symbol]`/`explanations/[symbol]`/
+  `chart-review/[symbol]`) is the only network path from the browser —
+  `VSIGNAL_ENGINE_BASE_URL` is server-only, resolved at request time,
+  and never reaches the client bundle (verified directly against
+  `.next/static/`); every upstream response is validated with Zod
+  schemas under `lib/contracts/` mirroring the accepted backend models
+  field-for-field, with every Decimal-valued field kept as a string
+  (pydantic v2's own JSON serialization, verified empirically) and
+  never parsed to a JS float as the canonical value. `/` is the
+  Analysis workbench (Market Overview -> Technical Analysis -> System
+  Risk Scenario -> AI Explanation, AI always visually secondary and
+  manually triggered — never called automatically); `/chart-review` is
+  a dedicated raw-image-upload flow bounded server-side
+  (`lib/server/boundedBody.ts`, mirroring the accepted engine's own
+  8 MiB/MIME/signature hardening, never materializing an unbounded body
+  before enforcing the limit) with authoritative-snapshot-first
+  rendering. The Explanation endpoint's own returned
+  `DecisionSupportAnalysis` always replaces the previously displayed
+  snapshot (with a visible note when it actually changed), since the
+  endpoint recomputes server-side and may observe a different fresh
+  `ReferenceQuote`. Every async workflow uses monotonic request IDs +
+  `AbortController` so a stale in-flight response from a superseded
+  symbol/timeframe selection can never overwrite the current view.
+  Mandatory Indonesian safety disclosures (Technical Analysis/AI
+  Explanation/Risk Scenario/Chart Review) render unconditionally in
+  every relevant view; `signal_strength` is never relabeled
+  Confidence/Win Probability, enforced by a repository-wide copy-
+  regression test. No auth/A5 History/A6 Scanner/user-defined risk
+  calculator functionality — shown only as disabled "Segera hadir" nav
+  items. No Tailwind or new state/chart/UI library added (only `zod`
+  plus the explicitly allowed test tooling). 88 Vitest tests (contracts,
+  formatting, copy regression, source boundaries, 3 BFF route suites,
+  2 full-page component suites) + 8 Playwright E2E scenarios, all
+  network offline/mocked — no live Binance/Gemini request anywhere in
+  this task; the app builds and starts with no `GEMINI_API_KEY`
+  configured. See D95 and `docs/A4_PRODUCT_FRONTEND.md`.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
 - A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,

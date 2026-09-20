@@ -1,0 +1,70 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
+const NAV_ITEMS = [
+  { href: "/", label: "Analisis" },
+  { href: "/chart-review", label: "Review Chart" },
+];
+
+const FUTURE_ITEMS = [
+  { label: "Riwayat — Segera hadir" },
+  { label: "Scanner — Segera hadir" },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+
+  return (
+    <div className="vs-shell">
+      <header className="vs-header">
+        <div className="vs-header__inner">
+          <div className="vs-brand">
+            <span className="vs-brand__name">VSignal</span>
+            <span className="vs-brand__tag">Trading Decision Support</span>
+          </div>
+          <nav className="vs-nav" aria-label="Navigasi utama">
+            {NAV_ITEMS.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="vs-nav__link"
+                data-active={pathname === item.href}
+              >
+                {item.label}
+              </Link>
+            ))}
+            {FUTURE_ITEMS.map((item) => (
+              <span key={item.label} className="vs-nav__link" aria-disabled="true">
+                {item.label}
+              </span>
+            ))}
+          </nav>
+        </div>
+      </header>
+
+      <main className="vs-main" id="main-content">
+        {children}
+      </main>
+
+      <nav className="vs-bottom-nav" aria-label="Navigasi utama (mobile)">
+        {NAV_ITEMS.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            className="vs-bottom-nav__link"
+            data-active={pathname === item.href}
+          >
+            {item.label}
+          </Link>
+        ))}
+        {FUTURE_ITEMS.map((item) => (
+          <span key={item.label} className="vs-bottom-nav__link" aria-disabled="true">
+            {item.label}
+          </span>
+        ))}
+      </nav>
+    </div>
+  );
+}

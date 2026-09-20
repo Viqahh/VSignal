@@ -1,7 +1,14 @@
 # VSignal Product UX Content Guide (Track A0)
 
-**Status: A0 — REVIEW_PENDING.** Copy proposals only. No frontend component
-is implemented in A0. See
+**Status: A0 — DONE / ACCEPTED.** This copy is now shipped, verbatim, in
+**A4 — Full Product Frontend** (`apps/web/lib/product/disclosures.ts`/
+`copy.ts`, implementation complete, **REVIEW_PENDING**, D95) — every
+mandatory disclosure in §2.1-§2.4 and every reconciliation-classification
+copy in §3 is rendered exactly as written here, with a copy-regression
+test (`apps/web/tests/unit/copyRegression.test.ts`) proving the forbidden
+affirmative labels in §1's "Never call it" column never appear in shipped
+UI source. See `docs/A4_PRODUCT_FRONTEND.md` for the frontend
+implementation. See
 [`docs/PRODUCT_DECISION_SUPPORT_SPEC.md`](PRODUCT_DECISION_SUPPORT_SPEC.md)
 for the terminology this copy must stay consistent with.
 

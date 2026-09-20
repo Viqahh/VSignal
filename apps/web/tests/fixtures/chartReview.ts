@@ -1,0 +1,95 @@
+import type { ChartReviewResult } from "../../lib/contracts/chartReview";
+
+const SNAPSHOT = {
+  symbol: "BTCUSDT",
+  timeframe: "H1",
+  latest_closed_candle_open_time: "2026-09-20T06:00:00Z",
+  latest_close: "80380.01000000",
+  market_data_provider: "BINANCE",
+  market_data_as_of: "2026-09-20T07:00:05Z",
+  feature_version: "features-v0.1",
+  strategy_version: "trend-baseline-v0.1",
+  technical_bias: "BUY",
+  atr14: 320.5,
+};
+
+const PROVENANCE = {
+  context_version: "chart-review-context-v0.1",
+  contract_version: "chart-review-v0.1",
+  prompt_version: "chart-review-prompt-v0.1",
+  schema_version: "chart-reading-schema-v0.1",
+  reconciliation_version: "chart-reconciliation-v0.1",
+  symbol: "BTCUSDT",
+  timeframe: "H1",
+  analysis_open_time: "2026-09-20T06:00:00Z",
+  market_data_as_of: "2026-09-20T07:00:05Z",
+  image_digest: "abc123def456",
+};
+
+export function buildChartReviewMatchFixture(): ChartReviewResult {
+  return {
+    status: "AVAILABLE",
+    provenance: PROVENANCE,
+    authoritative_market_snapshot: SNAPSHOT,
+    classification: "MATCH",
+    warnings: [],
+    ai_chart_reading: {
+      reading: {
+        readable: true,
+        visible_symbol: { value: "BTCUSDT", source: "IMAGE_EXTRACTION", authoritative: false },
+        visible_timeframe: { value: "H1", source: "IMAGE_EXTRACTION", authoritative: false },
+        visible_timestamp: {
+          value: "2026-09-20T06:00:00Z",
+          source: "IMAGE_EXTRACTION",
+          authoritative: false,
+        },
+        visible_current_price: {
+          value: "80380.01000000",
+          source: "IMAGE_EXTRACTION",
+          authoritative: false,
+        },
+        visible_price_levels: [],
+        trend_structure: { value: "Uptrend", source: "IMAGE_EXTRACTION", authoritative: false },
+        support_candidates: [],
+        resistance_candidates: [],
+        visible_indicators: [],
+        annotations: [],
+        limitations: [],
+      },
+      provider: "GEMINI",
+      model: "gemini-3.8-flash",
+      image_digest: "abc123def456",
+      schema_version: "chart-reading-schema-v0.1",
+      prompt_version: "chart-review-prompt-v0.1",
+    },
+    failure_detail: null,
+  };
+}
+
+export function buildChartReviewSymbolMismatchFixture(): ChartReviewResult {
+  const match = buildChartReviewMatchFixture();
+  return {
+    ...match,
+    classification: "SYMBOL_MISMATCH",
+    warnings: ["chart symbol differs from the selected market"],
+    ai_chart_reading: {
+      ...match.ai_chart_reading!,
+      reading: {
+        ...match.ai_chart_reading!.reading,
+        visible_symbol: { value: "ETHUSDT", source: "IMAGE_EXTRACTION", authoritative: false },
+      },
+    },
+  };
+}
+
+export function buildChartReviewUnavailableFixture(): ChartReviewResult {
+  return {
+    status: "UNAVAILABLE",
+    provenance: PROVENANCE,
+    authoritative_market_snapshot: SNAPSHOT,
+    classification: null,
+    warnings: [],
+    ai_chart_reading: null,
+    failure_detail: null,
+  };
+}

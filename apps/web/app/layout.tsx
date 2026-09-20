@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { AppShell } from "../components/app-shell/AppShell";
 
 export const metadata: Metadata = {
-  title: "VSignal",
+  title: "VSignal — Trading Decision Support",
   description:
-    "VSignal — research-first trading-signal platform. Project foundation (Phase 1).",
+    "Analisis pasar, Technical Bias, skenario risiko, dan penjelasan AI berbasis data backend yang terstruktur.",
 };
 
 export default function RootLayout({
@@ -13,8 +14,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang="id">
+      <body>
+        <AppShell>{children}</AppShell>
+      </body>
     </html>
   );
 }

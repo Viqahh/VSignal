@@ -1,0 +1,132 @@
+/**
+ * Centralized user-copy mapping layer. Backend machine codes are never
+ * rendered verbatim to the user -- every stable code maps here to safe,
+ * honest Indonesian copy. An unknown/future code falls back to a
+ * readable, non-crashing rendering rather than breaking the UI.
+ */
+
+import type { DirectionValue } from "../contracts/analysis";
+import type { ExplanationStatus, ExplanationReasonCode } from "../contracts/explanation";
+import type { ChartReviewStatus, ReconciliationClassification } from "../contracts/chartReview";
+
+export function readableCode(code: string): string {
+  return code
+    .toLowerCase()
+    .split("_")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+export const DIRECTION_LABEL: Record<DirectionValue, string> = {
+  BUY: "BUY",
+  SELL: "SELL",
+  NO_TRADE: "NO_TRADE",
+};
+
+/** Backend `quality_notes` / `SignalDecision.quality_reasons` stable codes. */
+const QUALITY_NOTE_COPY: Record<string, string> = {
+  FEATURES_NOT_READY: "Riwayat data belum cukup untuk menghitung indikator.",
+  SCORE_BELOW_BUY_SELL_THRESHOLD: "Skor teknikal belum melewati ambang BUY/SELL.",
+  RSI_EXTREME_REDUCED_CANDIDATE: "RSI berada pada level ekstrem sehingga kandidat dikurangi.",
+};
+
+export function qualityNoteCopy(code: string): string {
+  return QUALITY_NOTE_COPY[code] ?? readableCode(code);
+}
+
+/** Backend `risk_reasons` stable codes (`services/engine/app/risk/models.py`). */
+const RISK_REASON_COPY: Record<string, string> = {
+  SIGNAL_NOT_DIRECTIONAL: "Technical Bias tidak searah (NO_TRADE), sehingga rencana risiko tidak dibuat.",
+  ATR_TOO_SMALL: "Volatilitas (ATR) terlalu kecil untuk menghitung stop yang wajar.",
+  STOP_TOO_WIDE: "Jarak stop yang dihitung terlalu lebar dari batas maksimum yang diizinkan.",
+};
+
+export function riskReasonCopy(code: string): string {
+  return RISK_REASON_COPY[code] ?? readableCode(code);
+}
+
+export const EXPLANATION_REASON_COPY: Record<ExplanationReasonCode, { title: string; body: string }> = {
+  PROVIDER_UNAVAILABLE: {
+    title: "Penjelasan AI sedang tidak tersedia.",
+    body: "Analisis teknikal tetap dapat digunakan.",
+  },
+  CONTEXT_UNAVAILABLE: {
+    title: "Penjelasan AI tidak tersedia untuk snapshot ini.",
+    body: "Analisis deterministik tetap tersedia.",
+  },
+  TIMEOUT: {
+    title: "Penjelasan AI memerlukan waktu terlalu lama.",
+    body: "Coba lagi jika diperlukan.",
+  },
+  INVALID_RESPONSE: {
+    title: "Respons AI tidak lolos validasi format.",
+    body: "Coba lagi jika diperlukan.",
+  },
+  GROUNDING_FAILURE: {
+    title: "Respons AI tidak lolos validasi terhadap data analisis.",
+    body: "Coba lagi jika diperlukan.",
+  },
+  PROVIDER_ERROR: {
+    title: "Provider AI sedang mengalami gangguan.",
+    body: "Coba lagi jika diperlukan.",
+  },
+};
+
+export function explanationStatusHeadline(status: ExplanationStatus): string {
+  if (status === "AVAILABLE") return "Penjelasan AI tersedia.";
+  return "Penjelasan AI tidak tersedia saat ini.";
+}
+
+export const RECONCILIATION_COPY: Record<ReconciliationClassification, string> = {
+  MATCH: "Tidak ada konflik yang terdeteksi pada pemeriksaan yang tersedia.",
+  SYMBOL_MISMATCH:
+    "Simbol pada chart tampak berbeda dari simbol yang dipilih. Periksa kembali chart Anda.",
+  TIMEFRAME_MISMATCH: "Timeframe pada chart tampak berbeda dari timeframe yang dipilih.",
+  STALE_CHART: "Chart ini tampak lebih lama dibandingkan data pasar terbaru.",
+  UNREADABLE_CHART: "AI tidak dapat membaca chart ini dengan jelas. Coba unggah gambar yang lebih jelas.",
+  MISSING_CONTEXT: "Informasi pada chart tidak cukup untuk dicocokkan dengan data pasar.",
+  DATA_CONFLICT: "Pembacaan chart tidak sesuai dengan data pasar backend saat ini.",
+};
+
+export const CHART_STATUS_COPY: Record<Exclude<ChartReviewStatus, "AVAILABLE">, string> = {
+  UNAVAILABLE: "AI Chart Review sedang tidak tersedia. Data pasar backend tetap ditampilkan.",
+  TIMEOUT: "Pembacaan chart oleh AI memerlukan waktu terlalu lama. Coba lagi.",
+  INVALID_RESPONSE: "Respons AI tidak lolos validasi format.",
+  PROVIDER_ERROR: "Provider AI Chart Review sedang mengalami gangguan.",
+};
+
+/** Stable backend/BFF error codes -> safe Indonesian UI copy (§23). */
+const ANALYSIS_ERROR_COPY: Record<string, string> = {
+  UNSUPPORTED_SYMBOL: "Pilihan pasar tidak didukung.",
+  UNSUPPORTED_TIMEFRAME: "Pilihan pasar tidak didukung.",
+  MARKET_DATA_INVALID: "Data pasar sedang tidak tersedia. Coba lagi.",
+  MARKET_DATA_UNAVAILABLE: "Data pasar sedang tidak tersedia. Coba lagi.",
+  MARKET_DATA_STALE: "Data pasar sedang tidak tersedia. Coba lagi.",
+  PROVIDER_RATE_LIMITED: "Data pasar sedang tidak tersedia. Coba lagi.",
+  EMPTY_MARKET_DATA: "Data pasar sedang tidak tersedia. Coba lagi.",
+  INSUFFICIENT_FEATURE_HISTORY: "Data belum cukup untuk menghitung analisis saat ini.",
+  INVALID_MARKET_DATA: "Data pasar sedang tidak tersedia. Coba lagi.",
+  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
+  ENGINE_UPSTREAM_ERROR: "Analisis belum dapat dimuat.",
+};
+
+export function analysisErrorCopy(code: string | undefined): string {
+  if (!code) return "Analisis belum dapat dimuat.";
+  return ANALYSIS_ERROR_COPY[code] ?? "Analisis belum dapat dimuat.";
+}
+
+/** Chart-upload stable codes -> safe Indonesian UI copy. */
+const CHART_UPLOAD_ERROR_COPY: Record<string, string> = {
+  UNSUPPORTED_IMAGE_MEDIA_TYPE: "Format gambar tidak didukung. Gunakan PNG, JPG, atau WEBP.",
+  IMAGE_TOO_LARGE: "Ukuran gambar melebihi batas maksimum 8 MB.",
+  EMPTY_IMAGE: "File gambar kosong.",
+  INVALID_IMAGE_CONTENT: "Isi file tidak sesuai dengan format gambar yang dipilih.",
+  INVALID_CONTENT_LENGTH: "Permintaan tidak valid. Coba unggah ulang.",
+  ENGINE_UPSTREAM_ERROR: "Chart belum dapat diproses.",
+  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
+};
+
+export function chartUploadErrorCopy(code: string | undefined): string {
+  if (!code) return "Chart belum dapat diproses.";
+  return CHART_UPLOAD_ERROR_COPY[code] ?? "Chart belum dapat diproses.";
+}
