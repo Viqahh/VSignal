@@ -4910,3 +4910,205 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-20
+
+### D92 — A3B3: AI Explanation + Chart Review HTTP orchestration (implementation only, not accepted)
+
+- **Decision:** with A3B2 fully accepted (D91), implement A3B3 —
+  the complete AI Explanation + Chart Review HTTP orchestration slice,
+  including the defensive hardening that would normally be found during
+  external review, in one task. A4-A7 remain untouched and unstarted.
+- **New public routes:** `POST /api/v1/explanations/{symbol}?
+  timeframe=...` (no authoritative request body) and
+  `POST /api/v1/chart-review/{symbol}?timeframe=...` (raw chart-image
+  bytes as the request body, no `multipart/form-data`, no filename).
+  Neither accepts a request DTO carrying current/quote price, quote
+  timestamp/source, `FeatureRow`, indicator values, technical score,
+  signal strength, Technical Bias, `RiskDecision`, entry/stop/targets,
+  or feature/strategy/risk version — none of that can be authored by a
+  client and trusted.
+- **New package layout:** `services/engine/app/api/ai_models.py`
+  (`PublicExplanationResult`/`ExplanationReasonCode`/
+  `ExplanationHttpResponse`/the explicit allowlist mapper),
+  `ai_dependencies.py` (provider *factory* dependencies only),
+  `ai_service.py` (`ExplanationHttpService`/`ChartReviewHttpService`, no
+  FastAPI import), `chart_upload.py` (bounded streaming + MIME +
+  signature validation), `errors.py` (a small independent copy of
+  A3B1's own deterministic-error -> HTTP mapping, not an import of its
+  private dict — A3B1/A3B2 needed no modification), `explanations.py`/
+  `chart_review.py` (the two FastAPI routes). `app/api/__init__.py` and
+  `app/api/market_data.py` (the D87-refined historical-guard legacy
+  surface) are untouched.
+- **Server recomputation semantics:** no immutable persisted
+  `analysis_id` exists yet, so both routes recompute deterministically
+  on every request: `symbol`/`timeframe` -> the reused
+  `AnalysisHttpService.build_analysis()` -> the exact resulting
+  `AnalysisBuildResult` -> A1's `build_analysis_context()`/A2's
+  `build_chart_review_context()` on that *same* object -> the AI
+  provider (if any). The Explanation response always includes the exact
+  `DecisionSupportAnalysis` the explanation was actually grounded
+  against — a later `GET /analysis` may legitimately observe a
+  different authoritative quote; the frontend must treat the
+  explanation endpoint's own included analysis as the authoritative
+  pair for that explanation. A5 may later replace recomputation with a
+  server-resolved immutable analysis/history record.
+- **No `failure_detail` in the public Explanation model:**
+  `PublicExplanationResult` has no `failure_detail` field at all —
+  built field-by-field via an explicit allowlist
+  (`map_internal_explanation_allowlist()`), never
+  `internal.model_dump(exclude={"failure_detail"})` or any other
+  denylist projection, so a future new internal A1 diagnostic field
+  cannot silently become public. New API-layer `ExplanationReasonCode`:
+  `PROVIDER_UNAVAILABLE`, `CONTEXT_UNAVAILABLE` (A3B3's own code, no A1
+  equivalent, for A3A's `ExplanationContextUnrepresentableRiskStateError`
+  guard), `TIMEOUT`, `INVALID_RESPONSE`, `GROUNDING_FAILURE`,
+  `PROVIDER_ERROR`. Mechanical invariants: `AVAILABLE` requires
+  `sections`/`provenance` and forbids `reason_code`; every other status
+  requires `reason_code` and forbids `sections`/`provider`/`model`.
+- **`ChartReviewResult` reused directly** as the chart-review
+  `response_model` — its `authoritative_market_snapshot`/
+  `ai_chart_reading` separation and its already-mechanically-restricted
+  `failure_detail` `Literal` set (never `str(exc)`) make a wrapper
+  unnecessary; never flattened into a merged "best guess" object.
+- **AI failure is a feature status, never an HTTP failure:** whenever
+  deterministic analysis itself succeeds, every A1 outcome
+  (`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/`GROUNDING_FAILURE`/
+  `PROVIDER_ERROR`, plus A3A's `CONTEXT_UNAVAILABLE`) and every A2
+  outcome (`AVAILABLE`/`UNAVAILABLE`/`TIMEOUT`/`INVALID_RESPONSE`/
+  `PROVIDER_ERROR`) returns HTTP `200` with the deterministic result
+  (`analysis`/`authoritative_market_snapshot`) fully present. Only
+  deterministic market/analysis acquisition failures use A3B1's
+  existing sanitized `MarketDataError`/`AnalysisError` HTTP mapping.
+  A3A's `ExplanationContextUnrepresentableRiskStateError` guard never
+  returns 500, never rewrites A1, never drops the known reference quote
+  — it returns the original valid `DecisionSupportAnalysis` with
+  `ai_explanation.status=UNAVAILABLE`/`reason_code=CONTEXT_UNAVAILABLE`,
+  zero provider constructions.
+- **Deferred, defensive provider construction:**
+  `get_explanation_provider_factory()`/
+  `get_chart_vision_provider_factory()` return the accepted concrete
+  builder *function itself* (`build_gemini_provider`/
+  `build_gemini_chart_vision_provider`) — resolving the dependency never
+  constructs a client or makes a network request. The factory is
+  invoked only after deterministic analysis succeeded and the
+  corresponding A1/A2 context built successfully; an invalid symbol/
+  timeframe, a market-data failure, or A3A's compatibility guard all
+  cause zero provider constructions and zero Gemini requests. If the
+  factory raises an ordinary `Exception` (configuration, SDK-client
+  construction), it degrades to "provider unavailable" exactly like a
+  missing key — never failing the request; `BaseException` is never
+  caught anywhere in `ai_service.py`.
+- **Resource lifecycle:** exactly one provider per request; `await
+  provider.aclose()` in a `finally` block for every outcome — success,
+  every AI failure status, and cleanup itself. A cleanup exception from
+  `aclose()` is swallowed, never replacing an already-valid response,
+  and its details are never exposed.
+- **Async/blocking boundary:** the synchronous, `httpx`-based
+  `AnalysisHttpService.build_analysis()` is always offloaded to
+  Starlette's worker thread pool via `run_in_threadpool` — never called
+  directly on the asyncio event loop, so it never blocks on Binance REST
+  acquisition while Gemini async work runs normally.
+- **Chart Review never requests a `ReferenceQuote`:**
+  `get_chart_review_analysis_service()` always constructs
+  `AnalysisHttpService(market_data_service, quote_service=None,
+  clock=clock)` — `get_quote_service` is not part of this route's
+  dependency graph at all, mechanically guaranteeing zero Binance
+  last-trade provider calls, proven directly by wiring an exploding
+  stub to `get_quote_service` and confirming the route still succeeds.
+- **Raw chart-image upload contract:** the body is raw bytes (no
+  `multipart/form-data`); `chart_upload.py`'s
+  `read_bounded_chart_image()` streams via `Request.stream()`, aborting
+  as soon as more than `MAX_CHART_IMAGE_BYTES` has been received — never
+  `await request.body()` first, so an oversized body is never fully
+  materialized. A present `Content-Length` is an additional
+  defense-in-depth check (invalid/negative -> `400`, `> max` -> `413`
+  before any body iteration, `0` -> `422`); the streaming byte counter
+  remains authoritative regardless of whether `Content-Length` is
+  absent, understates the real size, or lies. `Content-Type` is
+  normalized (strip `; charset=...` parameters, ASCII-case-fold) against
+  the frozen MIME allowlist (`415` on mismatch), then a minimal
+  PNG/JPEG/WEBP magic-byte signature is checked against the declared
+  MIME (`422 INVALID_IMAGE_CONTENT` on mismatch — no Pillow/image-
+  decoding dependency added). Only after all of that does the accepted
+  A2 `build_chart_image_payload()` validator run (defense in depth,
+  never bypassed). Symbol/timeframe are validated before any image byte
+  is read. Raw bytes never appear in a response, error, exception repr,
+  provider metadata, or provenance — the only safe image identity is the
+  existing SHA-256 `content_digest`; no persistence anywhere in A3B3.
+- **OpenAPI documentation:** because `Request.stream()` bypasses
+  FastAPI's automatic request-body schema generation, the chart-review
+  route's `openapi_extra` manually declares the raw binary body
+  (`image/png`/`image/jpeg`/`image/webp`).
+- **Test network safety:** every `TestClient` test overrides both new
+  AI provider-factory dependencies in addition to the existing A3B1/
+  A3B2 market-data/quote-service overrides — a dedicated structural
+  test proves both are present in `app.dependency_overrides` for every
+  request the focused suite makes, and that `GET /api/v1/analysis/
+  {symbol}` never even resolves them (both factories wired to explode,
+  `GET /analysis` still succeeds). No `GEMINI_API_KEY`/live Binance/live
+  Gemini request anywhere in the automated suite, verified directly
+  (confirmed the app starts and `GET /analysis` works regardless of
+  whatever `GEMINI_API_KEY` state the host environment happens to have,
+  since neither concrete builder is ever called at import/app-startup
+  time). No live provider request was made anywhere in this task —
+  A1B/A2B/A3B2's concrete providers are already separately accepted on
+  real-provider evidence; A3B3 tests HTTP orchestration only.
+- **Pre-commit self-review (per the task's own §52):** all eleven listed
+  failure-isolation scenarios (Gemini builder throws; Gemini `generate()`
+  throws; A1 validation/grounding fails; A3A compatibility guard fires;
+  oversized chart upload; MIME/signature mismatch; wrong-symbol vision
+  reading; client price/Technical-Bias spoofing; `GEMINI_API_KEY`
+  absent; provider `aclose()` raising; no live provider reachable from
+  tests) were verified directly against the actual implementation
+  before this commit — see `reviews/OPTION_A_A3B3_REVIEW_CHECKLIST.md`'s
+  "Pre-commit self-review" section for the itemized proof.
+- **Verification:** `tests/api/` grew from 49 to 106 tests (+57: 14 new
+  `test_explanations.py`, 15 new `test_chart_review.py`, 23 new
+  `test_chart_upload.py`, 6 new `test_ai_boundaries.py`), fully offline,
+  every pre-existing A3B1/A3B2 test unchanged and still green.
+  `tests/test_historical_guard_scope.py` (10 tests) still green — no
+  frozen legacy path expansion/rewrite required.
+  `./.venv/bin/ruff check .` clean. Full local suite: **1775 passed, 89
+  skipped** (up from 1718 passed, 89 skipped at D90, +57 for A3B3's new
+  `tests/api/` tests). CI run and result recorded in the A3B3 task's
+  final report rather than duplicated here, per the same convention as
+  D89/D90.
+- **Scope:** executable changes limited to the new
+  `services/engine/app/api/ai_models.py`/`ai_dependencies.py`/
+  `ai_service.py`/`chart_upload.py`/`errors.py`/`explanations.py`/
+  `chart_review.py` plus `services/engine/app/main.py` (router
+  registration + version bump), plus their tests. `app/analysis/`,
+  `app/explanations/`, `app/chart_review/`, `app/reference_quotes/`,
+  `app/market_data/` (including `app/api/market_data.py`),
+  `app/features/`, `app/signals/`, `app/risk/`, `app/persistence/`,
+  `app/backtest/`, `services/engine/research/`, and `apps/web/` all
+  byte-for-byte unchanged (verified via empty `git diff` against the
+  starting HEAD `ba8188d6afb7796f6469d80c1f24d4f4d3bbcaf5`). No frontend,
+  auth, history persistence, DB migration, rate limiting, CORS, or
+  public analysis ID added. No `python-multipart`/image-decoding
+  dependency added; no `pyproject.toml` change. No live Binance/Gemini
+  request anywhere in this task.
+- **What this implementation is expected to demonstrate (pending
+  external review):** a working, trust-boundary-correct AI-orchestration
+  layer where AI/provider/upload failure can never replace or mutate
+  authoritative deterministic analysis, where Gemini/Binance-quote
+  network traffic is strictly gated behind successful deterministic
+  acquisition and context construction, where raw image bytes are
+  bounded and never persisted or leaked, and where the existing
+  deterministic `GET /analysis` endpoint remains entirely unaffected.
+- **What this implementation does NOT prove:** that A3B3 has been
+  externally accepted — it has not; Gemini production availability;
+  chart-upload security against a determined attacker beyond the
+  bounded-streaming/MIME/signature checks implemented; auth/session;
+  multi-user isolation; persistence/history; rate limiting; production
+  HTTPS/deployment; load/concurrency readiness. Those remain A4-A7
+  responsibilities, or (for acceptance) a separate future decision.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). A3A = `DONE / ACCEPTED`. **A3 =
+  `ACTIVE`. A3B = `ACTIVE`. A3B1 = `DONE / ACCEPTED`. A3B2 = `DONE /
+  ACCEPTED`. A3B3 = `REVIEW_PENDING`.** A4 = `LOCKED / FUTURE`. A5 =
+  `LOCKED / FUTURE`. A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-20

@@ -20,16 +20,33 @@ Two levels, mirroring `tests/market_data/test_api.py`'s own pattern:
 (directly or via `tests.api.test_analysis._use()`'s own default
 `StubQuoteService(result=None)`) — see `test_no_test_can_reach_the_real_
 binance_base_url` in `test_analysis.py` for the structural guard.
+
+A3B3 additions: `StubAnalysisAcquirer` stands in for `AnalysisHttpService`
+in `ExplanationHttpService`/`ChartReviewHttpService`-level tests (duck-
+typed: only `build_analysis(*, symbol, timeframe)` is required).
+`FakeExplanationProvider`/`FakeChartVisionProvider` are deterministic
+fake A1/A2 providers. `broken_context_unavailable_build_result()`
+synthesizes the one `AnalysisBuildResult` shape that trips A3A's own
+`ExplanationContextUnrepresentableRiskStateError` guard (not reachable
+through the real pipeline — see `tests/analysis/
+test_explanation_context_compatibility.py`, whose technique this
+mirrors). **Every A3B3 `TestClient` test must also override
+`get_explanation_provider_factory`/`get_chart_vision_provider_factory`**
+— see `test_ai_boundaries.py` for the structural guard.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from app.analysis import ReferenceQuote
+from app.analysis.service import build_analysis_snapshot
+from app.explanations.models import ProviderResponse
+from app.explanations.provider import ProviderError
 from app.market_data.models import Candle
 from app.market_data.symbols import TIMEFRAME_SECONDS
 from app.reference_quotes.errors import ReferenceQuoteError
@@ -235,3 +252,163 @@ class FakeTradesProvider:
             source="BINANCE_SPOT_LAST_TRADE",
             as_of=self.as_of,
         )
+
+
+# --- A3B3: AI orchestration test fakes -------------------------------------
+
+
+class StubAnalysisAcquirer:
+    """Duck-typed stand-in for `AnalysisHttpService` in
+    `ExplanationHttpService`/`ChartReviewHttpService`-level tests: returns
+    a pre-built `AnalysisBuildResult` (or raises a pre-built exception)
+    directly, recording every `build_analysis()` call."""
+
+    def __init__(self, *, result=None, error: Exception | None = None):
+        self.result = result
+        self.error = error
+        self.calls: list[dict] = []
+
+    def build_analysis(self, *, symbol: str, timeframe: str):
+        self.calls.append({"symbol": symbol, "timeframe": timeframe})
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def valid_explanation_output_payload(fact_id: str = "technical.bias") -> dict:
+    """A minimal, schema-conformant, fully-grounded raw provider payload
+    — mirrors `tests/explanations/conftest.py`'s own
+    `valid_output_payload()`. `"technical.bias"` is always present in the
+    fact catalog regardless of risk status."""
+    return {
+        "market_context": "The market is trading near its recent range on the H1 timeframe.",
+        "why_technical_bias_exists": "The technical score reflects the current trend stack.",
+        "supporting_evidence": [
+            {"statement": "Technical Bias favors the current direction.", "fact_refs": [fact_id]}
+        ],
+        "contradicting_evidence": [
+            {
+                "statement": "No significant contradicting evidence was found.",
+                "fact_refs": [fact_id],
+            }
+        ],
+        "risk_invalidation": "A close back past the invalidation level would change this.",
+        "what_would_change_interpretation": "A reversal in trend structure would change this.",
+        "limitations": ["This explanation covers only the supplied facts."],
+    }
+
+
+class FakeExplanationProvider:
+    """A deterministic fake `ExplanationProvider`. Exactly one of
+    `response`/`provider_error`/`raise_timeout`/`raise_unexpected` should
+    be set to select the outcome; `generate()` records every call."""
+
+    def __init__(
+        self,
+        *,
+        response: ProviderResponse | None = None,
+        provider_error: ProviderError | None = None,
+        raise_timeout: bool = False,
+        raise_unexpected: Exception | None = None,
+    ) -> None:
+        self.response = response
+        self.provider_error = provider_error
+        self.raise_timeout = raise_timeout
+        self.raise_unexpected = raise_unexpected
+        self.calls = 0
+        self.closed = 0
+        self.close_should_raise: Exception | None = None
+
+    async def generate(self, request) -> ProviderResponse:
+        self.calls += 1
+        if self.raise_timeout:
+            raise TimeoutError("simulated timeout")
+        if self.raise_unexpected is not None:
+            raise self.raise_unexpected
+        if self.provider_error is not None:
+            raise self.provider_error
+        assert self.response is not None
+        return self.response
+
+    async def aclose(self) -> None:
+        self.closed += 1
+        if self.close_should_raise is not None:
+            raise self.close_should_raise
+
+
+def make_available_explanation_response(
+    *, provider: str = "fake-provider", model: str = "fake-model-v1"
+) -> ProviderResponse:
+    return ProviderResponse(
+        provider=provider, model=model, output=valid_explanation_output_payload()
+    )
+
+
+class FakeChartVisionProvider:
+    """A deterministic fake `ChartVisionProvider`. Exactly one of
+    `response`/`provider_error`/`raise_timeout`/`raise_unexpected` should
+    be set to select the outcome; `generate()` records every call."""
+
+    def __init__(
+        self,
+        *,
+        response=None,
+        provider_error: Exception | None = None,
+        raise_timeout: bool = False,
+        raise_unexpected: Exception | None = None,
+    ) -> None:
+        self.response = response
+        self.provider_error = provider_error
+        self.raise_timeout = raise_timeout
+        self.raise_unexpected = raise_unexpected
+        self.calls = 0
+        self.closed = 0
+        self.close_should_raise: Exception | None = None
+
+    async def generate(self, request, payload):
+        self.calls += 1
+        if self.raise_timeout:
+            raise TimeoutError("simulated timeout")
+        if self.raise_unexpected is not None:
+            raise self.raise_unexpected
+        if self.provider_error is not None:
+            raise self.provider_error
+        assert self.response is not None
+        return self.response
+
+    async def aclose(self) -> None:
+        self.closed += 1
+        if self.close_should_raise is not None:
+            raise self.close_should_raise
+
+
+def make_available_chart_vision_response(
+    *, output: dict | None = None, provider: str = "fake-provider", model: str = "fake-model-v1"
+):
+    from app.chart_review.models import ChartVisionProviderResponse
+
+    return ChartVisionProviderResponse(
+        provider=provider, model=model, output=output if output is not None else {"readable": True}
+    )
+
+
+def broken_context_unavailable_build_result(*, symbol: str = "BTCUSDT"):
+    """Synthesize the one `AnalysisBuildResult` shape that trips A3A's
+    `ExplanationContextUnrepresentableRiskStateError` guard: a directional
+    Technical Bias, an `AVAILABLE` risk scenario (a trusted quote existed
+    and `evaluate_risk()` ran), but `risk_decision.entry is None`. Not
+    reachable through the real pipeline under the current accepted
+    `risk-v0.1` implementation — constructed here by taking a real,
+    successful directional+quote result and synthetically replacing its
+    `risk_decision`, exactly mirroring `tests/analysis/
+    test_explanation_context_compatibility.py`'s own technique."""
+    closes = [100.0 + 0.05 * i for i in range(140)]
+    candles = make_candles(closes, symbol=symbol, start=REFERENCE_TIME - timedelta(hours=200))
+    quote = ReferenceQuote(
+        symbol=symbol, price=candles[-1].close, source="TEST", as_of=REFERENCE_TIME
+    )
+    result = build_analysis_snapshot(candles, reference_quote=quote)
+    assert result.analysis.technical_analysis.technical_bias.value != "NO_TRADE"
+    assert result.analysis.risk_scenario.status.value == "AVAILABLE"
+    unrepresentable_risk_decision = result.risk_decision.model_copy(update={"entry": None})
+    return dataclasses.replace(result, risk_decision=unrepresentable_risk_decision)
