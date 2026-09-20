@@ -4,16 +4,21 @@ import { isSupportedSymbol, isSupportedTimeframe } from "../../../../lib/product
 import {
   BffError,
   EXPLANATION_BFF_TIMEOUT_MS,
+  HISTORY_CAPTURE_HEADER_NAME,
   callEngine,
   sanitizedEngineErrorBody,
 } from "../../../../lib/server/engineFetch";
 
 export const dynamic = "force-dynamic";
 
-function noStoreJson(body: unknown, status: number): NextResponse {
+function noStoreJson(
+  body: unknown,
+  status: number,
+  extraHeaders?: Record<string, string>,
+): NextResponse {
   return NextResponse.json(body, {
     status,
-    headers: { "Cache-Control": "no-store" },
+    headers: { "Cache-Control": "no-store", ...extraHeaders },
   });
 }
 
@@ -48,7 +53,7 @@ export async function POST(
   }
 
   try {
-    const { httpStatus, json } = await callEngine(
+    const { httpStatus, json, captureHeader } = await callEngine(
       `/api/v1/explanations/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`,
       { method: "POST", timeoutMs: EXPLANATION_BFF_TIMEOUT_MS },
     );
@@ -65,7 +70,11 @@ export async function POST(
       );
     }
 
-    return noStoreJson(parsed.data, 200);
+    return noStoreJson(
+      parsed.data,
+      200,
+      captureHeader ? { [HISTORY_CAPTURE_HEADER_NAME]: captureHeader } : undefined,
+    );
   } catch (error) {
     if (error instanceof BffError) {
       return noStoreJson({ detail: { code: error.code, message: error.message } }, error.httpStatus);

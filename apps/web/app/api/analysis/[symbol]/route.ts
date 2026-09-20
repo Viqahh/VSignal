@@ -5,15 +5,20 @@ import {
   ANALYSIS_BFF_TIMEOUT_MS,
   BffError,
   callEngine,
+  HISTORY_CAPTURE_HEADER_NAME,
   sanitizedEngineErrorBody,
 } from "../../../../lib/server/engineFetch";
 
 export const dynamic = "force-dynamic";
 
-function noStoreJson(body: unknown, status: number): NextResponse {
+function noStoreJson(
+  body: unknown,
+  status: number,
+  extraHeaders?: Record<string, string>,
+): NextResponse {
   return NextResponse.json(body, {
     status,
-    headers: { "Cache-Control": "no-store" },
+    headers: { "Cache-Control": "no-store", ...extraHeaders },
   });
 }
 
@@ -47,7 +52,7 @@ export async function GET(
   }
 
   try {
-    const { httpStatus, json } = await callEngine(
+    const { httpStatus, json, captureHeader } = await callEngine(
       `/api/v1/analysis/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`,
       { method: "GET", timeoutMs: ANALYSIS_BFF_TIMEOUT_MS },
     );
@@ -64,7 +69,14 @@ export async function GET(
       );
     }
 
-    return noStoreJson(parsed.data, 200);
+    // A5 (D99): forward the one validated capture-token header, if the
+    // engine emitted one, so the browser can offer "Simpan ke Riwayat"
+    // for this exact snapshot. Never fabricated when absent.
+    return noStoreJson(
+      parsed.data,
+      200,
+      captureHeader ? { [HISTORY_CAPTURE_HEADER_NAME]: captureHeader } : undefined,
+    );
   } catch (error) {
     if (error instanceof BffError) {
       return noStoreJson({ detail: { code: error.code, message: error.message } }, error.httpStatus);

@@ -129,3 +129,43 @@ analysis and risk scenario below remain valid."
 4. Refine exact wording during A1/A4 implementation and localization
    review — the copy above states required intent and meaning, not
    necessarily final, reviewed-for-tone production strings.
+
+## 6. A5 History / Journal copy (D99, implementation complete, REVIEW_PENDING)
+
+Shipped verbatim in `apps/web` (`components/history/`, `app/history/`).
+Preferred terms, consistent with §1's "Analysis History / Journal"
+renaming of the old "Riwayat":
+
+| Label | Where shown |
+|---|---|
+| Riwayat Analisis | `/history` page title |
+| Snapshot Historis | Historical Analysis/Explanation/Chart Review detail — labels the surface as a saved snapshot, never live/current data |
+| Catatan Jurnal | Journal note section on `/history/[id]` |
+| Simpan ke Riwayat | Manual save action (idle state) — never auto-saved |
+| Menyimpan... | Save action, in flight |
+| Tersimpan di Riwayat | Save action, succeeded |
+| Riwayat belum dapat disimpan. Coba Lagi | Save action, failed — never implies the Analysis/Chart Review result itself failed |
+| Penyimpanan riwayat sedang tidak tersedia. | Save disabled — no capture token available (signing configuration unavailable) |
+| Muat lebih banyak | Keyset "load more" pagination action |
+| Belum ada analisis yang disimpan. | Empty history list |
+| Riwayat sedang tidak tersedia. | History list/detail unavailable (DB/session failure) |
+| Catatan ini berubah sejak terakhir dimuat. Muat ulang catatan terbaru sebelum menyimpan lagi. | Journal note optimistic-concurrency conflict — never silently overwrites a newer revision |
+
+**Anonymous-session transparency (mandatory, verbatim intent):**
+
+> **Riwayat ini tersimpan untuk browser ini dan belum terhubung ke akun.
+> Sinkronisasi lintas perangkat akan tersedia setelah sistem akun
+> ditambahkan.**
+
+This copy must never be replaced with language implying a real account
+exists — specifically never **"Akun saya"** or **"Riwayat akun"** (see
+`docs/A5_HISTORY_JOURNAL.md`'s owner-isolation non-claim). A5's anonymous
+browser-scoped session is not real account authentication; the copy must
+say so honestly rather than implying permanent cross-device identity.
+
+Existing rules unchanged and still apply: `Signal Strength` is never
+relabeled `Confidence` inside a historical record either; no
+profitability/prediction claim is added anywhere in History/Journal
+copy; the §2 mandatory disclosures still render on a historical
+Analysis/Explanation/Chart Review detail exactly as they do on a live
+result.

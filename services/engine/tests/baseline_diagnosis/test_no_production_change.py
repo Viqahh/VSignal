@@ -42,7 +42,10 @@ _FROZEN_LEGACY_PRODUCTION_PATHS = (
     "services/engine/app/persistence",
     "services/engine/app/risk",
     "services/engine/app/signals",
-    "services/engine/alembic",
+    "services/engine/alembic/env.py",
+    "services/engine/alembic/script.py.mako",
+    "services/engine/alembic/versions/0001_phase6_initial.py",
+    "services/engine/alembic/versions/0002_phase7_backtest_runs.py",
 )
 _PHASE8_EVIDENCE = "services/engine/research/phase8/results"
 

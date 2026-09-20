@@ -1,16 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { postChartReview, ApiError } from "../../lib/api/client";
+import { postChartReview, saveHistoryEntry, ApiError, type CaptureToken } from "../../lib/api/client";
 import { validateChartFile } from "../../lib/product/chartImageValidation";
 import type { ChartReviewResult } from "../../lib/contracts/chartReview";
+import type { HistoryEntryDetail } from "../../lib/contracts/history";
 import type { Symbol, Timeframe } from "../../lib/product/constants";
-import type { AsyncState } from "../analysis/useAnalysisWorkflow";
+import type { AsyncState, SaveState } from "../analysis/useAnalysisWorkflow";
 
 const IDLE: AsyncState<never> = { status: "idle", data: null, errorCode: null };
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
+}
+
+function newIdempotencyKey(): string {
+  return crypto.randomUUID();
 }
 
 export function useChartReviewWorkflow() {
@@ -21,8 +26,14 @@ export function useChartReviewWorkflow() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [result, setResult] = useState<AsyncState<ChartReviewResult>>(IDLE);
 
+  const [captureToken, setCaptureToken] = useState<CaptureToken>(null);
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [savedEntryId, setSavedEntryId] = useState<string | null>(null);
+
   const requestId = useRef(0);
+  const saveRequestId = useRef(0);
   const controller = useRef<AbortController | null>(null);
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   const revokePreview = useCallback(() => {
     setPreviewUrl((current) => {
@@ -33,11 +44,20 @@ export function useChartReviewWorkflow() {
 
   useEffect(() => revokePreview, [revokePreview]);
 
+  const invalidateSavable = useCallback(() => {
+    saveRequestId.current += 1;
+    idempotencyKeyRef.current = null;
+    setCaptureToken(null);
+    setSaveState("idle");
+    setSavedEntryId(null);
+  }, []);
+
   const resetSelectionState = useCallback(() => {
     controller.current?.abort();
     requestId.current += 1;
     setResult(IDLE);
-  }, []);
+    invalidateSavable();
+  }, [invalidateSavable]);
 
   const setSymbol = useCallback(
     (next: Symbol) => {
@@ -87,18 +107,55 @@ export function useChartReviewWorkflow() {
     const currentRequestId = ++requestId.current;
 
     setResult({ status: "loading", data: null, errorCode: null });
+    invalidateSavable();
 
     try {
-      const data = await postChartReview(symbol, timeframe, file, abort.signal);
+      const { data, captureToken: token } = await postChartReview(
+        symbol,
+        timeframe,
+        file,
+        abort.signal,
+      );
       if (requestId.current !== currentRequestId) return;
       setResult({ status: "success", data, errorCode: null });
+      if (token) {
+        idempotencyKeyRef.current = newIdempotencyKey();
+        setCaptureToken(token);
+      }
     } catch (error) {
       if (isAbortError(error)) return;
       if (requestId.current !== currentRequestId) return;
       const code = error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR";
       setResult({ status: "error", data: null, errorCode: code });
     }
-  }, [file, symbol, timeframe]);
+  }, [file, symbol, timeframe, invalidateSavable]);
+
+  const saveCurrentToHistory = useCallback(async (): Promise<HistoryEntryDetail | null> => {
+    if (result.status !== "success" || !result.data || !captureToken || !idempotencyKeyRef.current) {
+      return null;
+    }
+    const requestIdForSave = ++saveRequestId.current;
+    const idempotencyKey = idempotencyKeyRef.current;
+    const artifact = result.data;
+
+    setSaveState("saving");
+    try {
+      const entry = await saveHistoryEntry({
+        artifactType: "CHART_REVIEW",
+        artifact,
+        captureToken,
+        idempotencyKey,
+      });
+      if (saveRequestId.current !== requestIdForSave) return null;
+      setSaveState("success");
+      setSavedEntryId(entry.id);
+      return entry;
+    } catch {
+      if (saveRequestId.current !== requestIdForSave) return null;
+      setSaveState("error");
+      return null;
+    }
+  }, [result, captureToken]);
 
   return {
     symbol,
@@ -111,5 +168,9 @@ export function useChartReviewWorkflow() {
     selectFile,
     result,
     runReview,
+    captureToken,
+    saveState,
+    savedEntryId,
+    saveCurrentToHistory,
   };
 }

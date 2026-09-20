@@ -77,12 +77,12 @@ export function ExplanationPanel({
   );
 }
 
-function ExplanationResultView({
+export function ExplanationResultView({
   result,
   onRetry,
 }: {
   result: PublicExplanationResult;
-  onRetry: () => void;
+  onRetry?: () => void;
 }) {
   if (result.status !== "AVAILABLE" || !result.sections) {
     const reasonCopy = result.reason_code ? EXPLANATION_REASON_COPY[result.reason_code] : null;
@@ -92,9 +92,11 @@ function ExplanationResultView({
           <strong>{reasonCopy?.title ?? "Penjelasan AI tidak tersedia."}</strong>
           <div>{reasonCopy?.body ?? ""}</div>
         </div>
-        <Button type="button" variant="secondary" onClick={onRetry} style={{ marginTop: 12 }}>
-          Coba Lagi
-        </Button>
+        {onRetry && (
+          <Button type="button" variant="secondary" onClick={onRetry} style={{ marginTop: 12 }}>
+            Coba Lagi
+          </Button>
+        )}
       </div>
     );
   }

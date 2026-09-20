@@ -39,7 +39,7 @@ for product positioning and terminology.
 | Phase 3 — `features/` (`features-v0.1`, `FeatureRow`) | Production, frozen | Yes, directly | Module 1 (Market Overview) indicator values | No — reused as-is |
 | Phase 4 — `signals/` (`trend-baseline-v0.1`) | Production, frozen; externally reviewed as `NOT_SUPPORTED` in `baseline-eval-v0.2` | Yes, as transparent deterministic display only | Module 2 (Technical Analysis) — `direction`/`technical_score`/`signal_strength`/`contributions`/`quality_reasons` rendered as "Technical Bias," never as a validated call | No — reused as-is; never presented as a trading recommendation |
 | Phase 5 — `risk/` (`risk-v0.1`) | Production, frozen | Yes, as system risk scenario only | Module 3 (Risk Planner) — entry/stop/TP1-3/risk-distance rendered as "system scenario" | No — reused as-is |
-| Phase 6 — `persistence/` (signals/signal_events/generation_runs schema) | Production, frozen | Concepts/schema reused cautiously | Future A5 History/Journal — product analysis history likely needs a new, additive contract rather than forcing AI Explanation/Chart Review rows into the existing `signals` table shape | Existing tables: no. A5 may add new, additive tables under a new migration — not decided or implemented in A0. |
+| Phase 6 — `persistence/` (signals/signal_events/generation_runs schema) | Production, frozen | Concepts/infrastructure reused (SQLAlchemy Core, `get_engine()`, append-only-trigger philosophy); tables not reused | A5 History/Journal (D99, implemented, REVIEW_PENDING): a new sibling package `app/history/` with its own `history_entries`/`history_note_revisions` tables (migration `0003_a5_history_journal`) — the frozen `signals` shape cannot represent NO_TRADE, risk-unavailable snapshots, AI Explanation, AI Chart Review, or an owner key | Existing tables: no, untouched. A5 added exactly two new, additive tables under a new migration — see `docs/A5_HISTORY_JOURNAL.md`. |
 | Phase 7 — `backtest/` (`backtest-v0.1`) | Research/evaluation, frozen | No — research/audit only | Not a runtime dependency for product UI | No |
 | Phase 8/R1 — baseline evaluation & diagnosis | Accepted research evidence | No — evidence only | Internal/admin research-status reference only (§13 of the product spec) | No |
 | Phase 11/12/R2 research code (`research/ml_dataset`, `research/ml_model`, `research/ml_economic_target`, `research/r2_dataset`, `research/r2_model`) | Accepted research evidence, all negative/inconclusive dispositions | No — evidence only, never imported by product runtime | None in the product | No — see §8 of the product spec (mandatory product/research runtime separation) |
@@ -369,7 +369,13 @@ deterministic computation, no AI, no persistence required to use it.
 
 ### `GET /api/v1/history`
 
-Lists saved analyses (A5, not implemented in A0).
+Lists saved analyses (A5 proposal at A0 time, not implemented in A0).
+**A5 is now implemented (D99, REVIEW_PENDING)** — see
+`docs/A5_HISTORY_JOURNAL.md` for the accepted design actually shipped
+(engine-signed capture tokens rather than a persisted `analysis_id`,
+anonymous browser-scoped `owner_key` isolation, keyset rather than
+offset pagination); this section's original sketch is left below as the
+A0-era proposal, not rewritten.
 
 - **Authoritative inputs:** query filters (symbol, date range, saved-only).
 - **Authoritative outputs:** each history record's market snapshot,

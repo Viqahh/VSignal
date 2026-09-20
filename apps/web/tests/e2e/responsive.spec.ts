@@ -21,5 +21,7 @@ for (const viewport of VIEWPORTS) {
     expect(overflow).toBe(false);
 
     await expect(page.getByRole("link", { name: "Review Chart" })).toBeVisible();
+    // A5 (D99): Riwayat navigation must be usable at small widths too.
+    await expect(page.getByRole("link", { name: "Riwayat" })).toBeVisible();
   });
 }

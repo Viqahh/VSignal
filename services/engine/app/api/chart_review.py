@@ -28,7 +28,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.chart_review import (
     ALLOWED_CHART_IMAGE_MIME_TYPES,
@@ -36,6 +36,7 @@ from app.chart_review import (
     ChartReviewResult,
     build_chart_image_payload,
 )
+from app.history.signing import sign_artifact
 from app.market_data.errors import MarketDataError
 from app.market_data.service import MarketDataService
 from app.market_data.symbols import validate_symbol, validate_timeframe
@@ -97,6 +98,7 @@ async def post_chart_review(
     symbol: str,
     timeframe: str,
     request: Request,
+    response: Response,
     service: Annotated[ChartReviewHttpService, Depends(get_chart_review_http_service)],
 ) -> ChartReviewResult:
     try:
@@ -127,8 +129,16 @@ async def post_chart_review(
         ) from exc
 
     try:
-        return await service.review(
+        result = await service.review(
             symbol=canonical_symbol, timeframe=canonical_timeframe, payload=payload
         )
     except Exception as exc:
         raise deterministic_analysis_http_exception(exc) from exc
+
+    # D99 (A5): sign the exact returned ChartReviewResult (never the raw
+    # image). Never changes the response body/status.
+    token = sign_artifact("CHART_REVIEW", result)
+    if token is not None:
+        response.headers["X-VSignal-History-Capture"] = token
+
+    return result

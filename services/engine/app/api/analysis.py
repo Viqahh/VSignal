@@ -24,11 +24,12 @@ from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.analysis import AnalysisError
 from app.analysis.models import DecisionSupportAnalysis
 from app.config import settings
+from app.history.signing import sign_artifact
 from app.market_data.errors import MarketDataError
 from app.market_data.service import MarketDataService
 from app.reference_quotes import BinanceReferenceQuoteProvider, ReferenceQuoteService
@@ -85,6 +86,7 @@ def get_quote_service() -> Iterator[ReferenceQuoteService]:
 def get_analysis(
     symbol: str,
     timeframe: str,
+    response: Response,
     market_data_service: Annotated[MarketDataService, Depends(get_market_data_service)],
     quote_service: Annotated[ReferenceQuoteService, Depends(get_quote_service)],
     clock: Annotated[Callable[[], datetime], Depends(get_clock)],
@@ -110,5 +112,13 @@ def get_analysis(
                 "message": "an unexpected internal error occurred",
             },
         ) from exc
+
+    # D99 (A5): sign the exact returned artifact for an optional
+    # save-to-History capability. Never changes the response body/status;
+    # a missing/malformed signing configuration silently omits the
+    # header rather than affecting this accepted A3B1/A3B2 route.
+    token = sign_artifact("ANALYSIS", result.analysis)
+    if token is not None:
+        response.headers["X-VSignal-History-Capture"] = token
 
     return result.analysis

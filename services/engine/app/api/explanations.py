@@ -27,8 +27,9 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
+from app.history.signing import sign_artifact
 from app.market_data.service import MarketDataService
 from app.reference_quotes import ReferenceQuoteService
 
@@ -66,9 +67,18 @@ def get_explanation_http_service(
 async def post_explanation(
     symbol: str,
     timeframe: str,
+    response: Response,
     service: Annotated[ExplanationHttpService, Depends(get_explanation_http_service)],
 ) -> ExplanationHttpResponse:
     try:
-        return await service.explain(symbol=symbol, timeframe=timeframe)
+        result = await service.explain(symbol=symbol, timeframe=timeframe)
     except Exception as exc:
         raise deterministic_analysis_http_exception(exc) from exc
+
+    # D99 (A5): sign the exact paired {analysis, ai_explanation} artifact.
+    # Never changes the response body/status.
+    token = sign_artifact("EXPLANATION", result)
+    if token is not None:
+        response.headers["X-VSignal-History-Capture"] = token
+
+    return result

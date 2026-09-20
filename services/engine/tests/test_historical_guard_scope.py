@@ -1,7 +1,8 @@
 """Regression coverage for the historical-guard scope refinement
 (VSignal Historical Research Guard Refinement for Intentional A3B HTTP
 Surface — the A3B1 compatibility fix, following the earlier, narrower
-D69 scope adaptation).
+D69 scope adaptation; further refined for A5's own new product-track
+migration, D99).
 
 D69 adapted these six guards from diffing the whole `services/engine/app`
 tree to an explicit allowlist, so a new *sibling* product package (e.g.
@@ -16,6 +17,17 @@ baselines (mechanically verified byte-for-byte unchanged since) and
 removes `app/main.py` entirely — it is application composition/router
 registration, not an engine any accepted Phase 8/R1/11/12/R2 research
 artifact was derived from.
+
+D99 (A5) refines the guard again: `services/engine/alembic` was frozen
+*wholesale*, which was correct before any product-track database
+migration existed, but became too broad the moment A5 legitimately
+needed a new migration (`0003_a5_history_journal.py`). The allowlist now
+names the exact four legacy Alembic files that existed at every
+historical baseline (`env.py`, `script.py.mako`,
+`0001_phase6_initial.py`, `0002_phase7_backtest_runs.py`) instead of the
+whole `alembic/` directory — a new migration file is no longer, by its
+mere existence, production drift, while a mutation to any of those four
+frozen files (or to `app/persistence/`, still fully frozen) still is.
 
 Proves, with a self-contained temporary git repo:
 
@@ -32,7 +44,19 @@ F. A change to `app/main.py` alone does not invalidate the historical
    guard (it is no longer part of the frozen surface).
 G. A new product API file landing in the same commit as a mutation to a
    frozen engine/legacy-API path still fails the guard.
-H. An Alembic mutation is still detected.
+H. An Alembic mutation to one of the four frozen legacy files is still
+   detected.
+I. A mutation to a frozen legacy Alembic file (`env.py`) is still
+   detected.
+J. Mutating either frozen legacy migration
+   (`0001_phase6_initial.py`/`0002_phase7_backtest_runs.py`) is still
+   detected.
+K. Adding a brand-new migration (e.g. `0003_a5_history_journal.py`)
+   alone does not invalidate the historical guard.
+L. Adding a new migration in the same commit as a mutation to a frozen
+   legacy migration still fails the guard.
+M. `app/persistence/` remains fully frozen (a mutation there is still
+   detected).
 """
 
 from __future__ import annotations
@@ -58,7 +82,10 @@ _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS = (
     "services/engine/app/persistence",
     "services/engine/app/risk",
     "services/engine/app/signals",
-    "services/engine/alembic",
+    "services/engine/alembic/env.py",
+    "services/engine/alembic/script.py.mako",
+    "services/engine/alembic/versions/0001_phase6_initial.py",
+    "services/engine/alembic/versions/0002_phase7_backtest_runs.py",
 )
 
 _EXPECTED_STARTING_SHAS = {
@@ -83,13 +110,26 @@ def test_all_six_guards_share_the_identical_frozen_legacy_allowlist():
     for paths in modules:
         assert paths == _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
     assert "services/engine/app/explanations" not in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
-    # The refinement's two defining properties, asserted directly: the
-    # whole `app/api` directory is no longer frozen wholesale, and
-    # `app/main.py` is not frozen at all.
+    # The refinement's defining properties, asserted directly: the whole
+    # `app/api` directory is no longer frozen wholesale, `app/main.py` is
+    # not frozen at all, and (D99) the whole `alembic/` directory is no
+    # longer frozen wholesale either — only its four legacy files are.
     assert "services/engine/app/api" not in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
     assert "services/engine/app/main.py" not in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
     assert "services/engine/app/api/__init__.py" in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
     assert "services/engine/app/api/market_data.py" in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    assert "services/engine/alembic" not in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    assert "services/engine/alembic/env.py" in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    assert "services/engine/alembic/script.py.mako" in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    assert (
+        "services/engine/alembic/versions/0001_phase6_initial.py"
+        in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    )
+    assert (
+        "services/engine/alembic/versions/0002_phase7_backtest_runs.py"
+        in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
+    )
+    assert "services/engine/app/persistence" in _EXPECTED_FROZEN_LEGACY_PRODUCTION_PATHS
 
 
 def test_historical_baseline_shas_were_not_moved():
@@ -133,6 +173,14 @@ def _init_legacy_repo(root: Path) -> str:
     (root / "services/engine/app/api").mkdir(parents=True, exist_ok=True)
     (root / "services/engine/app/api/__init__.py").write_text("")
     (root / "services/engine/app/api/market_data.py").write_text("ROUTER = 1\n")
+    (root / "services/engine/alembic/env.py").write_text("ENV = 1\n")
+    (root / "services/engine/alembic/script.py.mako").write_text("MAKO = 1\n")
+    (root / "services/engine/alembic/versions/0001_phase6_initial.py").write_text(
+        "REVISION = '0001_phase6_initial'\n"
+    )
+    (root / "services/engine/alembic/versions/0002_phase7_backtest_runs.py").write_text(
+        "REVISION = '0002_phase7_backtest_runs'\n"
+    )
 
     _run("git", "init", "-q", cwd=root)
     _run("git", "config", "user.email", "test@example.com", cwd=root)
@@ -239,11 +287,82 @@ def test_new_product_api_file_plus_a_frozen_legacy_mutation_is_still_detected(tm
     assert _diff_frozen_paths(tmp_path, baseline_sha) != ""
 
 
-def test_alembic_mutation_is_still_detected(tmp_path: Path):
+def test_alembic_env_mutation_is_still_detected(tmp_path: Path):
+    """H/I: a mutation to the frozen legacy `alembic/env.py` is still
+    caught — the refinement narrows the frozen surface to exact files,
+    it does not stop protecting them."""
     baseline_sha = _init_legacy_repo(tmp_path)
 
-    (tmp_path / "services/engine/alembic/versions/x.py").write_text("x = 2\n")
+    (tmp_path / "services/engine/alembic/env.py").write_text("ENV = 2\n")
     _run("git", "add", "-A", cwd=tmp_path)
-    _run("git", "commit", "-q", "-m", "mutate alembic", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "mutate alembic env.py", cwd=tmp_path)
+
+    assert _diff_frozen_paths(tmp_path, baseline_sha) != ""
+
+
+def test_frozen_legacy_migrations_mutation_is_still_detected(tmp_path: Path):
+    """J: mutating either frozen legacy migration
+    (`0001_phase6_initial.py`/`0002_phase7_backtest_runs.py`) is still
+    detected."""
+    baseline_sha = _init_legacy_repo(tmp_path)
+
+    (tmp_path / "services/engine/alembic/versions/0001_phase6_initial.py").write_text(
+        "REVISION = 'mutated'\n"
+    )
+    _run("git", "add", "-A", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "mutate 0001 migration", cwd=tmp_path)
+
+    assert _diff_frozen_paths(tmp_path, baseline_sha) != ""
+
+    baseline_sha_2 = _init_legacy_repo(tmp_path / "second")
+    (tmp_path / "second/services/engine/alembic/versions/0002_phase7_backtest_runs.py").write_text(
+        "REVISION = 'mutated'\n"
+    )
+    _run("git", "add", "-A", cwd=tmp_path / "second")
+    _run("git", "commit", "-q", "-m", "mutate 0002 migration", cwd=tmp_path / "second")
+
+    assert _diff_frozen_paths(tmp_path / "second", baseline_sha_2) != ""
+
+
+def test_new_migration_file_does_not_invalidate_the_guard(tmp_path: Path):
+    """K (D99): adding a brand-new migration (e.g. A5's own
+    `0003_a5_history_journal.py`) does not, by its mere existence,
+    invalidate the historical guard — it is not one of the four frozen
+    legacy Alembic files."""
+    baseline_sha = _init_legacy_repo(tmp_path)
+
+    (tmp_path / "services/engine/alembic/versions/0003_a5_history_journal.py").write_text(
+        "REVISION = '0003_a5_history_journal'\n"
+    )
+    _run("git", "add", "-A", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "add A5 history migration", cwd=tmp_path)
+
+    assert _diff_frozen_paths(tmp_path, baseline_sha) == ""
+
+
+def test_new_migration_plus_frozen_legacy_migration_mutation_is_still_detected(tmp_path: Path):
+    """L (D99): a new migration landing in the same commit as a mutation
+    to a frozen legacy migration must still fail the guard."""
+    baseline_sha = _init_legacy_repo(tmp_path)
+
+    (tmp_path / "services/engine/alembic/versions/0003_a5_history_journal.py").write_text(
+        "REVISION = '0003_a5_history_journal'\n"
+    )
+    (tmp_path / "services/engine/alembic/versions/0001_phase6_initial.py").write_text(
+        "REVISION = 'mutated'\n"
+    )
+    _run("git", "add", "-A", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "new migration + frozen legacy mutation", cwd=tmp_path)
+
+    assert _diff_frozen_paths(tmp_path, baseline_sha) != ""
+
+
+def test_persistence_mutation_is_still_detected(tmp_path: Path):
+    """M: `app/persistence/` remains fully frozen."""
+    baseline_sha = _init_legacy_repo(tmp_path)
+
+    (tmp_path / "services/engine/app/persistence/x.py").write_text("x = 2\n")
+    _run("git", "add", "-A", cwd=tmp_path)
+    _run("git", "commit", "-q", "-m", "mutate persistence", cwd=tmp_path)
 
     assert _diff_frozen_paths(tmp_path, baseline_sha) != ""

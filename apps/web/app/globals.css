@@ -483,3 +483,121 @@ a {
     flex-wrap: wrap;
   }
 }
+
+/* A5 — History / Journal */
+
+.vs-history-save {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.vs-history-save__hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.vs-history-save__hint--error {
+  color: var(--danger);
+}
+
+.vs-link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+  min-height: 44px;
+}
+
+.vs-history-session-notice {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+
+.vs-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vs-history-card {
+  display: block;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  padding: 14px 16px;
+  text-decoration: none;
+  color: inherit;
+}
+
+.vs-history-card:hover,
+.vs-history-card:focus-visible {
+  border-color: var(--accent);
+}
+
+.vs-history-card__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.vs-history-card__type {
+  font-weight: 600;
+}
+
+.vs-history-card__meta {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.vs-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.vs-history-detail-label {
+  display: inline-block;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.vs-journal-textarea {
+  width: 100%;
+  min-height: 120px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text);
+  padding: 10px 12px;
+  font: inherit;
+  resize: vertical;
+}
+
+.vs-journal-char-count {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: right;
+  margin: 4px 0 0;
+}

@@ -6,6 +6,7 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { UploadZone } from "../../components/chart-review/UploadZone";
 import { ChartReviewResultView } from "../../components/chart-review/ChartReviewResultView";
 import { useChartReviewWorkflow } from "../../components/chart-review/useChartReviewWorkflow";
+import { SaveToHistoryButton } from "../../components/history/SaveToHistoryButton";
 import {
   SUPPORTED_SYMBOLS,
   SUPPORTED_TIMEFRAMES,
@@ -27,6 +28,9 @@ export default function ChartReviewPage() {
     selectFile,
     result,
     runReview,
+    captureToken,
+    saveState,
+    saveCurrentToHistory,
   } = useChartReviewWorkflow();
 
   const canReview = file !== null && !clientError && result.status !== "loading";
@@ -106,7 +110,16 @@ export default function ChartReviewPage() {
       )}
 
       {result.status === "success" && result.data && (
-        <ChartReviewResultView result={result.data} onRetry={runReview} />
+        <>
+          <ChartReviewResultView result={result.data} onRetry={runReview} />
+          <SaveToHistoryButton
+            saveState={saveState}
+            canSave={captureToken !== null}
+            onSave={() => {
+              void saveCurrentToHistory();
+            }}
+          />
+        </>
       )}
     </div>
   );

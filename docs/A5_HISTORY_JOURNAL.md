@@ -1,0 +1,260 @@
+# A5 — Analysis History / Journal
+
+Status: **implementation complete, REVIEW_PENDING** (not yet accepted).
+See `docs/DECISIONS.md` D99 and `reviews/OPTION_A_A5_REVIEW_CHECKLIST.md`.
+
+## Purpose
+
+A5 lets a user explicitly save the exact Analysis/Explanation/Chart
+Review result they are looking at, browse a paginated history of what
+they saved, open a historical detail page that replays that exact
+artifact, and keep a plain-text journal note against it. It consumes the
+accepted A3 APIs and A4 frontend exactly as they already exist — A5 adds
+no new deterministic-analysis logic, no new AI orchestration, and no new
+market-data acquisition.
+
+## Why the legacy `signals` table is not reused
+
+The accepted Phase 6 tables (`signals`/`signal_events`/`generation_runs`/
+`backtest_runs`, `services/engine/app/persistence/`) are frozen trading-
+signal lifecycle storage: `side` is BUY/SELL only, entry/stop/tp1-3 are
+mandatory, `NO_TRADE` and risk-unavailable snapshots aren't
+representable, there is no AI Explanation or Chart Review shape, and
+there is no owner key. A5 is a structurally different product surface
+(explicit save actions, three artifact types, append-only journal notes,
+anonymous browser ownership) and lives entirely in a new sibling package,
+`services/engine/app/history/`, with its own tables. `app/persistence/`
+is not modified.
+
+## Trust boundary — engine-signed History Capture Tokens
+
+A5 must preserve the *exact* artifact the user saw without either (a)
+trusting arbitrary client-supplied JSON as historical fact, or (b)
+recomputing a fresh Analysis at save time (which could legitimately
+differ from what was displayed, and would break the Explanation
+endpoint's own `response.analysis`-is-the-exact-explained-snapshot
+invariant).
+
+The solution: `GET /api/v1/analysis/{symbol}`, `POST
+/api/v1/explanations/{symbol}`, and `POST /api/v1/chart-review/{symbol}`
+each optionally emit an `X-VSignal-History-Capture` response header —
+computed *after* the accepted response body is fully built, over the
+exact returned model, and never changing the response body/status. The
+token format:
+
+```
+v1.<ARTIFACT_TYPE>.<payload_digest_hex>.<mac_base64url>
+```
+
+`payload_digest_hex` is SHA-256 of the canonical JSON bytes
+(`model_dump(mode="json")` → `json.dumps(sort_keys=True,
+separators=(",", ":"))`); `mac_base64url` is unpadded base64url
+HMAC-SHA256 over a domain-separated message binding the token version,
+artifact type, and digest together (`app/history/signing.py`). Only
+Python standard-library `hashlib`/`hmac`/`base64` — no new crypto
+dependency. The signing key, raw market/AI payload, raw image, and any
+session token are never embedded in the token.
+
+On save, the engine re-validates the client-submitted artifact against
+the exact accepted public model (`DecisionSupportAnalysis`/
+`ExplanationHttpResponse`/`ChartReviewResult`), canonicalizes the
+*validated model* (never raw JSON), and verifies the capture token
+against that canonical payload. A single mutated byte, a swapped
+artifact type, a truncated token, or a stale/wrong key all fail
+verification; a save without a valid token is rejected before any
+database write. `VSIGNAL_HISTORY_SIGNING_KEY` is server-only, read
+lazily in `app/history/config.py` (never added to the frozen
+`app/config.py`), requires ≥32 bytes after UTF-8 encoding, and its
+absence/malformation degrades History save to `HISTORY_UNAVAILABLE`
+without ever affecting the underlying Analysis/Explanation/Chart Review
+response (no header is emitted, the route otherwise behaves identically,
+and application import/startup never fails).
+
+## Anonymous browser-scoped isolation — explicitly NOT full auth
+
+History cannot be globally readable by every browser, but full account
+authentication is A7 scope. A5 implements an interim **anonymous
+browser-scoped capability principal**: the Next.js BFF owns an HttpOnly
+`vsignal_history_session` cookie (32 random bytes, base64url,
+`SameSite=Lax`, `Path=/`, `Secure` in production, a documented 180-day
+lifetime), generated the first time a History operation needs one and
+never readable by browser JavaScript. The BFF forwards its raw value
+server-to-server only, as `X-VSignal-History-Session`; the browser never
+sets or reads this header. The engine never stores the raw bearer value
+— it derives and stores only `owner_key = SHA-256(domain_separator ||
+raw_session_bytes)`, a one-way, deterministic-per-session,
+non-reversible 64-hex-character value. Every History query is scoped by
+`owner_key`; a cross-owner or nonexistent detail/note lookup returns an
+identical `404 HISTORY_NOT_FOUND` in both cases, never revealing whether
+another owner's id exists.
+
+**This is not accepted as real account authentication, tenant identity,
+cross-device sync, account recovery, a session revocation system, or
+enterprise tenant security.** The product copy says exactly this:
+"Riwayat ini tersimpan untuk browser ini dan belum terhubung ke akun" —
+never "Akun saya" or "Riwayat akun". A7 must introduce real authenticated
+identity and a migration/claim strategy for anonymous History.
+
+## Data model
+
+Two new tables, migration `services/engine/alembic/versions/
+0003_a5_history_journal.py` (down_revision `0002_phase7_backtest_runs`,
+frozen 0001/0002 untouched):
+
+**`history_entries`** — `id`, `owner_key` (64 lowercase hex, checked),
+`history_schema_version` (frozen `history-entry-v0.1`), `artifact_type`
+(`ANALYSIS`/`EXPLANATION`/`CHART_REVIEW`, checked), `symbol`/`timeframe`
+(checked against the accepted allowlists), summary/provenance columns
+(`analysis_open_time`, `market_data_as_of`, `market_data_provider`,
+`technical_bias`, `feature_version`, `strategy_version`, `risk_version`,
+`risk_status`, `artifact_status`, `reconciliation_classification`,
+`image_digest`), `payload_json` (`TEXT`, not `JSONB` — A5 preserves the
+exact canonical serialized bytes/Decimal strings it hashed; `JSONB`
+would silently renormalize them), `payload_digest` (64 hex, checked),
+`idempotency_key`, `saved_at`. Unique `(owner_key, idempotency_key)`;
+unique `(id, owner_key)` (a real Postgres `UNIQUE` constraint, not just
+an index, so the composite FK below can reference it); three keyset
+indexes matching the three read patterns (unfiltered, symbol+timeframe,
+artifact_type). A `BEFORE UPDATE OR DELETE` trigger (mirroring the
+accepted `signal_events` append-only technique) makes the table
+append-only at the database level.
+
+**`history_note_revisions`** — `id`, `entry_id`+`owner_key` (composite FK
+to `history_entries(id, owner_key)`, `ON DELETE RESTRICT`), `revision`
+(≥1), `base_revision` (≥0, `revision = base_revision + 1` checked),
+`note_text` (`TEXT`, plain text, ≤4000 Unicode characters enforced at
+the API layer), `idempotency_key`, `created_at`. Unique `(entry_id,
+revision)` and `(entry_id, idempotency_key)`. Same append-only trigger
+technique.
+
+No service function ever issues `UPDATE`/`DELETE` against either table —
+editing a note appends a new revision; there is no delete/archive
+button anywhere in A5. Retention/legal deletion policy is explicitly A7
+scope — A5's lack of delete is an auditability choice, not a claim that
+data can never legally be removed.
+
+## Idempotency and concurrency
+
+Save requires an `Idempotency-Key` (a UUID the frontend generates via
+`crypto.randomUUID()`). The same key + the same artifact returns the
+existing entry (safe retry); the same key + a different artifact returns
+`HISTORY_IDEMPOTENCY_CONFLICT`/409. Insertion uses
+`INSERT ... ON CONFLICT (owner_key, idempotency_key) DO NOTHING
+RETURNING ...`; concurrent identical-key writers converge on exactly one
+durable row.
+
+Notes use optimistic concurrency: the client supplies `expected_revision`
+(0 for "no note yet"); the service locks the owned entry row with
+`SELECT ... FOR UPDATE` (serializing concurrent note-writers targeting
+the same entry), reads the latest revision, and either appends
+`expected_revision + 1` or returns `HISTORY_NOTE_CONFLICT`/409 if stale.
+A duplicate `(entry_id, idempotency_key)` retry with the same text
+returns the same revision; a different text with the same key returns
+`HISTORY_IDEMPOTENCY_CONFLICT`.
+
+## History API (engine)
+
+```
+POST /api/v1/history                    save an artifact
+GET  /api/v1/history                    keyset-paginated list
+GET  /api/v1/history/{id}               detail (owner-scoped)
+POST /api/v1/history/{id}/notes         append a note revision
+```
+
+No `PATCH`/`DELETE`/`PUT`. List supports `symbol`/`timeframe`/
+`artifact_type` filters, `cursor`/`limit` (default 20, max 50), ordered
+`saved_at DESC, id DESC`; the cursor opaquely encodes only
+`(saved_at, id)` (owner scoping is applied independently, so a leaked
+cursor cannot read another owner's page). Detail reconstructs the
+artifact from `payload_json` and re-validates it against the
+`artifact_type`'s current accepted schema on every read — an
+unexpected validation failure returns a fixed `HISTORY_DATA_INTEGRITY_ERROR`
+rather than partially-parsed data. Every request-body-bearing route uses
+a bounded streaming JSON reader (`app/api/history_body.py`, mirroring
+`app/api/chart_upload.py`'s technique): `MAX_HISTORY_ARTIFACT_BYTES = 1
+MiB` for save, `MAX_HISTORY_NOTE_BODY_BYTES = 16 KiB` for notes, both
+enforced by a streaming counter before the body is ever fully
+materialized (`Content-Length` is defense-in-depth only).
+
+Stable error codes: `HISTORY_UNAVAILABLE` (DB/signing unavailable),
+`INVALID_HISTORY_SESSION`, `INVALID_HISTORY_CAPTURE`,
+`INVALID_HISTORY_ARTIFACT`, `HISTORY_ARTIFACT_TOO_LARGE`,
+`HISTORY_NOT_FOUND`, `HISTORY_IDEMPOTENCY_CONFLICT`,
+`HISTORY_NOTE_CONFLICT`, `INVALID_HISTORY_CURSOR`,
+`HISTORY_DATA_INTEGRITY_ERROR`. None ever includes `DATABASE_URL`, the
+signing key, a raw session token, `owner_key`, SQL text, a psycopg
+exception, a stack trace, or a raw HMAC.
+
+Existing `/health`/`/api/v1/analysis`/`/api/v1/explanations`/
+`/api/v1/chart-review` never depend on PostgreSQL or signing-key
+availability — only History operations degrade when either is missing.
+
+## Next.js BFF
+
+`app/api/history/route.ts` (GET list / POST save), `app/api/history/
+[id]/route.ts` (GET detail), `app/api/history/[id]/notes/route.ts` (POST
+note) — same-origin, the browser never calls the engine History routes
+directly. `lib/server/historySession.ts` owns the cookie end to end
+(generation, reading, `Set-Cookie` attachment); `lib/server/
+historyBody.ts` mirrors the bounded-reading technique for JSON. List
+forwards only the five allowlisted query parameters
+(`symbol`/`timeframe`/`artifact_type`/`cursor`/`limit`) — never an
+arbitrary client-supplied filter. `HISTORY_BFF_TIMEOUT_MS = 15_000`
+reuses the accepted D97 `callEngine()` lifecycle exactly (the timeout
+covers `fetch()` *and* response-body consumption, not just `fetch()`
+settling) — no alternative fetch helper was created. `callEngine()`'s
+`EngineFetchResult` gained one new field, `captureHeader: string |
+null`, extracted and syntax-checked (length + character set) from the
+upstream response — the *only* upstream header this mechanism ever
+surfaces; no route can forward an arbitrary FastAPI header through it.
+
+## Frontend integration
+
+`useAnalysisWorkflow`/`useChartReviewWorkflow` track a `savable` artifact
++ capture token + idempotency key alongside their existing state. A
+fresh Analysis makes `savable = {type: "ANALYSIS", ...}`; a successful
+Explanation response replaces it with `savable = {type: "EXPLANATION",
+artifact: response, ...}` — the same response whose `analysis` field
+already replaces the displayed deterministic snapshot (A4's existing
+invariant) — so a `Simpan ke Riwayat` press after Explanation always
+saves the paired `{analysis, ai_explanation}` artifact, never a stale
+earlier Analysis-only one, even when AI status is degraded. Any
+selection change (symbol/timeframe/new Analysis/new file) invalidates
+the previous savable artifact and generates a fresh idempotency key. A
+`saveRequestId` ref makes stale save completions unable to mark a newer
+artifact as "saved" (mirrors the existing Analysis/Explanation/Chart
+Review race-safety pattern).
+
+Capture tokens live only in React state — never `localStorage`/
+`sessionStorage`/`IndexedDB`/cookies/URL. `SaveToHistoryButton`
+(`components/history/SaveToHistoryButton.tsx`) is manual-only (idle /
+`Menyimpan...` / `Tersimpan di Riwayat` / error+`Coba Lagi`, reusing the
+same idempotency key on retry) and disables with "Penyimpanan riwayat
+sedang tidak tersedia." — never implying the Analysis/Chart Review
+result itself failed — when no capture token is available.
+
+`/history` (`Riwayat Analisis`) lists saved entries with
+Symbol/Timeframe/Jenis filters and a `Muat lebih banyak` cursor button;
+changing any filter resets the list. `/history/[id]` renders **only**
+the persisted artifact — it makes zero calls to `/api/analysis`,
+`/api/explanations`, `/api/chart-review`, Binance, or Gemini. ANALYSIS/
+EXPLANATION detail reuse the existing `MarketOverviewCard`/
+`TechnicalAnalysisCard`/`RiskScenarioCard`/`ExplanationResultView`
+components directly (labeled "Snapshot Historis"); CHART_REVIEW detail
+reuses `ChartReviewResultView` with a new `historical` flag that hides
+the (meaningless, for a persisted read-only result) retry button and
+surfaces `image_digest` as secondary audit metadata — the authoritative-
+snapshot-first hierarchy is unchanged. `JournalNote`
+(`components/history/JournalNote.tsx`) is a plain `<textarea>` (4000
+character max) — the note is rendered as ordinary React text, never
+`dangerouslySetInnerHTML`, so `<script>` content is inert.
+
+Navigation: `Riwayat` is now an active link (desktop header + mobile
+bottom nav); `Scanner — Segera hadir` remains disabled.
+
+## Explicit non-claims / future (A7) scope
+
+A5 acceptance does not prove or implement: real account authentication,
+account identity, cross-device History sync, an anonymous-history
+claim/migration path, session revocation, retention/deletion policy,
+rate limiting, or deployment hardening. All remain A7 responsibilities.

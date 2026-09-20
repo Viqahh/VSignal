@@ -8,6 +8,7 @@ import { RiskScenarioCard } from "../components/analysis/RiskScenarioCard";
 import { ExplanationPanel } from "../components/analysis/ExplanationPanel";
 import { AnalysisErrorNotice } from "../components/analysis/AnalysisErrorNotice";
 import { Skeleton } from "../components/ui/Skeleton";
+import { SaveToHistoryButton } from "../components/history/SaveToHistoryButton";
 import { useAnalysisWorkflow } from "../components/analysis/useAnalysisWorkflow";
 
 export default function Home() {
@@ -21,6 +22,9 @@ export default function Home() {
     snapshotReplaced,
     runAnalysis,
     runExplanation,
+    savable,
+    saveState,
+    saveCurrentToHistory,
   } = useAnalysisWorkflow();
 
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -83,6 +87,13 @@ export default function Home() {
             canRequest={analysis.status === "success"}
             snapshotReplaced={snapshotReplaced}
             onRequest={runExplanation}
+          />
+          <SaveToHistoryButton
+            saveState={saveState}
+            canSave={savable !== null}
+            onSave={() => {
+              void saveCurrentToHistory();
+            }}
           />
         </div>
       )}

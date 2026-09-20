@@ -12,10 +12,15 @@ import {
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
-  return { ...actual, postChartReview: vi.fn() };
+  return { ...actual, postChartReview: vi.fn(), saveHistoryEntry: vi.fn() };
 });
 
 const postChartReviewMock = vi.mocked(apiClient.postChartReview);
+const saveHistoryEntryMock = vi.mocked(apiClient.saveHistoryEntry);
+
+function withCapture<T>(data: T): { data: T; captureToken: string } {
+  return { data, captureToken: "test-capture-token" };
+}
 
 const createObjectURLSpy = vi.fn(() => "blob:mock-url");
 const revokeObjectURLSpy = vi.fn();
@@ -66,7 +71,7 @@ describe("Chart Review page", () => {
   });
 
   it("shows MATCH classification without claiming full verification", async () => {
-    postChartReviewMock.mockResolvedValueOnce(buildChartReviewMatchFixture());
+    postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
@@ -81,7 +86,7 @@ describe("Chart Review page", () => {
   });
 
   it("renders the authoritative snapshot before the AI extraction, and marks extraction non-authoritative", async () => {
-    postChartReviewMock.mockResolvedValueOnce(buildChartReviewSymbolMismatchFixture());
+    postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewSymbolMismatchFixture()));
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
@@ -95,7 +100,7 @@ describe("Chart Review page", () => {
   });
 
   it("always surfaces non-empty warnings", async () => {
-    postChartReviewMock.mockResolvedValueOnce(buildChartReviewSymbolMismatchFixture());
+    postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewSymbolMismatchFixture()));
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
@@ -107,7 +112,7 @@ describe("Chart Review page", () => {
   });
 
   it("keeps the authoritative snapshot visible when AI is UNAVAILABLE", async () => {
-    postChartReviewMock.mockResolvedValueOnce(buildChartReviewUnavailableFixture());
+    postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewUnavailableFixture()));
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
@@ -122,7 +127,7 @@ describe("Chart Review page", () => {
   });
 
   it("D96 Finding 2: renders every non-empty accepted ChartReading extraction field", async () => {
-    postChartReviewMock.mockResolvedValueOnce(buildChartReviewFullExtractionFixture());
+    postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewFullExtractionFixture()));
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
@@ -159,7 +164,7 @@ describe("Chart Review page", () => {
   });
 
   it("D96 Finding 2: never fabricates rows for empty extraction arrays", async () => {
-    postChartReviewMock.mockResolvedValueOnce(buildChartReviewMatchFixture());
+    postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
@@ -171,5 +176,59 @@ describe("Chart Review page", () => {
     expect(screen.queryByText("Kandidat Resistance")).not.toBeInTheDocument();
     expect(screen.queryByText("Indikator Terlihat")).not.toBeInTheDocument();
     expect(screen.queryByText("Anotasi")).not.toBeInTheDocument();
+  });
+
+  describe("A5 History save", () => {
+    it("saves exactly the CHART_REVIEW result and capture token, never the file itself", async () => {
+      postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
+      saveHistoryEntryMock.mockResolvedValueOnce({
+        id: "44444444-4444-4444-4444-444444444444",
+        artifact_type: "CHART_REVIEW",
+        symbol: "BTCUSDT",
+        timeframe: "H1",
+        saved_at: "2026-09-20T07:05:00Z",
+        artifact: buildChartReviewMatchFixture(),
+        latest_note: null,
+      } as never);
+      render(<ChartReviewPage />);
+      const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+      await userEvent.upload(input, pngFile());
+      await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+
+      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
+      const call = saveHistoryEntryMock.mock.calls[0][0];
+      expect(call.artifactType).toBe("CHART_REVIEW");
+      expect(call.captureToken).toBe("test-capture-token");
+      expect(call.artifact).not.toBeInstanceOf(File);
+    });
+
+    it("disables save when no capture token is present", async () => {
+      postChartReviewMock.mockResolvedValueOnce({
+        data: buildChartReviewMatchFixture(),
+        captureToken: null,
+      });
+      render(<ChartReviewPage />);
+      const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+      await userEvent.upload(input, pngFile());
+      await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+
+      await waitFor(() =>
+        expect(screen.getByText("Penyimpanan riwayat sedang tidak tersedia.")).toBeInTheDocument(),
+      );
+      expect(screen.getByRole("button", { name: "Simpan ke Riwayat" })).toBeDisabled();
+    });
+
+    it("changing the selected file clears the previous savable capture token", async () => {
+      postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
+      render(<ChartReviewPage />);
+      const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+      await userEvent.upload(input, pngFile());
+      await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+      await screen.findByRole("button", { name: "Simpan ke Riwayat" });
+
+      await userEvent.upload(input, pngFile("chart2.png"));
+      expect(screen.queryByRole("button", { name: "Simpan ke Riwayat" })).not.toBeInTheDocument();
+    });
   });
 });

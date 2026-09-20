@@ -195,9 +195,29 @@ deterministic and **never calls Binance**. Persistence integration tests run
 Alembic against a **disposable** `VSIGNAL_TEST_DATABASE_URL` (never the
 application `DATABASE_URL`) and `TRUNCATE` the Phase 6/7 tables between tests; CI
 starts a `postgres:16` service. A live smoke check against `api.binance.com` is run
-manually and is not a CI dependency. There is no web test runner yet — the web
-app is a placeholder page, so lint, typecheck, and build are the meaningful
-checks.
+manually and is not a CI dependency.
+
+**Current — A4 Full Product Frontend / A5 Analysis History (D95-D99,
+A4 `DONE / ACCEPTED`, A5 implemented, `REVIEW_PENDING`).** The web app
+(`apps/web/`) is the real product frontend, not a placeholder: `pnpm
+lint`/`pnpm typecheck`/`pnpm test:run` (Vitest + React Testing
+Library)/`pnpm build`/`pnpm test:e2e` (Playwright, `reuseExistingServer:
+false`, its own launched production server as the sole E2E authority)
+are all meaningful CI gates. 156 Vitest tests across 15 files and 15
+Playwright scenarios, all fully offline — every market/AI network call
+is mocked via `page.route`/dependency overrides, never live
+Binance/Gemini. A5 added its own disposable-Postgres-backed engine
+suite (`services/engine/tests/history/`, 85 tests: capture-token
+signing, anonymous-owner-key derivation, cursor pagination, migration
+schema/trigger/downgrade round trips, save/get artifact-fidelity round
+trips for all three artifact types including degraded AI/NO_TRADE/risk-
+unavailable states, owner isolation with two real owners, idempotency/
+concurrency with real concurrent threads, and direct-SQL append-only-
+trigger rejection) plus 9 offline before/after response-body regression
+tests proving the optional `X-VSignal-History-Capture` header addition
+never changed the accepted A3 route contracts
+(`services/engine/tests/api/test_history_capture_regression.py`). Full
+engine `pytest -q`: 1962 passed.
 
 ## Planned (later phases)
 

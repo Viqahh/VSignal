@@ -287,15 +287,23 @@ changes, watchlist events.
 Forbidden labels: `profitable signals`, `high-confidence predictions`. No
 scheduled implementation in A0 — this module is scoped for A6.
 
-### Module 7 — Analysis History / Journal (future, renamed A5)
+### Module 7 — Analysis History / Journal (renamed A5 — implemented, D99, REVIEW_PENDING)
 
-Reuses the auditability philosophy of Phase 6 persistence
+Reuses the auditability *philosophy* of Phase 6 persistence
 (`strategy_version`/`feature_version`/`risk_version` stamping, append-only
-`signal_events`-style lifecycle). A future product history record must
-distinguish: market snapshot, technical analysis result, risk scenario, AI
-explanation, chart review, user notes, timestamp/provider/version. Historical
-results are never silently rewritten when strategy/model versions change —
-a new version produces a new record, never a retroactive edit.
+`signal_events`-style lifecycle) but not its schema — see
+`docs/A5_HISTORY_JOURNAL.md` for why the frozen `signals` table cannot
+represent NO_TRADE, risk-unavailable snapshots, AI Explanation, AI Chart
+Review, or an owner key. A5 (D99) implements this as a new sibling
+engine package (`app/history/`) distinguishing exactly the fields
+sketched here: market snapshot, technical analysis result, risk
+scenario, AI explanation, chart review, user notes,
+timestamp/provider/version — via an engine-signed capture token proving
+the persisted artifact was actually produced by the engine (never a
+client-authored payload, never a save-time recomputation). Historical
+results are never silently rewritten when strategy/model versions
+change — a new version produces a new record, never a retroactive edit,
+enforced at the database level by append-only triggers.
 
 ## 5. User-facing workflow (target MVP)
 

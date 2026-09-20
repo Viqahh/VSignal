@@ -25,8 +25,8 @@ ACCEPTED. A3A is DONE / ACCEPTED. A3B is DONE / ACCEPTED. A3B1 is
 DONE / ACCEPTED. A3B2 is DONE / ACCEPTED. A3B3 is DONE / ACCEPTED. A4 —
 Full Product Frontend — is DONE / ACCEPTED** (D95 implementation, D96
 and D97 external-review hardening, accepted D98 on that evidence — see
-D98 for the acceptance basis). **A5 (History / Journal) is UNLOCKED /
-NEXT.**
+D98 for the acceptance basis). **A5 (Analysis History / Journal) —
+implementation complete, REVIEW_PENDING (D99).**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -767,8 +767,38 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   offline. See D97 and `docs/A4_PRODUCT_FRONTEND.md`. **External review
   accepted A4 on the D95+D96+D97 evidence — see D98 for the full
   acceptance basis, exact final CI run, and A5 unlock.**
-- A5 (History / Journal) — **UNLOCKED / NEXT.** Not yet implemented;
-  this closeout task is docs/status only and starts no A5 code.
+- **A5 — Analysis History / Journal — implementation complete,
+  REVIEW_PENDING (D99).** A new sibling engine package
+  (`services/engine/app/history/`) and migration
+  (`0003_a5_history_journal`) — never reusing or extending the frozen
+  Phase 6 `signals`/`signal_events`/`generation_runs` schema, which
+  cannot represent NO_TRADE, risk-unavailable snapshots, AI Explanation,
+  AI Chart Review, or an owner key. Saves the *exact* accepted public
+  artifact (`DecisionSupportAnalysis`/`ExplanationHttpResponse`/
+  `ChartReviewResult`) via an engine-signed History Capture Token
+  (HMAC-SHA256 over the canonical artifact, stdlib crypto only) emitted
+  as an optional response header on the three existing A3 routes with
+  no body/status change — never a save-time recomputation, which would
+  break historical fidelity and the Explanation endpoint's own exact-
+  snapshot-pairing invariant. Anonymous browser-scoped isolation via an
+  HttpOnly `vsignal_history_session` cookie the BFF owns end to end; the
+  engine derives and stores only a one-way `owner_key`, never the raw
+  session — **explicitly not real account authentication, tenant
+  identity, cross-device sync, or session revocation** (A7 scope).
+  `history_entries`/`history_note_revisions` are append-only at the
+  database level (triggers rejecting `UPDATE`/`DELETE`, proven directly)
+  with idempotent save (`Idempotency-Key`) and optimistic-concurrency
+  journal notes (`expected_revision`, row-locked). The six historical
+  research guards were refined identically (frozen `alembic` path
+  narrowed from the whole directory to its four legacy files) so the
+  new migration doesn't trip them, with all six baseline SHAs unchanged.
+  `/history` (list, filters, keyset pagination) and `/history/[id]`
+  (detail) render only the persisted artifact, proven to make zero
+  calls to live Analysis/Explanation/Chart Review endpoints. 1962
+  engine pytest passed (was 1864), 156 web Vitest tests (was 105), 15
+  Playwright scenarios (was 10), all offline — no live Binance/Gemini
+  request anywhere in this task. See D99 and
+  `docs/A5_HISTORY_JOURNAL.md`.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
 - A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,
   A7 must: define provider availability/latency SLOs; add monitoring/

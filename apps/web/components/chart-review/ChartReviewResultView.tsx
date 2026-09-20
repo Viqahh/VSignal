@@ -8,15 +8,21 @@ import { Button } from "../ui/Button";
 export function ChartReviewResultView({
   result,
   onRetry,
+  historical = false,
 }: {
   result: ChartReviewResult;
-  onRetry: () => void;
+  onRetry?: () => void;
+  /** A5 (D99): when rendering a persisted historical artifact -- labels
+   * the surface "Snapshot Historis" and never offers a retry action
+   * (there is nothing to re-run; the stored result is replayed as-is). */
+  historical?: boolean;
 }) {
   const snapshot = result.authoritative_market_snapshot;
 
   return (
     <div>
       <section className="vs-card" aria-labelledby="chart-authoritative-heading">
+        {historical && <span className="vs-history-detail-label">Snapshot Historis</span>}
         <h2 id="chart-authoritative-heading" className="vs-card__title">
           Data Pasar Backend (Otoritatif)
         </h2>
@@ -69,9 +75,11 @@ export function ChartReviewResultView({
           <div className="vs-notice vs-notice--warning" role="status">
             {CHART_STATUS_COPY[result.status]}
           </div>
-          <Button type="button" variant="secondary" onClick={onRetry} style={{ marginTop: 12 }}>
-            Coba Lagi
-          </Button>
+          {onRetry && (
+            <Button type="button" variant="secondary" onClick={onRetry} style={{ marginTop: 12 }}>
+              Coba Lagi
+            </Button>
+          )}
         </section>
       )}
 
@@ -82,6 +90,11 @@ export function ChartReviewResultView({
             Ekstraksi AI dari Gambar
           </h2>
           <ExtractionFields reading={result.ai_chart_reading.reading} />
+          {historical && (
+            <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 12 }}>
+              Digest gambar (audit): {result.ai_chart_reading.image_digest}
+            </p>
+          )}
         </section>
       )}
 

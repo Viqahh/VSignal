@@ -36,6 +36,29 @@ export const EXPLANATION_BFF_TIMEOUT_MS = 60_000;
 export const CHART_REVIEW_BFF_TIMEOUT_MS = 45_000;
 
 /**
+ * A5 (D99): the History BFF routes never call Binance/Gemini and never
+ * wait on AI provider orchestration -- a short, finite transport ceiling
+ * is sufficient. Frontend transport safety ceiling only, not a
+ * production SLO; covers the complete fetch + response-body lifecycle
+ * exactly like the three ceilings above (D97), via the same
+ * `callEngine()` implementation -- no alternative fetch helper exists.
+ */
+export const HISTORY_BFF_TIMEOUT_MS = 15_000;
+
+/**
+ * The one upstream response header the BFF ever inspects/forwards (A5,
+ * D99) -- never arbitrary FastAPI headers. Its value is proof that a
+ * specific accepted public artifact was produced by the engine (see
+ * `docs/A5_HISTORY_JOURNAL.md`); it is not a secret, but forwarding an
+ * unvalidated/oversized value verbatim would still be sloppy, so
+ * `callEngine()` applies a cheap structural sanity check (length +
+ * character set) before ever exposing it to a caller.
+ */
+export const HISTORY_CAPTURE_HEADER_NAME = "X-VSignal-History-Capture";
+const MAX_FORWARDED_CAPTURE_HEADER_LENGTH = 512;
+const CAPTURE_HEADER_SYNTAX = /^[A-Za-z0-9._-]+$/;
+
+/**
  * Server-only VSIGNAL_ENGINE_BASE_URL resolution. Deliberately read at
  * request time (inside a function), never at module top level / build
  * time, so `next build` never requires a live engine and never bakes a
@@ -76,7 +99,19 @@ export type BffErrorCode =
   | "IMAGE_TOO_LARGE"
   | "EMPTY_IMAGE"
   | "UNSUPPORTED_IMAGE_MEDIA_TYPE"
-  | "INVALID_IMAGE_CONTENT";
+  | "INVALID_IMAGE_CONTENT"
+  // A5 (D99) History error codes -- mirror the engine's own stable
+  // `app.history.errors` vocabulary exactly.
+  | "HISTORY_UNAVAILABLE"
+  | "INVALID_HISTORY_SESSION"
+  | "INVALID_HISTORY_CAPTURE"
+  | "INVALID_HISTORY_ARTIFACT"
+  | "HISTORY_ARTIFACT_TOO_LARGE"
+  | "HISTORY_NOT_FOUND"
+  | "HISTORY_IDEMPOTENCY_CONFLICT"
+  | "HISTORY_NOTE_CONFLICT"
+  | "INVALID_HISTORY_CURSOR"
+  | "HISTORY_DATA_INTEGRITY_ERROR";
 
 export class BffError extends Error {
   readonly code: BffErrorCode;
@@ -92,6 +127,23 @@ export class BffError extends Error {
 export interface EngineFetchResult {
   httpStatus: number;
   json: unknown;
+  /**
+   * The upstream `X-VSignal-History-Capture` response header, when
+   * present and syntactically sane -- `null` otherwise (absent,
+   * oversized, or containing an unexpected character). This is the
+   * *only* upstream header ever surfaced through `EngineFetchResult`;
+   * no route can accidentally forward an arbitrary FastAPI header to
+   * the browser through this mechanism.
+   */
+  captureHeader: string | null;
+}
+
+function extractCaptureHeader(response: Response): string | null {
+  const raw = response.headers.get(HISTORY_CAPTURE_HEADER_NAME);
+  if (raw === null) return null;
+  if (raw.length === 0 || raw.length > MAX_FORWARDED_CAPTURE_HEADER_LENGTH) return null;
+  if (!CAPTURE_HEADER_SYNTAX.test(raw)) return null;
+  return raw;
 }
 
 /**
@@ -141,6 +193,7 @@ export async function callEngine(
 
   let httpStatus: number;
   let raw: string;
+  let captureHeader: string | null = null;
   try {
     const response = await fetch(`${baseUrl}${path}`, {
       method: init.method,
@@ -150,6 +203,7 @@ export async function callEngine(
       signal: controller.signal,
     });
     httpStatus = response.status;
+    captureHeader = extractCaptureHeader(response);
     raw = await response.text();
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
@@ -173,7 +227,7 @@ export async function callEngine(
     }
   }
 
-  return { httpStatus, json };
+  return { httpStatus, json, captureHeader };
 }
 
 /**

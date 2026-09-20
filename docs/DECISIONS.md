@@ -5886,3 +5886,193 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-20
+
+### D99 — A5 Analysis History / Journal implementation
+
+- **Decision:** implement A5 (Analysis History / Journal) as a single
+  combined implementation + self-hardening task on top of A4's
+  acceptance (`65f5796f056db716bbca24f10155b5c26cb980d2`, D98). A5 is
+  **not** the accepted Phase 6 `signals`/`signal_events`/
+  `generation_runs`/`backtest_runs` schema reused or extended — that
+  schema cannot represent NO_TRADE, risk-unavailable snapshots, AI
+  Explanation, AI Chart Review, or an owner key, and its lifecycle
+  semantics remain fully frozen. A5 lives entirely in a new sibling
+  engine package, `services/engine/app/history/`, with its own tables
+  (migration `0003_a5_history_journal`), never modifying
+  `app/persistence/`.
+- **Trust boundary — engine-signed History Capture Tokens:** a
+  malicious browser must not be able to save fabricated JSON into
+  History merely by matching a public DTO's shape, but recomputing a
+  fresh Analysis at save time would break historical fidelity (a save-
+  time recomputation can legitimately differ from what was displayed,
+  and would violate the Explanation endpoint's own accepted
+  `response.analysis`-is-the-exact-explained-snapshot invariant). A5
+  therefore signs the exact accepted public response
+  (`DecisionSupportAnalysis`/`ExplanationHttpResponse`/
+  `ChartReviewResult`) with an HMAC-SHA256 capture token
+  (`v1.<TYPE>.<sha256-digest-hex>.<mac-base64url>`, domain-separated,
+  Python stdlib `hashlib`/`hmac`/`base64` only — no new dependency),
+  emitted as an optional `X-VSignal-History-Capture` response header on
+  the three existing accepted A3 routes *after* their response bodies
+  are fully built — the response body/status contract is unchanged,
+  proven by explicit before/after regression tests
+  (`tests/api/test_history_capture_regression.py`). On save, the
+  engine re-validates the submitted artifact against the exact accepted
+  public model, canonicalizes the *validated model* (never raw client
+  JSON), and verifies the token against that canonical payload — a
+  mutated byte, a swapped artifact type (cross-type replay, including a
+  hand-forged token with the type label itself changed), a truncated
+  token, or a wrong/missing key all fail closed before any database
+  write. `VSIGNAL_HISTORY_SIGNING_KEY` (server-only, ≥32 bytes,
+  `app/history/config.py`, deliberately not added to the frozen
+  `app/config.py`) absent or malformed never affects the underlying
+  Analysis/Explanation/Chart Review response (no header is emitted; no
+  500; application import/startup still succeeds) — only History save
+  degrades to `HISTORY_UNAVAILABLE`.
+- **Anonymous browser-scoped isolation — explicitly NOT full auth:** an
+  HttpOnly `vsignal_history_session` cookie (32 random bytes,
+  base64url, `SameSite=Lax`, `Path=/`, `Secure` in production, a
+  documented 180-day lifetime) is owned entirely by the Next.js BFF,
+  generated on first use, and never readable by browser JavaScript. The
+  BFF forwards its raw value server-to-server only, as
+  `X-VSignal-History-Session`; the engine never stores the raw value —
+  only a one-way `owner_key = SHA-256(domain_separator ||
+  raw_session_bytes)`. Every History query is `owner_key`-scoped; a
+  cross-owner and a nonexistent lookup both return an identical `404
+  HISTORY_NOT_FOUND`, never revealing whether another owner's id
+  exists. **This is not accepted as real account authentication, tenant
+  identity, cross-device sync, account recovery, a session revocation
+  system, or enterprise tenant security** — A7 must introduce real
+  authenticated identity and an anonymous-history claim/migration
+  strategy. Product copy states this honestly ("Riwayat ini tersimpan
+  untuk browser ini dan belum terhubung ke akun"), never "Akun saya"/
+  "Riwayat akun".
+- **Append-only history:** `history_entries`/`history_note_revisions`
+  (migration `0003_a5_history_journal`, `down_revision =
+  "0002_phase7_backtest_runs"`, `0001`/`0002` untouched) each carry a
+  `BEFORE UPDATE OR DELETE` trigger mirroring the accepted
+  `signal_events` technique — proven via direct SQL `UPDATE`/`DELETE`
+  raising a database error, not merely absent repository methods. No
+  service function updates or deletes a row; A5 ships no delete/archive
+  UI. `payload_json` is `TEXT`, not `JSONB`, preserving the exact
+  canonical bytes the capture-token digest was computed over. Retention/
+  legal deletion is explicitly documented as A7 policy scope — A5's
+  lack of delete is an auditability choice, not a permanent-retention
+  claim.
+- **Idempotency and concurrency:** History save requires an
+  `Idempotency-Key` (UUID); the same key + identical artifact returns
+  the existing entry, the same key + a different artifact returns
+  `HISTORY_IDEMPOTENCY_CONFLICT`/409, via `INSERT ... ON CONFLICT DO
+  NOTHING RETURNING` — proven with five real concurrent threads against
+  a real Postgres converging on one durable row. Journal notes use
+  optimistic concurrency (`expected_revision`, `SELECT ... FOR UPDATE`
+  row-locking, `HISTORY_NOTE_CONFLICT`/409 on staleness, idempotent
+  retry returns the same revision) — proven with five concurrent
+  writers, exactly one winning revision 1.
+- **Historical-guard refinement (scope adaptation, not a research-
+  baseline rewrite):** the six historical research guards previously
+  froze the whole `services/engine/alembic` directory wholesale —
+  correct before any product-track migration existed, but too broad the
+  moment A5 legitimately needed `0003_a5_history_journal.py`. Narrowed
+  identically across all six guards to exactly the four legacy files
+  that existed at every historical baseline
+  (`alembic/env.py`/`alembic/script.py.mako`/
+  `alembic/versions/0001_phase6_initial.py`/
+  `alembic/versions/0002_phase7_backtest_runs.py`) — a mutation to any
+  of those four, or to any other frozen engine path, is still detected;
+  a brand-new migration file alone is not. All six historical baseline
+  SHAs unchanged (`baseline_diagnosis=a6382c16...`,
+  `ml_dataset=0fb40e4c...`, `ml_model=1978a2f4...`,
+  `ml_economic_target=98da3831...`, `r2_dataset=715d0bc5...`,
+  `r2_model=0226a222...`). `tests/test_historical_guard_scope.py`
+  grew from 8 to 14 tests proving the refined tuple, the frozen-mutation
+  detection, and the new-migration allowance. No research result/
+  evidence file changed (verified via empty `git diff` against
+  `services/engine/research/phase8/results/`); 2025 predictive-model
+  performance remains unconsumed; the 2026 external holdout remains
+  untouched.
+- **Engine History API:** `POST/GET /api/v1/history`, `GET
+  /api/v1/history/{id}`, `POST /api/v1/history/{id}/notes` — no
+  `PATCH`/`DELETE`/`PUT`. Bounded streaming JSON reader
+  (`MAX_HISTORY_ARTIFACT_BYTES = 1 MiB`, `MAX_HISTORY_NOTE_BODY_BYTES =
+  16 KiB`, streaming counter authoritative, mirroring the accepted
+  `app/api/chart_upload.py` technique). Keyset pagination only
+  (`saved_at DESC, id DESC`, default 20/max 50, opaque cursor encoding
+  only `(saved_at, id)`, never owner identity). Detail re-validates the
+  stored artifact against its `artifact_type`'s current accepted schema
+  on every read, returning a fixed `HISTORY_DATA_INTEGRITY_ERROR` rather
+  than partial data on an unexpected mismatch. Ten stable sanitized
+  error codes; none ever includes `DATABASE_URL`, the signing key, a
+  raw session token, `owner_key`, SQL text, a psycopg exception, a
+  stack trace, or a raw HMAC. `/health`/analysis/explanations/chart-
+  review never depend on PostgreSQL or signing-key availability — only
+  History degrades.
+- **Next.js BFF:** `app/api/history/route.ts` (list/save), `app/api/
+  history/[id]/route.ts` (detail), `app/api/history/[id]/notes/
+  route.ts` (notes) — same-origin only; the browser never calls engine
+  History routes directly. `lib/server/historySession.ts` owns the
+  cookie end to end; list forwards only the five allowlisted query
+  parameters. `HISTORY_BFF_TIMEOUT_MS = 15_000` reuses the accepted D97
+  `callEngine()` lifecycle exactly (timeout covers `fetch()` and
+  response-body consumption, no alternative fetch helper);
+  `EngineFetchResult` gained exactly one new field
+  (`captureHeader: string | null`, syntax-checked, the only upstream
+  header this mechanism ever surfaces). Bounded body reading mirrors
+  `boundedBody.ts`'s technique; `Cache-Control: no-store` on every
+  response including error paths.
+- **Frontend:** `useAnalysisWorkflow`/`useChartReviewWorkflow` track a
+  savable artifact + capture token + idempotency key; a successful
+  Explanation replaces the prior Analysis-only savable with the paired
+  `{analysis, ai_explanation}` artifact (even when AI status is
+  degraded) — mirroring A4's existing `response.analysis`-replaces-the-
+  displayed-snapshot invariant, so `Simpan ke Riwayat` after Explanation
+  always saves the exact explained pair, never a stale earlier
+  snapshot. Any selection change invalidates the previous savable
+  artifact and generates a fresh idempotency key; a `saveRequestId` ref
+  makes a stale save completion unable to mark a newer artifact as
+  saved. Capture tokens live only in React state — never `localStorage`/
+  `sessionStorage`/`IndexedDB`/cookies/URL. `Riwayat` navigation
+  activated (desktop + mobile); `Scanner — Segera hadir` remains
+  disabled. `/history` (list, filters, keyset "Muat lebih banyak") and
+  `/history/[id]` (detail) render **only** the persisted artifact —
+  proven to make zero calls to `/api/analysis`/`/api/explanations`/
+  `/api/chart-review` while open. `ChartReviewResultView` gained an
+  optional `historical` flag (hides the meaningless retry action,
+  surfaces `image_digest` as audit metadata) without changing its live-
+  result rendering. Journal notes render as plain `<textarea>` content
+  — never `dangerouslySetInnerHTML` — proven inert against a literal
+  `<script>` payload.
+- **Scope:** executable changes limited to
+  `services/engine/app/history/` (new), `services/engine/app/api/
+  history.py`/`history_body.py` (new), `services/engine/app/main.py`
+  (router registration), `services/engine/alembic/versions/
+  0003_a5_history_journal.py` (new), `services/engine/pyproject.toml`
+  (added `app.history` to the package list), the three A3 route files
+  (three-line optional header emission each), the six historical guard
+  files (identical path-tuple refinement), and `apps/web/`'s BFF/
+  contracts/workflow/UI additions. Zero intentional behavior change
+  under `services/engine/app/persistence/`, `app/features/`,
+  `app/signals/`, `app/risk/`, `app/market_data/`,
+  `app/reference_quotes/`, `app/analysis/`, `app/explanations/`,
+  `app/chart_review/` (verified via empty `git diff` against the
+  starting HEAD). No live Binance/Gemini request anywhere in this task.
+- **Verification:** engine `ruff check .` clean; `pytest -q` — **1962
+  passed** (was 1864), 0 failed, against a real disposable PostgreSQL 16
+  container (`tests/history/` 85 new tests, `tests/api/` 115 total (+9),
+  `tests/test_historical_guard_scope.py` 14 total (+6)). Web `pnpm
+  lint`/`pnpm typecheck` clean, `pnpm test:run` — **156 passed** (15
+  files, was 105), `pnpm build` succeeds with no
+  `VSIGNAL_ENGINE_BASE_URL`/`VSIGNAL_HISTORY_SIGNING_KEY` set, `pnpm
+  test:e2e` — **15 passed** (was 10, +5 History scenarios plus a mobile-
+  nav addition to the existing responsive sweep).
+- **Status:** A0-A4 unchanged (`DONE / ACCEPTED`). **A5 (Analysis
+  History / Journal) = `REVIEW_PENDING`** — implemented and self-
+  hardened in this task, **not accepted**. A6 = `LOCKED / FUTURE`. A7 =
+  `LOCKED / FUTURE` — still owns real authentication, account identity,
+  cross-device History, an anonymous-history claim/migration strategy,
+  session revocation, retention/deletion policy, rate limiting, and
+  deployment hardening. Research status unchanged: R2A = `DONE /
+  ACCEPTED`; R2B = `DONE / ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`;
+  R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025
+  MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-20

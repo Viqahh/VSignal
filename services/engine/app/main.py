@@ -9,6 +9,12 @@ A3B3: public AI Explanation + Chart Review HTTP orchestration over the
 already-accepted A1/A2 services — AI failure never destroys the
 deterministic analysis; `GET /api/v1/analysis/{symbol}` itself remains
 exactly the deterministic A3B1/A3B2 endpoint, unaffected by A3B3.
+A5 (D99): the History / Journal HTTP boundary
+(`app/api/history.py`/`app.history`) persists an exact, already-produced
+accepted public artifact from Analysis/Explanation/Chart Review, proven
+authentic via an engine-signed capture token — it never recomputes
+market/AI state and never modifies any of the routes above beyond
+optionally emitting one additional response header.
 
 No indicators/signal/risk computation, persistence, or AI provider
 implementation lives in this module or under `app/api/` — the analysis
@@ -27,14 +33,16 @@ from fastapi import FastAPI
 from app.api.analysis import router as analysis_router
 from app.api.chart_review import router as chart_review_router
 from app.api.explanations import router as explanations_router
+from app.api.history import router as history_router
 from app.api.market_data import router as market_data_router
 from app.config import SERVICE_NAME
 
-app = FastAPI(title="VSignal Engine", version="0.4.0")
+app = FastAPI(title="VSignal Engine", version="0.8.0")
 app.include_router(market_data_router)
 app.include_router(analysis_router)
 app.include_router(explanations_router)
 app.include_router(chart_review_router)
+app.include_router(history_router)
 
 
 @app.get("/health")

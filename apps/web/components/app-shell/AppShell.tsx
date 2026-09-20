@@ -6,12 +6,10 @@ import { usePathname } from "next/navigation";
 const NAV_ITEMS = [
   { href: "/", label: "Analisis" },
   { href: "/chart-review", label: "Review Chart" },
+  { href: "/history", label: "Riwayat" },
 ];
 
-const FUTURE_ITEMS = [
-  { label: "Riwayat — Segera hadir" },
-  { label: "Scanner — Segera hadir" },
-];
+const FUTURE_ITEMS = [{ label: "Scanner — Segera hadir" }];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
