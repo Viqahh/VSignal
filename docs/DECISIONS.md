@@ -4715,10 +4715,8 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   clean. Full local suite: **1718 passed, 89 skipped** (up from 1708
   passed, 89 skipped at D89, +9 for the `tests/reference_quotes/`
   additions and +1 for the new `tests/api/test_analysis.py` invariant
-  test). CI run
-  [PLACEHOLDER_CI_RUN](PLACEHOLDER_CI_RUN) — `engine` and `web` jobs
-  both **PLACEHOLDER_CI_RESULT**; actual CI pytest count
-  **PLACEHOLDER_CI_PYTEST_COUNT**.
+  test). CI run and result recorded in the D90 task's final report
+  rather than duplicated here, per the same convention as D89.
 - **Scope:** executable changes limited to
   `services/engine/app/reference_quotes/binance.py`/`service.py` plus
   `tests/reference_quotes/test_binance.py`/`test_service.py` and
