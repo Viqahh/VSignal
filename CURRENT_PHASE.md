@@ -23,8 +23,10 @@ acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
 ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is DONE /
 ACCEPTED. A3A is DONE / ACCEPTED. A3B is DONE / ACCEPTED. A3B1 is
 DONE / ACCEPTED. A3B2 is DONE / ACCEPTED. A3B3 is DONE / ACCEPTED. A4 —
-Full Product Frontend — implementation complete and externally-review
-hardened, still REVIEW_PENDING (see D95, D96).**
+Full Product Frontend — is DONE / ACCEPTED** (D95 implementation, D96
+and D97 external-review hardening, accepted D98 on that evidence — see
+D98 for the acceptance basis). **A5 (History / Journal) is UNLOCKED /
+NEXT.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -693,10 +695,11 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       A3B3 completes A3B (all three slices now `DONE / ACCEPTED`), and
       since A3A was already accepted, A3 as a whole is now `DONE /
       ACCEPTED`.**
-- **A4 — Full Product Frontend (was Phase 15) — implementation
-  complete and external-review hardened, still REVIEW_PENDING (D95,
-  D96).** Unlocked by A3's full acceptance
-  (D93). Builds the real decision-support frontend over
+- **A4 — Full Product Frontend (was Phase 15) — DONE / ACCEPTED**
+  (D95 implementation, D96 and D97 external-review hardening, accepted
+  D98 on that evidence — see D98 for the acceptance basis). Unlocked by
+  A3's full acceptance (D93). Builds the real decision-support frontend
+  over
   `apps/web/` (Next.js 16/React 19/App Router; the old Phase-1
   placeholder is fully replaced): a same-origin BFF
   (`app/api/analysis/[symbol]`/`explanations/[symbol]`/
@@ -735,8 +738,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   network offline/mocked — no live Binance/Gemini request anywhere in
   this task; the app builds and starts with no `GEMINI_API_KEY`
   configured. See D95 and `docs/A4_PRODUCT_FRONTEND.md`.
-  **D96 external-review hardening (on top of D95, still
-  REVIEW_PENDING):** the BFF's single shared 20s timeout was replaced
+  **D96 external-review hardening (on top of D95):** the BFF's single
+  shared 20s timeout was replaced
   with three frozen, route-specific safety ceilings
   (`ANALYSIS_BFF_TIMEOUT_MS=30_000`/`EXPLANATION_BFF_TIMEOUT_MS=60_000`/
   `CHART_REVIEW_BFF_TIMEOUT_MS=45_000`) so the BFF can never preempt
@@ -751,8 +754,21 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   directly motivated by a real Browser-pane preview contamination
   incident in this session. 101 Vitest tests (11 files) + 10 Playwright
   scenarios, still fully offline. See D96 and
-  `docs/A4_PRODUCT_FRONTEND.md`.
-- A5 (History / Journal) — **LOCKED / FUTURE**.
+  `docs/A4_PRODUCT_FRONTEND.md`. **D97 end-to-end BFF transport deadline
+  hardening (on top of D96):** closed a remaining gap where the safety-
+  ceiling timer was cleared as soon as `fetch()` resolved, before
+  `response.text()` consumed the body — a server that returned headers
+  promptly and then stalled the body could hang past the route's
+  ceiling. `callEngine()` now keeps the timer active through both
+  `fetch()` and body consumption, clearing it only once both have
+  settled, so a stalled body is aborted and mapped to a sanitized
+  `ENGINE_UPSTREAM_TIMEOUT`/504 exactly like a stalled connection. 105
+  Vitest tests (11 files) + 10 Playwright scenarios, still fully
+  offline. See D97 and `docs/A4_PRODUCT_FRONTEND.md`. **External review
+  accepted A4 on the D95+D96+D97 evidence — see D98 for the full
+  acceptance basis, exact final CI run, and A5 unlock.**
+- A5 (History / Journal) — **UNLOCKED / NEXT.** Not yet implemented;
+  this closeout task is docs/status only and starts no A5 code.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
 - A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,
   A7 must: define provider availability/latency SLOs; add monitoring/

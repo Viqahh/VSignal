@@ -5771,3 +5771,118 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   A5-A7 = `LOCKED / FUTURE`, untouched. Research status unchanged from
   D95/D96.
 - **Date:** 2026-09-20
+
+### D98 — A4 Full Product Frontend accepted; A5 unlocked
+
+- **Decision:** external review of A4's full implementation history
+  has completed with result **PASS** — no remaining P0/P1/P2 A4
+  acceptance blocker was found after D97. **A4 (Full Product Frontend)
+  is now `DONE / ACCEPTED`.** This is a docs/status-only closeout: no
+  executable, test, or research code changed in this task — zero diff
+  under `apps/web/app/`, `apps/web/components/`, `apps/web/lib/`,
+  `apps/web/tests/`, `services/engine/app/`, and
+  `services/engine/research/`, verified before commit.
+- **Acceptance basis (three-round history, none rewritten):**
+  - **D95 implementation** — `195c8843df4d4b1229e15f0c9106ebb069f292b2`
+    (`feat: build decision-support frontend`): the full decision-support
+    frontend over `apps/web/`.
+  - **D96 external-review hardening** —
+    `c38801e89f6219e44b80a0cc3e6dd8805035f727`
+    (`fix: harden frontend integration boundaries`): per-route BFF
+    safety ceilings (30s/60s/45s) replacing one shared 20s timeout;
+    complete Chart Review extraction rendering; production fail-closed
+    engine configuration; Playwright server isolation
+    (`reuseExistingServer: false`) plus a server-identity E2E spec.
+  - **D97 end-to-end BFF deadline hardening** —
+    `0333c5f7fd42cc9ac363847b4ece925c72baca4d`
+    (`fix: bound complete BFF response lifecycle`): closed the
+    remaining gap where the safety-ceiling timer was cleared before
+    response-body consumption completed — each route ceiling now
+    covers the complete `fetch()` + body-read lifecycle, proven with a
+    stalled-body test that fails against the pre-D97 code.
+  - **Exact accepted implementation head:**
+    `0333c5f7fd42cc9ac363847b4ece925c72baca4d`.
+  - **External review result:** PASS.
+- **Accepted frontend architecture:** browser -> same-origin Next.js
+  BFF (`app/api/analysis/[symbol]`/`explanations/[symbol]`/
+  `chart-review/[symbol]`) -> FastAPI engine. `VSIGNAL_ENGINE_BASE_URL`
+  is server-only, resolved at request time, never reaches the client
+  bundle. Browser components never call the engine, Binance, or Gemini
+  directly; no broad CORS change was required.
+- **Accepted trust boundary:** the browser supplies only `symbol`,
+  `timeframe`, and Chart Review screenshot bytes. Market price, quote,
+  Technical Bias, Signal Strength, indicators, risk levels, entry,
+  stop, targets, provider identity, and versions are never made
+  client-authoritative — analysis is always recomputed server-side. No
+  production mock/fixture fallback exists; backend/network failure
+  surfaces as an error/degraded state, never fake market data.
+- **Accepted runtime contract validation:** every consumed backend
+  success response is validated with Zod at runtime (TypeScript typing
+  alone is not treated as sufficient); Decimal strings remain strings
+  end-to-end and are never made canonical as a JS float.
+- **Accepted degraded AI behavior:** AI Explanation and Chart Review
+  are manually triggered only, never automatic. A backend AI/provider
+  degradation (`TIMEOUT`/`PROVIDER_ERROR`/etc.) preserves and displays
+  the deterministic/authoritative analysis; no raw provider failure
+  detail is ever shown. The Explanation endpoint's own returned
+  `analysis` (the snapshot AI actually explained) always replaces the
+  prior displayed snapshot, preventing AI prose from pairing with a
+  stale analysis. `AVAILABLE + NO_TRADE` remains a valid evaluated risk
+  state, never mislabeled as unavailable;
+  `UNAVAILABLE_NO_REFERENCE_ENTRY` never fabricates a reference
+  entry/stop/target/risk distance from `candle.close`.
+- **Accepted Chart Review authority separation:** authoritative backend
+  market snapshot first, then reconciliation result/warnings, then
+  image-derived AI extraction — the complete accepted non-empty
+  `ChartReading` surface (symbol/timeframe/timestamp/current
+  price/price levels/trend structure/support and resistance
+  candidates/indicators/annotations/limitations) renders, always
+  tagged "Dari gambar · non-authoritative", never overwriting
+  authoritative data. `MATCH` is never presented as "fully verified";
+  warnings stay visible regardless of classification.
+- **Accepted timeout lifecycle:** frozen frontend transport safety
+  ceilings — Analysis 30s, Explanation 60s, Chart Review 45s — are
+  transport safety ceilings only, not provider SLOs, latency
+  guarantees, or retry budgets (formal SLO/deployment timeout policy
+  remains A7 scope). Each ceiling covers the complete upstream
+  lifecycle (request initiation -> fetch/headers -> response-body
+  consumption, D97); no frontend retry was added.
+- **Accepted Playwright isolation:** `reuseExistingServer: false` so a
+  local port collision fails the test setup visibly rather than
+  silently testing an unrelated application; the E2E suite mechanically
+  verifies the launched product identity is "VSignal — Trading Decision
+  Support". The earlier Smartin Browser-pane preview incident (recorded
+  during D95 implementation) was tooling/session contamination only —
+  it did not alter VSignal source or any A4 evidence, and Claude
+  Browser preview output was never treated as automated acceptance
+  evidence.
+- **Exact final CI run:** [35508560212](https://github.com/Viqahh/VSignal/actions/runs/35508560212)
+  at head `0333c5f7fd42cc9ac363847b4ece925c72baca4d` — `web` = success,
+  `engine` = success. Actual counts: 105 Vitest tests passed (11
+  files), 10 Playwright scenarios passed, lint/typecheck/build all
+  success; engine 1864 passed, 33 warnings, 0 failed. No live Binance
+  request and no live Gemini request were made for any D95/D96/D97
+  frontend automated validation.
+- **Scope / non-claims (unchanged, restated for the acceptance
+  record):** A4 acceptance means the frontend product surface over the
+  accepted A3 APIs is implemented with deterministic authority
+  preserved, AI degraded states preserved, network contracts validated,
+  frontend race safety, upload boundaries, production fail-closed
+  config, finite end-to-end BFF transport deadlines, isolated browser
+  E2E tests, and a responsive/accessibility baseline. A4 acceptance
+  does **not** prove or implement user login/register, authentication/
+  session, tenant isolation, persisted per-user history, journal
+  persistence, a scanner/watchlist, deployment hardening, production
+  HTTPS, production rate limiting, production abuse controls,
+  production AI/market-data SLOs, or production concurrency/load
+  capacity — all remain future phases (A5-A7).
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED`. A2 =
+  `DONE / ACCEPTED`. A3 = `DONE / ACCEPTED`. **A4 = `DONE / ACCEPTED`
+  (D98).** **A5 (History / Journal) = `UNLOCKED / NEXT`** — not yet
+  implemented; no A5 code was started during this acceptance closeout.
+  A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`. Research status
+  unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-20

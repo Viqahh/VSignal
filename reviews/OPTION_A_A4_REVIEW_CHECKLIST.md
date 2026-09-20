@@ -1,8 +1,9 @@
 # Option A / A4 Review Checklist — Full Product Frontend
 
 Starting reviewed HEAD: `fa6830a5dedc6c030731dc8e39570d029b7b7788` (A3
-externally accepted, D93/D94). **Status: REVIEW_PENDING — not yet
-accepted.**
+externally accepted, D93/D94). **Status: DONE / ACCEPTED (D98) — see
+the "External-review acceptance (D98)" section at the end of this
+file.**
 
 ## Scope discipline
 - [x] Executable changes limited to `apps/web/` plus the web job of
@@ -381,3 +382,74 @@ D95, it does not accept A4.**
       `195c8843df4d4b1229e15f0c9106ebb069f292b2`, pushed to
       `origin/main`.
 - [x] `A4` remains `REVIEW_PENDING` — **not** accepted by this task.
+
+## D97 — end-to-end BFF transport deadline hardening addendum (this task, on top of D96)
+
+Starting reviewed HEAD for this addendum:
+`c38801e89f6219e44b80a0cc3e6dd8805035f727` (A4 D96 hardening,
+`REVIEW_PENDING`). **Status remained REVIEW_PENDING at the time — this
+task hardened D96 further, it did not accept A4.**
+
+- [x] Closed the remaining transport-deadline gap: `callEngine()`'s
+      safety-ceiling timer was cleared right after `fetch()` resolved,
+      before `response.text()` consumed the body — a server returning
+      headers promptly and then stalling the body could hang past the
+      route's ceiling. Fixed by keeping the timer active through both
+      `fetch()` and body consumption, clearing only once both settle.
+- [x] Proof: a new `stalledBodyFetchMock` in
+      `tests/unit/bff-timeouts.test.ts` (headers resolve immediately,
+      body stalls via a `ReadableStream` that errors on abort) — 4 new
+      tests proving Explanation/Chart Review/Analysis body stalls past
+      each ceiling produce a sanitized `ENGINE_UPSTREAM_TIMEOUT`/504,
+      and an Analysis body completing within 30s still returns 200.
+      Verified empirically that the 3 stall-past-ceiling tests **fail
+      against the pre-D97 code** (200 instead of 504), proving they
+      exercise the real gap.
+- [x] All D96 timeout tests preserved and passing unchanged; ceilings
+      (30s/60s/45s), retry policy, and production fail-closed behavior
+      unaffected.
+- [x] Full validation: `pnpm lint`/`pnpm typecheck`/`pnpm test:run`
+      (105 tests, 11 files)/`pnpm build`/`pnpm test:e2e` (10 scenarios)
+      all clean, run from `apps/web`.
+- [x] Zero executable change under `services/engine/` — verified via
+      empty `git diff` against `c38801e89f6219e44b80a0cc3e6dd8805035f727`.
+      Executable scope limited to exactly
+      `apps/web/lib/server/engineFetch.ts` and
+      `apps/web/tests/unit/bff-timeouts.test.ts`.
+- [x] `docs/DECISIONS.md` D97 entry added (D95/D96 historical evidence
+      not rewritten); `docs/A4_PRODUCT_FRONTEND.md` updated.
+- [x] One hardening commit
+      (`0333c5f7fd42cc9ac363847b4ece925c72baca4d`) on top of
+      `c38801e89f6219e44b80a0cc3e6dd8805035f727`, pushed to
+      `origin/main`.
+- [x] `A4` remained `REVIEW_PENDING` — **not** accepted by that task.
+
+## External-review acceptance (D98)
+
+External review of A4's full implementation history has completed.
+**Result: ACCEPTED.**
+
+- Implementation: `195c8843df4d4b1229e15f0c9106ebb069f292b2`
+  (D95 — `feat: build decision-support frontend`).
+- D96: `c38801e89f6219e44b80a0cc3e6dd8805035f727`
+  (`fix: harden frontend integration boundaries`).
+- D97: `0333c5f7fd42cc9ac363847b4ece925c72baca4d`
+  (`fix: bound complete BFF response lifecycle`).
+- Final CI: [35508560212](https://github.com/Viqahh/VSignal/actions/runs/35508560212)
+  at head `0333c5f7fd42cc9ac363847b4ece925c72baca4d` — `web` = success,
+  `engine` = success (105 Vitest tests, 10 Playwright scenarios, 1864
+  engine tests passed).
+- Result: **ACCEPTED**.
+
+This acceptance covers exactly the surface exercised by the D95/D96/D97
+automated evidence above: the Analysis workbench, AI Explanation,
+Chart Review, the same-origin BFF trust boundary, Zod runtime
+validation, Decimal-as-string preservation, `no-store` cache
+discipline, request/state race safety, risk semantics, production
+fail-closed engine configuration, finite end-to-end BFF transport
+deadlines, and Playwright server isolation. It does **not** claim that
+authentication/session, tenant isolation, persisted history/journal,
+a scanner/watchlist, or any production deployment/hardening concern
+(HTTPS, rate limiting, abuse controls, AI/market-data SLOs,
+concurrency/load capacity) were tested or implemented — those remain
+A5-A7 scope and were not touched by this acceptance closeout.

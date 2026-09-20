@@ -1,7 +1,9 @@
 # A4 — Full Product Frontend
 
-Status: **implementation complete, REVIEW_PENDING** (not yet accepted).
-See `docs/DECISIONS.md` D95 and `reviews/OPTION_A_A4_REVIEW_CHECKLIST.md`.
+Status: **DONE / ACCEPTED** — D95 implementation, D96 and D97
+external-review hardening, accepted D98 on that evidence. See
+`docs/DECISIONS.md` D95/D96/D97/D98 and
+`reviews/OPTION_A_A4_REVIEW_CHECKLIST.md`.
 
 ## Purpose
 
@@ -310,8 +312,9 @@ responsive side padding.
 
 No engine executable code was modified (`services/engine/app/` and
 `services/engine/research/` are byte-for-byte unchanged, verified via
-`git diff`). No Tailwind or new UI/state/chart library added — plain
-global CSS tokens and native React state/fetch, per the task's
-dependency constraints. No live Binance/Gemini request anywhere in this
-task — every automated test is fully offline. A4 is **REVIEW_PENDING** —
-not marked accepted by this task.
+`git diff`, across D95/D96/D97). No Tailwind or new UI/state/chart
+library added — plain global CSS tokens and native React state/fetch,
+per the task's dependency constraints. No live Binance/Gemini request
+anywhere in D95/D96/D97 — every automated test is fully offline. A4 is
+**DONE / ACCEPTED** (D98) on the D95 implementation plus D96/D97
+external-review hardening evidence.
