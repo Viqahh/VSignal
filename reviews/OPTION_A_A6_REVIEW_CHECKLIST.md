@@ -211,3 +211,60 @@ accepted.**
 - [x] Pushed to `origin/main`, no amend, no force push.
 - [x] CI verified — see `docs/DECISIONS.md` D103 for the run URL/result.
 - [x] `A6` marked `REVIEW_PENDING` — **not** accepted by this task.
+
+## D104 external-review hardening (findings 1–2)
+
+A second external review found the accepted response contract validated
+only plausible primitive types (not full semantic invariants) and that
+breakout/breakdown state was only indirectly visible. Both fixed in one
+consolidated hardening commit. See `docs/DECISIONS.md` D104 and
+`docs/A6_DAILY_SCANNER.md`'s "D104" section for full detail.
+
+- [x] **Finding 1** — `app/scanner/models.py`'s `ScannerItem`/
+      `DailyScannerResult` now use `@model_validator`s enforcing: exact
+      `Literal` symbol/timeframe enums; `AVAILABLE` field-presence and
+      `UNAVAILABLE` field-absence invariants; condition/qualification
+      consistency against the frozen v0.1 mapping; exact canonical
+      universe/item order; every item's `timeframe` matching the
+      result's own; and exact count consistency
+      (`total_markets`/`available_markets`/`unavailable_markets`/
+      `qualifying_markets`). Both models are `extra="forbid"`. No
+      scanner calculation was duplicated or altered — the real builder
+      already produced valid objects (all 76 pre-existing scanner
+      service/API/domain tests pass unchanged).
+      `apps/web/lib/contracts/scanner.ts` mirrors every invariant via
+      Zod `.superRefine()`; a semantically malformed (HTTP 200,
+      structurally-JSON) upstream response is rejected and mapped to a
+      sanitized `502 ENGINE_UPSTREAM_ERROR`, never forwarded. Tests:
+      `tests/scanner/test_model_invariants.py` (+35, engine),
+      `tests/unit/scanner-contracts.test.ts` (+25),
+      `tests/unit/bff-scanner.test.ts` (+5) — every new test proves both
+      that a genuinely valid object still passes and that each listed
+      contradiction is rejected.
+- [x] **Finding 2** — `ScannerMarketCard.tsx` now renders explicit
+      "Breakout 20-bar" / "Breakdown 20-bar" facts (`Terdeteksi`/`Tidak
+      terdeteksi`) for every `AVAILABLE` card, alongside the unchanged
+      matched-condition tags — a `false` state is no longer silently
+      absent. Factual state display only, no recommendation/ranking
+      language. Tests: `tests/unit/scannerPage.test.tsx` (+4, covering
+      true/false for both breakout and breakdown, a `NO_TRADE` market,
+      and absence of recommendation wording); the existing Playwright
+      Scenario 1 extended to assert the visible state at browser level.
+- [x] Every new/modified test verified to fail against the pre-D104
+      code and pass against the fix.
+- [x] Zero diff against the D103 head for the full frozen scope
+      (`app/analysis/`, `app/features/`, `app/signals/`, `app/risk/`,
+      `app/market_data/`, `app/reference_quotes/`, `app/explanations/`,
+      `app/chart_review/`, `app/history/`, `app/persistence/`,
+      `alembic/`, `research/`); `app/api/scanner_service.py` untouched
+      (no builder defect was found).
+- [x] No A7 capability introduced (no scheduler, personalized
+      watchlist, persistence, auth, caching, rate limiting, monitoring,
+      or deployment work).
+- [x] One consolidated hardening commit directly on
+      `9c392fde73ad846fa9084e09ab5062069f4af9af`
+      (`fix: harden scanner response contract`), pushed to
+      `origin/main`; CI green on both `engine` and `web` jobs — see
+      `docs/DECISIONS.md` D104 for the run URL/result.
+- [x] `A6` remains `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.**

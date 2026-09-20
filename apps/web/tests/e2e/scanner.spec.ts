@@ -92,6 +92,16 @@ test.describe("A6 Daily Market Scanner", () => {
       ),
     ).toBeVisible();
     expect(scannerCalls).toBe(1);
+
+    // D104 Finding 2: breakout/breakdown state is explicitly visible on
+    // the market card, not only indirectly via a matched-condition tag
+    // -- BTCUSDT has breakout_high20=true, ETHUSDT has it false.
+    const btcCard = page.getByText("BTCUSDT · H1").locator("xpath=ancestor::section");
+    await expect(btcCard.getByText("Breakout 20-bar")).toBeVisible();
+    await expect(btcCard).toContainText("Terdeteksi");
+    const ethCard = page.getByText("ETHUSDT · H1").locator("xpath=ancestor::section");
+    await expect(ethCard.getByText("Breakout 20-bar")).toBeVisible();
+    await expect(ethCard).toContainText("Tidak terdeteksi");
   });
 
   test("Scenario 2: correct condition tags and semantics, no recommendation copy", async ({ page }) => {
@@ -123,7 +133,19 @@ test.describe("A6 Daily Market Scanner", () => {
         status: "UNAVAILABLE",
         unavailable_reason: "MARKET_DATA_UNAVAILABLE",
         market_data_as_of: null,
+        market_data_provider: null,
+        latest_closed_candle_open_time: null,
+        latest_closed_candle_close_time: null,
+        latest_closed_candle_close: null,
         technical_bias: null,
+        technical_score: null,
+        signal_strength: null,
+        rsi14: null,
+        adx14: null,
+        breakout_high20: null,
+        breakdown_low20: null,
+        feature_version: null,
+        strategy_version: null,
       }),
       scannerItem({ symbol: "BNBUSDT" }),
       scannerItem({ symbol: "SOLUSDT" }),

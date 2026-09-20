@@ -12,6 +12,16 @@ function numOrDash(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : String(value);
 }
 
+/** Factual state display only -- never "Strong Buy"/"Strong Sell"/a
+ * bullish-bearish or recommendation claim. `null` (kept for component
+ * safety; the hardened contract already prevents it on an AVAILABLE
+ * item) renders as "—", distinct from the explicit true/false states. */
+function booleanStateCopy(value: boolean | null | undefined): string {
+  if (value === true) return "Terdeteksi";
+  if (value === false) return "Tidak terdeteksi";
+  return "—";
+}
+
 /**
  * One canonical market's scanner card. Every card is rendered
  * regardless of `status`/`qualifies` -- the scanner never hides a
@@ -71,6 +81,14 @@ export function ScannerMarketCard({ item }: { item: ScannerItem }) {
         <div className="vs-stat">
           <span className="vs-stat__label">ADX14</span>
           <span className="vs-stat__value">{numOrDash(item.adx14)}</span>
+        </div>
+        <div className="vs-stat">
+          <span className="vs-stat__label">Breakout 20-bar</span>
+          <span className="vs-stat__value">{booleanStateCopy(item.breakout_high20)}</span>
+        </div>
+        <div className="vs-stat">
+          <span className="vs-stat__label">Breakdown 20-bar</span>
+          <span className="vs-stat__value">{booleanStateCopy(item.breakdown_low20)}</span>
         </div>
       </div>
 

@@ -13,10 +13,10 @@ function makeRequest(url: string): Request {
   return new Request(url);
 }
 
-function scannerFixture() {
+function scannerFixture(timeframe: string = "H1") {
   const itemFor = (symbol: string) => ({
     symbol,
-    timeframe: "H1",
+    timeframe,
     status: "AVAILABLE" as const,
     market_data_as_of: "2026-09-20T07:00:05Z",
     market_data_provider: "BINANCE",
@@ -40,7 +40,7 @@ function scannerFixture() {
   return {
     contract_version: SCANNER_VERSION,
     scanner_version: SCANNER_VERSION,
-    timeframe: "H1",
+    timeframe,
     scan_reference_time: "2026-09-20T07:00:00Z",
     universe: [...CANONICAL_SCANNER_UNIVERSE],
     total_markets: 4,
@@ -78,7 +78,7 @@ describe("GET /api/scanner", () => {
   });
 
   it.each(["M15", "H1", "H4"])("forwards a valid timeframe (%s)", async (timeframe) => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ ...scannerFixture(), timeframe }));
+    fetchMock.mockResolvedValueOnce(jsonResponse(scannerFixture(timeframe)));
     const response = await GET(makeRequest(`http://localhost/api/scanner?timeframe=${timeframe}`));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const requestedUrl = fetchMock.mock.calls[0][0] as string;
@@ -154,5 +154,68 @@ describe("GET /api/scanner", () => {
   it("times out via the shared D97 callEngine lifecycle (structural: SCANNER_BFF_TIMEOUT_MS exists)", async () => {
     const { SCANNER_BFF_TIMEOUT_MS } = await import("../../lib/server/engineFetch");
     expect(SCANNER_BFF_TIMEOUT_MS).toBe(60_000);
+  });
+
+  // --- D104: semantically malformed (but structurally JSON, HTTP 200)
+  // upstream bodies must be rejected by the runtime contract, never
+  // forwarded to the browser -----------------------------------------
+
+  it("D104: rejects a wrong canonical universe/order as sanitized 502", async () => {
+    const malformed = {
+      ...scannerFixture(),
+      universe: ["ETHUSDT", "BTCUSDT", "BNBUSDT", "SOLUSDT"],
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(malformed));
+    const response = await GET(makeRequest("http://localhost/api/scanner?timeframe=H1"));
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body.detail.code).toBe("ENGINE_UPSTREAM_ERROR");
+    const text = JSON.stringify(body);
+    expect(text).not.toContain("ETHUSDT\",\"BTCUSDT");
+  });
+
+  it("D104: rejects inconsistent counts as sanitized 502", async () => {
+    const malformed = { ...scannerFixture(), qualifying_markets: 999 };
+    fetchMock.mockResolvedValueOnce(jsonResponse(malformed));
+    const response = await GET(makeRequest("http://localhost/api/scanner?timeframe=H1"));
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body.detail.code).toBe("ENGINE_UPSTREAM_ERROR");
+  });
+
+  it("D104: rejects an UNAVAILABLE item carrying authoritative technical data as sanitized 502", async () => {
+    const fixture = scannerFixture();
+    const items = fixture.items.map((item, index) =>
+      index === 3
+        ? { ...item, status: "UNAVAILABLE" as const, technical_bias: "BUY" as const, unavailable_reason: "MARKET_DATA_UNAVAILABLE" as const }
+        : item,
+    );
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ ...fixture, items, available_markets: 3, unavailable_markets: 1 }),
+    );
+    const response = await GET(makeRequest("http://localhost/api/scanner?timeframe=H1"));
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body.detail.code).toBe("ENGINE_UPSTREAM_ERROR");
+  });
+
+  it("D104: rejects an item timeframe inconsistent with the result timeframe as sanitized 502", async () => {
+    const fixture = scannerFixture();
+    const items = fixture.items.map((item, index) =>
+      index === 0 ? { ...item, timeframe: "H4" } : item,
+    );
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ...fixture, items }));
+    const response = await GET(makeRequest("http://localhost/api/scanner?timeframe=H1"));
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body.detail.code).toBe("ENGINE_UPSTREAM_ERROR");
+  });
+
+  it("D104: preserves no-store and D97 timeout on a semantically-malformed rejection", async () => {
+    const malformed = { ...scannerFixture(), total_markets: 999 };
+    fetchMock.mockResolvedValueOnce(jsonResponse(malformed));
+    const response = await GET(makeRequest("http://localhost/api/scanner?timeframe=H1"));
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });

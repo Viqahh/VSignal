@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ScannerPage from "../../app/scanner/page";
 import * as apiClient from "../../lib/api/client";
-import type { DailyScannerResult, ScannerItem } from "../../lib/contracts/scanner";
+import type { DailyScannerResult, ScannerItem, ScannerTimeframe } from "../../lib/contracts/scanner";
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
@@ -61,7 +61,7 @@ function result(items: ScannerItem[], overrides: Partial<DailyScannerResult> = {
   };
 }
 
-function withTimeframe(items: ScannerItem[], timeframe: string): ScannerItem[] {
+function withTimeframe(items: ScannerItem[], timeframe: ScannerTimeframe): ScannerItem[] {
   return items.map((i) => ({ ...i, timeframe }));
 }
 
@@ -211,6 +211,67 @@ describe("Scanner page", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.getByText("BTCUSDT · H4")).toBeInTheDocument();
     expect(screen.queryByText("BTCUSDT · H1")).not.toBeInTheDocument();
+  });
+
+  it("D104 Finding 2: breakout=true renders 'Breakout 20-bar: Terdeteksi', breakout=false renders 'Tidak terdeteksi'", async () => {
+    runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
+    render(<ScannerPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
+
+    const btcCard = screen.getByText("BTCUSDT · H1").closest("section")!;
+    const ethCard = screen.getByText("ETHUSDT · H1").closest("section")!;
+    expect(btcCard).toHaveTextContent("Breakout 20-bar");
+    expect(btcCard).toHaveTextContent("Terdeteksi");
+    expect(ethCard).toHaveTextContent("Breakout 20-bar");
+    expect(ethCard).toHaveTextContent("Tidak terdeteksi");
+  });
+
+  it("D104 Finding 2: breakdown=true renders 'Breakdown 20-bar: Terdeteksi', breakdown=false renders 'Tidak terdeteksi'", async () => {
+    const withBreakdown = [
+      item({ symbol: "BTCUSDT", technical_bias: "SELL", breakdown_low20: true, matched_conditions: ["TECHNICAL_BIAS_SELL", "BREAKDOWN_LOW20"], qualifies: true }),
+      item({ symbol: "ETHUSDT", technical_bias: "NO_TRADE", breakdown_low20: false, matched_conditions: [], qualifies: false }),
+      item({ symbol: "BNBUSDT", technical_bias: "NO_TRADE", matched_conditions: [], qualifies: false }),
+      item({ symbol: "SOLUSDT", technical_bias: "NO_TRADE", matched_conditions: [], qualifies: false }),
+    ];
+    runScannerMock.mockResolvedValueOnce(result(withBreakdown));
+    render(<ScannerPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
+
+    const btcCard = screen.getByText("BTCUSDT · H1").closest("section")!;
+    const ethCard = screen.getByText("ETHUSDT · H1").closest("section")!;
+    expect(btcCard).toHaveTextContent("Breakdown 20-bar");
+    expect(btcCard).toHaveTextContent("Terdeteksi");
+    expect(ethCard).toHaveTextContent("Breakdown 20-bar");
+    expect(ethCard).toHaveTextContent("Tidak terdeteksi");
+  });
+
+  it("D104 Finding 2: breakout/breakdown state renders for a NO_TRADE market too", async () => {
+    runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
+    render(<ScannerPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await waitFor(() => expect(screen.getByText("BNBUSDT · H1")).toBeInTheDocument());
+
+    const bnbCard = screen.getByText("BNBUSDT · H1").closest("section")!;
+    expect(bnbCard).toHaveTextContent("Breakout 20-bar");
+    expect(bnbCard).toHaveTextContent("Breakdown 20-bar");
+    expect(bnbCard).toHaveTextContent("Tidak terdeteksi");
+  });
+
+  it("D104 Finding 2: no recommendation/ranking wording is introduced by breakout/breakdown display", async () => {
+    runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
+    render(<ScannerPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
+
+    expect(screen.queryByText(/Strong Buy/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Strong Sell/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/bullish/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/bearish/i)).not.toBeInTheDocument();
+    // "bukan ... rekomendasi keuntungan" is the required negative
+    // disclosure -- only an affirmative recommendation is forbidden.
+    expect(screen.queryByText(/^Rekomendasi:/)).not.toBeInTheDocument();
   });
 
   it("disclosure is always visible with results", async () => {

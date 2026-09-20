@@ -6668,3 +6668,110 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+### D104 — A6 response-contract and scanner-state UI hardening
+
+- **Decision:** an external review of A6's D103 implementation found
+  two remaining gaps, both closed in this single consolidated hardening
+  task directly on the D103 head
+  (`9c392fde73ad846fa9084e09ab5062069f4af9af`). **A6 remains
+  `REVIEW_PENDING` — this task makes no acceptance decision.**
+- **Finding 1 — response-contract invariants under-validated.** The
+  original scanner response contract required semantic invariants
+  (exact universe/order, AVAILABLE/UNAVAILABLE field-presence
+  consistency, condition/qualification agreement, exact counts), but
+  `services/engine/app/scanner/models.py`'s Pydantic models and
+  `apps/web/lib/contracts/scanner.ts`'s Zod schemas only checked
+  plausible primitive types — a wrong universe order, a duplicated
+  symbol, an `UNAVAILABLE` item carrying stale technical data, a
+  `qualifies=True` with empty `matched_conditions`, or an inconsistent
+  count would all have been silently accepted. Fixed: `ScannerItem`/
+  `DailyScannerResult` now use `@model_validator(mode="after")` to
+  mechanically reject every one of these contradictions — `symbol`/
+  `timeframe` are now `Literal` types (not bare `str`); an `AVAILABLE`
+  item must carry every analysis-derived fact and no
+  `unavailable_reason`; an `UNAVAILABLE` item must carry
+  `unavailable_reason` and no stale analysis value, matched condition,
+  `qualifies=True`, or non-empty `quality_notes`; `matched_conditions`
+  must exactly equal the frozen v0.1 mapping in deterministic order and
+  `qualifies` must agree with it; `universe`/item order must be exactly
+  canonical; every item's `timeframe` must equal the result's own; and
+  every summary count must be exactly consistent with `items`. Both
+  models are now `extra="forbid"`. This is scanner-owned hardening
+  only — no scanner calculation was duplicated or altered, and all 76
+  pre-existing scanner service/API/domain tests pass unchanged,
+  confirming the real builder already produced valid objects.
+  `apps/web/lib/contracts/scanner.ts` mirrors every invariant via Zod
+  `.superRefine()`, so a semantically malformed (but structurally valid
+  JSON, HTTP 200) upstream scanner response is rejected by the BFF's
+  runtime contract and mapped to a sanitized `502
+  ENGINE_UPSTREAM_ERROR` — never silently transformed into a valid
+  shape, never forwarded to the browser.
+- **Finding 2 — breakout/breakdown state not visible.** The original
+  market-card contract required AVAILABLE cards to show breakout/
+  breakdown state, but `ScannerMarketCard.tsx` only surfaced a `true`
+  value indirectly via a matched-condition tag under "Kondisi
+  Scanner" — a `false` value simply had no visible representation,
+  making "explicitly false" indistinguishable from "not displayed."
+  Fixed: every `AVAILABLE` card now also renders explicit "Breakout
+  20-bar" / "Breakdown 20-bar" facts (`Terdeteksi`/`Tidak terdeteksi`),
+  alongside the unchanged matched-condition tags — so a `true` breakout
+  appears both as a raw state fact and, separately, as its
+  matched-condition tag, while `false` is now explicitly shown. Factual
+  state display only — never "Strong Buy"/"Strong Sell"/bullish-
+  bearish/recommendation language, and no trade direction is inferred
+  from either value.
+- **A6/A7 non-overlap:** this task implemented no scheduler, cron,
+  `setInterval`, background task, notification, personalized-watchlist
+  table, watchlist add/remove button, scanner persistence, scanner
+  History save, scanner capture token, authentication, account
+  ownership, rate limiter, cache, or monitoring/deployment
+  infrastructure — the hardening ends exactly at the scanner
+  contract/UI boundary. A5 History remains closed and untouched.
+- **Tests:** every new/modified test verified to fail against the
+  pre-D104 code and pass against the fix. Engine —
+  `tests/scanner/test_model_invariants.py` (35 new tests: every listed
+  `ScannerItem`/`DailyScannerResult` invariant, plus proof a genuinely
+  valid object of each shape still constructs). Web —
+  `tests/unit/scanner-contracts.test.ts` (+25), `tests/unit/
+  bff-scanner.test.ts` (+5, proving semantic corruption → sanitized
+  502, universe/order/count/cross-status contradictions all covered),
+  `tests/unit/scannerPage.test.tsx` (+4, true/false breakout/breakdown
+  rendering including a `NO_TRADE` market, no recommendation wording),
+  plus the existing Playwright Scenario 1 extended to assert the
+  visible breakout state at browser level.
+- **Scope:** zero diff against the D103 head for
+  `app/analysis/`, `app/features/`, `app/signals/`, `app/risk/`,
+  `app/market_data/`, `app/reference_quotes/`, `app/explanations/`,
+  `app/chart_review/`, `app/history/`, `app/persistence/`, `alembic/`,
+  and `research/`. `app/api/scanner_service.py` untouched — no scanner
+  builder defect was found or needed fixing. Executable changes limited
+  to `services/engine/app/scanner/models.py`,
+  `services/engine/tests/scanner/test_model_invariants.py` (new),
+  `apps/web/lib/contracts/scanner.ts`,
+  `apps/web/components/scanner/ScannerMarketCard.tsx`, and the scanner
+  test files (`scanner-contracts.test.ts`, `bff-scanner.test.ts`,
+  `scannerPage.test.tsx`, `scanner.spec.ts`).
+- **Verification:** engine `ruff check .` clean; `pytest -q
+  tests/scanner tests/api/test_scanner.py tests/
+  test_historical_guard_scope.py` — **90 passed** (41 pre-existing
+  scanner service/API + 35 new model-invariant + 14 historical guard,
+  all unchanged/green); full `pytest -q` — **2059 passed** (was 2024),
+  0 failed, against a real disposable PostgreSQL 16 container. Web
+  `pnpm lint`/`pnpm typecheck` clean, `pnpm test:run` — **264 passed**
+  (19 files, was 230), `pnpm build` succeeds, `pnpm test:e2e` — **21
+  passed** (unchanged, one scenario extended). No live Binance/Gemini
+  request anywhere in this task.
+- **Git:** one consolidated hardening commit directly on
+  `9c392fde73ad846fa9084e09ab5062069f4af9af`
+  (`fix: harden scanner response contract`), pushed to `origin/main`.
+  CI green on both `engine` and `web` jobs.
+- **Status:** A0-A5 unchanged (`DONE / ACCEPTED`). **A6 (Daily Market
+  Scanner / Watchlist) = `REVIEW_PENDING`** — implemented (D103) and now
+  externally-review-hardened (D104), **still not accepted**. A7 =
+  `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE /
+  ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

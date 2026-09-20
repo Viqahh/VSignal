@@ -29,10 +29,11 @@ D98 for the acceptance basis). **A5 (Analysis History / Journal) — DONE
 / ACCEPTED** (D99 implementation, D100/D101 external-review hardening,
 accepted D102 on that evidence — see D102 for the acceptance basis).
 **A6 (Daily Market Scanner / Watchlist) — implementation complete
-(D103), REVIEW_PENDING** — a deterministic, on-demand market-condition
-scanner over the fixed four-symbol canonical universe, deliberately
-excluding background scheduling, personalized watchlists, AI, risk/
-`ReferenceQuote`, and persistence (all A7/future scope) — no acceptance
+(D103), externally-review-hardened (D104), REVIEW_PENDING** — a
+deterministic, on-demand market-condition scanner over the fixed
+four-symbol canonical universe, deliberately excluding background
+scheduling, personalized watchlists, AI, risk/`ReferenceQuote`, and
+persistence (all A7/future scope) — no acceptance
 decision has been made.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
@@ -834,7 +835,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   production-hardening scope. See D99/D100/D101/D102 and
   `docs/A5_HISTORY_JOURNAL.md`.
 - **A6 (Daily Market Scanner / Watchlist, was Phase 14) —
-  implementation complete, REVIEW_PENDING (D103).** Unlocked by A5's
+  implementation complete (D103), externally-review-hardened (D104),
+  REVIEW_PENDING.** Unlocked by A5's
   full acceptance (D102). A deterministic **on-demand** scanner —
   deliberately not the historical Phase 14 scheduled candle-close
   concept: no cron/APScheduler/Celery/Redis/Kafka/background daemon/
@@ -866,11 +868,24 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   ID + `AbortController`, mirroring `useAnalysisWorkflow`), canonical
   (never ranked) card order, and the mandatory scanner disclosure. Does
   not modify A5's `HistoryArtifactType`/tables/capture format/session
-  cookie, and offers no "Simpan ke Riwayat" for scanner results. 2024
-  engine pytest passed (was 1983, +41), 230 web Vitest tests passed (19
-  files, was 184, +46), 21 Playwright scenarios (was 15, +6), all
-  offline — no live Binance/Gemini request anywhere in this task. See
-  D103 and `docs/A6_DAILY_SCANNER.md`.
+  cookie, and offers no "Simpan ke Riwayat" for scanner results.
+  **D104 external-review hardening:** `app/scanner/models.py`'s
+  `ScannerItem`/`DailyScannerResult` now mechanically enforce their full
+  semantic contract via Pydantic `@model_validator`s (exact symbol/
+  timeframe enums, AVAILABLE/UNAVAILABLE field-presence invariants,
+  condition/qualification consistency, exact universe/item order, exact
+  count consistency) rather than merely plausible primitive types;
+  `apps/web/lib/contracts/scanner.ts` mirrors every invariant via Zod
+  `.superRefine()`, so a semantically malformed upstream response is
+  rejected as a sanitized `502`, never forwarded. `ScannerMarketCard`
+  now also renders explicit "Breakout 20-bar"/"Breakdown 20-bar" facts
+  (`Terdeteksi`/`Tidak terdeteksi`) so a `false` state is visible rather
+  than silently absent. **2059 engine pytest passed** (was 1983
+  pre-A6, +41 D103, +35 D104), **264 web Vitest tests passed** (19
+  files, was 184 pre-A6, +46 D103, +34 D104), **21 Playwright
+  scenarios** (was 15 pre-A6, +6 D103), all offline — no live
+  Binance/Gemini request anywhere in either task. See D103/D104 and
+  `docs/A6_DAILY_SCANNER.md`.
 - A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,
   A7 must: define provider availability/latency SLOs; add monitoring/
   metrics; evaluate circuit-breaker behavior; evaluate provider/model

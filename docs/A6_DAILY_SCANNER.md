@@ -233,11 +233,71 @@ removed), plus scanner assertions folded into the existing whole-tree
 new Playwright scenarios in `tests/e2e/scanner.spec.ts`. No live
 Binance/Gemini request anywhere in A6.
 
-## Explicit non-claims
+## D104 external-review hardening: response-contract invariants + visible breakout/breakdown state
 
-A6 does not prove or implement: profitable signals, scanner predictive
-edge, probability/confidence, real-time streaming, automatic
-candle-close scheduling, push notifications, personalized watchlists,
-cross-device preferences, scanner persistence, production provider
-quotas, production latency SLOs, or production scheduler reliability.
-Those remain A7 or later production-hardening scope.
+A first external review found the accepted scanner response contract
+was validated for plausible primitive types but not for its full
+semantic invariants, and that breakout/breakdown state was only
+indirectly visible (a `true` value surfaced as a matched-condition tag;
+a `false` value simply disappeared, making "explicitly false"
+indistinguishable from "not displayed"). Both fixed in one consolidated
+hardening pass:
+
+1. **Response-contract semantic invariants (engine).**
+   `app/scanner/models.py`'s `ScannerItem`/`DailyScannerResult` now use
+   Pydantic v2 `@model_validator`s to mechanically reject: an
+   unsupported `symbol`/`timeframe` (now `Literal` types, not bare
+   `str`); an `AVAILABLE` item missing any analysis-derived fact or
+   carrying `unavailable_reason`; an `UNAVAILABLE` item carrying any
+   stale analysis-derived value, a non-empty `matched_conditions`,
+   `qualifies=True`, or non-empty `quality_notes`; a `matched_conditions`
+   value inconsistent with the frozen v0.1 condition mapping (in
+   deterministic order); a `qualifies` value inconsistent with
+   `matched_conditions`; a `universe`/item-symbol sequence that is not
+   exactly the canonical four symbols in canonical order; an item whose
+   `timeframe` disagrees with the result's own; and any
+   `total_markets`/`available_markets`/`unavailable_markets`/
+   `qualifying_markets` count inconsistent with `items`. Both models are
+   now `extra="forbid"`. This is scanner-owned hardening only — the
+   existing scanner builder in `app/scanner/engine.py`/
+   `app/api/scanner_service.py` already produced valid objects and was
+   not modified; no bad count is ever silently corrected, the object
+   simply fails to construct.
+2. **Response-contract semantic invariants (BFF).**
+   `apps/web/lib/contracts/scanner.ts`'s `scannerItemSchema`/
+   `dailyScannerResultSchema` now mirror the same invariants via Zod
+   `.superRefine()` — a semantically malformed (but structurally valid
+   JSON, HTTP 200) upstream scanner response is rejected by the BFF's
+   runtime contract and mapped to a sanitized `502
+   ENGINE_UPSTREAM_ERROR`, never forwarded to the browser. `symbol` is
+   now `scannerSymbolSchema` (a Zod enum of the four canonical symbols),
+   not bare `z.string()`.
+3. **Visible breakout/breakdown state.** `ScannerMarketCard.tsx` now
+   renders explicit "Breakout 20-bar" / "Breakdown 20-bar" facts for
+   every `AVAILABLE` card (`Terdeteksi` / `Tidak terdeteksi`), in
+   addition to the existing matched-condition tag under "Kondisi
+   Scanner" — so a `true` breakout appears both as a raw state fact and,
+   separately, as its matched-condition tag, while a `false` state is
+   now explicitly shown rather than silently absent. This is a factual
+   state display only — never "Strong Buy"/"Strong Sell"/bullish-
+   bearish/recommendation language, and no trade direction is inferred
+   from either value.
+
+Both fixes ship with tests verified to fail against the pre-hardening
+code: engine — `tests/scanner/test_model_invariants.py` (35 new tests,
+covering every listed invariant on both models, plus proof that a
+genuinely valid object of each shape still constructs); web —
+`tests/unit/scanner-contracts.test.ts` (+25), `tests/unit/
+bff-scanner.test.ts` (+5, proving semantic-corruption → sanitized 502),
+`tests/unit/scannerPage.test.tsx` (+4, proving both true/false states
+render, for a `NO_TRADE` market too, with no recommendation wording),
+and the existing Playwright Scenario 1 extended to assert the visible
+breakout state at browser level. All existing scanner service/API/
+domain tests continued to pass unchanged — the real scanner builder
+already produced contract-valid objects.
+
+No A3/A4/A5 executable contract was touched; no migration, research, or
+historical-guard change; no A7 capability (scheduler, personalized
+watchlist, persistence, auth, caching, rate limiting, monitoring,
+deployment) was introduced. **A6 remains REVIEW_PENDING** — this was a
+hardening pass, not an acceptance.

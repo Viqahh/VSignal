@@ -12,17 +12,30 @@ scanner answers market-condition questions, not trade-plan questions
 universe, and response contract — it is independent of, and never a
 substitute for, `feature_version`/`strategy_version`/`risk_version` or
 any predictive-model/probability version.
+
+D104: beyond plausible primitive types, both `ScannerItem` and
+`DailyScannerResult` mechanically enforce their full semantic contract
+(exact symbol/timeframe enums, AVAILABLE/UNAVAILABLE field-presence
+invariants, condition/qualification consistency, exact universe/order,
+and count consistency) via Pydantic v2 `@model_validator`s — an object
+that violates any of these invariants fails to construct at all, rather
+than being silently accepted with a merely-plausible shape. This is
+scanner-owned hardening only: the scanner builder in
+`app.scanner.engine`/`app.api.scanner_service` already produces valid
+objects; no scanner calculation was duplicated or altered to make these
+validators pass.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal, get_args
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from app.market_data.models import DecimalStr
-from app.market_data.symbols import SUPPORTED_SYMBOLS
+from app.market_data.symbols import SUPPORTED_SYMBOLS, TIMEFRAME_TO_BINANCE
 from app.signals.models import Direction
 
 #: A6's own contract version. Never a predictive-model or probability
@@ -49,6 +62,19 @@ for _symbol in CANONICAL_SCANNER_UNIVERSE:
         f"app.market_data.symbols.SUPPORTED_SYMBOLS"
     )
 del _symbol
+
+#: Type-level mirror of `CANONICAL_SCANNER_UNIVERSE` -- a scanner item's
+#: `symbol` field rejects any value outside this fixed set at
+#: construction time, never merely `str`. Kept in sync via the runtime
+#: assertion below (hardcoded, since `Literal` requires literal values,
+#: not a runtime-unpacked tuple).
+ScannerSymbol = Literal["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"]
+assert set(get_args(ScannerSymbol)) == set(CANONICAL_SCANNER_UNIVERSE)
+
+#: Type-level mirror of the accepted canonical timeframes
+#: (`app.market_data.symbols.TIMEFRAME_TO_BINANCE`).
+ScannerTimeframe = Literal["M15", "H1", "H4"]
+assert set(get_args(ScannerTimeframe)) == set(TIMEFRAME_TO_BINANCE)
 
 
 class ScannerItemStatus(StrEnum):
@@ -79,18 +105,72 @@ class ScannerUnavailableReason(StrEnum):
     SCANNER_ITEM_ERROR = "SCANNER_ITEM_ERROR"
 
 
+#: Fields that must be present (non-`None`) on an `AVAILABLE` item and
+#: absent (`None`) on an `UNAVAILABLE` one -- the authoritative
+#: market/technical facts an `UNAVAILABLE` item must never carry stale
+#: values for.
+_ANALYSIS_DERIVED_FIELDS: tuple[str, ...] = (
+    "market_data_as_of",
+    "market_data_provider",
+    "latest_closed_candle_open_time",
+    "latest_closed_candle_close_time",
+    "latest_closed_candle_close",
+    "technical_bias",
+    "technical_score",
+    "signal_strength",
+    "rsi14",
+    "adx14",
+    "breakout_high20",
+    "breakdown_low20",
+    "feature_version",
+    "strategy_version",
+)
+
+
+def _expected_conditions(
+    *, technical_bias: Direction | None, breakout_high20: bool | None, breakdown_low20: bool | None
+) -> tuple[ScannerCondition, ...]:
+    """The exact frozen v0.1 condition mapping, in deterministic order --
+    the single source of truth for both `ScannerItem`'s own validator and
+    `app.scanner.engine.evaluate_conditions()`. Duplicated here narrowly
+    (not imported) to keep this module free of a dependency on
+    `app.scanner.engine`; both must independently agree, which the
+    engine-level tests in `tests/scanner/test_engine.py` already prove
+    for real analysis objects."""
+    conditions: list[ScannerCondition] = []
+    if technical_bias == Direction.BUY:
+        conditions.append(ScannerCondition.TECHNICAL_BIAS_BUY)
+    elif technical_bias == Direction.SELL:
+        conditions.append(ScannerCondition.TECHNICAL_BIAS_SELL)
+    if breakout_high20 is True:
+        conditions.append(ScannerCondition.BREAKOUT_HIGH20)
+    if breakdown_low20 is True:
+        conditions.append(ScannerCondition.BREAKDOWN_LOW20)
+    return tuple(conditions)
+
+
 class ScannerItem(BaseModel):
     """One canonical market's scanner result. `matched_conditions`/
     `qualifies` carry no ranking/weighting/direction inference beyond the
     frozen v0.1 condition definitions; `qualifies` means only "at least
     one v0.1 condition matched," never "good trade" or "recommended."
     Deliberately has no `confidence`/`probability`/`reference_entry`/
-    `stop`/`target`/AI field."""
+    `stop`/`target`/AI field.
 
-    model_config = {"frozen": True}
+    D104: mechanically enforces that an `AVAILABLE` item carries every
+    analysis-derived fact and no `unavailable_reason`, that an
+    `UNAVAILABLE` item carries `unavailable_reason` and nothing else
+    (no stale analysis value, no matched condition, `qualifies=False`,
+    empty `quality_notes`), and that `matched_conditions`/`qualifies`
+    are exactly consistent with the frozen condition mapping. A
+    constructed object that violates any of these invariants raises
+    `pydantic.ValidationError` -- it can never merely have
+    plausible-looking fields."""
 
-    symbol: str
-    timeframe: str
+    model_config = {"frozen": True, "extra": "forbid"}
+
+    symbol: ScannerSymbol
+    timeframe: ScannerTimeframe
     status: ScannerItemStatus
 
     market_data_as_of: datetime | None = None
@@ -119,19 +199,66 @@ class ScannerItem(BaseModel):
 
     unavailable_reason: ScannerUnavailableReason | None = None
 
+    @model_validator(mode="after")
+    def _validate_invariants(self) -> ScannerItem:
+        if self.status == ScannerItemStatus.AVAILABLE:
+            if self.unavailable_reason is not None:
+                raise ValueError("an AVAILABLE scanner item must not carry unavailable_reason")
+            missing = [f for f in _ANALYSIS_DERIVED_FIELDS if getattr(self, f) is None]
+            if missing:
+                raise ValueError(
+                    f"an AVAILABLE scanner item is missing required field(s): {missing}"
+                )
+        else:  # UNAVAILABLE
+            if self.unavailable_reason is None:
+                raise ValueError("an UNAVAILABLE scanner item must carry unavailable_reason")
+            present = [f for f in _ANALYSIS_DERIVED_FIELDS if getattr(self, f) is not None]
+            if present:
+                raise ValueError(
+                    f"an UNAVAILABLE scanner item must not carry stale field(s): {present}"
+                )
+            if self.matched_conditions:
+                raise ValueError("an UNAVAILABLE scanner item must have empty matched_conditions")
+            if self.qualifies:
+                raise ValueError("an UNAVAILABLE scanner item must have qualifies=False")
+            if self.quality_notes:
+                raise ValueError("an UNAVAILABLE scanner item must have empty quality_notes")
+
+        expected = _expected_conditions(
+            technical_bias=self.technical_bias,
+            breakout_high20=self.breakout_high20,
+            breakdown_low20=self.breakdown_low20,
+        )
+        if self.matched_conditions != expected:
+            raise ValueError(
+                "matched_conditions is inconsistent with the frozen v0.1 condition mapping: "
+                f"expected {expected!r}, got {self.matched_conditions!r}"
+            )
+        if self.qualifies != (len(self.matched_conditions) > 0):
+            raise ValueError("qualifies is inconsistent with matched_conditions")
+        return self
+
 
 class DailyScannerResult(BaseModel):
     """One coherent scanner snapshot: every item was evaluated against
     the exact same `scan_reference_time`, and all summary counts are
     derived from this same `items` tuple -- never combined across two
-    separate scan generations."""
+    separate scan generations.
 
-    model_config = {"frozen": True}
+    D104: mechanically enforces the exact canonical universe/order,
+    exactly four items in exactly canonical symbol order, every item's
+    `timeframe` matching the result's own `timeframe`, and every summary
+    count (`total_markets`/`available_markets`/`unavailable_markets`/
+    `qualifying_markets`) being exactly consistent with `items` -- no bad
+    count is ever silently corrected; the object simply fails to
+    construct."""
 
-    contract_version: str = SCANNER_VERSION
-    scanner_version: str = SCANNER_VERSION
+    model_config = {"frozen": True, "extra": "forbid"}
 
-    timeframe: str
+    contract_version: Literal["daily-scanner-v0.1"] = SCANNER_VERSION
+    scanner_version: Literal["daily-scanner-v0.1"] = SCANNER_VERSION
+
+    timeframe: ScannerTimeframe
     scan_reference_time: datetime
 
     universe: tuple[str, ...]
@@ -142,3 +269,56 @@ class DailyScannerResult(BaseModel):
     qualifying_markets: int
 
     items: tuple[ScannerItem, ...]
+
+    @model_validator(mode="after")
+    def _validate_invariants(self) -> DailyScannerResult:
+        if self.universe != CANONICAL_SCANNER_UNIVERSE:
+            raise ValueError(
+                f"universe must equal the exact canonical scanner universe in order: "
+                f"expected {CANONICAL_SCANNER_UNIVERSE!r}, got {self.universe!r}"
+            )
+        if len(self.items) != 4:
+            raise ValueError(f"items must contain exactly four entries, got {len(self.items)}")
+        item_symbols = tuple(item.symbol for item in self.items)
+        if item_symbols != CANONICAL_SCANNER_UNIVERSE:
+            raise ValueError(
+                "items must be exactly the canonical universe, in canonical order: "
+                f"expected {CANONICAL_SCANNER_UNIVERSE!r}, got {item_symbols!r}"
+            )
+        mismatched_timeframe = [
+            item.symbol for item in self.items if item.timeframe != self.timeframe
+        ]
+        if mismatched_timeframe:
+            raise ValueError(
+                f"every item.timeframe must equal the result timeframe {self.timeframe!r}; "
+                f"mismatched: {mismatched_timeframe}"
+            )
+        if self.total_markets != 4:
+            raise ValueError(f"total_markets must equal 4, got {self.total_markets}")
+
+        available = sum(1 for item in self.items if item.status == ScannerItemStatus.AVAILABLE)
+        unavailable = len(self.items) - available
+        if self.available_markets != available:
+            raise ValueError(
+                f"available_markets ({self.available_markets}) is inconsistent with items "
+                f"(expected {available})"
+            )
+        if self.unavailable_markets != unavailable:
+            raise ValueError(
+                f"unavailable_markets ({self.unavailable_markets}) is inconsistent with items "
+                f"(expected {unavailable})"
+            )
+        if self.available_markets + self.unavailable_markets != 4:
+            raise ValueError("available_markets + unavailable_markets must equal 4")
+
+        qualifying = sum(
+            1
+            for item in self.items
+            if item.status == ScannerItemStatus.AVAILABLE and item.qualifies
+        )
+        if self.qualifying_markets != qualifying:
+            raise ValueError(
+                f"qualifying_markets ({self.qualifying_markets}) is inconsistent with items "
+                f"(expected {qualifying})"
+            )
+        return self
