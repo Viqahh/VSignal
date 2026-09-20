@@ -3,8 +3,11 @@
 Starting reviewed HEAD: `bbd89aeefde615b1d329fcaf6b2163cf44a5ee9e` (A3B1
 externally accepted, D88). Implementation: D89
 (`0a3aedeeab51d5e913a12b40f7e35a5ae8885db8`). External-review hardening:
-D90, see "External-review hardening (D90)" below. **Status:
-REVIEW_PENDING — not yet accepted.**
+D90, see "External-review hardening (D90)" below
+(`6076a06aabab7563d21ffebdb0183bc0216a323f`, docs-placeholder cleanup
+`252b80779f0fc6ba1fcd7f1be45cd7a45e829e41`). Acceptance closeout: D91,
+see "Acceptance closeout (D91)" below. **Status: DONE / ACCEPTED
+(D91).**
 
 ## Scope discipline
 - [x] Executable changes limited to a new `services/engine/app/
@@ -264,9 +267,54 @@ REVIEW_PENDING — not yet accepted.**
       `bbd89aeefde615b1d329fcaf6b2163cf44a5ee9e`
       (`0a3aedeeab51d5e913a12b40f7e35a5ae8885db8`, D89).
 - [x] External-review hardening: one further commit directly on top of
-      `0a3aedeeab51d5e913a12b40f7e35a5ae8885db8` (D90).
+      `0a3aedeeab51d5e913a12b40f7e35a5ae8885db8`
+      (`6076a06aabab7563d21ffebdb0183bc0216a323f`, D90), followed by one
+      docs-only placeholder-cleanup commit
+      (`252b80779f0fc6ba1fcd7f1be45cd7a45e829e41`).
+- [x] Acceptance closeout (D91): docs/status-only commit directly on top
+      of `252b80779f0fc6ba1fcd7f1be45cd7a45e829e41` — no executable
+      production, test, or research code changed.
 - [x] Pushed to `origin/main`, no amend, no force push.
-- [x] CI verified — see `docs/DECISIONS.md` D89/D90 for the run
+- [x] CI verified — see `docs/DECISIONS.md` D89/D90/D91 for the run
       URLs/results.
-- [x] `A3B2` marked `REVIEW_PENDING` — **not** accepted by this task.
-      A3B3 has not started.
+- [x] `A3B2` marked `DONE / ACCEPTED` (D91). A3B3 is `UNLOCKED / NEXT`.
+
+## Acceptance closeout (D91)
+- [x] External review accepted A3B2 after the D89 implementation, the
+      D90 hardening (symbol-integrity boundary, sanitized provider
+      errors), and one controlled live-provider smoke run at the
+      unchanged final HEAD `252b80779f0fc6ba1fcd7f1be45cd7a45e829e41`.
+- [x] Live smoke: exactly one real `GET /api/v3/trades?symbol=BTCUSDT
+      &limit=1` request through the actual `BinanceReferenceQuoteProvider`/
+      `settings.binance_base_url`, run from a diagnostic script outside
+      the repository (never committed). Result: `LIVE_QUOTE_SMOKE =
+      PASS`, `REQUEST_COUNT = 1`, `OBSERVATION_SYMBOL = BTCUSDT`,
+      `SOURCE = BINANCE_SPOT_LAST_TRADE`, a finite positive `PRICE`, an
+      exact-UTC `AS_OF`, `AGE_SECONDS ≈ 0.86`, `REFERENCE_QUOTE_BUILT =
+      True`.
+- [x] The already-fetched observation was validated by wrapping it in a
+      local in-memory stub provider and calling the unmodified
+      `ReferenceQuoteService.fetch_reference_quote()` against it —
+      proven to cause no second network request.
+- [x] No retry, no Binance klines request, no Gemini request, no API
+      key, and no repository modification occurred during the smoke.
+- [x] `git status --short` empty and `git rev-parse HEAD` unchanged
+      (`252b80779f0fc6ba1fcd7f1be45cd7a45e829e41`) immediately after the
+      smoke.
+- [x] This closeout itself is docs/status only — no executable
+      production, test, or research code was changed to reach it,
+      verified via empty `git diff` against
+      `252b80779f0fc6ba1fcd7f1be45cd7a45e829e41` on every executable/
+      test/research path.
+- [x] Every item in this checklist holds as of the accepted state,
+      including the D90 external-review hardening section above.
+- [x] `A3B2` is now marked `DONE / ACCEPTED` (D91); `A3B3` is
+      `UNLOCKED / NEXT`.
+- [x] This acceptance does **not** prove AI Explanation HTTP
+      orchestration, chart-upload HTTP security, Gemini production
+      availability, auth/session, multi-user isolation, persistence/
+      history, rate limiting, production HTTPS/deployment, or load/
+      concurrency readiness — those remain A3B3/A4-A7 responsibilities.
+- [x] D89/D90 historical evidence was not rewritten by this closeout —
+      only forward-looking status pointers and the live-smoke acceptance
+      evidence were added.

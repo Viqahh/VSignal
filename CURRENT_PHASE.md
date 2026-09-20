@@ -9,9 +9,10 @@ acceptance basis) and **A3B — public FastAPI boundary + AI/chart-review
 HTTP orchestration** (`ACTIVE`, split into **A3B1** — deterministic
 analysis HTTP boundary, **DONE / ACCEPTED**, see D88 for the acceptance
 basis — **A3B2** — concrete authoritative `ReferenceQuote` integration,
-implementation complete, **REVIEW_PENDING** (see D89, hardened per D90)
+**DONE / ACCEPTED** (D89 implementation, D90 external-review hardening,
+accepted D91 on that evidence plus one controlled live-provider smoke)
 — and **A3B3** —
-AI Explanation + Chart Review HTTP orchestration, `LOCKED / NEXT`).
+AI Explanation + Chart Review HTTP orchestration, `UNLOCKED / NEXT`).
 **A0 — Decision-Support Product
 Specification (`decision-support-v0.1`) is DONE / ACCEPTED**, **A1 —
 Structured AI Explanation (A1A + A1B) is DONE / ACCEPTED** (see D75 for
@@ -20,7 +21,7 @@ ACCEPTED** (see D79 for the A2A acceptance basis and D82 for the A2B/A2
 acceptance basis — real-image Gemini Vision evidence). **A2 is DONE /
 ACCEPTED. A2A is DONE / ACCEPTED. A2B is DONE / ACCEPTED. A3 is ACTIVE.
 A3A is DONE / ACCEPTED. A3B is ACTIVE. A3B1 is DONE / ACCEPTED. A3B2 is
-REVIEW_PENDING. A3B3 is LOCKED / NEXT.**
+DONE / ACCEPTED. A3B3 is UNLOCKED / NEXT.**
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -75,8 +76,8 @@ Product-track protocol / evidence: `docs/PRODUCT_DECISION_SUPPORT_SPEC.md`,
 `services/engine/app/analysis/` (A3A, `DONE / ACCEPTED`) +
 `services/engine/app/api/analysis*.py` (A3B1, `DONE / ACCEPTED`);
 `docs/A3B2_REFERENCE_QUOTE.md` +
-`services/engine/app/reference_quotes/` (A3B2, implementation complete,
-`REVIEW_PENDING`); decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
+`services/engine/app/reference_quotes/` (A3B2, `DONE / ACCEPTED`,
+D91); decision basis: `docs/RESEARCH_DECISION_CHECKPOINT.md`.
 
 Protocol / evidence: `services/engine/research/ml_model/` +
 `docs/ML_MODEL_DEVELOPMENT_RESULTS.md` (Phase 12A, accepted);
@@ -545,8 +546,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       readiness** — those remain A3B2/A3B3/A4-A7 responsibilities. See
       D86/D87/D88 and `docs/A3_DECISION_SUPPORT_API.md`.
     - **A3B2 — Concrete Authoritative `ReferenceQuote` Integration —
-      implementation complete, REVIEW_PENDING.** Unlocked by A3B1's
-      full acceptance (D88); not yet accepted. New sibling package
+      DONE / ACCEPTED (D91).** Unlocked by A3B1's full acceptance
+      (D88). New sibling package
       `services/engine/app/reference_quotes/` (`app/market_data/`,
       including `app/api/market_data.py`, untouched) fetches Binance
       Spot's public `GET /api/v3/trades?symbol=<canonical>&limit=1` (no
@@ -605,9 +606,26 @@ Protocol / evidence: `services/engine/research/ml_model/` +
       HTTP `200` with `risk_scenario.status =
       UNAVAILABLE_NO_REFERENCE_ENTRY`, never `MISALIGNED_ANALYSIS_INPUT`
       or `500`). No executable change to `app/api/analysis.py`/
-      `analysis_service.py` was needed. A3B2 remains `REVIEW_PENDING`.
+      `analysis_service.py` was needed. **Accepted (D91)** after the D89
+      implementation and D90 external-review hardening, plus one
+      controlled live-provider smoke run at the unchanged final HEAD
+      (`252b80779f0fc6ba1fcd7f1be45cd7a45e829e41`): a single real
+      `GET /api/v3/trades?symbol=BTCUSDT&limit=1` request through the
+      actual `BinanceReferenceQuoteProvider`/`settings.binance_base_url`
+      returned `LIVE_QUOTE_SMOKE = PASS` — a real executed-trade
+      observation (`OBSERVATION_SYMBOL = BTCUSDT`, `SOURCE =
+      BINANCE_SPOT_LAST_TRADE`, a finite positive `PRICE`, an exact-UTC
+      `AS_OF`, `AGE_SECONDS ≈ 0.86`) that the unmodified
+      `ReferenceQuoteService` (fed the already-fetched observation
+      through a local in-memory stub, causing no second request) built
+      into a valid `ReferenceQuote`, confirming the concrete adapter and
+      service contract hold against a genuine Binance Spot response,
+      not only mocked ones. No retry, no Binance klines/Gemini request,
+      no repository modification occurred during that smoke; it was not
+      repeated for this closeout. See D91.
     - **A3B3 — AI Explanation + Chart Review HTTP Orchestration —
-      LOCKED / NEXT.** Not yet started. Unlocked once A3B2 is accepted.
+      UNLOCKED / NEXT.** Not yet started. Unlocked by A3B2's full
+      acceptance (D91).
 - A4 (Product Frontend, was Phase 15) — **LOCKED / FUTURE**.
 - A5 (History / Journal) — **LOCKED / FUTURE**.
 - A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.

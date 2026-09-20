@@ -4757,3 +4757,156 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-20
+
+### D91 — A3B2 acceptance closeout: Concrete Authoritative ReferenceQuote Integration accepted; A3B3 unlocked
+
+- **Decision:** external review accepts A3B2 after the D89 implementation
+  (`0a3aedeeab51d5e913a12b40f7e35a5ae8885db8`), the D90 external-review
+  hardening (`6076a06aabab7563d21ffebdb0183bc0216a323f`, symbol-integrity
+  boundary + provider-error sanitization) and its docs-placeholder
+  cleanup (`252b80779f0fc6ba1fcd7f1be45cd7a45e829e41`), and one
+  controlled live-provider smoke run at that unchanged final HEAD. This
+  closeout is docs/status only — no executable production, test, or
+  research code was changed to reach it.
+- **Accepted contract:** A3B2 gives the existing `GET /api/v1/analysis/
+  {symbol}?timeframe=...` a concrete, server-owned, authoritative
+  `ReferenceQuote` source. The client still supplies only `symbol`/
+  `timeframe` and cannot author current/reference price, quote
+  timestamp/source, risk entry, stop, targets, Technical Bias,
+  indicators, signal strength, or authoritative version values.
+- **Accepted authoritative source:** Binance Spot `GET /api/v3/trades?
+  symbol=<canonical>&limit=1`, no API key, stable source identity
+  `BINANCE_SPOT_LAST_TRADE`. `ReferenceQuote.price` is the latest
+  returned executed-trade price; `ReferenceQuote.as_of` is Binance's own
+  trade-event timestamp — a market reference price, never a guaranteed
+  fill, bid, ask, prediction, or personalized advice. The frozen legacy
+  `app/market_data/` was not modified anywhere across D89/D90/D91.
+- **Accepted freshness contract:** `REFERENCE_QUOTE_MAX_AGE_SECONDS =
+  30`, `REFERENCE_QUOTE_MAX_FUTURE_SKEW_SECONDS = 5`, both boundaries
+  inclusive (exactly 30s old accepted, older rejected; exactly 5s future
+  accepted, further rejected); Binance's own trade timestamp is
+  preserved, never replaced by local receipt time.
+- **Accepted symbol-integrity hardening (D90):** `ReferenceQuoteService`
+  canonicalizes/validates the requested symbol before any provider
+  call, an unsupported symbol causes zero provider calls, the provider
+  is called with the canonical symbol, `observation.symbol` must equal
+  that canonical symbol exactly, and a mismatch degrades to `None` — a
+  wrong-symbol provider result can no longer reach A3A and become
+  `MISALIGNED_ANALYSIS_INPUT` at the HTTP boundary. The accepted A3A
+  symbol-alignment check remains unchanged as defense-in-depth.
+- **Accepted provider-error sanitization hardening (D90):** malformed
+  provider price/time fields are never interpolated into
+  `ReferenceQuoteError` messages; no raw response body, raw malformed
+  field value, `repr()` of provider content, arbitrary provider
+  exception detail, traceback, or secret is exposed by the concrete
+  provider's stable errors. Dedicated secret-marker tests cover
+  provider-controlled price/time data.
+- **Accepted graceful-degradation contract:** for an unavailable
+  provider, rate limit, malformed response, stale quote, excessive
+  future skew, wrong-symbol observation, or any other unexpected
+  provider failure, analysis continues with `reference_quote=None` if
+  candle analysis itself is valid — HTTP `200`, Technical Analysis
+  available, `risk_scenario.status = UNAVAILABLE_NO_REFERENCE_ENTRY`,
+  `reference_entry`/`entry_source`/`entry_as_of`/`decision` all `null`.
+  No fallback to `candle.close`, an incomplete/next candle, a
+  user-submitted price, or an AI-generated price.
+- **Accepted available-risk path:** a fresh, valid Binance last-trade
+  quote drives `build_analysis_snapshot(candles, reference_quote=
+  <trusted quote>)`, yielding `risk_scenario.status = AVAILABLE`,
+  `analysis_price` (latest closed candle close) and `reference_entry`
+  (Binance last-trade price) kept explicitly separate, `entry_source =
+  BINANCE_SPOT_LAST_TRADE`, `entry_as_of` the Binance trade-event time.
+  A `NO_TRADE` `risk-v0.1` decision does not change `risk_scenario.status`
+  from `AVAILABLE`, since a valid reference quote existed and risk
+  evaluation ran.
+- **Controlled live-provider evidence:** external review authorized
+  exactly one live Binance request after all offline code/CI review
+  passed, run at the unchanged HEAD
+  `252b80779f0fc6ba1fcd7f1be45cd7a45e829e41` via a diagnostic script
+  outside the repository (never committed) that: (1) recorded
+  `reference_time = datetime.now(tz=UTC)` immediately before the one
+  request; (2) constructed the real `BinanceReferenceQuoteProvider(
+  settings.binance_base_url)`; (3) called `fetch_latest("BTCUSDT")`
+  exactly once; (4) closed the provider in a `finally` block; (5) wrapped
+  the already-fetched observation in a local in-memory stub provider and
+  called the unmodified `ReferenceQuoteService.fetch_reference_quote()`
+  against it, causing no second network request. Result:
+  `LIVE_QUOTE_SMOKE = PASS`, `REQUEST_COUNT = 1`, `REQUEST_SYMBOL =
+  BTCUSDT`, `OBSERVATION_SYMBOL = BTCUSDT`, `SOURCE =
+  BINANCE_SPOT_LAST_TRADE`, `PRICE = 80380.01000000`, `AS_OF =
+  2026-09-20T07:51:50.045000+00:00`, `REFERENCE_TIME =
+  2026-09-20T07:51:50.904840+00:00`, `AGE_SECONDS ≈ 0.85984`,
+  `REFERENCE_QUOTE_BUILT = True`. No error occurred; the one real
+  observation satisfied the exact requested symbol, a finite positive
+  Decimal price, the accepted source identity, an exact-UTC exchange
+  timestamp, the 30-second freshness contract, and canonical
+  `ReferenceQuote` construction. No retry, no Binance klines request, no
+  Gemini request, no API key, and no repository modification occurred.
+  `git status --short` was empty and `git rev-parse HEAD` remained
+  `252b80779f0fc6ba1fcd7f1be45cd7a45e829e41` immediately after the
+  smoke. This live request is not repeated by this closeout and must
+  not be treated as ongoing/automatic live testing.
+- **Test/CI evidence (unchanged since D90, not re-run for this
+  docs-only closeout):** `tests/reference_quotes/` 68 passed;
+  `tests/api/` 49 passed; full local suite 1718 passed, 89 skipped;
+  ruff clean. Final CI run
+  [35497028217](https://github.com/Viqahh/VSignal/actions/runs/35497028217)
+  at head SHA `252b80779f0fc6ba1fcd7f1be45cd7a45e829e41` — `engine` and
+  `web` jobs both `success`; actual CI pytest count 1807 passed, 0
+  failed, 33 warnings.
+- **Test/CI evidence (docs-only closeout itself, verified before this
+  entry's own push):** no executable/test/research file was changed by
+  this closeout task; scope verified via empty `git diff` against
+  `252b80779f0fc6ba1fcd7f1be45cd7a45e829e41` on every executable/test/
+  research path.
+- **What this acceptance proves:** the analysis endpoint has a real,
+  server-owned `ReferenceQuote` source; Binance last-trade price/time
+  are parsed into trusted typed data; freshness and future-clock-skew
+  are mechanically enforced; the client cannot author the risk reference
+  price; provider symbol mismatch is mechanically contained; quote
+  failures do not destroy deterministic Technical Analysis;
+  `candle.close` is never silently promoted to `reference_entry`; Risk
+  Scenario becomes `AVAILABLE` only with a valid trusted quote; provider
+  errors are sanitized; concrete provider transport/parser tests are
+  fully offline; full repository CI is green; one controlled real
+  Binance provider request succeeded end-to-end through the provider +
+  `ReferenceQuoteService` contract.
+- **What this acceptance does NOT prove:** AI Explanation HTTP
+  orchestration; chart-image upload HTTP orchestration; Gemini
+  production availability; auth/session; tenant isolation; persistent
+  history; scanner/watchlist; frontend; production HTTPS; rate limiting;
+  circuit-breaker/retry strategy; load/concurrency readiness. Those
+  remain A3B3/A4-A7 responsibilities.
+- **Scope:** docs/status only —
+  `CURRENT_PHASE.md`/`README.md`/`docs/A3B2_REFERENCE_QUOTE.md`/
+  `docs/A3_DECISION_SUPPORT_API.md`/`docs/ROADMAP.md`/`docs/DECISIONS.md`
+  (this entry)/`reviews/OPTION_A_A3B2_REVIEW_CHECKLIST.md`. No
+  executable production code, test, or research code changed; no
+  additional live Binance/Gemini request made during this closeout
+  itself; no research result, baseline SHA, frontend, DB schema, auth,
+  or persistence behavior modified. The D89/D90 historical implementation
+  evidence above is preserved, not rewritten, by this entry.
+- **Reason:** the D90 hardening pass left exactly the deferred
+  acceptance requirement outstanding — external confirmation, including
+  against one genuine live Binance Spot response, that the concrete
+  adapter, the freshness contract, the symbol-integrity boundary, the
+  sanitized error contract, and the graceful-degradation guarantee all
+  hold as specified. That review, plus the authorized live smoke, is now
+  complete. Per the A1A -> A1B (D75), A2A (D79), A2B (D82), A3A (D85),
+  and A3B1 (D88) acceptance patterns, acceptance is recorded honestly on
+  what this evidence actually supports — a working, trust-boundary-
+  correct, provider-integrity-hardened authoritative reference-quote
+  integration confirmed against one real Binance observation — not on
+  claims about production Binance reliability, AI orchestration, or
+  production readiness that this evidence does not establish and that
+  belong to A3B3/A4-A7.
+- **Status:** A0 = `DONE / ACCEPTED`. A1 = `DONE / ACCEPTED` (A1A + A1B).
+  A2 = `DONE / ACCEPTED` (A2A + A2B). A3A = `DONE / ACCEPTED`. **A3 =
+  `ACTIVE`. A3B = `ACTIVE`. A3B1 = `DONE / ACCEPTED`. A3B2 = `DONE /
+  ACCEPTED`. A3B3 = `UNLOCKED / NEXT`.** A4 = `LOCKED / FUTURE`. A5 =
+  `LOCKED / FUTURE`. A6 = `LOCKED / FUTURE`. A7 = `LOCKED / FUTURE`.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-20

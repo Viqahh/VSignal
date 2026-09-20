@@ -1,9 +1,10 @@
 # A3B2 — Concrete Authoritative ReferenceQuote Integration
 
-Status: **implementation complete, REVIEW_PENDING** (not yet accepted).
-See `docs/DECISIONS.md` D89 (initial implementation) and D90
-(external-review symbol-integrity and sanitization hardening), and
-`reviews/OPTION_A_A3B2_REVIEW_CHECKLIST.md`.
+Status: **DONE / ACCEPTED (D91).** See `docs/DECISIONS.md` D89 (initial
+implementation), D90 (external-review symbol-integrity and
+sanitization hardening), and D91 (acceptance closeout, including one
+controlled live-provider smoke), and
+`reviews/OPTION_A_A3B2_REVIEW_CHECKLIST.md` for the accepted checklist.
 
 ## Purpose
 
@@ -255,14 +256,36 @@ this task.
   UNAVAILABLE_NO_REFERENCE_ENTRY` — never `MISALIGNED_ANALYSIS_INPUT` or
   a generic `500`.
 
+## Acceptance (D91)
+
+External review accepted A3B2 after the D89 implementation, the D90
+symbol-integrity/sanitization hardening, and one controlled
+live-provider smoke authorized specifically for acceptance validation —
+run at the unchanged final HEAD
+(`252b80779f0fc6ba1fcd7f1be45cd7a45e829e41`), never repeated. Exactly
+one real `GET /api/v3/trades?symbol=BTCUSDT&limit=1` request through the
+actual `BinanceReferenceQuoteProvider`/`settings.binance_base_url`
+returned `LIVE_QUOTE_SMOKE = PASS`: a real executed-trade observation
+(`OBSERVATION_SYMBOL = BTCUSDT`, `SOURCE = BINANCE_SPOT_LAST_TRADE`, a
+finite positive `PRICE`, an exact-UTC `AS_OF`, `AGE_SECONDS ≈ 0.86`)
+that the unmodified `ReferenceQuoteService` — fed the already-fetched
+observation through a local in-memory stub provider, so no second
+network request occurred — built into a valid `ReferenceQuote`
+(`REFERENCE_QUOTE_BUILT = True`). This confirms the concrete adapter and
+service contract hold against a genuine Binance Spot response, not only
+mocked ones. No retry, no Binance klines/Gemini request, and no
+repository modification occurred during that smoke.
+
 ## Scope discipline
 
 No modification to `app/market_data/` (including `app/api/market_data.py`),
 `app/analysis/`, `app/features/`, `app/signals/`, `app/risk/`,
 `app/explanations/`, `app/chart_review/`, `app/persistence/`,
 `app/backtest/`, `services/engine/research/`, or `apps/web/`. No auth, no
-persistence, no history, no frontend, no deployment change. No live
-Binance/Gemini request made during implementation or testing. A3B2 is
-**REVIEW_PENDING** — not marked accepted by this task. A3B3 (AI
-Explanation + Chart Review HTTP orchestration) remains `LOCKED / NEXT`
-and has not been started.
+persistence, no history, no frontend, no deployment change. No Gemini
+request anywhere in this slice; the committed offline test suite makes
+no live Binance request, and the single controlled live smoke recorded
+above under "Acceptance (D91)" is the only live Binance request made in
+the course of A3B2's implementation, hardening, and acceptance. **A3B2
+is `DONE / ACCEPTED` (D91).** A3B3 (AI Explanation + Chart Review HTTP
+orchestration) is now `UNLOCKED / NEXT`.
