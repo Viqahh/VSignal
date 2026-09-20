@@ -25,9 +25,11 @@ ACCEPTED. A3A is DONE / ACCEPTED. A3B is DONE / ACCEPTED. A3B1 is
 DONE / ACCEPTED. A3B2 is DONE / ACCEPTED. A3B3 is DONE / ACCEPTED. A4 —
 Full Product Frontend — is DONE / ACCEPTED** (D95 implementation, D96
 and D97 external-review hardening, accepted D98 on that evidence — see
-D98 for the acceptance basis). **A5 (Analysis History / Journal) —
-implementation complete (D99), externally-review-hardened twice (D100,
-D101), REVIEW_PENDING — no acceptance decision has been made.**
+D98 for the acceptance basis). **A5 (Analysis History / Journal) — DONE
+/ ACCEPTED** (D99 implementation, D100/D101 external-review hardening,
+accepted D102 on that evidence — see D102 for the acceptance basis).
+**A6 (Daily Scanner / Watchlist) is UNLOCKED / NEXT** — not yet
+implemented.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -768,9 +770,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   offline. See D97 and `docs/A4_PRODUCT_FRONTEND.md`. **External review
   accepted A4 on the D95+D96+D97 evidence — see D98 for the full
   acceptance basis, exact final CI run, and A5 unlock.**
-- **A5 — Analysis History / Journal — implementation complete,
-  REVIEW_PENDING (D99).** A new sibling engine package
-  (`services/engine/app/history/`) and migration
+- **A5 — Analysis History / Journal — DONE / ACCEPTED (D102).** A new
+  sibling engine package (`services/engine/app/history/`) and migration
   (`0003_a5_history_journal`) — never reusing or extending the frozen
   Phase 6 `signals`/`signal_events`/`generation_runs` schema, which
   cannot represent NO_TRADE, risk-unavailable snapshots, AI Explanation,
@@ -795,12 +796,41 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   new migration doesn't trip them, with all six baseline SHAs unchanged.
   `/history` (list, filters, keyset pagination) and `/history/[id]`
   (detail) render only the persisted artifact, proven to make zero
-  calls to live Analysis/Explanation/Chart Review endpoints. 1962
-  engine pytest passed (was 1864), 156 web Vitest tests (was 105), 15
-  Playwright scenarios (was 10), all offline — no live Binance/Gemini
-  request anywhere in this task. See D99 and
+  calls to live Analysis/Explanation/Chart Review endpoints. See D99 and
+  `docs/A5_HISTORY_JOURNAL.md` for the full implementation.
+  **D100 external-review hardening:** distinguished server
+  signing-configuration unavailability (`503 HISTORY_UNAVAILABLE`) from
+  client capture-token errors (`400 INVALID_HISTORY_CAPTURE`); fixed
+  idempotency-key churn on note-save retry; fixed stale filter-state
+  leakage in the History list; hardened the capture-token/cursor
+  base64url decoders to strict canonical form; added BFF-side
+  `Idempotency-Key` UUID syntax validation; made the anonymous session
+  cookie self-heal (rotate, never repair) on a malformed value.
+  **D101 external-review hardening:** offloaded the async History
+  save/note routes' synchronous PostgreSQL transactions through
+  `starlette.concurrency.run_in_threadpool` so a slow save can never
+  block the FastAPI event loop; added same-origin BFF validation of the
+  History path `id` as a canonical UUID before any upstream engine
+  fetch. **Accepted (D102)** on the D99+D100+D101 evidence: 1983 engine
+  pytest passed (was 1864 pre-A5), 184 web Vitest tests (was 105
+  pre-A5), 15 Playwright scenarios (was 10 pre-A5), all offline — no
+  live Binance/Gemini request in any A5 task. **This acceptance proves**
+  exact historical artifact capture, engine-produced-artifact trust via
+  HMAC capture token, browser-scoped anonymous isolation, append-only
+  history/notes, idempotent save/retry, optimistic note concurrency,
+  cursor pagination, no historical market/AI recomputation, no raw
+  screenshot storage, bounded History requests, a same-origin History
+  BFF, synchronous DB work that no longer blocks the event loop, and
+  protected historical research baselines. **This acceptance does not
+  prove** real login/register, user accounts, authenticated identity,
+  tenant authorization, cross-device sync, anonymous-to-account
+  migration, session revocation, retention/legal deletion policy,
+  production rate limiting, production deployment/HTTPS, or production
+  load/concurrency capacity — those remain A7 or later
+  production-hardening scope. See D99/D100/D101/D102 and
   `docs/A5_HISTORY_JOURNAL.md`.
-- A6 (Daily Scanner, was Phase 14) — **LOCKED / FUTURE**.
+- **A6 (Daily Scanner / Watchlist, was Phase 14) — UNLOCKED / NEXT.**
+  Unlocked by A5's full acceptance (D102). Not yet implemented.
 - A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,
   A7 must: define provider availability/latency SLOs; add monitoring/
   metrics; evaluate circuit-breaker behavior; evaluate provider/model

@@ -6322,3 +6322,203 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+### D102 — A5 Analysis History / Journal accepted; A6 unlocked
+
+- **Decision:** the final external review of A5's implementation
+  history has completed with result **PASS** — no remaining P0/P1/P2 A5
+  acceptance blocker was found after D101. **A5 (Analysis History /
+  Journal) is now `DONE / ACCEPTED`.** This is a docs/status-only
+  closeout: no executable, test, migration, or research code changed in
+  this task — zero diff under `apps/web/app/`, `apps/web/components/`,
+  `apps/web/lib/`, `apps/web/tests/`, `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/research/`, and
+  `services/engine/alembic/`, verified before commit.
+- **Acceptance basis (three-round history, none rewritten):**
+  - **D99 implementation** — `d73d9c1d4f385c2db00ee6e36c625a7f3096e907`
+    (`feat: add auditable analysis history and journal`): the full A5
+    implementation — engine-signed History Capture Tokens, anonymous
+    browser-scoped isolation, append-only `history_entries`/
+    `history_note_revisions`, idempotent save, optimistic-concurrency
+    journal notes, keyset pagination, and the History BFF/UI over
+    `apps/web/`.
+  - **D100 external-review hardening** —
+    `734095ff35aeb9f2db88ec637a5b316e185e9c1c`
+    (`fix: harden history retry and validation boundaries`): seven
+    findings closed — the signing-unavailable/capture-error 503-vs-400
+    distinction; note-save idempotency-key retry reuse instead of a
+    fresh key on every attempt; synchronous `items`/`nextCursor`/
+    `loadingMore` reset on filter change; a shared strict/canonical
+    base64url decoder for both the capture-token MAC and the list
+    cursor; exact-UTC cursor timestamp enforcement; BFF-side
+    `Idempotency-Key` UUID syntax validation before any upstream fetch;
+    and session-cookie rotation (never repair) on a malformed value.
+  - **D101 final hardening** —
+    `83e3df4c60504799e164aef3155633195a332af5`
+    (`fix: harden history http concurrency boundary`): the two
+    remaining gaps — `service.save_artifact`/`service.save_note`
+    offloaded off the FastAPI event loop via
+    `starlette.concurrency.run_in_threadpool` (proven with a
+    deterministic `threading.Event`-based concurrency test, not a
+    sleep-based one), and the BFF's History path `id` validated as a
+    canonical UUID before any upstream engine fetch (`404
+    HISTORY_NOT_FOUND`, zero engine calls, for a malformed id).
+  - **Exact accepted implementation head:**
+    `83e3df4c60504799e164aef3155633195a332af5`.
+  - **External review result:** PASS.
+- **Accepted product capability:** users can manually save an Analysis
+  snapshot, the exact Analysis+AI Explanation paired artifact, or a
+  Chart Review result; browse, filter, and cursor-paginate History; open
+  historical detail (which replays the persisted artifact verbatim); and
+  add/edit journal notes via append-only revisions. Historical detail
+  never recomputes Binance candles, `ReferenceQuote`, Technical Bias,
+  risk, Gemini Explanation, or Gemini Chart Review.
+- **Accepted history fidelity model:** historical records preserve the
+  exact accepted public artifact (`ANALYSIS`/`EXPLANATION`/
+  `CHART_REVIEW`) produced at save time. A new analysis creates a new
+  record; existing historical artifacts are never retroactively
+  rewritten when `feature_version`/`strategy_version`/`risk_version`/AI
+  provider-model-prompt-schema/reconciliation logic changes. Storage
+  remains canonical JSON text + payload digest.
+- **Accepted capture-token trust boundary:** a browser cannot fabricate
+  arbitrary authoritative Analysis JSON merely by matching a DTO shape.
+  `v1.<ARTIFACT_TYPE>.<payload_digest_hex>.<mac_base64url>`, a
+  domain-separated HMAC-SHA256 over the canonical serialized artifact,
+  server-only signing key with an enforced minimum size and no default;
+  absent/malformed signing configuration never breaks an A3 route (the
+  capture header is simply omitted) but makes History save fail closed
+  as `HISTORY_UNAVAILABLE`/503 (D100 Finding 1); one mutated byte or a
+  cross-artifact-type replay fails verification; strict canonical
+  unpadded base64url required (D100 Finding 4); constant-time HMAC
+  comparison throughout. The capture token is explicitly not
+  authentication.
+- **Accepted A3 route compatibility:** `GET /api/v1/analysis/{symbol}`,
+  `POST /api/v1/explanations/{symbol}`, `POST
+  /api/v1/chart-review/{symbol}` remain body-compatible; A5 adds only
+  the optional successful-response header `X-VSignal-History-Capture`.
+  No accepted A3 response body, AI, or risk semantics were rewritten,
+  and missing History signing configuration never fails a valid A3
+  response.
+- **Accepted anonymous History isolation:** `vsignal_history_session`
+  (HttpOnly, `SameSite=Lax`, `Path=/`, `Secure` in production, finite
+  lifetime), owned end to end by the BFF, never readable by browser
+  JavaScript, forwarded server-to-server only as
+  `X-VSignal-History-Session`. The engine stores only
+  `SHA-256(domain_separator || session_bytes)` as `owner_key`; the raw
+  session is never persisted. A malformed cookie is rotated, never
+  repeatedly forwarded (D100 Finding 7). Cross-owner History/detail/note
+  access returns an indistinguishable `404 HISTORY_NOT_FOUND`. **This
+  anonymous capability is accepted only as browser-scoped History
+  isolation — explicitly not full authentication, user accounts, tenant
+  identity, cross-device sync, account recovery, session revocation, or
+  enterprise authorization.** A7 still owns real identity/auth/session
+  design and an anonymous-history claim/migration strategy.
+- **Accepted persistence design:** a new sibling `app/history/` package,
+  never a repurposing of the frozen Phase 6 `signals`/`signal_events`/
+  `generation_runs`/`backtest_runs` schema. Migration
+  `0003_a5_history_journal.py` adds `history_entries`/
+  `history_note_revisions` only; `0001_phase6_initial.py`/
+  `0002_phase7_backtest_runs.py` remain frozen and unchanged.
+- **Accepted append-only guarantees:** `UPDATE`/`DELETE` are rejected at
+  the database level (trigger-enforced) on both `history_entries` and
+  `history_note_revisions`; a mutation always creates a new record/note
+  revision instead. A5 does not implement Delete/Clear/Archive History —
+  this is not a permanent legal-retention policy; retention/deletion
+  policy remains A7 scope.
+- **Accepted note concurrency/idempotency:** `expected_revision`
+  optimistic concurrency (first revision = 1, a stale
+  `expected_revision` yields `HISTORY_NOTE_CONFLICT`/409); retries of
+  the same logical mutation reuse the same `Idempotency-Key` (D100
+  Finding 2 fixed the frontend regenerating a fresh UUID on every
+  attempt, which could turn a successful-but-lost first request into a
+  false conflict); the same key with a different payload yields
+  `HISTORY_IDEMPOTENCY_CONFLICT`; concurrent writers cannot both create
+  the same next revision.
+- **Accepted History save idempotency:** same owner + same
+  `Idempotency-Key` + same artifact yields the same durable entry; the
+  same key with a different artifact yields
+  `HISTORY_IDEMPOTENCY_CONFLICT`/409. A second intentional save uses a
+  new key and may create a second record — History is not globally
+  deduplicated by payload digest.
+- **Accepted list/cursor contract:** `symbol`/`timeframe`/
+  `artifact_type` filters; keyset (not offset) pagination ordered
+  `saved_at DESC, id DESC`; default limit 20, maximum 50. The cursor
+  encodes only `saved_at`/`id`, requires bounded length, strict
+  canonical base64url (D100 Finding 4/5), exact expected JSON keys,
+  exact UTC offset (D100 Finding 5), and a valid UUID. Owner identity is
+  applied independently server-side, never taken from the cursor.
+- **Accepted request size boundaries:** History artifact save max 1 MiB;
+  journal note request max 16 KiB; note text max 4000 Unicode
+  characters. Both the engine and the Next BFF enforce these via an
+  authoritative streaming counter — `Content-Length` is defense in
+  depth only; no arbitrary multi-megabyte request is ever fully
+  materialized before the limit is enforced.
+- **Accepted History BFF:** same-origin `GET`/`POST /api/history`,
+  `GET /api/history/[id]`, `POST /api/history/[id]/notes`. Accepted
+  responsibilities: the anonymous HttpOnly session cookie;
+  server-to-server session/capture-token forwarding;
+  `Idempotency-Key` validation (D100 Finding 6); History-id UUID
+  validation (D101 Finding B); Zod response validation; bounded bodies;
+  `Cache-Control: no-store`; sanitized upstream failures; the
+  15-second D97-compatible complete transport lifecycle timeout. A
+  malformed History id or `Idempotency-Key` is rejected as a sanitized
+  error before any engine fetch.
+- **Accepted HTTP concurrency boundary:** the History save/note routes
+  remain `async def` (required for bounded streaming body reads), but
+  their synchronous PostgreSQL service calls are offloaded via
+  `starlette.concurrency.run_in_threadpool` (D101 Finding A) so a slow
+  save can never block the event loop; `GET` list/detail remain plain
+  sync `def`, automatically dispatched through FastAPI's own worker
+  threadpool. External review verified, via a deterministic blocked-save
+  test, that an unrelated concurrent History `GET` still completes
+  promptly.
+- **Accepted frontend History UX:** `Riwayat` navigation active; manual-
+  only `Simpan ke Riwayat` on Analysis and Chart Review (no automatic
+  persistence); after a successful AI Explanation, the EXPLANATION
+  artifact (the exact `response.analysis` snapshot paired with the AI
+  result) becomes the savable artifact, replacing the stale prior
+  standalone Analysis token. `/history` (filters, keyset "Muat lebih
+  banyak", correct filter-state reset per D100 Finding 3) and
+  `/history/[id]` (renders only the stored artifact, zero live
+  Analysis/Explanation/Chart Review/Binance/Gemini calls). Journal notes
+  render as plain text, never `dangerouslySetInnerHTML`. Chart Review
+  History stores `ChartReviewResult` + `image_digest` only — never
+  screenshot bytes, base64, a `File` object, or an object URL — and
+  preserves the authoritative-snapshot-first rendering hierarchy.
+- **Historical research-guard acceptance:** the six historical guards'
+  frozen Alembic path was refined (from the whole directory to
+  `alembic/env.py`, `alembic/script.py.mako`,
+  `0001_phase6_initial.py`, `0002_phase7_backtest_runs.py`) only enough
+  to allow the new `0003_a5_history_journal.py` migration —
+  `app/persistence/` remains fully frozen, all six baseline SHAs
+  unchanged. This is a compatibility refinement, not a research baseline
+  rewrite.
+- **Final automated evidence:** exact final accepted executable head
+  `83e3df4c60504799e164aef3155633195a332af5`; GitHub Actions run
+  `35525954221` — `engine` = success, `web` = success. Final engine:
+  **1983 passed**, 33 warnings, 0 failed, against a real disposable
+  PostgreSQL 16 container. Final web: **184 Vitest passed** (16 files),
+  **15 Playwright passed**, lint/typecheck/build all clean. No live
+  Binance request. No live Gemini request.
+- **Acceptance scope / non-claims:** A5 acceptance proves exact
+  historical artifact capture, engine-produced-artifact trust via HMAC
+  capture token, browser-scoped anonymous isolation, append-only
+  history/notes, idempotent save/retry, optimistic note concurrency,
+  cursor pagination, no historical market/AI recomputation, no raw
+  screenshot storage, bounded History requests, a same-origin History
+  BFF, DB work that no longer blocks the FastAPI event loop, and
+  protected historical research baselines. **A5 acceptance does NOT
+  prove or implement:** real login/register, user accounts,
+  authenticated identity, tenant authorization, cross-device sync,
+  anonymous-to-account migration, session revocation, retention/legal
+  deletion policy, production rate limiting, production
+  deployment/HTTPS, or production load/concurrency capacity/SLOs. Those
+  remain A7 or later production-hardening scope.
+- **Status:** A0-A5 all `DONE / ACCEPTED`. **A6 (Daily Scanner /
+  Watchlist) is now `UNLOCKED / NEXT`** — not yet implemented in this
+  task. A7 = `LOCKED / FUTURE`. Research status unchanged: R2A = `DONE /
+  ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

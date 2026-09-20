@@ -130,7 +130,7 @@ analysis and risk scenario below remain valid."
    review — the copy above states required intent and meaning, not
    necessarily final, reviewed-for-tone production strings.
 
-## 6. A5 History / Journal copy (D99, implementation complete, REVIEW_PENDING)
+## 6. A5 History / Journal copy (D99 implementation, DONE / ACCEPTED D102)
 
 Shipped verbatim in `apps/web` (`components/history/`, `app/history/`).
 Preferred terms, consistent with §1's "Analysis History / Journal"

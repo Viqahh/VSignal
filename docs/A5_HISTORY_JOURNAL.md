@@ -1,8 +1,12 @@
 # A5 — Analysis History / Journal
 
-Status: **implementation complete, externally-review-hardened (twice),
-REVIEW_PENDING** (not yet accepted). See `docs/DECISIONS.md`
-D99/D100/D101 and `reviews/OPTION_A_A5_REVIEW_CHECKLIST.md`.
+Status: **DONE / ACCEPTED (D102).** Implemented (D99), externally
+reviewed and hardened twice (D100, D101), then **accepted** on that
+combined evidence (D102) — no remaining P0/P1/P2 acceptance blocker was
+found. See `docs/DECISIONS.md` D99/D100/D101/D102 and
+`reviews/OPTION_A_A5_REVIEW_CHECKLIST.md`. Accepting A5 unlocks **A6 —
+Daily Scanner / Watchlist**, now `UNLOCKED / NEXT` (not yet
+implemented).
 
 ## Purpose
 
@@ -364,6 +368,35 @@ malformed detail/note-path id short-circuits to `404` with the fetch
 mock never called, while a valid id still forwards normally. **A5
 remains REVIEW_PENDING** — D101, like D100, is a hardening pass, not an
 acceptance.
+
+## D102 — acceptance closeout
+
+Following the D101 hardening pass, a final external review found no
+remaining P0/P1/P2 A5 acceptance blocker. **A5 (Analysis History /
+Journal) is DONE / ACCEPTED (D102)** on the combined D99 implementation
++ D100 + D101 external-review-hardening evidence — no executable, test,
+or migration change was made in the acceptance task itself; this is a
+docs/status closeout only. Acceptance basis:
+
+- **D99** (`d73d9c1d4f385c2db00ee6e36c625a7f3096e907`) — implementation.
+- **D100** (`734095ff35aeb9f2db88ec637a5b316e185e9c1c`) — external-review
+  hardening: signing-unavailable/capture-error status split, note
+  idempotency-key retry reuse, filter-state reset, strict canonical
+  base64url decoders, BFF `Idempotency-Key` syntax validation, session
+  cookie rotation.
+- **D101** (`83e3df4c60504799e164aef3155633195a332af5`) — external-review
+  hardening: History save/note DB work offloaded off the FastAPI event
+  loop via `run_in_threadpool`; BFF validates the History path id as a
+  canonical UUID before any upstream fetch.
+- **Final accepted executable head:**
+  `83e3df4c60504799e164aef3155633195a332af5`. CI green on both `engine`
+  and `web` jobs (run `35525954221`): 1983 engine pytest passed, 33
+  warnings, 0 failed; 184 web Vitest tests passed (16 files); 15
+  Playwright scenarios passed; lint/typecheck/build all clean.
+
+Accepting A5 unlocks **A6 — Daily Scanner / Watchlist, now `UNLOCKED /
+NEXT`** (not yet implemented). See `docs/DECISIONS.md` D102 for the full
+acceptance record.
 
 ## Explicit non-claims / future (A7) scope
 

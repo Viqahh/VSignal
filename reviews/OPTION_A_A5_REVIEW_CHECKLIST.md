@@ -1,8 +1,7 @@
 # Option A / A5 Review Checklist — Analysis History / Journal
 
 Starting reviewed HEAD: `65f5796f056db716bbca24f10155b5c26cb980d2` (A4
-externally accepted, D98). **Status: REVIEW_PENDING — not yet
-accepted.**
+externally accepted, D98). **Status: DONE / ACCEPTED (D102).**
 
 ## Scope discipline
 - [x] `services/engine/app/persistence/` unchanged (verified via empty
@@ -394,3 +393,39 @@ and `docs/A5_HISTORY_JOURNAL.md`'s "D101" section for full detail.
       `docs/DECISIONS.md` D101 for the run URL/result.
 - [x] `A5` remains `REVIEW_PENDING` — **no acceptance decision was made
       in this hardening task.**
+
+## D102 — external-review acceptance evidence
+
+Final external review of the full A5 implementation history completed
+with result **PASS**. No remaining P0/P1/P2 A5 acceptance blocker was
+found after D101. **A5 (Analysis History / Journal) is `DONE /
+ACCEPTED`.**
+
+- [x] **D99** implementation:
+      `d73d9c1d4f385c2db00ee6e36c625a7f3096e907`.
+- [x] **D100** external-review hardening (seven findings closed):
+      `734095ff35aeb9f2db88ec637a5b316e185e9c1c`.
+- [x] **D101** final hardening (HTTP concurrency + BFF UUID boundary):
+      `83e3df4c60504799e164aef3155633195a332af5`.
+- [x] Final CI: run `35525954221` — `engine` = success, `web` = success.
+- [x] Final engine: 1983 passed, 33 warnings, 0 failed (real disposable
+      PostgreSQL 16). Final web: 184 Vitest passed (16 files), 15
+      Playwright passed, lint/typecheck/build all clean.
+- [x] No live Binance request. No live Gemini request, in D99, D100,
+      D101, or this acceptance closeout.
+- [x] This acceptance task itself is docs/status-only: zero diff under
+      `apps/web/app/`, `apps/web/components/`, `apps/web/lib/`,
+      `apps/web/tests/`, `services/engine/app/`,
+      `services/engine/tests/`, `services/engine/research/`, and
+      `services/engine/alembic/`.
+- [x] **Result: ACCEPTED.**
+- [x] All A7 non-claims explicitly retained: A5 is not real
+      login/register, user accounts, authenticated identity, tenant
+      authorization, cross-device sync, anonymous-to-account migration,
+      session revocation, retention/legal deletion policy, production
+      rate limiting, production deployment/HTTPS, or production
+      load/concurrency capacity/SLOs. Those remain A7 or later
+      production-hardening scope.
+- [x] Accepting A5 unlocks **A6 (Daily Scanner / Watchlist) —
+      `UNLOCKED / NEXT`** (not implemented in this task). A7 remains
+      `LOCKED / FUTURE`.

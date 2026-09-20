@@ -287,7 +287,7 @@ changes, watchlist events.
 Forbidden labels: `profitable signals`, `high-confidence predictions`. No
 scheduled implementation in A0 — this module is scoped for A6.
 
-### Module 7 — Analysis History / Journal (renamed A5 — implemented, D99, REVIEW_PENDING)
+### Module 7 — Analysis History / Journal (renamed A5 — DONE / ACCEPTED, D99/D100/D101/D102)
 
 Reuses the auditability *philosophy* of Phase 6 persistence
 (`strategy_version`/`feature_version`/`risk_version` stamping, append-only
