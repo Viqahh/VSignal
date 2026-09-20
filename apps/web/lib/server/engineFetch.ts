@@ -113,6 +113,18 @@ export interface EngineFetchResult {
  * `CHART_REVIEW_BFF_TIMEOUT_MS` above. There is deliberately no shared
  * default, so a caller can never forget to pick the ceiling appropriate
  * to the accepted backend orchestration it is calling into.
+ *
+ * D97: the safety-ceiling timer covers the *entire* network operation --
+ * request initiation, response headers, AND response body consumption --
+ * not just `fetch()` settling. A server can return headers promptly and
+ * then stall or slow-drip the body; if the timer were cleared as soon as
+ * `fetch()` resolved (D96's shape), `response.text()` would run fully
+ * outside the route's safety ceiling and could hang indefinitely. The
+ * single `AbortSignal` passed to `fetch()` also governs the body-read
+ * step (`response.text()` observes the same signal per the Fetch/Streams
+ * spec), so the same abort that would cancel a stalled connection also
+ * interrupts a stalled body read; the timer is only ever cleared once
+ * both steps have settled.
  */
 export async function callEngine(
   path: string,
@@ -127,15 +139,18 @@ export async function callEngine(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), init.timeoutMs);
 
-  let response: Response;
+  let httpStatus: number;
+  let raw: string;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    const response = await fetch(`${baseUrl}${path}`, {
       method: init.method,
       body: init.body,
       headers: init.headers,
       cache: "no-store",
       signal: controller.signal,
     });
+    httpStatus = response.status;
+    raw = await response.text();
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new BffError(
@@ -149,7 +164,6 @@ export async function callEngine(
     clearTimeout(timeout);
   }
 
-  const raw = await response.text();
   let json: unknown = undefined;
   if (raw.length > 0) {
     try {
@@ -159,7 +173,7 @@ export async function callEngine(
     }
   }
 
-  return { httpStatus: response.status, json };
+  return { httpStatus, json };
 }
 
 /**

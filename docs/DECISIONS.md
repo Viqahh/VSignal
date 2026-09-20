@@ -5690,3 +5690,84 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `REVIEW_PENDING`** (hardened per this task, not accepted). A5-A7 =
   `LOCKED / FUTURE`, untouched. Research status unchanged from D95.
 - **Date:** 2026-09-20
+
+### D97 — end-to-end BFF transport deadline hardening
+
+- **Decision:** external review of D96's per-route BFF safety ceilings
+  found one remaining transport-deadline bypass in
+  `apps/web/lib/server/engineFetch.ts`: the timeout timer was cleared
+  in a `finally` block attached only to the `fetch()` call, i.e.
+  *before* `response.text()` (body consumption) ran. A server that
+  returns response headers promptly and then stalls or slow-streams the
+  body would have its body read run entirely outside the route's
+  30s/60s/45s safety ceiling, able to hang indefinitely — violating
+  D96's own invariant that each BFF route has a *finite end-to-end*
+  transport safety ceiling. Fixed in this single, narrowly-scoped task
+  on top of D96
+  (`c38801e89f6219e44b80a0cc3e6dd8805035f727`). A4 remains
+  `REVIEW_PENDING` — this task hardens D96's implementation further, it
+  does not accept A4.
+- **Fix:** `callEngine(...)` now performs `fetch()` *and*
+  `response.text()` inside the same `try` block guarded by the single
+  `AbortController`/`setTimeout` pair, clearing the timer only in the
+  shared `finally` once both steps have settled (successfully or not).
+  The same `AbortSignal` already passed to `fetch()` also governs the
+  body-read step, since `response.text()` observes the request's own
+  abort signal per the Fetch/Streams spec — so a single abort now
+  correctly interrupts either a stalled connection or a stalled body,
+  and is mapped to a sanitized `ENGINE_UPSTREAM_TIMEOUT`/504 exactly as
+  before. The three frozen ceilings
+  (`ANALYSIS_BFF_TIMEOUT_MS=30_000`/`EXPLANATION_BFF_TIMEOUT_MS=60_000`/
+  `CHART_REVIEW_BFF_TIMEOUT_MS=45_000`) are unchanged; no retry was
+  added; A1/A2 engine timeout/retry policy is untouched; malformed JSON
+  is still sanitized to `ENGINE_UPSTREAM_ERROR`/502; production
+  fail-closed engine-config resolution (D96 Finding 3) is unchanged and
+  still performs zero fetch calls when misconfigured; same-origin
+  BFF/`cache: "no-store"` behavior is unchanged.
+- **Required missing test proven:** extended
+  `apps/web/tests/unit/bff-timeouts.test.ts` with a new
+  `stalledBodyFetchMock` helper — distinct from D96's existing
+  `delayedFetchMock` (which only stalls `fetch()` itself resolving) —
+  that resolves `fetch()` immediately with headers/status, then stalls
+  the response's `ReadableStream` body until after the route's
+  deadline, erroring the stream (mirroring real fetch/undici behavior)
+  when the `AbortSignal` fires. Verified empirically that these new
+  tests **fail against the pre-D97 code** (200 instead of the expected
+  504, by temporarily reverting only `engineFetch.ts` and re-running),
+  proving they exercise the exact gap this task closes. Proves: a
+  stalled Explanation body past 60s, a stalled Chart Review body past
+  45s, and a stalled Analysis body past 30s all resolve to a sanitized
+  `ENGINE_UPSTREAM_TIMEOUT`/504 with no raw upstream URL/body leaked;
+  an Analysis body completing within 30s still returns HTTP 200. All of
+  D96's existing timeout tests (route-specific ceilings frozen;
+  Explanation/Chart Review backend `TIMEOUT` payloads arriving within
+  ceiling still reach the browser as HTTP 200 with
+  deterministic/authoritative data intact) are preserved unchanged and
+  still pass.
+- **No regression:** BFF route contracts, Zod response schemas, Chart
+  Review rendering, Playwright server isolation, production fail-closed
+  behavior, Decimal handling, image-upload hardening, Analysis/
+  Explanation race handling, and risk semantics are all unchanged and
+  unaffected — this task touches only `callEngine`'s internal timer
+  lifecycle and its accompanying test coverage.
+- **Scope:** executable changes limited to exactly two files:
+  `apps/web/lib/server/engineFetch.ts` and
+  `apps/web/tests/unit/bff-timeouts.test.ts`, plus this documentation.
+  Zero executable changes under `services/engine/` (verified via empty
+  `git diff` against the starting HEAD
+  `c38801e89f6219e44b80a0cc3e6dd8805035f727`). No live Binance/Gemini
+  request anywhere in this task — the new tests are fully offline
+  (fake timers, mocked `fetch`, a hand-constructed `ReadableStream`).
+- **Verification:** `apps/web/tests/unit/` — 105 Vitest tests across 11
+  files (101 pre-existing D96 tests unchanged, plus 4 new D97
+  stalled-body tests). `apps/web/tests/e2e/` — 10 Playwright scenarios,
+  unchanged (D97 has no E2E-observable surface — it hardens BFF-internal
+  timer lifecycle only). `pnpm lint`/`pnpm typecheck`/`pnpm test:run`/
+  `pnpm build`/`pnpm test:e2e` all clean, run from `apps/web`; `pnpm
+  build` verified green with no `VSIGNAL_ENGINE_BASE_URL` set
+  (production fail-closed regression check).
+- **Status:** A0-A3 unchanged (`DONE / ACCEPTED`). **A4 =
+  `REVIEW_PENDING`** (hardened further per this task, not accepted).
+  A5-A7 = `LOCKED / FUTURE`, untouched. Research status unchanged from
+  D95/D96.
+- **Date:** 2026-09-20

@@ -91,9 +91,15 @@ Client Component -> same-origin /api/* -> server-only FastAPI engine
   policy. A backend `TIMEOUT`/`PROVIDER_ERROR` degradation that
   completes within its route's ceiling still reaches the browser as
   HTTP 200 with deterministic/authoritative data intact — the BFF
-  ceiling never preempts that accepted invariant. The engine URL, any
-  traceback, and any raw provider/Gemini/Binance content are never
-  included in a BFF error.
+  ceiling never preempts that accepted invariant. Each route's safety
+  ceiling covers the **complete** upstream network operation —
+  `fetch()` settling (request/response headers) *and* response-body
+  consumption — not just `fetch()` resolving (D97): the single
+  `AbortController` timer is only cleared once `response.text()` has
+  also settled, so a server that returns headers promptly and then
+  stalls or slow-streams the body cannot escape the ceiling and hang
+  indefinitely. The engine URL, any traceback, and any raw provider/
+  Gemini/Binance content are never included in a BFF error.
 
 ## Runtime response validation
 
