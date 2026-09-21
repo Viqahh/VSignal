@@ -1,8 +1,13 @@
 # A7 — Product Contract Rebaseline: Accuracy, Trading Modes & Evidence Semantics
 
 Status: **REVIEW_PENDING** (documentation/specification only, not yet
-accepted). See `docs/DECISIONS.md` D106 and
-`reviews/OPTION_A_A7_REBASELINE_REVIEW_CHECKLIST.md`.
+accepted). See `docs/DECISIONS.md` D106/D107 and
+`reviews/OPTION_A_A7_REBASELINE_REVIEW_CHECKLIST.md`. D107 hardened
+this contract after external review: performance population/coverage
+(§6.9), forward-observation dedup/idempotency (§6.7), the
+`FORWARD_OBSERVED` "signal outcome, not executed trading, performance"
+clarification (§6.6), and the A8 naming correction
+("Expanded-Timeframe," not "Multi-Timeframe" — §7).
 
 This document is a **product contract specification**, not an
 implementation. It defines the future v0.2 semantics that A8–A14 will
@@ -189,6 +194,26 @@ be presented as if they were actual forward-observed signal
 performance. This is an **evidence-integrity requirement** — not a
 jurisdiction-specific legal-compliance claim.
 
+**`FORWARD_OBSERVED` is signal outcome performance, not executed
+trading performance (D107).** `FORWARD_OBSERVED` means only: a VSignal
+signal was immutably generated first, and later authoritative market
+data was observed to determine that signal's TP/SL/expiry outcome. By
+itself it does **not** prove that an order was actually placed, that
+the user entered the trade, that the quoted/reference entry was
+actually filled, that executable spread/slippage matched any
+assumption, that liquidity was available, whether a partial fill
+occurred, that fees/funding/execution costs matched any modeled value,
+or that any account realized the shown result. Accordingly,
+`FORWARD_OBSERVED` results must always be labeled **"forward-observed
+signal outcome performance"** (or an equivalent phrase making the same
+distinction) — never **"actual trading performance,"** **"real account
+performance,"** **"realized user P&L,"** or an equivalent claim, unless
+a future, separately-reviewed execution/account integration actually
+supplies that evidence. Neither `HISTORICAL_SIMULATED` nor
+`FORWARD_OBSERVED`, alone or together, is a profitability guarantee.
+This is an evidence-integrity clarification, not a jurisdiction-specific
+legal-compliance claim.
+
 ## 6.7 Forward signal identity (semantic only)
 
 A future (A11) generated signal requires an **immutable, server-owned
@@ -216,6 +241,29 @@ outcome-policy version
 
 A7 defines only this **semantic** requirement — no database schema, no
 column types, and no migration are designed here. That belongs to A11.
+
+### Forward observation deduplication / idempotency principle (D107)
+
+The immutable snapshot identity above is **not sufficient by itself**
+to keep aggregate statistics trustworthy. A7 additionally freezes a
+measurement-integrity requirement: a retry, duplicate request, UI
+re-render, repeated delivery, or repeated capture of the *same*
+authoritative generated-signal observation must **not** silently create
+additional independent performance observations — otherwise repeated
+`Jalankan Analisis`/similar user actions on the same underlying signal
+could inflate sample size and skew the win/loss statistics without any
+new market decision actually having occurred. A7 freezes only the
+semantic requirement:
+
+- forward performance observations require a stable deduplication/
+  idempotency identity;
+- duplicate delivery/capture must not inflate aggregate statistics;
+- distinct, legitimately-generated signals must remain distinguishable
+  from one another.
+
+**A7 does not design database columns or the exact dedup key.** The
+exact signal identity/idempotency/persistence mechanism is **A11's**
+scope.
 
 ## 6.8 Outcome semantics
 
@@ -287,6 +335,50 @@ If a denominator is zero, the future product must display/return
 field (`services/engine/app/backtest/models.py`); that field's meaning
 is untouched. The new product metric uses an explicit new name
 (`TP-vs-SL Win Rate`) so the two are never confused.
+
+### Performance population and coverage (D107)
+
+`TP-vs-SL Win Rate` alone does not say how *selective* the system was —
+a high win rate over a tiny, cherry-picked population is misleading.
+A7 hardens the contract with an explicit population/coverage
+requirement:
+
+- **`TP-vs-SL` metrics apply only to actionable directional signals**
+  that have every authoritative field required by the applicable
+  versioned outcome protocol. A signal missing a required field is not
+  outcome-eligible and must not enter the `TP-vs-SL` denominator.
+- **`NO_TRADE` is neither a WIN nor a LOSS.** It must never enter a
+  `TP-vs-SL` denominator, in either evidence class.
+- **`UNAVAILABLE`/incomplete/non-outcome-eligible analyses must never
+  be silently converted into a win or a loss.** An analysis the system
+  could not evaluate is reported as such, never coerced into a
+  resolved outcome.
+
+To prevent a high win rate from hiding extremely low signal coverage,
+the future product freezes (at minimum) these population concepts,
+which A12 must expose alongside every `TP-vs-SL Win Rate`:
+
+```
+Analysis / Decision Opportunity Count
+Actionable Signal Count
+NO_TRADE Count
+Unavailable / Unevaluable Count
+Signal Coverage
+```
+
+`Signal Coverage` is the proportion of decision opportunities that
+actually produced an actionable, outcome-eligible signal — it is
+reported *alongside*, never merged into, `TP-vs-SL Win Rate`.
+
+`HISTORICAL_SIMULATED` and `FORWARD_OBSERVED` are not forced onto one
+universal denominator: their opportunity populations may genuinely
+differ (e.g. a historical evaluation sweeping a fixed candle set vs. a
+forward stream of user-triggered analyses), and **A10**/**A11** each
+define their own evidence-class-specific exact population protocol. A7
+only freezes the requirement that **A12** must expose enough of the
+counts above, per evidence class, that a `TP-vs-SL Win Rate` can never
+be read without also seeing how selective the system was to produce
+that sample. This does not alter `backtest-v0.1`.
 
 ## 6.10 Mandatory sample size
 
@@ -478,7 +570,16 @@ predictive-probability calibration; or any profitability claim.
 
 ## 7. Phase boundaries (non-overlapping)
 
-### A8 — Multi-Timeframe + Trading-Style Engine v2
+### A8 — Expanded-Timeframe + Trading-Style Engine v2
+
+**Naming note (D107):** "Expanded-Timeframe" — not "Multi-Timeframe" —
+is the deliberate name. A8 expands VSignal's canonical *selectable
+primary* timeframe universe and makes `TradingStyle` independent of it;
+it does **not** mean one signal automatically combines/aggregates
+multiple timeframes into a single consensus. True automatic multi-
+timeframe context/aggregation/consensus is explicitly **not** frozen by
+A7 and, if ever built, must be separately designed and reviewed before
+any implementation — see §6.4's closing paragraph.
 
 **Owns:**
 - full `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1` canonical runtime support;
@@ -515,7 +616,10 @@ tracking; a production scheduler; the final UI analytics.
 **Owns:** a separately-versioned historical evaluation protocol;
 historical/simulated TP/SL outcomes; historical performance metrics;
 historical breakdown data; explicit historical evidence labeling;
-protected-research-boundary discipline.
+protected-research-boundary discipline; the `HISTORICAL_SIMULATED`
+population/opportunity-count protocol (§6.9's "Performance population
+and coverage" — Decision Opportunity/Actionable Signal/`NO_TRADE`/
+Unavailable counts for the historical evidence class).
 
 **Does not own:** forward-observed signal tracking; the final
 user-facing Performance UI; a production scheduler.
@@ -526,7 +630,9 @@ user-facing Performance UI; a production scheduler.
 lifecycle; `TP1`/`TP2`/`TP3` outcome evaluation;
 `OPEN`/`TP_HIT`/`SL_HIT`/`EXPIRED`/`AMBIGUOUS`/`INSUFFICIENT_DATA`
 semantics; a versioned outcome policy; persistence semantics required
-for observed outcomes.
+for observed outcomes; the exact forward-observation deduplication/
+idempotency mechanism (§6.7's dedup/idempotency principle); the
+`FORWARD_OBSERVED` population/opportunity-count protocol (§6.9).
 
 **Does not own:** the final aggregate analytics UI; the full
 production-hardening infrastructure.
@@ -536,7 +642,13 @@ production-hardening infrastructure.
 **Owns:** the analytics API/aggregation; `TP-vs-SL Win Rate`; the
 required breakdowns; mandatory sample sizes; historical-vs-forward
 separation; Analyze-page selection enhancements; the Performance page;
-recent-outcome presentation.
+recent-outcome presentation; exposing the population/coverage counts
+(§6.9) — Analysis/Decision Opportunity Count, Actionable Signal Count,
+`NO_TRADE` Count, Unavailable/Unevaluable Count, and Signal Coverage —
+alongside every `TP-vs-SL Win Rate` so it is never read without
+knowing how selective the system was; presenting `FORWARD_OBSERVED`
+results labeled as forward-observed **signal outcome** performance,
+never as executed/realized trading performance (§6.6).
 
 **Does not own:** auth/runtime hardening; production scheduler
 resilience; provider SLOs/circuit breakers.

@@ -51,7 +51,7 @@ to confirm.
 - [x] `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
       `docs/ROADMAP.md`, `CURRENT_PHASE.md`, and `docs/DECISIONS.md` all
       state the same A7–A14 sequence:
-      A7 Product Contract Rebaseline; A8 Multi-Timeframe + Trading-Style
+      A7 Product Contract Rebaseline; A8 Expanded-Timeframe + Trading-Style
       Engine v2; A9 Multi-Strategy Engine + Deterministic Auto Router;
       A10 Historical Signal Evaluation v2; A11 Forward Signal Lifecycle
       & Outcome Tracking; A12 Performance Analytics + Product UI; A13
@@ -178,3 +178,52 @@ to confirm.
 - [ ] *(external review)* Final sign-off: A7 = ACCEPTED, A8 = UNLOCKED /
       NEXT (a separate future closeout task, not part of this
       checklist).
+
+## D107 external-review hardening (findings 1–4)
+
+A first external review of the D106 A7 spec found four contract gaps,
+all closed in one consolidated docs/status-only hardening pass. See
+`docs/DECISIONS.md` D107 and the spec's own D107 annotations for full
+detail.
+
+- [x] **Finding 1** — `TP-vs-SL` metrics restricted to actionable
+      directional signals with every field the versioned outcome
+      protocol requires; `NO_TRADE` never enters the denominator;
+      `UNAVAILABLE`/incomplete analyses never silently become a win/
+      loss; Analysis/Decision Opportunity Count, Actionable Signal
+      Count, `NO_TRADE` Count, Unavailable/Unevaluable Count, and
+      Signal Coverage frozen as future A12-exposed concepts, without
+      forcing one universal denominator across
+      `HISTORICAL_SIMULATED`/`FORWARD_OBSERVED`; `backtest-v0.1`
+      untouched (spec §6.9).
+- [x] **Finding 2** — a forward-observation dedup/idempotency
+      requirement is frozen: duplicate delivery/capture must not
+      inflate aggregate statistics; distinct signals remain
+      distinguishable; no database column/exact key designed — deferred
+      to A11 (spec §6.7).
+- [x] **Finding 3** — `FORWARD_OBSERVED` is defined as signal outcome
+      performance only, explicitly not proof of order placement, fill,
+      slippage, liquidity, fees, or realized account P&L; the required
+      label is "forward-observed signal outcome performance," never
+      "actual/real/realized trading performance" absent a future
+      separately-reviewed execution/account integration (spec §6.6).
+- [x] **Finding 4** — "A8 — Multi-Timeframe + Trading-Style Engine v2"
+      renamed to **"A8 — Expanded-Timeframe + Trading-Style Engine
+      v2"** everywhere in the current living roadmap/status
+      documentation created/modified by D106 (spec, `docs/ROADMAP.md`,
+      `CURRENT_PHASE.md`, `docs/DECISIONS.md`'s own D106 entry, and
+      this checklist); the spec explicitly clarifies A8 does not imply
+      automatic cross-timeframe consensus, which remains deferred to a
+      separate design step before any A8 implementation. Accepted
+      historical A0–A6 documents were not touched for this rename.
+- [x] Zero diff against the D106 head for
+      `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/research/`, `services/engine/alembic/`,
+      `apps/web/app/`, `apps/web/components/`, `apps/web/lib/`,
+      `apps/web/tests/`, and `.github/`.
+- [x] One consolidated hardening commit directly on
+      `a2a712d0ea4f1009f8f2c27d4366293ccba39088`
+      (`docs: harden A7 performance evidence contract`), pushed to
+      `origin/main`.
+- [x] `A7` remains `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.** `A8`–`A14` remain `LOCKED / FUTURE`.

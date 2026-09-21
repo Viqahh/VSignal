@@ -7018,7 +7018,7 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
     and the complete, unabridged preservation of the old A7
     production-hardening scope at A13. Ends `REVIEW_PENDING` — external
     review is required before any A8 work starts.
-  - **A8 — Multi-Timeframe + Trading-Style Engine v2.** Owns: full
+  - **A8 — Expanded-Timeframe + Trading-Style Engine v2.** Owns: full
     `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1` canonical runtime support;
     `TradingStyle` as an independent, first-class validated domain
     value; support for every style with every timeframe (no
@@ -7114,5 +7114,94 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
   ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21
+
+### D107 — A7 external-review hardening: performance evidence contract
+
+- **Decision:** external review of A7's product-contract spec (D106)
+  found four contract-hardening findings, all closed in this single
+  docs/status-only hardening pass directly on the D106 head
+  (`a2a712d0ea4f1009f8f2c27d4366293ccba39088`). **A7 remains
+  `REVIEW_PENDING` — this task makes no acceptance decision.** Zero
+  executable/test/config/migration/research change.
+- **Finding 1 — performance population/coverage.** The D106 spec
+  defined `TP-vs-SL Win Rate` correctly but did not define which
+  decisions are *eligible* for TP/SL measurement, so a high win rate
+  could hide extremely low signal coverage. Hardened
+  (`docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md` §6.9): `TP-vs-SL`
+  metrics apply only to actionable directional signals carrying every
+  authoritative field the applicable versioned outcome protocol
+  requires; `NO_TRADE` is neither a win nor a loss and never enters a
+  `TP-vs-SL` denominator; `UNAVAILABLE`/incomplete/non-outcome-eligible
+  analyses are never silently converted into a win or loss. Freezes the
+  future population concepts A12 must expose alongside every
+  `TP-vs-SL Win Rate`: Analysis/Decision Opportunity Count, Actionable
+  Signal Count, `NO_TRADE` Count, Unavailable/Unevaluable Count, and
+  Signal Coverage. `HISTORICAL_SIMULATED`/`FORWARD_OBSERVED` are not
+  forced onto one universal denominator — A10/A11 each define their own
+  evidence-class-specific exact population protocol; A12 only must
+  expose enough of both. Does not alter `backtest-v0.1`.
+- **Finding 2 — forward-observation dedup/idempotency principle.** The
+  D106 immutable signal identity (§6.7) was insufficient alone: a
+  retry, duplicate request, UI re-render, or repeated capture of the
+  same generated-signal observation could silently inflate sample size
+  and skew win/loss statistics. Hardened (§6.7, new "Forward observation
+  deduplication / idempotency principle" subsection): forward
+  performance observations require a stable dedup/idempotency identity;
+  duplicate delivery/capture must not inflate aggregate statistics;
+  distinct legitimately-generated signals must remain distinguishable.
+  A7 freezes only this semantic requirement — no database column or
+  exact dedup key is designed; **A11** owns the exact mechanism.
+- **Finding 3 — `FORWARD_OBSERVED` is not executed trading
+  performance.** Hardened (§6.6): `FORWARD_OBSERVED` means only that a
+  VSignal signal was immutably generated first and later authoritative
+  market data was observed to determine its TP/SL/expiry outcome. By
+  itself it does not prove an order was placed, the user entered the
+  trade, the reference entry was actually filled, spread/slippage
+  matched assumptions, liquidity was available, a partial fill did or
+  did not occur, fees/funding/execution costs matched any modeled
+  value, or that an account realized the shown result. `FORWARD_OBSERVED`
+  results must be labeled "forward-observed signal outcome performance"
+  (or equivalent) — never "actual trading performance," "real account
+  performance," "realized user P&L," or equivalent, unless a future,
+  separately-reviewed execution/account integration actually supplies
+  that evidence. This is an evidence-integrity clarification, not a
+  jurisdiction-specific legal claim; neither evidence class is a
+  profitability guarantee.
+- **Finding 4 — ambiguous "Multi-Timeframe" phase name.** The D106
+  phase title "A8 — Multi-Timeframe + Trading-Style Engine v2" could be
+  misread as A8 already owning automatic cross-timeframe consensus,
+  which A7 explicitly defers. Renamed everywhere in current living
+  roadmap/status documentation created or modified by D106 (this file's
+  own D106 entry above, `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
+  `docs/ROADMAP.md`, `CURRENT_PHASE.md`, and
+  `reviews/OPTION_A_A7_REBASELINE_REVIEW_CHECKLIST.md`) to **"A8 —
+  Expanded-Timeframe + Trading-Style Engine v2.”** Meaning: VSignal
+  expands its canonical selectable *primary* timeframe universe to
+  `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1`; every `TradingStyle` can use
+  every primary timeframe; style and primary timeframe are independent;
+  A8 does **not** automatically mean one signal combines multiple
+  timeframes — true automatic multi-timeframe context/aggregation/
+  consensus remains explicitly deferred, to be separately designed and
+  reviewed before any implementation. Accepted historical A0–A6
+  documents are not retroactively rewritten for this rename — this is a
+  correction within D106's own still-`REVIEW_PENDING`, not-yet-accepted
+  living contract, not a rewrite of already-accepted history.
+- **Scope:** docs/status only — zero diff under
+  `services/engine/app/`, `services/engine/tests/`,
+  `services/engine/research/`, `services/engine/alembic/`,
+  `apps/web/app/`, `apps/web/components/`, `apps/web/lib/`,
+  `apps/web/tests/`, and `.github/`. No live Binance request. No live
+  Gemini request. No research file touched; no previously protected
+  research result read or consumed.
+- **Status:** A0-A6 unchanged (`DONE / ACCEPTED`). **A7 (Product
+  Contract Rebaseline: Accuracy, Trading Modes & Evidence Semantics) =
+  `REVIEW_PENDING`** — hardened in this task, **still not accepted**.
+  **A8 (now "Expanded-Timeframe + Trading-Style Engine v2")–A14 =
+  `LOCKED / FUTURE`** pending A7's acceptance. Research status
+  unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE / ACCEPTED,
+  NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21

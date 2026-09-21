@@ -941,7 +941,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   yet support the wider universe). See D106 and
   `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`. Not accepted by this
   task; external review is required before any A8 work starts.
-- **A8 (Multi-Timeframe + Trading-Style Engine v2) — LOCKED / FUTURE**,
+- **A8 (Expanded-Timeframe + Trading-Style Engine v2) — LOCKED / FUTURE**,
   pending A7's acceptance. Owns the full seven-timeframe runtime,
   `TradingStyle` as an independent first-class input supporting every
   style × every timeframe, removal of the v0.1 timeframe→style
