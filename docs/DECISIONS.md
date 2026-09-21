@@ -8420,3 +8420,125 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   A14 = `LOCKED / FUTURE`.** No A9B/A9C runtime implementation was
   started.
 - **Date:** 2026-09-21
+
+## D118 — A9A external-review hardening
+
+- **Decision:** close six external-review findings on the D117 A9A
+  design (P0=0, P1=4, P2=2), all in one consolidated docs/design-only
+  hardening pass. D117 remains authoritative except where explicitly
+  hardened here; A9A is still not accepted by this task. Zero
+  executable/test/migration/research change. See
+  `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`'s own D118 annotations
+  and `reviews/OPTION_A_A9A_DESIGN_REVIEW_CHECKLIST.md`'s "D118
+  external-review hardening" section for full detail.
+- **Starting state:** clean working tree, HEAD exactly
+  `f902456a60848ec97d9d60b3a2f6e5075dcc6fc5` (D117 — A9A
+  `REVIEW_PENDING`) before any edit.
+- **Finding P1 — BREAKOUT score symmetry.** The original D117 policy
+  gave positive volume/ADX confirmation regardless of breakout
+  direction, pulling a strongly-confirmed bearish breakdown toward zero.
+  Corrected: bull breakout confirmation (volume/ADX/+DI) now all
+  positive; bear breakdown confirmation (volume/ADX/-DI) now all
+  negative. Max abs score unchanged at 6. A future A9B test must prove
+  a fully-confirmed bull scores exactly `+6` and a fully-confirmed bear
+  exactly `-6`.
+- **Finding P1 — score/strength semantics.** `max_abs_strategy_score`
+  frozen as `int | None`. `signal_strength = abs(strategy_score) * 100
+  // max_abs_strategy_score` frozen for every scored, feature-ready
+  strategy, with exact per-family maxima: `TREND_FOLLOWING=8`
+  (inherited from `trend-baseline-v0.2`'s `max_abs_directional_score`,
+  `strategy_score` = the accepted `technical_score`),
+  `MEAN_REVERSION=5`, `BREAKOUT=6`, `SYSTEMATIC_QUANT=6`. A fully-
+  evaluated `NO_TRADE` may still carry its computed score/strength,
+  consistent with accepted A8 behavior. A non-ready `FeatureRow` yields
+  `strategy_score = None`/`signal_strength = None` with
+  `FEATURES_NOT_READY`. `NEWS v0.1` is frozen intentionally scoreless
+  (`strategy_score`/`max_abs_strategy_score`/`signal_strength`/
+  `confidence` all `None`) — no invented 100% strength for a directional
+  NEWS setup.
+- **Common input discipline (explicit).** Frozen for every A9 strategy
+  evaluator: `feature_version == "features-v0.2"`, canonical symbol/
+  timeframe, server-owned `FeatureRow` identity, finite required numeric
+  inputs, no client-authored feature values, non-ready semantics per
+  above. `TREND_FOLLOWING` continues to inherit the accepted
+  `evaluate_signal_v2()` behavior unmodified.
+- **Finding P1 — NEWS temporal/causal alignment.** The original D117
+  policy used the latest `FeatureRow`'s raw `return_1` directly as
+  "reaction to news," which could attribute a pre-publication price move
+  to the article, especially on `H4`/`D1`. Corrected: a server-owned
+  `news_reaction_return` is now computed from the closed candle anchored
+  at/before `published_at` (`reaction_anchor_close`) against the latest
+  closed `analysis_candle`, with explicit `NEWS_AWAITING_POST_PUBLICATION_CANDLE`
+  (not yet closed post-publication evidence) and
+  `INSUFFICIENT_NEWS_REACTION_HISTORY` (no anchor found) `NO_TRADE`
+  reasons for the two edge cases. No future candle is ever read.
+  Directional confirmation now requires `volume_zscore20 >= 1.0` AND
+  `abs(news_reaction_return) >= 0.5 * atr14_pct`. Explicitly documented
+  as a deterministic post-publication market-move rule, not proof the
+  article caused the move.
+- **Finding P1 — AUTO post-selection semantics.** `AUTO` routing is
+  frozen as a family-selection step, not a search for an actionable
+  result: apply the priority list once, select exactly one concrete
+  family, evaluate it once, and return that result even if `NO_TRADE` —
+  never falling through to a lower-priority family merely because the
+  selected evaluator returned `NO_TRADE`. The one pre-selection
+  exception remains NEWS-provider-unavailable (NEWS is simply not
+  eligible for the check, not "selected then found NO_TRADE").
+  `SYSTEMATIC_QUANT` as final fallback may itself return `NO_TRADE` as a
+  completed selection.
+- **Routing audit contract (explicit).** Frozen minimum routing audit
+  for `AUTO`: `router_version`/`selection_reason`/`news_status`/
+  `news_degradation_reason` (the last `None` when no degradation
+  occurred). Manual requests carry `router_version = None` and no
+  routing audit. No performance/win-rate data in routing audit.
+- **Finding P2 — NEWS item identity/selection.** Exact deterministic
+  `event_id` formula frozen: SHA-256 over `"alpha-vantage-news-v0.1\n" +
+  symbol + "\n" + trimmed URL + "\n" + published_at (UTC ISO-8601)` — no
+  `hash()`, no random UUID. Deterministic candidate selection frozen:
+  greatest `published_at`, ties broken by lexicographically smallest
+  `event_id`; provider array order never authoritative.
+- **Finding P2 — mechanical policy immutability.** All A9 policy
+  configuration (strategy thresholds, the NEWS symbol mapping, the
+  `StrategyFamily -> strategy_version` registry, the `AUTO` priority
+  order, `NEWS_LOOKBACK_SECONDS`, scoring thresholds) frozen to be
+  mechanically immutable (frozen Pydantic models, `MappingProxyType`,
+  immutable tuples) and not environment-configurable, mirroring A8's
+  accepted `RISK_V0_1`/`STYLE_HORIZON_SECONDS` precedent.
+- **Requested/selected unavailable semantics (explicit).** Manual `NEWS`
+  request with provider unavailable: `requested_strategy_family = NEWS`,
+  `selected_strategy_family = NEWS` (unchanged), `strategy_analysis.status
+  = UNAVAILABLE`, `decision = None`, risk decision `= None`. `AUTO` with
+  NEWS unavailable: `selected_strategy_family` is the selected technical
+  family, never `AUTO`, with degradation recorded in the routing audit.
+- **A9B/A9C ownership hardening.** A9B explicitly frozen to use only a
+  synthetic/provider-neutral `NewsRoutingContext` interface to exercise
+  router behavior under NEWS-eligible/NEWS-unavailable conditions — A9B
+  must not implement Alpha Vantage parsing/network traffic. A9C
+  explicitly owns adapting the real provider into that same interface,
+  never redesigning the router's deterministic priority logic. This
+  keeps A9B and A9C non-overlapping.
+- **Mechanical validation:** zero diff under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/research/`,
+  `services/engine/alembic/`, `services/engine/pyproject.toml`,
+  `apps/web/`, and `.github/`.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed.
+  No historical guard baseline SHA moved.
+- **Network:** no live Binance request. No live Alpha Vantage request.
+  No live Gemini request.
+- **Documents:** hardened
+  `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md` and
+  `reviews/OPTION_A_A9A_DESIGN_REVIEW_CHECKLIST.md` in place; created
+  `prompts/OPTION_A_A9A_EXTERNAL_REVIEW_HARDENING_PROMPT.md` (this
+  task's own prompt, saved verbatim); appended this D118 entry to
+  `docs/DECISIONS.md`; updated only living status in `CURRENT_PHASE.md`/
+  `docs/ROADMAP.md` as needed. The original D117 prompt
+  (`prompts/OPTION_A_A9A_TECHNICAL_DESIGN_PROMPT.md`) is not modified;
+  D106–D117 and all accepted A0–A8 history are not rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9 = `ACTIVE`. A9A =
+  `REVIEW_PENDING`** (not accepted by this task). **A9B = `LOCKED`.
+  A9C = `LOCKED`. A10–A14 = `LOCKED / FUTURE`.** No A9B/A9C runtime
+  implementation was started.
+- **Date:** 2026-09-21

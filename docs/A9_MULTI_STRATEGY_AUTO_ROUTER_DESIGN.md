@@ -1,18 +1,22 @@
 # A9 — Multi-Strategy Engine + Deterministic Auto Router — Technical Design (A9A)
 
-Status: **REVIEW_PENDING (A9A, D117).** This is a documentation/architecture
-freeze only — zero executable/test/migration/research change. It defines
-*how* A9 will be implemented without mutating accepted A8 v2 behavior,
-without reopening A0–A8, and without expanding A9A into A9B/A9C
-implementation.
+Status: **REVIEW_PENDING (A9A, D117; hardened D118).** This is a
+documentation/architecture freeze only — zero executable/test/migration/
+research change. It defines *how* A9 will be implemented without mutating
+accepted A8 v2 behavior, without reopening A0–A8, and without expanding
+A9A into A9B/A9C implementation. D118 closed six external-review findings
+(four P1, two P2 — see the annotations throughout this document) with no
+change to the overall shape of the design, only precision/correctness
+fixes.
 
 Starting reviewed HEAD: `da784cd70e7bececb22c956a4d95a7c4bf9840e0` (A8
-DONE / ACCEPTED, A9 UNLOCKED / NEXT — D116).
+DONE / ACCEPTED, A9 UNLOCKED / NEXT — D116). D118 hardened this design on
+top of D117's `f902456a60848ec97d9d60b3a2f6e5075dcc6fc5`.
 
 See `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md` and
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md` for the accepted
 product contracts this design implements against, and `docs/DECISIONS.md`
-D106–D116.
+D106–D118.
 
 ============================================================
 
@@ -35,7 +39,7 @@ Engine + Deterministic Auto Router" — safely. It exists to prevent A9 from:
 - mixing A9A design with A9B/A9C implementation, or A9B with A9C.
 
 A9A does not implement A9. A9 is not `DONE` until both A9B and A9C
-(defined in §17 below) are separately implemented, externally reviewed,
+(defined in §26 below) are separately implemented, externally reviewed,
 and accepted.
 
 ## 2. Accepted baseline this design builds on (never reinterpreted)
@@ -133,6 +137,11 @@ selected_strategy_family
   performance attribution. `AUTO` itself is routing provenance, not the
   executed strategy family.
 
+**Hardened (D118, §11 unavailable semantics)** — see §23 for the
+frozen behavior when the manually-requested family's evaluation is
+itself unavailable (NEWS only): the requested/selected identity does not
+change merely because evaluation was unavailable.
+
 ## 6. Version identities
 
 Frozen future A9 version identities:
@@ -172,7 +181,7 @@ StrategyDecision:
     # decision
     direction: Direction
     strategy_score: int | None
-    max_abs_strategy_score: int
+    max_abs_strategy_score: int | None
     signal_strength: int | None
     confidence: None
 
@@ -181,27 +190,96 @@ StrategyDecision:
     quality_reasons: tuple[str, ...]
 ```
 
-Rules: `confidence` remains `None`. `signal_strength` is never a
-probability. Each strategy family may use its own score scale
-(`max_abs_strategy_score` varies by family — see §8–§11). AUTO routing
-must never compare raw scores between strategies — different families'
-score scales are not comparable. AUTO routing uses explicit deterministic
-regime rules (§16), never "whichever strategy has the numerically largest
-score."
+**Hardened (D118, Finding P1 — score/strength semantics).**
+`max_abs_strategy_score` is `int | None` (not always `int`) because
+`NEWS` is intentionally scoreless (see below). Each strategy family may
+use its own score scale — different families' score scales are not
+comparable, and `AUTO` routing must never compare raw scores between
+strategies (it uses explicit deterministic regime rules instead — §17).
 
-## 8. TREND_FOLLOWING v0.1
+**For every scored, feature-ready strategy** (`TREND_FOLLOWING`,
+`MEAN_REVERSION`, `BREAKOUT`, `SYSTEMATIC_QUANT`):
+
+```
+signal_strength = abs(strategy_score) * 100 // max_abs_strategy_score
+```
+
+This is deterministic score normalization only — it is **not**
+probability or historical confidence. A fully-evaluated `NO_TRADE` may
+still carry its computed `strategy_score` and `signal_strength`,
+consistent with accepted A8 behavior (`trend-baseline-v0.2` itself
+computes `signal_strength` even for a `NO_TRADE` row whose score simply
+fell short of the BUY/SELL threshold).
+
+Frozen `max_abs_strategy_score` per family:
+
+```
+TREND_FOLLOWING:   8   (inherited from trend-baseline-v0.2's
+                        max_abs_directional_score; strategy_score =
+                        the accepted trend-baseline-v0.2 technical_score)
+MEAN_REVERSION:    5
+BREAKOUT:          6
+SYSTEMATIC_QUANT:  6
+```
+
+**For a non-ready `FeatureRow`:**
+
+```
+direction = NO_TRADE
+strategy_score = None
+signal_strength = None
+quality_reasons includes FEATURES_NOT_READY
+```
+
+**`NEWS v0.1` is intentionally scoreless:**
+
+```
+strategy_score = None
+max_abs_strategy_score = None
+signal_strength = None
+confidence = None
+```
+
+A directional NEWS setup must **not** be assigned an invented 100%
+(or any) strength value — NEWS confirmation is a binary
+gate (§20), not a magnitude.
+
+`confidence` remains `None` for every family, always.
+
+## 8. Common input discipline
+
+**Hardened (D118, Finding — common input discipline, explicit).** Every
+A9 strategy evaluator freezes the same input contract:
+
+- `feature_version` must equal `"features-v0.2"`;
+- symbol must be the canonical accepted symbol (reused
+  `app.market_data.symbols.validate_symbol`);
+- timeframe must be the canonical A8 v2 timeframe (reused
+  `app.trading_modes.domain.validate_timeframe_v2`);
+- the `FeatureRow` identity remains server-owned — no client-authored
+  feature values are ever accepted as fact;
+- required numeric inputs must be finite (mirroring `trend-baseline-v0.2`'s
+  own finite-field discipline);
+- a non-ready `FeatureRow` follows the §7 non-ready semantics exactly
+  (`NO_TRADE`, `strategy_score = None`, `signal_strength = None`,
+  `FEATURES_NOT_READY` in `quality_reasons`).
+
+`TREND_FOLLOWING` continues to inherit the accepted `evaluate_signal_v2()`
+evaluator's exact behavior unmodified (§9).
+
+## 9. TREND_FOLLOWING v0.1
 
 `TREND_FOLLOWING v0.1` is the family-form compatibility wrapper around
 the accepted `trend-baseline-v0.2`. It does not redesign or retune its
 scoring. The future A9B implementation must call/reuse the accepted
 `evaluate_signal_v2()` behavior (`app.trading_modes.signal`) and map its
 result into the A9 `StrategyDecision` contract — mechanically preserving
-`direction`, technical score semantics, `signal_strength`,
-`contributions`, and `quality_reasons` for identical input. This provides
-a clean `StrategyFamily` identity without rewriting A8's accepted
-evaluator.
+`direction`, `strategy_score` (= the accepted `technical_score`),
+`max_abs_strategy_score = 8`, `signal_strength`, `contributions`, and
+`quality_reasons` for identical input. This provides a clean
+`StrategyFamily` identity without rewriting A8's accepted evaluator.
 
-## 9. MEAN_REVERSION v0.1 policy
+## 10. MEAN_REVERSION v0.1 policy
 
 Frozen deterministic product-policy baseline:
 
@@ -225,29 +303,46 @@ reversion baseline (e.g. `TREND_TOO_STRONG_FOR_MEAN_REVERSION`). These
 thresholds are initial deterministic VSignal product policy, **not**
 claims of optimality — A10 will measure them honestly later.
 
-## 10. BREAKOUT v0.1 policy
+## 11. BREAKOUT v0.1 policy
 
-Frozen deterministic baseline:
+**Hardened (D118, Finding P1 — score symmetry).** The original D117
+confirmation scoring gave positive volume/ADX confirmation regardless of
+breakout direction, which pulled a strongly-confirmed bearish breakdown
+toward zero instead of toward `-6`. Corrected and frozen:
 
 **Primary directional event:** `breakout_high20` → `+3`;
 `breakdown_low20` → `-3`. If both are true simultaneously: invalid
 strategy input / invariant failure (mirrors A8's `trend-baseline-v0.2`
 `breakout_high20 and breakdown_low20` guard).
 
-**Confirmation in the breakout direction:**
+**Directional confirmation (bull breakout):**
 
 ```
-volume_zscore20 >= 1.0        -> +1
-adx14 >= 20                    -> +1
-bull breakout, plus_di14 > minus_di14  -> +1
-bear breakdown, minus_di14 > plus_di14 -> -1
+breakout_high20                        = +3
+volume_zscore20 >= 1.0                 = +1
+adx14 >= 20                            = +1
+plus_di14 > minus_di14                 = +1
 ```
 
-Maximum absolute score: `6`. `BUY` when `score >= +4`; `SELL` when
-`score <= -4`; otherwise `NO_TRADE`. Without a primary breakout/breakdown
-event: `NO_TRADE`. No future-candle confirmation.
+**Directional confirmation (bear breakdown):**
 
-## 11. SYSTEMATIC_QUANT v0.1 policy
+```
+breakdown_low20                        = -3
+volume_zscore20 >= 1.0                 = -1
+adx14 >= 20                            = -1
+minus_di14 > plus_di14                 = -1
+```
+
+Maximum absolute score: `6` (unchanged). `BUY` when `score >= +4`;
+`SELL` when `score <= -4`; otherwise `NO_TRADE`. Without a primary
+breakout/breakdown event: `NO_TRADE`. No future-candle confirmation.
+
+A future A9B test must prove a fully-confirmed bull breakout scores
+exactly `+6` and a fully-confirmed bear breakdown scores exactly `-6`
+(volume + ADX + DI all confirming in the same direction as the primary
+event).
+
+## 12. SYSTEMATIC_QUANT v0.1 policy
 
 `SYSTEMATIC_QUANT` is explicitly deterministic/rules-based. It is **not**
 R2B, XGBoost production inference, an ML signal, a calibrated
@@ -267,28 +362,31 @@ bb_position20 > 0.5           -> +1   bb_position20 < 0.5           -> -1
 Ties contribute zero. Maximum absolute score: `6`. `BUY` when
 `score >= +4`; `SELL` when `score <= -4`; otherwise `NO_TRADE`. This is a
 transparent multi-factor rule set only — no model, no training, no
-inference.
+inference. Must not import `services/engine/research/` or any frozen
+model artifact (§27).
 
-## 12. NEWS v0.1 — provider boundary
+## 13. NEWS v0.1 — provider boundary
 
 A7 requires authoritative structured news/event data for `NEWS`. The
 initial concrete provider candidate is frozen as **Alpha Vantage
 `NEWS_SENTIMENT`** — its documentation establishes cryptocurrency
 coverage, crypto ticker filtering (e.g. `CRYPTO:BTC`), `time_from`/
-`time_to` filtering, latest/relevance sorting, and API-key
+`time_to` filtering, `LATEST`/`EARLIEST`/`RELEVANCE` sorting, and API-key
 authentication. A9 must not assume an unlimited free quota — the
-standard free service is currently documented as limited to 25 API
-requests/day, so provider unavailability/rate-limit must be a normal,
-explicit product state.
+standard usage limit is currently documented as 25 API requests/day.
+Treat that limit as an operational constraint, not a permanent product
+guarantee — do not claim unlimited/free production capacity. Provider
+unavailability/rate-limit must be a normal, explicit product state.
 
 Gemini/any LLM must **not** be used to invent events, decide whether an
 event exists, invent timestamps, invent source/relevance, or determine
 authoritative event facts. `NEWS v0.1` deliberately does **not** use
 provider sentiment as its direction authority: the provider supplies
-authoritative event existence/time/source/relevance; market reaction from
-VSignal's own trusted features supplies direction (§15).
+authoritative event existence/time/source/relevance; a server-owned
+post-publication market-reaction calculation from VSignal's own trusted
+candles supplies direction (§16).
 
-## 13. NEWS symbol mapping
+## 14. NEWS symbol mapping
 
 Frozen initial product mapping (server-owned; the browser/client never
 sends an Alpha Vantage ticker):
@@ -300,7 +398,7 @@ BNBUSDT -> CRYPTO:BNB
 SOLUSDT -> CRYPTO:SOL
 ```
 
-## 14. NEWS event model
+## 15. NEWS event model, identity, and candidate selection
 
 Frozen normalized internal event concept, at minimum:
 
@@ -315,12 +413,37 @@ published_at
 fetched_at
 ```
 
-`event_id` must be deterministic from stable provider-owned article
-identity fields. A9 does not persist events, does not add a DB
-migration, does not copy/store full article bodies, and performs no LLM
-summarization.
+`published_at` means the provider-reported **article publication time**
+only — it is **not** interpreted as the timestamp the underlying
+economic event actually occurred (§16 makes this distinction load-
+bearing). A9 does not persist events, does not add a DB migration, does
+not copy/store full article bodies, and performs no LLM summarization.
 
-## 15. NEWS freshness + direction policy
+**Hardened (D118, Finding P2 — item identity/selection).** An
+authoritative normalized item requires valid, non-empty `source`,
+`title`, `url`, and `published_at`. Frozen deterministic event/article
+identity:
+
+```
+event_id = SHA-256 over the exact canonical UTF-8 material:
+
+"alpha-vantage-news-v0.1\n"
++ symbol + "\n"
++ trimmed provider URL + "\n"
++ published_at normalized to UTC ISO-8601
+```
+
+No `hash()`, no random UUID — `event_id` must be reproducible from the
+same provider article across separate fetches.
+
+**Candidate selection** when multiple eligible fresh items exist for one
+evaluation: select the item with the greatest `published_at`. If
+`published_at` ties, select the lexicographically smallest `event_id`.
+Provider response array order must never become authoritative. The
+underlying event's real-world occurrence timestamp is never inferred —
+only the provider's own `published_at` is used.
+
+## 16. NEWS freshness + post-publication reaction policy
 
 Frozen:
 
@@ -328,8 +451,11 @@ Frozen:
 NEWS_LOOKBACK_SECONDS = 21600   # 6 hours
 ```
 
-A news item is eligible only when `reference_time - 6h <= published_at
-<= reference_time`. No future-dated article may become authoritative.
+A news item is eligible for consideration only when `reference_time - 6h
+<= published_at <= reference_time`. No future-dated article may become
+authoritative. This 6-hour window is **discovery/freshness only** — it
+governs which articles are even considered, not how direction is
+determined.
 
 - **Successful provider response but no fresh relevant item:** `NEWS` is
   `AVAILABLE` but returns `NO_TRADE` with `NO_FRESH_RELEVANT_NEWS`.
@@ -337,19 +463,52 @@ A news item is eligible only when `reference_time - 6h <= published_at
   strategy evaluation is explicitly `UNAVAILABLE`. Provider
   unavailability must never be silently converted into `NO_TRADE`.
 
-Directional NEWS setup requires **both**:
+**Hardened (D118, Finding P1 — temporal/causal alignment).** The
+original D117 policy used the latest `FeatureRow`'s `return_1` directly
+as "reaction to news," which can attribute a price move that occurred
+*before* article publication to that article — especially on `H4`/`D1`
+where one candle spans hours. Corrected and frozen: a NEWS directional
+evaluation computes a separate, server-owned, post-publication market-
+reaction return from trusted A8 candles, never from `return_1` directly.
+
+1. Let `analysis_candle` be the latest authoritative closed primary-TF
+   candle used by the analysis.
+2. If `published_at >= analysis_candle.close_time`: there is not yet
+   closed post-publication evidence. NEWS remains `AVAILABLE` but
+   returns `NO_TRADE` with `NEWS_AWAITING_POST_PUBLICATION_CANDLE`.
+3. Otherwise, find the latest authoritative closed candle in the trusted
+   acquired history whose `close_time <= published_at`. Call its close
+   `reaction_anchor_close`.
+4. If no such anchor candle exists in the trusted acquired history:
+   NEWS remains `AVAILABLE` but returns `NO_TRADE` with
+   `INSUFFICIENT_NEWS_REACTION_HISTORY`.
+5. Compute:
+
+```
+news_reaction_return = analysis_candle.close / reaction_anchor_close - 1
+```
+
+No future candle may ever be read to compute this value.
+
+Directional NEWS confirmation requires **both**:
 
 ```
 volume_zscore20 >= 1.0
 AND
-abs(return_1) >= 0.5 * atr14_pct
+abs(news_reaction_return) >= 0.5 * atr14_pct
 ```
 
-If confirmed: `return_1 > 0` → `BUY`; `return_1 < 0` → `SELL`. Otherwise:
-`NO_TRADE` with `NEWS_WITHOUT_MARKET_REACTION_CONFIRMATION`. Provider
-sentiment is not used to decide `BUY`/`SELL` in v0.1.
+If confirmed: `news_reaction_return > 0` → `BUY`; `news_reaction_return <
+0` → `SELL`. Otherwise: `NO_TRADE` with
+`NEWS_WITHOUT_MARKET_REACTION_CONFIRMATION`. Provider sentiment is not
+used to decide `BUY`/`SELL` in v0.1.
 
-## 16. AUTO router v0.1
+This is a deterministic **post-publication market-move** rule — it is
+explicitly documented as *not* proof that the article caused the move,
+only that a qualifying market move occurred after the article's reported
+publication time.
+
+## 17. AUTO router v0.1
 
 `AUTO` is deterministic and server-owned. No LLM/Gemini. No performance/
 win-rate lookup. No A10/A11 data.
@@ -357,7 +516,8 @@ win-rate lookup. No A10/A11 data.
 Frozen deterministic priority:
 
 1. **NEWS** — only if fresh authoritative news exists AND the NEWS
-   market-reaction rule (§15) is directionally confirmed.
+   post-publication market-reaction rule (§16) is directionally
+   confirmed.
 2. **BREAKOUT** — if `breakout_high20` or `breakdown_low20` is true AND
    `volume_zscore20 >= 1.0`.
 3. **TREND_FOLLOWING** — if `adx14 >= 20` AND a full EMA stack exists
@@ -368,11 +528,60 @@ Frozen deterministic priority:
 
 `AUTO` does not compare strategy scores and does not claim to choose
 "the most profitable strategy." It routes by frozen observable regime
-rules only. If NEWS data is unavailable, the router skips NEWS
-eligibility and continues the technical routing chain — that
-degradation is recorded in routing audit metadata (§20).
+rules only.
 
-## 17. NEWS call discipline
+**Hardened (D118, Finding P1 — post-selection semantics).** `AUTO`
+routing is a **family selection** step, not a search for an actionable
+result. Frozen exact behavior:
+
+- apply the router priority list above once;
+- choose exactly one concrete strategy family;
+- evaluate that selected family once;
+- return that family's result — **even if it is `NO_TRADE`**.
+
+If the selected evaluator returns `NO_TRADE`, `AUTO` also returns
+`NO_TRADE` under that selected concrete family. `AUTO` must **not** fall
+through to the next lower-priority family merely because the selected
+evaluator returned `NO_TRADE`. This prevents `AUTO` from silently
+cherry-picking an actionable result across families and keeps future
+A10/A11 attribution deterministic.
+
+The **one** pre-selection exception remains: if the NEWS provider is
+unavailable, NEWS is simply not eligible for the priority check (step 1
+above is skipped entirely, not "selected then found NO_TRADE") — the
+router records that degradation (§18) and proceeds to evaluate priority
+step 2 onward normally. `SYSTEMATIC_QUANT` remains the deterministic
+final selected fallback and may itself return `NO_TRADE` — that is a
+completed selection, not a further fallback.
+
+If NEWS data is unavailable, the router skips NEWS eligibility and
+continues the technical routing chain — that degradation is recorded in
+routing audit metadata (§18).
+
+## 18. Routing audit contract
+
+**Hardened (D118, Finding — explicit routing audit contract).** Frozen
+minimum routing audit metadata for an `AUTO` request:
+
+```
+router_version
+selection_reason
+news_status
+news_degradation_reason
+```
+
+`news_degradation_reason` is `None` when there was no NEWS degradation
+(i.e. the provider was consulted successfully, or NEWS was never
+reached because a higher-priority technical family was never applicable
+— `news_status` still records whether NEWS itself was checked).
+`selection_reason` names which of the five priority rules (§17) matched.
+
+For a **manual** strategy request: `router_version = None` and the
+routing audit is `None` — there is no router selection to audit. Routing
+audit metadata must never carry performance/win-rate information (that
+remains A10/A11/A12 scope, explicitly outside A9).
+
+## 19. NEWS call discipline
 
 Manual requests for `TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/
 `SYSTEMATIC_QUANT` must cause **zero** news-provider calls. A manual
@@ -381,7 +590,7 @@ provider to determine NEWS eligibility; if the news provider is
 unavailable/rate-limited/misconfigured, `AUTO` continues deterministically
 through the technical families — `AUTO` itself remains available.
 
-## 18. risk-v0.3
+## 20. risk-v0.3
 
 A8's `risk-v0.2` is accepted and strategy-version-specific; it is not
 mutated. A9 therefore needs a separately-versioned `risk-v0.3`, preserving
@@ -399,7 +608,7 @@ decision (beyond the fields `RiskDecisionV2` already carries —
 `TREND_FOLLOWING` parity test against A8 `risk-v0.2` for equivalent
 inputs is required, mirroring A8C's own v0.1 parity gate.
 
-## 19. analysis-v0.3
+## 21. analysis-v0.3
 
 `GET /api/v2/analysis/{symbol}` is not mutated. Frozen future new
 endpoint:
@@ -423,10 +632,10 @@ strategy_version = <the selected concrete strategy evaluator version>
 ```
 
 For `AUTO` requests, additionally return `router_version =
-"auto-router-v0.1"`. For a manual strategy request, `router_version =
-None`.
+"auto-router-v0.1"` plus the routing audit metadata (§18). For a manual
+strategy request, `router_version = None` and no routing audit.
 
-## 20. analysis-v0.3 product identity
+## 22. analysis-v0.3 product identity
 
 Frozen top-level authoritative identity:
 
@@ -437,34 +646,58 @@ selected_strategy_family
 ```
 
 `selected_strategy_family` is always a concrete family, never `AUTO`,
-when an evaluation is available.
+when an evaluation is available (see §23 for the unavailable case).
 
 A new top-level surface, `strategy_analysis`, is introduced rather than
 falsely calling every family's result `technical_analysis` (that name
 stays scoped to the accepted v1/v2 trend-following-only surfaces). It
 carries: availability/status; direction; strategy score/scale when
-applicable; `signal_strength`; contributions; quality reasons; routing
-metadata when `AUTO` was requested; and normalized news evidence metadata
-when `NEWS` participated (either as the manual request or via `AUTO`
-eligibility). `market_overview` continues to use the accepted A8
-`features-v0.2` seven-timeframe market acquisition unchanged.
+applicable (`None` for NEWS, §7); `signal_strength`; contributions;
+quality reasons; routing metadata when `AUTO` was requested (§18); and
+normalized news evidence metadata when `NEWS` participated (either as
+the manual request or via `AUTO` eligibility). `market_overview`
+continues to use the accepted A8 `features-v0.2` seven-timeframe market
+acquisition unchanged.
 
-## 21. NEWS / strategy unavailability
+## 23. NEWS / strategy unavailability
 
 Frozen separate concepts: `NO_TRADE` `!=` `STRATEGY_UNAVAILABLE`. A valid
-NEWS evaluation with no qualifying setup may be `NO_TRADE`. A missing/
-unusable required authoritative news provider means NEWS is
-`UNAVAILABLE`.
+NEWS evaluation with no qualifying setup may be `NO_TRADE`
+(`NO_FRESH_RELEVANT_NEWS`, `NEWS_AWAITING_POST_PUBLICATION_CANDLE`,
+`INSUFFICIENT_NEWS_REACTION_HISTORY`, or
+`NEWS_WITHOUT_MARKET_REACTION_CONFIRMATION` — §16). A missing/unusable
+required authoritative news provider means NEWS is `UNAVAILABLE`.
 
-For a manual NEWS request that is unavailable: deterministic market
-overview still succeeds; `strategy_analysis` explicitly says unavailable;
-no strategy decision is fabricated; no risk decision is fabricated.
+**Hardened (D118, Finding — requested/selected unavailable semantics).**
+Frozen exact identity behavior:
 
-For `AUTO`: NEWS unavailable does not make `AUTO` unavailable — the
-router records the news degradation and selects from the remaining
-technical families (§16, §17).
+**Manual NEWS request with provider unavailable:**
 
-## 22. Reference quote
+```
+requested_strategy_family = NEWS
+selected_strategy_family  = NEWS
+strategy_analysis.status  = UNAVAILABLE
+decision                  = None
+risk decision              = None
+```
+
+The explicit manual request remains its selected concrete family even
+though evaluation was unavailable — deterministic market overview still
+succeeds; `strategy_analysis` explicitly says unavailable; no strategy
+decision or risk decision is ever fabricated to fill the gap.
+
+**`AUTO` with NEWS unavailable:**
+
+```
+requested_strategy_family = AUTO
+selected_strategy_family  = <selected technical family>
+```
+
+NEWS unavailability is recorded in the routing audit's
+`news_degradation_reason` (§18); it never makes `AUTO` itself
+unavailable, and `selected_strategy_family` never equals `AUTO`.
+
+## 24. Reference quote
 
 A9 continues to reuse the accepted `app.reference_quotes.ReferenceQuoteService`/
 `BinanceReferenceQuoteProvider` — no new entry-price provider, no
@@ -472,7 +705,7 @@ candle-close fallback, no AI-derived entry. Risk is evaluated only after
 an available concrete strategy decision exists. `ReferenceQuote` absence
 degrades only the risk scenario, exactly as already established by A8.
 
-## 23. A9 configuration boundary
+## 25. A9 configuration boundary
 
 The accepted legacy `services/engine/app/config.py` is not modified for
 Alpha Vantage configuration. The future A9 implementation owns
@@ -482,7 +715,32 @@ base URL: `https://www.alphavantage.co/query`. The API key is optional
 at process startup — a missing key means NEWS unavailable, not engine
 startup failure. Tests must never depend on a real key.
 
-## 24. Future package
+## 26. Mechanical policy immutability
+
+**Hardened (D118, Finding P2 — policy immutability).** A9 strategy/
+router policy is versioned product behavior; the future implementation
+must keep policy configuration mechanically immutable, mirroring A8's
+own `RISK_V0_1`/`STYLE_HORIZON_SECONDS` precedent (frozen Pydantic
+models / `MappingProxyType`). Frozen requirements:
+
+- strategy threshold/config objects (MEAN_REVERSION/BREAKOUT/
+  SYSTEMATIC_QUANT thresholds) must be immutable (frozen Pydantic
+  models or equivalent), not a mutable dict/list a caller could alter
+  at runtime without a version change;
+- the NEWS symbol mapping (§14) must be read-only
+  (`MappingProxyType` or equivalent);
+- the concrete `StrategyFamily -> strategy_version` registry must be
+  read-only;
+- the `AUTO` priority order (§17) must be an immutable sequence (a
+  `tuple`, not a `list`);
+- `NEWS_LOOKBACK_SECONDS` must not be environment-configurable;
+- scoring thresholds (BUY/SELL cutoffs, regime gates) must not be
+  environment-configurable.
+
+No mutable dict/list policy object may be exposed that could alter
+behavior without changing a version identity.
+
+## 27. Future package
 
 Frozen the new package: `services/engine/app/multi_strategy/`, kept
 reasonably flat. Proposed logical ownership:
@@ -502,7 +760,7 @@ explicit setuptools package configuration
 (`services/engine/pyproject.toml`'s `[tool.setuptools] packages` list) —
 mirroring A8B's own `app.trading_modes` registration.
 
-## 25. A9 implementation slices
+## 28. A9 implementation slices
 
 Frozen into two bounded implementation slices. A9 is not `DONE` until
 both are separately implemented, externally reviewed, and accepted.
@@ -513,17 +771,22 @@ Owns:
 
 - `app/multi_strategy` package foundation;
 - `StrategyFamily`;
-- `StrategyDecision` model;
-- `TREND_FOLLOWING` wrapper/parity;
-- `MEAN_REVERSION`;
-- `BREAKOUT`;
-- `SYSTEMATIC_QUANT`;
-- deterministic `AUTO` router;
-- optional synthetic News routing context interface (for testing router
-  behavior under a NEWS-unavailable/NEWS-eligible condition without a
-  concrete provider);
+- `StrategyDecision` model (§7);
+- `TREND_FOLLOWING` wrapper/parity (§9);
+- `MEAN_REVERSION` (§10);
+- `BREAKOUT` (§11, hardened symmetric scoring);
+- `SYSTEMATIC_QUANT` (§12);
+- the deterministic `AUTO` router, including the post-selection
+  semantics (§17) and the routing audit contract (§18);
 - package registration;
-- deterministic offline tests.
+- deterministic offline tests, including the required BREAKOUT
+  fully-confirmed +6/-6 parity tests (§11).
+
+**Hardened (D118, Finding — A9B/A9C ownership).** A9B owns the
+deterministic routing contract above but uses only a **synthetic/
+provider-neutral `NewsRoutingContext`** interface to exercise router
+behavior under a NEWS-eligible or NEWS-unavailable condition — A9B must
+**not** implement any Alpha Vantage parsing or network traffic itself.
 
 Does **not** own: concrete Alpha Vantage traffic; the `analysis-v0.3`
 HTTP route; `risk-v0.3`; a live provider smoke; frontend.
@@ -532,23 +795,33 @@ HTTP route; `risk-v0.3`; a live provider smoke; frontend.
 
 Owns:
 
-- the normalized news event model;
-- the Alpha Vantage `NEWS_SENTIMENT` adapter;
-- package-local news settings;
-- the `NEWS` strategy;
-- `AUTO` integration with real provider context;
-- `risk-v0.3`;
-- `decision-support-analysis-v0.3`;
-- `GET /api/v3/analysis/{symbol}`;
+- authoritative normalized news items (§15);
+- exact `event_id` generation and deterministic candidate selection
+  (§15);
+- the post-publication reaction calculation from trusted candle history
+  (§16);
+- the Alpha Vantage `NEWS_SENTIMENT` adapter and package-local news
+  settings (§25);
+- the `NEWS` strategy (§13–§16);
+- adaptation into A9B's `NewsRoutingContext` interface for `AUTO`
+  integration with real provider context;
+- `risk-v0.3` (§20);
+- `decision-support-analysis-v0.3` (§21, §22);
+- `GET /api/v3/analysis/{symbol}` (§21);
 - server-side provider composition;
 - a v2 regression proof;
-- a controlled real-provider smoke before final NEWS acceptance.
+- a controlled real-provider smoke before final NEWS acceptance (§29).
+
+This keeps A9B and A9C non-overlapping: A9B never touches the concrete
+provider, and A9C never redesigns the router's deterministic priority
+logic — it only supplies real news-eligibility facts through the
+interface A9B already defined.
 
 Does **not** own: A10 historical evaluation; A11 forward
 lifecycle/persistence; A12 Performance analytics/UI; frontend strategy
 selector.
 
-## 26. Live provider acceptance
+## 29. Live provider acceptance
 
 - **A9A** (this design): Alpha Vantage calls = 0.
 - **A9B**: Alpha Vantage calls = 0.
@@ -561,7 +834,7 @@ selector.
   smoke must not be faked and concrete-provider acceptance must not be
   claimed.
 
-## 27. Explicit non-scope
+## 30. Explicit non-scope
 
 A9 does **not** own: historical win-rate evaluation; A10 `backtest-v0.2`;
 forward signal lifecycle/outcomes; A11 persistence; Performance
@@ -570,7 +843,7 @@ scheduler; notification delivery; auth; caching/rate limiting; provider
 SLA/failover; Gemini strategy selection; ML inference; R2B model
 deployment. These remain A10–A14 or outside the accepted product plan.
 
-## 28. Protected research
+## 31. Protected research
 
 Preserved exactly, unchanged by this design:
 
@@ -582,10 +855,10 @@ Phase 12B = LOCKED / DO NOT RUN
 ```
 
 `SYSTEMATIC_QUANT` must not import `services/engine/research/` or any
-frozen model artifact. No strategy may claim evidence from R2B. A9A read
-no protected research result.
+frozen model artifact. No strategy may claim evidence from R2B. Neither
+A9A nor D118 read any protected research result.
 
-## 29. Status after this design freeze
+## 32. Status after this design freeze
 
 ```
 A0-A8: DONE / ACCEPTED
@@ -596,6 +869,8 @@ A9C:   LOCKED pending A9B acceptance
 A10-A14: LOCKED / FUTURE
 ```
 
-A9 and A9A are not marked accepted by this document. Acceptance requires
-a separate external-review closeout, exactly as A8A's D109→D110→D111
-pattern.
+A9 and A9A are not marked accepted by this document. D118 hardened this
+design after external review (four P1 findings, two P2 findings, all
+closed) but did not accept it. Acceptance requires a separate
+external-review closeout, exactly as A8A's D109→D110→D111 pattern (here:
+D117→D118→a future acceptance decision).
