@@ -1,13 +1,17 @@
 # A7 — Product Contract Rebaseline: Accuracy, Trading Modes & Evidence Semantics
 
-Status: **REVIEW_PENDING** (documentation/specification only, not yet
-accepted). See `docs/DECISIONS.md` D106/D107 and
+Status: **DONE / ACCEPTED (D108).** Implemented/specified (D106),
+externally reviewed and hardened (D107), then **accepted** on that
+combined evidence (D108) — no remaining P0/P1/P2 contract blocker was
+found. See `docs/DECISIONS.md` D106/D107/D108 and
 `reviews/OPTION_A_A7_REBASELINE_REVIEW_CHECKLIST.md`. D107 hardened
 this contract after external review: performance population/coverage
 (§6.9), forward-observation dedup/idempotency (§6.7), the
 `FORWARD_OBSERVED` "signal outcome, not executed trading, performance"
 clarification (§6.6), and the A8 naming correction
-("Expanded-Timeframe," not "Multi-Timeframe" — §7).
+("Expanded-Timeframe," not "Multi-Timeframe" — §7). Accepting A7
+unlocks **A8 — Expanded-Timeframe + Trading-Style Engine v2**, now
+`UNLOCKED / NEXT` (not yet implemented).
 
 This document is a **product contract specification**, not an
 implementation. It defines the future v0.2 semantics that A8–A14 will

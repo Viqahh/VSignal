@@ -35,11 +35,14 @@ on-demand market-condition scanner over the fixed four-symbol canonical
 universe, deliberately excluding background scheduling, personalized
 watchlists, AI, risk/`ReferenceQuote`, and persistence (all A7 scope).
 **A7 (Product Contract Rebaseline: Accuracy, Trading Modes & Evidence
-Semantics) is REVIEW_PENDING** — documentation/specification only (D106),
-resequencing the previously-planned "A7 — Production Hardening" intact
-to **A13** after a new supervisor requirement arrived post-A6-acceptance.
-**A8–A14 are LOCKED / FUTURE** pending A7's own external review and
-acceptance. See D106 and `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`.
+Semantics) is DONE / ACCEPTED** (D106 rebaseline, D107 external-review
+hardening, accepted D108 on that evidence — see D108 for the acceptance
+basis) — documentation/specification only, resequencing the
+previously-planned "A7 — Production Hardening" intact to **A13** after
+a new supervisor requirement arrived post-A6-acceptance. **A8
+(Expanded-Timeframe + Trading-Style Engine v2) is UNLOCKED / NEXT** —
+not yet implemented. **A9–A14 remain LOCKED / FUTURE.** See
+D106/D107/D108 and `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -914,7 +917,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   *before* this rebaseline remains valid historical evidence and is not
   rewritten.
 - **A7 (Product Contract Rebaseline: Accuracy, Trading Modes & Evidence
-  Semantics) — REVIEW_PENDING (D106).** Documentation/specification
+  Semantics) — DONE / ACCEPTED (D108).** Documentation/specification
   only — zero executable/test/migration/research change. Defines the
   future `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1` timeframe universe;
   `TradingStyle` (`SCALPING`/`DAY_TRADE`/`SWING`/`POSITION`) as **fully
@@ -938,16 +941,23 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   (no in-place mutation of `risk-v0.1`/`backtest-v0.1`, no reinterpreting
   the existing `backtest-v0.1.win_rate`); and complete non-overlap with
   A5 (`HistoryArtifactType` untouched) and A6 (not reopened, does not
-  yet support the wider universe). See D106 and
-  `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`. Not accepted by this
-  task; external review is required before any A8 work starts.
-- **A8 (Expanded-Timeframe + Trading-Style Engine v2) — LOCKED / FUTURE**,
-  pending A7's acceptance. Owns the full seven-timeframe runtime,
-  `TradingStyle` as an independent first-class input supporting every
-  style × every timeframe, removal of the v0.1 timeframe→style
-  derivation, and versioned horizon/risk adaptation. Does not own
-  strategy-family implementations, `AUTO` routing, analytics, forward
-  tracking, or production hardening.
+  yet support the wider universe). See D106 (rebaseline), D107
+  (external-review hardening: population/coverage, forward-observation
+  dedup/idempotency, the `FORWARD_OBSERVED`-is-signal-outcome
+  clarification, and the A8 "Expanded-Timeframe" naming correction), D108
+  (final acceptance), and
+  `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`. **Accepted (D108)** on
+  external review PASS with no remaining P0/P1/P2 blocker, CI run
+  `35560096380` green on both `engine` and `web` for the accepted head
+  `6a5fc03a5fd2639a706119b33c5fd94ddee89387`.
+- **A8 (Expanded-Timeframe + Trading-Style Engine v2) — UNLOCKED /
+  NEXT.** Unlocked by A7's full acceptance (D108). Owns the full
+  seven-timeframe runtime, `TradingStyle` as an independent first-class
+  input supporting every style × every timeframe, removal of the v0.1
+  timeframe→style derivation, and versioned horizon/risk adaptation.
+  Does not own strategy-family implementations, `AUTO` routing,
+  analytics, forward tracking, or production hardening. Not yet
+  implemented.
 - **A9 (Multi-Strategy Engine + Deterministic Auto Router) — LOCKED /
   FUTURE.** Owns Trend Following/Mean Reversion/Breakout/News/
   Systematic Quant and deterministic `AUTO` routing.

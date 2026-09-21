@@ -7205,3 +7205,109 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+### D108 — A7 final acceptance; A8 unlocked
+
+- **Decision:** the final external review of A7's product-contract
+  history has completed with result **PASS** — no remaining P0/P1/P2
+  A7 contract blocker was found after D107. **A7 (Product Contract
+  Rebaseline: Accuracy, Trading Modes & Evidence Semantics) is now
+  `DONE / ACCEPTED`.** This is a docs/status-only closeout: no
+  executable, test, migration, or research code changed in this task —
+  zero diff under `services/engine/app/`, `services/engine/tests/`,
+  `services/engine/research/`, `services/engine/alembic/`,
+  `apps/web/app/`, `apps/web/components/`, `apps/web/lib/`,
+  `apps/web/tests/`, and `.github/`, verified before commit. The
+  accepted executable runtime remains exactly the pre-A7 runtime — A7
+  itself is, and remains, documentation/specification only.
+- **Acceptance basis (two-round history, none rewritten):**
+  - **D106 rebaseline** — `a2a712d0ea4f1009f8f2c27d4366293ccba39088`
+    (`docs: rebaseline supervisor accuracy expansion`): the A7 product
+    contract — future timeframe/trading-style/strategy-family
+    dimensions, evidence-class separation, target-level outcome
+    semantics, the `TP-vs-SL Win Rate` metric family, and the A8–A14
+    roadmap resequencing (old "A7 — Production Hardening" moved intact
+    to A13).
+  - **D107 external-review hardening** —
+    `6a5fc03a5fd2639a706119b33c5fd94ddee89387`
+    (`docs: harden A7 performance evidence contract`): performance
+    population/coverage semantics, forward-observation dedup/
+    idempotency principle, the `FORWARD_OBSERVED`-is-signal-outcome-not-
+    executed-trading clarification, and the A8 "Expanded-Timeframe"
+    naming correction.
+  - **Exact accepted executable/spec head:**
+    `6a5fc03a5fd2639a706119b33c5fd94ddee89387`.
+  - **External review result:** PASS. CI run `35560096380` on this
+    exact head: `engine` = success, `web` = success (both jobs
+    completed green — this run is the executable regression evidence
+    for this docs-only closeout; no test suite was rerun).
+- **Accepted A7 contract (frozen product-level semantics):**
+  1. **Independent dimensions** — `TradingStyle`
+     (`SCALPING`/`DAY_TRADE`/`SWING`/`POSITION`), `Timeframe`
+     (`M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1`), and `StrategyFamily`
+     (`AUTO`/`TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/`NEWS`/
+     `SYSTEMATIC_QUANT`) are three independent product dimensions.
+     `TradingStyle` and primary `Timeframe` are fully independent — all
+     4×7=28 combinations are valid product inputs, no compatibility
+     matrix, never mechanically derived from each other in the future
+     v0.2 contract.
+  2. **A8 scope** — named exactly "Expanded-Timeframe + Trading-Style
+     Engine v2"; expands the selectable *primary* timeframe universe;
+     does **not** imply automatic cross-timeframe context/aggregation/
+     consensus, which remains separately-designed future work.
+  3. **Evidence classes** — `HISTORICAL_SIMULATED` and
+     `FORWARD_OBSERVED` are non-interchangeable and must never be
+     silently pooled; `FORWARD_OBSERVED` means forward-observed
+     **signal outcome** performance, never actual executed-account/
+     trading performance.
+  4. **Forward target outcomes** —
+     `OPEN`/`TP_HIT`/`SL_HIT`/`EXPIRED`/`AMBIGUOUS`/
+     `INSUFFICIENT_DATA`, with `TP1`/`TP2`/`TP3` separately measurable.
+  5. **Primary supervisor metric** — `TP-vs-SL Win Rate =
+     tp_hits / (tp_hits + sl_hits)`; `NO_TRADE`/`OPEN`/`EXPIRED`/
+     `AMBIGUOUS`/`INSUFFICIENT_DATA` never silently enter that
+     denominator.
+  6. **Population context** — future analytics must preserve/expose
+     Analysis/Decision Opportunity Count, Actionable Signal Count,
+     `NO_TRADE` Count, Unavailable/Unevaluable Count, and Signal
+     Coverage, so a high win rate can never hide low signal coverage.
+  7. **Sample-size integrity** — every displayed rate requires
+     sample-size context.
+  8. **Forward measurement integrity** — duplicate request/delivery/
+     re-render/retry/capture of the same authoritative generated-signal
+     observation must not inflate performance sample size; A11 owns the
+     exact dedup/idempotency mechanism.
+  9. **Strategy safety boundaries** — `NEWS` requires authoritative
+     structured event/news data (an LLM/Gemini may never invent an
+     authoritative market event); `SYSTEMATIC_QUANT` initially means
+     deterministic/rules-based systematic analysis, not a validated ML
+     edge; `AUTO` is deterministic/server-owned (an LLM may explain it
+     but is never the authoritative selector).
+  10. **Confidence terminology** — Signal Strength, model probability,
+      historical win rate, and forward-observed win rate remain
+      separated concepts, never conflated.
+  11. **Versioning** — `risk-v0.1` and `backtest-v0.1` remain frozen;
+      accepted A0–A6 behavior/history remains reproducible and is not
+      reinterpreted.
+- **Phase roadmap after acceptance:** A0–A7 all `DONE / ACCEPTED`.
+  **A8 (Expanded-Timeframe + Trading-Style Engine v2) is now `UNLOCKED
+  / NEXT`** — not yet implemented in this task. **A9–A14 remain `LOCKED
+  / FUTURE`.**
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed
+  by D108.
+- **Network:** no live Binance request. No live Gemini request. No
+  external market/news provider request.
+- **Git:** one docs/status-only acceptance-closeout commit directly on
+  the D107 head (`6a5fc03a5fd2639a706119b33c5fd94ddee89387`)
+  (`docs: accept A7 supervisor accuracy contract`), pushed to
+  `origin/main`. D106/D107 commits are not amended or rewritten.
+- **Status:** A0-A7 all `DONE / ACCEPTED`. **A8 = `UNLOCKED / NEXT`**
+  — not yet implemented in this task. **A9–A14 = `LOCKED / FUTURE`.**
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO
+  NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

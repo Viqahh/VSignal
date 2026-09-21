@@ -1,8 +1,14 @@
 # Option A / A7 Review Checklist — Product Contract Rebaseline: Accuracy, Trading Modes & Evidence Semantics
 
 Starting reviewed HEAD: `abc4c583768a2025b191ca4a8bd88bad8d4ab169` (A6
-externally accepted, D105). **Status: REVIEW_PENDING — not yet
-accepted.**
+externally accepted, D105). **Status: DONE / ACCEPTED (D108).** Final
+external review result: PASS, no remaining P0/P1/P2 A7 contract
+blocker. Accepted head: `6a5fc03a5fd2639a706119b33c5fd94ddee89387`
+(D107 hardening head). CI run `35560096380` completed with both
+`engine` and `web` jobs green for that exact head. Acceptance basis:
+D106 rebaseline (`a2a712d0ea4f1009f8f2c27d4366293ccba39088`) + D107
+external-review hardening (`6a5fc03a5fd2639a706119b33c5fd94ddee89387`)
++ D108 final acceptance (docs-only closeout, this checklist update).
 
 This is a documentation/specification-only task. External review boxes
 below are left unchecked where they require a reviewer, not the author,
@@ -59,9 +65,9 @@ to confirm.
       Final Product Acceptance.
 - [x] Old A7 production-hardening scope is fully preserved, itemized,
       at A13 (§6.19 of the spec).
-- [ ] *(external review)* Confirm the ownership boundaries in §7 of the
-      spec are non-overlapping and jointly cover the full supervisor
-      request.
+- [x] *(external review, D108)* Confirmed the ownership boundaries in §7
+      of the spec are non-overlapping and jointly cover the full
+      supervisor request — final review PASS.
 
 ## Trading Style / Timeframe independence (corrected contract)
 - [x] The spec defines `TradingStyle` (`SCALPING`/`DAY_TRADE`/`SWING`/
@@ -102,8 +108,9 @@ to confirm.
       in v0.2, explicitly not described as a validated ML model,
       AI-predicted profitability, or a validated quantitative edge —
       consistent with R2A/R2B's actual disposition.
-- [ ] *(external review)* Confirm no strategy formula/threshold was
-      accidentally specified in A7 (that belongs to A9).
+- [x] *(external review, D108)* Confirmed no strategy formula/threshold
+      was accidentally specified in A7 (that belongs to A9) — final
+      review PASS.
 
 ## Evidence semantics
 - [x] `HISTORICAL_SIMULATED` and `FORWARD_OBSERVED` are defined as
@@ -171,13 +178,15 @@ to confirm.
 
 ## Final state
 - [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md` all
-      state **A7 = REVIEW_PENDING** (not accepted) and **A8–A14 =
-      LOCKED / FUTURE**.
-- [x] No document in this task claims A7 is accepted or that any A8+
-      runtime feature exists yet.
-- [ ] *(external review)* Final sign-off: A7 = ACCEPTED, A8 = UNLOCKED /
-      NEXT (a separate future closeout task, not part of this
-      checklist).
+      stated **A7 = REVIEW_PENDING** (not accepted) and **A8–A14 =
+      LOCKED / FUTURE** through D107. As of D108, all three now state
+      **A7 = DONE / ACCEPTED** and **A8 = UNLOCKED / NEXT** (A9–A14
+      remain `LOCKED / FUTURE`).
+- [x] No document in the D106/D107 tasks claimed A7 was accepted or
+      that any A8+ runtime feature existed yet; A8 implementation was
+      not started during the D108 acceptance closeout either.
+- [x] *(external review, D108)* Final sign-off: A7 = ACCEPTED, A8 =
+      UNLOCKED / NEXT — completed in this closeout.
 
 ## D107 external-review hardening (findings 1–4)
 
@@ -225,5 +234,31 @@ detail.
       `a2a712d0ea4f1009f8f2c27d4366293ccba39088`
       (`docs: harden A7 performance evidence contract`), pushed to
       `origin/main`.
-- [x] `A7` remains `REVIEW_PENDING` — **no acceptance decision was made
-      in this hardening task.** `A8`–`A14` remain `LOCKED / FUTURE`.
+- [x] `A7` remained `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.** `A8`–`A14` remained `LOCKED / FUTURE`.
+
+## D108 final acceptance closeout
+
+- [x] D106 rebaseline evidence: `docs/DECISIONS.md` D106,
+      `a2a712d0ea4f1009f8f2c27d4366293ccba39088`.
+- [x] D107 external-review hardening evidence: `docs/DECISIONS.md` D107,
+      `6a5fc03a5fd2639a706119b33c5fd94ddee89387`, Findings 1–4 all closed
+      (see above).
+- [x] Final external review result: **PASS** — no remaining P0/P1/P2 A7
+      contract blocker.
+- [x] Exact accepted A7 head: `6a5fc03a5fd2639a706119b33c5fd94ddee89387`.
+- [x] CI run `35560096380` for that exact head: `engine` = completed /
+      success; `web` = completed / success; overall conclusion =
+      success.
+- [x] Docs-only closeout commit made directly on the D107 head; no
+      executable/test/migration/CI/config/research file changed; zero
+      diff under `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/research/`, `services/engine/alembic/`,
+      `apps/web/app/`, `apps/web/components/`, `apps/web/lib/`,
+      `apps/web/tests/`, `.github/`.
+- [x] D106 and D107 commits/history not amended or rewritten.
+- [x] **A7 = DONE / ACCEPTED.** A8 Expanded-Timeframe + Trading-Style
+      Engine v2 = **UNLOCKED / NEXT** (not yet implemented). A9–A14
+      remain `LOCKED / FUTURE`. Research isolation (R2C, Phase 12B, 2025
+      model performance, 2026 external holdout) unchanged. Binance
+      requests = 0. Gemini requests = 0.
