@@ -1,8 +1,11 @@
 # A6 — Daily Market Scanner / Watchlist
 
-Status: **implementation complete, REVIEW_PENDING** (not yet accepted).
-See `docs/DECISIONS.md` D103 and
-`reviews/OPTION_A_A6_REVIEW_CHECKLIST.md`.
+Status: **DONE / ACCEPTED (D105).** Implemented (D103), externally
+reviewed and hardened (D104), then **accepted** on that combined
+evidence (D105) — no remaining P0/P1/P2 acceptance blocker was found.
+See `docs/DECISIONS.md` D103/D104/D105 and
+`reviews/OPTION_A_A6_REVIEW_CHECKLIST.md`. Accepting A6 unlocks **A7 —
+Production Hardening**, now `UNLOCKED / NEXT` (not yet implemented).
 
 ## Purpose
 
@@ -301,3 +304,50 @@ historical-guard change; no A7 capability (scheduler, personalized
 watchlist, persistence, auth, caching, rate limiting, monitoring,
 deployment) was introduced. **A6 remains REVIEW_PENDING** — this was a
 hardening pass, not an acceptance.
+
+## Explicit non-claims
+
+A6 does not prove or implement: profitable signals, scanner predictive
+edge, probability/confidence, real-time streaming, automatic
+candle-close scheduling, push notifications, personalized watchlists,
+cross-device preferences, scanner persistence, production provider
+quotas, production latency SLOs, or production scheduler reliability.
+Those remain A7 or later production-hardening scope.
+
+## D105 — acceptance closeout
+
+Following the D104 hardening pass, a final external review found no
+remaining P0/P1/P2 A6 acceptance blocker. **A6 (Daily Market Scanner /
+Watchlist) is DONE / ACCEPTED (D105)** on the combined D103
+implementation + D104 external-review-hardening evidence — no
+executable, test, or configuration change was made in the acceptance
+task itself; this is a docs/status closeout only. Acceptance basis:
+
+- **D103** (`9c392fde73ad846fa9084e09ab5062069f4af9af`) — implementation.
+- **D104** (`dd9f00bf381466bb40ea6381aeaf001a732db219`) — external-review
+  hardening: mechanical response-contract semantic invariants at both
+  the engine (Pydantic) and BFF (Zod) boundaries, and explicit
+  breakout/breakdown state visibility on every AVAILABLE market card.
+- **Final accepted executable head:**
+  `dd9f00bf381466bb40ea6381aeaf001a732db219`. CI green on both `engine`
+  and `web` jobs (run `35533901803`): 2059 engine pytest passed, 33
+  warnings, 0 failed; 264 web Vitest tests passed (19 files); 21
+  Playwright scenarios passed; lint/typecheck/build all clean.
+
+**Clarification (validation vs. business logic):** the accepted scanner
+condition calculation lives exclusively in `app.scanner.engine`,
+orchestrated by `app.api.scanner_service` — D104 did not create a
+second scanner calculation engine. The Pydantic `@model_validator`s and
+Zod `.superRefine()` mirrors exist only to verify that an
+already-constructed/transmitted scanner artifact is internally
+consistent with the frozen v0.1 condition mapping; they must never be
+read as an independent Technical Bias calculation or a second
+recommendation engine.
+
+Accepting A6 unlocks **A7 — Production Hardening, now `UNLOCKED /
+NEXT`** (not yet implemented). A6's accepted v0.1 capability remains
+exactly what is documented above: an on-demand, deterministic,
+four-market scanner — not a scheduled background scanner, not a
+personalized/persisted watchlist, and not a predictive or
+recommendation system. See `docs/DECISIONS.md` D105 for the full
+acceptance record.

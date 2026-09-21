@@ -28,13 +28,13 @@ and D97 external-review hardening, accepted D98 on that evidence — see
 D98 for the acceptance basis). **A5 (Analysis History / Journal) — DONE
 / ACCEPTED** (D99 implementation, D100/D101 external-review hardening,
 accepted D102 on that evidence — see D102 for the acceptance basis).
-**A6 (Daily Market Scanner / Watchlist) — implementation complete
-(D103), externally-review-hardened (D104), REVIEW_PENDING** — a
-deterministic, on-demand market-condition scanner over the fixed
-four-symbol canonical universe, deliberately excluding background
-scheduling, personalized watchlists, AI, risk/`ReferenceQuote`, and
-persistence (all A7/future scope) — no acceptance
-decision has been made.
+**A6 (Daily Market Scanner / Watchlist) — DONE / ACCEPTED** (D103
+implementation, D104 external-review hardening, accepted D105 on that
+evidence — see D105 for the acceptance basis): a deterministic,
+on-demand market-condition scanner over the fixed four-symbol canonical
+universe, deliberately excluding background scheduling, personalized
+watchlists, AI, risk/`ReferenceQuote`, and persistence (all A7 scope).
+**A7 (Production Hardening) is UNLOCKED / NEXT** — not yet implemented.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -834,9 +834,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   load/concurrency capacity — those remain A7 or later
   production-hardening scope. See D99/D100/D101/D102 and
   `docs/A5_HISTORY_JOURNAL.md`.
-- **A6 (Daily Market Scanner / Watchlist, was Phase 14) —
-  implementation complete (D103), externally-review-hardened (D104),
-  REVIEW_PENDING.** Unlocked by A5's
+- **A6 (Daily Market Scanner / Watchlist, was Phase 14) — DONE /
+  ACCEPTED (D105).** Unlocked by A5's
   full acceptance (D102). A deterministic **on-demand** scanner —
   deliberately not the historical Phase 14 scheduled candle-close
   concept: no cron/APScheduler/Celery/Redis/Kafka/background daemon/
@@ -884,14 +883,27 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   pre-A6, +41 D103, +35 D104), **264 web Vitest tests passed** (19
   files, was 184 pre-A6, +46 D103, +34 D104), **21 Playwright
   scenarios** (was 15 pre-A6, +6 D103), all offline — no live
-  Binance/Gemini request anywhere in either task. See D103/D104 and
-  `docs/A6_DAILY_SCANNER.md`.
-- A7 (Production Hardening, was Phase 17) — **LOCKED / FUTURE**. Per D75,
-  A7 must: define provider availability/latency SLOs; add monitoring/
-  metrics; evaluate circuit-breaker behavior; evaluate provider/model
-  fallback; evaluate stable Gemini fallback candidates separately;
-  perform concurrency/load/quota tests before public launch. Not
-  implemented by this closeout.
+  Binance/Gemini request anywhere in either task. **Accepted (D105)**
+  on the D103+D104 evidence — CI green on both `engine`/`web` jobs, run
+  `35533901803`, head `dd9f00bf381466bb40ea6381aeaf001a732db219`. The
+  accepted v0.1 capability remains exactly what is documented above: an
+  on-demand, deterministic, four-market scanner — not a scheduled
+  background scanner, not a personalized/persisted watchlist, and not a
+  predictive/recommendation system. The D104 Pydantic/Zod condition
+  mirrors validate internal artifact consistency only — the one
+  accepted scanner calculation remains `app.scanner.engine`/
+  `app.api.scanner_service`. A5 remains unchanged and accepted. See
+  D103/D104/D105 and `docs/A6_DAILY_SCANNER.md`.
+- **A7 (Production Hardening, was Phase 17) — UNLOCKED / NEXT.**
+  Unlocked by A6's full acceptance (D105). Per D75, A7 must: define
+  provider availability/latency SLOs; add monitoring/metrics; evaluate
+  circuit-breaker behavior; evaluate provider/model fallback; evaluate
+  stable Gemini fallback candidates separately; perform concurrency/
+  load/quota tests before public launch; and (per A6) design real
+  authentication/session identity, tenant isolation, personalized
+  watchlists, background scheduled scanning, notification delivery,
+  scanner persistence, production caching/rate limiting, and deployment
+  configuration. Not implemented by this closeout.
 - Phase 13 (Probability Calibration) — **LOCKED / FUTURE** — no accepted
   predictive probability model exists to calibrate.
 - `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,

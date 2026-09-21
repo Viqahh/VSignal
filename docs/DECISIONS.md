@@ -6775,3 +6775,151 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+### D105 — A6 Daily Market Scanner accepted; A7 unlocked
+
+- **Decision:** the final external review of A6's implementation
+  history has completed with result **PASS** — no remaining P0/P1/P2
+  A6 acceptance blocker was found after D104. **A6 (Daily Market
+  Scanner / Watchlist) is now `DONE / ACCEPTED`.** This is a
+  docs/status-only closeout: no executable, test, configuration, or
+  research code changed in this task — zero diff under
+  `services/engine/app/`, `services/engine/tests/`,
+  `services/engine/research/`, `services/engine/alembic/`,
+  `apps/web/app/`, `apps/web/components/`, `apps/web/lib/`,
+  `apps/web/tests/`, and `.github/`, verified before commit.
+- **Acceptance basis (two-round history, none rewritten):**
+  - **D103 implementation** —
+    `9c392fde73ad846fa9084e09ab5062069f4af9af`
+    (`feat: add deterministic daily market scanner`): the full A6
+    implementation — new sibling engine package `app.scanner`, the
+    `GET /api/v1/scanner`/`GET /api/scanner` HTTP boundary reusing the
+    accepted `AnalysisHttpService`, and the `/scanner` frontend.
+  - **D104 external-review hardening** —
+    `dd9f00bf381466bb40ea6381aeaf001a732db219`
+    (`fix: harden scanner response contract`): mechanical
+    response-contract semantic invariants at both the engine (Pydantic
+    `@model_validator`) and BFF (Zod `.superRefine()`) boundaries, and
+    explicit visible "Breakout 20-bar"/"Breakdown 20-bar" state
+    (`Terdeteksi`/`Tidak terdeteksi`) on every AVAILABLE market card.
+  - **Exact accepted implementation head:**
+    `dd9f00bf381466bb40ea6381aeaf001a732db219`.
+  - **External review result:** PASS.
+- **Accepted A6 product:** the accepted v0.1 capability is specifically
+  an **on-demand** deterministic market-condition scanner —
+  `GET /api/v1/scanner?timeframe=...` (engine) /
+  `GET /api/scanner?timeframe=...` (same-origin BFF) / `/scanner`
+  (frontend route) — never a scheduled/background scanner. Supported
+  timeframes `M15`/`H1`/`H4`; the fixed canonical universe
+  `BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT` in that exact order; the user
+  cannot submit a custom symbol universe.
+- **Accepted orchestration:** reuses the accepted `AnalysisHttpService`
+  once per canonical symbol — no reimplementation of Binance candle
+  acquisition, feature calculation, Technical Bias, Technical Score, or
+  Signal Strength. Every scan captures one `scan_reference_time`,
+  shared by all four symbols. The scan is sequential and bounded to
+  four markets, offloaded through `run_in_threadpool` so it never
+  blocks the asyncio event loop. One failed market degrades only that
+  item to `UNAVAILABLE`; the whole scan remains a valid `200`; an
+  all-`UNAVAILABLE` scan is also valid.
+- **No ReferenceQuote/risk/AI:** `quote_service=None` — zero Binance
+  last-trade `ReferenceQuote` requests. A6 produces no
+  `reference_entry`/stop/TP1-3/Risk Scenario/Gemini Explanation/Chart
+  Review/predictive probability/confidence — market-condition scanning
+  only.
+- **Accepted condition contract:** frozen `daily-scanner-v0.1`; frozen
+  conditions `TECHNICAL_BIAS_BUY`/`TECHNICAL_BIAS_SELL`/
+  `BREAKOUT_HIGH20`/`BREAKDOWN_LOW20`. `qualifies` means only "at least
+  one frozen v0.1 condition matched" — never a recommended/high-
+  confidence/profitable/predicted/ranked trade. No weighting/ranking
+  layer exists; canonical result order remains
+  `BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT` — the scanner is never
+  documented as sorting "best opportunities."
+- **Accepted D104 response hardening:** engine `ScannerItem`/
+  `DailyScannerResult` and frontend `scannerItemSchema`/
+  `dailyScannerResultSchema` mechanically enforce: symbol/timeframe
+  restricted to the fixed canonical sets; `AVAILABLE` items carry every
+  required technical/market field and no `unavailable_reason`;
+  `UNAVAILABLE` items carry `unavailable_reason`, no stale technical
+  field, empty `matched_conditions`, `qualifies=False`, and empty
+  `quality_notes`; `matched_conditions` exactly agrees with the frozen
+  v0.1 mapping and `qualifies` exactly agrees with it; `universe` and
+  `items` are exactly the canonical universe in canonical order; every
+  item's `timeframe` equals the result's own; `total_markets=4` and
+  every count is exactly consistent with `items`; extra fields are
+  rejected. A semantically malformed upstream response is rejected by
+  the BFF as a sanitized `502 ENGINE_UPSTREAM_ERROR`, never silently
+  repaired or forwarded.
+- **Validation vs. business-logic distinction:** the accepted scanner
+  condition calculation lives exclusively in `app.scanner.engine`,
+  orchestrated by `app.api.scanner_service`. D104 did not create a
+  second scanner calculation engine — the Pydantic/Zod condition
+  mirrors exist only to verify that an already-constructed/transmitted
+  scanner artifact is internally consistent; they are never an
+  independent Technical Bias calculation or a second recommendation
+  engine.
+- **Accepted UI semantics:** every `AVAILABLE` card visibly shows
+  Technical Bias, Signal Strength (a deterministic rule score, never a
+  probability/confidence), RSI14, ADX14, latest closed-candle
+  information, relevant quality notes, matched-condition tags, and
+  explicit "Breakout 20-bar"/"Breakdown 20-bar" state
+  (`Terdeteksi`/`Tidak terdeteksi` for both true and false). No
+  recommendation language ("Strong Buy"/"Strong Sell"/"Best Trade"/
+  "Bullish Recommendation"/"Bearish Recommendation"/"High Confidence")
+  is used anywhere.
+- **Accepted same-origin BFF and race safety:** the browser calls only
+  `/api/scanner`, never the engine base URL directly; the BFF validates
+  timeframe, forwards only accepted input, uses `no-store`, validates
+  the response with Zod, sanitizes malformed upstream responses, and
+  preserves the accepted D97 complete response-lifecycle timeout. The
+  frontend requires an explicit manual trigger (no scan on mount, no
+  polling), shows loading/error state, and discards a stale request via
+  monotonic request ID + `AbortController` — an old timeframe's result
+  can never overwrite a newer scan.
+- **Manual-only, no background scanning:** A6 v0.1 executes only after
+  explicit user action. It contains no cron, scheduler, APScheduler,
+  Celery, Redis worker, Kafka worker, `setInterval` polling, background
+  daemon, or notification system — "Daily Scanner" is the product
+  feature name; its v0.1 implementation is on-demand only.
+- **A5 non-overlap:** A6 does not modify or extend the accepted A5
+  History trust boundary. Scanner results are not saved to history, not
+  given History capture tokens, not added to `HistoryArtifactType`, and
+  not persisted in `history_entries`/`history_note_revisions`; no
+  "Simpan ke Riwayat" is offered for scanner results. A5 remains
+  unchanged and accepted.
+- **A7 non-overlap:** this acceptance does not include login/register,
+  real auth/session identity, tenant isolation, personalized user
+  watchlists, background scheduled scanner jobs, notification delivery,
+  scanner persistence, a distributed queue, Redis, production caching,
+  rate limiting, abuse controls, monitoring/metrics, provider SLOs, load
+  testing, production deployment, HTTPS configuration, secret rotation,
+  or production retention/legal controls. Those remain A7 scope or
+  future separately-approved work; none was implemented in this
+  closeout.
+- **Final automated evidence:** exact final accepted executable head
+  `dd9f00bf381466bb40ea6381aeaf001a732db219`; GitHub Actions run
+  `35533901803` — `engine` = success, `web` = success. Final engine:
+  **2059 passed**, 33 warnings, 0 failed, against a real disposable
+  PostgreSQL 16 container (scanner-focused: 50 domain tests, 26 API
+  tests, 14 historical-guard tests). Final web: **264 Vitest passed**
+  (19 files), **21 Playwright passed**, lint/typecheck/build all clean.
+  No live Binance request. No live Gemini request.
+- **Acceptance meaning:** A6 acceptance proves a fixed four-market
+  on-demand scanner exists, is deterministic, reuses the accepted A3
+  analysis, shares one reference time across scan items, degrades
+  per-market failure locally, has an explicit/frozen condition mapping,
+  mechanically validates response semantics at both engine and BFF
+  boundaries, makes breakout/breakdown true/false state visible, adds
+  no recommendation/confidence semantics, has a working race-safe
+  frontend/BFF, is fully offline-tested, and passes full repository CI.
+  **A6 acceptance does NOT prove:** scanner profitability, predictive
+  edge, scheduled operation, notification delivery, personalized
+  watchlists, production scalability, production reliability/SLOs, or
+  authenticated multi-user operation.
+- **Status:** A0-A6 all `DONE / ACCEPTED`. **A7 (Production Hardening)
+  is now `UNLOCKED / NEXT`** — not yet implemented in this task.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

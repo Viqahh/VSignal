@@ -1,8 +1,7 @@
 # Option A / A6 Review Checklist — Daily Market Scanner / Watchlist
 
 Starting reviewed HEAD: `1d1070b785497506847c6d4a7e098261dfe02bb5` (A5
-externally accepted, D102). **Status: REVIEW_PENDING — not yet
-accepted.**
+externally accepted, D102). **Status: DONE / ACCEPTED (D105).**
 
 ## Non-overlap discipline
 - [x] A6 owns only: scanner domain (`app/scanner/`), scanner HTTP
@@ -268,3 +267,56 @@ consolidated hardening commit. See `docs/DECISIONS.md` D104 and
       `docs/DECISIONS.md` D104 for the run URL/result.
 - [x] `A6` remains `REVIEW_PENDING` — **no acceptance decision was made
       in this hardening task.**
+
+## D105 — external-review acceptance evidence
+
+Final external review of the full A6 implementation history completed
+with result **PASS**. No remaining P0/P1/P2 A6 acceptance blocker was
+found after D104. **A6 (Daily Market Scanner / Watchlist) is `DONE /
+ACCEPTED`.**
+
+- [x] **D103** implementation:
+      `9c392fde73ad846fa9084e09ab5062069f4af9af`.
+- [x] **D104** external-review hardening (response-contract semantic
+      invariants + visible breakout/breakdown state):
+      `dd9f00bf381466bb40ea6381aeaf001a732db219`.
+- [x] Final CI: run `35533901803` — `engine` = success, `web` = success.
+- [x] Final engine: 2059 passed, 33 warnings, 0 failed (real disposable
+      PostgreSQL 16); scanner-focused: 50 domain tests, 26 API tests, 14
+      historical-guard tests. Final web: 264 Vitest passed (19 files),
+      21 Playwright passed, lint/typecheck/build all clean.
+- [x] No live Binance request. No live Gemini request, in D103, D104,
+      or this acceptance closeout.
+- [x] This acceptance task itself is docs/status-only: zero diff under
+      `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/research/`, `services/engine/alembic/`,
+      `apps/web/app/`, `apps/web/components/`, `apps/web/lib/`,
+      `apps/web/tests/`, and `.github/`.
+- [x] **Result: ACCEPTED.**
+- [x] Accepted meaning confirmed: fixed four-market on-demand scanner,
+      deterministic A3 reuse, one shared `scan_reference_time`,
+      per-market failure degradation, frozen explicit condition mapping,
+      mechanically validated response semantics at both engine and BFF
+      boundaries, visible true/false breakout/breakdown state, no
+      recommendation/confidence semantics, race-safe manual-trigger
+      frontend, full offline CI green.
+- [x] Explicitly does NOT prove: scanner profitability, predictive
+      edge, scheduled operation, notification delivery, personalized
+      watchlists, production scalability/reliability/SLO, or
+      authenticated multi-user operation.
+- [x] Validation-vs-business-logic distinction recorded: the D104
+      Pydantic/Zod condition mirrors validate internal consistency of
+      already-produced scanner artifacts only — the one accepted
+      scanner calculation remains `app.scanner.engine`/
+      `app.api.scanner_service`; D104 did not create a second scanner
+      calculation or recommendation engine.
+- [x] A5 non-overlap confirmed: no History capture token, no
+      `HistoryArtifactType` change, no `history_entries`/
+      `history_note_revisions` write, no "Simpan ke Riwayat" for scanner
+      results.
+- [x] A7 non-overlap confirmed: no auth, no scheduler/background job,
+      no personalized watchlist, no persistence, no caching/rate
+      limiting, no monitoring/deployment work — all remain A7 or later
+      separately-approved scope.
+- [x] Accepting A6 unlocks **A7 (Production Hardening) —
+      `UNLOCKED / NEXT`** (not implemented in this task).

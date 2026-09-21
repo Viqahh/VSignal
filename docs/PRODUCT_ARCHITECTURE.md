@@ -394,7 +394,7 @@ response object (`ai_explanation`, `ai_chart_reading`) from authoritative
 numeric values in every endpoint above — never interleaved into the same
 object as market/technical/risk fields.
 
-### `GET /api/v1/scanner` (A6, implementation complete, `REVIEW_PENDING`, D103)
+### `GET /api/v1/scanner` (A6, `DONE / ACCEPTED`, D103/D104/D105)
 
 A deterministic, on-demand market-condition scanner — see
 `docs/A6_DAILY_SCANNER.md` for the full design. Reuses the accepted
