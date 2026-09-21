@@ -8044,3 +8044,89 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   (not accepted by this task). **A9–A14 = `LOCKED / FUTURE`.** No A9
   runtime implementation was started.
 - **Date:** 2026-09-21
+
+## D115 — A8C external-review hardening: immutable style-horizon policy
+
+- **Decision:** close one external-review finding (P1) on the D114 A8C
+  implementation — the v0.2 `TradingStyle` holding-horizon policy
+  (`STYLE_HORIZON_SECONDS`) must be mechanically immutable, not a plain
+  mutable `dict`, per the accepted A8 contract that it is a frozen
+  runtime policy. This is a small, targeted hardening pass — one narrow
+  code file plus its test, with no semantic change beyond enforcing the
+  already-accepted frozen contract. A8C remains `REVIEW_PENDING`; no
+  acceptance decision is made here.
+- **Starting state:** clean working tree, HEAD exactly
+  `833e0cff897aacdba9b15d78f1a582d336ea864d` (D114 — A8C
+  `REVIEW_PENDING`) before any edit. CI run `35570414189` confirmed
+  green on both `engine` and `web` for that exact head before editing.
+- **Finding P1 (external review of D114):** `STYLE_HORIZON_SECONDS` was
+  defined as a plain mutable `dict[TradingStyle, int]`. A caller could
+  mutate the mapping after import and change
+  `holding_horizon_seconds`/`expires_at` while `risk_version ==
+  "risk-v0.2"` remained unchanged, breaking reproducibility/version
+  integrity — the accepted A8 contract requires the v0.2 style-horizon
+  values to be a frozen runtime policy, mirroring `risk-v0.1`'s own
+  frozen `TIMEFRAME_STYLE`/`TIMEFRAME_HORIZON_BARS` mappings.
+- **Fix:** `services/engine/app/trading_modes/risk.py` now defines
+  `STYLE_HORIZON_SECONDS: Mapping[TradingStyle, int] =
+  MappingProxyType({...})`, exposed as a read-only mapping with no
+  reachable mutable backing dictionary — the same pattern
+  `app.risk.config`'s accepted `risk-v0.1` mappings already use. The
+  four values themselves are unchanged: `SCALPING=10800`,
+  `DAY_TRADE=43200`, `SWING=432000`, `POSITION=2592000`.
+- **Mutation-proof regression:**
+  `test_style_horizon_policy_is_mechanically_immutable`
+  (`tests/trading_modes/test_risk_v2.py`) proves item assignment raises
+  `TypeError`, the four values remain unchanged afterward (no
+  test-teardown restoration — the mutation was impossible in the first
+  place), and a normal `SCALPING` plan still evaluates to
+  `holding_horizon_seconds == 10800`. All existing exact-value and
+  all-28-combination tests were kept unchanged.
+- **No semantic change beyond the frozen-contract enforcement:**
+  `RiskDecisionV2` fields, the expiry formula, risk geometry,
+  `TradingStyle`/timeframe semantics, and all four version identities
+  (`risk_version`/`strategy_version`/`feature_version`/
+  `contract_version`) are all unchanged.
+- **Test evidence:** `ruff check app/trading_modes/risk.py
+  tests/trading_modes/test_risk_v2.py` — all checks passed; `pytest -q
+  tests/trading_modes/test_risk_v2.py tests/trading_modes/test_risk_parity_v1.py
+  tests/trading_modes/test_analysis_v2.py tests/api/test_analysis_v2.py`
+  — 92 passed; full engine `pytest -q` run once — see this entry's
+  closing status for the exact count/result.
+- **Mechanical validation:** zero diff under
+  `services/engine/app/market_data/`, `services/engine/app/features/`,
+  `services/engine/app/signals/`, `services/engine/app/risk/`,
+  `services/engine/app/backtest/`, `services/engine/app/persistence/`,
+  `services/engine/app/config.py`, `services/engine/app/__init__.py`,
+  the accepted v1 `app/api/analysis.py`/`app/api/analysis_service.py`,
+  the historical-guard-frozen `app/api/__init__.py`/
+  `app/api/market_data.py`, `services/engine/app/trading_modes/signal.py`/
+  `analysis.py`/`features.py`/`acquisition.py`,
+  `services/engine/app/api/analysis_v2.py`/`analysis_v2_service.py`,
+  `services/engine/app/main.py`, `services/engine/alembic/`,
+  `services/engine/research/`, `services/engine/pyproject.toml`,
+  `apps/web/`, and `.github/`. The only executable/test changes are
+  `services/engine/app/trading_modes/risk.py` and
+  `services/engine/tests/trading_modes/test_risk_v2.py`.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed.
+  No historical guard baseline SHA moved.
+- **Network:** Binance calls during implementation/testing = 0. Gemini
+  calls = 0.
+- **Documents:** hardened
+  `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md` (§4) and
+  `reviews/OPTION_A_A8C_REVIEW_CHECKLIST.md` in place; created
+  `prompts/OPTION_A_A8C_EXTERNAL_REVIEW_HARDENING_PROMPT.md` (this
+  task's own prompt, saved verbatim); appended this D115 entry to
+  `docs/DECISIONS.md`; updated only living status in
+  `CURRENT_PHASE.md`/`docs/ROADMAP.md` as needed. The original D114
+  prompt (`prompts/OPTION_A_A8C_IMPLEMENTATION_PROMPT.md`) is not
+  modified; D109–D114 and all accepted A0–A7 history are not rewritten.
+- **Status:** A0–A7 all `DONE / ACCEPTED`. **A8 = `ACTIVE`. A8A =
+  `DONE / ACCEPTED`. A8B = `DONE / ACCEPTED`. A8C = `REVIEW_PENDING`**
+  (not accepted by this task — the style-horizon policy is now
+  mechanically immutable). **A9–A14 = `LOCKED / FUTURE`.** No A9 runtime
+  implementation was started.
+- **Date:** 2026-09-21

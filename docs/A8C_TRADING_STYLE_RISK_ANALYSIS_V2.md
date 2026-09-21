@@ -1,13 +1,17 @@
 # A8C — Trading-Style Risk + Analysis v2 — Implementation
 
-Status: **REVIEW_PENDING (A8C, D114).** Implementation only — not yet
-externally reviewed or accepted. Implements exactly A8C of the accepted
-A8A technical design (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`),
+Status: **REVIEW_PENDING (A8C, D114; hardened D115).** Implementation
+only — not yet accepted. Implements exactly A8C of the accepted A8A
+technical design (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`),
 on top of the accepted A8B foundation
-(`docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`). Does not implement A9.
+(`docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`). Does not implement A9. D115
+closed one external-review finding (P1: the style-horizon policy must be
+mechanically immutable — see §4) with no semantic change beyond enforcing
+the already-accepted frozen contract.
 
 Starting reviewed HEAD: `5b08b0c6195e7d1411354dfd7b7125f8edea6fa6` (A8B DONE
-/ ACCEPTED, A8C UNLOCKED / NEXT — D113).
+/ ACCEPTED, A8C UNLOCKED / NEXT — D113). D115 hardened this implementation
+on top of D114's `833e0cff897aacdba9b15d78f1a582d336ea864d`.
 
 ## 1. Signal-v0.2 compatibility port
 
@@ -60,7 +64,7 @@ non-actionable plans). `RiskDecisionV2` never carries a legacy `style` or
 
 ## 4. Exact style horizons
 
-Frozen `STYLE_HORIZON_SECONDS: dict[TradingStyle, int]`:
+Frozen `STYLE_HORIZON_SECONDS: Mapping[TradingStyle, int]`:
 
 ```
 SCALPING   = 10800
@@ -68,6 +72,20 @@ DAY_TRADE  = 43200
 SWING      = 432000
 POSITION   = 2592000
 ```
+
+**Hardened (D115, external-review finding P1):** this policy is a
+read-only `MappingProxyType`-backed `Mapping`, not a mutable `dict` —
+mirroring the accepted `risk-v0.1` precedent
+(`app.risk.config`'s `TIMEFRAME_STYLE`/`TIMEFRAME_HORIZON_BARS`, both
+exposed the same way). There is no reachable mutable backing dictionary,
+so a caller cannot mutate `holding_horizon_seconds`/`expires_at`
+production policy at runtime while `risk_version == "risk-v0.2"` remains
+unchanged — a mutation-proof regression
+(`test_style_horizon_policy_is_mechanically_immutable`) proves item
+assignment raises `TypeError` and the four values are unchanged
+afterward, then exercises a normal `SCALPING` plan to confirm
+`holding_horizon_seconds == 10800`. The four values themselves are
+unchanged by this hardening.
 
 For an accepted actionable plan: `holding_horizon_seconds` = the selected
 `TradingStyle`'s duration; `expires_at = analysis_candle.close_time +

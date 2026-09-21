@@ -40,6 +40,25 @@ def test_exact_style_horizon_values():
     }
 
 
+def test_style_horizon_policy_is_mechanically_immutable():
+    """D115 hardening: STYLE_HORIZON_SECONDS is a MappingProxyType-backed
+    Mapping with no reachable mutable backing dict -- a caller cannot
+    mutate the production policy at runtime, so risk_version == 'risk-v0.2'
+    can never silently diverge from the horizon values it implies."""
+    with pytest.raises(TypeError):
+        STYLE_HORIZON_SECONDS[TradingStyle.SCALPING] = 1
+
+    # The attempted mutation above must have been impossible in the first
+    # place -- nothing here "restores" a value that was never changed.
+    assert STYLE_HORIZON_SECONDS[TradingStyle.SCALPING] == 10_800
+
+    signal, features, candle = aligned_v2(Direction.BUY)
+    decision = evaluate_risk_v2(
+        signal, features, candle, Decimal("100"), TradingStyle.SCALPING
+    )
+    assert decision.holding_horizon_seconds == 10_800
+
+
 def test_risk_decision_v2_field_contract():
     signal, features, candle = aligned_v2(Direction.BUY)
     decision = evaluate_risk_v2(signal, features, candle, Decimal("100"), TradingStyle.SCALPING)

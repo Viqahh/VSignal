@@ -2,6 +2,9 @@
 
 Starting reviewed HEAD: `5b08b0c6195e7d1411354dfd7b7125f8edea6fa6` (A8B
 externally accepted, D113). **Status: REVIEW_PENDING — not yet accepted.**
+D115 hardened one external-review finding (P1, style-horizon policy
+immutability) on top of D114 — see the "D115 external-review hardening"
+section near the end of this checklist.
 
 This is an implementation task. External review boxes below are left
 unchecked where they require a reviewer, not the author, to confirm.
@@ -135,6 +138,10 @@ unchecked where they require a reviewer, not the author, to confirm.
       mechanically tested.
 - [x] Never derived from `timeframe` — mechanically tested via all-28
       combination coverage.
+- [x] (D115) The policy is exposed as a read-only `MappingProxyType`-backed
+      `Mapping`, not a mutable `dict`, with no reachable mutable backing
+      dictionary — mechanically tested (item assignment raises `TypeError`,
+      values unchanged afterward).
 
 ## `evaluate_risk_v2`
 - [x] Required v2 contract checks present: `strategy_version ==
@@ -355,3 +362,50 @@ unchecked where they require a reviewer, not the author, to confirm.
 - [ ] *(external review)* Confirm the implementation and evidence above
       are sufficient for A8C acceptance (a separate future closeout
       task, not part of this checklist).
+
+## D115 external-review hardening (finding P1)
+
+A first external review of the D114 A8C implementation found one
+contract-integrity gap (P0=0, P1=1, P2=0), closed in one consolidated
+docs/status + narrow-code hardening pass. See `docs/DECISIONS.md` D115
+and the design doc's own D115 annotation (§4) for full detail.
+
+- [x] **Finding P1** — `STYLE_HORIZON_SECONDS` was a plain mutable
+      `dict[TradingStyle, int]`, violating the accepted A8 contract that
+      the v0.2 `TradingStyle` holding-horizon values are a frozen runtime
+      policy: a caller could mutate the mapping after import and change
+      `holding_horizon_seconds`/`expires_at` while `risk_version ==
+      "risk-v0.2"` stayed unchanged, breaking reproducibility/version
+      integrity.
+- [x] **Fix** — `services/engine/app/trading_modes/risk.py` now exposes
+      `STYLE_HORIZON_SECONDS: Mapping[TradingStyle, int] =
+      MappingProxyType({...})`, mirroring the accepted `risk-v0.1`
+      precedent (`app.risk.config`'s `TIMEFRAME_STYLE`/
+      `TIMEFRAME_HORIZON_BARS`, both exposed the same way). No reachable
+      mutable backing dictionary exists.
+- [x] **Mutation-proof regression** —
+      `test_style_horizon_policy_is_mechanically_immutable`
+      (`tests/trading_modes/test_risk_v2.py`) proves item assignment
+      raises `TypeError`, the four values remain unchanged afterward (no
+      manual test-teardown restoration — the mutation was impossible in
+      the first place), and a normal `SCALPING` plan still evaluates to
+      `holding_horizon_seconds == 10800`.
+- [x] The four horizon values themselves are unchanged: `SCALPING=10800`,
+      `DAY_TRADE=43200`, `SWING=432000`, `POSITION=2592000`.
+- [x] No semantic change beyond enforcing the already-accepted frozen
+      contract — `RiskDecisionV2` fields, the expiry formula, risk
+      geometry, `TradingStyle`/timeframe semantics, and all four version
+      identities (`risk_version`/`strategy_version`/`feature_version`/
+      `contract_version`) are all unchanged.
+- [x] Zero diff against the D114 head for every frozen legacy production
+      path, the two accepted v1 API files, `services/engine/research/`,
+      `services/engine/pyproject.toml`, `apps/web/`, and `.github/` — the
+      only executable/test changes are
+      `services/engine/app/trading_modes/risk.py` and
+      `services/engine/tests/trading_modes/test_risk_v2.py`.
+- [x] One consolidated hardening commit directly on
+      `833e0cff897aacdba9b15d78f1a582d336ea864d`
+      (`fix: freeze A8C style horizon policy`), pushed to `origin/main`.
+- [x] `A8C` remains `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.** `A8` remains `ACTIVE`, not `DONE`. `A9`
+      remains `LOCKED`, not started.

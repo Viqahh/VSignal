@@ -17,9 +17,11 @@ Does not call ``app.risk.evaluate_risk()`` — that evaluator is frozen to
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
 from math import isfinite
+from types import MappingProxyType
 
 from pydantic import BaseModel
 
@@ -42,13 +44,17 @@ RISK_VERSION_V2 = "risk-v0.2"
 #: universal trading-industry definition). The first three preserve the
 #: exact effective durations of risk-v0.1's accepted canonical mappings
 #: (M15+SCALPING=3h, H1+DAY_TRADE=12h, H4+SWING=5d); POSITION has no v0.1
-#: predecessor.
-STYLE_HORIZON_SECONDS: dict[TradingStyle, int] = {
+#: predecessor. Exposed as a read-only MappingProxyType with no reachable
+#: backing dict, mirroring the accepted risk-v0.1
+#: `TIMEFRAME_STYLE`/`TIMEFRAME_HORIZON_BARS` precedent
+#: (`app.risk.config`) — a caller cannot mutate this production policy at
+#: runtime.
+STYLE_HORIZON_SECONDS: Mapping[TradingStyle, int] = MappingProxyType({
     TradingStyle.SCALPING: 10_800,
     TradingStyle.DAY_TRADE: 43_200,
     TradingStyle.SWING: 432_000,
     TradingStyle.POSITION: 2_592_000,
-}
+})
 
 
 class RiskDecisionV2(BaseModel):

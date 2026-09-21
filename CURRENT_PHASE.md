@@ -49,15 +49,17 @@ D113 on that evidence)** — the new `app/trading_modes/` package (v2
 seven-timeframe/`TradingStyle` domain, v2 Binance acquisition reusing the
 accepted provider/parsing/validation unmodified, and `features-v0.2`
 with exact v0.1 parity proven on M15/H1/H4). **A8C (Trading-Style Risk +
-Analysis v2) is implemented and REVIEW_PENDING (D114)** — `trend-baseline-v0.2`,
-`risk-v0.2` with `RiskDecisionV2`/frozen style horizons, `decision-support-
-analysis-v0.2`, the accepted `ReferenceQuoteService` reused unmodified,
-and the new `GET /api/v2/analysis/{symbol}` route registered only via
-`app/main.py`, with exact v0.1 signal/risk parity proven and the accepted
-v1 regression set unaffected; not yet accepted. A8 is not DONE until A8C
-is also externally accepted. **A9 remains LOCKED**, not started.
+Analysis v2) is implemented and REVIEW_PENDING (D114, hardened D115)** —
+`trend-baseline-v0.2`, `risk-v0.2` with `RiskDecisionV2`/frozen style
+horizons (now exposed as an immutable `MappingProxyType`-backed
+`Mapping`, D115), `decision-support-analysis-v0.2`, the accepted
+`ReferenceQuoteService` reused unmodified, and the new `GET
+/api/v2/analysis/{symbol}` route registered only via `app/main.py`, with
+exact v0.1 signal/risk parity proven and the accepted v1 regression set
+unaffected; not yet accepted. A8 is not DONE until A8C is also
+externally accepted. **A9 remains LOCKED**, not started.
 **A10–A14 remain LOCKED / FUTURE.** See
-D106/D107/D108/D109/D110/D111/D112/D113/D114,
+D106/D107/D108/D109/D110/D111/D112/D113/D114/D115,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
@@ -1047,9 +1049,17 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `app/api/` files), with no History capture and no AI/Gemini
   integration. The accepted v1 regression set (signals, risk, analysis,
   `/api/v1/analysis`, Scanner, History capture) ran unmodified and
-  green. **A8C = `REVIEW_PENDING` (D114), not yet accepted; A9 =
+  green. **D115** hardened one external-review finding (P1):
+  `STYLE_HORIZON_SECONDS` was a plain mutable `dict`, now a read-only
+  `MappingProxyType`-backed `Mapping` with no reachable mutable backing
+  dictionary (mirroring the accepted `risk-v0.1`
+  `TIMEFRAME_STYLE`/`TIMEFRAME_HORIZON_BARS` precedent), with a
+  mutation-proof regression proving item assignment raises `TypeError`
+  and the four unchanged values still evaluate correctly; no semantic
+  change beyond enforcing the already-accepted frozen contract. **A8C =
+  `REVIEW_PENDING` (D114, hardened D115), not yet accepted; A9 =
   `LOCKED`**, not started. A8 is not `DONE` until A8C is also externally
-  accepted. See `docs/DECISIONS.md` D109/D110/D111/D112/D113/D114,
+  accepted. See `docs/DECISIONS.md` D109/D110/D111/D112/D113/D114/D115,
   `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
   `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
   `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
