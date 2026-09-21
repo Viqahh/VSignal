@@ -23,6 +23,8 @@ __all__ = [
     "binance_interval_v2",
     "interval_ms_v2",
     "TradingStyle",
+    "UnsupportedTradingStyle",
+    "validate_trading_style",
 ]
 
 #: canonical v2 timeframe -> Binance Spot interval
@@ -74,12 +76,47 @@ def interval_ms_v2(timeframe: str) -> int:
 class TradingStyle(StrEnum):
     """The four VSignal trading styles, fully independent of ``Timeframe``.
 
-    A8B defines only the enum identity. It does not associate any style with
-    any timeframe, does not implement a compatibility matrix, and does not
-    implement the style holding-horizon contract (frozen for A8C).
+    No compatibility matrix, no timeframe-derived style, no style-to-
+    timeframe normalization. All 28 Style x Timeframe combinations are
+    valid product inputs.
     """
 
     SCALPING = "SCALPING"
     DAY_TRADE = "DAY_TRADE"
     SWING = "SWING"
     POSITION = "POSITION"
+
+
+class UnsupportedTradingStyle(Exception):
+    """A stable, sanitized domain error for an invalid ``trading_style``
+    request input — mirrors ``UnsupportedTimeframe``'s shape so a v2 HTTP
+    boundary can map it the same way."""
+
+    code = "UNSUPPORTED_TRADING_STYLE"
+    http_status = 400
+
+
+def validate_trading_style(value: TradingStyle | str) -> TradingStyle:
+    """Return the canonical ``TradingStyle`` or raise ``UnsupportedTradingStyle``.
+
+    Accepts a ``TradingStyle`` directly, or a string normalized for
+    whitespace/case (mirroring ``validate_timeframe_v2``'s discipline). No
+    compatibility matrix, no recommended-timeframe rejection, no
+    style-to-timeframe normalization, no timeframe-to-style derivation — all
+    28 Style x Timeframe combinations remain valid regardless of this
+    validation.
+    """
+    if isinstance(value, TradingStyle):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().upper()
+        try:
+            return TradingStyle(normalized)
+        except ValueError as exc:
+            raise UnsupportedTradingStyle(
+                f"trading_style '{value}' is not supported; "
+                f"allowed: {', '.join(s.value for s in TradingStyle)}"
+            ) from exc
+    raise UnsupportedTradingStyle(
+        f"trading_style must be a string or TradingStyle, got {type(value).__name__}"
+    )

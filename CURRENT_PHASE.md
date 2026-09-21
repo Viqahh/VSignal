@@ -49,12 +49,19 @@ D113 on that evidence)** — the new `app/trading_modes/` package (v2
 seven-timeframe/`TradingStyle` domain, v2 Binance acquisition reusing the
 accepted provider/parsing/validation unmodified, and `features-v0.2`
 with exact v0.1 parity proven on M15/H1/H4). **A8C (Trading-Style Risk +
-Analysis v2) is UNLOCKED / NEXT** — not yet implemented; A8 is not DONE
-until A8C is also externally accepted. **A9–A14 remain LOCKED /
-FUTURE.** See D106/D107/D108/D109/D110/D111/D112/D113,
+Analysis v2) is implemented and REVIEW_PENDING (D114)** — `trend-baseline-v0.2`,
+`risk-v0.2` with `RiskDecisionV2`/frozen style horizons, `decision-support-
+analysis-v0.2`, the accepted `ReferenceQuoteService` reused unmodified,
+and the new `GET /api/v2/analysis/{symbol}` route registered only via
+`app/main.py`, with exact v0.1 signal/risk parity proven and the accepted
+v1 regression set unaffected; not yet accepted. A8 is not DONE until A8C
+is also externally accepted. **A9 remains LOCKED**, not started.
+**A10–A14 remain LOCKED / FUTURE.** See
+D106/D107/D108/D109/D110/D111/D112/D113/D114,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
-`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`, and
-`docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`.
+`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
+`docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
+`docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -963,8 +970,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `35560096380` green on both `engine` and `web` for the accepted head
   `6a5fc03a5fd2639a706119b33c5fd94ddee89387`.
 - **A8 (Expanded-Timeframe + Trading-Style Engine v2) — ACTIVE (A8A/A8B
-  = DONE / ACCEPTED, D111/D113; A8C = UNLOCKED / NEXT).** Unlocked by
-  A7's full acceptance (D108). Owns the full seven-timeframe runtime,
+  = DONE / ACCEPTED, D111/D113; A8C = REVIEW_PENDING, D114).** Unlocked
+  by A7's full acceptance (D108). Owns the full seven-timeframe runtime,
   `TradingStyle` as an independent first-class input supporting every
   style × every timeframe, removal of the v0.1 timeframe→style
   derivation, and versioned horizon/risk adaptation. Does not own
@@ -1020,11 +1027,32 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   provider's own regression suite already proves multi-page pagination/
   ordering/dedup/cursor progress/range completion/page limits — no
   additional A8B pagination work required. **A8C (Trading-Style Risk +
-  Analysis v2) is now `UNLOCKED / NEXT`** — not yet implemented; A8 is
-  not `DONE` until A8C is also externally accepted. See
-  `docs/DECISIONS.md` D109/D110/D111/D112/D113,
-  `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`, and
-  `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`.
+  Analysis v2) was then implemented (D114):** the `trend-baseline-v0.2`
+  compatibility evaluator (exact scoring parity with v0.1 on M15/H1/H4,
+  no `TradingStyle` input in technical scoring); `risk-v0.2`, reusing the
+  accepted `RISK_V0_1` geometry unretuned, with a new immutable
+  `RiskDecisionV2` model (`trading_style`/`holding_horizon_seconds`/
+  `expires_at` replacing legacy `style`/`horizon_bars`) and frozen style
+  horizons (SCALPING=10800s/DAY_TRADE=43200s/SWING=432000s/
+  POSITION=2592000s, never derived from timeframe), with exact mechanical
+  parity against `risk-v0.1` proven for the three canonical pairs
+  (BUY/SELL, exact `expires_at`) and all 28 Style×Timeframe combinations
+  proven valid; `decision-support-analysis-v0.2`, reusing the accepted
+  `ReferenceQuote`/`RiskScenarioStatus`/`MarketOverview`/
+  `TechnicalAnalysis`/`AnalysisVersions` unmodified with top-level
+  `trading_style` always present; the accepted `ReferenceQuoteService`/
+  `BinanceReferenceQuoteProvider` reused unmodified; and the new `GET
+  /api/v2/analysis/{symbol}` route registered only via `app/main.py`
+  (never touching the accepted v1 files or the historical-guard-frozen
+  `app/api/` files), with no History capture and no AI/Gemini
+  integration. The accepted v1 regression set (signals, risk, analysis,
+  `/api/v1/analysis`, Scanner, History capture) ran unmodified and
+  green. **A8C = `REVIEW_PENDING` (D114), not yet accepted; A9 =
+  `LOCKED`**, not started. A8 is not `DONE` until A8C is also externally
+  accepted. See `docs/DECISIONS.md` D109/D110/D111/D112/D113/D114,
+  `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
+  `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
+  `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
 - **A9 (Multi-Strategy Engine + Deterministic Auto Router) — LOCKED /
   FUTURE.** Owns Trend Following/Mean Reversion/Breakout/News/
   Systematic Quant and deterministic `AUTO` routing.

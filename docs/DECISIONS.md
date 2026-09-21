@@ -7886,3 +7886,161 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL
   HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D114 — A8C Trading-Style Risk + Analysis v2 implementation
+
+- **Decision:** implement exactly A8C of the accepted A8A technical
+  design (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`), on top
+  of the accepted A8B foundation
+  (`docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`) — the
+  `trend-baseline-v0.2` compatibility evaluator, `risk-v0.2` with
+  explicit independent `TradingStyle` horizon behavior, `RiskDecisionV2`,
+  `decision-support-analysis-v0.2`, reuse of the accepted
+  `ReferenceQuoteService`, and the new `GET /api/v2/analysis/{symbol}`
+  HTTP boundary. A9 (`StrategyFamily`/`AUTO`) is explicitly not
+  implemented. See `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md` for the
+  full implementation record and
+  `reviews/OPTION_A_A8C_REVIEW_CHECKLIST.md` for the review checklist.
+- **Starting state:** clean working tree, HEAD exactly
+  `5b08b0c6195e7d1411354dfd7b7125f8edea6fa6` (D113 — A8B `DONE /
+  ACCEPTED`, A8C `UNLOCKED / NEXT`) before any edit. CI run `35567854885`
+  confirmed green on both `engine` and `web` for that exact head before
+  editing.
+- **Package extension:** the already-accepted flat `app/trading_modes/`
+  package gained exactly three new modules — `signal.py`, `risk.py`,
+  `analysis.py` — plus a small style-validation addition to `domain.py`
+  (`UnsupportedTradingStyle`/`validate_trading_style`). `acquisition.py`/
+  `features.py` (accepted A8B) were not redesigned.
+- **Signal-v0.2:** `BASELINE_STRATEGY_VERSION_V2 = "trend-baseline-v0.2"`;
+  `evaluate_signal_v2()` ports the exact `trend-baseline-v0.1` scoring
+  orchestration (rule order, contribution IDs/scores, RSI-extreme
+  penalty, thresholds, `raw_score`/`technical_score`/`signal_strength`
+  formulas, `NO_TRADE` reasons) reusing the accepted immutable
+  `TREND_BASELINE_V0_1` config and `app.signals.models` types unmodified;
+  does not call `app.signals.evaluate_signal()`; no `TradingStyle` input
+  enters technical scoring. Exact parity with v1 proven on `M15`/`H1`/
+  `H4` (`model_dump()` equality except `feature_version`/
+  `strategy_version`, no approximation).
+- **Risk-v0.2:** `RISK_VERSION_V2 = "risk-v0.2"`; reuses the accepted
+  immutable `RISK_V0_1` geometry unretuned
+  (`structure_buffer_atr=0.25`/`min_stop_atr=1.25`/`max_stop_atr=3.0`/
+  `tp1_r=2`/`tp2_r=3`/`tp3_r=4`); does not call
+  `app.risk.evaluate_risk()`. New immutable `RiskDecisionV2` model
+  preserves every shared v0.1 field, replacing `style`/`horizon_bars`
+  with `trading_style: TradingStyle` (always present, even for
+  `NO_TRADE`) and `holding_horizon_seconds`/`expires_at` (both `None`
+  for `NO_TRADE`). Frozen style horizons: `SCALPING=10800`,
+  `DAY_TRADE=43200`, `SWING=432000`, `POSITION=2592000` seconds; never
+  derived from `timeframe`. Mechanical parity against `risk-v0.1` proven
+  exactly for `M15`+`SCALPING`/`H1`+`DAY_TRADE`/`H4`+`SWING` (BUY and
+  SELL, including exact `expires_at`), plus rejection-semantics parity
+  (`SIGNAL_NOT_DIRECTIONAL`/`ATR_TOO_SMALL`/`STOP_TOO_WIDE`) on
+  `H1`+`DAY_TRADE`. All 4×7=28 Style×Timeframe combinations proven
+  independently valid, with `SCALPING`+`D1`=10800s and
+  `POSITION`+`M1`=2,592,000s explicitly tested.
+- **Analysis-v0.2:** `DECISION_SUPPORT_ANALYSIS_VERSION_V2 =
+  "decision-support-analysis-v0.2"`; `build_analysis_snapshot_v2()`
+  mirrors the accepted A3A pipeline exactly
+  (`calculate_features_v2` → latest ready `FeatureRow` →
+  `evaluate_signal_v2` → optional `evaluate_risk_v2` →
+  `DecisionSupportAnalysisV2`), reusing the accepted, unmodified
+  `ReferenceQuote`/`RiskScenarioStatus`/`MarketOverview`/
+  `TechnicalAnalysis`/`AnalysisVersions` from `app.analysis` (never
+  modified) plus two new v2-specific models, `RiskScenarioV2` and
+  `DecisionSupportAnalysisV2` (with top-level `trading_style`, always
+  present even when the risk scenario is unavailable). No A1/A2
+  context-builder methods — A8 does not integrate v2 with Gemini.
+  Version-provenance field names remain exactly `contract_version`/
+  `feature_version`/`strategy_version`/`risk_version` — no
+  `baseline_strategy_version` field was introduced.
+- **Authoritative reference entry:** reuses the accepted, unmodified
+  `app.reference_quotes.ReferenceQuoteService`/
+  `BinanceReferenceQuoteProvider` — no `ReferenceQuoteV2`, no new
+  provider. Client-supplied entry/current_price/stop/target values are
+  never trusted; `candle.close`/next-candle-open/AI output/user-entered
+  values are never substituted as authoritative. An unusable quote
+  yields `200` with `risk_scenario.status =
+  UNAVAILABLE_NO_REFERENCE_ENTRY`, never an HTTP error.
+- **API v2 route/error contract:** new sibling modules
+  `app/api/analysis_v2_service.py` (`AnalysisV2HttpService`, composing
+  only `TradingModeMarketDataService`/`ReferenceQuoteService`/
+  `build_analysis_snapshot_v2`/an injectable clock) and
+  `app/api/analysis_v2.py` (`GET
+  /api/v2/analysis/{symbol}?timeframe=&trading_style=`), registered only
+  through `app/main.py`; `app/api/analysis.py`/
+  `app/api/analysis_service.py` and the historical-guard-frozen
+  `app/api/__init__.py`/`app/api/market_data.py` are untouched.
+  `symbol`/`timeframe`/`trading_style` are canonicalized before any
+  provider call (zero provider traffic on any invalid input, proven for
+  all three). Error contract: missing `timeframe`/`trading_style` →
+  `422`; unsupported `symbol`/`timeframe`/`trading_style` → `400` with
+  `UNSUPPORTED_SYMBOL`/`UNSUPPORTED_TIMEFRAME`/
+  `UNSUPPORTED_TRADING_STYLE` (the last a new stable, sanitized domain
+  error); market-provider unavailable/rate-limited → accepted
+  `MarketDataError` semantics preserved; empty market data → `503`/
+  `EMPTY_MARKET_DATA`; insufficient feature history → `503`/
+  `INSUFFICIENT_FEATURE_HISTORY`; invalid market data (analysis layer)
+  → `502`/`INVALID_MARKET_DATA`; unexpected internal error → sanitized
+  `500`/`INTERNAL_ERROR`. `ReferenceQuote` unavailability is never an
+  HTTP error.
+- **No History v2 / no AI v2:** the v2 route never calls
+  `sign_artifact(...)` and never emits `X-VSignal-History-Capture` —
+  proven even with a signing key configured; A5 History gains no v2
+  artifact contract. Neither `app/api/analysis_v2.py` nor
+  `app/trading_modes/analysis.py` imports `app.explanations`,
+  `app.chart_review`, or any Gemini provider code.
+- **v1 coexistence:** `GET /api/v1/analysis/{symbol}` (M15/H1/H4 only),
+  A6 Scanner, A1/A2, and A5 History v1 behavior all proven unaffected —
+  the accepted v1 regression set (`tests/signals`, `tests/risk`,
+  `tests/analysis`, `tests/api/test_analysis.py`,
+  `tests/api/test_scanner.py`,
+  `tests/api/test_history_capture_regression.py`) ran unmodified and
+  green (399 passed), plus a direct coexistence test exercising both
+  `/api/v1/analysis/{symbol}` and `/api/v2/analysis/{symbol}` against the
+  same running `app` instance.
+- **Test evidence:** new files only under
+  `services/engine/tests/trading_modes/` (`test_signal_v2.py`,
+  `test_signal_parity_v1.py`, `test_risk_v2.py`,
+  `test_risk_parity_v1.py`, `test_analysis_v2.py`, plus the shared
+  non-test `helpers_a8c.py` builder module) and
+  `services/engine/tests/api/test_analysis_v2.py` — no accepted A8B or
+  v1 test file modified. `pytest -q tests/trading_modes
+  tests/api/test_analysis_v2.py` — 186 passed. `pytest -q tests/signals
+  tests/risk tests/analysis tests/api/test_analysis.py
+  tests/api/test_scanner.py tests/api/test_history_capture_regression.py`
+  — 399 passed. Full engine `pytest -q` run once — 2094 passed, 151
+  skipped, exit 0. `ruff check` over all new/changed files — all checks
+  passed.
+- **Mechanical validation:** zero diff under
+  `services/engine/app/market_data/`, `services/engine/app/features/`,
+  `services/engine/app/signals/`, `services/engine/app/risk/`,
+  `services/engine/app/backtest/`, `services/engine/app/persistence/`,
+  `services/engine/app/config.py`, `services/engine/app/__init__.py`,
+  the accepted v1 `app/api/analysis.py`/`app/api/analysis_service.py`,
+  the historical-guard-frozen `app/api/__init__.py`/
+  `app/api/market_data.py`, `services/engine/alembic/`,
+  `services/engine/research/`, `services/engine/pyproject.toml`,
+  `apps/web/`, and `.github/`. `app/main.py`'s new-router registration
+  and the new sibling `app/api/analysis_v2*.py` files are the only
+  intentional `app/api/` changes.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed.
+  No historical guard baseline SHA moved.
+- **Network:** Binance calls during implementation/testing = 0
+  (deterministic fakes/stubs only). Gemini calls = 0.
+- **Documents:** created
+  `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`,
+  `reviews/OPTION_A_A8C_REVIEW_CHECKLIST.md`, and
+  `prompts/OPTION_A_A8C_IMPLEMENTATION_PROMPT.md` (this task's own
+  prompt, saved verbatim); appended this D114 entry to
+  `docs/DECISIONS.md`; updated only living status in
+  `CURRENT_PHASE.md`/`docs/ROADMAP.md`. The accepted A8A/A8B documents
+  were not modified. D109–D113 and all accepted A0–A7 history are not
+  rewritten.
+- **Status:** A0–A7 all `DONE / ACCEPTED`. **A8 = `ACTIVE`. A8A =
+  `DONE / ACCEPTED`. A8B = `DONE / ACCEPTED`. A8C = `REVIEW_PENDING`**
+  (not accepted by this task). **A9–A14 = `LOCKED / FUTURE`.** No A9
+  runtime implementation was started.
+- **Date:** 2026-09-21

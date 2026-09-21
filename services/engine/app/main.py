@@ -21,12 +21,22 @@ canonical universe at one client-selected timeframe, reusing the
 accepted `AnalysisHttpService` per symbol — deterministic, no AI, no
 `ReferenceQuote`, no PostgreSQL/History dependency, no background
 scheduler.
+A8C (D114): the v2 Decision-Support Analysis HTTP boundary
+(`app/api/analysis_v2.py`/`app.trading_modes`) is a new sibling surface,
+`GET /api/v2/analysis/{symbol}`, over the expanded seven-timeframe/
+`TradingStyle` domain — deterministic, reuses the accepted
+`ReferenceQuoteService`, no AI, no History capture, no `strategy`
+selector. It never modifies the accepted v1
+`app/api/analysis.py`/`app/api/analysis_service.py`, which remain exactly
+as accepted.
 
 No indicators/signal/risk computation, persistence, or AI provider
 implementation lives in this module or under `app/api/` — the analysis
 endpoint composes the already-accepted
 `app.analysis.build_analysis_snapshot()` over server-owned market data,
-and the A3B3 routes orchestrate the already-accepted
+the v2 analysis endpoint composes the already-accepted
+`app.trading_modes.analysis.build_analysis_snapshot_v2()`, and the A3B3
+routes orchestrate the already-accepted
 `app.explanations.ExplanationService`/`app.chart_review.ChartReviewService`
 over that same server-owned analysis; none of that logic is reimplemented
 here.
@@ -37,6 +47,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from app.api.analysis import router as analysis_router
+from app.api.analysis_v2 import router as analysis_v2_router
 from app.api.chart_review import router as chart_review_router
 from app.api.explanations import router as explanations_router
 from app.api.history import router as history_router
@@ -47,6 +58,7 @@ from app.config import SERVICE_NAME
 app = FastAPI(title="VSignal Engine", version="0.8.0")
 app.include_router(market_data_router)
 app.include_router(analysis_router)
+app.include_router(analysis_v2_router)
 app.include_router(explanations_router)
 app.include_router(chart_review_router)
 app.include_router(history_router)
