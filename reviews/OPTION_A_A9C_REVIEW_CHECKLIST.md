@@ -1,0 +1,335 @@
+# Option A / A9C Review Checklist — NEWS + Risk/Analysis v3 Integration Implementation
+
+Starting reviewed HEAD: `d44c8e9a4af07bf5f1954b4a79b9748d60313126` (A9B
+externally accepted, D122). **Status: REVIEW_PENDING (D123).** This
+implementation is **not yet accepted**, and the required controlled live
+Alpha Vantage smoke is **pending the acceptance gate**
+(`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`). External review
+boxes below are left unchecked where they require a reviewer, not the
+author, to confirm.
+
+## Scope discipline
+- [x] Only `services/engine/app/multi_strategy/news.py`,
+      `news_provider.py`, `settings.py`, `risk.py`, `analysis.py`
+      (all new), `services/engine/app/api/analysis_v3.py`/
+      `analysis_v3_service.py` (new), `services/engine/app/main.py`
+      (v3 router registration + narrow docstring update), and new A9C
+      test files were changed in executable/config scope.
+- [x] No accepted A9B file (`__init__.py`/`domain.py`/`models.py`/
+      `errors.py`/`strategies.py`/`router.py`) was modified.
+- [x] No accepted A9B test was modified.
+- [x] No CI/workflow file changed.
+- [x] No migration added or modified.
+- [x] `services/engine/pyproject.toml` was not touched —
+      `app.multi_strategy` was already registered by A9B; no dependency
+      added (Alpha Vantage HTTP uses the already-installed `httpx`).
+- [x] Zero diff under `services/engine/app/trading_modes/`,
+      `services/engine/app/market_data/`, `services/engine/app/features/`,
+      `services/engine/app/signals/`, `services/engine/app/risk/`,
+      `services/engine/app/reference_quotes/`,
+      `services/engine/app/analysis/`, `services/engine/app/backtest/`,
+      `services/engine/app/persistence/`, `services/engine/app/config.py`,
+      `services/engine/app/__init__.py`, `services/engine/app/api/analysis.py`,
+      `services/engine/app/api/analysis_service.py`,
+      `services/engine/app/api/analysis_v2.py`,
+      `services/engine/app/api/analysis_v2_service.py`,
+      `services/engine/app/api/__init__.py`,
+      `services/engine/app/api/market_data.py`, `services/engine/alembic/`,
+      `services/engine/research/`, `apps/web/`, and `.github/` (verified
+      via `git diff --stat` against the starting HEAD).
+- [x] No live Binance request. No live Alpha Vantage request. No live
+      Gemini request. No research file read or touched.
+- [x] No History v3, no `sign_artifact()` call, no
+      `X-VSignal-History-Capture` header, no Gemini/explanation-v3/
+      chart-review-v3.
+- [x] No A10 scope implemented.
+
+## Starting state
+- [x] `git status --short` was clean and `git rev-parse HEAD` exactly
+      equaled `d44c8e9a4af07bf5f1954b4a79b9748d60313126` before any edit.
+      CI run `35589885939` confirmed green on both `engine`/`web` for
+      that exact head before editing.
+
+## A0–A9B preserved
+- [x] A0–A8, A9A, and A9B status/acceptance text is unchanged in
+      substance (all remain `DONE / ACCEPTED`).
+- [x] `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md` and
+      `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md` were read but not
+      modified.
+- [x] No accepted decision entry in `docs/DECISIONS.md` was rewritten;
+      only a new D123 entry was appended.
+
+## A9B consumption discipline
+- [x] A9C consumes A9B exclusively through its accepted public module
+      contracts: `StrategyFamily`, `STRATEGY_VERSIONS`,
+      `StrategyDecision`, `NewsRoutingStatus`, `NewsRoutingContext`,
+      `RoutingAudit`, `route_auto()`, `evaluate_technical_strategy()`.
+- [x] `route_auto()` itself was never modified — the NEWS→AUTO
+      adaptation lives entirely in A9C's own `evaluate_news()` producing
+      an already-accepted `NewsRoutingContext` shape.
+- [ ] *(external review)* Confirm no A9B redesign or undocumented
+      behavior change was introduced to make A9C's integration easier.
+
+## Version identities
+- [x] `RISK_VERSION_V3 = "risk-v0.3"` and
+      `DECISION_SUPPORT_ANALYSIS_VERSION_V3 =
+      "decision-support-analysis-v0.3"` frozen exactly.
+- [x] `features-v0.2` and `auto-router-v0.1` reused unchanged; no
+      `features-v0.3`/ML/confidence/probability version exists anywhere
+      in A9C.
+
+## Package-local NEWS settings
+- [x] `NewsSettings` owns only `alpha_vantage_api_key`/
+      `alpha_vantage_base_url`; missing key is valid at startup; blank/
+      whitespace-only key normalizes to `None` — mechanically tested.
+- [x] Settings object is frozen — mechanically tested.
+- [x] No NEWS threshold/lookback/ticker mapping/strategy/risk/AUTO
+      policy is environment-configurable.
+- [x] `app/config.py` was not modified.
+
+## NEWS frozen policy
+- [x] `NEWS_LOOKBACK_SECONDS == 21_600`, not environment-configurable —
+      mechanically tested.
+- [x] `NEWS_SYMBOL_MAP` exact values, `MappingProxyType`-backed, rejects
+      item assignment — mechanically tested.
+- [x] `ALPHA_VANTAGE_NEWS_SENTIMENT` frozen provider identity; the
+      client never supplies the ticker.
+
+## Stable NEWS result / reason codes
+- [x] `NO_FRESH_RELEVANT_NEWS`/`NEWS_AWAITING_POST_PUBLICATION_CANDLE`/
+      `INSUFFICIENT_NEWS_REACTION_HISTORY`/
+      `NEWS_WITHOUT_MARKET_REACTION_CONFIRMATION` all defined and
+      reached by dedicated tests.
+- [x] `NEWS_PROVIDER_NOT_CONFIGURED`/`NEWS_PROVIDER_RATE_LIMITED`/
+      `NEWS_PROVIDER_UNAVAILABLE`/`NEWS_PROVIDER_INVALID_RESPONSE` all
+      defined and reached by dedicated provider tests.
+- [x] No API key, raw response body, traceback, provider exception
+      repr, or arbitrary Alpha Vantage error text is ever surfaced as a
+      public reason string — mechanically tested
+      (`test_no_raw_provider_message_or_api_key_leaked`).
+
+## Normalized `NewsEvent` / event identity
+- [x] `NewsEvent` mechanically enforces canonical symbol, provider
+      identity, non-empty source/title after trim, an `http(s)` URL
+      with a host, exact UTC `published_at`/`fetched_at`, and that
+      `event_id` matches the recomputed canonical hash.
+- [x] `compute_event_id()` matches the exact accepted material
+      (`"alpha-vantage-news-v0.1\n" + symbol + "\n" + url + "\n" +
+      published_at`); deterministic across separate fetches; unaffected
+      by `fetched_at` — mechanically tested.
+- [x] No `hash()`, no UUID, no `fetched_at`/sentiment/response-index in
+      the identity material.
+
+## Deterministic selection
+- [x] Fresh-window lower/upper bounds exact (`reference_time - 6h`
+      through `reference_time`, inclusive); future events excluded —
+      mechanically tested.
+- [x] Greatest `published_at` wins; ties broken by smallest `event_id`;
+      provider array order never changes the result — mechanically
+      tested both directions.
+- [x] Duplicate provider items resolve deterministically via
+      `(source, title, url)`, never "first response item wins" —
+      mechanically tested.
+
+## Alpha Vantage provider
+- [x] Exact request contract proven: `function=NEWS_SENTIMENT`, mapped
+      `tickers`, `time_from`/`time_to` (UTC `YYYYMMDDTHHMM`),
+      `sort=LATEST`, `limit=50`, `apikey`.
+- [x] `httpx.MockTransport` used throughout; no live Alpha Vantage call.
+- [x] 200/empty-feed, 429, 5xx, bad JSON, `Note`/`Information`/
+      `Error Message`, missing/non-list `feed`, all-malformed non-empty
+      `feed`, one-malformed-one-valid, and exact UTC `time_published`
+      parsing are all covered.
+
+## Pure NEWS evaluator
+- [x] `evaluate_news()` takes no network/settings/Gemini dependency;
+      validates `features-v0.2`, canonical symbol/timeframe, readiness,
+      alignment, exact UTC timestamps, a closed analysis candle, and
+      finite/non-negative required fields.
+- [x] Provider `UNAVAILABLE` never fabricates a `NO_TRADE` — mechanically
+      tested.
+- [x] `NEWS_AWAITING_POST_PUBLICATION_CANDLE` triggers at `published_at
+      >= analysis_candle.close_time` (both equal and after) —
+      mechanically tested.
+- [x] Reaction-anchor selection is the latest trusted closed candle with
+      `close_time <= published_at`; no anchor → `INSUFFICIENT_NEWS_
+      REACTION_HISTORY` — mechanically tested.
+- [x] `news_reaction_return = analysis_candle.close / anchor.close - 1`
+      (`Decimal`), never `FeatureRow.return_1` — mechanically tested.
+- [x] Directional confirmation requires `volume_zscore20 >= 1.0` AND
+      `abs(news_reaction_return) >= 0.5 * atr14_pct` AND a non-zero
+      reaction; insufficient volume, below-threshold reaction, and zero
+      reaction each independently produce `NO_TRADE` — mechanically
+      tested.
+- [x] NEWS `StrategyDecision` is scoreless in every branch (enforced
+      mechanically by A9B's own `StrategyDecision` invariant, reused
+      unmodified).
+- [x] Provider sentiment fields never exist on `NewsEvent` — structurally
+      impossible for them to influence direction.
+
+## NEWS → `AUTO` adaptation
+- [x] `eligible_for_auto` is `True` only for a directional (`BUY`/
+      `SELL`) NEWS decision; every `NO_TRADE`/`UNAVAILABLE` branch is
+      `False` — mechanically tested.
+- [x] `route_auto()` itself is unmodified; A9C only ever constructs the
+      `NewsRoutingContext` input it already accepts.
+
+## `AUTO` select-once / no double fetch
+- [x] `evaluate_news()` called at most once, `route_auto()` called
+      exactly once per `AUTO` analysis — mechanically tested via call
+      counting at the HTTP layer (`test_auto_calls_news_service_once`).
+- [x] Selected `NEWS` reuses the precomputed decision — no second fetch,
+      no second evaluation, no `evaluate_technical_strategy(NEWS)` call.
+- [x] Selected technical family calls `evaluate_technical_strategy()`
+      exactly once for that family.
+- [ ] *(external review)* Confirm the crafted
+      `test_auto_news_directional_selects_news` scenario is a genuine,
+      non-cherry-picked exercise of real computed features (not a
+      hand-substituted `StrategyDecision`).
+
+## `risk-v0.3`
+- [x] `RiskDecisionV3` frozen; preserves the full `RiskDecisionV2`
+      contract plus concrete `strategy_family`/`strategy_version`; no
+      legacy `style`/`horizon_bars` field — mechanically tested.
+- [x] Reuses `RISK_V0_1`/`STYLE_HORIZON_SECONDS` unmodified; no
+      geometry multiplier or R-multiple literal duplicated in
+      `risk.py` — mechanically tested via source-text scan.
+- [x] All four `TradingStyle` horizons exact across all seven v2
+      timeframes — mechanically tested.
+- [x] BUY/SELL geometry, `SIGNAL_NOT_DIRECTIONAL`/`ATR_TOO_SMALL`/
+      `STOP_TOO_WIDE` rejections all proven.
+- [x] A directional NEWS decision with `signal_strength=None` still
+      receives a valid, complete risk plan — mechanically tested.
+- [x] Does not call `evaluate_risk_v2()`; does not import an A8 private
+      `_...` helper.
+
+## Risk parity
+- [x] `test_risk_v3_parity.py` proves exact field-for-field parity
+      between `evaluate_signal_v2`+`evaluate_risk_v2` and
+      `evaluate_trend_following`+`evaluate_risk_v3` for BUY, SELL, and
+      all three rejection reasons, using the real evaluators (not
+      hand-built decisions) on both sides.
+- [x] Only `risk_version`/strategy-identity differ, as expected.
+
+## `decision-support-analysis-v0.3`
+- [x] `build_analysis_snapshot_v3()` is pure/provider-neutral; reuses
+      `MarketOverview`/`ReferenceQuote`/`calculate_features_v2`/the
+      accepted analysis error semantics unmodified.
+- [x] `DecisionSupportAnalysisV3` has no `technical_analysis` field;
+      `strategy_analysis` is the v3 product surface — mechanically
+      tested.
+- [x] Top-level identity invariants (selected never `AUTO`; manual
+      requested==selected/no audit/router_version None; `AUTO`
+      audit+router_version present; `AVAILABLE` strategy_analysis
+      decision identity matches selected/versions; `UNAVAILABLE`
+      strategy_analysis implies selected==NEWS and risk
+      UNAVAILABLE_STRATEGY) are all mechanically enforced and tested.
+
+## Manual / `AUTO` flows
+- [x] Manual technical: NEWS provider never participates (a supplied
+      `NewsFetchResult` is ignored) — mechanically tested.
+- [x] Manual `NEWS` requires a `NewsFetchResult`; `UNAVAILABLE` never
+      fabricates `NO_TRADE`; a valid `NO_TRADE` is still `AVAILABLE` —
+      mechanically tested.
+- [x] `AUTO` requires a `NewsFetchResult`; remains `AVAILABLE` even when
+      NEWS is unavailable, with degradation recorded in the routing
+      audit — mechanically tested.
+
+## Risk composition
+- [x] Strategy `UNAVAILABLE` → `UNAVAILABLE_STRATEGY`, ignoring any
+      reference quote.
+- [x] Strategy `AVAILABLE` + no quote → `UNAVAILABLE_NO_REFERENCE_ENTRY`;
+      `candle.close` never substituted.
+- [x] Strategy `AVAILABLE` + quote → `AVAILABLE`, including for a
+      `NO_TRADE` decision.
+- [x] Reference-quote symbol mismatch raises
+      `MisalignedAnalysisInputError` — mechanically tested.
+
+## HTTP boundary
+- [x] Exact route `GET /api/v3/analysis/{symbol}` with required
+      `timeframe`/`trading_style`/`strategy_family`; missing parameter
+      is `422`.
+- [x] Every input canonicalized before any provider call; invalid
+      symbol/timeframe/style/strategy_family each cause zero market-
+      data/NEWS/quote calls — mechanically tested.
+- [x] One `reference_time` from the injected clock used for market
+      acquisition, NEWS, quote freshness, and composition.
+- [x] Manual technical → zero NEWS calls; manual `NEWS`/`AUTO` → exactly
+      one NEWS call each; reference-quote call skipped when manual NEWS
+      is already `UNAVAILABLE` — mechanically tested.
+- [x] `UnsupportedStrategyFamilyError` → `400`/
+      `UNSUPPORTED_STRATEGY_FAMILY`; `UnsupportedTradingStyle`/
+      `MarketDataError` map to their own accepted status/code; the
+      accepted `AnalysisError` codes reused unmodified; NEWS provider
+      failure is never an HTTP error; unexpected exception → sanitized
+      `500`/`INTERNAL_ERROR`.
+- [x] No trace/API key/provider body ever leaked in an error response —
+      mechanically tested.
+
+## Trust boundary
+- [x] Only `symbol`/`timeframe`/`trading_style`/`strategy_family` are
+      client-supplied; every other fake authoritative query value
+      (`selected_strategy_family`/`router_version`/`strategy_version`/
+      `risk_version`/`feature_version`/`current_price`/
+      `reference_entry`/`entry`/`stop`/`tp1`/`news_ticker`/`news_url`/
+      `event_id`/`published_at`/`news_reaction_return`/
+      `news_sentiment`/`signal_strength`/`strategy_score`) is ignored —
+      mechanically tested.
+
+## `ReferenceQuote` boundary
+- [x] Reuses the accepted `ReferenceQuoteService`/
+      `BinanceReferenceQuoteProvider` completely unmodified.
+
+## No History / AI
+- [x] No `sign_artifact()` call; no `X-VSignal-History-Capture` header;
+      no Gemini import; no explanation-v3/chart-review-v3 — mechanically
+      tested.
+
+## Package registration
+- [x] `services/engine/pyproject.toml` untouched — `app.multi_strategy`
+      was already registered by A9B; no new dependency.
+
+## Test evidence
+- [x] Focused A9B+A9C package suite: `pytest -q tests/multi_strategy` —
+      278 passed (154 accepted A9B unchanged + 124 new A9C).
+- [x] API v3 suite: `pytest -q tests/api/test_analysis_v3.py` — 33
+      passed.
+- [x] Accepted A8/v2 regression: `pytest -q tests/trading_modes
+      tests/api/test_analysis_v2.py` — 187 passed, unmodified.
+- [x] Full engine `pytest -q` run once after the focused suites passed.
+- [x] `ruff check` on every new file — zero findings.
+
+## Documentation
+- [x] `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` created, covering architecture,
+      the Alpha Vantage trust boundary, event normalization/identity,
+      deterministic selection, provider degradation, post-publication
+      reaction, the NEWS `StrategyDecision`, `AUTO` reuse, `risk-v0.3`,
+      risk parity, `analysis-v0.3`, the API v3 boundary, the
+      `ReferenceQuote` boundary, settings, call discipline, the no-
+      History/AI boundary, test evidence, the pending live smoke, A10
+      non-scope, and protected-research isolation.
+- [x] `prompts/OPTION_A_A9C_IMPLEMENTATION_PROMPT.md` saved verbatim.
+- [x] `docs/DECISIONS.md` D123 entry appended (not rewriting any prior
+      entry).
+- [x] `CURRENT_PHASE.md`/`docs/ROADMAP.md` updated to: A9C =
+      `REVIEW_PENDING`; A9 remains `ACTIVE`, not `DONE`; A10 remains
+      `LOCKED`.
+- [x] A9C is **not** marked accepted anywhere. A9 is **not** marked
+      `DONE` anywhere. A10 is **not** unlocked anywhere.
+
+## Live Alpha Vantage smoke
+- [ ] *(acceptance gate — not performed in D123)* One controlled real
+      Alpha Vantage `NEWS_SENTIMENT` request against a live API key,
+      with evidence recorded in a future decision, is required before
+      A9C's final concrete-provider acceptance.
+      `LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`.
+
+## Final acceptance gate (do not check until a genuine external review
+## and the live smoke above have both been performed)
+- [ ] *(external review)* Independent read of every new file for
+      correctness against the accepted A9A design.
+- [ ] *(external review)* Independent verification that the frozen-path
+      diff proof is accurate (not merely author-asserted).
+- [ ] *(external review)* Final PASS/FAIL determination with P0/P1/P2
+      finding counts, to be recorded in a future decision entry before
+      A9C may be marked `DONE / ACCEPTED`.

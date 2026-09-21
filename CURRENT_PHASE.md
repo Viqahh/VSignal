@@ -71,18 +71,27 @@ documentation hardening, accepted D122)** — the new sibling package
 `evaluate_signal_v2`, `MEAN_REVERSION`/`BREAKOUT`/`SYSTEMATIC_QUANT`
 v0.1, the deterministic `AUTO` router with select-once/no-fallback
 semantics mechanically proven, and mechanical policy immutability —
-final external review PASS, P0=0/P1=0/P2=0. **Accepting A9B unlocks
-A9C (NEWS + Risk/Analysis v3 Integration) as `UNLOCKED / NEXT`** — not
-yet implemented; A9 is not DONE until A9C is separately implemented,
-externally reviewed, and accepted. **A10–A14 remain LOCKED / FUTURE.**
-See
-D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122,
+final external review PASS, P0=0/P1=0/P2=0. **A9C (NEWS + Risk/Analysis
+v3 Integration) is implemented (D123) and `REVIEW_PENDING`** — the
+provider-neutral NEWS domain and deterministic Alpha Vantage
+`NEWS_SENTIMENT` adapter, the pure post-publication `news_reaction_return`
+evaluator (`NEWS` always scoreless), `AUTO` reuse with select-once/
+no-double-fetch, `risk-v0.3` (TREND_FOLLOWING parity against `risk-v0.2`
+mechanically proven), `decision-support-analysis-v0.3` (no
+`technical_analysis` field), and the new `GET /api/v3/analysis/{symbol}`
+boundary — not yet externally reviewed or accepted, and the required
+controlled live Alpha Vantage smoke remains pending the acceptance gate
+(`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`); A9 remains
+`ACTIVE`, not `DONE`, until A9C is accepted. **A10–A14 remain LOCKED /
+FUTURE.** See
+D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122/D123,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`,
 `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`,
-`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`, and
-`docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`.
+`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`,
+`docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`, and
+`docs/A9C_NEWS_RISK_ANALYSIS_V3.md`.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -1096,9 +1105,9 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
   `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
   `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
-- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — ACTIVE (A9A
-  = DONE / ACCEPTED, D119; A9B = DONE / ACCEPTED, D122; A9C = UNLOCKED /
-  NEXT).** Unlocked by A8's
+- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — ACTIVE / NOT
+  COMPLETE (A9A = DONE / ACCEPTED, D119; A9B = DONE / ACCEPTED, D122;
+  A9C = REVIEW_PENDING, D123).** Unlocked by A8's
   full acceptance (D116). Owns future implementation of `TREND_FOLLOWING`/`MEAN_REVERSION`/
   `BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`/`AUTO`. **A9A (D117)** froze the
   technical design needed to implement A9 safely, documentation/
@@ -1151,14 +1160,37 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   **Accepted (D122)** on the D120+D121 evidence — final external
   review PASS, P0=0/P1=0/P2=0, CI run `35585064533` (D120) and CI run
   `35586234913` (D121) both green on `engine`/`web` for their
-  respective heads. **A9C (NEWS + Risk/Analysis v3 Integration) is now
-  `UNLOCKED / NEXT`** — not yet implemented; A9 remains `ACTIVE`, not
-  `DONE`, until A9C is separately implemented, externally reviewed,
-  and accepted. See `docs/DECISIONS.md`
-  D117/D118/D119/D120/D121/D122,
-  `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`, and
-  `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`. A9C runtime code does
-  not exist yet.
+  respective heads. **A9C (NEWS + Risk/Analysis v3 Integration)
+  implemented (D123)**: the provider-neutral NEWS domain
+  (`app/multi_strategy/news.py`/`news_provider.py`/`settings.py` —
+  frozen `NEWS_LOOKBACK_SECONDS=21_600`, frozen `NEWS_SYMBOL_MAP`,
+  deterministic SHA-256 `event_id`, deterministic fresh-event selection
+  independent of provider array order, stable provider-degradation
+  codes), the pure post-publication `news_reaction_return` evaluator
+  (`NEWS` always scoreless), the `AUTO` reuse discipline (`evaluate_news`
+  at most once, `route_auto` exactly once, no post-selection fallback),
+  `risk-v0.3` (`app/multi_strategy/risk.py`, `RiskDecisionV3` preserving
+  the full `RiskDecisionV2` contract plus concrete strategy identity,
+  TREND_FOLLOWING parity against `risk-v0.2` mechanically proven for
+  BUY/SELL and all three rejection reasons), `decision-support-
+  analysis-v0.3` (`app/multi_strategy/analysis.py`, no
+  `technical_analysis` field — `strategy_analysis` is the v3 surface —
+  every top-level identity invariant mechanically enforced), and the new
+  `GET /api/v3/analysis/{symbol}` boundary (`app/api/analysis_v3.py`/
+  `analysis_v3_service.py`) — 157 new tests passing (124 package + 33
+  API), the accepted A9B (154 tests) and A8/v2 (187 tests) regressions
+  unaffected, full engine suite 2406 passed/151 skipped, zero diff under
+  every frozen legacy path and the accepted A9B core. **A9C is
+  `REVIEW_PENDING`, not yet accepted — the required controlled live
+  Alpha Vantage smoke remains pending the acceptance gate**
+  (`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`); A9 remains
+  `ACTIVE`, not `DONE`, until A9C is externally reviewed, the live
+  smoke is performed, and A9C is accepted. See `docs/DECISIONS.md`
+  D117/D118/D119/D120/D121/D122/D123,
+  `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`,
+  `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`, and
+  `docs/A9C_NEWS_RISK_ANALYSIS_V3.md`. A10 runtime code does not exist
+  yet.
 - **A10 (Historical Signal Evaluation v2) — LOCKED / FUTURE.** Owns a
   separately-versioned historical TP/SL evaluation protocol without
   touching the protected R2C/Phase 12B/2025/2026 research boundaries.

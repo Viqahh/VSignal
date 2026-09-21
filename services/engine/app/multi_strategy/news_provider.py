@@ -1,0 +1,222 @@
+"""The one concrete A9C NEWS provider: Alpha Vantage `NEWS_SENTIMENT`.
+
+Uses the already-installed `httpx` (no new dependency), mirroring the
+accepted `app.reference_quotes.binance.BinanceReferenceQuoteProvider`
+pattern: one bounded timeout, no retries, every transport/status/payload
+failure maps to a stable `NewsProviderError` with a sanitized `reason` --
+never a raw response body, provider message, API key, or traceback.
+
+The client's `symbol`/`reference_time` are the only caller inputs; the
+Alpha Vantage ticker, API key, and request window are entirely
+server-owned (`news.NEWS_SYMBOL_MAP`, an injected API key, and the frozen
+`news.NEWS_LOOKBACK_SECONDS`).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import httpx
+from pydantic import ValidationError
+
+from app.market_data.symbols import validate_symbol
+
+from .news import (
+    ALPHA_VANTAGE_NEWS_SENTIMENT,
+    NEWS_LOOKBACK_SECONDS,
+    NEWS_PROVIDER_INVALID_RESPONSE,
+    NEWS_PROVIDER_RATE_LIMITED,
+    NEWS_PROVIDER_UNAVAILABLE,
+    NEWS_SYMBOL_MAP,
+    NewsEvent,
+    NewsProviderError,
+    compute_event_id,
+)
+
+__all__ = ["AlphaVantageNewsProvider"]
+
+_TIME_FORMAT = "%Y%m%dT%H%M"
+_TIME_PUBLISHED_FORMAT = "%Y%m%dT%H%M%S"
+
+
+class AlphaVantageNewsProvider:
+    """Stateless per instance beyond the shared `httpx.Client` -- no
+    mutable per-request state."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        client: httpx.Client | None = None,
+        timeout: float = 10.0,
+    ) -> None:
+        self._url = base_url
+        self._api_key = api_key
+        self._owns_client = client is None
+        self._client = client or httpx.Client(timeout=timeout)
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> AlphaVantageNewsProvider:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def fetch_news(self, *, symbol: str, reference_time: datetime) -> tuple[NewsEvent, ...]:
+        canonical_symbol = validate_symbol(symbol)
+        ticker = NEWS_SYMBOL_MAP.get(canonical_symbol)
+        if ticker is None:
+            raise NewsProviderError(
+                f"no NEWS ticker mapping for symbol {canonical_symbol!r}",
+                reason=NEWS_PROVIDER_INVALID_RESPONSE,
+            )
+        if reference_time.tzinfo is None or reference_time.utcoffset() != timedelta(0):
+            raise NewsProviderError(
+                "reference_time must be timezone-aware UTC", reason=NEWS_PROVIDER_INVALID_RESPONSE
+            )
+
+        time_from = reference_time - timedelta(seconds=NEWS_LOOKBACK_SECONDS)
+        params = {
+            "function": "NEWS_SENTIMENT",
+            "tickers": ticker,
+            "time_from": time_from.strftime(_TIME_FORMAT),
+            "time_to": reference_time.strftime(_TIME_FORMAT),
+            "sort": "LATEST",
+            "limit": 50,
+            "apikey": self._api_key,
+        }
+
+        try:
+            response = self._client.get(self._url, params=params)
+        except httpx.TimeoutException as exc:
+            raise NewsProviderError(
+                "Alpha Vantage request timed out", reason=NEWS_PROVIDER_UNAVAILABLE
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise NewsProviderError(
+                f"Alpha Vantage request failed: {type(exc).__name__}",
+                reason=NEWS_PROVIDER_UNAVAILABLE,
+            ) from exc
+
+        status = response.status_code
+        if status == 429:
+            raise NewsProviderError(
+                f"Alpha Vantage rate limited (HTTP {status})", reason=NEWS_PROVIDER_RATE_LIMITED
+            )
+        if status >= 500:
+            raise NewsProviderError(
+                f"Alpha Vantage server error (HTTP {status})", reason=NEWS_PROVIDER_UNAVAILABLE
+            )
+        if status != 200:
+            raise NewsProviderError(
+                f"unexpected Alpha Vantage status (HTTP {status})",
+                reason=NEWS_PROVIDER_UNAVAILABLE,
+            )
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise NewsProviderError(
+                "Alpha Vantage response was not valid JSON", reason=NEWS_PROVIDER_INVALID_RESPONSE
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise NewsProviderError(
+                "Alpha Vantage payload is not an object", reason=NEWS_PROVIDER_INVALID_RESPONSE
+            )
+        if "Note" in payload:
+            raise NewsProviderError(
+                "Alpha Vantage returned a rate-limit Note", reason=NEWS_PROVIDER_RATE_LIMITED
+            )
+        if "Information" in payload:
+            raise NewsProviderError(
+                "Alpha Vantage returned an Information message", reason=NEWS_PROVIDER_UNAVAILABLE
+            )
+        if "Error Message" in payload:
+            raise NewsProviderError(
+                "Alpha Vantage returned an Error Message", reason=NEWS_PROVIDER_UNAVAILABLE
+            )
+
+        feed = payload.get("feed")
+        if not isinstance(feed, list):
+            raise NewsProviderError(
+                "Alpha Vantage payload missing a 'feed' array",
+                reason=NEWS_PROVIDER_INVALID_RESPONSE,
+            )
+        if not feed:
+            return ()
+
+        events_by_id: dict[str, NewsEvent] = {}
+        for item in feed:
+            event = _normalize_item(item, canonical_symbol)
+            if event is None:
+                continue
+            existing = events_by_id.get(event.event_id)
+            if existing is None or (event.source, event.title, event.url) < (
+                existing.source,
+                existing.title,
+                existing.url,
+            ):
+                events_by_id[event.event_id] = event
+
+        if not events_by_id:
+            raise NewsProviderError(
+                "Alpha Vantage feed contained no normalizable items",
+                reason=NEWS_PROVIDER_INVALID_RESPONSE,
+            )
+
+        return tuple(
+            sorted(events_by_id.values(), key=lambda event: (event.published_at, event.event_id))
+        )
+
+
+def _parse_time_published(raw: str) -> datetime | None:
+    try:
+        parsed = datetime.strptime(raw, _TIME_PUBLISHED_FORMAT)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC)
+
+
+def _normalize_item(item: object, symbol: str) -> NewsEvent | None:
+    """Normalize one Alpha Vantage feed item using only its authoritative
+    source fields (`title`/`url`/`source`/`time_published`). Never consumes
+    sentiment fields. Returns `None` for any malformed item -- provider
+    array order and position never become authoritative."""
+    if not isinstance(item, dict):
+        return None
+    title = item.get("title")
+    url = item.get("url")
+    source = item.get("source")
+    time_published = item.get("time_published")
+    if not isinstance(title, str) or not title.strip():
+        return None
+    if not isinstance(url, str) or not url.strip():
+        return None
+    if not isinstance(source, str) or not source.strip():
+        return None
+    if not isinstance(time_published, str):
+        return None
+
+    published_at = _parse_time_published(time_published)
+    if published_at is None:
+        return None
+
+    event_id = compute_event_id(symbol=symbol, url=url, published_at=published_at)
+    try:
+        return NewsEvent(
+            event_id=event_id,
+            symbol=symbol,
+            provider=ALPHA_VANTAGE_NEWS_SENTIMENT,
+            source=source,
+            title=title,
+            url=url,
+            published_at=published_at,
+            fetched_at=datetime.now(tz=UTC),
+        )
+    except ValidationError:
+        return None

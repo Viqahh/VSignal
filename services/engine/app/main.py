@@ -29,13 +29,27 @@ A8C (D114): the v2 Decision-Support Analysis HTTP boundary
 selector. It never modifies the accepted v1
 `app/api/analysis.py`/`app/api/analysis_service.py`, which remain exactly
 as accepted.
+A9C (D123, REVIEW_PENDING): the v3 Decision-Support Analysis HTTP
+boundary (`app/api/analysis_v3.py`/`app.multi_strategy`) is a new sibling
+surface, `GET /api/v3/analysis/{symbol}`, adding a client-selected
+`strategy_family` (any A9 `StrategyFamily` including deterministic
+`AUTO` routing and Alpha Vantage-backed `NEWS`) over the same expanded
+v2 timeframe/`TradingStyle` domain — reuses the accepted
+`ReferenceQuoteService` unmodified, degrades NEWS/`AUTO` gracefully on
+provider failure (never an HTTP error), no History capture, no AI. It
+never modifies the accepted v1/v2
+`app/api/analysis*.py`/`app.trading_modes` files, which remain exactly
+as accepted. The required controlled live Alpha Vantage smoke remains
+pending the A9C acceptance gate.
 
 No indicators/signal/risk computation, persistence, or AI provider
 implementation lives in this module or under `app/api/` — the analysis
 endpoint composes the already-accepted
 `app.analysis.build_analysis_snapshot()` over server-owned market data,
 the v2 analysis endpoint composes the already-accepted
-`app.trading_modes.analysis.build_analysis_snapshot_v2()`, and the A3B3
+`app.trading_modes.analysis.build_analysis_snapshot_v2()`, the v3
+analysis endpoint composes the already-accepted
+`app.multi_strategy.analysis.build_analysis_snapshot_v3()`, and the A3B3
 routes orchestrate the already-accepted
 `app.explanations.ExplanationService`/`app.chart_review.ChartReviewService`
 over that same server-owned analysis; none of that logic is reimplemented
@@ -48,6 +62,7 @@ from fastapi import FastAPI
 
 from app.api.analysis import router as analysis_router
 from app.api.analysis_v2 import router as analysis_v2_router
+from app.api.analysis_v3 import router as analysis_v3_router
 from app.api.chart_review import router as chart_review_router
 from app.api.explanations import router as explanations_router
 from app.api.history import router as history_router
@@ -59,6 +74,7 @@ app = FastAPI(title="VSignal Engine", version="0.8.0")
 app.include_router(market_data_router)
 app.include_router(analysis_router)
 app.include_router(analysis_v2_router)
+app.include_router(analysis_v3_router)
 app.include_router(explanations_router)
 app.include_router(chart_review_router)
 app.include_router(history_router)

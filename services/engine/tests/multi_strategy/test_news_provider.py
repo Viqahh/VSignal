@@ -1,0 +1,217 @@
+"""`AlphaVantageNewsProvider`: exact request contract, response handling,
+and malformed-item resilience. No live Alpha Vantage -- every test uses
+`httpx.MockTransport`."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+
+from app.multi_strategy.news import (
+    NEWS_PROVIDER_INVALID_RESPONSE,
+    NEWS_PROVIDER_RATE_LIMITED,
+    NEWS_PROVIDER_UNAVAILABLE,
+    NewsProviderError,
+)
+from app.multi_strategy.news_provider import AlphaVantageNewsProvider
+
+BASE_URL = "https://www.alphavantage.co/query"
+REFERENCE_TIME = datetime(2024, 6, 1, 12, 0, tzinfo=UTC)
+
+
+def _provider(handler) -> AlphaVantageNewsProvider:
+    transport = httpx.MockTransport(handler)
+    client = httpx.Client(transport=transport)
+    return AlphaVantageNewsProvider(BASE_URL, "test-api-key", client=client)
+
+
+def _feed_response(feed: list[dict]) -> httpx.Response:
+    return httpx.Response(200, json={"feed": feed})
+
+
+def test_exact_request_query_contract():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return _feed_response([])
+
+    provider = _provider(handler)
+    provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+
+    parsed = urlparse(captured["url"])
+    assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == BASE_URL
+    qs = parse_qs(parsed.query)
+    assert qs["function"] == ["NEWS_SENTIMENT"]
+    assert qs["tickers"] == ["CRYPTO:BTC"]
+    assert qs["sort"] == ["LATEST"]
+    assert qs["limit"] == ["50"]
+    assert qs["apikey"] == ["test-api-key"]
+    assert qs["time_from"] == ["20240601T0600"]
+    assert qs["time_to"] == ["20240601T1200"]
+
+
+def test_empty_feed_is_available_zero_events():
+    provider = _provider(lambda request: _feed_response([]))
+    events = provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert events == ()
+
+
+def test_valid_feed_parses_into_events():
+    feed = [
+        {
+            "title": "Bitcoin rallies",
+            "url": "https://example.com/a",
+            "source": "Reuters",
+            "time_published": "20240601T100000",
+            "overall_sentiment_score": 0.9,
+        }
+    ]
+    provider = _provider(lambda request: _feed_response(feed))
+    events = provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert len(events) == 1
+    assert events[0].title == "Bitcoin rallies"
+    assert events[0].published_at == datetime(2024, 6, 1, 10, 0, 0, tzinfo=UTC)
+
+
+def test_http_429_is_rate_limited():
+    provider = _provider(lambda request: httpx.Response(429, json={}))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_RATE_LIMITED
+
+
+def test_http_5xx_is_unavailable():
+    provider = _provider(lambda request: httpx.Response(500, json={}))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_UNAVAILABLE
+
+
+def test_bad_json_is_invalid_response():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not json")
+
+    provider = _provider(handler)
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_INVALID_RESPONSE
+
+
+def test_top_level_note_is_rate_limited():
+    provider = _provider(lambda request: httpx.Response(200, json={"Note": "quota exceeded"}))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_RATE_LIMITED
+    assert "quota exceeded" not in str(exc_info.value)
+
+
+def test_top_level_information_is_unavailable():
+    provider = _provider(lambda request: httpx.Response(200, json={"Information": "maintenance"}))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_UNAVAILABLE
+    assert "maintenance" not in str(exc_info.value)
+
+
+def test_top_level_error_message_is_unavailable():
+    provider = _provider(lambda request: httpx.Response(200, json={"Error Message": "bad request"}))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_UNAVAILABLE
+    assert "bad request" not in str(exc_info.value)
+
+
+def test_missing_feed_is_invalid_response():
+    provider = _provider(lambda request: httpx.Response(200, json={}))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_INVALID_RESPONSE
+
+
+def test_non_list_feed_is_invalid_response():
+    provider = _provider(lambda request: httpx.Response(200, json={"feed": "not-a-list"}))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_INVALID_RESPONSE
+
+
+def test_all_malformed_non_empty_feed_is_invalid_response():
+    feed = [{"title": "no other fields"}, {"url": "https://example.com/x"}]
+    provider = _provider(lambda request: _feed_response(feed))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_INVALID_RESPONSE
+
+
+def test_one_malformed_one_valid_item_yields_deterministic_valid_event():
+    feed = [
+        {"title": "broken"},  # missing url/source/time_published
+        {
+            "title": "Valid headline",
+            "url": "https://example.com/valid",
+            "source": "Bloomberg",
+            "time_published": "20240601T093000",
+        },
+    ]
+    provider = _provider(lambda request: _feed_response(feed))
+    events = provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert len(events) == 1
+    assert events[0].title == "Valid headline"
+
+
+def test_time_published_parsed_as_exact_utc():
+    feed = [
+        {
+            "title": "t",
+            "url": "https://example.com/a",
+            "source": "Reuters",
+            "time_published": "20240601T235959",
+        }
+    ]
+    provider = _provider(lambda request: _feed_response(feed))
+    events = provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert events[0].published_at == datetime(2024, 6, 1, 23, 59, 59, tzinfo=UTC)
+    assert events[0].published_at.tzinfo is UTC
+
+
+def test_duplicate_event_ids_resolve_deterministically():
+    published = "20240601T093000"
+    feed = [
+        {
+            "title": "Z headline",
+            "url": "https://example.com/dup",
+            "source": "Z",
+            "time_published": published,
+        },
+        {
+            "title": "A headline",
+            "url": "https://example.com/dup",
+            "source": "A",
+            "time_published": published,
+        },
+    ]
+    provider = _provider(lambda request: _feed_response(feed))
+    events_forward = provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+
+    reversed_feed = list(reversed(feed))
+    provider2 = _provider(lambda request: _feed_response(reversed_feed))
+    events_backward = provider2.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+
+    assert len(events_forward) == 1
+    assert events_forward[0].source == "A"  # stable lexical tuple (source, title, url) wins
+    assert events_forward[0].source == events_backward[0].source
+
+
+def test_no_raw_provider_message_or_api_key_leaked():
+    provider = _provider(
+        lambda request: httpx.Response(200, json={"Error Message": "super-secret-detail"})
+    )
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    message = str(exc_info.value)
+    assert "super-secret-detail" not in message
+    assert "test-api-key" not in message
