@@ -1,7 +1,7 @@
 # A9C — NEWS + Risk/Analysis v3 Integration — Implementation
 
 Status: **REVIEW_PENDING (D123, hardened D124, live provider smoke PASSED
-D125).** Implements exactly A9C of the accepted
+D125, docs aligned D126).** Implements exactly A9C of the accepted
 A9A technical design
 (`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`), on top of the accepted
 A9B implementation (`docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`,
@@ -461,13 +461,57 @@ performed. No BUY/SELL NEWS signal was required or asserted — this smoke
 validates the concrete provider integration, not market conditions or
 strategy profitability.
 
-Deliberately **not** logged or retained anywhere: the API key, the raw
-provider payload, any request URL containing the `apikey` parameter, and
-any environment dump. The key was read only through `NewsSettings` and
-passed directly to the provider constructor; the safety gate confirmed
-only `bool(api_key)` and the exact base-URL match before the request.
-Binance live calls = 0. Gemini calls = 0. Alpha Vantage live calls = 1.
+**Secret handling.** The API key was configured locally through the
+accepted secret-configuration boundary (`NewsSettings`, which reads the
+`ALPHA_VANTAGE_API_KEY` environment variable / local `.env`) — so it
+does of course exist on the operator's machine; the claim here is
+narrower and precise. Its **value** was never printed to output, never
+written into any log or evidence artifact, never committed to this
+repository, and never written into tracked documentation. The key was
+read only through `NewsSettings` and passed directly to the provider
+constructor; the safety gate evaluated only `bool(api_key)` and the
+exact base-URL match before the request. Also deliberately **not**
+retained: the raw provider payload, any request URL containing the
+`apikey` parameter, and any environment dump. Binance live calls = 0.
+Gemini calls = 0. Alpha Vantage live calls = 1.
 
 `LIVE_ALPHA_VANTAGE_SMOKE = PASSED`. A9C remains `REVIEW_PENDING` — the
 final acceptance closeout is a separate future decision, and A9 remains
 `ACTIVE`/not complete.
+
+## 30. D126 post-smoke documentation consistency hardening
+
+The post-D125 documentation review returned **P0=0/P1=0/P2=2** — the
+live smoke itself passed and was not re-litigated; both findings were
+current-state consistency only, and both are closed:
+
+- **P2-1 — stale `app/main.py` module docstring.** It still asserted
+  that "the required controlled live Alpha Vantage smoke remains pending
+  the A9C acceptance gate", which became false the moment D125 passed.
+  The opening docstring now records the D124 single-clock closure, the
+  D125 smoke PASS (exactly one real provider request), and the
+  still-outstanding status: A9C `REVIEW_PENDING`, A9 `ACTIVE`/not
+  complete, A10 locked. The change is confined to that docstring —
+  mechanically verified as **zero diff from `from __future__ import
+  annotations` onward**, so no import, router registration, version, or
+  any other runtime statement moved.
+- **P2-2 — over-absolute API-key retention wording.** The D125 evidence
+  had claimed the key was "never stored" / "not retained anywhere",
+  which overstates the real guarantee. The corrected wording (§29 above,
+  plus the matching text in
+  `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md` and the D125
+  `docs/DECISIONS.md` entry) states what is actually true and
+  defensible: the key **was** configured locally through the accepted
+  secret-configuration boundary (`NewsSettings`), and its **value** was
+  never printed to output, never written into any log or evidence
+  artifact, never committed to this repository, and never written into
+  tracked documentation — with no environment dump, no `apikey`-bearing
+  request URL, and no raw provider payload retained.
+
+D126 is documentation/docstring only: no runtime semantics changed, no
+test/dependency/migration/packaging change, no additional provider call
+(Alpha Vantage live calls in D126 = 0, Binance = 0, Gemini = 0), the
+D125 smoke was not rerun, and the API key was neither read nor touched.
+Every accepted D125 evidence fact in §29 is preserved verbatim. A9C
+remains `REVIEW_PENDING`; A9 remains `ACTIVE`/not complete; A10 remains
+`LOCKED`.

@@ -9280,9 +9280,14 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `https://www.alphavantage.co/query` endpoint, then proceeded. (An
   earlier attempt at this task on the same head was **blocked** at this
   gate with `BLOCKED_NO_API_KEY` — no HTTP request was made then, and
-  the one-request budget was left unspent.) The API key was never
-  printed, logged, or stored; no `NewsSettings` repr, environment dump,
-  or `apikey`-bearing request URL was emitted anywhere.
+  the one-request budget was left unspent.) The API key was configured
+  locally through the accepted secret-configuration boundary
+  (`NewsSettings`, reading `ALPHA_VANTAGE_API_KEY` from the environment
+  / a local `.env`); its **value** was never printed to output, never
+  written into any log or evidence artifact, never committed to this
+  repository, and never written into tracked documentation. No
+  `NewsSettings` repr, environment dump, or `apikey`-bearing request URL
+  was emitted anywhere.
 - **Live smoke evidence (sanitized):** `reference_time =
   2026-09-21T15:57:19.969686+00:00` (one clock value, used for the whole
   call); `symbol = BTCUSDT`; official Alpha Vantage query endpoint;
@@ -9336,3 +9341,95 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
   `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D126 — A9C post-smoke documentation consistency hardening
+
+- **Decision:** the post-D125 documentation review returned
+  **P0=0/P1=0/P2=2**. The D125 controlled live Alpha Vantage smoke
+  itself **passed** and is not re-litigated; both findings were
+  documentation/current-state consistency only, and both are closed
+  here. This is a small documentation/source-docstring task: no live
+  provider request, no runtime logic change, A9C not accepted, A10 not
+  started. See `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` §30 and
+  `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md`'s D126 section.
+- **Starting state:** clean working tree, HEAD exactly
+  `d305824a255ca329047cda646c16a19e653de25b` (D125 — A9C
+  `REVIEW_PENDING`, `LIVE_ALPHA_VANTAGE_SMOKE = PASSED`) before any
+  edit. CI run `35622844193` confirmed green on both `engine` and `web`
+  for that exact head before editing.
+- **P2-1 closed — stale `app/main.py` module docstring.** The opening
+  docstring still asserted that "The required controlled live Alpha
+  Vantage smoke remains pending the A9C acceptance gate", which became
+  false after D125. It now records: D123 implemented A9C; D124 closed
+  the single-clock finding (the provider propagates the one injected
+  request `reference_time` into every normalized
+  `NewsEvent.fetched_at`); D125's controlled live Alpha Vantage
+  `NEWS_SENTIMENT` smoke PASSED using exactly one real provider
+  request; A9C remains `REVIEW_PENDING` pending final acceptance; A9 is
+  still `ACTIVE`/not complete; A10 remains locked. The change is
+  confined to the opening module docstring — mechanically verified as
+  **zero diff from `from __future__ import annotations` onward** (the
+  file's tail was extracted from both the D125 blob and the working
+  tree and compared byte-for-byte), so no import, router registration,
+  app version, or other runtime statement changed. `ruff check
+  app/main.py` passes.
+- **P2-2 closed — over-absolute API-key retention wording.** The D125
+  evidence had claimed the key was "never stored" / "not retained
+  anywhere", which overstates the real guarantee: the key legitimately
+  exists on the operator's machine via the accepted secret-configuration
+  boundary. All three current-evidence locations
+  (`docs/A9C_NEWS_RISK_ANALYSIS_V3.md` §29,
+  `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md`'s live-smoke box, and the
+  D125 entry above) now state the precise, defensible claim: the key
+  **was** configured locally through `NewsSettings`
+  (`ALPHA_VANTAGE_API_KEY` from the environment / a local `.env`), and
+  its **value** was never printed to output, never written into any log
+  or evidence artifact, never committed to this repository, and never
+  written into tracked documentation; no environment dump, no
+  `apikey`-bearing request URL, and no raw provider payload was
+  retained. Runtime-sanitization statements elsewhere (the provider
+  never leaks the key into an error message or HTTP response — D123
+  scope) were reviewed and deliberately left unchanged, being accurate
+  and not D125 retention claims.
+- **D125 evidence preserved verbatim:** `reference_time =
+  2026-09-21T15:57:19.969686+00:00`; `symbol = BTCUSDT`; endpoint
+  `https://www.alphavantage.co/query`; `function = NEWS_SENTIMENT`; live
+  request count `1`; `result.status = AVAILABLE`; `event_count = 12`;
+  selected `event_id =
+  066d9890a4dd664d0344d3dd098246e86427dabefa9695173fcece9645739df2`;
+  selected `published_at = 2026-09-21T15:08:17+00:00`; selected
+  `source = Cointelegraph`; all live `fetched_at` values equal to the
+  single `reference_time`; no retry.
+- **Mechanical validation:** `git diff --check` clean; the only
+  executable-path file touched is `services/engine/app/main.py`, and
+  only inside its opening docstring. Zero diff under
+  `services/engine/app/multi_strategy/`, `services/engine/app/api/`,
+  `services/engine/tests/`, `services/engine/pyproject.toml`,
+  `services/engine/research/`, `services/engine/alembic/`, `apps/web/`,
+  and `.github/`. No pytest rerun and no provider-smoke rerun — D125's
+  green CI (`35622844193`) remains the executable regression evidence.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Network:** Alpha Vantage live calls = **0** (the D125 smoke was not
+  rerun). Binance live calls = 0. Gemini calls = 0. The API key was not
+  read, printed, or touched; `.env` was not modified.
+- **Documents:** created
+  `prompts/OPTION_A_A9C_POST_SMOKE_DOC_HARDENING_PROMPT.md` (this
+  task's own prompt, saved verbatim); updated
+  `services/engine/app/main.py` (docstring only),
+  `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` (§29 wording + new §30 closure
+  note), and `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md` (D126 section;
+  final acceptance boxes deliberately left unchecked); appended this
+  D126 entry and corrected the D125 entry's key wording in
+  `docs/DECISIONS.md`. `README.md`/`CURRENT_PHASE.md`/`docs/ROADMAP.md`
+  were reviewed and left unmodified — no direct contradiction was
+  present in them. D109–D125 history is otherwise not rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9 = `ACTIVE` / NOT
+  COMPLETE. A9A = `DONE / ACCEPTED`. A9B = `DONE / ACCEPTED`. A9C =
+  `REVIEW_PENDING`** (not accepted by this task). **A10–A14 = `LOCKED /
+  FUTURE`.** **`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`** unchanged.
+  Research status unchanged: R2C = `LOCKED / DO NOT RUN`; Phase 12B =
+  `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-22

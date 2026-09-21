@@ -39,8 +39,14 @@ v2 timeframe/`TradingStyle` domain — reuses the accepted
 provider failure (never an HTTP error), no History capture, no AI. It
 never modifies the accepted v1/v2
 `app/api/analysis*.py`/`app.trading_modes` files, which remain exactly
-as accepted. The required controlled live Alpha Vantage smoke remains
-pending the A9C acceptance gate.
+as accepted. D124 closed the single-clock external-review finding (the
+Alpha Vantage provider now propagates the one injected request
+`reference_time` into every normalized `NewsEvent.fetched_at` instead
+of calling an independent wall clock). D125 performed the required
+controlled live Alpha Vantage `NEWS_SENTIMENT` smoke — exactly one real
+provider request — and it PASSED. A9C nevertheless remains
+`REVIEW_PENDING` pending its final acceptance closeout; A9 is still
+`ACTIVE` and not complete, and A10 remains locked.
 
 No indicators/signal/risk computation, persistence, or AI provider
 implementation lives in this module or under `app/api/` — the analysis

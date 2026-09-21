@@ -332,8 +332,13 @@ require a reviewer, not the author, to confirm.
       ALPHA_VANTAGE_NEWS_SENTIMENT`, a valid deterministic `event_id`,
       non-empty `source`/`title`, and `fetched_at` exactly equal to the
       single smoke `reference_time` — a live validation of the D124
-      single-clock fix. No retry; API key never printed or stored; raw
-      payload not retained; Binance live = 0; Gemini = 0; Alpha Vantage
+      single-clock fix. No retry. The API key was configured locally
+      through the accepted secret-configuration boundary
+      (`NewsSettings`); its **value** was never printed, never written
+      into any log or evidence artifact, never committed to this
+      repository, and never written into tracked documentation. Raw
+      provider payload, `apikey`-bearing request URL, and environment
+      dump all not retained. Binance live = 0; Gemini = 0; Alpha Vantage
       live = 1. `LIVE_ALPHA_VANTAGE_SMOKE = PASSED`. See
       `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` §29 for the full sanitized
       evidence record.
@@ -393,6 +398,59 @@ D123 external review result: **P0=0/P1=1/P2=0**.
       `ACTIVE`/NOT COMPLETE. A10 remains `LOCKED`.
       `LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE` unchanged —
       not performed in D124.
+
+## D126 post-smoke documentation consistency hardening
+
+Post-D125 documentation review result: **P0=0 / P1=0 / P2=2**. The D125
+provider smoke itself **passed** and is not re-litigated here; both
+findings were documentation/current-state consistency only.
+
+- [x] **P2-1 closed** — `services/engine/app/main.py`'s opening module
+      docstring still said "The required controlled live Alpha Vantage
+      smoke remains pending the A9C acceptance gate", which became false
+      after D125. The docstring now records: D123 implemented A9C, D124
+      closed the single-clock finding, D125's controlled live Alpha
+      Vantage `NEWS_SENTIMENT` smoke PASSED using exactly one real
+      provider request, A9C remains `REVIEW_PENDING` pending final
+      acceptance, A9 is still `ACTIVE`/not complete, and A10 remains
+      locked. The entire `main.py` diff sits above
+      `from __future__ import annotations` — mechanically verified as
+      zero diff from that line onward; no import, router registration,
+      version, or other runtime statement changed.
+- [x] **P2-2 closed** — the D125 API-key wording ("never stored" / "not
+      retained anywhere") was too absolute. All three current-evidence
+      locations (`docs/A9C_NEWS_RISK_ANALYSIS_V3.md` §29,
+      this checklist's live-smoke box, and the D125
+      `docs/DECISIONS.md` entry) now state the precise, defensible
+      claim: the key **was** configured locally through the accepted
+      secret-configuration boundary (`NewsSettings`), and its **value**
+      was never printed to output, never written into any log or
+      evidence artifact, never committed to this repository, and never
+      written into tracked documentation; no environment dump, no
+      `apikey`-bearing request URL, and no raw provider payload was
+      retained. The wording no longer claims the key literally existed
+      nowhere or was never stored locally.
+- [x] Runtime-sanitization statements elsewhere (the provider never
+      leaks the key into an error message or HTTP response — D123 scope)
+      were reviewed and left unchanged; they are accurate and are not
+      D125 retention claims.
+- [x] No runtime semantics changed. No test, dependency, migration,
+      provider implementation, strategy/risk/analysis, or packaging
+      change. Zero diff under `services/engine/app/multi_strategy/`,
+      `services/engine/app/api/`, `services/engine/tests/`,
+      `services/engine/pyproject.toml`, `services/engine/research/`,
+      `services/engine/alembic/`, `apps/web/`, and `.github/`.
+- [x] No additional provider call occurred: Alpha Vantage live calls in
+      D126 = 0; the D125 smoke was not rerun; the API key was not read,
+      printed, or touched; `.env` was not modified. Binance live = 0;
+      Gemini = 0.
+- [x] D125's accepted evidence facts (reference_time, symbol, endpoint,
+      function, request count 1, `AVAILABLE`, `event_count = 12`,
+      selected event identity, `fetched_at` equality, no retry) are
+      preserved verbatim.
+- [x] A9C remains `REVIEW_PENDING` — **not** marked accepted. A9 remains
+      `ACTIVE`/NOT COMPLETE. A10 remains `LOCKED`.
+      `LIVE_ALPHA_VANTAGE_SMOKE = PASSED` unchanged.
 
 ## Final acceptance gate (do not check until a genuine external review
 ## and the live smoke above have both been performed)
