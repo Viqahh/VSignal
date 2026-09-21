@@ -52,13 +52,25 @@ reused unmodified, and the new `GET /api/v2/analysis/{symbol}` route
 registered only via `app/main.py`, with exact v0.1 signal/risk parity
 proven and the accepted v1 regression set unaffected. Accepting A8C
 completes A8 as a whole. **A9 (Multi-Strategy Engine + Deterministic
-Auto Router) is UNLOCKED / NEXT** — not yet implemented.
-**A10–A14 remain LOCKED / FUTURE.** See
-D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116,
+Auto Router) is ACTIVE — A9A (technical design freeze) is REVIEW_PENDING
+(D117)** — a new sibling package `app/multi_strategy/`, the
+`StrategyFamily` enum (kept strictly separate from `TradingStyle`/
+`Timeframe`), requested-vs-selected strategy identity, the
+`trend-following-v0.1`/`mean-reversion-v0.1`/`breakout-v0.1`/
+`news-event-response-v0.1`/`systematic-quant-rules-v0.1`/
+`auto-router-v0.1`/`risk-v0.3`/`decision-support-analysis-v0.3` version
+identities, deterministic MEAN_REVERSION/BREAKOUT/SYSTEMATIC_QUANT
+policies, the Alpha Vantage NEWS_SENTIMENT provider boundary, the
+deterministic AUTO router, and the new `GET /api/v3/analysis/{symbol}`
+boundary alongside the untouched v2 route; not yet accepted; A9B/A9C
+remain LOCKED and not started, and A9 is not DONE until both are
+externally accepted. **A10–A14 remain LOCKED / FUTURE.** See
+D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
-`docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
-`docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
+`docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`,
+`docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`, and
+`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -1072,10 +1084,36 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
   `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
   `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
-- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — UNLOCKED /
-  NEXT.** Unlocked by A8's full acceptance (D116). Owns future
-  implementation of `TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/
-  `NEWS`/`SYSTEMATIC_QUANT`/`AUTO`. Not yet implemented.
+- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — ACTIVE (A9A
+  = REVIEW_PENDING, D117).** Unlocked by A8's full acceptance (D116).
+  Owns future implementation of `TREND_FOLLOWING`/`MEAN_REVERSION`/
+  `BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`/`AUTO`. **A9A (D117)** froze the
+  technical design needed to implement A9 safely, documentation/
+  architecture only (zero executable/test/migration/research change): a
+  new sibling package `services/engine/app/multi_strategy/`, kept
+  entirely outside A8's own frozen v2 contract; the `StrategyFamily`
+  enum kept strictly separate from `TradingStyle`/`Timeframe` (no
+  compatibility matrix); `requested_strategy_family`/
+  `selected_strategy_family` identity (`selected` never `AUTO`); the
+  `trend-following-v0.1`/`mean-reversion-v0.1`/`breakout-v0.1`/
+  `news-event-response-v0.1`/`systematic-quant-rules-v0.1`/
+  `auto-router-v0.1`/`risk-v0.3`/`decision-support-analysis-v0.3`
+  version identities (`feature_version` stays `features-v0.2`); the
+  frozen deterministic `MEAN_REVERSION`/`BREAKOUT`/`SYSTEMATIC_QUANT`
+  scoring policies and the `TREND_FOLLOWING` wrapper around the accepted
+  `trend-baseline-v0.2`; the Alpha Vantage `NEWS_SENTIMENT` provider
+  boundary with its 6-hour freshness window and market-reaction
+  direction policy; the deterministic `AUTO` router priority (NEWS →
+  BREAKOUT → TREND_FOLLOWING → MEAN_REVERSION → SYSTEMATIC_QUANT);
+  `risk-v0.3` reusing the accepted risk geometry/style-horizon mapping
+  unretuned; and the new `GET /api/v3/analysis/{symbol}` boundary
+  alongside the untouched v2 route — split into non-overlapping **A9B
+  (Multi-Strategy Core + AUTO Router)** and **A9C (NEWS + Risk/Analysis
+  v3 Integration)** slices, both required for A9 to be `DONE`. **A9A =
+  `REVIEW_PENDING` (D117), not yet accepted.** A9B/A9C not started. See
+  `docs/DECISIONS.md` D117,
+  `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`. Not yet implemented —
+  no A9B/A9C runtime code exists.
 - **A10 (Historical Signal Evaluation v2) — LOCKED / FUTURE.** Owns a
   separately-versioned historical TP/SL evaluation protocol without
   touching the protected R2C/Phase 12B/2025/2026 research boundaries.

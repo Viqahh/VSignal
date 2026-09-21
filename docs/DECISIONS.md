@@ -8243,3 +8243,180 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D117 — A9A Multi-Strategy + AUTO technical design freeze
+
+- **Decision:** freeze the technical design needed to implement A9 —
+  "Multi-Strategy Engine + Deterministic Auto Router" — safely, without
+  mutating any accepted A8 v2 behavior, without reopening A0–A8, and
+  without merging the `StrategyFamily`/`TradingStyle`/`Timeframe`
+  dimensions. This is documentation/architecture only — zero
+  executable/test/migration/research change. See
+  `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md` for the full design and
+  `reviews/OPTION_A_A9A_DESIGN_REVIEW_CHECKLIST.md` for the review
+  checklist.
+- **Starting state:** clean working tree, HEAD exactly
+  `da784cd70e7bececb22c956a4d95a7c4bf9840e0` (D116 — A8 `DONE /
+  ACCEPTED`, A9 `UNLOCKED / NEXT`) before any edit.
+- **Repository-safety architecture decision:** A8's accepted v2 contract
+  (`GET /api/v2/analysis/{symbol}`, `features-v0.2`,
+  `trend-baseline-v0.2`, `risk-v0.2`, `decision-support-analysis-v0.2`)
+  is not mutated. The design freezes A9's implementation into a new,
+  separately versioned, additive sibling package,
+  `services/engine/app/multi_strategy/` — outside `app/trading_modes/`'s
+  own frozen v2 contract, mirroring the precedent A8's own design
+  already established for `app/trading_modes/`. The future package may
+  reuse accepted A8 primitives by import (`TradingStyle`,
+  `validate_timeframe_v2`, `validate_trading_style`,
+  `calculate_features_v2`, `evaluate_signal_v2`, the immutable risk/
+  style-horizon config shapes, `ReferenceQuoteService`/
+  `BinanceReferenceQuoteProvider`) without mutating them.
+- **Frozen `StrategyFamily` domain:** `AUTO`/`TREND_FOLLOWING`/
+  `MEAN_REVERSION`/`BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`. `TradingStyle`
+  and primary `Timeframe` remain separate dimensions, never merged with
+  `StrategyFamily`; every family is valid with every Style×Timeframe
+  configuration; no compatibility matrix.
+- **Requested vs. selected strategy:** `requested_strategy_family`/
+  `selected_strategy_family` frozen as distinct identities. Manual
+  request: requested == selected. `AUTO` request: selected is always a
+  concrete family, never `AUTO` — `AUTO` is routing provenance, not the
+  executed strategy family; the selected concrete family is what A10/
+  A11/A12 performance attribution will consume.
+- **Frozen version identities:** `TREND_FOLLOWING_VERSION =
+  "trend-following-v0.1"`, `MEAN_REVERSION_VERSION =
+  "mean-reversion-v0.1"`, `BREAKOUT_VERSION = "breakout-v0.1"`,
+  `NEWS_VERSION = "news-event-response-v0.1"`,
+  `SYSTEMATIC_QUANT_VERSION = "systematic-quant-rules-v0.1"`,
+  `AUTO_ROUTER_VERSION = "auto-router-v0.1"`, `RISK_VERSION_V3 =
+  "risk-v0.3"`, `ANALYSIS_VERSION_V3 =
+  "decision-support-analysis-v0.3"`; `feature_version` remains
+  `"features-v0.2"` unchanged. No ML model version, probability model,
+  calibrated confidence, or profitability model introduced.
+- **Common `StrategyDecision` model:** identity/decision/audit fields
+  frozen; `confidence` remains `None`; `signal_strength` is never a
+  probability; each family may use its own score scale; AUTO routing
+  must never compare raw scores across families.
+- **Frozen concrete strategy policies (v0.1, initial deterministic
+  product policy, not claims of optimality):** `TREND_FOLLOWING` is the
+  family-form compatibility wrapper around the accepted
+  `trend-baseline-v0.2` (no redesign/retuning, must mechanically
+  preserve direction/score/strength/contributions/quality_reasons for
+  identical input); `MEAN_REVERSION` (regime gate `adx14 < 20`, exact
+  directional contributions, max abs score 5, BUY≥+4/SELL≤-4);
+  `BREAKOUT` (primary event ±3, both-true guarded as invariant failure,
+  confirmation contributions, max abs score 6, BUY≥+4/SELL≤-4, no
+  primary event → NO_TRADE); `SYSTEMATIC_QUANT` (six equal-weight
+  directional factors, ties contribute zero, max abs score 6,
+  BUY≥+4/SELL≤-4, explicitly not R2B/ML/calibrated probability/validated
+  alpha).
+- **NEWS v0.1 provider boundary:** Alpha Vantage `NEWS_SENTIMENT` frozen
+  as the initial concrete provider candidate (crypto coverage/ticker
+  filtering/time filtering/sorting/API-key auth); free-tier quota (25
+  requests/day) not assumed unlimited, provider unavailability/rate-
+  limit is a normal explicit product state; Gemini/LLM barred from
+  inventing events/timestamps/source/relevance or deciding authoritative
+  event facts; provider sentiment is not the direction authority —
+  market reaction from trusted features supplies direction. Server-owned
+  symbol→ticker mapping frozen for all four canonical symbols; normalized
+  event model frozen with minimum fields; no persistence, no DB
+  migration, no article-body copying, no LLM summarization.
+- **NEWS freshness + direction policy:** `NEWS_LOOKBACK_SECONDS = 21600`
+  (6h); successful-but-no-fresh-item (`AVAILABLE`/`NO_TRADE` with
+  `NO_FRESH_RELEVANT_NEWS`) explicitly distinguished from provider-
+  unavailable (`UNAVAILABLE`, never silently `NO_TRADE`); directional
+  confirmation requires both `volume_zscore20 >= 1.0` AND
+  `abs(return_1) >= 0.5 * atr14_pct`, otherwise `NO_TRADE` with
+  `NEWS_WITHOUT_MARKET_REACTION_CONFIRMATION`; provider sentiment not
+  used to decide BUY/SELL in v0.1.
+- **AUTO router v0.1:** deterministic, server-owned, no LLM/Gemini, no
+  performance/win-rate lookup, no A10/A11 data. Frozen priority: NEWS →
+  BREAKOUT → TREND_FOLLOWING → MEAN_REVERSION → SYSTEMATIC_QUANT
+  (deterministic fallback), each with exact regime conditions. Does not
+  compare strategy scores or claim to select "the most profitable
+  strategy." NEWS-unavailable does not block AUTO — router continues
+  through technical families, degradation recorded in routing audit
+  metadata. Manual `TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/
+  `SYSTEMATIC_QUANT` requests cause zero news-provider calls; manual
+  `NEWS` requires the provider; `AUTO` may consult it for eligibility
+  only.
+- **`risk-v0.3`:** `risk-v0.2` not mutated; `risk-v0.3` is a separately-
+  versioned reuse of the exact accepted risk geometry (0.25/1.25/3.0
+  ATR, TP1/TP2/TP3 = 2R/3R/4R) and the immutable A8 style-horizon
+  mapping, no retuning. `RiskDecisionV3` additionally preserves
+  `strategy_family`/`strategy_version`; `TradingStyle` remains explicit
+  and independent from `Timeframe`. A future `TREND_FOLLOWING` parity
+  test against A8 `risk-v0.2` is required.
+- **`analysis-v0.3`:** `GET /api/v2/analysis/{symbol}` not mutated; new
+  `GET /api/v3/analysis/{symbol}` frozen, requiring `timeframe`/
+  `trading_style`/`strategy_family`; no client-authored feature/score/
+  entry/stop/TP/version/router value ever trusted. Provenance frozen:
+  `contract_version = "decision-support-analysis-v0.3"`,
+  `feature_version = "features-v0.2"`, `risk_version = "risk-v0.3"`,
+  `strategy_version` = selected evaluator's version; `router_version =
+  "auto-router-v0.1"` for AUTO, `None` for manual. Top-level
+  `trading_style`/`requested_strategy_family`/`selected_strategy_family`
+  frozen; a new `strategy_analysis` surface introduced (not reusing
+  `technical_analysis`'s name for every family); `market_overview`
+  continues using the accepted A8 `features-v0.2` acquisition unchanged.
+  `NO_TRADE` explicitly distinguished from `STRATEGY_UNAVAILABLE`.
+  Continues reusing `ReferenceQuoteService`/
+  `BinanceReferenceQuoteProvider` unmodified.
+- **A9 configuration boundary:** `services/engine/app/config.py` not
+  modified for Alpha Vantage configuration; package-local settings
+  (`ALPHA_VANTAGE_API_KEY`/`ALPHA_VANTAGE_BASE_URL`) frozen under
+  `app/multi_strategy/`; default base URL
+  `https://www.alphavantage.co/query`; API key optional at startup,
+  missing key means NEWS unavailable not startup failure; tests must
+  never depend on a real key.
+- **Accepted implementation slices:** **A9B — Multi-Strategy Core +
+  AUTO Router** owns the `app/multi_strategy` package foundation,
+  `StrategyFamily`, `StrategyDecision`, the `TREND_FOLLOWING` wrapper/
+  parity, `MEAN_REVERSION`, `BREAKOUT`, `SYSTEMATIC_QUANT`, the
+  deterministic `AUTO` router, an optional synthetic News routing
+  context interface, package registration, and deterministic offline
+  tests — it does not own concrete Alpha Vantage traffic, the
+  `analysis-v0.3` HTTP route, `risk-v0.3`, a live provider smoke, or
+  frontend. **A9C — NEWS + Risk/Analysis v3 Integration** owns the
+  normalized news event model, the Alpha Vantage `NEWS_SENTIMENT`
+  adapter, package-local news settings, the `NEWS` strategy, `AUTO`
+  integration with real provider context, `risk-v0.3`,
+  `decision-support-analysis-v0.3`, `GET /api/v3/analysis/{symbol}`,
+  server-side provider composition, a v2 regression proof, and a
+  controlled real-provider smoke before final NEWS acceptance. A9 is not
+  `DONE` until A9B and A9C are separately implemented, externally
+  reviewed, and accepted.
+- **Live provider acceptance:** A9A/A9B/A9C-implementation-tests all at
+  Alpha Vantage calls = 0; exactly one controlled live Alpha Vantage
+  smoke required before final A9C acceptance, scoped as integration
+  evidence only (not performance/profitability/SLA evidence); no faked
+  smoke without a real key.
+- **Explicit non-scope:** A9 does not own historical win-rate
+  evaluation, `backtest-v0.2`, forward lifecycle/outcomes, A11
+  persistence, Performance analytics/UI, frontend strategy selector,
+  Scanner v2, background scheduler, notification delivery, auth,
+  caching/rate limiting, provider SLA/failover, Gemini strategy
+  selection, ML inference, or R2B model deployment.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. `SYSTEMATIC_QUANT`
+  must not import `services/engine/research/` or any frozen model
+  artifact; no strategy may claim evidence from R2B. A9A read no
+  protected research result. No historical guard baseline SHA moved.
+- **Network:** no live Binance request. No live Alpha Vantage request.
+  No live Gemini request.
+- **Documents:** created
+  `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`,
+  `reviews/OPTION_A_A9A_DESIGN_REVIEW_CHECKLIST.md`, and
+  `prompts/OPTION_A_A9A_TECHNICAL_DESIGN_PROMPT.md` (this task's own
+  prompt, saved verbatim); appended this D117 entry to
+  `docs/DECISIONS.md`; updated only living status in
+  `CURRENT_PHASE.md`/`docs/ROADMAP.md`/`README.md` (including fixing the
+  stale "current implementation task: prompts/PHASE_1_CLAUDE_PROMPT.md"
+  statement). D106–D116 and all accepted A0–A8 history are not
+  rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9 = `ACTIVE`. A9A =
+  `REVIEW_PENDING`** (not accepted by this task). **A9B = `LOCKED`
+  pending A9A acceptance. A9C = `LOCKED` pending A9B acceptance. A10–
+  A14 = `LOCKED / FUTURE`.** No A9B/A9C runtime implementation was
+  started.
+- **Date:** 2026-09-21
