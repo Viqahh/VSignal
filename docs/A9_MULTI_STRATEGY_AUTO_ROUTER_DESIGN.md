@@ -1,17 +1,24 @@
 # A9 — Multi-Strategy Engine + Deterministic Auto Router — Technical Design (A9A)
 
-Status: **REVIEW_PENDING (A9A, D117; hardened D118).** This is a
+Status: **DONE / ACCEPTED (A9A, D119).** Designed (D117), externally
+reviewed and hardened (D118), then **accepted** on that combined evidence
+(D119) — no remaining P0/P1/P2 A9A design blocker was found. This is a
 documentation/architecture freeze only — zero executable/test/migration/
 research change. It defines *how* A9 will be implemented without mutating
 accepted A8 v2 behavior, without reopening A0–A8, and without expanding
 A9A into A9B/A9C implementation. D118 closed six external-review findings
 (four P1, two P2 — see the annotations throughout this document) with no
 change to the overall shape of the design, only precision/correctness
-fixes.
+fixes. **Accepting A9A unlocks A9B — Multi-Strategy Core + AUTO Router**,
+now `UNLOCKED / NEXT` (not yet implemented); A9C remains `LOCKED` pending
+A9B's own acceptance.
 
 Starting reviewed HEAD: `da784cd70e7bececb22c956a4d95a7c4bf9840e0` (A8
 DONE / ACCEPTED, A9 UNLOCKED / NEXT — D116). D118 hardened this design on
-top of D117's `f902456a60848ec97d9d60b3a2f6e5075dcc6fc5`.
+top of D117's `f902456a60848ec97d9d60b3a2f6e5075dcc6fc5`. D119 accepted
+the design on the D117+D118 evidence at head
+`1209040138471a167827059402bf871a7ef98628`, CI run `35579943712` green on
+both `engine` and `web`.
 
 See `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md` and
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md` for the accepted
@@ -858,19 +865,24 @@ Phase 12B = LOCKED / DO NOT RUN
 frozen model artifact. No strategy may claim evidence from R2B. Neither
 A9A nor D118 read any protected research result.
 
-## 32. Status after this design freeze
+## 32. Status after acceptance (D119)
 
 ```
 A0-A8: DONE / ACCEPTED
 A9:    ACTIVE
-A9A:   REVIEW_PENDING
-A9B:   LOCKED pending A9A acceptance
+A9A:   DONE / ACCEPTED (D119)
+A9B:   UNLOCKED / NEXT
 A9C:   LOCKED pending A9B acceptance
 A10-A14: LOCKED / FUTURE
 ```
 
-A9 and A9A are not marked accepted by this document. D118 hardened this
-design after external review (four P1 findings, two P2 findings, all
-closed) but did not accept it. Acceptance requires a separate
-external-review closeout, exactly as A8A's D109→D110→D111 pattern (here:
-D117→D118→a future acceptance decision).
+D117 designed this document; D118 hardened it after external review
+(four P1 findings, two P2 findings, all closed); D119 **accepted** it on
+that combined evidence — external review PASS, P0=0/P1=0/P2=0, no
+remaining A9A design blocker, CI run `35579943712` green on both
+`engine` and `web` for the accepted head
+`1209040138471a167827059402bf871a7ef98628`. This mirrors A8A's
+D109→D110→D111 acceptance pattern. Accepting A9A does **not** implement
+A9B or A9C — no runtime code exists yet. A9B is now `UNLOCKED / NEXT`;
+A9C remains `LOCKED` until A9B is itself implemented, reviewed, and
+accepted.

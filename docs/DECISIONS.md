@@ -8542,3 +8542,127 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   A9C = `LOCKED`. A10–A14 = `LOCKED / FUTURE`.** No A9B/A9C runtime
   implementation was started.
 - **Date:** 2026-09-21
+
+## D119 — A9A final acceptance / A9B unlocked
+
+- **Decision:** external review of the A9A design (D117 design freeze,
+  D118 external-review hardening) returned PASS with P0=0/P1=0/P2=0 —
+  no remaining A9A design blocker. Accept A9A on that evidence and
+  unlock **A9B — Multi-Strategy Core + AUTO Router** as `UNLOCKED /
+  NEXT`. This is a docs-only closeout — zero executable/test/pyproject/
+  API/CI/config/research change. See
+  `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md` for the full accepted
+  design and `reviews/OPTION_A_A9A_DESIGN_REVIEW_CHECKLIST.md` for the
+  closed checklist.
+- **Starting state:** clean working tree, HEAD exactly
+  `1209040138471a167827059402bf871a7ef98628` (D118 — A9A
+  `REVIEW_PENDING`, hardened) before any edit. CI run `35579943712`
+  confirmed green on both `engine` and `web` for that exact head before
+  editing.
+- **Acceptance basis:** D117 design freeze
+  (`f902456a60848ec97d9d60b3a2f6e5075dcc6fc5`) + D118 external-review
+  hardening (`1209040138471a167827059402bf871a7ef98628`, four P1 and
+  two P2 findings closed) + final external review PASS
+  (P0=0/P1=0/P2=0) + CI run `35579943712` green on both `engine` and
+  `web` for the accepted head
+  `1209040138471a167827059402bf871a7ef98628`.
+- **Accepted A9A contract, recorded here per the closeout prompt's own
+  structure:**
+  1. **Architecture** — A9 runtime lives in
+     `services/engine/app/multi_strategy/`; A8 remains frozen
+     (`features-v0.2`/`trend-baseline-v0.2`/`risk-v0.2`/
+     `decision-support-analysis-v0.2`/`GET /api/v2/analysis/{symbol}`),
+     no A8 semantic mutation.
+  2. **`StrategyFamily`** — exactly `AUTO`/`TREND_FOLLOWING`/
+     `MEAN_REVERSION`/`BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`, independent
+     from `TradingStyle`/`Timeframe`, no compatibility matrix.
+  3. **Requested vs. selected identity** — manual: requested ==
+     selected; `AUTO`: selected is a concrete family, never `AUTO`;
+     manual NEWS-unavailable preserves requested=selected=`NEWS` with
+     status `UNAVAILABLE` and no fabricated decision.
+  4. **Version identities** — `trend-following-v0.1`/
+     `mean-reversion-v0.1`/`breakout-v0.1`/`news-event-response-v0.1`/
+     `systematic-quant-rules-v0.1`/`auto-router-v0.1`/`risk-v0.3`/
+     `decision-support-analysis-v0.3`; `feature_version` stays
+     `features-v0.2`; no ML/probability/calibrated-confidence version.
+  5. **Score/strength semantics** —
+     `signal_strength = abs(strategy_score) * 100 //
+     max_abs_strategy_score` for scored feature-ready strategies; maxima
+     `TREND_FOLLOWING=8`/`MEAN_REVERSION=5`/`BREAKOUT=6`/
+     `SYSTEMATIC_QUANT=6`; `NEWS` scoreless (all four fields `None`);
+     Signal Strength is not probability.
+  6. **`BREAKOUT`** — accepted symmetric scoring: bull fully confirmed
+     = `+6`, bear fully confirmed = `-6`; BUY≥+4/SELL≤-4.
+  7. **NEWS provider boundary** — Alpha Vantage `NEWS_SENTIMENT`,
+     server-owned symbol mapping, Gemini/LLM never creates authoritative
+     event facts, provider sentiment not direction authority, provider
+     failure means `NEWS` unavailable (not fabricated `NO_TRADE`).
+  8. **NEWS temporal contract** — `NEWS_LOOKBACK_SECONDS = 21600`;
+     `published_at` is article publication time only; direction uses a
+     server-owned post-publication `news_reaction_return` from a closed
+     `reaction_anchor` candle (`close_time <= published_at`) against
+     `analysis_candle.close`, never raw `return_1`, never a future
+     candle; explicit `NEWS_AWAITING_POST_PUBLICATION_CANDLE`/
+     `INSUFFICIENT_NEWS_REACTION_HISTORY` edge cases; confirmation
+     requires `volume_zscore20 >= 1.0` AND
+     `abs(news_reaction_return) >= 0.5 * atr14_pct`; provider sentiment
+     non-authoritative for BUY/SELL.
+  9. **Deterministic news identity** — authoritative article requires
+     valid `source`/`title`/`url`/`published_at`; `event_id` is a
+     deterministic SHA-256; candidate selection by greatest
+     `published_at`, tie-broken by smallest `event_id`; provider array
+     order never authoritative.
+  10. **`AUTO`** — frozen priority `NEWS`→`BREAKOUT`→
+      `TREND_FOLLOWING`→`MEAN_REVERSION`→`SYSTEMATIC_QUANT`;
+      deterministic, no Gemini/win-rate/A10-A11 input, no cross-strategy
+      score comparison; selects once, evaluates once, returns that
+      result even if `NO_TRADE` (no fallback); NEWS-provider-
+      unavailable is the sole pre-selection degradation.
+  11. **Routing audit** — `router_version`/`selection_reason`/
+      `news_status`/`news_degradation_reason` for `AUTO`; `None`/`None`
+      for manual requests; no performance metric in routing audit.
+  12. **Mechanical policy immutability** — strategy threshold/config
+      objects, the NEWS symbol mapping, the
+      `StrategyFamily -> strategy_version` registry, the `AUTO` priority
+      tuple, `NEWS_LOOKBACK_SECONDS`, and scoring thresholds all frozen
+      immutable and not environment-configurable.
+- **Accepted implementation split:** **A9B — Multi-Strategy Core + AUTO
+  Router** owns the `app/multi_strategy` package foundation,
+  `StrategyFamily`, `StrategyDecision`, common input discipline, the
+  `TREND_FOLLOWING` wrapper/parity, `MEAN_REVERSION`, `BREAKOUT`,
+  `SYSTEMATIC_QUANT`, the deterministic `AUTO` router, routing audit,
+  the provider-neutral synthetic `NewsRoutingContext`, policy
+  immutability, package registration, and deterministic offline tests —
+  it does not implement Alpha Vantage. **A9C — NEWS + Risk/Analysis v3
+  Integration** owns normalized authoritative news items, deterministic
+  `event_id`, candidate selection, the post-publication reaction
+  calculation, the Alpha Vantage `NEWS_SENTIMENT` adapter, package-local
+  news settings, the `NEWS` strategy, real-provider→
+  `NewsRoutingContext` adaptation, `risk-v0.3`,
+  `decision-support-analysis-v0.3`, `GET /api/v3/analysis/{symbol}`,
+  server-side provider composition, a v2 regression proof, and a
+  controlled live-provider smoke before final concrete NEWS acceptance.
+  A9 is not `DONE` until A9B and A9C are separately implemented,
+  externally reviewed, and accepted.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed
+  by D119.
+- **Network:** no live Binance request. No live Alpha Vantage request.
+  No live Gemini request.
+- **Mechanical validation:** zero diff under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/research/`,
+  `services/engine/alembic/`, `services/engine/pyproject.toml`,
+  `apps/web/`, and `.github/`.
+- **Git:** one docs/status-only acceptance-closeout commit directly on
+  the D118 head (`1209040138471a167827059402bf871a7ef98628`)
+  (`docs: accept A9 multi-strategy design`), pushed to `origin/main`.
+  D109–D118 commits are not amended or rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9A = `DONE / ACCEPTED`.
+  A9B = `UNLOCKED / NEXT`** — not yet implemented in this task. **A9C =
+  `LOCKED`. A10–A14 = `LOCKED / FUTURE`.** Research status unchanged:
+  R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025
+  MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
+  `UNTOUCHED`.
+- **Date:** 2026-09-21

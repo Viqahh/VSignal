@@ -1,10 +1,17 @@
 # Option A / A9A Review Checklist — Multi-Strategy + AUTO Router Technical Design Freeze
 
 Starting reviewed HEAD: `da784cd70e7bececb22c956a4d95a7c4bf9840e0` (A8
-externally accepted, D116). **Status: REVIEW_PENDING — not yet accepted.**
-D118 hardened four P1 and two P2 external-review findings on top of
-D117 — see the "D118 external-review hardening" section near the end of
-this checklist.
+externally accepted, D116). **Status: DONE / ACCEPTED (D119).** Final
+external review result: PASS, P0=0/P1=0/P2=0, no remaining A9A design
+blocker. Accepted head: `1209040138471a167827059402bf871a7ef98628` (D118
+hardening head). CI run `35579943712` completed with both `engine` and
+`web` jobs green for that exact head. Acceptance basis: D117 design
+freeze (`f902456a60848ec97d9d60b3a2f6e5075dcc6fc5`) + D118 external-
+review hardening (`1209040138471a167827059402bf871a7ef98628`, four P1
+and two P2 findings closed — see the "D118 external-review hardening"
+section near the end of this checklist) + D119 final acceptance
+(docs-only closeout, this checklist update). **Accepting A9A unlocks
+A9B.**
 
 This is a documentation/architecture-only task. External review boxes
 below are left unchecked where they require a reviewer, not the author,
@@ -53,9 +60,9 @@ to confirm.
       `evaluate_signal_v2`, the immutable risk/style-horizon config
       shapes, `ReferenceQuoteService`/`BinanceReferenceQuoteProvider`)
       without mutation.
-- [ ] *(external review)* Confirm `app/multi_strategy/` as a new sibling
-      package is consistent with the precedent A8's own design already
-      established for `app/trading_modes/`.
+- [x] *(external review, D119)* Confirmed `app/multi_strategy/` as a new
+      sibling package is consistent with the precedent A8's own design
+      already established for `app/trading_modes/` — final review PASS.
 
 ## Strategy family domain
 - [x] `StrategyFamily` frozen exactly: `AUTO`/`TREND_FOLLOWING`/
@@ -104,8 +111,9 @@ to confirm.
       strategy evaluator: `feature_version == "features-v0.2"`,
       canonical symbol/timeframe, server-owned FeatureRow identity,
       finite required numeric inputs, no client-authored feature values.
-- [ ] *(external review)* Confirm the `StrategyDecision` shape is
-      sufficient for A9B to implement without further design questions.
+- [x] *(external review, D119)* Confirmed the `StrategyDecision` shape
+      is sufficient for A9B to implement without further design
+      questions — final review PASS.
 
 ## MEAN_REVERSION / BREAKOUT / SYSTEMATIC_QUANT policies
 - [x] MEAN_REVERSION v0.1: regime gate `adx14 < 20`; exact directional
@@ -309,11 +317,10 @@ to confirm.
       deterministic priority logic.
 - [x] A9 explicitly not `DONE` until both A9B and A9C are separately
       implemented, externally reviewed, and accepted.
-- [ ] *(external review)* Confirm the A9B/A9C ownership split is fully
-      non-overlapping and jointly covers everything §4–§26 of the design
-      requires (renumbered by D118; A9B's synthetic `NewsRoutingContext`
-      boundary now explicit — see the "D118 external-review hardening"
-      section below).
+- [x] *(external review, D119)* Confirmed the A9B/A9C ownership split is
+      fully non-overlapping and jointly covers everything §4–§26 of the
+      design requires (renumbered by D118; A9B's synthetic
+      `NewsRoutingContext` boundary explicit) — final review PASS.
 
 ## Live provider acceptance
 - [x] A9A/A9B/A9C-implementation-tests all frozen at Alpha Vantage
@@ -343,15 +350,46 @@ to confirm.
 - [x] No historical guard baseline SHA moved.
 
 ## Final state
-- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md` all
-      state **A9 = ACTIVE**, **A9A = REVIEW_PENDING**, **A9B/A9C =
-      LOCKED**, and **A10–A14 = LOCKED / FUTURE**.
-- [x] No document in this task claims A9 or A9A is accepted, or that any
-      A9B/A9C runtime feature exists yet.
-- [ ] *(external review)* Confirm the design doc is sufficiently complete
-      for A9B implementation to begin safely once A9A is accepted
-      (external review, a separate future closeout task, not part of
-      this checklist).
+- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md`
+      stated **A9 = ACTIVE**, **A9A = REVIEW_PENDING**, **A9B/A9C =
+      LOCKED**, and **A10–A14 = LOCKED / FUTURE** through D118. As of
+      D119, all three now state **A9A = DONE / ACCEPTED** and **A9B =
+      UNLOCKED / NEXT** (A9C remains `LOCKED` pending A9B's own
+      acceptance; A10–A14 remain `LOCKED / FUTURE`).
+- [x] No document in the D117/D118 tasks claimed A9 or A9A was accepted,
+      or that any A9B/A9C runtime feature existed yet; no A9B/A9C
+      runtime implementation was started during the D119 acceptance
+      closeout either.
+- [x] *(external review, D119)* Confirmed the design doc is sufficiently
+      complete for A9B implementation to begin safely now that A9A is
+      accepted — completed in this closeout.
+
+## D119 final acceptance closeout
+
+- [x] D117 design evidence: `docs/DECISIONS.md` D117,
+      `f902456a60848ec97d9d60b3a2f6e5075dcc6fc5`.
+- [x] D118 hardening evidence: `docs/DECISIONS.md` D118,
+      `1209040138471a167827059402bf871a7ef98628`, four P1 and two P2
+      findings all closed (see the "D118 external-review hardening"
+      section above).
+- [x] Final external review result: **PASS** — P0=0, P1=0, P2=0, no
+      remaining A9A design blocker.
+- [x] Exact accepted A9A head: `1209040138471a167827059402bf871a7ef98628`.
+- [x] CI run `35579943712` for that exact head: `engine` = completed /
+      success; `web` = completed / success; overall conclusion =
+      success.
+- [x] Docs-only closeout commit made directly on the D118 head; no
+      executable/test/pyproject/API/CI/config/research file changed;
+      zero diff under `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/research/`, `services/engine/alembic/`,
+      `services/engine/pyproject.toml`, `apps/web/`, `.github/`.
+- [x] D109–D118 commits/history not amended or rewritten.
+- [x] **A9A = DONE / ACCEPTED.** A9B — Multi-Strategy Core + AUTO
+      Router — **UNLOCKED / NEXT** (not yet implemented). A9C remains
+      `LOCKED` pending A9B's own acceptance. A10–A14 remain `LOCKED /
+      FUTURE`. Research isolation (R2C, Phase 12B, 2025 model
+      performance, 2026 external holdout) unchanged. Binance
+      requests = 0. Alpha Vantage requests = 0. Gemini requests = 0.
 
 ## D118 external-review hardening (findings P1×4, P2×2)
 
