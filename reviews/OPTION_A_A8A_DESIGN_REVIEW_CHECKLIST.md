@@ -1,0 +1,217 @@
+# Option A / A8A Review Checklist — Expanded-Timeframe + Trading-Style Technical Design Freeze
+
+Starting reviewed HEAD: `f4a09d9290e2ac0f1025ba35cc39310142bc3965` (A7
+externally accepted, D108). **Status: REVIEW_PENDING — not yet accepted.**
+
+This is a documentation/architecture-only task. External review boxes
+below are left unchecked where they require a reviewer, not the author,
+to confirm.
+
+## Scope discipline
+- [x] Docs/design only — no executable code changed.
+- [x] No test file changed.
+- [x] No CI/workflow file changed.
+- [x] No migration added or modified.
+- [x] No environment/config file changed.
+- [x] Zero diff under `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/research/`, `services/engine/alembic/`,
+      `apps/web/`, and `.github/` (verified via `git diff --stat` against
+      the starting HEAD).
+- [x] No live Binance request. No live Gemini request. No research file
+      read or touched; no previously-protected research result consumed.
+- [x] No A8B/A8C runtime implementation started (no `app/trading_modes/`
+      package created).
+
+## Starting state
+- [x] `git status --short` was clean and `git rev-parse HEAD` exactly
+      equaled `f4a09d9290e2ac0f1025ba35cc39310142bc3965` before any edit.
+
+## A0–A7 preserved
+- [x] A0–A7 status/acceptance text in `CURRENT_PHASE.md`/`docs/ROADMAP.md`
+      unchanged in substance (all remain `DONE / ACCEPTED`).
+- [x] No accepted A0–A7 decision entry in `docs/DECISIONS.md` was
+      rewritten; only a new D109 entry was appended.
+- [x] `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md` was read but not
+      modified.
+
+## Frozen legacy engine paths (research guard)
+- [x] The design freezes A8's implementation into a new sibling package,
+      `services/engine/app/trading_modes/`, outside every path listed in
+      `research/r2_model/verify.py`'s `_FROZEN_LEGACY_PRODUCTION_PATHS`
+      (`app/market_data`, `app/features`, `app/signals`, `app/risk`,
+      `app/backtest`, `app/config.py`, `app/persistence`, the two frozen
+      `app/api/` files, and the frozen alembic files).
+- [x] The design explicitly forbids solving A8 requirements by editing
+      those frozen v0.1 modules.
+- [x] The design explicitly forbids moving/weakening the research guard's
+      historical baseline SHA or frozen-path list.
+- [x] The design lists specific stable legacy primitives (`Candle`,
+      `BinanceSpotProvider`, parsing/validation helpers, indicator
+      primitives, error primitives) that may be reused by import without
+      mutation.
+- [ ] *(external review)* Confirm `app/trading_modes/` as a new sibling
+      package is consistent with the precedent the research guard's own
+      A3B refinement note already established for `app/explanations/`.
+
+## Future v2 canonical domain
+- [x] `TradingStyle` unchanged from A7: `SCALPING`/`DAY_TRADE`/`SWING`/
+      `POSITION`.
+- [x] Expanded primary Timeframe frozen: `M1`(1m/60s), `M5`(5m/300s),
+      `M15`(15m/900s), `M30`(30m/1800s), `H1`(1h/3600s), `H4`(4h/14400s),
+      `D1`(1d/86400s) — verified against the accepted v0.1
+      `TIMEFRAME_TO_BINANCE`/`TIMEFRAME_SECONDS` for the overlapping
+      `M15`/`H1`/`H4` entries (values match exactly).
+- [x] Symbols remain exactly `BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT` — no
+      symbol-universe expansion in A8.
+- [x] All 28 Style/Timeframe combinations remain valid; no combination
+      may be rejected/normalized solely for being unconventional; the
+      design gives explicit examples (`SCALPING`+`D1`, `POSITION`+`M1`).
+
+## Binance acquisition facts
+- [x] `GET /api/v3/klines` interval support and the 1000-row page cap are
+      recorded as implementation constraints, verified against the
+      accepted `BinanceSpotProvider.MAX_PAGE_SIZE` and its existing
+      chronological pagination behavior.
+- [x] No configurable candle timezone introduced; UTC candles only.
+- [x] No second exchange/provider introduced.
+
+## Feature history / warm-up fix
+- [x] The design derives the 24h-return warm-up requirement directly from
+      the accepted `features-v0.1` contract (`return_24h_equivalent` in
+      `READINESS_FIELDS`, `_bars_per_24h()` in `app/features/engine.py`)
+      rather than inventing a new readiness rule.
+- [x] `required_closed_history_bars(timeframe) = max(140,
+      bars_per_24h(timeframe) + 1)` is frozen, with the same v0.1 margin
+      concept (+5 requested bars).
+- [x] Expected request-window targets frozen for all seven timeframes:
+      M1=1441, M5=289, M15=140, M30=140, H1=140, H4=140, D1=140 —
+      verified arithmetically (`86400/60=1440` steps → 1441 candles;
+      `86400/300=288` steps → 289 candles; the remaining five timeframes'
+      24h-step count is below the 140-bar v0.1 floor, so the floor
+      dominates).
+- [x] The design explicitly forbids dropping `return_24h_equivalent`,
+      manufacturing missing history, or silently marking a non-ready row
+      ready.
+
+## Versioning design
+- [x] `FEATURE_VERSION_V2 = "features-v0.2"`,
+      `BASELINE_STRATEGY_VERSION_V2 = "trend-baseline-v0.2"`,
+      `RISK_VERSION_V2 = "risk-v0.2"`,
+      `DECISION_SUPPORT_ANALYSIS_VERSION_V2 =
+      "decision-support-analysis-v0.2"` are all frozen and explicitly
+      distinct from the accepted v0.1 constants (never overwriting them).
+- [x] `trend-baseline-v0.2` is explicitly stated as not an A9
+      `StrategyFamily` implementation — only a v0.1 compatibility port.
+- [x] A8 explicitly must not add `TREND_FOLLOWING`/`MEAN_REVERSION`/
+      `BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`/`AUTO` as selectable
+      strategies.
+- [ ] *(external review)* Confirm no strategy formula/threshold was
+      accidentally specified in A8A (that belongs to A9).
+
+## Feature v2 semantics
+- [x] `features-v0.2` is required to preserve the same formulas/field
+      meanings as `features-v0.1`; its only reasons to exist are the
+      expanded timeframe domain, independent versioning, and zero
+      mutation of `features-v0.1`.
+- [x] Reuse of accepted indicator primitives without changing their
+      formulas is explicit.
+- [x] Required future parity tests are frozen: for equivalent M15/H1/H4
+      candle sequences, every `FeatureRow` field must equal v0.1's output
+      except the version identity. No retuning/new/deleted indicator/ML.
+
+## Baseline signal v2 semantics
+- [x] `trend-baseline-v0.2` is required to preserve the exact existing
+      deterministic scoring logic; explicit prohibition on tuning
+      thresholds, adding/removing rules, claiming increased accuracy,
+      calling Gemini, or introducing `StrategyFamily` selection.
+- [x] Required future parity tests frozen: direction, raw_score,
+      technical_score, signal_strength, contributions, quality_reasons
+      must match v0.1 on M15/H1/H4 equivalent inputs.
+
+## Risk v0.2 — style-independent from timeframe
+- [x] `risk-v0.1` remains frozen; `risk-v0.2` keeps the accepted risk
+      geometry (0.25/1.25/3.0 ATR, TP1/TP2/TP3 = 2R/3R/4R) unless
+      explicitly changed here — no retuning occurs.
+- [x] `TradingStyle` is frozen as an explicit authoritative v0.2 input,
+      never derived from `Timeframe`.
+- [x] VSignal v0.2 operational holding horizons frozen: SCALPING=3h,
+      DAY_TRADE=12h, SWING=5d, POSITION=30d — explicitly labeled
+      VSignal product policy, not a universal industry definition.
+- [x] Rationale verified against the accepted `risk-v0.1`
+      `TIMEFRAME_HORIZON_BARS`: M15+SCALPING = 12×15m = 3h; H1+DAY_TRADE
+      = 12×1h = 12h; H4+SWING = 30×4h = 5d — all three match exactly.
+      POSITION has no v0.1 predecessor; 30d is a new v0.2 policy value,
+      correctly labeled as such.
+- [x] v0.2 expiry is explicitly based on TradingStyle absolute duration,
+      not a style/timeframe compatibility matrix; examples given
+      (SCALPING+D1, POSITION+M1) both remain valid with their style's
+      horizon.
+- [x] `expires_at = analysis_candle.close_time +
+      trading_style_horizon_duration` frozen as the v0.2 formula,
+      distinct from v0.1's `horizon_bars * timeframe_duration`.
+- [x] `horizon_bars` explicitly not reused as the v0.2 authoritative
+      identity; a new field (working name `holding_horizon_seconds`) plus
+      `expires_at` are frozen as the v0.2 public fields, with final naming
+      deferred to A8C.
+
+## Analysis v2 HTTP boundary
+- [x] `GET /api/v1/analysis/{symbol}` is explicitly not mutated and
+      remains v0.1.
+- [x] `GET /api/v2/analysis/{symbol}` frozen as the new boundary with
+      required client inputs `symbol`/`timeframe`/`trading_style`.
+- [x] No `strategy` client parameter in A8 (deferred to A9).
+- [x] The v2 response's required authoritative fields are listed and the
+      same client-trust-boundary discipline as the accepted v1 route is
+      required (no user-authored candle/indicator/entry/stop/target/
+      version field accepted as fact).
+
+## v1 coexistence / non-overlap
+- [x] A1 Explanation v0.1, A2 Chart Review v0.1, A3
+      `/api/v1/analysis`, A5 History, A6 Scanner, and `backtest-v0.1` are
+      all explicitly required to remain exactly as accepted.
+- [x] A6 Scanner explicitly frozen at M15/H1/H4, no TradingStyle, no
+      routing through analysis-v0.2 — verified against the accepted
+      `app/api/scanner_service.py`, which calls the v1
+      `AnalysisHttpService` directly.
+- [x] A1/A2 Gemini functionality explicitly frozen on the accepted v0.1
+      context; no v2-analysis explain/review in A8.
+- [x] A5 History explicitly does not gain a new v2 artifact type in A8.
+- [x] `backtest-v0.1` explicitly untouched.
+
+## Frontend boundary
+- [x] No user-facing frontend selection change in A8; A12 owns Analyze-
+      page selection enhancements and Performance UI.
+- [x] Explicit list of frontend surfaces A8 must not touch: current
+      Analyze controls, `apps/web/lib/product/constants.ts` timeframe
+      constants, a Style selector, History filters, Chart Review
+      controls, Scanner controls — verified against the current accepted
+      `constants.ts` (`SUPPORTED_TIMEFRAMES = ["M15","H1","H4"]`).
+
+## Implementation slices
+- [x] A8B (Expanded-Timeframe Foundation) and A8C (Trading-Style Risk +
+      Analysis v2) are frozen as two non-overlapping slices with explicit
+      "owns" / "does not own" lists.
+- [x] A8 is explicitly stated as not `DONE` until both A8B and A8C are
+      externally accepted.
+- [ ] *(external review)* Confirm the A8B/A8C ownership split is fully
+      non-overlapping and jointly covers everything §4–§13 of the design
+      requires.
+
+## Research isolation
+- [x] `R2C = LOCKED / DO NOT RUN`, `Phase 12B = LOCKED / DO NOT RUN`,
+      `2025 MODEL PERFORMANCE = UNCONSUMED`, `2026 EXTERNAL HOLDOUT =
+      UNTOUCHED` all restated unchanged in the design doc,
+      `docs/DECISIONS.md`, and `CURRENT_PHASE.md`.
+- [x] No protected research result was read in A8A.
+- [x] No historical guard baseline SHA moved.
+
+## Final state
+- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md` all
+      state **A8 = ACTIVE**, **A8A = REVIEW_PENDING**, **A8B/A8C =
+      LOCKED**, and **A9–A14 = LOCKED / FUTURE**.
+- [x] No document in this task claims A8 or A8A is accepted, or that any
+      A8B/A8C runtime feature exists yet.
+- [ ] *(external review)* Confirm the design doc is sufficiently complete
+      for A8B implementation to begin safely once A8A is accepted
+      (external review, a separate future closeout task, not part of
+      this checklist).
