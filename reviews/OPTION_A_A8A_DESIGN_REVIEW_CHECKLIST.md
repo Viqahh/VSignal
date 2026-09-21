@@ -1,7 +1,14 @@
 # Option A / A8A Review Checklist — Expanded-Timeframe + Trading-Style Technical Design Freeze
 
 Starting reviewed HEAD: `f4a09d9290e2ac0f1025ba35cc39310142bc3965` (A7
-externally accepted, D108). **Status: REVIEW_PENDING — not yet accepted.**
+externally accepted, D108). **Status: DONE / ACCEPTED (D111).** Final
+external review result: PASS, no remaining P0/P1/P2 A8A design blocker.
+Accepted head: `e61aa38bbcab23bcf8eaf3727ed16a80789b6001` (D110
+hardening head). CI run `35562890238` completed with both `engine` and
+`web` jobs green for that exact head. Acceptance basis: D109 design
+freeze (`d0d9956148a9e2357184df084d2edd8a0038a4dc`) + D110
+external-review hardening (`e61aa38bbcab23bcf8eaf3727ed16a80789b6001`)
++ D111 final acceptance (docs-only closeout, this checklist update).
 
 This is a documentation/architecture-only task. External review boxes
 below are left unchecked where they require a reviewer, not the author,
@@ -49,9 +56,10 @@ to confirm.
       `BinanceSpotProvider`, parsing/validation helpers, indicator
       primitives, error primitives) that may be reused by import without
       mutation.
-- [ ] *(external review)* Confirm `app/trading_modes/` as a new sibling
-      package is consistent with the precedent the research guard's own
-      A3B refinement note already established for `app/explanations/`.
+- [x] *(external review, D111)* Confirmed `app/trading_modes/` as a new
+      sibling package is consistent with the precedent the research
+      guard's own A3B refinement note already established for
+      `app/explanations/` — final review PASS.
 - [x] (D110, Finding 1) The design explicitly freezes A8B's ownership of
       registering `app.trading_modes` (and any nested subpackage) in
       `services/engine/pyproject.toml`'s existing
@@ -116,8 +124,9 @@ to confirm.
 - [x] A8 explicitly must not add `TREND_FOLLOWING`/`MEAN_REVERSION`/
       `BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`/`AUTO` as selectable
       strategies.
-- [ ] *(external review)* Confirm no strategy formula/threshold was
-      accidentally specified in A8A (that belongs to A9).
+- [x] *(external review, D111)* Confirmed no strategy formula/threshold
+      was accidentally specified in A8A (that belongs to A9) — final
+      review PASS.
 
 ## Feature v2 semantics
 - [x] `features-v0.2` is required to preserve the same formulas/field
@@ -236,9 +245,9 @@ to confirm.
       "owns" / "does not own" lists.
 - [x] A8 is explicitly stated as not `DONE` until both A8B and A8C are
       externally accepted.
-- [ ] *(external review)* Confirm the A8B/A8C ownership split is fully
-      non-overlapping and jointly covers everything §4–§13 of the design
-      requires.
+- [x] *(external review, D111)* Confirmed the A8B/A8C ownership split is
+      fully non-overlapping and jointly covers everything §4–§13 of the
+      design requires — final review PASS.
 
 ## Research isolation
 - [x] `R2C = LOCKED / DO NOT RUN`, `Phase 12B = LOCKED / DO NOT RUN`,
@@ -249,15 +258,19 @@ to confirm.
 - [x] No historical guard baseline SHA moved.
 
 ## Final state
-- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md` all
-      state **A8 = ACTIVE**, **A8A = REVIEW_PENDING**, **A8B/A8C =
-      LOCKED**, and **A9–A14 = LOCKED / FUTURE**.
-- [x] No document in this task claims A8 or A8A is accepted, or that any
-      A8B/A8C runtime feature exists yet.
-- [ ] *(external review)* Confirm the design doc is sufficiently complete
-      for A8B implementation to begin safely once A8A is accepted
-      (external review, a separate future closeout task, not part of
-      this checklist).
+- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md`
+      stated **A8 = ACTIVE**, **A8A = REVIEW_PENDING**, **A8B/A8C =
+      LOCKED**, and **A9–A14 = LOCKED / FUTURE** through D110. As of
+      D111, all three now state **A8A = DONE / ACCEPTED** and **A8B =
+      UNLOCKED / NEXT** (A8C remains `LOCKED` pending A8B's own
+      acceptance; A9–A14 remain `LOCKED / FUTURE`).
+- [x] No document in the D109/D110 tasks claimed A8 or A8A was accepted,
+      or that any A8B/A8C runtime feature existed yet; no A8B/A8C
+      runtime implementation was started during the D111 acceptance
+      closeout either.
+- [x] *(external review, D111)* Confirmed the design doc is sufficiently
+      complete for A8B implementation to begin safely now that A8A is
+      accepted — completed in this closeout.
 
 ## D110 external-review hardening (findings 1–6)
 
@@ -305,5 +318,32 @@ full detail.
 - [x] One consolidated hardening commit directly on
       `d0d9956148a9e2357184df084d2edd8a0038a4dc`
       (`docs: harden A8 technical design`), pushed to `origin/main`.
-- [x] `A8A` remains `REVIEW_PENDING` — **no acceptance decision was made
-      in this hardening task.** `A8B`/`A8C` remain `LOCKED`.
+- [x] `A8A` remained `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.** `A8B`/`A8C` remained `LOCKED`.
+
+## D111 final acceptance closeout
+
+- [x] D109 design evidence: `docs/DECISIONS.md` D109,
+      `d0d9956148a9e2357184df084d2edd8a0038a4dc`.
+- [x] D110 hardening evidence: `docs/DECISIONS.md` D110,
+      `e61aa38bbcab23bcf8eaf3727ed16a80789b6001`, Findings 1–6 all closed
+      (see above).
+- [x] Final external review result: **PASS** — no remaining P0/P1/P2 A8A
+      design blocker.
+- [x] Exact accepted A8A head: `e61aa38bbcab23bcf8eaf3727ed16a80789b6001`.
+- [x] CI run `35562890238` for that exact head: `engine` = completed /
+      success; `web` = completed / success; overall conclusion =
+      success.
+- [x] Docs-only closeout commit made directly on the D110 head; no
+      executable/test/migration/CI/config/research/pyproject file
+      changed; zero diff under `services/engine/app/`,
+      `services/engine/tests/`, `services/engine/research/`,
+      `services/engine/alembic/`, `services/engine/pyproject.toml`,
+      `apps/web/`, `.github/`.
+- [x] D109 and D110 commits/history not amended or rewritten.
+- [x] **A8A = DONE / ACCEPTED.** A8B Expanded-Timeframe Foundation =
+      **UNLOCKED / NEXT** (not yet implemented). A8C remains `LOCKED`
+      pending A8B's own acceptance. A9–A14 remain `LOCKED / FUTURE`.
+      Research isolation (R2C, Phase 12B, 2025 model performance, 2026
+      external holdout) unchanged. Binance requests = 0. Gemini
+      requests = 0.

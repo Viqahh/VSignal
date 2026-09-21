@@ -41,11 +41,13 @@ basis) — documentation/specification only, resequencing the
 previously-planned "A7 — Production Hardening" intact to **A13** after
 a new supervisor requirement arrived post-A6-acceptance. **A8
 (Expanded-Timeframe + Trading-Style Engine v2) is ACTIVE — A8A
-(technical design freeze) is REVIEW_PENDING (D109, hardened D110)**,
-documentation/architecture only (zero executable/test/migration/research
-change); A8B and A8C remain LOCKED pending A8A/A8B acceptance
-respectively, and A8 is not DONE until both are externally accepted.
-**A9–A14 remain LOCKED / FUTURE.** See D106/D107/D108/D109/D110,
+(technical design freeze) is DONE / ACCEPTED (D109 design, D110
+hardening, accepted D111 on that evidence)**, documentation/architecture
+only (zero executable/test/migration/research change). **A8B (Expanded-
+Timeframe Foundation) is UNLOCKED / NEXT** — not yet implemented; A8C
+remains LOCKED pending A8B's own acceptance, and A8 is not DONE until
+both A8B and A8C are externally accepted. **A9–A14 remain LOCKED /
+FUTURE.** See D106/D107/D108/D109/D110/D111,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`, and
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`.
 
@@ -956,7 +958,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `35560096380` green on both `engine` and `web` for the accepted head
   `6a5fc03a5fd2639a706119b33c5fd94ddee89387`.
 - **A8 (Expanded-Timeframe + Trading-Style Engine v2) — ACTIVE (A8A =
-  REVIEW_PENDING, D109, hardened D110).** Unlocked by A7's full
+  DONE / ACCEPTED, D111; A8B = UNLOCKED / NEXT).** Unlocked by A7's full
   acceptance (D108). Owns the full seven-timeframe runtime,
   `TradingStyle` as an independent first-class input supporting every
   style × every timeframe, removal of the v0.1 timeframe→style
@@ -988,8 +990,13 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   the three canonical pairs; the `trading_style`/
   `holding_horizon_seconds`/`expires_at` fields frozen now; and the v2
   route frozen as a new sibling module registered via `app/main.py`,
-  never touching the frozen `app/api/` files. Still docs/design only;
-  A8A still not accepted. See `docs/DECISIONS.md` D109/D110 and
+  never touching the frozen `app/api/` files. **Accepted (D111)** on
+  the D109+D110 evidence — external review PASS, no remaining
+  P0/P1/P2 blocker, CI run `35562890238` green on both `engine` and
+  `web` for the accepted head
+  `e61aa38bbcab23bcf8eaf3727ed16a80789b6001`. **A8B (Expanded-Timeframe
+  Foundation) is now `UNLOCKED / NEXT`; A8C remains `LOCKED`** pending
+  A8B's own acceptance. See `docs/DECISIONS.md` D109/D110/D111 and
   `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`. Not yet
   implemented — no A8B/A8C runtime code exists.
 - **A9 (Multi-Strategy Engine + Deterministic Auto Router) — LOCKED /

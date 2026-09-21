@@ -1,20 +1,26 @@
 # A8 — Expanded-Timeframe + Trading-Style Engine v2 — Technical Design (A8A)
 
-Status: **REVIEW_PENDING (A8A, D109; hardened D110).** This is a
+Status: **DONE / ACCEPTED (A8A, D111).** Designed (D109), externally
+reviewed and hardened (D110), then **accepted** on that combined evidence
+(D111) — no remaining P0/P1/P2 A8A design blocker was found. This is a
 documentation/architecture freeze only — zero executable/test/migration/
 research change. It defines *how* A8 will be implemented without mutating
 accepted v0.1 behavior, without reopening A0–A7, and without mixing A8
 scope with A9 (strategy families / AUTO router) or A12 (frontend /
-performance UI) scope.
+performance UI) scope. Accepting A8A unlocks **A8B — Expanded-Timeframe
+Foundation**, now `UNLOCKED / NEXT` (not yet implemented); A8C remains
+`LOCKED` pending A8B's own acceptance.
 
 Starting reviewed HEAD: `f4a09d9290e2ac0f1025ba35cc39310142bc3965` (A7 DONE
 / ACCEPTED, A8 UNLOCKED / NEXT — D108). D110 hardened this design on top
 of D109's `d0d9956148a9e2357184df084d2edd8a0038a4dc` after external
-review (six findings, all closed below); still docs/design only.
+review (six findings, all closed below). D111 accepted the design on the
+D109+D110 evidence at head `e61aa38bbcab23bcf8eaf3727ed16a80789b6001`,
+CI run `35562890238` green on both `engine` and `web`.
 
 See `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md` for the accepted A7
 product contract this design implements against, and `docs/DECISIONS.md`
-D106/D107/D108/D109/D110.
+D106/D107/D108/D109/D110/D111.
 
 ============================================================
 
@@ -667,19 +673,23 @@ changes. No historical guard baseline SHA moves. The new
 `_FROZEN_LEGACY_PRODUCTION_PATHS` (§3) and requires no change to
 `research/r2_model/verify.py`.
 
-## 16. Status after this design freeze
+## 16. Status after acceptance (D111)
 
 ```
 A0-A7: DONE / ACCEPTED
 A8:    ACTIVE
-A8A:   REVIEW_PENDING
-A8B:   LOCKED pending A8A acceptance
+A8A:   DONE / ACCEPTED (D111)
+A8B:   UNLOCKED / NEXT
 A8C:   LOCKED pending A8B acceptance
 A9-A14: LOCKED / FUTURE
 ```
 
-A8 and A8A are not marked accepted by this document. D110 hardened this
-design after external review (six findings, all closed) but did not
-accept it. Acceptance requires a separate external-review closeout,
-exactly as A7's D106→D107→D108 pattern (here: D109→D110→a future
-acceptance decision).
+D109 designed this document; D110 hardened it after external review (six
+findings, all closed); D111 **accepted** it on that combined evidence —
+external review PASS, no remaining P0/P1/P2 design blocker, CI run
+`35562890238` green on both `engine` and `web` for the accepted head
+`e61aa38bbcab23bcf8eaf3727ed16a80789b6001`. This mirrors A7's
+D106→D107→D108 acceptance pattern. Accepting A8A does **not** implement
+A8B or A8C — no runtime code exists yet. A8B is now `UNLOCKED / NEXT`;
+A8C remains `LOCKED` until A8B is itself implemented, reviewed, and
+accepted.
