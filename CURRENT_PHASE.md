@@ -63,17 +63,20 @@ identities, deterministic MEAN_REVERSION/BREAKOUT/SYSTEMATIC_QUANT
 policies, the Alpha Vantage NEWS_SENTIMENT provider boundary, the
 deterministic AUTO router, and the new `GET /api/v3/analysis/{symbol}`
 boundary alongside the untouched v2 route. **A9B (Multi-Strategy Core +
-AUTO Router) is implemented (D120) and `REVIEW_PENDING`** — the new
-sibling package `app/multi_strategy/` (`domain.py`/`models.py`/
-`errors.py`/`strategies.py`/`router.py`), `StrategyFamily`,
-`StrategyDecision`, the `TREND_FOLLOWING` compatibility wrapper around
-the accepted `evaluate_signal_v2`, `MEAN_REVERSION`/`BREAKOUT`/
-`SYSTEMATIC_QUANT` v0.1, the deterministic `AUTO` router with
-select-once/no-fallback semantics mechanically proven, and mechanical
-policy immutability — not yet externally reviewed or accepted; A9C
-remains LOCKED pending A9B's own acceptance, and A9 is not DONE until
-both are externally accepted. **A10–A14 remain LOCKED / FUTURE.** See
-D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120,
+AUTO Router) is DONE / ACCEPTED (D120 implementation, D121
+documentation hardening, accepted D122)** — the new sibling package
+`app/multi_strategy/` (`domain.py`/`models.py`/`errors.py`/
+`strategies.py`/`router.py`), `StrategyFamily`, `StrategyDecision`, the
+`TREND_FOLLOWING` compatibility wrapper around the accepted
+`evaluate_signal_v2`, `MEAN_REVERSION`/`BREAKOUT`/`SYSTEMATIC_QUANT`
+v0.1, the deterministic `AUTO` router with select-once/no-fallback
+semantics mechanically proven, and mechanical policy immutability —
+final external review PASS, P0=0/P1=0/P2=0. **Accepting A9B unlocks
+A9C (NEWS + Risk/Analysis v3 Integration) as `UNLOCKED / NEXT`** — not
+yet implemented; A9 is not DONE until A9C is separately implemented,
+externally reviewed, and accepted. **A10–A14 remain LOCKED / FUTURE.**
+See
+D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`,
@@ -1094,7 +1097,8 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
   `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
 - **A9 (Multi-Strategy Engine + Deterministic Auto Router) — ACTIVE (A9A
-  = DONE / ACCEPTED, D119; A9B = REVIEW_PENDING, D120).** Unlocked by A8's
+  = DONE / ACCEPTED, D119; A9B = DONE / ACCEPTED, D122; A9C = UNLOCKED /
+  NEXT).** Unlocked by A8's
   full acceptance (D116). Owns future implementation of `TREND_FOLLOWING`/`MEAN_REVERSION`/
   `BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`/`AUTO`. **A9A (D117)** froze the
   technical design needed to implement A9 safely, documentation/
@@ -1142,9 +1146,16 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   the deterministic `AUTO` router with select-once/no-fallback
   mechanically proven, and mechanical policy immutability — 154 new
   tests, all passing; the accepted A8/strategy regression (355 tests)
-  unaffected. **A9B is `REVIEW_PENDING`, not yet accepted; A9C
-  remains `LOCKED`** pending A9B's own external review and acceptance.
-  See `docs/DECISIONS.md` D117/D118/D119/D120,
+  unaffected. **D121 hardened** one external-review finding (P2:
+  stale `README.md` current-state text, zero runtime/test change).
+  **Accepted (D122)** on the D120+D121 evidence — final external
+  review PASS, P0=0/P1=0/P2=0, CI run `35585064533` (D120) and CI run
+  `35586234913` (D121) both green on `engine`/`web` for their
+  respective heads. **A9C (NEWS + Risk/Analysis v3 Integration) is now
+  `UNLOCKED / NEXT`** — not yet implemented; A9 remains `ACTIVE`, not
+  `DONE`, until A9C is separately implemented, externally reviewed,
+  and accepted. See `docs/DECISIONS.md`
+  D117/D118/D119/D120/D121/D122,
   `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`, and
   `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`. A9C runtime code does
   not exist yet.

@@ -1,16 +1,31 @@
 # A9B — Multi-Strategy Core + Deterministic AUTO Router — Implementation
 
-Status: **REVIEW_PENDING (D120, hardened D121).** Implements exactly A9B
-of the accepted A9A technical design
+Status: **DONE / ACCEPTED (A9B, D122).** Implemented (D120), documentation
+hardened (D121), then **accepted** on that combined evidence (D122) —
+final external review PASS, P0=0/P1=0/P2=0, no remaining A9B
+implementation/documentation blocker. Implements exactly A9B of the
+accepted A9A technical design
 (`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`), on top of the accepted
 A8 foundation (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`,
 `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`). Does not implement A9C
 (Alpha Vantage `NEWS_SENTIMENT` integration, the `NEWS` strategy,
 `risk-v0.3`, `decision-support-analysis-v0.3`, or
-`GET /api/v3/analysis/{symbol}`). A9B is **not yet accepted** — this
-document records the implementation for external review; acceptance is a
-separate future decision.
+`GET /api/v3/analysis/{symbol}`). **Accepting A9B unlocks A9C —
+NEWS + Risk/Analysis v3 Integration — as `UNLOCKED / NEXT`** (not yet
+implemented); A9 remains `ACTIVE` and is not `DONE` until A9C is
+separately implemented, externally reviewed, and accepted.
+
+Starting reviewed HEAD: `242199dea9b7a97088cb1cabc6a7f9741ee66f61` (A9A
+`DONE / ACCEPTED`, A9B `UNLOCKED / NEXT` — D119). D120 implemented this
+package at head `c8407a83e7c42897096248ee61ca0c2b79369b8d` (CI run
+`35585064533` green on both `engine` and `web`). D121 hardened one
+external-review finding (P2: `README.md` current-state drift, no
+runtime/test change) at head
+`c84620a95ac63f90bf19fb2e9953c7371efc701c` (CI run `35586234913` green
+on both `engine` and `web`). D122 accepted the implementation on the
+D120+D121 evidence at that same head — final external review PASS,
+P0=0/P1=0/P2=0.
 
 Starting HEAD: `242199dea9b7a97088cb1cabc6a7f9741ee66f61` (A9A `DONE /
 ACCEPTED`, A9B `UNLOCKED / NEXT` — D119), CI run `35581326381` green on
@@ -334,3 +349,20 @@ prompt, and stating A9B was implemented in D120 and is
 `REVIEW_PENDING` — with zero runtime, test, packaging, or research
 change. A9B remains `REVIEW_PENDING`, not accepted; A9C remains
 `LOCKED`.
+
+## 22. D122 final acceptance / A9C unlocked
+
+Final external review on the combined D120+D121 evidence returned
+**PASS, P0=0/P1=0/P2=0** — no remaining A9B implementation or
+documentation blocker. **A9B — Multi-Strategy Core + Deterministic
+AUTO Router is accepted as `DONE / ACCEPTED`** on that evidence, at the
+accepted head `c84620a95ac63f90bf19fb2e9953c7371efc701c` (D121, CI run
+`35586234913` green on both `engine` and `web`; D120 implementation
+head `c8407a83e7c42897096248ee61ca0c2b79369b8d`, CI run `35585064533`
+green on both `engine` and `web`). D122 is a docs/status-only
+acceptance closeout — zero executable/test/pyproject/research/frontend/
+CI change; runtime semantics remain exactly those delivered in D120,
+unmodified by D121's documentation-only fix. **Accepting A9B unlocks
+A9C — NEWS + Risk/Analysis v3 Integration — as `UNLOCKED / NEXT`** (not
+yet implemented); A9 remains `ACTIVE` and is not `DONE` until A9C is
+separately implemented, externally reviewed, and accepted.

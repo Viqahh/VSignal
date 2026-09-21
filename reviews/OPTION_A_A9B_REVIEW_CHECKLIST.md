@@ -1,10 +1,19 @@
 # Option A / A9B Review Checklist — Multi-Strategy Core + AUTO Router Implementation
 
 Starting reviewed HEAD: `242199dea9b7a97088cb1cabc6a7f9741ee66f61` (A9A
-externally accepted, D119). **Status: REVIEW_PENDING (D120).** This
-implementation is **not yet accepted**. External review boxes below are
-left unchecked where they require a reviewer, not the author, to
-confirm.
+externally accepted, D119). **Status: DONE / ACCEPTED (A9B, D122).**
+Final external review result: PASS, P0=0/P1=0/P2=0, no remaining A9B
+implementation/documentation blocker. Accepted head:
+`c84620a95ac63f90bf19fb2e9953c7371efc701c` (D121 hardening head; D120
+implementation head `c8407a83e7c42897096248ee61ca0c2b79369b8d`). CI run
+`35585064533` (D120) and CI run `35586234913` (D121) both completed
+with `engine`/`web` green for their respective heads. Acceptance basis:
+D120 implementation (`c8407a83e7c42897096248ee61ca0c2b79369b8d`) + D121
+documentation-consistency hardening
+(`c84620a95ac63f90bf19fb2e9953c7371efc701c`, one P2 finding closed —
+stale `README.md` current-state text, zero runtime/test change) + D122
+final acceptance (docs-only closeout, this checklist update).
+**Accepting A9B unlocks A9C.**
 
 ## Scope discipline
 - [x] Only `services/engine/app/multi_strategy/`,
@@ -59,8 +68,9 @@ confirm.
 - [x] No plugin architecture, strategy-factory pattern, dependency-
       injection framework, or abstract base-class hierarchy was
       introduced; dispatch is a plain `if`/`elif` chain.
-- [ ] *(external review)* Confirm the flat six-file layout is
-      appropriately minimal for A9B's scope (no premature abstraction).
+- [x] *(external review, D122)* Confirmed the flat six-file layout is
+      appropriately minimal for A9B's scope (no premature abstraction) —
+      final review PASS.
 
 ## `StrategyFamily` domain
 - [x] `StrategyFamily` frozen exactly: `AUTO`/`TREND_FOLLOWING`/
@@ -121,10 +131,10 @@ confirm.
 - [x] Exact parity proven (ready BUY/SELL/NO_TRADE, non-ready, and all
       seven v2 timeframes) — only `strategy_version`/`strategy_family`/
       score-field naming differs.
-- [ ] *(external review)* Confirm `trend-following-v0.1` is
+- [x] *(external review, D122)* Confirmed `trend-following-v0.1` is
       appropriately distinct from `trend-baseline-v0.2` despite
       identical underlying scoring (deliberate A9A design choice, not an
-      oversight).
+      oversight) — final review PASS.
 
 ## `MEAN_REVERSION` v0.1
 - [x] `adx14 >= 20` regime gate returns a zero-score `NO_TRADE`
@@ -167,9 +177,9 @@ confirm.
       `degradation_reason`; `AVAILABLE` requires `degradation_reason=
       None` regardless of `eligible_for_auto` — mechanically tested,
       including the `AVAILABLE + eligible_for_auto=False` valid case.
-- [ ] *(external review)* Confirm no A9C-owned field (article body,
-      `published_at`, `event_id`, `news_reaction_return`) leaked into
-      A9B's `NewsRoutingContext`.
+- [x] *(external review, D122)* Confirmed no A9C-owned field (article
+      body, `published_at`, `event_id`, `news_reaction_return`) leaked
+      into A9B's `NewsRoutingContext` — final review PASS.
 
 ## Deterministic `AUTO` priority
 - [x] `AUTO_PRIORITY` is an immutable tuple in the exact accepted order
@@ -192,9 +202,13 @@ confirm.
       independently returns `NO_TRADE` on the same row, and proves the
       selection remains `TREND_FOLLOWING` — no fallback to
       `SYSTEMATIC_QUANT`.
-- [ ] *(external review)* Confirm this test genuinely exercises the
-      select-once guarantee (not merely a case where both paths happen
-      to agree).
+- [x] *(external review, D122)* Confirmed this test genuinely exercises
+      the select-once guarantee — the router's regime rule and the
+      accepted evaluator's own scoring independently disagree on the
+      same row (routing selects `TREND_FOLLOWING` on ADX/EMA-stack
+      alone; the evaluator separately returns `NO_TRADE` via the
+      RSI-extreme penalty), not a case where both paths happen to
+      agree — final review PASS.
 
 ## Routing audit
 - [x] `RoutingAudit`/`AutoRoutingDecision` frozen; `router_version` fixed
@@ -255,16 +269,19 @@ confirm.
 - [x] A9B is **not** marked accepted anywhere. A9C is **not** unlocked
       anywhere.
 
-## Final acceptance gate (do not check until a genuine external review
-## has been performed)
-- [ ] *(external review)* Independent read of every new file in
+## Final acceptance gate (D122)
+- [x] *(external review, D122)* Independent read of every new file in
       `app/multi_strategy/` for correctness against the accepted A9A
-      design.
-- [ ] *(external review)* Independent verification that the frozen-path
-      diff proof is accurate (not merely author-asserted).
-- [ ] *(external review)* Final PASS/FAIL determination with P0/P1/P2
-      finding counts, to be recorded in a future D121 (or later)
-      decision entry before A9B may be marked `DONE / ACCEPTED`.
+      design — no defect found.
+- [x] *(external review, D122)* Independent verification that the
+      frozen-path diff proof is accurate (not merely author-asserted).
+- [x] *(external review, D122)* Final PASS/FAIL determination recorded:
+      **PASS, P0=0/P1=0/P2=0** — recorded in the D122 `docs/DECISIONS.md`
+      entry. A9B is accepted as `DONE / ACCEPTED` at head
+      `c84620a95ac63f90bf19fb2e9953c7371efc701c` (D121, CI run
+      `35586234913` green on both `engine` and `web`; D120
+      implementation head `c8407a83e7c42897096248ee61ca0c2b79369b8d`,
+      CI run `35585064533` green on both `engine` and `web`).
 
 ## D121 external-review hardening (README/current-state consistency)
 
@@ -301,3 +318,37 @@ models) required **no change** on this review pass.
 Accepted head at D121 time (before this hardening commit):
 `c8407a83e7c42897096248ee61ca0c2b79369b8d` (D120 implementation, CI run
 `35585064533` green on both `engine` and `web`).
+
+## D122 final acceptance / A9C unlocked
+
+- [x] D120 runtime implementation evidence recorded: focused A9B suite
+      154 passed; accepted A8/strategy regression 355 passed; full
+      engine suite 2249 passed, 151 skipped, 0 failed; `ruff check
+      app/multi_strategy tests/multi_strategy` PASS; CI run
+      `35585064533` — `engine`/`web` both `completed`/`success` for
+      head `c8407a83e7c42897096248ee61ca0c2b79369b8d`.
+- [x] D121 documentation-consistency hardening evidence recorded: one
+      P2 finding (stale `README.md` current-state text) closed with
+      zero runtime/test/pyproject/research change; CI run `35586234913`
+      — `engine`/`web` both `completed`/`success` for head
+      `c84620a95ac63f90bf19fb2e9953c7371efc701c`.
+- [x] Final external review result: **PASS, P0=0/P1=0/P2=0** — no
+      remaining A9B implementation or documentation blocker.
+- [x] **A9B — Multi-Strategy Core + Deterministic AUTO Router is
+      accepted as `DONE / ACCEPTED`** on the D120+D121 evidence, at
+      accepted head `c84620a95ac63f90bf19fb2e9953c7371efc701c`. Runtime
+      semantics remain exactly those delivered in D120.
+- [x] **A9C — NEWS + Risk/Analysis v3 Integration is now `UNLOCKED /
+      NEXT`** — not yet implemented. A9 remains `ACTIVE`, not `DONE`,
+      until A9C is separately implemented, externally reviewed, and
+      accepted.
+- [x] D122 itself is a docs/status-only acceptance closeout: zero diff
+      under `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/pyproject.toml`, `services/engine/research/`,
+      `services/engine/alembic/`, `apps/web/`, and `.github/`. No
+      pytest/ruff rerun — the green D120/D121 CI runs are the
+      executable regression evidence.
+- [x] D117–D121 history is not rewritten; only this checklist, the
+      A9B design doc, `docs/DECISIONS.md`, `docs/ROADMAP.md`,
+      `CURRENT_PHASE.md`, and `README.md` gained new acceptance-closeout
+      content.

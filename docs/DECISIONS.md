@@ -8869,3 +8869,124 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
   `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D122 — A9B final acceptance / A9C unlocked
+
+- **Decision:** external review of the A9B implementation (D120
+  runtime implementation, D121 documentation-consistency hardening)
+  returned PASS with P0=0/P1=0/P2=0 — no remaining A9B implementation
+  or documentation blocker. Accept A9B on that evidence and unlock
+  **A9C — NEWS + Risk/Analysis v3 Integration** as `UNLOCKED / NEXT`.
+  This is a docs/status-only closeout — zero executable/test/pyproject/
+  API/CI/config/research change. See
+  `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md` for the full accepted
+  implementation record and
+  `reviews/OPTION_A_A9B_REVIEW_CHECKLIST.md` for the closed checklist.
+- **Starting state:** clean working tree, HEAD exactly
+  `c84620a95ac63f90bf19fb2e9953c7371efc701c` (D121 — A9B
+  `REVIEW_PENDING`, documentation-hardened) before any edit. CI run
+  `35586234913` confirmed green on both `engine` and `web` for that
+  exact head before editing.
+- **Acceptance basis:** D120 implementation
+  (`c8407a83e7c42897096248ee61ca0c2b79369b8d`, CI run `35585064533`
+  green on both `engine` and `web`) + D121 documentation-consistency
+  hardening (`c84620a95ac63f90bf19fb2e9953c7371efc701c`, one P2 finding
+  closed — stale `README.md` current-state text, zero runtime/test
+  change — CI run `35586234913` green on both `engine` and `web`) +
+  final external review PASS (P0=0/P1=0/P2=0). Accepted head:
+  `c84620a95ac63f90bf19fb2e9953c7371efc701c`. Runtime semantics remain
+  exactly those delivered in D120.
+- **Accepted A9B contract, recorded here per the closeout prompt's own
+  structure:**
+  1. **`StrategyFamily`** — exactly `AUTO`/`TREND_FOLLOWING`/
+     `MEAN_REVERSION`/`BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`, no
+     compatibility matrix with `TradingStyle`/`Timeframe`; `AUTO`
+     remains routing provenance, never a concrete evaluator.
+  2. **Version identities** — `trend-following-v0.1`/
+     `mean-reversion-v0.1`/`breakout-v0.1`/`news-event-response-v0.1`/
+     `systematic-quant-rules-v0.1`/`auto-router-v0.1`; `feature_version`
+     stays `features-v0.2`; the concrete
+     `StrategyFamily -> strategy_version` registry is mechanically
+     immutable (`MappingProxyType`).
+  3. **`StrategyDecision` contract** — immutable; never uses `AUTO` as
+     a concrete `strategy_family`; `strategy_version` must match the
+     selected concrete family; `feature_version = features-v0.2`;
+     `confidence = None` (Signal Strength is not probability); scored
+     technical-family maxima `TREND_FOLLOWING=8`/`MEAN_REVERSION=5`/
+     `BREAKOUT=6`/`SYSTEMATIC_QUANT=6`;
+     `signal_strength = abs(strategy_score) * 100 //
+     max_abs_strategy_score` for scored evaluations; `NEWS` scoreless
+     in the common contract (`strategy_score`/`max_abs_strategy_score`/
+     `signal_strength`/`confidence` all `None`); A9B does not implement
+     `NEWS` evaluation.
+  4. **Technical strategies** — `TREND_FOLLOWING` is a compatibility
+     wrapper around the accepted `evaluate_signal_v2` (no duplication/
+     retuning of `trend-baseline-v0.2`), exact wrapper parity proven
+     across all seven v2 timeframes; `MEAN_REVERSION` (ADX regime gate
+     `< 20`, exact frozen BB/RSI/EMA contribution rules, max abs score
+     5, BUY≥+4/SELL≤-4); `BREAKOUT` (symmetric directional scoring,
+     fully-confirmed bull `+6`/bear `-6`, BUY≥+4/SELL≤-4);
+     `SYSTEMATIC_QUANT` (deterministic six-factor rules only, max abs
+     score 6, BUY≥+4/SELL≤-4, no ML/XGBoost/sklearn inference/research
+     artifact).
+  5. **`AUTO` router** — accepted immutable priority `NEWS`→`BREAKOUT`→
+     `TREND_FOLLOWING`→`MEAN_REVERSION`→`SYSTEMATIC_QUANT`; deterministic
+     family selection only, no score comparison/win-rate lookup/
+     performance optimization/Gemini/ML/A10-A11 data; selects exactly
+     one family once and does not fall through after the selected
+     evaluator later returns `NO_TRADE`; NEWS-provider degradation is
+     the only pre-selection skip case.
+  6. **`NewsRoutingContext` boundary** — only provider-neutral
+     `NewsRoutingStatus` (`AVAILABLE`/`UNAVAILABLE`) and
+     `NewsRoutingContext` exist in A9B; no Alpha Vantage HTTP, provider
+     parsing, API key, news article model, `event_id`,
+     publication-time parsing, post-publication reaction calculation,
+     or `NEWS` evaluator — all remain A9C scope.
+  7. **Routing audit** — accepted `AUTO` audit identity
+     `router_version`/`selection_reason`/`news_status`/
+     `news_degradation_reason`; `router_version = auto-router-v0.1`;
+     manual technical evaluation has no `AUTO` routing audit; no
+     performance metrics participate in routing.
+  8. **Policy immutability** — frozen strategy configs;
+     `MappingProxyType` strategy-version registry; `MappingProxyType`
+     score-scale registry; tuple `AUTO` priority; frozen
+     `StrategyDecision`/`NewsRoutingContext`/`RoutingAudit`/
+     `AutoRoutingDecision` — behavior cannot silently change under the
+     same version identity through runtime mutation.
+  9. **Packaging** — accepted flat package
+     `services/engine/app/multi_strategy/` (`__init__.py`/`domain.py`/
+     `models.py`/`errors.py`/`strategies.py`/`router.py`);
+     `pyproject.toml` contains exactly the additional registration
+     `app.multi_strategy`; no dependency/project-version change, no
+     nested package; installed import regression passed outside the
+     source tree with `PYTHONPATH` removed.
+- **Test evidence (recorded from D120, not rerun in D122):** `ruff
+  check app/multi_strategy tests/multi_strategy` PASS; `pytest -q
+  tests/multi_strategy` — 154 passed; accepted A8/strategy regression
+  (`pytest -q tests/signals tests/trading_modes
+  tests/api/test_analysis_v2.py`) — 355 passed; full engine `pytest -q`
+  — 2249 passed, 151 skipped, 0 failed. Pushed CI: D120 run
+  `35585064533` (`engine`/`web` both success); D121 run `35586234913`
+  (`engine`/`web` both success).
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed
+  by D122.
+- **Network:** no live Binance request. No live Alpha Vantage request.
+  No live Gemini request.
+- **Mechanical validation:** zero diff under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/pyproject.toml`,
+  `services/engine/research/`, `services/engine/alembic/`,
+  `apps/web/`, and `.github/`.
+- **Git:** one docs/status-only acceptance-closeout commit directly on
+  the D121 head (`c84620a95ac63f90bf19fb2e9953c7371efc701c`)
+  (`docs: accept A9B multi-strategy core`), pushed to `origin/main`.
+  D120–D121 commits are not amended or rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9A = `DONE / ACCEPTED`.
+  A9B = `DONE / ACCEPTED`.** A9 = `ACTIVE` — not yet complete. **A9C =
+  `UNLOCKED / NEXT`** — not yet implemented in this task. **A10–A14 =
+  `LOCKED / FUTURE`.** Research status unchanged: R2C = `LOCKED / DO
+  NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21
