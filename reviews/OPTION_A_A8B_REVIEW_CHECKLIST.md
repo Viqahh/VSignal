@@ -1,7 +1,13 @@
 # Option A / A8B Review Checklist — Expanded-Timeframe Foundation Implementation
 
 Starting reviewed HEAD: `5ce35bdba14c9de3a478e345520590e91c39c6af` (A8A
-externally accepted, D111). **Status: REVIEW_PENDING — not yet accepted.**
+externally accepted, D111). **Status: DONE / ACCEPTED (D113).** Final
+external review result: PASS, no remaining P0/P1/P2 A8B implementation
+blocker. Accepted head: `f991fdf4a28ef7109f326063e35f35f4dfd515fa` (D112
+implementation head). CI run `35566777206` completed with both `engine`
+and `web` jobs green for that exact head. Acceptance basis: D112
+implementation (`f991fdf4a28ef7109f326063e35f35f4dfd515fa`) + D113 final
+acceptance (docs-only closeout, this checklist update).
 
 This is an implementation task. External review boxes below are left
 unchecked where they require a reviewer, not the author, to confirm.
@@ -52,8 +58,9 @@ unchecked where they require a reviewer, not the author, to confirm.
 - [x] It lives entirely outside every path in the historical research
       guard's `_FROZEN_LEGACY_PRODUCTION_PATHS`.
 - [x] No accepted v0.1 module was mutated to add v2 behavior.
-- [ ] *(external review)* Confirm the flat four-file layout is
-      appropriately minimal for A8B's scope (no premature abstraction).
+- [x] *(external review, D113)* Confirmed the flat four-file layout is
+      appropriately minimal for A8B's scope (no premature abstraction) —
+      final review PASS.
 
 ## Timeframe / TradingStyle domain
 - [x] `TIMEFRAME_TO_BINANCE_V2`/`TIMEFRAME_SECONDS_V2` exactly match the
@@ -96,14 +103,24 @@ unchecked where they require a reviewer, not the author, to confirm.
 - [x] M1's ~1446-bar window is proven to span more than one 1000-row
       provider page without any new pagination logic (reuses
       `BinanceSpotProvider`'s existing pagination).
+- [x] *(external review, D113)* **Multi-page review note:** the A8B M1
+      acquisition test establishes only that the requested M1 window
+      exceeds `BinanceSpotProvider.MAX_PAGE_SIZE` and delegates
+      pagination to the accepted provider — sufficient because the
+      existing accepted provider regression suite separately proves
+      `BinanceSpotProvider` multi-page pagination, ordering,
+      deduplication, cursor progress, range completion, and page limits.
+      No additional A8B pagination implementation or hardening is
+      required.
 - [x] Forming candles are filtered via the accepted `filter_closed` rule
       — mechanically tested.
 - [x] A provider-data gap remains a `MarketDataInvalid` error — never
       repaired, padded, or fabricated — mechanically tested.
-- [ ] *(external review)* Confirm the acquisition window formula (target
-      + margin, computed via timezone-aware `timedelta` subtraction from
-      `reference_time`) is equivalent in spirit to the accepted v1
-      `AnalysisHttpService` window construction.
+- [x] *(external review, D113)* Confirmed the acquisition window formula
+      (target + margin, computed via timezone-aware `timedelta`
+      subtraction from `reference_time`) is equivalent in spirit to the
+      accepted v1 `AnalysisHttpService` window construction — final
+      review PASS.
 
 ## `features-v0.2`
 - [x] `calculate_features_v2()` is the single features-v0.2 calculation
@@ -204,10 +221,35 @@ unchecked where they require a reviewer, not the author, to confirm.
 - [x] No historical guard baseline SHA moved.
 
 ## Final state
-- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md` all
-      state **A8B = REVIEW_PENDING** (not accepted) and **A8C = LOCKED**.
-- [x] No document in this task claims A8B is accepted or that any A8C
-      runtime feature exists yet.
-- [ ] *(external review)* Confirm the implementation and evidence above
-      are sufficient for A8B acceptance (a separate future closeout
-      task, not part of this checklist).
+- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md`
+      stated **A8B = REVIEW_PENDING** (not accepted) and **A8C = LOCKED**
+      through D112. As of D113, all three now state **A8B = DONE /
+      ACCEPTED** and **A8C = UNLOCKED / NEXT**.
+- [x] No document in the D112 task claimed A8B was accepted or that any
+      A8C runtime feature existed yet; no A8C runtime implementation was
+      started during the D113 acceptance closeout either.
+- [x] *(external review, D113)* Confirmed the implementation and
+      evidence above are sufficient for A8B acceptance — completed in
+      this closeout.
+
+## D113 final acceptance closeout
+
+- [x] D112 implementation evidence: `docs/DECISIONS.md` D112,
+      `f991fdf4a28ef7109f326063e35f35f4dfd515fa`.
+- [x] Final external review result: **PASS** — no remaining P0/P1/P2 A8B
+      implementation blocker.
+- [x] Exact accepted A8B head: `f991fdf4a28ef7109f326063e35f35f4dfd515fa`.
+- [x] CI run `35566777206` for that exact head: `engine` = completed /
+      success; `web` = completed / success; overall conclusion =
+      success.
+- [x] Docs-only closeout commit made directly on the D112 head; no
+      executable/test/pyproject/CI/config/research file changed; zero
+      diff under `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/pyproject.toml`, `services/engine/research/`,
+      `services/engine/alembic/`, `apps/web/`, `.github/`.
+- [x] D109–D112 commits/history not amended or rewritten.
+- [x] **A8B = DONE / ACCEPTED.** A8C Trading-Style Risk + Analysis v2 =
+      **UNLOCKED / NEXT** (not yet implemented). A9–A14 remain `LOCKED /
+      FUTURE`. Research isolation (R2C, Phase 12B, 2025 model
+      performance, 2026 external holdout) unchanged. Binance
+      requests = 0. Gemini requests = 0.

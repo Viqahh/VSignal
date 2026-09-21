@@ -1,12 +1,17 @@
 # A8B — Expanded-Timeframe Foundation — Implementation
 
-Status: **REVIEW_PENDING (A8B, D112).** Implementation only — not yet
-externally reviewed or accepted. Implements exactly A8B of the accepted
-A8A technical design (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`).
-Does not implement A8C.
+Status: **DONE / ACCEPTED (A8B, D113).** Implemented (D112), externally
+reviewed, and **accepted** on that evidence (D113) — no remaining
+P0/P1/P2 A8B implementation blocker was found. Implements exactly A8B of
+the accepted A8A technical design
+(`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`). Does not
+implement A8C. Accepting A8B unlocks **A8C — Trading-Style Risk +
+Analysis v2**, now `UNLOCKED / NEXT` (not yet implemented).
 
 Starting reviewed HEAD: `5ce35bdba14c9de3a478e345520590e91c39c6af` (A8A DONE
-/ ACCEPTED, A8B UNLOCKED / NEXT — D111).
+/ ACCEPTED, A8B UNLOCKED / NEXT — D111). D113 accepted the implementation
+on the D112 evidence at head `f991fdf4a28ef7109f326063e35f35f4dfd515fa`,
+CI run `35566777206` green on both `engine` and `web`.
 
 ## 1. Package architecture
 

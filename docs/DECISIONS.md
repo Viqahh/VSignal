@@ -7783,3 +7783,106 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   **A8C = `LOCKED`. A9–A14 = `LOCKED / FUTURE`.** No A8C runtime
   implementation was started.
 - **Date:** 2026-09-21
+
+## D113 — A8B final acceptance / A8C unlocked
+
+- **Decision:** external review of the A8B implementation (D112)
+  returned PASS with no remaining P0/P1/P2 blocker. Accept A8B on that
+  evidence and unlock **A8C — Trading-Style Risk + Analysis v2** as
+  `UNLOCKED / NEXT`. This is a docs/status-only closeout — zero
+  executable/test/pyproject/CI/research change. See
+  `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md` for the full accepted
+  implementation record and
+  `reviews/OPTION_A_A8B_REVIEW_CHECKLIST.md` for the closed checklist.
+- **Starting state:** clean working tree, HEAD exactly
+  `f991fdf4a28ef7109f326063e35f35f4dfd515fa` (D112 — A8B
+  `REVIEW_PENDING`) before any edit.
+- **Acceptance basis:** D112 implementation
+  (`f991fdf4a28ef7109f326063e35f35f4dfd515fa`) + external review PASS
+  + CI run `35566777206` green on both `engine` and `web` for the
+  accepted head `f991fdf4a28ef7109f326063e35f35f4dfd515fa`.
+- **Accepted A8B implementation, recorded here per the closeout
+  prompt's own structure:**
+  1. **New additive runtime package** — `services/engine/app/trading_modes/`
+     with the flat layout `__init__.py`/`domain.py`/`acquisition.py`/
+     `features.py`; no accepted frozen v0.1 runtime package modified.
+  2. **Expanded timeframe domain** — `M1`(1m/60s), `M5`(5m/300s),
+     `M15`(15m/900s), `M30`(30m/1800s), `H1`(1h/3600s), `H4`(4h/14400s),
+     `D1`(1d/86400s); symbols remain exactly `BTCUSDT`/`ETHUSDT`/
+     `BNBUSDT`/`SOLUSDT`.
+  3. **`TradingStyle`** — `SCALPING`/`DAY_TRADE`/`SWING`/`POSITION`; all
+     28 Style×Timeframe combinations remain valid, no compatibility
+     matrix; A8B does not implement style horizons.
+  4. **Dynamic history targets** —
+     `required_closed_history_bars(timeframe) = max(140,
+     bars_per_24h_v2(timeframe) + 1)`; exact targets M1=1441, M5=289,
+     M15=140, M30=140, H1=140, H4=140, D1=140;
+     `HISTORY_MARGIN_BARS_V2 = 5` operational acquisition margin.
+  5. **V2 acquisition** — `TradingModeMarketDataService` reuses accepted,
+     unmodified `BinanceSpotProvider`/`parse_kline_row`/`validate_candle`/
+     `validate_sequence`/`filter_closed`/`Candle`/`validate_symbol`;
+     does not mutate or expand legacy `MarketDataService`; no new
+     provider, retry, cache, or concurrency; no fabricated/missing
+     candles.
+  6. **`features-v0.2`** — `calculate_features_v2()` is the single v2
+     calculation path for all seven canonical v2 timeframes, no
+     delegation of original timeframes to v1; reuses accepted
+     `FeatureRow`/`READINESS_FIELDS`/feature indicator primitives
+     without formula changes; no feature added/removed, no retuning, no
+     ML, no AI.
+  7. **Readiness** — first-ready indexes M1=1440, M5=288, M15=99,
+     M30=99, H1=99, H4=99, D1=99; at exactly the required history
+     length, the latest `FeatureRow` is ready for every timeframe.
+  8. **V0.1 parity** — for `M15`/`H1`/`H4`, `features-v0.2` matches
+     `features-v0.1` exactly field-for-field after excluding only
+     `feature_version`, no approximate comparison.
+  9. **Packaging** — `services/engine/pyproject.toml` contains the
+     narrow additional package `app.trading_modes`; no dependency
+     change, no repository-wide packaging cleanup; offline
+     installed-import regression passed.
+- **Accepted test evidence (D112 local, not rerun in D113):**
+  `ruff check app/trading_modes tests/trading_modes` = PASS;
+  `pytest -q tests/trading_modes` = 78 passed;
+  `pytest -q tests/features tests/market_data` = 205 passed;
+  `pytest -q` = 1986 passed, 151 skipped, exit 0. CI run `35566777206`
+  is the authoritative pushed-head regression gate, both jobs green.
+- **Multi-page review note:** the A8B M1 acquisition test establishes
+  only that the requested M1 window exceeds
+  `BinanceSpotProvider.MAX_PAGE_SIZE` and delegates pagination to the
+  accepted provider — sufficient because the existing accepted provider
+  regression suite separately proves `BinanceSpotProvider` multi-page
+  pagination, ordering, deduplication, cursor progress, range
+  completion, and page limits. No additional A8B pagination
+  implementation or hardening is required.
+- **A8C remains unimplemented:** A8B acceptance does not imply
+  `trend-baseline-v0.2`, `risk-v0.2`, `holding_horizon_seconds` runtime
+  behavior, `ReferenceQuoteService` v2 wiring, `decision-support-
+  analysis-v0.2`, `GET /api/v2/analysis/{symbol}`, `StrategyFamily`,
+  `AUTO`, Scanner v2, Gemini v2, History v2, `backtest-v0.2`, forward
+  outcomes, or Performance UI exist — none do.
+- **Phase roadmap after acceptance:** A0–A7 all `DONE / ACCEPTED`. **A8A
+  = `DONE / ACCEPTED`. A8B = `DONE / ACCEPTED`. A8C = `UNLOCKED /
+  NEXT`** — not yet implemented in this task. **A9–A14 remain `LOCKED /
+  FUTURE`.**
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed
+  by D113.
+- **Network:** no live Binance request. No live Gemini request. No
+  external market/news provider request.
+- **Mechanical validation:** zero diff under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/pyproject.toml`,
+  `services/engine/research/`, `services/engine/alembic/`, `apps/web/`,
+  and `.github/`.
+- **Git:** one docs/status-only acceptance-closeout commit directly on
+  the D112 head (`f991fdf4a28ef7109f326063e35f35f4dfd515fa`)
+  (`docs: accept A8B expanded-timeframe foundation`), pushed to
+  `origin/main`. D109–D112 commits are not amended or rewritten.
+- **Status:** A0–A7 all `DONE / ACCEPTED`. **A8A = `DONE / ACCEPTED`.
+  A8B = `DONE / ACCEPTED`. A8C = `UNLOCKED / NEXT`** — not yet
+  implemented in this task. **A9–A14 = `LOCKED / FUTURE`.** Research
+  status unchanged: R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED /
+  DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL
+  HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

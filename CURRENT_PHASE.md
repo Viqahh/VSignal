@@ -44,13 +44,14 @@ a new supervisor requirement arrived post-A6-acceptance. **A8
 (technical design freeze) is DONE / ACCEPTED (D109 design, D110
 hardening, accepted D111 on that evidence)**, documentation/architecture
 only (zero executable/test/migration/research change). **A8B (Expanded-
-Timeframe Foundation) is implemented and REVIEW_PENDING (D112)** — the
-new `app/trading_modes/` package (v2 seven-timeframe/`TradingStyle`
-domain, v2 Binance acquisition reusing the accepted provider/parsing/
-validation unmodified, and `features-v0.2` with exact v0.1 parity proven
-on M15/H1/H4), not yet accepted; A8C remains LOCKED and not started, and
-A8 is not DONE until both A8B and A8C are externally accepted. **A9–A14
-remain LOCKED / FUTURE.** See D106/D107/D108/D109/D110/D111/D112,
+Timeframe Foundation) is DONE / ACCEPTED (D112 implementation, accepted
+D113 on that evidence)** — the new `app/trading_modes/` package (v2
+seven-timeframe/`TradingStyle` domain, v2 Binance acquisition reusing the
+accepted provider/parsing/validation unmodified, and `features-v0.2`
+with exact v0.1 parity proven on M15/H1/H4). **A8C (Trading-Style Risk +
+Analysis v2) is UNLOCKED / NEXT** — not yet implemented; A8 is not DONE
+until A8C is also externally accepted. **A9–A14 remain LOCKED /
+FUTURE.** See D106/D107/D108/D109/D110/D111/D112/D113,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`, and
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`.
@@ -961,9 +962,9 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   external review PASS with no remaining P0/P1/P2 blocker, CI run
   `35560096380` green on both `engine` and `web` for the accepted head
   `6a5fc03a5fd2639a706119b33c5fd94ddee89387`.
-- **A8 (Expanded-Timeframe + Trading-Style Engine v2) — ACTIVE (A8A =
-  DONE / ACCEPTED, D111; A8B = REVIEW_PENDING, D112).** Unlocked by A7's
-  full acceptance (D108). Owns the full seven-timeframe runtime,
+- **A8 (Expanded-Timeframe + Trading-Style Engine v2) — ACTIVE (A8A/A8B
+  = DONE / ACCEPTED, D111/D113; A8C = UNLOCKED / NEXT).** Unlocked by
+  A7's full acceptance (D108). Owns the full seven-timeframe runtime,
   `TradingStyle` as an independent first-class input supporting every
   style × every timeframe, removal of the v0.1 timeframe→style
   derivation, and versioned horizon/risk adaptation. Does not own
@@ -1009,9 +1010,19 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   every indicator primitive unmodified, with exact v0.1 parity proven on
   `M15`/`H1`/`H4`; and one narrow `pyproject.toml` package-list addition
   (`app.trading_modes`) with an offline import regression. Zero diff
-  under every frozen legacy production path. **A8B = `REVIEW_PENDING`
-  (D112), not yet accepted; A8C remains `LOCKED`** and not started. See
-  `docs/DECISIONS.md` D109/D110/D111/D112,
+  under every frozen legacy production path. **Accepted (D113)** on the
+  D112 evidence — external review PASS, no remaining P0/P1/P2 blocker,
+  CI run `35566777206` green on both `engine` and `web` for the
+  accepted head `f991fdf4a28ef7109f326063e35f35f4dfd515fa`. Multi-page
+  review note: A8B's M1 acquisition test proves only that the requested
+  window exceeds `BinanceSpotProvider.MAX_PAGE_SIZE` and delegates
+  pagination to the accepted provider, sufficient because the
+  provider's own regression suite already proves multi-page pagination/
+  ordering/dedup/cursor progress/range completion/page limits — no
+  additional A8B pagination work required. **A8C (Trading-Style Risk +
+  Analysis v2) is now `UNLOCKED / NEXT`** — not yet implemented; A8 is
+  not `DONE` until A8C is also externally accepted. See
+  `docs/DECISIONS.md` D109/D110/D111/D112/D113,
   `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`, and
   `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`.
 - **A9 (Multi-Strategy Engine + Deterministic Auto Router) — LOCKED /
