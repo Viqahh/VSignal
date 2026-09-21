@@ -1,9 +1,9 @@
 # Option A / A9C Review Checklist — NEWS + Risk/Analysis v3 Integration Implementation
 
 Starting reviewed HEAD: `d44c8e9a4af07bf5f1954b4a79b9748d60313126` (A9B
-externally accepted, D122). **Status: REVIEW_PENDING (D123).** This
-implementation is **not yet accepted**, and the required controlled live
-Alpha Vantage smoke is **pending the acceptance gate**
+externally accepted, D122). **Status: REVIEW_PENDING (D123, hardened
+D124).** This implementation is **not yet accepted**, and the required
+controlled live Alpha Vantage smoke is **pending the acceptance gate**
 (`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`). External review
 boxes below are left unchecked where they require a reviewer, not the
 author, to confirm.
@@ -323,6 +323,53 @@ author, to confirm.
       with evidence recorded in a future decision, is required before
       A9C's final concrete-provider acceptance.
       `LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`.
+
+## D124 external-review hardening (single-clock determinism)
+
+D123 external review result: **P0=0/P1=1/P2=0**.
+
+- [x] Finding recorded: `AlphaVantageNewsProvider._normalize_item()`
+      constructed `NewsEvent.fetched_at` via an independent wall-clock
+      call (`datetime.now(tz=UTC)`) instead of the caller's own injected
+      `reference_time` — a single-request-clock discipline violation,
+      since `fetched_at` is authoritative metadata reachable through
+      `NewsEvaluation`→`NewsEvidence`→`StrategyAnalysisV3`→
+      `DecisionSupportAnalysisV3`.
+- [x] Closure: `fetch_news()` now passes its own `reference_time`
+      through to `_normalize_item()`, which uses it directly as
+      `fetched_at` for every normalized event — no independent clock
+      call remains anywhere in `news_provider.py`.
+- [x] `test_fetched_at_equals_injected_reference_time` proves
+      `fetched_at == reference_time` exactly.
+- [x] `test_repeated_fetch_with_same_response_is_fully_deterministic`
+      proves two independent fetches of the same response with the same
+      `reference_time` produce byte-identical `NewsEvent.model_dump()`
+      payloads.
+- [x] `test_duplicate_event_ids_resolve_deterministically` hardened to
+      compare the full `model_dump()` of the selected event (not merely
+      its `source`) between forward- and reverse-order duplicate
+      provider input.
+- [x] `test_news_provider_module_has_no_wall_clock_call` is a narrow
+      source-level guard against regression, backed by the behavioral
+      proofs above.
+- [x] `event_id` contract, URL/`published_at` canonicalization, and
+      duplicate-identity semantics unchanged — `fetched_at` was already,
+      and remains, excluded from event identity.
+- [x] No other A9C file modified: `news.py`/`settings.py`/`risk.py`/
+      `analysis.py` and the accepted A9B core untouched; no
+      `app/api/`/`app/main.py` change was needed.
+- [x] Zero diff under every frozen legacy path, the accepted A9B core,
+      `pyproject.toml`, `research/`, `alembic/`, `apps/web/`, and
+      `.github/` — verified via `git diff --stat` against the D123
+      head.
+- [x] Focused tests: `pytest -q tests/multi_strategy/test_news_provider.py
+      tests/multi_strategy/test_news.py tests/multi_strategy/
+      test_analysis_v3.py tests/api/test_analysis_v3.py` — 105 passed.
+      Full engine `pytest -q` run once.
+- [x] A9C remains `REVIEW_PENDING` — **not** marked accepted. A9 remains
+      `ACTIVE`/NOT COMPLETE. A10 remains `LOCKED`.
+      `LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE` unchanged —
+      not performed in D124.
 
 ## Final acceptance gate (do not check until a genuine external review
 ## and the live smoke above have both been performed)

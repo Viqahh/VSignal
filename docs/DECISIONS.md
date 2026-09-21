@@ -9176,3 +9176,80 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
   `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D124 — A9C external-review single-clock hardening
+
+- **Decision:** external review of the D123 A9C implementation returned
+  P0=0/P1=1/P2=0. The one P1 finding: the v3 HTTP orchestration
+  intentionally freezes one injected `reference_time` per request, but
+  `AlphaVantageNewsProvider._normalize_item()` constructed
+  `NewsEvent.fetched_at` with an independent wall-clock call
+  (`datetime.now(tz=UTC)`) — making normalized NEWS evidence
+  non-deterministic under an injected clock and violating A9C's
+  single-request-clock discipline. This is load-bearing because
+  `fetched_at` is authoritative metadata reachable through
+  `NewsEvaluation` → `NewsEvidence` → `StrategyAnalysisV3` →
+  `DecisionSupportAnalysisV3`. See `docs/A9C_NEWS_RISK_ANALYSIS_V3.md`
+  §28 for the full closure record and
+  `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md` for the closed checklist
+  section.
+- **Starting state:** clean working tree, HEAD exactly
+  `a7b1a3fead42059405d708f4a943f9a6b29982ea` (D123 — A9C
+  `REVIEW_PENDING`) before any edit. CI run `35598924261` confirmed
+  green on both `engine` and `web` for that exact head before editing.
+- **Fix:** `services/engine/app/multi_strategy/news_provider.py`'s
+  `fetch_news()` now passes its own `reference_time` parameter through
+  to `_normalize_item()`, which uses it directly as `fetched_at` for
+  every normalized event from that fetch — no independent clock call
+  remains anywhere in the module. The provider's request time window
+  (`time_from`/`time_to`) was already based on the same `reference_time`
+  and is unchanged. `compute_event_id()`'s material and every
+  duplicate-identity/selection rule are unchanged — `fetched_at` was
+  already, and remains, excluded from event identity.
+- **Test evidence:** `services/engine/tests/multi_strategy/
+  test_news_provider.py` gained `test_fetched_at_equals_injected_
+  reference_time` (fetched_at equals the injected reference_time
+  exactly), `test_repeated_fetch_with_same_response_is_fully_
+  deterministic` (two independent fetches of the same response with the
+  same reference_time produce byte-identical `NewsEvent.model_dump()`
+  payloads), a hardened `test_duplicate_event_ids_resolve_
+  deterministically` (compares the full selected event's `model_dump()`
+  between forward/reverse provider order, not just its `source`), and
+  `test_news_provider_module_has_no_wall_clock_call` (a narrow
+  source-level guard). Focused suite (`test_news_provider.py`/
+  `test_news.py`/`test_analysis_v3.py`/`tests/api/test_analysis_v3.py`)
+  — 105 passed. `ruff check` on both changed files — all checks passed.
+  Full engine `pytest -q` run once — see this task's final report for
+  the exact count/result.
+- **Mechanical validation:** zero diff under
+  `services/engine/app/multi_strategy/news.py`/`settings.py`/`risk.py`/
+  `analysis.py`, the accepted A9B core
+  (`__init__.py`/`domain.py`/`models.py`/`errors.py`/`strategies.py`/
+  `router.py`), `services/engine/app/api/` (no change), every frozen
+  legacy path, `services/engine/app/main.py`/`config.py`/`__init__.py`,
+  `services/engine/pyproject.toml`, `services/engine/research/`,
+  `services/engine/alembic/`, `apps/web/`, and `.github/`. The only
+  executable/test diff is
+  `services/engine/app/multi_strategy/news_provider.py` and
+  `services/engine/tests/multi_strategy/test_news_provider.py`.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Network:** Binance live calls = 0. Alpha Vantage live calls = 0.
+  Gemini calls = 0. The controlled live Alpha Vantage smoke was not
+  performed in this task.
+- **Documents:** created
+  `prompts/OPTION_A_A9C_EXTERNAL_REVIEW_HARDENING_PROMPT.md` (this
+  task's own prompt, saved verbatim); updated
+  `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` (§28) and
+  `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md` (D124 section); appended
+  this D124 entry to `docs/DECISIONS.md`. D109–D123 and all accepted
+  A0–A9B history are not rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9 = `ACTIVE` / NOT
+  COMPLETE. A9A = `DONE / ACCEPTED`. A9B = `DONE / ACCEPTED`. A9C =
+  `REVIEW_PENDING`** (not accepted by this task). **A10–A14 = `LOCKED /
+  FUTURE`.** `LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`
+  unchanged. Research status unchanged: R2C = `LOCKED / DO NOT RUN`;
+  Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21

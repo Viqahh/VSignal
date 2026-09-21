@@ -152,7 +152,7 @@ class AlphaVantageNewsProvider:
 
         events_by_id: dict[str, NewsEvent] = {}
         for item in feed:
-            event = _normalize_item(item, canonical_symbol)
+            event = _normalize_item(item, canonical_symbol, reference_time)
             if event is None:
                 continue
             existing = events_by_id.get(event.event_id)
@@ -182,11 +182,14 @@ def _parse_time_published(raw: str) -> datetime | None:
     return parsed.replace(tzinfo=UTC)
 
 
-def _normalize_item(item: object, symbol: str) -> NewsEvent | None:
+def _normalize_item(item: object, symbol: str, fetched_at: datetime) -> NewsEvent | None:
     """Normalize one Alpha Vantage feed item using only its authoritative
     source fields (`title`/`url`/`source`/`time_published`). Never consumes
     sentiment fields. Returns `None` for any malformed item -- provider
-    array order and position never become authoritative."""
+    array order and position never become authoritative. `fetched_at` is
+    the caller's own authoritative `reference_time` -- never an
+    independent wall-clock call -- so every normalized event from one
+    fetch is fully deterministic under an injected clock."""
     if not isinstance(item, dict):
         return None
     title = item.get("title")
@@ -216,7 +219,7 @@ def _normalize_item(item: object, symbol: str) -> NewsEvent | None:
             title=title,
             url=url,
             published_at=published_at,
-            fetched_at=datetime.now(tz=UTC),
+            fetched_at=fetched_at,
         )
     except ValidationError:
         return None

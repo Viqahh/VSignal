@@ -72,7 +72,8 @@ documentation hardening, accepted D122)** — the new sibling package
 v0.1, the deterministic `AUTO` router with select-once/no-fallback
 semantics mechanically proven, and mechanical policy immutability —
 final external review PASS, P0=0/P1=0/P2=0. **A9C (NEWS + Risk/Analysis
-v3 Integration) is implemented (D123) and `REVIEW_PENDING`** — the
+v3 Integration) is implemented (D123, hardened D124) and
+`REVIEW_PENDING`** — the
 provider-neutral NEWS domain and deterministic Alpha Vantage
 `NEWS_SENTIMENT` adapter, the pure post-publication `news_reaction_return`
 evaluator (`NEWS` always scoreless), `AUTO` reuse with select-once/
@@ -1107,7 +1108,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
 - **A9 (Multi-Strategy Engine + Deterministic Auto Router) — ACTIVE / NOT
   COMPLETE (A9A = DONE / ACCEPTED, D119; A9B = DONE / ACCEPTED, D122;
-  A9C = REVIEW_PENDING, D123).** Unlocked by A8's
+  A9C = REVIEW_PENDING, D123, hardened D124).** Unlocked by A8's
   full acceptance (D116). Owns future implementation of `TREND_FOLLOWING`/`MEAN_REVERSION`/
   `BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`/`AUTO`. **A9A (D117)** froze the
   technical design needed to implement A9 safely, documentation/
@@ -1180,7 +1181,11 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `analysis_v3_service.py`) — 157 new tests passing (124 package + 33
   API), the accepted A9B (154 tests) and A8/v2 (187 tests) regressions
   unaffected, full engine suite 2406 passed/151 skipped, zero diff under
-  every frozen legacy path and the accepted A9B core. **A9C is
+  every frozen legacy path and the accepted A9B core. **D124 hardened**
+  one external-review finding (P1: `AlphaVantageNewsProvider` used an
+  independent wall-clock call for `NewsEvent.fetched_at` instead of the
+  injected `reference_time`, violating single-request-clock discipline
+  — fixed with zero strategy/event-identity semantic change). **A9C is
   `REVIEW_PENDING`, not yet accepted — the required controlled live
   Alpha Vantage smoke remains pending the acceptance gate**
   (`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`); A9 remains

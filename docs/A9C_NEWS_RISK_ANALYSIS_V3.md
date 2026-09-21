@@ -1,6 +1,6 @@
 # A9C — NEWS + Risk/Analysis v3 Integration — Implementation
 
-Status: **REVIEW_PENDING (D123).** Implements exactly A9C of the accepted
+Status: **REVIEW_PENDING (D123, hardened D124).** Implements exactly A9C of the accepted
 A9A technical design
 (`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`), on top of the accepted
 A9B implementation (`docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`,
@@ -378,3 +378,47 @@ and `.github/`. The only accepted existing-file change is
 narrow docstring update). New executable scope is confined to five new
 `app/multi_strategy/` files, two new `app/api/` files, and the
 corresponding new test files.
+
+## 28. D124 external-review hardening (single-clock determinism)
+
+External review of the D123 implementation returned **P0=0/P1=1/P2=0**.
+The one P1 finding: `AlphaVantageNewsProvider._normalize_item()`
+constructed `NewsEvent.fetched_at` with an independent wall-clock call
+(`datetime.now(tz=UTC)`), even though the v3 HTTP orchestration
+intentionally freezes one injected `reference_time` for the whole
+request. Since `fetched_at` is authoritative returned metadata reachable
+through `NewsEvaluation` → `NewsEvidence` → `StrategyAnalysisV3` →
+`DecisionSupportAnalysisV3`, two executions with the same injected
+`reference_time`, the same Alpha Vantage response, and the same market
+data could differ merely because the host wall clock advanced — a
+single-request-clock discipline violation.
+
+**Fix:** `fetch_news()` now passes its own `reference_time` parameter
+through to `_normalize_item()`, which uses it directly as `fetched_at`
+for every normalized event from that fetch — no second clock call
+anywhere in `app/multi_strategy/news_provider.py`. The provider's
+request time window (`time_from`/`time_to`) was already based on the
+same `reference_time` and is unchanged. `compute_event_id()`'s material
+(`symbol`/`url`/`published_at`) and every duplicate-identity/selection
+rule are unchanged — `fetched_at` was already, and remains, excluded
+from event identity.
+
+**Closure evidence** (`tests/multi_strategy/test_news_provider.py`):
+`test_fetched_at_equals_injected_reference_time` proves a normalized
+event's `fetched_at` equals the injected `reference_time` exactly;
+`test_repeated_fetch_with_same_response_is_fully_deterministic` proves
+two independent fetches of the same response with the same
+`reference_time` produce byte-identical `NewsEvent.model_dump()`
+payloads, not merely the same `event_id`;
+`test_duplicate_event_ids_resolve_deterministically` was hardened to
+compare the full `model_dump()` of the selected event (not just its
+`source`) between forward- and reverse-order duplicate provider input;
+`test_news_provider_module_has_no_wall_clock_call` is a narrow
+source-level guard against a future regression reintroducing an
+independent `datetime.now()` call, backed by the behavioral proofs
+above. No A9C strategy policy, event-identity contract, NEWS-direction
+threshold, `AUTO` routing, `risk-v0.3`, `analysis-v0.3`, API v3, or v2
+behavior changed. A9C remains `REVIEW_PENDING`, not accepted; the
+required controlled live Alpha Vantage smoke remains pending the
+acceptance gate (`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`,
+not performed in D124 either).

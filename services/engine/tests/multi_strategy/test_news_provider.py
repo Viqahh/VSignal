@@ -4,12 +4,14 @@ and malformed-item resilience. No live Alpha Vantage -- every test uses
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
 
+from app.multi_strategy import news_provider as news_provider_module
 from app.multi_strategy.news import (
     NEWS_PROVIDER_INVALID_RESPONSE,
     NEWS_PROVIDER_RATE_LIMITED,
@@ -204,6 +206,58 @@ def test_duplicate_event_ids_resolve_deterministically():
     assert len(events_forward) == 1
     assert events_forward[0].source == "A"  # stable lexical tuple (source, title, url) wins
     assert events_forward[0].source == events_backward[0].source
+    # The FULL selected event payload -- not merely the winning source --
+    # must be identical regardless of provider array order, including
+    # fetched_at (now the injected reference_time, never a wall clock).
+    assert events_forward[0].model_dump() == events_backward[0].model_dump()
+
+
+def test_fetched_at_equals_injected_reference_time():
+    """D124: `NewsEvent.fetched_at` must equal the caller's own
+    `reference_time` -- the provider must never call an independent wall
+    clock."""
+    feed = [
+        {
+            "title": "t",
+            "url": "https://example.com/a",
+            "source": "Reuters",
+            "time_published": "20240601T093000",
+        }
+    ]
+    provider = _provider(lambda request: _feed_response(feed))
+    events = provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert len(events) == 1
+    assert events[0].fetched_at == REFERENCE_TIME
+
+
+def test_repeated_fetch_with_same_response_is_fully_deterministic():
+    """Two independent fetches of the same provider response with the
+    same injected `reference_time` must produce the exact same complete
+    normalized `NewsEvent` payload -- not merely the same `event_id`."""
+    feed = [
+        {
+            "title": "Bitcoin rallies",
+            "url": "https://example.com/a",
+            "source": "Reuters",
+            "time_published": "20240601T100000",
+        }
+    ]
+    provider1 = _provider(lambda request: _feed_response(feed))
+    events1 = provider1.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+
+    provider2 = _provider(lambda request: _feed_response(feed))
+    events2 = provider2.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+
+    assert len(events1) == len(events2) == 1
+    assert events1[0].model_dump() == events2[0].model_dump()
+
+
+def test_news_provider_module_has_no_wall_clock_call():
+    """Behavioral proof above already shows determinism; this narrow
+    source-level assertion additionally guards against a future
+    regression reintroducing an independent `datetime.now()` call."""
+    source = inspect.getsource(news_provider_module)
+    assert "datetime.now(" not in source
 
 
 def test_no_raw_provider_message_or_api_key_leaked():
