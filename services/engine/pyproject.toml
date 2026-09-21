@@ -44,6 +44,7 @@ packages = [
     "app.risk",
     "app.scanner",
     "app.signals",
+    "app.trading_modes",
 ]
 
 [tool.pytest.ini_options]

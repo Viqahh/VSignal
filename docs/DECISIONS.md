@@ -7672,3 +7672,114 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
   `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D112 — A8B Expanded-Timeframe Foundation implementation
+
+- **Decision:** implement exactly A8B of the accepted A8A technical
+  design (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`) — the
+  new sibling package `services/engine/app/trading_modes/`, the expanded
+  seven-timeframe canonical domain, `TradingStyle`, v2 Binance history
+  acquisition orchestration, the dynamic history-window requirement, and
+  `features-v0.2` with mandatory v0.1 parity evidence on `M15`/`H1`/`H4`.
+  A8C (`trend-baseline-v0.2`, `risk-v0.2`, `decision-support-analysis-
+  v0.2`, `GET /api/v2/analysis/{symbol}`) is explicitly not implemented.
+  See `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md` for the full
+  implementation record and `reviews/OPTION_A_A8B_REVIEW_CHECKLIST.md`
+  for the review checklist.
+- **Starting state:** clean working tree, HEAD exactly
+  `5ce35bdba14c9de3a478e345520590e91c39c6af` (D111 — A8A `DONE /
+  ACCEPTED`, A8B `UNLOCKED / NEXT`) before any edit.
+- **Package architecture:** a new, flat, additive sibling package
+  (`__init__.py`/`domain.py`/`acquisition.py`/`features.py`) living
+  entirely outside the historical research guard's
+  `_FROZEN_LEGACY_PRODUCTION_PATHS`; no accepted v0.1 module was
+  mutated; no nested subpackage was needed.
+- **Timeframe/TradingStyle domain:** fresh v2 constants
+  (`TIMEFRAME_TO_BINANCE_V2`/`TIMEFRAME_SECONDS_V2`) for `M1`(1m/60s),
+  `M5`(5m/300s), `M15`(15m/900s), `M30`(30m/1800s), `H1`(1h/3600s),
+  `H4`(4h/14400s), `D1`(1d/86400s), with `validate_timeframe_v2`/
+  `binance_interval_v2`/`interval_ms_v2` helpers mirroring the accepted
+  v1 pattern; symbols reused unchanged from `app.market_data.symbols`.
+  `TradingStyle` is a `StrEnum` with exactly `SCALPING`/`DAY_TRADE`/
+  `SWING`/`POSITION`; all 28 combinations independently valid, no
+  compatibility matrix, no timeframe-derived style; the holding-horizon
+  contract remains A8C.
+- **Dynamic history contract:** `required_closed_history_bars(timeframe)
+  = max(140, bars_per_24h_v2(timeframe) + 1)` with
+  `ANALYSIS_HISTORY_FLOOR_BARS_V2 = 140` and `HISTORY_MARGIN_BARS_V2 =
+  5`; exact targets M1=1441, M5=289, M15=140, M30=140, H1=140, H4=140,
+  D1=140 — all mechanically tested.
+- **V2 acquisition:** `TradingModeMarketDataService.get_analysis_history()`
+  reuses unmodified `BinanceSpotProvider`/`parse_kline_row`/
+  `validate_candle`/`validate_sequence`/`filter_closed`/`Candle`; never
+  uses or mutates `app.market_data.service.MarketDataService` (frozen to
+  M15/H1/H4); no second provider, retries, caching, or concurrency;
+  `reference_time` is an explicit caller input; M1's ~1446-bar window is
+  proven to span more than one provider page via the existing
+  pagination; forming candles filtered and provider gaps rejected as
+  errors — never padded, synthesized, or repaired.
+- **`features-v0.2`:** `calculate_features_v2()` is the single
+  calculation path for all seven v2 timeframes (no delegation to
+  `app.features.calculate_features()` for any timeframe); reuses
+  `FeatureRow`/`READINESS_FIELDS` and every indicator primitive from
+  `app.features.indicators` unmodified; `FEATURE_VERSION_V2 =
+  "features-v0.2"` is the only version-identity difference from v0.1; no
+  feature added/removed/retuned, no ML/AI, no lookahead (verified by a
+  prefix-causality test on M30); the accepted feature-input discipline
+  is preserved exactly.
+- **Readiness:** first-ready index mechanically tested and matches the
+  A8A design exactly — M1=1440, M5=288, M15=99, M30=99, H1=99, H4=99,
+  D1=99; the last row is ready at exactly
+  `required_closed_history_bars(timeframe)` candles for every timeframe,
+  with `return_24h_equivalent` explicitly asserted non-`None`.
+- **V0.1 parity (mandatory gate):** for equivalent synthetic candle
+  sequences on M15/H1/H4, `calculate_features()` and
+  `calculate_features_v2()` outputs are exactly identical field-for-field
+  (`model_dump()` equality, no approximation) except `feature_version` —
+  all three timeframes pass exactly.
+- **Packaging:** `services/engine/pyproject.toml`'s existing
+  `[tool.setuptools] packages` list gained exactly one entry,
+  `"app.trading_modes"` — no dependency change, no reorganization, no
+  unrelated package "fixed." An offline regression proves both the
+  registration and that `import app.trading_modes` succeeds in a
+  subprocess run outside the repository with `PYTHONPATH` stripped.
+- **Test evidence:** new tests live only under
+  `services/engine/tests/trading_modes/`; no accepted test under
+  `tests/features/`/`tests/market_data/` was modified;
+  `pytest -q tests/trading_modes` — 78 passed;
+  `pytest -q tests/features tests/market_data` — 205 passed (accepted
+  regressions unaffected); `ruff check app/trading_modes
+  tests/trading_modes` — all checks passed; full engine `pytest -q` run
+  once — see this task's final report for the exact count/result.
+- **Mechanical validation:** zero diff under
+  `services/engine/app/market_data/`, `services/engine/app/features/`,
+  `services/engine/app/signals/`, `services/engine/app/risk/`,
+  `services/engine/app/backtest/`, `services/engine/app/persistence/`,
+  `services/engine/app/config.py`, `services/engine/app/__init__.py`,
+  `services/engine/app/api/__init__.py`,
+  `services/engine/app/api/market_data.py`, `services/engine/alembic/`,
+  `services/engine/research/`, `apps/web/`, and `.github/`; the only
+  permitted config change is the narrow `pyproject.toml` package-list
+  addition.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed.
+  No historical guard baseline SHA moved.
+- **Network:** Binance calls during implementation = 0 (deterministic
+  fake providers only). Gemini calls = 0.
+- **Documents:** created
+  `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`,
+  `reviews/OPTION_A_A8B_REVIEW_CHECKLIST.md`, and
+  `prompts/OPTION_A_A8B_IMPLEMENTATION_PROMPT.md` (this task's own
+  prompt, saved verbatim); appended this D112 entry to
+  `docs/DECISIONS.md`; updated only living status in
+  `CURRENT_PHASE.md` and `docs/ROADMAP.md`. The accepted A8A design
+  document (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`) was
+  not modified. D109/D110/D111 and all accepted A0–A7 history are not
+  rewritten.
+- **Status:** A0–A7 all `DONE / ACCEPTED`. **A8 = `ACTIVE`. A8A = `DONE
+  / ACCEPTED`. A8B = `REVIEW_PENDING`** (not accepted by this task).
+  **A8C = `LOCKED`. A9–A14 = `LOCKED / FUTURE`.** No A8C runtime
+  implementation was started.
+- **Date:** 2026-09-21
