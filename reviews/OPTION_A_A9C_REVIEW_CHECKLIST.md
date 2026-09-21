@@ -1,12 +1,14 @@
 # Option A / A9C Review Checklist — NEWS + Risk/Analysis v3 Integration Implementation
 
 Starting reviewed HEAD: `d44c8e9a4af07bf5f1954b4a79b9748d60313126` (A9B
-externally accepted, D122). **Status: REVIEW_PENDING (D123, hardened
-D124).** This implementation is **not yet accepted**, and the required
-controlled live Alpha Vantage smoke is **pending the acceptance gate**
-(`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`). External review
-boxes below are left unchecked where they require a reviewer, not the
-author, to confirm.
+externally accepted, D122). **Status: REVIEW_PENDING (D123
+implementation, D124 hardening, D125 live provider smoke PASSED).**
+Final implementation review result: **PASS, P0=0/P1=0/P2=0**. The
+required controlled live Alpha Vantage smoke was performed in D125 and
+**passed** (`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`). A9C is still **not yet
+accepted** — the final acceptance closeout is a separate future
+decision. External review boxes below are left unchecked where they
+require a reviewer, not the author, to confirm.
 
 ## Scope discipline
 - [x] Only `services/engine/app/multi_strategy/news.py`,
@@ -318,11 +320,32 @@ author, to confirm.
       `DONE` anywhere. A10 is **not** unlocked anywhere.
 
 ## Live Alpha Vantage smoke
-- [ ] *(acceptance gate — not performed in D123)* One controlled real
-      Alpha Vantage `NEWS_SENTIMENT` request against a live API key,
-      with evidence recorded in a future decision, is required before
-      A9C's final concrete-provider acceptance.
-      `LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`.
+- [x] *(acceptance gate — performed in D125, **PASSED**)* One controlled
+      real Alpha Vantage `NEWS_SENTIMENT` request against a live API key
+      was executed exactly once on `2026-09-21T15:57:19.969686+00:00`
+      for `BTCUSDT` against the official
+      `https://www.alphavantage.co/query` endpoint:
+      `result.status == AVAILABLE`, `event_count = 12`, selected fresh
+      event `066d9890a4dd664d0344d3dd098246e86427dabefa9695173fcece9645739df2`
+      (`published_at 2026-09-21T15:08:17+00:00`, source `Cointelegraph`).
+      Every normalized event satisfied `symbol == BTCUSDT`, `provider ==
+      ALPHA_VANTAGE_NEWS_SENTIMENT`, a valid deterministic `event_id`,
+      non-empty `source`/`title`, and `fetched_at` exactly equal to the
+      single smoke `reference_time` — a live validation of the D124
+      single-clock fix. No retry; API key never printed or stored; raw
+      payload not retained; Binance live = 0; Gemini = 0; Alpha Vantage
+      live = 1. `LIVE_ALPHA_VANTAGE_SMOKE = PASSED`. See
+      `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` §29 for the full sanitized
+      evidence record.
+
+## Acceptance-gate status summary (as of D125)
+- [x] D123 implementation complete.
+- [x] D124 hardening complete (sole P1 finding closed).
+- [x] Final implementation review result recorded: **PASS**,
+      **P0=0 / P1=0 / P2=0**.
+- [x] D125 controlled live provider smoke: **PASS**.
+- [ ] *(future closeout)* A9C final acceptance — still outstanding; A9C
+      remains `REVIEW_PENDING` and A9 remains `ACTIVE`/not complete.
 
 ## D124 external-review hardening (single-clock determinism)
 

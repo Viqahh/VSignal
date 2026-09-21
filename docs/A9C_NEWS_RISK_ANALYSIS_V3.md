@@ -1,15 +1,16 @@
 # A9C — NEWS + Risk/Analysis v3 Integration — Implementation
 
-Status: **REVIEW_PENDING (D123, hardened D124).** Implements exactly A9C of the accepted
+Status: **REVIEW_PENDING (D123, hardened D124, live provider smoke PASSED
+D125).** Implements exactly A9C of the accepted
 A9A technical design
 (`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`), on top of the accepted
 A9B implementation (`docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`,
 `DONE / ACCEPTED`, D122). A9C is **not yet accepted** — this document
 records the implementation for external review; acceptance is a separate
-future decision, and the accepted A9A contract requires one controlled
-real Alpha Vantage `NEWS_SENTIMENT` smoke **before** that acceptance
-(`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE` — not performed in
-this task).
+future decision. The accepted A9A contract's controlled real Alpha
+Vantage `NEWS_SENTIMENT` smoke was performed in D125 and **PASSED**
+(`LIVE_ALPHA_VANTAGE_SMOKE = PASSED` — see §29); final A9C acceptance
+remains a separate future closeout.
 
 Starting HEAD: `d44c8e9a4af07bf5f1954b4a79b9748d60313126` (A9B `DONE /
 ACCEPTED`, A9C `UNLOCKED / NEXT` — D122), CI run `35589885939` green on
@@ -336,14 +337,16 @@ unmodified. The full engine `pytest -q` suite was run once after the
 focused suites passed. `ruff check` on every new file passes with zero
 findings.
 
-## 24. Live Alpha Vantage smoke — pending
+## 24. Live Alpha Vantage smoke — performed in D125 (PASSED)
 
-`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`. The accepted A9A
-contract requires one controlled real Alpha Vantage `NEWS_SENTIMENT`
-smoke before A9C's final concrete-provider acceptance — that smoke was
-deliberately **not** performed in this implementation task (D123). A9C
-is not accepted until that smoke is run and its evidence is recorded in
-a future decision.
+The accepted A9A contract requires one controlled real Alpha Vantage
+`NEWS_SENTIMENT` smoke before A9C's final concrete-provider acceptance.
+That smoke was deliberately **not** performed in the D123 implementation
+task or the D124 hardening task; it was performed as its own separately
+authorized task in **D125 and PASSED** —
+`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`, see §29 for the sanitized evidence.
+A9C nevertheless remains `REVIEW_PENDING`: passing the provider smoke
+satisfies the concrete-provider gate, not the final acceptance closeout.
 
 ## 25. A10 non-scope
 
@@ -419,6 +422,52 @@ independent `datetime.now()` call, backed by the behavioral proofs
 above. No A9C strategy policy, event-identity contract, NEWS-direction
 threshold, `AUTO` routing, `risk-v0.3`, `analysis-v0.3`, API v3, or v2
 behavior changed. A9C remains `REVIEW_PENDING`, not accepted; the
-required controlled live Alpha Vantage smoke remains pending the
-acceptance gate (`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`,
-not performed in D124 either).
+required controlled live Alpha Vantage smoke was not performed in D124
+either — it was performed separately in D125 (see §29).
+
+## 29. D125 controlled live Alpha Vantage provider smoke (PASSED)
+
+The accepted A9A concrete-provider acceptance gate — one controlled real
+Alpha Vantage `NEWS_SENTIMENT` request — was executed as its own
+separately authorized task and **passed**. Sanitized evidence:
+
+| Field | Value |
+| --- | --- |
+| Date/time (UTC) | `2026-09-21T15:57:19.969686+00:00` (the single smoke `reference_time`) |
+| Symbol | `BTCUSDT` |
+| Endpoint | the official Alpha Vantage query endpoint (`https://www.alphavantage.co/query`), verified as an exact match before the request |
+| Function | `NEWS_SENTIMENT` |
+| Live requests | exactly **1** (`NewsService.fetch()` called once) |
+| `result.status` | `AVAILABLE` |
+| `event_count` | `12` |
+| Selected fresh `event_id` | `066d9890a4dd664d0344d3dd098246e86427dabefa9695173fcece9645739df2` |
+| Selected fresh `published_at` | `2026-09-21T15:08:17+00:00` |
+| Selected fresh `source` | `Cointelegraph` |
+
+Every one of the 12 normalized live events satisfied the accepted
+contract: `symbol == BTCUSDT`, `provider ==
+ALPHA_VANTAGE_NEWS_SENTIMENT`, a valid deterministic `event_id`, a
+non-empty `source`, a non-empty `title`, and **`fetched_at` exactly equal
+to the single smoke `reference_time`**. That last assertion is a direct
+live validation of the D124 single-clock fix (§28): before D124, twelve
+events normalized in one response would each have carried a slightly
+different `datetime.now()` value; they are now all identical to the one
+injected request clock.
+
+The run used only the existing application classes
+(`NewsSettings` → `AlphaVantageNewsProvider` → `NewsService`), and the
+provider's `httpx` client was closed in a `finally` block. No retry was
+performed. No BUY/SELL NEWS signal was required or asserted — this smoke
+validates the concrete provider integration, not market conditions or
+strategy profitability.
+
+Deliberately **not** logged or retained anywhere: the API key, the raw
+provider payload, any request URL containing the `apikey` parameter, and
+any environment dump. The key was read only through `NewsSettings` and
+passed directly to the provider constructor; the safety gate confirmed
+only `bool(api_key)` and the exact base-URL match before the request.
+Binance live calls = 0. Gemini calls = 0. Alpha Vantage live calls = 1.
+
+`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`. A9C remains `REVIEW_PENDING` — the
+final acceptance closeout is a separate future decision, and A9 remains
+`ACTIVE`/not complete.

@@ -9253,3 +9253,86 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D125 — A9C controlled live Alpha Vantage provider smoke
+
+- **Decision:** execute the accepted A9A concrete-provider acceptance
+  gate — **exactly one** controlled real Alpha Vantage `NEWS_SENTIMENT`
+  request — as its own separately authorized task, and record its
+  sanitized evidence. The smoke **PASSED**. This task is **not** A9C
+  final acceptance and does **not** start A10; it is evidence/docs only
+  after the single live call. See
+  `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` §29 for the full evidence record
+  and `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md` for the closed
+  live-smoke box.
+- **Starting state:** clean working tree, HEAD exactly
+  `69d35466575ec6f7ac169f4bb7fd233ccf06a404` (D124 — A9C
+  `REVIEW_PENDING`, single-clock hardened) before anything. CI run
+  `35616914091` confirmed green on both `engine` and `web` for that
+  exact head before the live call.
+- **Acceptance state entering D125:** D123 implemented A9C; D124 closed
+  the sole implementation-review finding; final implementation review
+  result **PASS, P0=0/P1=0/P2=0**; the only remaining concrete-provider
+  gate was this live smoke.
+- **API-key safety gate:** `NewsSettings` was loaded from
+  `services/engine/`; the gate confirmed only `bool(alpha_vantage_api_key)`
+  and that `alpha_vantage_base_url` exactly equals the official
+  `https://www.alphavantage.co/query` endpoint, then proceeded. (An
+  earlier attempt at this task on the same head was **blocked** at this
+  gate with `BLOCKED_NO_API_KEY` — no HTTP request was made then, and
+  the one-request budget was left unspent.) The API key was never
+  printed, logged, or stored; no `NewsSettings` repr, environment dump,
+  or `apikey`-bearing request URL was emitted anywhere.
+- **Live smoke evidence (sanitized):** `reference_time =
+  2026-09-21T15:57:19.969686+00:00` (one clock value, used for the whole
+  call); `symbol = BTCUSDT`; official Alpha Vantage query endpoint;
+  `function = NEWS_SENTIMENT`; **exactly one** `NewsService.fetch()`
+  call; `result.status = AVAILABLE`; `event_count = 12`; selected fresh
+  event `066d9890a4dd664d0344d3dd098246e86427dabefa9695173fcece9645739df2`
+  (`published_at = 2026-09-21T15:08:17+00:00`, `source = Cointelegraph`).
+  Every one of the 12 normalized live events satisfied `symbol ==
+  BTCUSDT`, `provider == ALPHA_VANTAGE_NEWS_SENTIMENT`, a valid
+  deterministic `event_id`, a non-empty `source`, a non-empty `title`,
+  and **`fetched_at` exactly equal to the single smoke
+  `reference_time`** — a direct live validation of the D124 single-clock
+  fix, since twelve events normalized from one response would otherwise
+  each carry a distinct `datetime.now()` value.
+- **Discipline observed:** only the existing application classes were
+  used (`NewsSettings` → `AlphaVantageNewsProvider` → `NewsService`),
+  with the provider's `httpx` client closed in a `finally` block. No
+  retry. No second `service.fetch()`. No separate
+  `provider.fetch_news()`. No `curl`. No v3 HTTP endpoint call. No
+  Binance, `ReferenceQuote`, or Gemini call. The raw provider payload
+  was not printed or retained.
+- **Mechanical validation:** zero executable/test/config diff under
+  `services/engine/app/`, `services/engine/tests/`,
+  `services/engine/pyproject.toml`, `services/engine/research/`,
+  `services/engine/alembic/`, `apps/web/`, and `.github/` — D125 after a
+  successful smoke is evidence/docs only. No pytest rerun and no local
+  CI rerun: D124's green CI (`35616914091`) remains the executable
+  regression evidence.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Network:** Alpha Vantage live calls = **1** (exactly the authorized
+  budget). Binance live calls = 0. Gemini calls = 0. No other external
+  provider call.
+- **Documents:** created
+  `prompts/OPTION_A_A9C_LIVE_PROVIDER_SMOKE_PROMPT.md` (this task's own
+  prompt, saved verbatim); updated
+  `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` (§24 and the new §29 evidence
+  section) and `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md` (live-smoke
+  box closed, final acceptance boxes deliberately left unchecked);
+  appended this D125 entry to `docs/DECISIONS.md`; updated only living
+  status in `CURRENT_PHASE.md` and `docs/ROADMAP.md`. D109–D124 and all
+  accepted A0–A9B history are not rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9 = `ACTIVE` / NOT
+  COMPLETE. A9A = `DONE / ACCEPTED`. A9B = `DONE / ACCEPTED`. A9C =
+  `REVIEW_PENDING`** (**not** accepted by this task — passing the
+  provider smoke satisfies the concrete-provider gate, not the final
+  acceptance closeout). **A10–A14 = `LOCKED / FUTURE`.**
+  **`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`.** Research status unchanged:
+  R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025
+  MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
+  `UNTOUCHED`.
+- **Date:** 2026-09-21

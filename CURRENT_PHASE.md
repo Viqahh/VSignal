@@ -80,12 +80,14 @@ evaluator (`NEWS` always scoreless), `AUTO` reuse with select-once/
 no-double-fetch, `risk-v0.3` (TREND_FOLLOWING parity against `risk-v0.2`
 mechanically proven), `decision-support-analysis-v0.3` (no
 `technical_analysis` field), and the new `GET /api/v3/analysis/{symbol}`
-boundary — not yet externally reviewed or accepted, and the required
-controlled live Alpha Vantage smoke remains pending the acceptance gate
-(`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`); A9 remains
-`ACTIVE`, not `DONE`, until A9C is accepted. **A10–A14 remain LOCKED /
+boundary — not yet accepted. **D125 performed the required controlled
+live Alpha Vantage `NEWS_SENTIMENT` smoke (exactly one real request,
+`AVAILABLE`, 12 events, every `fetched_at` equal to the single injected
+`reference_time`) and it PASSED** —
+`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`; A9 remains `ACTIVE`, not `DONE`,
+until A9C's final acceptance closeout. **A10–A14 remain LOCKED /
 FUTURE.** See
-D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122/D123,
+D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122/D123/D124/D125,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`,
@@ -1185,13 +1187,17 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   one external-review finding (P1: `AlphaVantageNewsProvider` used an
   independent wall-clock call for `NewsEvent.fetched_at` instead of the
   injected `reference_time`, violating single-request-clock discipline
-  — fixed with zero strategy/event-identity semantic change). **A9C is
-  `REVIEW_PENDING`, not yet accepted — the required controlled live
-  Alpha Vantage smoke remains pending the acceptance gate**
-  (`LIVE_ALPHA_VANTAGE_SMOKE = PENDING_ACCEPTANCE_GATE`); A9 remains
-  `ACTIVE`, not `DONE`, until A9C is externally reviewed, the live
-  smoke is performed, and A9C is accepted. See `docs/DECISIONS.md`
-  D117/D118/D119/D120/D121/D122/D123,
+  — fixed with zero strategy/event-identity semantic change). **D125
+  performed the required controlled live Alpha Vantage `NEWS_SENTIMENT`
+  smoke — exactly one real request for `BTCUSDT` against the official
+  endpoint, `status = AVAILABLE`, 12 normalized events, every event's
+  `fetched_at` equal to the single injected `reference_time` (a live
+  validation of the D124 fix) — and it PASSED**
+  (`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`; evidence/docs only, zero
+  executable/test/config diff). **A9C is still `REVIEW_PENDING`, not
+  yet accepted**; A9 remains `ACTIVE`, not `DONE`, until A9C's final
+  acceptance closeout. See `docs/DECISIONS.md`
+  D117/D118/D119/D120/D121/D122/D123/D124/D125,
   `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`,
   `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`, and
   `docs/A9C_NEWS_RISK_ANALYSIS_V3.md`. A10 runtime code does not exist
