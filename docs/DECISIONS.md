@@ -8796,3 +8796,76 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
   PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D121 — A9B external-review hardening: README/current-state consistency
+
+- **Decision:** external review of the D120 A9B implementation
+  (`docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`,
+  `reviews/OPTION_A_A9B_REVIEW_CHECKLIST.md`) returned `P0=0`/`P1=0`/
+  `P2=1`. The executable A9B implementation itself passed review with
+  no change required. The sole P2 finding was documentation/current-
+  state drift: `README.md`'s "Source of truth" block still named the
+  A9A technical-design-freeze prompt as the current implementation
+  task and stated A9B was `UNLOCKED / NEXT`/not yet implemented — both
+  false after D120 — while `CURRENT_PHASE.md`/`docs/ROADMAP.md` already
+  correctly stated A9B `REVIEW_PENDING`. This is a small
+  documentation/status-only hardening task: no A9B runtime code
+  changed, no test changed, A9C is not implemented.
+- **Starting state:** clean working tree, HEAD exactly
+  `c8407a83e7c42897096248ee61ca0c2b79369b8d` (D120 — A9B implemented,
+  `REVIEW_PENDING`) before any edit. CI run `35585064533` confirmed
+  green on both `engine` and `web` for that exact head before editing.
+- **Fix:** `README.md`'s "Source of truth" block replaced with a
+  current-state form pointing at
+  `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`,
+  `reviews/OPTION_A_A9B_REVIEW_CHECKLIST.md`, and
+  `prompts/OPTION_A_A9B_IMPLEMENTATION_PROMPT.md`, stating A9B was
+  implemented in D120 and is currently `REVIEW_PENDING` — without
+  claiming A9B accepted or calling A9C next. `README.md`'s "Current
+  phase" A9 sentence updated in place (A9B now "implemented (D120) and
+  `REVIEW_PENDING`" instead of "now `UNLOCKED / NEXT`, not yet
+  implemented"); no other historical phase material in that paragraph
+  was rewritten. `CURRENT_PHASE.md` and `docs/ROADMAP.md` were
+  confirmed already canonical and were not rewritten.
+- **Review evidence recorded:** `reviews/OPTION_A_A9B_REVIEW_CHECKLIST.md`
+  gained a "D121 external-review hardening" section recording the
+  D120 review result (`P0=0`/`P1=0`/`P2=1`), the sole finding (stale
+  README current-state text), that the executable implementation
+  required no change, and that README is now aligned to the canonical
+  `CURRENT_PHASE.md` state.
+  `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md` gained a short new
+  section (§21) recording the same closure with zero runtime/test
+  semantic change; its status line now reads `REVIEW_PENDING (D120,
+  hardened D121)`.
+- **Mechanical validation:** `git diff --check`, `git diff --name-only`,
+  and `git status --short` confirm zero diff under
+  `services/engine/app/`, `services/engine/tests/`,
+  `services/engine/pyproject.toml`, `services/engine/research/`,
+  `services/engine/alembic/`, `apps/web/`, and `.github/` against the
+  starting SHA. No pytest/ruff rerun — the green D120 CI
+  (`35585064533`) is the executable regression evidence for this
+  docs-only pass.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed.
+- **Network:** Binance calls = 0. Alpha Vantage calls = 0. Gemini calls
+  = 0.
+- **Documents:** created
+  `prompts/OPTION_A_A9B_EXTERNAL_REVIEW_HARDENING_PROMPT.md` (this
+  task's own prompt, saved verbatim); appended this D121 entry to
+  `docs/DECISIONS.md`; updated `README.md`,
+  `reviews/OPTION_A_A9B_REVIEW_CHECKLIST.md`, and
+  `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`. `CURRENT_PHASE.md` and
+  `docs/ROADMAP.md` were not modified (already canonical). D109–D120
+  and all accepted A0–A9A history are not rewritten.
+- **Git:** one docs/status-only hardening commit directly on the D120
+  head (`c8407a83e7c42897096248ee61ca0c2b79369b8d`)
+  (`docs: align A9B review status`), pushed to `origin/main`.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9 = `ACTIVE`. A9A = `DONE
+  / ACCEPTED`. A9B = `REVIEW_PENDING`** (not accepted by this task).
+  **A9C = `LOCKED`. A10–A14 = `LOCKED / FUTURE`.** Research status
+  unchanged: R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT
+  RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
+  `UNTOUCHED`.
+- **Date:** 2026-09-21

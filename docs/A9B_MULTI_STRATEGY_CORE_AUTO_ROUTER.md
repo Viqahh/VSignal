@@ -1,7 +1,7 @@
 # A9B — Multi-Strategy Core + Deterministic AUTO Router — Implementation
 
-Status: **REVIEW_PENDING (D120).** Implements exactly A9B of the accepted
-A9A technical design
+Status: **REVIEW_PENDING (D120, hardened D121).** Implements exactly A9B
+of the accepted A9A technical design
 (`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`), on top of the accepted
 A8 foundation (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`,
@@ -317,3 +317,20 @@ The only accepted existing-file change is the one
 `services/engine/pyproject.toml` package-list line. New scope is
 confined to `services/engine/app/multi_strategy/` and
 `services/engine/tests/multi_strategy/` plus this documentation set.
+
+## 21. D121 external-review hardening (documentation consistency only)
+
+External review of this D120 implementation returned `P0=0`/`P1=0`/
+`P2=1`. The executable implementation itself required **no change** —
+every package file, test, and the frozen-path diff proof stood as
+described in §1–20 above. The sole finding was that `README.md`'s
+"Source of truth" block and its "Current phase" A9 sentence still
+described the pre-D120 state (pointing at the A9A design-freeze prompt,
+calling A9B `UNLOCKED / NEXT` and not yet implemented), while
+`CURRENT_PHASE.md`/`docs/ROADMAP.md` already correctly stated A9B
+`REVIEW_PENDING`. D121 aligned `README.md` to that canonical state —
+pointing at this document, the review checklist, and the implementation
+prompt, and stating A9B was implemented in D120 and is
+`REVIEW_PENDING` — with zero runtime, test, packaging, or research
+change. A9B remains `REVIEW_PENDING`, not accepted; A9C remains
+`LOCKED`.

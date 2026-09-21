@@ -265,3 +265,39 @@ confirm.
 - [ ] *(external review)* Final PASS/FAIL determination with P0/P1/P2
       finding counts, to be recorded in a future D121 (or later)
       decision entry before A9B may be marked `DONE / ACCEPTED`.
+
+## D121 external-review hardening (README/current-state consistency)
+
+External review of the D120 implementation returned **P0=0/P1=0/P2=1**.
+The executable A9B implementation itself (package code, tests, router,
+models) required **no change** on this review pass.
+
+- [x] The sole finding was documentation drift: `README.md`'s "Source
+      of truth" block still pointed at the A9A technical-design prompt
+      and stated A9B was `UNLOCKED / NEXT`/not yet implemented — both
+      false after D120. `CURRENT_PHASE.md`/`docs/ROADMAP.md` already
+      correctly stated A9B `REVIEW_PENDING` and were not the source of
+      the drift.
+- [x] `README.md`'s "Source of truth" block now points at
+      `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`,
+      `reviews/OPTION_A_A9B_REVIEW_CHECKLIST.md`, and
+      `prompts/OPTION_A_A9B_IMPLEMENTATION_PROMPT.md`, and states A9B
+      was implemented in D120 and is currently `REVIEW_PENDING` — not
+      accepted, and A9C is not called next.
+- [x] `README.md`'s "Current phase" A9 sentence updated to say A9B is
+      "implemented (D120) and `REVIEW_PENDING`" instead of "now
+      `UNLOCKED / NEXT`, not yet implemented"; no other historical
+      phase material in that paragraph was rewritten.
+- [x] Zero diff under `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/pyproject.toml`, `services/engine/research/`,
+      `services/engine/alembic/`, `apps/web/`, and `.github/` — this was
+      a documentation/status-only pass with no runtime or test
+      semantic change.
+- [x] `CURRENT_PHASE.md` and `docs/ROADMAP.md` were confirmed already
+      canonical/accurate and were not rewritten.
+- [x] A9B remains `REVIEW_PENDING` after D121 — **not** marked
+      accepted. A9C remains `LOCKED` — **not** unlocked.
+
+Accepted head at D121 time (before this hardening commit):
+`c8407a83e7c42897096248ee61ca0c2b79369b8d` (D120 implementation, CI run
+`35585064533` green on both `engine` and `web`).
