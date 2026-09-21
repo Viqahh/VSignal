@@ -1,0 +1,267 @@
+# Option A / A9B Review Checklist — Multi-Strategy Core + AUTO Router Implementation
+
+Starting reviewed HEAD: `242199dea9b7a97088cb1cabc6a7f9741ee66f61` (A9A
+externally accepted, D119). **Status: REVIEW_PENDING (D120).** This
+implementation is **not yet accepted**. External review boxes below are
+left unchecked where they require a reviewer, not the author, to
+confirm.
+
+## Scope discipline
+- [x] Only `services/engine/app/multi_strategy/`,
+      `services/engine/tests/multi_strategy/`, and one narrow
+      `services/engine/pyproject.toml` package-list addition were changed
+      in executable/config scope.
+- [x] No test file under `tests/signals/`, `tests/trading_modes/`, or
+      `tests/api/test_analysis_v2.py` was modified.
+- [x] No CI/workflow file changed.
+- [x] No migration added or modified.
+- [x] No other environment/config file changed; no dependency added or
+      removed; no project version bump.
+- [x] Zero diff under `services/engine/app/trading_modes/`,
+      `services/engine/app/market_data/`, `services/engine/app/features/`,
+      `services/engine/app/signals/`, `services/engine/app/risk/`,
+      `services/engine/app/backtest/`, `services/engine/app/persistence/`,
+      `services/engine/app/reference_quotes/`, `services/engine/app/api/`,
+      `services/engine/app/main.py`, `services/engine/app/config.py`,
+      `services/engine/app/__init__.py`, `services/engine/alembic/`,
+      `services/engine/research/`, `apps/web/`, and `.github/` (verified
+      via `git diff --stat` against the starting HEAD).
+- [x] No live Binance request. No live Alpha Vantage request. No live
+      Gemini request. No research file read or touched; no previously-
+      protected research result consumed.
+- [x] No A9C scope implemented (no Alpha Vantage adapter, no
+      `NEWS_SENTIMENT` HTTP call, no `event_id` generation, no
+      `news_reaction_return`, no `NEWS` strategy evaluator, no
+      `risk-v0.3`, no `decision-support-analysis-v0.3`, no
+      `GET /api/v3/analysis/{symbol}`, no `app/main.py` change).
+
+## Starting state
+- [x] `git status --short` was clean and `git rev-parse HEAD` exactly
+      equaled `242199dea9b7a97088cb1cabc6a7f9741ee66f61` before any edit.
+- [x] CI run `35581326381` confirmed green (`engine`/`web` both
+      `completed`/`success`) for that exact head before editing.
+
+## A0–A9A preserved
+- [x] A0–A8 and A9A status/acceptance text is unchanged in substance
+      (all remain `DONE / ACCEPTED`).
+- [x] `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md` (the accepted A9A
+      design) is not modified by this implementation slice.
+- [x] No accepted decision entry in `docs/DECISIONS.md` was rewritten;
+      only a new D120 entry was appended.
+
+## Package architecture
+- [x] `services/engine/app/multi_strategy/` is a new, flat, additive
+      sibling package (`__init__.py`/`domain.py`/`models.py`/
+      `errors.py`/`strategies.py`/`router.py`) with no nested
+      subpackages.
+- [x] It lives entirely outside every frozen legacy production path and
+      outside A8's own `app/trading_modes/` package.
+- [x] No plugin architecture, strategy-factory pattern, dependency-
+      injection framework, or abstract base-class hierarchy was
+      introduced; dispatch is a plain `if`/`elif` chain.
+- [ ] *(external review)* Confirm the flat six-file layout is
+      appropriately minimal for A9B's scope (no premature abstraction).
+
+## `StrategyFamily` domain
+- [x] `StrategyFamily` frozen exactly: `AUTO`/`TREND_FOLLOWING`/
+      `MEAN_REVERSION`/`BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT` — mechanically
+      tested.
+- [x] `validate_strategy_family()` accepts a `StrategyFamily` directly,
+      normalizes string input by strip+case, and rejects unsupported
+      values via `UnsupportedStrategyFamilyError` — mechanically tested.
+- [x] No compatibility matrix with `TradingStyle`/`Timeframe` exists.
+
+## Immutable strategy versions
+- [x] `TREND_FOLLOWING_VERSION`/`MEAN_REVERSION_VERSION`/
+      `BREAKOUT_VERSION`/`NEWS_VERSION`/`SYSTEMATIC_QUANT_VERSION`/
+      `AUTO_ROUTER_VERSION` frozen to the exact accepted strings —
+      mechanically tested.
+- [x] `STRATEGY_VERSIONS` is a `MappingProxyType`-backed registry
+      excluding `AUTO`; item assignment raises `TypeError` — mechanically
+      tested.
+
+## `StrategyDecision` contract
+- [x] `StrategyDecision` is frozen (`model_config = {"frozen": True}`)
+      and reuses `app.signals.models.Direction`/`Contribution` without
+      duplication — mechanically tested.
+- [x] `strategy_family == AUTO` is mechanically rejected.
+- [x] `strategy_version` must equal the frozen version for the concrete
+      family; wrong version rejected — mechanically tested.
+- [x] `feature_version` must equal `features-v0.2`; wrong version
+      rejected — mechanically tested.
+- [x] `signal_strength` constrained to `None` or `0..100` — mechanically
+      tested.
+- [x] `NEWS` decisions are fully scoreless (`strategy_score`/
+      `max_abs_strategy_score`/`signal_strength` all `None`) —
+      mechanically tested, including rejection of a non-null score.
+- [x] Technical families require the exact frozen
+      `max_abs_strategy_score` (`TREND_FOLLOWING=8`/`MEAN_REVERSION=5`/
+      `BREAKOUT=6`/`SYSTEMATIC_QUANT=6`) — mechanically tested.
+- [x] When `strategy_score` is present: `abs(score) <=
+      max_abs_strategy_score` and `signal_strength ==
+      abs(score)*100//max_abs_strategy_score` exactly — mechanically
+      tested, including a strength-formula-mismatch rejection.
+- [x] Non-ready decisions keep the family's known
+      `max_abs_strategy_score` while `strategy_score`/`signal_strength`
+      are both `None` — mechanically tested.
+
+## Common feature-input discipline
+- [x] Wrong `feature_version`, non-canonical symbol, non-canonical
+      timeframe are all rejected by every technical evaluator —
+      mechanically tested (parametrized across all four evaluators).
+- [x] Non-ready `FeatureRow` semantics (no warm-up field required,
+      `FEATURES_NOT_READY` reason) are correct and identical across
+      evaluators — mechanically tested.
+- [x] `NaN`/`Infinity` are rejected (never silently coerced) for every
+      required finite field — mechanically tested.
+
+## `TREND_FOLLOWING` wrapper and parity
+- [x] `evaluate_trend_following()` calls the accepted, unmodified
+      `evaluate_signal_v2()` and does not re-port or retune its scoring.
+- [x] Exact parity proven (ready BUY/SELL/NO_TRADE, non-ready, and all
+      seven v2 timeframes) — only `strategy_version`/`strategy_family`/
+      score-field naming differs.
+- [ ] *(external review)* Confirm `trend-following-v0.1` is
+      appropriately distinct from `trend-baseline-v0.2` despite
+      identical underlying scoring (deliberate A9A design choice, not an
+      oversight).
+
+## `MEAN_REVERSION` v0.1
+- [x] `adx14 >= 20` regime gate returns a zero-score `NO_TRADE`
+      (`TREND_TOO_STRONG_FOR_MEAN_REVERSION`) without computing
+      directional contributions — mechanically tested.
+- [x] Contribution order (Bollinger → RSI → EMA20) and exact
+      rule_id/score values match the accepted design — mechanically
+      tested.
+- [x] Fully-confirmed bull `= +5` / `BUY` / strength `100`;
+      fully-confirmed bear `= -5` / `SELL` / strength `100` —
+      mechanically tested.
+- [x] Partial score below threshold produces deterministic-strength
+      `NO_TRADE` — mechanically tested.
+
+## `BREAKOUT` v0.1 — symmetric confirmation
+- [x] Both flags true raises `MultiStrategyInputError`; neither true
+      returns zero-score `NO_TRADE` (`NO_BREAKOUT_EVENT`) — mechanically
+      tested.
+- [x] Bull/bear contribution signs are exactly symmetric (the D118
+      hardening finding) — mechanically tested.
+- [x] Fully-confirmed bull `= +6`, fully-confirmed bear `= -6`;
+      primary-only `+3`/`-3` is `NO_TRADE`; threshold-edge `+4` is `BUY`
+      — mechanically tested.
+
+## `SYSTEMATIC_QUANT` v0.1
+- [x] Six factors evaluated in exact order with stable rule IDs; a
+      tied/zero factor contributes no `Contribution` row — mechanically
+      tested.
+- [x] Full bull `= +6`, full bear `= -6`, mixed factors produce
+      `NO_TRADE`, threshold/strength formula verified — mechanically
+      tested.
+- [x] No ML, no model loading, no scikit-learn/XGBoost inference, no
+      `services/engine/research/` import — verified by source-text scan
+      in addition to behavioral tests.
+
+## `NewsRoutingContext` — provider-neutral boundary
+- [x] A9B contains no Alpha Vantage reference anywhere (verified by
+      package scan).
+- [x] `UNAVAILABLE` requires `eligible_for_auto=False` and a non-empty
+      `degradation_reason`; `AVAILABLE` requires `degradation_reason=
+      None` regardless of `eligible_for_auto` — mechanically tested,
+      including the `AVAILABLE + eligible_for_auto=False` valid case.
+- [ ] *(external review)* Confirm no A9C-owned field (article body,
+      `published_at`, `event_id`, `news_reaction_return`) leaked into
+      A9B's `NewsRoutingContext`.
+
+## Deterministic `AUTO` priority
+- [x] `AUTO_PRIORITY` is an immutable tuple in the exact accepted order
+      (`NEWS`→`BREAKOUT`→`TREND_FOLLOWING`→`MEAN_REVERSION`→
+      `SYSTEMATIC_QUANT`); item assignment and `.append()` both fail —
+      mechanically tested.
+- [x] `route_auto()` requires `features-v0.2`, canonical symbol/
+      timeframe, `is_ready == True`, and finite router fields — rejects
+      otherwise — mechanically tested.
+- [x] Each priority step's exact regime rule (breakout/trend/mean-
+      reversion/fallback) matches the accepted design — mechanically
+      tested with dedicated priority-ordering tests.
+- [x] No score comparison, no win-rate, no profitability, no Gemini/ML/
+      A10-A11 input enters routing — verified by source-text scan of
+      `route_auto`.
+
+## Select-once / no post-selection fallback
+- [x] A dedicated test constructs a row where the router selects
+      `TREND_FOLLOWING` via the regime rule while the accepted evaluator
+      independently returns `NO_TRADE` on the same row, and proves the
+      selection remains `TREND_FOLLOWING` — no fallback to
+      `SYSTEMATIC_QUANT`.
+- [ ] *(external review)* Confirm this test genuinely exercises the
+      select-once guarantee (not merely a case where both paths happen
+      to agree).
+
+## Routing audit
+- [x] `RoutingAudit`/`AutoRoutingDecision` frozen; `router_version` fixed
+      to `auto-router-v0.1`; `requested_strategy_family` must be `AUTO`;
+      `selected_strategy_family` can never be `AUTO` — mechanically
+      tested.
+- [x] `news_degradation_reason` is `None` exactly when `news_status ==
+      AVAILABLE` — mechanically tested both directions.
+- [x] No performance/win-rate metric appears in the audit model.
+
+## Manual request call discipline
+- [x] All four technical evaluators take only a `FeatureRow`; none
+      accepts or requires `NewsRoutingContext` — verified by signature
+      inspection test.
+- [x] `evaluate_technical_strategy(row, AUTO)` and `(row, NEWS)` both
+      raise `MultiStrategyInputError` — mechanically tested.
+
+## Mechanical policy immutability
+- [x] Frozen strategy-config models reject attribute mutation —
+      mechanically tested.
+- [x] `STRATEGY_VERSIONS`/`MAX_ABS_STRATEGY_SCORE` reject item
+      assignment; no reachable mutable backing `dict` — mechanically
+      tested.
+- [x] `AUTO_PRIORITY` rejects mutation; `NewsRoutingContext`/
+      `StrategyDecision`/`RoutingAudit`/`AutoRoutingDecision` are all
+      frozen — mechanically tested.
+
+## Package registration and regression
+- [x] `pyproject.toml` gained exactly one package-list entry,
+      `"app.multi_strategy"`; no other packaging/dependency/version
+      change.
+- [x] `app.multi_strategy` imports from a subprocess with `cwd` outside
+      the repository and `PYTHONPATH` stripped — mechanically tested,
+      mirroring the accepted A8B proof.
+- [x] Editable install refreshed
+      (`python -m pip install -e . --no-deps --no-build-isolation`)
+      before running the new tests.
+
+## Test evidence
+- [x] Focused A9B suite: `pytest -q tests/multi_strategy` — 154 passed.
+- [x] Accepted A8/strategy regression: `pytest -q tests/signals
+      tests/trading_modes tests/api/test_analysis_v2.py` — 355 passed,
+      unmodified.
+- [x] Full engine `pytest -q` run once after the focused suites passed.
+- [x] `ruff check app/multi_strategy tests/multi_strategy` — zero
+      findings.
+
+## Documentation
+- [x] `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md` created, covering
+      architecture, domain, contracts, every evaluator, the router, and
+      explicit A9C non-scope.
+- [x] `prompts/OPTION_A_A9B_IMPLEMENTATION_PROMPT.md` saved verbatim.
+- [x] `docs/DECISIONS.md` D120 entry appended (not rewriting any prior
+      entry).
+- [x] `CURRENT_PHASE.md`/`docs/ROADMAP.md` updated to: A9B =
+      `REVIEW_PENDING`; A9C remains `LOCKED`; A9 remains `ACTIVE`, not
+      `DONE`.
+- [x] A9B is **not** marked accepted anywhere. A9C is **not** unlocked
+      anywhere.
+
+## Final acceptance gate (do not check until a genuine external review
+## has been performed)
+- [ ] *(external review)* Independent read of every new file in
+      `app/multi_strategy/` for correctness against the accepted A9A
+      design.
+- [ ] *(external review)* Independent verification that the frozen-path
+      diff proof is accurate (not merely author-asserted).
+- [ ] *(external review)* Final PASS/FAIL determination with P0/P1/P2
+      finding counts, to be recorded in a future D121 (or later)
+      decision entry before A9B may be marked `DONE / ACCEPTED`.

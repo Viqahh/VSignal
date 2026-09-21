@@ -8666,3 +8666,133 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
   `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+## D120 — A9B Multi-Strategy Core + AUTO Router implementation
+
+- **Decision:** implement exactly A9B of the accepted A9A technical
+  design (`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`) — the new
+  sibling package `services/engine/app/multi_strategy/`,
+  `StrategyFamily`, the immutable strategy-version registry,
+  `StrategyDecision`, common feature-input discipline, the
+  `TREND_FOLLOWING` compatibility wrapper, `MEAN_REVERSION`/`BREAKOUT`/
+  `SYSTEMATIC_QUANT` v0.1, the deterministic `AUTO` family router,
+  routing audit models, the provider-neutral `NewsRoutingContext`, and
+  mechanical policy immutability. A9C (Alpha Vantage, the `NEWS`
+  strategy, `risk-v0.3`, `decision-support-analysis-v0.3`,
+  `GET /api/v3/analysis/{symbol}`) is explicitly not implemented. See
+  `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md` for the full
+  implementation record and
+  `reviews/OPTION_A_A9B_REVIEW_CHECKLIST.md` for the review checklist.
+- **Starting state:** clean working tree, HEAD exactly
+  `242199dea9b7a97088cb1cabc6a7f9741ee66f61` (D119 — A9A `DONE /
+  ACCEPTED`, A9B `UNLOCKED / NEXT`) before any edit. CI run
+  `35581326381` confirmed green on both `engine` and `web` for that
+  exact head before editing.
+- **Package architecture:** a new, flat, additive sibling package
+  (`__init__.py`/`domain.py`/`models.py`/`errors.py`/`strategies.py`/
+  `router.py`) living entirely outside every frozen legacy path and
+  outside A8's own `app/trading_modes/` package; no plugin
+  architecture, strategy-factory pattern, dependency-injection
+  framework, or abstract base-class hierarchy; dispatch is a plain
+  `if`/`elif` chain.
+- **`StrategyFamily`:** exactly `AUTO`/`TREND_FOLLOWING`/
+  `MEAN_REVERSION`/`BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`, independent of
+  `TradingStyle`/`Timeframe`, no compatibility matrix.
+  `validate_strategy_family()` accepts a `StrategyFamily` directly or a
+  strip+case-normalized string.
+  `STRATEGY_VERSIONS` (`trend-following-v0.1`/`mean-reversion-v0.1`/
+  `breakout-v0.1`/`news-event-response-v0.1`/
+  `systematic-quant-rules-v0.1`, `AUTO` deliberately excluded) is a
+  `MappingProxyType`-backed registry that rejects item assignment.
+- **`StrategyDecision`:** frozen, reuses `app.signals.models.Direction`/
+  `Contribution` unmodified; mechanically enforces `strategy_family !=
+  AUTO`, exact `strategy_version`/`feature_version` match, `0..100`
+  `signal_strength`, `NEWS` full scorelessness, per-family frozen
+  `max_abs_strategy_score` (`TREND_FOLLOWING=8`/`MEAN_REVERSION=5`/
+  `BREAKOUT=6`/`SYSTEMATIC_QUANT=6`, itself `MappingProxyType`-backed),
+  and the exact `signal_strength = abs(score)*100//max_abs_strategy_score`
+  formula.
+- **`TREND_FOLLOWING` wrapper:** `evaluate_trend_following()` calls the
+  accepted, unmodified `evaluate_signal_v2()` and remaps its result —
+  no scoring re-ported. Exact parity proven for ready BUY/SELL/NO_TRADE,
+  non-ready, and all seven v2 timeframes.
+- **`MEAN_REVERSION` v0.1:** `adx14 >= 20` regime gate returns a
+  zero-score `NO_TRADE` (`TREND_TOO_STRONG_FOR_MEAN_REVERSION`);
+  otherwise Bollinger→RSI→EMA20 contributions in that exact order.
+  Fully-confirmed bull `= +5`/`BUY`/strength `100`; fully-confirmed bear
+  `= -5`/`SELL`/strength `100` — mechanically proven.
+- **`BREAKOUT` v0.1 (symmetric, D118-hardened):** both flags true is an
+  input error; neither true is a zero-score `NO_TRADE`
+  (`NO_BREAKOUT_EVENT`); bull/bear confirmation contributions are
+  exactly sign-symmetric. Fully-confirmed bull `= +6`, fully-confirmed
+  bear `= -6` — mechanically proven.
+- **`SYSTEMATIC_QUANT` v0.1:** six ordered factors, each `+1`/`-1`/no
+  contribution on a tie; no ML, no model loading, no
+  `services/engine/research/` import. Full bull `= +6`, full bear `=
+  -6` — mechanically proven.
+- **`NewsRoutingContext`:** provider-neutral, carries no Alpha Vantage
+  knowledge; `UNAVAILABLE` requires `eligible_for_auto=False` and a
+  non-empty `degradation_reason`; `AVAILABLE` requires
+  `degradation_reason=None` regardless of `eligible_for_auto`
+  (available-but-ineligible is explicitly valid).
+- **`AUTO` router:** `AUTO_PRIORITY = (NEWS, BREAKOUT, TREND_FOLLOWING,
+  MEAN_REVERSION, SYSTEMATIC_QUANT)`, an immutable tuple. `route_auto()`
+  is pure family-selection only — never evaluates `NEWS`, never returns
+  a `StrategyDecision`, never calls a provider; requires a ready row and
+  finite router fields; no score/win-rate/profitability/Gemini/ML input.
+  **Select-once/no-fallback mechanically proven:** a row where the
+  router selects `TREND_FOLLOWING` via the regime rule, while the
+  accepted evaluator independently returns `NO_TRADE` on that same row
+  (RSI-extreme-penalty threshold-edge case), still routes to
+  `TREND_FOLLOWING` — no fallback to `SYSTEMATIC_QUANT`.
+- **Mechanical policy immutability:** strategy config models, both
+  `MappingProxyType` registries, `AUTO_PRIORITY`, and every A9B result
+  model (`NewsRoutingContext`/`StrategyDecision`/`RoutingAudit`/
+  `AutoRoutingDecision`) proven to reject mutation.
+- **Packaging:** `services/engine/pyproject.toml` gained exactly one
+  entry, `"app.multi_strategy"`; an offline regression proves both the
+  registration and that `import app.multi_strategy` succeeds in a
+  subprocess run outside the repository with `PYTHONPATH` stripped,
+  mirroring the accepted A8B proof.
+- **Test evidence:** new tests live only under
+  `services/engine/tests/multi_strategy/`; no accepted test under
+  `tests/signals/`/`tests/trading_modes/`/`tests/api/test_analysis_v2.py`
+  was modified; `pytest -q tests/multi_strategy` — 154 passed;
+  `pytest -q tests/signals tests/trading_modes
+  tests/api/test_analysis_v2.py` — 355 passed (accepted regressions
+  unaffected); `ruff check app/multi_strategy tests/multi_strategy` —
+  all checks passed; full engine `pytest -q` run once — see this task's
+  final report for the exact count/result.
+- **Mechanical validation:** zero diff under
+  `services/engine/app/trading_modes/`,
+  `services/engine/app/market_data/`, `services/engine/app/features/`,
+  `services/engine/app/signals/`, `services/engine/app/risk/`,
+  `services/engine/app/backtest/`, `services/engine/app/persistence/`,
+  `services/engine/app/reference_quotes/`, `services/engine/app/api/`,
+  `services/engine/app/main.py`, `services/engine/app/config.py`,
+  `services/engine/app/__init__.py`, `services/engine/alembic/`,
+  `services/engine/research/`, `apps/web/`, and `.github/`; the only
+  permitted config change is the narrow `pyproject.toml` package-list
+  addition.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed.
+- **Network:** Binance calls = 0. Alpha Vantage calls = 0. Gemini calls
+  = 0. All tests deterministic/offline.
+- **Documents:** created
+  `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`,
+  `reviews/OPTION_A_A9B_REVIEW_CHECKLIST.md`, and
+  `prompts/OPTION_A_A9B_IMPLEMENTATION_PROMPT.md` (this task's own
+  prompt, saved verbatim); appended this D120 entry to
+  `docs/DECISIONS.md`; updated only living status in `CURRENT_PHASE.md`
+  and `docs/ROADMAP.md`. The accepted A9A design document
+  (`docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`) was not modified.
+  D109–D119 and all accepted A0–A8 history are not rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9 = `ACTIVE`. A9A = `DONE
+  / ACCEPTED`. A9B = `REVIEW_PENDING`** (not accepted by this task).
+  **A9C = `LOCKED`. A10–A14 = `LOCKED / FUTURE`.** No A9C runtime
+  implementation was started. Research status unchanged: R2C =
+  `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL
+  PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21
