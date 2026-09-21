@@ -7448,3 +7448,106 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   pending A8A acceptance. A8C = `LOCKED` pending A8B acceptance. A9–A14
   = `LOCKED / FUTURE`.** No A8B/A8C runtime implementation was started.
 - **Date:** 2026-09-21
+
+## D110 — A8A external-review hardening
+
+- **Decision:** harden the D109 A8A technical design freeze on six
+  external-review findings, all closed in one consolidated docs/
+  design-only pass. D109 remains authoritative except where explicitly
+  hardened here; A8A is still not accepted by this task. Zero
+  executable/test/migration/research change. See
+  `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`'s own D110
+  annotations and `reviews/OPTION_A_A8A_DESIGN_REVIEW_CHECKLIST.md`'s
+  "D110 external-review hardening" section for full detail.
+- **Starting state:** clean working tree, HEAD exactly
+  `d0d9956148a9e2357184df084d2edd8a0038a4dc` (D109 — A8A `REVIEW_PENDING`)
+  before any edit.
+- **Finding 1 — A8B package/distribution ownership.**
+  `services/engine/pyproject.toml` uses an explicit
+  `[tool.setuptools] packages` list, not automatic discovery, so the
+  future `app/trading_modes/` package would not be picked up merely by
+  existing on disk. A8B now explicitly owns registering
+  `app.trading_modes` (and any nested subpackage) in that existing list,
+  plus an offline packaging/import regression proving it imports in the
+  same installed execution model the engine uses. This is in scope for
+  A8B (not A8A, which remains docs-only) because `pyproject.toml` is not
+  part of `_FROZEN_LEGACY_PRODUCTION_PATHS`. A8B may not broaden this
+  into a repository-wide packaging cleanup or reorganize any other
+  accepted package's configuration. `pyproject.toml` itself is unchanged
+  by D110 (verified via `git diff --stat`).
+- **Finding 2 — authoritative reference entry for analysis v2.** A8C
+  must reuse the accepted `app.reference_quotes.ReferenceQuoteService`/
+  Binance Spot reference-quote provider as the sole authoritative
+  reference-entry source for `risk-v0.2` — the same trust principle as
+  v1: the client never supplies an entry price, `candle.close` is never
+  substituted, and AI/Gemini/image extraction can never create the
+  authoritative entry. An unusable quote degrades only the risk scenario
+  to the v2 equivalent of `UNAVAILABLE_NO_REFERENCE_ENTRY`; deterministic
+  technical analysis v2 still succeeds. A8 does not redesign the
+  reference-quote provider or add another price provider.
+- **Finding 3 — version-provenance field names.** The v2 provenance
+  structure keeps the exact accepted vocabulary —
+  `contract_version`/`feature_version`/`strategy_version`/`risk_version`
+  — never a new `baseline_strategy_version` field. For A8:
+  `contract_version = "decision-support-analysis-v0.2"`,
+  `feature_version = "features-v0.2"`,
+  `strategy_version = "trend-baseline-v0.2"`,
+  `risk_version = "risk-v0.2"`. `trend-baseline-v0.2` remains only the
+  A8 baseline compatibility evaluator; A9 may later extend the
+  strategy-family dimension under its own contract without an A8 field
+  rename.
+- **Finding 4 — mechanical risk-v0.2 parity.** For the three original
+  canonical pairs (`M15`+`SCALPING`, `H1`+`DAY_TRADE`, `H4`+`SWING`),
+  given equivalent `SignalDecision`/`FeatureRow`/analysis `Candle`/
+  reference-entry inputs, `risk-v0.2` must match `risk-v0.1` exactly on:
+  candidate direction, final direction, entry, ATR used, structure
+  reference/stop, minimum stop, risk distance, max allowed risk
+  distance, stop, TP1/TP2/TP3 price+R, rejection/no-trade reason
+  semantics, and `expires_at`. Only version/style-input/horizon-field
+  differences are allowed. A8C must contain explicit parity tests. This
+  does not extend to unconventional combinations with no v0.1 equivalent
+  (e.g. `SCALPING`+`D1`).
+- **Finding 5 — v2 horizon field names frozen now.** No longer a
+  "working name" deferred to A8C. Frozen exactly: `trading_style:
+  TradingStyle`, `holding_horizon_seconds: int | None`, `expires_at:
+  datetime | None`; `expires_at = analysis_candle.close_time +
+  holding_horizon_seconds`; both may be `None` for `NO_TRADE`.
+  `horizon_bars` remains not a v2 field. Frozen duration values in
+  seconds: `SCALPING = 10800`, `DAY_TRADE = 43200`, `SWING = 432000`,
+  `POSITION = 2592000`. No compatibility matrix introduced; all 28
+  Style/Timeframe combinations remain valid.
+- **Finding 6 — v2 API integration boundary.** A8C creates a new sibling
+  v2 route/service module (no mandated exact filename) registered via
+  `app/main.py`, without editing `app/api/analysis.py`/
+  `app/api/analysis_service.py` or the historical-guard-frozen
+  `app/api/__init__.py`/`app/api/market_data.py`, and without modifying
+  `GET /api/v1/analysis/{symbol}`. The new route remains exactly `GET
+  /api/v2/analysis/{symbol}` with `symbol`/`timeframe`/`trading_style`.
+  A8C tests must prove the existing v1 route's accepted `M15`/`H1`/`H4`
+  behavior is unchanged.
+- **Mechanical validation:** zero diff under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/research/`,
+  `services/engine/alembic/`, `apps/web/`, and `.github/`;
+  `services/engine/pyproject.toml` itself unchanged in D110 (verified —
+  A8B, not A8A, owns the eventual packaging edit).
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed.
+  No historical guard baseline SHA moved.
+- **Network:** no live Binance request. No live Gemini request. No
+  external market/news provider request.
+- **Documents:** hardened
+  `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md` and
+  `reviews/OPTION_A_A8A_DESIGN_REVIEW_CHECKLIST.md` in place; created
+  `prompts/OPTION_A_A8A_EXTERNAL_REVIEW_HARDENING_PROMPT.md` (this
+  task's own prompt, saved verbatim); appended this D110 entry to
+  `docs/DECISIONS.md`; updated only living status in `CURRENT_PHASE.md`/
+  `docs/ROADMAP.md` as needed. The original D109 prompt
+  (`prompts/OPTION_A_A8A_TECHNICAL_DESIGN_PROMPT.md`) is not modified;
+  D106–D109 and all accepted A0–A7 history are not rewritten.
+- **Status:** A0–A7 all `DONE / ACCEPTED`. **A8 = `ACTIVE`. A8A =
+  `REVIEW_PENDING`** (not accepted by this task). **A8B = `LOCKED`
+  pending A8A acceptance. A8C = `LOCKED` pending A8B acceptance. A9–A14
+  = `LOCKED / FUTURE`.** No A8B/A8C runtime implementation was started.
+- **Date:** 2026-09-21

@@ -52,6 +52,17 @@ to confirm.
 - [ ] *(external review)* Confirm `app/trading_modes/` as a new sibling
       package is consistent with the precedent the research guard's own
       A3B refinement note already established for `app/explanations/`.
+- [x] (D110, Finding 1) The design explicitly freezes A8B's ownership of
+      registering `app.trading_modes` (and any nested subpackage) in
+      `services/engine/pyproject.toml`'s existing
+      `[tool.setuptools] packages` list — since `pyproject.toml` is not
+      part of `_FROZEN_LEGACY_PRODUCTION_PATHS`, this is in scope for
+      A8B, not a research-guard violation. A8A itself does not edit
+      `pyproject.toml` (verified: zero diff to that file in this task —
+      see Mechanical validation below). The design explicitly bars A8B
+      from broadening this into a repository-wide packaging cleanup or
+      reorganizing another accepted package's configuration, and
+      requires an offline packaging/import regression test.
 
 ## Future v2 canonical domain
 - [x] `TradingStyle` unchanged from A7: `SCALPING`/`DAY_TRADE`/`SWING`/
@@ -150,9 +161,27 @@ to confirm.
       trading_style_horizon_duration` frozen as the v0.2 formula,
       distinct from v0.1's `horizon_bars * timeframe_duration`.
 - [x] `horizon_bars` explicitly not reused as the v0.2 authoritative
-      identity; a new field (working name `holding_horizon_seconds`) plus
-      `expires_at` are frozen as the v0.2 public fields, with final naming
-      deferred to A8C.
+      identity; `holding_horizon_seconds` plus `expires_at` are frozen as
+      the v0.2 public fields **now**, not deferred as a working name to
+      A8C (D110, Finding 5) — frozen duration values in seconds:
+      SCALPING=10800, DAY_TRADE=43200, SWING=432000, POSITION=2592000.
+- [x] (D110, Finding 4) Mechanical `risk-v0.2` parity against `risk-v0.1`
+      is frozen for M15+SCALPING/H1+DAY_TRADE/H4+SWING across candidate
+      direction, final direction, entry, ATR, structure reference/stop,
+      minimum stop, risk distance, max allowed risk distance, stop,
+      TP1/TP2/TP3 price+R, rejection/no-trade reason semantics, and
+      `expires_at` — with only version/style-input/horizon-field-shape
+      differences allowed; explicitly does not extend to unconventional
+      combinations with no v0.1 equivalent (e.g. SCALPING+D1).
+- [x] (D110, Finding 2) Authoritative reference entry for risk-v0.2 is
+      frozen as a reuse of the accepted
+      `app.reference_quotes.ReferenceQuoteService`/Binance Spot
+      reference-quote provider — no new provider, no provider redesign;
+      client/candle.close/AI extraction are all explicitly barred from
+      ever supplying the authoritative entry; unavailable/stale/invalid/
+      rate-limited quote degrades only the risk scenario to the v2
+      equivalent of `UNAVAILABLE_NO_REFERENCE_ENTRY`, never the
+      deterministic technical analysis.
 
 ## Analysis v2 HTTP boundary
 - [x] `GET /api/v1/analysis/{symbol}` is explicitly not mutated and
@@ -164,6 +193,20 @@ to confirm.
       same client-trust-boundary discipline as the accepted v1 route is
       required (no user-authored candle/indicator/entry/stop/target/
       version field accepted as fact).
+- [x] (D110, Finding 3) The v2 provenance field is frozen as
+      `strategy_version` (populated with `"trend-baseline-v0.2"`), never
+      a new `baseline_strategy_version` field — preserving the exact
+      `contract_version`/`feature_version`/`strategy_version`/
+      `risk_version` vocabulary the accepted v1 `AnalysisVersions` model
+      already uses, so A9 can extend the strategy-family dimension later
+      without forcing an A8 field rename.
+- [x] (D110, Finding 6) API integration is frozen to a **new sibling**
+      v2 route/service module registered via `app/main.py`, without
+      editing `app/api/analysis.py`/`app/api/analysis_service.py` or the
+      historical-guard-frozen `app/api/__init__.py`/
+      `app/api/market_data.py`; no exact filename is mandated. A8C must
+      include a regression test proving the existing v1 route's accepted
+      M15/H1/H4 behavior is unchanged.
 
 ## v1 coexistence / non-overlap
 - [x] A1 Explanation v0.1, A2 Chart Review v0.1, A3
@@ -215,3 +258,52 @@ to confirm.
       for A8B implementation to begin safely once A8A is accepted
       (external review, a separate future closeout task, not part of
       this checklist).
+
+## D110 external-review hardening (findings 1–6)
+
+A first external review of the D109 A8A design found six contract gaps,
+all closed in one consolidated docs/design-only hardening pass. See
+`docs/DECISIONS.md` D110 and the design doc's own D110 annotations for
+full detail.
+
+- [x] **Finding 1** — A8B's ownership of `app.trading_modes` packaging/
+      distribution registration in `services/engine/pyproject.toml`'s
+      existing `packages` list is frozen, with an offline packaging/
+      import regression required and no repository-wide packaging
+      cleanup permitted; A8A itself makes zero `pyproject.toml` edit.
+- [x] **Finding 2** — the authoritative reference entry for `risk-v0.2`
+      is frozen as a reuse of the accepted
+      `app.reference_quotes.ReferenceQuoteService`/Binance Spot
+      reference-quote provider, with the same client/candle.close/AI-
+      never-authoritative trust principle as v1, and the same
+      degrade-only-the-risk-scenario behavior on an unusable quote.
+- [x] **Finding 3** — the v2 provenance field is frozen as
+      `strategy_version` (not a new `baseline_strategy_version` field),
+      preserving the accepted `contract_version`/`feature_version`/
+      `strategy_version`/`risk_version` vocabulary for future A9
+      extension without a field rename.
+- [x] **Finding 4** — mechanical `risk-v0.2` parity against `risk-v0.1`
+      is frozen for the three original canonical pairs across every
+      shared behavioral field, with only version/style-input/horizon-
+      field-shape differences allowed, explicitly scoped away from
+      unconventional combinations with no v0.1 equivalent.
+- [x] **Finding 5** — the v2 horizon field names (`trading_style`,
+      `holding_horizon_seconds`, `expires_at`) and their exact second
+      values (10800/43200/432000/2592000) are frozen now, not deferred
+      to A8C as a working name.
+- [x] **Finding 6** — the v2 API integration boundary is frozen to a new
+      sibling route/service module registered via `app/main.py`, with
+      the two historical-guard-frozen `app/api/` files and the v1 route
+      itself untouched, and an explicit A8C requirement to prove v1
+      regression-free.
+- [x] Zero diff against the D109 head for
+      `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/research/`, `services/engine/alembic/`,
+      `apps/web/`, and `.github/` — including
+      `services/engine/pyproject.toml` specifically (verified unchanged
+      in D110; A8B, not A8A, will own the eventual packaging edit).
+- [x] One consolidated hardening commit directly on
+      `d0d9956148a9e2357184df084d2edd8a0038a4dc`
+      (`docs: harden A8 technical design`), pushed to `origin/main`.
+- [x] `A8A` remains `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.** `A8B`/`A8C` remain `LOCKED`.

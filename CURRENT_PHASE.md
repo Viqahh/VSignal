@@ -41,11 +41,11 @@ basis) — documentation/specification only, resequencing the
 previously-planned "A7 — Production Hardening" intact to **A13** after
 a new supervisor requirement arrived post-A6-acceptance. **A8
 (Expanded-Timeframe + Trading-Style Engine v2) is ACTIVE — A8A
-(technical design freeze) is REVIEW_PENDING (D109)**, documentation/
-architecture only (zero executable/test/migration/research change); A8B
-and A8C remain LOCKED pending A8A/A8B acceptance respectively, and A8 is
-not DONE until both are externally accepted. **A9–A14 remain LOCKED /
-FUTURE.** See D106/D107/D108/D109,
+(technical design freeze) is REVIEW_PENDING (D109, hardened D110)**,
+documentation/architecture only (zero executable/test/migration/research
+change); A8B and A8C remain LOCKED pending A8A/A8B acceptance
+respectively, and A8 is not DONE until both are externally accepted.
+**A9–A14 remain LOCKED / FUTURE.** See D106/D107/D108/D109/D110,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`, and
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`.
 
@@ -956,20 +956,20 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `35560096380` green on both `engine` and `web` for the accepted head
   `6a5fc03a5fd2639a706119b33c5fd94ddee89387`.
 - **A8 (Expanded-Timeframe + Trading-Style Engine v2) — ACTIVE (A8A =
-  REVIEW_PENDING, D109).** Unlocked by A7's full acceptance (D108).
-  Owns the full seven-timeframe runtime, `TradingStyle` as an
-  independent first-class input supporting every style × every
-  timeframe, removal of the v0.1 timeframe→style derivation, and
-  versioned horizon/risk adaptation. Does not own strategy-family
-  implementations, `AUTO` routing, analytics, forward tracking, or
-  production hardening. **A8A (D109)** froze the technical design
-  needed to implement A8 safely, documentation/architecture only (zero
-  executable/test/migration/research change): a new sibling package
-  `services/engine/app/trading_modes/` kept entirely outside the
-  historical research guard's frozen legacy production paths; the v2
-  timeframe→Binance-interval→seconds mapping for all seven timeframes;
-  the dynamic `required_closed_history_bars(timeframe) = max(140,
-  bars_per_24h(timeframe) + 1)` warm-up rule; the
+  REVIEW_PENDING, D109, hardened D110).** Unlocked by A7's full
+  acceptance (D108). Owns the full seven-timeframe runtime,
+  `TradingStyle` as an independent first-class input supporting every
+  style × every timeframe, removal of the v0.1 timeframe→style
+  derivation, and versioned horizon/risk adaptation. Does not own
+  strategy-family implementations, `AUTO` routing, analytics, forward
+  tracking, or production hardening. **A8A (D109)** froze the technical
+  design needed to implement A8 safely, documentation/architecture only
+  (zero executable/test/migration/research change): a new sibling
+  package `services/engine/app/trading_modes/` kept entirely outside
+  the historical research guard's frozen legacy production paths; the
+  v2 timeframe→Binance-interval→seconds mapping for all seven
+  timeframes; the dynamic `required_closed_history_bars(timeframe) =
+  max(140, bars_per_24h(timeframe) + 1)` warm-up rule; the
   `features-v0.2`/`trend-baseline-v0.2`/`risk-v0.2`/
   `decision-support-analysis-v0.2` version identities with required
   v0.1 parity tests; the style-independent-from-timeframe `risk-v0.2`
@@ -977,8 +977,19 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `POSITION=30d`); and the new `GET /api/v2/analysis/{symbol}` boundary
   alongside the untouched v1 route — split into non-overlapping **A8B
   (Expanded-Timeframe Foundation)** and **A8C (Trading-Style Risk +
-  Analysis v2)** slices, both required for A8 to be `DONE`. See
-  `docs/DECISIONS.md` D109 and
+  Analysis v2)** slices, both required for A8 to be `DONE`. **D110**
+  hardened six external-review findings on that design: A8B's ownership
+  of registering `app.trading_modes` in the existing setuptools
+  `packages` list (`pyproject.toml` itself unchanged in D110); A8C's
+  reuse of the accepted `ReferenceQuoteService` as the sole
+  authoritative `risk-v0.2` reference-entry source; the
+  `strategy_version` provenance field name (never a new
+  `baseline_strategy_version`); mechanical `risk-v0.2` parity tests for
+  the three canonical pairs; the `trading_style`/
+  `holding_horizon_seconds`/`expires_at` fields frozen now; and the v2
+  route frozen as a new sibling module registered via `app/main.py`,
+  never touching the frozen `app/api/` files. Still docs/design only;
+  A8A still not accepted. See `docs/DECISIONS.md` D109/D110 and
   `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`. Not yet
   implemented — no A8B/A8C runtime code exists.
 - **A9 (Multi-Strategy Engine + Deterministic Auto Router) — LOCKED /

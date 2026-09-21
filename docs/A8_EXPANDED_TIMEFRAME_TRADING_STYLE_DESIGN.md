@@ -1,17 +1,20 @@
 # A8 — Expanded-Timeframe + Trading-Style Engine v2 — Technical Design (A8A)
 
-Status: **REVIEW_PENDING (A8A, D109).** This is a documentation/architecture
-freeze only — zero executable/test/migration/research change. It defines
-*how* A8 will be implemented without mutating accepted v0.1 behavior,
-without reopening A0–A7, and without mixing A8 scope with A9 (strategy
-families / AUTO router) or A12 (frontend / performance UI) scope.
+Status: **REVIEW_PENDING (A8A, D109; hardened D110).** This is a
+documentation/architecture freeze only — zero executable/test/migration/
+research change. It defines *how* A8 will be implemented without mutating
+accepted v0.1 behavior, without reopening A0–A7, and without mixing A8
+scope with A9 (strategy families / AUTO router) or A12 (frontend /
+performance UI) scope.
 
 Starting reviewed HEAD: `f4a09d9290e2ac0f1025ba35cc39310142bc3965` (A7 DONE
-/ ACCEPTED, A8 UNLOCKED / NEXT — D108).
+/ ACCEPTED, A8 UNLOCKED / NEXT — D108). D110 hardened this design on top
+of D109's `d0d9956148a9e2357184df084d2edd8a0038a4dc` after external
+review (six findings, all closed below); still docs/design only.
 
 See `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md` for the accepted A7
 product contract this design implements against, and `docs/DECISIONS.md`
-D106/D107/D108/D109.
+D106/D107/D108/D109/D110.
 
 ============================================================
 
@@ -113,6 +116,27 @@ separately versioned (§6) and must mechanically prove — via parity tests
 in A8B/A8C, and via the unchanged research-guard diff — that legacy v0.1
 behavior remains untouched.
 
+**Hardened (D110, Finding 1) — package/distribution ownership.** The
+repository's `services/engine/pyproject.toml` uses an explicit
+`[tool.setuptools] packages = [...]` list rather than automatic package
+discovery, so a new package directory is not picked up merely by
+existing on disk. **A8B explicitly owns** ensuring `app.trading_modes`
+is added to that existing `packages` list (or the repository's
+equivalent existing setuptools mechanism at implementation time) — and,
+if A8B introduces nested Python subpackages under `app.trading_modes`
+(e.g. a hypothetical `app.trading_modes.acquisition`), each such
+subpackage must be added the same way. This packaging change is in
+scope for A8B (not A8A, which is docs-only and must not edit
+`pyproject.toml`) because `services/engine/pyproject.toml` is not part
+of `_FROZEN_LEGACY_PRODUCTION_PATHS` above. A8B must **not** broaden
+this into a repository-wide packaging cleanup and must **not**
+reorganize any other already-accepted package's configuration. A8B must
+include an offline packaging/import regression test proving
+`app.trading_modes` (and any nested subpackage it adds) imports
+successfully in the same installed execution model the engine already
+uses (i.e. via the installed distribution, not only by accident of
+`sys.path` during a test run from the source tree).
+
 ## 4. Future v2 canonical domain
 
 Frozen for A8 implementation:
@@ -188,6 +212,25 @@ remains A9.
 `risk-v0.1` and `backtest-v0.1` remain frozen exactly as accepted; nothing
 in this design reinterprets `features-v0.1`, `trend-baseline-v0.1`,
 `risk-v0.1`, or `decision-support-analysis-v0.1`.
+
+**Hardened (D110, Finding 3) — version-provenance field names.**
+`BASELINE_STRATEGY_VERSION_V2` above is the internal constant *value*
+holder (`"trend-baseline-v0.2"`), never a new public field name. The
+public v2 provenance structure preserves the exact same semantic field
+names the accepted v1 `AnalysisVersions` model already uses —
+`contract_version` / `feature_version` / `strategy_version` /
+`risk_version` — never a v2-only field named
+`baseline_strategy_version`. For A8: `contract_version =
+"decision-support-analysis-v0.2"`, `feature_version = "features-v0.2"`,
+`strategy_version = "trend-baseline-v0.2"`, `risk_version =
+"risk-v0.2"`. Keeping `strategy_version` as the field name (rather than
+introducing `baseline_strategy_version`) preserves the accepted
+provenance vocabulary and lets A9 later extend the strategy-family
+dimension under its own separately-reviewed contract without forcing a
+field rename on A8's analysis-v0.2 contract. `trend-baseline-v0.2`
+remains only the A8 baseline compatibility evaluator — populating
+`strategy_version` with it does not imply `StrategyFamily` selection
+exists in A8.
 
 ## 7. Feature history / warm-up fix
 
@@ -345,12 +388,109 @@ expires_at = analysis_candle.close_time + trading_style_horizon_duration
 This replaces v0.1's `horizon_bars * timeframe_duration` formula
 (`app/risk/engine.py`'s `_expiry()`), which stays exactly as accepted for
 the v0.1 pathway. `horizon_bars` is **not** the authoritative v0.2
-identity — a v0.2 field such as `holding_horizon_seconds` (an integer
-count of seconds derived from the `TradingStyle` duration table above)
-plus `expires_at` are the frozen v0.2 public fields. The exact public
-field naming (`holding_horizon_seconds` is the working name; A8C's design
-review may finalize it) is frozen at that level of detail here and must
-not silently become `horizon_bars` reused with a new meaning.
+identity.
+
+**Hardened (D110, Finding 5) — v2 horizon field names frozen now, not a
+working name.** A8A is a technical design freeze; the public/domain
+horizon field names are not left for A8C to decide. Frozen exactly:
+
+```
+trading_style: TradingStyle
+holding_horizon_seconds: int | None
+expires_at: datetime | None
+```
+
+Semantics:
+
+- `trading_style` is always the explicit authoritative selected style
+  (never derived from `timeframe`);
+- `holding_horizon_seconds` is the absolute VSignal style horizon for an
+  accepted, actionable risk plan (an integer count of seconds);
+- `expires_at = analysis_candle.close_time + holding_horizon_seconds`;
+- for a `NO_TRADE` / non-actionable plan, these horizon-plan fields may
+  be `None`, per the v2 `RiskDecision` contract (mirroring v0.1's own
+  `horizon_bars = None` / `expires_at = None` for its `NO_TRADE` path);
+- `horizon_bars` is **not** a v2 authoritative field and must not be
+  reused under a new meaning.
+
+Frozen duration values (seconds), unchanged from §10's hour/day framing
+above:
+
+```
+SCALPING   = 10800    (3 hours)
+DAY_TRADE  = 43200    (12 hours)
+SWING      = 432000   (5 days)
+POSITION   = 2592000  (30 days)
+```
+
+No compatibility matrix is introduced by these fields. All 28
+Style/Timeframe combinations remain valid.
+
+**Hardened (D110, Finding 4) — mechanical risk-v0.2 parity.** The
+requirement that `risk-v0.2` does not retune risk geometry is made
+mechanically testable. For the three original canonical pairs —
+`M15`+`SCALPING`, `H1`+`DAY_TRADE`, `H4`+`SWING` — given equivalent
+`SignalDecision` semantics, `FeatureRow` semantics, analysis `Candle`,
+and authoritative reference entry (§10a), `risk-v0.2` **must** match
+`risk-v0.1` exactly on every shared behavioral field:
+
+- candidate direction;
+- final direction;
+- entry;
+- the ATR value used by risk;
+- structure reference;
+- structure stop;
+- minimum stop;
+- risk distance;
+- maximum allowed risk distance;
+- stop;
+- TP1 / TP2 / TP3 price and R multiple;
+- risk rejection / no-trade reason semantics;
+- expiry timestamp (`expires_at`).
+
+The only allowed intentional differences are those required by the new
+contract itself: `risk_version = "risk-v0.2"`; `trading_style` is now an
+explicit independent input rather than derived from `timeframe`; v2
+carries `holding_horizon_seconds`/`expires_at` instead of v0.1's
+`horizon_bars`/`expires_at`; and the v2 model/type identity may differ.
+Because the absolute horizon duration for these three canonical pairs is
+deliberately identical to v0.1 (§10), `expires_at` must also match
+exactly for equivalent inputs — not merely be "close" or "compatible."
+**A8C must contain explicit parity tests for this.** This requirement
+does **not** mean unconventional combinations such as `SCALPING`+`D1` or
+`POSITION`+`M1` must behave like a v0.1 pair — there is no v0.1
+equivalent for those combinations, so no parity claim applies to them.
+
+### 10a. Authoritative reference entry for analysis v2 (D110, Finding 2)
+
+The v2 analysis design freezes where the `risk-v0.2` reference entry
+comes from: **A8C must reuse the existing accepted server-owned
+reference-quote boundary**, `app.reference_quotes.ReferenceQuoteService`
+and its accepted Binance Spot reference-quote provider behavior — the
+same collaborator the accepted v1 `AnalysisHttpService`
+(`app/api/analysis_service.py`) already optionally takes as
+`quote_service`. The v2 analysis route/service must preserve the exact
+same trust principle as v1:
+
+- the client never supplies an authoritative entry price;
+- `candle.close` must never be substituted as a fabricated reference
+  entry;
+- AI/Gemini/image extraction must never create the authoritative entry;
+- the authoritative reference entry comes only from the accepted
+  server-owned `ReferenceQuote` path.
+
+When a usable reference quote exists, `risk-v0.2` may evaluate the trade
+plan against that quote. When the reference quote is unavailable, stale,
+invalid, rate-limited, or otherwise unusable: deterministic technical
+analysis v2 still succeeds; the risk scenario degrades to the v2
+equivalent of `UNAVAILABLE_NO_REFERENCE_ENTRY` (mirroring
+`RiskScenarioStatus.UNAVAILABLE_NO_REFERENCE_ENTRY` in
+`app/analysis/models.py`); no entry/stop/targets are fabricated merely
+to avoid that unavailable state. A8 does **not** redesign the
+reference-quote provider and does **not** add another price provider.
+No live provider request is needed in A8A or A8B; A8C's design must
+account for it but a live-provider smoke (if any) is deferred to A8C's
+own implementation/acceptance evidence, not A8A.
 
 ## 11. Analysis v2 HTTP boundary
 
@@ -376,12 +516,36 @@ No `strategy` client parameter in A8 — strategy selection belongs to A9.
 
 The v2 response must preserve authoritative: `symbol`, primary
 `timeframe`, `trading_style`, analysis timestamp, technical result, risk
-plan/status, `feature_version` (v2), `baseline_strategy_version` (v2),
-`risk_version` (v2), analysis contract version (v2). No user-authored
-candle/indicator/entry/stop/target/version field is ever accepted from
-the request and trusted as fact — mirroring the exact trust-boundary
-discipline of the accepted `GET /api/v1/analysis/{symbol}` route and
+plan/status, `feature_version` (v2), `strategy_version` (v2 — populated
+with `"trend-baseline-v0.2"`, never a separate `baseline_strategy_version`
+field; see §6's Finding 3 hardening), `risk_version` (v2), analysis
+contract version (v2). No user-authored candle/indicator/entry/stop/
+target/version field is ever accepted from the request and trusted as
+fact — mirroring the exact trust-boundary discipline of the accepted
+`GET /api/v1/analysis/{symbol}` route and
 `AnalysisHttpService`/`build_analysis_snapshot()`.
+
+**Hardened (D110, Finding 6) — v2 API integration without touching
+frozen API files.** A8C owns a new sibling v2 HTTP route implementation,
+frozen under this integration constraint:
+
+- create a **new** v2 analysis route/service module rather than
+  modifying the accepted v1 analysis route/service
+  (`app/api/analysis.py`/`app/api/analysis_service.py` stay unmodified);
+- register the new router through application composition in
+  `app/main.py` (not itself one of the two frozen `app/api/` files);
+- do **not** modify the historical-guard-frozen files
+  `services/engine/app/api/__init__.py` and
+  `services/engine/app/api/market_data.py`;
+- do **not** modify `GET /api/v1/analysis/{symbol}`;
+- the new public route remains exactly `GET /api/v2/analysis/{symbol}`
+  with `symbol`/`timeframe`/`trading_style`.
+
+This design does not freeze an unnecessary exact Python filename for the
+new v2 route/service module — the architecture only requires it to be a
+new sibling surface, not a specific name. **A8C tests must prove the
+existing v1 route continues its accepted `M15`/`H1`/`H4` behavior
+unchanged** (a regression proof, not merely an absence-of-edit claim).
 
 ## 12. v1 coexistence / non-overlap
 
@@ -435,6 +599,13 @@ A8 is not `DONE` until both are externally accepted.
 Owns:
 
 - new `app/trading_modes/` package foundation;
+- **packaging/distribution registration of `app.trading_modes` (and any
+  nested subpackage it adds) in `services/engine/pyproject.toml`'s
+  existing `[tool.setuptools] packages` list (D110, Finding 1) — this is
+  the only `pyproject.toml` edit A8 makes, and it is A8B's, not A8A's;**
+- an offline packaging/import regression proving `app.trading_modes`
+  imports in the same installed execution model the engine uses (D110,
+  Finding 1);
 - expanded timeframe/style domain enums/constants (§4);
 - v2 Binance/timeframe acquisition orchestration (§5, §7);
 - dynamic history requirement (§7);
@@ -443,7 +614,9 @@ Owns:
 - v0.1 feature parity proof (§8).
 
 Does **not** own: `risk-v0.2`; `analysis-v0.2` HTTP route; strategy
-families; frontend.
+families; frontend; any packaging change beyond registering
+`app.trading_modes` itself (no repository-wide packaging cleanup, no
+reorganizing another accepted package's configuration).
 
 ### A8C — Trading-Style Risk + Analysis v2
 
@@ -451,16 +624,31 @@ Owns:
 
 - `trend-baseline-v0.2` compatibility evaluator (§9);
 - `risk-v0.2` (§10);
-- independent `TradingStyle` horizon semantics (§10);
-- `decision-support-analysis-v0.2` (§6, §11);
-- `GET /api/v2/analysis/{symbol}` (§11);
+- independent `TradingStyle` horizon semantics — `trading_style`/
+  `holding_horizon_seconds`/`expires_at` (§10, §10a, D110 Finding 5);
+- reuse of the accepted `app.reference_quotes.ReferenceQuoteService` /
+  Binance Spot reference-quote provider as the sole authoritative
+  reference-entry source for `risk-v0.2` (§10a, D110 Finding 2) — no new
+  price provider, no reference-quote-provider redesign;
+- mechanical `risk-v0.2` parity tests against `risk-v0.1` for
+  `M15`+`SCALPING`/`H1`+`DAY_TRADE`/`H4`+`SWING` (§10, D110 Finding 4);
+- `decision-support-analysis-v0.2` with the frozen `contract_version`/
+  `feature_version`/`strategy_version`/`risk_version` provenance field
+  names (§6, §11, D110 Finding 3);
+- a new sibling `GET /api/v2/analysis/{symbol}` route/service module,
+  registered via `app/main.py`, without touching
+  `app/api/analysis.py`/`app/api/analysis_service.py`/
+  `app/api/__init__.py`/`app/api/market_data.py` (§11, D110 Finding 6);
+- a regression test proving the existing v1 route's accepted `M15`/`H1`/
+  `H4` behavior is unchanged (§11, D110 Finding 6);
 - server-side authoritative style/timeframe validation;
 - v0.1 scoring/risk compatibility checks where applicable;
 - API tests.
 
 Does **not** own: A9 strategies/`AUTO`; Scanner expansion; Gemini v2
 integration; History v2; historical backtest v2; forward outcome
-tracking; Performance frontend; auth/production hardening.
+tracking; Performance frontend; auth/production hardening; the
+reference-quote provider's own design (reused, not redesigned).
 
 ## 15. Historical research isolation
 
@@ -490,6 +678,8 @@ A8C:   LOCKED pending A8B acceptance
 A9-A14: LOCKED / FUTURE
 ```
 
-A8 and A8A are not marked accepted by this document. Acceptance requires
-a separate external-review closeout, exactly as A7's D106→D107→D108
-pattern.
+A8 and A8A are not marked accepted by this document. D110 hardened this
+design after external review (six findings, all closed) but did not
+accept it. Acceptance requires a separate external-review closeout,
+exactly as A7's D106→D107→D108 pattern (here: D109→D110→a future
+acceptance decision).
