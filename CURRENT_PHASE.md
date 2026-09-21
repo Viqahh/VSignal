@@ -40,26 +40,21 @@ hardening, accepted D108 on that evidence — see D108 for the acceptance
 basis) — documentation/specification only, resequencing the
 previously-planned "A7 — Production Hardening" intact to **A13** after
 a new supervisor requirement arrived post-A6-acceptance. **A8
-(Expanded-Timeframe + Trading-Style Engine v2) is ACTIVE — A8A
-(technical design freeze) is DONE / ACCEPTED (D109 design, D110
-hardening, accepted D111 on that evidence)**, documentation/architecture
-only (zero executable/test/migration/research change). **A8B (Expanded-
-Timeframe Foundation) is DONE / ACCEPTED (D112 implementation, accepted
-D113 on that evidence)** — the new `app/trading_modes/` package (v2
-seven-timeframe/`TradingStyle` domain, v2 Binance acquisition reusing the
-accepted provider/parsing/validation unmodified, and `features-v0.2`
-with exact v0.1 parity proven on M15/H1/H4). **A8C (Trading-Style Risk +
-Analysis v2) is implemented and REVIEW_PENDING (D114, hardened D115)** —
+(Expanded-Timeframe + Trading-Style Engine v2) is DONE / ACCEPTED** — A8A
+(technical design freeze, D109 design, D110 hardening, accepted D111),
+A8B (Expanded-Timeframe Foundation, D112 implementation, accepted D113),
+and A8C (Trading-Style Risk + Analysis v2, D114 implementation, D115
+hardening, accepted D116) are all `DONE / ACCEPTED`. A8C delivered
 `trend-baseline-v0.2`, `risk-v0.2` with `RiskDecisionV2`/frozen style
-horizons (now exposed as an immutable `MappingProxyType`-backed
-`Mapping`, D115), `decision-support-analysis-v0.2`, the accepted
-`ReferenceQuoteService` reused unmodified, and the new `GET
-/api/v2/analysis/{symbol}` route registered only via `app/main.py`, with
-exact v0.1 signal/risk parity proven and the accepted v1 regression set
-unaffected; not yet accepted. A8 is not DONE until A8C is also
-externally accepted. **A9 remains LOCKED**, not started.
+horizons (an immutable `MappingProxyType`-backed `Mapping`, D115),
+`decision-support-analysis-v0.2`, the accepted `ReferenceQuoteService`
+reused unmodified, and the new `GET /api/v2/analysis/{symbol}` route
+registered only via `app/main.py`, with exact v0.1 signal/risk parity
+proven and the accepted v1 regression set unaffected. Accepting A8C
+completes A8 as a whole. **A9 (Multi-Strategy Engine + Deterministic
+Auto Router) is UNLOCKED / NEXT** — not yet implemented.
 **A10–A14 remain LOCKED / FUTURE.** See
-D106/D107/D108/D109/D110/D111/D112/D113/D114/D115,
+D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
@@ -971,9 +966,9 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   external review PASS with no remaining P0/P1/P2 blocker, CI run
   `35560096380` green on both `engine` and `web` for the accepted head
   `6a5fc03a5fd2639a706119b33c5fd94ddee89387`.
-- **A8 (Expanded-Timeframe + Trading-Style Engine v2) — ACTIVE (A8A/A8B
-  = DONE / ACCEPTED, D111/D113; A8C = REVIEW_PENDING, D114).** Unlocked
-  by A7's full acceptance (D108). Owns the full seven-timeframe runtime,
+- **A8 (Expanded-Timeframe + Trading-Style Engine v2) — DONE / ACCEPTED
+  (A8A/A8B/A8C: D111/D113/D116).** Unlocked by A7's full acceptance
+  (D108). Owns the full seven-timeframe runtime,
   `TradingStyle` as an independent first-class input supporting every
   style × every timeframe, removal of the v0.1 timeframe→style
   derivation, and versioned horizon/risk adaptation. Does not own
@@ -1056,16 +1051,31 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `TIMEFRAME_STYLE`/`TIMEFRAME_HORIZON_BARS` precedent), with a
   mutation-proof regression proving item assignment raises `TypeError`
   and the four unchanged values still evaluate correctly; no semantic
-  change beyond enforcing the already-accepted frozen contract. **A8C =
-  `REVIEW_PENDING` (D114, hardened D115), not yet accepted; A9 =
-  `LOCKED`**, not started. A8 is not `DONE` until A8C is also externally
-  accepted. See `docs/DECISIONS.md` D109/D110/D111/D112/D113/D114/D115,
+  change beyond enforcing the already-accepted frozen contract.
+  **Accepted (D116)** on the D114+D115 evidence — final external review
+  PASS, P0=0/P1=0/P2=0, no remaining A8C implementation blocker, CI run
+  `35572221413` green on both `engine` and `web` for the accepted head
+  `93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022`. **Because A8A/A8B/A8C are
+  all `DONE / ACCEPTED`, A8 is complete as a whole and `DONE /
+  ACCEPTED`.** A8 delivered seven canonical primary timeframes,
+  independent `TradingStyle`, all 28 Style×Timeframe configurations, v2
+  history acquisition, `features-v0.2`, the `trend-baseline-v0.2`
+  compatibility evaluator, `risk-v0.2`, style-driven absolute holding
+  horizons, `decision-support-analysis-v0.2`, `GET
+  /api/v2/analysis/{symbol}`, v0.1 compatibility/parity evidence, and
+  preserved legacy/research boundaries — it did **not** deliver multiple
+  `StrategyFamily` implementations, `AUTO`, historical accuracy/win-rate
+  evaluation v2, forward outcome tracking, Performance UI, or production
+  hardening (future phases). **A9 (Multi-Strategy Engine + Deterministic
+  Auto Router) is now `UNLOCKED / NEXT`** — not yet implemented. See
+  `docs/DECISIONS.md` D109/D110/D111/D112/D113/D114/D115/D116,
   `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
   `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
   `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
-- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — LOCKED /
-  FUTURE.** Owns Trend Following/Mean Reversion/Breakout/News/
-  Systematic Quant and deterministic `AUTO` routing.
+- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — UNLOCKED /
+  NEXT.** Unlocked by A8's full acceptance (D116). Owns future
+  implementation of `TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/
+  `NEWS`/`SYSTEMATIC_QUANT`/`AUTO`. Not yet implemented.
 - **A10 (Historical Signal Evaluation v2) — LOCKED / FUTURE.** Owns a
   separately-versioned historical TP/SL evaluation protocol without
   touching the protected R2C/Phase 12B/2025/2026 research boundaries.

@@ -1,10 +1,17 @@
 # Option A / A8C Review Checklist — Trading-Style Risk + Analysis v2 Implementation
 
 Starting reviewed HEAD: `5b08b0c6195e7d1411354dfd7b7125f8edea6fa6` (A8B
-externally accepted, D113). **Status: REVIEW_PENDING — not yet accepted.**
-D115 hardened one external-review finding (P1, style-horizon policy
-immutability) on top of D114 — see the "D115 external-review hardening"
-section near the end of this checklist.
+externally accepted, D113). **Status: DONE / ACCEPTED (D116).** Final
+external review result: PASS, P0=0/P1=0/P2=0, no remaining A8C
+implementation blocker. Accepted head:
+`93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022` (D115 hardening head). CI run
+`35572221413` completed with both `engine` and `web` jobs green for that
+exact head. Acceptance basis: D114 implementation
+(`833e0cff897aacdba9b15d78f1a582d336ea864d`) + D115 external-review
+hardening (`93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022`, style-horizon
+policy immutability, see the "D115 external-review hardening" section
+below) + D116 final acceptance (docs-only closeout, this checklist
+update). **Accepting A8C completes A8 as a whole and unlocks A9.**
 
 This is an implementation task. External review boxes below are left
 unchecked where they require a reviewer, not the author, to confirm.
@@ -354,14 +361,18 @@ unchecked where they require a reviewer, not the author, to confirm.
 - [x] No historical guard baseline SHA moved.
 
 ## Final state
-- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md` all
-      state **A8C = REVIEW_PENDING** (not accepted), **A8 = ACTIVE** (not
-      `DONE`), and **A9 = LOCKED** (not started).
-- [x] No document in this task claims A8C is accepted, that A8 is
-      complete, or that any A9 runtime feature exists yet.
-- [ ] *(external review)* Confirm the implementation and evidence above
-      are sufficient for A8C acceptance (a separate future closeout
-      task, not part of this checklist).
+- [x] `docs/DECISIONS.md`, `docs/ROADMAP.md`, and `CURRENT_PHASE.md`
+      stated **A8C = REVIEW_PENDING** (not accepted), **A8 = ACTIVE**
+      (not `DONE`), and **A9 = LOCKED** (not started) through D115. As of
+      D116, all three now state **A8C = DONE / ACCEPTED**, **A8 = DONE /
+      ACCEPTED**, and **A9 = UNLOCKED / NEXT**.
+- [x] No document in the D114/D115 tasks claimed A8C was accepted, that
+      A8 was complete, or that any A9 runtime feature existed yet; no A9
+      runtime implementation was started during the D116 acceptance
+      closeout either.
+- [x] *(external review, D116)* Confirmed the implementation and
+      evidence above are sufficient for A8C acceptance — completed in
+      this closeout.
 
 ## D115 external-review hardening (finding P1)
 
@@ -406,6 +417,33 @@ and the design doc's own D115 annotation (§4) for full detail.
 - [x] One consolidated hardening commit directly on
       `833e0cff897aacdba9b15d78f1a582d336ea864d`
       (`fix: freeze A8C style horizon policy`), pushed to `origin/main`.
-- [x] `A8C` remains `REVIEW_PENDING` — **no acceptance decision was made
-      in this hardening task.** `A8` remains `ACTIVE`, not `DONE`. `A9`
-      remains `LOCKED`, not started.
+- [x] `A8C` remained `REVIEW_PENDING` — **no acceptance decision was made
+      in this hardening task.** `A8` remained `ACTIVE`, not `DONE`. `A9`
+      remained `LOCKED`, not started.
+
+## D116 final acceptance closeout
+
+- [x] D114 implementation evidence: `docs/DECISIONS.md` D114,
+      `833e0cff897aacdba9b15d78f1a582d336ea864d`.
+- [x] D115 hardening evidence: `docs/DECISIONS.md` D115,
+      `93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022`, style-horizon policy
+      immutability finding (P1) closed (see above).
+- [x] Final external review result: **PASS** — P0=0, P1=0, P2=0, no
+      remaining A8C implementation blocker.
+- [x] Exact accepted A8C head: `93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022`.
+- [x] CI run `35572221413` for that exact head: `engine` = completed /
+      success; `web` = completed / success; overall conclusion =
+      success.
+- [x] Docs-only closeout commit made directly on the D115 head; no
+      executable/test/pyproject/API/CI/config/research file changed;
+      zero diff under `services/engine/app/`, `services/engine/tests/`,
+      `services/engine/pyproject.toml`, `services/engine/research/`,
+      `services/engine/alembic/`, `apps/web/`, `.github/`.
+- [x] D109–D115 commits/history not amended or rewritten.
+- [x] **A8C = DONE / ACCEPTED.** Accepting A8C completes **A8 —
+      Expanded-Timeframe + Trading-Style Engine v2 — DONE / ACCEPTED**
+      as a whole (A8A + A8B + A8C all accepted). **A9 — Multi-Strategy
+      Engine + Deterministic Auto Router — UNLOCKED / NEXT** (not yet
+      implemented). A10–A14 remain `LOCKED / FUTURE`. Research isolation
+      (R2C, Phase 12B, 2025 model performance, 2026 external holdout)
+      unchanged. Binance requests = 0. Gemini requests = 0.

@@ -1,17 +1,25 @@
 # A8C — Trading-Style Risk + Analysis v2 — Implementation
 
-Status: **REVIEW_PENDING (A8C, D114; hardened D115).** Implementation
-only — not yet accepted. Implements exactly A8C of the accepted A8A
+Status: **DONE / ACCEPTED (A8C, D116).** Implemented (D114), externally
+reviewed and hardened (D115), then **accepted** on that combined evidence
+(D116) — final external review PASS, P0=0/P1=0/P2=0, no remaining A8C
+implementation blocker. Implements exactly A8C of the accepted A8A
 technical design (`docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`),
 on top of the accepted A8B foundation
 (`docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`). Does not implement A9. D115
 closed one external-review finding (P1: the style-horizon policy must be
 mechanically immutable — see §4) with no semantic change beyond enforcing
-the already-accepted frozen contract.
+the already-accepted frozen contract. **Accepting A8C completes A8 —
+Expanded-Timeframe + Trading-Style Engine v2 — as a whole (D116), and
+unlocks A9 — Multi-Strategy Engine + Deterministic Auto Router — as
+`UNLOCKED / NEXT`** (not yet implemented).
 
 Starting reviewed HEAD: `5b08b0c6195e7d1411354dfd7b7125f8edea6fa6` (A8B DONE
 / ACCEPTED, A8C UNLOCKED / NEXT — D113). D115 hardened this implementation
-on top of D114's `833e0cff897aacdba9b15d78f1a582d336ea864d`.
+on top of D114's `833e0cff897aacdba9b15d78f1a582d336ea864d`. D116 accepted
+the implementation on the D114+D115 evidence at head
+`93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022`, CI run `35572221413` green on
+both `engine` and `web`.
 
 ## 1. Signal-v0.2 compatibility port
 

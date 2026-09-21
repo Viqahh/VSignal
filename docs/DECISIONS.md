@@ -8130,3 +8130,116 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   mechanically immutable). **A9–A14 = `LOCKED / FUTURE`.** No A9 runtime
   implementation was started.
 - **Date:** 2026-09-21
+
+## D116 — A8C final acceptance / A8 complete / A9 unlocked
+
+- **Decision:** final external review of the A8C implementation (D114
+  implementation, D115 external-review hardening) returned PASS with
+  P0=0/P1=0/P2=0 — no remaining A8C implementation blocker. Accept A8C
+  on that evidence. Because A8A (D111), A8B (D113), and A8C (this
+  entry) are all now `DONE / ACCEPTED`, **A8 — Expanded-Timeframe +
+  Trading-Style Engine v2 — is complete as a whole and is `DONE /
+  ACCEPTED`.** Accepting A8 unlocks **A9 — Multi-Strategy Engine +
+  Deterministic Auto Router** as `UNLOCKED / NEXT`. This is a
+  docs-only closeout — zero executable/test/pyproject/API/CI/config/
+  research change. See `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md` for
+  the full accepted A8C record and
+  `reviews/OPTION_A_A8C_REVIEW_CHECKLIST.md` for the closed checklist.
+- **Starting state:** clean working tree, HEAD exactly
+  `93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022` (D115 — A8C
+  `REVIEW_PENDING`, hardened) before any edit. CI run `35572221413`
+  confirmed green on both `engine` and `web` for that exact head before
+  editing.
+- **Acceptance basis:** D114 implementation
+  (`833e0cff897aacdba9b15d78f1a582d336ea864d`) + D115 external-review
+  hardening (`93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022`, style-horizon
+  policy immutability finding closed) + final external review PASS
+  (P0=0/P1=0/P2=0) + CI run `35572221413` green on both `engine` and
+  `web` for the accepted head
+  `93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022`.
+- **Accepted A8C runtime contract:** the `trend-baseline-v0.2`
+  compatibility evaluator with exact `M15`/`H1`/`H4` scoring parity
+  against `trend-baseline-v0.1`; `risk-v0.2` with `RiskDecisionV2`,
+  explicit `TradingStyle` independent from `Timeframe`, all 28
+  Style×Timeframe combinations valid, exact canonical risk parity
+  against `risk-v0.1` (`M15`+`SCALPING`/`H1`+`DAY_TRADE`/`H4`+`SWING`,
+  BUY/SELL, exact `expires_at`), and the immutable
+  `MappingProxyType`-backed style-horizon runtime policy (D115);
+  `decision-support-analysis-v0.2` reusing the accepted v1 domain
+  primitives and `ReferenceQuoteService` unmodified; `GET
+  /api/v2/analysis/{symbol}`; no History v2; no Gemini v2; no Scanner
+  expansion; no `StrategyFamily`/`AUTO`; every accepted v1 surface
+  (`GET /api/v1/analysis/{symbol}`, A6 Scanner, A1/A2, A5 History)
+  unchanged.
+- **Accepted style-horizon policy (D115 final form):**
+  `STYLE_HORIZON_SECONDS` is a read-only `MappingProxyType`-backed
+  `Mapping`. Exact values: `SCALPING=10800`, `DAY_TRADE=43200`,
+  `SWING=432000`, `POSITION=2592000` — the policy cannot be mutated at
+  runtime without a code/version change. For actionable plans,
+  `expires_at = analysis_candle.close_time + holding_horizon_seconds`;
+  for non-actionable/`NO_TRADE` plans, `holding_horizon_seconds` and
+  `expires_at` are both `None`, while `trading_style` remains present.
+- **Accepted version identities:** `contract_version =
+  "decision-support-analysis-v0.2"`, `feature_version =
+  "features-v0.2"`, `strategy_version = "trend-baseline-v0.2"`,
+  `risk_version = "risk-v0.2"` — no `baseline_strategy_version` field
+  exists.
+- **Accepted v2 domain:** Timeframes `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/
+  `D1`; TradingStyles `SCALPING`/`DAY_TRADE`/`SWING`/`POSITION`; all 28
+  combinations valid, no compatibility matrix; symbols remain exactly
+  `BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT`.
+- **Accepted HTTP/trust boundary:** `GET /api/v2/analysis/{symbol}`
+  requires `timeframe`/`trading_style`; no `strategy` selector exists in
+  A8. The authoritative reference entry comes only from the accepted
+  server-owned `ReferenceQuoteService` →
+  `BinanceReferenceQuoteProvider` — never client input, `candle.close`
+  fallback, Gemini, a chart image, a next-candle open, or an arbitrary
+  user price. When no usable quote exists, deterministic analysis
+  remains available and `risk_scenario.status =
+  UNAVAILABLE_NO_REFERENCE_ENTRY`.
+- **Accepted A8C test evidence (D114, not rerun in D116):** focused
+  A8C — 186 passed; accepted v1 regression set — 399 passed; full
+  engine — 2094 passed, 151 skipped; `ruff` — PASS. **D115 hardening
+  evidence (not rerun in D116):** focused hardening — 92 passed; full
+  engine — 2095 passed, 151 skipped; `ruff` — PASS. CI run
+  `35572221413` is the pushed-head regression evidence, both jobs
+  confirmed green.
+- **A8 closure:** because A8A, A8B, and A8C are all `DONE / ACCEPTED`,
+  **A8 — Expanded-Timeframe + Trading-Style Engine v2 — is `DONE /
+  ACCEPTED`.** A8 delivered: seven canonical primary timeframes;
+  independent `TradingStyle`; all 28 Style×Timeframe configurations; v2
+  history acquisition; `features-v0.2`; the `trend-baseline-v0.2`
+  compatibility evaluator; `risk-v0.2`; style-driven absolute holding
+  horizons; `decision-support-analysis-v0.2`; `GET
+  /api/v2/analysis/{symbol}`; v0.1 compatibility/parity evidence; and
+  preserved legacy/research boundaries. A8 did **not** deliver, and does
+  not claim to deliver: multiple `StrategyFamily` implementations;
+  `AUTO`; historical accuracy/win-rate evaluation v2; forward outcome
+  tracking; Performance UI; or production hardening — those remain
+  future phases.
+- **A9 identity (unlocked, not started):** **A9 — Multi-Strategy Engine
+  + Deterministic Auto Router** owns future implementation of
+  `TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/`NEWS`/
+  `SYSTEMATIC_QUANT`/`AUTO`. None of these were implemented during this
+  closeout.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research evidence was read, regenerated, reinterpreted, or consumed
+  by D116.
+- **Network:** no live Binance request. No live Gemini request. No
+  external market/news provider request.
+- **Mechanical validation:** zero diff under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/pyproject.toml`,
+  `services/engine/research/`, `services/engine/alembic/`, `apps/web/`,
+  and `.github/`.
+- **Git:** one docs/status-only acceptance-closeout commit directly on
+  the D115 head (`93eee7f1f3c8baad3d7f5e1c8b0b33e8d7478022`)
+  (`docs: accept A8 trading-style engine v2`), pushed to `origin/main`.
+  D109–D115 commits are not amended or rewritten.
+- **Status:** A0–A8 all `DONE / ACCEPTED`. **A9 = `UNLOCKED / NEXT`**
+  — not yet implemented in this task. **A10–A14 = `LOCKED / FUTURE`.**
+  Research status unchanged: R2C = `LOCKED / DO NOT RUN`; Phase 12B =
+  `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
+  EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21
