@@ -34,7 +34,12 @@ evidence — see D105 for the acceptance basis): a deterministic,
 on-demand market-condition scanner over the fixed four-symbol canonical
 universe, deliberately excluding background scheduling, personalized
 watchlists, AI, risk/`ReferenceQuote`, and persistence (all A7 scope).
-**A7 (Production Hardening) is UNLOCKED / NEXT** — not yet implemented.
+**A7 (Product Contract Rebaseline: Accuracy, Trading Modes & Evidence
+Semantics) is REVIEW_PENDING** — documentation/specification only (D106),
+resequencing the previously-planned "A7 — Production Hardening" intact
+to **A13** after a new supervisor requirement arrived post-A6-acceptance.
+**A8–A14 are LOCKED / FUTURE** pending A7's own external review and
+acceptance. See D106 and `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`.
 
 All predictive research remains as previously accepted: Phase 12A, Phase
 12R, R2A, and R2B are all externally reviewed and **accepted**. **Phase 12B
@@ -894,16 +899,80 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   accepted scanner calculation remains `app.scanner.engine`/
   `app.api.scanner_service`. A5 remains unchanged and accepted. See
   D103/D104/D105 and `docs/A6_DAILY_SCANNER.md`.
-- **A7 (Production Hardening, was Phase 17) — UNLOCKED / NEXT.**
-  Unlocked by A6's full acceptance (D105). Per D75, A7 must: define
-  provider availability/latency SLOs; add monitoring/metrics; evaluate
-  circuit-breaker behavior; evaluate provider/model fallback; evaluate
-  stable Gemini fallback candidates separately; perform concurrency/
-  load/quota tests before public launch; and (per A6) design real
-  authentication/session identity, tenant isolation, personalized
-  watchlists, background scheduled scanning, notification delivery,
-  scanner persistence, production caching/rate limiting, and deployment
-  configuration. Not implemented by this closeout.
+- **D106 rebaseline (2026-09-21):** a new supervisor requirement
+  (signal accuracy/win-rate statistics, TP/SL outcome statistics, a
+  wider `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1` timeframe universe, a wider
+  Scalping/Day Trading/Swing/Position trading-style universe, multiple
+  strategy families, and an in-app Performance surface) arrived only
+  *after* A6 was accepted (D105). **A0–A6 remain untouched and
+  accepted** — nothing about their acceptance is reopened. The
+  previously planned, never-implemented "A7 — Production Hardening" is
+  resequenced **intact** to **A13**; none of its scope is deleted. See
+  `docs/DECISIONS.md` D106 for the full record — historical text
+  elsewhere (including immediately above and in `docs/ROADMAP.md`'s own
+  D96–D105 entries) that accurately said "A7 — Production Hardening"
+  *before* this rebaseline remains valid historical evidence and is not
+  rewritten.
+- **A7 (Product Contract Rebaseline: Accuracy, Trading Modes & Evidence
+  Semantics) — REVIEW_PENDING (D106).** Documentation/specification
+  only — zero executable/test/migration/research change. Defines the
+  future `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1` timeframe universe;
+  `TradingStyle` (`SCALPING`/`DAY_TRADE`/`SWING`/`POSITION`) as **fully
+  independent** from timeframe (no compatibility matrix — all 4×7=28
+  combinations valid product inputs, never rejected/normalized, never
+  mechanically derived from timeframe); `StrategyFamily` (`AUTO`/
+  `TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/`NEWS`/
+  `SYSTEMATIC_QUANT`) with explicit semantic boundaries (`NEWS` requires
+  an authoritative event/news provider and must degrade explicitly
+  rather than let an LLM invent an event; `SYSTEMATIC_QUANT` is
+  deterministic/rules-based only, never a validated-ML/edge claim;
+  `AUTO` is a deterministic server-owned router, never LLM-authoritative);
+  the non-interchangeable `HISTORICAL_SIMULATED`/`FORWARD_OBSERVED`
+  evidence classes; future immutable forward-signal identity (semantic
+  only, no schema/migration); target-level (`TP1`/`TP2`/`TP3`) outcome
+  states (`OPEN`/`TP_HIT`/`SL_HIT`/`EXPIRED`/`AMBIGUOUS`/
+  `INSUFFICIENT_DATA`); the explicitly-named `TP-vs-SL Win Rate` metric
+  family, every rate paired with a mandatory sample size and never
+  dividing by zero; the confidence-terminology boundary; research
+  isolation (R2C/Phase 12B/2025/2026 all untouched); the versioning rule
+  (no in-place mutation of `risk-v0.1`/`backtest-v0.1`, no reinterpreting
+  the existing `backtest-v0.1.win_rate`); and complete non-overlap with
+  A5 (`HistoryArtifactType` untouched) and A6 (not reopened, does not
+  yet support the wider universe). See D106 and
+  `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`. Not accepted by this
+  task; external review is required before any A8 work starts.
+- **A8 (Multi-Timeframe + Trading-Style Engine v2) — LOCKED / FUTURE**,
+  pending A7's acceptance. Owns the full seven-timeframe runtime,
+  `TradingStyle` as an independent first-class input supporting every
+  style × every timeframe, removal of the v0.1 timeframe→style
+  derivation, and versioned horizon/risk adaptation. Does not own
+  strategy-family implementations, `AUTO` routing, analytics, forward
+  tracking, or production hardening.
+- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — LOCKED /
+  FUTURE.** Owns Trend Following/Mean Reversion/Breakout/News/
+  Systematic Quant and deterministic `AUTO` routing.
+- **A10 (Historical Signal Evaluation v2) — LOCKED / FUTURE.** Owns a
+  separately-versioned historical TP/SL evaluation protocol without
+  touching the protected R2C/Phase 12B/2025/2026 research boundaries.
+- **A11 (Forward Signal Lifecycle & Outcome Tracking) — LOCKED /
+  FUTURE.** Owns immutable forward-signal identity and target-level
+  outcome tracking.
+- **A12 (Performance Analytics + Product UI) — LOCKED / FUTURE.** Owns
+  the `TP-vs-SL Win Rate` analytics API and the in-app Performance page.
+- **A13 (Production Hardening & Operational Runtime, carries the
+  complete original pre-D106 "A7 — Production Hardening" scope intact,
+  was Phase 17) — LOCKED / FUTURE**, pending A7–A12. Per D75, must:
+  define provider availability/latency SLOs; add monitoring/metrics;
+  evaluate circuit-breaker behavior; evaluate provider/model fallback;
+  evaluate stable Gemini fallback candidates separately; perform
+  concurrency/load/quota tests before public launch; and (per A6/D106)
+  design real authentication/session identity, tenant isolation,
+  personalized watchlists, background scheduled scanning, notification
+  delivery, scanner/outcome operational persistence, production
+  caching/rate limiting, and deployment configuration. Not implemented.
+- **A14 (Supervisor UAT / Final Product Acceptance) — LOCKED /
+  FUTURE.** End-to-end supervisor acceptance and release-readiness
+  decision only — must not become another feature-development bucket.
 - Phase 13 (Probability Calibration) — **LOCKED / FUTURE** — no accepted
   predictive probability model exists to calibrate.
 - `2025 MODEL PERFORMANCE` = **UNCONSUMED**. No 2025 target statistics,

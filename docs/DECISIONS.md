@@ -6923,3 +6923,196 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
   `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-21
+
+### D106 — Supervisor accuracy/trading-mode expansion: product roadmap rebaseline; old A7 resequenced to A13
+
+- **Decision:** a new supervisor requirement arrived only *after* A6 had
+  already been accepted (D105) — signal accuracy/win-rate statistics,
+  TP/SL outcome statistics, a wider timeframe universe
+  (`M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1`), a wider trading-style universe
+  (Scalping/Day Trading/Swing/Position), multiple strategy families
+  (Trend Following/Mean Reversion/Breakout/News/Algo-Quant), and an
+  in-app Performance surface. **A0–A6 remain untouched and accepted —
+  nothing about their acceptance is revisited or reopened by this
+  decision.** Because this new requirement changes the shape of the
+  *future* product roadmap, the roadmap is rebaselined **before** any
+  A7 executable work begins — this task is documentation/specification
+  only, with zero executable/test/config/research diff.
+- **Resequencing:** the previously planned but never-implemented
+  **"A7 — Production Hardening"** roadmap phase is resequenced to
+  **A13**, intact — none of its scope is deleted (see A13 below).
+  Historical documents that accurately described "A7 — Production
+  Hardening" as the next phase *before* this decision (e.g. `docs/
+  ROADMAP.md`'s D105-era prose, and this file's own D96/D97/D98/D102/
+  D105 entries) are historical evidence of what was true when written
+  and are **not** rewritten to pretend they always used the new
+  numbering. Only living/current roadmap and status documents
+  (`CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md`'s live-status
+  rows) are updated to the new sequence.
+- **Trading Style and Timeframe are fully independent dimensions
+  (mid-task supervisor correction, incorporated before this decision was
+  finalized):** the originally-drafted style↔timeframe compatibility
+  matrix (a restrictive subset of valid pairs) is **not** the accepted
+  A7 contract. The accepted contract is: `TradingStyle`
+  (`SCALPING`/`DAY_TRADE`/`SWING`/`POSITION`) and `Timeframe`
+  (`M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1`) are independent product
+  dimensions with **no compatibility matrix** — all 4×7 = 28
+  combinations are valid VSignal product inputs (e.g. `SCALPING`+`D1`
+  and `POSITION`+`M1` are both valid), never rejected or silently
+  normalized for being unconventional under textbook trading
+  definitions. VSignal does not claim every combination is a
+  universally standard industry definition — it allows every
+  combination specifically so its actual historical/forward performance
+  can later be measured (A10/A11/A12). The v0.1 invariant where
+  `Timeframe` mechanically determines `TradingStyle` is removed in this
+  future v0.2 contract (frozen v0.1 runtime behavior itself is
+  unchanged — see "Preserved facts" below). Automatic multi-timeframe
+  aggregation/context/consensus logic is explicitly **not** frozen by
+  A7 — it will be separately designed before A8 implementation so
+  performance attribution stays clear; A7 only establishes that every
+  style can be analyzed at every supported primary timeframe.
+- **New sequence (A7 documentation/specification only; A8–A14 all
+  `LOCKED / FUTURE` pending A7's own external review and acceptance):**
+  - **A7 — Product Contract Rebaseline: Accuracy, Trading Modes &
+    Evidence Semantics.** Documentation/specification only — see
+    `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md` for the full
+    contract. Defines: the future `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1`
+    timeframe universe and its Binance interval mapping; the future
+    `TradingStyle` v0.2 enum (`SCALPING`/`DAY_TRADE`/`SWING`/
+    `POSITION`) as fully independent from timeframe (no compatibility
+    matrix, all 28 combinations valid, never mechanically derived from
+    timeframe); the future `StrategyFamily` v0.2 enum (`AUTO`/
+    `TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/`NEWS`/
+    `SYSTEMATIC_QUANT`) with explicit semantic boundaries (`NEWS`
+    requires an authoritative structured event/news provider and must
+    degrade explicitly rather than let an LLM invent an event;
+    `SYSTEMATIC_QUANT` is deterministic/rules-based only, never
+    described as a validated ML model or edge; `AUTO` is a deterministic
+    server-owned router, never an LLM-authoritative selector); the
+    non-interchangeable `HISTORICAL_SIMULATED`/`FORWARD_OBSERVED`
+    evidence classes (an evidence-integrity requirement, not a
+    jurisdiction-specific legal-compliance claim); the future immutable
+    forward-signal snapshot identity (semantic only — no schema, no
+    column types, no migration); target-level (`TP1`/`TP2`/`TP3`)
+    outcome semantics (`OPEN`/`TP_HIT`/`SL_HIT`/`EXPIRED`/`AMBIGUOUS`/
+    `INSUFFICIENT_DATA`, including that unprovable TP/SL ordering within
+    one interval must resolve to `AMBIGUOUS` rather than an invented
+    order); the explicitly-named `TP-vs-SL Win Rate` metric (and
+    `Resolution Rate`/`Expired Rate`/`Ambiguous Rate`/`Forward Open
+    Count`/`Insufficient Data Count`), every one paired with a mandatory
+    sample size and never dividing by zero; the confidence-terminology
+    boundary (Signal Strength/model confidence/historical win rate/
+    forward win rate are never conflated, and a historical win rate is
+    never presented as "N% confidence this trade will win"); the
+    research-isolation requirement (A10's future historical evaluation
+    must not silently consume the still-protected R2C/Phase 12B/2025/
+    2026 boundaries, and any reused development-period data must be
+    labeled descriptive/simulated, never an independent validation);
+    the versioning rule (incompatible future contracts are separately
+    versioned, never a silent in-place mutation of `risk-v0.1`/
+    `backtest-v0.1` or a reinterpretation of accepted A6 results); the
+    future Analyze-page input/result and Performance-page contracts
+    (planning only, no frontend change); A5/A6 non-overlap (no
+    `HistoryArtifactType` change, no A6 scanner reopening, A6 does not
+    yet support the wider timeframe/trading-style/strategy universe);
+    and the complete, unabridged preservation of the old A7
+    production-hardening scope at A13. Ends `REVIEW_PENDING` — external
+    review is required before any A8 work starts.
+  - **A8 — Multi-Timeframe + Trading-Style Engine v2.** Owns: full
+    `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1` canonical runtime support;
+    `TradingStyle` as an independent, first-class validated domain
+    value; support for every style with every timeframe (no
+    compatibility matrix); removal of the v0.1 invariant where timeframe
+    uniquely determines style; separately-versioned holding-horizon/
+    expiry semantics; required versioned risk adaptation; preservation
+    of the selected style + selected timeframe as separate authoritative
+    fields in analysis identity; dependent market-data/timeframe
+    plumbing. Does not own new strategy-family implementations, `AUTO`
+    routing, News integration, historical/forward performance
+    analytics, forward outcome persistence, the Performance UI, or
+    production hardening.
+  - **A9 — Multi-Strategy Engine + Deterministic Auto Router.** Owns:
+    Trend Following, Mean Reversion, Breakout, the News strategy
+    integration contract/runtime, Systematic Quant's rules-based mode,
+    deterministic `AUTO` routing, and strategy-specific tests/
+    versioning. Does not own the performance dashboard, forward outcome
+    tracking, a production scheduler, or final UI analytics.
+  - **A10 — Historical Signal Evaluation v2.** Owns: a separately-
+    versioned historical evaluation protocol; historical/simulated
+    TP/SL outcomes, performance metrics, and breakdown data; explicit
+    historical evidence labeling; protected-research-boundary
+    discipline. Does not own forward-observed signal tracking, the
+    final user-facing Performance UI, or a production scheduler.
+  - **A11 — Forward Signal Lifecycle & Outcome Tracking.** Owns:
+    immutable generated-signal identity; the forward state lifecycle;
+    `TP1`/`TP2`/`TP3` outcome evaluation; `OPEN`/`TP_HIT`/`SL_HIT`/
+    `EXPIRED`/`AMBIGUOUS`/`INSUFFICIENT_DATA` semantics; a versioned
+    outcome policy; and the persistence semantics required for observed
+    outcomes. Does not own the final aggregate analytics UI or the full
+    production-hardening infrastructure.
+  - **A12 — Performance Analytics + Product UI.** Owns: the analytics
+    API/aggregation; `TP-vs-SL Win Rate` and the other required rates;
+    required breakdowns (evidence class, symbol, timeframe, trading
+    style, strategy family, BUY/SELL, TP1/TP2/TP3, date/time window);
+    mandatory sample sizes; historical-vs-forward separation;
+    Analyze-page selection enhancements; the Performance page; and
+    recent-outcome presentation. Does not own auth/runtime hardening,
+    production scheduler resilience, or provider SLOs/circuit breakers.
+  - **A13 — Production Hardening & Operational Runtime.** Owns the
+    complete, intact old-A7 production-hardening scope — real
+    authentication/session identity, tenant/owner isolation,
+    personalized watchlists, scheduled/background scanning, notification
+    delivery, scanner operational persistence, outcome-evaluator
+    production scheduling, caching, production rate limiting, provider
+    availability/latency SLOs, metrics/monitoring/observability,
+    circuit-breaker evaluation, provider/model fallback evaluation
+    (including stable Gemini fallback candidates where applicable),
+    Binance/Gemini/provider quota management, concurrency testing,
+    load/capacity testing, scheduler reliability, deployment/HTTPS/
+    runtime hardening, and production failure recovery — plus
+    production operation of the new scanner/outcome capabilities added
+    by A8–A12.
+  - **A14 — Supervisor UAT / Final Product Acceptance.** Owns end-to-end
+    supervisor acceptance, regression verification, evidence that the
+    requested supervisor functionality is actually covered, and the
+    release-readiness decision. Must not become another
+    feature-development bucket.
+- **What A7 explicitly does not implement:** new timeframes, new
+  strategies, trading-style runtime parameters, `risk-v0.2`,
+  `backtest-v0.2`, market-data changes, a News provider, a strategy
+  router, database tables, migrations, forward tracking, an outcome
+  evaluator, a scheduler, the Performance page, UI changes, auth,
+  production hardening, notifications, an ML model, predictive-
+  probability calibration, or any profitability claim.
+- **Preserved facts (unchanged by this decision):** `risk-v0.1` and
+  `backtest-v0.1` remain frozen and reproducible exactly as accepted —
+  in particular, the existing `backtest-v0.1` `win_rate` field's meaning
+  is not retroactively redefined; the new `TP-vs-SL Win Rate` product
+  metric (A12) is an explicitly new name, never a silent reinterpretation
+  of the old field. The accepted v0.1 runtime continues to support only
+  `M15`/`H1`/`H4`, with style mechanically derived from timeframe
+  (`M15`→`SCALPING`, `H1`→`DAY_TRADE`, `H4`→`SWING`) — this frozen v0.1
+  behavior is not modified in A7 (the future v0.2 independence of style
+  from timeframe is a specification for A8 to later implement, not a
+  change to today's runtime). A5 History (`HistoryArtifactType`,
+  `history_entries`/`history_note_revisions`) is untouched; A6's Daily
+  Market Scanner is not reopened or modified, and does not yet support
+  the wider timeframe/trading-style/strategy universe A7 specifies as a
+  future contract only.
+- **Scope:** docs/status only — zero diff under `services/engine/app/`,
+  `services/engine/tests/`, `services/engine/research/`,
+  `services/engine/alembic/`, `apps/web/app/`, `apps/web/components/`,
+  `apps/web/lib/`, `apps/web/tests/`, and `.github/`. No live Binance
+  request. No live Gemini request. No research file touched; no
+  previously protected research result was read or consumed for this
+  decision.
+- **Status:** A0-A6 unchanged (`DONE / ACCEPTED`). **A7 (Product
+  Contract Rebaseline: Accuracy, Trading Modes & Evidence Semantics) =
+  `REVIEW_PENDING`** — documentation/specification only, **not
+  accepted**; external review is required before any A8 executable work
+  starts. **A8–A14 = `LOCKED / FUTURE`** pending A7's acceptance.
+  Research status unchanged: R2A = `DONE / ACCEPTED`; R2B = `DONE /
+  ACCEPTED, NOT_SUPPORTED_FOR_ECONOMIC_RESEARCH`; R2C = `LOCKED / DO NOT
+  RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+  `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- **Date:** 2026-09-21
