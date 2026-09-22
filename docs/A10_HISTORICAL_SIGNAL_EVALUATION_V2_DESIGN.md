@@ -293,6 +293,65 @@ lower-timeframe evidence to cover the evaluation interval **exactly**:
 Use the finest accepted timeframe that can represent the interval
 exactly, preferring `M1`.
 
+#### D134 implementation clarification — convention-aware exact count
+
+*Added D134 by external review. This is a **formula clarification, not a
+new outcome semantic**, and no version identity is bumped:
+`historical-evaluation-v0.2`, `historical-dataset-v0.1` and
+`historical-outcome-policy-v0.2` are unchanged. The accepted rule stands
+exactly as written above — exact, gap-free authoritative coverage of the
+whole evaluation horizon, otherwise `INSUFFICIENT_DATA`.*
+
+The count formula written above,
+`(expires_at - entry_time) / lower_timeframe_seconds`, is mechanically
+incomplete for candle systems whose close time is inclusive:
+
+```
+close_time = open_time + interval - epsilon
+```
+
+The accepted `expires_at` is `analysis_candle.close_time + horizon`, so
+with Binance's convention (`epsilon = 1 ms`) a 3-hour `SCALPING` horizon
+spans `10 799.999 s`, not `10 800 s`, and the quotient is never a whole
+number. Applied literally the rule would reject every partial horizon it
+exists to resolve.
+
+The convention-aware count is:
+
+```
+epsilon           = lower_candle_interval
+                  - (first.close_time - first.open_time)
+covered_duration  = (expires_at - entry_time) + epsilon
+
+require  covered_duration % lower_interval == 0
+expected_count   = covered_duration / lower_interval
+```
+
+together with the already-accepted structural requirements, all of which
+still apply unchanged:
+
+```
+first.open_time == entry_time
+last.close_time == expires_at
+canonical interval spacing
+no gaps
+no overlap
+same symbol / provider
+observed count == expected_count
+```
+
+Notes:
+
+- Binance's current epsilon is **1 ms**, but the runtime **derives it from
+  the authoritative candles themselves**
+  (`interval - (first.close_time - first.open_time)`) rather than
+  hard-coding it, so the rule stays correct if the convention ever becomes
+  `close_time = open_time + interval`.
+- Exact gap-free coverage remains **mandatory**; any shortfall is
+  `INSUFFICIENT_DATA`.
+
+Implemented in A10B1 (D133) and accepted by external review in D134.
+
 **Resolution rule (both modes).** If the required coverage holds, resolve
 the barriers from that evidence. If it does not, the target state is
 `INSUFFICIENT_DATA`. Never fabricate what happened inside an uncovered

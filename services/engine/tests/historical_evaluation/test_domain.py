@@ -92,3 +92,73 @@ def test_outcome_model_is_frozen_and_decimal_only():
             datetime(2024, 1, 1, tzinfo=UTC),
             HistoricalResolution.TARGET_INTRABAR,
         )
+
+
+# --------------------------------------------------------------------------- #
+# D134 P1-1 / P1-2 -- domain invariants
+# --------------------------------------------------------------------------- #
+
+
+def test_ambiguous_must_not_assert_an_exit_reference():
+    """AMBIGUOUS means ordering is unknown, so no authoritative exit
+    barrier exists; asserting one would fabricate an execution price."""
+    with pytest.raises(ValueError, match="AMBIGUOUS must not assert an exit_reference"):
+        HistoricalTargetOutcome(
+            TargetState.AMBIGUOUS,
+            Decimal("90"),
+            datetime(2024, 1, 1, tzinfo=UTC),
+            HistoricalResolution.AMBIGUOUS_UNRESOLVED,
+        )
+
+
+def test_ambiguous_with_none_exit_reference_is_valid():
+    outcome = HistoricalTargetOutcome(
+        TargetState.AMBIGUOUS,
+        None,
+        datetime(2024, 1, 1, tzinfo=UTC),
+        HistoricalResolution.AMBIGUOUS_UNRESOLVED,
+    )
+    assert outcome.exit_reference is None
+
+
+def test_outcome_rejects_naive_occurred_at():
+    from app.historical_evaluation.errors import NonUtcTimestampError
+
+    with pytest.raises(NonUtcTimestampError):
+        HistoricalTargetOutcome(
+            TargetState.TP_HIT,
+            Decimal("110"),
+            datetime(2024, 1, 1),  # naive
+            HistoricalResolution.TARGET_INTRABAR,
+        )
+
+
+def test_outcome_rejects_non_utc_occurred_at():
+    from datetime import timedelta, timezone
+
+    from app.historical_evaluation.errors import NonUtcTimestampError
+
+    with pytest.raises(NonUtcTimestampError):
+        HistoricalTargetOutcome(
+            TargetState.TP_HIT,
+            Decimal("110"),
+            datetime(2024, 1, 1, tzinfo=timezone(timedelta(hours=7))),
+            HistoricalResolution.TARGET_INTRABAR,
+        )
+
+
+def test_outcome_accepts_utc_occurred_at():
+    outcome = HistoricalTargetOutcome(
+        TargetState.TP_HIT,
+        Decimal("110"),
+        datetime(2024, 1, 1, tzinfo=UTC),
+        HistoricalResolution.TARGET_INTRABAR,
+    )
+    assert outcome.occurred_at.utcoffset().total_seconds() == 0
+
+
+def test_outcome_allows_none_occurred_at():
+    outcome = HistoricalTargetOutcome(
+        TargetState.INSUFFICIENT_DATA, None, None, HistoricalResolution.INSUFFICIENT_DATA
+    )
+    assert outcome.occurred_at is None

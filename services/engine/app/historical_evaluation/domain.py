@@ -13,9 +13,11 @@ later A10B slices and are deliberately absent.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+
+from .errors import NonUtcTimestampError
 
 __all__ = [
     "EvidenceClass",
@@ -102,3 +104,25 @@ class HistoricalTargetOutcome:
     def __post_init__(self) -> None:
         if self.exit_reference is not None and not isinstance(self.exit_reference, Decimal):
             raise TypeError("exit_reference must be a Decimal or None (never a float)")
+
+        # D134 P1-1: `AMBIGUOUS` means authoritative evidence proves both
+        # barriers occurred within the evaluated interval but cannot
+        # establish their order. No authoritative exit barrier is therefore
+        # known, so asserting one (e.g. the stop) would fabricate an
+        # execution price. Enforced here so no code path can construct it.
+        if self.state is TargetState.AMBIGUOUS and self.exit_reference is not None:
+            raise ValueError(
+                "AMBIGUOUS must not assert an exit_reference: ordering is unknown, "
+                f"got {self.exit_reference!r}"
+            )
+
+        # D134 P1-2: domain-level UTC defence-in-depth. The canonical
+        # `Candle` model does not mechanically guarantee UTC, and callers
+        # may construct this result directly.
+        if self.occurred_at is not None and (
+            self.occurred_at.tzinfo is None or self.occurred_at.utcoffset() != timedelta(0)
+        ):
+            raise NonUtcTimestampError(
+                "occurred_at must be a timezone-aware UTC (+00:00) datetime, "
+                f"got {self.occurred_at!r}"
+            )

@@ -5,7 +5,7 @@ All synthetic and offline: no provider, no network, no wall clock.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -413,3 +413,169 @@ def test_lower_series_mixed_symbols_is_an_input_error():
     ]
     with pytest.raises(InconsistentLowerTimeframeInputError):
         _resolve(series=_ambiguous_base(), expires_at=_expiry("H1", 1), lower_series={"M1": mixed})
+
+
+# --------------------------------------------------------------------------- #
+# D134 P1-1 -- AMBIGUOUS never asserts an exit barrier
+# --------------------------------------------------------------------------- #
+
+
+def test_base_irreducible_ambiguity_asserts_no_exit_reference():
+    result = _resolve(series=_ambiguous_base(), expires_at=_expiry("H1", 1))
+    assert result.state is TargetState.AMBIGUOUS
+    assert result.exit_reference is None
+
+
+def test_mode_a_lower_timeframe_ambiguity_asserts_no_exit_reference():
+    # The single covering M1 candle itself spans both barriers.
+    lower = _m1_cover([("100", "115", "85", "100")])
+    result = _resolve(
+        series=_ambiguous_base(), expires_at=_expiry("H1", 1), lower_series={"M1": lower}
+    )
+    assert result.state is TargetState.AMBIGUOUS
+    assert result.exit_reference is None
+
+
+def test_mode_b_lower_timeframe_ambiguity_asserts_no_exit_reference():
+    base = flat("H4", 3, "100")
+    result = _resolve(
+        series=base,
+        base_timeframe="H4",
+        expires_at=_scalping_h4_expiry(),
+        lower_series={"M1": _m1_partial([("100", "115", "85", "100")])},
+    )
+    assert result.state is TargetState.AMBIGUOUS
+    assert result.exit_reference is None
+
+
+def test_every_ambiguous_path_reports_no_exit_reference():
+    """Invariant sweep across all three ambiguity sources."""
+    cases = [
+        _resolve(series=_ambiguous_base(), expires_at=_expiry("H1", 1)),
+        _resolve(
+            series=_ambiguous_base(),
+            expires_at=_expiry("H1", 1),
+            lower_series={"M1": _m1_cover([("100", "115", "85", "100")])},
+        ),
+        _resolve(
+            series=flat("H4", 3, "100"),
+            base_timeframe="H4",
+            expires_at=_scalping_h4_expiry(),
+            lower_series={"M1": _m1_partial([("100", "115", "85", "100")])},
+        ),
+    ]
+    for result in cases:
+        assert result.state is TargetState.AMBIGUOUS
+        assert result.exit_reference is None
+        assert result.resolution is HistoricalResolution.AMBIGUOUS_UNRESOLVED
+        # Resolved outcomes still carry a Decimal; only AMBIGUOUS omits one.
+        assert result.occurred_at is not None
+
+
+def test_resolved_outcomes_still_carry_decimal_exit_references():
+    buy = series("H1", [("100", "100", "100", "100"), ("100", "115", "99", "112")])
+    tp = _resolve(series=buy, expires_at=_expiry("H1", 1))
+    assert isinstance(tp.exit_reference, Decimal)
+
+    sl_series = series("H1", [("100", "100", "100", "100"), ("100", "105", "88", "92")])
+    sl = _resolve(series=sl_series, expires_at=_expiry("H1", 1))
+    assert isinstance(sl.exit_reference, Decimal)
+
+
+# --------------------------------------------------------------------------- #
+# D134 P1-2 -- UTC enforced at the pure input boundary
+# --------------------------------------------------------------------------- #
+
+
+def _naive(c):
+    return c.model_copy(update={"open_time": c.open_time.replace(tzinfo=None)})
+
+
+def _naive_close(c):
+    return c.model_copy(update={"close_time": c.close_time.replace(tzinfo=None)})
+
+
+def _shifted(c):
+    offset = timezone(timedelta(hours=7))
+    return c.model_copy(
+        update={
+            "open_time": c.open_time.astimezone(offset),
+            "close_time": c.close_time.astimezone(offset),
+        }
+    )
+
+
+def test_rejects_naive_base_open_time():
+    base = flat("H1", 2, "100")
+    base[1] = _naive(base[1])
+    with pytest.raises(NonUtcTimestampError, match="open_time"):
+        _resolve(series=base, expires_at=_expiry("H1", 1))
+
+
+def test_rejects_naive_base_close_time():
+    base = flat("H1", 2, "100")
+    base[1] = _naive_close(base[1])
+    with pytest.raises(NonUtcTimestampError, match="close_time"):
+        _resolve(series=base, expires_at=_expiry("H1", 1))
+
+
+def test_rejects_non_utc_base_timestamp():
+    base = flat("H1", 2, "100")
+    base[0] = _shifted(base[0])
+    with pytest.raises(NonUtcTimestampError):
+        _resolve(series=base, expires_at=_expiry("H1", 1))
+
+
+def test_rejects_naive_lower_open_time():
+    lower = _m1_cover([("100", "115", "100", "100"), ("100", "100", "85", "100")])
+    lower[0] = _naive(lower[0])
+    with pytest.raises(NonUtcTimestampError, match="open_time"):
+        _resolve(
+            series=_ambiguous_base(), expires_at=_expiry("H1", 1), lower_series={"M1": lower}
+        )
+
+
+def test_rejects_naive_lower_close_time():
+    lower = _m1_cover([("100", "115", "100", "100"), ("100", "100", "85", "100")])
+    lower[0] = _naive_close(lower[0])
+    with pytest.raises(NonUtcTimestampError, match="close_time"):
+        _resolve(
+            series=_ambiguous_base(), expires_at=_expiry("H1", 1), lower_series={"M1": lower}
+        )
+
+
+def test_rejects_non_utc_lower_timestamp():
+    lower = _m1_cover([("100", "115", "100", "100"), ("100", "100", "85", "100")])
+    lower[3] = _shifted(lower[3])
+    with pytest.raises(NonUtcTimestampError):
+        _resolve(
+            series=_ambiguous_base(), expires_at=_expiry("H1", 1), lower_series={"M1": lower}
+        )
+
+
+def test_timestamps_are_never_silently_converted():
+    """A non-UTC timestamp must raise, never be normalized.
+
+    Detects a real `.astimezone(...)` attribute access in the resolver's
+    AST -- a docstring that *mentions* the normalization shortcut in order
+    to forbid it is documentation, not a call.
+    """
+    import ast
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[2] / "app" / "historical_evaluation" / "outcomes.py"
+    ).read_text()
+
+    offenders = [
+        node.attr
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Attribute) and node.attr in {"astimezone", "replace"}
+    ]
+    assert offenders == [], f"resolver normalizes timestamps: {offenders}"
+
+
+def test_incomplete_evidence_is_still_a_result_not_an_exception():
+    """UTC violations raise; ordinary evidence insufficiency does not."""
+    result = _resolve(series=flat("H1", 3, "100"), expires_at=_expiry("H1", 5))
+    assert result.state is TargetState.INSUFFICIENT_DATA

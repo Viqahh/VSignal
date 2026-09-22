@@ -10617,3 +10617,111 @@ the committed implementation head.
   STARTED.** **A11-A14 = `LOCKED / FUTURE`.** The D128 production
   supervisor demo remains deployed and operationally accepted.
 - **Date:** 2026-09-22
+
+## D134 — A10B1 external-review hardening (historical outcome core)
+
+- **Decision:** close the external-review findings against the D133 A10B1
+  implementation. **Narrow correctness hardening only** — no scope
+  broadening, no A10B2 work, no dataset, no historical evaluation, no
+  provider call, no Phase 7 change. **A10B1 is NOT accepted by this
+  task**; it moves to `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`.
+- **Starting state:** clean working tree, HEAD exactly
+  `d3c9cf2200d0304338331807a86140b37104f0ee`; CI run `35702185894`
+  verified `completed`/`success` on both `engine` and `web`.
+- **Review verdict acted on:** **P0 = 0 / P1 = 2 / P2 = 2** — all four
+  closed below.
+- **P1-1 CLOSED — `AMBIGUOUS` must not assert a stop exit.** D133's
+  `_scan()` could construct `TargetState.AMBIGUOUS` with
+  `exit_reference = stop` when a lower-timeframe candle itself spanned
+  both barriers. That is semantically wrong: `AMBIGUOUS` means
+  authoritative evidence proves both barriers occurred within the
+  evaluated interval but **cannot establish their order**, so no
+  authoritative exit barrier is known and asserting one fabricates an
+  execution price. **Frozen invariant: every `AMBIGUOUS` result has
+  `exit_reference is None`** — for base-timeframe irreducible ambiguity,
+  Mode A lower-timeframe ambiguity and Mode B lower-timeframe ambiguity
+  alike. Enforced in `HistoricalTargetOutcome.__post_init__` so **no**
+  code path can construct a violating result; the internal
+  `_Hit.exit_reference` was narrowed to `Decimal | None` to carry it.
+  `occurred_at` still records the candle in which ambiguity was
+  established and `evidence_timeframe` still records the source
+  timeframe. `AMBIGUOUS` is never converted to `SL_HIT`/`TP_HIT`, and
+  `Decimal` checks for resolved outcomes were not weakened.
+- **P1-2 CLOSED — UTC enforced at the pure input boundary.** The
+  canonical `Candle` model does not mechanically guarantee UTC, so the
+  resolver now defends its own boundary: **every** `open_time` and
+  `close_time` of the base series and of every supplied lower-timeframe
+  series is validated as timezone-aware with an offset of exactly zero,
+  raising the stable `NonUtcTimestampError` otherwise. Validation runs
+  **once near the public boundary**, not repeatedly inside deeper
+  helpers. Timestamps are **never silently converted** — an AST-based
+  regression proves the resolver contains no `.astimezone(...)` or
+  `.replace(...)` attribute call on a timestamp.
+  `HistoricalTargetOutcome.__post_init__` additionally requires a
+  non-`None` `occurred_at` to be timezone-aware UTC, as defence-in-depth
+  for callers that construct a result directly. Timestamp contract
+  violations raise; ordinary incomplete evidence remains
+  `INSUFFICIENT_DATA` and never raises.
+- **P2-1 ACCEPTED / DOCUMENTED — Mode B close-time correction.** External
+  review **accepted** D133's convention-aware expected count.
+  `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` now carries a
+  clearly labelled **D134 implementation clarification** beside the Mode B
+  rule: for candle systems where
+  `close_time = open_time + interval - epsilon`, the exact count is
+  `epsilon = lower_interval - (first.close_time - first.open_time)`,
+  `covered_duration = (expires_at - entry_time) + epsilon`, requiring
+  `covered_duration % lower_interval == 0` and
+  `expected_count = covered_duration / lower_interval`, alongside the
+  already-accepted structural requirements. It states explicitly that
+  this is a **formula clarification, not a new outcome semantic**, that
+  Binance's current epsilon is **1 ms**, that the runtime **derives** it
+  from authoritative candles rather than hard-coding it, and that exact
+  gap-free coverage remains mandatory. **No version identity was
+  bumped** — `historical-evaluation-v0.2`, `historical-dataset-v0.1` and
+  `historical-outcome-policy-v0.2` are unchanged, and accepted design
+  history was not rewritten.
+- **P2-2 CLOSED — legacy parity coverage strengthened.** The nine
+  required parity cases are **retained unchanged**. A representative
+  cross-timeframe matrix now re-runs target intrabar, target gap, stop
+  gap, expiration and insufficient data against the **public** Phase 7
+  resolver on each of `M15`, `H1` and `H4`, proving the shared
+  non-divergent behaviour is not accidentally `H1`-specific. BUY/SELL
+  mirror coverage was not duplicated into a Cartesian explosion.
+  Lower-timeframe ambiguity parity keeps the existing `H1 -> M15`
+  target-first and stop-first cases; no lower-TF combination Phase 7
+  cannot support was manufactured. Every shared case still compares
+  `state`, `exit_reference`, `occurred_at` and `resolution` directly
+  against `app.backtest.barriers.resolve_target`, and a guard asserts the
+  suite actually invokes the live public resolver rather than comparing
+  against copied constants.
+- **All accepted D133 behaviour preserved:** version identities,
+  `EvidenceClass`, the `TargetState` vocabulary, the seven-timeframe
+  universe, the finest-first map, open-first ordering, target-gap
+  capping, stop-gap observed-open semantics, Mode A OHLC reconstruction,
+  Mode B exact-coverage semantics, incomplete evidence =>
+  `INSUFFICIENT_DATA`, expanded timeframe support, Phase 7 public
+  behaviour, and the packaging boundary. Exactly the three accepted
+  divergence classes remain — first-class `AMBIGUOUS`, expanded
+  timeframes, partial-horizon resolution. **No fourth divergence.**
+- **Validation:** `ruff check .` all checks passed;
+  `pytest -q tests/historical_evaluation` **97 passed** (62 at D133, +35
+  D134 regressions); `pytest -q tests/test_historical_guard_scope.py`
+  **14 passed** with no baseline SHA moved; full engine `pytest -q`
+  **2506 passed / 151 skipped / 0 failed**; `git diff --check` clean.
+- **Phase 7 and research provably byte-identical** against the D133 SHA:
+  `services/engine/app/backtest`
+  (`b08270aa6203264b0e1769783652437ab3fc01e4`),
+  `services/engine/tests/backtest`, `services/engine/research`, and
+  `tests/test_historical_guard_scope.py` all unchanged. The guard was not
+  weakened.
+- **Network:** Binance live = 0, Alpha Vantage = 0, Gemini = 0,
+  Vercel = 0. All tests offline and synthetic. **No dataset downloaded;
+  no historical performance result generated.**
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Status:** **A9 = `DONE / ACCEPTED`. A10A = `DONE / ACCEPTED`. A10 =
+  `ACTIVE`. A10B = `ACTIVE / IMPLEMENTATION`. A10B1 =
+  `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`** (not accepted by this
+  task). **A10B2 = NOT STARTED. A11-A14 = `LOCKED / FUTURE`.**
+- **Date:** 2026-09-22

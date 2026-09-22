@@ -87,7 +87,9 @@ _AMBIGUOUS = "ambiguous"
 @dataclass(frozen=True)
 class _Hit:
     state: TargetState
-    exit_reference: Decimal
+    #: `None` only for `AMBIGUOUS`, where no authoritative exit barrier is
+    #: established. Every resolved outcome carries a `Decimal`.
+    exit_reference: Decimal | None
     occurred_at: datetime
     resolution: HistoricalResolution
 
@@ -102,6 +104,19 @@ def _require_utc(value: datetime, name: str) -> None:
         raise NonUtcTimestampError(
             f"{name} must be a timezone-aware UTC (+00:00) datetime, got {value!r}"
         )
+
+
+def _require_utc_series(candles: Sequence[Candle], label: str) -> None:
+    """Validate every candle timestamp once, at the pure input boundary.
+
+    The canonical `Candle` model does not mechanically guarantee UTC, so
+    the resolver defends its own boundary (D134 P1-2). Timestamps are
+    never silently converted -- no `astimezone()` normalization shortcut.
+    Deeper helpers do not re-validate.
+    """
+    for index, candle in enumerate(candles):
+        _require_utc(candle.open_time, f"{label}[{index}].open_time")
+        _require_utc(candle.close_time, f"{label}[{index}].close_time")
 
 
 def _require_side(side: str) -> str:
@@ -188,8 +203,10 @@ def _scan(
                 return candle
             # A10 divergence 1: never coerce unknown ordering into a stop-first
             # loss. Phase 7 would return LOSS / AMBIGUOUS_SL_FIRST here.
+            # No authoritative exit barrier is established, so none is
+            # asserted (D134 P1-1).
             return _Hit(
-                TargetState.AMBIGUOUS, stop, intrabar_at, HistoricalResolution.AMBIGUOUS_UNRESOLVED
+                TargetState.AMBIGUOUS, None, intrabar_at, HistoricalResolution.AMBIGUOUS_UNRESOLVED
             )
         if target_hit:
             return _Hit(
@@ -275,6 +292,7 @@ def _ordered_candidates(
         if not series:
             continue
         _validate_series_metadata(lower_tf, series)
+        _require_utc_series(series, f"lower_series[{lower_tf!r}]")
         candidates.append((lower_tf, series))
     return candidates
 
@@ -478,8 +496,8 @@ def resolve_target_historical(
             TargetState.INSUFFICIENT_DATA, None, None, HistoricalResolution.INSUFFICIENT_DATA, None
         )
 
+    _require_utc_series(series, "series")
     entry_candle = series[entry_index]
-    _require_utc(entry_candle.open_time, "entry candle open_time")
     entry_time = entry_candle.open_time
     candidates = _ordered_candidates(base_timeframe, lower_series or {})
 

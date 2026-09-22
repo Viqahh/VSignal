@@ -130,10 +130,15 @@ resolver (first-class `AMBIGUOUS`, finest-first lower-timeframe policy,
 Mode A reconstruction, Mode B partial-horizon observation) under a
 mechanical nine-case Phase 7 parity contract — 62 focused tests, full
 engine suite 2471 passed/151 skipped, Phase 7 and `research/`
-byte-identical, zero provider calls. **A10B1 is `REVIEW_PENDING`, not
-accepted. No historical dataset was downloaded and no historical
-performance result was generated. A10B2+ is NOT STARTED and A10 overall
-is not complete.**
+byte-identical, zero provider calls. **D134** then closed the external-review findings
+(P0=0/P1=2/P2=2): `AMBIGUOUS` no longer asserts a stop exit, UTC is
+enforced at the pure input boundary and in the domain model, the Mode B
+close-time clarification was accepted and documented without a version
+bump, and parity was broadened with an `M15`/`H1`/`H4` matrix — 97
+focused tests, full engine suite 2506 passed/151 skipped. **A10B1 is
+`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`, not accepted. No historical
+dataset was downloaded and no historical performance result was
+generated. A10B2 is NOT STARTED and A10 overall is not complete.**
 Documentation only, zero runtime/dataset/provider change.
 Unlocking A10 does not authorize opening any protected research
 artifact. See `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` and

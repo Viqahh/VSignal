@@ -290,3 +290,66 @@ def test_a10_never_depends_on_phase7_internals():
 
     # The resolver must positively use the accepted v2 interval map.
     assert "TIMEFRAME_SECONDS_V2" in (_PACKAGE / "outcomes.py").read_text()
+
+
+# --------------------------------------------------------------------------- #
+# D134 P2-2 -- representative cross-timeframe parity matrix
+#
+# The nine required cases above are retained unchanged. This matrix proves
+# the shared non-divergent behaviour is not accidentally H1-specific, by
+# re-running the SAME five behaviours against the public Phase 7 resolver
+# on each legacy base timeframe. BUY/SELL mirror coverage already exists,
+# so this deliberately avoids a Cartesian explosion.
+# --------------------------------------------------------------------------- #
+
+_LEGACY_TIMEFRAMES = ["M15", "H1", "H4"]
+
+
+@pytest.mark.parametrize("base_tf", _LEGACY_TIMEFRAMES)
+def test_matrix_target_intrabar(base_tf):
+    base = series(base_tf, [("100", "100", "100", "100"), ("100", "115", "99", "112")])
+    assert _assert_parity(base=base, base_timeframe=base_tf).state is TargetState.TP_HIT
+
+
+@pytest.mark.parametrize("base_tf", _LEGACY_TIMEFRAMES)
+def test_matrix_target_gap(base_tf):
+    base = series(base_tf, [("100", "100", "100", "100"), ("120", "125", "119", "124")])
+    result = _assert_parity(base=base, base_timeframe=base_tf)
+    assert result.state is TargetState.TP_HIT
+    assert result.resolution.value == "TARGET_GAP_CAPPED"
+
+
+@pytest.mark.parametrize("base_tf", _LEGACY_TIMEFRAMES)
+def test_matrix_stop_gap(base_tf):
+    base = series(base_tf, [("100", "100", "100", "100"), ("80", "82", "79", "81")])
+    result = _assert_parity(base=base, base_timeframe=base_tf)
+    assert result.state is TargetState.SL_HIT
+    assert result.resolution.value == "STOP_GAP"
+
+
+@pytest.mark.parametrize("base_tf", _LEGACY_TIMEFRAMES)
+def test_matrix_expiration(base_tf):
+    base = series(base_tf, [("100", "100", "100", "100")] * 4)
+    assert _assert_parity(base=base, base_timeframe=base_tf, bars=2).state is TargetState.EXPIRED
+
+
+@pytest.mark.parametrize("base_tf", _LEGACY_TIMEFRAMES)
+def test_matrix_insufficient_data(base_tf):
+    base = series(base_tf, [("100", "100", "100", "100")] * 3)
+    result = _assert_parity(base=base, base_timeframe=base_tf, bars=5)
+    assert result.state is TargetState.INSUFFICIENT_DATA
+
+
+def test_matrix_compares_against_the_live_public_resolver():
+    """Guard: parity must run the real Phase 7 resolver, never compare
+    against copied expected constants."""
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).read_text()
+    calls = [
+        node.func.id
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    assert "resolve_target" in calls, "parity tests must invoke the public Phase 7 resolver"

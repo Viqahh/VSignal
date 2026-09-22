@@ -1,7 +1,16 @@
-# A10B1 — Historical Evaluation Core + Outcome Resolver (D133)
+# A10B1 — Historical Evaluation Core + Outcome Resolver
 
-**Status: implemented, `REVIEW_PENDING` — submitted for external review,
-not accepted.**
+**D133 implementation, hardened by external review in D134.**
+
+**Status: `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` — submitted for
+final acceptance, not accepted.**
+
+**D134 external review:** P0 = 0, P1 = 2, P2 = 2 — all four closed.
+**P1-1**: `AMBIGUOUS` no longer asserts a stop exit (§6.1). **P1-2**: UTC
+is now enforced at the pure input boundary and in the domain model
+(§10.1). **P2-1**: the Mode B close-time correction was **accepted** and
+the design document annotated, with no version bump (§9.1). **P2-2**: the
+parity coverage was broadened with a cross-timeframe matrix (§12).
 
 A10B1 is the first A10 runtime slice. It implements the pure
 historical-evaluation foundation and the seven-timeframe historical
@@ -111,6 +120,28 @@ returns `LOSS` / `AMBIGUOUS_SL_FIRST`. This is intentional and is covered
 by an explicit divergence regression, because coercing "we do not know"
 into "a loss" would bias a product win rate.
 
+### 6.1 `AMBIGUOUS` asserts no exit barrier (D134 P1-1)
+
+D133 could construct `AMBIGUOUS` with `exit_reference = stop` when a
+lower-timeframe candle itself spanned both barriers. That was wrong:
+`AMBIGUOUS` means authoritative evidence proves both barriers occurred
+within the evaluated interval but **cannot establish their order**, so no
+authoritative exit barrier is known and asserting one fabricates an
+execution price.
+
+**Frozen invariant: every `AMBIGUOUS` result has
+`exit_reference is None`** — for base-timeframe irreducible ambiguity,
+for Mode A lower-timeframe ambiguity, and for Mode B lower-timeframe
+ambiguity alike. It is enforced in `HistoricalTargetOutcome.__post_init__`
+so **no** code path can construct a violating result, and the internal
+`_Hit.exit_reference` was narrowed to `Decimal | None` to carry it.
+
+`occurred_at` still records the candle in which ambiguity was
+established, and `evidence_timeframe` still records the lower timeframe
+when lower evidence was the source. `AMBIGUOUS` is never converted to
+`SL_HIT` or `TP_HIT`. Resolved outcomes are unaffected and still carry a
+`Decimal` exit reference.
+
 ## 7. Finest-first lower-timeframe policy
 
 ```
@@ -168,7 +199,7 @@ A candle is evidence iff `open_time >= entry_time` **and**
 canonical contiguous spacing, no gaps, no overlap, one symbol, and an
 exact expected count. Anything short of that is `INSUFFICIENT_DATA`.
 
-### 9.1 Implementation note — the expected-count formula
+### 9.1 Convention-aware expected count (accepted D134 P2-1)
 
 The accepted design expressed the count as
 `(expires_at - entry_time) / lower_timeframe_seconds`. Taken literally
@@ -190,20 +221,45 @@ require total % interval == 0  and  len(slice) == total // interval
 This yields the intended exact-tiling requirement, stays correct if the
 close-time convention ever becomes `open + interval`, and is additionally
 backed by the structural checks (first open, last close, contiguity).
-This is an implementation correction to a formula, not a semantic change:
-the accepted rule — *exact, complete, gap-free coverage of the evaluation
-interval, else `INSUFFICIENT_DATA`* — is unchanged.
+**External review accepted this in D134** as a formula clarification, not
+a new outcome semantic, and **no version identity was bumped**. The
+accepted design document now carries a labelled D134 clarification beside
+the Mode B rule. The accepted rule — *exact, complete, gap-free coverage
+of the evaluation interval, else `INSUFFICIENT_DATA`* — is unchanged.
 
 Lower-timeframe candles are **outcome evidence only**. They never
 recompute features, strategy, `AUTO` routing, or risk geometry.
 
-## 10. Causal boundary
+## 10. Causal boundary and the UTC input contract
 
 `resolve_target_historical()` is pure input → pure result. It computes no
 features, calls no strategy/`AUTO`/risk logic, reads no wall clock, and
 touches no provider. The entry boundary is derived from
 `series[entry_index].open_time` — the accepted `NEXT_BAR_OPEN` reference
 point — so it can never disagree with the series it resolves against.
+
+### 10.1 UTC enforced at the pure boundary (D134 P1-2)
+
+D133 validated only some timestamps. The canonical `Candle` model does
+not mechanically guarantee UTC, so the resolver now defends its own pure
+input boundary: **every** `open_time` and `close_time` of the base series
+and of every supplied lower-timeframe series is validated to be
+timezone-aware with an offset of exactly zero, raising the stable
+`NonUtcTimestampError` otherwise.
+
+Timestamps are **never silently converted** — there is no `astimezone()`
+normalization shortcut, and an AST-based regression proves the resolver
+contains no `.astimezone(...)` or `.replace(...)` attribute call on a
+timestamp. Validation runs **once near the public boundary**, not
+repeatedly inside deeper helpers.
+
+`HistoricalTargetOutcome.__post_init__` additionally requires a non-`None`
+`occurred_at` to be timezone-aware UTC, as defence-in-depth for callers
+that construct a result directly.
+
+Timestamp contract violations are **input-contract errors** and raise.
+Ordinary incomplete market evidence remains `INSUFFICIENT_DATA` and never
+raises.
 
 ## 11. Errors
 
@@ -235,8 +291,14 @@ normalized state, `exit_reference`, `occurred_at` and resolution code:
 | 8 | Lower-timeframe target resolution | PASS |
 | 9 | Lower-timeframe stop resolution | PASS |
 
-Parity is additionally asserted across the shared `M15`/`H1`/`H4`
-universe. Lower-timeframe parity uses `M15` evidence under an `H1` base —
+**D134 P2-2** broadened this with a representative cross-timeframe
+matrix: the same five shared behaviours — target intrabar, target gap,
+stop gap, expiration, insufficient data — are re-run against the public
+Phase 7 resolver on **each** of `M15`, `H1` and `H4`, proving the shared
+behaviour is not accidentally `H1`-specific. The original nine cases are
+retained unchanged, BUY/SELL mirror coverage is not duplicated into a
+Cartesian explosion, and a guard asserts the parity suite actually invokes
+the live public resolver rather than comparing against copied constants. Lower-timeframe parity uses `M15` evidence under an `H1` base —
 the finest granularity *both* resolvers can express, since Phase 7's
 candidates must come from its v1 map.
 
@@ -258,9 +320,11 @@ because tests run from `services/engine`.
 ## 14. Verification
 
 - `ruff check .` — all checks passed
-- `pytest -q tests/historical_evaluation` — **62 passed**
+- `pytest -q tests/historical_evaluation` — **97 passed** (62 at D133,
+  +35 D134 regressions)
 - `pytest -q tests/test_historical_guard_scope.py` — **14 passed**
-- `pytest -q` (full engine suite) — **2471 passed, 151 skipped**, 0 failed
+- `pytest -q` (full engine suite) — **2506 passed, 151 skipped**, 0
+  failed
 - `services/engine/app/backtest` tree hash unchanged:
   `b08270aa6203264b0e1769783652437ab3fc01e4`
 - `services/engine/tests/backtest` unchanged:
