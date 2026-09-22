@@ -304,3 +304,41 @@ export function buildNoTradeNoEntryV3Fixture(): DecisionSupportAnalysisV3 {
     },
   });
 }
+
+/**
+ * The exact production case observed during D128 NEWS verification: a
+ * manual `NEWS` request where the provider IS configured and the fetch
+ * SUCCEEDED, but no fresh relevant event existed. The engine returns a
+ * scoreless `NO_TRADE` decision with `NO_FRESH_RELEVANT_NEWS` and no
+ * `news_evidence` -- the provider is healthy, not unavailable.
+ */
+export function buildNewsNoFreshEventV3Fixture(): DecisionSupportAnalysisV3 {
+  return buildAnalysisV3Fixture({
+    requested_strategy_family: "NEWS",
+    selected_strategy_family: "NEWS",
+    strategy_analysis: {
+      status: "AVAILABLE",
+      decision: {
+        ...TREND_DECISION,
+        strategy_family: "NEWS",
+        strategy_version: "news-event-response-v0.1",
+        direction: "NO_TRADE",
+        strategy_score: null,
+        max_abs_strategy_score: null,
+        signal_strength: null,
+        contributions: [],
+        quality_reasons: ["NO_FRESH_RELEVANT_NEWS"],
+      },
+      unavailable_reason: null,
+      routing_audit: null,
+      news_evidence: null,
+    },
+    versions: {
+      contract_version: "decision-support-analysis-v0.3",
+      feature_version: "features-v0.2",
+      strategy_version: "news-event-response-v0.1",
+      risk_version: "risk-v0.3",
+      router_version: null,
+    },
+  });
+}

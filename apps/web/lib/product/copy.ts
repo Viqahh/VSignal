@@ -31,7 +31,11 @@ const QUALITY_NOTE_COPY: Record<string, string> = {
 };
 
 export function qualityNoteCopy(code: string): string {
-  return QUALITY_NOTE_COPY[code] ?? readableCode(code);
+  // A NEWS decision carries its stable NEWS reason codes (e.g.
+  // NO_FRESH_RELEVANT_NEWS) in `quality_reasons`, so fall back to the NEWS
+  // copy map before the generic readable-code rendering -- a backend machine
+  // code must never reach the user verbatim.
+  return QUALITY_NOTE_COPY[code] ?? NEWS_STATE_COPY[code] ?? readableCode(code);
 }
 
 /** Backend `risk_reasons` stable codes (`services/engine/app/risk/models.py`). */

@@ -18,6 +18,7 @@ import {
   buildAnalysisV3Fixture,
   buildAutoRoutedV3Fixture,
   buildNewsUnavailableV3Fixture,
+  buildNewsNoFreshEventV3Fixture,
   buildNewsV3Fixture,
   buildNoTradeNoEntryV3Fixture,
 } from "../fixtures/analysisV3";
@@ -242,6 +243,35 @@ describe("/signal-ai result rendering", () => {
       /analisis strategi untuk permintaan ini tidak tersedia/i,
     );
     expect(screen.queryByTestId("signal-direction")).not.toBeInTheDocument();
+  });
+
+  it("reports a configured provider as AVAILABLE when no fresh event exists", async () => {
+    // Regression (D128 production verification): provider status must be
+    // derived from strategy_analysis.status, not from the presence of
+    // news_evidence -- a healthy provider with no fresh relevant news
+    // returns AVAILABLE with no evidence, and was previously mislabeled
+    // UNAVAILABLE, wrongly implying the NEWS provider was down.
+    fetchAnalysisV3Mock.mockResolvedValue(buildNewsNoFreshEventV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    await waitFor(() => expect(screen.getByTestId("news-status")).toBeInTheDocument());
+    expect(screen.getByTestId("news-status")).toHaveTextContent("AVAILABLE");
+    expect(screen.getByTestId("signal-direction")).toHaveTextContent("NO_TRADE");
+    expect(screen.getByTestId("signal-strength-not-applicable")).toBeInTheDocument();
+    // The stable NEWS reason code is rendered as Indonesian copy, never
+    // as a raw backend machine code.
+    expect(screen.getByText(/Tidak ada berita relevan yang cukup baru/i)).toBeInTheDocument();
+    expect(screen.queryByText(/No Fresh Relevant News/i)).not.toBeInTheDocument();
+  });
+
+  it("still reports a genuinely unconfigured provider as UNAVAILABLE", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildNewsUnavailableV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    await waitFor(() => expect(screen.getByTestId("news-status")).toBeInTheDocument());
+    expect(screen.getByTestId("news-status")).toHaveTextContent("UNAVAILABLE");
   });
 
   it("never presents provider sentiment as the trade direction", async () => {

@@ -52,6 +52,18 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
   const decision = strategy.decision;
   const audit = strategy.routing_audit;
   const wasAuto = analysis.requested_strategy_family === "AUTO";
+  // Provider availability for a MANUAL NEWS request. The v3 artifact only
+  // carries an explicit `news_status` inside `routing_audit`, which exists
+  // for AUTO requests alone -- so for a manual request it must be derived
+  // from `strategy_analysis.status`, NOT from the presence of
+  // `news_evidence`. A configured, healthy provider legitimately returns no
+  // evidence (e.g. `NO_FRESH_RELEVANT_NEWS`: the fetch succeeded, no fresh
+  // relevant event existed), and by the accepted A9C contract the engine
+  // cannot report an AVAILABLE NEWS strategy analysis without a successful
+  // provider fetch. Inferring "UNAVAILABLE" from missing evidence therefore
+  // reported a working provider as down.
+  const newsProviderStatus = strategy.status === "AVAILABLE" ? "AVAILABLE" : "UNAVAILABLE";
+
   const newsRelevant =
     wasAuto ||
     analysis.requested_strategy_family === "NEWS" ||
@@ -246,7 +258,7 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
               label="Status penyedia berita"
               value={
                 <span data-testid="news-status">
-                  {audit ? audit.news_status : strategy.news_evidence ? "AVAILABLE" : "UNAVAILABLE"}
+                  {audit ? audit.news_status : newsProviderStatus}
                 </span>
               }
             />
