@@ -1,9 +1,27 @@
 # A10B1 — Historical Evaluation Core + Outcome Resolver
 
-**D133 implementation, hardened by external review in D134.**
+**D133 implementation, hardened by external review in D134, accepted in
+D135.**
 
-**Status: `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` — submitted for
-final acceptance, not accepted.**
+**Status: `DONE / ACCEPTED` (D135).**
+
+Independent external review of D133 + D134 returned **PASS, P0 = 0 /
+P1 = 0 / P2 = 0**; D134 CI run `35704197020` was green on `engine` and
+`web` for the exact accepted SHA `e6bfb736fb9552f6c924967ddfa5805d31612d84`,
+and that run is the acceptance gate.
+
+**This acceptance covers the outcome core's runtime semantics only** —
+the domain identities, `historical-outcome-policy-v0.2`, the
+seven-timeframe resolver, `AMBIGUOUS` semantics, Mode A, Mode B, the
+deterministic/`Decimal`/UTC boundary, Phase 7 parity, and package
+correctness. It does **not** mean a historical dataset exists, that
+historical performance has been evaluated, that VSignal has a validated
+win rate, that profitability has been demonstrated, that
+forward-observed evidence exists, or that predictive ML research is
+unlocked. **`HISTORICAL_SIMULATED` remains distinct from
+`FORWARD_OBSERVED`, no global "VSignal accuracy" number exists, and A10
+overall is `ACTIVE`, not complete.** **A10B2 is `UNLOCKED / NEXT` and has
+not started.**
 
 **D134 external review:** P0 = 0, P1 = 2, P2 = 2 — all four closed.
 **P1-1**: `AMBIGUOUS` no longer asserts a stop exit (§6.1). **P1-2**: UTC
@@ -18,7 +36,8 @@ outcome resolver accepted in A10A. **No dataset was downloaded, no
 historical evaluation was run, and no performance number was produced.**
 
 `A10A = DONE / ACCEPTED` · `A10 = ACTIVE` · `A10B = ACTIVE /
-IMPLEMENTATION` · `A10B1 = REVIEW_PENDING` · `A10B2+ = NOT STARTED`
+IMPLEMENTATION` · `A10B1 = DONE / ACCEPTED` (D135) ·
+`A10B2 = UNLOCKED / NEXT` (not started) · `A11-A14 = LOCKED / FUTURE`
 
 ## 1. What was implemented
 

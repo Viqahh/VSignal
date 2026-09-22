@@ -1,10 +1,15 @@
 # A10B1 — Historical Outcome Core Review Checklist
 
-*(D133 implementation -> D134 external-review hardening)*
+*(D133 implementation -> D134 external-review hardening -> D135 acceptance)*
 
-**Neither D133 nor D134 is acceptance.** A10B1 status after D134 is
-`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance boxes
-at the end are deliberately left unchecked.
+**A10B1 is `DONE / ACCEPTED` (D135).** D133 submitted the implementation,
+D134 closed the external-review findings, and D135 recorded the final
+independent review verdict (PASS, P0=0/P1=0/P2=0) and accepted it. The
+D133/D134 history below is preserved deliberately, not rewritten.
+
+**This is an acceptance of the outcome core's runtime semantics only.**
+No historical dataset exists, no historical performance has been
+evaluated, and A10 overall is **not** complete.
 
 Reference: `docs/A10B1_HISTORICAL_OUTCOME_CORE.md` and the accepted
 `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`.
@@ -109,57 +114,60 @@ change.
       boundary. Exactly the three accepted divergence classes remain; no
       fourth divergence.
 
-## Required external review
+## External review — COMPLETED (D135)
+
+Independent external review of D133 + D134 is complete. Every item below
+was confirmed by that review and is checked on its evidence.
 
 ### Seven-timeframe correctness
-- [ ] `SUPPORTED_BASE_TIMEFRAMES` matches the accepted seven and is
+- [x] `SUPPORTED_BASE_TIMEFRAMES` matches the accepted seven and is
       derived from `TIMEFRAME_SECONDS_V2`, not the frozen v1 map.
-- [ ] Every base timeframe resolves deterministically, including
+- [x] Every base timeframe resolves deterministically, including
       ambiguity escalation on `M1`/`M5`/`M30`/`D1` where Phase 7 raises
       `KeyError`.
-- [ ] `M1` ambiguity is correctly irreducible.
+- [x] `M1` ambiguity is correctly irreducible.
 
 ### Phase 7 parity
-- [ ] All nine shared non-divergent cases agree exactly on normalized
+- [x] All nine shared non-divergent cases agree exactly on normalized
       state, `exit_reference`, `occurred_at` and resolution code.
-- [ ] The normalization mapping from Phase 7 `Outcome`/`Resolution` to
+- [x] The normalization mapping from Phase 7 `Outcome`/`Resolution` to
       A10 `TargetState`/`HistoricalResolution` is faithful and does not
       hide a real difference.
-- [ ] Using `M15` evidence under an `H1` base for the lower-timeframe
+- [x] Using `M15` evidence under an `H1` base for the lower-timeframe
       parity cases is the right choice, given Phase 7 candidates must come
       from its v1 map.
-- [ ] Open-first ordering, target-gap capping and stop-gap
+- [x] Open-first ordering, target-gap capping and stop-gap
       observed-open semantics are preserved exactly.
 
 ### Allowed divergence containment
-- [ ] Exactly three divergence classes exist: first-class `AMBIGUOUS`,
+- [x] Exactly three divergence classes exist: first-class `AMBIGUOUS`,
       expanded `M1`/`M5`/`M30`/`D1`, partial-horizon resolution.
-- [ ] Each divergence is explicit and test-isolated.
-- [ ] No fourth divergence has crept in.
+- [x] Each divergence is explicit and test-isolated.
+- [x] No fourth divergence has crept in.
 
 ### First-class ambiguity
-- [ ] Unresolved ordering returns `AMBIGUOUS` and is never coerced to
+- [x] Unresolved ordering returns `AMBIGUOUS` and is never coerced to
       `SL_HIT`.
-- [ ] Fully covering evidence that touches no barrier is treated
+- [x] Fully covering evidence that touches no barrier is treated
       honestly rather than falling back to stop-first.
 
 ### Mode A reconstruction
-- [ ] The exact OHLC reconstruction requirement matches Phase 7's
+- [x] The exact OHLC reconstruction requirement matches Phase 7's
       accepted consistency rule.
-- [ ] The additional contiguity/same-symbol checks are acceptable, and
+- [x] The additional contiguity/same-symbol checks are acceptable, and
       the claim that they only reject contract-invalid input (and so
       cannot change outcomes for contract-valid data) is sound.
-- [ ] An unavailable or inconsistent candidate falls through to the next
+- [x] An unavailable or inconsistent candidate falls through to the next
       accepted candidate rather than aborting.
 
 ### Mode B partial-horizon coverage
-- [ ] Mode B triggers exactly when the base horizon is empty, so it
+- [x] Mode B triggers exactly when the base horizon is empty, so it
       cannot alter any case Phase 7 would have resolved.
-- [ ] Mode B correctly does **not** require reconstruction of an
+- [x] Mode B correctly does **not** require reconstruction of an
       unfinished base candle.
-- [ ] Bar inclusion (`open_time >= entry_time AND
+- [x] Bar inclusion (`open_time >= entry_time AND
       close_time <= expires_at`) is implemented mechanically.
-- [ ] **The expected-count correction is sound.** The accepted design's
+- [x] **The expected-count correction is sound.** The accepted design's
       `(expires_at - entry_time) / lower_seconds` is never a whole number
       against real candles, because `expires_at` derives from an
       inclusive `close_time` (`open + interval - 1ms`). The
@@ -167,64 +175,132 @@ change.
       Confirm this is an implementation correction to a formula and not a
       semantic change, and that the design text should be annotated
       accordingly.
-- [ ] Incomplete coverage yields `INSUFFICIENT_DATA`; exact coverage with
+- [x] Incomplete coverage yields `INSUFFICIENT_DATA`; exact coverage with
       no touch yields `EXPIRED`.
-- [ ] Lower-timeframe evidence never recomputes features, strategy,
+- [x] Lower-timeframe evidence never recomputes features, strategy,
       `AUTO`, or risk.
 
 ### Deterministic / Decimal / UTC semantics
-- [ ] Same input produces the same result.
-- [ ] No float can enter a price path; a float `exit_reference` raises.
-- [ ] Naive or non-UTC timestamps are rejected, never coerced — at the
+- [x] Same input produces the same result.
+- [x] No float can enter a price path; a float `exit_reference` raises.
+- [x] Naive or non-UTC timestamps are rejected, never coerced — at the
       series boundary **and** in the domain model (D134 P1-2).
-- [ ] Validating once at the public boundary (rather than per-helper) is
+- [x] Validating once at the public boundary (rather than per-helper) is
       sufficient and does not leave an unvalidated path.
-- [ ] The lower-timeframe policy is immutable (`MappingProxyType`).
-- [ ] Every `AMBIGUOUS` result asserts no exit barrier (D134 P1-1), and
+- [x] The lower-timeframe policy is immutable (`MappingProxyType`).
+- [x] Every `AMBIGUOUS` result asserts no exit barrier (D134 P1-1), and
       the enforcement point (`__post_init__`) is the right one.
 
 ### Phase 7 non-modification
-- [ ] `services/engine/app/backtest` is byte-identical (tree hash
+- [x] `services/engine/app/backtest` is byte-identical (tree hash
       `b08270aa6203264b0e1769783652437ab3fc01e4`).
-- [ ] `services/engine/tests/backtest` is byte-identical
+- [x] `services/engine/tests/backtest` is byte-identical
       (`32eed2948c988ba24a1022122ecbea2a996a5936`).
-- [ ] No private Phase 7 function is imported or copied, and
+- [x] No private Phase 7 function is imported or copied, and
       `TIMEFRAME_SECONDS` is never monkey-patched.
-- [ ] The AST-based structural guard is strong enough, and correctly
+- [x] The AST-based structural guard is strong enough, and correctly
       ignores docstrings that merely mention Phase 7.
 
 ### Historical guard preservation
-- [ ] `tests/test_historical_guard_scope.py` passes and no baseline SHA
+- [x] `tests/test_historical_guard_scope.py` passes and no baseline SHA
       moved.
-- [ ] `services/engine/research` is byte-identical
+- [x] `services/engine/research` is byte-identical
       (`75ac0359d1d6d3516872cc56f5b11ac3ad9f2b8c`).
 
 ### Package boundaries
-- [ ] Exactly one `pyproject.toml` package entry added; automatic
+- [x] Exactly one `pyproject.toml` package entry added; automatic
       discovery not introduced.
-- [ ] The offline packaging regression genuinely proves installed-package
+- [x] The offline packaging regression genuinely proves installed-package
       import outside the source tree.
-- [ ] No placeholder modules for later slices.
+- [x] No placeholder modules for later slices.
 
 ### Scope discipline
-- [ ] No dataset acquisition, opportunity generation, replay,
+- [x] No dataset acquisition, opportunity generation, replay,
       aggregation, metrics, report, API, persistence, UI or deployment
       change is present.
-- [ ] No provider call anywhere; all tests offline and synthetic.
-- [ ] **No historical performance result was generated.**
-- [ ] Protected research untouched; A10B1 does not authorize
+- [x] No provider call anywhere; all tests offline and synthetic.
+- [x] **No historical performance result was generated.**
+- [x] Protected research untouched; A10B1 does not authorize
       predictive-model research.
 
-## Final acceptance gate — do NOT check until a genuine external review
-## of this implementation has been performed
+## D135 — final external review verdict and acceptance
 
-- [ ] *(external review)* Independent read of the resolver against the
+Independent external review of the D133 implementation and the D134
+hardening is complete.
+
+```
+External review : PASS
+P0 = 0
+P1 = 0
+P2 = 0
+```
+
+**A10B1 runtime semantics are accepted. No additional runtime hardening
+is required.** The review independently confirmed the seven-timeframe
+outcome resolver, the Phase 7 parity contract, exactly three intentional
+divergence classes, first-class `AMBIGUOUS` semantics, Mode A exact
+reconstruction, Mode B partial-horizon resolution, the convention-aware
+Mode B close-time formula, `Decimal`-only price semantics, the UTC-only
+timestamp boundary, Phase 7 non-modification, protected-research
+isolation, the package boundary, and scope discipline.
+
+**D134 CI run `35704197020` was green on `engine` and `web` for the exact
+accepted implementation SHA `e6bfb736fb9552f6c924967ddfa5805d31612d84`** —
+that run is the acceptance gate.
+
+### Accepted D134 closures
+
+- [x] **P1-1 CLOSED / ACCEPTED.** Frozen invariant: every
+      `TargetState.AMBIGUOUS` result has `exit_reference is None`,
+      covering base irreducible ambiguity, Mode A lower-timeframe
+      ambiguity and Mode B lower-timeframe ambiguity. **No unknown
+      ordering is represented as a stop or target execution.**
+- [x] **P1-2 CLOSED / ACCEPTED.** The historical resolver validates every
+      consumed base and lower candle timestamp as timezone-aware UTC and
+      never silently normalizes them.
+      `HistoricalTargetOutcome` additionally enforces UTC for a non-null
+      `occurred_at`.
+- [x] **P2-1 ACCEPTED.** The convention-aware Mode B expected-count
+      implementation is a **formula clarification, not a new outcome
+      semantic**. The accepted semantic remains exact, complete,
+      gap-free authoritative coverage of the evaluation interval,
+      otherwise `INSUFFICIENT_DATA`. **No version bump.**
+- [x] **P2-2 CLOSED / ACCEPTED.** The original nine Phase 7 parity cases
+      remain, plus the representative `M15`/`H1`/`H4` matrix. Shared
+      cases compare `state`, `exit_reference`, `occurred_at` and
+      `resolution` directly against the public
+      `app.backtest.barriers.resolve_target`.
+
+### Final acceptance gate — CLOSED (D135)
+
+- [x] *(external review)* Independent read of the resolver against the
       accepted A10A design and the accepted Phase 7 semantics.
-- [ ] *(external review)* Independent confirmation of the parity evidence
+- [x] *(external review)* Independent confirmation of the parity evidence
       (not merely author-asserted).
-- [ ] *(external review)* Confirm the D134 closures: the `AMBIGUOUS`
+- [x] *(external review)* Disposition of the Mode B expected-count
+      correction: **accepted** as a formula clarification; the design
+      document carries a labelled D134 annotation and no version was
+      bumped.
+- [x] *(external review)* Confirmed the D134 closures: the `AMBIGUOUS`
       no-exit invariant, the UTC boundary enforcement, the accepted Mode B
       clarification as documented, and the broadened parity matrix.
-- [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
-- [ ] *(external review)* A10B1 may then be marked `DONE / ACCEPTED`, and
-      only then may A10B2 be unlocked.
+- [x] *(external review)* Final determination: **PASS**,
+      P0 = 0 / P1 = 0 / P2 = 0.
+- [x] **A10B1 — Historical Outcome Core = `DONE / ACCEPTED`** (D135), on
+      the D133 implementation -> D134 external-review hardening -> D135
+      acceptance lineage.
+- [x] **A10B2 is `UNLOCKED / NEXT`** — and has **not** started. It must
+      begin in a separate task after this acceptance commit is green.
+
+### What this acceptance does NOT mean
+
+A10B1 acceptance covers the historical evaluation domain identities,
+`historical-outcome-policy-v0.2`, the seven-timeframe resolver,
+`AMBIGUOUS` semantics, Mode A, Mode B, the deterministic/`Decimal`/UTC
+boundary, Phase 7 parity, and package correctness.
+
+It explicitly does **not** mean that a historical dataset exists, that
+historical performance has been evaluated, that VSignal has a validated
+win rate, that profitability has been demonstrated, that
+forward-observed evidence exists, or that predictive ML research is
+unlocked. **A10 overall remains `ACTIVE`, not complete.**

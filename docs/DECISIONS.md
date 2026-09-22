@@ -10725,3 +10725,91 @@ the committed implementation head.
   `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`** (not accepted by this
   task). **A10B2 = NOT STARTED. A11-A14 = `LOCKED / FUTURE`.**
 - **Date:** 2026-09-22
+
+## D135 — A10B1 final acceptance closeout (historical outcome core)
+
+- **Decision:** **A10B1 — Historical Outcome Core is `DONE / ACCEPTED`**,
+  and **A10B2 is `UNLOCKED / NEXT`**. Acceptance closeout only:
+  documentation/status/review/prompt, **zero runtime change**, no
+  dataset, no historical evaluation, no provider call, no Phase 7 or
+  protected-research change. A10B2 was **not** implemented here.
+- **Starting state:** clean working tree, HEAD exactly
+  `e6bfb736fb9552f6c924967ddfa5805d31612d84` (D134); **CI run
+  `35704197020` verified `completed`/`success` on both `engine` and
+  `web` for that exact SHA** — that run is the acceptance gate.
+- **Final external review verdict: PASS — P0 = 0 / P1 = 0 / P2 = 0.**
+  A10B1 runtime semantics are accepted and no further runtime hardening
+  is required. The review independently confirmed the seven-timeframe
+  outcome resolver, the Phase 7 parity contract, exactly three
+  intentional divergence classes, first-class `AMBIGUOUS` semantics,
+  Mode A exact reconstruction, Mode B partial-horizon resolution, the
+  convention-aware Mode B close-time formula, `Decimal`-only price
+  semantics, the UTC-only timestamp boundary, Phase 7 non-modification,
+  protected-research isolation, the package boundary, and scope
+  discipline.
+- **P1-1 CLOSED / ACCEPTED.** Frozen invariant: every
+  `TargetState.AMBIGUOUS` result has `exit_reference is None`, covering
+  base irreducible ambiguity, Mode A lower-timeframe ambiguity and Mode B
+  lower-timeframe ambiguity. **No unknown ordering is represented as a
+  stop or target execution.**
+- **P1-2 CLOSED / ACCEPTED.** The historical resolver validates every
+  consumed base and lower candle timestamp as timezone-aware UTC and
+  never silently normalizes them; `HistoricalTargetOutcome` additionally
+  enforces UTC for a non-null `occurred_at`.
+- **P2-1 ACCEPTED.** The convention-aware Mode B expected-count
+  implementation is a **formula clarification, not a new outcome
+  semantic**. The accepted semantic remains exact, complete, gap-free
+  authoritative coverage of the evaluation interval, otherwise
+  `INSUFFICIENT_DATA`. **No version bump** —
+  `historical-evaluation-v0.2`, `historical-dataset-v0.1` and
+  `historical-outcome-policy-v0.2` are unchanged.
+- **P2-2 CLOSED / ACCEPTED.** The original nine Phase 7 parity cases
+  remain, plus the representative `M15`/`H1`/`H4` matrix. Shared cases
+  compare `state`, `exit_reference`, `occurred_at` and `resolution`
+  directly against the public `app.backtest.barriers.resolve_target`.
+- **Acceptance lineage preserved, not rewritten:** D133 implementation
+  submission → D134 external-review hardening → D135 final acceptance.
+  Earlier findings and history remain recorded in
+  `reviews/OPTION_A_A10B1_REVIEW_CHECKLIST.md`.
+- **What A10B1 acceptance covers:** the historical evaluation domain
+  identities, `historical-outcome-policy-v0.2`, the seven-timeframe
+  resolver, `AMBIGUOUS` semantics, Mode A, Mode B, the
+  deterministic/`Decimal`/UTC boundary, Phase 7 parity, and package
+  correctness.
+- **What it explicitly does NOT mean:** that a historical dataset exists;
+  that historical performance has been evaluated; that VSignal has a
+  validated win rate; that profitability has been demonstrated; that
+  forward-observed evidence exists; or that predictive ML research is
+  unlocked. **`HISTORICAL_SIMULATED` remains distinct from
+  `FORWARD_OBSERVED`, no global "VSignal accuracy" number exists, and A10
+  overall is not complete.**
+- **Mechanical validation:** `git diff --check` clean; the diff contains
+  documentation, status, review and prompt files only.
+  `git diff e6bfb736fb9552f6c924967ddfa5805d31612d84 --
+  services/engine/app services/engine/tests services/engine/alembic
+  services/engine/research apps/web
+  services/engine/tests/test_historical_guard_scope.py` is **empty** —
+  runtime is provably unchanged from the accepted D134 implementation. No
+  historical evaluation was rerun and no unrelated runtime activity was
+  introduced, because D134's implementation CI is the acceptance gate.
+- **Phase 7 frozen and byte-identical:** `services/engine/app/backtest`
+  tree `b08270aa6203264b0e1769783652437ab3fc01e4`,
+  `services/engine/tests/backtest` tree
+  `32eed2948c988ba24a1022122ecbea2a996a5936`; no guard baseline moved and
+  `tests/test_historical_guard_scope.py` unmodified.
+- **Network:** Binance live = 0, Alpha Vantage = 0, Gemini = 0,
+  Vercel = 0. No deployment work. **No dataset downloaded; no historical
+  performance result generated.**
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`
+  (`services/engine/research` tree
+  `75ac0359d1d6d3516872cc56f5b11ac3ad9f2b8c`). **A10B1 acceptance is NOT
+  authorization to resume predictive-model research**, and no protected
+  performance artifact was inspected.
+- **Status:** **A9 = `DONE / ACCEPTED`. A10A = `DONE / ACCEPTED`. A10B1 =
+  `DONE / ACCEPTED`. A10B2 = `UNLOCKED / NEXT`** (not started — it must
+  begin in a separate task after this acceptance commit is green).
+  **A10B = `ACTIVE`. A10 = `ACTIVE`, not complete. A11-A14 = `LOCKED /
+  FUTURE`.**
+- **Date:** 2026-09-22

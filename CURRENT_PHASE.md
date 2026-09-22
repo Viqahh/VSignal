@@ -135,10 +135,15 @@ byte-identical, zero provider calls. **D134** then closed the external-review fi
 enforced at the pure input boundary and in the domain model, the Mode B
 close-time clarification was accepted and documented without a version
 bump, and parity was broadened with an `M15`/`H1`/`H4` matrix — 97
-focused tests, full engine suite 2506 passed/151 skipped. **A10B1 is
-`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`, not accepted. No historical
-dataset was downloaded and no historical performance result was
-generated. A10B2 is NOT STARTED and A10 overall is not complete.**
+focused tests, full engine suite 2506 passed/151 skipped. **D135 accepted A10B1** on a final
+external review PASS (P0=0/P1=0/P2=0), with D134 CI `35704197020` green
+on `engine`/`web` for the exact accepted SHA as the acceptance gate.
+**A10B1 = `DONE / ACCEPTED`** — an acceptance of the outcome core's
+runtime semantics only — and **A10B2 = `UNLOCKED / NEXT`**, not started.
+**No historical dataset was downloaded, no historical performance result
+was generated, `HISTORICAL_SIMULATED` remains distinct from
+`FORWARD_OBSERVED`, no global "VSignal accuracy" number exists, and A10
+overall is not complete.**
 Documentation only, zero runtime/dataset/provider change.
 Unlocking A10 does not authorize opening any protected research
 artifact. See `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` and
@@ -1178,9 +1183,9 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
   `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`, and
   `docs/A8C_TRADING_STYLE_RISK_ANALYSIS_V2.md`.
-- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — ACTIVE / NOT
-  COMPLETE (A9A = DONE / ACCEPTED, D119; A9B = DONE / ACCEPTED, D122;
-  A9C = REVIEW_PENDING, D123, hardened D124).** Unlocked by A8's
+- **A9 (Multi-Strategy Engine + Deterministic Auto Router) — DONE /
+  ACCEPTED (A9A = DONE / ACCEPTED, D119; A9B = DONE / ACCEPTED, D122;
+  A9C = DONE / ACCEPTED, D127).** Unlocked by A8's
   full acceptance (D116). Owns future implementation of `TREND_FOLLOWING`/`MEAN_REVERSION`/
   `BREAKOUT`/`NEWS`/`SYSTEMATIC_QUANT`/`AUTO`. **A9A (D117)** froze the
   technical design needed to implement A9 safely, documentation/
@@ -1264,17 +1269,27 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   `fetched_at` equal to the single injected `reference_time` (a live
   validation of the D124 fix) — and it PASSED**
   (`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`; evidence/docs only, zero
-  executable/test/config diff). **A9C is still `REVIEW_PENDING`, not
-  yet accepted**; A9 remains `ACTIVE`, not `DONE`, until A9C's final
-  acceptance closeout. See `docs/DECISIONS.md`
-  D117/D118/D119/D120/D121/D122/D123/D124/D125,
+  executable/test/config diff). **D126** closed the post-smoke
+  documentation-consistency findings and **D127 accepted A9C**, which
+  completes **A9 as a whole — `DONE / ACCEPTED`** (final external review
+  PASS, P0=0/P1=0/P2=0). See `docs/DECISIONS.md`
+  D117/D118/D119/D120/D121/D122/D123/D124/D125/D126/D127,
   `docs/A9_MULTI_STRATEGY_AUTO_ROUTER_DESIGN.md`,
   `docs/A9B_MULTI_STRATEGY_CORE_AUTO_ROUTER.md`, and
-  `docs/A9C_NEWS_RISK_ANALYSIS_V3.md`. A10 runtime code does not exist
-  yet.
-- **A10 (Historical Signal Evaluation v2) — LOCKED / FUTURE.** Owns a
-  separately-versioned historical TP/SL evaluation protocol without
-  touching the protected R2C/Phase 12B/2025/2026 research boundaries.
+  `docs/A9C_NEWS_RISK_ANALYSIS_V3.md`.
+- **A10 (Historical Signal Evaluation v2) — ACTIVE.** Owns a
+  separately-versioned historical TP/SL evaluation protocol for
+  `HISTORICAL_SIMULATED` only, without touching the protected
+  R2C/Phase 12B/2025/2026 research boundaries. **A10A (design/protocol
+  freeze) = `DONE / ACCEPTED`** (D129 design, D130/D131 external-review
+  hardening, accepted D132). **A10B = `ACTIVE / IMPLEMENTATION`**:
+  **A10B1 (historical outcome core) = `DONE / ACCEPTED`** (D133
+  implementation, D134 external-review hardening, accepted D135) — the
+  `app/historical_evaluation/` package with the frozen identities and the
+  seven-timeframe `historical-outcome-policy-v0.2` resolver, under a
+  mechanical Phase 7 parity contract. **A10B2 = `UNLOCKED / NEXT`**, not
+  started. **No historical dataset has been downloaded and no historical
+  performance result has been generated; A10 overall is not complete.**
 - **A11 (Forward Signal Lifecycle & Outcome Tracking) — LOCKED /
   FUTURE.** Owns immutable forward-signal identity and target-level
   outcome tracking.
