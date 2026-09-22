@@ -20,6 +20,8 @@ __all__ = [
     "IncompleteDatasetError",
     "DatasetHashStreamError",
     "UnsealedManifestError",
+    "PersistedDatasetError",
+    "HistoricalAcquisitionError",
     "UnsupportedHistoricalTimeframeError",
     "InvalidBarrierSideError",
     "InvalidBarrierGeometryError",
@@ -137,6 +139,32 @@ class UnsealedManifestError(HistoricalDatasetError):
     """
 
     code = "UNSEALED_MANIFEST"
+
+
+class PersistedDatasetError(HistoricalDatasetError):
+    """The persisted dataset on disk is unusable: a corrupt record, a
+    checkpoint ahead of durable bytes, an incompatible snapshot, or a
+    manifest sidecar that disagrees with the candles it claims to
+    describe.
+
+    Persistence is an operational storage layer, not a second source of
+    truth: a fault here is always an error, never something to repair by
+    guessing at the missing bytes.
+    """
+
+    code = "PERSISTED_DATASET"
+
+
+class HistoricalAcquisitionError(HistoricalDatasetError):
+    """Acquisition could not make deterministic forward progress -- a
+    non-advancing cursor, out-of-order provider output, or a transient
+    provider failure that survived the bounded retry policy.
+
+    Raised with the original cause attached; acquisition never silently
+    skips a page or bridges a gap it could not fetch.
+    """
+
+    code = "HISTORICAL_ACQUISITION"
 
 
 class DatasetHashStreamError(HistoricalDatasetError):

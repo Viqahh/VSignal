@@ -11658,3 +11658,129 @@ the committed implementation head.
   number exists. Next engineering work is **A10B2B — Historical Dataset
   Acquisition + Persistence**.
 - **Prompt:** `prompts/OPTION_A_D144_UI_FINAL_ACCEPTANCE_CLOSEOUT_PROMPT.md`
+
+## D145 — A10B2B1 historical acquisition + persistence foundation
+
+- **Decision:** implement the **first A10B2B slice** — the offline
+  acquisition and persistence infrastructure for the accepted historical
+  dataset. **Implementation submission, NOT acceptance**: A10B2B1 is
+  `IMPLEMENTED / EXTERNAL_REVIEW_PENDING`. **No real historical dataset
+  was downloaded, no real production dataset hash exists, no replay ran
+  and no performance result was produced.** See
+  `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md` and
+  `reviews/OPTION_A_A10B2B1_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `d3b25ef3c444b20de76b6e4eedebc24d75a989be`; CI run `35728812575`
+  verified `completed`/`success` on both `engine` and `web`.
+- **Why the split:** acquiring ~1.6 M `M1` candles per symbol across 28
+  series is a one-way, hours-long, rate-limited operation. Running it
+  before the code that writes and verifies it has been reviewed would mean
+  discovering a storage or checkpoint defect only after the download. So
+  **A10B2B1** builds and proves the infrastructure offline, and
+  **A10B2B2** (the controlled real materialization) stays **LOCKED** until
+  A10B2B1 is externally accepted.
+- **Added:** `services/engine/app/historical_evaluation/acquisition.py` and
+  `persistence.py`, with `errors.py` extended by
+  `HistoricalAcquisitionError` and `PersistedDatasetError`. No
+  `replay.py`, `opportunities.py`, `aggregation.py`, `report.py` or CLI —
+  those are later slices. No new dependency.
+- **Frozen production entry point:**
+  `acquire_production_dataset(provider, root, *, clock, sleeper)` takes no
+  universe, window or provider-identity parameter — those are frozen
+  protocol constants, so there is no production argument that could
+  quietly acquire something other than the accepted dataset. Internal
+  `_acquire_series` accepts an injected range for focused offline tests.
+  Traversal reuses `CANONICAL_SERIES_KEYS`; no second ordering policy.
+- **Page orchestration:** `request_end = min(cursor + PAGE_CANDLES *
+  interval_ms, frozen_window_end)` with `PAGE_CANDLES =
+  BinanceSpotProvider.MAX_PAGE_SIZE` (1000), so each call spans at most one
+  page worth of expected intervals and requests are half-open and
+  contiguous. A non-empty page advances to `last open_time + interval_ms`;
+  an **empty** page advances to `request_end`, which is what lets
+  acquisition cross a long exchange outage instead of stopping
+  permanently before later candles. A non-advancing cursor fails loudly.
+- **Ordering and filtering:** provider response order is not authority —
+  each bounded page is sorted (≤ 1000 rows, never a series) and duplicate
+  or backwards open times are rejected within and across pages. Only
+  in-window, window-end-respecting, closed candles reach persistence; a
+  boundary row is dropped, never clipped. **Gaps stay gaps** — nothing is
+  filled, interpolated or synthesized, and the accepted A10B2A scanner
+  remains the sole owner of gap semantics.
+- **Retries:** only `ProviderRateLimited` and `MarketDataUnavailable` are
+  transient — `MAX_ATTEMPTS = 4` with `1s/2s/4s` through an injected
+  sleeper. `MarketDataInvalid`, dataset-validation failures and
+  programming errors are never retried. Exhaustion raises
+  `HistoricalAcquisitionError` preserving the cause and leaves the
+  checkpoint unmoved.
+- **Storage:** one NDJSON file per series carrying every `Candle` field
+  explicitly, with canonical A10 UTC timestamps and decimals written via
+  `str()` so the exact value and exponent survive. `snapshot.json` records
+  the frozen contract and refuses an incompatible resume rather than
+  migrating. Decoding rejects invalid JSON, wrong record shape,
+  non-canonical timestamps, invalid or non-finite decimals, bool-as-int
+  `trade_count`, non-boolean `is_closed`, foreign provider/market, and a
+  symbol/timeframe mismatch — and is explicitly **not** a substitute for
+  the accepted dataset validation that still follows.
+- **Durability:** candle bytes are flushed and **fsynced before** the
+  checkpoint that describes them is atomically replaced, and the committed
+  offset is read from the file rather than assumed — so the checkpoint can
+  never lead the durable data. A shorter-than-committed file is
+  corruption; a longer one is an uncommitted crash tail that is truncated
+  away, making a re-run idempotent at the page-commit boundary. Completion
+  renames the partial file first, then marks `COMPLETE`, with exactly one
+  narrow recovery for a crash in between. A `COMPLETE` series is never
+  refetched. The checkpoint carries **no dataset hash**.
+- **Two-pass verification:** `verify_persisted_dataset(root)` streams each
+  series into the accepted `scan_series` (pass 1, metadata only), then
+  **re-reads every candle from disk** through the A10B2A hasher (pass 2)
+  and produces a manifest only via the sealed `finalize_manifest(hasher)`
+  path. The `manifest.json` sidecar is audit metadata: it carries **no
+  seal**, no API reconstructs a trusted manifest from it, and an existing
+  sidecar is compared against freshly verified evidence with any mismatch
+  failing. The sidecar reports evidence; it cannot create it.
+- **Bounded memory:** no production path materializes a series. Writes
+  hold one bounded page; `iter_persisted_series` is a generator; both
+  passes stream from disk.
+- **Tests (92 new, all offline):** acquisition (25) covers the frozen
+  universe and signature, the v2 interval mapping for all seven
+  timeframes, bounded half-open windows, both cursor rules, ordering and
+  duplicate rejection, the window/closed filter, durable commits, the
+  retry matrix, and completed-series reuse. Persistence/resume (37) covers
+  exact round-trip including decimal exponents, every rejection case,
+  checkpoint reconciliation, resume, and completion-crash recovery.
+  Two-pass integration (10) builds all 28 series, produces a genuine
+  sealed manifest, proves hash stability and hash-neutrality, and rejects
+  candle and sidecar tampering.
+- **Tests proven to bite:** four deliberate breakages were introduced and
+  reverted — an unsafe commit that advances the checkpoint before fsync (5
+  failures), a resume that skips truncating the crash tail (1), a
+  `COMPLETE` series refetched instead of reused (2), and a verifier that
+  short-circuits on the sidecar instead of re-reading candles (4).
+- **Verification:** `ruff check .` clean;
+  `pytest -q tests/historical_evaluation` **392 passed**;
+  `pytest -q tests/test_historical_guard_scope.py` **14 passed**;
+  `pytest -q` (full engine) **2801 passed / 151 skipped / 0 failed**;
+  `git diff --check` clean.
+- **Unchanged:** `dataset.py`, `domain.py` and `outcomes.py` are
+  **byte-identical** to D144; `services/engine/app/market_data`,
+  `app/trading_modes`, `app/backtest`, `tests/backtest`, `research/` and
+  `apps/web/` are unchanged; Phase 7 tree hash remains
+  `b08270aa6203264b0e1769783652437ab3fc01e4`.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0. No
+  smoke was run: live verification belongs after external review.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No research artifact was read and
+  no research path is an acquisition source — A10 acquires fresh Binance
+  Spot public history only.
+- **Status after D145:** `A10A = DONE / ACCEPTED`;
+  `A10B1 = DONE / ACCEPTED`; `A10B2A = DONE / ACCEPTED`;
+  `A10B2B = ACTIVE / IMPLEMENTATION`;
+  `A10B2B1 = IMPLEMENTED / EXTERNAL_REVIEW_PENDING`;
+  `A10B2B2 = LOCKED / PENDING A10B2B1 ACCEPTANCE`;
+  `A10 = ACTIVE / NOT COMPLETE`. No historical dataset downloaded, no
+  production hash, no replay, no win rate, no Signal Coverage, no
+  profitability or forward-observed evidence, and no global "VSignal
+  accuracy" number.
+- **Prompt:** `prompts/OPTION_A_D145_A10B2B1_ACQUISITION_PERSISTENCE_PROMPT.md`
