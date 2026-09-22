@@ -12046,3 +12046,109 @@ the committed implementation head.
   real dataset, production hash or performance result exists, and
   protected research is untouched.
 - **Prompt:** `prompts/OPTION_A_D148_A10B2B1_ACCEPTANCE_DOC_FIX_PROMPT.md`
+
+## D149 — A10B2B2A controlled real-data preflight (operator runner + one live Binance request)
+
+- **Decision:** begin **A10B2B2** with its first slice — a thin operator
+  runner over the accepted A10B2B1 functions plus **exactly one**
+  controlled live Binance historical-klines request. **Implementation
+  submission, NOT acceptance**: A10B2B2A is `LIVE PREFLIGHT COMPLETE /
+  EXTERNAL_REVIEW_PENDING`. **The full dataset was NOT materialized.**
+  See `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md` and
+  `reviews/OPTION_A_A10B2B2A_PREFLIGHT_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `e89f4703ee4dbeba7878eb7d8162f9759d69c92f`; CI run `35738812438`
+  verified `completed`/`success` on both `engine` and `web`.
+- **Why the split:** the accepted dataset is ~1.6 M `M1` candles per
+  symbol across 28 series and three years — a long, one-way,
+  externally-rate-limited download. **A10B2B2A** proves the operator path
+  and this machine's actual Binance connectivity first; **A10B2B2B** (the
+  real materialization run) stays **LOCKED** until A10B2B2A is externally
+  accepted.
+- **Added:** `services/engine/scripts/materialize_a10_historical_dataset.py`
+  and `services/engine/tests/historical_evaluation/test_operator_runner.py`
+  — the only executable additions. No new dependency, no CLI framework,
+  no second resume implementation.
+- **Operator commands:** `preflight` (one live request, persists
+  nothing), `materialize --root`, `verify --root`, `status --root`. A
+  command is required: there is no implicit action, least of all a
+  download.
+- **Root safety (load-bearing):** `--root` is required on every root
+  command with **no default**. `resolve_root` resolves the path and
+  refuses the repository root and anything beneath it — which covers
+  `services/engine`, `apps/`, `services/` and `research/` by construction
+  rather than by a list that could go stale. A pre-existing root is
+  adopted only when empty or already holding `snapshot.json`; an
+  unrelated non-empty directory is refused rather than adopted. There is
+  no `--force`, no destructive reset, and no deletion path — recovery
+  runs through the accepted checkpoints alone. Recommended operator
+  location for the later run is `../VSignal-data/a10/historical-dataset-v0.1`,
+  **deliberately not created in D149**.
+- **Orchestration:** `materialize` calls the accepted
+  `acquire_production_dataset` and then the accepted
+  `verify_persisted_dataset`, in that order, and computes nothing of its
+  own — materialization means acquisition plus dataset verification, not
+  replay, metrics or win rate. `verify` calls only the accepted two-pass
+  verifier and never constructs a provider. `KeyboardInterrupt` is
+  deliberately **not** caught, so an interrupted run exits interrupted
+  rather than as success, leaving the durable checkpoint to resume from.
+  The accepted `acquire_production_dataset` signature was not reopened for
+  progress callbacks.
+- **Status is not verification:** `status` reads `snapshot.json`, the 28
+  `state.json` checkpoints and file sizes to answer *how far did the
+  download get* — per series `NOT_STARTED`/`IN_PROGRESS`/`COMPLETE` with
+  counts, offsets, cursor and last open time. It prints **`OPERATIONAL
+  STATUS — NOT DATASET VERIFICATION`** and cannot infer validity, the
+  dataset hash, gap correctness or performance; a test asserts it never
+  calls the verifier and never constructs a provider.
+- **Live preflight — PASS.** One request through
+  `settings.binance_base_url` (`https://api.binance.com`), no API key, no
+  account/futures/order/WebSocket endpoint, no `.env` or environment
+  variable read or printed. `BTCUSDT`/`M1` over
+  `[2022-01-01T00:00:00Z, 2022-01-01T00:05:00Z)` — far below the 1000-row
+  page cap, so the accepted provider made exactly one HTTP page request.
+  **5 rows**, first open `2022-01-01T00:00:00Z`, last open
+  `2022-01-01T00:04:00Z`; all 5 accepted by `parse_kline_row` and by
+  `validate_candle`, and additionally checked for `BINANCE`/`CRYPTO`,
+  `BTCUSDT`/`M1`, closed-ness, containment in the requested half-open
+  range, and ascending unique open times. **Nothing was persisted** — no
+  `snapshot.json`, `state.json`, `candles.ndjson` or `manifest.json` was
+  created anywhere, verified by a repository-wide search afterwards.
+- **Offline tests:** 23 new, zero network — root safety (repository
+  rejection, the recommended external path, unrelated non-empty
+  directory, absence of any force/reset/delete path), orchestration order,
+  `verify` without a provider, `status` never verifying and never
+  implying evidence, the three series states, preflight using the
+  configured base URL with no second hardcoded production URL, empty
+  response, invalid OHLC, out-of-range rows, non-ascending opens, exactly
+  one bounded request, preflight creating no files, and an interrupted
+  materialization not claiming success.
+- **Tests proven to bite:** four deliberate breakages, all reverted —
+  removing repository-root safety (1 failure), making `status` verify (2),
+  skipping preflight candle validation (1), and allowing `materialize`
+  without an explicit root (3).
+- **Verification:** `ruff check .` clean;
+  `pytest -q tests/historical_evaluation` **437 passed**;
+  `pytest -q tests/test_historical_guard_scope.py` **14 passed**;
+  `pytest -q` (full engine) **2846 passed / 151 skipped / 0 failed**;
+  `git diff --check` clean.
+- **Unchanged:** `services/engine/app/historical_evaluation/`,
+  `app/market_data/`, `app/trading_modes/`, `app/backtest/`,
+  `tests/backtest/`, `research/` and `apps/web/` are **byte-identical** to
+  D148. No correctness blocker was found in the accepted A10B2B1
+  foundation, so none was quietly fixed here.
+- **Network:** Binance historical klines = **1** (the preflight); Alpha
+  Vantage = 0, Gemini = 0, Vercel = 0. No second request was made "for
+  confidence", no alternate hostname, proxy or mirror was used.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Status after D149:** `A10B2B2 = ACTIVE / IMPLEMENTATION`;
+  `A10B2B2A = LIVE PREFLIGHT COMPLETE / EXTERNAL_REVIEW_PENDING`;
+  `A10B2B2B = LOCKED / PENDING A10B2B2A REVIEW`; `A10A`, `A10B1`,
+  `A10B2A`, `A10B2B1` remain `DONE / ACCEPTED`; `A10 = ACTIVE / NOT
+  COMPLETE`. **No real production dataset exists, no production dataset
+  hash exists, none of the 28 production series has been materialized,
+  replay has not run, and no historical metrics exist.**
+- **Prompt:** `prompts/OPTION_A_D149_A10B2B2A_PREFLIGHT_PROMPT.md`
