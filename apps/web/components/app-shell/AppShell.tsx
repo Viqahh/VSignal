@@ -31,12 +31,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 href={item.href}
                 className="vs-nav__link"
                 data-active={pathname === item.href}
+                aria-current={pathname === item.href ? "page" : undefined}
               >
                 {item.label}
               </Link>
             ))}
             {FUTURE_ITEMS.map((item) => (
-              <span key={item.label} className="vs-nav__link" aria-disabled="true">
+              <span
+                key={item.label}
+                className="vs-nav__link"
+                aria-disabled="true"
+              >
                 {item.label}
               </span>
             ))}
@@ -55,12 +60,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             href={item.href}
             className="vs-bottom-nav__link"
             data-active={pathname === item.href}
+            aria-current={pathname === item.href ? "page" : undefined}
           >
             {item.label}
           </Link>
         ))}
         {FUTURE_ITEMS.map((item) => (
-          <span key={item.label} className="vs-bottom-nav__link" aria-disabled="true">
+          <span
+            key={item.label}
+            className="vs-bottom-nav__link"
+            aria-disabled="true"
+          >
             {item.label}
           </span>
         ))}

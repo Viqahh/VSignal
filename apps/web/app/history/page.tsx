@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { Select } from "../../components/ui/Select";
 import { Button } from "../../components/ui/Button";
-import { Skeleton } from "../../components/ui/Skeleton";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { LoadingCard, StateCard } from "../../components/ui/StateCard";
 import { useHistoryListWorkflow } from "../../components/history/useHistoryListWorkflow";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
 import {
@@ -31,16 +32,22 @@ const ARTIFACT_TYPE_OPTIONS = [
 ];
 
 export default function HistoryPage() {
-  const { filters, setFilters, items, nextCursor, status, loadingMore, loadMore } =
-    useHistoryListWorkflow();
+  const {
+    filters,
+    setFilters,
+    items,
+    nextCursor,
+    status,
+    loadingMore,
+    loadMore,
+  } = useHistoryListWorkflow();
 
   return (
-    <div>
-      <h1 style={{ marginBottom: 8 }}>Riwayat Analisis</h1>
-      <p className="vs-history-session-notice">
-        Riwayat ini tersimpan untuk browser ini dan belum terhubung ke akun. Sinkronisasi lintas
-        perangkat akan tersedia setelah sistem akun ditambahkan.
-      </p>
+    <div className="vs-stack">
+      <PageHeader
+        title="Riwayat Analisis"
+        lead="Tersimpan untuk browser ini dan belum terhubung ke akun. Sinkronisasi lintas perangkat menyusul setelah sistem akun ditambahkan."
+      />
 
       <div className="vs-history-filters">
         <Select
@@ -51,10 +58,14 @@ export default function HistoryPage() {
             const value = event.target.value;
             setFilters({
               ...filters,
-              symbol: value && isSupportedSymbol(value) ? (value as Symbol) : null,
+              symbol:
+                value && isSupportedSymbol(value) ? (value as Symbol) : null,
             });
           }}
-          options={[{ value: "", label: "Semua Symbol" }, ...SUPPORTED_SYMBOLS.map((value) => ({ value, label: value }))]}
+          options={[
+            { value: "", label: "Semua Symbol" },
+            ...SUPPORTED_SYMBOLS.map((value) => ({ value, label: value })),
+          ]}
         />
         <Select
           id="history-filter-timeframe"
@@ -64,12 +75,18 @@ export default function HistoryPage() {
             const value = event.target.value;
             setFilters({
               ...filters,
-              timeframe: value && isSupportedTimeframe(value) ? (value as Timeframe) : null,
+              timeframe:
+                value && isSupportedTimeframe(value)
+                  ? (value as Timeframe)
+                  : null,
             });
           }}
           options={[
             { value: "", label: "Semua Timeframe" },
-            ...SUPPORTED_TIMEFRAMES.map((value) => ({ value, label: TIMEFRAME_OPTION_LABEL[value] })),
+            ...SUPPORTED_TIMEFRAMES.map((value) => ({
+              value,
+              label: TIMEFRAME_OPTION_LABEL[value],
+            })),
           ]}
         />
         <Select
@@ -84,26 +101,21 @@ export default function HistoryPage() {
         />
       </div>
 
-      {status === "loading" && items.length === 0 && (
-        <section className="vs-card" aria-busy="true" aria-live="polite">
-          <Skeleton height={18} width="40%" />
-          <div style={{ height: 12 }} />
-          <Skeleton height={60} />
-        </section>
-      )}
+      {status === "loading" && items.length === 0 && <LoadingCard />}
 
       {status === "error" && (
-        <section className="vs-card" aria-live="polite">
-          <div className="vs-notice vs-notice--danger" role="alert">
-            Riwayat sedang tidak tersedia.
-          </div>
-        </section>
+        <StateCard
+          tone="danger"
+          title="Riwayat tidak dapat dimuat"
+          body="Riwayat sedang tidak tersedia."
+        />
       )}
 
       {status === "success" && items.length === 0 && (
-        <section className="vs-card">
-          <p style={{ color: "var(--muted)", margin: 0 }}>Belum ada analisis yang disimpan.</p>
-        </section>
+        <StateCard
+          title="Belum ada analisis yang disimpan"
+          body="Jalankan analisis di halaman Analisis atau Review Chart, lalu simpan hasilnya untuk melihatnya di sini."
+        />
       )}
 
       {items.length > 0 && (
@@ -112,8 +124,12 @@ export default function HistoryPage() {
             <li key={item.id}>
               <Link href={`/history/${item.id}`} className="vs-history-card">
                 <div className="vs-history-card__row">
-                  <span className="vs-history-card__type">{ARTIFACT_TYPE_LABEL[item.artifact_type]}</span>
-                  <span className="vs-history-card__meta">{formatUtcTimestamp(item.saved_at)}</span>
+                  <span className="vs-history-card__type">
+                    {ARTIFACT_TYPE_LABEL[item.artifact_type]}
+                  </span>
+                  <span className="vs-history-card__meta">
+                    {formatUtcTimestamp(item.saved_at)}
+                  </span>
                 </div>
                 <div className="vs-history-card__row">
                   <span>
@@ -131,8 +147,13 @@ export default function HistoryPage() {
       )}
 
       {nextCursor && (
-        <div style={{ marginTop: 16 }}>
-          <Button type="button" variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
+        <div>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+          >
             {loadingMore ? "Memuat..." : "Muat lebih banyak"}
           </Button>
         </div>

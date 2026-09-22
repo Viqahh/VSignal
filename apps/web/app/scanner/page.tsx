@@ -3,8 +3,10 @@
 import { useMemo, useState } from "react";
 import { Select } from "../../components/ui/Select";
 import { Button } from "../../components/ui/Button";
-import { Notice } from "../../components/ui/Notice";
-import { ScannerMarketCard } from "../../components/scanner/ScannerMarketCard";
+import { Stat } from "../../components/ui/Stat";
+import { ScannerMarketRow } from "../../components/scanner/ScannerMarketRow";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { LoadingCard, StateCard } from "../../components/ui/StateCard";
 import { useScannerWorkflow } from "../../components/scanner/useScannerWorkflow";
 import { SCANNER_DISCLOSURE } from "../../lib/product/disclosures";
 import { scannerErrorCopy } from "../../lib/product/copy";
@@ -16,7 +18,8 @@ import {
 } from "../../lib/product/constants";
 import type { ScannerItem } from "../../lib/contracts/scanner";
 
-type DisplayFilter = "ALL" | "QUALIFYING" | "BUY" | "SELL" | "NO_TRADE" | "UNAVAILABLE";
+type DisplayFilter =
+  "ALL" | "QUALIFYING" | "BUY" | "SELL" | "NO_TRADE" | "UNAVAILABLE";
 
 const DISPLAY_FILTER_OPTIONS: Array<{ value: DisplayFilter; label: string }> = [
   { value: "ALL", label: "Semua" },
@@ -27,7 +30,10 @@ const DISPLAY_FILTER_OPTIONS: Array<{ value: DisplayFilter; label: string }> = [
   { value: "UNAVAILABLE", label: "Tidak tersedia" },
 ];
 
-function matchesDisplayFilter(item: ScannerItem, filter: DisplayFilter): boolean {
+function matchesDisplayFilter(
+  item: ScannerItem,
+  filter: DisplayFilter,
+): boolean {
   switch (filter) {
     case "ALL":
       return true;
@@ -45,25 +51,27 @@ function matchesDisplayFilter(item: ScannerItem, filter: DisplayFilter): boolean
 }
 
 export default function ScannerPage() {
-  const { timeframe, setTimeframe, status, result, errorCode, runScan } = useScannerWorkflow();
+  const { timeframe, setTimeframe, status, result, errorCode, runScan } =
+    useScannerWorkflow();
   // Purely client-side display filter -- never triggers another backend
   // scan and is never persisted (§47).
   const [displayFilter, setDisplayFilter] = useState<DisplayFilter>("ALL");
 
   const visibleItems = useMemo(() => {
     if (!result) return [];
-    return result.items.filter((item) => matchesDisplayFilter(item, displayFilter));
+    return result.items.filter((item) =>
+      matchesDisplayFilter(item, displayFilter),
+    );
   }, [result, displayFilter]);
 
   const isLoading = status === "loading";
 
   return (
-    <div>
-      <h1 style={{ marginBottom: 4 }}>Daily Market Scanner</h1>
-      <p style={{ color: "var(--muted)", marginTop: 0, marginBottom: 16 }}>
-        Scanner Pasar Harian — memindai kondisi teknikal deterministik pada pasar yang didukung
-        VSignal (Daily Market Scanner / Watchlist).
-      </p>
+    <div className="vs-stack">
+      <PageHeader
+        title="Scanner Pasar"
+        lead="Memindai kondisi teknikal deterministik pada seluruh pasar yang didukung."
+      />
 
       <div className="vs-history-filters">
         <Select
@@ -81,69 +89,115 @@ export default function ScannerPage() {
         />
       </div>
 
-      <div style={{ marginBottom: 16 }}>
-        <Button type="button" onClick={() => void runScan()} disabled={isLoading}>
-          {isLoading ? "Memindai pasar..." : result ? "Pindai Ulang" : "Jalankan Scanner"}
+      <div>
+        <Button
+          type="button"
+          onClick={() => void runScan()}
+          disabled={isLoading}
+        >
+          {isLoading
+            ? "Memindai pasar..."
+            : result
+              ? "Pindai Ulang"
+              : "Jalankan Scanner"}
         </Button>
       </div>
 
       <div aria-live="polite" aria-busy={isLoading}>
-        {status === "loading" && result === null && (
-          <section className="vs-card" aria-busy="true">
-            <p style={{ margin: 0 }}>Memindai pasar...</p>
-          </section>
+        {status === "idle" && result === null && (
+          <StateCard
+            title="Scanner belum dijalankan"
+            body="Pilih timeframe, lalu jalankan scanner untuk memindai seluruh pasar yang didukung."
+          />
         )}
 
+        {status === "loading" && result === null && <LoadingCard />}
+
         {status === "error" && (
-          <section className="vs-card">
-            <Notice tone="danger">{scannerErrorCopy(errorCode ?? undefined)}</Notice>
-            <div style={{ marginTop: 12 }}>
-              <Button type="button" variant="secondary" onClick={() => void runScan()}>
+          <StateCard
+            tone="danger"
+            title="Scanner gagal dijalankan"
+            body={scannerErrorCopy(errorCode ?? undefined)}
+            actions={
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void runScan()}
+              >
                 Coba Lagi
               </Button>
-            </div>
-          </section>
+            }
+          />
         )}
 
         {result && (
           <>
-            <section className="vs-card" style={{ marginBottom: 16 }}>
+            <section className="vs-card">
               <div className="vs-grid">
-                <div className="vs-stat">
-                  <span className="vs-stat__label">Dipindai</span>
-                  <span className="vs-stat__value">{result.total_markets} pasar</span>
-                </div>
-                <div className="vs-stat">
-                  <span className="vs-stat__label">Data tersedia</span>
-                  <span className="vs-stat__value">{result.available_markets}</span>
-                </div>
-                <div className="vs-stat">
-                  <span className="vs-stat__label">Memenuhi kondisi</span>
-                  <span className="vs-stat__value">{result.qualifying_markets}</span>
-                </div>
-                <div className="vs-stat">
-                  <span className="vs-stat__label">Data tidak tersedia</span>
-                  <span className="vs-stat__value">{result.unavailable_markets}</span>
-                </div>
+                <Stat
+                  label="Dipindai"
+                  value={`${result.total_markets} pasar`}
+                />
+                <Stat label="Data tersedia" value={result.available_markets} />
+                <Stat
+                  label="Memenuhi kondisi"
+                  value={result.qualifying_markets}
+                />
+                <Stat
+                  label="Data tidak tersedia"
+                  value={result.unavailable_markets}
+                />
               </div>
               <div className="vs-disclosure">{SCANNER_DISCLOSURE}</div>
             </section>
 
-            <div className="vs-history-filters" style={{ marginBottom: 16 }}>
+            <div className="vs-history-filters">
               <Select
                 id="scanner-display-filter"
                 label="Tampilkan"
                 value={displayFilter}
-                onChange={(event) => setDisplayFilter(event.target.value as DisplayFilter)}
+                onChange={(event) =>
+                  setDisplayFilter(event.target.value as DisplayFilter)
+                }
                 options={DISPLAY_FILTER_OPTIONS}
               />
             </div>
 
-            <div className="vs-grid">
-              {visibleItems.map((item) => (
-                <ScannerMarketCard key={item.symbol} item={item} />
-              ))}
-            </div>
+            {visibleItems.length === 0 ? (
+              <StateCard
+                title="Tidak ada pasar pada filter ini"
+                body="Ubah filter tampilan untuk melihat pasar lain. Filter hanya mengubah tampilan dan tidak menjalankan pemindaian baru."
+              />
+            ) : (
+              <section className="vs-card">
+                <div className="vs-records-scroll">
+                  <table className="vs-records">
+                    <caption className="vs-sr-only">
+                      Hasil scanner per pasar, dalam urutan kanonik dari server.
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Pasar</th>
+                        <th scope="col">Technical Bias</th>
+                        <th scope="col">Signal Strength</th>
+                        <th scope="col">Score</th>
+                        <th scope="col">RSI14</th>
+                        <th scope="col">ADX14</th>
+                        <th scope="col">Breakout 20-bar</th>
+                        <th scope="col">Breakdown 20-bar</th>
+                        <th scope="col">Harga penutupan</th>
+                        <th scope="col">Data pasar per</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleItems.map((item) => (
+                        <ScannerMarketRow key={item.symbol} item={item} />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
           </>
         )}
       </div>

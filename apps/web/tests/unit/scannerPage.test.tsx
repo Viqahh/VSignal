@@ -3,10 +3,16 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ScannerPage from "../../app/scanner/page";
 import * as apiClient from "../../lib/api/client";
-import type { DailyScannerResult, ScannerItem, ScannerTimeframe } from "../../lib/contracts/scanner";
+import type {
+  DailyScannerResult,
+  ScannerItem,
+  ScannerTimeframe,
+} from "../../lib/contracts/scanner";
 
 vi.mock("../../lib/api/client", async () => {
-  const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
+  const actual = await vi.importActual<typeof apiClient>(
+    "../../lib/api/client",
+  );
   return { ...actual, runScanner: vi.fn() };
 });
 
@@ -44,7 +50,10 @@ function item(overrides: Partial<ScannerItem> = {}): ScannerItem {
   };
 }
 
-function result(items: ScannerItem[], overrides: Partial<DailyScannerResult> = {}): DailyScannerResult {
+function result(
+  items: ScannerItem[],
+  overrides: Partial<DailyScannerResult> = {},
+): DailyScannerResult {
   const available = items.filter((i) => i.status === "AVAILABLE").length;
   return {
     contract_version: "daily-scanner-v0.1",
@@ -55,22 +64,62 @@ function result(items: ScannerItem[], overrides: Partial<DailyScannerResult> = {
     total_markets: 4,
     available_markets: available,
     unavailable_markets: items.length - available,
-    qualifying_markets: items.filter((i) => i.status === "AVAILABLE" && i.qualifies).length,
+    qualifying_markets: items.filter(
+      (i) => i.status === "AVAILABLE" && i.qualifies,
+    ).length,
     items,
     ...overrides,
   };
 }
 
-function withTimeframe(items: ScannerItem[], timeframe: ScannerTimeframe): ScannerItem[] {
+function withTimeframe(
+  items: ScannerItem[],
+  timeframe: ScannerTimeframe,
+): ScannerItem[] {
   return items.map((i) => ({ ...i, timeframe }));
 }
 
 const FOUR_MARKETS = [
-  item({ symbol: "BTCUSDT", technical_bias: "BUY", matched_conditions: ["TECHNICAL_BIAS_BUY", "BREAKOUT_HIGH20"], breakout_high20: true, qualifies: true }),
-  item({ symbol: "ETHUSDT", technical_bias: "SELL", matched_conditions: ["TECHNICAL_BIAS_SELL"], qualifies: true }),
-  item({ symbol: "BNBUSDT", technical_bias: "NO_TRADE", matched_conditions: [], qualifies: false }),
-  item({ symbol: "SOLUSDT", technical_bias: "NO_TRADE", breakout_high20: true, matched_conditions: ["BREAKOUT_HIGH20"], qualifies: true }),
+  item({
+    symbol: "BTCUSDT",
+    technical_bias: "BUY",
+    matched_conditions: ["TECHNICAL_BIAS_BUY", "BREAKOUT_HIGH20"],
+    breakout_high20: true,
+    qualifies: true,
+  }),
+  item({
+    symbol: "ETHUSDT",
+    technical_bias: "SELL",
+    matched_conditions: ["TECHNICAL_BIAS_SELL"],
+    qualifies: true,
+  }),
+  item({
+    symbol: "BNBUSDT",
+    technical_bias: "NO_TRADE",
+    matched_conditions: [],
+    qualifies: false,
+  }),
+  item({
+    symbol: "SOLUSDT",
+    technical_bias: "NO_TRADE",
+    breakout_high20: true,
+    matched_conditions: ["BREAKOUT_HIGH20"],
+    qualifies: true,
+  }),
 ];
+
+/** A market's record row. Each row carries its symbol as a test id, so a
+ *  test scopes to one market the same way a reader's eye does. */
+function marketRow(symbol: string): HTMLElement {
+  return screen.getByTestId(`scanner-row-${symbol}`);
+}
+
+/** The value in one labelled cell of a market's row. */
+function cellText(symbol: string, label: string): string {
+  const cell = marketRow(symbol).querySelector(`[data-label="${label}"]`);
+  if (!cell) throw new Error(`no "${label}" cell for ${symbol}`);
+  return cell.textContent ?? "";
+}
 
 describe("Scanner page", () => {
   it("does not scan on initial mount", () => {
@@ -81,7 +130,9 @@ describe("Scanner page", () => {
   it("manual button triggers exactly one scanner request", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
     await waitFor(() => expect(runScannerMock).toHaveBeenCalledTimes(1));
     expect(runScannerMock).toHaveBeenCalledWith("H1", expect.anything());
   });
@@ -94,27 +145,38 @@ describe("Scanner page", () => {
       }),
     );
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
     expect(screen.getAllByText("Memindai pasar...").length).toBeGreaterThan(0);
     resolvePromise(result(FOUR_MARKETS));
-    await waitFor(() => expect(screen.getAllByText(/Memenuhi kondisi/).length).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(screen.getAllByText(/Memenuhi kondisi/).length).toBeGreaterThan(0),
+    );
   });
 
   it("renders all four canonical cards after success", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
-    expect(screen.getByText("ETHUSDT · H1")).toBeInTheDocument();
-    expect(screen.getByText("BNBUSDT · H1")).toBeInTheDocument();
-    expect(screen.getByText("SOLUSDT · H1")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
+    for (const symbol of ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"]) {
+      expect(marketRow(symbol)).toHaveTextContent(symbol);
+      expect(marketRow(symbol)).toHaveTextContent("H1");
+    }
   });
 
   it("renders summary counts correctly", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("4 pasar")).toBeInTheDocument());
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("4 pasar")).toBeInTheDocument(),
+    );
     const summarySection = screen.getByText("4 pasar").closest("section")!;
     expect(summarySection).toHaveTextContent("3"); // qualifying markets
   });
@@ -122,19 +184,31 @@ describe("Scanner page", () => {
   it("shows BUY/SELL/NO_TRADE badges with correct semantics", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     const { container } = render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(container.querySelectorAll(".vs-badge").length).toBe(4));
-    const badgeTexts = Array.from(container.querySelectorAll(".vs-badge")).map((el) => el.textContent);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() =>
+      expect(container.querySelectorAll(".vs-badge").length).toBe(4),
+    );
+    const badgeTexts = Array.from(container.querySelectorAll(".vs-badge")).map(
+      (el) => el.textContent,
+    );
     expect(badgeTexts).toEqual(["BUY", "SELL", "NO_TRADE", "NO_TRADE"]);
   });
 
   it("renders matched condition copy, never a ranking/confidence claim", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("Technical Bias: BUY")).toBeInTheDocument());
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("Technical Bias: BUY")).toBeInTheDocument(),
+    );
     expect(screen.getByText("Technical Bias: SELL")).toBeInTheDocument();
-    expect(screen.getAllByText("Breakout struktur 20-bar terdeteksi").length).toBe(2);
+    expect(
+      screen.getAllByText("Breakout struktur 20-bar terdeteksi").length,
+    ).toBe(2);
     expect(screen.queryByText(/Confidence/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Win Probability/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Profitable Signal/i)).not.toBeInTheDocument();
@@ -143,10 +217,14 @@ describe("Scanner page", () => {
   it("shows the no-condition state for a qualifying-empty market", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
     await waitFor(() =>
       expect(
-        screen.getByText("Tidak ada kondisi scanner v0.1 yang terdeteksi pada snapshot ini."),
+        screen.getByText(
+          "Tidak ada kondisi scanner v0.1 yang terdeteksi pada snapshot ini.",
+        ),
       ).toBeInTheDocument(),
     );
   });
@@ -154,41 +232,69 @@ describe("Scanner page", () => {
   it("shows the unavailable-item state without removing the symbol", async () => {
     const mixed = [
       item({ symbol: "BTCUSDT" }),
-      item({ symbol: "ETHUSDT", status: "UNAVAILABLE", unavailable_reason: "MARKET_DATA_UNAVAILABLE", market_data_as_of: null, technical_bias: null }),
+      item({
+        symbol: "ETHUSDT",
+        status: "UNAVAILABLE",
+        unavailable_reason: "MARKET_DATA_UNAVAILABLE",
+        market_data_as_of: null,
+        technical_bias: null,
+      }),
       item({ symbol: "BNBUSDT" }),
       item({ symbol: "SOLUSDT" }),
     ];
     runScannerMock.mockResolvedValueOnce(result(mixed));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("ETHUSDT")).toBeInTheDocument());
-    expect(screen.getByText("Data pasar belum tersedia untuk snapshot scanner ini.")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("ETHUSDT")).toBeInTheDocument(),
+    );
+    expect(
+      screen.getByText("Data pasar belum tersedia untuk snapshot scanner ini."),
+    ).toBeInTheDocument();
   });
 
   it("shows a page-level error and allows manual retry", async () => {
-    const { ApiError } = await vi.importActual<typeof apiClient>("../../lib/api/client");
-    runScannerMock.mockRejectedValueOnce(new ApiError("ENGINE_UPSTREAM_ERROR", "boom"));
+    const { ApiError } = await vi.importActual<typeof apiClient>(
+      "../../lib/api/client",
+    );
+    runScannerMock.mockRejectedValueOnce(
+      new ApiError("ENGINE_UPSTREAM_ERROR", "boom"),
+    );
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("Scanner sedang tidak tersedia. Coba lagi.")).toBeInTheDocument());
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("Scanner sedang tidak tersedia. Coba lagi."),
+      ).toBeInTheDocument(),
+    );
 
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     await userEvent.click(screen.getByRole("button", { name: "Coba Lagi" }));
-    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
+    await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
   });
 
   it("changing timeframe clears the old result and requires a new manual scan", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
     await userEvent.selectOptions(screen.getByLabelText("Timeframe"), "H4");
-    expect(screen.queryByText("BTCUSDT · H1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("scanner-row-BTCUSDT")).not.toBeInTheDocument();
     expect(runScannerMock).toHaveBeenCalledTimes(1);
 
-    runScannerMock.mockResolvedValueOnce(result(withTimeframe(FOUR_MARKETS, "H4"), { timeframe: "H4" }));
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    runScannerMock.mockResolvedValueOnce(
+      result(withTimeframe(FOUR_MARKETS, "H4"), { timeframe: "H4" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
     await waitFor(() => expect(runScannerMock).toHaveBeenCalledTimes(2));
     expect(runScannerMock).toHaveBeenLastCalledWith("H4", expect.anything());
   });
@@ -200,70 +306,105 @@ describe("Scanner page", () => {
     });
     runScannerMock.mockReturnValueOnce(h1Promise);
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
 
     await userEvent.selectOptions(screen.getByLabelText("Timeframe"), "H4");
-    runScannerMock.mockResolvedValueOnce(result(withTimeframe(FOUR_MARKETS, "H4"), { timeframe: "H4" }));
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("BTCUSDT · H4")).toBeInTheDocument());
+    runScannerMock.mockResolvedValueOnce(
+      result(withTimeframe(FOUR_MARKETS, "H4"), { timeframe: "H4" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() => expect(marketRow("BTCUSDT")).toHaveTextContent("H4"));
 
     resolveH1(result(FOUR_MARKETS, { timeframe: "H1" }));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.getByText("BTCUSDT · H4")).toBeInTheDocument();
-    expect(screen.queryByText("BTCUSDT · H1")).not.toBeInTheDocument();
+    // The newer H4 result stands; the late H1 response never replaces it.
+    expect(marketRow("BTCUSDT")).toHaveTextContent("H4");
+    expect(marketRow("BTCUSDT")).not.toHaveTextContent("H1");
   });
 
   it("D104 Finding 2: breakout=true renders 'Breakout 20-bar: Terdeteksi', breakout=false renders 'Tidak terdeteksi'", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
-    const btcCard = screen.getByText("BTCUSDT · H1").closest("section")!;
-    const ethCard = screen.getByText("ETHUSDT · H1").closest("section")!;
-    expect(btcCard).toHaveTextContent("Breakout 20-bar");
-    expect(btcCard).toHaveTextContent("Terdeteksi");
-    expect(ethCard).toHaveTextContent("Breakout 20-bar");
-    expect(ethCard).toHaveTextContent("Tidak terdeteksi");
+    // The column exists and is labelled, and each market states its own value.
+    expect(
+      screen.getByRole("columnheader", { name: "Breakout 20-bar" }),
+    ).toBeInTheDocument();
+    expect(cellText("BTCUSDT", "Breakout 20-bar")).toBe("Terdeteksi");
+    expect(cellText("ETHUSDT", "Breakout 20-bar")).toBe("Tidak terdeteksi");
   });
 
   it("D104 Finding 2: breakdown=true renders 'Breakdown 20-bar: Terdeteksi', breakdown=false renders 'Tidak terdeteksi'", async () => {
     const withBreakdown = [
-      item({ symbol: "BTCUSDT", technical_bias: "SELL", breakdown_low20: true, matched_conditions: ["TECHNICAL_BIAS_SELL", "BREAKDOWN_LOW20"], qualifies: true }),
-      item({ symbol: "ETHUSDT", technical_bias: "NO_TRADE", breakdown_low20: false, matched_conditions: [], qualifies: false }),
-      item({ symbol: "BNBUSDT", technical_bias: "NO_TRADE", matched_conditions: [], qualifies: false }),
-      item({ symbol: "SOLUSDT", technical_bias: "NO_TRADE", matched_conditions: [], qualifies: false }),
+      item({
+        symbol: "BTCUSDT",
+        technical_bias: "SELL",
+        breakdown_low20: true,
+        matched_conditions: ["TECHNICAL_BIAS_SELL", "BREAKDOWN_LOW20"],
+        qualifies: true,
+      }),
+      item({
+        symbol: "ETHUSDT",
+        technical_bias: "NO_TRADE",
+        breakdown_low20: false,
+        matched_conditions: [],
+        qualifies: false,
+      }),
+      item({
+        symbol: "BNBUSDT",
+        technical_bias: "NO_TRADE",
+        matched_conditions: [],
+        qualifies: false,
+      }),
+      item({
+        symbol: "SOLUSDT",
+        technical_bias: "NO_TRADE",
+        matched_conditions: [],
+        qualifies: false,
+      }),
     ];
     runScannerMock.mockResolvedValueOnce(result(withBreakdown));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
-    const btcCard = screen.getByText("BTCUSDT · H1").closest("section")!;
-    const ethCard = screen.getByText("ETHUSDT · H1").closest("section")!;
-    expect(btcCard).toHaveTextContent("Breakdown 20-bar");
-    expect(btcCard).toHaveTextContent("Terdeteksi");
-    expect(ethCard).toHaveTextContent("Breakdown 20-bar");
-    expect(ethCard).toHaveTextContent("Tidak terdeteksi");
+    expect(
+      screen.getByRole("columnheader", { name: "Breakdown 20-bar" }),
+    ).toBeInTheDocument();
+    expect(cellText("BTCUSDT", "Breakdown 20-bar")).toBe("Terdeteksi");
+    expect(cellText("ETHUSDT", "Breakdown 20-bar")).toBe("Tidak terdeteksi");
   });
 
   it("D104 Finding 2: breakout/breakdown state renders for a NO_TRADE market too", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("BNBUSDT · H1")).toBeInTheDocument());
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() => expect(marketRow("BNBUSDT")).toBeInTheDocument());
 
-    const bnbCard = screen.getByText("BNBUSDT · H1").closest("section")!;
-    expect(bnbCard).toHaveTextContent("Breakout 20-bar");
-    expect(bnbCard).toHaveTextContent("Breakdown 20-bar");
-    expect(bnbCard).toHaveTextContent("Tidak terdeteksi");
+    // A NO_TRADE market still reports both trigger states explicitly.
+    expect(cellText("BNBUSDT", "Breakout 20-bar")).toBe("Tidak terdeteksi");
+    expect(cellText("BNBUSDT", "Breakdown 20-bar")).toBe("Tidak terdeteksi");
   });
 
   it("D104 Finding 2: no recommendation/ranking wording is introduced by breakout/breakdown display", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
-    await waitFor(() => expect(screen.getByText("BTCUSDT · H1")).toBeInTheDocument());
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
+    await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
     expect(screen.queryByText(/Strong Buy/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Strong Sell/i)).not.toBeInTheDocument();
@@ -277,7 +418,9 @@ describe("Scanner page", () => {
   it("disclosure is always visible with results", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Jalankan Scanner" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Jalankan Scanner" }),
+    );
     await waitFor(() =>
       expect(
         screen.getByText(

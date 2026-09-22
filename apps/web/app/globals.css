@@ -15,13 +15,32 @@
   --warning: #e6b64d;
   --danger: #ef5f6a;
 
+  --success: #2fbf71;
+  --unavailable: #93a1b5;
+
+  /* D141: one restrained spacing ramp. No arbitrary values anywhere else. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+
+  /* D141: few type steps, all substantial; nothing below 12px. */
+  --t-page: 22px;
+  --t-section: 16px;
+  --t-metric: 24px;
+  --t-label: 12.5px;
+  --t-meta: 13px;
+
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --focus-ring: 0 0 0 3px rgba(77, 163, 255, 0.55);
 
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
 }
 
 @media (prefers-color-scheme: light) {
@@ -40,6 +59,8 @@
     --neutral: #5b6675;
     --warning: #93700f;
     --danger: #c5313c;
+    --success: #178a4c;
+    --unavailable: #5b6675;
   }
 }
 
@@ -58,6 +79,8 @@
   --neutral: #5b6675;
   --warning: #93700f;
   --danger: #c5313c;
+  --success: #178a4c;
+  --unavailable: #5b6675;
 }
 
 * {
@@ -133,7 +156,7 @@ a {
 .vs-header__inner {
   max-width: 1240px;
   margin: 0 auto;
-  padding: 14px 20px;
+  padding: var(--s3) var(--s5);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -182,6 +205,10 @@ a {
 .vs-nav__link[data-active="true"] {
   color: var(--text);
   background: var(--surface-2);
+  /* Weight and a rule carry the active state as well as the fill, so it
+     survives a colour-blind reading and a forced-colours mode. */
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .vs-nav__link[aria-disabled="true"] {
@@ -196,7 +223,7 @@ a {
   width: 100%;
   max-width: 1240px;
   margin: 0 auto;
-  padding: 24px 20px 64px;
+  padding: var(--s5) var(--s5) var(--s6);
 }
 
 .vs-bottom-nav {
@@ -235,6 +262,8 @@ a {
 
   .vs-bottom-nav__link[data-active="true"] {
     color: var(--accent);
+    font-weight: 700;
+    box-shadow: inset 0 2px 0 var(--accent);
   }
 
   .vs-bottom-nav__link[aria-disabled="true"] {
@@ -247,15 +276,15 @@ a {
   background: var(--surface-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 18px 20px;
+  padding: var(--s4) var(--s5);
 }
 
 .vs-card + .vs-card {
-  margin-top: 16px;
+  margin-top: var(--s4);
 }
 
 .vs-card__title {
-  font-size: 16px;
+  font-size: var(--t-section);
   font-weight: 700;
   margin-bottom: 4px;
 }
@@ -267,7 +296,7 @@ a {
 }
 
 .vs-disclosure {
-  font-size: 12.5px;
+  font-size: var(--t-meta);
   color: var(--muted);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -335,7 +364,7 @@ a {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 14px;
+  gap: var(--s3) var(--s4);
 }
 
 .vs-badge {
@@ -365,8 +394,8 @@ a {
 
 .vs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--s3) var(--s4);
 }
 
 .vs-stat {
@@ -377,14 +406,18 @@ a {
 }
 
 .vs-stat__label {
-  font-size: 12px;
+  font-size: var(--t-label);
+  font-weight: 600;
   color: var(--muted);
 }
 
 .vs-stat__value {
-  font-size: 15px;
+  font-size: var(--t-meta);
   font-weight: 600;
-  word-break: break-word;
+  /* Digits align across rows so prices can be compared by eye, and a long
+     value wraps at a boundary instead of splitting mid-number. */
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .vs-list {
@@ -415,18 +448,18 @@ a {
 
 .vs-skeleton {
   border-radius: var(--radius-md);
-  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-1) 37%, var(--surface-2) 63%);
-  background-size: 400% 100%;
-  animation: vs-shimmer 1.4s ease infinite;
+  background: var(--surface-2);
+  animation: vs-pulse 1.8s ease-in-out infinite;
   min-height: 16px;
 }
 
-@keyframes vs-shimmer {
-  0% {
-    background-position: 100% 50%;
-  }
+@keyframes vs-pulse {
+  0%,
   100% {
-    background-position: 0 50%;
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
   }
 }
 
@@ -434,7 +467,7 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -515,16 +548,6 @@ a {
   min-height: 44px;
 }
 
-.vs-history-session-notice {
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  padding: 12px 14px;
-  font-size: 13px;
-  color: var(--muted);
-  margin-bottom: 16px;
-}
-
 .vs-history-list {
   list-style: none;
   margin: 0;
@@ -600,4 +623,371 @@ a {
   color: var(--muted);
   text-align: right;
   margin: 4px 0 0;
+}
+
+/* ==========================================================================
+   D141 — shared page language
+   Added once here so pages stop hand-rolling headings, spacers and state
+   blocks. Every rule below exists to serve hierarchy, scanning or status
+   recognition; nothing here is decorative.
+   ========================================================================== */
+
+.vs-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Page header: title, one optional supporting line, optional action. */
+.vs-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3) var(--s4);
+  margin-bottom: var(--s4);
+}
+
+.vs-page-header__title {
+  font-size: var(--t-page);
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.vs-page-header__lead {
+  margin: var(--s1) 0 0;
+  color: var(--muted);
+  font-size: var(--t-meta);
+  max-width: 68ch;
+}
+
+/* Vertical rhythm between top-level blocks, replacing spacer divs. */
+.vs-stack > * + * {
+  margin-top: var(--s4);
+}
+
+/* Idle / loading / empty / error. One shape so they read as one product. */
+.vs-state {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--s5);
+}
+
+.vs-state__title {
+  font-size: var(--t-section);
+  font-weight: 700;
+  margin: 0 0 var(--s1);
+}
+
+.vs-state__body {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--t-meta);
+  max-width: 62ch;
+}
+
+.vs-state__actions {
+  margin-top: var(--s4);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+/* An error is a bordered state, not a red page. An unavailable provider and
+   a NO_TRADE result are deliberately NOT styled as failures (§23). */
+.vs-state[data-tone="danger"] {
+  border-color: var(--danger);
+}
+
+.vs-state[data-tone="warning"] {
+  border-color: var(--warning);
+}
+
+/* Primary trading values. Prominent, but never billboard-sized. */
+.vs-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--s3);
+}
+
+.vs-metric {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--s3) var(--s4);
+  min-width: 0;
+}
+
+.vs-metric__label {
+  display: block;
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.vs-metric__value {
+  display: block;
+  margin-top: var(--s1);
+  font-size: var(--t-metric);
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.vs-metric__note {
+  display: block;
+  margin-top: var(--s1);
+  font-size: var(--t-label);
+  color: var(--muted);
+}
+
+/* Semantic accents only where the value's meaning is directional. */
+.vs-metric[data-role="stop"] .vs-metric__value {
+  color: var(--sell);
+}
+
+.vs-metric[data-role="target"] .vs-metric__value {
+  color: var(--buy);
+}
+
+/* A metric that exists but carries no usable number stays neutral -- an
+   absent target is "—", never an invented price. */
+.vs-metric[data-empty="true"] .vs-metric__value {
+  color: var(--muted);
+}
+
+/* Definition rows: label/value pairs that are secondary to the metrics. */
+.vs-defs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 460px));
+  gap: 0 var(--s5);
+  margin: 0;
+}
+
+.vs-def {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.vs-def__label {
+  color: var(--muted);
+  font-size: var(--t-meta);
+}
+
+.vs-def__value {
+  font-weight: 600;
+  font-size: var(--t-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* Technical metadata: present, verifiable, and visibly below the decision. */
+.vs-meta {
+  margin-top: var(--s4);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+}
+
+.vs-meta__item {
+  font-size: var(--t-label);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vs-meta__item b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Bias vs. setup: a strategy's directional read is not a usable trade. */
+.vs-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-bottom: var(--s3);
+}
+
+.vs-setup__group {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.vs-setup__label {
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.vs-setup__value {
+  font-weight: 700;
+}
+
+.vs-setup__value[data-usable="false"] {
+  color: var(--unavailable);
+}
+
+/* Scanner: one scannable record per market. */
+.vs-records {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.vs-records th,
+.vs-records td {
+  text-align: left;
+  padding: var(--s2);
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.vs-records thead th {
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.vs-records td {
+  font-size: var(--t-label);
+}
+
+/* Freshness matters but is not the thing being compared: keep it legible
+   and let it use two lines rather than stretch the whole table. */
+.vs-records__when {
+  color: var(--muted);
+  min-width: 11ch;
+}
+
+.vs-records__symbol {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vs-records__tf {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.vs-records__notes td {
+  border-bottom: 1px solid var(--border);
+  padding-top: 0;
+  color: var(--muted);
+  font-size: var(--t-label);
+}
+
+.vs-records__notes ul {
+  margin: 0;
+  padding-left: var(--s4);
+}
+
+@media (max-width: 900px) {
+  /* Recomposed into stacked records -- not a squeezed table. */
+  .vs-records,
+  .vs-records tbody,
+  .vs-records tr,
+  .vs-records td {
+    display: block;
+    width: 100%;
+  }
+
+  .vs-records thead {
+    display: none;
+  }
+
+  .vs-records tbody tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--s3);
+    margin-bottom: var(--s3);
+  }
+
+  .vs-records tbody tr.vs-records__notes {
+    margin-top: calc(var(--s3) * -1);
+    border-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+
+  .vs-records td {
+    border-bottom: 0;
+    padding: var(--s1) 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--s3);
+  }
+
+  .vs-records td::before {
+    content: attr(data-label);
+    font-size: var(--t-label);
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .vs-records td[data-label=""]::before {
+    content: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .vs-main {
+    padding: var(--s4) var(--s4) var(--s5);
+  }
+
+  .vs-page-header__title {
+    font-size: 20px;
+  }
+
+  .vs-card {
+    padding: var(--s4);
+  }
+
+  .vs-state {
+    padding: var(--s4);
+  }
+}
+
+/* A wide record table scrolls within its own card; the page itself never
+   scrolls sideways (D141 §27). */
+.vs-records-scroll {
+  overflow-x: auto;
+  margin: 0 calc(var(--s4) * -1);
+  padding: 0 var(--s4);
+}
+
+@media (max-width: 900px) {
+  .vs-records-scroll {
+    overflow-x: visible;
+    margin: 0;
+    padding: 0;
+  }
 }

@@ -175,7 +175,11 @@ function autoRoutedResult() {
         news_degradation_reason: "NO_FRESH_RELEVANT_NEWS",
       },
     },
-    versions: { ...base.versions, strategy_version: "breakout-v0.1", router_version: "auto-router-v0.1" },
+    versions: {
+      ...base.versions,
+      strategy_version: "breakout-v0.1",
+      router_version: "auto-router-v0.1",
+    },
   };
 }
 
@@ -199,7 +203,8 @@ function newsScorelessResult() {
       },
       news_evidence: {
         event: {
-          event_id: "066d9890a4dd664d0344d3dd098246e86427dabefa9695173fcece9645739df2",
+          event_id:
+            "066d9890a4dd664d0344d3dd098246e86427dabefa9695173fcece9645739df2",
           symbol: "BTCUSDT",
           provider: "ALPHA_VANTAGE_NEWS_SENTIMENT",
           source: "Cointelegraph",
@@ -213,7 +218,10 @@ function newsScorelessResult() {
         news_reaction_return: "-0.00420000",
       },
     },
-    versions: { ...base.versions, strategy_version: "news-event-response-v0.1" },
+    versions: {
+      ...base.versions,
+      strategy_version: "news-event-response-v0.1",
+    },
   };
 }
 
@@ -243,10 +251,14 @@ function noTradeNoEntryResult() {
 }
 
 test.describe("A9C supervisor Signal AI demo", () => {
-  test("Scenario 1: the page exposes the full accepted A9 selection universe", async ({ page }) => {
+  test("Scenario 1: the page exposes the full accepted A9 selection universe", async ({
+    page,
+  }) => {
     await page.goto("/signal-ai");
 
-    await expect(page.getByRole("heading", { name: "Signal AI", level: 1 })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Signal AI", level: 1 }),
+    ).toBeVisible();
 
     await expect(page.getByLabel("Simbol").locator("option")).toHaveText([
       "BTC/USDT",
@@ -263,12 +275,9 @@ test.describe("A9C supervisor Signal AI demo", () => {
       "H4",
       "D1",
     ]);
-    await expect(page.getByLabel("Trading Style").locator("option")).toHaveText([
-      "Scalping",
-      "Day Trade",
-      "Swing",
-      "Position",
-    ]);
+    await expect(page.getByLabel("Trading Style").locator("option")).toHaveText(
+      ["Scalping", "Day Trade", "Swing", "Position"],
+    );
     await expect(page.getByLabel("Strategy").locator("option")).toHaveText([
       "Auto",
       "Trend Following",
@@ -306,19 +315,30 @@ test.describe("A9C supervisor Signal AI demo", () => {
     expect(url.searchParams.get("trading_style")).toBe("DAY_TRADE");
     expect(url.searchParams.get("strategy_family")).toBe("TREND_FOLLOWING");
 
+    // D141: the three primary risk values a user acts on.
     const risk = page.getByTestId("risk-available");
-    await expect(risk).toContainText("Stop Loss");
-    await expect(risk).toContainText("TP1");
-    await expect(risk).toContainText("TP2");
-    await expect(risk).toContainText("TP3");
+    await expect(risk).toContainText("Entry");
+    await expect(risk).toContainText("Stop Loss (SL)");
+    await expect(risk).toContainText("Take Profit (TP)");
     await expect(risk).toContainText("Kedaluwarsa");
+
+    // Exactly one Take Profit is shown, and it is the contract's level-1
+    // target. TP2/TP3 stay in the payload and out of the interface.
+    await expect(risk.getByTestId("risk-target-value")).toContainText("82,900");
+    for (const label of ["TP1", "TP2", "TP3"]) {
+      await expect(risk.getByText(label, { exact: true })).toHaveCount(0);
+    }
+    await expect(page.getByText("84,150")).toHaveCount(0);
+    await expect(page.getByText("85,400")).toHaveCount(0);
 
     await expect(page.getByTestId("signal-strength-disclosure")).toContainText(
       "Signal Strength bukan probabilitas kemenangan.",
     );
   });
 
-  test("Scenario 3: AUTO shows requested vs selected and the selection reason", async ({ page }) => {
+  test("Scenario 3: AUTO shows requested vs selected and the selection reason", async ({
+    page,
+  }) => {
     await page.route("**/api/v3/analysis/**", async (route) => {
       await route.fulfill({ json: autoRoutedResult() });
     });
@@ -328,12 +348,19 @@ test.describe("A9C supervisor Signal AI demo", () => {
 
     await expect(page.getByTestId("requested-family")).toHaveText("Auto");
     await expect(page.getByTestId("selected-family")).toHaveText("Breakout");
-    await expect(page.getByTestId("auto-selected-line")).toContainText("Auto selected: Breakout");
+    await expect(page.getByTestId("auto-selected-line")).toContainText(
+      "Auto selected",
+    );
+    await expect(page.getByTestId("auto-selected-line")).toContainText(
+      "Breakout",
+    );
     await expect(page.getByText("auto-router-v0.1")).toBeVisible();
     await expect(page.getByTestId("news-status")).toHaveText("UNAVAILABLE");
   });
 
-  test("Scenario 4: NEWS is scoreless -- never a fabricated zero", async ({ page }) => {
+  test("Scenario 4: NEWS is scoreless -- never a fabricated zero", async ({
+    page,
+  }) => {
     await page.route("**/api/v3/analysis/**", async (route) => {
       await route.fulfill({ json: newsScorelessResult() });
     });
@@ -343,9 +370,9 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await page.getByRole("button", { name: "Analisis Signal" }).click();
 
     await expect(page.getByTestId("signal-direction")).toHaveText("SELL");
-    await expect(page.getByTestId("signal-strength-not-applicable")).toContainText(
-      "tidak memakai skor",
-    );
+    await expect(
+      page.getByTestId("signal-strength-not-applicable"),
+    ).toContainText("tidak memakai skor");
     await expect(page.getByTestId("signal-strength")).toHaveCount(0);
     await expect(page.getByText("0 / 100")).toHaveCount(0);
     await expect(page.getByText("sentimen penyedia berita")).toBeVisible();
@@ -369,7 +396,9 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await expect(page.getByTestId("risk-available")).toHaveCount(0);
   });
 
-  test("Scenario 6: changing a selection invalidates the displayed result", async ({ page }) => {
+  test("Scenario 6: changing a selection invalidates the displayed result", async ({
+    page,
+  }) => {
     await page.route("**/api/v3/analysis/**", async (route) => {
       await route.fulfill({ json: trendFollowingResult() });
     });
@@ -384,9 +413,13 @@ test.describe("A9C supervisor Signal AI demo", () => {
 
   test("Scenario 7: the accepted legacy pages still work", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Analisis", level: 1 })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Analisis", level: 1 }),
+    ).toBeVisible();
     await page.goto("/scanner");
-    await expect(page.getByRole("button", { name: "Jalankan Scanner" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Jalankan Scanner" }),
+    ).toBeVisible();
     await page.goto("/chart-review");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.goto("/history");
@@ -406,7 +439,9 @@ test.describe("A9C supervisor Signal AI demo", () => {
 
     // No horizontal overflow on a phone-width viewport.
     const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(1);
   });

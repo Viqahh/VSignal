@@ -27,7 +27,10 @@ function scannerItem(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function scannerResult(items: unknown[], overrides: Record<string, unknown> = {}) {
+function scannerResult(
+  items: unknown[],
+  overrides: Record<string, unknown> = {},
+) {
   const list = items as Array<{ status: string; qualifies: boolean }>;
   return {
     contract_version: "daily-scanner-v0.1",
@@ -38,7 +41,9 @@ function scannerResult(items: unknown[], overrides: Record<string, unknown> = {}
     total_markets: 4,
     available_markets: list.filter((i) => i.status === "AVAILABLE").length,
     unavailable_markets: list.filter((i) => i.status === "UNAVAILABLE").length,
-    qualifying_markets: list.filter((i) => i.status === "AVAILABLE" && i.qualifies).length,
+    qualifying_markets: list.filter(
+      (i) => i.status === "AVAILABLE" && i.qualifies,
+    ).length,
     items,
     ...overrides,
   };
@@ -58,7 +63,12 @@ const FOUR_MARKETS = [
     matched_conditions: ["TECHNICAL_BIAS_SELL"],
     qualifies: true,
   }),
-  scannerItem({ symbol: "BNBUSDT", technical_bias: "NO_TRADE", matched_conditions: [], qualifies: false }),
+  scannerItem({
+    symbol: "BNBUSDT",
+    technical_bias: "NO_TRADE",
+    matched_conditions: [],
+    qualifies: false,
+  }),
   scannerItem({
     symbol: "SOLUSDT",
     technical_bias: "NO_TRADE",
@@ -82,10 +92,10 @@ test.describe("A6 Daily Market Scanner", () => {
     await expect(page.getByLabel("Timeframe")).toHaveValue("H1");
 
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
-    await expect(page.getByText("BTCUSDT · H1")).toBeVisible();
-    await expect(page.getByText("ETHUSDT · H1")).toBeVisible();
-    await expect(page.getByText("BNBUSDT · H1")).toBeVisible();
-    await expect(page.getByText("SOLUSDT · H1")).toBeVisible();
+    await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
+    await expect(page.getByTestId("scanner-row-ETHUSDT")).toContainText("H1");
+    await expect(page.getByTestId("scanner-row-BNBUSDT")).toContainText("H1");
+    await expect(page.getByTestId("scanner-row-SOLUSDT")).toContainText("H1");
     await expect(
       page.getByText(
         "Daftar ini menampilkan kondisi pasar yang memenuhi kriteria teknikal tertentu, bukan sinyal yang tervalidasi atau rekomendasi keuntungan.",
@@ -96,15 +106,24 @@ test.describe("A6 Daily Market Scanner", () => {
     // D104 Finding 2: breakout/breakdown state is explicitly visible on
     // the market card, not only indirectly via a matched-condition tag
     // -- BTCUSDT has breakout_high20=true, ETHUSDT has it false.
-    const btcCard = page.getByText("BTCUSDT · H1").locator("xpath=ancestor::section");
-    await expect(btcCard.getByText("Breakout 20-bar")).toBeVisible();
-    await expect(btcCard).toContainText("Terdeteksi");
-    const ethCard = page.getByText("ETHUSDT · H1").locator("xpath=ancestor::section");
-    await expect(ethCard.getByText("Breakout 20-bar")).toBeVisible();
-    await expect(ethCard).toContainText("Tidak terdeteksi");
+    await expect(
+      page.getByRole("columnheader", { name: "Breakout 20-bar" }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByTestId("scanner-row-BTCUSDT")
+        .locator('[data-label="Breakout 20-bar"]'),
+    ).toHaveText("Terdeteksi");
+    await expect(
+      page
+        .getByTestId("scanner-row-ETHUSDT")
+        .locator('[data-label="Breakout 20-bar"]'),
+    ).toHaveText("Tidak terdeteksi");
   });
 
-  test("Scenario 2: correct condition tags and semantics, no recommendation copy", async ({ page }) => {
+  test("Scenario 2: correct condition tags and semantics, no recommendation copy", async ({
+    page,
+  }) => {
     await page.route("**/api/scanner**", async (route) => {
       await route.fulfill({ json: scannerResult(FOUR_MARKETS) });
     });
@@ -113,9 +132,13 @@ test.describe("A6 Daily Market Scanner", () => {
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
     await expect(page.getByText("Technical Bias: BUY")).toBeVisible();
     await expect(page.getByText("Technical Bias: SELL")).toBeVisible();
-    await expect(page.getByText("Breakout struktur 20-bar terdeteksi").first()).toBeVisible();
     await expect(
-      page.getByText("Tidak ada kondisi scanner v0.1 yang terdeteksi pada snapshot ini."),
+      page.getByText("Breakout struktur 20-bar terdeteksi").first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Tidak ada kondisi scanner v0.1 yang terdeteksi pada snapshot ini.",
+      ),
     ).toBeVisible();
 
     const bodyText = await page.locator("body").innerText();
@@ -125,7 +148,9 @@ test.describe("A6 Daily Market Scanner", () => {
     expect(bodyText).not.toContain("Best Trade");
   });
 
-  test("Scenario 3: partial unavailable does not fail the whole page", async ({ page }) => {
+  test("Scenario 3: partial unavailable does not fail the whole page", async ({
+    page,
+  }) => {
     const mixed = [
       scannerItem({ symbol: "BTCUSDT" }),
       scannerItem({
@@ -156,24 +181,35 @@ test.describe("A6 Daily Market Scanner", () => {
 
     await page.goto("/scanner");
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
-    await expect(page.getByText("BTCUSDT · H1")).toBeVisible();
+    await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
     await expect(page.getByText("ETHUSDT")).toBeVisible();
-    await expect(page.getByText("Data pasar belum tersedia untuk snapshot scanner ini.")).toBeVisible();
-    await expect(page.getByText("BNBUSDT · H1")).toBeVisible();
-    await expect(page.getByText("SOLUSDT · H1")).toBeVisible();
+    await expect(
+      page.getByText("Data pasar belum tersedia untuk snapshot scanner ini."),
+    ).toBeVisible();
+    await expect(page.getByTestId("scanner-row-BNBUSDT")).toContainText("H1");
+    await expect(page.getByTestId("scanner-row-SOLUSDT")).toContainText("H1");
   });
 
-  test("Scenario 4: race safety -- delayed H1 cannot replace a completed H4 result", async ({ page }) => {
+  test("Scenario 4: race safety -- delayed H1 cannot replace a completed H4 result", async ({
+    page,
+  }) => {
     let resolveH1: (() => void) | null = null;
     await page.route("**/api/scanner?timeframe=H1", async (route) => {
       await new Promise<void>((resolve) => {
         resolveH1 = resolve;
       });
-      await route.fulfill({ json: scannerResult(FOUR_MARKETS, { timeframe: "H1" }) });
+      await route.fulfill({
+        json: scannerResult(FOUR_MARKETS, { timeframe: "H1" }),
+      });
     });
     await page.route("**/api/scanner?timeframe=H4", async (route) => {
-      const h4Items = FOUR_MARKETS.map((item) => ({ ...(item as Record<string, unknown>), timeframe: "H4" }));
-      await route.fulfill({ json: scannerResult(h4Items, { timeframe: "H4" }) });
+      const h4Items = FOUR_MARKETS.map((item) => ({
+        ...(item as Record<string, unknown>),
+        timeframe: "H4",
+      }));
+      await route.fulfill({
+        json: scannerResult(h4Items, { timeframe: "H4" }),
+      });
     });
 
     await page.goto("/scanner");
@@ -181,33 +217,43 @@ test.describe("A6 Daily Market Scanner", () => {
 
     await page.getByLabel("Timeframe").selectOption("H4");
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
-    await expect(page.getByText("BTCUSDT · H4")).toBeVisible();
+    await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H4");
 
     if (resolveH1) (resolveH1 as () => void)();
     await page.waitForTimeout(200);
-    await expect(page.getByText("BTCUSDT · H4")).toBeVisible();
-    await expect(page.getByText("BTCUSDT · H1")).not.toBeVisible();
+    await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H4");
+    await expect(page.getByTestId("scanner-row-BTCUSDT")).not.toContainText(
+      "H1",
+    );
   });
 
-  test("Scenario 5: mobile -- nav accessible, no horizontal overflow, cards readable", async ({ page }) => {
+  test("Scenario 5: mobile -- nav accessible, no horizontal overflow, cards readable", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.route("**/api/scanner**", async (route) => {
       await route.fulfill({ json: scannerResult(FOUR_MARKETS) });
     });
 
     await page.goto("/scanner");
-    await expect(page.getByRole("link", { name: "Scanner" }).first()).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Scanner" }).first(),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
-    await expect(page.getByText("BTCUSDT · H1")).toBeVisible();
+    await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
 
     const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
     );
     expect(overflow).toBe(false);
   });
 
-  test("Scenario 6: network boundary -- only /api/scanner is called for scanner data", async ({ page }) => {
+  test("Scenario 6: network boundary -- only /api/scanner is called for scanner data", async ({
+    page,
+  }) => {
     const forbiddenCalls: string[] = [];
     await page.route("**/api/analysis/**", async (route) => {
       forbiddenCalls.push(route.request().url());
@@ -235,7 +281,7 @@ test.describe("A6 Daily Market Scanner", () => {
 
     await page.goto("/scanner");
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
-    await expect(page.getByText("BTCUSDT · H1")).toBeVisible();
+    await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
     expect(forbiddenCalls).toEqual([]);
   });
 });

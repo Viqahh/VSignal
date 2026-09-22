@@ -7,7 +7,8 @@ import { TechnicalAnalysisCard } from "../components/analysis/TechnicalAnalysisC
 import { RiskScenarioCard } from "../components/analysis/RiskScenarioCard";
 import { ExplanationPanel } from "../components/analysis/ExplanationPanel";
 import { AnalysisErrorNotice } from "../components/analysis/AnalysisErrorNotice";
-import { Skeleton } from "../components/ui/Skeleton";
+import { PageHeader } from "../components/ui/PageHeader";
+import { LoadingCard, StateCard } from "../components/ui/StateCard";
 import { SaveToHistoryButton } from "../components/history/SaveToHistoryButton";
 import { useAnalysisWorkflow } from "../components/analysis/useAnalysisWorkflow";
 
@@ -36,8 +37,11 @@ export default function Home() {
   }, [analysis.status]);
 
   return (
-    <div>
-      <h1 style={{ marginBottom: 16 }}>Analisis</h1>
+    <div className="vs-stack">
+      <PageHeader
+        title="Analisis"
+        lead="Analisis teknikal deterministik dan skenario risiko untuk pasar yang didukung."
+      />
 
       <AnalysisControlPanel
         symbol={symbol}
@@ -48,32 +52,24 @@ export default function Home() {
         loading={analysis.status === "loading"}
       />
 
-      <div style={{ height: 16 }} />
-
       {analysis.status === "idle" && (
-        <section className="vs-card">
-          <p style={{ color: "var(--muted)", margin: 0 }}>
-            Pilih simbol dan timeframe, lalu tekan &ldquo;Analisis Sekarang&rdquo; untuk memuat
-            data pasar dan hasil analisis.
-          </p>
-        </section>
+        <StateCard
+          title="Belum ada analisis"
+          body={
+            "Pilih simbol dan timeframe, lalu tekan \u201cAnalisis Sekarang\u201d untuk memuat data pasar dan hasil analisis."
+          }
+        />
       )}
 
-      {analysis.status === "loading" && (
-        <section className="vs-card" aria-busy="true" aria-live="polite">
-          <Skeleton height={18} width="40%" />
-          <div style={{ height: 12 }} />
-          <Skeleton height={80} />
-        </section>
-      )}
+      {analysis.status === "loading" && <LoadingCard />}
 
       {analysis.status === "error" && (
         <AnalysisErrorNotice code={analysis.errorCode} onRetry={runAnalysis} />
       )}
 
       {analysis.status === "success" && analysis.data && (
-        <div>
-          <h2 ref={resultHeadingRef} tabIndex={-1} style={{ position: "absolute", left: -9999 }}>
+        <div className="vs-stack">
+          <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
             Hasil analisis dimuat
           </h2>
           <MarketOverviewCard overview={analysis.data.market_overview} />

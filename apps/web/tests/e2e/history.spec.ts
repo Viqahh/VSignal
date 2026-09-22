@@ -4,12 +4,16 @@ import { buildExplanationAvailableFixture } from "../fixtures/explanation";
 import { buildChartReviewMatchFixture } from "../fixtures/chartReview";
 
 const CAPTURE_TOKEN = "v1.ANALYSIS." + "a".repeat(64) + ".fake-e2e-mac";
-const EXPLANATION_CAPTURE_TOKEN = "v1.EXPLANATION." + "b".repeat(64) + ".fake-e2e-mac";
-const CHART_CAPTURE_TOKEN = "v1.CHART_REVIEW." + "c".repeat(64) + ".fake-e2e-mac";
+const EXPLANATION_CAPTURE_TOKEN =
+  "v1.EXPLANATION." + "b".repeat(64) + ".fake-e2e-mac";
+const CHART_CAPTURE_TOKEN =
+  "v1.CHART_REVIEW." + "c".repeat(64) + ".fake-e2e-mac";
 const HISTORY_ID = "11111111-1111-1111-1111-111111111111";
 
 test.describe("A5 History / Journal", () => {
-  test("Scenario 1: Analysis save then appears in Riwayat", async ({ page }) => {
+  test("Scenario 1: Analysis save then appears in Riwayat", async ({
+    page,
+  }) => {
     await page.route("**/api/analysis/BTCUSDT**", async (route) => {
       await route.fulfill({
         json: buildAnalysisFixture(),
@@ -60,20 +64,27 @@ test.describe("A5 History / Journal", () => {
     await expect(page.getByText("Market Overview")).toBeVisible();
 
     await page.getByRole("button", { name: "Simpan ke Riwayat" }).click();
-    await expect(page.getByRole("button", { name: "Tersimpan di Riwayat" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Tersimpan di Riwayat" }),
+    ).toBeVisible();
 
     await page.getByRole("link", { name: "Riwayat" }).click();
-    await expect(page.getByText("BTCUSDT · H1 · BUY")).toBeVisible();
+    await expect(page.getByRole("listitem").first()).toContainText("BTCUSDT");
   });
 
   test("Scenario 2: Explanation exact pairing -- historical detail shows the explained snapshot, not the initial one", async ({
     page,
   }) => {
     const initialAnalysis = buildAnalysisFixture();
-    const explainedResponse = buildExplanationAvailableFixture({ analysisEntry: "88888.00000000" });
+    const explainedResponse = buildExplanationAvailableFixture({
+      analysisEntry: "88888.00000000",
+    });
 
     await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-      await route.fulfill({ json: initialAnalysis, headers: { "X-VSignal-History-Capture": CAPTURE_TOKEN } });
+      await route.fulfill({
+        json: initialAnalysis,
+        headers: { "X-VSignal-History-Capture": CAPTURE_TOKEN },
+      });
     });
     await page.route("**/api/explanations/BTCUSDT**", async (route) => {
       await route.fulfill({
@@ -117,7 +128,9 @@ test.describe("A5 History / Journal", () => {
     await expect(page.getByText("88,888")).toBeVisible();
 
     await page.getByRole("button", { name: "Simpan ke Riwayat" }).click();
-    await expect(page.getByRole("button", { name: "Tersimpan di Riwayat" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Tersimpan di Riwayat" }),
+    ).toBeVisible();
 
     await page.goto(`/history/${HISTORY_ID}`);
     await expect(page.getByText("Snapshot Historis")).toBeVisible();
@@ -128,13 +141,18 @@ test.describe("A5 History / Journal", () => {
   test("Scenario 3: Chart Review save -- history detail shows stored authoritative snapshot + non-authoritative extraction, no re-upload", async ({
     page,
   }) => {
-    const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const PNG_SIGNATURE = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
     const FAKE_PNG = Buffer.concat([PNG_SIGNATURE, Buffer.alloc(64)]);
     const chartResult = buildChartReviewMatchFixture();
     let historyPostCount = 0;
 
     await page.route("**/api/chart-review/BTCUSDT**", async (route) => {
-      await route.fulfill({ json: chartResult, headers: { "X-VSignal-History-Capture": CHART_CAPTURE_TOKEN } });
+      await route.fulfill({
+        json: chartResult,
+        headers: { "X-VSignal-History-Capture": CHART_CAPTURE_TOKEN },
+      });
     });
     await page.route(`**/api/history/${HISTORY_ID}`, async (route) => {
       await route.fulfill({
@@ -174,18 +192,28 @@ test.describe("A5 History / Journal", () => {
       buffer: FAKE_PNG,
     });
     await page.getByRole("button", { name: "Review Chart dengan AI" }).click();
-    await expect(page.getByText("Data Pasar Backend (Otoritatif)")).toBeVisible();
+    await expect(
+      page.getByText("Data Pasar Backend (Otoritatif)"),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Simpan ke Riwayat" }).click();
-    await expect(page.getByRole("button", { name: "Tersimpan di Riwayat" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Tersimpan di Riwayat" }),
+    ).toBeVisible();
     expect(historyPostCount).toBe(1);
 
     await page.goto(`/history/${HISTORY_ID}`);
-    await expect(page.getByText("Data Pasar Backend (Otoritatif)")).toBeVisible();
-    await expect(page.getByText("Dari gambar · non-authoritative")).toBeVisible();
+    await expect(
+      page.getByText("Data Pasar Backend (Otoritatif)"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Dari gambar · non-authoritative"),
+    ).toBeVisible();
   });
 
-  test("Scenario 4: Journal note -- add a note on historical detail and see it stored", async ({ page }) => {
+  test("Scenario 4: Journal note -- add a note on historical detail and see it stored", async ({
+    page,
+  }) => {
     await page.route(`**/api/history/${HISTORY_ID}`, async (route) => {
       await route.fulfill({
         json: {
@@ -201,7 +229,11 @@ test.describe("A5 History / Journal", () => {
     });
     await page.route(`**/api/history/${HISTORY_ID}/notes`, async (route) => {
       await route.fulfill({
-        json: { revision: 1, note_text: "Catatan pengujian E2E", created_at: "2026-09-20T07:06:00Z" },
+        json: {
+          revision: 1,
+          note_text: "Catatan pengujian E2E",
+          created_at: "2026-09-20T07:06:00Z",
+        },
       });
     });
 

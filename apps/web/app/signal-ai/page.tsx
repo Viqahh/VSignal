@@ -5,8 +5,8 @@ import { SignalAiControlPanel } from "../../components/signal-ai/SignalAiControl
 import { SignalAiResultView } from "../../components/signal-ai/SignalAiResultView";
 import { useSignalAiWorkflow } from "../../components/signal-ai/useSignalAiWorkflow";
 import { Button } from "../../components/ui/Button";
-import { Notice } from "../../components/ui/Notice";
-import { Skeleton } from "../../components/ui/Skeleton";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { LoadingCard, StateCard } from "../../components/ui/StateCard";
 import { analysisV3ErrorCopy } from "../../lib/product/copy";
 import { SIGNAL_AI_DISCLOSURE } from "../../lib/product/disclosures";
 
@@ -46,14 +46,13 @@ export default function SignalAiPage() {
   }, [analysis.status]);
 
   return (
-    <div>
-      <h1 style={{ marginBottom: 8 }}>Signal AI</h1>
-      <p style={{ marginTop: 0, marginBottom: 16 }}>
-        Analisis multi-strategy deterministik (v3) untuk pengujian fungsional
-        tersupervisi.
-      </p>
+    <div className="vs-stack">
+      <PageHeader
+        title="Signal AI"
+        lead="Analisis multi-strategy deterministik (v3) untuk pengujian fungsional tersupervisi."
+      />
 
-      <div className="vs-disclosure" data-testid="signal-ai-disclosure" style={{ marginBottom: 16 }}>
+      <div className="vs-disclosure" data-testid="signal-ai-disclosure">
         {SIGNAL_AI_DISCLOSURE}
       </div>
 
@@ -72,44 +71,41 @@ export default function SignalAiPage() {
         loading={analysis.status === "loading"}
       />
 
-      <div style={{ height: 16 }} />
-
       {analysis.status === "idle" && (
-        <section className="vs-card">
-          <p style={{ margin: 0 }}>
-            Pilih simbol, timeframe, trading style, dan strategy, lalu tekan
-            &ldquo;Analisis Signal&rdquo;.
-          </p>
-        </section>
+        <StateCard
+          title="Belum ada analisis"
+          body={
+            "Pilih simbol, timeframe, trading style, dan strategy, lalu tekan \u201cAnalisis Signal\u201d."
+          }
+        />
       )}
 
       {analysis.status === "loading" && (
-        <section className="vs-card" aria-busy="true" aria-live="polite" data-testid="signal-ai-loading">
-          <Skeleton height={18} width="40%" />
-          <div style={{ height: 12 }} />
-          <Skeleton height={80} />
-        </section>
+        <LoadingCard testId="signal-ai-loading" />
       )}
 
       {analysis.status === "error" && (
-        <section className="vs-card">
-          <Notice tone="danger">{analysisV3ErrorCopy(analysis.errorCode ?? undefined)}</Notice>
-          <div style={{ height: 12 }} />
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => {
-              void runAnalysis();
-            }}
-          >
-            Coba lagi
-          </Button>
-        </section>
+        <StateCard
+          tone="danger"
+          title="Analisis gagal dimuat"
+          body={analysisV3ErrorCopy(analysis.errorCode ?? undefined)}
+          actions={
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                void runAnalysis();
+              }}
+            >
+              Coba lagi
+            </Button>
+          }
+        />
       )}
 
       {analysis.status === "success" && analysis.data && (
         <div>
-          <h2 ref={resultHeadingRef} tabIndex={-1} style={{ position: "absolute", left: -9999 }}>
+          <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
             Hasil analisis signal dimuat
           </h2>
           <SignalAiResultView analysis={analysis.data} />

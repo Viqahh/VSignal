@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SignalAiPage from "../../app/signal-ai/page";
 import * as apiClient from "../../lib/api/client";
@@ -24,7 +30,9 @@ import {
 } from "../fixtures/analysisV3";
 
 vi.mock("../../lib/api/client", async () => {
-  const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
+  const actual = await vi.importActual<typeof apiClient>(
+    "../../lib/api/client",
+  );
   return { ...actual, fetchAnalysisV3: vi.fn() };
 });
 
@@ -44,7 +52,9 @@ function selectFor(label: string): HTMLSelectElement {
 }
 
 async function analyze() {
-  await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+  await userEvent.click(
+    screen.getByRole("button", { name: /Analisis Signal/i }),
+  );
 }
 
 describe("/signal-ai selection universe", () => {
@@ -52,7 +62,9 @@ describe("/signal-ai selection universe", () => {
     render(<SignalAiPage />);
     expect(optionValues(selectFor("Simbol"))).toEqual([...SUPPORTED_SYMBOLS]);
     for (const symbol of SUPPORTED_SYMBOLS) {
-      expect(screen.getByText(SYMBOL_DISPLAY_LABEL[symbol])).toBeInTheDocument();
+      expect(
+        screen.getByText(SYMBOL_DISPLAY_LABEL[symbol]),
+      ).toBeInTheDocument();
     }
   });
 
@@ -63,7 +75,9 @@ describe("/signal-ai selection universe", () => {
 
   it("offers all four accepted trading styles", () => {
     render(<SignalAiPage />);
-    expect(optionValues(selectFor("Trading Style"))).toEqual([...TRADING_STYLES]);
+    expect(optionValues(selectFor("Trading Style"))).toEqual([
+      ...TRADING_STYLES,
+    ]);
     for (const style of TRADING_STYLES) {
       expect(screen.getByText(TRADING_STYLE_LABEL[style])).toBeInTheDocument();
     }
@@ -73,7 +87,9 @@ describe("/signal-ai selection universe", () => {
     render(<SignalAiPage />);
     expect(optionValues(selectFor("Strategy"))).toEqual([...STRATEGY_FAMILIES]);
     for (const family of STRATEGY_FAMILIES) {
-      expect(screen.getByText(STRATEGY_FAMILY_LABEL[family])).toBeInTheDocument();
+      expect(
+        screen.getByText(STRATEGY_FAMILY_LABEL[family]),
+      ).toBeInTheDocument();
     }
   });
 
@@ -109,14 +125,20 @@ describe("/signal-ai loading and race safety", () => {
     await analyze();
 
     expect(screen.getByTestId("signal-ai-loading")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Menganalisis/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Menganalisis/i }),
+    ).toBeDisabled();
 
     resolve(buildAnalysisV3Fixture());
-    await waitFor(() => expect(screen.getByTestId("signal-direction")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("signal-direction")).toBeInTheDocument(),
+    );
   });
 
   it("a stale in-flight response can never overwrite a newer selection", async () => {
-    let resolveFirst!: (value: ReturnType<typeof buildAnalysisV3Fixture>) => void;
+    let resolveFirst!: (
+      value: ReturnType<typeof buildAnalysisV3Fixture>,
+    ) => void;
     fetchAnalysisV3Mock.mockReturnValueOnce(
       new Promise((r) => {
         resolveFirst = r;
@@ -136,14 +158,18 @@ describe("/signal-ai loading and race safety", () => {
       expect(screen.queryByTestId("signal-ai-loading")).not.toBeInTheDocument();
     });
     expect(screen.queryByTestId("signal-direction")).not.toBeInTheDocument();
-    expect(screen.getByText(/Pilih simbol, timeframe, trading style/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Pilih simbol, timeframe, trading style/i),
+    ).toBeInTheDocument();
   });
 
   it("clears a displayed result as soon as any selection changes", async () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
     render(<SignalAiPage />);
     await analyze();
-    await waitFor(() => expect(screen.getByTestId("signal-direction")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("signal-direction")).toBeInTheDocument(),
+    );
 
     await userEvent.selectOptions(selectFor("Timeframe"), "H4");
     expect(screen.queryByTestId("signal-direction")).not.toBeInTheDocument();
@@ -155,7 +181,9 @@ describe("/signal-ai result rendering", () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
     render(<SignalAiPage />);
     await analyze();
-    await waitFor(() => expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY"));
+    await waitFor(() =>
+      expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY"),
+    );
     expect(screen.getByTestId("signal-strength")).toHaveTextContent("75 / 100");
   });
 
@@ -163,7 +191,9 @@ describe("/signal-ai result rendering", () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildNewsV3Fixture());
     render(<SignalAiPage />);
     await analyze();
-    await waitFor(() => expect(screen.getByTestId("signal-direction")).toHaveTextContent("SELL"));
+    await waitFor(() =>
+      expect(screen.getByTestId("signal-direction")).toHaveTextContent("SELL"),
+    );
   });
 
   it("renders NO_TRADE as NO_TRADE and never as HOLD", async () => {
@@ -171,7 +201,9 @@ describe("/signal-ai result rendering", () => {
     render(<SignalAiPage />);
     await analyze();
     await waitFor(() =>
-      expect(screen.getByTestId("signal-direction")).toHaveTextContent("NO_TRADE"),
+      expect(screen.getByTestId("signal-direction")).toHaveTextContent(
+        "NO_TRADE",
+      ),
     );
     expect(screen.queryByText(/\bHOLD\b/)).not.toBeInTheDocument();
   });
@@ -181,10 +213,17 @@ describe("/signal-ai result rendering", () => {
     render(<SignalAiPage />);
     await analyze();
 
-    await waitFor(() => expect(screen.getByTestId("auto-selected-line")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("auto-selected-line")).toBeInTheDocument(),
+    );
     expect(screen.getByTestId("requested-family")).toHaveTextContent("Auto");
     expect(screen.getByTestId("selected-family")).toHaveTextContent("Breakout");
-    expect(screen.getByTestId("auto-selected-line")).toHaveTextContent("Auto selected: Breakout");
+    expect(screen.getByTestId("auto-selected-line")).toHaveTextContent(
+      /Auto selected/i,
+    );
+    expect(screen.getByTestId("auto-selected-line")).toHaveTextContent(
+      "Breakout",
+    );
     expect(screen.getByText("auto-router-v0.1")).toBeInTheDocument();
     expect(screen.getByText(/karakteristik breakout/i)).toBeInTheDocument();
     expect(screen.getByTestId("news-status")).toHaveTextContent("UNAVAILABLE");
@@ -196,29 +235,161 @@ describe("/signal-ai result rendering", () => {
     await analyze();
 
     await waitFor(() =>
-      expect(screen.getByTestId("signal-strength-not-applicable")).toBeInTheDocument(),
+      expect(
+        screen.getByTestId("signal-strength-not-applicable"),
+      ).toBeInTheDocument(),
     );
     expect(screen.queryByTestId("signal-strength")).not.toBeInTheDocument();
-    expect(screen.getByTestId("signal-strength-not-applicable")).toHaveTextContent(
-      /tidak memakai skor/i,
-    );
+    expect(
+      screen.getByTestId("signal-strength-not-applicable"),
+    ).toHaveTextContent(/tidak memakai skor/i);
     expect(screen.queryByText("0 / 100")).not.toBeInTheDocument();
     expect(screen.queryByText(/Skor strategi/i)).not.toBeInTheDocument();
   });
 
-  it("renders the available risk scenario entry/stop/TP1-3/expiry", async () => {
+  it("presents Entry, Stop Loss (SL) and a single Take Profit (TP) as the primary values", async () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
     render(<SignalAiPage />);
     await analyze();
 
     const risk = await screen.findByTestId("risk-available");
-    expect(within(risk).getByText("Entry (acuan otoritatif)")).toBeInTheDocument();
-    expect(within(risk).getByText("Stop Loss")).toBeInTheDocument();
-    for (const level of ["TP1", "TP2", "TP3"]) {
-      expect(within(risk).getByText(level)).toBeInTheDocument();
-    }
+    expect(within(risk).getByText("Entry")).toBeInTheDocument();
+    expect(within(risk).getByText("Stop Loss (SL)")).toBeInTheDocument();
+    expect(within(risk).getByText("Take Profit (TP)")).toBeInTheDocument();
+
+    // The three primary values are the ones the user acts on.
+    expect(within(risk).getByTestId("risk-stop-value")).toHaveTextContent(
+      "79,150",
+    );
+    expect(within(risk).getByTestId("risk-entry-value")).toHaveTextContent(
+      "80,400",
+    );
     expect(within(risk).getByText("Kedaluwarsa")).toBeInTheDocument();
-    expect(within(risk).getByText("79,150")).toBeInTheDocument();
+  });
+
+  it("takes the displayed TP from the contract target whose level === 1", async () => {
+    // TP1 = 82,900 / TP2 = 84,150 / TP3 = 85,400 in the accepted fixture.
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    const risk = await screen.findByTestId("risk-available");
+    expect(within(risk).getByTestId("risk-target-value")).toHaveTextContent(
+      "82,900",
+    );
+  });
+
+  it("does not display TP2 or TP3 as user-facing targets", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    const risk = await screen.findByTestId("risk-available");
+    for (const label of ["TP1", "TP2", "TP3"]) {
+      expect(within(risk).queryByText(label)).not.toBeInTheDocument();
+    }
+    // The TP2/TP3 prices themselves must not surface anywhere on the page,
+    // even though they remain present in the backend contract.
+    expect(screen.queryByText(/84,150/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/85,400/)).not.toBeInTheDocument();
+  });
+
+  it("shows an em dash when the contract carries no level-1 target", async () => {
+    const fixture = buildAnalysisV3Fixture();
+    const decision = fixture.risk_scenario.decision;
+    if (!decision) throw new Error("fixture must carry a risk decision");
+    fetchAnalysisV3Mock.mockResolvedValue({
+      ...fixture,
+      risk_scenario: {
+        ...fixture.risk_scenario,
+        decision: {
+          ...decision,
+          // Levels 2 and 3 only: a missing TP1 is never substituted.
+          targets: decision.targets.filter((target) => target.level !== 1),
+        },
+      },
+    });
+    render(<SignalAiPage />);
+    await analyze();
+
+    const risk = await screen.findByTestId("risk-available");
+    expect(within(risk).getByTestId("risk-target-value")).toHaveTextContent(
+      "—",
+    );
+    expect(screen.queryByText(/84,150/)).not.toBeInTheDocument();
+  });
+
+  it("presents a rejected risk plan as non-actionable, with its reason", async () => {
+    const fixture = buildAnalysisV3Fixture();
+    const decision = fixture.risk_scenario.decision;
+    if (!decision) throw new Error("fixture must carry a risk decision");
+    fetchAnalysisV3Mock.mockResolvedValue({
+      ...fixture,
+      risk_scenario: {
+        ...fixture.risk_scenario,
+        decision: {
+          ...decision,
+          // Strategy bias stays BUY; the risk engine rejects the plan.
+          candidate_direction: "BUY",
+          direction: "NO_TRADE",
+          targets: [],
+          risk_reasons: ["STOP_TOO_WIDE"],
+        },
+      },
+    });
+    render(<SignalAiPage />);
+    await analyze();
+
+    const risk = await screen.findByTestId("risk-available");
+    // Strategy bias is still BUY and is still shown as BUY...
+    expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY");
+    // ...but the trade setup is explicitly unusable, in text, not colour alone.
+    expect(within(risk).getByTestId("risk-setup-usability")).toHaveTextContent(
+      /tidak dapat digunakan/i,
+    );
+    expect(within(risk).getByTestId("risk-direction")).toHaveTextContent(
+      "NO_TRADE",
+    );
+    // The three prominent Entry/SL/TP values are NOT presented.
+    expect(
+      within(risk).queryByTestId("risk-primary-metrics"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(risk).getByTestId("risk-diagnostic-values"),
+    ).toBeInTheDocument();
+    // The authoritative reason copy remains visible.
+    expect(screen.getByTestId("risk-reasons")).toHaveTextContent(
+      /stop .*terlalu lebar/i,
+    );
+    expect(within(risk).getByTestId("risk-target-value")).toHaveTextContent(
+      "—",
+    );
+  });
+
+  it("sources displayed versions from the contract payload", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue({
+      ...buildAnalysisV3Fixture(),
+      versions: {
+        contract_version: "decision-support-analysis-v9.9",
+        feature_version: "features-v9.9",
+        strategy_version: "trend-following-v9.9",
+        risk_version: "risk-v9.9",
+        router_version: null,
+      },
+    });
+    render(<SignalAiPage />);
+    await analyze();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("version-strategy")).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("version-strategy")).toHaveTextContent(
+      "trend-following-v9.9",
+    );
+    expect(screen.getByTestId("version-risk")).toHaveTextContent("risk-v9.9");
+    expect(screen.getByTestId("version-contract")).toHaveTextContent(
+      "decision-support-analysis-v9.9",
+    );
   });
 
   it("renders the actual unavailable risk state, never a fabricated entry", async () => {
@@ -227,7 +398,9 @@ describe("/signal-ai result rendering", () => {
     await analyze();
 
     const notice = await screen.findByTestId("risk-unavailable");
-    expect(notice).toHaveTextContent(/harga entry acuan yang otoritatif belum tersedia/i);
+    expect(notice).toHaveTextContent(
+      /harga entry acuan yang otoritatif belum tersedia/i,
+    );
     expect(notice).toHaveTextContent(/tidak pernah dipakai sebagai pengganti/i);
     expect(screen.queryByTestId("risk-available")).not.toBeInTheDocument();
   });
@@ -238,7 +411,9 @@ describe("/signal-ai result rendering", () => {
     await analyze();
 
     const unavailable = await screen.findByTestId("strategy-unavailable");
-    expect(unavailable).toHaveTextContent(/Penyedia berita belum dikonfigurasi/i);
+    expect(unavailable).toHaveTextContent(
+      /Penyedia berita belum dikonfigurasi/i,
+    );
     expect(screen.getByTestId("risk-unavailable")).toHaveTextContent(
       /analisis strategi untuk permintaan ini tidak tersedia/i,
     );
@@ -255,14 +430,24 @@ describe("/signal-ai result rendering", () => {
     render(<SignalAiPage />);
     await analyze();
 
-    await waitFor(() => expect(screen.getByTestId("news-status")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("news-status")).toBeInTheDocument(),
+    );
     expect(screen.getByTestId("news-status")).toHaveTextContent("AVAILABLE");
-    expect(screen.getByTestId("signal-direction")).toHaveTextContent("NO_TRADE");
-    expect(screen.getByTestId("signal-strength-not-applicable")).toBeInTheDocument();
+    expect(screen.getByTestId("signal-direction")).toHaveTextContent(
+      "NO_TRADE",
+    );
+    expect(
+      screen.getByTestId("signal-strength-not-applicable"),
+    ).toBeInTheDocument();
     // The stable NEWS reason code is rendered as Indonesian copy, never
     // as a raw backend machine code.
-    expect(screen.getByText(/Tidak ada berita relevan yang cukup baru/i)).toBeInTheDocument();
-    expect(screen.queryByText(/No Fresh Relevant News/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Tidak ada berita relevan yang cukup baru/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/No Fresh Relevant News/i),
+    ).not.toBeInTheDocument();
   });
 
   it("still reports a genuinely unconfigured provider as UNAVAILABLE", async () => {
@@ -270,7 +455,9 @@ describe("/signal-ai result rendering", () => {
     render(<SignalAiPage />);
     await analyze();
 
-    await waitFor(() => expect(screen.getByTestId("news-status")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("news-status")).toBeInTheDocument(),
+    );
     expect(screen.getByTestId("news-status")).toHaveTextContent("UNAVAILABLE");
   });
 
@@ -278,9 +465,13 @@ describe("/signal-ai result rendering", () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildNewsV3Fixture());
     render(<SignalAiPage />);
     await analyze();
-    await waitFor(() => expect(screen.getByTestId("signal-direction")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("signal-direction")).toBeInTheDocument(),
+    );
 
-    expect(screen.getByText(/bukan dari\s+sentimen penyedia berita/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/bukan dari\s+sentimen penyedia berita/i),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/sentiment_score/i)).not.toBeInTheDocument();
   });
 
@@ -292,25 +483,35 @@ describe("/signal-ai result rendering", () => {
     await analyze();
 
     await waitFor(() =>
-      expect(screen.getByText(/Riwayat data pasar belum cukup/i)).toBeInTheDocument(),
+      expect(
+        screen.getByText(/Riwayat data pasar belum cukup/i),
+      ).toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: /Coba lagi/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Coba lagi/i }),
+    ).toBeInTheDocument();
   });
 });
 
 describe("/signal-ai mandatory disclosure", () => {
   it("shows the mandatory disclosure before any analysis is run", () => {
     render(<SignalAiPage />);
-    expect(screen.getByTestId("signal-ai-disclosure")).toHaveTextContent(SIGNAL_AI_DISCLOSURE);
+    expect(screen.getByTestId("signal-ai-disclosure")).toHaveTextContent(
+      SIGNAL_AI_DISCLOSURE,
+    );
   });
 
   it("keeps the disclosure visible alongside a result", async () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
     render(<SignalAiPage />);
     await analyze();
-    await waitFor(() => expect(screen.getByTestId("signal-direction")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("signal-direction")).toBeInTheDocument(),
+    );
 
-    expect(screen.getByTestId("signal-ai-disclosure")).toHaveTextContent(SIGNAL_AI_DISCLOSURE);
+    expect(screen.getByTestId("signal-ai-disclosure")).toHaveTextContent(
+      SIGNAL_AI_DISCLOSURE,
+    );
     expect(screen.getByTestId("signal-strength-disclosure")).toHaveTextContent(
       "Signal Strength bukan probabilitas kemenangan.",
     );

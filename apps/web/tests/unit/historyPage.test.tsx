@@ -6,7 +6,9 @@ import * as apiClient from "../../lib/api/client";
 import type { HistoryEntrySummary } from "../../lib/contracts/history";
 
 vi.mock("../../lib/api/client", async () => {
-  const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
+  const actual = await vi.importActual<typeof apiClient>(
+    "../../lib/api/client",
+  );
   return { ...actual, listHistory: vi.fn() };
 });
 
@@ -17,7 +19,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function summary(overrides: Partial<HistoryEntrySummary> = {}): HistoryEntrySummary {
+function summary(
+  overrides: Partial<HistoryEntrySummary> = {},
+): HistoryEntrySummary {
   return {
     id: "11111111-1111-1111-1111-111111111111",
     artifact_type: "ANALYSIS",
@@ -40,47 +44,83 @@ describe("History list page", () => {
   it("shows the empty state with no fake sample data", async () => {
     listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByText("Belum ada analisis yang disimpan.")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Belum ada analisis yang disimpan/),
+      ).toBeInTheDocument(),
+    );
+    // The empty state says what to do next, and invents no sample rows.
+    expect(screen.getByText(/Jalankan analisis/i)).toBeInTheDocument();
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
   });
 
   it("renders a populated list", async () => {
-    listHistoryMock.mockResolvedValueOnce({ items: [summary()], next_cursor: null });
+    listHistoryMock.mockResolvedValueOnce({
+      items: [summary()],
+      next_cursor: null,
+    });
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByText("Analisis")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+    );
     expect(screen.getByText(/BTCUSDT · H1 · BUY/)).toBeInTheDocument();
   });
 
   it("shows the anonymous browser-scoped session notice, not an account claim", () => {
     listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
     render(<HistoryPage />);
-    expect(screen.getByText(/Riwayat ini tersimpan untuk browser ini/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Tersimpan untuk browser ini/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/belum terhubung ke akun/i)).toBeInTheDocument();
     expect(screen.queryByText(/Riwayat akun/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Akun saya/)).not.toBeInTheDocument();
   });
 
   it("shows a safe unavailable message on error, not a raw diagnostic", async () => {
-    const { ApiError } = await vi.importActual<typeof apiClient>("../../lib/api/client");
-    listHistoryMock.mockRejectedValueOnce(new ApiError("HISTORY_UNAVAILABLE", "raw detail"));
+    const { ApiError } = await vi.importActual<typeof apiClient>(
+      "../../lib/api/client",
+    );
+    listHistoryMock.mockRejectedValueOnce(
+      new ApiError("HISTORY_UNAVAILABLE", "raw detail"),
+    );
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByText("Riwayat sedang tidak tersedia.")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByText("Riwayat sedang tidak tersedia."),
+      ).toBeInTheDocument(),
+    );
     expect(screen.queryByText("raw detail")).not.toBeInTheDocument();
   });
 
   it("changing a filter resets the list and re-fetches from the start", async () => {
-    listHistoryMock.mockResolvedValueOnce({ items: [summary()], next_cursor: null });
+    listHistoryMock.mockResolvedValueOnce({
+      items: [summary()],
+      next_cursor: null,
+    });
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByText("Analisis")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+    );
 
     listHistoryMock.mockResolvedValueOnce({
-      items: [summary({ id: "22222222-2222-2222-2222-222222222222", symbol: "ETHUSDT" })],
+      items: [
+        summary({
+          id: "22222222-2222-2222-2222-222222222222",
+          symbol: "ETHUSDT",
+        }),
+      ],
       next_cursor: null,
     });
     await userEvent.selectOptions(screen.getByLabelText("Symbol"), "ETHUSDT");
 
     await waitFor(() =>
-      expect(screen.getByText(/ETHUSDT/, { selector: "span" })).toBeInTheDocument(),
+      expect(
+        screen.getByText(/ETHUSDT/, { selector: "span" }),
+      ).toBeInTheDocument(),
     );
-    const lastCall = listHistoryMock.mock.calls[listHistoryMock.mock.calls.length - 1][0];
+    const lastCall =
+      listHistoryMock.mock.calls[listHistoryMock.mock.calls.length - 1][0];
     expect(lastCall.symbol).toBe("ETHUSDT");
     expect(lastCall.cursor).toBeUndefined();
   });
@@ -91,20 +131,28 @@ describe("History list page", () => {
       next_cursor: "opaque-cursor",
     });
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Muat lebih banyak" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Muat lebih banyak" }),
+      ).toBeInTheDocument(),
+    );
 
     listHistoryMock.mockResolvedValueOnce({
       items: [summary({ id: "33333333-3333-3333-3333-333333333333" })],
       next_cursor: null,
     });
-    await userEvent.click(screen.getByRole("button", { name: "Muat lebih banyak" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Muat lebih banyak" }),
+    );
 
     await waitFor(() =>
       expect(listHistoryMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ cursor: "opaque-cursor" }),
       ),
     );
-    expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Muat lebih banyak" }),
+    ).not.toBeInTheDocument();
   });
 
   it("D100 Finding 3: old rows are removed immediately on filter change, before the new response resolves", async () => {
@@ -113,27 +161,45 @@ describe("History list page", () => {
       next_cursor: null,
     });
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByText(/BTCUSDT/, { selector: "span" })).toBeInTheDocument());
-
-    let resolveEth: (value: { items: HistoryEntrySummary[]; next_cursor: string | null }) => void =
-      () => {};
-    const ethPromise = new Promise<{ items: HistoryEntrySummary[]; next_cursor: string | null }>(
-      (resolve) => {
-        resolveEth = resolve;
-      },
+    await waitFor(() =>
+      expect(
+        screen.getByText(/BTCUSDT/, { selector: "span" }),
+      ).toBeInTheDocument(),
     );
+
+    let resolveEth: (value: {
+      items: HistoryEntrySummary[];
+      next_cursor: string | null;
+    }) => void = () => {};
+    const ethPromise = new Promise<{
+      items: HistoryEntrySummary[];
+      next_cursor: string | null;
+    }>((resolve) => {
+      resolveEth = resolve;
+    });
     listHistoryMock.mockReturnValueOnce(ethPromise);
 
     await userEvent.selectOptions(screen.getByLabelText("Symbol"), "ETHUSDT");
 
     // Before the ETH response resolves, the old BTC row must already be gone.
-    expect(screen.queryByText(/BTCUSDT/, { selector: "span" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/BTCUSDT/, { selector: "span" }),
+    ).not.toBeInTheDocument();
 
     resolveEth({
-      items: [summary({ id: "22222222-2222-2222-2222-222222222222", symbol: "ETHUSDT" })],
+      items: [
+        summary({
+          id: "22222222-2222-2222-2222-222222222222",
+          symbol: "ETHUSDT",
+        }),
+      ],
       next_cursor: null,
     });
-    await waitFor(() => expect(screen.getByText(/ETHUSDT/, { selector: "span" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByText(/ETHUSDT/, { selector: "span" }),
+      ).toBeInTheDocument(),
+    );
   });
 
   it("D100 Finding 3: a failed new-filter request never leaves the previous filter's rows visible", async () => {
@@ -142,14 +208,28 @@ describe("History list page", () => {
       next_cursor: null,
     });
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByText(/BTCUSDT/, { selector: "span" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByText(/BTCUSDT/, { selector: "span" }),
+      ).toBeInTheDocument(),
+    );
 
-    const { ApiError } = await vi.importActual<typeof apiClient>("../../lib/api/client");
-    listHistoryMock.mockRejectedValueOnce(new ApiError("HISTORY_UNAVAILABLE", "raw"));
+    const { ApiError } = await vi.importActual<typeof apiClient>(
+      "../../lib/api/client",
+    );
+    listHistoryMock.mockRejectedValueOnce(
+      new ApiError("HISTORY_UNAVAILABLE", "raw"),
+    );
     await userEvent.selectOptions(screen.getByLabelText("Symbol"), "ETHUSDT");
 
-    await waitFor(() => expect(screen.getByText("Riwayat sedang tidak tersedia.")).toBeInTheDocument());
-    expect(screen.queryByText(/BTCUSDT/, { selector: "span" })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByText("Riwayat sedang tidak tersedia."),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText(/BTCUSDT/, { selector: "span" }),
+    ).not.toBeInTheDocument();
   });
 
   it("D100 Finding 3: changing filter while a load-more is pending resets loadingMore immediately and the stale page cannot apply", async () => {
@@ -159,27 +239,37 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Muat lebih banyak" })).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Muat lebih banyak" }),
+      ).toBeInTheDocument(),
     );
 
-    let resolveLoadMore: (value: { items: HistoryEntrySummary[]; next_cursor: string | null }) => void =
-      () => {};
-    const loadMorePromise = new Promise<{ items: HistoryEntrySummary[]; next_cursor: string | null }>(
-      (resolve) => {
-        resolveLoadMore = resolve;
-      },
-    );
+    let resolveLoadMore: (value: {
+      items: HistoryEntrySummary[];
+      next_cursor: string | null;
+    }) => void = () => {};
+    const loadMorePromise = new Promise<{
+      items: HistoryEntrySummary[];
+      next_cursor: string | null;
+    }>((resolve) => {
+      resolveLoadMore = resolve;
+    });
     listHistoryMock.mockReturnValueOnce(loadMorePromise);
-    await userEvent.click(screen.getByRole("button", { name: "Muat lebih banyak" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Muat lebih banyak" }),
+    );
 
     // Change filter while the load-more is still pending.
-    let resolveEth: (value: { items: HistoryEntrySummary[]; next_cursor: string | null }) => void =
-      () => {};
-    const ethPromise = new Promise<{ items: HistoryEntrySummary[]; next_cursor: string | null }>(
-      (resolve) => {
-        resolveEth = resolve;
-      },
-    );
+    let resolveEth: (value: {
+      items: HistoryEntrySummary[];
+      next_cursor: string | null;
+    }) => void = () => {};
+    const ethPromise = new Promise<{
+      items: HistoryEntrySummary[];
+      next_cursor: string | null;
+    }>((resolve) => {
+      resolveEth = resolve;
+    });
     listHistoryMock.mockReturnValueOnce(ethPromise);
     await userEvent.selectOptions(screen.getByLabelText("Symbol"), "ETHUSDT");
 
@@ -195,11 +285,17 @@ describe("History list page", () => {
       next_cursor: "eth-cursor",
     });
 
-    await waitFor(() => expect(screen.getByText(/ETHUSDT/, { selector: "span" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByText(/ETHUSDT/, { selector: "span" }),
+      ).toBeInTheDocument(),
+    );
     expect(screen.queryByText("stale-load-more")).not.toBeInTheDocument();
     // A fresh "Muat lebih banyak" for the new filter's own cursor must
     // be clickable, not stuck disabled from the stale load-more.
-    const loadMoreButton = screen.getByRole("button", { name: "Muat lebih banyak" });
+    const loadMoreButton = screen.getByRole("button", {
+      name: "Muat lebih banyak",
+    });
     expect(loadMoreButton).not.toBeDisabled();
   });
 
@@ -209,7 +305,9 @@ describe("History list page", () => {
       next_cursor: null,
     });
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByText("Analisis")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+    );
 
     listHistoryMock.mockResolvedValueOnce({
       items: [summary({ id: "h4-row", timeframe: "H4" })],
@@ -218,17 +316,29 @@ describe("History list page", () => {
     await userEvent.selectOptions(screen.getByLabelText("Timeframe"), "H4");
 
     await waitFor(() => {
-      const lastCall = listHistoryMock.mock.calls[listHistoryMock.mock.calls.length - 1][0];
+      const lastCall =
+        listHistoryMock.mock.calls[listHistoryMock.mock.calls.length - 1][0];
       expect(lastCall.timeframe).toBe("H4");
     });
   });
 
   it("never renders a delete/archive/clear action", async () => {
-    listHistoryMock.mockResolvedValueOnce({ items: [summary()], next_cursor: null });
+    listHistoryMock.mockResolvedValueOnce({
+      items: [summary()],
+      next_cursor: null,
+    });
     render(<HistoryPage />);
-    await waitFor(() => expect(screen.getByText("Analisis")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: /hapus/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /arsipkan/i })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("button", { name: /hapus/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /delete/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /arsipkan/i }),
+    ).not.toBeInTheDocument();
   });
 });

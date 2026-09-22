@@ -9,7 +9,8 @@ import { RiskScenarioCard } from "../../../components/analysis/RiskScenarioCard"
 import { ExplanationResultView } from "../../../components/analysis/ExplanationPanel";
 import { ChartReviewResultView } from "../../../components/chart-review/ChartReviewResultView";
 import { JournalNote } from "../../../components/history/JournalNote";
-import { Skeleton } from "../../../components/ui/Skeleton";
+import { PageHeader } from "../../../components/ui/PageHeader";
+import { LoadingCard, StateCard } from "../../../components/ui/StateCard";
 import { AI_EXPLANATION_DISCLOSURE } from "../../../lib/product/disclosures";
 import type { HistoryEntryDetail } from "../../../lib/contracts/history";
 import type { DecisionSupportAnalysis } from "../../../lib/contracts/analysis";
@@ -43,41 +44,48 @@ function HistoryDetailContent({ id }: { id: string }) {
       })
       .catch((error) => {
         if (requestId.current !== currentId) return;
-        setErrorCode(error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR");
+        setErrorCode(
+          error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR",
+        );
         setStatus("error");
       });
   }, [id]);
 
   return (
-    <div>
-      <h1 style={{ marginBottom: 16 }}>Detail Riwayat</h1>
+    <div className="vs-stack">
+      <PageHeader
+        title="Detail Riwayat"
+        lead="Snapshot tersimpan, ditampilkan persis seperti saat disimpan."
+      />
 
-      {status === "loading" && (
-        <section className="vs-card" aria-busy="true" aria-live="polite">
-          <Skeleton height={18} width="40%" />
-          <div style={{ height: 12 }} />
-          <Skeleton height={80} />
-        </section>
-      )}
+      {status === "loading" && <LoadingCard />}
 
       {status === "error" && (
-        <section className="vs-card" aria-live="polite">
-          <div className="vs-notice vs-notice--danger" role="alert">
-            {errorCode === "HISTORY_NOT_FOUND"
+        <StateCard
+          tone="danger"
+          title={
+            errorCode === "HISTORY_NOT_FOUND"
+              ? "Riwayat tidak ditemukan"
+              : "Riwayat tidak dapat dimuat"
+          }
+          body={
+            errorCode === "HISTORY_NOT_FOUND"
               ? "Riwayat tidak ditemukan."
-              : "Riwayat sedang tidak tersedia."}
-          </div>
-        </section>
+              : "Riwayat sedang tidak tersedia."
+          }
+        />
       )}
 
       {status === "success" && entry && (
-        <div>
+        <div className="vs-stack">
           {entry.artifact_type === "ANALYSIS" &&
             (() => {
               const artifact = entry.artifact as DecisionSupportAnalysis;
               return (
                 <>
-                  <span className="vs-history-detail-label">Snapshot Historis</span>
+                  <span className="vs-history-detail-label">
+                    Snapshot Historis
+                  </span>
                   <MarketOverviewCard overview={artifact.market_overview} />
                   <TechnicalAnalysisCard
                     technicalAnalysis={artifact.technical_analysis}
@@ -93,14 +101,23 @@ function HistoryDetailContent({ id }: { id: string }) {
               const artifact = entry.artifact as ExplanationHttpResponse;
               return (
                 <>
-                  <span className="vs-history-detail-label">Snapshot Historis</span>
-                  <MarketOverviewCard overview={artifact.analysis.market_overview} />
+                  <span className="vs-history-detail-label">
+                    Snapshot Historis
+                  </span>
+                  <MarketOverviewCard
+                    overview={artifact.analysis.market_overview}
+                  />
                   <TechnicalAnalysisCard
                     technicalAnalysis={artifact.analysis.technical_analysis}
                     features={artifact.analysis.market_overview.features}
                   />
-                  <RiskScenarioCard riskScenario={artifact.analysis.risk_scenario} />
-                  <section className="vs-card" aria-labelledby="history-ai-explanation-heading">
+                  <RiskScenarioCard
+                    riskScenario={artifact.analysis.risk_scenario}
+                  />
+                  <section
+                    className="vs-card"
+                    aria-labelledby="history-ai-explanation-heading"
+                  >
                     <span className="vs-ai-tag">AI · Non-authoritative</span>
                     <h2
                       id="history-ai-explanation-heading"
@@ -110,14 +127,19 @@ function HistoryDetailContent({ id }: { id: string }) {
                       AI Explanation (Historis)
                     </h2>
                     <ExplanationResultView result={artifact.ai_explanation} />
-                    <div className="vs-disclosure">{AI_EXPLANATION_DISCLOSURE}</div>
+                    <div className="vs-disclosure">
+                      {AI_EXPLANATION_DISCLOSURE}
+                    </div>
                   </section>
                 </>
               );
             })()}
 
           {entry.artifact_type === "CHART_REVIEW" && (
-            <ChartReviewResultView result={entry.artifact as ChartReviewResult} historical />
+            <ChartReviewResultView
+              result={entry.artifact as ChartReviewResult}
+              historical
+            />
           )}
 
           <JournalNote entryId={entry.id} initialNote={entry.latest_note} />

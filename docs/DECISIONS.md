@@ -11351,3 +11351,92 @@ the committed implementation head.
   `A10 = ACTIVE / NOT COMPLETE`; `A11`-`A14 = LOCKED / FUTURE`. Neither
   A10 nor A10B is complete.
 - **Prompt:** `prompts/OPTION_A_A10B2A_ACCEPTANCE_CLOSEOUT_PROMPT.md`
+
+## D141 — Full product UI clarity & consistency pass (frontend only)
+
+- **Decision:** refine the clarity, consistency, responsive behaviour and
+  accessibility of **every current user-facing VSignal page** without
+  changing any product semantics. **Implementation submission, NOT
+  acceptance**: D141 is `IMPLEMENTED / EXTERNAL_REVIEW_PENDING`.
+  Frontend only — no engine, strategy, AUTO, risk, NEWS, scanner,
+  history, chart-review, historical-evaluation, API-contract or
+  BFF-validation semantics changed, and no provider was called. See
+  `docs/D141_PRODUCT_UI_REFINEMENT.md` and
+  `reviews/D141_PRODUCT_UI_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `954963498e8a7d802ea44819391db29fd7be7dd5`; CI run `35717715213`
+  verified `completed`/`success` on both `engine` and `web`.
+- **Audit finding driving the work:** pages hand-rolled their own
+  headings and state blocks, spacing was done with inline spacer divs,
+  and nearly every field rendered as an equal-weight `.vs-stat` in a
+  `.vs-grid` — so nothing on a page dominated anything else. The Signal
+  AI risk block was the clearest symptom: Entry, Stop Loss, TP1, TP2 and
+  TP3 competed as five identical stats.
+- **Shared language first:** one spacing ramp (`--s1`…`--s6` =
+  4/8/12/16/24/32), a small type scale, and `--success`/`--unavailable`
+  added across all three theme scopes; tabular numerals for trading
+  values; nothing rendering below 12px; a calm loading pulse replacing
+  the running shimmer. Three primitives were created — `PageHeader`,
+  `StateCard`/`LoadingCard`, `Stat`/`DefinitionRow` — each with five or
+  more call sites. `PrimaryMetric`, `StatusBadge` and `DataGrid` were
+  deliberately **not** created (one-file use, or already covered by
+  `.vs-badge`/`.vs-grid`).
+- **Signal AI risk redesign (mandatory):** the primary presentation is
+  now exactly **Entry / Stop Loss (SL) / Take Profit (TP)**. The
+  displayed TP comes from
+  `risk.decision.targets.find((target) => target.level === 1)` — never
+  recomputed, averaged, strategy-chosen or taken from the highest
+  target. **TP2 and TP3 remain in the backend contract and are simply
+  not displayed.** A missing level-1 target renders `—`; a Take Profit
+  is never fabricated.
+- **Bias separated from setup:** the risk block states both
+  `Arah rencana risiko` and `Trade Setup` (*Dapat digunakan* / *Tidak
+  dapat digunakan*). When the risk engine rejects the plan — a `BUY`
+  bias with a `NO_TRADE` risk decision — the three prominent values are
+  not shown; the page shows the unusable setup, the authoritative
+  `riskReasonCopy(...)` reason, and the Entry/Stop numbers demoted to
+  quiet rows labelled *(diagnostik)*, so it can never read as "BUY @
+  entry, SL, TP". An unavailable risk scenario still shows its real
+  stable status and never a price derived from the candle close.
+- **Page hierarchy:** Signal AI reordered to Market → Strategy → Signal
+  → Risk → NEWS → Metadata Teknis, with the three version strings moved
+  out of the Strategy card into the final metadata section (still
+  contract-sourced). Scanner's nine-stat cards became one scannable
+  record per market — a real `<table>` with column headers on wide
+  viewports, recomposed into stacked labelled records at ≤900px, with a
+  wide table scrolling inside its own card rather than the page. History
+  gained a real empty state; Chart Review gained an explicit idle state.
+- **Accepted semantics preserved:** every market still rendered in
+  canonical order with no hiding; D104 Finding 2 intact (breakout **and**
+  breakdown each explicitly visible and labelled per market); a market
+  with no detected conditions still says so; `NO_TRADE` never relabelled
+  "HOLD"; disclosures intact and consistent.
+- **Accessibility:** active navigation now carries `aria-current="page"`
+  plus weight and an inset rule rather than colour alone; the scanner
+  uses real `scope="col"` headers, row headers and a screen-reader
+  caption; visually-hidden headings use a proper `clip` utility instead
+  of `left: -9999px`; only genuine errors announce as `role="alert"`, so
+  an unavailable provider or a `NO_TRADE` outcome is not styled or
+  announced as a failure.
+- **Responsive audit:** all six pages measured at 375/768/1024/1440 —
+  no horizontal page overflow, no element past the viewport, exactly one
+  `<h1>`, both nav landmarks present, at all twenty combinations.
+  Populated Signal AI (usable and rejected risk) and Scanner states were
+  captured and reviewed at the same widths.
+- **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test:run` **323 passed**; `pnpm test:e2e` **29 passed**.
+  `git diff` against the starting SHA over `services/engine/app`,
+  `services/engine/tests` and `services/engine/research` is empty.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+  No deployment, no historical acquisition.
+- **Tooling note:** the installed UI UX Pro Max skill provides only
+  `SKILL.md` in this environment — its `scripts/search.py`,
+  `references/` and CSV design database are absent — so its built-in
+  priority framework was applied and **no** recommendation here is
+  database-backed. Its trend-oriented style suggestions would in any case
+  have been rejected under the D141 no-AI-slop constraint.
+- **Status after D141:** `D141 = IMPLEMENTED / EXTERNAL_REVIEW_PENDING`;
+  `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
+  `A10B2B = UNLOCKED / NEXT`, not started; `A10 = ACTIVE / NOT
+  COMPLETE`.
+- **Prompt:** `prompts/OPTION_A_D141_FULL_PRODUCT_UI_REFINEMENT_PROMPT.md`

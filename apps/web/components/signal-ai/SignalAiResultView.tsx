@@ -1,6 +1,8 @@
 "use client";
 
 import { Notice } from "../ui/Notice";
+import { StateCard } from "../ui/StateCard";
+import { DefinitionRow, Stat } from "../ui/Stat";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
 import { formatDecimalOrDash } from "../../lib/format/decimal";
 import {
@@ -20,17 +22,34 @@ import {
 } from "../../lib/product/v3Constants";
 import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
 
-function Stat({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="vs-stat">
-      <span className="vs-stat__label">{label}</span>
-      <span className="vs-stat__value">{value}</span>
-    </div>
-  );
-}
-
 function familyLabel(value: string): string {
   return STRATEGY_FAMILY_LABEL[value as StrategyFamily] ?? value;
+}
+
+/** A primary trading value. Prominent, tabular, and never invented: an
+ *  absent value renders the em dash and drops its semantic colour. */
+function Metric({
+  label,
+  value,
+  role,
+  note,
+  testId,
+}: {
+  label: string;
+  value: string;
+  role?: "entry" | "stop" | "target";
+  note?: string;
+  testId?: string;
+}) {
+  return (
+    <div className="vs-metric" data-role={role} data-empty={value === "—"}>
+      <span className="vs-metric__label">{label}</span>
+      <span className="vs-metric__value" data-testid={testId}>
+        {value}
+      </span>
+      {note && <span className="vs-metric__note">{note}</span>}
+    </div>
+  );
 }
 
 /**
@@ -46,9 +65,25 @@ function familyLabel(value: string): string {
  *   never presented as the trade direction.
  * - An unavailable risk scenario shows its actual stable status, never a
  *   fabricated entry derived from the candle close.
+ * - D141: a strategy's directional bias and an actionable trade setup are
+ *   presented as two different things. Entry/SL/TP are shown as primary
+ *   values ONLY when the risk engine produced a usable directional plan;
+ *   a rejected plan keeps its diagnostic numbers, quietly, so the page can
+ *   never read as "BUY @ entry, SL, TP" when risk said no.
+ * - D141: exactly one Take Profit is displayed, taken from the accepted
+ *   contract's `level === 1` target. TP2/TP3 remain in the contract and
+ *   are deliberately not surfaced here.
  */
-export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnalysisV3 }) {
-  const { market_overview: overview, strategy_analysis: strategy, risk_scenario: risk } = analysis;
+export function SignalAiResultView({
+  analysis,
+}: {
+  analysis: DecisionSupportAnalysisV3;
+}) {
+  const {
+    market_overview: overview,
+    strategy_analysis: strategy,
+    risk_scenario: risk,
+  } = analysis;
   const decision = strategy.decision;
   const audit = strategy.routing_audit;
   const wasAuto = analysis.requested_strategy_family === "AUTO";
@@ -62,43 +97,65 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
   // cannot report an AVAILABLE NEWS strategy analysis without a successful
   // provider fetch. Inferring "UNAVAILABLE" from missing evidence therefore
   // reported a working provider as down.
-  const newsProviderStatus = strategy.status === "AVAILABLE" ? "AVAILABLE" : "UNAVAILABLE";
+  const newsProviderStatus =
+    strategy.status === "AVAILABLE" ? "AVAILABLE" : "UNAVAILABLE";
 
   const newsRelevant =
     wasAuto ||
     analysis.requested_strategy_family === "NEWS" ||
     analysis.selected_strategy_family === "NEWS";
 
+  const riskDecision = risk.status === "AVAILABLE" ? risk.decision : null;
+  // The accepted contract's first target. Never averaged, never the
+  // highest, never recomputed -- and never substituted when absent.
+  const firstTarget =
+    riskDecision?.targets.find((target) => target.level === 1) ?? null;
+  // A directional risk plan is the only thing that may be presented as a
+  // usable setup. `NO_TRADE` here means the risk engine rejected the plan.
+  const setupUsable =
+    riskDecision !== null && riskDecision.direction !== "NO_TRADE";
+
   return (
-    <div>
-      {/* A. Market */}
+    <div className="vs-stack">
+      {/* A. Market context */}
       <section className="vs-card" aria-labelledby="v3-market-heading">
         <h2 id="v3-market-heading" className="vs-card__title">
           Market
         </h2>
         <div className="vs-grid">
-          <Stat label="Simbol" value={SYMBOL_DISPLAY_LABEL[overview.symbol] ?? overview.symbol} />
+          <Stat
+            label="Simbol"
+            value={SYMBOL_DISPLAY_LABEL[overview.symbol] ?? overview.symbol}
+          />
           <Stat label="Timeframe" value={overview.timeframe} />
           <Stat
             label="Trading Style"
             value={
-              TRADING_STYLE_LABEL[analysis.trading_style as TradingStyle] ?? analysis.trading_style
+              TRADING_STYLE_LABEL[analysis.trading_style as TradingStyle] ??
+              analysis.trading_style
             }
           />
           <Stat
             label="Harga penutupan candle"
             value={formatDecimalOrDash(overview.latest_closed_candle.close)}
           />
-          <Stat
-            label="Candle analisis (open time)"
-            value={formatUtcTimestamp(overview.latest_closed_candle.open_time)}
-          />
-          <Stat label="Data pasar per" value={formatUtcTimestamp(overview.market_data_as_of)} />
-          <Stat label="Sumber data pasar" value={overview.market_data_provider} />
+        </div>
+        <div className="vs-meta">
+          <span className="vs-meta__item">
+            Candle analisis:{" "}
+            <b>{formatUtcTimestamp(overview.latest_closed_candle.open_time)}</b>
+          </span>
+          <span className="vs-meta__item">
+            Data pasar per:{" "}
+            <b>{formatUtcTimestamp(overview.market_data_as_of)}</b>
+          </span>
+          <span className="vs-meta__item">
+            Sumber: <b>{overview.market_data_provider}</b>
+          </span>
         </div>
       </section>
 
-      {/* B. Strategy */}
+      {/* B. Strategy / routing */}
       <section className="vs-card" aria-labelledby="v3-strategy-heading">
         <h2 id="v3-strategy-heading" className="vs-card__title">
           Strategy
@@ -106,31 +163,41 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
         <div className="vs-grid">
           <Stat
             label="Strategy diminta"
-            value={<span data-testid="requested-family">{familyLabel(analysis.requested_strategy_family)}</span>}
+            value={
+              <span data-testid="requested-family">
+                {familyLabel(analysis.requested_strategy_family)}
+              </span>
+            }
           />
           <Stat
             label="Strategy dijalankan"
-            value={<span data-testid="selected-family">{familyLabel(analysis.selected_strategy_family)}</span>}
+            value={
+              <span data-testid="selected-family">
+                {familyLabel(analysis.selected_strategy_family)}
+              </span>
+            }
           />
-          <Stat label="Versi strategy" value={analysis.versions.strategy_version} />
-          <Stat label="Versi kontrak analisis" value={analysis.versions.contract_version} />
-          <Stat label="Versi risk" value={analysis.versions.risk_version} />
         </div>
 
         {wasAuto && audit && (
           <>
-            <p data-testid="auto-selected-line" style={{ marginTop: 14, marginBottom: 10 }}>
-              <strong>Auto selected: {familyLabel(analysis.selected_strategy_family)}</strong>
+            <p data-testid="auto-selected-line" className="vs-setup">
+              <span className="vs-setup__label">Auto selected</span>
+              <span className="vs-setup__value">
+                {familyLabel(analysis.selected_strategy_family)}
+              </span>
             </p>
-            <div className="vs-grid">
-              <Stat
+            <div className="vs-defs">
+              <DefinitionRow
                 label="Alasan pemilihan"
                 value={autoSelectionReasonCopy(audit.selection_reason)}
               />
-              <Stat label="Versi router" value={audit.router_version} />
-              <Stat label="Status berita saat routing" value={audit.news_status} />
+              <DefinitionRow
+                label="Status berita saat routing"
+                value={audit.news_status}
+              />
               {audit.news_degradation_reason && (
-                <Stat
+                <DefinitionRow
                   label="Keterbatasan penyedia berita"
                   value={newsStateCopy(audit.news_degradation_reason)}
                 />
@@ -148,22 +215,33 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
 
         {strategy.status === "AVAILABLE" && decision ? (
           <>
-            <p style={{ margin: "0 0 12px" }}>
-              <span className="vs-badge" data-direction={decision.direction} data-testid="signal-direction">
-                {decision.direction}
+            <div className="vs-setup">
+              <span className="vs-setup__group">
+                <span className="vs-setup__label">Signal Bias</span>
+                <span
+                  className="vs-badge"
+                  data-direction={decision.direction}
+                  data-testid="signal-direction"
+                >
+                  {decision.direction}
+                </span>
               </span>
-            </p>
+              {decision.signal_strength !== null && (
+                <span className="vs-setup__group">
+                  <span className="vs-setup__label">Signal Strength</span>
+                  <span
+                    className="vs-setup__value"
+                    data-testid="signal-strength"
+                  >
+                    {decision.signal_strength} / 100
+                  </span>
+                </span>
+              )}
+            </div>
 
-            <div className="vs-grid">
-              {decision.signal_strength !== null ? (
-                <Stat
-                  label="Signal Strength"
-                  value={
-                    <span data-testid="signal-strength">{decision.signal_strength} / 100</span>
-                  }
-                />
-              ) : (
-                <Stat
+            <div className="vs-defs">
+              {decision.signal_strength === null && (
+                <DefinitionRow
                   label="Signal Strength"
                   value={
                     <span data-testid="signal-strength-not-applicable">
@@ -174,26 +252,29 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
                   }
                 />
               )}
-
-              {decision.strategy_score !== null && decision.max_abs_strategy_score !== null && (
-                <Stat
-                  label="Skor strategi"
-                  value={`${decision.strategy_score} (skala ±${decision.max_abs_strategy_score})`}
-                />
-              )}
+              {decision.strategy_score !== null &&
+                decision.max_abs_strategy_score !== null && (
+                  <DefinitionRow
+                    label="Skor strategi"
+                    value={`${decision.strategy_score} (skala ±${decision.max_abs_strategy_score})`}
+                  />
+                )}
             </div>
 
-            <p className="vs-disclosure" data-testid="signal-strength-disclosure" style={{ marginTop: 12 }}>
-              {SIGNAL_STRENGTH_DISCLOSURE}
-            </p>
-
             {decision.quality_reasons.length > 0 && (
-              <ul className="vs-list" style={{ marginTop: 12 }}>
+              <ul className="vs-list" style={{ marginTop: "var(--s3)" }}>
                 {decision.quality_reasons.map((code) => (
                   <li key={code}>{qualityNoteCopy(code)}</li>
                 ))}
               </ul>
             )}
+
+            <p
+              className="vs-disclosure"
+              data-testid="signal-strength-disclosure"
+            >
+              {SIGNAL_STRENGTH_DISCLOSURE}
+            </p>
           </>
         ) : (
           <div data-testid="strategy-unavailable">
@@ -207,39 +288,122 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
         )}
       </section>
 
-      {/* D. Risk Scenario */}
+      {/* D. Risk scenario */}
       <section className="vs-card" aria-labelledby="v3-risk-heading">
         <h2 id="v3-risk-heading" className="vs-card__title">
           Skenario Risiko
         </h2>
 
-        {risk.status === "AVAILABLE" && risk.decision ? (
-          <div className="vs-grid" data-testid="risk-available">
-            <Stat label="Entry (acuan otoritatif)" value={formatDecimalOrDash(risk.reference_entry)} />
-            <Stat label="Sumber entry" value={risk.entry_source ?? "—"} />
-            <Stat label="Entry per" value={formatUtcTimestamp(risk.entry_as_of)} />
-            <Stat label="Stop Loss" value={formatDecimalOrDash(risk.decision.stop)} />
-            {[1, 2, 3].map((level) => {
-              const target = risk.decision?.targets.find((item) => item.level === level);
-              return (
-                <Stat
-                  key={level}
-                  label={`TP${level}`}
-                  value={target ? `${formatDecimalOrDash(target.price)} (${target.rr}R)` : "—"}
+        {riskDecision ? (
+          <div data-testid="risk-available">
+            {/* Bias and setup are two different claims (§18). */}
+            <div className="vs-setup">
+              <span className="vs-setup__group">
+                <span className="vs-setup__label">Arah rencana risiko</span>
+                <span
+                  className="vs-badge"
+                  data-direction={riskDecision.direction}
+                  data-testid="risk-direction"
+                >
+                  {riskDecision.direction}
+                </span>
+              </span>
+              <span className="vs-setup__group">
+                <span className="vs-setup__label">Trade Setup</span>
+                <span
+                  className="vs-setup__value"
+                  data-usable={setupUsable}
+                  data-testid="risk-setup-usability"
+                >
+                  {setupUsable ? "Dapat digunakan" : "Tidak dapat digunakan"}
+                </span>
+              </span>
+            </div>
+
+            {setupUsable ? (
+              <div className="vs-metrics" data-testid="risk-primary-metrics">
+                <Metric
+                  label="Entry"
+                  role="entry"
+                  value={formatDecimalOrDash(risk.reference_entry)}
+                  testId="risk-entry-value"
                 />
-              );
-            })}
-            <Stat label="Kedaluwarsa" value={formatUtcTimestamp(risk.decision.expires_at)} />
-            <Stat label="Arah rencana risiko" value={risk.decision.direction} />
+                <Metric
+                  label="Stop Loss (SL)"
+                  role="stop"
+                  value={formatDecimalOrDash(riskDecision.stop)}
+                  testId="risk-stop-value"
+                />
+                <Metric
+                  label="Take Profit (TP)"
+                  role="target"
+                  value={
+                    firstTarget ? formatDecimalOrDash(firstTarget.price) : "—"
+                  }
+                  note={firstTarget ? `${firstTarget.rr}R` : undefined}
+                  testId="risk-target-value"
+                />
+              </div>
+            ) : (
+              <>
+                <Notice tone="warning">
+                  Rencana risiko tidak menghasilkan setup yang dapat digunakan.
+                  Angka di bawah bersifat diagnostik, bukan rekomendasi entry.
+                </Notice>
+                <div className="vs-defs" data-testid="risk-diagnostic-values">
+                  <DefinitionRow
+                    label="Entry (diagnostik)"
+                    value={formatDecimalOrDash(risk.reference_entry)}
+                  />
+                  <DefinitionRow
+                    label="Stop Loss (diagnostik)"
+                    value={formatDecimalOrDash(riskDecision.stop)}
+                  />
+                  <DefinitionRow
+                    label="Take Profit (TP)"
+                    value={
+                      <span data-testid="risk-target-value">
+                        {firstTarget
+                          ? formatDecimalOrDash(firstTarget.price)
+                          : "—"}
+                      </span>
+                    }
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
+              <DefinitionRow
+                label="Sumber entry"
+                value={risk.entry_source ?? "—"}
+              />
+              <DefinitionRow
+                label="Waktu entry"
+                value={formatUtcTimestamp(risk.entry_as_of)}
+              />
+              <DefinitionRow
+                label="Kedaluwarsa"
+                value={formatUtcTimestamp(riskDecision.expires_at)}
+              />
+            </div>
           </div>
         ) : (
           <div data-testid="risk-unavailable">
-            <Notice tone="warning">{riskScenarioV3StatusCopy(risk.status)}</Notice>
+            <StateCard
+              tone="warning"
+              title="Skenario risiko tidak tersedia"
+              body={riskScenarioV3StatusCopy(risk.status)}
+            />
           </div>
         )}
 
         {risk.decision && risk.decision.risk_reasons.length > 0 && (
-          <ul className="vs-list" style={{ marginTop: 12 }}>
+          <ul
+            className="vs-list"
+            data-testid="risk-reasons"
+            style={{ marginTop: "var(--s3)" }}
+          >
             {risk.decision.risk_reasons.map((code) => (
               <li key={code}>{riskReasonCopy(code)}</li>
             ))}
@@ -253,8 +417,8 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
           <h2 id="v3-news-heading" className="vs-card__title">
             Berita (NEWS)
           </h2>
-          <div className="vs-grid">
-            <Stat
+          <div className="vs-defs">
+            <DefinitionRow
               label="Status penyedia berita"
               value={
                 <span data-testid="news-status">
@@ -263,38 +427,89 @@ export function SignalAiResultView({ analysis }: { analysis: DecisionSupportAnal
               }
             />
             {audit?.news_degradation_reason && (
-              <Stat label="Keterbatasan" value={newsStateCopy(audit.news_degradation_reason)} />
+              <DefinitionRow
+                label="Keterbatasan"
+                value={newsStateCopy(audit.news_degradation_reason)}
+              />
             )}
-            {strategy.status === "UNAVAILABLE" && strategy.unavailable_reason && (
-              <Stat label="Keterbatasan" value={newsStateCopy(strategy.unavailable_reason)} />
-            )}
+            {strategy.status === "UNAVAILABLE" &&
+              strategy.unavailable_reason && (
+                <DefinitionRow
+                  label="Keterbatasan"
+                  value={newsStateCopy(strategy.unavailable_reason)}
+                />
+              )}
           </div>
 
           {strategy.news_evidence ? (
-            <div className="vs-grid" style={{ marginTop: 12 }}>
-              <Stat label="Sumber berita" value={strategy.news_evidence.event.source} />
-              <Stat label="Judul" value={strategy.news_evidence.event.title} />
-              <Stat
-                label="Dipublikasikan"
-                value={formatUtcTimestamp(strategy.news_evidence.event.published_at)}
+            <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
+              <DefinitionRow
+                label="Sumber berita"
+                value={strategy.news_evidence.event.source}
               />
-              <Stat
+              <DefinitionRow
+                label="Judul"
+                value={strategy.news_evidence.event.title}
+              />
+              <DefinitionRow
+                label="Dipublikasikan"
+                value={formatUtcTimestamp(
+                  strategy.news_evidence.event.published_at,
+                )}
+              />
+              <DefinitionRow
                 label="Candle konfirmasi reaksi"
-                value={formatUtcTimestamp(strategy.news_evidence.reaction_anchor_close_time)}
+                value={formatUtcTimestamp(
+                  strategy.news_evidence.reaction_anchor_close_time,
+                )}
               />
             </div>
           ) : (
-            <p style={{ marginTop: 12, marginBottom: 0 }}>
+            <p style={{ marginTop: "var(--s3)", marginBottom: 0 }}>
               Tidak ada bukti berita yang dipakai untuk hasil ini.
             </p>
           )}
 
-          <p className="vs-disclosure" style={{ marginTop: 12 }}>
-            Arah signal ditentukan dari reaksi pasar setelah publikasi, bukan dari
-            sentimen penyedia berita.
+          <p className="vs-disclosure">
+            Arah signal ditentukan dari reaksi pasar setelah publikasi, bukan
+            dari sentimen penyedia berita.
           </p>
         </section>
       )}
+
+      {/* F. Technical metadata -- present and verifiable, visibly last. */}
+      <section className="vs-card" aria-labelledby="v3-meta-heading">
+        <h2 id="v3-meta-heading" className="vs-card__title">
+          Metadata Teknis
+        </h2>
+        <div
+          className="vs-meta"
+          style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}
+        >
+          <span className="vs-meta__item">
+            Versi strategy:{" "}
+            <b data-testid="version-strategy">
+              {analysis.versions.strategy_version}
+            </b>
+          </span>
+          <span className="vs-meta__item">
+            Versi risk:{" "}
+            <b data-testid="version-risk">{analysis.versions.risk_version}</b>
+          </span>
+          <span className="vs-meta__item">
+            Versi kontrak:{" "}
+            <b data-testid="version-contract">
+              {analysis.versions.contract_version}
+            </b>
+          </span>
+          {audit && (
+            <span className="vs-meta__item">
+              Versi router:{" "}
+              <b data-testid="version-router">{audit.router_version}</b>
+            </span>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
