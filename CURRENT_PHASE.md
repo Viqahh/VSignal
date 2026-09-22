@@ -147,9 +147,8 @@ runtime semantics only. **A10B2 = `ACTIVE / IMPLEMENTATION`**:
 **A10B2A (D137)** implemented the pure, offline dataset core for
 `historical-dataset-v0.1` (frozen universe, bounded-memory streaming
 scanner, gap/segment detection, manifest, deterministic canonical hash;
-zero provider calls, Phase 7 and `research/` byte-identical), and **D138** external-review hardening then closed both P1 findings (P0=0/P1=2/P2=0) — a required `dataset_hash`, an unparameterized frozen production finalizer, full relational scan/manifest reconciliation, and a pass 2 that re-validates every candle and matches the pass-1 segment/gap topology, via a single shared topology tracker and without buffering (272 focused tests, full engine 2681 passed/151 skipped); **D139** then closed the remaining manifest trust-boundary findings (P0=0/P1=2/P2=0): `HistoricalDatasetManifest` is now itself the production boundary (frozen window/provider/28 canonical series, all non-empty, metadata re-validated) and is bound to a seal minted only by a successful pass-2 hasher run, synthetic artifacts moved to a distinct `SyntheticDatasetManifest`, and segment spans and gap positions/counts are now exact rather than merely reconciling (320 focused tests, full engine 2729 passed/151 skipped)**; it is **`FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`**, not
-accepted. **A10B2B = `LOCKED / NOT
-STARTED`**.
+zero provider calls, Phase 7 and `research/` byte-identical), and **D138** external-review hardening then closed both P1 findings (P0=0/P1=2/P2=0) — a required `dataset_hash`, an unparameterized frozen production finalizer, full relational scan/manifest reconciliation, and a pass 2 that re-validates every candle and matches the pass-1 segment/gap topology, via a single shared topology tracker and without buffering (272 focused tests, full engine 2681 passed/151 skipped); **D139** then closed the remaining manifest trust-boundary findings (P0=0/P1=2/P2=0): `HistoricalDatasetManifest` is now itself the production boundary (frozen window/provider/28 canonical series, all non-empty, metadata re-validated) and is bound to a seal minted only by a successful pass-2 hasher run, synthetic artifacts moved to a distinct `SyntheticDatasetManifest`, and segment spans and gap positions/counts are now exact rather than merely reconciling (320 focused tests, full engine 2729 passed/151 skipped)**. **Accepted (D140)** — final external review PASS, **P0=0/P1=0/P2=0**, with D139 CI `35715529229` green on `engine`/`web` for the exact accepted SHA `8d3eaf940818e9a0c4eaa25b9a253b8c837a1b50` as the acceptance gate. **A10B2A = `DONE / ACCEPTED`** — an acceptance of the pure dataset protocol and core only.
+**A10B2B = `UNLOCKED / NEXT`, NOT STARTED**.
 **No historical dataset was downloaded, no historical performance result
 was generated, `HISTORICAL_SIMULATED` remains distinct from
 `FORWARD_OBSERVED`, no global "VSignal accuracy" number exists, and A10
@@ -1302,7 +1301,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   core and, after **D138** external-review hardening (manifest integrity
   + pass-2 stream validation, P0=0/P1=2/P2=0, both closed), and **D139** final hardening (production manifest trust boundary +
   exact metadata topology, P0=0/P1=2/P2=0, both closed), is
-  `FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`; **A10B2B = `LOCKED / NOT STARTED`**. **No historical dataset has been downloaded and no historical
+  **accepted (D140) — `DONE / ACCEPTED`** (final external review PASS, P0=0/P1=0/P2=0); **A10B2B = `UNLOCKED / NEXT`, NOT STARTED**. **No historical dataset has been downloaded and no historical
   performance result has been generated; A10 overall is not complete.**
 - **A11 (Forward Signal Lifecycle & Outcome Tracking) — LOCKED /
   FUTURE.** Owns immutable forward-signal identity and target-level

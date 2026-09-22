@@ -1,7 +1,16 @@
-# A10B2A — Historical Dataset Core (D137, hardened D138 + D139)
+# A10B2A — Historical Dataset Core (D137 → D138 → D139, accepted D140)
 
-**Status: `FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` — submitted
-for acceptance, not accepted.**
+**Status: `DONE / ACCEPTED` (D140).**
+
+Independent external review of the full D137 + D138 + D139 lineage
+returned **PASS, P0 = 0 · P1 = 0 · P2 = 0**. No further runtime hardening
+is required. Accepted head `8d3eaf940818e9a0c4eaa25b9a253b8c837a1b50`
+(D139), with CI run `35715529229` `completed`/`success` on both `engine`
+and `web` for exactly that SHA as the acceptance gate. **D140 changed no
+runtime**: it is documentation, status, review-checklist and prompt only.
+
+Accepting A10B2A accepts **the pure historical dataset protocol and core**
+— and nothing else. See §17.
 
 D138 closed the two P1 findings from the external review of D137:
 **P1-1 (manifest integrity)** and **P1-2 (pass-2 stream validation)**.
@@ -19,7 +28,7 @@ produced.** This module performs no I/O at all.
 
 `A10A = DONE / ACCEPTED` · `A10B1 = DONE / ACCEPTED` ·
 `A10B = ACTIVE / IMPLEMENTATION` · `A10B2 = ACTIVE / IMPLEMENTATION` ·
-`A10B2A = FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` · `A10B2B = LOCKED / NOT STARTED` ·
+`A10B2A = DONE / ACCEPTED` · `A10B2B = UNLOCKED / NEXT, NOT STARTED` ·
 `A10 = ACTIVE / NOT COMPLETE`
 
 ## 1. What was implemented
@@ -489,7 +498,8 @@ opportunity generation, strategy/`AUTO` evaluation, risk orchestration,
 target evaluation over real history, metrics, win rates, Signal Coverage,
 `ReportCore`, database, API, web UI and deployment — all later slices.
 
-**No real historical dataset exists after D137.**
+**No real historical dataset exists after D140.** Acceptance of the
+core does not create one — see §17.
 
 ## 14. D138 external-review hardening — what changed
 
@@ -512,9 +522,8 @@ What deliberately did **not** change:
 - A10B1's runtime and outcome semantics;
 - Phase 7, which remains frozen and byte-identical.
 
-D138 is a hardening **submission**, not acceptance. A10B2A is
-`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`; the final reviewer must
-independently verify both closures.
+Both closures were independently confirmed by the D138 review, which
+raised the two further findings D139 then closed.
 
 ## 15. D139 final external-review hardening — what changed
 
@@ -544,11 +553,65 @@ What deliberately did **not** change:
 - A10B1's runtime and outcome semantics;
 - Phase 7, which remains frozen and byte-identical.
 
-D139 is a hardening **submission**, not acceptance. A10B2A is
-`FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`; the final reviewer must
-independently verify both closures.
+Both closures were independently confirmed by the final external review
+and accepted in D140.
 
-## 16. Protected research
+## 16. Acceptance (D140) — what is and is not accepted
+
+**External review = PASS · P0 = 0 · P1 = 0 · P2 = 0.**
+
+Accepted, as frozen contracts:
+
+- **Identity and universe** — `historical-dataset-v0.1`; the window
+  `2022-01-01T00:00:00Z` inclusive to `2025-01-01T00:00:00Z` exclusive;
+  `BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT` × `M1`/`M5`/`M15`/`M30`/`H1`/
+  `H4`/`D1` = exactly 28 production series; dataset provider identity
+  `BINANCE_SPOT_PUBLIC_KLINES` with candle `BINANCE`/`CRYPTO`; seven
+  timeframes via `TIMEFRAME_SECONDS_V2`.
+- **The bounded-memory scanner** — one-pass `Iterable[Candle]`, no
+  materialization, verified (never repaired) chronological order, reused
+  accepted market-data validators, UTC and provider/market enforced,
+  closed candles only, frozen-window enforcement, no gap repair,
+  leading/internal/trailing gaps exposed as evidence, maximal contiguous
+  segment metadata.
+- **Two-pass hashing** — pass 1 validation and metadata; pass 2 re-read,
+  full re-validation, exact topology match and incremental SHA-256; both
+  passes on the shared topology algorithm; no candle-stream buffering;
+  the canonical byte contract unchanged, hashing exactly `open_time`,
+  `open`, `high`, `low`, `close`, `volume` and excluding — while still
+  validating — `close_time`, `quote_volume`, `trade_count`, `fetched_at`
+  and `is_closed`; `canonical_decimal` and the canonical A10 UTC
+  timestamp for serialization.
+- **The production manifest trust boundary** — `HistoricalDatasetManifest`
+  as the production-final type, with the only supported production path
+  being hasher → successful pass 2 → `finalize()` →
+  `finalize_manifest()`, and **no** supported production API accepting an
+  arbitrary raw digest as evidence; `SyntheticDatasetManifest` remaining
+  a distinct non-production type that never claims
+  `historical-dataset-v0.1` evidence.
+- **Exact topology** — the D139 segment, interior-gap and boundary-gap
+  invariants, with aggregate coverage as a final cross-check only.
+
+## 17. Claim boundaries
+
+Acceptance of A10B2A means the pure historical dataset protocol and core
+are accepted. It does **not** mean:
+
+- the real historical dataset has been downloaded;
+- a real dataset hash exists;
+- historical replay has run;
+- a win rate exists;
+- profitability is demonstrated;
+- forward-observed evidence exists;
+- any protected research is unlocked.
+
+**No historical dataset has been downloaded. No historical performance
+result has been generated. No global "VSignal accuracy" number exists.**
+`HISTORICAL_SIMULATED` remains distinct from `FORWARD_OBSERVED`. A10B2B
+(acquisition + persistence) is `UNLOCKED / NEXT` and has not started;
+A10B and A10 remain `ACTIVE / NOT COMPLETE`.
+
+## 18. Protected research
 
 `R2C = LOCKED / DO NOT RUN`; `Phase 12B = LOCKED / DO NOT RUN`;
 `2025 MODEL PERFORMANCE = UNCONSUMED`; `2026 EXTERNAL HOLDOUT =

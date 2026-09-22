@@ -11257,3 +11257,97 @@ the committed implementation head.
   `A10B2B = LOCKED / NOT STARTED`; `A10 = ACTIVE / NOT COMPLETE`.
   **No real historical dataset exists after D139.**
 - **Prompt:** `prompts/OPTION_A_A10B2A_FINAL_EXTERNAL_REVIEW_HARDENING_PROMPT.md`
+
+## D140 — A10B2A final acceptance closeout (historical dataset core)
+
+- **Decision:** **accept A10B2A — `DONE / ACCEPTED`.** Independent
+  external review of the full D137 + D138 + D139 lineage is complete:
+  **PASS, P0 = 0 / P1 = 0 / P2 = 0**. A10B2A's runtime semantics and
+  dataset-core trust boundaries are accepted and no further runtime
+  hardening is required. **Acceptance closeout only — zero runtime
+  change**: D140 touches documentation, status surfaces, the review
+  checklist and the verbatim prompt, and nothing else. See
+  `docs/A10B2A_HISTORICAL_DATASET_CORE.md` §16/§17 and
+  `reviews/OPTION_A_A10B2A_REVIEW_CHECKLIST.md`.
+- **Starting state / acceptance gate:** clean working tree, HEAD exactly
+  `8d3eaf940818e9a0c4eaa25b9a253b8c837a1b50`; CI run `35715529229`
+  verified `completed`/`success` on both `engine` and `web` for exactly
+  that SHA, overall success.
+- **Accepted lineage, preserved not erased:** **D137** implemented the
+  historical dataset core; **D138** closed the first review round
+  (P0=0/P1=2/P2=0) with pass-2 stream validation and manifest relational
+  integrity; **D139** closed the second round (P0=0/P1=2/P2=0) with the
+  production manifest trust boundary and exact metadata topology;
+  **D140** is the acceptance closeout. The earlier findings and their
+  closures remain recorded verbatim — the review history is part of the
+  evidence.
+- **Accepted identity and universe:** `historical-dataset-v0.1`; window
+  `2022-01-01T00:00:00Z` inclusive to `2025-01-01T00:00:00Z` exclusive;
+  symbols `BTCUSDT`/`ETHUSDT`/`BNBUSDT`/`SOLUSDT`; timeframes
+  `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1`; dataset provider identity
+  `BINANCE_SPOT_PUBLIC_KLINES` with candle `BINANCE`/`CRYPTO`; exactly 28
+  production series, resolved through `TIMEFRAME_SECONDS_V2`.
+- **Accepted scanner:** bounded-memory and one-pass over
+  `Iterable[Candle]`, no full-series materialization, chronological order
+  **verified and never repaired**, accepted market-data validators reused
+  unmodified, UTC and provider/market enforced, closed candles only,
+  frozen-window enforcement, **no gap repair**, leading/internal/trailing
+  gaps exposed as evidence, and maximal contiguous segment metadata.
+- **Accepted two-pass hashing:** pass 1 validation plus summary and
+  gap/segment metadata; pass 2 re-reads the persisted ordered candles,
+  fully re-validates them, requires an exact topology match against pass
+  1, and folds them into an incremental SHA-256. Both passes drive the
+  shared topology algorithm; there is no candle-stream buffering. The
+  canonical hash byte contract is unchanged: hashed fields are exactly
+  `open_time`, `open`, `high`, `low`, `close`, `volume`, while
+  `close_time`, `quote_volume`, `trade_count`, `fetched_at` and
+  `is_closed` are validated but excluded. Serialization uses the accepted
+  `canonical_decimal` and the canonical A10 UTC timestamp.
+- **Accepted production manifest trust boundary:**
+  `HistoricalDatasetManifest` is the production-final dataset type and
+  requires `historical-dataset-v0.1`, `BINANCE_SPOT_PUBLIC_KLINES`, the
+  exact frozen production window, exactly the 28 canonical series in
+  canonical order, every production series non-empty, exact relational
+  metadata, exact window topology, a valid dataset hash, and metadata
+  equal to the scans verified by the successful pass-2 hasher. The
+  supported public production path is **hasher → successful pass 2 →
+  `finalize()` → `finalize_manifest()`**, and there is **no supported
+  production API that accepts an arbitrary raw digest as evidence**.
+  `SyntheticDatasetManifest` remains a distinct non-production type that
+  never claims `historical-dataset-v0.1` evidence.
+- **Accepted exact topology (frozen):** segment
+  `candle_count == (last_open_time - first_open_time) / interval + 1`
+  with grid-valid boundaries; interior gap
+  `expected_open_time == previous.last_open_time + interval` and
+  `missing_bar_count == (current.first_open_time - previous.last_open_time) / interval - 1`;
+  leading and trailing gaps derived exactly from the dataset window; and
+  the aggregate identity `observed + missing == expected window bars`
+  retained as a **final cross-check only**.
+- **Zero runtime change, proven:**
+  `git diff 8d3eaf940818e9a0c4eaa25b9a253b8c837a1b50 -- services/engine/app services/engine/tests services/engine/alembic services/engine/research apps/web tests`
+  is **empty**; `git diff --check` clean. The Phase 7 tree hash remains
+  `b08270aa6203264b0e1769783652437ab3fc01e4`. No change to
+  `app/historical_evaluation/` or `app/backtest/`.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0. No
+  deployment, no historical acquisition.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected artifact was
+  inspected.
+- **Claim boundaries:** accepting A10B2A accepts the **pure historical
+  dataset protocol and core** only. It does **not** mean the real
+  historical dataset has been downloaded, that a real dataset hash
+  exists, that historical replay has run, that a win rate exists, that
+  profitability is demonstrated, that forward-observed evidence exists,
+  or that research is unlocked. **No historical dataset has been
+  downloaded. No historical performance result has been generated. No
+  global "VSignal accuracy" number exists.** `HISTORICAL_SIMULATED`
+  remains distinct from `FORWARD_OBSERVED`.
+- **Status after D140:** `A10A = DONE / ACCEPTED`;
+  `A10B1 = DONE / ACCEPTED`; **`A10B2A = DONE / ACCEPTED`**;
+  **`A10B2B = UNLOCKED / NEXT`, not started**;
+  `A10B = ACTIVE / IMPLEMENTATION`; `A10B2 = ACTIVE / IMPLEMENTATION`;
+  `A10 = ACTIVE / NOT COMPLETE`; `A11`-`A14 = LOCKED / FUTURE`. Neither
+  A10 nor A10B is complete.
+- **Prompt:** `prompts/OPTION_A_A10B2A_ACCEPTANCE_CLOSEOUT_PROMPT.md`
