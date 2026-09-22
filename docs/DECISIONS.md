@@ -10342,3 +10342,137 @@ the committed implementation head.
   D128 production supervisor demo remains deployed and operationally
   accepted.
 - **Date:** 2026-09-22
+
+## D132 — A10A final acceptance closeout + review checklist reconciliation
+
+- **Decision:** **accept the A10A Historical Signal Evaluation v2 design**
+  (the final D131 design) and reconcile the stale D129-era wording in its
+  review checklist. **Documentation/status only** — no A10 runtime, no
+  dataset, no historical evaluation, no provider call, no Phase 7 change.
+  **A10A = `DONE / ACCEPTED`; A10B = `UNLOCKED / NEXT` and NOT started.
+  A10 overall remains `ACTIVE`, not complete.**
+- **Starting state:** clean working tree, HEAD exactly
+  `d248a8fc98d2ac3c41ee8af5d3611e4d1371b08e`; CI run `35694091890`
+  verified `completed`/`success` on both `engine` and `web` for that
+  exact SHA.
+- **Final external review verdict:** architecture/semantics **PASS**,
+  **P0 = 0 / P1 = 0**. The single **P2** was documentation consistency
+  only — the checklist's original "Required external review" section
+  still carried D129-era statements contradicting the final design. That
+  is closed here. **No runtime design change was requested or made**, and
+  the frozen design semantics in
+  `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` are unchanged by
+  D132. **Final review: P0 = 0 / P1 = 0 / P2 = 0.**
+- **Six stale checklist statements reconciled**, each called out
+  explicitly rather than silently deleted:
+  **(A) No-lookahead** — "no future candle can influence features,
+  selection, signal, risk, or eligibility" was wrong without
+  qualification, since the historical reference entry is `k+1.open`.
+  Replaced by the Stage A / Stage B distinction: no future candle
+  influences Stage A; only `k+1.open` may influence Stage B risk
+  geometry; `k+1` high/low/close/volume and all later candles influence
+  neither; later candles are Stage C outcome evidence only.
+  **(B) Phase 7 reuse** — "reusing `resolve_target()` is correct, and no
+  second resolver is introduced" removed; replaced by Phase 7 frozen and
+  byte-identical, A10 owning the `historical-outcome-policy-v0.2`
+  resolver, mandatory parity on shared non-divergent cases, and only the
+  three accepted divergence classes.
+  **(C) Package boundary** — "forks nothing" removed; replaced by
+  features/strategies/`AUTO` router/risk formulas reused by import,
+  Phase 7 unmodified, A10 owning only the separately-versioned historical
+  outcome-policy logic, and no private Phase 7 function imported or
+  copied.
+  **(D) `M1` window** — the unresolved narrowing choice removed; the
+  accepted decision is the full uniform 2022-2024 window.
+  **(E) Signal-strength bins** — the "if used" ambiguity removed; bins
+  are **out of scope** for `historical-evaluation-v0.2`.
+  **(F) Structurally unresolvable** — replaced by the partial-horizon
+  rule; `SCALPING` on `H4`/`D1` is **not** inherently unresolvable and
+  the expected `structurally_unresolvable` count in v0.2 is **0**.
+- **Accepted A10A protocol (frozen).** Evidence class
+  `HISTORICAL_SIMULATED`; `historical-evaluation-v0.2`;
+  `historical-dataset-v0.1`; `historical-outcome-policy-v0.2`; uniform
+  dataset window `2022-01-01T00:00:00Z` inclusive to
+  `2025-01-01T00:00:00Z` exclusive across all seven timeframes; the
+  accepted product universe of 4 symbols x 7 timeframes x 4 trading
+  styles x 6 requested strategy families; NEWS historical support
+  `UNSUPPORTED` with manual NEWS `HISTORICAL_NEWS_UNSUPPORTED` and the
+  `AUTO_NEWS_UNAVAILABLE` degradation path; signal-strength bins out of
+  scope; and **no global "VSignal accuracy" number**.
+- **Accepted causal model:** three stages — Stage A
+  `HistoricalDecisionSnapshot` at `C_k` using only candles `<= k` (prefix
+  invariance applies here), Stage B `HistoricalOutcomeSetup` consuming
+  only `k+1.open` as the `NEXT_BAR_OPEN` reference entry and evaluating
+  `risk-v0.3`, Stage C outcome resolution where later candles are
+  evidence only.
+- **Accepted outcome resolver:** Phase 7 is **not** modified;
+  `services/engine/app/backtest/` stays byte-identical and no historical
+  research guard baseline is altered. A10 owns a separate seven-timeframe
+  resolver at `historical_evaluation/outcomes.py` using
+  `TIMEFRAME_SECONDS_V2`, importing no private Phase 7 function and never
+  monkey-patching Phase 7, under a mandatory parity contract over nine
+  shared cases (BUY/SELL target intrabar, stop intrabar, target gap, stop
+  gap, expiration, insufficient data, lower-timeframe target and stop
+  resolution) on `M15`/`H1`/`H4`, with exactly three intentional
+  divergence classes — first-class `AMBIGUOUS`, expanded
+  `M1`/`M5`/`M30`/`D1`, and partial-horizon resolution — and no others.
+- **Accepted partial-horizon rule:** Mode A (complete base candle)
+  requires exact lower-timeframe reconstruction of the base OHLC; Mode B
+  (expiry before the first complete base candle closes) does **not**
+  require reconstructing an unfinished candle and instead requires exact
+  interval coverage (`first.open_time == entry_time`,
+  `last.close_time == expires_at`, canonical spacing, no gaps, no
+  overlap, same symbol/provider, exact expected count). A bar is included
+  iff `open_time >= entry_time AND close_time <= expires_at`. Incomplete
+  authoritative coverage is `INSUFFICIENT_DATA`, and lower-timeframe
+  evidence never recomputes features, strategy, `AUTO`, or risk.
+- **Accepted population semantics:** `total_evaluation_slots =
+  warmup_excluded + warmup_excluded_gap + total_candidate_opportunities`;
+  `total_candidate_opportunities = analysis_unavailable +
+  analysis_available`; `analysis_available = strategy_no_trade +
+  strategy_directional`; `strategy_directional =
+  reference_entry_unavailable + risk_rejected + outcome_eligible`;
+  `outcome_ineligible = analysis_unavailable + strategy_no_trade +
+  reference_entry_unavailable + risk_rejected`; therefore
+  `total_candidate_opportunities = outcome_eligible +
+  outcome_ineligible`; and per target level `tp_hit + sl_hit + expired +
+  ambiguous + insufficient_data + open = outcome_eligible`. Warm-up
+  exclusions remain auditable but are **not** decision opportunities.
+- **Accepted risk semantics:** `REFERENCE_ENTRY_UNAVAILABLE` when
+  `NEXT_BAR_OPEN` does not exist; `RISK_REJECTED` for a directional
+  strategy decision whose accepted `risk-v0.3` evaluation returns a
+  legitimate non-actionable result (e.g. `ATR_TOO_SMALL`,
+  `STOP_TOO_WIDE`), preserving the exact accepted reason — analysis
+  available, strategy directional, risk **evaluated successfully**,
+  outcome ineligible, and **not** risk provider/runtime unavailable.
+  Strategy-level `NO_TRADE` and manual NEWS unsupported remain distinct.
+- **Accepted metric semantics:** `TP-vs-SL Win Rate = tp_hits /
+  (tp_hits + sl_hits)` separately for TP1/TP2/TP3, excluding `NO_TRADE`,
+  `UNAVAILABLE`, `OPEN`, `EXPIRED`, `AMBIGUOUS`, `INSUFFICIENT_DATA` and
+  every outcome-ineligible observation; zero denominator returns
+  `null`/unavailable, never `0%`, `100%` or `NaN`; every rate is
+  structurally paired with its sample size. `Signal Coverage =
+  outcome_eligible / total_candidate_opportunities`, zero denominator
+  `null`, and `total_evaluation_slots` is **never** its denominator.
+- **Validation:** `git diff --check` clean; the diff contains
+  documentation, status, review and prompt files only.
+  `git diff d248a8fc98d2ac3c41ee8af5d3611e4d1371b08e -- services/engine/app
+  services/engine/tests services/engine/alembic services/engine/research
+  apps/web` is **empty**, and `services/engine/app/backtest` retains tree
+  hash `b08270aa6203264b0e1769783652437ab3fc01e4` — Phase 7 is provably
+  byte-identical. No dataset, migration, API, UI, historical evaluation,
+  or historical result. The runtime suite was not rerun because runtime
+  did not change.
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Accepting A10A is a
+  design acceptance and is **not** authorization to resume
+  predictive-model research.
+- **Network:** Alpha Vantage = 0, Binance live = 0, Gemini = 0,
+  Vercel = 0. No secret inspected.
+- **Status:** **A9 = `DONE / ACCEPTED`** (unchanged). **A10 = `ACTIVE`**
+  — **A10A = `DONE / ACCEPTED`** (design only), **A10B = `UNLOCKED /
+  NEXT`**, **A10 runtime = NOT STARTED**, and **A10 overall is not
+  complete**. **A11-A14 = `LOCKED / FUTURE`.** The D128 production
+  supervisor demo remains deployed and operationally accepted.
+- **Date:** 2026-09-22

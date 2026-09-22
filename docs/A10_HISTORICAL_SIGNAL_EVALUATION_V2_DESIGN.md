@@ -1,15 +1,18 @@
 # A10A — Historical Signal Evaluation v2: Design & Protocol Freeze
 
-**D129 design freeze, hardened by external review in D130 and D131.**
+**D129 design freeze, hardened by external review in D130 and D131,
+accepted in D132.**
 
-**Status: DESIGN / SPECIFICATION ONLY — `FINAL_DESIGN_REVIEW_PENDING`,
-submitted for acceptance and NOT yet accepted.** No A10 runtime exists. No historical evaluation was run. No
+**Status: `DONE / ACCEPTED` (D132) — DESIGN ACCEPTANCE ONLY.** Accepting
+A10A accepts the *protocol*, not an implementation: A10 runtime has not
+started, no historical evaluation was run, and no historical performance
+result exists. **A10 overall is `ACTIVE`, not complete.** No A10 runtime exists. No historical evaluation was run. No
 dataset was downloaded. No historical performance number was produced.
 Zero provider calls. Zero runtime changes.
 
-`A10 = ACTIVE / DESIGN` · `A10A = FINAL_DESIGN_REVIEW_PENDING` ·
-`A10 runtime = NOT STARTED` · `A9 = DONE / ACCEPTED` (unchanged) ·
-`A11-A14 = LOCKED / FUTURE`
+`A10 = ACTIVE` · `A10A = DONE / ACCEPTED` (D132) ·
+`A10B = UNLOCKED / NEXT` · `A10 runtime = NOT STARTED` ·
+`A9 = DONE / ACCEPTED` (unchanged) · `A11-A14 = LOCKED / FUTURE`
 
 **D130 external review:** P0 = 0, P1 = 4, P2 = 3 — all seven closed here.
 P1-1 split the causal model into two stages (§4); P1-2 fixed the
@@ -32,6 +35,14 @@ pre-opportunity tier so the population equations are consistent (§10.5);
 **P1-4** separated an evaluated `RISK_REJECTED` outcome from
 "risk unavailable" (§10.3.1); **P2-1** froze bar inclusion mechanically
 (§5.3.1). **No open design items remain** — F-1 is resolved (§21.7).
+
+**D132 acceptance.** Final design source review: architecture/semantics
+**PASS**, **P0 = 0 / P1 = 0 / P2 = 0**. The single remaining D131-era P2
+was documentation consistency only — stale D129-era wording in
+`reviews/OPTION_A_A10A_DESIGN_REVIEW_CHECKLIST.md` — reconciled in D132
+with no runtime design change. **A10A is `DONE / ACCEPTED`; A10B
+implementation is `UNLOCKED / NEXT` and has not started.** The frozen
+design semantics in this document are unchanged by D132.
 
 ## 1. Purpose and scope
 

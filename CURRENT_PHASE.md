@@ -93,14 +93,17 @@ determinism, and contract correctness only, **not** autonomous-trading
 validation, **not** profitability, **not** a global "VSignal accuracy"
 claim. **A10 (Historical Signal Evaluation v2) is ACTIVE / DESIGN** —
 its design slice **A10A was submitted D129 and external-review hardened
-D130 and D131 — `FINAL_DESIGN_REVIEW_PENDING`, still NOT accepted** — and **A10 runtime is NOT STARTED**. D129 froze the historical-evaluation
+D130 and D131, and **accepted D132 — `DONE / ACCEPTED`, design only**;
+**A10B is `UNLOCKED / NEXT`** — and **A10 runtime is NOT STARTED**. D129 froze the historical-evaluation
 protocol before any historical result exists: the
 `historical-evaluation-v0.2`/`historical-dataset-v0.1`/
 `historical-outcome-policy-v0.2` identities, the causal no-lookahead
 replay timeline, the opportunity population/identity, the frozen
-`2022-01-01Z..2025-01-01Z` dataset window, reuse of Phase 7
-`NEXT_BAR_OPEN` and `resolve_target()` with two documented divergences,
-the exact `TP-vs-SL` denominator and sample-size semantics, the required
+`2022-01-01Z..2025-01-01Z` dataset window, reuse of the Phase 7
+`NEXT_BAR_OPEN` entry policy (D131 later established that Phase 7's
+`resolve_target()` itself cannot be reused, so A10 owns its own resolver
+under a parity contract), the exact `TP-vs-SL` denominator and
+sample-size semantics, the required
 breakdowns, AUTO replay semantics, and a **NEWS `UNSUPPORTED`**
 disposition. **D130** closed the external-review findings
 (P0=0/P1=4/P2=3): a two-stage causal model separating the decision
@@ -117,6 +120,11 @@ partial-horizon evidence validation is separated from full-base-candle
 escalation; the population denominators are split into a pre-opportunity
 tier and a decision-opportunity tier; and an evaluated `RISK_REJECTED` is
 distinguished from risk-unavailable. No open design items remain.
+**D132 accepted A10A** after reconciling six stale D129-era review-checklist
+statements — final review PASS, P0=0/P1=0/P2=0, no runtime design change.
+A10A acceptance is a **design** acceptance only: **A10 runtime is NOT
+STARTED, no historical evaluation was run, no historical result exists,
+and A10 overall is not complete.**
 Documentation only, zero runtime/dataset/provider change.
 Unlocking A10 does not authorize opening any protected research
 artifact. See `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` and

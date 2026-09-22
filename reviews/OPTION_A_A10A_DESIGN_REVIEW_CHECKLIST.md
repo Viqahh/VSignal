@@ -1,9 +1,14 @@
-# A10A — Historical Signal Evaluation v2 Design Review Checklist (D129)
+# A10A — Historical Signal Evaluation v2 Design Review Checklist
 
-Design submission for external review. **None of D129, D130 or D131 is
-A10 acceptance.** A10A status after D131 is
-`FINAL_DESIGN_REVIEW_PENDING`. The final acceptance boxes at the end are
-deliberately left unchecked.
+*(D129 submission -> D130/D131 hardening -> D132 acceptance)*
+
+**A10A is `DONE / ACCEPTED` (D132).** D129 froze the design, D130 and
+D131 closed two external-review rounds, and D132 reconciled the stale
+D129-era wording in this checklist and accepted the final D131 design.
+
+**A10A acceptance is a DESIGN acceptance only. A10 runtime has not
+started, no historical evaluation was run, and no historical performance
+result exists.** A10 overall is **not** complete.
 
 Reference: `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`.
 
@@ -20,142 +25,245 @@ Reference: `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`.
 - [x] A9 accepted semantics unchanged; no new runtime version constant
       created.
 
-## Required external review
+## External review against the FINAL D131 design (reconciled D132)
+
+This section was originally written against D129 and contained several
+statements that the final D131 design superseded. **D132 reconciles it.**
+Every item below describes the final accepted design, and each `[x]` is
+checked only where the final design genuinely supports it. Superseded
+D129-era wording is called out explicitly rather than silently deleted.
 
 ### Evidence-class correctness
-- [ ] `evidence_class = HISTORICAL_SIMULATED` is fixed on every output and
-      cannot be set to `FORWARD_OBSERVED`.
-- [ ] No A10 output can be read as forward-observed, actual trading, or
+- [x] `evidence_class = HISTORICAL_SIMULATED` is a fixed `Literal` on
+      every output and cannot be set to `FORWARD_OBSERVED`.
+- [x] No A10 output can be read as forward-observed, actual trading, or
       realized-account performance.
-- [ ] `HISTORICAL_SIMULATED` and `FORWARD_OBSERVED` are never pooled.
+- [x] `HISTORICAL_SIMULATED` and `FORWARD_OBSERVED` are never pooled.
 
 ### Historical population definition
-- [ ] The opportunity tuple (§5.1) is the right unit of measurement.
-- [ ] Warm-up/eligibility rules exclude correctly and are counted, not
-      silently dropped.
-- [ ] Opportunity identity (§5.4) genuinely prevents duplicate inflation.
-- [ ] Excluding `selected_strategy_family` from identity is correct.
-- [ ] AUTO and manual populations are correctly kept separate (§5.5).
-- [ ] Structurally unresolvable combinations (§5.3) are handled honestly.
+- [x] The opportunity tuple (§5.1) is the right unit of measurement.
+- [x] Warm-up exclusions are counted and auditable, never silently
+      dropped — and, per D131, they sit in the **pre-opportunity tier**
+      (`total_evaluation_slots`) rather than inside
+      `total_candidate_opportunities` (§10.5).
+- [x] Opportunity identity (§5.4) genuinely prevents duplicate inflation.
+- [x] Excluding `selected_strategy_family` from identity is correct — it
+      is an output of routing, not an input.
+- [x] AUTO and manual populations are correctly kept separate (§5.5).
+- [x] **(Superseded D129 wording — "structurally unresolvable
+      combinations are handled honestly".)** D131 establishes that
+      `SCALPING` on `H4`/`D1` is **not** inherently structurally
+      unresolvable; that was an artifact of Phase 7's base-candle scan.
+      Partial-horizon lower-timeframe observation applies (§5.3), and the
+      expected `structurally_unresolvable` count in
+      `historical-evaluation-v0.2` is **0**, the category being retained
+      only as a defensive bucket.
 
 ### Denominator semantics
-- [ ] `TP-vs-SL Win Rate = tp_hits / (tp_hits + sl_hits)` preserved exactly.
-- [ ] `NO_TRADE`, `UNAVAILABLE`, `OPEN`, `EXPIRED`, `AMBIGUOUS`,
-      `INSUFFICIENT_DATA` all excluded from that denominator.
-- [ ] Zero denominator yields `null`/unavailable — never `0%`, `100%`,
+- [x] `TP-vs-SL Win Rate = tp_hits / (tp_hits + sl_hits)` preserved
+      exactly.
+- [x] `NO_TRADE`, `UNAVAILABLE`, `OPEN`, `EXPIRED`, `AMBIGUOUS`,
+      `INSUFFICIENT_DATA` and every outcome-ineligible observation are
+      excluded from that denominator.
+- [x] Zero denominator yields `null`/unavailable — never `0%`, `100%`,
       `NaN`, or a division by zero.
-- [ ] TP1/TP2/TP3 have separate statistics and separate denominators.
-- [ ] The metric is never labeled accuracy/probability/confidence.
+- [x] TP1/TP2/TP3 have separate statistics and separate denominators.
+- [x] The metric is never labeled accuracy, probability, or confidence.
+- [x] `Signal Coverage = outcome_eligible / total_candidate_opportunities`
+      (§10.6); `total_evaluation_slots` is never its denominator.
 
 ### Sample-size semantics
-- [ ] Every rate is structurally paired with its sample size (§14).
-- [ ] A rate cannot be emitted or transported without its `n`.
-- [ ] Coverage counts (§10.3) are sufficient to audit every rate.
-- [ ] Reconciliation requirements are strong enough to catch miscounting.
+- [x] Every rate is structurally paired with its sample size (§14.2).
+- [x] A rate cannot be emitted or transported without its `n`.
+- [x] Population and coverage counts (§10.4) are sufficient to audit every
+      rate.
+- [x] The reconciliation equations (§10.5, equations 1-7) are strong
+      enough to catch miscounting, and are mutually exclusive and
+      exhaustive.
 
 ### Dataset boundaries
-- [ ] The frozen window `2022-01-01Z .. 2025-01-01Z` consumes neither the
+- [x] The frozen window `2022-01-01Z .. 2025-01-01Z` consumes neither the
       2025 protected model performance nor the 2026 external holdout.
-- [ ] Fresh authoritative Binance acquisition; no protected research
+- [x] Fresh authoritative Binance acquisition; no protected research
       dataset or result is consumed.
-- [ ] Gaps are exposed, never filled/interpolated/forward-filled/
-      synthesized, and no provider substitution is permitted.
-- [ ] Dataset hashing and canonical ordering are deterministic.
-- [ ] `M1` volume (§7, §21.1) is acceptable, or a narrower `M1` sub-window
-      must be frozen **before** any run.
+- [x] Gaps are exposed, never filled/interpolated/forward-filled/
+      synthesized, and no provider substitution is permitted; series are
+      partitioned into contiguous validated segments (§6.3).
+- [x] Dataset hashing and canonical ordering are deterministic.
+- [x] **(Superseded D129 wording — "`M1` volume is acceptable, or a
+      narrower `M1` sub-window must be frozen".)** The final accepted
+      decision is the **full uniform 2022-2024 window for all seven
+      timeframes**; `M1` is **not** narrowed. `M1` volume is handled by
+      streaming/chunking/bounded-memory aggregation, an engineering
+      concern with identical semantics (§21 decision A).
 
 ### No-lookahead guarantees
-- [ ] The timeline in §4 is complete and correct.
-- [ ] Prefix invariance is a sufficient mechanical proof of causality.
-- [ ] No future candle can influence features, selection, signal, risk, or
-      eligibility.
-- [ ] Outcome evaluation strictly follows snapshot production.
+- [x] The two-stage timeline in §4 is complete and correct.
+- [x] Prefix invariance on **Stage A** is a sufficient mechanical proof of
+      decision causality.
+- [x] **(Superseded D129 wording — "no future candle can influence
+      features, selection, signal, risk, or eligibility".)** That is
+      wrong without qualification, because the historical reference entry
+      is `k+1.open`. The final accepted requirement is:
+      **(a)** no future candle influences Stage A;
+      **(b)** only `k+1.open` may influence Stage B risk geometry;
+      **(c)** `k+1.high/low/close/volume` and all later candles influence
+      neither Stage A nor Stage B;
+      **(d)** later candles belong only to Stage C outcome evidence.
+- [x] Outcome evaluation strictly follows snapshot production
+      (Stage A -> Stage B -> Stage C).
 
 ### Entry / reference policy
-- [ ] Reusing Phase 7 `NEXT_BAR_OPEN` is semantically correct for A10.
-- [ ] The missing-next-bar and gap paths never substitute a price.
-- [ ] `Decimal` arithmetic is preserved end to end.
-- [ ] The divergence from the live `ReferenceQuote` path (§8) is labeled
-      clearly enough that the simulated entry is never read as a user fill.
+- [x] Reusing the Phase 7 `NEXT_BAR_OPEN` **policy** is semantically
+      correct for A10.
+- [x] The missing-next-bar and gap paths never substitute a price;
+      `REFERENCE_ENTRY_UNAVAILABLE` is recorded instead.
+- [x] `Decimal` arithmetic is preserved end to end.
+- [x] The divergence from the live `ReferenceQuote` path (§8) is labeled
+      clearly enough that the simulated entry is never read as a user
+      fill.
 
 ### Outcome resolution
-- [ ] The six target states and the transition table (§9.2) are complete.
-- [ ] TP1/TP2/TP3 resolve independently against the same stop.
-- [ ] No ambiguity is ever resolved by guess, model, or LLM.
+- [x] The six target states and the transition table (§9.2) are complete.
+- [x] TP1/TP2/TP3 resolve independently against the same stop.
+- [x] No ambiguity is ever resolved by guess, model, or LLM.
+- [x] Bar inclusion is frozen mechanically — `open_time >= entry_time AND
+      close_time <= expires_at` (§5.3.1) — with no ambiguous bracket
+      notation.
+- [x] **Mode A** (complete base candle) requires exact lower-timeframe
+      reconstruction of the base OHLC; **Mode B** (partial horizon) does
+      **not** require reconstruction of an unfinished base candle and
+      instead requires exact interval coverage (§5.3.2). Incomplete
+      authoritative coverage is `INSUFFICIENT_DATA`.
+- [x] Lower-timeframe evidence never recomputes features, strategy,
+      `AUTO`, or risk.
 
-### Reuse vs divergence from Phase 7
-- [ ] Reusing `app.backtest.barriers.resolve_target()` is correct, and no
-      second resolver is introduced.
-- [ ] **Divergence 1** — mapping `AMBIGUOUS_SL_FIRST` to `AMBIGUOUS`
-      instead of `SL_HIT` is the right product semantic, and its effect on
-      the reported win rate versus the research convention is acceptable
-      and clearly disclosed.
-- [ ] **Divergence 2** — the seven-timeframe lower-timeframe preference
-      map (§9.4) is correct, including irreducible `M1` ambiguity.
-- [ ] `backtest-v0.1` is provably unmodified and its `win_rate` field is
+### Phase 7: frozen, with an A10-owned resolver
+- [x] **(Superseded D129 wording — "reusing
+      `app.backtest.barriers.resolve_target()` is correct, and no second
+      resolver is introduced".)** That is not achievable: Phase 7
+      resolves interval seconds from the frozen **v1 three-timeframe**
+      `TIMEFRAME_SECONDS`, and `services/engine/app/backtest` is an
+      explicitly frozen legacy production path in
+      `_FROZEN_LEGACY_PRODUCTION_PATHS`. The final accepted position is:
+      - **Phase 7 remains frozen and byte-identical**; `resolve_target()`
+        is not modified and no guard baseline is altered;
+      - **A10 owns the `historical-outcome-policy-v0.2` resolver** in
+        `historical_evaluation/outcomes.py`, using
+        `TIMEFRAME_SECONDS_V2`;
+      - **Phase 7 parity is mandatory** on the nine shared non-divergent
+        cases over `M15`/`H1`/`H4` (§9.3.1);
+      - **only the three accepted divergence classes** are permitted.
+- [x] **Divergence 1** — first-class `AMBIGUOUS` instead of Phase 7's
+      `AMBIGUOUS_SL_FIRST`/`LOSS` collapse is the right product semantic;
+      its effect on the reported win rate versus the research convention
+      is acceptable and clearly disclosed (§9.4).
+- [x] **Divergence 2** — expanded `M1`/`M5`/`M30`/`D1` support, with the
+      finest-first lower-timeframe map (§9.4) and irreducible `M1`
+      ambiguity resolving honestly to `AMBIGUOUS`.
+- [x] **Divergence 3** — partial-horizon resolution (§5.3).
+- [x] No other semantic divergence is permitted, and an implementation
+      that cannot prove parity fails review.
+- [x] `backtest-v0.1` is provably unmodified and its `win_rate` field is
       not reinterpreted.
-- [ ] A separate `historical-outcome-policy-v0.2` is justified rather than
-      reusing `backtest-v0.1`.
+- [x] A separate `historical-outcome-policy-v0.2` is justified rather than
+      reusing or extending `backtest-v0.1`.
+
+### Risk semantics (D131)
+- [x] `REFERENCE_ENTRY_UNAVAILABLE` is used when `NEXT_BAR_OPEN` does not
+      exist.
+- [x] `RISK_REJECTED` covers a directional strategy decision whose
+      accepted `risk-v0.3` evaluation returns a legitimate non-actionable
+      result (e.g. `ATR_TOO_SMALL`, `STOP_TOO_WIDE`), preserving the exact
+      accepted risk reason. It means analysis available, strategy
+      directional, risk **evaluated successfully**, outcome ineligible —
+      **not** risk provider/runtime unavailable.
+- [x] Strategy-level `NO_TRADE` remains distinct from `RISK_REJECTED`.
+- [x] Manual NEWS unsupported remains distinct from both.
+- [x] `RISK_SCENARIO_UNAVAILABLE` is not used as a routine bucket.
 
 ### AUTO replay semantics
-- [ ] The accepted priority order and select-once/evaluate-once semantics
+- [x] The accepted priority order and select-once/evaluate-once semantics
       are preserved.
-- [ ] A selected family's `NO_TRADE` never falls through.
-- [ ] `router_version`, `selection_reason`, `news_status`,
+- [x] A selected family's `NO_TRADE` never falls through.
+- [x] `router_version`, `selection_reason`, `news_status`,
       `news_degradation_reason`, requested and selected families are all
       recorded.
-- [ ] AUTO is never collapsed into an opaque bucket hiding what executed.
-- [ ] No LLM participates in historical routing.
+- [x] AUTO is never collapsed into an opaque bucket hiding what executed.
+- [x] No LLM participates in historical routing.
 
 ### NEWS historical availability
-- [ ] The `UNSUPPORTED` disposition (§17) and its four reasons are sound.
-- [ ] Manual NEWS historical metrics are absent, not fabricated and not
-      emitted as a misleading zero.
-- [ ] The `AUTO_NEWS_UNAVAILABLE` labeled population is the right
+- [x] The `UNSUPPORTED` disposition (§17) and its four reasons are sound.
+- [x] Manual NEWS historical metrics are absent — not fabricated and not
+      emitted as a misleading zero — while the opportunities stay visible
+      in coverage (§17.2).
+- [x] The `AUTO_NEWS_UNAVAILABLE` labeled population is the right
       fallback, and that label travels with the numbers.
-- [ ] Such AUTO results can never be read as a full-NEWS historical replay.
-- [ ] The upgrade path is a genuinely separate future review.
+- [x] Such AUTO results can never be read as a full-NEWS historical
+      replay.
+- [x] The upgrade path is a genuinely separate future review.
 
 ### Version provenance
-- [ ] The frozen identities in §3 are correct and sufficient.
-- [ ] `historical-evaluation-v0.2` is properly distinct from
+- [x] The frozen identities in §3 are correct and sufficient.
+- [x] `historical-evaluation-v0.2` is properly distinct from
       `backtest-v0.1`.
-- [ ] Every observation carries feature/strategy/risk/router/outcome/
+- [x] Every observation carries feature/strategy/risk/router/outcome/
       dataset provenance.
 
-### Breakdown dimensions
-- [ ] The dimensions in §15 are sufficient for honest presentation.
-- [ ] Both requested and selected strategy identity survive aggregation.
-- [ ] No global "VSignal accuracy" number is produced at any level.
-- [ ] Breakdown sums reconcile to totals.
+### Breakdown dimensions and temporal identity
+- [x] The dimensions in §15 are sufficient for honest presentation.
+- [x] Date/time window is a required breakdown dimension, satisfied by
+      the retained `HistoricalObservation` stream (§14.1) so arbitrary
+      UTC sub-windows aggregate later without rerunning or changing any
+      decision.
+- [x] Both requested and selected strategy identity survive aggregation.
+- [x] No global "VSignal accuracy" number is produced at any level.
+- [x] Breakdown sums reconcile to totals.
 
 ### Determinism
-- [ ] The eight requirements in §12 are sufficient for byte-identical
+- [x] The requirements in §12 are sufficient for byte-identical
       reproducibility.
-- [ ] `evaluation_identity` excludes wall-clock input.
-- [ ] Provider response ordering can never become authoritative.
+- [x] The reproducibility assertion applies to `ReportCore`; the optional
+      envelope's `generated_at` influences no identity, metric, or hash
+      (§14.3).
+- [x] `evaluation_identity` excludes wall-clock input.
+- [x] Provider response ordering can never become authoritative.
 
 ### Protected-research isolation
-- [ ] R2C / Phase 12B / 2025 / 2026 remain untouched by this design.
-- [ ] A10 cannot consume a protected dataset or result.
-- [ ] The structural import guard (§20 test 27) is sufficient.
-- [ ] Unlocking A10 is correctly **not** treated as authorization to
+- [x] R2C / Phase 12B / 2025 / 2026 remain untouched by this design.
+- [x] A10 cannot consume a protected dataset or result.
+- [x] The structural import guard (§20 test 27) is sufficient, and the
+      historical research guards stay green with no baseline SHA moved
+      (§20 test 32).
+- [x] Unlocking A10 is correctly **not** treated as authorization to
       resume predictive-model research.
 
 ### Non-profitability claims
-- [ ] No profitability, expected-return, validated-edge, or realized-P&L
+- [x] No profitability, expected-return, validated-edge, or realized-P&L
       claim is made or implied.
-- [ ] Any retained simulated R/economic statistic is explicitly labeled
+- [x] Any retained simulated R/economic statistic is explicitly labeled
       simulated and secondary, with no optimization against it.
-- [ ] `SYSTEMATIC_QUANT` is not renamed an AI/ML/validated-edge strategy.
-- [ ] Signal Strength is not presented as a probability; bins, if used,
-      are predeclared and never re-tuned after seeing results.
+- [x] `SYSTEMATIC_QUANT` is not renamed an AI/ML/validated-edge strategy.
+- [x] **(Superseded D129 wording — "bins, if used, are predeclared".)**
+      Signal Strength is not presented as a probability, and
+      signal-strength bins are **OUT OF SCOPE** for
+      `historical-evaluation-v0.2` — there is no "if used" ambiguity
+      (§18). A later separately-reviewed version may add predeclared bins
+      before seeing that version's results.
 
 ### Scope discipline
-- [ ] No `FORWARD_OBSERVED` work is designed here (A11).
-- [ ] No Performance UI is designed here (A12).
-- [ ] The package boundary (§13) reuses accepted primitives by import and
-      forks nothing.
+- [x] No `FORWARD_OBSERVED` work is designed here (A11).
+- [x] No Performance UI is designed here (A12).
+- [x] **(Superseded D129 wording — the package "forks nothing".)** The
+      final accepted boundary (§13) is:
+      - features, strategy formulas, the `AUTO` router and risk formulas
+        are **reused by import**, never forked;
+      - **Phase 7 is not modified**;
+      - A10 owns **only** the separately-versioned historical
+        outcome-policy logic required by the three accepted divergences;
+      - **no private Phase 7 implementation function** (`_scan`,
+        `_covering_slice`, `_resolve_ambiguous`) is imported, copied, or
+        depended on, and `TIMEFRAME_SECONDS` is never monkey-patched.
 
 ## D130 external-review hardening — findings closed
 
@@ -316,36 +424,113 @@ closed below. D131 is documentation only.
       coverage requiring `first.open_time == entry_time` and
       `last.close_time == expires_at`.
 
-## Required external review — D131 additions
+## Required external review — D131 additions (confirmed D132)
 
-- [ ] Confirm A10 owning its resolver is the right resolution, and that
-      the §9.3.1 parity contract is strong enough to prevent silent
-      semantic drift from `backtest-v0.1`.
-- [ ] Confirm Phase 7 and its tests remain byte-identical and every
-      historical research guard stays green, with no baseline SHA moved.
-- [ ] Confirm Mode A / Mode B evidence validation is correct and complete.
-- [ ] Confirm reconciliation equations (1)-(7) in §10.5 are mutually
-      possible, exhaustive, and mutually exclusive.
-- [ ] Confirm `RISK_REJECTED` semantics, and that removing
-      `RISK_SCENARIO_UNAVAILABLE` leaves no unrepresentable failure mode.
-- [ ] Confirm `Signal Coverage = outcome_eligible /
-      total_candidate_opportunities` matches the accepted A7 concept.
+- [x] A10 owning its resolver is the right resolution, and the §9.3.1
+      parity contract is strong enough to prevent silent semantic drift
+      from `backtest-v0.1`.
+- [x] Phase 7 and its tests remain byte-identical and every historical
+      research guard stays green, with no baseline SHA moved — proven
+      mechanically in D131 and re-proven in D132.
+- [x] Mode A / Mode B evidence validation is correct and complete.
+- [x] Reconciliation equations (1)-(7) in §10.5 are mutually possible,
+      exhaustive, and mutually exclusive.
+- [x] `RISK_REJECTED` semantics are correct, and removing
+      `RISK_SCENARIO_UNAVAILABLE` leaves no unrepresentable failure mode
+      (it may return only if a genuinely distinct deterministic failure
+      mode is later identified and justified).
+- [x] `Signal Coverage = outcome_eligible / total_candidate_opportunities`
+      matches the accepted A7 concept — "the proportion of decision
+      opportunities that actually produced an actionable,
+      outcome-eligible signal".
 
-## Final acceptance gate — still OPEN after D131
+## D132 — final review verdict and acceptance
 
-D130 and D131 closed the findings from two external review rounds, but
-A10A is **not** accepted by either hardening pass.
+Final design source review of D131:
 
-- [ ] *(external review)* Independent re-read of the hardened design
+```
+Architecture / semantics : PASS
+P0 = 0
+P1 = 0
+P2 = 0
+```
+
+The one D131-era P2 was documentation consistency only — this
+checklist's original "Required external review" section still carried
+D129-era statements contradicting the final design. That is reconciled
+above (six superseded statements are called out explicitly). **No runtime
+design change was requested or made.**
+
+### Accepted final A10A protocol
+
+- [x] **Evidence-class contract accepted** — `HISTORICAL_SIMULATED` only,
+      never `FORWARD_OBSERVED`.
+- [x] **Causal model accepted** — three stages: Stage A
+      `HistoricalDecisionSnapshot` (candles `<= k` only, prefix
+      invariance), Stage B `HistoricalOutcomeSetup` (`k+1.open` only,
+      `risk-v0.3` evaluated here), Stage C outcome evidence.
+- [x] **Dataset protocol accepted** — `historical-dataset-v0.1`, uniform
+      `2022-01-01T00:00:00Z` inclusive to `2025-01-01T00:00:00Z`
+      exclusive across all seven timeframes.
+- [x] **`NEXT_BAR_OPEN` divergence accepted** — the simulated reference
+      entry is not a user fill, and the divergence from the live
+      `ReferenceQuote` path is labeled.
+- [x] **A10-owned outcome resolver accepted** —
+      `historical_evaluation/outcomes.py`, `TIMEFRAME_SECONDS_V2`, no
+      private Phase 7 imports, no monkey-patching, Phase 7 unmodified.
+- [x] **Phase 7 parity contract accepted** — exact parity on the nine
+      shared non-divergent cases over `M15`/`H1`/`H4`; exactly three
+      divergence classes (first-class `AMBIGUOUS`, expanded
+      `M1`/`M5`/`M30`/`D1`, partial-horizon) and no others.
+- [x] **First-class `AMBIGUOUS` accepted** — excluded from the `TP-vs-SL`
+      denominator rather than coerced into a loss.
+- [x] **Partial-horizon policy accepted** — Mode A / Mode B evidence
+      validation, mechanical bar inclusion, incomplete coverage =>
+      `INSUFFICIENT_DATA`, expected `structurally_unresolvable` = 0.
+- [x] **Population equations accepted** — §10.5 equations 1-7, mutually
+      exclusive and exhaustive; warm-up exclusions auditable but not
+      decision opportunities.
+- [x] **Risk rejection semantics accepted** —
+      `REFERENCE_ENTRY_UNAVAILABLE` vs `RISK_REJECTED` (risk evaluated
+      successfully, outcome ineligible) vs strategy `NO_TRADE` vs manual
+      NEWS, all distinct.
+- [x] **`TP-vs-SL` denominator accepted** —
+      `tp_hits / (tp_hits + sl_hits)` per target level, with the full
+      exclusion set and `null` on a zero denominator.
+- [x] **Signal Coverage denominator accepted** — `outcome_eligible /
+      total_candidate_opportunities`, never `total_evaluation_slots`.
+- [x] **Sample-size semantics accepted** — every rate structurally paired
+      with its `n`.
+- [x] **Temporal breakdown / observation stream accepted** — date/time
+      window as a required dimension over the retained
+      `HistoricalObservation` records.
+- [x] **NEWS historical `UNSUPPORTED` disposition accepted** — manual
+      NEWS metrics absent, not fabricated.
+- [x] **`AUTO_NEWS_UNAVAILABLE` accepted** — explicitly labeled, never
+      equivalent to a full-NEWS replay.
+- [x] **Deterministic `ReportCore` accepted** — identity and hashes over
+      CORE only; `generated_at` non-authoritative.
+- [x] **Protected research isolation accepted** — R2C / Phase 12B / 2025
+      / 2026 untouched; unlocking A10 is not authorization to resume
+      predictive-model research.
+- [x] **Claim boundaries accepted** — no profitability or validated-edge
+      claim, `SYSTEMATIC_QUANT` not renamed, Signal Strength not a
+      probability, signal-strength bins out of scope for v0.2, no global
+      "VSignal accuracy" number.
+
+### Final acceptance gate — CLOSED (D132)
+
+- [x] *(external review)* Independent read of the final D131 design
       against the accepted A7 metric contract and the accepted A8/A9
       runtime.
-- [ ] *(external review)* Confirm the two-stage causal model (§4) is
-      sufficient and that prefix invariance on Stage A alone is the right
-      guarantee.
-- [ ] *(external review)* Confirm the reconciliation equations (§10.5)
-      are mutually possible and complete.
-- [ ] *(external review)* Confirm F-1's resolution (A10-owned resolver)
-      and the Phase 7 parity contract.
-- [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
-- [ ] *(external review)* A10A may then be marked `DONE / ACCEPTED`, and
-      only then may A10B implementation be unlocked.
+- [x] *(external review)* Two-stage causal model confirmed sufficient,
+      with prefix invariance on Stage A the correct guarantee.
+- [x] *(external review)* Reconciliation equations confirmed mutually
+      possible and complete.
+- [x] *(external review)* F-1 resolved — A10 owns its resolver; Phase 7
+      stays frozen and byte-identical.
+- [x] *(external review)* Final determination: **PASS**, P0=0/P1=0/P2=0.
+- [x] **A10A — Historical Signal Evaluation v2 design = `DONE /
+      ACCEPTED`.**
+- [x] **A10B implementation is `UNLOCKED / NEXT`** — and is **not**
+      started. A10 overall remains `ACTIVE`, not complete.
