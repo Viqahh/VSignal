@@ -1,9 +1,9 @@
 # A10A — Historical Signal Evaluation v2 Design Review Checklist (D129)
 
-Design submission for external review. **Neither D129 nor D130 is A10
-acceptance.** A10A status after D130 is `EXTERNAL_REVIEW_HARDENED /
-REVIEW_PENDING`. The final acceptance boxes at the end are deliberately
-left unchecked.
+Design submission for external review. **None of D129, D130 or D131 is
+A10 acceptance.** A10A status after D131 is
+`FINAL_DESIGN_REVIEW_PENDING`. The final acceptance boxes at the end are
+deliberately left unchecked.
 
 Reference: `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`.
 
@@ -256,26 +256,85 @@ test, migration, dataset, provider, or deployment change.
 - [x] **E — signal-strength bins.** Out of scope for v0.2; bins removed.
 - [x] **F — historical NEWS.** `UNSUPPORTED` accepted.
 
-## New open item from D130 hardening
+## D131 final hardening — findings closed
 
-- [ ] **F-1 — Phase 7 v1 timeframe-seconds lookup (§9.6, §21.7).**
-      Discovered while hardening: `app/backtest/barriers.py` resolves
-      `base_seconds` from the frozen **v1 three-timeframe**
-      `TIMEFRAME_SECONDS` (`M15`/`H1`/`H4`), so `resolve_target()` raises
-      `KeyError` for `M1`/`M5`/`M30`/`D1` as soon as ambiguity escalation
-      triggers — meaning "reuse `resolve_target()` unchanged across seven
-      timeframes" is not achievable as-is. The design recommends
-      **injecting an optional `timeframe_seconds` mapping defaulting to
-      the current v1 map** (backwards compatible, every existing caller
-      byte-identical), but this touches an accepted frozen module and
-      therefore needs explicit external review plus a Phase 7 regression
-      proof before A10B. Reviewer decision required. No code changed in
-      D130.
+Final external review returned **P0 = 0 / P1 = 4 / P2 = 1**. All five are
+closed below. D131 is documentation only.
 
-## Final acceptance gate — still OPEN after D130
+- [x] **P1-1 closed — F-1 resolved without touching Phase 7.** D130's
+      proposal to inject a `timeframe_seconds` mapping into
+      `resolve_target()` is **rejected**: `services/engine/app/backtest`
+      is an explicitly frozen legacy production path listed in
+      `_FROZEN_LEGACY_PRODUCTION_PATHS`, asserted by six research guard
+      modules and pinned by
+      `services/engine/tests/test_historical_guard_scope.py`. Changing it
+      would break those guards or force a baseline-SHA move. Instead,
+      `historical-outcome-policy-v0.2` **owns its own seven-timeframe
+      resolver** in `historical_evaluation/outcomes.py`, using the
+      accepted `TIMEFRAME_SECONDS_V2`, importing no Phase 7 private
+      functions, never monkey-patching `TIMEFRAME_SECONDS`, and never
+      mutating Phase 7. A mechanical **parity contract** (§9.3.1) requires
+      exact agreement with `resolve_target()` on nine shared cases over
+      `M15`/`H1`/`H4`, with exactly three permitted divergences
+      (`AMBIGUOUS`, expanded timeframes, partial horizon) and no others.
+- [x] **P1-2 closed — two evidence-validation modes.** D130 wrongly
+      required partial-horizon evidence to reconstruct a base candle that
+      does not exist yet. §5.3.2 now separates **Mode A**
+      (full-base-candle ambiguity escalation — retains Phase 7's exact
+      OHLC-reconstruction rule) from **Mode B** (partial horizon —
+      requires exact interval coverage: first open == `entry_time`, last
+      close == `expires_at`, canonical spacing, no gaps, no overlap, same
+      symbol/provider, exact expected count; finest timeframe that
+      represents the interval exactly, preferring `M1`). Any shortfall is
+      `INSUFFICIENT_DATA`.
+- [x] **P1-3 closed — population denominators fixed.** Warm-up exclusions
+      are no longer both "not opportunities" and summed into
+      `total_candidate_opportunities`. §10.5 freezes a **pre-opportunity
+      tier** (`total_evaluation_slots = warmup_excluded +
+      warmup_excluded_gap + total_candidate_opportunities`, an optional
+      diagnostic) separate from the decision-opportunity tier
+      (`total_candidate_opportunities = analysis_unavailable +
+      analysis_available`). Warm-up exclusions stay auditable and
+      reported but never enter the Signal Coverage or `TP-vs-SL`
+      denominators.
+- [x] **P1-4 closed — risk rejection is not risk unavailable.** §10.3.1
+      freezes Stage-B classification: no `NEXT_BAR_OPEN` =>
+      `REFERENCE_ENTRY_UNAVAILABLE`; a directional `risk-v0.3` plan with
+      all required fields => `outcome_eligible`; a legitimate
+      non-actionable plan (risk direction `NO_TRADE` and/or an accepted
+      reason such as `ATR_TOO_SMALL` / `STOP_TOO_WIDE`) =>
+      **`RISK_REJECTED`**, preserving the exact accepted reason code —
+      analysis available, strategy directional, risk **evaluated
+      successfully**, outcome ineligible. Strategy `NO_TRADE` stays
+      `strategy_no_trade` and is never misclassified as `RISK_REJECTED`;
+      manual NEWS stays `HISTORICAL_NEWS_UNSUPPORTED`.
+      `RISK_SCENARIO_UNAVAILABLE` is removed as a routine bucket.
+- [x] **P2-1 closed — mechanical bar inclusion.** Ambiguous
+      "half-open `[entry_time, expires_at]`" wording removed. §5.3.1
+      freezes inclusion as `candle.open_time >= entry_time AND
+      candle.close_time <= expires_at`, with exact partial-horizon
+      coverage requiring `first.open_time == entry_time` and
+      `last.close_time == expires_at`.
 
-D130 closed the P1/P2 findings from the first external review, but A10A
-is **not** accepted by that hardening pass.
+## Required external review — D131 additions
+
+- [ ] Confirm A10 owning its resolver is the right resolution, and that
+      the §9.3.1 parity contract is strong enough to prevent silent
+      semantic drift from `backtest-v0.1`.
+- [ ] Confirm Phase 7 and its tests remain byte-identical and every
+      historical research guard stays green, with no baseline SHA moved.
+- [ ] Confirm Mode A / Mode B evidence validation is correct and complete.
+- [ ] Confirm reconciliation equations (1)-(7) in §10.5 are mutually
+      possible, exhaustive, and mutually exclusive.
+- [ ] Confirm `RISK_REJECTED` semantics, and that removing
+      `RISK_SCENARIO_UNAVAILABLE` leaves no unrepresentable failure mode.
+- [ ] Confirm `Signal Coverage = outcome_eligible /
+      total_candidate_opportunities` matches the accepted A7 concept.
+
+## Final acceptance gate — still OPEN after D131
+
+D130 and D131 closed the findings from two external review rounds, but
+A10A is **not** accepted by either hardening pass.
 
 - [ ] *(external review)* Independent re-read of the hardened design
       against the accepted A7 metric contract and the accepted A8/A9
@@ -285,7 +344,8 @@ is **not** accepted by that hardening pass.
       guarantee.
 - [ ] *(external review)* Confirm the reconciliation equations (§10.5)
       are mutually possible and complete.
-- [ ] *(external review)* Resolve F-1 (Phase 7 timeframe-seconds lookup).
+- [ ] *(external review)* Confirm F-1's resolution (A10-owned resolver)
+      and the Phase 7 parity contract.
 - [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
 - [ ] *(external review)* A10A may then be marked `DONE / ACCEPTED`, and
       only then may A10B implementation be unlocked.

@@ -10166,3 +10166,179 @@ the committed implementation head.
   `LOCKED / FUTURE`.** The D128 production supervisor demo remains
   deployed and operationally accepted.
 - **Date:** 2026-09-22
+
+## D131 — A10A final design hardening (historical outcome resolver + population semantics)
+
+- **Decision:** close the final external design-review findings against
+  A10A. **Documentation/design only** — no A10 runtime, no dataset, no
+  historical evaluation, no provider call, and **no change to Phase 7**.
+  **A10A is NOT accepted by this task**; it moves to
+  `FINAL_DESIGN_REVIEW_PENDING`.
+- **Starting state:** clean working tree, HEAD exactly
+  `7a75a3b8881bb1f75ab54ee818eead58b033863a`; CI run `35693340901`
+  verified `completed`/`success` on both `engine` and `web` for that
+  exact SHA.
+- **Review verdict acted on:** D130 closed all seven D129 findings; final
+  review returned **P0 = 0 / P1 = 4 / P2 = 1**, all five closed here.
+- **P1-1 closed — F-1 resolved WITHOUT touching Phase 7; D130's
+  recommendation is rejected.** D130 preferred injecting an optional
+  `timeframe_seconds` mapping into
+  `app.backtest.barriers.resolve_target()`. That was **wrong**:
+  `services/engine/app/backtest` is an explicitly frozen legacy
+  production path listed in `_FROZEN_LEGACY_PRODUCTION_PATHS`, asserted
+  identically by six research guard modules
+  (`research/ml_model/verify.py`, `research/r2_model/verify.py`,
+  `research/ml_economic_target/verify.py`,
+  `research/r2_dataset/leakage.py`, and the `baseline_diagnosis` /
+  `ml_dataset` no-production-change guards) and pinned by
+  `services/engine/tests/test_historical_guard_scope.py`. Changing it
+  would break those guards or force a baseline-SHA move. **Frozen
+  resolution:** `historical-outcome-policy-v0.2` owns its **own
+  seven-timeframe historical resolver** in
+  `historical_evaluation/outcomes.py`, using the accepted
+  `app.trading_modes` `TIMEFRAME_SECONDS_V2`, preserving accepted
+  open-first barrier semantics, importing **no** Phase 7 private
+  functions (`_scan`, `_covering_slice`, `_resolve_ambiguous`), never
+  monkey-patching `TIMEFRAME_SECONDS`, and never mutating Phase 7. No
+  change to `services/engine/app/backtest/` or
+  `services/engine/tests/backtest/`; no guard or baseline SHA altered;
+  Phase 7 stays byte-identical.
+- **Phase 7 parity contract frozen (§9.3.1).** Because A10 owns the
+  resolver, the future implementation must prove exact differential
+  parity with `resolve_target()` over `M15`/`H1`/`H4` for nine shared
+  cases — BUY target intrabar, SELL target intrabar, stop intrabar,
+  target gap, stop gap, expiration, insufficient data, lower-timeframe
+  target resolution, lower-timeframe stop resolution. Exactly **three**
+  intentional divergences are permitted and each must be test-isolated:
+  (1) unresolved ambiguity — Phase 7 `AMBIGUOUS_SL_FIRST`/`LOSS` vs A10
+  `AMBIGUOUS`; (2) expanded timeframes `M1`/`M5`/`M30`/`D1`; (3)
+  partial-horizon observation. **No other semantic divergence is
+  permitted**, and an implementation that cannot prove parity fails
+  review.
+- **P1-2 closed — two distinct evidence-validation modes (§5.3.2).** D130
+  wrongly required partial-horizon evidence to satisfy Phase 7's OHLC
+  reconstruction rule, which is invalid when expiry precedes the base
+  candle's close — there is no complete base candle to reconstruct.
+  **Mode A (full-base-candle ambiguity escalation)** keeps the accepted
+  reconstruction requirement exactly (exact temporal coverage and
+  expected count, first open/last close match, `max high`/`min low`
+  match). **Mode B (partial-horizon observation)** requires instead exact
+  interval coverage: `first.open_time == entry_time`,
+  `last.close_time == expires_at`, canonical interval spacing, no gaps,
+  no overlap, same symbol/provider, and an observed count equal to
+  `(expires_at - entry_time) / lower_timeframe_seconds`, using the finest
+  accepted timeframe that represents the interval exactly, preferring
+  `M1`. Any shortfall is `INSUFFICIENT_DATA`. Lower candles remain
+  outcome evidence only and never affect features, strategy, `AUTO`, or
+  risk geometry.
+- **P1-3 closed — population denominators fixed (§10.5).** D130
+  contradicted itself by declaring warm-up exclusions "not
+  opportunities" while summing them into
+  `total_candidate_opportunities`. Two tiers are now frozen: an
+  **optional diagnostic pre-opportunity tier**,
+  `total_evaluation_slots = warmup_excluded + warmup_excluded_gap +
+  total_candidate_opportunities`; and the **decision-opportunity tier**,
+  `total_candidate_opportunities = analysis_unavailable +
+  analysis_available`. Warm-up exclusions remain auditable and reported
+  but are **not** decision opportunities and never enter the Signal
+  Coverage or `TP-vs-SL` denominators.
+- **P1-4 closed — risk rejection is not risk unavailable (§10.3.1).**
+  D130 conflated a `risk-v0.3` evaluation that legitimately rejects a
+  setup with risk being unavailable. Frozen Stage-B classification for an
+  analysis-available directional decision: (1) no `NEXT_BAR_OPEN` =>
+  `REFERENCE_ENTRY_UNAVAILABLE`; (2) a directional risk decision carrying
+  every required authoritative field (`entry`, `stop`, `TP1`, `TP2`,
+  `TP3`, `expires_at`) => `outcome_eligible = true`; (3) a legitimate
+  non-actionable plan — final risk direction `NO_TRADE` and/or an
+  accepted reason such as `ATR_TOO_SMALL` / `STOP_TOO_WIDE` =>
+  **`RISK_REJECTED`**, preserving the exact accepted risk reason code;
+  this is analysis available, strategy directional, risk **evaluated
+  successfully**, outcome ineligible — **not** "risk unavailable". (4)
+  manual `NEWS` / true analysis-unavailable remains separate, and
+  strategy-level `NO_TRADE` stays `strategy_no_trade` and is never
+  misclassified as `RISK_REJECTED`. **`RISK_SCENARIO_UNAVAILABLE` is
+  removed as a routine bucket** and may return only if a genuinely
+  distinct deterministic failure mode is identified and justified.
+- **Frozen population reconciliation (§10.5), mutually exclusive
+  partitions, all exact:** `total_evaluation_slots = warmup_excluded +
+  warmup_excluded_gap + total_candidate_opportunities`;
+  `total_candidate_opportunities = analysis_unavailable +
+  analysis_available`; `analysis_available = strategy_no_trade +
+  strategy_directional`; `strategy_directional =
+  reference_entry_unavailable + risk_rejected + outcome_eligible`;
+  `outcome_ineligible = analysis_unavailable + strategy_no_trade +
+  reference_entry_unavailable + risk_rejected`; the closing identity
+  `total_candidate_opportunities = outcome_eligible +
+  outcome_ineligible`; and, per target level independently,
+  `tp_hit + sl_hit + expired + ambiguous + insufficient_data + open =
+  outcome_eligible`. Outcome-ineligible observations carry **no** target
+  state.
+- **Signal Coverage frozen (§10.6):** `Signal Coverage = outcome_eligible
+  / total_candidate_opportunities` — the accepted A7 concept expressed in
+  A10's exact names. Zero denominator returns `null`, and the metric is
+  always reported with its explicit numerator, denominator and count
+  context. **`total_evaluation_slots` must never be the denominator.**
+- **P2-1 closed — mechanical bar inclusion (§5.3.1).** Ambiguous
+  "half-open `[entry_time, expires_at]`" wording is removed. A
+  lower-timeframe candle is included as outcome evidence **iff**
+  `candle.open_time >= entry_time AND candle.close_time <= expires_at`;
+  exact partial-horizon coverage additionally requires
+  `first.open_time == entry_time` and `last.close_time == expires_at`.
+  Evidence inside the final included candle up to its close at
+  `expires_at` is part of the frozen horizon.
+- **Lower-timeframe map unchanged but re-homed:** the finest-first map
+  (`D1 -> (M1, M5, M15, M30, H1, H4)` through `M1 -> ()`) belongs to
+  `historical-outcome-policy-v0.2`, **not** Phase 7, whose own frozen map
+  is untouched.
+- **Package boundary updated (§13):** `outcomes.py` owns
+  `historical-outcome-policy-v0.2`. A10 reuses stable **public**
+  primitives by import (`Candle`, `TIMEFRAME_SECONDS_V2`, canonical
+  `Decimal` serialization, accepted strategy/risk public contracts) and
+  still forks no feature, strategy, router, or risk formula. Barrier
+  resolution is now the **one explicitly justified exception** to the
+  no-fork rule — forced by the frozen-path guard, and bounded by the
+  §9.3.1 parity contract.
+- **All D130 decisions preserved:** two-stage
+  `HistoricalDecisionSnapshot`/`HistoricalOutcomeSetup` causality;
+  `HISTORICAL_SIMULATED` only; the uniform
+  `2022-01-01Z -> 2025-01-01Z` window with the full `M1` window and
+  streaming/chunking as an engineering concern; first-class `AMBIGUOUS`;
+  manual NEWS `HISTORICAL_NEWS_UNSUPPORTED`; `AUTO_NEWS_UNAVAILABLE`
+  degradation; signal-strength bins out of scope; date/time observation
+  identity; deterministic `ReportCore` with an optional
+  non-authoritative envelope; gaps partitioned into contiguous validated
+  segments; no global "VSignal accuracy" number; every rate paired with
+  its sample size; protected-research isolation.
+- **Test matrix extended** (design only, none implemented): seven-timeframe
+  resolver support with no `KeyError` for `M1`/`M5`/`M30`/`D1`; Phase 7
+  byte-identical; historical research guards green; A10-vs-Phase 7 parity
+  on shared non-divergent cases; explicit `AMBIGUOUS` divergence; no
+  private Phase 7 imports; partial-horizon exact `M1` coverage;
+  incomplete coverage => `INSUFFICIENT_DATA`; partial horizon requires no
+  unfinished-base reconstruction while Mode A still does; warm-up
+  excluded from candidate opportunities; both reconciliation tiers;
+  `STOP_TOO_WIDE` and `ATR_TOO_SMALL` => `RISK_REJECTED`; strategy
+  `NO_TRADE` != `RISK_REJECTED`; manual NEWS != risk rejection;
+  ineligible => targets absent; target-state sum == `outcome_eligible`;
+  Signal Coverage denominator.
+- **Validation:** `git diff --check` clean; the diff contains
+  documentation, status, prompt and review files only. **Zero changes**
+  under `services/engine/app/`, `services/engine/tests/`,
+  `services/engine/alembic/`, `services/engine/research/`, and
+  `apps/web/` — and `git diff 7a75a3b8881bb1f75ab54ee818eead58b033863a --
+  services/engine/app/backtest` is **empty**, proving Phase 7 remains
+  byte-identical. No migration, API, UI, dataset, or historical result.
+  The runtime suite was not rerun because runtime did not change.
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No research result
+  artifact was read; the guard source was inspected only to verify which
+  production paths are frozen.
+- **Network:** Alpha Vantage = 0, Binance live = 0, Gemini = 0,
+  Vercel = 0. No secret inspected.
+- **Status:** **A9 = `DONE / ACCEPTED`** (unchanged). **A10 = `ACTIVE /
+  DESIGN`; A10A = `FINAL_DESIGN_REVIEW_PENDING`** — not accepted.
+  **A10 runtime = NOT STARTED.** **A11-A14 = `LOCKED / FUTURE`.** The
+  D128 production supervisor demo remains deployed and operationally
+  accepted.
+- **Date:** 2026-09-22

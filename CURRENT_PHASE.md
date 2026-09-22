@@ -93,8 +93,7 @@ determinism, and contract correctness only, **not** autonomous-trading
 validation, **not** profitability, **not** a global "VSignal accuracy"
 claim. **A10 (Historical Signal Evaluation v2) is ACTIVE / DESIGN** —
 its design slice **A10A was submitted D129 and external-review hardened
-D130 — `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`, still NOT
-accepted** — and **A10 runtime is NOT STARTED**. D129 froze the historical-evaluation
+D130 and D131 — `FINAL_DESIGN_REVIEW_PENDING`, still NOT accepted** — and **A10 runtime is NOT STARTED**. D129 froze the historical-evaluation
 protocol before any historical result exists: the
 `historical-evaluation-v0.2`/`historical-dataset-v0.1`/
 `historical-outcome-policy-v0.2` identities, the causal no-lookahead
@@ -111,8 +110,13 @@ breakdown over a retained observation stream, a lower-timeframe
 partial-horizon rule replacing the incorrect "structurally unresolvable"
 claim for `SCALPING` on `H4`/`D1`, a finest-first lower-timeframe map,
 frozen manual-NEWS population semantics, and a deterministic
-`ReportCore` split from a non-authoritative envelope — with one new
-integration finding (F-1) left open for reviewer decision.
+`ReportCore` split from a non-authoritative envelope — **D131** closed the final findings: Phase 7 stays
+byte-identical (`app/backtest` is a guard-frozen legacy path) and A10
+owns its own seven-timeframe resolver under a parity contract;
+partial-horizon evidence validation is separated from full-base-candle
+escalation; the population denominators are split into a pre-opportunity
+tier and a decision-opportunity tier; and an evaluated `RISK_REJECTED` is
+distinguished from risk-unavailable. No open design items remain.
 Documentation only, zero runtime/dataset/provider change.
 Unlocking A10 does not authorize opening any protected research
 artifact. See `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` and
