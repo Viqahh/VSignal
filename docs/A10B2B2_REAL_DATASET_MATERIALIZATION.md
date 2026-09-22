@@ -5,13 +5,15 @@
 `674d2230c8a7ebc97e94794a2d3054cbdc979ef3` (D149) with CI run
 `35744715400` green on `engine` and `web`.
 
-**A10B2B2B status: `UNLOCKED / NEXT`, not started.**
+**A10B2B2B status: `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`
+(D151).** The production dataset was materialized and verified twice; see
+§8. It is **not** accepted yet.
 
-**No full production dataset was downloaded in D149 or D150.** The only
-live call across both tasks was a single Binance Spot historical-klines
-request covering five minutes of 2022 data, which persisted nothing. No production dataset exists, no
-production dataset hash exists, no replay has run, and no historical
-performance result has been generated.
+**No full production dataset was downloaded in D149 or D150** — the only
+live call across those two tasks was a single five-minute preflight that
+persisted nothing. **D151 then materialized the real dataset**; its
+evidence is in §8. No replay has run and no historical performance result
+has been generated in any of these tasks.
 
 ## 1. Why A10B2B2 is split
 
@@ -147,11 +149,168 @@ Binance public historical klines require no API key; and the only
 configuration value it intentionally displays is the public Binance base
 URL.
 
-## 7. What remains true after D149
+## 7. What remained true after D149 (superseded by §8)
 
-No real production dataset exists. No production dataset hash exists.
-None of the 28 production series has been materialized. Replay has not
-run, and no historical metrics, win rate, Signal Coverage, profitability
+*As of D149 — D151 materialized the dataset; see §8.* No real production
+dataset existed. No production dataset hash existed. None of the 28
+production series had been materialized. Replay has not run, and no historical metrics, win rate, Signal Coverage, profitability
 or accuracy figure exists. Protected research is untouched: `R2C` and
 `Phase 12B` remain `LOCKED / DO NOT RUN`, 2025 model performance remains
 `UNCONSUMED`, and the 2026 external holdout remains `UNTOUCHED`.
+
+## 8. D151 — production dataset materialization evidence
+
+**A10B2B2B status: `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`.**
+
+This section records the first real production materialization. It is
+**dataset-identity evidence only**: no replay ran, and no performance,
+win rate, Signal Coverage, profitability or accuracy figure was produced.
+
+### 8.1 Start gate
+
+HEAD `ac07f48e6c90d59b6d4341ffe020bd05754a091d` with a clean tree; D150 CI
+run `35747709136` `completed`/`success` on both `engine` and `web`.
+Repository status confirmed `A10B2B1 = DONE / ACCEPTED`,
+`A10B2B2A = DONE / ACCEPTED`, `A10B2B2B = UNLOCKED / NEXT`,
+`A10 = ACTIVE / NOT COMPLETE`.
+
+### 8.2 Pre-run safety
+
+| | |
+| --- | --- |
+| Dataset root | `../VSignal-data/a10/historical-dataset-v0.1` (relative to the repository root) |
+| Resolved | outside the repository; not a symlink back into it; absent before the run |
+| Free space before | **15.59 GiB** (threshold 15.00 GiB — **PASS**) |
+| Pre-run status | 0/28 complete, 0 in progress, 28 not started, 0 candles, 0 bytes, snapshot missing |
+
+**A first D151 execution halted at this gate** with only 2.74 GiB
+available and started nothing — no root, no request, no commit. Space was
+freed and the gate re-checked before this run proceeded.
+
+### 8.3 Materialization run
+
+| | |
+| --- | --- |
+| Attempts | **1** |
+| Command | the accepted operator's `materialize --root …`, under foreground `caffeinate -im`, one process |
+| Start (UTC) | `2026-09-22T16:04:50Z` |
+| End (UTC) | `2026-09-22T17:00:49Z` |
+| Duration | ~56 minutes |
+| Exit | `0` |
+| Interruptions / resumes | **none** — no transient failure, no KeyboardInterrupt, no resume |
+| Provider | Binance Spot public historical klines via `settings.binance_base_url` (`https://api.binance.com`), no API key |
+| Other providers | Alpha Vantage 0, Gemini 0, Vercel 0 |
+
+Success required **both** `acquire_production_dataset` returning and
+`verify_persisted_dataset` returning an accepted
+`HistoricalDatasetManifest`. Both happened inside this single invocation.
+
+### 8.4 Final operational status
+
+28/28 COMPLETE, 0 in progress, 0 not started — **8,342,336 candles**,
+**3,235,539,223 committed bytes**.
+
+Root inspected read-only: 28 canonical series directories, 28
+`candles.ndjson`, 28 `state.json`, **0 `*.partial`**, `snapshot.json`
+present, `manifest.json` present. On-disk size **3.1 GiB**; free space
+afterwards **13.63 GiB**.
+
+### 8.5 Verified dataset — both passes
+
+| | First verification (inside `materialize`) | Second, provider-free `verify` |
+| --- | --- | --- |
+| dataset_version | `historical-dataset-v0.1` | `historical-dataset-v0.1` |
+| provider_identity | `BINANCE_SPOT_PUBLIC_KLINES` | `BINANCE_SPOT_PUBLIC_KLINES` |
+| window | `[2022-01-01T00:00:00Z, 2025-01-01T00:00:00Z)` | same |
+| series | 28 | 28 |
+| candles | 8,342,336 | 8,342,336 |
+| dataset_hash | `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7` | identical |
+
+The second run (`2026-09-22T17:01:14Z` → `17:17:06Z`, ~16 minutes) made
+**zero Binance requests** — it re-read all 8.3 M persisted candles through
+the accepted pass-1 scanner and sealed pass-2 hasher.
+
+**REAL PRODUCTION DATASET HASH =
+`ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`**
+
+This establishes **dataset identity under the accepted protocol only**. It
+is not accuracy, win rate, profitability, Signal Coverage or historical
+performance.
+
+### 8.6 Manifest sidecar
+
+`manifest.json` records the same hash and carries **no pass-two seal** — it
+was read as audit metadata and not deserialized into trusted evidence. The
+second `verify` is the authority, and the sidecar agreed with it.
+
+### 8.7 Per-series verification summary
+
+| Symbol | TF | candles | first_open | last_open | gaps | segments |
+| --- | --- | ---: | --- | --- | ---: | ---: |
+| BNBUSDT | M1 | 1,578,160 | 2022-01-01 00:00 | 2024-12-31 23:59 | 1 | 2 |
+| BNBUSDT | M5 | 315,632 | 2022-01-01 00:00 | 2024-12-31 23:55 | 1 | 2 |
+| BNBUSDT | M15 | 105,211 | 2022-01-01 00:00 | 2024-12-31 23:45 | 1 | 2 |
+| BNBUSDT | M30 | 52,606 | 2022-01-01 00:00 | 2024-12-31 23:30 | 1 | 2 |
+| BNBUSDT | H1 | 26,303 | 2022-01-01 00:00 | 2024-12-31 23:00 | 1 | 2 |
+| BNBUSDT | H4 | 6,576 | 2022-01-01 00:00 | 2024-12-31 20:00 | 0 | 1 |
+| BNBUSDT | D1 | 1,096 | 2022-01-01 00:00 | 2024-12-31 00:00 | 0 | 1 |
+| BTCUSDT | M1 | 1,578,160 | 2022-01-01 00:00 | 2024-12-31 23:59 | 1 | 2 |
+| BTCUSDT | M5 | 315,632 | 2022-01-01 00:00 | 2024-12-31 23:55 | 1 | 2 |
+| BTCUSDT | M15 | 105,211 | 2022-01-01 00:00 | 2024-12-31 23:45 | 1 | 2 |
+| BTCUSDT | M30 | 52,606 | 2022-01-01 00:00 | 2024-12-31 23:30 | 1 | 2 |
+| BTCUSDT | H1 | 26,303 | 2022-01-01 00:00 | 2024-12-31 23:00 | 1 | 2 |
+| BTCUSDT | H4 | 6,576 | 2022-01-01 00:00 | 2024-12-31 20:00 | 0 | 1 |
+| BTCUSDT | D1 | 1,096 | 2022-01-01 00:00 | 2024-12-31 00:00 | 0 | 1 |
+| ETHUSDT | M1 | 1,578,160 | 2022-01-01 00:00 | 2024-12-31 23:59 | 1 | 2 |
+| ETHUSDT | M5 | 315,632 | 2022-01-01 00:00 | 2024-12-31 23:55 | 1 | 2 |
+| ETHUSDT | M15 | 105,211 | 2022-01-01 00:00 | 2024-12-31 23:45 | 1 | 2 |
+| ETHUSDT | M30 | 52,606 | 2022-01-01 00:00 | 2024-12-31 23:30 | 1 | 2 |
+| ETHUSDT | H1 | 26,303 | 2022-01-01 00:00 | 2024-12-31 23:00 | 1 | 2 |
+| ETHUSDT | H4 | 6,576 | 2022-01-01 00:00 | 2024-12-31 20:00 | 0 | 1 |
+| ETHUSDT | D1 | 1,096 | 2022-01-01 00:00 | 2024-12-31 00:00 | 0 | 1 |
+| SOLUSDT | M1 | 1,578,160 | 2022-01-01 00:00 | 2024-12-31 23:59 | 1 | 2 |
+| SOLUSDT | M5 | 315,632 | 2022-01-01 00:00 | 2024-12-31 23:55 | 1 | 2 |
+| SOLUSDT | M15 | 105,211 | 2022-01-01 00:00 | 2024-12-31 23:45 | 1 | 2 |
+| SOLUSDT | M30 | 52,606 | 2022-01-01 00:00 | 2024-12-31 23:30 | 1 | 2 |
+| SOLUSDT | H1 | 26,303 | 2022-01-01 00:00 | 2024-12-31 23:00 | 1 | 2 |
+| SOLUSDT | H4 | 6,576 | 2022-01-01 00:00 | 2024-12-31 20:00 | 0 | 1 |
+| SOLUSDT | D1 | 1,096 | 2022-01-01 00:00 | 2024-12-31 00:00 | 0 | 1 |
+
+Totals: **8,342,336 candles**, **20 gap records**, **48 contiguous
+segments**.
+
+### 8.8 Gap evidence
+
+The 20 recorded gaps are one genuine exchange-wide outage on **2023-03-24,
+roughly 12:40–14:00 UTC**, appearing consistently across all four symbols
+and every sub-daily timeframe, with magnitudes scaling exactly by
+interval: 80 missing `M1` bars, 16 `M5`, 5 `M15`, 2 `M30`, 1 `H1`. `H4`
+and `D1` record no gap because the outage was shorter than one bar of
+those timeframes — which is why those series hold a single contiguous
+segment while the others hold two.
+
+That internal consistency is what makes it market evidence rather than an
+acquisition defect. Nothing was filled, interpolated or repaired: under
+the accepted protocol a gap is recorded evidence, and the verifier
+accepted it. **Gaps are not a trading-performance signal and are not
+interpreted as one here.**
+
+### 8.9 Boundaries
+
+No dataset file or raw candle entered Git — the repository was searched
+for `candles.ndjson`, `candles.ndjson.partial`, `snapshot.json` and
+production `manifest.json` copies and is clean, with the working tree
+showing no dataset paths. No executable or test file changed: the diff
+against D150 over `services/engine/app`, `services/engine/scripts`,
+`services/engine/tests`, `services/engine/research` and `apps/web` is
+empty.
+
+Protected research untouched: `R2C = LOCKED / DO NOT RUN`,
+`Phase 12B = LOCKED / DO NOT RUN`, `2025 MODEL PERFORMANCE = UNCONSUMED`,
+`2026 EXTERNAL HOLDOUT = UNTOUCHED`. The dataset came from fresh Binance
+Spot public history alone.
+
+**No replay ran.** No `HistoricalDecisionSnapshot` replay, Stage A/B/C
+evaluation, `risk-v0.3` replay, TP-vs-SL evaluation, aggregation, win
+rate, Signal Coverage, profitability or performance report was created.
+Those belong to later A10 slices.

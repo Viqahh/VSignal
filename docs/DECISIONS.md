@@ -12262,3 +12262,101 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   verification passes. Replay and performance remain later slices.
   `A10 = ACTIVE / NOT COMPLETE`.
 - **Prompt:** `prompts/OPTION_A_D150_A10B2B2A_ACCEPTANCE_CLOSEOUT_PROMPT.md`
+
+## D151 — A10B2B2B controlled full production dataset materialization
+
+- **Decision:** materialize the real `historical-dataset-v0.1` production
+  dataset using the accepted operator and the accepted A10B2B1 layer, and
+  verify it twice. **Evidence submission, NOT acceptance**: A10B2B2B is
+  `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`. **Zero
+  executable change** — the Git commit carries documentation, review,
+  status and the prompt record only. See
+  `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md` §8 and
+  `reviews/OPTION_A_A10B2B2B_MATERIALIZATION_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `ac07f48e6c90d59b6d4341ffe020bd05754a091d`; CI run `35747709136`
+  verified `completed`/`success` on both `engine` and `web`; repository
+  status confirmed `A10B2B1 = DONE / ACCEPTED`,
+  `A10B2B2A = DONE / ACCEPTED`, `A10B2B2B = UNLOCKED / NEXT`,
+  `A10 = ACTIVE / NOT COMPLETE`.
+- **A first D151 execution halted at the pre-run disk gate** with 2.74 GiB
+  available against the accepted 15.00 GiB threshold. It started nothing —
+  no dataset root, no Binance request, no file change, no commit. The
+  user freed space; this resumed execution re-checked the **same
+  unchanged threshold**, observed **15.59 GiB**, and proceeded. Both
+  prompts are recorded together with that history.
+- **Root safety:** one production root,
+  `../VSignal-data/a10/historical-dataset-v0.1` relative to the
+  repository root, resolved outside the repository, not a symlink back
+  into it, absent beforehand. No alternate, retry, backup or parallel
+  root was created. An earlier path reading relative to
+  `services/engine/` would have resolved *inside* the repository — the
+  accepted `resolve_root` guard would have refused it, and the corrected
+  reading was used.
+- **Acquisition:** one `materialize` invocation under foreground
+  `caffeinate`, a single process with no parallelism,
+  `2026-09-22T16:04:50Z` → `2026-09-22T17:00:49Z` (~56 minutes), exit 0.
+  **No interruption and no resume occurred**, so no resume history is
+  claimed. Provider: Binance Spot public historical klines through
+  `settings.binance_base_url` (`https://api.binance.com`), no API key, no
+  mirror, no alternate hostname, no futures, no private endpoint, no
+  WebSocket. Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+- **Success required both accepted steps** inside that invocation:
+  `acquire_production_dataset` returned, then `verify_persisted_dataset`
+  returned an accepted `HistoricalDatasetManifest`. Neither the 28
+  COMPLETE checkpoints nor `manifest.json` was treated as sufficient
+  alone.
+- **Final operational status:** 28/28 COMPLETE, 0 in progress, 0 not
+  started; **8,342,336 candles**; 3,235,539,223 committed bytes; 3.1 GiB
+  on disk; 13.63 GiB free afterwards. Root inspected read-only: 28 series
+  directories, 28 `candles.ndjson`, 28 `state.json`, `snapshot.json`,
+  `manifest.json`, and **0 `*.partial` files**. Nothing was repaired or
+  hand-edited.
+- **Two matching verifications:** the verification inside `materialize`
+  and a second, provider-free `verify`
+  (`2026-09-22T17:01:14Z` → `17:17:06Z`, ~16 minutes, **zero additional
+  Binance requests**) produced identical `dataset_version`,
+  `provider_identity`, window, series count (28), candle count
+  (8,342,336) and hash.
+- **REAL PRODUCTION DATASET HASH =
+  `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`** —
+  **dataset identity under the accepted protocol only.** It is not
+  accuracy, win rate, Signal Coverage, profitability or historical
+  performance.
+- **Sidecar:** `manifest.json` records the same hash, carries **no
+  pass-two seal**, and was read as audit metadata only — the second
+  `verify` is the authority, and the sidecar agreed with it.
+- **Gap evidence:** 20 gap records and 48 contiguous segments across the
+  28 series. They are **one genuine exchange-wide outage on 2023-03-24,
+  roughly 12:40-14:00 UTC**, consistent across all four symbols with
+  magnitudes scaling exactly by interval — 80 missing `M1` bars, 16 `M5`,
+  5 `M15`, 2 `M30`, 1 `H1`, and none on `H4`/`D1` because the outage was
+  shorter than one bar there. That internal consistency is what makes it
+  market evidence rather than an acquisition defect. Nothing was filled,
+  interpolated or repaired, and gaps are not a performance signal.
+- **Repository cleanliness:** no dataset file or raw candle entered Git.
+  The repository was searched for `candles.ndjson`,
+  `candles.ndjson.partial`, `snapshot.json` and production manifest
+  copies and is clean; the working tree shows no dataset paths. The
+  executable diff against D150 over `services/engine/app`,
+  `services/engine/scripts`, `services/engine/tests`,
+  `services/engine/research` and `apps/web` is **empty**.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. The dataset came from fresh
+  Binance Spot public history alone; no protected artifact was read or
+  used as a source.
+- **No replay:** no `HistoricalDecisionSnapshot` replay, Stage A/B/C
+  evaluation, `risk-v0.3` replay, TP-vs-SL evaluation, aggregation, win
+  rate, Signal Coverage, profitability or performance report was created
+  or run. Those remain later A10 slices, still locked behind their own
+  review.
+- **Status after D151:** `A10B2B1 = DONE / ACCEPTED`;
+  `A10B2B2A = DONE / ACCEPTED`;
+  **`A10B2B2B = REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`**;
+  `A10B2B2 = ACTIVE / IMPLEMENTATION`; `A10 = ACTIVE / NOT COMPLETE`.
+  The dataset exists and has a verified identity hash; **no historical
+  performance, win rate, Signal Coverage, profitability or global
+  "VSignal accuracy" number exists.**
+- **Prompt:** `prompts/OPTION_A_D151_A10B2B2B_FULL_MATERIALIZATION_PROMPT.md`
