@@ -11132,3 +11132,128 @@ the committed implementation head.
   `A10B2B = LOCKED / NOT STARTED`; `A10 = ACTIVE / NOT COMPLETE`.
   **No real historical dataset exists after D138.**
 - **Prompt:** `prompts/OPTION_A_A10B2A_EXTERNAL_REVIEW_HARDENING_PROMPT.md`
+
+## D139 — A10B2A final external-review hardening (production manifest trust boundary + exact metadata topology)
+
+- **Decision:** close the two remaining P1 findings from the external
+  review of D138 (**P0=0 / P1=2 / P2=0**; that review confirmed D138's
+  pass-2 closure) as a **very narrow final correctness hardening**.
+  **Hardening submission, NOT acceptance**: A10B2A is
+  `FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The accepted
+  `historical-dataset-v0.1` protocol was **not** redesigned — no version
+  bump, and **no change to the canonical hash byte format or the hashed
+  field set** (the hash-emitting code has zero diff against D138), so
+  every digest is unchanged. **No provider was called, no historical
+  dataset was downloaded, and no historical performance result was
+  produced.** See `docs/A10B2A_HISTORICAL_DATASET_CORE.md` §11/§12/§15
+  and `reviews/OPTION_A_A10B2A_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `0b445169184108879f0369a8c88de37f7fc4d18f`; CI run `35713385824`
+  verified `completed`/`success` on both `engine` and `web`, overall
+  success.
+- **P1-1 CLOSED — the manifest type *is* the production trust boundary.**
+  D138 hardened the finalizer, which still left
+  `HistoricalDatasetManifest` directly constructible with a valid
+  version, provider, UTC window and well-formed hash while carrying zero
+  series, an arbitrary short window, or relationally invalid metadata.
+  Relying on callers to use the finalizer correctly is not a boundary.
+  The type now means exactly one thing — the accepted production dataset
+  — and enforces it mechanically: frozen `dataset_version` and
+  `provider_identity`; the window **exactly**
+  `2022-01-01T00:00:00Z`..`2025-01-01T00:00:00Z`, not merely valid UTC;
+  exactly the 28 canonical series **in canonical order**; every series
+  non-empty; every gap and segment owned by a summarized series; the flat
+  collections regrouped back into `DatasetSeriesScan` objects and
+  re-validated, so edited, moved or dropped metadata cannot survive the
+  round trip; window-exact topology per series; and a lowercase
+  64-character SHA-256 identity.
+- **Synthetic manifests are a different type.** `build_synthetic_manifest`
+  returned `HistoricalDatasetManifest`, giving a short arbitrary-window
+  test artifact the same type as the accepted production dataset. It now
+  returns **`SyntheticDatasetManifest`** — a separate immutable type, not
+  a subclass in either direction, carrying **no `dataset_version` field
+  at all** so it cannot claim to be `historical-dataset-v0.1` evidence,
+  with an optional unsealed `dataset_hash`, permitting short injected
+  windows, partial universes and empty series. Production A10B2B paths
+  require `HistoricalDatasetManifest` and will not accept one. It still
+  enforces every structural rule against its own window.
+- **P1-1B CLOSED — the manifest is bound to a successful pass-2 run.** A
+  syntactically valid hex string is not evidence that a stream was
+  validated, so `dataset_hash` is no longer caller-supplied.
+  `HistoricalDatasetHasher.finalize()` mints a module-private
+  `_PassTwoSeal` carrying that run's digest and the scans it verified,
+  and the production manifest requires it. `finalize_manifest(hasher)`
+  (equivalently `hasher.finalize_manifest()`) takes the hasher and
+  nothing else — no window, provider or digest parameter remains. Frozen
+  guarantees: no production manifest before `finalize()` succeeds; none
+  from a hasher whose pass-2 topology failed; the digest is exactly that
+  run's digest; the metadata is exactly that run's scans; the window and
+  provider are the frozen production values.
+- **P1-2 CLOSED — exact segment structure.** A segment is a maximal
+  contiguous run, so its span and its count are not independent facts:
+  `candle_count == (last_open_time - first_open_time) / interval + 1`,
+  with boundaries required to sit on the timeframe grid relative to the
+  window start. An `H1` segment claiming `00:00..02:00` with
+  `candle_count = 2` is self-contradictory — three bars open in that
+  range — and is now rejected even when every total reconciles.
+- **P1-2 CLOSED — exact interior gap structure.** "The gap lies somewhere
+  between the two segments" was not strong enough: a gap's position and
+  its count are both implied by the segments it separates. For each
+  adjacent pair the separation must be an exact positive interval
+  multiple, and there must be exactly one gap with
+  `expected_open_time == previous.last_open_time + interval` and
+  `missing_bar_count == (current.first_open_time - previous.last_open_time) / interval - 1`.
+  Segments `00:00..01:00` and `04:00..05:00` therefore require a gap **at
+  02:00** of two bars; a two-bar gap at `03:00` has the right count and
+  the wrong position and is rejected. Gaps must also be chronological.
+- **Exact leading/trailing gap structure.** Pinned wherever the window is
+  known: first observed candle `== window_start` ⇒ no leading gap, else
+  exactly one at `window_start` with
+  `(first_open_time - window_start) / interval` missing bars;
+  `expected_next = last_open_time + interval` equal to `window_end` ⇒ no
+  trailing gap, else exactly one at `expected_next` with
+  `(window_end - expected_next) / interval` missing bars. No fabricated
+  boundary gap, no missing required one, no wrong count or position. A
+  wholly empty series is representable only on the synthetic path, as one
+  gap covering the whole window; production rejects empty series.
+- **Coverage is a cross-check, not a substitute.** The aggregate
+  `candle_count + Σ missing == window bars` is retained but explicitly
+  demoted to a final cross-check; a regression constructs a balanced-total
+  case with wrong gap positions and confirms it is still rejected
+  structurally.
+- **D138's closure preserved:** shared `_SeriesTopologyTracker`, full
+  candle re-validation in both passes, provider/market and UTC checks,
+  `validate_candle`/`validate_sequence` reuse, exact pass-1/pass-2
+  topology comparison, bounded memory, no candle buffering — all intact
+  and still covered by their regressions.
+- **Regressions:** 48 new tests. §10 proves direct construction of the
+  production type rejects empty/partial/misordered universes, arbitrary
+  and non-frozen windows, empty series, and inconsistent gap/segment
+  metadata. §11 proves the hash binding — no arbitrary `"0" * 64`, no
+  manifest before finalization, none from a failed pass-2 run, digest and
+  scans exactly the hasher's, hashed-field changes propagate and
+  hash-neutral changes do not. §12 covers every listed topology case
+  (A-I). No test hard-codes a fake digest to build a production-final
+  object: they run a genuine sparse two-pass over the real frozen window.
+- **Verification:** `ruff check .` clean; `git diff --check` clean;
+  `pytest -q tests/historical_evaluation` **320 passed**;
+  `pytest -q tests/test_historical_guard_scope.py` **14 passed**;
+  `pytest -q` (full engine) **2729 passed / 151 skipped / 0 failed**.
+- **Unchanged:** `services/engine/app/backtest`,
+  `services/engine/tests/backtest`, `services/engine/research` and
+  `apps/web` are **byte-identical** to `0b44516`; the Phase 7 tree hash
+  remains `b08270aa6203264b0e1769783652437ab3fc01e4`; A10B1's runtime
+  (`outcomes.py`, `domain.py`) is untouched; no guard baseline moved.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+  All tests offline and synthetic.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Status after D139:** `A10A = DONE / ACCEPTED`;
+  `A10B1 = DONE / ACCEPTED`; `A10B = ACTIVE / IMPLEMENTATION`;
+  `A10B2 = ACTIVE / IMPLEMENTATION`;
+  `A10B2A = FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`;
+  `A10B2B = LOCKED / NOT STARTED`; `A10 = ACTIVE / NOT COMPLETE`.
+  **No real historical dataset exists after D139.**
+- **Prompt:** `prompts/OPTION_A_A10B2A_FINAL_EXTERNAL_REVIEW_HARDENING_PROMPT.md`

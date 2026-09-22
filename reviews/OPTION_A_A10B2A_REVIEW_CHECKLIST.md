@@ -1,13 +1,89 @@
-# A10B2A — Historical Dataset Core Review Checklist (D137, hardened D138)
+# A10B2A — Historical Dataset Core Review Checklist (D137, hardened D138 + D139)
 
-**Neither D137 nor D138 is acceptance.** A10B2A is
-`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance boxes
-at the end are deliberately left unchecked — the final reviewer must
-independently verify the D138 fixes.
+**None of D137, D138 or D139 is acceptance.** A10B2A is
+`FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance
+boxes at the end are deliberately left unchecked — the final reviewer
+must independently verify the D138 and D139 fixes.
+
+## External review of D138 — verdict
+
+**P0 = 0 · P1 = 2 · P2 = 0** (the D137 pass-2 finding was confirmed
+CLOSED by that review)
+
+- [x] **D139 P1-1 CLOSED** — `HistoricalDatasetManifest` is now itself
+      the production trust boundary: frozen version, provider and exact
+      `2022-01-01Z..2025-01-01Z` window; exactly the 28 canonical series
+      in canonical order; every series non-empty; gaps and segments
+      regrouped into `DatasetSeriesScan`s and re-validated; window-exact
+      topology. Synthetic artifacts moved to the deliberately distinct
+      `SyntheticDatasetManifest` (no `dataset_version` field, optional
+      unsealed hash, not a subclass in either direction). **P1-1B**: the
+      manifest is bound to a `_PassTwoSeal` minted only by a successful
+      `HistoricalDatasetHasher.finalize()`, and `finalize_manifest` takes
+      the hasher and nothing else — no window, provider or digest
+      parameter remains.
+- [x] **D139 P1-2 CLOSED** — exact segment span/count
+      (`count == span/interval + 1`, on-grid boundaries), exact interior
+      gap position and count (`expected_open_time == prev.last + interval`,
+      `missing == separation/interval - 1`), and exact leading/trailing
+      boundary structure. Aggregate coverage is demoted to a final
+      cross-check that cannot substitute for any of them.
+
+*Closure claimed by the author; both require independent confirmation
+below.*
+
+## D139 final hardening submission — author-completed
+
+- [x] Hard start gate verified: clean tree, HEAD exactly
+      `0b445169184108879f0369a8c88de37f7fc4d18f`, CI run `35713385824`
+      `completed`/`success` on both `engine` and `web`, overall success.
+- [x] Very narrow correctness hardening only: no version bump, no change
+      to the canonical hash bytes or the hashed field set (the
+      hash-emitting code has zero diff against D138), no new divergence.
+- [x] The D138 P1-2 closure is fully preserved — shared
+      `_SeriesTopologyTracker`, full candle re-validation in both passes,
+      provider/market and UTC checks, `validate_candle`/`validate_sequence`
+      reuse, exact pass-1/pass-2 topology comparison, bounded memory, no
+      candle buffering.
+- [x] `ruff check .` passed; `git diff --check` clean;
+      `tests/historical_evaluation` **320 passed**;
+      `test_historical_guard_scope` **14 passed**; full engine **2729
+      passed / 151 skipped / 0 failed**.
+- [x] Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0. All tests
+      offline and synthetic.
+- [x] `app/backtest`, `tests/backtest`, `research/` and `apps/web`
+      byte-identical to `0b44516`; Phase 7 tree hash unchanged; A10B1
+      runtime unchanged.
+
+### Required external review of the D139 fixes
+
+- [ ] A directly constructed `HistoricalDatasetManifest` genuinely cannot
+      be anything but the accepted production dataset — check the type's
+      own invariants, not the finalizer's.
+- [ ] The seal is a real binding: no production manifest before
+      `finalize()`, none from a failed pass-2 run, no substituted digest,
+      and the manifest's metadata is exactly the sealing hasher's scans.
+- [ ] `SyntheticDatasetManifest` cannot be mistaken for the production
+      type by a reader or a type check, and carries no claim to be
+      `historical-dataset-v0.1`.
+- [ ] The exact segment-span invariant is correct for single-bar,
+      multi-bar and off-grid cases.
+- [ ] The exact interior-gap invariant rejects a right count at a wrong
+      position, and a right position with a wrong count.
+- [ ] The exact leading/trailing invariants reject fabricated, missing,
+      mispositioned and miscounted boundary gaps, including at the exact
+      `first == window_start` and `expected_next == window_end` edges.
+- [ ] Aggregate coverage is genuinely a cross-check and not load-bearing
+      — confirm the §12-I balanced-totals case is rejected structurally.
+- [ ] The regressions construct genuinely malformed metadata rather than
+      asserting invariants on scanner-generated happy-path data, and no
+      test hard-codes a fake digest to construct a production-final
+      object.
 
 ## External review of D137 — verdict
 
-**P0 = 0 · P1 = 2 · P2 = 0**
+**P0 = 0 · P1 = 2 · P2 = 0** — both closed by D138, and confirmed
+closed by the D138 review.
 
 - [x] **P1-1 CLOSED** *(D138)* — a finalized manifest must actually be
       final. `dataset_hash` is required; `finalize_manifest` is
@@ -67,8 +143,6 @@ below.*
 - [ ] Letting candle-level violations keep their precise accepted error
       type, with `DatasetHashStreamError` reserved for stream-shape and
       topology mismatches, is the right error contract.
-
-## D137 submission — author-completed
 
 Reference: `docs/A10B2A_HISTORICAL_DATASET_CORE.md` and the accepted
 `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` §6-§7.
@@ -218,6 +292,9 @@ Reference: `docs/A10B2A_HISTORICAL_DATASET_CORE.md` and the accepted
       and determinism evidence (not merely author-asserted).
 - [ ] *(external review)* Confirmation that the canonical hash byte
       format is fully specified and reproducible from the document alone.
+- [ ] *(external review)* Independent confirmation that the production
+      manifest trust boundary and the seal cannot be bypassed, and that
+      the exact topology invariants are complete.
 - [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
 - [ ] *(external review)* A10B2A may then be marked `DONE / ACCEPTED`,
       and only then may A10B2B (acquisition + persistence) be unlocked.

@@ -19,12 +19,12 @@ from app.historical_evaluation.dataset import (
     DatasetSeriesKey,
     DatasetSeriesSummary,
     HistoricalDatasetManifest,
+    SyntheticDatasetManifest,
     build_synthetic_manifest,
     scan_series,
 )
 from app.historical_evaluation.domain import HISTORICAL_DATASET_VERSION
 from app.historical_evaluation.errors import (
-    IncompleteDatasetError,
     InvalidDatasetUniverseError,
 )
 from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
@@ -35,6 +35,7 @@ from .dataset_helpers import (
     TEST_WINDOW_START,
     full_day,
     interval,
+    production_manifest,
 )
 
 # --------------------------------------------------------------------------- #
@@ -120,9 +121,8 @@ def test_empty_summary_has_no_first_or_last_open_time():
         DatasetSeriesSummary("BTCUSDT", "H1", 3, None, None, 1)
 
 
-def test_manifest_rejects_a_malformed_hash():
+def test_synthetic_manifest_rejects_a_malformed_hash():
     kwargs = dict(
-        dataset_version=HISTORICAL_DATASET_VERSION,
         provider_identity=DATASET_PROVIDER_IDENTITY,
         window_start=TEST_WINDOW_START,
         window_end=TEST_WINDOW_END,
@@ -130,13 +130,29 @@ def test_manifest_rejects_a_malformed_hash():
         gaps=(),
         segments=(),
     )
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**kwargs, dataset_hash="ABC")
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**kwargs, dataset_hash="Z" * 64)
-    # Uppercase hex is not canonical.
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**kwargs, dataset_hash="A" * 64)
+    # An absent hash is allowed on the non-production type.
+    assert SyntheticDatasetManifest(**kwargs).dataset_hash is None
+    for bad in ("ABC", "Z" * 64, "A" * 64):
+        with pytest.raises(InvalidDatasetUniverseError):
+            SyntheticDatasetManifest(**kwargs, dataset_hash=bad)
+
+
+def test_the_synthetic_manifest_is_not_the_production_type():
+    """D139 §4: a short-window synthetic artifact must not be able to pass
+    as the accepted production dataset."""
+    synthetic = SyntheticDatasetManifest(
+        provider_identity=DATASET_PROVIDER_IDENTITY,
+        window_start=TEST_WINDOW_START,
+        window_end=TEST_WINDOW_END,
+        series_summaries=(),
+        gaps=(),
+        segments=(),
+    )
+    assert not isinstance(synthetic, HistoricalDatasetManifest)
+    assert not issubclass(SyntheticDatasetManifest, HistoricalDatasetManifest)
+    assert not issubclass(HistoricalDatasetManifest, SyntheticDatasetManifest)
+    # It carries no version field at all, so it cannot claim to be one.
+    assert not hasattr(synthetic, "dataset_version")
 
 
 # --------------------------------------------------------------------------- #
@@ -168,38 +184,26 @@ def _synthetic(scans, **overrides):
     return build_synthetic_manifest(scans, **kwargs)
 
 
-def test_finalize_requires_all_28_series():
-    with pytest.raises(IncompleteDatasetError):
-        _synthetic(_all_scans()[:-1])
-
-
-def test_finalize_rejects_a_wholly_empty_series():
-    key = CANONICAL_SERIES_KEYS[0]
-    with pytest.raises(IncompleteDatasetError):
-        _synthetic(_all_scans({key: []}), allow_empty_series=False)
-
-
-def test_finalize_rejects_a_duplicate_series():
-    scans = _all_scans()
-    with pytest.raises(IncompleteDatasetError):
-        _synthetic(scans + [scans[0]])
-
-
-def test_finalized_manifest_invariants():
-    manifest = _synthetic(_all_scans())
+def test_production_manifest_invariants():
+    """The real thing, from a real successful pass-2 run."""
+    manifest = production_manifest()
+    assert isinstance(manifest, HistoricalDatasetManifest)
     assert manifest.dataset_version == HISTORICAL_DATASET_VERSION
     assert manifest.provider_identity == DATASET_PROVIDER_IDENTITY
+    assert manifest.window_start == FROZEN_WINDOW_START
+    assert manifest.window_end == FROZEN_WINDOW_END
     assert len(manifest.series_summaries) == 28
     assert isinstance(manifest.series_summaries, tuple)
     assert isinstance(manifest.gaps, tuple)
     assert isinstance(manifest.segments, tuple)
 
-    # Canonical series ordering regardless of construction order.
+    # Canonical series ordering.
     assert [(s.symbol, s.timeframe) for s in manifest.series_summaries] == [
         (k.symbol, k.timeframe) for k in CANONICAL_SERIES_KEYS
     ]
 
     for summary in manifest.series_summaries:
+        assert summary.candle_count >= 1
         segs = [
             s
             for s in manifest.segments
@@ -207,13 +211,40 @@ def test_finalized_manifest_invariants():
         ]
         assert sum(s.candle_count for s in segs) == summary.candle_count
         assert len(segs) == summary.segment_count
-        # Segment ranges for one series never overlap.
         ordered = sorted(segs, key=lambda s: s.first_open_time)
         for previous, current in zip(ordered, ordered[1:], strict=False):
             assert previous.last_open_time < current.first_open_time
 
     for gap in manifest.gaps:
         assert gap.missing_bar_count >= 1
+
+
+def test_synthetic_manifest_holds_the_same_structure():
+    manifest = _synthetic(_all_scans())
+    assert isinstance(manifest, SyntheticDatasetManifest)
+    assert len(manifest.series_summaries) == 28
+    assert [(s.symbol, s.timeframe) for s in manifest.series_summaries] == [
+        (k.symbol, k.timeframe) for k in CANONICAL_SERIES_KEYS
+    ]
+
+
+def test_synthetic_manifest_accepts_a_partial_universe():
+    """Unlike the production type: that is the whole point of it existing."""
+    manifest = _synthetic(_all_scans()[:3])
+    assert len(manifest.series_summaries) == 3
+
+
+def test_synthetic_manifest_accepts_an_empty_series():
+    key = CANONICAL_SERIES_KEYS[0]
+    manifest = _synthetic(_all_scans({key: []}))
+    empty = next(s for s in manifest.series_summaries if s.key == key)
+    assert empty.candle_count == 0
+
+
+def test_synthetic_manifest_rejects_a_duplicate_series():
+    scans = _all_scans()
+    with pytest.raises(InvalidDatasetUniverseError):
+        _synthetic(scans + [scans[0]])
 
 
 def test_finalize_is_order_independent():
@@ -225,7 +256,7 @@ def test_finalize_is_order_independent():
     assert a.segments == b.segments
 
 
-def test_finalize_rejects_a_foreign_provider_identity():
+def test_synthetic_manifest_rejects_a_foreign_provider_identity():
     with pytest.raises(InvalidDatasetUniverseError):
         _synthetic(_all_scans(), provider_identity="SOMETHING_ELSE")
 

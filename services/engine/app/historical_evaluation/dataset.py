@@ -52,6 +52,7 @@ from .errors import (
     NonUtcTimestampError,
     OffGridCandleError,
     OutOfOrderCandleError,
+    UnsealedManifestError,
 )
 
 __all__ = [
@@ -67,6 +68,7 @@ __all__ = [
     "DatasetSeriesSummary",
     "DatasetSeriesScan",
     "HistoricalDatasetManifest",
+    "SyntheticDatasetManifest",
     "HistoricalDatasetHasher",
     "canonical_timestamp",
     "scan_series",
@@ -209,7 +211,7 @@ class DatasetSegment:
     candle_count: int
 
     def __post_init__(self) -> None:
-        DatasetSeriesKey(self.symbol, self.timeframe)  # universe membership
+        key = DatasetSeriesKey(self.symbol, self.timeframe)  # universe membership
         _require_utc(self.first_open_time, "segment.first_open_time")
         _require_utc(self.last_open_time, "segment.last_open_time")
         if self.segment_index < 0:
@@ -218,6 +220,26 @@ class DatasetSegment:
             raise InvalidDatasetUniverseError("segment candle_count must be >= 1")
         if self.first_open_time > self.last_open_time:
             raise InvalidDatasetUniverseError("segment first_open_time must precede last_open_time")
+
+        # D139 P1-2: a segment is a *maximal contiguous run*, so its span and
+        # its count are not independent facts -- the count is implied by the
+        # boundaries. Reconciling totals across a series is not enough: a
+        # segment claiming `00:00..02:00` at `H1` with `candle_count = 2` is
+        # self-contradictory (three bars open at 00:00, 01:00, 02:00) even if
+        # every total in the manifest happens to add up.
+        span = self.last_open_time - self.first_open_time
+        if span % key.interval != timedelta(0):
+            raise InvalidDatasetUniverseError(
+                f"segment {self.symbol}/{self.timeframe} span {span} is not an exact "
+                f"multiple of the {self.timeframe} interval"
+            )
+        implied = span // key.interval + 1
+        if implied != self.candle_count:
+            raise InvalidDatasetUniverseError(
+                f"segment {self.symbol}/{self.timeframe} "
+                f"{self.first_open_time.isoformat()}..{self.last_open_time.isoformat()} "
+                f"implies {implied} candle(s), but candle_count is {self.candle_count}"
+            )
 
 
 @dataclass(frozen=True)
@@ -321,44 +343,238 @@ class DatasetSeriesScan:
                 "summary last_open_time must equal the last segment's last_open_time"
             )
 
-        # Gap topology: exactly one gap strictly between each pair of adjacent
-        # segments, and at most one leading / one trailing boundary gap.
-        interior = 0
-        leading = 0
-        trailing = 0
-        for gap in self.gaps:
-            when = gap.expected_open_time
-            if when <= self.segments[0].first_open_time:
-                if when >= self.segments[0].first_open_time:
-                    raise InvalidDatasetUniverseError(
-                        "a leading gap must precede the first observed candle"
-                    )
-                leading += 1
-            elif when > self.segments[-1].last_open_time:
-                trailing += 1
-            else:
-                matched = False
-                for previous, current in zip(self.segments, self.segments[1:], strict=False):
-                    if previous.last_open_time < when < current.first_open_time:
-                        matched = True
-                        break
-                if not matched:
-                    raise InvalidDatasetUniverseError(
-                        f"gap at {when.isoformat()} falls inside an observed segment"
-                    )
-                interior += 1
-
-        if interior != len(self.segments) - 1:
-            raise InvalidDatasetUniverseError(
-                f"expected {len(self.segments) - 1} interior gap(s) between "
-                f"{len(self.segments)} segment(s), found {interior}"
+        # D139 P1-2: exact interior gap structure. "Somewhere between the two
+        # segments" is not strong enough -- a gap's *position* and its count
+        # are both implied by the segments it separates, and a wrong position
+        # with a coincidentally right count must still be rejected.
+        interval = summary.key.interval
+        expected_interior: list[DatasetGap] = []
+        for previous, current in zip(self.segments, self.segments[1:], strict=False):
+            separation = current.first_open_time - previous.last_open_time
+            if separation % interval != timedelta(0):
+                raise InvalidDatasetUniverseError(
+                    f"segments {previous.last_open_time.isoformat()} and "
+                    f"{current.first_open_time.isoformat()} are separated by {separation}, "
+                    f"not an exact multiple of the {summary.timeframe} interval"
+                )
+            missing = separation // interval - 1
+            if missing < 1:
+                raise InvalidDatasetUniverseError(
+                    "adjacent segments must be separated by at least one missing bar; "
+                    "contiguous runs would be a single segment"
+                )
+            expected_interior.append(
+                DatasetGap(
+                    symbol=summary.symbol,
+                    timeframe=summary.timeframe,
+                    expected_open_time=previous.last_open_time + interval,
+                    missing_bar_count=missing,
+                )
             )
-        if leading > 1 or trailing > 1:
+
+        if list(self.gaps) != sorted(self.gaps, key=lambda g: g.expected_open_time):
+            raise InvalidDatasetUniverseError("gaps must be in chronological order")
+
+        first_open = self.segments[0].first_open_time
+        last_open = self.segments[-1].last_open_time
+        leading = [g for g in self.gaps if g.expected_open_time < first_open]
+        trailing = [g for g in self.gaps if g.expected_open_time > last_open]
+        interior = [g for g in self.gaps if first_open <= g.expected_open_time <= last_open]
+
+        if interior != expected_interior:
+            raise InvalidDatasetUniverseError(
+                f"interior gap structure does not match the segments: expected "
+                f"{_describe_gaps(expected_interior)}, "
+                f"got {_describe_gaps(interior)}"
+            )
+        if len(leading) > 1 or len(trailing) > 1:
             raise InvalidDatasetUniverseError("at most one leading and one trailing gap")
+
+
+def _describe_gaps(gaps: Sequence[DatasetGap]) -> list[tuple[str, int]]:
+    """Compact, deterministic gap rendering for error messages."""
+    return [(g.expected_open_time.isoformat(), g.missing_bar_count) for g in gaps]
+
+
+def _regroup_scans(
+    summaries: Sequence[DatasetSeriesSummary],
+    gaps: Sequence[DatasetGap],
+    segments: Sequence[DatasetSegment],
+) -> tuple[DatasetSeriesScan, ...]:
+    """Rebuild per-series scans from a manifest's flat collections.
+
+    Re-running `DatasetSeriesScan`'s own relational validation on the
+    regrouped data is what makes flat manifest collections as trustworthy
+    as the scans they came from: a gap or segment that was edited, moved
+    between series, or dropped cannot survive the round trip.
+    """
+    keys = [summary.key for summary in summaries]
+    if len(set(keys)) != len(keys):
+        raise InvalidDatasetUniverseError("manifest contains duplicate series summaries")
+    known = set(keys)
+    for item in (*gaps, *segments):
+        if DatasetSeriesKey(item.symbol, item.timeframe) not in known:
+            raise InvalidDatasetUniverseError(
+                f"manifest gap/segment {item.symbol}/{item.timeframe} belongs to no "
+                "summarized series"
+            )
+    def _owned(items, summary):
+        pair = (summary.symbol, summary.timeframe)
+        return tuple(item for item in items if (item.symbol, item.timeframe) == pair)
+
+    return tuple(
+        DatasetSeriesScan(
+            summary=summary,
+            gaps=_owned(gaps, summary),
+            segments=_owned(segments, summary),
+        )
+        for summary in summaries
+    )
+
+
+def _validate_series_window_topology(
+    scan: DatasetSeriesScan, window_start: datetime, window_end: datetime
+) -> None:
+    """D139 §8 -- exact boundary structure for one series against a window.
+
+    `DatasetSeriesScan` pins everything a series can know on its own
+    (segment spans, interior gap positions and counts). What it cannot know
+    is where the *window* begins and ends, so the boundary gaps and the
+    on-grid placement of the segments are pinned here, wherever the window
+    is known.
+    """
+    summary = scan.summary
+    key = summary.key
+    interval = key.interval
+    _validate_window(key, window_start, window_end)
+
+    if not scan.segments:
+        # Only reachable through the synthetic path; production rejects
+        # empty series outright. The whole window is one recorded gap.
+        expected = (
+            DatasetGap(
+                symbol=summary.symbol,
+                timeframe=summary.timeframe,
+                expected_open_time=window_start,
+                missing_bar_count=(window_end - window_start) // interval,
+            ),
+        )
+        if scan.gaps != expected:
+            raise InvalidDatasetUniverseError(
+                f"series {summary.symbol}/{summary.timeframe} is empty, so the whole window "
+                "must be recorded as exactly one gap"
+            )
+        return
+
+    for segment in scan.segments:
+        for boundary, label in (
+            (segment.first_open_time, "first_open_time"),
+            (segment.last_open_time, "last_open_time"),
+        ):
+            if not (window_start <= boundary < window_end):
+                raise CandleOutOfWindowError(
+                    f"segment {label} {boundary.isoformat()} lies outside "
+                    f"[{window_start.isoformat()}, {window_end.isoformat()})"
+                )
+            if (boundary - window_start) % interval != timedelta(0):
+                raise OffGridCandleError(
+                    f"segment {label} {boundary.isoformat()} is not on the "
+                    f"{summary.timeframe} grid relative to the window start"
+                )
+
+    first_open = scan.segments[0].first_open_time
+    last_open = scan.segments[-1].last_open_time
+
+    leading = tuple(g for g in scan.gaps if g.expected_open_time < first_open)
+    expected_leading: tuple[DatasetGap, ...] = ()
+    if first_open > window_start:
+        expected_leading = (
+            DatasetGap(
+                symbol=summary.symbol,
+                timeframe=summary.timeframe,
+                expected_open_time=window_start,
+                missing_bar_count=(first_open - window_start) // interval,
+            ),
+        )
+    if leading != expected_leading:
+        raise InvalidDatasetUniverseError(
+            f"series {summary.symbol}/{summary.timeframe} leading gap structure is wrong: "
+            f"expected {_describe_gaps(expected_leading)}, "
+            f"got {_describe_gaps(leading)}"
+        )
+
+    trailing = tuple(g for g in scan.gaps if g.expected_open_time > last_open)
+    expected_next = last_open + interval
+    expected_trailing: tuple[DatasetGap, ...] = ()
+    if expected_next < window_end:
+        expected_trailing = (
+            DatasetGap(
+                symbol=summary.symbol,
+                timeframe=summary.timeframe,
+                expected_open_time=expected_next,
+                missing_bar_count=(window_end - expected_next) // interval,
+            ),
+        )
+    if trailing != expected_trailing:
+        raise InvalidDatasetUniverseError(
+            f"series {summary.symbol}/{summary.timeframe} trailing gap structure is wrong: "
+            f"expected {_describe_gaps(expected_trailing)}, "
+            f"got {_describe_gaps(trailing)}"
+        )
+
+    # D139 §9: a FINAL cross-check only. The exact structural rules above --
+    # not this total -- are what reject a malicious combination of wrong
+    # segment spans and wrong gap positions whose arithmetic happens to
+    # balance.
+    expected_bars = (window_end - window_start) // interval
+    accounted = summary.candle_count + sum(gap.missing_bar_count for gap in scan.gaps)
+    if accounted != expected_bars:
+        raise IncompleteDatasetError(
+            f"series {summary.symbol}/{summary.timeframe} accounts for {accounted} of the "
+            f"{expected_bars} bar(s) in [{window_start.isoformat()}, {window_end.isoformat()}); "
+            "observed candles plus recorded gaps must cover the window exactly"
+        )
+
+
+#: Minting key for `_PassTwoSeal`. Module-private on purpose: the seal is
+#: only meaningful when a `HistoricalDatasetHasher` actually validated a
+#: pass-2 stream, and reaching in here to forge one is as deliberate an act
+#: as editing the module.
+_SEAL_KEY = object()
+
+
+@dataclass(frozen=True)
+class _PassTwoSeal:
+    """Evidence that one specific pass-2 stream was validated end to end.
+
+    Minted only inside `HistoricalDatasetHasher.finalize()`. It carries the
+    digest that run produced and the pass-1 scans that run verified, which
+    is what binds a production manifest to a real hasher execution rather
+    than to a caller-supplied hex string (D139 §5).
+    """
+
+    key: object
+    digest: str
+    scans: tuple[DatasetSeriesScan, ...]
+
+    def __post_init__(self) -> None:
+        if self.key is not _SEAL_KEY:
+            raise UnsealedManifestError("a pass-2 seal can only be minted by the hasher")
 
 
 @dataclass(frozen=True)
 class HistoricalDatasetManifest:
+    """The finalized **production** `historical-dataset-v0.1` manifest.
+
+    D139 P1-1: this type means one thing only -- the accepted production
+    dataset. It is not a general container for dataset metadata, so its
+    invariants are not advisory checks performed by a cooperative builder:
+    they are enforced here, and a directly constructed instance that is not
+    the production dataset fails to exist. Short windows, partial
+    universes, empty series and unverified digests all belong to
+    `SyntheticDatasetManifest` instead.
+    """
+
     dataset_version: str
     provider_identity: str
     window_start: datetime
@@ -367,11 +583,15 @@ class HistoricalDatasetManifest:
     gaps: tuple[DatasetGap, ...]
     segments: tuple[DatasetSegment, ...]
     dataset_hash: str
+    seal: _PassTwoSeal
 
     def __post_init__(self) -> None:
-        # D138 P1-1: a finalized manifest must actually be final. There is no
-        # hashless "finalized" manifest and no `None` default -- a pre-hash
-        # metadata artifact is a `DatasetSeriesScan` collection, not this type.
+        # 1. Bound to a real, successful pass-2 run.
+        if not isinstance(self.seal, _PassTwoSeal):
+            raise UnsealedManifestError(
+                "a production manifest requires the seal from a finalized "
+                "HistoricalDatasetHasher; an arbitrary digest is not evidence"
+            )
         if not isinstance(self.dataset_hash, str) or len(self.dataset_hash) != 64:
             raise InvalidDatasetUniverseError(
                 "dataset_hash must be lowercase 64-character SHA-256 hex"
@@ -380,6 +600,12 @@ class HistoricalDatasetManifest:
             raise InvalidDatasetUniverseError(
                 "dataset_hash must be lowercase 64-character SHA-256 hex"
             )
+        if self.dataset_hash != self.seal.digest:
+            raise UnsealedManifestError(
+                "dataset_hash is not the digest produced by the sealing hasher run"
+            )
+
+        # 2. Frozen protocol identity.
         if self.dataset_version != HISTORICAL_DATASET_VERSION:
             raise InvalidDatasetUniverseError(
                 f"dataset_version must be {HISTORICAL_DATASET_VERSION!r}, "
@@ -392,6 +618,93 @@ class HistoricalDatasetManifest:
             )
         _require_utc(self.window_start, "manifest.window_start")
         _require_utc(self.window_end, "manifest.window_end")
+        if self.window_start != FROZEN_WINDOW_START or self.window_end != FROZEN_WINDOW_END:
+            raise InvalidDatasetUniverseError(
+                f"a production manifest covers exactly "
+                f"[{FROZEN_WINDOW_START.isoformat()}, {FROZEN_WINDOW_END.isoformat()}); got "
+                f"[{self.window_start.isoformat()}, {self.window_end.isoformat()})"
+            )
+
+        # 3. Exactly the 28 accepted series, in canonical order, all non-empty.
+        keys = [summary.key for summary in self.series_summaries]
+        if tuple(keys) != CANONICAL_SERIES_KEYS:
+            missing = sorted(set(CANONICAL_SERIES_KEYS) - set(keys), key=_canonical_sort_key)
+            extra = sorted(set(keys) - set(CANONICAL_SERIES_KEYS), key=_canonical_sort_key)
+            raise IncompleteDatasetError(
+                f"a production manifest carries exactly the {len(CANONICAL_SERIES_KEYS)} accepted "
+                f"series in canonical order; missing={[(k.symbol, k.timeframe) for k in missing]} "
+                f"extra={[(k.symbol, k.timeframe) for k in extra]} "
+                f"(ordering is also enforced)"
+            )
+        for summary in self.series_summaries:
+            if summary.candle_count == 0:
+                raise IncompleteDatasetError(
+                    f"series {summary.symbol}/{summary.timeframe} is empty; a wholly empty "
+                    "series is not a valid production dataset"
+                )
+
+        # 4. Relational and window-exact topology, re-derived from the flat
+        #    collections rather than taken on trust.
+        scans = _regroup_scans(self.series_summaries, self.gaps, self.segments)
+        for scan in scans:
+            _validate_series_window_topology(scan, self.window_start, self.window_end)
+
+        # 5. Exactly the scans the sealing hasher verified.
+        if scans != self.seal.scans:
+            raise UnsealedManifestError(
+                "manifest series metadata is not the metadata verified by the sealing hasher"
+            )
+
+
+@dataclass(frozen=True)
+class SyntheticDatasetManifest:
+    """A non-production dataset metadata manifest, for tests and tooling.
+
+    D139 §4: it is a **different type** from `HistoricalDatasetManifest` so
+    that a short-window synthetic artifact can never be mistaken -- by a
+    reader or by a type check -- for the accepted production dataset. It
+    deliberately carries no `dataset_version`, so it cannot claim to be
+    `historical-dataset-v0.1` evidence, and its `dataset_hash` is optional
+    and unsealed. Production A10B2B paths require
+    `HistoricalDatasetManifest` and will not accept one of these.
+
+    It still enforces every *structural* invariant against its own injected
+    window, so it remains a faithful rehearsal of the real thing.
+    """
+
+    provider_identity: str
+    window_start: datetime
+    window_end: datetime
+    series_summaries: tuple[DatasetSeriesSummary, ...]
+    gaps: tuple[DatasetGap, ...]
+    segments: tuple[DatasetSegment, ...]
+    dataset_hash: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.provider_identity != DATASET_PROVIDER_IDENTITY:
+            raise InvalidDatasetUniverseError(
+                f"provider_identity must be {DATASET_PROVIDER_IDENTITY!r}, "
+                f"got {self.provider_identity!r}"
+            )
+        _require_utc(self.window_start, "manifest.window_start")
+        _require_utc(self.window_end, "manifest.window_end")
+        if self.window_start >= self.window_end:
+            raise InvalidDatasetUniverseError(
+                f"window_start ({self.window_start.isoformat()}) must precede "
+                f"window_end ({self.window_end.isoformat()})"
+            )
+        if self.dataset_hash is not None and (
+            not isinstance(self.dataset_hash, str)
+            or len(self.dataset_hash) != 64
+            or any(c not in "0123456789abcdef" for c in self.dataset_hash)
+        ):
+            raise InvalidDatasetUniverseError(
+                "dataset_hash, when present, must be lowercase 64-character SHA-256 hex"
+            )
+
+        scans = _regroup_scans(self.series_summaries, self.gaps, self.segments)
+        for scan in scans:
+            _validate_series_window_topology(scan, self.window_start, self.window_end)
 
 
 # --------------------------------------------------------------------------- #
@@ -699,6 +1012,7 @@ class HistoricalDatasetHasher:
         self._open_scan: DatasetSeriesScan | None = None
         self._tracker: _SeriesTopologyTracker | None = None
         self._finalized: str | None = None
+        self._seal: _PassTwoSeal | None = None
 
         self._write("DATASET", HISTORICAL_DATASET_VERSION)
         self._write("PROVIDER", provider_identity)
@@ -836,7 +1150,39 @@ class HistoricalDatasetHasher:
             )
         self._write("END", str(len(self._scans)))
         self._finalized = self._digest.hexdigest()
+        # D139 §5: the seal is the proof that *this* digest came from a
+        # pass-2 run in which every series was supplied, every candle was
+        # re-validated, and every topology matched pass 1.
+        self._seal = _PassTwoSeal(
+            key=_SEAL_KEY, digest=self._finalized, scans=self._scans
+        )
         return self._finalized
+
+    def finalize_manifest(self) -> HistoricalDatasetManifest:
+        """Build the production manifest from this hasher's own verified state.
+
+        The only way to obtain a `HistoricalDatasetManifest`. It cannot be
+        called before `finalize()`, it uses exactly the scans this hasher
+        verified, and its `dataset_hash` is exactly the digest this run
+        produced -- so a caller can neither pre-empt validation nor
+        substitute a digest of their own (D139 §5).
+        """
+        if self._seal is None:
+            raise UnsealedManifestError(
+                "finalize() must succeed before a production manifest can be built"
+            )
+        scans = self._seal.scans
+        return HistoricalDatasetManifest(
+            dataset_version=HISTORICAL_DATASET_VERSION,
+            provider_identity=DATASET_PROVIDER_IDENTITY,
+            window_start=self._window_start,
+            window_end=self._window_end,
+            series_summaries=tuple(scan.summary for scan in scans),
+            gaps=tuple(gap for scan in scans for gap in scan.gaps),
+            segments=tuple(segment for scan in scans for segment in scan.segments),
+            dataset_hash=self._seal.digest,
+            seal=self._seal,
+        )
 
 
 def _decimal(value: Decimal) -> str:
@@ -848,156 +1194,52 @@ def _decimal(value: Decimal) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _build_manifest(
-    scans: Iterable[DatasetSeriesScan],
-    *,
-    dataset_hash: str,
-    provider_identity: str,
-    window_start: datetime,
-    window_end: datetime,
-    allow_empty_series: bool,
-) -> HistoricalDatasetManifest:
-    """Shared manifest assembly. Not part of the public surface.
-
-    Both the production finalizer and the synthetic builder funnel through
-    here so there is exactly one reconciliation implementation; they differ
-    only in how strictly the window, provider and series contents are
-    constrained.
-    """
-    if provider_identity != DATASET_PROVIDER_IDENTITY:
-        raise InvalidDatasetUniverseError(
-            f"provider_identity must be {DATASET_PROVIDER_IDENTITY!r}, got {provider_identity!r}"
-        )
-    _require_utc(window_start, "window_start")
-    _require_utc(window_end, "window_end")
-    if window_start >= window_end:
-        raise InvalidDatasetUniverseError(
-            f"window_start ({window_start}) must precede window_end ({window_end})"
-        )
-
-    scan_list = list(scans)  # manifest metadata only -- never candles
-    keys = [s.summary.key for s in scan_list]
-    if len(set(keys)) != len(keys):
-        raise IncompleteDatasetError("duplicate series supplied to the manifest")
-    if set(keys) != set(CANONICAL_SERIES_KEYS):
-        missing = sorted(set(CANONICAL_SERIES_KEYS) - set(keys), key=_canonical_sort_key)
-        extra = sorted(set(keys) - set(CANONICAL_SERIES_KEYS), key=_canonical_sort_key)
-        raise IncompleteDatasetError(
-            f"a finalized dataset requires all {len(CANONICAL_SERIES_KEYS)} accepted series; "
-            f"missing={[(k.symbol, k.timeframe) for k in missing]} "
-            f"extra={[(k.symbol, k.timeframe) for k in extra]}"
-        )
-
-    for scan in scan_list:
-        summary = scan.summary
-        if summary.candle_count == 0 and not allow_empty_series:
-            raise IncompleteDatasetError(
-                f"series {summary.symbol}/{summary.timeframe} is empty; "
-                "a wholly empty series is not a valid finalized dataset"
-            )
-        for boundary, label in (
-            (summary.first_open_time, "first_open_time"),
-            (summary.last_open_time, "last_open_time"),
-        ):
-            if boundary is not None and not (window_start <= boundary < window_end):
-                raise CandleOutOfWindowError(
-                    f"series {summary.symbol}/{summary.timeframe} {label} {boundary} "
-                    f"lies outside the manifest window [{window_start}, {window_end})"
-                )
-        total = sum(segment.candle_count for segment in scan.segments)
-        if total != summary.candle_count:
-            raise IncompleteDatasetError(
-                f"series {summary.symbol}/{summary.timeframe} segment candle counts "
-                f"({total}) do not reconcile with the summary ({summary.candle_count})"
-            )
-
-        # Window-relative coverage. The scan alone cannot check this (it does
-        # not carry its window), so the finalizer -- which does -- requires
-        # every bar of the declared window to be either observed or recorded
-        # as missing. This is what stops scans taken over some other, shorter
-        # window from being finalized as a manifest for this one.
-        key = summary.key
-        expected_bars = (window_end - window_start) // key.interval
-        accounted = summary.candle_count + sum(gap.missing_bar_count for gap in scan.gaps)
-        if accounted != expected_bars:
-            raise IncompleteDatasetError(
-                f"series {summary.symbol}/{summary.timeframe} accounts for {accounted} of the "
-                f"{expected_bars} bar(s) in [{window_start}, {window_end}); observed candles "
-                "plus recorded gaps must cover the window exactly"
-            )
-
-    ordered = sorted(scan_list, key=lambda s: _canonical_sort_key(s.summary.key))
-
-    def _sort_key(item) -> tuple[str, int, datetime]:
-        key = DatasetSeriesKey(item.symbol, item.timeframe)
-        anchor = getattr(item, "expected_open_time", None) or item.first_open_time
-        return (*_canonical_sort_key(key), anchor)
-
-    return HistoricalDatasetManifest(
-        dataset_version=HISTORICAL_DATASET_VERSION,
-        provider_identity=provider_identity,
-        window_start=window_start,
-        window_end=window_end,
-        series_summaries=tuple(s.summary for s in ordered),
-        gaps=tuple(sorted((g for s in scan_list for g in s.gaps), key=_sort_key)),
-        segments=tuple(sorted((seg for s in scan_list for seg in s.segments), key=_sort_key)),
-        dataset_hash=dataset_hash,
-    )
-
-
-def finalize_manifest(
-    scans: Iterable[DatasetSeriesScan],
-    *,
-    dataset_hash: str,
-) -> HistoricalDatasetManifest:
+def finalize_manifest(hasher: HistoricalDatasetHasher) -> HistoricalDatasetManifest:
     """Finalize the production A10 historical dataset manifest.
 
-    D138 P1-1: this is the **only** production entry point, and it is
-    deliberately unparameterized. The evaluation window, the provider
-    identity and the 28-series universe are frozen protocol constants, so
-    they are not arguments a caller can weaken; a manifest built over a
-    convenient short window is not the accepted dataset. `dataset_hash` is
-    required -- an unhashed manifest is not a finalized manifest.
+    D139 P1-1/P1-1B: the production manifest is evidence, so it is derived
+    from a *successful pass-2 run* rather than assembled from parts a
+    caller happens to hold. There is no window, provider or digest
+    parameter: the window and provider are frozen protocol constants, and
+    the digest belongs to the hasher.
 
-    Requires every accepted series to be present and non-empty (§15).
-    Tests that need a short synthetic window use
-    `build_synthetic_manifest` instead, which can never be mistaken for
-    this function at a call site.
+    ```python
+    hasher = HistoricalDatasetHasher(...)   # all 28 pass-1 scans
+    ...                                      # stream pass 2
+    hasher.finalize()
+    manifest = finalize_manifest(hasher)
+    ```
+
+    Tests and tooling that need a short synthetic window use
+    `build_synthetic_manifest`, which returns the deliberately distinct
+    `SyntheticDatasetManifest`.
     """
-    return _build_manifest(
-        scans,
-        dataset_hash=dataset_hash,
-        provider_identity=DATASET_PROVIDER_IDENTITY,
-        window_start=FROZEN_WINDOW_START,
-        window_end=FROZEN_WINDOW_END,
-        allow_empty_series=False,
-    )
+    return hasher.finalize_manifest()
 
 
 def build_synthetic_manifest(
     scans: Iterable[DatasetSeriesScan],
     *,
-    dataset_hash: str,
     window_start: datetime,
     window_end: datetime,
     provider_identity: str = DATASET_PROVIDER_IDENTITY,
-    allow_empty_series: bool = True,
-) -> HistoricalDatasetManifest:
-    """Build a manifest over an arbitrary window, for tests and tooling only.
+    dataset_hash: str | None = None,
+) -> SyntheticDatasetManifest:
+    """Build a `SyntheticDatasetManifest` over an arbitrary window.
 
-    This exists so offline tests can exercise manifest structure over a few
-    hours of synthetic candles instead of three years. It is **not** a
-    production path: a manifest produced here is not the accepted A10
-    historical dataset, regardless of its contents. Production code calls
-    `finalize_manifest`.
+    For tests and tooling only. The result is **not** production evidence
+    and is not accepted anywhere `HistoricalDatasetManifest` is required;
+    see `SyntheticDatasetManifest`.
     """
-    return _build_manifest(
-        scans,
-        dataset_hash=dataset_hash,
+    ordered = sorted(scans, key=lambda scan: _canonical_sort_key(scan.summary.key))
+    return SyntheticDatasetManifest(
         provider_identity=provider_identity,
         window_start=window_start,
         window_end=window_end,
-        allow_empty_series=allow_empty_series,
+        series_summaries=tuple(scan.summary for scan in ordered),
+        gaps=tuple(gap for scan in ordered for gap in scan.gaps),
+        segments=tuple(segment for scan in ordered for segment in scan.segments),
+        dataset_hash=dataset_hash,
     )
 
 

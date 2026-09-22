@@ -1,12 +1,16 @@
-# A10B2A — Historical Dataset Core (D137, hardened D138)
+# A10B2A — Historical Dataset Core (D137, hardened D138 + D139)
 
-**Status: `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` — submitted for
-final acceptance, not accepted.**
+**Status: `FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` — submitted
+for acceptance, not accepted.**
 
 D138 closed the two P1 findings from the external review of D137:
 **P1-1 (manifest integrity)** and **P1-2 (pass-2 stream validation)**.
-See §15. The accepted dataset protocol was **not** redesigned: no
-version bump, no new divergence, no change to the canonical hash bytes.
+D139 closed the two remaining P1 findings from the review of D138:
+**P1-1 (production manifest trust boundary, including binding the
+manifest to a successful pass-2 run)** and **P1-2 (exact segment and gap
+topology)**. See §14 and §15. Across both rounds the accepted dataset
+protocol was **not** redesigned: no version bump, no new divergence, and
+no change to the canonical hash bytes.
 
 A10B2A is the first A10B2 slice: the **pure, offline** dataset core for
 `historical-dataset-v0.1`. **No provider was called, no historical
@@ -15,7 +19,7 @@ produced.** This module performs no I/O at all.
 
 `A10A = DONE / ACCEPTED` · `A10B1 = DONE / ACCEPTED` ·
 `A10B = ACTIVE / IMPLEMENTATION` · `A10B2 = ACTIVE / IMPLEMENTATION` ·
-`A10B2A = EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` · `A10B2B = LOCKED / NOT STARTED` ·
+`A10B2A = FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` · `A10B2B = LOCKED / NOT STARTED` ·
 `A10 = ACTIVE / NOT COMPLETE`
 
 ## 1. What was implemented
@@ -24,7 +28,9 @@ produced.** This module performs no I/O at all.
 services/engine/app/historical_evaluation/
   dataset.py     frozen universe, scanner, gaps/segments, manifest, hasher
                  (D138: shared `_SeriesTopologyTracker`, validating pass 2,
-                 frozen production finalizer)
+                 frozen production finalizer; D139: sealed production
+                 manifest type, distinct SyntheticDatasetManifest, exact
+                 segment/gap topology)
   errors.py      (extended) dataset-core error surface
   __init__.py    (extended) public exports
 ```
@@ -279,92 +285,185 @@ Candle-level violations keep their **precise** accepted error type
 `DatasetHashStreamError`. Both derive from `HistoricalDatasetError`, so a
 caller that only cares *that* pass 2 was rejected can catch the base.
 
-## 11. Manifest invariants
+## 11. Manifest invariants and the production trust boundary
 
 ### D138 P1-1 — a finalized manifest must actually be final
 
 Three gaps in D137 let a `HistoricalDatasetManifest` exist in a state the
-scanner would never produce:
+scanner would never produce: `dataset_hash` defaulted to `None`;
+`finalize_manifest()` took the window and provider as parameters; and the
+domain types validated themselves but not each other. D138 made the hash
+required, made the production finalizer unparameterized, and gave
+`DatasetSeriesScan` full relational reconciliation — segment and gap
+ownership, indices exactly `0..N-1` in chronological order,
+`len(segments) == summary.segment_count`,
+`sum(segment.candle_count) == summary.candle_count`, chronological
+non-overlapping ranges, and first/last segment boundaries equal to the
+summary's.
 
-1. `dataset_hash` defaulted to `None`, so a hashless object could call
-   itself a finalized manifest. It is now a **required** `str` and must
-   be lowercase 64-character SHA-256 hex. A pre-hash metadata artifact is
-   a collection of `DatasetSeriesScan`s — a different type, by design.
-2. `finalize_manifest()` accepted `window_start`, `window_end` and
-   `provider_identity` as parameters, so a manifest built over a
-   convenient short window looked exactly like the production one. The
-   production finalizer is now **unparameterized**:
+### D139 P1-1 — the type itself is the boundary
 
-   ```python
-   finalize_manifest(scans, *, dataset_hash) -> HistoricalDatasetManifest
-   ```
+D138 fixed the *finalizer*, which still left `HistoricalDatasetManifest`
+itself constructible with a valid version, provider, UTC window and
+well-formed hash while carrying zero series, an arbitrary short window,
+or relationally invalid metadata. Relying on callers to use the finalizer
+correctly is not a trust boundary.
 
-   The window, the provider identity and the 28-series universe are
-   frozen protocol constants, not arguments a caller can weaken. Tests
-   and tooling that need a short synthetic window call
-   `build_synthetic_manifest(...)`, which is impossible to mistake for
-   the production path at a call site.
-3. The domain types validated themselves but not each other. Every
-   dataset type now reconciles its own metadata mechanically:
+`HistoricalDatasetManifest` now means exactly one thing — **the accepted
+production `historical-dataset-v0.1` dataset** — and its `__post_init__`
+enforces that mechanically. A directly constructed instance that is not
+the production dataset fails to exist:
 
-   - `DatasetGap`, `DatasetSegment` and `DatasetSeriesSummary` all check
-     universe membership of their `symbol`/`timeframe`.
-   - An empty summary has no boundaries and no segments; a non-empty one
-     has `first <= last` and at least one segment.
-   - `DatasetSeriesScan.__post_init__` performs full relational
-     reconciliation: every segment and gap belongs to the series; segment
-     indices are exactly `0..N-1` in chronological order;
-     `len(segments) == summary.segment_count`;
-     `sum(segment.candle_count) == summary.candle_count`; segment ranges
-     are chronological and non-overlapping; the first and last segment
-     boundaries equal the summary's; and gap topology has exactly `N-1`
-     interior gaps for `N` segments, no gap inside an observed segment,
-     and at most one leading and one trailing boundary gap.
+- `dataset_version == "historical-dataset-v0.1"`;
+- `provider_identity == "BINANCE_SPOT_PUBLIC_KLINES"`;
+- `window_start == 2022-01-01T00:00:00Z` and
+  `window_end == 2025-01-01T00:00:00Z` — **exactly**, not merely valid
+  UTC;
+- exactly the 28 canonical series, **in canonical order**;
+- every series non-empty;
+- every gap and segment belongs to a summarized series;
+- the flat collections are regrouped back into `DatasetSeriesScan`
+  objects and re-validated, so edited, moved or dropped metadata cannot
+  survive the round trip;
+- window-exact topology per series (§§6-8 rules below);
+- a lowercase 64-character SHA-256 identity;
+- the seal described next.
 
-### Window-relative coverage
+### D139 P1-1B — bound to a successful pass-2 run
 
-The scan alone cannot check coverage — it does not carry its window. The
-finalizer, which does, requires each series to account for **every** bar
-of the declared window:
+A syntactically valid hex string is not evidence that a pass-2 stream was
+validated, so `dataset_hash` is no longer something a caller supplies.
+`HistoricalDatasetHasher.finalize()` mints a module-private
+`_PassTwoSeal` carrying that run's digest and the scans it verified, and
+the production manifest requires it:
+
+```python
+hasher = HistoricalDatasetHasher(
+    provider_identity=..., window_start=..., window_end=...,
+    series_scans=[...],               # all 28 pass-1 scans
+)
+for scan in canonical_order:
+    hasher.begin_series(scan)
+    for candle in second_pass_stream:
+        hasher.add_candle(candle)
+    hasher.end_series()
+hasher.finalize()
+manifest = finalize_manifest(hasher)     # or hasher.finalize_manifest()
+```
+
+Frozen guarantees: a production manifest **cannot** be built before
+`finalize()` succeeds; a hasher whose pass-2 topology failed can never
+produce one; the digest is exactly that run's digest; the series metadata
+is exactly the scans that run verified; and the window and provider are
+the frozen production values. `finalize_manifest` takes the hasher and
+nothing else — there is no window, provider or digest parameter left to
+weaken.
+
+### D139 §4 — synthetic artifacts are a different type
+
+`build_synthetic_manifest()` used to return `HistoricalDatasetManifest`,
+which gave a short arbitrary-window test artifact the same type as the
+accepted production dataset. It now returns **`SyntheticDatasetManifest`**:
+a separate immutable type, not a subclass in either direction, carrying
+**no `dataset_version` field at all** so it cannot claim to be
+`historical-dataset-v0.1` evidence, with an optional unsealed
+`dataset_hash`. It permits short injected windows, partial universes and
+empty series — and future A10B2B production paths, which require
+`HistoricalDatasetManifest`, will not accept one. It still enforces every
+*structural* rule against its own window, so it remains a faithful
+rehearsal.
+
+### D139 P1-2 — exact segment structure (§6)
+
+A segment is a maximal contiguous run, so its span and its count are not
+independent facts:
 
 ```
-summary.candle_count + sum(gap.missing_bar_count) == (window_end - window_start) / interval
+candle_count == (last_open_time - first_open_time) / interval + 1
 ```
 
-This is what stops scans taken over some *other* window from being
-finalized as a manifest for this one, and it makes "observed or recorded
-as missing" an enforced property rather than a convention.
+`DatasetSegment` enforces this directly, and boundaries must additionally
+sit on the timeframe grid relative to the window start. An `H1` segment
+claiming `00:00..02:00` with `candle_count = 2` is self-contradictory —
+three bars open in that range — and is rejected even when every total in
+the manifest reconciles.
 
-Also enforced: every accepted series present and **non-empty** — a wholly
-empty series is not a valid finalized dataset and is never silently
-omitted; summary boundaries inside the declared window; canonical sorting
-of all collections regardless of construction order; all finalized
-collections are tuples and every domain type is frozen; the manifest's
-`dataset_version` and `provider_identity` are the accepted constants; and
-`window_start`/`window_end` are UTC.
+### D139 P1-2 — exact interior gap structure (§7)
+
+"The gap lies somewhere between the two segments" is not strong enough: a
+gap's position **and** its count are both implied by the segments it
+separates. For each adjacent pair the separation must be an exact
+positive multiple of the interval, and there must be exactly one gap
+with:
+
+```
+expected_open_time  == previous.last_open_time + interval
+missing_bar_count   == (current.first_open_time - previous.last_open_time) / interval - 1
+```
+
+So segments `00:00..01:00` and `04:00..05:00` require a gap **at 02:00**
+of two bars. A two-bar gap at `03:00` has the right count and the wrong
+position, and is rejected. Gaps must also be in chronological order.
+
+### D139 §8 — exact leading and trailing gap structure
+
+Pinned wherever the window is known (both manifest types):
+
+- first observed candle `== window_start` ⇒ **no** leading gap; otherwise
+  exactly one, with `expected_open_time == window_start` and
+  `missing_bar_count == (first_open_time - window_start) / interval`;
+- `expected_next = last_open_time + interval`; `== window_end` ⇒ **no**
+  trailing gap; `< window_end` ⇒ exactly one, with
+  `expected_open_time == expected_next` and
+  `missing_bar_count == (window_end - expected_next) / interval`.
+
+No fabricated boundary gap, no missing required one, no wrong count and
+no wrong position. A wholly empty series is representable only on the
+synthetic path, as exactly one gap covering the whole window; the
+production manifest rejects empty series outright.
+
+### D139 §9 — coverage is a cross-check, not a substitute
+
+The aggregate reconciliation is retained:
+
+```
+candle_count + Σ gap.missing_bar_count == (window_end - window_start) / interval
+```
+
+but it is explicitly a **final** cross-check. The exact structural rules
+above are what reject a malicious combination of wrong segment spans and
+wrong gap positions whose arithmetic happens to balance; a regression
+constructs exactly that case and confirms the totals add up while the
+metadata is still rejected. In practice the structural rules fire first
+on every case tried, and on every structurally valid series the aggregate
+holds by construction.
 
 No wall-clock `generated_at` participates in dataset identity.
 
 ## 12. Verification
 
-D138 (hardened):
+D139 (final hardening):
 
 - `ruff check .` — all checks passed
-- `pytest -q tests/historical_evaluation` — **272 passed** (97 A10B1 +
-  175 A10B2A)
+- `pytest -q tests/historical_evaluation` — **320 passed**
 - `pytest -q tests/test_historical_guard_scope.py` — **14 passed**
-- `pytest -q` (full engine) — **2681 passed, 151 skipped**, 0 failed
+- `pytest -q` (full engine) — **2729 passed, 151 skipped**, 0 failed
+- `git diff --check` — clean
 - `services/engine/app/backtest`, `services/engine/tests/backtest`,
   `services/engine/research` and `apps/web` all **byte-identical** to the
-  D137 SHA `af3c21b0bcc73c234c76b43a3523abd7ff7a8991`; Phase 7 tree hash
+  D138 SHA `0b445169184108879f0369a8c88de37f7fc4d18f`; Phase 7 tree hash
   remains `b08270aa6203264b0e1769783652437ab3fc01e4`; no guard baseline
   moved
 - A10B1's runtime (`outcomes.py`, `domain.py`) is unchanged
+- the hash-emitting code (`_write` records, separators, `_decimal`,
+  `canonical_decimal`) has **zero diff** against D138, so the canonical
+  bytes and every digest are unchanged
 
-D137 (original submission) was 192 focused / 2601 full-engine. The 80 new
-tests are the D138 §11 manifest-integrity and §12 pass-2 regressions, all
-of which construct deliberately malformed metadata or streams and require
-rejection.
+Lineage: D137 was 192 focused / 2601 full-engine; D138 272 / 2681; D139
+320 / 2729. The new tests are the D139 §10 production-manifest, §11
+hash-binding and §12 topology regressions, all of which construct
+deliberately malformed metadata or deliberately corrupted streams and
+require rejection.
 
 All tests are offline and synthetic. **Binance = 0, Alpha Vantage = 0,
 Gemini = 0, Vercel = 0.**
@@ -417,7 +516,39 @@ D138 is a hardening **submission**, not acceptance. A10B2A is
 `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`; the final reviewer must
 independently verify both closures.
 
-## 15. Protected research
+## 15. D139 final external-review hardening — what changed
+
+External review of D138 confirmed the pass-2 closure and returned
+**P0 = 0, P1 = 2, P2 = 0** on the remaining manifest trust boundary. Both
+are closed:
+
+| Finding | Closure |
+| --- | --- |
+| **P1-1** — `HistoricalDatasetManifest` could still be directly constructed with zero/incomplete series, an arbitrary window, or relationally invalid metadata, and `dataset_hash` could be any valid-looking hex string | the type now *is* the production boundary (frozen version/provider/window, exactly 28 canonical series in order, all non-empty, regrouped and re-validated metadata), synthetic artifacts moved to the distinct `SyntheticDatasetManifest`, and the manifest is bound to a `_PassTwoSeal` minted only by a successful `HistoricalDatasetHasher.finalize()` |
+| **P1-2** — segment counts and gap positions were only loosely constrained ("a gap lies somewhere between the segments") | exact segment span/count, exact interior gap position and count, and exact leading/trailing boundary structure, with aggregate coverage demoted to a final cross-check |
+
+What deliberately did **not** change:
+
+- the accepted `historical-dataset-v0.1` protocol — no version bump;
+- the canonical hash byte format
+  (`DATASET`/`PROVIDER`/`WINDOW_START`/`WINDOW_END`/`SERIES`/`C`/
+  `ENDSERIES`/`END`) and therefore every digest;
+- the hashed candle fields (`open_time`, `open`, `high`, `low`, `close`,
+  `volume`) and the five excluded ones (`close_time`, `quote_volume`,
+  `trade_count`, `fetched_at`, `is_closed`);
+- the three accepted A10 divergences from `backtest-v0.1`;
+- **the entire D138 P1-2 closure** — the shared `_SeriesTopologyTracker`,
+  full candle re-validation in both passes, provider/market and UTC
+  checks, `validate_candle`/`validate_sequence` reuse, exact pass-1/pass-2
+  topology comparison, bounded memory and no candle buffering;
+- A10B1's runtime and outcome semantics;
+- Phase 7, which remains frozen and byte-identical.
+
+D139 is a hardening **submission**, not acceptance. A10B2A is
+`FINAL_EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`; the final reviewer must
+independently verify both closures.
+
+## 16. Protected research
 
 `R2C = LOCKED / DO NOT RUN`; `Phase 12B = LOCKED / DO NOT RUN`;
 `2025 MODEL PERFORMANCE = UNCONSUMED`; `2026 EXTERNAL HOLDOUT =

@@ -1,14 +1,16 @@
-"""D138 §11 -- manifest integrity regressions.
+"""D139 §§10-12 + D138 §11 -- manifest integrity regressions.
 
 Every case here constructs *deliberately malformed* dataset metadata and
 requires it to be rejected. These are not happy-path assertions: the point
-of P1-1 is that a `HistoricalDatasetManifest` cannot be brought into
-existence in a state the scanner would never produce.
+of the manifest trust boundary is that a `HistoricalDatasetManifest`
+cannot be brought into existence in a state the scanner and the pass-2
+hasher would never jointly produce.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -21,25 +23,32 @@ from app.historical_evaluation.dataset import (
     DatasetSegment,
     DatasetSeriesScan,
     DatasetSeriesSummary,
+    HistoricalDatasetHasher,
     HistoricalDatasetManifest,
     build_synthetic_manifest,
     finalize_manifest,
     scan_series,
 )
-from app.historical_evaluation.domain import HISTORICAL_DATASET_VERSION
 from app.historical_evaluation.errors import (
+    DatasetHashStreamError,
     IncompleteDatasetError,
     InvalidDatasetUniverseError,
     NonUtcTimestampError,
+    UnsealedManifestError,
 )
+from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
 
 from .dataset_helpers import (
     SYNTHETIC_HASH,
     TEST_WINDOW_END,
     TEST_WINDOW_START,
     candle,
+    frozen_entries,
     full_day,
     interval,
+    production_manifest,
+    run_production_hasher,
+    series,
 )
 
 BANGKOK = timezone(timedelta(hours=7))
@@ -47,21 +56,6 @@ SYM = "BTCUSDT"
 TF = "H1"
 STEP = interval(TF)
 T0 = TEST_WINDOW_START
-
-
-def _manifest_kwargs(**overrides):
-    kwargs = dict(
-        dataset_version=HISTORICAL_DATASET_VERSION,
-        provider_identity=DATASET_PROVIDER_IDENTITY,
-        window_start=TEST_WINDOW_START,
-        window_end=TEST_WINDOW_END,
-        series_summaries=(),
-        gaps=(),
-        segments=(),
-        dataset_hash=SYNTHETIC_HASH,
-    )
-    kwargs.update(overrides)
-    return kwargs
 
 
 def _all_scans(overrides=None, *, window=(TEST_WINDOW_START, TEST_WINDOW_END)):
@@ -112,109 +106,240 @@ def _summary(count, first_idx, last_idx, segment_count):
 
 
 # --------------------------------------------------------------------------- #
-# 1-8: the manifest type itself
+# D139 §10 -- direct construction of the production type
 # --------------------------------------------------------------------------- #
 
 
-def test_01_manifest_rejects_a_missing_hash():
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**_manifest_kwargs(dataset_hash=None))
+def _production_parts(**overrides):
+    """A genuine production manifest's own parts, ready to be corrupted."""
+    real = production_manifest()
+    parts = dict(
+        dataset_version=real.dataset_version,
+        provider_identity=real.provider_identity,
+        window_start=real.window_start,
+        window_end=real.window_end,
+        series_summaries=real.series_summaries,
+        gaps=real.gaps,
+        segments=real.segments,
+        dataset_hash=real.dataset_hash,
+        seal=real.seal,
+    )
+    parts.update(overrides)
+    return parts
 
 
-def test_02_manifest_rejects_a_short_hash():
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**_manifest_kwargs(dataset_hash="abc"))
-
-
-def test_03_manifest_rejects_an_uppercase_hash():
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**_manifest_kwargs(dataset_hash="A" * 64))
-
-
-def test_04_manifest_rejects_a_non_hex_hash():
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**_manifest_kwargs(dataset_hash="z" * 64))
-
-
-def test_05_manifest_rejects_a_foreign_dataset_version():
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**_manifest_kwargs(dataset_version="historical-dataset-v9.9"))
-
-
-def test_06_manifest_rejects_a_foreign_provider_identity():
-    with pytest.raises(InvalidDatasetUniverseError):
-        HistoricalDatasetManifest(**_manifest_kwargs(provider_identity="SOMEWHERE_ELSE"))
-
-
-def test_07_manifest_rejects_a_naive_window_start():
-    with pytest.raises(NonUtcTimestampError):
-        HistoricalDatasetManifest(**_manifest_kwargs(window_start=datetime(2022, 1, 1)))
-
-
-def test_08_manifest_rejects_a_non_utc_window_end():
-    with pytest.raises(NonUtcTimestampError):
+def test_01_production_manifest_rejects_empty_series_summaries():
+    with pytest.raises(IncompleteDatasetError):
         HistoricalDatasetManifest(
-            **_manifest_kwargs(window_end=datetime(2022, 1, 2, tzinfo=BANGKOK))
+            **_production_parts(series_summaries=(), gaps=(), segments=())
         )
 
 
-# --------------------------------------------------------------------------- #
-# 9-13: the finalizers
-# --------------------------------------------------------------------------- #
-
-
-def test_09_finalize_rejects_a_missing_series():
+def test_02_production_manifest_rejects_fewer_than_28_series():
+    parts = _production_parts()
+    keep = parts["series_summaries"][:-1]
+    dropped = parts["series_summaries"][-1]
     with pytest.raises(IncompleteDatasetError):
-        _synthetic(_all_scans()[:-1])
+        HistoricalDatasetManifest(
+            **_production_parts(
+                series_summaries=keep,
+                gaps=tuple(
+                    g
+                    for g in parts["gaps"]
+                    if (g.symbol, g.timeframe) != (dropped.symbol, dropped.timeframe)
+                ),
+                segments=tuple(
+                    s
+                    for s in parts["segments"]
+                    if (s.symbol, s.timeframe) != (dropped.symbol, dropped.timeframe)
+                ),
+            )
+        )
 
 
-def test_10_finalize_rejects_a_duplicate_series():
-    scans = _all_scans()
+def test_03_production_manifest_rejects_an_arbitrary_short_window():
+    with pytest.raises(InvalidDatasetUniverseError):
+        HistoricalDatasetManifest(
+            **_production_parts(
+                window_start=TEST_WINDOW_START, window_end=TEST_WINDOW_END
+            )
+        )
+
+
+def test_04_production_manifest_rejects_a_non_frozen_utc_window():
+    """Valid UTC values, wrong window: still not the production dataset."""
+    with pytest.raises(InvalidDatasetUniverseError):
+        HistoricalDatasetManifest(
+            **_production_parts(window_end=FROZEN_WINDOW_END + timedelta(days=1))
+        )
+    with pytest.raises(InvalidDatasetUniverseError):
+        HistoricalDatasetManifest(
+            **_production_parts(window_start=FROZEN_WINDOW_START - timedelta(days=1))
+        )
+
+
+def test_05_production_manifest_rejects_a_non_canonical_series_order():
+    parts = _production_parts()
+    swapped = list(parts["series_summaries"])
+    swapped[0], swapped[1] = swapped[1], swapped[0]
     with pytest.raises(IncompleteDatasetError):
-        _synthetic(scans + [scans[0]])
+        HistoricalDatasetManifest(**_production_parts(series_summaries=tuple(swapped)))
 
 
-def test_11_finalize_rejects_a_wholly_empty_series():
+def test_06_production_manifest_rejects_an_empty_accepted_series():
     key = CANONICAL_SERIES_KEYS[0]
+    entries = frozen_entries({key: []})
+    hasher = run_production_hasher(entries)
     with pytest.raises(IncompleteDatasetError):
-        _synthetic(_all_scans({key: []}), allow_empty_series=False)
+        hasher.finalize_manifest()
 
 
-def test_12_production_finalizer_rejects_scans_from_another_window():
-    """`finalize_manifest` is unparameterized: scans taken over a convenient
-    short test window do not cover the frozen window and cannot be finalized
-    as the production dataset."""
-    with pytest.raises(IncompleteDatasetError):
-        finalize_manifest(_all_scans(), dataset_hash=SYNTHETIC_HASH)
+def test_07_production_manifest_rejects_a_foreign_dataset_version():
+    with pytest.raises(InvalidDatasetUniverseError):
+        HistoricalDatasetManifest(
+            **_production_parts(dataset_version="historical-dataset-v9.9")
+        )
 
 
-def test_13_production_finalizer_uses_the_frozen_window_and_provider():
-    """One candle per series at the frozen window start: sparse, but every
-    remaining bar is accounted for as a recorded gap."""
-    manifest = finalize_manifest(
-        _all_scans(
-            {key: [candle(timeframe=key.timeframe, index=0, symbol=key.symbol)]
-             for key in CANONICAL_SERIES_KEYS},
-            window=(FROZEN_WINDOW_START, FROZEN_WINDOW_END),
-        ),
-        dataset_hash=SYNTHETIC_HASH,
-    )
+def test_08_production_manifest_rejects_a_foreign_provider_identity():
+    with pytest.raises(InvalidDatasetUniverseError):
+        HistoricalDatasetManifest(**_production_parts(provider_identity="SOMEWHERE_ELSE"))
+
+
+def test_09_production_manifest_rejects_a_naive_window():
+    with pytest.raises(NonUtcTimestampError):
+        HistoricalDatasetManifest(**_production_parts(window_start=datetime(2022, 1, 1)))
+
+
+def test_10_production_manifest_rejects_a_non_utc_window():
+    with pytest.raises(NonUtcTimestampError):
+        HistoricalDatasetManifest(
+            **_production_parts(window_end=datetime(2025, 1, 1, tzinfo=BANGKOK))
+        )
+
+
+def test_11_production_manifest_rejects_dropped_gaps():
+    with pytest.raises((InvalidDatasetUniverseError, IncompleteDatasetError)):
+        HistoricalDatasetManifest(**_production_parts(gaps=()))
+
+
+def test_12_production_manifest_rejects_dropped_segments():
+    with pytest.raises((InvalidDatasetUniverseError, IncompleteDatasetError)):
+        HistoricalDatasetManifest(**_production_parts(segments=()))
+
+
+def test_13_production_manifest_rejects_a_gap_belonging_to_no_series():
+    parts = _production_parts()
+    orphan = DatasetGap("SOLUSDT", "D1", FROZEN_WINDOW_START, 1)
+    with pytest.raises((InvalidDatasetUniverseError, IncompleteDatasetError)):
+        HistoricalDatasetManifest(
+            **_production_parts(
+                series_summaries=parts["series_summaries"][:1],
+                gaps=(orphan,),
+                segments=parts["segments"][:1],
+            )
+        )
+
+
+def test_14_a_valid_production_manifest_comes_only_from_the_accepted_path():
+    manifest = production_manifest()
+    assert isinstance(manifest, HistoricalDatasetManifest)
     assert manifest.window_start == FROZEN_WINDOW_START
     assert manifest.window_end == FROZEN_WINDOW_END
     assert manifest.provider_identity == DATASET_PROVIDER_IDENTITY
     assert len(manifest.series_summaries) == len(CANONICAL_SERIES_KEYS)
+    # Its own parts, reassembled unchanged, are still valid.
+    assert HistoricalDatasetManifest(**_production_parts()) == manifest
 
 
-def test_14_synthetic_builder_rejects_an_inverted_window():
-    with pytest.raises(InvalidDatasetUniverseError):
-        _synthetic(
-            _all_scans(), window_start=TEST_WINDOW_END, window_end=TEST_WINDOW_START
+# --------------------------------------------------------------------------- #
+# D139 §11 -- the manifest is bound to a successful pass-2 hasher run
+# --------------------------------------------------------------------------- #
+
+
+def test_15_an_arbitrary_digest_cannot_seal_a_production_manifest():
+    with pytest.raises(UnsealedManifestError):
+        HistoricalDatasetManifest(**_production_parts(dataset_hash="0" * 64))
+
+
+def test_16_a_production_manifest_cannot_be_built_without_a_seal():
+    with pytest.raises(UnsealedManifestError):
+        HistoricalDatasetManifest(**_production_parts(seal=None))
+    with pytest.raises(UnsealedManifestError):
+        HistoricalDatasetManifest(**_production_parts(seal=object()))
+
+
+def test_17_a_production_manifest_cannot_be_built_before_finalization():
+    hasher = run_production_hasher(finalize=False)
+    with pytest.raises(UnsealedManifestError):
+        hasher.finalize_manifest()
+
+
+def test_18_a_hasher_whose_pass2_failed_cannot_produce_a_manifest():
+    """Corrupt the second pass, then try to finalize anyway."""
+    key = next(k for k in CANONICAL_SERIES_KEYS if k.timeframe == "M30")
+    entries = frozen_entries({key: series([0, 2], timeframe="M30", symbol=key.symbol)})
+    index = next(i for i, (k, _, _) in enumerate(entries) if k == key)
+    scan = entries[index][1]
+    # Pass 2 streams a contiguous pair instead of the gapped pair.
+    entries[index] = (key, scan, series([0, 1], timeframe="M30", symbol=key.symbol))
+
+    hasher = HistoricalDatasetHasher(
+        provider_identity=DATASET_PROVIDER_IDENTITY,
+        window_start=FROZEN_WINDOW_START,
+        window_end=FROZEN_WINDOW_END,
+        series_scans=[s for _, s, _ in entries],
+    )
+    with pytest.raises(DatasetHashStreamError):
+        for _, s, candles in entries:
+            hasher.begin_series(s)
+            for c in candles:
+                hasher.add_candle(c)
+            hasher.end_series()
+    with pytest.raises(UnsealedManifestError):
+        hasher.finalize_manifest()
+
+
+def test_19_the_manifest_digest_is_exactly_the_hasher_digest():
+    hasher = run_production_hasher(finalize=False)
+    digest = hasher.finalize()
+    manifest = hasher.finalize_manifest()
+    assert manifest.dataset_hash == digest
+    assert finalize_manifest(hasher).dataset_hash == digest
+
+
+def test_20_the_manifest_uses_exactly_the_scans_that_hasher_verified():
+    entries = frozen_entries()
+    manifest = run_production_hasher(entries).finalize_manifest()
+    expected = sorted(
+        (scan for _, scan, _ in entries),
+        key=lambda scan: (scan.summary.symbol, TIMEFRAME_SECONDS_V2[scan.summary.timeframe]),
+    )
+    assert manifest.series_summaries == tuple(scan.summary for scan in expected)
+    assert manifest.gaps == tuple(g for scan in expected for g in scan.gaps)
+    assert manifest.segments == tuple(s for scan in expected for s in scan.segments)
+
+
+def test_21_changing_a_hashed_candle_field_changes_the_manifest_hash():
+    baseline = production_manifest().dataset_hash
+    key = CANONICAL_SERIES_KEYS[0]
+    bumped = [
+        candle(timeframe=key.timeframe, index=0, symbol=key.symbol).model_copy(
+            update={"close": Decimal("106")}
         )
+    ]
+    assert production_manifest(frozen_entries({key: bumped})).dataset_hash != baseline
 
 
-def test_15_synthetic_builder_rejects_a_foreign_provider_identity():
-    with pytest.raises(InvalidDatasetUniverseError):
-        _synthetic(_all_scans(), provider_identity="SOMETHING_ELSE")
+def test_22_changing_a_hash_neutral_field_preserves_the_manifest_hash():
+    baseline = production_manifest().dataset_hash
+    key = CANONICAL_SERIES_KEYS[0]
+    neutral = [
+        candle(timeframe=key.timeframe, index=0, symbol=key.symbol).model_copy(
+            update={"quote_volume": Decimal("98765"), "trade_count": 4242}
+        )
+    ]
+    assert production_manifest(frozen_entries({key: neutral})).dataset_hash == baseline
 
 
 # --------------------------------------------------------------------------- #

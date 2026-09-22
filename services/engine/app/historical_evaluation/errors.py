@@ -19,6 +19,7 @@ __all__ = [
     "OffGridCandleError",
     "IncompleteDatasetError",
     "DatasetHashStreamError",
+    "UnsealedManifestError",
     "UnsupportedHistoricalTimeframeError",
     "InvalidBarrierSideError",
     "InvalidBarrierGeometryError",
@@ -123,6 +124,19 @@ class IncompleteDatasetError(HistoricalDatasetError):
     series; a wholly empty or missing series is not a valid dataset."""
 
     code = "INCOMPLETE_DATASET"
+
+
+class UnsealedManifestError(HistoricalDatasetError):
+    """A production `HistoricalDatasetManifest` was constructed without the
+    seal minted by a successfully finalized `HistoricalDatasetHasher`, or
+    with a digest that is not that hasher's own.
+
+    The production manifest is evidence that a specific pass-2 stream was
+    validated end to end. A syntactically valid hex string is not that
+    evidence, so it cannot stand in for it.
+    """
+
+    code = "UNSEALED_MANIFEST"
 
 
 class DatasetHashStreamError(HistoricalDatasetError):
