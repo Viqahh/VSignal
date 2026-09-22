@@ -141,6 +141,7 @@ Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binanc
 - [`docs/SUPERVISOR_SIGNAL_AI_DEMO_DEPLOYMENT.md`](docs/SUPERVISOR_SIGNAL_AI_DEMO_DEPLOYMENT.md) — D128 supervisor Signal AI demo (`/signal-ai`) architecture, Vercel projects, environment variable names, and deployment status
 - [`docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`](docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md) — A10A historical signal evaluation v2 design/protocol freeze (`HISTORICAL_SIMULATED`, causal replay, dataset window, outcome policy, TP-vs-SL semantics, NEWS disposition)
 - [`docs/A10B1_HISTORICAL_OUTCOME_CORE.md`](docs/A10B1_HISTORICAL_OUTCOME_CORE.md) — A10B1 historical evaluation core + seven-timeframe outcome resolver (`historical-outcome-policy-v0.2`, Phase 7 parity contract, Mode A/Mode B evidence validation)
+- [`docs/D141_PRODUCT_UI_REFINEMENT.md`](docs/D141_PRODUCT_UI_REFINEMENT.md) — full-product UI clarity & consistency pass (D141 + D142 + D143, accepted D144): restrained decision-support hierarchy, shared page/state/metric language, and the Entry / Stop Loss (SL) / one Take Profit (TP) risk presentation
 - [`docs/A10B2A_HISTORICAL_DATASET_CORE.md`](docs/A10B2A_HISTORICAL_DATASET_CORE.md) — A10B2A historical dataset core (`historical-dataset-v0.1` frozen universe, streaming scanner, gap/segment logic, manifest, deterministic canonical hash)
 
 ## Intended implementation workflow

@@ -11575,3 +11575,86 @@ the committed implementation head.
   REVIEW_PENDING`; `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
   `A10B2B = UNLOCKED / NEXT`, not started; `A10 = ACTIVE / NOT COMPLETE`.
 - **Prompt:** `prompts/OPTION_A_D143_ANALYSIS_UI_HARDENING_PROMPT.md`
+
+## D144 — Full product UI final acceptance closeout (D141 + D142 + D143)
+
+- **Decision:** **accept the UI-refinement lineage — `DONE / ACCEPTED`.**
+  **D141** (full-product UI clarity and consistency pass), **D142**
+  (nested-navigation active state) and **D143** (legacy-analysis
+  presentation) are accepted as one reviewed unit. **Final review result:
+  PASS, P0 = 0 / P1 = 0 / P2 = 0.** **Acceptance closeout only — zero
+  runtime change**: D144 touches documentation, status surfaces, the
+  review checklist and the verbatim prompt, and nothing else. See
+  `docs/D141_PRODUCT_UI_REFINEMENT.md` and
+  `reviews/D141_PRODUCT_UI_REVIEW_CHECKLIST.md`.
+- **Starting state / acceptance gate:** clean working tree, HEAD exactly
+  `dbc7aef9e8443fbec66108222a468e306d63faf6`; CI run `35727342430`
+  verified `completed`/`success` on both `engine` and `web` for exactly
+  that SHA, overall success.
+- **Lineage, preserved not erased:** D141's external source review
+  returned **P0=0/P1=0/P2=1** — navigation active state used exact
+  pathname equality, so `/history/[id]` marked no section current; **D142**
+  closed it with a segment-safe rule shared by both navs and returned
+  **P0=0/P1=0/P2=0**. A subsequent production **visual** review raised
+  **P0=0/P1=1/P2=0** — the legacy `/` Analisis result still read as a flat
+  stat wall, with Market Overview at one weight throughout, a weaker
+  Technical Analysis hierarchy than Signal AI, and a Risk Scenario showing
+  many equal diagnostics plus TP1/TP2/TP3. **D143** closed it and returned
+  **P0=0/P1=0/P2=0**. Every finding and closure stays recorded.
+- **Evidence behind the verdict, stated precisely:** implementer
+  responsive/visual QA covered the required widths (all six pages at
+  375/768/1024/1440, plus D143's Analisis and history-detail
+  re-measurement); independent external source review verified the
+  semantics and the hierarchy implementation across three rounds; the user
+  manually **spot-checked** the updated Signal AI surface in production and
+  accepted the presentation; the final product-owner decision is ACCEPTED.
+  **No independent reviewer stepped through all 24 page × viewport
+  screenshots, and no such evidence is claimed.**
+- **Frozen accepted UI decisions:** a restrained, information-first
+  trading decision-support workspace — useful density rather than a sparse
+  SaaS layout, restrained semantic colour, no AI-dashboard aesthetic, no
+  decorative gradients/neon/glassmorphism/gratuitous animation. Navigation
+  stays Analisis · Signal AI · Review Chart · Riwayat · Scanner with
+  segment-safe active routing shared by desktop and mobile, and
+  `/history/[id]` under Riwayat. **Signal AI risk:** Entry / Stop Loss (SL)
+  / Take Profit (TP) as the primary actionable values, TP from the
+  `level === 1` target, TP2/TP3 in the contract but not displayed, a
+  rejected setup explicitly non-actionable, strategy bias never an
+  actionable recommendation by implication, missing TP1 as `—`, versions
+  dynamically sourced. **Legacy Analisis risk:** Entry is the
+  authoritative `reference_entry` with `analysis_price` diagnostic, SL is
+  `decision.stop`, TP is the `level === 1` target, TP2/TP3 in
+  contract/history but not user-facing, `NO_TRADE` withholds the
+  actionable metrics, candidate and final direction stay distinct, history
+  snapshots unmutated. **Scanner:** comparison-oriented — semantic table
+  wide, stacked records narrow, breakout and breakdown separate, no
+  cherry-picking. **States:** unavailable is not automatically an error,
+  `NO_TRADE` is not an error and is never renamed "HOLD", and only genuine
+  failures get error treatment.
+- **Zero runtime change, proven:** `git diff dbc7aef` over `apps/web`,
+  `services/engine/app`, `services/engine/tests` and
+  `services/engine/research` is **empty**; `git diff --check` clean. The
+  accepted D141/D142/D143 runtime stands exactly as reviewed.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0. No
+  new live smoke was required or run.
+- **Claim boundaries:** acceptance is presentation only. It changes no
+  engine, strategy, AUTO, NEWS, risk-calculation, ReferenceQuote,
+  scanner-backend, history-persistence, chart-review, API, BFF,
+  historical-evaluation or predictive-research semantics, and introduces
+  no claim of guaranteed return, guaranteed TP, validated probability,
+  autonomous execution, global accuracy or profitability. VSignal remains
+  a decision-support product.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. D144 unlocks no research.
+- **Status after D144:** UI refinement **CLOSED** — no further UI phase
+  unless a concrete defect is reported. `A10A = DONE / ACCEPTED`;
+  `A10B = ACTIVE / IMPLEMENTATION`; `A10B1 = DONE / ACCEPTED`;
+  `A10B2A = DONE / ACCEPTED`; `A10B2B = UNLOCKED / NEXT`, **not started**;
+  `A10 = ACTIVE / NOT COMPLETE`. No historical dataset downloaded, no
+  historical performance result generated, `HISTORICAL_SIMULATED` still
+  distinct from `FORWARD_OBSERVED`, and no global "VSignal accuracy"
+  number exists. Next engineering work is **A10B2B — Historical Dataset
+  Acquisition + Persistence**.
+- **Prompt:** `prompts/OPTION_A_D144_UI_FINAL_ACCEPTANCE_CLOSEOUT_PROMPT.md`

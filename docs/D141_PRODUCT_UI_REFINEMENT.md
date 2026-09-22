@@ -1,7 +1,15 @@
 # D141 — Full Product UI Clarity & Consistency Pass
 
-**Status: `EXTERNAL_VISUAL_REVIEW_HARDENED / REVIEW_PENDING` (D142, D143).**
-Frontend only. No
+**Status: `DONE / ACCEPTED` (D144).** Frontend only.
+
+The UI-refinement lineage — **D141** (full-product pass), **D142**
+(navigation hardening), **D143** (legacy-analysis hardening) — is accepted
+as one reviewed unit. **Final review result: PASS, P0 = 0 · P1 = 0 ·
+P2 = 0.** Accepted head `dbc7aef9e8443fbec66108222a468e306d63faf6` with CI
+run `35727342430` green on `engine` and `web`. Acceptance is presentation
+only and changes no product semantics; the frozen accepted decisions and
+the exact evidence behind the verdict are recorded in
+`reviews/D141_PRODUCT_UI_REVIEW_CHECKLIST.md`. No
 engine, strategy, AUTO, risk, NEWS, scanner, history, chart-review,
 historical-evaluation, API-contract or BFF-validation semantics changed.
 
@@ -265,4 +273,5 @@ started.
 
 `pnpm lint` · `pnpm typecheck` · `pnpm build` · `pnpm test:e2e`
 (**29 passed**) — all green. `pnpm test:run`: **323 passed** at D141,
-**331** after D142, **343** after D143.
+**331** after D142, **343** after D143. D144 is an acceptance closeout and
+changed no runtime, CSS or test file.

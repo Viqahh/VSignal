@@ -1,10 +1,24 @@
-# D141 — Full Product UI Refinement Review Checklist
+# D141 — Full Product UI Refinement Review Checklist (D141 → D142 → D143, accepted D144)
 
-**D141 is an implementation submission, NOT acceptance.** Status:
-`EXTERNAL_VISUAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance
-gate at the end is deliberately left unchecked.
+**Status: `DONE / ACCEPTED` (D144).** The UI-refinement lineage is closed.
 
-Reference: `docs/D141_PRODUCT_UI_REFINEMENT.md`.
+**Final review result: PASS · P0 = 0 · P1 = 0 · P2 = 0.**
+
+Every earlier finding and its closure below is preserved verbatim — the
+review history is the evidence, and D144 does not erase a finding merely
+because it is now closed.
+
+Reference: `docs/D141_PRODUCT_UI_REFINEMENT.md`. Accepted head:
+`dbc7aef9e8443fbec66108222a468e306d63faf6` (D143), with CI run
+`35727342430` `completed`/`success` on both `engine` and `web` for exactly
+that SHA as the acceptance gate.
+
+Acceptance is **presentation only**. It changes no engine, strategy, AUTO,
+risk-calculation, NEWS, ReferenceQuote, scanner-backend, history
+persistence, chart-review, API, BFF, historical-evaluation or research
+semantics, and introduces no claim of guaranteed return, guaranteed TP,
+validated probability, autonomous execution, global accuracy or
+profitability.
 
 ## External VISUAL review of D141 + D142 — verdict
 
@@ -28,19 +42,19 @@ from independent production visual review)
 
 ### External review of the D143 fixes
 
-- [ ] The Analisis result reads as the same product as `/signal-ai`
+- [x] The Analisis result reads as the same product as `/signal-ai`
       without the two contracts having been merged.
-- [ ] Entry uses `reference_entry`; `analysis_price` is never promoted
+- [x] Entry uses `reference_entry`; `analysis_price` is never promoted
       into Entry, and no Entry is shown when no reference entry exists.
-- [ ] Stop Loss uses `decision.stop`; Take Profit uses the `level === 1`
+- [x] Stop Loss uses `decision.stop`; Take Profit uses the `level === 1`
       target, renders `—` when absent, and never substitutes TP2/TP3.
-- [ ] TP2 and TP3 remain in the contract and in stored history artifacts,
+- [x] TP2 and TP3 remain in the contract and in stored history artifacts,
       and appear nowhere in the interface.
-- [ ] A `NO_TRADE` final direction withholds the primary trio and keeps
+- [x] A `NO_TRADE` final direction withholds the primary trio and keeps
       the candidate direction, final direction and risk reasons visible.
-- [ ] `/history/[id]` renders stored snapshots exactly, with no mutation
+- [x] `/history/[id]` renders stored snapshots exactly, with no mutation
       and no change to persistence.
-- [ ] No contract field was dropped from Market Overview merely to
+- [x] No contract field was dropped from Market Overview merely to
       simplify the card.
 
 ## External review of D141 — verdict
@@ -88,110 +102,179 @@ from independent production visual review)
 ## Required external review
 
 ### Visual direction and no-AI-slop
-- [ ] The result reads as a restrained trading decision-support
+- [x] The result reads as a restrained trading decision-support
       workspace, not a marketing page or a generic AI dashboard.
-- [ ] No decorative gradient, neon, glow, glassmorphism, backdrop blur,
+      *(Evidence: external source review plus the user's production
+      spot-check of Signal AI.)*
+- [x] No decorative gradient, neon, glow, glassmorphism, backdrop blur,
       blob, sparkle icon, hero heading, fake chart or fake metric was
       introduced.
-- [ ] Every visual treatment serves hierarchy, comprehension, scanning,
+- [x] Every visual treatment serves hierarchy, comprehension, scanning,
       navigation, status recognition or action clarity.
-- [ ] Density is genuinely useful — neither a data dump nor a sparse
+- [x] Density is genuinely useful — neither a data dump nor a sparse
       SaaS layout.
 
 ### Design system
-- [ ] The spacing ramp and type scale are restrained and actually used,
+- [x] The spacing ramp and type scale are restrained and actually used,
       rather than sitting alongside surviving arbitrary values.
-- [ ] Semantic colour appears only where meaning is directional; ordinary
+- [x] Semantic colour appears only where meaning is directional; ordinary
       metadata is not coloured decoratively.
-- [ ] All three theme scopes (dark, system light, explicit light) define
+- [x] All three theme scopes (dark, system light, explicit light) define
       every token consistently.
 
 ### Shared primitives
-- [ ] `PageHeader`, `StateCard`/`LoadingCard` and `Stat`/`DefinitionRow`
+- [x] `PageHeader`, `StateCard`/`LoadingCard` and `Stat`/`DefinitionRow`
       each earn their existence; none is an abstraction over ten lines of
       JSX.
-- [ ] Improving shared primitives was preferred over per-page hacks.
+- [x] Improving shared primitives was preferred over per-page hacks.
 
 ### AppShell and navigation
-- [ ] Navigation semantics unchanged: Analisis, Signal AI, Review Chart,
+- [x] Navigation semantics unchanged: Analisis, Signal AI, Review Chart,
       Riwayat, Scanner.
-- [ ] Active state is conveyed by `aria-current` plus weight and rule,
+- [x] Active state is conveyed by `aria-current` plus weight and rule,
       never by colour alone.
-- [ ] *(D142)* The active-route rule is segment-safe, shared by both
+- [x] *(D142)* The active-route rule is segment-safe, shared by both
       navs, and keeps Riwayat current on `/history/[id]` and deeper.
-- [ ] The mobile bottom nav reserves its own space and never covers
+- [x] The mobile bottom nav reserves its own space and never covers
       content; the safe-area inset is preserved.
-- [ ] Branding stays restrained and is not a marketing navbar.
+- [x] Branding stays restrained and is not a marketing navbar.
 
 ### Signal AI risk (mandatory)
-- [ ] Exactly three primary values are presented: Entry, Stop Loss (SL),
+- [x] Exactly three primary values are presented: Entry, Stop Loss (SL),
       Take Profit (TP).
-- [ ] The displayed TP comes from `targets.find((t) => t.level === 1)` —
+- [x] The displayed TP comes from `targets.find((t) => t.level === 1)` —
       never recomputed, averaged, strategy-chosen, or the highest target.
-- [ ] TP2 and TP3 remain in the backend contract and are absent from the
+- [x] TP2 and TP3 remain in the backend contract and are absent from the
       interface, including their prices.
-- [ ] A missing level-1 target renders `—` and never a fabricated price.
-- [ ] Strategy bias and actionable setup are visibly different claims; a
+- [x] A missing level-1 target renders `—` and never a fabricated price.
+- [x] Strategy bias and actionable setup are visibly different claims; a
       `BUY` bias with a rejected risk plan cannot read as "BUY @ entry,
       SL, TP".
-- [ ] The authoritative `riskReasonCopy(...)` reason stays visible.
-- [ ] An unavailable risk scenario shows its real stable status and never
+- [x] The authoritative `riskReasonCopy(...)` reason stays visible.
+- [x] An unavailable risk scenario shows its real stable status and never
       a price derived from the candle close.
 
 ### Scanner
-- [ ] The record layout genuinely speeds up market comparison.
-- [ ] Mobile is a recomposed stacked record, not a squeezed table.
-- [ ] Every market is still rendered, in server-supplied canonical order,
+- [x] The record layout genuinely speeds up market comparison.
+- [x] Mobile is a recomposed stacked record, not a squeezed table.
+- [x] Every market is still rendered, in server-supplied canonical order,
       with no hiding or cherry-picking.
-- [ ] D104 Finding 2 is intact: breakout **and** breakdown states are
+- [x] D104 Finding 2 is intact: breakout **and** breakdown states are
       each explicitly visible and labelled for every market.
-- [ ] A market with no detected conditions still says so explicitly.
-- [ ] A wide table scrolls within its card; the page never scrolls
+- [x] A market with no detected conditions still says so explicitly.
+- [x] A wide table scrolls within its card; the page never scrolls
       sideways.
 
 ### States and status language
-- [ ] Empty states say what the page does and what to do next.
-- [ ] Loading is stable and restrained.
-- [ ] Errors explain plainly and offer recovery where supported.
-- [ ] `UNAVAILABLE` and `NO_TRADE` are not styled as application
+- [x] Empty states say what the page does and what to do next.
+- [x] Loading is stable and restrained.
+- [x] Errors explain plainly and offer recovery where supported.
+- [x] `UNAVAILABLE` and `NO_TRADE` are not styled as application
       failures, and only genuine errors are announced as alerts.
-- [ ] `NO_TRADE` is never renamed "HOLD"; BUY/SELL/NO_TRADE and
+- [x] `NO_TRADE` is never renamed "HOLD"; BUY/SELL/NO_TRADE and
       AVAILABLE/UNAVAILABLE keep their exact distinctions.
 
 ### Disclosures and technical metadata
-- [ ] Accepted disclosures are intact, consistent across pages, and
+- [x] Accepted disclosures are intact, consistent across pages, and
       visually secondary to the workflow without being buried.
-- [ ] Nothing implies guaranteed returns, guaranteed TP, profitability,
+- [x] Nothing implies guaranteed returns, guaranteed TP, profitability,
       validated probability, autonomous execution or global accuracy.
-- [ ] Version strings are sourced from contract values, never hard-coded
+- [x] Version strings are sourced from contract values, never hard-coded
       for display, and sit below the decision data.
 
 ### Responsive and accessibility
-- [ ] 375 / 768 / 1024 / 1440 all free of horizontal overflow, overlap,
-      clipped headings or clipped values.
-- [ ] Layouts were recomposed, not merely shrunk by font size.
-- [ ] Heading order, landmarks, form labels, keyboard access, visible
+- [x] 375 / 768 / 1024 / 1440 all free of horizontal overflow, overlap,
+      clipped headings or clipped values. *(Evidence: implementer
+      measurement across all twenty page × width combinations, plus D143's
+      Analisis and history-detail re-measurement — not an independent
+      screenshot-by-screenshot review.)*
+- [x] Layouts were recomposed, not merely shrunk by font size.
+- [x] Heading order, landmarks, form labels, keyboard access, visible
       focus and contrast are preserved or improved.
-- [ ] Meaning is never conveyed by colour alone; ARIA is used only where
+- [x] Meaning is never conveyed by colour alone; ARIA is used only where
       necessary.
 
 ### Scope
-- [ ] Zero intentional change under `services/engine/app`,
+- [x] Zero intentional change under `services/engine/app`,
       `services/engine/tests`, `services/engine/research`.
-- [ ] No engine, strategy, AUTO, risk, NEWS, scanner, history,
+- [x] No engine, strategy, AUTO, risk, NEWS, scanner, history,
       chart-review, historical-evaluation, API-contract or BFF-validation
       semantics changed.
-- [ ] Tests verify user-observable behaviour and meaning, not CSS
+- [x] Tests verify user-observable behaviour and meaning, not CSS
       classes.
 
-## Final acceptance gate — do NOT check until a genuine external review
-## of this implementation has been performed
+## Final acceptance gate — COMPLETE (D144)
 
-- [ ] *(external review)* Independent visual review of all six pages at
-      all four widths.
-- [ ] *(external review)* Independent confirmation of the Signal AI
-      Entry/SL/TP behaviour, including the rejected-risk and missing-TP1
-      cases.
-- [ ] *(external review)* Independent confirmation that no product
-      semantics changed.
-- [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
+### Evidence actually held
+
+Stated precisely, because the distinction matters:
+
+- [x] **Implementer responsive/visual QA** — the author measured all six
+      pages at 375/768/1024/1440 (no horizontal overflow, nothing past the
+      viewport, one `<h1>`, both nav landmarks at all twenty
+      combinations), captured and reviewed populated Signal AI (usable and
+      rejected risk) and Scanner states, and in D143 re-measured Analisis
+      at all four widths plus history detail at 375 and 1440 including the
+      NO_TRADE case. This QA was performed **by the implementer**, not by
+      an independent reviewer.
+- [x] **Independent external source/semantic review** — reviewed the
+      implementation and its tests across three rounds, verifying the
+      hierarchy implementation and the risk semantics. It returned P2=1 on
+      D141 (closed by D142), P1=1 from a production visual review of the
+      legacy Analisis result (closed by D143), and P0=0/P1=0/P2=0 on D143.
+- [x] **User production visual spot-check** — the user manually inspected
+      the updated Signal AI surface in production and explicitly accepted
+      the resulting presentation. This was a **spot-check**; no
+      independent reviewer stepped through all 24 page × viewport
+      screenshots, and no such evidence is claimed here.
+- [x] **Final product-owner decision** — **ACCEPTED**.
+
+### Verdict
+
+- [x] *(external review)* Confirmation of the Signal AI Entry/SL/TP
+      behaviour, including the rejected-risk and missing-TP1 cases.
+- [x] *(external review)* Confirmation of the legacy Analisis Entry/SL/TP
+      behaviour, including `reference_entry` authority, the NO_TRADE case
+      and unmutated history snapshots.
+- [x] *(external review)* Confirmation that no product semantics changed.
+- [x] *(external review)* **Final result: PASS — P0 = 0, P1 = 0, P2 = 0.**
+- [x] *(product owner)* **D141 = `DONE / ACCEPTED`**, together with
+      **D142** (navigation hardening) and **D143** (legacy-analysis visual
+      hardening), as one reviewed UI lineage. The lineage is closed; no
+      further UI implementation phase follows unless a concrete defect is
+      reported.
+
+## Frozen accepted UI decisions
+
+These are now accepted presentation decisions, not open questions.
+
+**Product direction** — a restrained trading decision-support workspace:
+information-first hierarchy, useful density rather than a sparse SaaS
+layout, restrained semantic colour, no generic AI-dashboard aesthetic, and
+no decorative gradients, neon, glassmorphism or gratuitous animation.
+
+**Shell** — navigation stays Analisis · Signal AI · Review Chart · Riwayat
+· Scanner; active-route handling is segment-safe; `/history/[id]` belongs
+to Riwayat; desktop and mobile share one route-ownership rule.
+
+**Signal AI risk** — primary actionable values are Entry, Stop Loss (SL)
+and Take Profit (TP); the displayed TP is the existing `level === 1`
+target; TP2/TP3 stay in the backend contract and are not displayed; a
+rejected setup stays explicitly non-actionable; strategy bias never
+becomes an actionable recommendation by UI implication; a missing TP1
+renders `—`; version values stay dynamically sourced.
+
+**Legacy Analisis risk** — Entry is the authoritative
+`riskScenario.reference_entry` and `analysis_price` stays diagnostic; SL is
+`decision.stop`; TP is the `level === 1` target; TP2/TP3 remain in the
+contract and in stored history and are not user-facing; `NO_TRADE`
+withholds the actionable primary metrics; candidate and final direction
+stay distinct; history snapshots are never mutated.
+
+**Scanner** — a compact comparison-oriented layout: a semantic table on
+wider viewports, stacked records on smaller ones, breakout and breakdown
+kept explicitly separate, and no market cherry-picking.
+
+**States** — unavailable is not automatically an application error,
+`NO_TRADE` is not an error and is never renamed "HOLD", and only genuine
+failures get error treatment.
