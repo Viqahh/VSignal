@@ -1,7 +1,7 @@
 # D141 — Full Product UI Clarity & Consistency Pass
 
-**Status: `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` (D142).** Frontend
-only. No
+**Status: `EXTERNAL_VISUAL_REVIEW_HARDENED / REVIEW_PENDING` (D142, D143).**
+Frontend only. No
 engine, strategy, AUTO, risk, NEWS, scanner, history, chart-review,
 historical-evaluation, API-contract or BFF-validation semantics changed.
 
@@ -104,6 +104,10 @@ explanation → save. Already correct; it gained the shared header, the
 shared idle/loading states, and a real screen-reader-only result heading
 (`.vs-sr-only` with `clip`, replacing `left: -9999px`).
 
+**D143** then brought the three legacy result cards up to the same
+hierarchy, after a production visual review found they still rendered the
+old flat-stat presentation (see §11).
+
 **Signal AI `/signal-ai`** — reordered to Market → Strategy → Signal →
 Risk → NEWS → **Metadata Teknis**. The three version strings that used to
 sit inside the Strategy card as peers of the strategy name now live in
@@ -162,9 +166,64 @@ so the screen can never read as "BUY @ entry, SL, TP". An unavailable
 risk scenario still shows its real stable status and never a price
 derived from the candle close.
 
+## 6b. D143 — legacy analysis result hierarchy
+
+The external **visual** review of D141+D142 returned **P0 = 0, P1 = 1,
+P2 = 0**: `/signal-ai` read clearly, but the `/` Analisis result still
+used the older flat-stat presentation, most visibly in
+`MarketOverviewCard`, `TechnicalAnalysisCard` and `RiskScenarioCard` —
+including TP1/TP2/TP3 rendered as three separate target rows. D143 closes
+it as a **presentation-only** change: the v1 contract, its field names and
+its semantics are untouched, and nothing from v3 (`StrategyFamily`,
+`AUTO`, `NEWS`) was ported across.
+
+- **Market Overview** — was ten equal-weight stats. Now primary context
+  (symbol, timeframe, trading style, latest close), then compact
+  secondary candle data (open/high/low/volume/trade count) as definition
+  rows, then a quiet `.vs-meta` provenance strip (candle open/close,
+  market-data timestamp, provider). No contract field was dropped.
+- **Technical Analysis** — the decision summary (Technical Bias, Signal
+  Strength, Technical Score) now reads as one line before any indicator,
+  via the shared `.vs-setup` row. Rule contributions and quality notes
+  became plain lists instead of `.vs-notice` chrome. The Signal Strength
+  disclosure is unchanged, and Signal Strength is still never presented
+  as a probability.
+- **Risk Scenario** — was twelve equal stats plus a TP1/TP2/TP3 list.
+  Now `Bias Kandidat` and `Trade Setup` are stated as two different
+  claims, followed by the primary trio **Entry / Stop Loss (SL) / Take
+  Profit (TP)**, with analysis price, entry source, entry time, final
+  direction, trading style, risk distance, structure reference, horizon
+  and expiry demoted to definition rows.
+
+**Sources, exactly:** Entry is the authoritative
+`riskScenario.reference_entry`; SL is `decision.stop`; TP is
+`decision.targets.find((target) => target.level === 1)`. `analysis_price`
+is shown as diagnostic context and is **never** promoted into Entry, so a
+candle close cannot masquerade as an authoritative entry. TP2 and TP3
+remain in the contract — and in stored history artifacts — and are not
+displayed; a missing level-1 target renders `—`.
+
+**NO_TRADE:** when the final direction is `NO_TRADE` the primary trio is
+withheld entirely. The card shows the unusable setup, the authoritative
+`riskReasonCopy(...)` reason, and the levels as quiet rows labelled
+*(diagnostik)*. When no reference entry exists at all, no Entry is
+rendered in any form.
+
+`/history/[id]` reuses these same components, so stored analysis
+snapshots gained the same hierarchy with no data mutation and no change
+to history persistence — the card renders the artifact it is handed and
+never writes to it.
+
+The only new shared piece was moving the existing `Metric` out of
+`SignalAiResultView` into `components/ui/Stat.tsx`, now that two risk
+views need it. No other component and no dependency was added.
+
 ## 7. Responsive audit
 
-Every page was measured at **375 / 768 / 1024 / 1440**. At all twenty
+Every page was measured at **375 / 768 / 1024 / 1440**, and D143
+re-measured Analisis at all four plus history detail at 375 and 1440
+(including the NO_TRADE risk case) — no overflow, no clipped numbers, no
+overlapping labels. At all twenty
 combinations: `scrollWidth === clientWidth` (no horizontal page
 overflow), no element extends past the viewport, exactly one `<h1>`, and
 both navigation landmarks present. Populated result states for Signal AI
@@ -204,5 +263,6 @@ started.
 
 ## 10. Verification
 
-`pnpm lint` · `pnpm typecheck` · `pnpm test:run` (**323 passed**) ·
-`pnpm build` · `pnpm test:e2e` (**29 passed**) — all green.
+`pnpm lint` · `pnpm typecheck` · `pnpm build` · `pnpm test:e2e`
+(**29 passed**) — all green. `pnpm test:run`: **323 passed** at D141,
+**331** after D142, **343** after D143.

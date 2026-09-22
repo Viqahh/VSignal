@@ -1,10 +1,47 @@
 # D141 — Full Product UI Refinement Review Checklist
 
 **D141 is an implementation submission, NOT acceptance.** Status:
-`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance gate at
-the end is deliberately left unchecked.
+`EXTERNAL_VISUAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance
+gate at the end is deliberately left unchecked.
 
 Reference: `docs/D141_PRODUCT_UI_REFINEMENT.md`.
+
+## External VISUAL review of D141 + D142 — verdict
+
+**P0 = 0 · P1 = 1 · P2 = 0** (the source review passed; this finding came
+from independent production visual review)
+
+- [x] **P1-1 CLOSED** *(D143)* — the `/` Analisis result still used the
+      old flat-stat presentation, most visibly in `MarketOverviewCard`,
+      `TechnicalAnalysisCard` and `RiskScenarioCard`, which rendered
+      TP1/TP2/TP3 as three separate target rows. All three now follow the
+      product hierarchy: primary context, compact secondary data, quiet
+      provenance. Legacy risk leads with **Entry / Stop Loss (SL) / Take
+      Profit (TP)** — Entry from `reference_entry`, SL from
+      `decision.stop`, TP from the `level === 1` target — with
+      `Bias Kandidat` separated from `Trade Setup`, diagnostics demoted,
+      and TP2/TP3 kept in the contract but not displayed. Presentation
+      only: the v1 contract is untouched and nothing from v3 was ported
+      across.
+
+*Closure claimed by the author; requires independent confirmation below.*
+
+### External review of the D143 fixes
+
+- [ ] The Analisis result reads as the same product as `/signal-ai`
+      without the two contracts having been merged.
+- [ ] Entry uses `reference_entry`; `analysis_price` is never promoted
+      into Entry, and no Entry is shown when no reference entry exists.
+- [ ] Stop Loss uses `decision.stop`; Take Profit uses the `level === 1`
+      target, renders `—` when absent, and never substitutes TP2/TP3.
+- [ ] TP2 and TP3 remain in the contract and in stored history artifacts,
+      and appear nowhere in the interface.
+- [ ] A `NO_TRADE` final direction withholds the primary trio and keeps
+      the candidate direction, final direction and risk reasons visible.
+- [ ] `/history/[id]` renders stored snapshots exactly, with no mutation
+      and no change to persistence.
+- [ ] No contract field was dropped from Market Overview merely to
+      simplify the card.
 
 ## External review of D141 — verdict
 
@@ -43,6 +80,10 @@ Reference: `docs/D141_PRODUCT_UI_REFINEMENT.md`.
 - [x] *(D142)* Nested-route active state fixed in the shared AppShell
       only; no design-system, CSS or page change, and no new routing
       abstraction.
+- [x] *(D143)* Legacy analysis hierarchy aligned by reusing the existing
+      D141 primitives; the only structural addition was moving `Metric`
+      into `components/ui/Stat.tsx` once a second risk view needed it.
+      No new dependency, no contract change.
 
 ## Required external review
 

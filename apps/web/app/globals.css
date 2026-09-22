@@ -991,3 +991,21 @@ a {
     padding: 0;
   }
 }
+
+/* Supporting headings and empty notes inside a card, so sections stop
+   carrying their own inline font sizes (D143). */
+.vs-subheading {
+  font-size: var(--t-meta);
+  font-weight: 700;
+  margin: var(--s4) 0 var(--s2);
+}
+
+.vs-card > .vs-subheading:first-of-type {
+  margin-top: var(--s4);
+}
+
+.vs-empty-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--t-meta);
+}

@@ -2,7 +2,7 @@
 
 import { Notice } from "../ui/Notice";
 import { StateCard } from "../ui/StateCard";
-import { DefinitionRow, Stat } from "../ui/Stat";
+import { DefinitionRow, Metric, Stat } from "../ui/Stat";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
 import { formatDecimalOrDash } from "../../lib/format/decimal";
 import {
@@ -24,32 +24,6 @@ import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
 
 function familyLabel(value: string): string {
   return STRATEGY_FAMILY_LABEL[value as StrategyFamily] ?? value;
-}
-
-/** A primary trading value. Prominent, tabular, and never invented: an
- *  absent value renders the em dash and drops its semantic colour. */
-function Metric({
-  label,
-  value,
-  role,
-  note,
-  testId,
-}: {
-  label: string;
-  value: string;
-  role?: "entry" | "stop" | "target";
-  note?: string;
-  testId?: string;
-}) {
-  return (
-    <div className="vs-metric" data-role={role} data-empty={value === "—"}>
-      <span className="vs-metric__label">{label}</span>
-      <span className="vs-metric__value" data-testid={testId}>
-        {value}
-      </span>
-      {note && <span className="vs-metric__note">{note}</span>}
-    </div>
-  );
 }
 
 /**

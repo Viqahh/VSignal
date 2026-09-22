@@ -11495,3 +11495,83 @@ the committed implementation head.
   REVIEW_PENDING`; `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
   `A10B2B = UNLOCKED / NEXT`, not started; `A10 = ACTIVE / NOT COMPLETE`.
 - **Prompt:** `prompts/OPTION_A_D142_D141_NAV_HARDENING_PROMPT.md`
+
+## D143 — D141 external-visual-review hardening (legacy analysis presentation)
+
+- **Decision:** close the single P1 from the independent **visual** review
+  of D141+D142 (**P0=0 / P1=1 / P2=0**; the source review had already
+  passed). **Hardening submission, NOT acceptance**: D141 is
+  `EXTERNAL_VISUAL_REVIEW_HARDENED / REVIEW_PENDING`. Presentation only —
+  no engine, API, BFF, risk-calculation, target-calculation, strategy,
+  NEWS, AUTO, history-persistence, chart-review or A10 semantics changed,
+  and no provider was called. See `docs/D141_PRODUCT_UI_REFINEMENT.md`
+  §6b and `reviews/D141_PRODUCT_UI_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `05e60f5340041a8ee02e38de9a5e123838771119`; CI run `35724585803`
+  verified `completed`/`success` on both `engine` and `web`.
+- **Finding:** `/signal-ai` read clearly after D141, but the main `/`
+  Analisis result still used the older flat-stat presentation —
+  `MarketOverviewCard` rendered ten equal-weight stats,
+  `RiskScenarioCard` twelve plus a TP1/TP2/TP3 list, and both misused
+  `.vs-notice` as list chrome. That contradicted D141's product-wide goal
+  of one coherent decision-support workspace.
+- **Market Overview:** now primary context (symbol, timeframe, trading
+  style, latest close), then compact secondary candle data
+  (open/high/low/volume/trade count) as definition rows, then a quiet
+  `.vs-meta` provenance strip (candle open/close, market-data timestamp,
+  provider). **No contract field was dropped** to simplify the card.
+- **Technical Analysis:** the decision summary — Technical Bias, Signal
+  Strength, Technical Score — now reads as one line before any indicator.
+  Contributions and quality notes became plain lists. The disclosure is
+  unchanged and Signal Strength is still never presented as a
+  probability.
+- **Risk Scenario:** `Bias Kandidat` and `Trade Setup` are stated as two
+  different claims, followed by the primary trio **Entry / Stop Loss (SL)
+  / Take Profit (TP)**. Exact sources: Entry is the authoritative
+  `riskScenario.reference_entry`, SL is `decision.stop`, TP is
+  `decision.targets.find((target) => target.level === 1)` — never
+  recomputed, averaged, or replaced by a higher level. `analysis_price`
+  stays visible as diagnostic context and is **never** promoted into
+  Entry, preserving the accepted authoritative-entry boundary. **TP2 and
+  TP3 remain in the contract and in stored history artifacts and are not
+  displayed**; a missing level-1 target renders `—`.
+- **NO_TRADE:** a final direction of `NO_TRADE` withholds the primary
+  trio entirely — the card shows the unusable setup, the authoritative
+  `riskReasonCopy(...)` reason, and the levels as quiet rows labelled
+  *(diagnostik)*, so it cannot read as an actionable plan. When no
+  reference entry exists, no Entry is rendered in any form.
+- **History detail:** `/history/[id]` reuses these components, so stored
+  snapshots gained the same hierarchy with **no data mutation** — a
+  regression asserts the card leaves the artifact's three targets intact
+  — and no change to history persistence.
+- **Contracts kept separate:** the v1 analysis contract was not made to
+  pretend to be v3; no `StrategyFamily`/`AUTO`/`NEWS` semantics were
+  ported into the legacy page. Visual consistency, not contract
+  unification.
+- **Ponytail:** the only structural addition was moving the existing
+  `Metric` out of `SignalAiResultView` into `components/ui/Stat.tsx`,
+  once a second risk view genuinely needed it. Everything else reused
+  `Stat`, `DefinitionRow`, `.vs-setup`, `.vs-defs`, `.vs-metrics` and
+  `.vs-meta`. Two small shared rules (`.vs-subheading`, `.vs-empty-note`)
+  replaced repeated inline font sizes. No new dependency, no new page.
+- **Regressions:** a new `riskScenarioCard.test.tsx` covers all twelve
+  required semantics — authoritative entry, SL source, TP from level 1,
+  TP2/TP3 labels and prices absent, contract targets left intact, missing
+  TP1 as `—`, NO_TRADE non-actionable, candidate vs final direction,
+  risk reasons visible, unavailable entry never fabricated, and
+  `analysis_price` never substituted. Both wrong implementations were
+  confirmed to fail them (entry from `analysis_price`: 2 failures; TP as
+  highest target: 3 failures).
+- **Visual QA:** Analisis at 375/768/1024/1440 and history detail at 375
+  and 1440, plus the NO_TRADE risk case — no horizontal overflow, no
+  element past the viewport, no clipped numbers.
+- **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test:run` **343 passed**; `pnpm test:e2e` **29 passed**;
+  `git diff --check` clean.
+- **Unchanged:** `services/engine/app`, `services/engine/tests` and
+  `services/engine/research` are byte-identical to D142.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+- **Status after D143:** `D141 = EXTERNAL_VISUAL_REVIEW_HARDENED /
+  REVIEW_PENDING`; `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
+  `A10B2B = UNLOCKED / NEXT`, not started; `A10 = ACTIVE / NOT COMPLETE`.
+- **Prompt:** `prompts/OPTION_A_D143_ANALYSIS_UI_HARDENING_PROMPT.md`

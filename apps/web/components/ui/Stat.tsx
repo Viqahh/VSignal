@@ -37,3 +37,32 @@ export function DefinitionRow({
     </div>
   );
 }
+
+/**
+ * A primary trading value: prominent, tabular, and never invented. An
+ * absent value renders the em dash and drops its semantic colour, so a
+ * missing target can never read as a price.
+ */
+export function Metric({
+  label,
+  value,
+  role,
+  note,
+  testId,
+}: {
+  label: string;
+  value: string;
+  role?: "entry" | "stop" | "target";
+  note?: string;
+  testId?: string;
+}) {
+  return (
+    <div className="vs-metric" data-role={role} data-empty={value === "—"}>
+      <span className="vs-metric__label">{label}</span>
+      <span className="vs-metric__value" data-testid={testId}>
+        {value}
+      </span>
+      {note && <span className="vs-metric__note">{note}</span>}
+    </div>
+  );
+}
