@@ -706,11 +706,15 @@ Status legend:
   `docs/A9C_NEWS_RISK_ANALYSIS_V3.md`, and
   `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md`. A10 runtime code does not
   exist yet.
-- **A10 (Historical Signal Evaluation v2) — ACTIVE / DESIGN** (unlocked
-  by A9's full acceptance, D127; **A10A design D129, external-review
-  hardened D130 and D131, accepted D132 — `DONE / ACCEPTED`, design
-  only**; **A10B = `UNLOCKED / NEXT`**) — **runtime NOT STARTED and A10
-  overall not complete**. Owns a separately-versioned
+- **A10 (Historical Signal Evaluation v2) — ACTIVE** (unlocked
+  by A9's full acceptance, D127). **A10A = `DONE / ACCEPTED`** (design
+  D129, external-review hardened D130 and D131, accepted D132 — a
+  **design** acceptance only). **A10B = `ACTIVE / IMPLEMENTATION`**:
+  **A10B1 = `DONE / ACCEPTED`** (D133 implementation, D134
+  external-review hardening, accepted D135) and **A10B2 = `UNLOCKED /
+  NEXT`**, not started — **A10 overall is not complete, no historical
+  dataset has been downloaded, and no historical performance result has
+  been generated**. Owns a separately-versioned
   historical TP/SL evaluation protocol for `HISTORICAL_SIMULATED` only,
   without touching the protected R2C/Phase 12B/2025/2026 research
   boundaries — unlocking A10 does **not** authorize opening any protected

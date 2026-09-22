@@ -10813,3 +10813,75 @@ the committed implementation head.
   **A10B = `ACTIVE`. A10 = `ACTIVE`, not complete. A11-A14 = `LOCKED /
   FUTURE`.**
 - **Date:** 2026-09-22
+
+## D136 — Post-A10B1 status consistency cleanup
+
+- **Decision:** reconcile stale current-state wording left behind by the
+  D133-D135 lineage. **Documentation/status only — zero runtime change**,
+  no dataset, no historical evaluation, no provider call, no deployment.
+  This is **not** another A10B1 runtime review: **A10B1 remains `DONE /
+  ACCEPTED` (D135)** and that acceptance is unchanged. **A10B2 remains
+  `UNLOCKED / NEXT` and was not started.**
+- **Starting state:** clean working tree, HEAD exactly
+  `e8bfedfeef691d47450259217311b9ca3d4b5bb3`; CI run `35705634672`
+  verified `completed`/`success` on both `engine` and `web` for that
+  exact SHA.
+- **Stale current-state claims corrected:**
+  - **`CURRENT_PHASE.md`** opened its A10 passage with the D132-era claim
+    "**A10 ... is ACTIVE / DESIGN**; **A10B is `UNLOCKED / NEXT`** — and
+    **A10 runtime is NOT STARTED**", which D133 (implementation), D134
+    (hardening) and D135 (acceptance) made false. The opening clause now
+    states the current status — A10 `ACTIVE`, A10A `DONE / ACCEPTED`,
+    A10B `ACTIVE / IMPLEMENTATION`, A10B1 `DONE / ACCEPTED` (D135), A10B2
+    `UNLOCKED / NEXT` and not started, A10 overall not complete — and an
+    explicit note marks the D129-D132 account that follows as the
+    design-freeze lineage *as it stood at each decision point*, with the
+    current status being the opening line and the D133-D135 record below.
+  - **`docs/ROADMAP.md`** carried the same stale narrative header
+    ("ACTIVE / DESIGN ... A10B = `UNLOCKED / NEXT` ... runtime NOT
+    STARTED"); it now records A10 `ACTIVE`, A10A `DONE / ACCEPTED`
+    (design only), A10B `ACTIVE / IMPLEMENTATION` with A10B1 `DONE /
+    ACCEPTED` and A10B2 `UNLOCKED / NEXT`, and still states that A10
+    overall is not complete, that no dataset has been downloaded, and
+    that no historical performance result has been generated.
+  - **`docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`** is an
+    accepted D132 artifact whose header made timeless assertions ("No A10
+    runtime exists", "`A10 runtime = NOT STARTED`", "`A10B = UNLOCKED /
+    NEXT`"). **The accepted design was not rewritten.** Those statements
+    are now explicitly scoped as *the state at the D132 acceptance
+    point*, and a separate, clearly labelled **current-status annotation
+    (added D136, not part of the accepted design)** records A10B1 `DONE /
+    ACCEPTED` (D135), A10B2 `UNLOCKED / NEXT` and not started, and A10
+    `ACTIVE`. The annotation states that **the protocol semantics in that
+    document remain accepted and unchanged**, and the status line was
+    updated to match.
+- **Historical narrative preserved:** the D129-D132 design lineage,
+  earlier review findings, saved prompts and prior checklists were **not**
+  rewritten or deleted. Only live/current-state assertions were
+  corrected; passages that correctly described the state at their own
+  decision point were left intact and, where needed, explicitly labelled
+  as historical.
+- **A10A protocol semantics unchanged.** No frozen identity, rule,
+  equation, map or divergence class was touched, and no version was
+  bumped: `historical-evaluation-v0.2`, `historical-dataset-v0.1` and
+  `historical-outcome-policy-v0.2` are unchanged.
+- **Mechanical validation:** `git diff --check` clean; the diff contains
+  status/docs/prompt files only. `git diff
+  e8bfedfeef691d47450259217311b9ca3d4b5bb3 -- services/engine/app
+  services/engine/tests services/engine/alembic services/engine/research
+  apps/web tests` is **empty** — runtime is provably unchanged, and Phase
+  7 remains frozen and byte-identical with no guard baseline moved.
+- **Network:** Binance live = 0, Alpha Vantage = 0, Gemini = 0,
+  Vercel = 0. **No historical dataset was downloaded and no historical
+  performance result was generated.**
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected result
+  artifact was inspected.
+- **Status (unchanged by this task):** **A9 = `DONE / ACCEPTED`. A10A =
+  `DONE / ACCEPTED`. A10B1 = `DONE / ACCEPTED`. A10B2 = `UNLOCKED /
+  NEXT`** (runtime NOT STARTED). **A10B = `ACTIVE / IMPLEMENTATION`.
+  A10 = `ACTIVE`, not complete. A11-A14 = `LOCKED / FUTURE`.**
+  `HISTORICAL_SIMULATED` remains distinct from `FORWARD_OBSERVED`, and no
+  global "VSignal accuracy" number exists.
+- **Date:** 2026-09-22

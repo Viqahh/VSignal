@@ -91,11 +91,15 @@ lineage (final external review PASS, P0=0/P1=0/P2=0; accepted A9C head
 `engine`/`web`), **which completes A9 as a whole** — integration,
 determinism, and contract correctness only, **not** autonomous-trading
 validation, **not** profitability, **not** a global "VSignal accuracy"
-claim. **A10 (Historical Signal Evaluation v2) is ACTIVE / DESIGN** —
-its design slice **A10A was submitted D129 and external-review hardened
-D130 and D131, and **accepted D132 — `DONE / ACCEPTED`, design only**;
-**A10B is `UNLOCKED / NEXT`** — and **A10 runtime is NOT STARTED**. D129 froze the historical-evaluation
-protocol before any historical result exists: the
+claim. **A10 (Historical Signal Evaluation v2) is ACTIVE** —
+**A10A = `DONE / ACCEPTED`** (design/protocol freeze),
+**A10B = `ACTIVE / IMPLEMENTATION`**, **A10B1 = `DONE / ACCEPTED`
+(D135)**, **A10B2 = `UNLOCKED / NEXT` and not started**, and **A10
+overall is not complete**. *The D129-D132 account that follows records
+the design-freeze lineage as it stood at each decision point; the current
+status is the line above, and the D133-D135 record below.* D129 froze
+the historical-evaluation
+protocol before any historical result existed: the
 `historical-evaluation-v0.2`/`historical-dataset-v0.1`/
 `historical-outcome-policy-v0.2` identities, the causal no-lookahead
 replay timeline, the opportunity population/identity, the frozen

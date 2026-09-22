@@ -4,14 +4,26 @@
 accepted in D132.**
 
 **Status: `DONE / ACCEPTED` (D132) — DESIGN ACCEPTANCE ONLY.** Accepting
-A10A accepts the *protocol*, not an implementation: A10 runtime has not
-started, no historical evaluation was run, and no historical performance
-result exists. **A10 overall is `ACTIVE`, not complete.** No A10 runtime exists. No historical evaluation was run. No
-dataset was downloaded. No historical performance number was produced.
-Zero provider calls. Zero runtime changes.
+A10A accepts the *protocol*, not an implementation.
+
+> **State at the D132 acceptance point** (recorded here as the accepted
+> historical record): A10 runtime had not started, no A10 runtime
+> existed, no historical evaluation had been run, no dataset had been
+> downloaded, and no historical performance number had been produced.
+> D132 itself made zero provider calls and zero runtime changes.
+
+> **Current status annotation (added D136, not part of the accepted
+> design):** **A10B1 = `DONE / ACCEPTED` (D135)** — the
+> `app/historical_evaluation/` outcome core, implemented in D133 and
+> hardened in D134. **A10B2 = `UNLOCKED / NEXT`** and not started.
+> **A10 = `ACTIVE`**, not complete. Still true today: **no historical
+> dataset has been downloaded and no historical performance result has
+> been generated.** *The protocol semantics in this document remain
+> accepted and unchanged.*
 
 `A10 = ACTIVE` · `A10A = DONE / ACCEPTED` (D132) ·
-`A10B = UNLOCKED / NEXT` · `A10 runtime = NOT STARTED` ·
+`A10B = ACTIVE / IMPLEMENTATION` · `A10B1 = DONE / ACCEPTED` (D135) ·
+`A10B2 = UNLOCKED / NEXT` (not started) ·
 `A9 = DONE / ACCEPTED` (unchanged) · `A11-A14 = LOCKED / FUTURE`
 
 **D130 external review:** P0 = 0, P1 = 4, P2 = 3 — all seven closed here.
