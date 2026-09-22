@@ -12103,8 +12103,13 @@ the committed implementation head.
   calls the verifier and never constructs a provider.
 - **Live preflight — PASS.** One request through
   `settings.binance_base_url` (`https://api.binance.com`), no API key, no
-  account/futures/order/WebSocket endpoint, no `.env` or environment
-  variable read or printed. `BTCUSDT`/`M1` over
+  account/futures/order/WebSocket endpoint. *(Wording corrected in D150:
+  the accepted `settings.binance_base_url` surface is a Pydantic
+`BaseSettings` field, so configuration *is* loaded from the environment and
+`.env` as normal — the narrower true claim is that the operator never
+manually opens or dumps `.env`, never prints environment variables,
+database URLs, API keys, cookies or auth headers, and displays only the
+public Binance base URL.)* `BTCUSDT`/`M1` over
   `[2022-01-01T00:00:00Z, 2022-01-01T00:05:00Z)` — far below the 1000-row
   page cap, so the accepted provider made exactly one HTTP page request.
   **5 rows**, first open `2022-01-01T00:00:00Z`, last open
@@ -12152,3 +12157,108 @@ the committed implementation head.
   hash exists, none of the 28 production series has been materialized,
   replay has not run, and no historical metrics exist.**
 - **Prompt:** `prompts/OPTION_A_D149_A10B2B2A_PREFLIGHT_PROMPT.md`
+
+## D150 — A10B2B2A final acceptance closeout (operator runner + live preflight)
+
+- **Decision:** **accept A10B2B2A — `DONE / ACCEPTED`.** The D149 operator
+  runner and its controlled live Binance historical-data preflight are
+  accepted on an independent external review returning **PASS, P0 = 0 /
+  P1 = 0 / P2 = 0**; no additional runtime hardening is required.
+  **Acceptance closeout only — zero executable change**: D150 touches
+  documentation, status surfaces, the review checklist and the verbatim
+  prompt. See `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md` and
+  `reviews/OPTION_A_A10B2B2A_PREFLIGHT_REVIEW_CHECKLIST.md`.
+- **Starting state / acceptance gate:** clean working tree, HEAD exactly
+  `674d2230c8a7ebc97e94794a2d3054cbdc979ef3`; CI run `35744715400`
+  verified `completed`/`success` on both `engine` and `web` for exactly
+  that SHA, overall success.
+- **Accepted operator surface:** `preflight`, `materialize --root`,
+  `verify --root`, `status --root`. No implicit command, no default
+  dataset root, no `--force`, no destructive reset.
+- **Accepted root safety:** the root is explicitly supplied and must
+  resolve outside the repository — the repository root and every
+  descendant are rejected, an external path is accepted, an unrelated
+  non-empty external directory with no `snapshot.json` is rejected, and
+  an empty external directory or an existing resumable A10 snapshot root
+  is allowed. Recommended real-run root
+  `../VSignal-data/a10/historical-dataset-v0.1`. **No production dataset
+  root exists yet.**
+- **Accepted orchestration:** `materialize` does exactly the accepted
+  `acquire_production_dataset(...)` then the accepted
+  `verify_persisted_dataset(...)`. It owns no dataset, pagination,
+  checkpoint, gap or hash semantics, and no replay, TP/SL outcome, win
+  rate, Signal Coverage, performance or accuracy computation — the
+  accepted A10B2B1 layer remains authoritative.
+- **Accepted verify/status distinction:** `verify` performs the accepted
+  two-pass persisted verification, makes no Binance fetch, and can produce
+  trusted `HistoricalDatasetManifest` evidence only through the accepted
+  sealed path. `status` reads operational checkpoint and file metadata
+  only, labels itself **OPERATIONAL STATUS — NOT DATASET VERIFICATION**,
+  may show progress counts and bytes, and never establishes validity,
+  hash, gap correctness or performance.
+- **Accepted interruption/resume:** `KeyboardInterrupt` is not converted
+  into success; an interrupted real materialization leaves the accepted
+  A10B2B1 durable checkpoint as the recovery boundary, and re-running the
+  same command against the same external root uses the accepted resume
+  behaviour. The operator owns no second resume implementation.
+- **Live preflight evidence (D149), recorded as observed:** Binance Spot
+  public historical klines via `settings.binance_base_url`
+  (`https://api.binance.com`), no API key. `BTCUSDT`/`M1` over
+  `[2022-01-01T00:00:00Z, 2022-01-01T00:05:00Z)`. **HTTP requests = 1**;
+  **rows = 5**; first open `2022-01-01T00:00:00Z`, last open
+  `2022-01-01T00:04:00Z`; `parse_kline_row` PASS for all 5;
+  `validate_candle` PASS for all 5; provider/market `BINANCE`/`CRYPTO`;
+  symbol/timeframe `BTCUSDT`/`M1`; all rows closed, all inside the
+  requested range, ascending and unique; **dataset persistence created =
+  NO**. Result: **PASS**.
+- **Evidence limit, stated explicitly:** the preflight proves only that
+  this operator's local environment could reach the accepted endpoint at
+  that moment and that the tiny returned sample satisfied the accepted
+  parser/validator boundary. It does **not** prove the full 2022-2024
+  dataset exists locally, that all 28 series will download successfully,
+  uninterrupted Binance availability, dataset completeness, a production
+  dataset hash, replay correctness or historical performance. **A
+  one-request preflight is not a provider SLA**, and the five rows are
+  disposable connectivity evidence, not the production dataset.
+- **Wording corrected:** D149 recorded that "no `.env` or environment
+  variable is read or printed", which overclaimed —
+  `settings.binance_base_url` is a Pydantic `BaseSettings` field, so
+  configuration **is** loaded from the environment and `.env` in the
+  normal way. The narrower true claim now stands in both the decision
+  record and the checklist: the operator never manually opens or dumps
+  `.env`, never prints environment variables, database URLs, API keys,
+  cookies or auth headers, Binance public klines need no API key, and the
+  only configuration value intentionally displayed is the public Binance
+  base URL.
+- **Zero executable change, proven:** `git diff 674d223` over
+  `services/engine/app`, `services/engine/scripts`,
+  `services/engine/tests`, `services/engine/research` and `apps/web` is
+  **empty**; `git diff --check` clean. No test rerun was needed — D149's
+  exact-SHA CI is the acceptance gate.
+- **Frozen contracts unchanged:** `historical-dataset-v0.1`, the
+  `[2022-01-01T00:00:00Z, 2025-01-01T00:00:00Z)` window, the 28 canonical
+  series, `BINANCE_SPOT_PUBLIC_KLINES`, `BINANCE`/`CRYPTO`, the A10B2A
+  dataset core, the A10B2B1 acquisition/persistence layer, `market_data`,
+  `trading_modes`, Phase 7, research and web.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0 in
+  D150 itself.
+- **Claim boundaries:** **no full production historical dataset exists,
+  no production dataset hash exists, none of the 28 production series has
+  been materialized, historical replay has not run, and no win rate,
+  Signal Coverage, historical performance, profitability evidence or
+  global "VSignal accuracy" number exists.**
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. A10B2B2B may use only fresh
+  Binance Spot public historical data.
+- **Status after D150:** `A10B2B1 = DONE / ACCEPTED`;
+  `A10B2B2 = ACTIVE / IMPLEMENTATION`; **`A10B2B2A = DONE / ACCEPTED`**;
+  **`A10B2B2B = UNLOCKED / NEXT`, not started** — the controlled full
+  production dataset materialization, which will use the accepted
+  operator and an explicit external root, acquire all 28 series with
+  checkpointed resume, run the accepted two-pass verification, and
+  produce the first real production dataset hash if and only if
+  verification passes. Replay and performance remain later slices.
+  `A10 = ACTIVE / NOT COMPLETE`.
+- **Prompt:** `prompts/OPTION_A_D150_A10B2B2A_ACCEPTANCE_CLOSEOUT_PROMPT.md`

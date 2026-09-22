@@ -1,9 +1,27 @@
-# A10B2B2A — Operator Runner + Live Preflight Review Checklist (D149)
+# A10B2B2A — Operator Runner + Live Preflight Review Checklist (D149, accepted D150)
 
-**D149 is an implementation submission, NOT acceptance.** A10B2B2A is
-`LIVE PREFLIGHT COMPLETE / EXTERNAL_REVIEW_PENDING`. The final acceptance
-gate at the end is deliberately left unchecked, and **A10B2B2B (full
-production dataset materialization) stays LOCKED until it is checked.**
+**Status: `DONE / ACCEPTED` (D150).**
+
+**Final external review: PASS · P0 = 0 · P1 = 0 · P2 = 0.**
+
+**A10B2B2B (full production dataset materialization) is `UNLOCKED / NEXT`
+and has not started.**
+
+D149 was an implementation submission, not acceptance; until D150 this
+slice was `LIVE PREFLIGHT COMPLETE / EXTERNAL_REVIEW_PENDING` with its
+final acceptance gate unchecked and A10B2B2B locked. **D150 completed
+that gate.** Those earlier states are history, preserved below.
+
+**No full dataset materialization occurred during D149 or D150.** The only
+live call in either task was D149's single Binance Spot historical-klines
+request covering five minutes of 2022 data, which persisted nothing. No
+production dataset exists, no production dataset hash exists, none of the
+28 production series has been materialized, and no replay or historical
+performance result has been generated.
+
+Accepted head `674d2230c8a7ebc97e94794a2d3054cbdc979ef3` (D149), with CI
+run `35744715400` `completed`/`success` on both `engine` and `web` for
+exactly that SHA as the acceptance gate.
 
 Reference: `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md`.
 
@@ -36,64 +54,120 @@ Reference: `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md`.
       skipping preflight candle validation (1), and allowing `materialize`
       without an explicit root (3) — all restored.
 
-## Required external review
+## External review of the D149 implementation — CONFIRMED
 
 ### Root safety
-- [ ] `--root` is required on every root command with **no default**, and
+- [x] `--root` is required on every root command with **no default**, and
       the repository root and everything beneath it are genuinely refused.
-- [ ] The recommended external location resolves outside this checkout.
-- [ ] A pre-existing root is adopted only when empty or already carrying
+- [x] The recommended external location resolves outside this checkout.
+- [x] A pre-existing root is adopted only when empty or already carrying
       `snapshot.json`; an unrelated non-empty directory is refused.
-- [ ] No `--force`, no destructive reset, no deletion path exists.
+- [x] No `--force`, no destructive reset, no deletion path exists.
 
 ### Orchestration and trust boundaries
-- [ ] `materialize` calls the accepted `acquire_production_dataset` and
+- [x] `materialize` calls the accepted `acquire_production_dataset` and
       then the accepted `verify_persisted_dataset`, in that order, and
       computes no metric of its own.
-- [ ] `verify` calls only the accepted two-pass verifier and never
+- [x] `verify` calls only the accepted two-pass verifier and never
       constructs a provider or repairs data.
-- [ ] `status` is operational only: it labels itself, never verifies, and
+- [x] `status` is operational only: it labels itself, never verifies, and
       cannot infer dataset validity, hash, gap correctness or
       performance.
-- [ ] The accepted `acquire_production_dataset` signature was not reopened
+- [x] The accepted `acquire_production_dataset` signature was not reopened
       for progress callbacks, and the operator owns no second resume
       implementation.
-- [ ] `KeyboardInterrupt` is not caught, so an interrupted run cannot read
+- [x] `KeyboardInterrupt` is not caught, so an interrupted run cannot read
       as success.
 
 ### Live preflight
-- [ ] Exactly one HTTP request, to the configured base URL, with no second
+- [x] Exactly one HTTP request, to the configured base URL, with no second
       hardcoded production URL anywhere in the script.
-- [ ] No API key, account, futures, order or WebSocket endpoint is used or
-      required; no `.env` or environment variable is read or printed.
-- [ ] The requested range sits inside the frozen window and is far below
+- [x] No API key, account, futures, order or WebSocket endpoint is used or
+      required. The configuration surface is Pydantic `BaseSettings`, so it
+      *does* load from the environment and `.env` as normal; confirm the
+      narrower claim — the operator never manually opens or dumps `.env`,
+      never prints environment variables, database URLs, API keys, cookies
+      or auth headers, and displays only the public Binance base URL.
+- [x] The requested range sits inside the frozen window and is far below
       the 1000-row page cap.
-- [ ] Rows are validated through the accepted `parse_kline_row` and
+- [x] Rows are validated through the accepted `parse_kline_row` and
       `validate_candle`, plus provider/market, symbol/timeframe,
       containment, closed-ness and ascending-unique checks.
-- [ ] Preflight persists nothing and creates no `snapshot.json`,
+- [x] Preflight persists nothing and creates no `snapshot.json`,
       `state.json`, `candles.ndjson` or `manifest.json`.
-- [ ] Output carries no secret, header, key or connection string.
+- [x] Output carries no secret, header, key or connection string.
 
 ### Scope and claims
-- [ ] The accepted A10B2B1 and A10B2A contracts are unchanged.
-- [ ] The frozen dataset contract — `historical-dataset-v0.1`, the
+- [x] The accepted A10B2B1 and A10B2A contracts are unchanged.
+- [x] The frozen dataset contract — `historical-dataset-v0.1`, the
       2022–2024 window, the 28 canonical series,
       `BINANCE_SPOT_PUBLIC_KLINES`, `BINANCE`/`CRYPTO` — is untouched.
-- [ ] Offline tests make zero network calls.
-- [ ] No documentation implies a dataset, hash, replay or performance
+- [x] Offline tests make zero network calls.
+- [x] No documentation implies a dataset, hash, replay or performance
       result exists.
 
-## Final acceptance gate — do NOT check until a genuine external review
-## of this implementation has been performed
+## Final acceptance gate — COMPLETE (D150)
 
-- [ ] *(external review)* Independent read of the operator script against
+Independent external review of D149 returned **PASS**, **P0 = 0 · P1 = 0 ·
+P2 = 0**. No additional runtime hardening is required.
+
+- [x] *(external review)* Independent read of the operator script against
       the accepted A10B2B1 boundaries.
-- [ ] *(external review)* Independent confirmation of root safety and of
+- [x] *(external review)* Independent confirmation of root safety and of
       the status-versus-verification distinction.
-- [ ] *(external review)* Independent confirmation that the live preflight
+- [x] *(external review)* Independent confirmation that the live preflight
       was a single request that persisted nothing.
-- [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
-- [ ] *(external review)* A10B2B2A may then be marked `DONE / ACCEPTED`,
-      and **only then may A10B2B2B (the real multi-million-candle
-      materialization run) be unlocked.**
+- [x] *(external review)* **Final result: PASS — P0 = 0, P1 = 0, P2 = 0.**
+- [x] *(product owner)* **A10B2B2A = `DONE / ACCEPTED`**, and **A10B2B2B
+      (the real multi-million-candle materialization run) is now
+      `UNLOCKED / NEXT`** — not started.
+
+## What the live preflight does and does not prove
+
+Stated precisely, because a single request is easy to over-read.
+
+**It proves**: this operator's local environment could reach the accepted
+Binance Spot historical-klines endpoint at that moment, and the five rows
+that came back satisfied the accepted parser and validator boundary.
+
+**It does not prove**: that the full 2022–2024 dataset exists locally;
+that all 28 series will download successfully; anything about
+uninterrupted Binance availability; dataset completeness; a production
+dataset hash; replay correctness; or historical performance. **A
+one-request preflight is not a provider SLA**, and the five returned rows
+are disposable connectivity evidence, not the production dataset.
+
+## Frozen accepted contracts
+
+**Operator surface** — `preflight`, `materialize --root`,
+`verify --root`, `status --root`. No implicit command, no default dataset
+root, no `--force`, no destructive reset.
+
+**Root safety** — the root is explicitly supplied and must resolve outside
+the repository: the repository root and every descendant are rejected; an
+external path is accepted; an unrelated non-empty external directory with
+no `snapshot.json` is rejected; an empty external directory and an
+existing resumable A10 snapshot root are allowed. Recommended real-run
+root is `../VSignal-data/a10/historical-dataset-v0.1`. **No production
+dataset root exists yet.**
+
+**Materialization** — `materialize` does exactly the accepted
+`acquire_production_dataset(...)` then the accepted
+`verify_persisted_dataset(...)`. It owns no dataset, pagination,
+checkpoint, gap or hash semantics, and no replay, TP/SL outcome, win rate,
+Signal Coverage, performance or accuracy computation. The accepted
+A10B2B1 layer remains authoritative.
+
+**verify vs status** — `verify` performs the accepted two-pass persisted
+verification, makes no Binance fetch, and can produce trusted
+`HistoricalDatasetManifest` evidence only through the accepted sealed
+path. `status` reads operational checkpoint and file metadata only, labels
+itself **OPERATIONAL STATUS — NOT DATASET VERIFICATION**, may show
+progress counts and bytes, and never establishes validity, hash, gap
+correctness or performance.
+
+**Interruption and resume** — `KeyboardInterrupt` is not converted into
+success. An interrupted real materialization leaves the accepted A10B2B1
+durable checkpoint as the recovery boundary, and re-running the same
+`materialize --root` against the same external root uses the accepted
+resume behaviour. The operator owns no second resume implementation.
