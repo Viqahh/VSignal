@@ -122,9 +122,18 @@ tier and a decision-opportunity tier; and an evaluated `RISK_REJECTED` is
 distinguished from risk-unavailable. No open design items remain.
 **D132 accepted A10A** after reconciling six stale D129-era review-checklist
 statements — final review PASS, P0=0/P1=0/P2=0, no runtime design change.
-A10A acceptance is a **design** acceptance only: **A10 runtime is NOT
-STARTED, no historical evaluation was run, no historical result exists,
-and A10 overall is not complete.**
+A10A acceptance is a **design** acceptance only. **D133 implemented
+A10B1**, the first A10 runtime slice: the
+`services/engine/app/historical_evaluation/` package with the frozen
+identities and the seven-timeframe `historical-outcome-policy-v0.2`
+resolver (first-class `AMBIGUOUS`, finest-first lower-timeframe policy,
+Mode A reconstruction, Mode B partial-horizon observation) under a
+mechanical nine-case Phase 7 parity contract — 62 focused tests, full
+engine suite 2471 passed/151 skipped, Phase 7 and `research/`
+byte-identical, zero provider calls. **A10B1 is `REVIEW_PENDING`, not
+accepted. No historical dataset was downloaded and no historical
+performance result was generated. A10B2+ is NOT STARTED and A10 overall
+is not complete.**
 Documentation only, zero runtime/dataset/provider change.
 Unlocking A10 does not authorize opening any protected research
 artifact. See `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` and

@@ -38,6 +38,7 @@ packages = [
     "app.backtest",
     "app.explanations",
     "app.features",
+    "app.historical_evaluation",
     "app.history",
     "app.market_data",
     "app.multi_strategy",

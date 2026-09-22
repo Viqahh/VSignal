@@ -10476,3 +10476,144 @@ the committed implementation head.
   complete**. **A11-A14 = `LOCKED / FUTURE`.** The D128 production
   supervisor demo remains deployed and operationally accepted.
 - **Date:** 2026-09-22
+
+## D133 — A10B1 historical evaluation core + outcome resolver
+
+- **Decision:** implement the **first A10 runtime slice** — the pure
+  historical-evaluation foundation and the seven-timeframe historical
+  outcome resolver accepted in A10A. **Implementation submission, NOT
+  acceptance**: A10B1 is `REVIEW_PENDING`. **No dataset was downloaded,
+  no historical evaluation was run, and no performance number was
+  produced.** See `docs/A10B1_HISTORICAL_OUTCOME_CORE.md` and
+  `reviews/OPTION_A_A10B1_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `d6238b21f7c7fa731269e75a240963000e75fd3e`; CI run `35695052426`
+  verified `completed`/`success` on both `engine` and `web`.
+- **Package created:** `services/engine/app/historical_evaluation/` with
+  exactly four files — `__init__.py`, `domain.py`, `errors.py`,
+  `outcomes.py`. No placeholder modules were created for `dataset.py`,
+  `opportunities.py`, `replay.py`, `aggregation.py` or `report.py`;
+  speculative scaffolding was deliberately avoided.
+- **Frozen identities implemented:**
+  `HISTORICAL_EVALUATION_VERSION = "historical-evaluation-v0.2"`,
+  `HISTORICAL_DATASET_VERSION = "historical-dataset-v0.1"`,
+  `HISTORICAL_OUTCOME_POLICY_VERSION = "historical-outcome-policy-v0.2"`,
+  and `EvidenceClass.HISTORICAL_SIMULATED`. `EvidenceClass` has exactly
+  one member — `FORWARD_OBSERVED` is A11's and is deliberately absent, so
+  no A10 code path can label its output as forward-observed. `TargetState`
+  is the accepted six-state vocabulary.
+- **Result model:** frozen `HistoricalTargetOutcome(state,
+  exit_reference, occurred_at, resolution, evidence_timeframe)` —
+  `Decimal`-only (a float `exit_reference` raises `TypeError`), UTC-only.
+  `HistoricalResolution` mirrors the accepted Phase 7 vocabulary
+  one-for-one for shared cases so parity is directly comparable, plus
+  three A10-owned codes for the accepted divergences.
+- **A10 owns its resolver (the implemented F-1 resolution).** Phase 7
+  resolves interval seconds from the frozen **v1**
+  `TIMEFRAME_SECONDS` (`M15`/`H1`/`H4` only) and `app/backtest` is a
+  guard-frozen legacy path, so it cannot be extended and must not be
+  modified. The A10 resolver uses the accepted public
+  `TIMEFRAME_SECONDS_V2`, imports **no** Phase 7 symbol, and never
+  monkey-patches anything. A parity test proves Phase 7 raises `KeyError`
+  on a `D1` ambiguity while A10 resolves it deterministically.
+- **Open-first semantics preserved exactly:** stop gap reports the
+  observed open at `open_time`; target gap is capped at the target at
+  `open_time`; intrabar touches are timestamped at `close_time`;
+  truncated evidence is `INSUFFICIENT_DATA`, never `EXPIRED`.
+- **Accepted divergence 1 implemented:** a candle spanning both barriers
+  with no accepted finer evidence returns **`AMBIGUOUS`**, never coerced
+  to `SL_HIT`, with an explicit Phase7-vs-A10 divergence regression.
+- **Finest-first lower-timeframe policy** implemented as a read-only
+  `MappingProxyType` over immutable tuples (mutation raises `TypeError`),
+  owned by `historical-outcome-policy-v0.2`; Phase 7's map untouched.
+- **Mode A** requires full base-candle reconstruction (exact count,
+  temporal coverage, `open`/`close`/`max high`/`min low` match) plus
+  contiguity and a single symbol; an unavailable or inconsistent
+  candidate falls through to the next accepted candidate. The two extra
+  checks only reject input that already violates the accepted dataset
+  contract, so they cannot change outcomes for contract-valid data.
+- **Mode B** resolves a partial horizon from lower-timeframe evidence
+  without reconstructing an unfinished base candle, making `SCALPING` +
+  `H4`/`D1` resolvable. Bar inclusion is mechanical
+  (`open_time >= entry_time AND close_time <= expires_at`); exact
+  coverage requires first-open/last-close alignment, canonical spacing,
+  no gaps/overlap, one symbol and an exact count; anything short is
+  `INSUFFICIENT_DATA`.
+- **Implementation correction to a Mode B formula (flagged for review).**
+  The accepted design expressed the expected count as
+  `(expires_at - entry_time) / lower_timeframe_seconds`. Taken literally
+  that is **never** satisfiable against real candles: the accepted
+  `expires_at` is `analysis_candle.close_time + horizon` and Binance
+  klines close at `open + interval - 1ms`, so a 3-hour SCALPING horizon
+  spans `10799.999s` and `10799.999 / 60` is not a whole number. The
+  implementation recovers that epsilon **from the candles themselves**
+  (`epsilon = interval - (first.close_time - first.open_time)`; require
+  `((expires_at - entry_time) + epsilon) % interval == 0` and a matching
+  slice length) rather than hard-coding 1 ms, so it stays correct under
+  either close-time convention. This is a correction to a formula, not a
+  semantic change — the accepted rule (exact, complete, gap-free coverage
+  else `INSUFFICIENT_DATA`) is unchanged. Recorded as an explicit
+  reviewer item, including whether the design text should be annotated.
+- **Phase 7 parity contract: all nine shared non-divergent cases PASS**
+  with exact agreement on normalized state, `exit_reference`,
+  `occurred_at` and resolution code — BUY target intrabar, SELL target
+  intrabar, stop intrabar, target gap, stop gap, expiration, insufficient
+  data, lower-timeframe target resolution, lower-timeframe stop
+  resolution — asserted across the shared `M15`/`H1`/`H4` universe.
+  Lower-timeframe parity uses `M15` evidence under an `H1` base, the
+  finest granularity *both* resolvers can express since Phase 7's
+  candidates must come from its v1 map. Only the three accepted
+  divergence classes exist, each test-isolated.
+- **Causal boundary:** the resolver is pure input to pure result — no
+  feature computation, no strategy/`AUTO`/risk call, no wall clock, no
+  provider. The entry boundary is derived from
+  `series[entry_index].open_time` so it cannot disagree with the series
+  it resolves against.
+- **Errors:** only input-contract violations raise
+  (`UnsupportedHistoricalTimeframeError`, `InvalidBarrierSideError`,
+  `InvalidBarrierGeometryError`, `NonUtcTimestampError`,
+  `InconsistentLowerTimeframeInputError`). Ordinary evidence
+  insufficiency resolves to `INSUFFICIENT_DATA` and never throws;
+  coverage shortfalls cause candidate fall-through, not an error.
+- **Packaging:** exactly one entry, `"app.historical_evaluation"`, added
+  to the existing explicit `[tool.setuptools] packages` list; automatic
+  discovery was **not** introduced. An offline packaging regression
+  mirrors the accepted A8B/A9B proofs (subprocess import with `cwd`
+  outside the repository and `PYTHONPATH` stripped).
+- **Validation:** `ruff check .` all checks passed;
+  `pytest -q tests/historical_evaluation` **62 passed**;
+  `pytest -q tests/test_historical_guard_scope.py` **14 passed**; full
+  engine `pytest -q` **2471 passed / 151 skipped / 0 failed** (+62,
+  exactly the new tests); `git diff --check` clean. A structural
+  AST-based guard proves no A10 module imports any `app.backtest` symbol,
+  never uses the frozen v1 `TIMEFRAME_SECONDS`, and never monkey-patches
+  — inspecting real import statements and executable text only, so a
+  docstring explaining why A10 owns its resolver is not mistaken for a
+  dependency.
+- **Phase 7 and research provably byte-identical** against the starting
+  SHA: `services/engine/app/backtest` tree
+  `b08270aa6203264b0e1769783652437ab3fc01e4`,
+  `services/engine/tests/backtest` tree
+  `32eed2948c988ba24a1022122ecbea2a996a5936`, and
+  `services/engine/research` tree
+  `75ac0359d1d6d3516872cc56f5b11ac3ad9f2b8c` — all unchanged. No guard
+  baseline SHA was moved.
+- **Deliberately not implemented** (later A10B slices): dataset download,
+  Binance historical pagination, manifest/hash generation, opportunity
+  generation, `HistoricalDecisionSnapshot` replay, `AUTO` historical
+  replay, risk Stage-B orchestration, the `HistoricalObservation` stream,
+  aggregation, `TP-vs-SL` metrics, Signal Coverage, `ReportCore`, the
+  envelope, any API endpoint, persistence, UI, and deployment changes.
+- **Network:** Binance live = 0, Alpha Vantage = 0, Gemini = 0,
+  Vercel = 0. Every A10B1 test is offline and synthetic.
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  performance/holdout artifact was read. A10B1 does not authorize
+  predictive-model research.
+- **Status:** **A9 = `DONE / ACCEPTED`** (unchanged). **A10A = `DONE /
+  ACCEPTED`. A10 = `ACTIVE`. A10B = `ACTIVE / IMPLEMENTATION`. A10B1 =
+  `REVIEW_PENDING`** (not accepted by this task). **A10B2+ = NOT
+  STARTED.** **A11-A14 = `LOCKED / FUTURE`.** The D128 production
+  supervisor demo remains deployed and operationally accepted.
+- **Date:** 2026-09-22
