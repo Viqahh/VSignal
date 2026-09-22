@@ -717,10 +717,11 @@ Status legend:
   dataset core for `historical-dataset-v0.1` — the frozen universe, the
   bounded-memory streaming scanner, gap/segment detection, the manifest
   and the deterministic canonical hash — and **D138** external-review hardening then closed both P1 findings (P0=0/P1=2/P2=0) — a required `dataset_hash`, an unparameterized frozen production finalizer, full relational scan/manifest reconciliation, and a pass 2 that re-validates every candle and matches the pass-1 segment/gap topology, via a single shared topology tracker and without buffering (272 focused tests, full engine 2681 passed/151 skipped); **D139** then closed the remaining manifest trust-boundary findings (P0=0/P1=2/P2=0): `HistoricalDatasetManifest` is now itself the production boundary (frozen window/provider/28 canonical series, all non-empty, metadata re-validated) and is bound to a seal minted only by a successful pass-2 hasher run, synthetic artifacts moved to a distinct `SyntheticDatasetManifest`, and segment spans and gap positions/counts are now exact rather than merely reconciling (320 focused tests, full engine 2729 passed/151 skipped)**. **Accepted (D140)** — final external review PASS, **P0=0/P1=0/P2=0**, with D139 CI `35715529229` green on `engine`/`web` for the exact accepted SHA `8d3eaf940818e9a0c4eaa25b9a253b8c837a1b50` as the acceptance gate. **A10B2A = `DONE / ACCEPTED`** — an acceptance of the pure dataset protocol and core only.
-  **A10B2B (acquisition + persistence) = `UNLOCKED / NEXT`, NOT
-  STARTED** — **A10 overall is not complete, no historical
-  dataset has been downloaded, and no historical performance result has
-  been generated**. Owns a separately-versioned
+  **A10B2B = `ACTIVE / IMPLEMENTATION`** — A10B2B1 accepted D147,
+  A10B2B2A accepted D150, and **A10B2B2B (D151) materialized the real
+  dataset**, now `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`.
+  **A10 overall is not complete, no replay has run, and no historical
+  performance result has been generated.** Owns a separately-versioned
   historical TP/SL evaluation protocol for `HISTORICAL_SIMULATED` only,
   without touching the protected R2C/Phase 12B/2025/2026 research
   boundaries — unlocking A10 does **not** authorize opening any protected

@@ -4,8 +4,9 @@
 
 **Final external review: PASS · P0 = 0 · P1 = 0 · P2 = 0.**
 
-**A10B2B2B (full production dataset materialization) is `UNLOCKED / NEXT`
-and has not started.**
+*At this acceptance (D150), A10B2B2B was `UNLOCKED / NEXT` and had not
+started. **D151 has since materialized the real dataset** — see
+`reviews/OPTION_A_A10B2B2B_MATERIALIZATION_REVIEW_CHECKLIST.md`.*
 
 D149 was an implementation submission, not acceptance; until D150 this
 slice was `LIVE PREFLIGHT COMPLETE / EXTERNAL_REVIEW_PENDING` with its

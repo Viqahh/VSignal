@@ -12,12 +12,14 @@ green on `engine` and `web`.
 real historical dataset, because none exists — and no live Binance
 dataset verification occurred. The frozen accepted contracts and the
 exact evidence behind the verdict are recorded in
-`reviews/OPTION_A_A10B2B1_REVIEW_CHECKLIST.md`. **A10B2B2 (controlled
-real dataset materialization) is now `UNLOCKED / NEXT` and has not
-started.**
+`reviews/OPTION_A_A10B2B1_REVIEW_CHECKLIST.md`. *At this acceptance
+(D147), A10B2B2 was `UNLOCKED / NEXT` and had not started; **D151 has
+since materialized the real dataset** — see
+`docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md`.*
 
-**No real historical dataset was downloaded. No real production dataset
-hash exists.** Every test in this slice is offline against a deterministic
+**No real historical dataset was downloaded by this slice, and no
+production dataset hash existed at D147.** Every test in this slice is
+offline against a deterministic
 fake provider: Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0. Any
 hash appearing in a test is a test artifact over a handful of synthetic
 candles, never the production dataset.

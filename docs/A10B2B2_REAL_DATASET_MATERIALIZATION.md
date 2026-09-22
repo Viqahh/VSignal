@@ -27,8 +27,10 @@ connectivity**.
 - **A10B2B2A (D149)** — the operator runner plus one controlled live
   preflight.
 - **A10B2B2B** — the real materialization run, held **LOCKED** until
-  A10B2B2A was externally accepted. That acceptance landed in D150, so
-  A10B2B2B is now `UNLOCKED / NEXT` and has not started.
+  A10B2B2A was externally accepted. That acceptance landed in D150, which
+  unlocked it, and **D151 then ran it** — the dataset is materialized and
+  verified (§8) and is `REAL DATASET MATERIALIZED /
+  EXTERNAL_REVIEW_PENDING`.
 
 ## 2. Operator commands
 
@@ -281,13 +283,21 @@ segments**.
 
 ### 8.8 Gap evidence
 
-The 20 recorded gaps are one genuine exchange-wide outage on **2023-03-24,
-roughly 12:40–14:00 UTC**, appearing consistently across all four symbols
-and every sub-daily timeframe, with magnitudes scaling exactly by
-interval: 80 missing `M1` bars, 16 `M5`, 5 `M15`, 2 `M30`, 1 `H1`. `H4`
-and `D1` record no gap because the outage was shorter than one bar of
-those timeframes — which is why those series hold a single contiguous
-segment while the others hold two.
+The 20 recorded gaps all fall in the same place. The **observed
+persisted-data gap runs approximately 12:40–14:00 UTC on 2023-03-24**,
+appears consistently across all four symbols, and its missing-bar counts
+scale exactly by interval — per symbol: `M1` 80, `M5` 16, `M15` 5, `M30`
+2, `H1` 1, `H4` 0, `D1` 0. `H4` and `D1` record no gap because the
+interruption was shorter than one bar of those timeframes, which is why
+those series hold a single contiguous segment while the others hold two.
+
+Binance publicly documented a Spot trading interruption that day,
+**beginning at 11:27 UTC with normal spot trading resuming at 14:00
+UTC**. The observed gap is **consistent with** that documented outage.
+Note the distinction: the missing-candle interval starts later than the
+documented start, so **the gap interval alone does not establish the
+exact full maintenance duration** — it records only where closed candles
+are absent from the dataset.
 
 That internal consistency is what makes it market evidence rather than an
 acquisition defect. Nothing was filled, interpolated or repaired: under

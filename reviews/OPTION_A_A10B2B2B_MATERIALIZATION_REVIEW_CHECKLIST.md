@@ -1,8 +1,10 @@
 # A10B2B2B — Production Dataset Materialization Review Checklist (D151)
 
-**D151 is an evidence submission, NOT acceptance.** A10B2B2B is
-`REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`. The independent
-external-review items are deliberately left unchecked.
+**Neither D151 nor D152 is acceptance.** A10B2B2B remains
+`REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING` — D152 closed the
+documentation-consistency finding below and upgraded no status. The
+independent external-review items are deliberately left unchecked, and
+**historical replay remains locked.**
 
 Reference: `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md` §8.
 
@@ -65,6 +67,40 @@ performance, and no replay was run.
       win rate, Signal Coverage, profitability or performance report was
       created or run.**
 
+## External review of D151 — verdict
+
+**P0 = 0 · P1 = 1 · P2 = 0**
+
+- [x] **P1-1 CLOSED** *(D152)* — documentation carried stale,
+      internally contradictory pre-D151 current-state claims.
+      `CURRENT_PHASE.md` still summarised `A10B2 = UNLOCKED / NEXT and
+      not started` and, right after correctly describing the D151
+      materialization, asserted "No real historical dataset has been
+      downloaded"; `README.md` carried a stale
+      `A10B2B2 = UNLOCKED / NEXT, NOT STARTED` line plus the same
+      contradicting tail; and
+      `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md` §1 still said
+      A10B2B2B "is now `UNLOCKED / NEXT` and has not started". D152
+      corrected each to the authoritative post-D151 state, added time
+      qualifiers to three sibling records that asserted the superseded
+      state in the present tense, and tightened the gap wording. Archived
+      prompts, historical decision entries and explicitly time-qualified
+      earlier-state evidence were deliberately left intact.
+
+*Closure claimed by the author; requires independent confirmation below.*
+
+### External review of the D152 documentation fix
+
+- [ ] The post-D151 state is stated consistently across
+      `CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md` and
+      `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md`, with no surviving
+      current-state claim that the dataset does not exist.
+- [ ] Historical truth is preserved: D149/D150 had no production dataset,
+      D150 unlocked A10B2B2B, D151 materialized it — and archived prompts
+      and historical decision entries were not rewritten.
+- [ ] No status was upgraded by D152: A10B2B2B is still submitted for
+      acceptance, not accepted, and replay remains locked.
+
 ## Required external review
 
 ### Materialization integrity
@@ -80,11 +116,16 @@ performance, and no replay was run.
       timeframe's interval.
 
 ### Gap evidence
-- [ ] The 20 recorded gaps are one genuine exchange-wide outage
-      (2023-03-24, ~12:40–14:00 UTC) rather than an acquisition defect —
-      confirm the interval-scaled magnitudes (80 `M1`, 16 `M5`, 5 `M15`,
-      2 `M30`, 1 `H1`, none on `H4`/`D1`) and their consistency across
-      all four symbols.
+- [ ] The observed persisted-data gap (~12:40–14:00 UTC on 2023-03-24) is
+      market evidence rather than an acquisition defect — confirm the
+      interval-scaled missing-bar counts per symbol (`M1` 80, `M5` 16,
+      `M15` 5, `M30` 2, `H1` 1, `H4` 0, `D1` 0) and their consistency
+      across all four symbols.
+- [ ] The documentation says the observed gap is **consistent with** the
+      Binance Spot interruption publicly documented that day (beginning
+      11:27 UTC, normal spot trading resuming 14:00 UTC), and does **not**
+      claim the missing-candle interval proves the exact full maintenance
+      duration.
 - [ ] Nothing was filled, interpolated, forward-filled or repaired.
 - [ ] Gaps are not presented as a trading-performance signal.
 
