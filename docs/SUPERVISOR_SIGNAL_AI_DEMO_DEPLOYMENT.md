@@ -1,12 +1,19 @@
 # Supervisor Signal AI Demo — Deployment (D128)
 
-**Status: implementation complete; deployment BLOCKED pending operator
-Vercel authentication.** No Vercel project has been created, no
-environment variable has been set in Vercel, and no production URL
-exists yet. Every URL-shaped field below is deliberately a placeholder
-and must be filled in only from a real, verified deployment.
+**Status: DEPLOYED and verified.** Both projects are live on Vercel and
+publicly reachable without a Vercel login.
 
-`D128_DEPLOYMENT_STATUS = BLOCKED_PENDING_OPERATOR_VERCEL_AUTH`
+`D128_DEPLOYMENT_STATUS = DEPLOYED`
+
+| | |
+| --- | --- |
+| Deployed SHA | `9e6b85987b4ef94420c8ebad9cbfb681a489ce3d` (+ the deployment-only region fix that follows it) |
+| Vercel account / team | `viqahh` / `viqahhs-projects` (Hobby) |
+| Engine production URL | <https://vsignal-engine.vercel.app> |
+| Web production URL | <https://vsignal-web.vercel.app> |
+| **Supervisor demo URL** | **<https://vsignal-web.vercel.app/signal-ai>** |
+
+Both are **permanent** production aliases, not temporary preview links.
 
 ## 1. Purpose
 
@@ -79,7 +86,8 @@ token is forwarded on the v3 route.
 
 Target Vercel team: `viqahhs-projects`.
 
-**Neither project has been created yet** — see §9.
+Both projects exist and are deployed. Engine framework preset: `FastAPI`
+(auto-detected); project root `.` relative to each linked directory.
 
 ### Engine deployment configuration
 
@@ -107,10 +115,28 @@ production bundle: `research/`, `tests/`, `scripts/`, `alembic/`,
 `.venv/`, `.env*`, and build caches. **Protected research is never
 deployed as application runtime data** (see §8).
 
-No `vercel.json` has been added. If a function-duration override proves
-necessary at first deploy, add one that is deployment-only — it must not
-alter runtime business logic. The exact schema should be validated
-against the installed CLI at that time rather than guessed here.
+`services/engine/vercel.json` pins the function region:
+
+```json
+{ "regions": ["sin1"] }
+```
+
+**Why.** The first production deploy landed in Vercel's default `iad1`
+(US East) region, and Binance geo-blocks US egress: the engine's own
+sanitized error surfaced as
+`{"detail":{"code":"MARKET_DATA_UNAVAILABLE","message":"unexpected Binance status (HTTP 451)"}}`.
+Redeploying pinned to `sin1` (Singapore) resolved it. This is
+deployment-only configuration — it alters no runtime business logic and
+no accepted engine semantics. Any future region change must stay outside
+Binance-blocked jurisdictions.
+
+No function-duration override proved necessary; the production smoke
+completes in ~1.4 s end to end.
+
+Vercel also generated `services/engine/.gitignore` (`.vercel`, `.env*`)
+when the project was linked, and a local `.env.local` holding a
+short-lived `VERCEL_OIDC_TOKEN`. Both the token file and `.vercel/` are
+git-ignored and are never committed.
 
 ## 5. Environment variables — NAMES ONLY
 
@@ -139,18 +165,17 @@ A mechanical regression (`tests/unit/boundaries.test.ts`) enforces that
 `NEXT_PUBLIC_` form of it exists anywhere, and that `GEMINI_API_KEY` is
 never referenced in the frontend at all.
 
-## 6. Production verification — TO BE PERFORMED
+## 6. Production verification — PERFORMED
 
-None of the following has been run. Each must be executed against a real
-deployment and its real result recorded here.
+All checks below were executed against the real production deployment.
 
 | Check | Expected | Actual |
 | --- | --- | --- |
-| `GET <ENGINE_URL>/health` | `200`, `{"status":"ok","service":"vsignal-engine"}` | *(not performed)* |
-| `GET <ENGINE_URL>/api/v3/analysis/BTCUSDT?timeframe=H1&trading_style=DAY_TRADE&strategy_family=TREND_FOLLOWING` | `200`, a valid `decision-support-analysis-v0.3` body | *(not performed)* |
-| `GET <WEB_URL>/signal-ai` | `200`, public page | *(not performed)* |
-| `/signal-ai` exercised with `BTCUSDT` / `H1` / `DAY_TRADE` / `TREND_FOLLOWING` through the BFF | successful v3 analysis | *(not performed)* |
-| unauthenticated public access to `<WEB_URL>/signal-ai` | reachable without a Vercel login | *(not performed)* |
+| `GET https://vsignal-engine.vercel.app/health` | `200`, `{"status":"ok","service":"vsignal-engine"}` | **PASS** — exact payload returned |
+| `GET https://vsignal-engine.vercel.app/api/v3/analysis/BTCUSDT?timeframe=H1&trading_style=DAY_TRADE&strategy_family=TREND_FOLLOWING` | `200`, valid `decision-support-analysis-v0.3` | **PASS** — `strategy_analysis.status = AVAILABLE`, `direction = BUY`, score `6`/`8` -> strength `75`, `risk_scenario.status = AVAILABLE`, `routing_audit = null`, `news_evidence = null` |
+| `GET https://vsignal-web.vercel.app/signal-ai` | `200`, public page | **PASS** |
+| `/signal-ai` exercised with `BTCUSDT` / `H1` / `DAY_TRADE` / `TREND_FOLLOWING` through the BFF | successful v3 analysis | **PASS** — `200` in ~1.4 s; browser run from a clean context rendered `BUY`, requested = selected = `Trend Following`, strength `75 / 100`, disclosure visible |
+| unauthenticated public access | reachable without a Vercel login | **PASS** — both production aliases return `200` with no redirect to `vercel.com/sso-api` |
 
 **The deployment smoke is `TREND_FOLLOWING` only.** `NEWS` and `AUTO`
 must not be used for the automated production smoke: they would trigger
@@ -159,13 +184,19 @@ Alpha Vantage integration on exactly one controlled request. The
 `TREND_FOLLOWING` smoke may call Binance public market-data and
 reference-quote services; it must not call Alpha Vantage.
 
-**Alpha Vantage calls performed by D128's automated smoke: 0.**
+**Alpha Vantage calls performed by D128's automated smoke: 0.** This is
+mechanically evidenced by the smoke response itself: `news_evidence` is
+`null` and `routing_audit` is `null`, so neither the NEWS provider nor
+the `AUTO` router participated.
 
-If Vercel Authentication / Deployment Protection blocks public access,
-do not disable team-wide security blindly — configure project-level
-public production access for `vsignal-web`, or use the supported Vercel
-share mechanism, and record in this document whether the resulting URL
-is permanent or temporary.
+**Deployment Protection.** Vercel's SSO protection applies to the
+immutable per-deployment URLs (e.g.
+`vsignal-engine-3gl7zb14q-viqahhs-projects.vercel.app`), which redirect
+to `vercel.com/sso-api`. The **production aliases are public by
+default**, so no protection setting had to be weakened — team-wide
+security was not touched, and nothing was disabled.
+
+Both supervisor-facing URLs are permanent production aliases.
 
 ## 7. What `/signal-ai` shows, and its limitations
 
@@ -221,31 +252,31 @@ No protected research artifact was read, modified, or deployed.
 bundle by `.vercelignore`, and no production code path under `app/`
 imports it.
 
-## 9. Current blocker
+## 9. Outstanding operator action — `ALPHA_VANTAGE_API_KEY`
 
-The Vercel CLI is **not installed** on the machine running this task:
+`ALPHA_VANTAGE_API_KEY` is **not configured** on the `vsignal-engine`
+Vercel project (`vercel env ls production` -> no environment variables).
 
-```
-vercel --version   -> command not found
-vercel whoami      -> command not found
-```
+This does **not** affect the deployed demo's `TREND_FOLLOWING`,
+`MEAN_REVERSION`, `BREAKOUT`, or `SYSTEMATIC_QUANT` paths, which are
+fully working in production. It affects only `NEWS` and `AUTO`, which
+will degrade honestly and gracefully — `NEWS_PROVIDER_NOT_CONFIGURED`,
+surfaced as an explicit unavailable state — rather than failing.
 
-Authenticating the CLI requires an interactive browser login, which
-cannot be performed from this non-interactive session. Per §10/§20 of
-the D128 prompt, deployment therefore **stopped before any deploy
-attempt**. No project was created, no environment variable was set, no
-URL was invented.
+To enable NEWS-capable verification, add it manually in the dashboard:
 
-### Operator steps to unblock
+> **Vercel → `viqahh's projects` → `vsignal-engine` → Settings →
+> Environment Variables → Add New**
+> Key: `ALPHA_VANTAGE_API_KEY`
+> Value: *(paste the key — do not share it in chat)*
+> Environments: **Production** (server-side only; never prefix
+> `NEXT_PUBLIC_`, never add it to `vsignal-web`)
+> then **Save** and **redeploy** `vsignal-engine`.
 
-1. Install the CLI: `npm i -g vercel` (or use `npx vercel`).
-2. Authenticate interactively: `vercel login`.
-3. Verify identity and team access: `vercel whoami`, then confirm access
-   to the `viqahhs-projects` team.
-4. Resume D128 deployment from the committed implementation SHA —
-   engine first (`services/engine`), then web (`apps/web`) — entering
-   `ALPHA_VANTAGE_API_KEY` directly in the Vercel dashboard rather than
-   on any command line.
+Direct link: <https://vercel.com/viqahhs-projects/vsignal-engine/settings/environment-variables>
+
+The key was deliberately never read, printed, or passed on a command
+line by this task.
 
 ## 10. Rollback
 
