@@ -29,7 +29,7 @@ A8C (D114): the v2 Decision-Support Analysis HTTP boundary
 selector. It never modifies the accepted v1
 `app/api/analysis.py`/`app/api/analysis_service.py`, which remain exactly
 as accepted.
-A9C (D123, REVIEW_PENDING): the v3 Decision-Support Analysis HTTP
+A9C (D123, DONE / ACCEPTED D127): the v3 Decision-Support Analysis HTTP
 boundary (`app/api/analysis_v3.py`/`app.multi_strategy`) is a new sibling
 surface, `GET /api/v3/analysis/{symbol}`, adding a client-selected
 `strategy_family` (any A9 `StrategyFamily` including deterministic
@@ -44,9 +44,13 @@ Alpha Vantage provider now propagates the one injected request
 `reference_time` into every normalized `NewsEvent.fetched_at` instead
 of calling an independent wall clock). D125 performed the required
 controlled live Alpha Vantage `NEWS_SENTIMENT` smoke — exactly one real
-provider request — and it PASSED. A9C nevertheless remains
-`REVIEW_PENDING` pending its final acceptance closeout; A9 is still
-`ACTIVE` and not complete, and A10 remains locked.
+provider request — and it PASSED. D126 closed the post-smoke
+documentation-consistency findings. D127 accepted A9C on that lineage
+(D123 implementation, D124 hardening, D125 live provider evidence, D126
+documentation consistency; final external review PASS, P0=0/P1=0/P2=0),
+which also completes A9 — Multi-Strategy Engine + Deterministic AUTO
+Router — as a whole; A10 (Historical Signal Evaluation v2) is unlocked
+but not implemented, and A11-A14 remain locked.
 
 No indicators/signal/risk computation, persistence, or AI provider
 implementation lives in this module or under `app/api/` — the analysis

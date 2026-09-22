@@ -349,8 +349,9 @@ require a reviewer, not the author, to confirm.
 - [x] Final implementation review result recorded: **PASS**,
       **P0=0 / P1=0 / P2=0**.
 - [x] D125 controlled live provider smoke: **PASS**.
-- [ ] *(future closeout)* A9C final acceptance — still outstanding; A9C
-      remains `REVIEW_PENDING` and A9 remains `ACTIVE`/not complete.
+- [x] *(closeout, D127)* A9C final acceptance — performed; A9C is
+      `DONE / ACCEPTED` and A9 is complete. See the final acceptance
+      gate section at the end of this checklist.
 
 ## D124 external-review hardening (single-clock determinism)
 
@@ -452,12 +453,50 @@ findings were documentation/current-state consistency only.
       `ACTIVE`/NOT COMPLETE. A10 remains `LOCKED`.
       `LIVE_ALPHA_VANTAGE_SMOKE = PASSED` unchanged.
 
-## Final acceptance gate (do not check until a genuine external review
-## and the live smoke above have both been performed)
-- [ ] *(external review)* Independent read of every new file for
-      correctness against the accepted A9A design.
-- [ ] *(external review)* Independent verification that the frozen-path
+## Final acceptance gate — CLOSED (D127)
+
+The genuine external review and the controlled live provider smoke have
+both been performed, so these boxes are now closed on that evidence.
+
+- [x] *(external review)* Independent read of the A9C implementation —
+      every new file reviewed for correctness against the accepted A9A
+      design.
+- [x] *(external review)* Independent verification that the frozen-path
       diff proof is accurate (not merely author-asserted).
-- [ ] *(external review)* Final PASS/FAIL determination with P0/P1/P2
-      finding counts, to be recorded in a future decision entry before
-      A9C may be marked `DONE / ACCEPTED`.
+- [x] *(external review)* D123 initial implementation review performed
+      (result: P0=0/P1=1/P2=0 — the single-clock finding).
+- [x] *(external review)* D124 single-clock finding closed and verified.
+- [x] *(external review)* Final implementation review determination:
+      **PASS** — **P0 = 0 / P1 = 0 / P2 = 0**, no remaining A9C
+      acceptance blocker.
+- [x] D125 controlled live Alpha Vantage `NEWS_SENTIMENT` provider smoke:
+      **PASS** — exactly one real request, `AVAILABLE`, 12 events, every
+      `fetched_at` equal to the single injected `reference_time`, no
+      retry. `LIVE_ALPHA_VANTAGE_SMOKE = PASSED`.
+- [x] D126 post-smoke documentation-consistency findings (P0=0/P1=0/P2=2)
+      closed.
+- [x] D126 CI run `35624057945` green on both `engine` and `web` for the
+      accepted head — the final regression gate.
+- [x] Accepted A9C head recorded:
+      `e3ad6016722160c0fd526086b83739fb8bf387d7`.
+- [x] **A9C — NEWS + Risk/Analysis v3 Integration = `DONE / ACCEPTED`**
+      (D127), on the D123 → D124 → D125 → D126 lineage.
+- [x] **A9 — Multi-Strategy Engine + Deterministic AUTO Router =
+      `DONE / ACCEPTED`** as a whole (A9A D119 + A9B D122 + A9C D127).
+      Integration/determinism/contract correctness only — not autonomous
+      trading validation, not a profitability claim, not a global
+      "VSignal accuracy" claim.
+- [x] **A10 — Historical Signal Evaluation v2 = `UNLOCKED / NEXT`**, not
+      implemented by this closeout. A11–A14 remain `LOCKED / FUTURE`.
+      Protected research unchanged: R2C = `LOCKED / DO NOT RUN`; Phase
+      12B = `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE =
+      `UNCONSUMED`; 2026 EXTERNAL HOLDOUT = `UNTOUCHED`.
+- [x] D127 is docs/status only: zero diff under
+      `services/engine/app/multi_strategy/`, `services/engine/app/api/`,
+      `services/engine/tests/`, `services/engine/pyproject.toml`,
+      `services/engine/research/`, `services/engine/alembic/`,
+      `apps/web/`, and `.github/`; the only executable-path file touched
+      is `services/engine/app/main.py`, docstring only, with zero diff
+      from `from __future__ import annotations` onward. Alpha Vantage
+      live = 0, Binance live = 0, Gemini = 0; the D125 smoke was not
+      rerun and the API key was not read, printed, or modified.

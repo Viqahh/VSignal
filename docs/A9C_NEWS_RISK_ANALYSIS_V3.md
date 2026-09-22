@@ -515,3 +515,99 @@ D125 smoke was not rerun, and the API key was neither read nor touched.
 Every accepted D125 evidence fact in §29 is preserved verbatim. A9C
 remains `REVIEW_PENDING`; A9 remains `ACTIVE`/not complete; A10 remains
 `LOCKED`.
+
+## 31. D127 final acceptance — A9C accepted, A9 complete, A10 unlocked
+
+**A9C — NEWS + Risk/Analysis v3 Integration is `DONE / ACCEPTED`.**
+
+**Accepted A9C head:** `e3ad6016722160c0fd526086b83739fb8bf387d7`
+(D126). Its CI run `35624057945` was green on both `engine` and `web`
+for that exact SHA, and is the final regression gate for the accepted
+head. D127 itself is acceptance/status documentation only — no runtime,
+test, dependency, migration, research, or frontend change.
+
+**Acceptance lineage**
+
+| Decision | Contribution |
+| --- | --- |
+| D123 | NEWS + Risk/Analysis v3 runtime implementation |
+| D124 | external-review single-clock hardening |
+| D125 | controlled live Alpha Vantage `NEWS_SENTIMENT` evidence (PASS) |
+| D126 | post-smoke documentation consistency hardening |
+| D127 | final acceptance closeout (this section) |
+
+**Final implementation / external-review result: PASS —
+P0 = 0 / P1 = 0 / P2 = 0.** No remaining A9C acceptance blocker.
+**`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`** (the single D125 request; see
+§29 — its evidence is unchanged and is not re-litigated here).
+
+**What the accepted A9C slice includes**
+
+- the provider-neutral normalized NEWS domain (`app/multi_strategy/news.py`);
+- the deterministic Alpha Vantage `NEWS_SENTIMENT` adapter
+  (`news_provider.py`) behind that boundary;
+- the exact immutable server-owned crypto ticker mapping
+  (`NEWS_SYMBOL_MAP`);
+- deterministic event identity (`compute_event_id()`, `fetched_at`
+  excluded by contract);
+- deterministic fresh-event selection;
+- stable provider degradation semantics (`NEWS_PROVIDER_NOT_CONFIGURED`
+  / `_RATE_LIMITED` / `_UNAVAILABLE` / `_INVALID_RESPONSE`) — never an
+  HTTP error;
+- the scoreless `NEWS` `StrategyDecision`;
+- post-publication market-reaction confirmation
+  (`news_reaction_return`);
+- deterministic `NEWS` → `AUTO` adaptation;
+- select-once / no-post-selection-fallback `AUTO` reuse;
+- `risk-v0.3`, with exact TREND_FOLLOWING parity against `risk-v0.2`
+  mechanically proven;
+- `decision-support-analysis-v0.3`;
+- `GET /api/v3/analysis/{symbol}`;
+- the `ReferenceQuote` trust boundary (the accepted
+  `ReferenceQuoteService` reused unmodified);
+- v1/v2 coexistence, with the accepted v1/v2 surfaces untouched;
+- the single injected request clock (D124);
+- one controlled real Alpha Vantage provider smoke (D125).
+
+**A9 as a whole is `DONE / ACCEPTED`.** With A9A (`DONE / ACCEPTED`,
+D119), A9B (`DONE / ACCEPTED`, D122), and A9C (`DONE / ACCEPTED`, D127)
+all accepted, **A9 — Multi-Strategy Engine + Deterministic AUTO Router**
+is complete. This acceptance is integration/determinism/contract
+correctness only. It is **not** validation of autonomous trading, **not**
+a profitability claim, and **not** a claim about "VSignal accuracy" or
+NEWS predictive accuracy.
+
+**Preserved accepted product contract.** `StrategyFamily` remains
+`AUTO`/`TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/`NEWS`/
+`SYSTEMATIC_QUANT`; `TradingStyle` remains separate from strategy; all 4
+TradingStyles × 7 Timeframes remain valid with no compatibility matrix;
+`AUTO` remains deterministic server-side routing; `NEWS` uses
+authoritative provider data plus deterministic market-reaction
+confirmation; `SYSTEMATIC_QUANT` remains deterministic rules-based, not
+ML; `Signal Strength` is not a probability.
+
+**Preserved version identities** (no new version was created by this
+closeout): `features-v0.2`; `trend-following-v0.1`;
+`mean-reversion-v0.1`; `breakout-v0.1`; `news-event-response-v0.1`;
+`systematic-quant-rules-v0.1`; `auto-router-v0.1`; `risk-v0.3`;
+`decision-support-analysis-v0.3`.
+
+**Secret handling (unchanged from D126's precise wording).** The Alpha
+Vantage API key was configured locally through the accepted
+secret-configuration boundary (`NewsSettings`); its **value** was never
+printed, never written into any log or evidence artifact, never
+committed to this repository, and never written into tracked
+documentation; no environment dump was produced, no `apikey`-bearing
+request URL was retained, and the raw provider payload was not retained.
+D127 did not read, print, or modify the key.
+
+**A10 — Historical Signal Evaluation v2 is `UNLOCKED / NEXT`**, and is
+**not** implemented by this closeout — no historical-evaluation runtime
+was started. **A11–A14 remain `LOCKED / FUTURE`.** Unlocking A10 does
+**not** authorize opening any protected research artifact: `R2C =
+LOCKED / DO NOT RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL
+PERFORMANCE = UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+
+**D127 network:** Alpha Vantage live calls = 0 (the D125 smoke was not
+rerun — that single request remains the accepted live provider
+evidence); Binance live calls = 0; Gemini calls = 0.

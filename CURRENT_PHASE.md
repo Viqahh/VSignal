@@ -52,7 +52,7 @@ reused unmodified, and the new `GET /api/v2/analysis/{symbol}` route
 registered only via `app/main.py`, with exact v0.1 signal/risk parity
 proven and the accepted v1 regression set unaffected. Accepting A8C
 completes A8 as a whole. **A9 (Multi-Strategy Engine + Deterministic
-Auto Router) is ACTIVE — A9A (technical design freeze) is DONE /
+Auto Router) is DONE / ACCEPTED — A9A (technical design freeze) is DONE /
 ACCEPTED (D117 design, D118 hardening, accepted D119)** — a new sibling
 package `app/multi_strategy/`, the `StrategyFamily` enum (kept strictly
 separate from `TradingStyle`/`Timeframe`), requested-vs-selected
@@ -72,22 +72,30 @@ documentation hardening, accepted D122)** — the new sibling package
 v0.1, the deterministic `AUTO` router with select-once/no-fallback
 semantics mechanically proven, and mechanical policy immutability —
 final external review PASS, P0=0/P1=0/P2=0. **A9C (NEWS + Risk/Analysis
-v3 Integration) is implemented (D123, hardened D124) and
-`REVIEW_PENDING`** — the
+v3 Integration) is DONE / ACCEPTED (D123 implementation, D124
+single-clock hardening, D125 controlled live provider evidence, D126
+documentation-consistency hardening, accepted D127)** — the
 provider-neutral NEWS domain and deterministic Alpha Vantage
 `NEWS_SENTIMENT` adapter, the pure post-publication `news_reaction_return`
 evaluator (`NEWS` always scoreless), `AUTO` reuse with select-once/
 no-double-fetch, `risk-v0.3` (TREND_FOLLOWING parity against `risk-v0.2`
 mechanically proven), `decision-support-analysis-v0.3` (no
 `technical_analysis` field), and the new `GET /api/v3/analysis/{symbol}`
-boundary — not yet accepted. **D125 performed the required controlled
+boundary. **D125 performed the required controlled
 live Alpha Vantage `NEWS_SENTIMENT` smoke (exactly one real request,
 `AVAILABLE`, 12 events, every `fetched_at` equal to the single injected
 `reference_time`) and it PASSED** —
-`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`; A9 remains `ACTIVE`, not `DONE`,
-until A9C's final acceptance closeout. **A10–A14 remain LOCKED /
+`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`. **D127 accepted A9C** on that
+lineage (final external review PASS, P0=0/P1=0/P2=0; accepted A9C head
+`e3ad6016722160c0fd526086b83739fb8bf387d7`; CI `35624057945` green on
+`engine`/`web`), **which completes A9 as a whole** — integration,
+determinism, and contract correctness only, **not** autonomous-trading
+validation, **not** profitability, **not** a global "VSignal accuracy"
+claim. **A10 (Historical Signal Evaluation v2) is now UNLOCKED / NEXT**
+— not implemented, and unlocking it does not authorize opening any
+protected research artifact. **A11–A14 remain LOCKED /
 FUTURE.** See
-D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122/D123/D124/D125,
+D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122/D123/D124/D125/D126/D127,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,
 `docs/A8B_EXPANDED_TIMEFRAME_FOUNDATION.md`,

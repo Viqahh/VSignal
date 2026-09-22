@@ -9433,3 +9433,112 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   `LOCKED / DO NOT RUN`; 2025 MODEL PERFORMANCE = `UNCONSUMED`; 2026
   EXTERNAL HOLDOUT = `UNTOUCHED`.
 - **Date:** 2026-09-22
+
+## D127 — A9C + A9 final acceptance / A10 unlocked
+
+- **Decision:** **A9C — NEWS + Risk/Analysis v3 Integration is `DONE /
+  ACCEPTED`**, and with A9A (D119) and A9B (D122) already accepted,
+  **A9 — Multi-Strategy Engine + Deterministic AUTO Router is `DONE /
+  ACCEPTED`** as a whole. **A10 — Historical Signal Evaluation v2 is
+  `UNLOCKED / NEXT`** and is **not** implemented here. This task is
+  acceptance/status documentation only: no A9C runtime semantics
+  changed, no Alpha Vantage request was made, and no A10 runtime
+  implementation was started. See `docs/A9C_NEWS_RISK_ANALYSIS_V3.md`
+  §31 and the closed final acceptance gate in
+  `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `e3ad6016722160c0fd526086b83739fb8bf387d7` (D126) before any edit. CI
+  run `35624057945` verified for that exact `headSha` with both
+  `engine` and `web` `completed`/`success` and overall conclusion
+  `success` — the final regression gate for the accepted head.
+- **Accepted A9C head:** `e3ad6016722160c0fd526086b83739fb8bf387d7`.
+  **Acceptance lineage:** D123 runtime implementation → D124
+  external-review single-clock hardening → D125 controlled live provider
+  evidence → D126 post-smoke documentation consistency hardening. D127
+  itself is acceptance/status documentation only.
+- **Final implementation / external-review result: PASS —
+  P0 = 0 / P1 = 0 / P2 = 0.** No remaining A9C acceptance blocker.
+  **`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`.**
+- **Accepted A9C scope:** the provider-neutral normalized NEWS domain;
+  the deterministic Alpha Vantage `NEWS_SENTIMENT` adapter; the exact
+  immutable server-owned crypto ticker mapping; deterministic event
+  identity; deterministic fresh-event selection; stable provider
+  degradation semantics; the scoreless `NEWS` `StrategyDecision`;
+  post-publication reaction confirmation; deterministic `NEWS` → `AUTO`
+  adaptation; select-once / no-fallback `AUTO` reuse; `risk-v0.3`;
+  TREND_FOLLOWING `risk-v0.2` parity; `decision-support-analysis-v0.3`;
+  `GET /api/v3/analysis/{symbol}`; the `ReferenceQuote` trust boundary;
+  v1/v2 coexistence; the single injected request clock; and one
+  controlled real Alpha Vantage provider smoke.
+- **D125 live-provider evidence (recorded, unchanged):** `reference_time
+  = 2026-09-21T15:57:19.969686+00:00`; `symbol = BTCUSDT`; endpoint
+  `https://www.alphavantage.co/query`; `function = NEWS_SENTIMENT`;
+  Alpha Vantage live request count `1`; `result.status = AVAILABLE`;
+  `event_count = 12`; selected fresh `event_id =
+  066d9890a4dd664d0344d3dd098246e86427dabefa9695173fcece9645739df2`;
+  selected fresh `published_at = 2026-09-21T15:08:17+00:00`; selected
+  fresh `source = Cointelegraph`; all 12 normalized events satisfied
+  `fetched_at ==` the one injected `reference_time`; no retry; Binance
+  live during D125 = 0; Gemini during D125 = 0. This is concrete-provider
+  integration evidence only — **no** profitability claim and **no** NEWS
+  predictive-accuracy claim is made from it.
+- **Scope of the acceptance:** integration, determinism, and contract
+  correctness. It does **not** imply autonomous-trading validation,
+  profitability, or a global "VSignal accuracy" claim.
+- **Preserved accepted product contract:** `StrategyFamily` =
+  `AUTO`/`TREND_FOLLOWING`/`MEAN_REVERSION`/`BREAKOUT`/`NEWS`/
+  `SYSTEMATIC_QUANT`; `TradingStyle` stays separate from strategy; all 4
+  TradingStyles × 7 Timeframes remain valid with no compatibility
+  matrix; `AUTO` is deterministic server-side routing; `NEWS` uses
+  authoritative provider data plus deterministic market-reaction
+  confirmation; `SYSTEMATIC_QUANT` is deterministic rules-based, not ML;
+  `Signal Strength` is not a probability.
+- **Preserved version identities (no new version created):**
+  `features-v0.2`; `trend-following-v0.1`; `mean-reversion-v0.1`;
+  `breakout-v0.1`; `news-event-response-v0.1`;
+  `systematic-quant-rules-v0.1`; `auto-router-v0.1`; `risk-v0.3`;
+  `decision-support-analysis-v0.3`.
+- **Secret handling (D126 wording preserved):** the Alpha Vantage API
+  key was configured locally through the accepted secret-configuration
+  boundary (`NewsSettings`); its **value** was never printed, never
+  written into any log or evidence artifact, never committed to this
+  repository, and never written into tracked documentation; no
+  environment dump was produced; no `apikey`-bearing request URL was
+  retained; the raw provider payload was not retained. D127 did not
+  read, print, or modify the key, and `.env` was not touched.
+- **Mechanical validation:** `git diff --check` clean. Zero diff against
+  `e3ad6016722160c0fd526086b83739fb8bf387d7` under
+  `services/engine/app/multi_strategy/`, `services/engine/app/api/`,
+  `services/engine/tests/`, `services/engine/pyproject.toml`,
+  `services/engine/research/`, `services/engine/alembic/`, `apps/web/`,
+  and `.github/`. The only executable-path file touched is
+  `services/engine/app/main.py`, and only inside its opening module
+  docstring — mechanically verified as zero diff from `from __future__
+  import annotations` onward. No pytest rerun, no provider-test rerun,
+  and no live smoke: D126's green CI (`35624057945`) is the executable
+  regression evidence for the accepted head.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Unlocking A10 does
+  not authorize opening any of those protected artifacts.
+- **Network:** Alpha Vantage live calls = **0** (the D125 smoke was not
+  rerun; that single request remains the accepted live provider
+  evidence). Binance live calls = 0. Gemini calls = 0.
+- **Documents:** created
+  `prompts/OPTION_A_A9C_A9_ACCEPTANCE_CLOSEOUT_PROMPT.md` (this task's
+  own prompt, saved verbatim); updated
+  `docs/A9C_NEWS_RISK_ANALYSIS_V3.md` (new §31 acceptance section),
+  `reviews/OPTION_A_A9C_REVIEW_CHECKLIST.md` (final acceptance gate
+  closed on genuine review + live-smoke evidence),
+  `services/engine/app/main.py` (opening module docstring only),
+  `docs/ROADMAP.md`, `CURRENT_PHASE.md`, and `README.md`; appended this
+  D127 entry to `docs/DECISIONS.md`. D117–D126 history is not rewritten.
+- **Status:** **A0–A9 all `DONE / ACCEPTED`** — specifically A9A =
+  `DONE / ACCEPTED`, A9B = `DONE / ACCEPTED`, A9C = `DONE / ACCEPTED`,
+  and A9 complete. **A10 = `UNLOCKED / NEXT`** (not implemented).
+  **A11–A14 = `LOCKED / FUTURE`.**
+  **`LIVE_ALPHA_VANTAGE_SMOKE = PASSED`.** Research status unchanged:
+  R2C = `LOCKED / DO NOT RUN`; Phase 12B = `LOCKED / DO NOT RUN`; 2025
+  MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
+  `UNTOUCHED`.
+- **Date:** 2026-09-22
