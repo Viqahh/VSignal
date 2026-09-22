@@ -1,10 +1,25 @@
 # D141 — Full Product UI Refinement Review Checklist
 
 **D141 is an implementation submission, NOT acceptance.** Status:
-`IMPLEMENTED / EXTERNAL_REVIEW_PENDING`. The final acceptance gate at the
-end is deliberately left unchecked.
+`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance gate at
+the end is deliberately left unchecked.
 
 Reference: `docs/D141_PRODUCT_UI_REFINEMENT.md`.
+
+## External review of D141 — verdict
+
+**P0 = 0 · P1 = 0 · P2 = 1**
+
+- [x] **P2-1 CLOSED** *(D142)* — navigation active state used exact
+      pathname equality, so `/history/[id]` marked no section current.
+      Both navs now share one segment-safe rule: `/` matches only itself;
+      every other destination matches its own path or anything under
+      `${href}/`. `/history-other` therefore does not activate
+      `/history`. Unit regressions cover `/`, each destination, a nested
+      history id, a deeper history path, and the sibling-prefix case, on
+      desktop and mobile.
+
+*Closure claimed by the author; requires independent confirmation below.*
 
 ## D141 submission — author-completed
 
@@ -25,6 +40,9 @@ Reference: `docs/D141_PRODUCT_UI_REFINEMENT.md`.
       sites; `PrimaryMetric`, `StatusBadge` and `DataGrid` deliberately
       not created.
 - [x] No new dependency, no component library, no `!important`.
+- [x] *(D142)* Nested-route active state fixed in the shared AppShell
+      only; no design-system, CSS or page change, and no new routing
+      abstraction.
 
 ## Required external review
 
@@ -58,6 +76,8 @@ Reference: `docs/D141_PRODUCT_UI_REFINEMENT.md`.
       Riwayat, Scanner.
 - [ ] Active state is conveyed by `aria-current` plus weight and rule,
       never by colour alone.
+- [ ] *(D142)* The active-route rule is segment-safe, shared by both
+      navs, and keeps Riwayat current on `/history/[id]` and deeper.
 - [ ] The mobile bottom nav reserves its own space and never covers
       content; the safe-area inset is preserved.
 - [ ] Branding stays restrained and is not a marketing navbar.

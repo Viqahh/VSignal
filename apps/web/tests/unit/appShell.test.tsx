@@ -37,6 +37,49 @@ describe("AppShell", () => {
     ).toEqual(NAV);
   });
 
+  /** The active item in one nav, by its accessible current state. */
+  function activeIn(navName: string): string[] {
+    const nav = screen.getByRole("navigation", { name: navName });
+    return within(nav)
+      .getAllByRole("link", { current: "page" })
+      .map((link) => link.textContent ?? "");
+  }
+
+  it.each([
+    ["/", "Analisis"],
+    ["/signal-ai", "Signal AI"],
+    ["/chart-review", "Review Chart"],
+    ["/history", "Riwayat"],
+    ["/scanner", "Scanner"],
+    // D142: a nested history route still belongs to the Riwayat section.
+    ["/history/abc-123", "Riwayat"],
+    ["/history/some/deeper/path", "Riwayat"],
+  ])("marks exactly one item current in each nav at %s", (path, expected) => {
+    pathname.value = path;
+    render(
+      <AppShell>
+        <p>konten</p>
+      </AppShell>,
+    );
+
+    expect(activeIn("Navigasi utama")).toEqual([expected]);
+    expect(activeIn("Navigasi utama (mobile)")).toEqual([expected]);
+  });
+
+  it("does not let a sibling path claim a section", () => {
+    // `/history-other` shares a prefix with `/history` but not a segment
+    // boundary, so it must not activate Riwayat -- and `/` must not be
+    // activated by every route either.
+    pathname.value = "/history-other";
+    render(
+      <AppShell>
+        <p>konten</p>
+      </AppShell>,
+    );
+
+    expect(screen.queryAllByRole("link", { current: "page" })).toHaveLength(0);
+  });
+
   it("marks the active page in a way that does not depend on colour", () => {
     pathname.value = "/signal-ai";
     render(

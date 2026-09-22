@@ -11440,3 +11440,58 @@ the committed implementation head.
   `A10B2B = UNLOCKED / NEXT`, not started; `A10 = ACTIVE / NOT
   COMPLETE`.
 - **Prompt:** `prompts/OPTION_A_D141_FULL_PRODUCT_UI_REFINEMENT_PROMPT.md`
+
+## D142 — D141 external-review micro-hardening (nested navigation active state)
+
+- **Decision:** close the single P2 from the external review of D141
+  (**P0=0 / P1=0 / P2=1**) as a very small frontend UX/accessibility fix.
+  **Hardening submission, NOT acceptance**: D141 is
+  `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. Nothing was redesigned, the
+  design system was not reopened, and no page CSS or component other than
+  the shared AppShell changed. See `docs/D141_PRODUCT_UI_REFINEMENT.md`
+  and `reviews/D141_PRODUCT_UI_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `5912ed78b52ab0fdc0dbd1f3aae74fcb21f18483`; CI run `35721859840`
+  verified `completed`/`success` on both `engine` and `web`.
+- **P2-1 CLOSED — the section stays current on nested routes.** The
+  AppShell computed active state as `pathname === item.href`. That is
+  correct for `/history` and wrong for `/history/[id]`, which D141
+  explicitly covers: viewing a history detail page left **neither** nav
+  marking Riwayat as the current section, so the accessibility contract
+  ("the current product section remains clear") was not met there.
+- **The rule**, shared by both navs so the two cannot drift:
+
+  ```ts
+  isNavItemActive(pathname, href) =
+    href === "/" ? pathname === "/"
+                 : pathname === href || pathname.startsWith(`${href}/`);
+  ```
+
+  `/` stays exact — under a prefix rule it would match every route. Every
+  other destination owns its own subtree. The trailing slash is
+  load-bearing: a bare `startsWith` would let `/history-other` activate
+  `/history`, which the regressions now forbid.
+- **Both navs, unchanged contract:** desktop and mobile call the same
+  function for both `data-active` and `aria-current="page"`, so the
+  active destination is still announced rather than conveyed by colour
+  alone. The five accepted destinations are untouched.
+- **Regressions:** the AppShell suite grew from 3 to 11 tests — a
+  table-driven case per destination asserting exactly one current item
+  **in each nav**, plus `/history/abc-123` and
+  `/history/some/deeper/path` (Riwayat current on desktop and mobile),
+  `/history-other` (nothing current), and the existing
+  colour-independence check. Both wrong implementations were confirmed to
+  fail them: an unsafe `startsWith` fails the boundary case, and the
+  pre-D142 exact equality fails both nested cases.
+- **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm build` clean;
+  `pnpm test:run` **331 passed**; `pnpm test:e2e` **29 passed**;
+  `git diff --check` clean.
+- **Unchanged:** `services/engine/app`, `services/engine/tests` and
+  `services/engine/research` are byte-identical to D141. No engine, API,
+  strategy, AUTO, risk, NEWS, scanner, history-persistence,
+  chart-review, historical-evaluation or A10 semantics changed.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+- **Status after D142:** `D141 = EXTERNAL_REVIEW_HARDENED /
+  REVIEW_PENDING`; `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
+  `A10B2B = UNLOCKED / NEXT`, not started; `A10 = ACTIVE / NOT COMPLETE`.
+- **Prompt:** `prompts/OPTION_A_D142_D141_NAV_HARDENING_PROMPT.md`

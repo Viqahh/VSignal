@@ -1,6 +1,7 @@
 # D141 — Full Product UI Clarity & Consistency Pass
 
-**Status: `IMPLEMENTED / EXTERNAL_REVIEW_PENDING`.** Frontend only. No
+**Status: `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` (D142).** Frontend
+only. No
 engine, strategy, AUTO, risk, NEWS, scanner, history, chart-review,
 historical-evaluation, API-contract or BFF-validation semantics changed.
 
@@ -78,7 +79,21 @@ Navigation semantics are unchanged: Analisis · Signal AI · Review Chart ·
 Riwayat · Scanner (five items, within the bottom-nav limit). Header
 padding moved onto tokens. The active state no longer depends on colour
 alone — active links now carry `aria-current="page"`, bolder weight and
-an inset rule, in both the desktop and mobile navs. The mobile bottom nav
+an inset rule, in both the desktop and mobile navs.
+
+**D142** closed the one external-review P2: active state was computed by
+exact pathname equality, so `/history/[id]` left no section marked
+current. Both navs now share one rule — `/` matches only itself, and
+every other destination owns its subtree:
+
+```ts
+isNavItemActive(pathname, href) =
+  href === "/" ? pathname === "/"
+               : pathname === href || pathname.startsWith(`${href}/`);
+```
+
+The trailing slash is load-bearing: a bare `startsWith` would let
+`/history-other` activate `/history`. The mobile bottom nav
 keeps its `env(safe-area-inset-bottom)` padding and remains sticky *in
 flow*, so it reserves its own space and never covers content.
 
