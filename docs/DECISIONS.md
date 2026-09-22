@@ -11996,3 +11996,53 @@ the committed implementation head.
   IMPLEMENTATION`; `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
   `A10 = ACTIVE / NOT COMPLETE`.
 - **Prompt:** `prompts/OPTION_A_D147_A10B2B1_ACCEPTANCE_CLOSEOUT_PROMPT.md`
+
+## D148 — A10B2B1 acceptance documentation consistency fix
+
+- **Decision:** close the single documentation-consistency P2 raised
+  against D147 (**P0=0 / P1=0 / P2=1**). **Documentation only — zero
+  runtime, test, provider, dataset, replay, performance or research
+  change.**
+- **Starting state:** clean working tree, HEAD exactly
+  `ca93ca10c339885cc607ef2b0fe23575a4702be7`; CI run `35736493136`
+  verified `completed`/`success` on both `engine` and `web`.
+- **The contradiction:** D147's header replacement in
+  `reviews/OPTION_A_A10B2B1_REVIEW_CHECKLIST.md` silently failed to
+  match, so the file kept its D146 opening — "Neither D145 nor D146 is
+  acceptance", `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`, "the final
+  acceptance gate at the end is deliberately left unchecked", and
+  "A10B2B2 stays LOCKED" — while the same file's later sections correctly
+  recorded the completed acceptance gate, PASS with P0=0/P1=0/P2=0,
+  `A10B2B1 = DONE / ACCEPTED` and `A10B2B2 = UNLOCKED / NEXT`. A reader
+  hitting the top would have taken a superseded state as the current one.
+- **The fix:** the checklist header now states the current state first —
+  `DONE / ACCEPTED`, PASS, P0=0/P1=0/P2=0, A10B2B2 `UNLOCKED / NEXT`, not
+  started — and then records, in the past tense, that D145 and D146 were
+  implementation and hardening submissions rather than acceptance, that
+  the slice was `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` with its gate
+  unchecked until D147 completed it, and that those earlier states remain
+  below as history. **No historical review state was erased**: the D145
+  P1-1/P1-2 findings, their D146 closures, and every confirmation item
+  stay exactly as recorded.
+- **Swept the other D147-touched surfaces:** `CURRENT_PHASE.md`,
+  `README.md` and `docs/ROADMAP.md` already carried the correct current
+  state. `docs/DECISIONS.md`'s matches are all historical decision
+  entries describing their own moment, which is correct and was left
+  alone. One borderline line in
+  `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md` §1 still read
+  "A10B2B2 — the controlled real materialization run, **LOCKED** until
+  A10B2B1 is externally accepted" as though currently locked; it now says
+  that acceptance landed in D147 and A10B2B2 is `UNLOCKED / NEXT`. The
+  section's rationale for splitting the work is unchanged.
+- **Zero runtime diff, proven:** `git diff ca93ca1` over
+  `services/engine/app`, `services/engine/tests`,
+  `services/engine/research` and `apps/web` is **empty**;
+  `git diff --check` clean. No test rerun was needed.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+- **Status after D148:** unchanged from D147 —
+  `A10B2B1 = DONE / ACCEPTED` with final review PASS,
+  **P0 = 0 / P1 = 0 / P2 = 0**; `A10B2B2 = UNLOCKED / NEXT`, not started;
+  `A10B2B = ACTIVE / IMPLEMENTATION`; `A10 = ACTIVE / NOT COMPLETE`. No
+  real dataset, production hash or performance result exists, and
+  protected research is untouched.
+- **Prompt:** `prompts/OPTION_A_D148_A10B2B1_ACCEPTANCE_DOC_FIX_PROMPT.md`

@@ -34,8 +34,9 @@ So the work is two milestones:
 
 - **A10B2B1 (this slice)** — build and prove the acquisition and
   persistence infrastructure offline.
-- **A10B2B2** — the controlled real materialization run, **LOCKED** until
-  A10B2B1 is externally accepted.
+- **A10B2B2** — the controlled real materialization run, held **LOCKED**
+  until A10B2B1 was externally accepted. That acceptance landed in D147,
+  so A10B2B2 is now `UNLOCKED / NEXT` and has not started.
 
 ## 2. Frozen acquisition contract
 

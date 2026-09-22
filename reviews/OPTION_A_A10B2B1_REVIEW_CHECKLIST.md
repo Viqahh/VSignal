@@ -1,9 +1,28 @@
-# A10B2B1 — Historical Acquisition + Persistence Review Checklist (D145, hardened D146)
+# A10B2B1 — Historical Acquisition + Persistence Review Checklist (D145 → D146 → D147)
 
-**Neither D145 nor D146 is acceptance.** A10B2B1 is
-`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance gate at the
-end is deliberately left unchecked, and **A10B2B2 (real dataset
-materialization) stays LOCKED until it is checked.**
+**Status: `DONE / ACCEPTED` (D147).**
+
+**Final external review: PASS · P0 = 0 · P1 = 0 · P2 = 0.**
+
+**A10B2B2 (real dataset materialization) is `UNLOCKED / NEXT` and has not
+started.**
+
+D145 and D146 were implementation and hardening submissions, not
+acceptance; until D147 this slice was `EXTERNAL_REVIEW_HARDENED /
+REVIEW_PENDING` with its final acceptance gate deliberately unchecked and
+A10B2B2 locked. **D147 completed that gate.** Those earlier states are
+history, recorded below and not erased — what follows the "Final
+acceptance gate — COMPLETE (D147)" heading is the current state.
+
+Acceptance covers **the acquisition and persistence infrastructure only**.
+It is not acceptance of a real historical dataset, because none exists:
+no production dataset has been downloaded, no production hash exists, and
+**no live Binance dataset verification occurred** — every test in this
+lineage ran offline against a deterministic fake provider.
+
+Accepted head `36189f5192d1af755dad19173774e71910c9d433` (D146), with CI
+run `35734836978` `completed`/`success` on both `engine` and `web` for
+exactly that SHA as the acceptance gate.
 
 Reference: `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md`.
 
