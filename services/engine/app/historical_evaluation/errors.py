@@ -9,6 +9,16 @@ from __future__ import annotations
 
 __all__ = [
     "HistoricalEvaluationError",
+    "HistoricalDatasetError",
+    "InvalidDatasetUniverseError",
+    "DatasetCandleMismatchError",
+    "CandleOutOfWindowError",
+    "CandleNotClosedError",
+    "DuplicateCandleError",
+    "OutOfOrderCandleError",
+    "OffGridCandleError",
+    "IncompleteDatasetError",
+    "DatasetHashStreamError",
     "UnsupportedHistoricalTimeframeError",
     "InvalidBarrierSideError",
     "InvalidBarrierGeometryError",
@@ -50,3 +60,73 @@ class InconsistentLowerTimeframeInputError(HistoricalEvaluationError):
     """
 
     code = "INCONSISTENT_LOWER_TIMEFRAME_INPUT"
+
+
+# --------------------------------------------------------------------------- #
+# A10B2A dataset core
+#
+# A detected GAP is never an error -- it is legitimate manifest evidence
+# (accepted design §6.3). Only genuine input-contract violations raise.
+# --------------------------------------------------------------------------- #
+
+
+class HistoricalDatasetError(HistoricalEvaluationError):
+    """Base class for `historical-dataset-v0.1` input-contract errors."""
+
+    code = "HISTORICAL_DATASET_ERROR"
+
+
+class InvalidDatasetUniverseError(HistoricalDatasetError):
+    """Symbol/timeframe/window/provider outside the accepted frozen universe,
+    or window bounds that do not align to the timeframe grid."""
+
+    code = "INVALID_DATASET_UNIVERSE"
+
+
+class DatasetCandleMismatchError(HistoricalDatasetError):
+    """A candle's provider/market/symbol/timeframe contradicts its series."""
+
+    code = "DATASET_CANDLE_MISMATCH"
+
+
+class CandleOutOfWindowError(HistoricalDatasetError):
+    """A candle falls outside the frozen evaluation window. The dataset core
+    validates already-materialized data and never silently clips it."""
+
+    code = "CANDLE_OUT_OF_WINDOW"
+
+
+class CandleNotClosedError(HistoricalDatasetError):
+    code = "CANDLE_NOT_CLOSED"
+
+
+class DuplicateCandleError(HistoricalDatasetError):
+    code = "DUPLICATE_CANDLE_OPEN_TIME"
+
+
+class OutOfOrderCandleError(HistoricalDatasetError):
+    """Candles must arrive in ascending open-time order. The core verifies
+    order; it never repairs it."""
+
+    code = "OUT_OF_ORDER_CANDLE"
+
+
+class OffGridCandleError(HistoricalDatasetError):
+    """An open time that is not an exact integral number of intervals from
+    the window start -- the series is off-grid, not merely gapped."""
+
+    code = "OFF_GRID_CANDLE"
+
+
+class IncompleteDatasetError(HistoricalDatasetError):
+    """A finalized manifest must cover every accepted symbol x timeframe
+    series; a wholly empty or missing series is not a valid dataset."""
+
+    code = "INCOMPLETE_DATASET"
+
+
+class DatasetHashStreamError(HistoricalDatasetError):
+    """The second-pass candle stream does not match the summaries the hasher
+    was constructed with (missing, duplicated, reordered, or miscounted)."""
+
+    code = "DATASET_HASH_STREAM"

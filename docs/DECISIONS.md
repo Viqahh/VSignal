@@ -10885,3 +10885,139 @@ the committed implementation head.
   `HISTORICAL_SIMULATED` remains distinct from `FORWARD_OBSERVED`, and no
   global "VSignal accuracy" number exists.
 - **Date:** 2026-09-22
+
+## D137 — A10B2A historical dataset core (manifest, hash, gap/segment logic)
+
+- **Decision:** implement the **first A10B2 slice** — the pure, offline
+  dataset core for `historical-dataset-v0.1`. **Implementation
+  submission, NOT acceptance**: A10B2A is `REVIEW_PENDING`. **No provider
+  was called, no historical dataset was downloaded, and no historical
+  performance result was produced.** The module performs no I/O at all.
+  See `docs/A10B2A_HISTORICAL_DATASET_CORE.md` and
+  `reviews/OPTION_A_A10B2A_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `596e44d4441533acecf2e2c29963a59f979f1f69`; CI run `35707264756`
+  verified `completed`/`success` on both `engine` and `web`.
+- **Added:** `services/engine/app/historical_evaluation/dataset.py`, with
+  `errors.py` and `__init__.py` extended. `domain.py` was **not** changed
+  (`HISTORICAL_DATASET_VERSION` already lived there). No placeholder
+  modules were created for `replay.py`, `opportunities.py`,
+  `aggregation.py` or `report.py`.
+- **Frozen constants:** window `2022-01-01T00:00:00Z` inclusive to
+  `2025-01-01T00:00:00Z` exclusive; symbols `BTCUSDT`/`ETHUSDT`/
+  `BNBUSDT`/`SOLUSDT`; timeframes `M1`/`M5`/`M15`/`M30`/`H1`/`H4`/`D1`;
+  manifest provider identity **`BINANCE_SPOT_PUBLIC_KLINES`**, while
+  individual candles keep the accepted canonical `provider = "BINANCE"` /
+  `market = "CRYPTO"` (both enforced). No cross-asset symbol was added,
+  and a regression asserts their absence. Canonical series order is
+  symbol alphabetical, then timeframe by **ascending interval length**
+  (alphabetical would give the meaningless `D1 < H1 < M1`).
+- **Streaming scanner:** `scan_series()` consumes a **one-pass**
+  `Iterable[Candle]` and holds only O(1) state plus metadata — never
+  `len()`, indexing, sorting, or materialization. Enforced by a
+  `SinglePassStream` that supports neither `len()` nor indexing and
+  raises on re-iteration, and by an AST guard targeting the `candles`
+  parameter by name (so `len()` on the small gap/segment metadata lists
+  stays legal). Order is **verified, never repaired**.
+- **Gap algorithm:** leading gaps anchored to `window_start`, internal
+  gaps at `previous + interval` with `missing = delta/interval - 1`, and
+  trailing gaps running to `window_end` — detection is not limited to
+  gaps between two observed candles. Every candle must sit exactly on the
+  window grid. Duplicate (`delta == 0`), backwards (`delta < 0`) and
+  off-grid (non-integral) steps are errors; a gap never is. **Nothing is
+  filled, interpolated, forward-filled, synthesized, or sourced from
+  another provider.**
+- **Segments:** each series is partitioned at every gap into maximal
+  contiguous runs, indexed `0..N-1` chronologically, holding **metadata
+  only** and never candle tuples. A boundary gap does not fabricate an
+  empty segment.
+- **Accepted validation reused:** `validate_candle` and
+  `validate_sequence` are imported unmodified from
+  `app.market_data.validation`. Because `validate_sequence` rejects a
+  gap, the scanner detects the boundary first, closes the segment, and
+  applies the accepted validator **pairwise within a contiguous run** —
+  semantically identical to its own internal pairwise loop, keeping it
+  authoritative for interval spacing in O(1) memory. It is never applied
+  across a gap.
+- **Strict boundary:** `open_time`/`close_time`/`fetched_at` must all be
+  timezone-aware UTC with zero offset; provider/market/symbol/timeframe
+  must match; `is_closed` must be true; a retained candle must satisfy
+  `window_start <= open_time < window_end` **and**
+  `close_time < window_end`. Nothing is silently normalized (no
+  `astimezone()`) and nothing is silently clipped.
+- **Canonical timestamp:** `YYYY-MM-DDTHH:MM:SS.ffffffZ`, full
+  microsecond precision, fields formatted explicitly rather than via
+  `strftime` so output cannot vary by platform or locale. Equivalent UTC
+  values (`UTC` vs `timezone(timedelta(0))`) serialize identically.
+- **Canonical hash:** UTF-8, one LF-terminated TAB-separated record per
+  line, with `DATASET`/`PROVIDER`/`WINDOW_START`/`WINDOW_END` header,
+  then per series a `SERIES` record (symbol, timeframe, count, first
+  open, last open), its `C` candle records, and `ENDSERIES`, closed by
+  `END`. Per accepted §6.4 the candle content is exactly `open_time`,
+  `open`, `high`, `low`, `close`, `volume`; **`close_time`,
+  `quote_volume`, `trade_count`, `fetched_at` and `is_closed` are
+  validated but deliberately not hashed**, so re-acquiring the same
+  history at a different `fetched_at` yields the same identity. Every
+  `Decimal` goes through the accepted public `canonical_decimal`, making
+  the digest independent of ambient `decimal` context and of
+  trailing-zero/signed-zero representation. No `repr()`, `pickle`, Python
+  object hashing, or uncontrolled JSON. Digest is lowercase 64-char hex.
+- **Two-pass architecture:** the accepted format places a series'
+  count/first/last **before** its candles, which are unknown until the
+  series is scanned — so pass 1 scans and summarizes, and pass 2 re-reads
+  the persisted ordered stream into the incremental hasher. **Persistence
+  is A10B2B**; buffering a whole series to fake one-pass hashing was
+  deliberately not done. The hasher enforces canonical 28-series
+  ordering, no missing/duplicate/extra series, exact candle counts,
+  first/last agreement, matching symbol/timeframe, strictly ascending
+  open times, finalize gating, and post-finalize rejection — and retains
+  **no candle collection** (a regression inspects its state).
+- **Manifest:** `finalize_manifest()` requires all 28 series present and
+  **non-empty** (a wholly empty series is not a valid finalized dataset
+  and is never silently omitted), canonically sorts every collection
+  regardless of construction order, and enforces segment/candle count
+  reconciliation, non-overlapping segment ranges, `missing_bar_count >=
+  1`, `candle_count >= 1`, `first <= last`, and lowercase-hex hash
+  format. No wall-clock value participates in dataset identity.
+- **Validation:** `ruff check .` all checks passed;
+  `pytest -q tests/historical_evaluation` **192 passed** (97 A10B1 + 95
+  A10B2A); `pytest -q tests/test_historical_guard_scope.py` **14
+  passed**; full engine `pytest -q` **2601 passed / 151 skipped / 0
+  failed**; `git diff --check` clean. An AST regression proves the module
+  imports no network/filesystem module and never calls
+  `open`/`now`/`utcnow`/`today`.
+- **Protected trees byte-identical** against the starting SHA:
+  `services/engine/app/backtest`, `services/engine/tests/backtest`,
+  `services/engine/research` and `apps/web`. No research-guard baseline
+  moved. **A10B1's runtime (`outcomes.py`, `domain.py`) is unchanged.**
+- **One accepted A10B1 test-guard narrowing.** A10B1's structural guard
+  (D133) forbade **every** `app.backtest` import. A10B2A scope §4
+  explicitly permits reusing the stable **public**
+  `app.backtest.canonical.canonical_decimal` rather than forking it, so
+  the guard was narrowed to forbid Phase 7 **internals** — every other
+  `app.backtest` module, above all `app.backtest.barriers` and its
+  private `_scan`/`_covering_slice`/`_resolve_ambiguous` helpers — while
+  allowing that one accepted primitive, and it now additionally rejects
+  private-helper access spelled through the module. **No A10B1 runtime
+  code or outcome semantic changed**, and the guard is stronger in the
+  ways that matter. Recorded as an explicit reviewer item.
+- **Deliberately not implemented:** Binance HTTP, pagination, rate
+  limiting, retry, checkpointing, snapshot formats, page dedup, an
+  acquisition CLI, a real manifest or hash, replay, opportunity
+  generation, strategy/`AUTO` evaluation, risk orchestration, target
+  evaluation over real history, metrics, win rates, Signal Coverage,
+  `ReportCore`, database, API, UI and deployment. **No real historical
+  dataset exists after D137.**
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+  All tests offline and synthetic.
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No prior research
+  dataset, Phase 8 result, ML dataset or R2 artifact was read or
+  consumed. A10B2A does not authorize predictive-model research.
+- **Status:** **A10A = `DONE / ACCEPTED`. A10B1 = `DONE / ACCEPTED`.
+  A10B = `ACTIVE / IMPLEMENTATION`. A10B2 = `ACTIVE / IMPLEMENTATION`.
+  A10B2A = `REVIEW_PENDING`** (not accepted by this task). **A10B2B =
+  `LOCKED / NOT STARTED`. A10 = `ACTIVE`, not complete. A11-A14 =
+  `LOCKED / FUTURE`.**
+- **Date:** 2026-09-22

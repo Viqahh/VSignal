@@ -143,7 +143,14 @@ focused tests, full engine suite 2506 passed/151 skipped. **D135 accepted A10B1*
 external review PASS (P0=0/P1=0/P2=0), with D134 CI `35704197020` green
 on `engine`/`web` for the exact accepted SHA as the acceptance gate.
 **A10B1 = `DONE / ACCEPTED`** — an acceptance of the outcome core's
-runtime semantics only — and **A10B2 = `UNLOCKED / NEXT`**, not started.
+runtime semantics only. **A10B2 = `ACTIVE / IMPLEMENTATION`**:
+**A10B2A (D137)** implemented the pure, offline dataset core for
+`historical-dataset-v0.1` (frozen universe, bounded-memory streaming
+scanner, gap/segment detection, manifest, deterministic canonical hash;
+192 focused tests, full engine 2601 passed/151 skipped, zero provider
+calls, Phase 7 and `research/` byte-identical) and is
+**`REVIEW_PENDING`**, not accepted. **A10B2B = `LOCKED / NOT
+STARTED`**.
 **No historical dataset was downloaded, no historical performance result
 was generated, `HISTORICAL_SIMULATED` remains distinct from
 `FORWARD_OBSERVED`, no global "VSignal accuracy" number exists, and A10
@@ -1291,8 +1298,9 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   implementation, D134 external-review hardening, accepted D135) — the
   `app/historical_evaluation/` package with the frozen identities and the
   seven-timeframe `historical-outcome-policy-v0.2` resolver, under a
-  mechanical Phase 7 parity contract. **A10B2 = `UNLOCKED / NEXT`**, not
-  started. **No historical dataset has been downloaded and no historical
+  mechanical Phase 7 parity contract. **A10B2 = `ACTIVE /
+  IMPLEMENTATION`**: **A10B2A (D137)** added the pure, offline dataset
+  core and is `REVIEW_PENDING`; **A10B2B = `LOCKED / NOT STARTED`**. **No historical dataset has been downloaded and no historical
   performance result has been generated; A10 overall is not complete.**
 - **A11 (Forward Signal Lifecycle & Outcome Tracking) — LOCKED /
   FUTURE.** Owns immutable forward-signal identity and target-level

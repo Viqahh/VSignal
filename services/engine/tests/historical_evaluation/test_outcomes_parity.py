@@ -251,15 +251,23 @@ _PACKAGE = Path(__file__).resolve().parents[2] / "app" / "historical_evaluation"
 
 
 def test_a10_never_depends_on_phase7_internals():
-    """A10 must not IMPORT any Phase 7 symbol, must not use the frozen v1
+    """A10 must not import Phase 7 INTERNALS, must not use the frozen v1
     TIMEFRAME_SECONDS, and must not monkey-patch anything.
 
-    Only real import statements and executable lines are inspected -- a
-    docstring or comment that *mentions* Phase 7 to explain why A10 owns
-    its own resolver is documentation, not a dependency.
+    One Phase 7 import is accepted by design: the stable **public**
+    canonical Decimal serializer `app.backtest.canonical.canonical_decimal`,
+    which A10B2A reuses rather than forking (accepted A10B2A scope §4).
+    Everything else under `app.backtest` -- above all
+    `app.backtest.barriers` and its private helpers -- remains forbidden.
+
+    Only real import statements and executable lines are inspected; a
+    docstring that *mentions* Phase 7 to explain why A10 owns its own
+    resolver is documentation, not a dependency.
     """
     import ast
     import re
+
+    allowed = {("app.backtest.canonical", "canonical_decimal")}
 
     for path in sorted(_PACKAGE.glob("*.py")):
         source = path.read_text()
@@ -267,14 +275,22 @@ def test_a10_never_depends_on_phase7_internals():
 
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
-                assert not node.module.startswith("app.backtest"), (
-                    f"{path.name} imports from Phase 7: {node.module}"
-                )
+                if not node.module.startswith("app.backtest"):
+                    continue
+                for alias in node.names:
+                    assert (node.module, alias.name) in allowed, (
+                        f"{path.name} imports Phase 7 internals: "
+                        f"{node.module}.{alias.name}"
+                    )
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     assert not alias.name.startswith("app.backtest"), (
                         f"{path.name} imports Phase 7: {alias.name}"
                     )
+
+        # Private Phase 7 helpers must never appear, under any spelling.
+        for private in ("_scan", "_covering_slice", "_resolve_ambiguous"):
+            assert f"barriers.{private}" not in source, f"{path.name} reaches into {private}"
 
         # Strip docstrings before scanning executable text.
         executable = source

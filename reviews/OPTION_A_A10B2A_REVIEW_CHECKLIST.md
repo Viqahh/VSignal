@@ -1,0 +1,153 @@
+# A10B2A — Historical Dataset Core Review Checklist (D137)
+
+**D137 is an implementation submission, NOT acceptance.** A10B2A is
+`REVIEW_PENDING`. The final acceptance boxes at the end are deliberately
+left unchecked.
+
+Reference: `docs/A10B2A_HISTORICAL_DATASET_CORE.md` and the accepted
+`docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` §6-§7.
+
+## D137 submission — author-completed
+
+- [x] Hard start gate verified: clean tree, HEAD exactly
+      `596e44d4441533acecf2e2c29963a59f979f1f69`, CI run `35707264756`
+      `completed`/`success` on both `engine` and `web`.
+- [x] Implementation only — the accepted dataset protocol was
+      implemented, not redesigned.
+- [x] `ruff check .` passed; `tests/historical_evaluation` **192
+      passed**; `test_historical_guard_scope` **14 passed**; full engine
+      **2601 passed / 151 skipped / 0 failed**.
+- [x] Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0. All tests
+      offline and synthetic.
+- [x] No historical dataset downloaded; no historical performance result
+      generated; no real dataset exists.
+- [x] `app/backtest`, `tests/backtest`, `research/` and `apps/web`
+      byte-identical to the starting SHA; no guard baseline moved.
+
+## Required external review
+
+### Frozen universe / window / provider identity
+- [ ] `FROZEN_WINDOW_START`/`END` are exactly `2022-01-01Z` inclusive to
+      `2025-01-01Z` exclusive.
+- [ ] Symbols and timeframes are exactly the accepted four and seven; no
+      cross-asset symbol leaked in.
+- [ ] `DATASET_PROVIDER_IDENTITY == "BINANCE_SPOT_PUBLIC_KLINES"`, while
+      candles keep canonical `BINANCE`/`CRYPTO`, and both are enforced.
+- [ ] The documented canonical series order (symbol alphabetical, then
+      timeframe by ascending interval) is correct and deterministic.
+- [ ] `TIMEFRAME_SECONDS_V2` is used; the frozen v1 map is not.
+
+### Streaming scanner is truly bounded-memory
+- [ ] `scan_series()` consumes a one-pass `Iterable[Candle]` and holds
+      only O(1) state plus metadata.
+- [ ] The `SinglePassStream` regression genuinely proves single-pass
+      consumption (no `len`, no indexing, no re-iteration).
+- [ ] The AST guard is strong enough, and correctly permits `len()` on
+      the small gap/segment metadata lists while forbidding it on the
+      candle stream.
+- [ ] Order is verified, never repaired.
+
+### Accepted market-data validation is reused
+- [ ] `validate_candle`/`validate_sequence` are imported unmodified and
+      the OHLC/volume rules are not forked into A10.
+- [ ] Applying `validate_sequence` **pairwise** within a contiguous run
+      is semantically identical to applying it to the whole segment, and
+      is the right way to keep it authoritative under bounded memory.
+- [ ] It is never applied across a gap.
+
+### UTC / Decimal semantics
+- [ ] `open_time`, `close_time` and `fetched_at` are all required to be
+      timezone-aware UTC with zero offset.
+- [ ] Nothing is silently normalized; no `astimezone()` shortcut exists.
+- [ ] The canonical timestamp format is unambiguous, full-precision,
+      locale-free and platform-independent.
+- [ ] Every hashed `Decimal` goes through the accepted public
+      `canonical_decimal`, so the digest is context-independent.
+
+### Gap detection
+- [ ] Leading, internal and trailing gaps are all detected, anchored to
+      the frozen window rather than only to observed candle pairs.
+- [ ] `missing_bar_count` is exact for single and multi-bar gaps.
+- [ ] Duplicate / backwards / off-grid open times are errors.
+- [ ] On-grid validation relative to `window_start` is correct.
+- [ ] A gap is never an exception — it is manifest evidence.
+
+### Contiguous segments
+- [ ] Partitioning at each gap is correct, with `N` gaps yielding the
+      expected observed segment count.
+- [ ] A leading/trailing boundary gap does not fabricate an empty
+      segment.
+- [ ] Every observed candle belongs to exactly one segment; indices are
+      `0..N-1` chronologically.
+- [ ] Segments hold metadata only and never retain candles.
+
+### No gap repair
+- [ ] Nothing is filled, interpolated, forward-filled, synthesized, or
+      sourced from another provider, anywhere.
+
+### Complete 28-series manifest requirement
+- [ ] `finalize_manifest()` rejects a missing, duplicate or wholly empty
+      series; no series is silently omitted.
+- [ ] Collections are canonically sorted regardless of construction
+      order, and all finalized state is tuples/frozen.
+- [ ] Segment-count and candle-count reconciliation is enforced, segment
+      ranges do not overlap, and the hash format is validated.
+- [ ] No wall-clock value participates in dataset identity.
+
+### Canonical hash bytes
+- [ ] The documented byte format is unambiguous, with field boundaries
+      that no canonical value can forge.
+- [ ] The hash covers exactly the accepted §6.4 fields, and **only**
+      `close_time`/`quote_volume`/`trade_count`/`fetched_at`/`is_closed`
+      are omitted — confirm nothing else was dropped or added.
+- [ ] Omitting `fetched_at` is correct, so re-acquisition yields the same
+      identity.
+- [ ] Determinism holds across mapping order, `decimal` context, and
+      trailing-zero/signed-zero representations.
+- [ ] Changing any hashed field changes the digest.
+
+### Incremental hasher stream integrity
+- [ ] Canonical 28-series ordering, no missing/duplicate/extra series.
+- [ ] Exact candle counts; first/last agree with the summary; symbol and
+      timeframe agree; strictly ascending open times.
+- [ ] `finalize()` gating and post-finalize rejection are correct.
+- [ ] The hasher retains no candle collection.
+
+### Two-pass architecture
+- [ ] The two-pass design is genuinely necessary given the accepted
+      header-before-candles format, and is not faked by buffering.
+- [ ] The A10B2B persistence obligation is stated clearly enough to be
+      actionable.
+
+### Purity and scope
+- [ ] The module performs no I/O: no provider, socket, filesystem or wall
+      clock (AST regression).
+- [ ] No research artifact was consumed; `research/` is byte-identical.
+- [ ] No provider call; no real dataset; no historical performance
+      result.
+- [ ] Acquisition, pagination, persistence, replay, metrics, API, UI and
+      deployment are absent.
+
+### A10B1 unchanged
+- [ ] A10B1 runtime (`outcomes.py`, `domain.py`) is unchanged and its 97
+      focused tests remain green.
+- [ ] **The A10B1 structural-guard narrowing is acceptable**: it was
+      widened to permit only the public
+      `app.backtest.canonical.canonical_decimal` (explicitly allowed by
+      A10B2A scope §4) while still forbidding every other `app.backtest`
+      import and now additionally rejecting private-helper access spelled
+      through the module. Confirm this is a justified scope evolution and
+      not a weakening.
+
+## Final acceptance gate — do NOT check until a genuine external review
+## of this implementation has been performed
+
+- [ ] *(external review)* Independent read of the dataset core against
+      accepted design §6-§7.
+- [ ] *(external review)* Independent confirmation of the bounded-memory
+      and determinism evidence (not merely author-asserted).
+- [ ] *(external review)* Confirmation that the canonical hash byte
+      format is fully specified and reproducible from the document alone.
+- [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
+- [ ] *(external review)* A10B2A may then be marked `DONE / ACCEPTED`,
+      and only then may A10B2B (acquisition + persistence) be unlocked.
