@@ -19,7 +19,7 @@ from app.historical_evaluation.dataset import (
     DatasetSeriesKey,
     DatasetSeriesSummary,
     HistoricalDatasetManifest,
-    finalize_manifest,
+    build_synthetic_manifest,
     scan_series,
 )
 from app.historical_evaluation.domain import HISTORICAL_DATASET_VERSION
@@ -29,7 +29,13 @@ from app.historical_evaluation.errors import (
 )
 from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
 
-from .dataset_helpers import TEST_WINDOW_END, TEST_WINDOW_START, full_day, interval
+from .dataset_helpers import (
+    SYNTHETIC_HASH,
+    TEST_WINDOW_END,
+    TEST_WINDOW_START,
+    full_day,
+    interval,
+)
 
 # --------------------------------------------------------------------------- #
 # Frozen universe
@@ -152,39 +158,35 @@ def _all_scans(overrides=None):
     ]
 
 
+def _synthetic(scans, **overrides):
+    kwargs = dict(
+        dataset_hash=SYNTHETIC_HASH,
+        window_start=TEST_WINDOW_START,
+        window_end=TEST_WINDOW_END,
+    )
+    kwargs.update(overrides)
+    return build_synthetic_manifest(scans, **kwargs)
+
+
 def test_finalize_requires_all_28_series():
     with pytest.raises(IncompleteDatasetError):
-        finalize_manifest(
-            _all_scans()[:-1],
-            window_start=TEST_WINDOW_START,
-            window_end=TEST_WINDOW_END,
-        )
+        _synthetic(_all_scans()[:-1])
 
 
 def test_finalize_rejects_a_wholly_empty_series():
     key = CANONICAL_SERIES_KEYS[0]
     with pytest.raises(IncompleteDatasetError):
-        finalize_manifest(
-            _all_scans({key: []}),
-            window_start=TEST_WINDOW_START,
-            window_end=TEST_WINDOW_END,
-        )
+        _synthetic(_all_scans({key: []}), allow_empty_series=False)
 
 
 def test_finalize_rejects_a_duplicate_series():
     scans = _all_scans()
     with pytest.raises(IncompleteDatasetError):
-        finalize_manifest(
-            scans + [scans[0]],
-            window_start=TEST_WINDOW_START,
-            window_end=TEST_WINDOW_END,
-        )
+        _synthetic(scans + [scans[0]])
 
 
 def test_finalized_manifest_invariants():
-    manifest = finalize_manifest(
-        _all_scans(), window_start=TEST_WINDOW_START, window_end=TEST_WINDOW_END
-    )
+    manifest = _synthetic(_all_scans())
     assert manifest.dataset_version == HISTORICAL_DATASET_VERSION
     assert manifest.provider_identity == DATASET_PROVIDER_IDENTITY
     assert len(manifest.series_summaries) == 28
@@ -216,10 +218,8 @@ def test_finalized_manifest_invariants():
 
 def test_finalize_is_order_independent():
     scans = _all_scans()
-    a = finalize_manifest(scans, window_start=TEST_WINDOW_START, window_end=TEST_WINDOW_END)
-    b = finalize_manifest(
-        list(reversed(scans)), window_start=TEST_WINDOW_START, window_end=TEST_WINDOW_END
-    )
+    a = _synthetic(scans)
+    b = _synthetic(list(reversed(scans)))
     assert a.series_summaries == b.series_summaries
     assert a.gaps == b.gaps
     assert a.segments == b.segments
@@ -227,12 +227,7 @@ def test_finalize_is_order_independent():
 
 def test_finalize_rejects_a_foreign_provider_identity():
     with pytest.raises(InvalidDatasetUniverseError):
-        finalize_manifest(
-            _all_scans(),
-            provider_identity="SOMETHING_ELSE",
-            window_start=TEST_WINDOW_START,
-            window_end=TEST_WINDOW_END,
-        )
+        _synthetic(_all_scans(), provider_identity="SOMETHING_ELSE")
 
 
 def test_dataset_core_performs_no_io():

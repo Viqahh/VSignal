@@ -11021,3 +11021,114 @@ the committed implementation head.
   `LOCKED / NOT STARTED`. A10 = `ACTIVE`, not complete. A11-A14 =
   `LOCKED / FUTURE`.**
 - **Date:** 2026-09-22
+
+## D138 — A10B2A external-review hardening (manifest integrity + pass-2 stream validation)
+
+- **Decision:** close the two P1 findings from the external review of
+  D137 (**P0=0 / P1=2 / P2=0**) as a **narrow correctness hardening**.
+  **Hardening submission, NOT acceptance**: A10B2A is
+  `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The accepted
+  `historical-dataset-v0.1` protocol was **not** redesigned — no version
+  bump, no new divergence, and **no change to the canonical hash byte
+  format or the hashed field set**, so every digest is unchanged. **No
+  provider was called, no historical dataset was downloaded, and no
+  historical performance result was produced.** See
+  `docs/A10B2A_HISTORICAL_DATASET_CORE.md` §10/§11/§14 and
+  `reviews/OPTION_A_A10B2A_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `af3c21b0bcc73c234c76b43a3523abd7ff7a8991`; CI run `35709787878`
+  verified `completed`/`success` on both `engine` and `web`.
+- **P1-1 CLOSED — a finalized manifest must actually be final.** Three
+  holes are shut. (1) `dataset_hash` was `str | None = None`, so a
+  hashless object could call itself a finalized manifest; it is now a
+  **required** lowercase 64-character SHA-256 hex `str`, and a pre-hash
+  metadata artifact is a `DatasetSeriesScan` collection — a different
+  type, by design. (2) `finalize_manifest()` took `window_start`,
+  `window_end` and `provider_identity` as parameters, so a manifest built
+  over a convenient short window was indistinguishable from the
+  production one; the production finalizer is now **unparameterized** —
+  `finalize_manifest(scans, *, dataset_hash)` — over the frozen window,
+  provider identity and 28-series universe, with the separate, clearly
+  named `build_synthetic_manifest()` for tests and tooling. (3) The
+  domain types validated themselves but not each other; `DatasetGap`,
+  `DatasetSegment` and `DatasetSeriesSummary` now all check universe
+  membership, and `DatasetSeriesScan.__post_init__` performs full
+  relational reconciliation — segment/gap ownership, indices exactly
+  `0..N-1` in chronological order, `len(segments) == segment_count`,
+  `sum(segment.candle_count) == candle_count`, non-overlapping
+  chronological segment ranges, first/last segment boundaries equal to
+  the summary's, and gap topology with exactly `N-1` interior gaps, no
+  gap inside an observed segment, and at most one leading and one
+  trailing boundary gap.
+- **Window-relative coverage:** the scan does not carry its window, so
+  the finalizer — which does — now requires each series to account for
+  every bar of the declared window
+  (`candle_count + sum(gap.missing_bar_count) == window_bars`). This is
+  what stops scans taken over some *other* window from being finalized as
+  a manifest for this one.
+- **P1-2 CLOSED — pass 2 validates the actual hashed stream.** D137's
+  hasher took only `DatasetSeriesSummary` objects and checked count,
+  first and last, which treated the persisted stream as trusted. The
+  hasher now takes the pass-1 `DatasetSeriesScan` objects; **every**
+  pass-2 candle is re-validated in full (UTC on `open_time`,
+  `close_time` *and* `fetched_at`; canonical `BINANCE`/`CRYPTO`;
+  symbol/timeframe ownership; closed-ness; window membership including
+  `close_time` not crossing the window end; on-grid placement; the
+  accepted `validate_candle`; pairwise `validate_sequence` within a
+  contiguous run), and `end_series()` reconciles the **derived** topology
+  against pass 1 — summary, every segment (index, boundaries, count,
+  order) and every gap (`expected_open_time`, `missing_bar_count`).
+- **One algorithm, two passes:** the gap/segment algorithm was extracted
+  into a single `_SeriesTopologyTracker`. `scan_series()` is a thin loop
+  over it and the hasher drives the same class, so the two passes
+  **cannot** drift into subtly different semantics — a second
+  implementation agreeing only on the cases someone thought to test was
+  the real risk.
+- **Why count/first/last is insufficient:** the recorded counterexample.
+  At `M30`, pass 1 seeing `00:00, 01:00, 02:00, 03:00` and pass 2 seeing
+  `00:00, 00:30, 02:30, 03:00` share candle count, first open **and**
+  last open, yet are different datasets — four one-bar segments versus
+  two two-bar segments. Topology comparison rejects it; boundary
+  comparison would not. A second case holds count, first, last **and**
+  segment count equal while moving the boundaries.
+- **Bounded memory preserved:** P1-2 was **not** solved by buffering pass
+  1. The tracker retains the previous candle, a few counters and the
+  small gap/segment metadata lists — never the candle stream — and no
+  candle tuple, list or other collection is retained by either pass; a
+  regression inspects the hasher's live state to prove it.
+- **Error contract:** candle-level violations keep their **precise**
+  accepted error type (`CandleNotClosedError`, `OffGridCandleError`,
+  `DuplicateCandleError`, …); `DatasetHashStreamError` is reserved for
+  stream-shape and topology mismatches. Both derive from
+  `HistoricalDatasetError`.
+- **Regressions:** 80 new tests — the §11 manifest-integrity set (33
+  cases) and the §12 pass-2 set (47 cases), every one of which
+  constructs deliberately malformed metadata or a deliberately corrupted
+  second pass and requires rejection, plus the hash-neutrality
+  (`fetched_at`, `quote_volume`, `trade_count`) and hash-difference
+  (`open_time`, OHLCV) proofs and same-stream determinism. `validate_candle`
+  is still applied to fields the hash ignores — hash-neutral is not
+  unvalidated.
+- **Verification:** `ruff check .` clean;
+  `pytest -q tests/historical_evaluation` **272 passed**;
+  `pytest -q tests/test_historical_guard_scope.py` **14 passed**;
+  `pytest -q` (full engine) **2681 passed / 151 skipped / 0 failed**.
+- **Unchanged:** `services/engine/app/backtest`,
+  `services/engine/tests/backtest`, `services/engine/research` and
+  `apps/web` are **byte-identical** to `af3c21b`; the Phase 7 tree hash
+  remains `b08270aa6203264b0e1769783652437ab3fc01e4`; A10B1's runtime
+  (`outcomes.py`, `domain.py`) is untouched and its outcome semantics are
+  unchanged; no guard baseline moved.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+  All tests offline and synthetic.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Status after D138:** `A10A = DONE / ACCEPTED`;
+  `A10B1 = DONE / ACCEPTED`; `A10B = ACTIVE / IMPLEMENTATION`;
+  `A10B2 = ACTIVE / IMPLEMENTATION`;
+  `A10B2A = EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`;
+  `A10B2B = LOCKED / NOT STARTED`; `A10 = ACTIVE / NOT COMPLETE`.
+  **No real historical dataset exists after D138.**
+- **Prompt:** `prompts/OPTION_A_A10B2A_EXTERNAL_REVIEW_HARDENING_PROMPT.md`

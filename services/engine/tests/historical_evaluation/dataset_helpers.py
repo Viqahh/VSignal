@@ -70,6 +70,12 @@ def full_day(timeframe: str, symbol: str = "BTCUSDT") -> list[Candle]:
     return series(range(bars), timeframe=timeframe, symbol=symbol)
 
 
+#: A syntactically valid canonical hash for manifest-shape tests that are
+#: not about hashing. Real manifests carry a hash produced by
+#: `HistoricalDatasetHasher`.
+SYNTHETIC_HASH = "0" * 64
+
+
 class SinglePassStream:
     """An iterable that can be consumed exactly once and supports neither
     `len()` nor indexing -- proving the scanner is genuinely streaming."""

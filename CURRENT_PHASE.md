@@ -147,9 +147,8 @@ runtime semantics only. **A10B2 = `ACTIVE / IMPLEMENTATION`**:
 **A10B2A (D137)** implemented the pure, offline dataset core for
 `historical-dataset-v0.1` (frozen universe, bounded-memory streaming
 scanner, gap/segment detection, manifest, deterministic canonical hash;
-192 focused tests, full engine 2601 passed/151 skipped, zero provider
-calls, Phase 7 and `research/` byte-identical) and is
-**`REVIEW_PENDING`**, not accepted. **A10B2B = `LOCKED / NOT
+zero provider calls, Phase 7 and `research/` byte-identical), and **D138** external-review hardening then closed both P1 findings (P0=0/P1=2/P2=0) — a required `dataset_hash`, an unparameterized frozen production finalizer, full relational scan/manifest reconciliation, and a pass 2 that re-validates every candle and matches the pass-1 segment/gap topology, via a single shared topology tracker and without buffering (272 focused tests, full engine 2681 passed/151 skipped); it is **`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`**, not
+accepted. **A10B2B = `LOCKED / NOT
 STARTED`**.
 **No historical dataset was downloaded, no historical performance result
 was generated, `HISTORICAL_SIMULATED` remains distinct from
@@ -1300,7 +1299,9 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   seven-timeframe `historical-outcome-policy-v0.2` resolver, under a
   mechanical Phase 7 parity contract. **A10B2 = `ACTIVE /
   IMPLEMENTATION`**: **A10B2A (D137)** added the pure, offline dataset
-  core and is `REVIEW_PENDING`; **A10B2B = `LOCKED / NOT STARTED`**. **No historical dataset has been downloaded and no historical
+  core and, after **D138** external-review hardening (manifest integrity
+  + pass-2 stream validation, P0=0/P1=2/P2=0, both closed), is
+  `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`; **A10B2B = `LOCKED / NOT STARTED`**. **No historical dataset has been downloaded and no historical
   performance result has been generated; A10 overall is not complete.**
 - **A11 (Forward Signal Lifecycle & Outcome Tracking) — LOCKED /
   FUTURE.** Owns immutable forward-signal identity and target-level

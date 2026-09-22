@@ -11,16 +11,18 @@ import pytest
 from app.historical_evaluation.dataset import (
     CANONICAL_SERIES_KEYS,
     DATASET_PROVIDER_IDENTITY,
-    DatasetSeriesSummary,
     HistoricalDatasetHasher,
     canonical_timestamp,
     scan_series,
 )
 from app.historical_evaluation.errors import (
+    CandleOutOfWindowError,
+    DatasetCandleMismatchError,
     DatasetHashStreamError,
     IncompleteDatasetError,
     InvalidDatasetUniverseError,
     NonUtcTimestampError,
+    OutOfOrderCandleError,
 )
 
 from .dataset_helpers import TEST_WINDOW_END, TEST_WINDOW_START, candle, full_day
@@ -30,7 +32,8 @@ def _series_candles(key):
     return full_day(key.timeframe, symbol=key.symbol)
 
 
-def _summaries(overrides=None):
+def _entries(overrides=None):
+    """`(key, pass-1 scan, pass-2 candles)` for all 28 accepted series."""
     overrides = overrides or {}
     out = []
     for key in CANONICAL_SERIES_KEYS:
@@ -42,22 +45,22 @@ def _summaries(overrides=None):
             window_start=TEST_WINDOW_START,
             window_end=TEST_WINDOW_END,
         )
-        out.append((key, scan.summary, candles))
+        out.append((key, scan, candles))
     return out
 
 
 def _hash(entries=None, *, provider=DATASET_PROVIDER_IDENTITY, window=None, order=None):
-    entries = entries if entries is not None else _summaries()
+    entries = entries if entries is not None else _entries()
     window_start, window_end = window or (TEST_WINDOW_START, TEST_WINDOW_END)
     hasher = HistoricalDatasetHasher(
         provider_identity=provider,
         window_start=window_start,
         window_end=window_end,
-        series_summaries=[s for _, s, _ in entries],
+        series_scans=[s for _, s, _ in entries],
     )
     sequence = order if order is not None else entries
-    for _, summary, candles in sequence:
-        hasher.begin_series(summary)
+    for _, scan, candles in sequence:
+        hasher.begin_series(scan)
         for c in candles:
             hasher.add_candle(c)
         hasher.end_series()
@@ -107,17 +110,17 @@ def test_hash_is_lowercase_64_hex():
 
 
 def test_summary_insertion_order_does_not_change_the_hash():
-    entries = _summaries()
+    entries = _entries()
     shuffled = list(reversed(entries))
     hasher = HistoricalDatasetHasher(
         provider_identity=DATASET_PROVIDER_IDENTITY,
         window_start=TEST_WINDOW_START,
         window_end=TEST_WINDOW_END,
-        series_summaries=[s for _, s, _ in shuffled],
+        series_scans=[s for _, s, _ in shuffled],
     )
     # Supply in canonical order; the constructor must canonicalize.
-    for _, summary, candles in entries:
-        hasher.begin_series(summary)
+    for _, scan, candles in entries:
+        hasher.begin_series(scan)
         for c in candles:
             hasher.add_candle(c)
         hasher.end_series()
@@ -136,10 +139,10 @@ def test_decimal_context_precision_does_not_change_the_hash():
 
 def test_trailing_zero_decimal_variants_hash_identically():
     def variant(value):
-        entries = _summaries()
-        key, summary, candles = entries[0]
+        entries = _entries()
+        key, scan, candles = entries[0]
         patched = [candles[0].model_copy(update={"volume": value})] + candles[1:]
-        entries[0] = (key, summary, patched)
+        entries[0] = (key, scan, patched)
         return _hash(entries)
 
     assert variant(Decimal("1.0")) == variant(Decimal("1.00"))
@@ -148,10 +151,10 @@ def test_trailing_zero_decimal_variants_hash_identically():
 
 def test_signed_zero_decimal_variants_hash_identically():
     def variant(value):
-        entries = _summaries()
-        key, summary, candles = entries[0]
+        entries = _entries()
+        key, scan, candles = entries[0]
         patched = [candles[0].model_copy(update={"volume": value})] + candles[1:]
-        entries[0] = (key, summary, patched)
+        entries[0] = (key, scan, patched)
         return _hash(entries)
 
     assert variant(Decimal("0")) == variant(Decimal("-0"))
@@ -164,33 +167,33 @@ def test_signed_zero_decimal_variants_hash_identically():
 def test_fields_outside_the_accepted_hash_formula_do_not_change_the_hash(field, value):
     """Accepted §6.4 hashes only open_time/open/high/low/close/volume."""
     baseline = _hash()
-    entries = _summaries()
-    key, summary, candles = entries[0]
+    entries = _entries()
+    key, scan, candles = entries[0]
     replacement = candles[0].close_time if field == "fetched_at" else value
     patched = [candles[0].model_copy(update={field: replacement})] + candles[1:]
-    entries[0] = (key, summary, patched)
+    entries[0] = (key, scan, patched)
     assert _hash(entries) == baseline
 
 
 @pytest.mark.parametrize("field", ["open", "high", "low", "close", "volume"])
 def test_hashed_price_fields_change_the_hash(field):
     baseline = _hash()
-    entries = _summaries()
-    key, summary, candles = entries[0]
+    entries = _entries()
+    key, scan, candles = entries[0]
     current = getattr(candles[0], field)
     patched = [candles[0].model_copy(update={field: current + Decimal("1")})] + candles[1:]
-    entries[0] = (key, summary, patched)
+    entries[0] = (key, scan, patched)
     assert _hash(entries) != baseline
 
 
 def test_changing_a_candle_open_time_is_rejected_or_changes_the_hash():
-    entries = _summaries()
-    key, summary, candles = entries[0]
+    entries = _entries()
+    key, scan, candles = entries[0]
     shifted = candles[0].model_copy(
         update={"open_time": candles[0].open_time + timedelta(days=400)}
     )
-    entries[0] = (key, summary, [shifted] + candles[1:])
-    with pytest.raises(DatasetHashStreamError):
+    entries[0] = (key, scan, [shifted] + candles[1:])
+    with pytest.raises(CandleOutOfWindowError):
         _hash(entries)
 
 
@@ -200,17 +203,32 @@ def test_changing_the_provider_identity_is_rejected():
 
 
 def test_changing_the_window_changes_the_hash():
+    """The window is part of the hashed header, so the same candles under a
+    different declared window hash differently."""
     baseline = _hash()
-    shifted = _hash(window=(TEST_WINDOW_START, TEST_WINDOW_END + timedelta(days=0)))
-    assert shifted == baseline
+    wider_start = TEST_WINDOW_START - timedelta(days=1)
+    entries = [
+        (
+            key,
+            scan_series(
+                candles,
+                symbol=key.symbol,
+                timeframe=key.timeframe,
+                window_start=wider_start,
+                window_end=TEST_WINDOW_END,
+            ),
+            candles,
+        )
+        for key, _scan, candles in _entries()
+    ]
     other = HistoricalDatasetHasher(
         provider_identity=DATASET_PROVIDER_IDENTITY,
-        window_start=TEST_WINDOW_START - timedelta(days=1),
+        window_start=wider_start,
         window_end=TEST_WINDOW_END,
-        series_summaries=[s for _, s, _ in _summaries()],
+        series_scans=[s for _, s, _ in entries],
     )
-    for _, summary, candles in _summaries():
-        other.begin_series(summary)
+    for _, scan, candles in entries:
+        other.begin_series(scan)
         for c in candles:
             other.add_candle(c)
         other.end_series()
@@ -223,76 +241,76 @@ def test_changing_the_window_changes_the_hash():
 
 
 def test_missing_series_in_constructor_is_rejected():
-    entries = _summaries()[:-1]
+    entries = _entries()[:-1]
     with pytest.raises(IncompleteDatasetError):
         HistoricalDatasetHasher(
             provider_identity=DATASET_PROVIDER_IDENTITY,
             window_start=TEST_WINDOW_START,
             window_end=TEST_WINDOW_END,
-            series_summaries=[s for _, s, _ in entries],
+            series_scans=[s for _, s, _ in entries],
         )
 
 
 def test_duplicate_series_in_constructor_is_rejected():
-    entries = _summaries()
+    entries = _entries()
     with pytest.raises(DatasetHashStreamError):
         HistoricalDatasetHasher(
             provider_identity=DATASET_PROVIDER_IDENTITY,
             window_start=TEST_WINDOW_START,
             window_end=TEST_WINDOW_END,
-            series_summaries=[entries[0][1]] * len(entries),
+            series_scans=[entries[0][1]] * len(entries),
         )
 
 
 def test_series_supplied_out_of_canonical_order_is_rejected():
-    entries = _summaries()
+    entries = _entries()
     with pytest.raises(DatasetHashStreamError):
         _hash(entries, order=list(reversed(entries)))
 
 
 def test_too_few_candles_in_a_series_is_rejected():
-    entries = _summaries()
-    key, summary, candles = entries[0]
-    entries[0] = (key, summary, candles[:-1])
+    entries = _entries()
+    key, scan, candles = entries[0]
+    entries[0] = (key, scan, candles[:-1])
     with pytest.raises(DatasetHashStreamError):
         _hash(entries)
 
 
 def test_too_many_candles_in_a_series_is_rejected():
-    entries = _summaries()
-    key, summary, candles = entries[0]
-    entries[0] = (key, summary, candles + [candles[-1]])
+    entries = _entries()
+    key, scan, candles = entries[0]
+    entries[0] = (key, scan, candles + [candles[-1]])
     with pytest.raises(DatasetHashStreamError):
         _hash(entries)
 
 
 def test_reordered_candles_in_a_series_are_rejected():
-    entries = _summaries()
-    key, summary, candles = entries[0]
-    entries[0] = (key, summary, [candles[1], candles[0]] + candles[2:])
-    with pytest.raises(DatasetHashStreamError):
+    entries = _entries()
+    key, scan, candles = entries[0]
+    entries[0] = (key, scan, [candles[1], candles[0]] + candles[2:])
+    with pytest.raises(OutOfOrderCandleError):
         _hash(entries)
 
 
 def test_candle_from_the_wrong_series_is_rejected():
-    entries = _summaries()
-    key, summary, candles = entries[0]
+    entries = _entries()
+    key, scan, candles = entries[0]
     foreign = candle(timeframe=key.timeframe, index=0, symbol="SOLUSDT")
-    entries[0] = (key, summary, [foreign] + candles[1:])
-    with pytest.raises(DatasetHashStreamError):
+    entries[0] = (key, scan, [foreign] + candles[1:])
+    with pytest.raises(DatasetCandleMismatchError):
         _hash(entries)
 
 
 def test_finalize_before_all_series_are_supplied_is_rejected():
-    entries = _summaries()
+    entries = _entries()
     hasher = HistoricalDatasetHasher(
         provider_identity=DATASET_PROVIDER_IDENTITY,
         window_start=TEST_WINDOW_START,
         window_end=TEST_WINDOW_END,
-        series_summaries=[s for _, s, _ in entries],
+        series_scans=[s for _, s, _ in entries],
     )
-    _, summary, candles = entries[0]
-    hasher.begin_series(summary)
+    _, scan, candles = entries[0]
+    hasher.begin_series(scan)
     for c in candles:
         hasher.add_candle(c)
     hasher.end_series()
@@ -301,12 +319,12 @@ def test_finalize_before_all_series_are_supplied_is_rejected():
 
 
 def test_finalize_with_an_open_series_is_rejected():
-    entries = _summaries()
+    entries = _entries()
     hasher = HistoricalDatasetHasher(
         provider_identity=DATASET_PROVIDER_IDENTITY,
         window_start=TEST_WINDOW_START,
         window_end=TEST_WINDOW_END,
-        series_summaries=[s for _, s, _ in entries],
+        series_scans=[s for _, s, _ in entries],
     )
     hasher.begin_series(entries[0][1])
     with pytest.raises(DatasetHashStreamError):
@@ -314,15 +332,15 @@ def test_finalize_with_an_open_series_is_rejected():
 
 
 def test_adding_after_finalize_is_rejected():
-    entries = _summaries()
+    entries = _entries()
     hasher = HistoricalDatasetHasher(
         provider_identity=DATASET_PROVIDER_IDENTITY,
         window_start=TEST_WINDOW_START,
         window_end=TEST_WINDOW_END,
-        series_summaries=[s for _, s, _ in entries],
+        series_scans=[s for _, s, _ in entries],
     )
-    for _, summary, candles in entries:
-        hasher.begin_series(summary)
+    for _, scan, candles in entries:
+        hasher.begin_series(scan)
         for c in candles:
             hasher.add_candle(c)
         hasher.end_series()
@@ -333,15 +351,15 @@ def test_adding_after_finalize_is_rejected():
 
 def test_hasher_holds_no_candle_collection():
     """Bounded memory: the hasher's state must not accumulate candles."""
-    entries = _summaries()
+    entries = _entries()
     hasher = HistoricalDatasetHasher(
         provider_identity=DATASET_PROVIDER_IDENTITY,
         window_start=TEST_WINDOW_START,
         window_end=TEST_WINDOW_END,
-        series_summaries=[s for _, s, _ in entries],
+        series_scans=[s for _, s, _ in entries],
     )
-    for _, summary, candles in entries:
-        hasher.begin_series(summary)
+    for _, scan, candles in entries:
+        hasher.begin_series(scan)
         for c in candles:
             hasher.add_candle(c)
         hasher.end_series()
@@ -352,16 +370,16 @@ def test_hasher_holds_no_candle_collection():
             )
 
 
-def test_summary_first_last_mismatch_is_rejected():
-    entries = _summaries()
-    key, summary, candles = entries[0]
-    lying = DatasetSeriesSummary(
-        symbol=summary.symbol,
-        timeframe=summary.timeframe,
-        candle_count=summary.candle_count,
-        first_open_time=summary.first_open_time + timedelta(days=1),
-        last_open_time=summary.last_open_time,
-        segment_count=summary.segment_count,
+def test_pass1_scan_boundaries_must_match_the_pass2_stream():
+    """A scan describing a different slice of the series is rejected."""
+    entries = _entries()
+    key, _scan, candles = entries[0]
+    lying = scan_series(
+        candles[1:],
+        symbol=key.symbol,
+        timeframe=key.timeframe,
+        window_start=TEST_WINDOW_START,
+        window_end=TEST_WINDOW_END,
     )
     entries[0] = (key, lying, candles)
     with pytest.raises(DatasetHashStreamError):

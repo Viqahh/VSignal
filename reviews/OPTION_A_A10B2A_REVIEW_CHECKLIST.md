@@ -1,8 +1,74 @@
-# A10B2A — Historical Dataset Core Review Checklist (D137)
+# A10B2A — Historical Dataset Core Review Checklist (D137, hardened D138)
 
-**D137 is an implementation submission, NOT acceptance.** A10B2A is
-`REVIEW_PENDING`. The final acceptance boxes at the end are deliberately
-left unchecked.
+**Neither D137 nor D138 is acceptance.** A10B2A is
+`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance boxes
+at the end are deliberately left unchecked — the final reviewer must
+independently verify the D138 fixes.
+
+## External review of D137 — verdict
+
+**P0 = 0 · P1 = 2 · P2 = 0**
+
+- [x] **P1-1 CLOSED** *(D138)* — a finalized manifest must actually be
+      final. `dataset_hash` is required; `finalize_manifest` is
+      unparameterized over the frozen window/provider/28-series universe;
+      `build_synthetic_manifest` is the separate, clearly named
+      test/tooling path; every dataset type reconciles its own metadata
+      relationally; the finalizer enforces window-relative coverage.
+- [x] **P1-2 CLOSED** *(D138)* — pass 2 validates the actual hashed
+      stream. Every pass-2 candle is re-validated in full, and
+      `end_series()` reconciles the derived segment *and* gap topology
+      against pass 1. Both passes drive the single shared
+      `_SeriesTopologyTracker`, so they cannot drift.
+
+*Closure claimed by the author; both require independent confirmation
+below.*
+
+## D138 hardening submission — author-completed
+
+- [x] Hard start gate verified: clean tree, HEAD exactly
+      `af3c21b0bcc73c234c76b43a3523abd7ff7a8991`, CI run `35709787878`
+      `completed`/`success` on both `engine` and `web`.
+- [x] Narrow correctness hardening only — the accepted protocol was not
+      redesigned: no version bump, no new divergence, no change to the
+      canonical hash bytes or the hashed field set.
+- [x] `ruff check .` passed; `tests/historical_evaluation` **272
+      passed**; `test_historical_guard_scope` **14 passed**; full engine
+      **2681 passed / 151 skipped / 0 failed**.
+- [x] P1-2 was **not** solved by buffering pass 1; no candle collection
+      is retained by either pass.
+- [x] Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0. All tests
+      offline and synthetic.
+- [x] `app/backtest`, `tests/backtest`, `research/` and `apps/web`
+      byte-identical to `af3c21b`; Phase 7 tree hash unchanged; A10B1
+      runtime unchanged.
+
+### Required external review of the D138 fixes
+
+- [ ] `dataset_hash` cannot be omitted, and no hashless object can call
+      itself a finalized manifest.
+- [ ] `finalize_manifest` genuinely cannot be pointed at a non-frozen
+      window or a foreign provider, and `build_synthetic_manifest` can
+      never be mistaken for it at a call site.
+- [ ] The relational invariants on `DatasetSeriesScan` are complete —
+      segment ownership, indices, counts, ordering, non-overlap, boundary
+      agreement, and gap topology.
+- [ ] Window-relative coverage (`candles + missing == window bars`) is
+      the right finalizer-level check and is correctly derived.
+- [ ] Pass-2 candle re-validation is genuinely identical to pass 1, and
+      the shared `_SeriesTopologyTracker` is a real single implementation
+      rather than two that happen to agree.
+- [ ] The pass-1/pass-2 topology comparison would reject the §12
+      counterexample and anything like it.
+- [ ] Bounded memory is preserved under the new pass-2 validation —
+      confirm from the code, not only from the regression.
+- [ ] The §11 and §12 regressions construct genuinely malformed metadata
+      and streams, and are not happy-path assertions.
+- [ ] Letting candle-level violations keep their precise accepted error
+      type, with `DatasetHashStreamError` reserved for stream-shape and
+      topology mismatches, is the right error contract.
+
+## D137 submission — author-completed
 
 Reference: `docs/A10B2A_HISTORICAL_DATASET_CORE.md` and the accepted
 `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` §6-§7.
@@ -88,6 +154,8 @@ Reference: `docs/A10B2A_HISTORICAL_DATASET_CORE.md` and the accepted
 ### Complete 28-series manifest requirement
 - [ ] `finalize_manifest()` rejects a missing, duplicate or wholly empty
       series; no series is silently omitted.
+- [ ] *(D138)* It also rejects a series that does not cover the declared
+      window, and requires `dataset_hash`.
 - [ ] Collections are canonically sorted regardless of construction
       order, and all finalized state is tuples/frozen.
 - [ ] Segment-count and candle-count reconciliation is enforced, segment
@@ -110,6 +178,8 @@ Reference: `docs/A10B2A_HISTORICAL_DATASET_CORE.md` and the accepted
 - [ ] Canonical 28-series ordering, no missing/duplicate/extra series.
 - [ ] Exact candle counts; first/last agree with the summary; symbol and
       timeframe agree; strictly ascending open times.
+- [ ] *(D138)* Full per-candle re-validation and exact segment/gap
+      topology reconciliation at `end_series()`.
 - [ ] `finalize()` gating and post-finalize rejection are correct.
 - [ ] The hasher retains no candle collection.
 
