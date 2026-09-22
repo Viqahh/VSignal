@@ -9827,3 +9827,164 @@ the committed implementation head.
   integration implies **no** predictive-accuracy, win-rate, or
   profitability claim.
 - **Date:** 2026-09-22
+
+## D129 — A10A Historical Signal Evaluation v2 design + protocol freeze
+
+- **Decision:** freeze the exact A10 historical-evaluation protocol
+  **before** any historical result is produced. This is a **design /
+  specification submission for external review**, not A10 acceptance and
+  not A10 implementation. See
+  `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` and
+  `reviews/OPTION_A_A10A_DESIGN_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `fdfe2d74c3d260fa8d9dafaa192f7f175869f6e8` before any edit; CI run
+  `35690673052` verified `completed`/`success` on both `engine` and
+  `web` for that exact SHA.
+- **Scope.** A10 owns `HISTORICAL_SIMULATED` only. It answers what
+  historical *simulated* signal outcomes the accepted product analysis
+  logic would have produced under a frozen, causal, reproducible
+  protocol. It is explicitly **not** forward-observed performance, actual
+  trading performance, realized P&L, proof of profitability, validation
+  of autonomous trading, a global "VSignal accuracy" number, ML research,
+  probability calibration, or the A12 Performance UI.
+- **Frozen version identities (names only — no runtime constant created):**
+  `historical-evaluation-v0.2` (A10's own product identity, deliberately
+  **not** `backtest-v0.1`); `historical-dataset-v0.1` plus a per-build
+  content hash; `historical-outcome-policy-v0.2`. Reused unchanged:
+  `features-v0.2`, the five accepted strategy versions,
+  `auto-router-v0.1`, `risk-v0.3`.
+- **Causal replay frozen.** `reference_time = close_time` of the analysis
+  candle `k`; feature cutoff `[k-W+1 .. k]` with the accepted
+  `W = max(140, bars_per_24h+1)`; strategy evaluation and risk creation
+  both at `C_k`; outcome observation starts at candle `k+1`;
+  `expires_at = C_k + STYLE_HORIZON_SECONDS[style]`. No candle after `k`
+  may touch features, selection, signal, risk, or eligibility; the
+  immutable snapshot is produced before any outcome evaluation; future
+  bars are outcome evidence only. **Prefix invariance** is the mechanical
+  proof.
+- **Population.** One opportunity = `(symbol, timeframe, trading_style,
+  requested_strategy_family, analysis_candle_open_time)`, with a
+  deterministic SHA-256 identity that includes `dataset_hash` and
+  deliberately **excludes** `selected_strategy_family` (an output of
+  routing, not an input). All 4x7x4x6 accepted combinations are
+  evaluated. Requested `AUTO` and manually requested families are
+  **separate populations**, never pooled.
+- **Honest finding — structurally unresolvable combinations.** Where the
+  style horizon is shorter than one bar interval (`SCALPING` on `H4` and
+  `D1` with the accepted 10 800 s horizon), the outcome horizon contains
+  zero candles and every target is necessarily `INSUFFICIENT_DATA`. These
+  are still generated, counted, and flagged
+  `structurally_unresolvable` — never silently dropped and never counted
+  as a loss.
+- **Dataset protocol.** A new product dataset acquired fresh from
+  authoritative Binance Spot history; it consumes no protected research
+  dataset or result. Frozen window
+  **`2022-01-01T00:00:00Z` inclusive to `2025-01-01T00:00:00Z`
+  exclusive** — three full UTC calendar years, ending strictly before the
+  protected 2025 model-performance material and far clear of the 2026
+  external holdout. Closed candles only, deterministic pagination and
+  ordering, accepted `app.market_data` normalization/validation, SHA-256
+  dataset hash over canonical `Decimal` serialization. Gaps are
+  **exposed, never filled, interpolated, forward-filled, synthesized, or
+  papered over by a provider substitution**. **D129 downloaded nothing.**
+- **Reference entry.** The accepted Phase 7 **`NEXT_BAR_OPEN`** policy is
+  reused unchanged — analysis at `C_k`, reference entry at the open of
+  candle `k+1`. A missing next bar makes the opportunity
+  outcome-ineligible (`reference_entry_unavailable`); `candle.close` is
+  never substituted and a gap is never bridged. `Decimal` end to end. The
+  simulated reference entry is explicitly **not** a user fill, and the
+  divergence from the live `ReferenceQuote` path is labeled in every
+  report.
+- **Outcome policy.** TP1/TP2/TP3 resolve independently over
+  `OPEN`/`TP_HIT`/`SL_HIT`/`EXPIRED`/`AMBIGUOUS`/`INSUFFICIENT_DATA`,
+  reusing `app.backtest.barriers.resolve_target()` rather than forking a
+  second resolver. **Two documented divergences from `backtest-v0.1`
+  require A10's own outcome-policy version:** (1) Phase 7 collapses
+  unresolvable ambiguity into `LOSS` carrying
+  `Resolution.AMBIGUOUS_SL_FIRST`; A10 maps that to a first-class
+  **`AMBIGUOUS`** state excluded from the win-rate denominator, because
+  coercing "we do not know" into "a loss" would bias a product statistic
+  and violate A7's rule that an unevaluable result is never converted
+  into a resolved outcome; (2) Phase 7's frozen
+  `LOWER_TIMEFRAME_PREFERENCE` covers only `H4`/`H1`/`M15`, so A10
+  declares its own seven-timeframe map, with `M1` ambiguity irreducible
+  and therefore honestly `AMBIGUOUS`. **`backtest-v0.1` is not modified
+  and its `win_rate` is not reinterpreted.** A7 §6.8 explicitly
+  anticipated this.
+- **Metrics.** `TP-vs-SL Win Rate = tp_hits / (tp_hits + sl_hits)`
+  preserved exactly, reported separately for TP1/TP2/TP3 with their own
+  sample sizes. `NO_TRADE`, `UNAVAILABLE`, `OPEN`, `EXPIRED`,
+  `AMBIGUOUS`, `INSUFFICIENT_DATA` and any non-outcome-eligible analysis
+  are excluded from that denominator. A zero denominator returns
+  **`null`/unavailable** — never `0%`, `100%`, `NaN`, or a division by
+  zero. Every rate is structurally paired with its `sample_size` so a
+  percentage can never be emitted without its `n`, and reconciliation of
+  counts and of breakdown sums is mandatory.
+- **Breakdowns:** symbol, timeframe, trading_style,
+  requested_strategy_family, selected_strategy_family, direction, and
+  target level. `AUTO` always retains **both** requested (`AUTO`) and
+  selected (`<actual family>`) identity and is never collapsed into an
+  opaque bucket. **No global "VSignal accuracy" number is produced.**
+- **AUTO historical semantics** preserve the accepted A9B router
+  (`NEWS -> BREAKOUT -> TREND_FOLLOWING -> MEAN_REVERSION ->
+  SYSTEMATIC_QUANT`) with select-once/evaluate-once and no fallback on a
+  selected family's `NO_TRADE`; `router_version`, `selection_reason`,
+  `news_status`, `news_degradation_reason`, requested and selected
+  families are all recorded. No LLM participates in historical routing.
+- **NEWS historical-support disposition: `UNSUPPORTED` in
+  `historical-evaluation-v0.2`.** A reproducible authoritative historical
+  event archive cannot be guaranteed: the live provider is a current-news
+  API rather than a frozen archive; the accepted `event_id`
+  (`symbol + url + published_at`) is destabilized by URL changes;
+  `fetched_at` could not be honest for a historical window under the
+  accepted single-clock contract; and the `published_at <= T` visibility
+  guarantee cannot be proven from a current API. Consequently manual
+  NEWS historical metrics are **not fabricated and not reported**, while
+  `AUTO` proceeds down the accepted NEWS-unavailable degradation path as
+  an explicitly labeled `AUTO_NEWS_UNAVAILABLE` population that must
+  never be presented as equivalent to a full-NEWS replay. An upgrade to
+  `SUPPORTED` would require a new dataset/outcome version and a separate
+  external review. **Zero Alpha Vantage requests were made in D129.**
+- **Claim boundaries preserved:** `SYSTEMATIC_QUANT` stays deterministic
+  rules-based systematic analysis and is never renamed an AI/ML/validated
+  edge; Signal Strength is not a probability and any bins must be
+  predeclared and never re-tuned after seeing results; profitability is
+  never the headline metric and any retained simulated R statistic is
+  labeled simulated and secondary with no optimization against it. Risk
+  geometry is **measured, not optimized** — no threshold, stop, ATR
+  buffer, TP multiple, or horizon may be retuned because results look
+  better or worse.
+- **Package boundary (design only):** a new sibling
+  `services/engine/app/historical_evaluation/` reusing accepted
+  primitives **by import** (`app.market_data`, `app.trading_modes`,
+  `app.multi_strategy`, `app.backtest.barriers`/`canonical`) and forking
+  nothing. A 30-case test matrix is specified, including prefix
+  invariance, zero-denominator, reconciliation, determinism, and a
+  structural protected-research import guard. **No module, no test, and
+  no runtime constant was implemented in D129.**
+- **Validation:** `git diff --check` clean; the diff contains
+  documentation, status, prompt, and review files only. Zero changes
+  under `services/engine/app/`, `services/engine/tests/`, `apps/web/`,
+  `services/engine/alembic/`, and `services/engine/research/`. No
+  migration, API route, UI, dataset, provider call, or evaluation result.
+  The full runtime suite was not rerun because runtime did not change.
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No file under
+  `services/engine/research/` was read while producing this design, and
+  unlocking A10 is explicitly **not** authorization to resume
+  predictive-model research.
+- **Network:** Alpha Vantage = 0, Binance live = 0, Gemini = 0. No
+  historical download, no production Vercel request, no deployment
+  configuration change, no secret inspected.
+- **Status:** **A9 = `DONE / ACCEPTED`** (unchanged). **A10 = `ACTIVE /
+  DESIGN`** — A10A design submitted, **not accepted**; **A10 runtime =
+  NOT STARTED**. **A11-A14 = `LOCKED / FUTURE`.** The D128 production
+  supervisor demo remains deployed and operationally accepted.
+- **Open questions for the reviewer** (§21 of the design): `M1` window
+  size; confirmation of the `AMBIGUOUS` divergence; the seven-timeframe
+  lower-timeframe preference map; whether structurally unresolvable
+  combinations should be generated-and-flagged or excluded; whether
+  signal-strength bins are in scope for v0.2; and confirmation of the
+  NEWS `UNSUPPORTED` disposition.
+- **Date:** 2026-09-22

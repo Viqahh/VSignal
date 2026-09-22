@@ -91,9 +91,21 @@ lineage (final external review PASS, P0=0/P1=0/P2=0; accepted A9C head
 `engine`/`web`), **which completes A9 as a whole** — integration,
 determinism, and contract correctness only, **not** autonomous-trading
 validation, **not** profitability, **not** a global "VSignal accuracy"
-claim. **A10 (Historical Signal Evaluation v2) is now UNLOCKED / NEXT**
-— not implemented, and unlocking it does not authorize opening any
-protected research artifact. **A11–A14 remain LOCKED /
+claim. **A10 (Historical Signal Evaluation v2) is ACTIVE / DESIGN** —
+its design slice **A10A was submitted D129 and is NOT accepted**, and
+**A10 runtime is NOT STARTED**. D129 froze the historical-evaluation
+protocol before any historical result exists: the
+`historical-evaluation-v0.2`/`historical-dataset-v0.1`/
+`historical-outcome-policy-v0.2` identities, the causal no-lookahead
+replay timeline, the opportunity population/identity, the frozen
+`2022-01-01Z..2025-01-01Z` dataset window, reuse of Phase 7
+`NEXT_BAR_OPEN` and `resolve_target()` with two documented divergences,
+the exact `TP-vs-SL` denominator and sample-size semantics, the required
+breakdowns, AUTO replay semantics, and a **NEWS `UNSUPPORTED`**
+disposition — documentation only, zero runtime/dataset/provider change.
+Unlocking A10 does not authorize opening any protected research
+artifact. See `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` and
+`reviews/OPTION_A_A10A_DESIGN_REVIEW_CHECKLIST.md`. **A11–A14 remain LOCKED /
 FUTURE.** **D128 (operational/deployment, not a phase)** added the
 supervisor Signal AI demo surface `/signal-ai` over the accepted v3
 boundary, its same-origin BFF, and the Vercel deployment configuration
