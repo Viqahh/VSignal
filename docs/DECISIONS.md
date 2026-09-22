@@ -11784,3 +11784,110 @@ the committed implementation head.
   profitability or forward-observed evidence, and no global "VSignal
   accuracy" number.
 - **Prompt:** `prompts/OPTION_A_D145_A10B2B1_ACQUISITION_PERSISTENCE_PROMPT.md`
+
+## D146 — A10B2B1 external-review hardening (completion trust boundary + pre-commit candle validation)
+
+- **Decision:** close the two P1 findings from the external review of D145
+  (**P0=0 / P1=2 / P2=0**) as a narrow hardening. **Hardening submission,
+  NOT acceptance**: A10B2B1 is `EXTERNAL_REVIEW_HARDENED /
+  REVIEW_PENDING`. The accepted acquisition and persistence architecture
+  was not redesigned, and **no real dataset was downloaded, no production
+  hash exists, and no replay or performance result was produced.** See
+  `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md` §5b/§10 and
+  `reviews/OPTION_A_A10B2B1_REVIEW_CHECKLIST.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `729e14ac4a1a33038805f80f44f411f7185916bf`; CI run `35732302597`
+  verified `completed`/`success` on both `engine` and `web`.
+- **P1-1 CLOSED — `COMPLETE` must prove completion.** A checkpoint saying
+  `COMPLETE` was treated as completion if the final file merely existed,
+  and the verifier checked only `status == COMPLETE` before scanning.
+  Because the accepted dataset allows genuine leading, interior and
+  trailing gaps, **a series abandoned halfway was indistinguishable from a
+  market that simply had no candles** — so a truncated file could be
+  sealed into a production manifest as a legitimate gap. Completion now
+  has one shared definition, enforced by both acquisition and the
+  verifier: `validate_complete_storage_state` requires `status ==
+  COMPLETE`, `next_request_start_ms` **exactly** equal to the window end
+  in milliseconds (never `>=`, never an earlier cursor), the final file
+  present with no leftover partial, a file size equal to
+  `committed_byte_offset`, and a coherent `last_open_time` (set when
+  non-empty, `null` when empty); `reconcile_complete_state_with_scan`
+  then requires, after pass 1 has actually read the stream,
+  `summary.candle_count == committed_candle_count` and
+  `last_open_time == canonical_timestamp(summary.last_open_time)`.
+- **Neither layer excuses the other:** a plausible checkpoint over a
+  truncated file and a valid file under an impossible checkpoint are both
+  rejected, and all 28 series must satisfy every condition before pass 2
+  may construct the hasher. Pass 2 retains its full semantic authority.
+- **Acquisition reuse:** a `COMPLETE` series is validated before it is
+  reused, so a valid one still makes zero provider calls while a broken
+  one fails loudly — never refetched automatically, never silently
+  repaired, never reinterpreted as a market gap. The narrow
+  completion-crash recovery now requires the cursor to be **exactly** at
+  the window end; a cursor past it is corruption rather than something to
+  normalize down.
+- **Fixture corrected, not preserved:** the D145 integration fixture wrote
+  `COMPLETE` states whose cursor sat at the frozen window **start** — an
+  impossible production completion. It now uses the exact frozen window
+  end, with one observed candle and a genuine multi-million-bar trailing
+  gap. That is exactly the distinction P1-1 makes enforceable: **a market
+  gap is not the same as a traversal that never happened.** The verifier
+  was not weakened to keep the old fixture passing.
+- **P1-2 CLOSED — validation before durable commit.** `_page_candles`
+  parsed and window-filtered but never applied the accepted per-candle
+  validation, so a parseable but invalid candle (impossible OHLC, negative
+  volume) could be persisted and advance the checkpoint. The accepted,
+  unmodified `app.market_data.validation.validate_candle` now runs on
+  every retained candle before `append_page`. A validation failure is not
+  transient: it is not retried, nothing invalid reaches disk, and
+  `committed_byte_offset`, `committed_candle_count` and
+  `next_request_start_ms` all stay put.
+- **Gap semantics untouched:** deliberately the per-candle validator, not
+  the whole-page `validate_sequence`, which treats a missing interval as
+  an error. The split stands — `validate_candle` for individual integrity
+  before commit, acquisition for bounded ordering and duplicate
+  protection, the A10B2A scanner for grid/gaps/segments, and pass 2 for
+  final re-validation and topology reconciliation. A regression proves a
+  discontinuous series is still accepted and recorded as gaps.
+- **State validation:** `last_open_time` now parses through the canonical
+  A10 timestamp parser, so a malformed or non-canonical value raises
+  `PersistedDatasetError` rather than a raw `ValueError`, with no silent
+  timezone normalization. `SeriesState` was not redesigned, and
+  `errors.py` was not touched — the existing errors were precise enough.
+- **Regressions:** 22 new tests — the COMPLETE invariants (valid reuse
+  with zero calls; cursor before and after the end; missing final;
+  leftover partial; final file shorter and longer than the committed
+  offset; loud failure without refetch; exact-equality crash recovery),
+  the verifier reconciliation (count drift, last-open drift, malformed
+  last-open, premature cursor, fixture cursor assertions, and the
+  legitimate one-candle-plus-huge-gap case), and the pre-commit validation
+  set (invalid OHLC, negative volume, no retry, no checkpoint movement,
+  valid pages still commit, gapped series still accepted).
+- **Tests proven to bite:** four deliberate breakages, all reverted —
+  removing the exact end-cursor check (3 failures), the COMPLETE
+  final-size reconciliation (2), the pass-1 count reconciliation (1), and
+  the pre-commit `validate_candle` (3).
+- **Verification:** `ruff check .` clean;
+  `pytest -q tests/historical_evaluation` **414 passed**;
+  `pytest -q tests/test_historical_guard_scope.py` **14 passed**;
+  `pytest -q` (full engine) **2823 passed / 151 skipped / 0 failed**;
+  `git diff --check` clean.
+- **Unchanged:** `dataset.py`, `domain.py` and `outcomes.py` are
+  **byte-identical** to D145; `app/market_data`, `app/trading_modes`,
+  `app/backtest`, `tests/backtest`, `research/` and `apps/web/` unchanged;
+  Phase 7 tree hash remains
+  `b08270aa6203264b0e1769783652437ab3fc01e4`. `historical-dataset-v0.1`,
+  the frozen window, the 28-series universe, the provider identity, the
+  canonical hash bytes, gap and segment semantics, the manifest seal and
+  A10B1 outcome semantics are all untouched.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0. No
+  smoke, no production page, no real dataset directory, no real hash.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Status after D146:** `A10B2B1 = EXTERNAL_REVIEW_HARDENED /
+  REVIEW_PENDING`; `A10B2B2 = LOCKED / PENDING A10B2B1 ACCEPTANCE`;
+  `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
+  `A10B2B = ACTIVE / IMPLEMENTATION`; `A10 = ACTIVE / NOT COMPLETE`.
+- **Prompt:** `prompts/OPTION_A_D146_A10B2B1_EXTERNAL_REVIEW_HARDENING_PROMPT.md`

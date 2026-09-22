@@ -59,11 +59,15 @@ __all__ = [
     "append_page",
     "prepare_resume",
     "complete_series",
+    "validate_complete_storage_state",
+    "reconcile_complete_state_with_scan",
     "iter_persisted_series",
     "verify_persisted_dataset",
 ]
 
 STORAGE_FORMAT_VERSION = 1
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 SNAPSHOT_FILENAME = "snapshot.json"
 MANIFEST_FILENAME = "manifest.json"
@@ -401,9 +405,16 @@ def read_series_state(paths: SeriesPaths, key: DatasetSeriesKey) -> SeriesState 
                 f"{key.symbol}/{key.timeframe}: {field} is not a non-negative integer"
             )
     last_open_time = payload.get("last_open_time")
-    if last_open_time is not None and not isinstance(last_open_time, str):
-        raise PersistedDatasetError(
-            f"{key.symbol}/{key.timeframe}: last_open_time is not a string or null"
+    if last_open_time is not None:
+        if not isinstance(last_open_time, str):
+            raise PersistedDatasetError(
+                f"{key.symbol}/{key.timeframe}: last_open_time is not a string or null"
+            )
+        # Through the canonical parser, so a malformed or non-canonical
+        # value raises PersistedDatasetError rather than a raw ValueError
+        # -- and no timezone is silently normalized.
+        _parse_canonical_timestamp(
+            last_open_time, f"{key.symbol}/{key.timeframe} last_open_time"
         )
     return SeriesState(
         symbol=key.symbol,
@@ -506,14 +517,94 @@ def complete_series(paths: SeriesPaths, state: SeriesState) -> SeriesState:
     return completed
 
 
-def resolve_completion_crash(paths: SeriesPaths, state: SeriesState) -> SeriesState | None:
+def validate_complete_storage_state(
+    paths: SeriesPaths, state: SeriesState, *, window_end: datetime
+) -> None:
+    """The cheap half of the completion proof: storage and checkpoint.
+
+    D146 P1-1: `status == COMPLETE` alone is not evidence of completion.
+    Because the accepted dataset allows genuine leading, interior and
+    trailing gaps, a series abandoned halfway looks exactly like a series
+    whose market simply had no candles -- unless completion also proves
+    the traversal actually reached the end of the window and that the
+    file on disk is the one the checkpoint describes.
+
+    Exact equality on the end cursor is deliberate: a cursor short of the
+    end means the rest of the window was never requested, and a cursor
+    past it means the checkpoint is describing a window this dataset does
+    not have.
+    """
+    where = f"{state.symbol}/{state.timeframe}"
+    if state.status != COMPLETE:
+        raise PersistedDatasetError(f"{where}: expected a COMPLETE checkpoint")
+
+    end_ms = int((window_end - _EPOCH).total_seconds() * 1000)
+    if state.next_request_start_ms != end_ms:
+        raise PersistedDatasetError(
+            f"{where}: COMPLETE checkpoint stops at {state.next_request_start_ms} but the "
+            f"window ends at {end_ms}; acquisition did not traverse the whole window"
+        )
+    if not paths.final.exists():
+        raise PersistedDatasetError(f"{where}: COMPLETE but the candle file is missing")
+    if paths.partial.exists():
+        raise PersistedDatasetError(
+            f"{where}: COMPLETE but a partial candle file is still present"
+        )
+    size = paths.final.stat().st_size
+    if size != state.committed_byte_offset:
+        raise PersistedDatasetError(
+            f"{where}: candle file is {size} bytes but the checkpoint committed "
+            f"{state.committed_byte_offset}"
+        )
+    if state.committed_candle_count == 0 and state.last_open_time is not None:
+        raise PersistedDatasetError(
+            f"{where}: an empty series must record a null last_open_time"
+        )
+    if state.committed_candle_count > 0 and state.last_open_time is None:
+        raise PersistedDatasetError(
+            f"{where}: a non-empty series must record its last_open_time"
+        )
+
+
+def reconcile_complete_state_with_scan(state: SeriesState, scan) -> None:
+    """The other half: the checkpoint must agree with the stream itself.
+
+    Pass 1 has now actually read the candles, so the counts and the last
+    open time it derived are compared against what the checkpoint claimed.
+    Neither layer excuses the other -- a plausible checkpoint over a
+    truncated file and a valid file under an impossible checkpoint are
+    both rejected.
+    """
+    where = f"{state.symbol}/{state.timeframe}"
+    summary = scan.summary
+    if summary.candle_count != state.committed_candle_count:
+        raise PersistedDatasetError(
+            f"{where}: the stream holds {summary.candle_count} candle(s) but the "
+            f"checkpoint committed {state.committed_candle_count}"
+        )
+    expected_last = (
+        canonical_timestamp(summary.last_open_time) if summary.last_open_time else None
+    )
+    if state.last_open_time != expected_last:
+        raise PersistedDatasetError(
+            f"{where}: checkpoint last_open_time {state.last_open_time!r} does not match "
+            f"the stream's {expected_last!r}"
+        )
+
+
+def resolve_completion_crash(
+    paths: SeriesPaths, state: SeriesState, *, window_end: datetime
+) -> SeriesState | None:
     """Finish a COMPLETE transition that crashed after the rename.
 
-    Deliberately narrow (§21): only when the checkpoint has already
-    reached the end, the final file exists at exactly the committed size,
+    Deliberately narrow: only when the checkpoint has *exactly* reached
+    the window end, the final file exists at exactly the committed size,
     and no partial file remains. Anything else is left to the normal
     resume path rather than guessed at.
     """
+    end_ms = int((window_end - _EPOCH).total_seconds() * 1000)
+    if state.next_request_start_ms != end_ms:
+        return None
     if paths.partial.exists() or not paths.final.exists():
         return None
     if paths.final.stat().st_size != state.committed_byte_offset:
@@ -622,23 +713,28 @@ def verify_persisted_dataset(root: Path) -> HistoricalDatasetManifest:
     """
     read_snapshot(root)
 
-    # Pass 1: derive each series' topology, retaining metadata only.
+    # Pass 1: prove each series is genuinely complete, then derive its
+    # topology -- retaining metadata only. Both the storage invariants and
+    # the stream reconciliation must hold for all 28 before pass 2 starts,
+    # so an impossible checkpoint can never reach the hasher.
     scans = []
     for key in CANONICAL_SERIES_KEYS:
-        state = read_series_state(series_paths(root, key), key)
-        if state is None or state.status != COMPLETE:
+        paths = series_paths(root, key)
+        state = read_series_state(paths, key)
+        if state is None:
             raise PersistedDatasetError(
-                f"{key.symbol}/{key.timeframe} is not COMPLETE; the dataset is unfinished"
+                f"{key.symbol}/{key.timeframe} has no checkpoint; the dataset is unfinished"
             )
-        scans.append(
-            scan_series(
-                iter_persisted_series(root, key),
-                symbol=key.symbol,
-                timeframe=key.timeframe,
-                window_start=FROZEN_WINDOW_START,
-                window_end=FROZEN_WINDOW_END,
-            )
+        validate_complete_storage_state(paths, state, window_end=FROZEN_WINDOW_END)
+        scan = scan_series(
+            iter_persisted_series(root, key),
+            symbol=key.symbol,
+            timeframe=key.timeframe,
+            window_start=FROZEN_WINDOW_START,
+            window_end=FROZEN_WINDOW_END,
         )
+        reconcile_complete_state_with_scan(state, scan)
+        scans.append(scan)
 
     # Pass 2: re-read every candle, re-validate it, and hash it.
     hasher = HistoricalDatasetHasher(

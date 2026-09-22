@@ -1,11 +1,63 @@
-# A10B2B1 — Historical Acquisition + Persistence Review Checklist (D145)
+# A10B2B1 — Historical Acquisition + Persistence Review Checklist (D145, hardened D146)
 
-**D145 is an implementation submission, NOT acceptance.** A10B2B1 is
-`IMPLEMENTED / EXTERNAL_REVIEW_PENDING`. The final acceptance gate at the
+**Neither D145 nor D146 is acceptance.** A10B2B1 is
+`EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`. The final acceptance gate at the
 end is deliberately left unchecked, and **A10B2B2 (real dataset
 materialization) stays LOCKED until it is checked.**
 
 Reference: `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md`.
+
+## External review of D145 — verdict
+
+**P0 = 0 · P1 = 2 · P2 = 0**
+
+- [x] **P1-1 CLOSED** *(D146)* — a `COMPLETE` checkpoint was treated as
+      completion if the final file merely existed, and the verifier
+      checked only `status == COMPLETE`. Because the accepted dataset
+      allows genuine gaps, a prematurely completed or truncated series was
+      indistinguishable from a market with no candles. Completion now has
+      one shared definition: exact frozen-end cursor (`==`, never `>=`),
+      final file present with no leftover partial, file size equal to the
+      committed offset, coherent `last_open_time`, and — after pass 1 has
+      actually read the stream — reconciliation of candle count and last
+      open time. Acquisition validates it before reusing a series; the
+      verifier validates all 28 before pass 2 may begin.
+- [x] **P1-2 CLOSED** *(D146)* — the accepted `validate_candle` now runs,
+      unmodified, on every retained candle before `append_page` can
+      advance a durable checkpoint. The failure is not retried and the
+      checkpoint does not move. Deliberately per-candle: the whole-page
+      `validate_sequence` would reject the legitimate gaps the A10B2A
+      scanner owns.
+- [x] The D145 integration fixture, which wrote `COMPLETE` states with a
+      cursor at the frozen window **start**, was corrected rather than
+      preserved — the production verifier was not weakened to keep it
+      passing.
+
+*Closure claimed by the author; both require independent confirmation
+below.*
+
+### External review of the D146 fixes
+
+- [ ] `validate_complete_storage_state` and
+      `reconcile_complete_state_with_scan` are one shared definition, not
+      two slightly different checks in acquisition and verification.
+- [ ] The end-cursor rule is exact equality in **both** the COMPLETE path
+      and the narrow completion-crash recovery, and a cursor past the end
+      is treated as corruption rather than normalized down.
+- [ ] A broken `COMPLETE` series fails loudly and is never refetched,
+      repaired, or reinterpreted as a market gap.
+- [ ] The verifier establishes all 28 series' checkpoint and stream
+      agreement **before** constructing the hasher, and pass 2 retains its
+      full semantic authority.
+- [ ] The corrected fixture is a plausible completion, and the one-candle
+      series with a multi-million-bar trailing gap is genuinely
+      distinguishable from a premature completion.
+- [ ] `validate_candle` is the accepted validator, unmodified, applied
+      before any durable commit — and `validate_sequence` is *not* used in
+      a way that would reject legitimate gaps.
+- [ ] `last_open_time` parses through the canonical timestamp parser,
+      raising `PersistedDatasetError` with no silent timezone
+      normalization.
 
 ## D145 submission — author-completed
 
@@ -29,8 +81,16 @@ Reference: `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md`.
       tree hash still `b08270aa6203264b0e1769783652437ab3fc01e4`.
 - [x] Sequential and deterministic: no threads, async fan-out or
       multiprocessing.
-- [x] Four deliberate breakages confirmed the highest-risk tests bite
-      (see §34 below), and were restored before commit.
+- [x] Four deliberate breakages confirmed the D145 highest-risk tests bite,
+      and were restored before commit.
+- [x] *(D146)* Four further breakages confirmed the new tests bite —
+      removing the exact end-cursor check (3 failures), the COMPLETE
+      final-size reconciliation (2), the pass-1 count reconciliation (1),
+      and the pre-commit `validate_candle` (3) — all restored.
+- [x] *(D146)* `ruff check .` clean; `tests/historical_evaluation`
+      **414 passed**; `test_historical_guard_scope` **14 passed**; full
+      engine **2823 passed / 151 skipped / 0 failed**. `errors.py` was not
+      touched: the existing errors were precise enough.
 
 ## Required external review
 

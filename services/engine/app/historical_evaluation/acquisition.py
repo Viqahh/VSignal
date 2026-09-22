@@ -23,6 +23,7 @@ from app.market_data.binance import BinanceSpotProvider
 from app.market_data.errors import MarketDataUnavailable, ProviderRateLimited
 from app.market_data.models import Candle
 from app.market_data.parsing import parse_kline_row
+from app.market_data.validation import validate_candle
 from app.trading_modes.domain import binance_interval_v2, interval_ms_v2
 
 from .dataset import (
@@ -43,6 +44,7 @@ from .persistence import (
     read_series_state,
     resolve_completion_crash,
     series_paths,
+    validate_complete_storage_state,
     write_series_state,
 )
 
@@ -152,6 +154,12 @@ def _page_candles(
             continue
         if not candle.is_closed:
             continue
+        # D146 P1-2: the accepted market-data validator, unmodified, before
+        # this candle can be part of a durably committed page. Deliberately
+        # per-candle: the whole-page `validate_sequence` would reject the
+        # legitimate historical gaps that A10B2A's scanner owns and records
+        # as evidence.
+        validate_candle(candle)
         kept.append(candle)
     return kept
 
@@ -190,16 +198,22 @@ def _acquire_series(
         )
         write_series_state(paths, state)
     elif state.status == COMPLETE:
-        # Already finished on an earlier run; never refetch it.
-        if not paths.final.exists():
-            raise HistoricalAcquisitionError(
-                f"{key.symbol}/{key.timeframe} is COMPLETE but its candle file is missing"
-            )
+        # Already finished on an earlier run. It is reused only once it
+        # proves it actually reached the end of the window and that the
+        # file on disk is the one the checkpoint describes; a broken
+        # COMPLETE series fails loudly rather than being refetched,
+        # repaired, or mistaken for a market gap.
+        validate_complete_storage_state(paths, state, window_end=window_end)
         return
-    elif state.next_request_start_ms >= end_ms:
+    elif state.next_request_start_ms == end_ms:
         # Crashed between the final rename and the COMPLETE checkpoint.
-        if resolve_completion_crash(paths, state) is not None:
+        if resolve_completion_crash(paths, state, window_end=window_end) is not None:
             return
+    elif state.next_request_start_ms > end_ms:
+        raise HistoricalAcquisitionError(
+            f"{key.symbol}/{key.timeframe}: checkpoint cursor "
+            f"{state.next_request_start_ms} is past the window end {end_ms}"
+        )
 
     prepare_resume(paths, state)
 

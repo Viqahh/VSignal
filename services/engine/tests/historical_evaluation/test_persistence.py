@@ -331,12 +331,14 @@ def test_22b_completion_recovery_is_refused_when_sizes_disagree(tmp_path):
         symbol="BTCUSDT",
         timeframe="H1",
         status=IN_PROGRESS,
-        next_request_start_ms=to_ms(START),
+        next_request_start_ms=to_ms(START + timedelta(hours=2)),
         committed_byte_offset=999_999,
         committed_candle_count=1,
         last_open_time=None,
     )
-    assert resolve_completion_crash(paths, state) is None
+    assert resolve_completion_crash(
+        paths, state, window_end=START + timedelta(hours=2)
+    ) is None
 
 
 # --------------------------------------------------------------------------- #

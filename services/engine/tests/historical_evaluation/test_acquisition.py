@@ -24,7 +24,10 @@ from app.historical_evaluation.dataset import (
     FROZEN_WINDOW_START,
     DatasetSeriesKey,
 )
-from app.historical_evaluation.errors import HistoricalAcquisitionError
+from app.historical_evaluation.errors import (
+    HistoricalAcquisitionError,
+    PersistedDatasetError,
+)
 from app.historical_evaluation.persistence import (
     COMPLETE,
     read_series_state,
@@ -325,3 +328,193 @@ def test_14b_production_traversal_covers_the_canonical_order(tmp_path, monkeypat
     )
     acquire_production_dataset(FakeProvider([]), tmp_path, clock=fixed_clock())
     assert visited == list(CANONICAL_SERIES_KEYS)
+
+
+# --------------------------------------------------------------------------- #
+# D146 §13 -- a COMPLETE checkpoint must prove completion
+# --------------------------------------------------------------------------- #
+
+
+def complete_state(tmp_path: Path, **overrides):
+    """Drive a short series to COMPLETE, then return its paths and state."""
+    run_series(tmp_path, FakeProvider([to_ms(START)]), hours_span=2)
+    paths = series_paths(tmp_path, KEY)
+    state = read_series_state(paths, KEY)
+    assert state is not None and state.status == COMPLETE
+    if overrides:
+        from dataclasses import replace
+
+        state = replace(state, **overrides)
+        from app.historical_evaluation.persistence import write_series_state
+
+        write_series_state(paths, state)
+    return paths, state
+
+
+def rerun(tmp_path: Path, provider=None):
+    provider = provider or FakeProvider([to_ms(START)])
+    run_series(tmp_path, provider, hours_span=2)
+    return provider
+
+
+def test_d146_01_a_valid_complete_series_is_reused_with_zero_provider_calls(tmp_path):
+    complete_state(tmp_path)
+    provider = rerun(tmp_path)
+    assert provider.call_count == 0
+
+
+def test_d146_02_a_cursor_before_the_window_end_is_rejected(tmp_path):
+    # The classic premature completion: traversal stopped early, which
+    # would otherwise look exactly like a trailing market gap.
+    complete_state(tmp_path, next_request_start_ms=to_ms(START))
+    with pytest.raises(PersistedDatasetError, match="did not traverse the whole window"):
+        rerun(tmp_path)
+
+
+def test_d146_03_a_cursor_after_the_window_end_is_rejected(tmp_path):
+    complete_state(tmp_path, next_request_start_ms=to_ms(START + timedelta(hours=99)))
+    with pytest.raises(PersistedDatasetError, match="did not traverse the whole window"):
+        rerun(tmp_path)
+
+
+def test_d146_04_a_missing_final_file_is_rejected(tmp_path):
+    paths, _ = complete_state(tmp_path)
+    paths.final.unlink()
+    with pytest.raises(PersistedDatasetError, match="candle file is missing"):
+        rerun(tmp_path)
+
+
+def test_d146_05_a_leftover_partial_file_is_rejected(tmp_path):
+    paths, _ = complete_state(tmp_path)
+    paths.partial.write_text("leftover\n", encoding="utf-8")
+    with pytest.raises(PersistedDatasetError, match="partial candle file is still present"):
+        rerun(tmp_path)
+
+
+def test_d146_06_a_final_file_shorter_than_the_committed_offset_is_rejected(tmp_path):
+    paths, state = complete_state(tmp_path)
+    with paths.final.open("r+b") as handle:
+        handle.truncate(state.committed_byte_offset - 5)
+    with pytest.raises(PersistedDatasetError, match="but the checkpoint committed"):
+        rerun(tmp_path)
+
+
+def test_d146_07_a_final_file_longer_than_the_committed_offset_is_rejected(tmp_path):
+    paths, _ = complete_state(tmp_path)
+    with paths.final.open("a", encoding="utf-8") as handle:
+        handle.write("extra\n")
+    with pytest.raises(PersistedDatasetError, match="but the checkpoint committed"):
+        rerun(tmp_path)
+
+
+def test_d146_07b_a_broken_complete_series_is_not_silently_refetched(tmp_path):
+    paths, _ = complete_state(tmp_path)
+    paths.final.unlink()
+    provider = FakeProvider([to_ms(START)])
+    with pytest.raises(PersistedDatasetError):
+        run_series(tmp_path, provider, hours_span=2)
+    # It failed loudly rather than quietly re-downloading the series.
+    assert provider.call_count == 0
+
+
+def test_d146_07c_completion_crash_recovery_requires_the_exact_end_cursor(tmp_path):
+    """The narrow IN_PROGRESS recovery accepts only an exact end cursor.
+
+    A cursor short of the end means the rest of the window was never
+    requested; a cursor past it means the checkpoint describes a window
+    this dataset does not have. Neither is a completion to finish.
+    """
+    from dataclasses import replace
+
+    from app.historical_evaluation.persistence import (
+        IN_PROGRESS,
+        resolve_completion_crash,
+    )
+
+    paths, state = complete_state(tmp_path)
+    window_end = START + timedelta(hours=2)
+    crashed = replace(state, status=IN_PROGRESS)
+    assert paths.final.exists() and not paths.partial.exists()
+
+    # Exactly at the end: recovered without touching the provider.
+    assert resolve_completion_crash(paths, crashed, window_end=window_end) is not None
+
+    for cursor in (to_ms(START), to_ms(START + timedelta(hours=99))):
+        assert (
+            resolve_completion_crash(
+                paths, replace(crashed, next_request_start_ms=cursor), window_end=window_end
+            )
+            is None
+        )
+
+
+# --------------------------------------------------------------------------- #
+# D146 §14 -- the accepted validator runs before a durable commit
+# --------------------------------------------------------------------------- #
+
+
+class InvalidCandleProvider(FakeProvider):
+    """Returns a row that parses cleanly but is not a valid candle."""
+
+    def __init__(self, row_mutator, **kwargs):
+        super().__init__([to_ms(START)], **kwargs)
+        self._mutate = row_mutator
+
+    def fetch_klines(self, **kwargs):
+        rows = super().fetch_klines(**kwargs)
+        return [self._mutate(list(row)) for row in rows]
+
+
+def _high_below_open(row):
+    row[2] = "1.00000000"  # high far below open/close
+    return row
+
+
+def _negative_volume(row):
+    row[5] = "-1.00000000"
+    return row
+
+
+@pytest.mark.parametrize(
+    "mutator,match",
+    [
+        (_high_below_open, "high .* below"),
+        (_negative_volume, "negative volume"),
+    ],
+)
+def test_d146_13_14_an_invalid_candle_is_rejected_before_commit(tmp_path, mutator, match):
+    provider = InvalidCandleProvider(mutator)
+    with pytest.raises(MarketDataInvalid, match=match):
+        run_series(tmp_path, provider, hours_span=2)
+
+    # Nothing invalid reached disk, and the checkpoint never moved.
+    paths = series_paths(tmp_path, KEY)
+    state = read_series_state(paths, KEY)
+    assert state is not None
+    assert state.committed_byte_offset == 0
+    assert state.committed_candle_count == 0
+    assert state.next_request_start_ms == to_ms(START)
+    assert not paths.final.exists()
+    assert not paths.partial.exists() or paths.partial.stat().st_size == 0
+
+
+def test_d146_15_16_a_validation_failure_is_not_retried(tmp_path):
+    sleeper = RecordingSleeper()
+    provider = InvalidCandleProvider(_high_below_open)
+    with pytest.raises(MarketDataInvalid):
+        run_series(tmp_path, provider, hours_span=2, sleeper=sleeper)
+    assert sleeper.delays == []
+    assert provider.call_count == 1
+
+
+def test_d146_17_valid_pages_remain_committable(tmp_path):
+    run_series(tmp_path, FakeProvider([to_ms(START)]), hours_span=2)
+    assert len(persisted_lines(tmp_path)) == 1
+
+
+def test_d146_18_a_discontinuous_series_is_still_accepted_as_gaps(tmp_path):
+    """Missing intervals are evidence, not a validation failure: the
+    per-candle validator must not reject a legitimately gapped series."""
+    opens = [to_ms(START), to_ms(START + timedelta(hours=3))]
+    run_series(tmp_path, FakeProvider(opens), hours_span=4)
+    assert len(persisted_lines(tmp_path)) == 2

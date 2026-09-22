@@ -9,14 +9,16 @@ A10B2A pass-1 scanner and pass-2 sealed hasher. Offline throughout.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from app.historical_evaluation.dataset import (
     CANONICAL_SERIES_KEYS,
-    FROZEN_WINDOW_START,
+    FROZEN_WINDOW_END,
     HistoricalDatasetManifest,
+    canonical_timestamp,
 )
 from app.historical_evaluation.errors import (
     DatasetHashStreamError,
@@ -37,24 +39,33 @@ from .acquisition_helpers import to_ms
 from .dataset_helpers import candle
 
 
-def write_series(root: Path, key, candles) -> None:
-    """Persist one COMPLETE series directly, without a provider."""
+def write_series(root: Path, key, candles, **state_overrides) -> None:
+    """Persist one COMPLETE series directly, without a provider.
+
+    D146: the checkpoint has to be a *plausible* completion — the cursor
+    sits exactly at the frozen window end, because acquisition genuinely
+    traversed the whole window, and the counts and last open time match
+    the bytes written. Only one candle was observed in that window, which
+    is a legitimate market gap, not an unfinished traversal.
+    """
     paths = series_paths(root, key)
     paths.directory.mkdir(parents=True, exist_ok=True)
     text = "".join(encode_candle(item) for item in candles)
     paths.final.write_text(text, encoding="utf-8")
-    write_series_state(
-        paths,
-        SeriesState(
-            symbol=key.symbol,
-            timeframe=key.timeframe,
-            status=COMPLETE,
-            next_request_start_ms=to_ms(FROZEN_WINDOW_START),
-            committed_byte_offset=len(text.encode("utf-8")),
-            committed_candle_count=len(candles),
-            last_open_time=None,
+    state = SeriesState(
+        symbol=key.symbol,
+        timeframe=key.timeframe,
+        status=COMPLETE,
+        next_request_start_ms=to_ms(FROZEN_WINDOW_END),
+        committed_byte_offset=len(text.encode("utf-8")),
+        committed_candle_count=len(candles),
+        last_open_time=(
+            canonical_timestamp(candles[-1].open_time) if candles else None
         ),
     )
+    if state_overrides:
+        state = replace(state, **state_overrides)
+    write_series_state(paths, state)
 
 
 def build_dataset(root: Path) -> None:
@@ -246,5 +257,94 @@ def test_verification_requires_every_series_to_be_complete(tmp_path):
     state_payload["status"] = "IN_PROGRESS"
     paths.state.write_text(json.dumps(state_payload))
 
-    with pytest.raises(PersistedDatasetError, match="not COMPLETE"):
+    with pytest.raises(PersistedDatasetError, match="expected a COMPLETE checkpoint"):
         verify_persisted_dataset(tmp_path)
+
+
+# --------------------------------------------------------------------------- #
+# D146 §13 (8-12) -- the verifier binds the checkpoint to the stream
+# --------------------------------------------------------------------------- #
+
+
+def corrupt_first_series_state(root: Path, **overrides) -> None:
+    """Rewrite the first canonical series' checkpoint, leaving its candle
+    file untouched."""
+    key = CANONICAL_SERIES_KEYS[0]
+    paths = series_paths(root, key)
+    payload = json.loads(paths.state.read_text())
+    payload.update(overrides)
+    paths.state.write_text(json.dumps(payload))
+
+
+def test_d146_08_a_checkpoint_count_that_disagrees_with_the_stream_is_rejected(tmp_path):
+    build_dataset(tmp_path)
+    corrupt_first_series_state(tmp_path, committed_candle_count=99)
+
+    with pytest.raises(PersistedDatasetError, match="but the checkpoint committed"):
+        verify_persisted_dataset(tmp_path)
+
+
+def test_d146_09_a_checkpoint_last_open_that_disagrees_is_rejected(tmp_path):
+    build_dataset(tmp_path)
+    corrupt_first_series_state(
+        tmp_path, last_open_time="2024-06-01T00:00:00.000000Z"
+    )
+
+    with pytest.raises(PersistedDatasetError, match="does not match"):
+        verify_persisted_dataset(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "value", ["2022-01-01T00:00:00Z", "not-a-timestamp", "2022-01-01 00:00:00.000000Z"]
+)
+def test_d146_10_a_malformed_last_open_time_is_rejected(tmp_path, value):
+    build_dataset(tmp_path)
+    corrupt_first_series_state(tmp_path, last_open_time=value)
+
+    with pytest.raises(PersistedDatasetError, match="canonical"):
+        verify_persisted_dataset(tmp_path)
+
+
+def test_d146_10b_a_premature_completion_cursor_is_rejected(tmp_path):
+    """The load-bearing case: a checkpoint that stopped early must not be
+    reinterpreted as a legitimate trailing market gap."""
+    build_dataset(tmp_path)
+    corrupt_first_series_state(
+        tmp_path, next_request_start_ms=to_ms(FROZEN_WINDOW_END) - 3_600_000
+    )
+
+    with pytest.raises(PersistedDatasetError, match="did not traverse the whole window"):
+        verify_persisted_dataset(tmp_path)
+
+
+def test_d146_11_the_28_series_fixture_uses_exact_frozen_end_cursors(tmp_path):
+    build_dataset(tmp_path)
+    for key in CANONICAL_SERIES_KEYS:
+        payload = json.loads(series_paths(tmp_path, key).state.read_text())
+        assert payload["next_request_start_ms"] == to_ms(FROZEN_WINDOW_END)
+        assert payload["committed_candle_count"] == 1
+        assert payload["last_open_time"] is not None
+
+
+def test_d146_12_one_candle_plus_a_full_traversal_is_a_legitimate_gap(tmp_path):
+    """A series whose traversal reached the window end but observed one
+    candle is valid, and its remainder is recorded as a real gap. This is
+    exactly what a premature completion must not be able to imitate."""
+    build_dataset(tmp_path)
+    manifest = verify_persisted_dataset(tmp_path)
+
+    key = CANONICAL_SERIES_KEYS[0]
+    summary = next(
+        s
+        for s in manifest.series_summaries
+        if (s.symbol, s.timeframe) == (key.symbol, key.timeframe)
+    )
+    assert summary.candle_count == 1
+    gaps = [
+        gap
+        for gap in manifest.gaps
+        if (gap.symbol, gap.timeframe) == (key.symbol, key.timeframe)
+    ]
+    # One huge trailing gap covering the rest of the frozen window.
+    assert len(gaps) == 1
+    assert gaps[0].missing_bar_count > 1_000_000
