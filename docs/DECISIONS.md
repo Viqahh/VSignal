@@ -9755,3 +9755,75 @@ the committed implementation head.
   accepted engine implies **no** predictive-accuracy, win-rate, or
   profitability claim.
 - **Date:** 2026-09-22
+
+## D128 (continued) — production NEWS provider verification
+
+- **`ALPHA_VANTAGE_API_KEY` is configured** on `vsignal-engine`
+  (Production, type `Secret`, value Hidden — never read, printed,
+  echoed, or passed on a command line by this task; no environment dump
+  was produced), and the engine was redeployed by the operator.
+- **One controlled manual NEWS verification against the deployed engine**
+  (`BTCUSDT`/`H1`/`DAY_TRADE`/`strategy_family=NEWS`) plus **one through
+  the public page**. `AUTO` was **not** run and the historical D125
+  smoke was **not** repeated.
+- **Result:** `strategy_analysis.status = AVAILABLE`,
+  `unavailable_reason = null`, decision `strategy_family = NEWS`,
+  `direction = NO_TRADE`, `quality_reasons = ["NO_FRESH_RELEVANT_NEWS"]`.
+  **The provider is configured and answered** — the state is the
+  accepted reason code `NO_FRESH_RELEVANT_NEWS`, **not**
+  `NEWS_PROVIDER_NOT_CONFIGURED`; by the accepted A9C contract the
+  engine cannot report an `AVAILABLE` NEWS analysis without a successful
+  provider fetch.
+- **NEWS remained scoreless** exactly as the accepted contract requires:
+  `strategy_score = null`, `max_abs_strategy_score = null`,
+  `signal_strength = null`, `confidence = null`.
+- **Evidence fields satisfy the accepted A9C contract:**
+  `news_evidence = null`, correct because no fresh relevant event was
+  selected, so no event identity/publication/reaction claim is asserted.
+  `routing_audit = null` and `versions.router_version = null` prove the
+  `AUTO` router did not participate. `risk_scenario.status = AVAILABLE`
+  on a real `BINANCE_SPOT_LAST_TRADE` reference entry, with
+  `risk.decision.direction = NO_TRADE` and
+  `risk_reasons = ["SIGNAL_NOT_DIRECTIONAL"]`.
+- **Provider sentiment was not used as the trade direction** — the
+  response contains no sentiment field at all, and the page states
+  direction is derived from the post-publication market reaction. The
+  raw provider payload was not retained; the response body was discarded
+  after sanitized fields were extracted.
+- **One presentation defect found and fixed** (commit
+  `53e6562284c1278ecef4be211b0123bd71f37ac0`). The demo page reported
+  `Status penyedia berita: UNAVAILABLE` for a healthy provider, because
+  it inferred availability from the presence of `news_evidence`; the v3
+  artifact exposes an explicit `news_status` only inside `routing_audit`
+  (AUTO only). Provider status is now derived from
+  `strategy_analysis.status`; `AUTO` still uses the authoritative
+  `routing_audit.news_status`. Alongside it, NEWS reason codes arriving
+  in `quality_reasons` rendered verbatim as `No Fresh Relevant News` and
+  now fall back to the NEWS copy map for safe Indonesian copy.
+  **Presentation only** — no engine call, contract, schema, BFF,
+  validation, routing, or version change, and no accepted A9 semantics
+  touched. Two regressions added. `pnpm lint` PASS, `typecheck` PASS,
+  `test:run` **315 passed**, `build` PASS, `test:e2e` **29 passed**.
+  Re-verified in production after redeploy: provider status renders
+  `AVAILABLE`, direction `NO_TRADE`, Signal Strength shown as "Tidak
+  berlaku — strategi NEWS tidak memakai skor.", no `AUTO` line, no raw
+  machine code.
+- **Deployment packaging:** a root `.vercelignore` was added because
+  `vsignal-web`'s Vercel Root Directory is `apps/web`, so a root-initiated
+  deploy uploads the repository. It excludes `/services`, `/docs`,
+  `/prompts`, `/reviews`, `/.github` — keeping the bundle under Vercel's
+  100 MB limit and guaranteeing the ~717 MB
+  `services/engine/research/` tree is **never** uploaded to any
+  deployment. Redundant `.vercel`/`.env*` lines appended to the root
+  `.gitignore` by `vercel link` were removed: the trailing `.env*` would
+  have overridden the deliberate `!.env.example` negation.
+- **Protected research unchanged:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Nothing under
+  `research/` was read, modified, or deployed.
+- **Status unchanged:** **A9 remains `DONE / ACCEPTED`** with its
+  accepted semantics unaltered. **A10 remains `UNLOCKED / NEXT` and was
+  NOT started.** A11-A14 remain `LOCKED / FUTURE`. A working NEWS
+  integration implies **no** predictive-accuracy, win-rate, or
+  profitability claim.
+- **Date:** 2026-09-22

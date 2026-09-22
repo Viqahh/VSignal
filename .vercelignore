@@ -1,0 +1,21 @@
+# Root-level deployment packaging exclusions (D128). Deployment-only:
+# nothing here changes application behaviour.
+#
+# The `vsignal-web` Vercel project has Root Directory `apps/web`, so a
+# deploy initiated from the monorepo root uploads the repository and
+# builds `apps/web` from it. `apps/web` is self-contained (its own
+# package.json / pnpm-workspace.yaml / pnpm-lock.yaml), so every sibling
+# directory is excluded.
+#
+# This ALSO guarantees that protected research artifacts are never
+# uploaded to any deployment: `services/engine/research/` alone is
+# ~717 MB and holds R2C / Phase 12B / 2025 / 2026 material that is
+# LOCKED / UNCONSUMED / UNTOUCHED and must never be deployed as
+# application runtime data. The engine deploys separately from
+# `services/engine` under its own `.vercelignore`.
+
+/services
+/docs
+/prompts
+/reviews
+/.github

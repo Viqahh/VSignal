@@ -147,7 +147,7 @@ No secret value appears in this document, in any tracked file, in
 
 | Variable | Required for the demo | Notes |
 | --- | --- | --- |
-| `ALPHA_VANTAGE_API_KEY` | yes (for `NEWS`/`AUTO`) | Server-side only. Must be entered by the operator directly in the Vercel project's environment settings. Never printed, echoed, committed, written into docs, put in a command-line argument, exposed to the web project, or prefixed `NEXT_PUBLIC_`. If it is absent, the engine degrades gracefully: `NEWS`/`AUTO` report `NEWS_PROVIDER_NOT_CONFIGURED` rather than failing with an HTTP error. |
+| `ALPHA_VANTAGE_API_KEY` | yes (for `NEWS`/`AUTO`) | **Configured** (Production, `Secret`, value Hidden). Entered by the operator directly in the Vercel dashboard. Never printed, echoed, committed, written into docs, put in a command-line argument, exposed to the web project, or prefixed `NEXT_PUBLIC_`. If it is absent, the engine degrades gracefully: `NEWS`/`AUTO` report `NEWS_PROVIDER_NOT_CONFIGURED` rather than failing with an HTTP error. |
 | `GEMINI_API_KEY` | no | Only needed if the legacy Explanation / Chart Review pages must stay functional. **Not** required by `/signal-ai`. |
 
 `DATABASE_URL` and `VSIGNAL_HISTORY_SIGNING_KEY` were deliberately
@@ -252,31 +252,72 @@ No protected research artifact was read, modified, or deployed.
 bundle by `.vercelignore`, and no production code path under `app/`
 imports it.
 
-## 9. Outstanding operator action — `ALPHA_VANTAGE_API_KEY`
+## 9. NEWS provider production verification — PERFORMED
 
-`ALPHA_VANTAGE_API_KEY` is **not configured** on the `vsignal-engine`
-Vercel project (`vercel env ls production` -> no environment variables).
+`ALPHA_VANTAGE_API_KEY` is **configured** on the `vsignal-engine`
+Vercel project (Production, type `Secret`, value Hidden — never read,
+printed, or passed on a command line), and the engine was redeployed.
 
-This does **not** affect the deployed demo's `TREND_FOLLOWING`,
-`MEAN_REVERSION`, `BREAKOUT`, or `SYSTEMATIC_QUANT` paths, which are
-fully working in production. It affects only `NEWS` and `AUTO`, which
-will degrade honestly and gracefully — `NEWS_PROVIDER_NOT_CONFIGURED`,
-surfaced as an explicit unavailable state — rather than failing.
+### Controlled manual NEWS verification
 
-To enable NEWS-capable verification, add it manually in the dashboard:
+One NEWS request was issued against the deployed engine
+(`BTCUSDT` / `H1` / `DAY_TRADE` / `strategy_family=NEWS`), and one
+through the public page. `AUTO` was not run, and the historical D125
+smoke was not repeated.
 
-> **Vercel → `viqahh's projects` → `vsignal-engine` → Settings →
-> Environment Variables → Add New**
-> Key: `ALPHA_VANTAGE_API_KEY`
-> Value: *(paste the key — do not share it in chat)*
-> Environments: **Production** (server-side only; never prefix
-> `NEXT_PUBLIC_`, never add it to `vsignal-web`)
-> then **Save** and **redeploy** `vsignal-engine`.
+| Check | Result |
+| --- | --- |
+| `strategy_analysis.status` | `AVAILABLE` (`unavailable_reason = null`) |
+| Provider configured? | **Yes** — the state is `NO_FRESH_RELEVANT_NEWS`, a legitimate accepted NEWS reason code, **not** `NEWS_PROVIDER_NOT_CONFIGURED`. The engine cannot report an `AVAILABLE` NEWS analysis without a successful provider fetch, so this proves the key is live and the provider answered. |
+| NEWS scoreless | `strategy_score = null`, `max_abs_strategy_score = null`, `signal_strength = null`, `confidence = null` |
+| Decision | `strategy_family = NEWS`, `direction = NO_TRADE`, `quality_reasons = ["NO_FRESH_RELEVANT_NEWS"]` |
+| Evidence fields | `news_evidence = null` — correct: no fresh relevant event was selected, so no event/evidence is asserted |
+| AUTO not used | `routing_audit = null` and `versions.router_version = null` |
+| Risk scenario | `AVAILABLE` with a real `BINANCE_SPOT_LAST_TRADE` reference entry; `risk.decision.direction = NO_TRADE`, `risk_reasons = ["SIGNAL_NOT_DIRECTIONAL"]` |
+| Provider sentiment used as direction? | **No** — the response contains no sentiment field at all, and the page states direction comes from the post-publication market reaction |
+| Versions | `news-event-response-v0.1` / `decision-support-analysis-v0.3` / `risk-v0.3`, unchanged |
 
-Direct link: <https://vercel.com/viqahhs-projects/vsignal-engine/settings/environment-variables>
+The raw provider payload was never exposed (the v3 artifact is the
+engine's own sanitized product surface) and the response body was
+discarded after the sanitized fields above were extracted.
 
-The key was deliberately never read, printed, or passed on a command
-line by this task.
+### Defect found and fixed during this verification
+
+The verification surfaced a **presentation** defect in the demo page
+(not in the engine): the NEWS panel reported
+`Status penyedia berita: UNAVAILABLE` while the provider was in fact
+configured and healthy.
+
+Cause: the v3 artifact carries an explicit `news_status` only inside
+`routing_audit`, which exists for `AUTO` requests alone. For a manual
+`NEWS` request the page inferred provider availability from the presence
+of `news_evidence` — but a healthy provider legitimately returns no
+evidence (`NO_FRESH_RELEVANT_NEWS`). Provider status is now derived from
+`strategy_analysis.status`, which by the accepted A9C contract cannot be
+`AVAILABLE` without a successful provider fetch; `AUTO` still uses the
+authoritative `routing_audit.news_status`. A second, minor issue was
+fixed alongside it: NEWS reason codes arrive in `quality_reasons` and
+rendered verbatim as `No Fresh Relevant News`, so they now fall back to
+the NEWS copy map and display safe Indonesian copy.
+
+Presentation only — no engine call, contract, schema, BFF, validation,
+routing, or version change, and no accepted A9 semantics touched. Two
+regressions were added (a configured provider with no fresh event must
+render `AVAILABLE`; a genuinely unconfigured provider must still render
+`UNAVAILABLE`). Re-verified in production after redeploy: provider
+status renders `AVAILABLE`, direction `NO_TRADE`, Signal Strength shown
+as *"Tidak berlaku — strategi NEWS tidak memakai skor."*, no `AUTO`
+line, and no raw machine code on the page.
+
+### Root deployment packaging note
+
+`vsignal-web`'s Vercel Root Directory is `apps/web`, so a deploy
+initiated from the monorepo root uploads the repository and builds
+`apps/web` from it. A root `.vercelignore` therefore excludes
+`/services`, `/docs`, `/prompts`, `/reviews`, and `/.github`. Besides
+keeping the bundle under Vercel's 100 MB limit, this guarantees the
+~717 MB `services/engine/research/` tree — protected R2C / Phase 12B /
+2025 / 2026 material — is never uploaded to any deployment.
 
 ## 10. Rollback
 

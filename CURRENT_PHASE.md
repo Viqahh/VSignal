@@ -102,9 +102,11 @@ new version identity, A9 accepted semantics unchanged, and **A10 not
 started**. It is **deployed**: the supervisor demo is live at
 `https://vsignal-web.vercel.app/signal-ai` over the deployed engine
 `https://vsignal-engine.vercel.app`, with `/health` and the single
-non-NEWS `TREND_FOLLOWING` production smoke both passing and Alpha
-Vantage live calls = 0; `ALPHA_VANTAGE_API_KEY` is not yet configured,
-so `NEWS`/`AUTO` degrade honestly until it is added. See
+non-NEWS `TREND_FOLLOWING` production smoke both passing.
+`ALPHA_VANTAGE_API_KEY` is now configured and one controlled manual
+`NEWS` production verification confirmed the provider is live
+(`strategy_analysis.status = AVAILABLE`, `NO_FRESH_RELEVANT_NEWS`, NEWS
+correctly scoreless, `AUTO` not used). See
 `docs/SUPERVISOR_SIGNAL_AI_DEMO_DEPLOYMENT.md`. See
 D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122/D123/D124/D125/D126/D127,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
