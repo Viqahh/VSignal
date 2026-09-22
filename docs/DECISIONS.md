@@ -11891,3 +11891,108 @@ the committed implementation head.
   `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
   `A10B2B = ACTIVE / IMPLEMENTATION`; `A10 = ACTIVE / NOT COMPLETE`.
 - **Prompt:** `prompts/OPTION_A_D146_A10B2B1_EXTERNAL_REVIEW_HARDENING_PROMPT.md`
+
+## D147 — A10B2B1 final acceptance closeout (historical acquisition + persistence)
+
+- **Decision:** **accept A10B2B1 — `DONE / ACCEPTED`.** The **D145**
+  implementation and **D146** external-review hardening are accepted as
+  one reviewed lineage. **Final external review: PASS, P0 = 0 / P1 = 0 /
+  P2 = 0.** **Acceptance closeout only — zero runtime change**: D147
+  touches documentation, status surfaces, the review checklist and the
+  verbatim prompt, and nothing else. See
+  `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md` and
+  `reviews/OPTION_A_A10B2B1_REVIEW_CHECKLIST.md`.
+- **Starting state / acceptance gate:** clean working tree, HEAD exactly
+  `36189f5192d1af755dad19173774e71910c9d433`; CI run `35734836978`
+  verified `completed`/`success` on both `engine` and `web` for exactly
+  that SHA, overall success.
+- **Lineage, preserved not erased:** D145 built the offline acquisition
+  and persistence foundation; its external review returned
+  **P0=0/P1=2/P2=0**. **P1-1** — a `COMPLETE` checkpoint was not bound to
+  actual end-of-window traversal or to the durable stream's metadata, so
+  because historical gaps are legitimate, a prematurely completed series
+  could pass as a valid trailing market gap. **P1-2** — retained provider
+  candles were parsed and filtered but the accepted per-candle validator
+  never ran before a durable page commit. **D146** closed both, and its
+  independent source review returned **P0=0/P1=0/P2=0**. Both findings and
+  their closures remain recorded.
+- **Evidence, stated precisely:** every test across D145 and D146 ran
+  **offline** against a deterministic fake provider with an injected clock
+  and sleeper. **No live Binance dataset verification occurred and none is
+  claimed.** Eight deliberate breakages (four per slice) were introduced
+  and reverted to prove the highest-risk regressions genuinely bite.
+- **Accepted completion trust boundary:** a `COMPLETE` production series
+  requires `status == COMPLETE`, `next_request_start_ms` **exactly** equal
+  to the window end, `candles.ndjson` present, no
+  `candles.ndjson.partial`, a file size equal to `committed_byte_offset`,
+  a canonical `last_open_time` when non-empty and `null` when empty; and
+  after pass 1, `scan.summary.candle_count == committed_candle_count` with
+  the checkpoint's `last_open_time` equal to the stream-derived value. All
+  28 series must satisfy this before pass 2 constructs the hasher. It is
+  **operational completion evidence** and does not replace A10B2A pass-1 /
+  pass-2 dataset validation.
+- **Accepted crash/resume rules:** the checkpoint never leads durable
+  candle bytes; bytes after `committed_byte_offset` are an uncommitted
+  crash tail and are truncated before resume; bytes missing below it are
+  corruption; a completed series is reused only after completion-state
+  validation; a broken `COMPLETE` series is never silently refetched or
+  repaired; the narrow completion-crash recovery requires `IN_PROGRESS`,
+  an exact end cursor, the final file present, no partial file, and a size
+  equal to the committed offset; a cursor past the window end is
+  corruption, not something to normalize.
+- **Accepted pre-commit validation:** every retained candle passes the
+  accepted, unmodified `app.market_data.validation.validate_candle` before
+  any durable append or checkpoint advance. A validation failure is not a
+  transient provider fault, is not retried, and moves none of
+  `committed_byte_offset`, `committed_candle_count` or
+  `next_request_start_ms`. `validate_sequence` is deliberately **not** used
+  at page commit — gap and segment semantics remain exclusively owned by
+  the accepted A10B2A scanner and topology logic.
+- **Accepted acquisition contract:** `historical-dataset-v0.1` over
+  `2022-01-01T00:00:00Z`..`2025-01-01T00:00:00Z` across the 28 canonical
+  series from `BINANCE_SPOT_PUBLIC_KLINES` with candle identity
+  `BINANCE`/`CRYPTO`; canonical series order; deterministic bounded
+  half-open requests of at most `MAX_PAGE_SIZE` expected intervals; a
+  non-empty response advancing from the last provider open plus one
+  interval and an empty one to `request_end`; no candle fabrication and no
+  gap repair; bounded transient retry only; sequential; restartable at
+  durable page commits; bounded memory.
+- **Accepted persistence contract:** `snapshot.json`,
+  `series/<symbol>/<timeframe>/{candles.ndjson.partial, candles.ndjson,
+  state.json}` and `manifest.json`, with NDJSON preserving every field
+  needed to reconstruct the accepted candle. **Persistence bytes are
+  operational storage only and are not dataset identity.** The
+  authoritative production identity remains the A10B2A canonical SHA-256,
+  produced only by persisted candle streams → pass-1 scan → sealed pass-2
+  hasher → `finalize()` → `finalize_manifest()`.
+- **Accepted sidecar rule:** `manifest.json` stays audit/readability
+  metadata. It neither contains nor reconstructs the private pass-two
+  seal, and can never create trusted `HistoricalDatasetManifest` evidence;
+  future verification re-reads the candle files through both passes, and
+  an existing sidecar must agree with freshly verified evidence or fail.
+- **Zero runtime change, proven:** `git diff 36189f5` over
+  `services/engine/app`, `services/engine/tests`,
+  `services/engine/research` and `apps/web` is **empty**;
+  `git diff --check` clean. The accepted D145/D146 runtime stands exactly
+  as reviewed, so the local suite was not re-run — D146's exact-SHA CI is
+  the acceptance gate.
+- **Network:** Binance = 0, Alpha Vantage = 0, Gemini = 0, Vercel = 0.
+- **Claim boundaries:** acceptance covers the acquisition/persistence
+  infrastructure **only**. **No real production historical dataset has
+  been downloaded, no real production dataset hash exists, replay has not
+  run, no historical performance result, win rate, Signal Coverage,
+  profitability claim, forward-observed evidence or global "VSignal
+  accuracy" number exists.** Synthetic unit-test hashes are test
+  artifacts, never production evidence.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. A10B2B2 may acquire fresh Binance
+  Spot public history only; this acceptance authorizes consuming no
+  protected artifact.
+- **Status after D147:** `A10B2B1 = DONE / ACCEPTED`;
+  **`A10B2B2 = UNLOCKED / NEXT`, not started** — controlled real dataset
+  materialization using the accepted infrastructure; `A10B2B = ACTIVE /
+  IMPLEMENTATION`; `A10A`, `A10B1`, `A10B2A` remain `DONE / ACCEPTED`;
+  `A10 = ACTIVE / NOT COMPLETE`.
+- **Prompt:** `prompts/OPTION_A_D147_A10B2B1_ACCEPTANCE_CLOSEOUT_PROMPT.md`

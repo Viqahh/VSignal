@@ -1,10 +1,20 @@
-# A10B2B1 — Historical Acquisition + Persistence Foundation (D145, hardened D146)
+# A10B2B1 — Historical Acquisition + Persistence Foundation (D145 → D146, accepted D147)
 
-**Status: `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`.**
+**Status: `DONE / ACCEPTED` (D147).**
 
-D146 closed the two P1 findings from the external review of D145 — see
-§10. The accepted acquisition and persistence architecture was not
-redesigned.
+The lineage — **D145** implementation, **D146** external-review hardening
+(which closed the two P1 findings; see §10) — is accepted as one reviewed
+unit. **Final external review: PASS, P0 = 0 · P1 = 0 · P2 = 0.** Accepted
+head `36189f5192d1af755dad19173774e71910c9d433` with CI run `35734836978`
+green on `engine` and `web`.
+
+**Acceptance covers this infrastructure only.** It is not acceptance of a
+real historical dataset, because none exists — and no live Binance
+dataset verification occurred. The frozen accepted contracts and the
+exact evidence behind the verdict are recorded in
+`reviews/OPTION_A_A10B2B1_REVIEW_CHECKLIST.md`. **A10B2B2 (controlled
+real dataset materialization) is now `UNLOCKED / NEXT` and has not
+started.**
 
 **No real historical dataset was downloaded. No real production dataset
 hash exists.** Every test in this slice is offline against a deterministic
