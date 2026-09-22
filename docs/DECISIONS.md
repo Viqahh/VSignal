@@ -9988,3 +9988,181 @@ the committed implementation head.
   signal-strength bins are in scope for v0.2; and confirmation of the
   NEWS `UNSUPPORTED` disposition.
 - **Date:** 2026-09-22
+
+## D130 — A10A external-review hardening (Historical Signal Evaluation v2 design)
+
+- **Decision:** close the external design-review findings against the
+  D129 A10A design freeze. **Documentation/design hardening only** — no
+  A10 runtime, no dataset download, no historical evaluation, no provider
+  call. **A10A is NOT accepted by this task**; it moves to
+  `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`, submitted for final design
+  acceptance.
+- **Starting state:** clean working tree, HEAD exactly
+  `3240e4b3c3d8141ef5283cf9ebc58566a73aed72` before any edit; CI run
+  `35692341375` verified `completed`/`success` on both `engine` and `web`
+  for that exact SHA.
+- **Review verdict acted on:** D129 mechanical scope PASS (one docs
+  commit, no runtime/test/migration/research change). External design
+  review **P0 = 0 / P1 = 4 / P2 = 3** — all seven closed below.
+- **P1-1 closed — causal decision snapshot vs `NEXT_BAR_OPEN`.** D129's
+  single "analysis snapshot" both claimed prefix invariance and carried
+  risk geometry requiring `k+1.open`, which is not mechanically coherent.
+  Design §4 now freezes **two stages**: `HistoricalDecisionSnapshot`
+  (Stage A, produced at `C_k`, may use only candles `<= k`, the
+  `FeatureRow` at `k`, the strategy/`AUTO` decision, requested/selected
+  family, routing audit, candle identity and versions — and must not
+  consume `k+1.open/high/low/close/volume` or any later candle), and
+  `HistoricalOutcomeSetup` (Stage B, created only afterwards, receiving
+  the immutable snapshot **plus the `NEXT_BAR_OPEN` reference entry
+  alone**, where `risk-v0.3` is evaluated). Prefix invariance applies to
+  Stage A only. Frozen invariants/tests: mutating `k+1` H/L/C/V or any
+  later candle alters neither the snapshot nor the risk geometry;
+  changing only `k+1.open` may alter reference entry/risk geometry but
+  **never** the already-produced strategy decision or `AUTO` selection.
+  Terminology aligned across §8 and §14.
+- **P1-2 closed — outcome eligibility / target-state reconciliation.**
+  D129 was self-contradictory (missing `k+1` was both "not outcome
+  eligible" and "every target `INSUFFICIENT_DATA`", while target states
+  were required to sum to `outcome_eligible`). §10.3 now freezes stable
+  eligibility reasons — `REFERENCE_ENTRY_UNAVAILABLE`,
+  `RISK_SCENARIO_UNAVAILABLE`, `HISTORICAL_NEWS_UNSUPPORTED`. An
+  outcome-ineligible observation remains in the population and in
+  coverage, enters `outcome_ineligible`, and has **absent** TP1/TP2/TP3
+  states contributing **no** target-state counts and **no**
+  `TP-vs-SL`/target-state denominator. Target-level `INSUFFICIENT_DATA`
+  is reserved for observations that are otherwise eligible (decision,
+  reference entry and risk geometry all exist) but whose future
+  authoritative evidence is incomplete. §10.5 freezes two
+  mutually-possible reconciliation equations for the candidate
+  opportunity population and, independently per target level, the target
+  outcome population.
+- **P1-3 closed — date/time window breakdown.** §15 adds date/time window
+  as a required breakdown/filter dimension, and §14.1 freezes a
+  deterministic `HistoricalObservation` record retaining
+  `analysis_candle_open_time`, `analysis_reference_time`, `entry_time`
+  and `expires_at` in UTC. Aggregate reports derive **from that
+  observation stream**, so arbitrary UTC sub-windows can be aggregated
+  later without rerunning the evaluation and without changing any
+  strategy decision; the Cartesian set of possible windows is never
+  pre-materialized. Optional fixed calendar-year breakdowns
+  (2022/2023/2024) are a convenience, explicitly not a substitute for
+  per-observation timestamps. No A12 UI was built.
+- **P1-4 closed — partial-horizon outcome observation.** The D129 claim
+  that `SCALPING` + `H4`/`D1` is *structurally* unresolvable is
+  **removed**: it described an artifact of Phase 7's base-candle
+  `close_time <= expires_at` scan, not an absence of authoritative
+  evidence. §5.3 freezes the v0.2 rule — when expiry precedes the first
+  complete base candle, resolve deterministically from authoritative
+  **lower-timeframe** candles over `[entry_time, expires_at]`, as
+  **outcome evidence only**, never recomputing features, strategy, `AUTO`
+  routing or risk geometry on the finer series. Full coverage resolves
+  the barriers; incomplete coverage is `INSUFFICIENT_DATA`, never a
+  guess. `structurally_unresolvable` is reserved for the case where no
+  accepted granularity can represent the horizon — with `M1` available
+  and `SCALPING` (10 800 s) the shortest accepted horizon, that category
+  is expected to be **zero** in v0.2. Counts, tests and report language
+  updated accordingly.
+- **P2-1 closed — finest-first lower-timeframe preference.** Verified
+  against the source: `_resolve_ambiguous()` returns on the **first
+  fully-covering candidate**, including when that candidate is itself
+  ambiguous (yielding `AMBIGUOUS_SL_FIRST`), and does **not** descend
+  further — so D129's coarse-first order would have locked in the
+  coarsest usable granularity and forfeited resolution. §9.4 freezes the
+  finest-first map (`D1 -> (M1, M5, M15, M30, H1, H4)` through
+  `M1 -> ()`), used for outcome evidence only, with a candidate usable
+  only when temporal coverage and the accepted OHLC-consistency checks
+  pass and fall-through to the next candidate otherwise. Phase 7's frozen
+  map is untouched.
+- **P2-2 closed — manual NEWS population semantics.** §17.2 freezes exact
+  behaviour: manual `NEWS` still creates candidate historical
+  opportunities, with `requested_strategy_family = NEWS`,
+  `selected_strategy_family = NEWS` (required by the accepted
+  manual-request identity contract), `analysis status = UNAVAILABLE`,
+  stable reason `HISTORICAL_NEWS_UNSUPPORTED`, no directional decision,
+  no risk scenario, `outcome_eligible = false`, no target outcomes and no
+  `TP-vs-SL` contribution — while remaining visible in
+  `total_candidate_opportunities`, `analysis_unavailable` and
+  `outcome_ineligible` so coverage stays honest. `AUTO` uses the accepted
+  provider-neutral `NewsRoutingContext` (`status = UNAVAILABLE`,
+  `eligible_for_auto = false`,
+  `degradation_reason = HISTORICAL_NEWS_UNSUPPORTED`) and stays labeled
+  `AUTO_NEWS_UNAVAILABLE`. **The accepted AUTO router is not modified.**
+- **P2-3 closed — deterministic report vs `generated_at`.** §14.2/§14.3
+  split `HistoricalEvaluationReportCore` (deterministic canonical
+  content) from an optional `HistoricalEvaluationEnvelope` carrying
+  non-authoritative operational metadata. `evaluation_identity` and every
+  dataset/report hash are computed over **CORE only**; the
+  byte-identical reproducibility assertion applies to CORE only;
+  `generated_at` may never influence identity, any metric, or any hash,
+  and may be omitted entirely.
+- **D129 open questions frozen as decisions (§21):** **(A)** one uniform
+  dataset window for all seven timeframes, `2022-01-01T00:00:00Z`
+  inclusive to `2025-01-01T00:00:00Z` exclusive — `M1` is **not**
+  shortened separately, since a single evidence window avoids
+  result-dependent narrowing and incomparable per-timeframe populations;
+  `M1` volume is handled by streaming/chunking/bounded-memory
+  aggregation, an engineering optimization with identical semantics.
+  **(B)** the first-class `AMBIGUOUS` divergence is **accepted**;
+  `backtest-v0.1` unchanged. **(C)** finest-first lower-timeframe map.
+  **(D)** partial-horizon rule replaces the structurally-unresolvable
+  classification. **(E)** signal-strength bins are **out of scope** for
+  `historical-evaluation-v0.2` and the D129 proposal is removed; a later
+  separately-reviewed version may add predeclared bins before seeing that
+  version's results. **(F)** historical NEWS `UNSUPPORTED` is an accepted
+  design decision.
+- **Gap / segment semantics clarified (§6.3).** The accepted
+  `app.market_data` sequence validation requires exact interval spacing,
+  which a recorded gap would violate. The dataset builder must therefore
+  discover and record every discontinuity, **partition each
+  `(symbol, timeframe)` series into contiguous validated segments**, run
+  accepted candle validation **within each segment**, never concatenate
+  across a gap for feature warm-up, never let an opportunity's warm-up
+  span a gap, and never treat a later candle as the missing next bar. An
+  opportunity whose reference entry falls in a gap is outcome-ineligible;
+  for outcome evaluation, if a missing interval could contain unobserved
+  barrier evidence before resolution the target state is
+  `INSUFFICIENT_DATA`. What happened inside a gap is never fabricated and
+  a gap is never silently read as "no touch".
+- **New integration finding F-1 (open, requires reviewer decision).**
+  Discovered while hardening: `services/engine/app/backtest/barriers.py`
+  resolves `base_seconds = TIMEFRAME_SECONDS[base_timeframe]` from the
+  frozen **v1 three-timeframe** map (`M15`/`H1`/`H4`), so
+  `resolve_target()` raises `KeyError` for `M1`/`M5`/`M30`/`D1` — as base
+  or as lower candidate — the moment ambiguity escalation triggers.
+  "Reuse `resolve_target()` unchanged across all seven timeframes" is
+  therefore **not achievable as-is**. The design records three options
+  and **recommends injecting an optional `timeframe_seconds` mapping
+  defaulting to the current v1 map** (backwards compatible, every
+  existing caller byte-identical), while noting this touches an accepted
+  frozen module and so needs explicit external review plus a Phase 7
+  regression proof before A10B. **No code was changed in D130.** See
+  design §9.6 and §21.7.
+- **Test matrix updated** (design only, none implemented): DecisionSnapshot
+  prefix invariance independent of `k+1`; risk geometry depends only on
+  snapshot + `k+1.open`; `k+1` H/L/C/V mutation inert; outcome-ineligible
+  observations carry no target outcomes; target-state reconciliation
+  excludes ineligibles; arbitrary time-window aggregation from retained
+  UTC analysis times; `H4`/`D1` `SCALPING` partial-horizon resolution;
+  incomplete partial-horizon coverage => `INSUFFICIENT_DATA`;
+  finest-first preference honoured; manual NEWS opportunity semantics;
+  `AUTO_NEWS_UNAVAILABLE` semantics; deterministic `ReportCore` despite
+  envelope `generated_at`; contiguous-segment/gap handling; full uniform
+  2022-2024 window identity.
+- **Validation:** `git diff --check` clean; the diff contains
+  documentation, status, prompt and review files only. **Zero changes**
+  under `services/engine/app/`, `services/engine/tests/`,
+  `services/engine/alembic/`, `services/engine/research/`, and
+  `apps/web/`. No migration, API, UI, dataset, or historical result. The
+  runtime suite was not rerun because runtime did not change.
+- **Protected research untouched:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No file under
+  `services/engine/research/` was read.
+- **Network:** Alpha Vantage = 0, Binance live = 0, Gemini = 0,
+  Vercel = 0. No secret inspected.
+- **Status:** **A9 = `DONE / ACCEPTED`** (unchanged). **A10 = `ACTIVE /
+  DESIGN`; A10A = `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`** — not
+  accepted by this task. **A10 runtime = NOT STARTED.** **A11-A14 =
+  `LOCKED / FUTURE`.** The D128 production supervisor demo remains
+  deployed and operationally accepted.
+- **Date:** 2026-09-22

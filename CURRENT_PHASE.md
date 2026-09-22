@@ -92,8 +92,9 @@ lineage (final external review PASS, P0=0/P1=0/P2=0; accepted A9C head
 determinism, and contract correctness only, **not** autonomous-trading
 validation, **not** profitability, **not** a global "VSignal accuracy"
 claim. **A10 (Historical Signal Evaluation v2) is ACTIVE / DESIGN** —
-its design slice **A10A was submitted D129 and is NOT accepted**, and
-**A10 runtime is NOT STARTED**. D129 froze the historical-evaluation
+its design slice **A10A was submitted D129 and external-review hardened
+D130 — `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`, still NOT
+accepted** — and **A10 runtime is NOT STARTED**. D129 froze the historical-evaluation
 protocol before any historical result exists: the
 `historical-evaluation-v0.2`/`historical-dataset-v0.1`/
 `historical-outcome-policy-v0.2` identities, the causal no-lookahead
@@ -102,7 +103,17 @@ replay timeline, the opportunity population/identity, the frozen
 `NEXT_BAR_OPEN` and `resolve_target()` with two documented divergences,
 the exact `TP-vs-SL` denominator and sample-size semantics, the required
 breakdowns, AUTO replay semantics, and a **NEWS `UNSUPPORTED`**
-disposition — documentation only, zero runtime/dataset/provider change.
+disposition. **D130** closed the external-review findings
+(P0=0/P1=4/P2=3): a two-stage causal model separating the decision
+snapshot from `NEXT_BAR_OPEN`/`risk-v0.3`, corrected
+outcome-eligibility/reconciliation equations, a date/time-window
+breakdown over a retained observation stream, a lower-timeframe
+partial-horizon rule replacing the incorrect "structurally unresolvable"
+claim for `SCALPING` on `H4`/`D1`, a finest-first lower-timeframe map,
+frozen manual-NEWS population semantics, and a deterministic
+`ReportCore` split from a non-authoritative envelope — with one new
+integration finding (F-1) left open for reviewer decision.
+Documentation only, zero runtime/dataset/provider change.
 Unlocking A10 does not authorize opening any protected research
 artifact. See `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` and
 `reviews/OPTION_A_A10A_DESIGN_REVIEW_CHECKLIST.md`. **A11–A14 remain LOCKED /

@@ -1,12 +1,29 @@
-# A10A — Historical Signal Evaluation v2: Design & Protocol Freeze (D129)
+# A10A — Historical Signal Evaluation v2: Design & Protocol Freeze
 
-**Status: DESIGN / SPECIFICATION ONLY — submitted for external review,
-not accepted.** No A10 runtime exists. No historical evaluation was run.
-No dataset was downloaded. No historical performance number was
-produced. Zero provider calls. Zero runtime changes.
+**D129 design freeze, hardened by external review in D130.**
 
-`A10 = ACTIVE / DESIGN` · `A10 runtime = NOT STARTED` ·
+**Status: DESIGN / SPECIFICATION ONLY — `EXTERNAL_REVIEW_HARDENED /
+REVIEW_PENDING`, submitted for final design acceptance and NOT yet
+accepted.** No A10 runtime exists. No historical evaluation was run. No
+dataset was downloaded. No historical performance number was produced.
+Zero provider calls. Zero runtime changes.
+
+`A10 = ACTIVE / DESIGN` · `A10A = EXTERNAL_REVIEW_HARDENED /
+REVIEW_PENDING` · `A10 runtime = NOT STARTED` ·
 `A9 = DONE / ACCEPTED` (unchanged) · `A11-A14 = LOCKED / FUTURE`
+
+**D130 external review:** P0 = 0, P1 = 4, P2 = 3 — all seven closed here.
+P1-1 split the causal model into two stages (§4); P1-2 fixed the
+outcome-eligibility/reconciliation contradiction (§10.3-§10.5); P1-3
+added the date/time-window breakdown and the observation stream
+(§14.1, §15); P1-4 replaced the incorrect "structurally unresolvable"
+classification with the partial-horizon rule (§5.3). P2-1 froze a
+finest-first lower-timeframe map (§9.4); P2-2 froze manual NEWS
+population semantics (§17.2); P2-3 separated the deterministic
+`ReportCore` from the non-authoritative envelope (§14.3). D129's open
+questions are now frozen decisions (§21). One **new** integration
+finding, F-1, was discovered during hardening and remains open for
+reviewer decision (§9.6, §21.7).
 
 ## 1. Purpose and scope
 
@@ -41,7 +58,7 @@ A10 is a **product** historical-evaluation protocol. Unlocking it is
 implementation must never consume a protected research dataset, read a
 protected result, or copy a research-generated performance number into a
 product metric. No file under `services/engine/research/` was read while
-producing this design, and A10's runtime must not import from it — §12.13
+producing this design, and A10's runtime must not import from it — §20 test 27
 freezes a mechanical guard for this.
 
 ## 3. Version identities to freeze
@@ -62,40 +79,91 @@ in D129.
 `backtest-v0.1` and its `win_rate` field keep their existing meaning
 untouched. A10 never reinterprets them.
 
-## 4. Causal replay rule (no lookahead)
+## 4. Causal replay rule — the two-stage model (hardened D130)
 
-For every evaluation opportunity, the simulated analysis may use **only**
-information available at its historical reference time. The following
-timeline is frozen.
+D129 described a single "analysis snapshot" produced at `C_k` that also
+carried risk geometry. That is **not mechanically coherent**: `risk-v0.3`
+geometry is anchored to a reference entry, and the historical reference
+entry is `k+1.open` (§8) — a future bar relative to `C_k`. A single-stage
+snapshot would therefore either contain future information or make prefix
+invariance untestable.
 
-Let `T_k` be the **open time** of the analysis candle and `C_k` its
-**close time**, for a timeframe of `interval` seconds.
+**D130 freezes two distinct causal stages.** Terminology is used
+consistently throughout this document.
 
-| Concept | Historical definition |
+Let `T_k` be the **open time** of analysis candle `k` and `C_k` its
+**close time**.
+
+### Stage A — `HistoricalDecisionSnapshot` (produced at `C_k`)
+
+The immutable decision artifact. It **may use only**:
+
+- candles at indices `<= k`;
+- the `FeatureRow` at `k`;
+- the manual strategy evaluation, or `AUTO` routing;
+- the resulting strategy decision;
+- `requested_strategy_family` and `selected_strategy_family`;
+- the routing audit when `AUTO`;
+- analysis candle identity;
+- version provenance.
+
+It **must not** consume `k+1.open`, `k+1.high`, `k+1.low`, `k+1.close`,
+`k+1.volume`, or any later candle — directly or transitively.
+
+| Concept | Definition |
 | --- | --- |
-| **Analysis candle** | Candle `k`, which must already be closed. The last candle usable at decision time. |
-| **Feature history cutoff** | Candles `[k - W + 1 .. k]` inclusive, where `W = required_closed_history_bars(timeframe)` (accepted `max(140, bars_per_24h+1)`). No candle with index `> k` may be read. |
-| **Analysis / reference time** | `reference_time = C_k` — the close time of the analysis candle. This is the single injected clock for the whole opportunity, mirroring the accepted A9C single-request-clock discipline. |
-| **Strategy evaluation time** | `C_k`. Family selection (`AUTO`) and the family evaluator both run at `C_k` on features derived from `[.. k]` only. |
-| **Risk creation time** | `C_k`. Geometry is computed from the analysis candle and the reference entry (§8). |
-| **Outcome observation start** | Candle `k + 1` (the entry candle). The first bar that may contribute outcome evidence. |
+| **Analysis candle** | Candle `k`, already closed. |
+| **Feature history cutoff** | `[k - W + 1 .. k]` inclusive, `W = required_closed_history_bars(timeframe)` (accepted `max(140, bars_per_24h+1)`). No index `> k` is read. |
+| **Analysis / reference time** | `reference_time = C_k`, the single injected clock for Stage A, mirroring the accepted A9C single-request-clock discipline. |
+| **Strategy evaluation time** | `C_k`. |
+
+**Prefix invariance applies to Stage A, and only to Stage A.** A dataset
+truncated immediately after candle `k` must produce a byte-identical
+`HistoricalDecisionSnapshot` to the full dataset.
+
+### Stage B — `HistoricalOutcomeSetup` (produced only after Stage A)
+
+Created **after** an immutable `HistoricalDecisionSnapshot` exists. It
+receives exactly two inputs:
+
+1. the immutable `HistoricalDecisionSnapshot`;
+2. the authoritative historical `NEXT_BAR_OPEN` reference entry — that
+   is, `k+1.open` **and nothing else from candle `k+1` or later**.
+
+`risk-v0.3` is evaluated at this stage, from the accepted historical
+decision context, the accepted analysis features/candle, the
+`NEXT_BAR_OPEN` reference entry, and the accepted trading-style horizon.
+
+| Concept | Definition |
+| --- | --- |
+| **Entry time** | `entry_time = k+1.open_time`. For a contiguous series `k+1.open_time == C_k`, but this remains a **second logical stage**, never part of Stage A. |
+| **Risk creation time** | Stage B. Geometry depends on the snapshot plus `k+1.open`. |
+| **Outcome observation start** | `entry_time`. |
 | **Expiry time** | `expires_at = C_k + STYLE_HORIZON_SECONDS[trading_style]` (accepted: SCALPING 10 800 s, DAY_TRADE 43 200 s, SWING 432 000 s, POSITION 2 592 000 s). |
 
-Hard invariants the implementation must satisfy:
+`k+1.open` is future information relative to the decision. It is **not**
+part of the Decision Snapshot and must never be described as such.
 
-1. No candle with open time `> T_k` may influence features, strategy
-   selection, signal, risk geometry, or eligibility.
-2. The immutable simulated analysis snapshot is produced **first**;
-   outcome evaluation runs only afterwards, against candles `>= k + 1`.
-3. Future bars are **outcome evidence only** — they can never feed back
-   into the decision.
-4. No wall-clock read anywhere in pure evaluation. Every boundary is
-   derived from the dataset itself.
+### Stage C — outcome resolution
 
-**Prefix invariance** is the mechanical test of this (§12.1): evaluating
-an opportunity against the dataset truncated at `k` must produce a
-byte-identical analysis snapshot to evaluating it against the full
-dataset.
+Runs only after Stage B, against candles from `entry_time` forward
+(§9). Future bars are **outcome evidence only** and can never feed back
+into Stage A or Stage B.
+
+### Hard invariants
+
+1. No candle with open time `> T_k` may influence Stage A in any way.
+2. Only `k+1.open` may additionally influence Stage B.
+3. Mutating `k+1.high`, `k+1.low`, `k+1.close`, `k+1.volume`, or any
+   candle after `k+1`, must not alter the `HistoricalDecisionSnapshot`
+   **or** the risk geometry.
+4. Changing only `k+1.open` may alter the reference entry and therefore
+   the risk geometry, but must **never** alter the already-produced
+   strategy decision or `AUTO` selection.
+5. No wall-clock read anywhere in pure evaluation; every boundary comes
+   from the dataset or a frozen constant.
+
+Invariants 3 and 4 are frozen as explicit tests (§20.1-§20.3).
 
 ## 5. Historical opportunity population
 
@@ -120,35 +188,65 @@ denominator.
 
 ### 5.2 Which combinations are evaluated
 
-All accepted combinations are evaluated: **4 symbols x 7 timeframes x 4
-trading styles x 6 requested strategy families**. There is no
-compatibility matrix; `StrategyFamily` is independent of `TradingStyle`
-and `Timeframe`.
+All accepted combinations generate candidate opportunities: **4 symbols x
+7 timeframes x 4 trading styles x 6 requested strategy families**. There
+is no compatibility matrix; `StrategyFamily` is independent of
+`TradingStyle` and `Timeframe`.
 
-### 5.3 Structurally unresolvable combinations — an honest finding
+"Evaluated" here means *a candidate opportunity is generated and
+accounted for*, which is not the same as *a directional signal with
+target outcomes is produced*. Manual `NEWS` is the explicit case: those
+opportunities exist and stay visible in coverage, but produce no
+decision and no target outcomes under the accepted historical NEWS
+disposition — see §17.2 for the exact frozen behaviour.
 
-Some accepted combinations are valid *inputs* but cannot produce a
-resolvable *historical outcome*, because the style horizon expires before
-the first post-analysis candle closes:
+### 5.3 Partial-horizon observation (corrected D130)
+
+D129 claimed that `SCALPING` on `H4`/`D1` was *structurally* unresolvable
+because the style horizon expires before the first base-timeframe candle
+closes. **That was wrong.** It described an artifact of Phase 7's
+base-candle `close_time <= expires_at` scan, not an absence of
+authoritative market evidence. A8 accepts every TradingStyle x Timeframe
+pair, and A10 has authoritative lower-timeframe datasets available.
+
+**Frozen historical v0.2 partial-horizon rule.** When expiry occurs
+before the first complete base-timeframe candle closes, A10 must attempt
+deterministic **lower-timeframe observation** over the half-open interval
 
 ```
-resolvable iff  STYLE_HORIZON_SECONDS[style]  >=  interval_seconds[timeframe]
+[entry_time, expires_at]
 ```
 
-With the accepted values, `SCALPING` (10 800 s) on `H4` (14 400 s) and on
-`D1` (86 400 s) is structurally unresolvable: the outcome horizon contains
-zero candles, so Phase 7's resolver yields `INSUFFICIENT_DATA` every time.
+using authoritative accepted lower-timeframe candles, in the finest-first
+order frozen in §9.4.
 
-The protocol must **expose this honestly**, not hide it:
+Critically, this is **outcome evidence only**. A10 must **not** recompute
+features, the strategy decision, `AUTO` routing, or risk geometry on the
+lower timeframe. Stage A and Stage B (§4) remain bound to the base
+timeframe; only Stage C consults finer data.
 
-- such opportunities are still generated and counted;
-- their target outcomes are `INSUFFICIENT_DATA`;
-- they are additionally tagged `structurally_unresolvable = true` and
-  reported in their own coverage bucket;
-- they must **never** be silently dropped, and never counted as a loss.
+Resolution rule:
 
-This flag is computed deterministically from frozen constants, never from
-observed results.
+- if authoritative lower-timeframe data **fully covers** the partial
+  horizon (temporal completeness plus the accepted OHLC-consistency
+  requirements), resolve the barriers from that evidence;
+- if it does **not** fully cover the horizon, the target state is
+  `INSUFFICIENT_DATA`;
+- never fabricate what happened inside an uncovered interval.
+
+**`structurally_unresolvable` is now reserved** for the case where *no*
+accepted authoritative observation granularity can represent the frozen
+horizon at all. With `M1` (60 s) as the finest accepted granularity and
+`SCALPING` (10 800 s) as the shortest accepted horizon, **no accepted
+combination is structurally unresolvable in
+`historical-evaluation-v0.2`** — the category is retained as a defensive,
+expected-zero coverage bucket, not as a classification of `SCALPING` on
+`H4`/`D1`.
+
+Consequently `SCALPING` + `H4` and `SCALPING` + `D1` are ordinary
+evaluable combinations whose outcomes resolve from `M1`-grade evidence
+where that evidence is complete, and report `INSUFFICIENT_DATA` where it
+is not.
 
 ### 5.4 Duplicate prevention and opportunity identity
 
@@ -240,14 +338,33 @@ interpolating, forward-filling, manufacturing synthetic OHLCV, and
 substituting another provider.
 
 A detected gap is recorded in the manifest as
-`(symbol, timeframe, expected_open_time, missing_bar_count)`. Downstream:
+`(symbol, timeframe, expected_open_time, missing_bar_count)`.
+
+**Contiguous segments (clarified D130).** The accepted `app.market_data`
+sequence validation requires exact interval spacing, which a recorded gap
+would otherwise violate. The two coexist as follows — the dataset builder
+must:
+
+- discover and record every discontinuity;
+- partition each `(symbol, timeframe)` series into **contiguous validated
+  segments** at those discontinuities;
+- run the accepted candle validation **within each contiguous segment**,
+  never across a gap;
+- **never concatenate across a gap** for feature warm-up;
+- **never** let an opportunity's warm-up window span a gap;
+- **never** treat a later candle as if it were the missing next bar.
+
+Downstream consequences:
 
 - an opportunity whose warm-up window spans a gap is excluded as
   `warmup_excluded_gap` (its features would be computed on a
   discontinuous series);
-- an opportunity whose outcome horizon spans a gap still resolves, but the
-  target outcome is downgraded to `INSUFFICIENT_DATA` if the gap could
-  have contained the decisive barrier touch.
+- an opportunity whose reference entry falls in a gap is
+  outcome-ineligible with `REFERENCE_ENTRY_UNAVAILABLE` (§8);
+- for outcome evaluation crossing a gap: **if the missing interval could
+  contain unobserved barrier evidence before the outcome resolves, the
+  target state is `INSUFFICIENT_DATA`.** What happened inside a gap is
+  never fabricated, and a gap is never silently treated as "no touch".
 
 ### 6.4 Dataset identity
 
@@ -299,11 +416,11 @@ second ad-hoc execution/reference resolver is forbidden.
 
 | Question | Frozen answer |
 | --- | --- |
-| Analysis happens at | `C_k`, the close time of analysis candle `k`. |
-| Reference entry determined at | the **open of candle `k + 1`** (`NEXT_BAR_OPEN`). |
+| Analysis happens at (Stage A) | `C_k`, the close time of analysis candle `k`. |
+| Reference entry determined at (Stage B) | the **open of candle `k + 1`** (`NEXT_BAR_OPEN`), and nothing else from `k+1` or later. |
 | Is `NEXT_BAR_OPEN` reused? | **Yes**, unchanged. |
-| If candle `k + 1` is unavailable | the opportunity is **not** outcome-eligible: `reference_entry_unavailable`, every target `INSUFFICIENT_DATA`. No substitute price is invented, and `candle.close` is never promoted into a reference entry. |
-| Gaps | if candle `k + 1` is missing per §6.3, the same unavailable path applies. A gap is never bridged by using a later bar's open as if it were the next bar. |
+| If candle `k + 1` is unavailable | the observation is **outcome-ineligible** with stable reason `REFERENCE_ENTRY_UNAVAILABLE`. It has **no** target outcomes at all — see §10.3. No substitute price is invented, and `candle.close` is never promoted into a reference entry. |
+| Gaps | if candle `k + 1` is missing per §6.3, the same ineligible path applies. A gap is never bridged by using a later bar's open as if it were the next bar. |
 | Price arithmetic | `Decimal` end to end. No float ever becomes a canonical price. |
 
 **The simulated reference entry is not a user fill.** It models where a
@@ -389,24 +506,78 @@ A10 and is the reason A10 needs its own outcome-policy version. A7 §6.8
 explicitly anticipated this.
 
 **Divergence 2 — the lower-timeframe preference map must cover seven
-timeframes.** Phase 7's frozen `LOWER_TIMEFRAME_PREFERENCE` covers only
-`H4`/`H1`/`M15` — its three-timeframe universe. A10 spans seven, so it
-must declare its own frozen map (an immutable `MappingProxyType` over
-tuples, mirroring the accepted precedent), proposed as:
+timeframes, finest-first.** Phase 7's frozen `LOWER_TIMEFRAME_PREFERENCE`
+covers only `H4`/`H1`/`M15` — its three-timeframe universe. A10 spans
+seven, so it declares its own frozen map (an immutable
+`MappingProxyType` over tuples, mirroring the accepted precedent).
+
+**The order is finest-first, and that ordering is load-bearing.** Phase 7's
+`_resolve_ambiguous()` iterates the candidates, and on the **first
+fully-covering candidate** it returns immediately — including when that
+candidate is *itself* ambiguous at its own granularity, in which case the
+result is `AMBIGUOUS_SL_FIRST`. It does **not** continue descending to
+finer data. A coarse-first order (as proposed in D129) would therefore
+lock in the coarsest usable granularity and forfeit resolution that finer
+data could have provided. Frozen map:
 
 ```
-D1  -> (H1, H4)
-H4  -> (M15, H1)
-H1  -> (M15,)
-M30 -> (M5, M15)
-M15 -> (M5,)
+D1  -> (M1, M5, M15, M30, H1, H4)
+H4  -> (M1, M5, M15, M30, H1)
+H1  -> (M1, M5, M15, M30)
+M30 -> (M1, M5, M15)
+M15 -> (M1, M5)
 M5  -> (M1,)
 M1  -> ()
 ```
 
-`M1` has no lower timeframe, so `M1` ambiguity is irreducible and resolves
-to `AMBIGUOUS` — reported honestly, never guessed. Phase 7's own map is
-left untouched.
+This order is for **outcome evidence only** — it never affects features,
+strategy, routing, or risk geometry.
+
+A candidate is usable only when the accepted coverage requirements pass:
+exact expected bar count, first lower open == base open time, final lower
+close == base close time, and exact OHLC reconstruction
+(`lower[0].open == base.open`, `lower[-1].close == base.close`,
+`max(high) == base.high`, `min(low) == base.low`). If the finest
+candidate is unavailable or inconsistent, the next candidate may be
+tried. `M1` has no lower timeframe, so `M1` ambiguity is irreducible and
+resolves to `AMBIGUOUS` — reported honestly, never guessed.
+
+Phase 7's own map is left untouched.
+
+### 9.6 Integration finding F-1 — Phase 7's v1 timeframe-seconds lookup
+
+**Newly discovered while hardening D130; requires a reviewer decision
+before A10B implementation.**
+
+`app/backtest/barriers.py` resolves `base_seconds =
+TIMEFRAME_SECONDS[base_timeframe]` from
+`app.market_data.symbols.TIMEFRAME_SECONDS`, which is the frozen **v1
+three-timeframe** map `{M15: 900, H1: 3600, H4: 14400}`. Consequently,
+calling `resolve_target()` with a base timeframe of `M1`, `M5`, `M30`, or
+`D1` — or with any of those as a lower candidate — raises `KeyError` the
+moment ambiguity escalation triggers. The accepted A8 domain deliberately
+introduced a *separate* `TIMEFRAME_SECONDS_V2` rather than widening the
+v1 map.
+
+So "reuse `resolve_target()` unchanged across all seven timeframes" is
+**not achievable as-is**. Three options, none of which may be chosen
+silently:
+
+1. **Inject the mapping (preferred).** Add an optional
+   `timeframe_seconds: Mapping[str, int] | None = None` parameter to
+   `resolve_target()`/`_resolve_ambiguous()`, defaulting to the current
+   v1 map so every existing caller is byte-identical. A10 passes
+   `TIMEFRAME_SECONDS_V2`. Minimal, backwards compatible — but it does
+   touch an accepted frozen module and therefore needs explicit external
+   review and a Phase 7 regression proof.
+2. **A10-owned escalation.** A10 implements its own ambiguity escalation
+   around the covering-slice/scan semantics. Avoids touching Phase 7 but
+   partially duplicates reviewed logic, which §13 otherwise forbids.
+3. **Restrict reuse.** Use `resolve_target()` only for `M15`/`H1`/`H4`
+   and accept a different path elsewhere — inconsistent, and rejected.
+
+The design **recommends option 1** and records it as an open reviewer
+decision (§21.7). No code change is made in D130.
 
 ### 9.5 Never guess
 
@@ -451,37 +622,120 @@ Signal Coverage = actionable_outcome_eligible / total_candidate_opportunities
 
 Each obeys the same zero-denominator rule.
 
-### 10.3 Mandatory population counts
+### 10.3 Outcome eligibility, target states, and reconciliation (hardened D130)
 
-Every displayed rate must be paired directly with its sample size. The
-report must carry at minimum:
+D129 was internally inconsistent: it said a missing `k+1` made an
+observation *not outcome-eligible* **and** that every target was
+`INSUFFICIENT_DATA`, while also requiring target states to sum to
+`outcome_eligible`. Those three statements cannot all hold. D130 resolves
+it as follows.
+
+**Eligibility is decided before any target state exists.** An observation
+is `outcome_eligible = false` when a required input for outcome
+resolution does not exist, with a stable eligibility reason:
+
+| Stable reason | Meaning |
+| --- | --- |
+| `REFERENCE_ENTRY_UNAVAILABLE` | candle `k+1` (or its open) does not exist — §8 |
+| `RISK_SCENARIO_UNAVAILABLE` | Stage B produced no usable risk geometry (no stop and/or no targets), e.g. a non-directional decision or a risk-declined plan |
+| `HISTORICAL_NEWS_UNSUPPORTED` | manual `NEWS` under the accepted historical disposition — §17.2 |
+
+An outcome-ineligible observation:
+
+- **remains** part of the historical opportunity population;
+- **remains** visible in coverage counts;
+- enters `outcome_ineligible`;
+- **must not** have TP1/TP2/TP3 outcome states — they are **absent /
+  `None`**, not `INSUFFICIENT_DATA`;
+- **must not** contribute any target-state count;
+- **must not** enter any `TP-vs-SL` or target-state denominator.
+
+**Target-level `INSUFFICIENT_DATA` is reserved** for an observation that
+*is* outcome-eligible — the historical decision exists, the reference
+entry exists, the risk scenario/target geometry exists — but future
+authoritative market evidence is incomplete for resolution (a truncated
+horizon, or an uncovered gap or partial horizon per §5.3/§6.3).
+
+### 10.4 Mandatory population counts
 
 ```
 total_candidate_opportunities
-warmup_excluded
-warmup_excluded_gap
-analysis_available
-analysis_unavailable
-no_trade
-actionable_directional
-outcome_eligible
-outcome_ineligible
-reference_entry_unavailable
-structurally_unresolvable
+  warmup_excluded
+  warmup_excluded_gap
+  analysis_available
+  analysis_unavailable
+  no_trade
+  actionable_directional
+  outcome_eligible
+  outcome_ineligible
+    reference_entry_unavailable
+    risk_scenario_unavailable
+    historical_news_unsupported
+  structurally_unresolvable        (expected 0 in v0.2 — §5.3)
+
 per target level (TP1/TP2/TP3):
   tp_hit
   sl_hit
   expired
   ambiguous
   insufficient_data
-  open
+  open                             (expected 0 in a closed historical window)
 ```
 
-**Reconciliation is mandatory** (§12.16): for each target level,
-`tp_hit + sl_hit + expired + ambiguous + insufficient_data + open` must
-equal `outcome_eligible`, and the coverage counts must sum to
-`total_candidate_opportunities`. A report that cannot reconcile is a
-failure, not a warning.
+### 10.5 Frozen reconciliation equations
+
+Both equations must hold exactly; a report that cannot reconcile is a
+**failure**, not a warning.
+
+**(1) Candidate opportunity population**
+
+```
+total_candidate_opportunities
+  = warmup_excluded
+  + warmup_excluded_gap
+  + analysis_unavailable
+  + analysis_available
+```
+
+and within the analysed subset:
+
+```
+analysis_available
+  = no_trade
+  + actionable_directional
+
+actionable_directional
+  = outcome_eligible
+  + outcome_ineligible_directional
+```
+
+where `outcome_ineligible_directional` counts directional observations
+that failed eligibility (e.g. `REFERENCE_ENTRY_UNAVAILABLE`), and
+
+```
+outcome_ineligible
+  = outcome_ineligible_directional
+  + analysis_unavailable_ineligible
+```
+
+`analysis_unavailable_ineligible` covers observations that never produced
+a decision at all (manual `NEWS` under §17.2, and any other
+`analysis_unavailable`). These are ineligible by construction, so
+`analysis_unavailable_ineligible == analysis_unavailable`.
+
+**(2) Target outcome population — per target level, independently**
+
+```
+tp_hit + sl_hit + expired + ambiguous + insufficient_data + open
+  = outcome_eligible
+```
+
+This is now mutually possible with equation (1) precisely because
+outcome-ineligible observations contribute **no** target states.
+
+`warmup_excluded` and `warmup_excluded_gap` are reported alongside the
+population but are **not** opportunities (§5.1); they are shown so that
+the size of the excluded set is auditable rather than invisible.
 
 A high rate over a tiny sample must never be presented as equivalent to a
 large-sample result. A10 does not own presentation (A12 does), but A10
@@ -555,22 +809,62 @@ in §9.4, and both live in A10 code without modifying Phase 7.
 Packaging must add exactly one `[tool.setuptools] packages` entry with an
 offline import regression, mirroring the accepted A8B/A9B precedent.
 
-## 14. Report contract (design only — no serialization in D129)
+## 14. Artifact contract (design only — no serialization implemented)
+
+D130 splits the artifact into a **deterministic observation stream**, a
+**deterministic report core**, and a **non-authoritative envelope**.
+
+### 14.1 `HistoricalObservation` — the deterministic source record
+
+Aggregates are derived **from** this stream, never the other way round.
+Retaining observations (rather than pre-materializing every possible
+window combination) is what makes arbitrary future A12 sub-window
+filtering possible **without rerunning the evaluation and without
+changing any strategy decision**.
+
+```
+observation_id                      (= the opportunity identity, §5.4)
+evidence_class = "HISTORICAL_SIMULATED"
+
+# temporal identity (UTC, mandatory - P1-3)
+analysis_candle_open_time           (T_k)
+analysis_reference_time             (C_k)
+entry_time                          (k+1.open_time, when Stage B exists)
+expires_at
+
+symbol / timeframe / trading_style
+requested_strategy_family / selected_strategy_family
+direction                           (BUY / SELL / NO_TRADE)
+analysis_status                     (AVAILABLE / UNAVAILABLE + stable reason)
+
+outcome_eligible                    (bool)
+outcome_ineligible_reason           (stable code or None, §10.3)
+
+tp1 / tp2 / tp3                     (target state, or ABSENT when ineligible)
+
+feature_version / strategy_version / risk_version / router_version
+outcome_policy_version / historical_evaluation_version / dataset_hash
+```
+
+Every timestamp is timezone-aware UTC. Because `analysis_reference_time`
+is retained per observation, any UTC sub-window can be aggregated later
+by filtering the stream.
+
+### 14.2 `HistoricalEvaluationReportCore` — deterministic canonical content
 
 ```
 evidence_class = "HISTORICAL_SIMULATED"        (fixed Literal)
 historical_evaluation_version
 outcome_policy_version
-dataset_version
-dataset_hash
-evaluation_identity                             (deterministic, see below)
+dataset_version / dataset_hash
+evaluation_identity
 evaluation_window_start / evaluation_window_end (UTC)
 symbols / timeframes / trading_styles / requested_strategy_families
 feature_version / strategy_versions / risk_version / router_version
 reference_entry_policy = "NEXT_BAR_OPEN"        (+ divergence label, §8)
 
-population counts                               (§10.3)
-coverage counts                                 (§10.3)
+population counts                               (§10.4)
+reconciliation results                          (§10.5)
 
 tp1_vs_sl: { win_rate: Decimal|null, tp_hit, sl_hit, sample_size }
 tp2_vs_sl: { ... }
@@ -579,20 +873,38 @@ resolution_rate / expired_rate / ambiguous_rate  (each + sample size)
 signal_coverage                                  (+ sample size)
 
 breakdowns                                       (§15)
-warnings / degradations                          (gaps, truncation, structurally unresolvable)
+warnings / degradations                          (gaps, truncation, partial-horizon shortfalls)
 news_historical_support_disposition              (§17)
 ```
 
 `evaluation_identity` is derived deterministically from
 `(historical_evaluation_version, outcome_policy_version, dataset_hash,
-window, and the sorted selection universe)` — **not** from a wall clock,
-so re-running the same evaluation yields the same identity. A separate
-`generated_at` may be recorded as non-authoritative metadata that is
-excluded from the identity and from every hash.
+evaluation window, sorted selection universe)` — **never** from a wall
+clock — so re-running the same evaluation yields the same identity.
 
 Every rate field is `Decimal | None` and is structurally paired with its
 `sample_size` in the same object, so a rate can never be serialized,
 transported, or displayed without its `n`.
+
+### 14.3 `HistoricalEvaluationEnvelope` — non-authoritative metadata (P2-3)
+
+```
+core: HistoricalEvaluationReportCore
+generated_at: datetime | None       (operational metadata only)
+```
+
+D129 simultaneously demanded byte-identical reports and permitted a
+non-deterministic `generated_at`. D130 separates the two concepts:
+
+- **the reproducibility assertion applies to `ReportCore` only** — same
+  input must produce byte-identical `ReportCore` serialization;
+- `evaluation_identity`, the dataset hash, and every report hash are
+  computed over **CORE only**;
+- `generated_at` must never influence the evaluation identity, any
+  metric, or any hash, and is explicitly **not** part of the
+  reproducibility assertion;
+- implementations that do not need operational metadata may omit the
+  envelope and `generated_at` entirely.
 
 ## 15. Required breakdowns
 
@@ -606,7 +918,19 @@ requested_strategy_family
 selected_strategy_family
 direction              (BUY / SELL)
 target level           (TP1 / TP2 / TP3)
+date/time window       (UTC — see below)
 ```
+
+**Date/time window is a required breakdown/filter dimension** (accepted
+A7). A10 satisfies it by retaining `analysis_reference_time` on every
+`HistoricalObservation` (§14.1), so any arbitrary UTC sub-window can be
+aggregated later from the same frozen observations — without rerunning
+the evaluation and without changing any strategy decision. The summary
+report **may** additionally carry fixed UTC calendar-year breakdowns for
+`2022`, `2023` and `2024`, but those are a convenience, **never** a
+substitute for retaining per-observation timestamps. A10 does not
+pre-materialize every possible window combination, and D130 builds no
+A12 UI.
 
 `AUTO` observations retain **both** `requested_strategy_family = AUTO` and
 `selected_strategy_family = <actual family>`. They must never be collapsed
@@ -616,7 +940,7 @@ times, TP1-vs-SL 58.2% (n=213)".
 
 Every breakdown carries its own full count set and obeys the same
 zero-denominator and sample-size rules. Breakdown sums must reconcile to
-the totals (§12.16).
+the totals (§10.5).
 
 **No global "VSignal accuracy" number is produced**, at any level.
 
@@ -672,18 +996,54 @@ be produced. Reasons, stated honestly:
 Never permitted, under any disposition: using an LLM to invent historical
 news; using current provider sentiment as a future direction.
 
-### Consequences of the UNSUPPORTED disposition
+### 17.2 Exact frozen population semantics (hardened D130)
 
-- Manual `NEWS` historical metrics are **not fabricated** and **not
-  reported**. The report records the disposition explicitly rather than
-  emitting an empty-looking zero.
-- `AUTO` historical evaluation proceeds using the accepted
-  **NEWS-unavailable degradation path**, with
-  `news_status = UNAVAILABLE` and a recorded degradation reason. This
-  population is explicitly labeled `AUTO_NEWS_UNAVAILABLE`.
-- Such `AUTO` results must **never** be presented as equivalent to a
-  historical replay with fully available NEWS. The label travels with the
-  numbers into every breakdown and every downstream consumer.
+D129 left an ambiguity: it said every 4x7x4x6 combination is evaluated
+while manual `NEWS` metrics are absent. The exact behaviour is now frozen.
+
+**Manual `NEWS` requests still create candidate historical
+opportunities.** For each such opportunity:
+
+```
+requested_strategy_family  = NEWS
+selected_strategy_family   = NEWS      (required by the accepted
+                                        manual-request identity contract:
+                                        requested == selected for a
+                                        manual request)
+analysis status            = UNAVAILABLE
+stable reason              = HISTORICAL_NEWS_UNSUPPORTED
+directional decision       = none
+risk scenario              = none
+outcome_eligible           = false
+target outcomes            = absent (no TP1/TP2/TP3 states)
+TP-vs-SL contribution      = none
+```
+
+They remain visible in `total_candidate_opportunities`,
+`analysis_unavailable`, and `outcome_ineligible`, so **coverage stays
+honest** — the reader can see exactly how much of the population NEWS
+accounts for, rather than it silently vanishing.
+
+**`AUTO`** uses the accepted provider-neutral `NewsRoutingContext` with:
+
+```
+status             = UNAVAILABLE
+eligible_for_auto  = false
+degradation_reason = HISTORICAL_NEWS_UNSUPPORTED
+```
+
+and the resulting population is explicitly labeled
+**`AUTO_NEWS_UNAVAILABLE`**. The accepted `AUTO` router is **not
+modified**; this is exactly its already-accepted NEWS-unavailable
+degradation path.
+
+Such `AUTO` results must **never** be presented as equivalent to a
+historical replay with fully available NEWS. The label travels with the
+numbers into every breakdown and every downstream consumer.
+
+Manual `NEWS` historical metrics are **not fabricated** and **not
+reported**; the report records the disposition explicitly rather than
+emitting a misleading zero.
 
 ### Upgrade path (a future, separately-reviewed decision)
 
@@ -702,15 +1062,14 @@ analysis. Historical TP/SL outcomes do **not** transform it into an "AI
 model", "ML model", "validated quant edge", or "predictive profitability
 model", however favorable the numbers look.
 
-**Signal Strength is not a probability.** A10 *may* break observations
-down by signal strength, but only with **predeclared deterministic bins**
-frozen before any result is seen. If included:
+**Signal Strength is not a probability**, and signal-strength
+breakdown is **OUT OF SCOPE for `historical-evaluation-v0.2`** (frozen by
+external review, D130). D129's proposed bins are removed: v0.2 defines no
+signal-strength bins and produces no signal-strength breakdown.
 
-- proposed bins: `[0-19] [20-39] [40-59] [60-79] [80-100]`;
-- `NEWS` null strength stays `null` / not-applicable and forms no bin —
-  it is never bucketed as `0`;
-- bins must not imply calibrated probabilities;
-- **bins must never be re-tuned after seeing results.**
+A later, separately-reviewed version may add them — but only by
+predeclaring deterministic bins **before** seeing any result for that
+version, never by tuning bins against results already observed.
 
 **Economic/profitability boundary.** Signal outcome performance is the
 primary evidence. Profitability is never the headline metric. A10 must not
@@ -730,12 +1089,13 @@ performed against it in A10**.
   contract A12 consumes (§14), but implements no UI. `/signal-ai` is not
   redesigned.
 
-## 20. Test plan (design only — no tests implemented in D129)
+## 20. Test plan (design only — no tests implemented in D129 or D130)
 
 | # | Test | Must prove |
 | --- | --- | --- |
-| 1 | Causality / prefix invariance | Snapshot from dataset truncated at `k` is byte-identical to full-dataset snapshot |
-| 2 | No future candle use | Mutating candles `> k` cannot change the analysis snapshot |
+| 1 | DecisionSnapshot prefix invariance, independent of `k+1` | `HistoricalDecisionSnapshot` from a dataset truncated immediately after `k` is byte-identical to the full-dataset snapshot |
+| 2 | `k+1` H/L/C/V mutation is inert | Mutating `k+1.high`/`low`/`close`/`volume` and every later candle alters neither the DecisionSnapshot nor the risk geometry |
+| 2b | Risk geometry depends only on snapshot + `k+1.open` | Changing only `k+1.open` may alter reference entry/risk geometry, but never the strategy decision or `AUTO` selection |
 | 3 | Dataset hash determinism | Same candles, shuffled input order => same hash |
 | 4 | Opportunity identity determinism | Stable across runs; no duplicate identity for one logical opportunity |
 | 5 | All 4 symbols | Each evaluated and reported |
@@ -752,39 +1112,51 @@ performed against it in A10**.
 | 16 | Expiry | No touch + full coverage => `EXPIRED` |
 | 17 | Ambiguity | Unresolvable same-bar => `AMBIGUOUS`, never `SL_HIT` |
 | 18 | Insufficient data | Truncated horizon => `INSUFFICIENT_DATA`, never `EXPIRED` |
-| 19 | Structurally unresolvable | SCALPING on H4/D1 flagged, counted, never a loss |
-| 20 | Reference entry unavailable | Missing next bar => ineligible; close never substituted |
+| 19 | Partial-horizon resolution | SCALPING on `H4`/`D1` resolves from lower-timeframe evidence over `[entry_time, expires_at]`; never classified structurally unresolvable |
+| 19b | Incomplete partial-horizon coverage | Partial horizon not fully covered => `INSUFFICIENT_DATA`, never a guess |
+| 19c | Finest-first preference honoured | The finest usable candidate is chosen; an unavailable/inconsistent candidate falls through to the next |
+| 20 | Reference entry unavailable | Missing next bar => outcome-ineligible with `REFERENCE_ENTRY_UNAVAILABLE`; close never substituted |
+| 20b | Ineligible observations have no target outcomes | Outcome-ineligible observations carry absent TP1/TP2/TP3 and contribute no target-state counts |
+| 20c | Target-state reconciliation excludes ineligibles | Equation (2) of §10.5 holds exactly against `outcome_eligible` |
 | 21 | Zero denominator | Returns `null`, never `0%`/`100%`/`NaN` |
 | 22 | Sample-size pairing | No rate can be emitted without its `n` |
 | 23 | Breakdown reconciliation | Each breakdown's counts internally consistent |
 | 24 | Sum-of-breakdowns reconciliation | Breakdown sums equal totals |
 | 25 | Deterministic ordering | Canonical order independent of input/provider order |
-| 26 | Same input => same output | Byte-identical report across runs |
+| 26 | Same input => same output | Byte-identical `ReportCore` across runs |
+| 26b | Deterministic core despite envelope | Two runs differing only in envelope `generated_at` produce identical `ReportCore`, `evaluation_identity`, and hashes |
+| 26c | Arbitrary time-window aggregation | Sub-window aggregates derived from retained `analysis_reference_time` match a direct evaluation over that sub-window, with no strategy decision changing |
+| 26d | Contiguous-segment / gap handling | Validation runs per segment; warm-up never spans a gap; a gap that could hide barrier evidence yields `INSUFFICIENT_DATA` |
+| 26e | Full uniform 2022-2024 window identity | All seven timeframes share the identical frozen window; dataset identity reflects it |
+| 26f | Manual NEWS opportunity semantics | Manual `NEWS` creates opportunities with `analysis_status = UNAVAILABLE`, reason `HISTORICAL_NEWS_UNSUPPORTED`, no decision/risk/targets, visible in coverage |
+| 26g | `AUTO_NEWS_UNAVAILABLE` semantics | `AUTO` degrades via the accepted `NewsRoutingContext` (`UNAVAILABLE`, `eligible_for_auto = false`, `HISTORICAL_NEWS_UNSUPPORTED`) and is labeled; the accepted router is unmodified |
 | 27 | Protected research guard | Structural proof that no A10 module imports `app...research` or reads `services/engine/research/` |
 | 28 | Decimal safety | No float in any price path |
 | 29 | UTC enforcement | Naive/non-UTC datetime rejected, never coerced |
 | 30 | Phase 7 non-modification | `backtest-v0.1` files byte-identical; its `win_rate` untouched |
 
-## 21. Open questions for external review
+## 21. External-review decisions — frozen (D130)
 
-1. **Window length vs. `M1` volume.** The frozen 2022-2024 window yields
-   ~6.3 M `M1` candles across 4 symbols; with style/family fan-out the
-   `M1` opportunity count is very large. Should `M1` keep the full window,
-   or should A10 freeze a shorter `M1` sub-window? Any such narrowing must
-   be frozen **now**, before results exist — not chosen later.
-2. **`AMBIGUOUS` mapping.** §9.4 diverges from `backtest-v0.1` by
-   surfacing `AMBIGUOUS` instead of SL-first. Reviewers should confirm
-   this is the right product semantic, given it raises the reported win
-   rate relative to the research convention by removing unknowns from the
-   denominator rather than counting them as losses.
-3. **Lower-timeframe preference map.** §9.4's proposed seven-timeframe map
-   requires acquiring lower-timeframe series purely for ambiguity
-   resolution, materially increasing dataset size. Confirm the map, or
-   accept more `AMBIGUOUS`.
-4. **Structurally unresolvable combinations.** Confirm that SCALPING on
-   `H4`/`D1` should still be generated and reported as flagged
-   `INSUFFICIENT_DATA`, rather than excluded from generation entirely.
-5. **Signal-strength bins.** Confirm whether §18's bins are in scope for
-   v0.2 at all, since they are optional.
-6. **NEWS disposition.** Confirm `UNSUPPORTED` is accepted, and that the
-   `AUTO_NEWS_UNAVAILABLE` labeled population is the right fallback.
+D129's open questions were resolved by external review and are now
+**frozen design decisions**, not options.
+
+| # | Question | Frozen decision |
+| --- | --- | --- |
+| A | Dataset window | **KEEP one uniform window for all seven timeframes**: `2022-01-01T00:00:00Z` inclusive to `2025-01-01T00:00:00Z` exclusive. `M1` is **not** shortened separately — a single evidence window across timeframes avoids result-dependent narrowing and incomparable per-timeframe populations. The `M1` volume is handled by streaming / chunking / bounded-memory aggregation, never by materializing the Cartesian fan-out in memory. That is an **engineering optimization only**; semantics are identical. |
+| B | `AMBIGUOUS` | **ACCEPTED.** Unknown ordering is excluded from `TP-vs-SL` rather than coerced into a loss. `backtest-v0.1` remains unchanged. |
+| C | Lower-timeframe map | **Finest-first**, per §9.4. |
+| D | Structurally unresolvable | **Replaced** by the partial-horizon rule, §5.3. `SCALPING` on `H4`/`D1` is no longer so classified. |
+| E | Signal-strength bins | **OUT OF SCOPE** for `historical-evaluation-v0.2`; the proposed bins are removed (§18). A later separately-reviewed version may add them before seeing that version's results. |
+| F | Historical NEWS | **`UNSUPPORTED` accepted.** Manual NEWS is unavailable per §17.2; `AUTO` uses the explicit historical NEWS degradation path. |
+
+### 21.7 Remaining open item — integration finding F-1
+
+One **new** item was discovered while hardening and still requires a
+reviewer decision before A10B implementation: Phase 7's
+`barriers.py` resolves `base_seconds` from the frozen **v1
+three-timeframe** `TIMEFRAME_SECONDS`, so `resolve_target()` cannot be
+reused across all seven timeframes as-is (§9.6). The design recommends
+**option 1 — inject an optional `timeframe_seconds` mapping defaulting to
+the current v1 map**, which is backwards compatible but does touch an
+accepted frozen module and therefore needs explicit external review plus
+a Phase 7 regression proof. No code was changed in D130.

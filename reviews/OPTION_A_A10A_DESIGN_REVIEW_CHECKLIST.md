@@ -1,7 +1,9 @@
 # A10A — Historical Signal Evaluation v2 Design Review Checklist (D129)
 
-Design submission for external review. **D129 is not A10 acceptance.**
-The final acceptance boxes at the end are deliberately left unchecked.
+Design submission for external review. **Neither D129 nor D130 is A10
+acceptance.** A10A status after D130 is `EXTERNAL_REVIEW_HARDENED /
+REVIEW_PENDING`. The final acceptance boxes at the end are deliberately
+left unchecked.
 
 Reference: `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`.
 
@@ -155,23 +157,135 @@ Reference: `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`.
 - [ ] The package boundary (§13) reuses accepted primitives by import and
       forks nothing.
 
-## Open questions requiring a reviewer decision
+## D130 external-review hardening — findings closed
 
-- [ ] §21.1 — `M1` window: full 3 years, or a frozen narrower sub-window?
-- [ ] §21.2 — confirm the `AMBIGUOUS` divergence.
-- [ ] §21.3 — confirm the lower-timeframe preference map vs. accepting
-      more `AMBIGUOUS`.
-- [ ] §21.4 — confirm structurally unresolvable combinations are generated
-      and flagged rather than excluded.
-- [ ] §21.5 — confirm whether signal-strength bins are in scope for v0.2.
-- [ ] §21.6 — confirm the NEWS `UNSUPPORTED` disposition.
+External design review of D129 returned **P0 = 0 / P1 = 4 / P2 = 3**.
+All seven are closed below. D130 is documentation only: zero runtime,
+test, migration, dataset, provider, or deployment change.
 
-## Final acceptance gate — do NOT check until a genuine external review
-## of this design has been performed
+- [x] **P1-1 closed — causal decision snapshot vs `NEXT_BAR_OPEN`.**
+      D129's single snapshot both claimed prefix invariance and carried
+      risk geometry requiring `k+1.open`, which is not mechanically
+      coherent. §4 now freezes two stages: `HistoricalDecisionSnapshot`
+      (Stage A, at `C_k`, may use only candles `<= k` and must not
+      consume any field of `k+1` or later) and `HistoricalOutcomeSetup`
+      (Stage B, created only afterwards, receiving the immutable snapshot
+      plus the `NEXT_BAR_OPEN` reference entry alone, where `risk-v0.3`
+      is evaluated). Prefix invariance applies to Stage A only.
+      Terminology is aligned throughout (§8, §14.1). Frozen tests:
+      mutating `k+1` H/L/C/V or any later candle alters neither the
+      snapshot nor the risk geometry; changing only `k+1.open` may alter
+      risk geometry but never the strategy decision or `AUTO` selection.
+- [x] **P1-2 closed — outcome eligibility / target-state reconciliation.**
+      D129 simultaneously said a missing `k+1` was outcome-ineligible,
+      that every target was `INSUFFICIENT_DATA`, and that target states
+      sum to `outcome_eligible`. §10.3 now freezes stable eligibility
+      reasons (`REFERENCE_ENTRY_UNAVAILABLE`,
+      `RISK_SCENARIO_UNAVAILABLE`, `HISTORICAL_NEWS_UNSUPPORTED`);
+      ineligible observations stay in the population and in coverage,
+      enter `outcome_ineligible`, and have **absent** target outcomes
+      contributing no target-state counts and no denominator.
+      Target-level `INSUFFICIENT_DATA` is reserved for otherwise-eligible
+      observations whose future evidence is incomplete. §10.5 freezes two
+      mutually-possible reconciliation equations.
+- [x] **P1-3 closed — date/time window breakdown.** §15 adds date/time
+      window as a required breakdown/filter dimension, and §14.1 freezes
+      a deterministic `HistoricalObservation` record retaining
+      `analysis_candle_open_time`, `analysis_reference_time`,
+      `entry_time` and `expires_at` in UTC. Aggregates derive from that
+      stream, so arbitrary sub-windows can be aggregated later without
+      rerunning the evaluation or changing any strategy decision. Fixed
+      UTC calendar-year breakdowns (2022/2023/2024) are optional and
+      explicitly not a substitute for per-observation timestamps. No A12
+      UI was built.
+- [x] **P1-4 closed — partial-horizon observation.** The claim that
+      `SCALPING` + `H4`/`D1` is structurally unresolvable is **removed**;
+      it was an artifact of Phase 7's base-candle scan, not an absence of
+      evidence. §5.3 freezes the v0.2 rule: when expiry precedes the
+      first complete base candle, resolve deterministically from
+      authoritative lower-timeframe candles over
+      `[entry_time, expires_at]` — outcome evidence only, never
+      recomputing features/strategy/routing/risk. Full coverage resolves;
+      incomplete coverage is `INSUFFICIENT_DATA`.
+      `structurally_unresolvable` is reserved for the case where no
+      accepted granularity can represent the horizon, which with `M1`
+      available is expected to be **zero** in v0.2. Counts, tests and
+      report language updated.
+- [x] **P2-1 closed — finest-first lower-timeframe preference.** Verified
+      against the source: `_resolve_ambiguous()` returns on the first
+      fully-covering candidate — including when that candidate is itself
+      ambiguous — and does not descend further, so coarse-first would
+      forfeit resolution. §9.4 freezes the finest-first map
+      (`D1 -> (M1, M5, M15, M30, H1, H4)` ... `M1 -> ()`), usable only
+      when temporal coverage and accepted OHLC-consistency checks pass,
+      with fall-through to the next candidate otherwise. Phase 7's frozen
+      map is untouched.
+- [x] **P2-2 closed — manual NEWS population semantics.** §17.2 freezes
+      exact behaviour: manual `NEWS` still creates candidate
+      opportunities with `analysis status = UNAVAILABLE`, stable reason
+      `HISTORICAL_NEWS_UNSUPPORTED`, `selected_strategy_family = NEWS`,
+      no directional decision, no risk scenario,
+      `outcome_eligible = false`, no target outcomes and no `TP-vs-SL`
+      contribution — while remaining visible in
+      `total_candidate_opportunities`, `analysis_unavailable` and
+      `outcome_ineligible` so coverage stays honest. `AUTO` uses the
+      accepted `NewsRoutingContext` (`UNAVAILABLE`,
+      `eligible_for_auto = false`, `HISTORICAL_NEWS_UNSUPPORTED`) and is
+      labeled `AUTO_NEWS_UNAVAILABLE`. The accepted router is not
+      modified.
+- [x] **P2-3 closed — deterministic report vs `generated_at`.** §14.2/
+      §14.3 split `HistoricalEvaluationReportCore` (deterministic
+      canonical content) from an optional
+      `HistoricalEvaluationEnvelope` carrying non-authoritative
+      `generated_at`. `evaluation_identity` and every hash use **CORE
+      only**; the byte-identical reproducibility assertion applies to
+      CORE only; `generated_at` influences no identity, metric or hash,
+      and may be omitted entirely.
 
-- [ ] *(external review)* Independent read of the full design against the
-      accepted A7 metric contract and the accepted A8/A9 runtime.
+## D129 open questions — now frozen decisions (§21)
+
+- [x] **A — dataset window.** One uniform window for all seven
+      timeframes, `2022-01-01Z` to `2025-01-01Z`; `M1` is **not**
+      shortened. `M1` volume is handled by streaming/chunking/bounded
+      memory — an engineering optimization only, semantics identical.
+- [x] **B — `AMBIGUOUS`.** Accepted; excluded from `TP-vs-SL` rather than
+      coerced into a loss. `backtest-v0.1` unchanged.
+- [x] **C — lower-timeframe map.** Finest-first, per §9.4.
+- [x] **D — structurally unresolvable.** Replaced by the partial-horizon
+      rule, §5.3.
+- [x] **E — signal-strength bins.** Out of scope for v0.2; bins removed.
+- [x] **F — historical NEWS.** `UNSUPPORTED` accepted.
+
+## New open item from D130 hardening
+
+- [ ] **F-1 — Phase 7 v1 timeframe-seconds lookup (§9.6, §21.7).**
+      Discovered while hardening: `app/backtest/barriers.py` resolves
+      `base_seconds` from the frozen **v1 three-timeframe**
+      `TIMEFRAME_SECONDS` (`M15`/`H1`/`H4`), so `resolve_target()` raises
+      `KeyError` for `M1`/`M5`/`M30`/`D1` as soon as ambiguity escalation
+      triggers — meaning "reuse `resolve_target()` unchanged across seven
+      timeframes" is not achievable as-is. The design recommends
+      **injecting an optional `timeframe_seconds` mapping defaulting to
+      the current v1 map** (backwards compatible, every existing caller
+      byte-identical), but this touches an accepted frozen module and
+      therefore needs explicit external review plus a Phase 7 regression
+      proof before A10B. Reviewer decision required. No code changed in
+      D130.
+
+## Final acceptance gate — still OPEN after D130
+
+D130 closed the P1/P2 findings from the first external review, but A10A
+is **not** accepted by that hardening pass.
+
+- [ ] *(external review)* Independent re-read of the hardened design
+      against the accepted A7 metric contract and the accepted A8/A9
+      runtime.
+- [ ] *(external review)* Confirm the two-stage causal model (§4) is
+      sufficient and that prefix invariance on Stage A alone is the right
+      guarantee.
+- [ ] *(external review)* Confirm the reconciliation equations (§10.5)
+      are mutually possible and complete.
+- [ ] *(external review)* Resolve F-1 (Phase 7 timeframe-seconds lookup).
 - [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
-- [ ] *(external review)* All open questions in §21 resolved and frozen.
 - [ ] *(external review)* A10A may then be marked `DONE / ACCEPTED`, and
       only then may A10B implementation be unlocked.
