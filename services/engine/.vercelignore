@@ -1,0 +1,30 @@
+# Deployment packaging exclusions only (D128). Nothing here changes
+# runtime behaviour -- it only keeps non-runtime material out of the
+# production bundle.
+
+# Protected research must NEVER be deployed as application runtime data.
+# R2C and Phase 12B are LOCKED / DO NOT RUN; 2025 model performance is
+# UNCONSUMED and the 2026 external holdout is UNTOUCHED. No production
+# code path under app/ imports research/, so excluding it is safe.
+research/
+
+# Tests, local scripts, and build/tooling caches are not runtime code.
+tests/
+scripts/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+__pycache__/
+*.py[cod]
+
+# Local virtualenv and local secrets must never be uploaded.
+.venv/
+venv/
+.env
+.env.*
+
+# Database migrations are applied out-of-band, not by the serverless
+# function. History/PostgreSQL is not part of the supervisor Signal AI
+# demo surface.
+alembic/
+alembic.ini

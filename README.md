@@ -128,6 +128,7 @@ Requires Node 22 + pnpm 11 and Python 3.12. The market-data endpoint uses Binanc
 - [`docs/A2_CHART_REVIEW.md`](docs/A2_CHART_REVIEW.md) — A2A provider-neutral Chart Review core (domain boundary, image validation, deterministic reconciliation)
 - [`docs/A2B_GEMINI_VISION_PROVIDER.md`](docs/A2B_GEMINI_VISION_PROVIDER.md) — A2B Gemini chart vision provider adapter (inline base64 transport, structured output, retry ownership, error mapping)
 - [`docs/A3_DECISION_SUPPORT_API.md`](docs/A3_DECISION_SUPPORT_API.md) — A3A decision-support analysis orchestration core (trust boundary, `ReferenceQuote`, the pipeline, the risk-scenario table, A1/A2 context integration)
+- [`docs/SUPERVISOR_SIGNAL_AI_DEMO_DEPLOYMENT.md`](docs/SUPERVISOR_SIGNAL_AI_DEMO_DEPLOYMENT.md) — D128 supervisor Signal AI demo (`/signal-ai`) architecture, Vercel projects, environment variable names, and deployment status
 
 ## Intended implementation workflow
 

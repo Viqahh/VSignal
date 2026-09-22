@@ -94,7 +94,15 @@ validation, **not** profitability, **not** a global "VSignal accuracy"
 claim. **A10 (Historical Signal Evaluation v2) is now UNLOCKED / NEXT**
 — not implemented, and unlocking it does not authorize opening any
 protected research artifact. **A11–A14 remain LOCKED /
-FUTURE.** See
+FUTURE.** **D128 (operational/deployment, not a phase)** added the
+supervisor Signal AI demo surface `/signal-ai` over the accepted v3
+boundary, its same-origin BFF, and the Vercel deployment configuration
+for `vsignal-engine`/`vsignal-web` — zero engine runtime change, zero
+new version identity, A9 accepted semantics unchanged, and **A10 not
+started**. Its deployment is
+`BLOCKED_PENDING_OPERATOR_VERCEL_AUTH` (the Vercel CLI is not installed
+/ authenticated); see
+`docs/SUPERVISOR_SIGNAL_AI_DEMO_DEPLOYMENT.md`. See
 D106/D107/D108/D109/D110/D111/D112/D113/D114/D115/D116/D117/D118/D119/D120/D121/D122/D123/D124/D125/D126/D127,
 `docs/A7_SUPERVISOR_ACCURACY_EXPANSION_SPEC.md`,
 `docs/A8_EXPANDED_TIMEFRAME_TRADING_STYLE_DESIGN.md`,

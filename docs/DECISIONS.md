@@ -9542,3 +9542,133 @@ Status values: **ACCEPTED** (in force), **SUPERSEDED**, **PROPOSED**.
   MODEL PERFORMANCE = `UNCONSUMED`; 2026 EXTERNAL HOLDOUT =
   `UNTOUCHED`.
 - **Date:** 2026-09-22
+
+## D128 — Supervisor Signal AI demo surface + Vercel deployment preparation
+
+- **Decision:** add a new sibling supervisor-demo surface, `/signal-ai`,
+  over the already-accepted A9 v3 analysis boundary
+  (`GET /api/v3/analysis/{symbol}`), plus a same-origin v3 BFF and the
+  Vercel deployment configuration for both services, so the accepted A9
+  multi-strategy Signal AI becomes genuinely testable by the supervisor
+  through a public web URL. **This is an operational/deployment
+  decision, not a phase acceptance.** It is explicitly **not A10**: no
+  Historical Signal Evaluation v2 runtime was started. See
+  `docs/SUPERVISOR_SIGNAL_AI_DEMO_DEPLOYMENT.md` and
+  `prompts/OPTION_A_SUPERVISOR_SIGNAL_AI_VERCEL_DEPLOYMENT_PROMPT.md`.
+- **Starting state:** clean working tree, HEAD exactly
+  `2141f07cac5d2916b0dd82702b44342c1c7a7c4b` (D127 — A9C and A9 accepted,
+  A10 unlocked) before any edit. CI run `35685112543` verified for that
+  exact `headSha` with both `engine` and `web` `completed`/`success` and
+  overall conclusion `success`.
+- **Why a new surface, not a change to the accepted page.** The accepted
+  A4 Analysis page (`/`) selects only symbol + the three-timeframe v1
+  subset, consumes the v1 `DecisionSupportAnalysis` contract via
+  `/api/analysis/{symbol}`, and exposes neither `trading_style` nor
+  `strategy_family` nor requested-vs-selected strategy identity — it does
+  not exercise A9 at all. Rather than silently redefine that accepted
+  page's semantics, D128 adds `/signal-ai` alongside it. `/`, `/scanner`,
+  `/history`, and `/chart-review` are unchanged and still pass their
+  accepted regressions.
+- **Frontend v3 contract** (`apps/web/lib/contracts/analysisV3.ts`):
+  a strict (`.strict()`) mirror of the accepted engine
+  `DecisionSupportAnalysisV3` — `StrategyDecision`, `RoutingAudit`,
+  `NewsEvent`/`NewsEvidence`, `RiskDecisionV3`, `RiskScenarioV3`,
+  `AnalysisVersionsV3`. Nothing is cast from unknown JSON; an unexpected
+  field is a validation failure, not a silent drop. `selected_strategy_family`
+  is typed to exclude `AUTO`, mirroring the accepted A9A/A9B invariant.
+  Authoritative prices stay `decimalString` (never parsed to a JS float
+  as the canonical value). The v3 artifact is kept separate from the v1
+  schema and is never forced through it.
+- **Same-origin BFF** (`apps/web/app/api/v3/analysis/[symbol]/route.ts`):
+  validates `symbol`/`timeframe`/`trading_style`/`strategy_family`
+  against the accepted domain **before** any upstream fetch, forwards
+  exactly those four canonical values and nothing else, validates the
+  upstream body against the strict v3 schema, and sanitizes upstream
+  errors. The browser never calls the engine directly and never learns
+  the engine origin; the engine base URL stays server-only (no
+  `NEXT_PUBLIC_` form) and is read at request time inside
+  `lib/server/engineFetch.ts`. A new route-specific transport ceiling,
+  `ANALYSIS_V3_BFF_TIMEOUT_MS = 45_000`, sits above the v1 analysis
+  ceiling because a `NEWS`/`AUTO` request additionally performs one
+  server-side provider acquisition — a frontend safety ceiling only, not
+  an SLO, deliberately generous enough that a legitimate graceful NEWS
+  degradation (HTTP 200 with a recorded reason) reaches the browser
+  instead of being masked by a premature sanitized 504. No History
+  capture header is forwarded: v1/v3 artifact compatibility is unproven.
+- **Demo UX invariants:** `NO_TRADE` is rendered as `NO_TRADE`, never
+  relabeled "HOLD"; `NEWS` is scoreless by accepted contract, so a null
+  `strategy_score`/`max_abs_strategy_score`/`signal_strength` renders as
+  an explicit "tidak berlaku" state and **never** as a fabricated `0`;
+  provider news sentiment is never displayed and never presented as the
+  trade direction; an unavailable risk scenario shows its real stable
+  status (`UNAVAILABLE_NO_REFERENCE_ENTRY`/`UNAVAILABLE_STRATEGY`) rather
+  than a fabricated entry derived from the candle close; an `AUTO`
+  request explicitly shows `Auto selected: <family>` with the selection
+  reason and router version. Race safety reuses the accepted A4
+  discipline (monotonic request id + `AbortController`); any of the four
+  selections changing aborts the in-flight request and invalidates the
+  displayed result. The mandatory non-dismissible disclosure is always
+  visible, and no validated-profitability, guaranteed-accuracy,
+  autonomous-trading, or global-win-rate claim is made anywhere.
+- **Engine deployment preparation only:** `services/engine/pyproject.toml`
+  gained `[tool.vercel] entrypoint = "app.main:app"`, pointing Vercel's
+  native FastAPI runtime at the one canonical accepted application
+  object — no second FastAPI application, no duplicated router
+  registration, no deployment wrapper module. `services/engine/.vercelignore`
+  keeps `research/`, `tests/`, `scripts/`, `alembic/`, `.venv/`, `.env*`,
+  and build caches out of the production bundle. `.vercel/` was added to
+  `.gitignore`. **Zero engine runtime change:** no strategy, risk, NEWS,
+  router, analysis, or route logic was touched, and no new version
+  identity was created.
+- **Validation:** `pnpm lint` PASS; `pnpm typecheck` PASS;
+  `pnpm test:run` **313 passed** (22 files, including 49 new v3 tests —
+  contract, BFF, and page); `pnpm build` PASS (`/signal-ai` and
+  `/api/v3/analysis/[symbol]` both present); `pnpm test:e2e` **29
+  passed** (8 new `/signal-ai` scenarios plus every accepted legacy
+  scenario still green). New coverage proves: all 4 symbols / 7
+  timeframes / 4 trading styles / 6 strategy families offered; exact BFF
+  query forwarding with spoofed authoritative parameters rejected;
+  invalid symbol/timeframe/style/family rejected before any engine
+  fetch; malformed or extra-field engine responses rejected as sanitized
+  502; `selected_strategy_family` never `AUTO`; `AUTO` requested !=
+  selected accepted; NEWS nullable-score semantics; loading state and
+  CTA disabling; a stale in-flight response unable to overwrite a newer
+  selection; BUY/SELL/NO_TRADE rendering; risk-unavailable rendering;
+  and the mandatory disclosure. Engine suite deliberately not rerun —
+  no engine runtime file changed.
+- **Deployment status: `BLOCKED_PENDING_OPERATOR_VERCEL_AUTH`.** The
+  Vercel CLI is not installed on the task machine (`vercel --version` /
+  `vercel whoami` -> command not found), and authenticating requires an
+  interactive browser login unavailable to this session. Per the D128
+  prompt's own stop rule, deployment halted **before any deploy
+  attempt**: no Vercel project was created, no environment variable was
+  configured, no production URL exists, and none was invented. Required
+  operator steps are recorded in
+  `docs/SUPERVISOR_SIGNAL_AI_DEMO_DEPLOYMENT.md` §9.
+- **Secrets:** no API key value was read, printed, echoed, committed,
+  written into documentation, or placed in a command line. Only
+  environment variable **names** are documented
+  (`ALPHA_VANTAGE_API_KEY`, `GEMINI_API_KEY`, `VSIGNAL_ENGINE_BASE_URL`).
+  `ALPHA_VANTAGE_API_KEY` remains server-side only and must be entered by
+  the operator directly in Vercel; it is never exposed to the web project
+  and never prefixed `NEXT_PUBLIC_`. `DATABASE_URL` and
+  `VSIGNAL_HISTORY_SIGNING_KEY` were not invented — History is not part
+  of this demo surface. No `.env` file is tracked; no `.vercel/`
+  directory is tracked.
+- **Network:** Alpha Vantage live calls performed by D128 = **0**; the
+  D125 smoke was not rerun. Binance live = 0 and Gemini = 0 (every test
+  stubs the engine at the BFF boundary). The planned production smoke is
+  `TREND_FOLLOWING` only — `NEWS`/`AUTO` are deliberately excluded from
+  the automated deployment smoke so it cannot trigger a live Alpha
+  Vantage request.
+- **Research isolation preserved exactly:** `R2C = LOCKED / DO NOT
+  RUN`; `Phase 12B = LOCKED / DO NOT RUN`; `2025 MODEL PERFORMANCE =
+  UNCONSUMED`; `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No protected
+  research artifact was read, modified, or deployed; `research/` is
+  excluded from the engine deployment bundle.
+- **Status unchanged by this task:** A0-A9 remain `DONE / ACCEPTED` —
+  **A9 accepted semantics are not altered by D128**. **A10 remains
+  `UNLOCKED / NEXT` and was NOT started.** A11-A14 remain `LOCKED /
+  FUTURE`. `LIVE_ALPHA_VANTAGE_SMOKE = PASSED` unchanged. D128 is an
+  operational/deployment decision and must not be described as A10.
+- **Date:** 2026-09-22

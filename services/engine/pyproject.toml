@@ -48,6 +48,15 @@ packages = [
     "app.trading_modes",
 ]
 
+[tool.vercel]
+# Deployment configuration only (D128). Vercel's native Python/FastAPI
+# runtime serves the ONE canonical, already-accepted application object
+# `app.main:app` -- there is deliberately no second FastAPI application,
+# no duplicated router registration, and no deployment-specific wrapper
+# module. Nothing about the runtime behaviour of `app.main` changes when
+# this key is present; it is inert outside a Vercel build.
+entrypoint = "app.main:app"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

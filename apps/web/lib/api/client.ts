@@ -1,4 +1,8 @@
 import { decisionSupportAnalysisSchema, type DecisionSupportAnalysis } from "../contracts/analysis";
+import {
+  decisionSupportAnalysisV3Schema,
+  type DecisionSupportAnalysisV3,
+} from "../contracts/analysisV3";
 import { explanationHttpResponseSchema, type ExplanationHttpResponse } from "../contracts/explanation";
 import { chartReviewResultSchema, type ChartReviewResult } from "../contracts/chartReview";
 import { engineErrorSchema } from "../contracts/common";
@@ -12,6 +16,11 @@ import {
   type HistoryNoteRevision,
 } from "../contracts/history";
 import type { Symbol, Timeframe } from "../product/constants";
+import type {
+  StrategyFamily,
+  TradingStyle,
+  V3Timeframe,
+} from "../product/v3Constants";
 import { dailyScannerResultSchema, type DailyScannerResult, type ScannerTimeframe } from "../contracts/scanner";
 
 export class ApiError extends Error {
@@ -61,6 +70,39 @@ export async function fetchAnalysis(
   const parsed = decisionSupportAnalysisSchema.safeParse(json);
   if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
   return { data: parsed.data, captureToken };
+}
+
+/**
+ * A9C (D128): runs one accepted v3 multi-strategy analysis through the
+ * same-origin BFF. All four inputs are canonical enum values from
+ * `lib/product/v3Constants.ts`; the response is validated against the
+ * strict v3 contract and never cast from unknown JSON. No capture token
+ * is read -- the v3 artifact is deliberately not wired to A5 History.
+ */
+export async function fetchAnalysisV3(
+  params: {
+    symbol: Symbol;
+    timeframe: V3Timeframe;
+    tradingStyle: TradingStyle;
+    strategyFamily: StrategyFamily;
+  },
+  signal: AbortSignal,
+): Promise<DecisionSupportAnalysisV3> {
+  const query = new URLSearchParams({
+    timeframe: params.timeframe,
+    trading_style: params.tradingStyle,
+    strategy_family: params.strategyFamily,
+  });
+  const response = await fetch(`/api/v3/analysis/${params.symbol}?${query.toString()}`, {
+    method: "GET",
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseErrorBody(response);
+  const json = await response.json();
+  const parsed = decisionSupportAnalysisV3Schema.safeParse(json);
+  if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
+  return parsed.data;
 }
 
 export async function fetchExplanation(

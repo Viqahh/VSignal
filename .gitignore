@@ -43,3 +43,8 @@ services/engine/research/ml_model/data/
 services/engine/research/ml_economic_target/data/
 services/engine/research/r2_dataset/data/
 services/engine/research/r2_model/data/
+
+# Vercel (D128) -- local link state and pulled environment values.
+# `.vercel/` can contain project/org identifiers and pulled env files;
+# it must never be committed.
+.vercel/

@@ -168,3 +168,76 @@ export function scannerErrorCopy(code: string | undefined): string {
   if (!code) return "Scanner sedang tidak tersedia. Coba lagi.";
   return SCANNER_ERROR_COPY[code] ?? "Scanner sedang tidak tersedia. Coba lagi.";
 }
+
+// --------------------------------------------------------------------------- #
+// A9C (D128) v3 multi-strategy Signal AI demo
+// --------------------------------------------------------------------------- #
+
+/** Accepted `AutoSelectionReason` codes -> safe Indonesian copy. Describes
+ * only *why this family was routed*, never an expected outcome. */
+const AUTO_SELECTION_REASON_COPY: Record<string, string> = {
+  NEWS_ELIGIBLE:
+    "Terdapat berita relevan yang cukup baru dan sudah terkonfirmasi reaksi pasarnya.",
+  BREAKOUT_REGIME: "Kondisi pasar menunjukkan karakteristik breakout.",
+  TREND_FOLLOWING_REGIME: "Kondisi pasar menunjukkan karakteristik tren.",
+  MEAN_REVERSION_REGIME: "Kondisi pasar menunjukkan karakteristik mean reversion.",
+  SYSTEMATIC_QUANT_FALLBACK:
+    "Tidak ada regime spesifik yang terpenuhi, sehingga aturan systematic quant dipakai.",
+};
+
+export function autoSelectionReasonCopy(code: string): string {
+  return AUTO_SELECTION_REASON_COPY[code] ?? readableCode(code);
+}
+
+/** Accepted NEWS unavailable/degradation codes (`app.multi_strategy.news`)
+ * -> safe Indonesian copy. A degradation is an honest "tidak tersedia"
+ * state, never a silent fallback presented as a result. */
+const NEWS_STATE_COPY: Record<string, string> = {
+  NO_FRESH_RELEVANT_NEWS: "Tidak ada berita relevan yang cukup baru untuk simbol ini.",
+  NEWS_AWAITING_POST_PUBLICATION_CANDLE:
+    "Berita ditemukan, tetapi candle setelah waktu publikasi belum tersedia untuk konfirmasi reaksi pasar.",
+  INSUFFICIENT_NEWS_REACTION_HISTORY:
+    "Riwayat candle belum cukup untuk menghitung reaksi pasar setelah berita.",
+  NEWS_WITHOUT_MARKET_REACTION_CONFIRMATION:
+    "Berita ditemukan, tetapi reaksi pasar belum cukup untuk mengonfirmasi arah.",
+  NEWS_PROVIDER_NOT_CONFIGURED: "Penyedia berita belum dikonfigurasi di server.",
+  NEWS_PROVIDER_RATE_LIMITED: "Penyedia berita sedang membatasi jumlah permintaan.",
+  NEWS_PROVIDER_UNAVAILABLE: "Penyedia berita sedang tidak dapat dihubungi.",
+  NEWS_PROVIDER_INVALID_RESPONSE: "Respons penyedia berita tidak dapat diproses.",
+};
+
+export function newsStateCopy(code: string): string {
+  return NEWS_STATE_COPY[code] ?? readableCode(code);
+}
+
+/** Accepted `RiskScenarioStatusV3` -> safe Indonesian copy. */
+const RISK_SCENARIO_V3_STATUS_COPY: Record<string, string> = {
+  UNAVAILABLE_NO_REFERENCE_ENTRY:
+    "Skenario risiko tidak dibuat karena harga entry acuan yang otoritatif belum tersedia. Harga penutupan candle tidak pernah dipakai sebagai pengganti.",
+  UNAVAILABLE_STRATEGY:
+    "Skenario risiko tidak dibuat karena analisis strategi untuk permintaan ini tidak tersedia.",
+};
+
+export function riskScenarioV3StatusCopy(code: string): string {
+  return RISK_SCENARIO_V3_STATUS_COPY[code] ?? readableCode(code);
+}
+
+/** v3 BFF/engine error codes -> safe Indonesian copy. */
+const ANALYSIS_V3_ERROR_COPY: Record<string, string> = {
+  UNSUPPORTED_SYMBOL: "Simbol tidak didukung.",
+  UNSUPPORTED_TIMEFRAME: "Timeframe tidak didukung.",
+  UNSUPPORTED_TRADING_STYLE: "Trading style tidak didukung.",
+  UNSUPPORTED_STRATEGY_FAMILY: "Strategy tidak didukung.",
+  EMPTY_MARKET_DATA: "Data pasar belum tersedia. Coba lagi sebentar lagi.",
+  INSUFFICIENT_FEATURE_HISTORY:
+    "Riwayat data pasar belum cukup untuk timeframe ini. Coba timeframe lain.",
+  INVALID_MARKET_DATA: "Data pasar dari penyedia tidak valid.",
+  MISALIGNED_ANALYSIS_INPUT: "Analisis belum dapat dimuat.",
+  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
+  ENGINE_UPSTREAM_ERROR: "Analisis belum dapat dimuat.",
+};
+
+export function analysisV3ErrorCopy(code: string | undefined): string {
+  if (!code) return "Analisis belum dapat dimuat.";
+  return ANALYSIS_V3_ERROR_COPY[code] ?? "Analisis belum dapat dimuat.";
+}

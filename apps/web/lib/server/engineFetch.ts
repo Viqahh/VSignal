@@ -32,6 +32,19 @@ import { engineErrorSchema } from "../contracts/common";
  * must never destroy deterministic/authoritative data.
  */
 export const ANALYSIS_BFF_TIMEOUT_MS = 30_000;
+
+/**
+ * A9C (D128): the v3 multi-strategy analysis boundary. Like v1 analysis
+ * it performs no AI generation, but a `NEWS`/`AUTO` request additionally
+ * performs one server-side Alpha Vantage `NEWS_SENTIMENT` acquisition
+ * before composing the snapshot, so the ceiling sits above the v1
+ * analysis one. Still a frontend transport safety ceiling only -- not an
+ * SLO, not a provider retry budget. It must stay generous enough that a
+ * legitimate graceful NEWS degradation (HTTP 200 with a recorded
+ * degradation reason) can reach the browser rather than being masked by
+ * a sanitized 504 fired first by this timer.
+ */
+export const ANALYSIS_V3_BFF_TIMEOUT_MS = 45_000;
 export const EXPLANATION_BFF_TIMEOUT_MS = 60_000;
 export const CHART_REVIEW_BFF_TIMEOUT_MS = 45_000;
 
@@ -105,6 +118,10 @@ function resolveEngineBaseUrl(): string {
 export type BffErrorCode =
   | "UNSUPPORTED_SYMBOL"
   | "UNSUPPORTED_TIMEFRAME"
+  // A9C (D128) v3 selection inputs -- mirror the engine's own stable
+  // codes from `app/api/analysis_v3.py`/`app.trading_modes.domain`.
+  | "UNSUPPORTED_TRADING_STYLE"
+  | "UNSUPPORTED_STRATEGY_FAMILY"
   | "ENGINE_UPSTREAM_ERROR"
   | "ENGINE_UPSTREAM_TIMEOUT"
   | "INVALID_CONTENT_LENGTH"
