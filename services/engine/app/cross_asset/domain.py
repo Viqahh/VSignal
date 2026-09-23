@@ -22,7 +22,9 @@ from types import MappingProxyType
 
 from pydantic import BaseModel
 
+from app.market_data.errors import UnsupportedTimeframe
 from app.trading_modes.domain import (
+    TIMEFRAME_SECONDS_V2,
     TIMEFRAME_TO_BINANCE_V2,
     validate_timeframe_v2,
 )
@@ -38,6 +40,7 @@ __all__ = [
     "validate_instrument",
     "validate_cross_asset_timeframe",
     "instruments_by_asset_class",
+    "interval_seconds",
 ]
 
 #: The seven accepted canonical VSignal timeframes, reused verbatim from the
@@ -148,18 +151,19 @@ CANONICAL_INSTRUMENTS: Mapping[str, InstrumentSpec] = MappingProxyType(
                   quote_currency="USD", denominated_in="USD",
                   volume_semantics=VolumeSemantics.UNKNOWN),
             # -- INDEX: a cash index level, never an ETF proxy --------------
+            # A cash index is a computed level, not a traded instrument, so it
+            # has no volume of its own. Constituent share volume belongs to the
+            # constituents and index-future or ETF volume belongs to a
+            # different instrument; attaching either to the index level would
+            # be exactly the substitution this package refuses to make.
             _spec("SPX", "S&P 500", AssetClass.INDEX,
-                  quote_currency=None, denominated_in="USD",
-                  volume_semantics=VolumeSemantics.UNKNOWN),
+                  quote_currency=None, denominated_in="USD", **_SPOT_FX),
             _spec("NDX", "Nasdaq 100", AssetClass.INDEX,
-                  quote_currency=None, denominated_in="USD",
-                  volume_semantics=VolumeSemantics.UNKNOWN),
+                  quote_currency=None, denominated_in="USD", **_SPOT_FX),
             _spec("DJI", "Dow Jones Industrial Average", AssetClass.INDEX,
-                  quote_currency=None, denominated_in="USD",
-                  volume_semantics=VolumeSemantics.UNKNOWN),
+                  quote_currency=None, denominated_in="USD", **_SPOT_FX),
             _spec("DAX40", "DAX 40", AssetClass.INDEX,
-                  quote_currency=None, denominated_in="EUR",
-                  volume_semantics=VolumeSemantics.UNKNOWN),
+                  quote_currency=None, denominated_in="EUR", **_SPOT_FX),
         )
     }
 )
@@ -186,8 +190,13 @@ def validate_cross_asset_timeframe(timeframe: str) -> str:
     validator and re-typing its error into this boundary's vocabulary."""
     try:
         return validate_timeframe_v2(timeframe)
-    except Exception as exc:  # accepted v2 raises UnsupportedTimeframe
+    except UnsupportedTimeframe as exc:
         raise UnsupportedCrossAssetTimeframe(str(exc)) from exc
+
+
+def interval_seconds(timeframe: str) -> int:
+    """Canonical bar length, reused from the accepted v2 contract."""
+    return TIMEFRAME_SECONDS_V2[validate_cross_asset_timeframe(timeframe)]
 
 
 def instruments_by_asset_class(asset_class: AssetClass) -> tuple[InstrumentSpec, ...]:

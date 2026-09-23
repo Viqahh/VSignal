@@ -9,21 +9,44 @@ No credential means no request: the adapter fails closed with
 sent as a query parameter because that is the vendor's documented scheme;
 it is never logged, never echoed into an error message and never returned
 to a caller.
+
+Two time-semantics rules, both deliberate:
+
+**D1 is not a verified fetch capability here.** The vendor documents its
+``timezone`` parameter as applying to *intraday* series; a ``1day`` row's
+``datetime`` is a session date whose exchange, session-close convention
+and effective instant are not established for spot FX or spot metals.
+Attaching UTC midnight to it would invent a timestamp. ``D1`` therefore
+remains part of VSignal's canonical timeframe universe -- a product
+concept -- while failing closed as a *provider capability* with
+``ProviderTimeframeUnsupported`` until a session-date policy is verified.
+
+**Closedness is derived, never assumed.** The vendor returns the running
+bar alongside completed ones, so a bar is treated as closed only when
+``open_time + interval <= reference_time`` against an injected UTC clock,
+and any bar that is not yet closed is dropped. Nothing partial is ever
+returned, and no test has to depend on a wall clock.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import httpx
 
-from .domain import CANONICAL_INSTRUMENTS, validate_cross_asset_timeframe, validate_instrument
+from .domain import (
+    CANONICAL_INSTRUMENTS,
+    interval_seconds,
+    validate_cross_asset_timeframe,
+    validate_instrument,
+)
 from .errors import (
     CrossAssetDataInvalid,
     CrossAssetDataUnavailable,
     CrossAssetProviderNotConfigured,
+    ProviderTimeframeUnsupported,
 )
 from .providers import (
     CrossAssetCandle,
@@ -35,7 +58,9 @@ from .settings import CrossAssetSettings, cross_asset_settings
 
 _TIME_SERIES_PATH = "/time_series"
 
-#: canonical VSignal timeframe -> Twelve Data interval string.
+#: canonical VSignal timeframe -> Twelve Data interval string, for the
+#: timeframes whose time semantics are verified. ``D1`` is absent on
+#: purpose -- see the module docstring and ``PROVIDER_UNSUPPORTED_NOTE``.
 TIMEFRAME_TO_TWELVE_DATA: dict[str, str] = {
     "M1": "1min",
     "M5": "5min",
@@ -43,8 +68,23 @@ TIMEFRAME_TO_TWELVE_DATA: dict[str, str] = {
     "M30": "30min",
     "H1": "1h",
     "H4": "4h",
-    "D1": "1day",
 }
+
+#: Canonical VSignal timeframes this adapter cannot yet fetch, with why.
+#: A product timeframe is not automatically a provider capability.
+PROVIDER_UNSUPPORTED_TIMEFRAMES: dict[str, str] = {
+    "D1": (
+        "Twelve Data documents `timezone` as applying to intraday series, so a "
+        "`1day` row's `datetime` is a session date with no verified exchange, "
+        "session-close convention or effective UTC instant for spot FX and "
+        "spot metals. Until that policy is verified, D1 fails closed here "
+        "rather than being given an invented UTC midnight."
+    ),
+}
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class TwelveDataCrossAssetProvider:
@@ -60,8 +100,12 @@ class TwelveDataCrossAssetProvider:
         *,
         client: httpx.Client | None = None,
         timeout: float = 10.0,
+        clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._settings = settings or cross_asset_settings
+        # Injected so closedness is deterministic and no test reads a wall
+        # clock to decide whether a fixture bar is complete.
+        self._clock = clock
         self._owns_client = client is None
         self._client = client or httpx.Client(
             base_url=self._settings.twelve_data_base_url, timeout=timeout
@@ -86,6 +130,12 @@ class TwelveDataCrossAssetProvider:
         canonical_timeframe = validate_cross_asset_timeframe(timeframe)
         mapping = provider_mapping_for(canonical)
 
+        if canonical_timeframe in PROVIDER_UNSUPPORTED_TIMEFRAMES:
+            raise ProviderTimeframeUnsupported(
+                f"Twelve Data fetch for timeframe '{canonical_timeframe}' is not "
+                f"a verified capability: "
+                f"{PROVIDER_UNSUPPORTED_TIMEFRAMES[canonical_timeframe]}"
+            )
         if mapping.provider is not self.provider_id or mapping.provider_ticker is None:
             raise CrossAssetProviderNotConfigured(
                 f"no Twelve Data ticker is frozen for instrument '{canonical}'"
@@ -147,17 +197,28 @@ class TwelveDataCrossAssetProvider:
             raise CrossAssetDataInvalid("Twelve Data body has no 'values' list")
 
         spec = CANONICAL_INSTRUMENTS[instrument]
+        interval = timedelta(seconds=interval_seconds(timeframe))
+        reference_time = self._clock()
         parsed: list[CrossAssetCandle] = []
         for row in values:
             if not isinstance(row, dict):
                 raise CrossAssetDataInvalid("Twelve Data row is not an object")
+
+            open_time = _parse_utc(row.get("datetime"))
+            # The vendor includes the running bar. A bar counts as closed
+            # only once its whole interval is in the past; anything else is
+            # dropped rather than relabelled complete. `<=` makes the exact
+            # boundary closed: at open_time + interval the bar is over.
+            if open_time + interval > reference_time:
+                continue
+
             try:
                 candle = CrossAssetCandle(
                     provider=self.provider_id,
                     instrument=instrument,
                     asset_class=spec.asset_class,
                     timeframe=timeframe,
-                    open_time=_parse_utc(row.get("datetime")),
+                    open_time=open_time,
                     open=_parse_decimal(row.get("open")),
                     high=_parse_decimal(row.get("high")),
                     low=_parse_decimal(row.get("low")),

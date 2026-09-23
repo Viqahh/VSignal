@@ -51,7 +51,7 @@ an ETF is never substituted for an index. **Historical replay =
 This does **not** invalidate the accepted crypto dataset: `A10B2` remains
 `DONE / ACCEPTED` (D155), `historical-dataset-v0.1` and its hash
 `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7` are
-untouched, and **A10 remains `ACTIVE / NOT COMPLETE`**. See
+untouched, and **A10 remains `ACTIVE / NOT COMPLETE`**. **D157** closed the D156 external review (**P0=0/P1=7/P2=2**, all nine): the A9 E2E contract was updated to the grouped "Pasar" selector rather than reverting the UI; `CrossAssetCandle` now enforces canonical instrument/asset-class/timeframe, aware-UTC normalization, finite decimals, full OHLC relations and forbidden volume at **model level**; Twelve Data `D1` fails closed as an unverified provider capability while remaining a canonical product timeframe; closedness is derived against an **injected clock** and the running bar is dropped; `DATA_CONNECTED` became `PROVIDER_CONFIGURED` because configuration is not connectivity; cash indices became `NO_EXCHANGE_VOLUME`; and a whitespace-only credential now counts as missing. **External review remains required — the Cross-Asset MVP is NOT accepted.** See
 `docs/CROSS_ASSET_SUPERVISOR_MVP.md`.
 
 - `docs/CROSS_ASSET_SUPERVISOR_MVP.md`

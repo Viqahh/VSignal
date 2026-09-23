@@ -32,9 +32,15 @@ class CrossAssetSettings(BaseSettings):
     twelve_data_api_key: SecretStr | None = None
 
     def has_twelve_data_credential(self) -> bool:
-        """Presence only. The value itself never leaves this module."""
+        """Presence only. The value itself never leaves this module.
+
+        A whitespace-only value counts as **missing**: `TWELVE_DATA_API_KEY=" "`
+        in a `.env` is a mis-set variable, not a credential, and treating it as
+        present would report a provider as configured and then fail at the
+        vendor with an opaque auth error.
+        """
         secret = self.twelve_data_api_key
-        return secret is not None and bool(secret.get_secret_value())
+        return secret is not None and bool(secret.get_secret_value().strip())
 
 
 cross_asset_settings = CrossAssetSettings()

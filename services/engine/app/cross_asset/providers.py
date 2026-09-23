@@ -22,15 +22,21 @@ other would be fabricated data.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated, Protocol, runtime_checkable
 
-from pydantic import BaseModel, PlainSerializer, field_validator
+from pydantic import BaseModel, PlainSerializer, model_validator
 
-from .domain import CANONICAL_INSTRUMENTS, AssetClass, validate_instrument
+from .domain import (
+    CANONICAL_INSTRUMENTS,
+    CROSS_ASSET_TIMEFRAMES,
+    AssetClass,
+    VolumeSemantics,
+    validate_instrument,
+)
 from .errors import CrossAssetDataInvalid
 
 __all__ = [
@@ -56,13 +62,23 @@ class CrossAssetProviderId(StrEnum):
 class CrossAssetDataStatus(StrEnum):
     """What the supervisor surface may honestly say about an instrument.
 
-    ``MARKET_AVAILABLE`` is always true for a canonical instrument: it is
-    part of the official VSignal market universe. The data status is the
-    separate question of whether candles can actually be served right now.
+    Market availability and data status are different questions: a
+    canonical instrument is part of the official VSignal market universe
+    either way.
+
+    There is deliberately **no** "connected" value here. Configuration is
+    not connectivity: a frozen ticker plus a non-blank credential says
+    only that a fetch *may now be attempted*, not that one has ever
+    succeeded, that the key is valid, that the plan is entitled to the
+    instrument, or that the vendor is reachable. Claiming connectivity
+    from configuration alone would be an unverified claim, so a live
+    status can only be introduced by a later slice that actually performs
+    a controlled provider request.
     """
 
-    #: A vendor ticker is frozen *and* a credential is configured.
-    DATA_CONNECTED = "DATA_CONNECTED"
+    #: A vendor ticker is frozen *and* a non-blank credential is present.
+    #: A fetch may be attempted; nothing about its outcome is implied.
+    PROVIDER_CONFIGURED = "PROVIDER_CONFIGURED"
     #: No vendor is frozen for this instrument, or no credential is
     #: configured for the vendor that is. Fetches fail closed.
     PROVIDER_NOT_AVAILABLE = "PROVIDER_NOT_AVAILABLE"
@@ -176,23 +192,64 @@ class CrossAssetCandle(BaseModel):
 
     is_closed: bool
 
-    @field_validator("open_time")
-    @classmethod
-    def _require_utc(cls, value: datetime) -> datetime:
-        """Timestamps are timezone-aware UTC. A naive datetime is rejected
-        rather than assumed to be UTC -- a wrong assumption silently shifts
-        every bar."""
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("open_time must be timezone-aware")
-        return value
+    @model_validator(mode="after")
+    def _enforce_invariants(self) -> CrossAssetCandle:
+        """Every cross-asset invariant, checked on the whole model.
 
-    @field_validator("high")
-    @classmethod
-    def _high_is_highest(cls, value: Decimal, info) -> Decimal:
-        low = info.data.get("low")
-        if low is not None and value < low:
+        Field validators run in declaration order and see only the fields
+        already parsed, so a cross-field rule written as a field validator
+        silently does nothing when the fields arrive in the wrong order --
+        the D156 ``high >= low`` check depended on ``low`` being declared
+        first. Model-level validation has the complete object, so none of
+        these rules can be bypassed by field ordering.
+        """
+        spec = CANONICAL_INSTRUMENTS.get(self.instrument)
+        if spec is None:
+            raise ValueError(
+                f"instrument '{self.instrument}' is not a canonical cross-asset "
+                "instrument"
+            )
+        if self.asset_class is not spec.asset_class:
+            raise ValueError(
+                f"asset_class {self.asset_class} does not match the canonical "
+                f"asset class {spec.asset_class} for '{self.instrument}'"
+            )
+        if self.timeframe not in CROSS_ASSET_TIMEFRAMES:
+            raise ValueError(f"timeframe '{self.timeframe}' is not canonical")
+
+        # Aware *and* actually UTC: an aware +02:00 timestamp is a correct
+        # instant but the wrong stored representation, and downstream code
+        # that formats `open_time` without converting would print a local
+        # wall time as though it were UTC.
+        if self.open_time.tzinfo is None or self.open_time.utcoffset() is None:
+            raise ValueError("open_time must be timezone-aware")
+        if self.open_time.utcoffset() != timedelta(0):
+            raise ValueError("open_time must be normalized to UTC")
+
+        for name in ("open", "high", "low", "close"):
+            value: Decimal = getattr(self, name)
+            # NaN and +/-Infinity survive `Decimal(str)` and would poison
+            # every comparison downstream, silently: NaN fails every
+            # ordering test rather than raising.
+            if not value.is_finite():
+                raise ValueError(f"{name} must be a finite decimal")
+
+        if self.high < self.low:
             raise ValueError("high < low")
-        return value
+        if not (self.low <= self.open <= self.high):
+            raise ValueError("open outside [low, high]")
+        if not (self.low <= self.close <= self.high):
+            raise ValueError("close outside [low, high]")
+
+        if self.volume is not None:
+            if spec.volume_semantics is VolumeSemantics.NO_EXCHANGE_VOLUME:
+                raise ValueError(
+                    f"'{self.instrument}' has no consolidated exchange volume; "
+                    "volume must be None"
+                )
+            if not self.volume.is_finite() or self.volume < 0:
+                raise ValueError("volume must be a finite, non-negative decimal")
+        return self
 
 
 @runtime_checkable

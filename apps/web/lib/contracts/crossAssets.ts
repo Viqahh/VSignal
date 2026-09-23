@@ -22,12 +22,17 @@ export const crossAssetCatalogEntrySchema = z.object({
   supported_timeframes: z.array(z.string().min(1)).min(1),
   volume_semantics: z.enum(["EXCHANGE_VOLUME", "NO_EXCHANGE_VOLUME", "UNKNOWN"]),
   /**
-   * `DATA_CONNECTED` means a provider is wired and credentialled right
-   * now. `PROVIDER_NOT_AVAILABLE` is an honest "no data yet" -- it is
-   * never rendered as a price, and never as "coming soon": the market
-   * itself is part of the universe either way.
+   * `PROVIDER_CONFIGURED` means a vendor ticker is frozen and a non-blank
+   * credential is present, so a fetch may be *attempted*. It is
+   * deliberately not a connectivity claim: the catalog performs no
+   * provider request, so it cannot know that the key is valid, that the
+   * plan is entitled to the instrument, or that the vendor is reachable.
+   * `PROVIDER_NOT_AVAILABLE` is an honest "no data yet".
+   *
+   * Neither is ever rendered as a price, and neither means "coming soon":
+   * the market is part of the universe either way.
    */
-  data_status: z.enum(["DATA_CONNECTED", "PROVIDER_NOT_AVAILABLE"]),
+  data_status: z.enum(["PROVIDER_CONFIGURED", "PROVIDER_NOT_AVAILABLE"]),
   provider: z.string().nullable(),
   provider_note: z.string().nullable(),
   market_available: z.boolean(),

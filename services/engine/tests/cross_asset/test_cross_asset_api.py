@@ -69,7 +69,10 @@ def test_d156_11b_catalog_exposes_no_secret_or_vendor_ticker(client: TestClient)
 def test_d156_11c_catalog_separates_availability_from_data_status(client: TestClient):
     for entry in client.get("/api/v1/cross-assets").json()["instruments"]:
         assert entry["market_available"] is True
-        assert entry["data_status"] in {"DATA_CONNECTED", "PROVIDER_NOT_AVAILABLE"}
+        # D157: no "connected" status exists -- configuration is not
+        # connectivity, and the catalog makes no provider request.
+        assert entry["data_status"] in {"PROVIDER_CONFIGURED", "PROVIDER_NOT_AVAILABLE"}
+        assert "CONNECT" not in entry["data_status"]
 
 
 def test_d156_11d_unknown_instrument_is_a_stable_400(client: TestClient):
@@ -92,6 +95,20 @@ def test_d156_11f_bad_timeframe_rejected_before_any_provider_work(client: TestCl
     response = client.get("/api/v1/cross-assets/EURUSD/candles?timeframe=W1")
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "UNSUPPORTED_TIMEFRAME"
+
+
+def test_d157_d1_fetch_fails_closed_over_http(client: TestClient):
+    """D1 is a canonical product timeframe but not a verified Twelve Data
+    capability, so it is a 503 capability error -- not a 400 (the input
+    was valid) and never an invented daily bar."""
+    response = client.get("/api/v1/cross-assets/EURUSD/candles?timeframe=D1")
+    assert response.status_code == 503
+    body = response.json()["detail"]
+    assert body["code"] == "CROSS_ASSET_PROVIDER_TIMEFRAME_UNSUPPORTED"
+    assert "candles" not in response.json()
+    # D1 is still advertised as a canonical product timeframe
+    catalog_entry = client.get("/api/v1/cross-assets/EURUSD").json()
+    assert "D1" in catalog_entry["supported_timeframes"]
 
 
 def test_d156_11g_no_cross_asset_signal_endpoint_exists():

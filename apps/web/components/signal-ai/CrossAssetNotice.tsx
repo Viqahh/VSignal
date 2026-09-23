@@ -27,9 +27,9 @@ export function CrossAssetNotice({ option }: { option: MarketOption }) {
         title={`${option.label} — kalibrasi sinyal`}
         body={CROSS_ASSET_CALIBRATION_NOTICE}
       />
-      <section className="vs-card" aria-label="Status data pasar">
+      <section className="vs-card" aria-label="Status penyedia data">
         <div className="vs-stat">
-          <span className="vs-stat__label">Status data pasar</span>
+          <span className="vs-stat__label">Status penyedia data</span>
           <span
             className="vs-data-status"
             data-status={option.dataStatus}

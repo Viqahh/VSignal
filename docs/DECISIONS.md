@@ -12743,3 +12743,110 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   (D155). `A10 = ACTIVE / NOT COMPLETE`. Accepted A0-A9 behaviour
   unchanged. Provider entitlement setup and cross-asset signal calibration
   are **not** started and are out of scope for D156.
+
+### D157 — Cross-Asset foundation external-review hardening
+
+- **Start gate:** clean tree, HEAD exactly
+  `13401ef8d83c697e72ca6998fdf07dc3c9f4e17f`. D156 CI `35817257207`:
+  **`engine` = success**; `web` = failure, confirmed from the run log to be
+  the single expected Playwright break —
+  `getByLabel('Simbol') … resolved to 0 elements` in A9 Scenario 1 — and
+  nothing else.
+- **D156 external review: P0 = 0 / P1 = 7 / P2 = 2.** All nine closed here.
+  **This is the author-side response; external review remains required and
+  the Cross-Asset MVP is NOT accepted.**
+- **P1-1 — web E2E regression.** D156 deliberately replaced the crypto-only
+  "Simbol" dropdown with the grouped "Pasar" selector; the accepted A9 E2E
+  still queried the old label. The **E2E contract was updated, not the UI
+  reverted**. Scenario 1 now proves the Pasar selector exists, the Crypto
+  group still holds exactly BTC/ETH/BNB/SOL in order, and each cross-asset
+  group's exact membership, with the accepted timeframe/style/strategy
+  universes unchanged. Scenarios 9-11 were added (crypto still reaches the
+  accepted v3 flow after visiting a cross-asset; a cross-asset never calls
+  `/api/v3/analysis`; the calibration and status copy render with no
+  "coming soon", no connectivity claim and no quoted level), and Scenario 8
+  now exercises the grouped selector at phone width. **A real defect was
+  found doing this**: the notice section's `aria-label="Status data pasar"`
+  collided with the "Pasar" selector for accessible-name lookups, so two
+  regions announced the same name; it is now "Status penyedia data".
+- **P1-2 — canonical candle invariants.** `CrossAssetCandle` moved to a
+  **model-level** validator. D156's `high >= low` check lived in a field
+  validator, which sees only fields declared before it and would silently
+  do nothing if field order changed — a test now asserts exactly that
+  bypass fails. The model now guarantees canonical instrument, matching
+  `asset_class`, canonical timeframe, aware **and UTC-normalized**
+  `open_time`, finite OHLC decimals (`NaN` survives `Decimal(str)` and then
+  fails every ordering comparison silently), `low <= open <= high`,
+  `low <= close <= high`, `high >= low`, finite non-negative volume when
+  present, and `volume is None` for every `NO_EXCHANGE_VOLUME` instrument.
+  The requested regression asserts the **stored representation** of a
+  `+02:00` input — zero offset and UTC wall-clock fields — not merely
+  instant equality, which an unconverted value would also satisfy.
+- **P1-3 — Twelve Data D1 time semantics.** D156 assumed `timezone=UTC`
+  made `1day` timestamps UTC; the vendor documents that parameter as
+  **intraday-only**, so a daily row's `datetime` is a session date with no
+  verified exchange, session-close convention or effective instant.
+  **Product timeframe and provider fetch capability are now distinct**:
+  `D1` stays canonical and advertised in `supported_timeframes`, while the
+  adapter fails closed on it with the new typed
+  `ProviderTimeframeUnsupported`
+  (`CROSS_ASSET_PROVIDER_TIMEFRAME_UNSUPPORTED`, 503) **before any
+  request**. No UTC is invented for a daily vendor timestamp. The six
+  intraday timeframes remain provider-capable.
+- **P1-4 — closed-bar truth.** D156 set `is_closed=True` unconditionally,
+  which would have labelled the vendor's running bar complete. Policy
+  chosen and implemented: closedness is derived from
+  `open_time + canonical interval <= reference_time` against a **clock
+  injected into the adapter**, and any not-yet-closed bar is **dropped**.
+  Tested for a closed historical bar, the current incomplete bar, and the
+  exact boundary (closed at `open_time + interval`, open one second
+  earlier). No wall clock is read inside any parsing test.
+- **P1-5 — catalog status truthfulness.** Credential presence is not
+  connectivity. `DATA_CONNECTED` was **removed** in favour of
+  `PROVIDER_CONFIGURED`, and the UI copy changed from "Data pasar
+  terhubung" to "Penyedia data sudah dikonfigurasi". Engine enum, web zod
+  schema, UI copy and tests moved together; tests assert no status value
+  contains "CONNECT" and that the rendered page never says "terhubung". A
+  live status can only come from a later controlled slice that performs a
+  real successful request.
+- **P1-6 — cash index volume.** `SPX`/`NDX`/`DJI`/`DAX40` moved from
+  `UNKNOWN` to `NO_EXCHANGE_VOLUME` and now reject a non-`None` volume
+  (including `0`, which is still a fabricated figure). A cash index is a
+  computed level, not a traded instrument: constituent share volume belongs
+  to the constituents and index-future/ETF volume belongs to a different
+  instrument. `ENERGY` stays `UNKNOWN` until its benchmark/provider
+  contract is frozen.
+- **P1-7 / P2 — settings and error narrowing.** A whitespace-only
+  `TWELVE_DATA_API_KEY` now counts as **missing** — it is a mis-set
+  variable, not a credential, and treating it as present would report a
+  provider as configured and then fail at the vendor with an opaque auth
+  error. `validate_cross_asset_timeframe` catches only the accepted
+  `UnsupportedTimeframe` instead of bare `Exception`, so a genuine
+  `AttributeError`/`TypeError` inside the accepted validator can no longer
+  be disguised as "unsupported timeframe".
+- **Checks run.** `ruff check .` clean; **focused `tests/cross_asset`: 101
+  passed** (55 D156 + 46 D157); **full engine `pytest -q`: 2947 passed /
+  151 skipped / 0 failed**; web `vitest run` **354 passed**; `eslint`
+  clean; `tsc --noEmit` clean; `next build` succeeded; **full Playwright
+  suite: 32 passed / 0 failed** (29 pre-existing incl. the rewritten
+  Scenarios 1 and 8, plus 3 new); `git diff --check` clean. The local
+  Playwright chromium binary was missing and was installed before the
+  suite could run — a tooling step, not a product change.
+- **Boundaries held.** No provider call: Binance = 0, Alpha Vantage = 0,
+  Gemini = 0, Twelve Data = 0 (mocked `httpx` transport throughout),
+  Vercel = 0. No API-key setup. The external production dataset root was
+  not opened, read or mutated. No replay, Stage A/B/C evaluation, TP-vs-SL
+  outcome, Signal Coverage, win rate, profitability or performance work.
+  `services/engine/app/market_data/`, `app/analysis/`, `app/trading_modes/`,
+  `app/multi_strategy/`, `app/api/analysis*.py`, `app/config.py`,
+  `app/backtest/` and `services/engine/research/` are **byte-identical** to
+  the starting SHA. The canonical 12-instrument universe, the frozen vendor
+  mappings, the no-ETF-as-index rule and the absence of any cross-asset
+  signal are unchanged. `R2C = LOCKED / DO NOT RUN`,
+  `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Status after D157.** **Cross-Asset Supervisor MVP =
+  `ACTIVE / IMPLEMENTATION`** — hardened, **not accepted**; external review
+  required. Historical replay = `PAUSED / STILL UNLOCKED`.
+  `A10B2 = DONE / ACCEPTED` (D155). `A10 = ACTIVE / NOT COMPLETE`.

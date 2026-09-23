@@ -34,6 +34,7 @@ from app.cross_asset import (
 )
 from app.cross_asset.settings import CrossAssetSettings
 from app.cross_asset.twelve_data import (
+    PROVIDER_UNSUPPORTED_TIMEFRAMES,
     TIMEFRAME_TO_TWELVE_DATA,
     TwelveDataCrossAssetProvider,
 )
@@ -55,10 +56,23 @@ def _settings(key: str | None) -> CrossAssetSettings:
     )
 
 
-def _provider(handler, *, key: str | None = "test-key") -> TwelveDataCrossAssetProvider:
+#: Fixed reference "now" for every adapter test. Far enough after the
+#: fixture bars that they are unambiguously closed, so no test depends on
+#: the machine's wall clock to decide completeness.
+FIXED_NOW = datetime(2024, 3, 2, 0, 0, tzinfo=UTC)
+
+
+def _provider(
+    handler,
+    *,
+    key: str | None = "test-key",
+    now: datetime = FIXED_NOW,
+) -> TwelveDataCrossAssetProvider:
     transport = httpx.MockTransport(handler)
     client = httpx.Client(transport=transport, base_url="https://provider.invalid")
-    return TwelveDataCrossAssetProvider(_settings(key), client=client)
+    return TwelveDataCrossAssetProvider(
+        _settings(key), client=client, clock=lambda: now
+    )
 
 
 # -- 1. every canonical instrument resolves exactly once --------------------
@@ -185,7 +199,12 @@ def test_d156_06_seven_accepted_timeframes_reused():
     assert CROSS_ASSET_TIMEFRAMES == ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
     # identity with the accepted v2/v3 contract, not a copy that can drift
     assert CROSS_ASSET_TIMEFRAMES == tuple(TIMEFRAME_TO_BINANCE_V2)
-    assert set(TIMEFRAME_TO_TWELVE_DATA) == set(CROSS_ASSET_TIMEFRAMES)
+    # D157: the product timeframe universe is all seven; the Twelve Data
+    # *fetch capability* is the six intraday ones (see D1 tests below).
+    assert set(TIMEFRAME_TO_TWELVE_DATA) | set(PROVIDER_UNSUPPORTED_TIMEFRAMES) == set(
+        CROSS_ASSET_TIMEFRAMES
+    )
+    assert set(TIMEFRAME_TO_TWELVE_DATA).isdisjoint(PROVIDER_UNSUPPORTED_TIMEFRAMES)
     for timeframe in CROSS_ASSET_TIMEFRAMES:
         assert validate_cross_asset_timeframe(timeframe.lower()) == timeframe
     for bad in ("", "M2", "1h", "H2", "W1"):
@@ -273,17 +292,23 @@ def test_d156_08b_naive_datetime_is_rejected_by_the_dto():
         )
 
 
-def test_d156_08c_non_utc_aware_timestamp_survives_as_an_instant():
-    candle = CrossAssetCandle(
-        provider=CrossAssetProviderId.TWELVE_DATA,
-        instrument="EURUSD",
-        asset_class=AssetClass.FOREX,
-        timeframe="H1",
-        open_time=datetime(2024, 3, 1, 14, 0, tzinfo=timezone(timedelta(hours=2))),
-        open=Decimal("1"), high=Decimal("1"), low=Decimal("1"), close=Decimal("1"),
-        is_closed=True,
-    )
-    assert candle.open_time == datetime(2024, 3, 1, 12, 0, tzinfo=UTC)
+def test_d156_08c_aware_non_utc_timestamp_is_rejected_by_the_dto():
+    """D157: correct instant, wrong stored representation.
+
+    A +02:00 timestamp compares equal to its UTC instant, so a test that
+    only checked equality would pass while downstream formatting printed a
+    local wall time labelled UTC. The DTO now requires normalization.
+    """
+    with pytest.raises(ValidationError):
+        CrossAssetCandle(
+            provider=CrossAssetProviderId.TWELVE_DATA,
+            instrument="EURUSD",
+            asset_class=AssetClass.FOREX,
+            timeframe="H1",
+            open_time=datetime(2024, 3, 1, 14, 0, tzinfo=timezone(timedelta(hours=2))),
+            open=Decimal("1"), high=Decimal("1"), low=Decimal("1"), close=Decimal("1"),
+            is_closed=True,
+        )
 
 
 # -- 9. optional volume, never fabricated -----------------------------------
@@ -313,10 +338,12 @@ def test_d156_09_spot_fx_and_metal_volume_is_none_not_zero():
 def test_d156_09b_volume_is_supported_when_genuinely_present():
     """The DTO carries volume when an asset class genuinely has it -- the
     field is optional, not absent."""
+    # Only an instrument whose semantics are not NO_EXCHANGE_VOLUME may
+    # carry one. Energy is the remaining UNKNOWN case.
     candle = CrossAssetCandle(
         provider=CrossAssetProviderId.TWELVE_DATA,
-        instrument="SPX",
-        asset_class=AssetClass.INDEX,
+        instrument="WTIUSD",
+        asset_class=AssetClass.ENERGY,
         timeframe="H1",
         open_time=datetime(2024, 3, 1, 12, 0, tzinfo=UTC),
         open=Decimal("1"), high=Decimal("1"), low=Decimal("1"), close=Decimal("1"),
@@ -327,11 +354,19 @@ def test_d156_09b_volume_is_supported_when_genuinely_present():
 
 
 def test_d156_09c_volume_semantics_are_declared_per_asset_class():
-    for instrument in EXPECTED_UNIVERSE["FOREX"] + EXPECTED_UNIVERSE["METAL"]:
+    # D157: cash indices joined FX and metals. An index is a computed level,
+    # not a traded instrument, so it has no volume of its own.
+    no_volume = (
+        EXPECTED_UNIVERSE["FOREX"]
+        + EXPECTED_UNIVERSE["METAL"]
+        + EXPECTED_UNIVERSE["INDEX"]
+    )
+    for instrument in no_volume:
         assert CANONICAL_INSTRUMENTS[instrument].volume_semantics.value == (
             "NO_EXCHANGE_VOLUME"
         )
-    for instrument in EXPECTED_UNIVERSE["ENERGY"] + EXPECTED_UNIVERSE["INDEX"]:
+    # Energy stays UNKNOWN until its benchmark/provider contract is frozen.
+    for instrument in EXPECTED_UNIVERSE["ENERGY"]:
         assert CANONICAL_INSTRUMENTS[instrument].volume_semantics.value == "UNKNOWN"
 
 
@@ -426,12 +461,12 @@ def test_d156_10h_catalog_status_tracks_credential_presence():
     }
 
     with_key = build_catalog(settings=_settings("k"))
-    connected = {
+    configured = {
         e.instrument
         for e in with_key.instruments
-        if e.data_status is CrossAssetDataStatus.DATA_CONNECTED
+        if e.data_status is CrossAssetDataStatus.PROVIDER_CONFIGURED
     }
-    assert connected == set(EXPECTED_UNIVERSE["FOREX"] + EXPECTED_UNIVERSE["METAL"])
+    assert configured == set(EXPECTED_UNIVERSE["FOREX"] + EXPECTED_UNIVERSE["METAL"])
     # a credential can never connect an instrument with no frozen ticker
     for entry in with_key.instruments:
         if entry.instrument in EXPECTED_UNIVERSE["ENERGY"] + EXPECTED_UNIVERSE["INDEX"]:

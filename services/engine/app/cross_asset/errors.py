@@ -44,6 +44,19 @@ class CrossAssetProviderNotConfigured(CrossAssetError):
     http_status = 503
 
 
+class ProviderTimeframeUnsupported(CrossAssetError):
+    """The timeframe is canonical for VSignal, but this provider's time
+    semantics for it have not been verified.
+
+    A product timeframe and a provider *fetch capability* are different
+    things. Serving a bar whose timestamp meaning is unverified would be
+    worse than serving nothing, so this fails closed.
+    """
+
+    code = "CROSS_ASSET_PROVIDER_TIMEFRAME_UNSUPPORTED"
+    http_status = 503
+
+
 class CrossAssetDataUnavailable(CrossAssetError):
     """Provider could not be reached or returned an error status."""
 

@@ -250,22 +250,99 @@ function noTradeNoEntryResult() {
   };
 }
 
+
+/**
+ * D156/D157: the server-owned cross-asset catalog. Stubbed at the BFF
+ * boundary like every other engine call in this suite, so no engine and
+ * no vendor is contacted.
+ */
+const CROSS_ASSET_TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
+
+function crossAssetEntry(
+  instrument: string,
+  display_name: string,
+  asset_class: "FOREX" | "METAL" | "ENERGY" | "INDEX",
+  data_status: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
+  provider: string | null,
+) {
+  return {
+    instrument,
+    display_name,
+    asset_class,
+    quote_currency: asset_class === "INDEX" ? null : "USD",
+    denominated_in: asset_class === "INDEX" && instrument === "DAX40" ? "EUR" : "USD",
+    supported_timeframes: CROSS_ASSET_TIMEFRAMES,
+    volume_semantics:
+      asset_class === "ENERGY" ? "UNKNOWN" : "NO_EXCHANGE_VOLUME",
+    data_status,
+    provider,
+    provider_note: null,
+    market_available: true,
+  };
+}
+
+const CROSS_ASSET_CATALOG = {
+  count: 12,
+  supported_timeframes: CROSS_ASSET_TIMEFRAMES,
+  instruments: [
+    crossAssetEntry("EURUSD", "EUR/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    crossAssetEntry("GBPUSD", "GBP/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    crossAssetEntry("USDJPY", "USD/JPY", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    crossAssetEntry("AUDUSD", "AUD/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    crossAssetEntry("XAUUSD", "Gold (XAU/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    crossAssetEntry("XAGUSD", "Silver (XAG/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    crossAssetEntry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
+    crossAssetEntry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
+    crossAssetEntry("SPX", "S&P 500", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    crossAssetEntry("NDX", "Nasdaq 100", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    crossAssetEntry("DJI", "Dow Jones Industrial Average", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    crossAssetEntry("DAX40", "DAX 40", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+  ],
+};
+
+/** Serve the catalog and report whether the page asked for it. */
+async function stubCrossAssetCatalog(page: import("@playwright/test").Page) {
+  await page.route("**/api/cross-assets", async (route) => {
+    await route.fulfill({ json: CROSS_ASSET_CATALOG });
+  });
+}
+
+/** Option labels inside one <optgroup> of the grouped market selector. */
+async function groupOptions(
+  page: import("@playwright/test").Page,
+  groupLabel: string,
+): Promise<string[]> {
+  return page.evaluate((label) => {
+    const select = document.getElementById("v3-symbol-select") as HTMLSelectElement | null;
+    const group = [...(select?.querySelectorAll("optgroup") ?? [])].find(
+      (candidate) => candidate.getAttribute("label") === label,
+    );
+    return [...(group?.querySelectorAll("option") ?? [])].map(
+      (option) => option.textContent ?? "",
+    );
+  }, groupLabel);
+}
+
 test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 1: the page exposes the full accepted A9 selection universe", async ({
     page,
   }) => {
+    await stubCrossAssetCatalog(page);
     await page.goto("/signal-ai");
 
     await expect(
       page.getByRole("heading", { name: "Signal AI", level: 1 }),
     ).toBeVisible();
 
-    await expect(page.getByLabel("Simbol").locator("option")).toHaveText([
-      "BTC/USDT",
-      "ETH/USDT",
-      "BNB/USDT",
-      "SOL/USDT",
-    ]);
+    // D156 replaced the crypto-only "Simbol" dropdown with the grouped
+    // "Pasar" selector over the whole supervisor universe. The accepted A9
+    // crypto universe inside it is unchanged -- still exactly four symbols,
+    // in the accepted order.
+    const market = page.getByLabel("Pasar", { exact: true });
+    await expect(market).toBeVisible();
+    await expect
+      .poll(() => groupOptions(page, "Crypto"))
+      .toEqual(["BTC/USDT", "ETH/USDT", "BNB/USDT", "SOL/USDT"]);
     await expect(page.getByLabel("Timeframe").locator("option")).toHaveText([
       "M1",
       "M5",
@@ -285,6 +362,28 @@ test.describe("A9C supervisor Signal AI demo", () => {
       "Breakout",
       "News",
       "Systematic Quant",
+    ]);
+
+    // D156 cross-asset groups, in the fixed supervisor order.
+    expect(await groupOptions(page, "Forex")).toEqual([
+      "EUR/USD",
+      "GBP/USD",
+      "USD/JPY",
+      "AUD/USD",
+    ]);
+    expect(await groupOptions(page, "Logam")).toEqual([
+      "Gold (XAU/USD)",
+      "Silver (XAG/USD)",
+    ]);
+    expect(await groupOptions(page, "Energi")).toEqual([
+      "WTI Crude Oil",
+      "Brent Crude Oil",
+    ]);
+    expect(await groupOptions(page, "Indeks Saham")).toEqual([
+      "S&P 500",
+      "Nasdaq 100",
+      "Dow Jones Industrial Average",
+      "DAX 40",
     ]);
 
     await expect(page.getByTestId("signal-ai-disclosure")).toContainText(
@@ -428,12 +527,26 @@ test.describe("A9C supervisor Signal AI demo", () => {
 
   test("Scenario 8: usable on a mobile viewport", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    await stubCrossAssetCatalog(page);
     await page.route("**/api/v3/analysis/**", async (route) => {
       await route.fulfill({ json: trendFollowingResult() });
     });
 
     await page.goto("/signal-ai");
     await expect(page.getByLabel("Strategy")).toBeVisible();
+    // D156: the grouped market selector is one native control, so it is
+    // the same element on mobile -- visible, single, and fully grouped.
+    const market = page.getByLabel("Pasar", { exact: true });
+    await expect(market).toBeVisible();
+    await expect(page.locator("#v3-symbol-select")).toHaveCount(1);
+    await expect
+      .poll(() => groupOptions(page, "Indeks Saham"))
+      .toEqual([
+        "S&P 500",
+        "Nasdaq 100",
+        "Dow Jones Industrial Average",
+        "DAX 40",
+      ]);
     await page.getByRole("button", { name: "Analisis Signal" }).click();
     await expect(page.getByTestId("signal-direction")).toBeVisible();
 
@@ -444,5 +557,91 @@ test.describe("A9C supervisor Signal AI demo", () => {
         document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(1);
+  });
+  test("Scenario 9: crypto selection still reaches the accepted v3 flow", async ({
+    page,
+  }) => {
+    await stubCrossAssetCatalog(page);
+    const requestedUrls: string[] = [];
+    await page.route("**/api/v3/analysis/**", async (route) => {
+      requestedUrls.push(route.request().url());
+      await route.fulfill({ json: trendFollowingResult() });
+    });
+
+    await page.goto("/signal-ai");
+    await expect
+      .poll(() => groupOptions(page, "Forex"))
+      .toHaveLength(4);
+
+    // Pick a cross-asset first, then come back to crypto: the accepted
+    // flow must not be damaged by having visited the new branch.
+    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:SPX");
+    await expect(page.getByTestId("cross-asset-notice")).toBeVisible();
+
+    await page.getByLabel("Pasar", { exact: true }).selectOption("CRYPTO:ETHUSDT");
+    await expect(page.getByTestId("cross-asset-notice")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await expect(page.getByTestId("signal-direction")).toBeVisible();
+
+    expect(requestedUrls).toHaveLength(1);
+    expect(requestedUrls[0]).toContain("/api/v3/analysis/ETHUSDT");
+  });
+
+  test("Scenario 10: a cross-asset selection never calls /api/v3/analysis", async ({
+    page,
+  }) => {
+    await stubCrossAssetCatalog(page);
+    const requestedUrls: string[] = [];
+    await page.route("**/api/v3/analysis/**", async (route) => {
+      requestedUrls.push(route.request().url());
+      await route.fulfill({ json: trendFollowingResult() });
+    });
+
+    await page.goto("/signal-ai");
+    await expect.poll(() => groupOptions(page, "Logam")).toHaveLength(2);
+
+    for (const instrument of ["EURUSD", "XAUUSD", "WTIUSD", "SPX", "DAX40"]) {
+      await page.getByLabel("Pasar", { exact: true }).selectOption(`CROSS_ASSET:${instrument}`);
+      await page.getByRole("button", { name: "Analisis Signal" }).click();
+      await expect(page.getByTestId("cross-asset-notice")).toBeVisible();
+      await expect(page.getByTestId("signal-direction")).toHaveCount(0);
+    }
+
+    expect(requestedUrls).toEqual([]);
+  });
+
+  test("Scenario 11: cross-asset calibration and status copy renders", async ({
+    page,
+  }) => {
+    await stubCrossAssetCatalog(page);
+    await page.goto("/signal-ai");
+    await expect.poll(() => groupOptions(page, "Forex")).toHaveLength(4);
+
+    // A configured provider: still not a connectivity claim (D157).
+    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:XAUUSD");
+    const notice = page.getByTestId("cross-asset-notice");
+    await expect(notice).toContainText(
+      "Analisis sinyal lintas aset sedang dikalibrasi.",
+    );
+    await expect(notice).toContainText(
+      "Data pasar tersedia terpisah dari validasi performa.",
+    );
+    await expect(page.getByTestId("cross-asset-data-status")).toHaveText(
+      "Penyedia data sudah dikonfigurasi",
+    );
+
+    // An unresolved provider states that plainly, with no price.
+    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:BRENTUSD");
+    await expect(page.getByTestId("cross-asset-data-status")).toHaveText(
+      "Penyedia data belum tersedia",
+    );
+
+    // Never "coming soon", never a connectivity claim, never a quoted level.
+    const body = (await page.locator("body").innerText()).toLowerCase();
+    expect(body).not.toContain("coming soon");
+    expect(body).not.toContain("segera hadir");
+    expect(body).not.toContain("terhubung");
+    expect(await notice.innerText()).not.toMatch(/\d+[.,]\d{2,}/);
   });
 });

@@ -79,7 +79,7 @@ def catalog_entry(
     mapping = provider_mapping_for(canonical)
 
     provider_name = mapping.provider.value if mapping.provider is not None else None
-    connected = mapping.is_resolved and _credential_present(
+    configured = mapping.is_resolved and _credential_present(
         provider_name, resolved_settings
     )
 
@@ -92,8 +92,8 @@ def catalog_entry(
         supported_timeframes=CROSS_ASSET_TIMEFRAMES,
         volume_semantics=spec.volume_semantics,
         data_status=(
-            CrossAssetDataStatus.DATA_CONNECTED
-            if connected
+            CrossAssetDataStatus.PROVIDER_CONFIGURED
+            if configured
             else CrossAssetDataStatus.PROVIDER_NOT_AVAILABLE
         ),
         provider=provider_name,

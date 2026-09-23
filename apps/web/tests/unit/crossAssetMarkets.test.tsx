@@ -25,7 +25,7 @@ function entry(
   instrument: string,
   display_name: string,
   asset_class: "FOREX" | "METAL" | "ENERGY" | "INDEX",
-  data_status: "DATA_CONNECTED" | "PROVIDER_NOT_AVAILABLE",
+  data_status: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
   provider: string | null,
 ) {
   return {
@@ -50,12 +50,12 @@ const CATALOG: CrossAssetCatalog = {
   count: 12,
   supported_timeframes: TIMEFRAMES,
   instruments: [
-    entry("EURUSD", "EUR/USD", "FOREX", "DATA_CONNECTED", "TWELVE_DATA"),
-    entry("GBPUSD", "GBP/USD", "FOREX", "DATA_CONNECTED", "TWELVE_DATA"),
-    entry("USDJPY", "USD/JPY", "FOREX", "DATA_CONNECTED", "TWELVE_DATA"),
-    entry("AUDUSD", "AUD/USD", "FOREX", "DATA_CONNECTED", "TWELVE_DATA"),
-    entry("XAUUSD", "Gold (XAU/USD)", "METAL", "DATA_CONNECTED", "TWELVE_DATA"),
-    entry("XAGUSD", "Silver (XAG/USD)", "METAL", "DATA_CONNECTED", "TWELVE_DATA"),
+    entry("EURUSD", "EUR/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    entry("GBPUSD", "GBP/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    entry("USDJPY", "USD/JPY", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    entry("AUDUSD", "AUD/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    entry("XAUUSD", "Gold (XAU/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    entry("XAGUSD", "Silver (XAG/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
     entry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
     entry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
     entry("SPX", "S&P 500", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
@@ -161,13 +161,15 @@ describe("D156 supervisor market universe", () => {
     }
   });
 
-  it("distinguishes connected data from an unavailable provider", async () => {
+  it("distinguishes a configured provider from an unavailable one", async () => {
     await renderLoaded();
 
     await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:EURUSD");
     expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
-      "Data pasar terhubung",
+      "Penyedia data sudah dikonfigurasi",
     );
+    // D157: configuration is not connectivity -- no "terhubung" claim.
+    expect(document.body.textContent ?? "").not.toContain("terhubung");
 
     await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
     const status = screen.getByTestId("cross-asset-data-status");

@@ -1,9 +1,13 @@
 # Cross-Asset Supervisor MVP — Market Universe Foundation (D156)
 
-**Status: `ACTIVE / IMPLEMENTATION`.** D156 is the foundation slice only:
-canonical identity, a provider-neutral data boundary, the catalog API and
-the supervisor-visible UI. It is **not** accepted, and it deliberately
-ships **no cross-asset signal**.
+**Status: `ACTIVE / IMPLEMENTATION` — hardened in D157, still not
+accepted.** D156 is the foundation slice only: canonical identity, a
+provider-neutral data boundary, the catalog API and the supervisor-visible
+UI. It deliberately ships **no cross-asset signal**.
+
+**D156 external review: P0 = 0 · P1 = 7 · P2 = 2.** D157 is the
+author-side response and closed all nine; see §9. **External review
+remains required** — the Cross-Asset MVP is **not** accepted.
 
 **Historical replay: `PAUSED / STILL UNLOCKED`.** The next A10B slice was
 unlocked by D155 and has not started. This supervisor MVP is a controlled
@@ -97,14 +101,22 @@ declares what its volume means:
 
 | Semantics | Applies to | Meaning |
 |---|---|---|
-| `NO_EXCHANGE_VOLUME` | spot FX, spot metals | No central exchange exists, so no consolidated traded volume exists. `volume` is `None`. |
-| `UNKNOWN` | energy, indices | No vendor is frozen, so the semantics are not yet known. |
+| `NO_EXCHANGE_VOLUME` | spot FX, spot metals, **cash indices** | No consolidated traded volume exists for the instrument itself. `volume` is `None`, and the DTO **rejects** any non-`None` value. |
+| `UNKNOWN` | energy | No vendor or benchmark contract is frozen, so the semantics are not yet known. |
 | `EXCHANGE_VOLUME` | (none yet) | Consolidated exchange volume is meaningful and may be populated. |
 
 `volume=None` is a first-class, honest value. It is **never** coerced to
 `0`, and the Twelve Data adapter explicitly discards whatever the vendor
 puts in that field for spot FX and metals rather than relabelling a tick
 count as exchange volume.
+
+**Cash indices (D157).** `SPX`, `NDX`, `DJI` and `DAX40` are computed
+levels, not traded instruments, so they have no volume of their own.
+Constituent share volume belongs to the constituents, and index-future or
+ETF volume belongs to a different instrument — attaching either to the
+index level would be exactly the substitution this package refuses to
+make. They are therefore `NO_EXCHANGE_VOLUME`, and a non-`None` volume on
+one of them is a validation error.
 
 ## 5. Session and calendar differences
 
@@ -154,14 +166,24 @@ API key, no vendor base URL and no vendor ticker is ever serialized.
 `GET /api/v1/cross-assets/{instrument}/candles` is the provider-neutral
 candle boundary. Without a frozen ticker or a credential it returns
 `CROSS_ASSET_PROVIDER_NOT_AVAILABLE` (503) rather than anything
-resembling data.
+resembling data; for `D1` it returns
+`CROSS_ASSET_PROVIDER_TIMEFRAME_UNSUPPORTED` (503) — see §9.3.
+
+**`data_status` is a configuration statement, not a connectivity claim
+(D157).** `PROVIDER_CONFIGURED` means a vendor ticker is frozen and a
+non-blank credential is present, so a fetch *may be attempted*. It does
+**not** mean the key is valid, the plan is entitled to the instrument, or
+the vendor is reachable — the catalog performs no provider request, so it
+cannot know any of that. There is deliberately no "connected" status; one
+can only be introduced by a later controlled slice that performs a real,
+successful request.
 
 The UI shows five groups — Crypto, Forex, Logam, Energi, Indeks Saham —
 in one native grouped `<select>`, identical on mobile and desktop. The
 server catalog is the source of truth; the browser hardcodes no
 instrument list and no vendor semantics. For a cross-asset instrument it
-distinguishes **"Data pasar terhubung"** from **"Penyedia data belum
-tersedia"**, shows no price, and on Analyze shows only:
+distinguishes **"Penyedia data sudah dikonfigurasi"** from **"Penyedia
+data belum tersedia"**, shows no price, and on Analyze shows only:
 
 > Analisis sinyal lintas aset sedang dikalibrasi.
 > Data pasar tersedia terpisah dari validasi performa.
@@ -183,3 +205,99 @@ acceptance. It may **never** borrow the crypto dataset's hash, coverage
 or acceptance as evidence for a cross-asset instrument. **No cross-asset
 win rate, Signal Coverage, profitability, accuracy or historical
 performance number exists**, and D156 produced none.
+
+## 9. D157 external-review hardening
+
+D156 external review returned **P0 = 0 · P1 = 7 · P2 = 2**. All nine are
+closed below. **This is the author-side response; external review remains
+required and the Cross-Asset MVP is not accepted.**
+
+### 9.1 Web E2E contract (P1)
+
+D156 deliberately replaced the crypto-only "Simbol" dropdown with the
+grouped "Pasar" selector, but the accepted A9 E2E still queried
+`getByLabel("Simbol")`, so CI failed. The **E2E contract was updated, not
+the UI reverted**: Scenario 1 now asserts the Crypto group still holds
+exactly BTC/ETH/BNB/SOL in order, plus each cross-asset group's exact
+membership, with the accepted timeframe/style/strategy universes
+unchanged. Three scenarios were added — crypto still reaches the accepted
+v3 flow after visiting a cross-asset, a cross-asset **never** calls
+`/api/v3/analysis`, and the calibration/status copy renders with no
+"coming soon", no connectivity claim and no quoted level — and Scenario 8
+now checks the grouped selector on a phone viewport.
+
+Fixed along the way: the notice section's `aria-label="Status data
+pasar"` collided with the "Pasar" selector for accessible-name lookups,
+so two regions announced the same name. It is now **"Status penyedia
+data"** — more accurate after §9.5 as well.
+
+### 9.2 Canonical candle invariants (P1)
+
+`CrossAssetCandle` now validates at **model level**. D156 checked
+`high >= low` in a field validator, which sees only fields declared
+before it — a rule that silently does nothing if field order changes.
+The model validator has the whole object, so it guarantees: the
+instrument is canonical; `asset_class` matches that instrument's
+canonical class; the timeframe is one of the accepted seven; `open_time`
+is aware **and** normalized to UTC; every OHLC value is finite (`NaN`
+survives `Decimal(str)` and then fails every ordering comparison
+silently); `low <= open <= high`, `low <= close <= high`, `high >= low`;
+volume is finite and non-negative when present; and volume is `None` for
+every `NO_EXCHANGE_VOLUME` instrument.
+
+### 9.3 Twelve Data D1 time semantics (P1)
+
+D156 assumed `timezone=UTC` made `1day` timestamps UTC. The vendor
+documents that parameter as **intraday-only**, so a daily row's
+`datetime` is a session date with no verified exchange, session-close
+convention or effective instant for spot FX and metals — attaching UTC
+midnight would have invented a timestamp.
+
+**A product timeframe and a provider fetch capability are now distinct.**
+`D1` remains part of VSignal's canonical timeframe universe and is still
+advertised in `supported_timeframes`; the Twelve Data adapter fails
+closed on it with the typed `ProviderTimeframeUnsupported`
+(`CROSS_ASSET_PROVIDER_TIMEFRAME_UNSUPPORTED`, 503) before any request.
+`M1`/`M5`/`M15`/`M30`/`H1`/`H4` remain provider-capable. A verified D1
+session-date policy is future work.
+
+### 9.4 Closed-bar truth (P1)
+
+D156 set `is_closed=True` unconditionally, which would have labelled the
+vendor's running bar complete. Closedness is now **derived**:
+`open_time + canonical interval <= reference_time`, against a clock
+**injected into the adapter**, and any bar that is not yet closed is
+**dropped**. Nothing partial is ever returned, the exact boundary counts
+as closed, and no test depends on a wall clock.
+
+### 9.5 Catalog status truthfulness (P1)
+
+Credential presence is not connectivity. `DATA_CONNECTED` is **gone**,
+replaced by `PROVIDER_CONFIGURED`, and the UI copy changed from "Data
+pasar terhubung" to "Penyedia data sudah dikonfigurasi". Engine enum, web
+zod schema, UI copy and tests moved together; a test asserts no status
+value contains "CONNECT" and the rendered page never says "terhubung".
+
+### 9.6 Cash index volume (P1)
+
+`SPX`/`NDX`/`DJI`/`DAX40` moved from `UNKNOWN` to `NO_EXCHANGE_VOLUME`
+and now reject a non-`None` volume — see §4. Energy stays `UNKNOWN`.
+
+### 9.7 Settings and error narrowing (P1 + P2)
+
+A whitespace-only `TWELVE_DATA_API_KEY` now counts as **missing**: it is
+a mis-set variable, not a credential, and treating it as present would
+report a provider as configured and then fail at the vendor with an
+opaque auth error. `validate_cross_asset_timeframe` catches only the
+accepted `UnsupportedTimeframe` instead of bare `Exception`, so a genuine
+`AttributeError` or `TypeError` inside the accepted validator can no
+longer be disguised as "unsupported timeframe".
+
+### 9.8 What D157 did not change
+
+The canonical 12-instrument universe, the frozen vendor mappings (still
+six, with energy and indices unresolved), the no-ETF-as-index rule, the
+absence of any cross-asset signal, the accepted crypto `market_data` and
+v1/v2/v3 analysis semantics, the A10 dataset and its hash, and the A10
+replay state are all untouched. No provider call, no API-key setup, no
+dataset access, no replay or performance work, no research change.

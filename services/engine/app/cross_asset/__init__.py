@@ -23,6 +23,7 @@ from .domain import (
     InstrumentSpec,
     VolumeSemantics,
     instruments_by_asset_class,
+    interval_seconds,
     validate_cross_asset_timeframe,
     validate_instrument,
 )
@@ -31,6 +32,7 @@ from .errors import (
     CrossAssetDataUnavailable,
     CrossAssetError,
     CrossAssetProviderNotConfigured,
+    ProviderTimeframeUnsupported,
     UnsupportedCrossAssetTimeframe,
     UnsupportedInstrument,
 )
@@ -53,6 +55,7 @@ __all__ = [
     "validate_instrument",
     "validate_cross_asset_timeframe",
     "instruments_by_asset_class",
+    "interval_seconds",
     "CrossAssetCandle",
     "CrossAssetProvider",
     "CrossAssetProviderId",
@@ -68,6 +71,7 @@ __all__ = [
     "UnsupportedInstrument",
     "UnsupportedCrossAssetTimeframe",
     "CrossAssetProviderNotConfigured",
+    "ProviderTimeframeUnsupported",
     "CrossAssetDataUnavailable",
     "CrossAssetDataInvalid",
 ]

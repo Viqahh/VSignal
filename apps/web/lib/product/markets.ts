@@ -48,7 +48,7 @@ export interface MarketOption {
   selection: MarketSelection;
   /** Only crypto is analyzable in D156. */
   analyzable: boolean;
-  dataStatus: "DATA_CONNECTED" | "PROVIDER_NOT_AVAILABLE";
+  dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE";
 }
 
 export const CRYPTO_OPTION_PREFIX = "CRYPTO:";
@@ -61,8 +61,10 @@ export const CRYPTO_MARKET_OPTIONS: readonly MarketOption[] = SUPPORTED_SYMBOLS.
     group: "CRYPTO" as const,
     selection: { kind: "CRYPTO" as const, symbol },
     analyzable: true,
-    // Crypto has run on live Binance data since Phase 2.
-    dataStatus: "DATA_CONNECTED" as const,
+    // Crypto's provider has been configured and exercised since Phase 2.
+    // The status vocabulary is shared with cross-assets and, like theirs,
+    // is a configuration statement rather than a live-connectivity claim.
+    dataStatus: "PROVIDER_CONFIGURED" as const,
   }),
 );
 
