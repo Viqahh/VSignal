@@ -58,6 +58,8 @@ untouched, and **A10 remains `ACTIVE / NOT COMPLETE`**. **D157** closed the D156
 
 **D163A Zero-Cost OHLC Provider Unlock = `IMPLEMENTED / CI_PENDING`.** The single fixed free-tier pass verified genuine FMP `D1_CANDLES` for **SPX** and **DJI**, promoted only `^GSPC` and `^DJI`, and left NDX/DAX40 unresolved after HTTP 402 entitlement refusals. All eight Twelve Data M15 probes were rate-limited, so no Forex/metal/oil candle capability was added. SPX and DJI are OHLC-data-ready at D1 only; no cross-asset signal, strategy/risk calibration, or D163B work exists.
 
+**D163A.1 Twelve Data Free-Window Confirmation = `IMPLEMENTED / CI_PENDING`.** One fresh-minute run made six Twelve Data requests only: EURUSD, GBPUSD, USDJPY, AUDUSD and XAUUSD verified genuine M15 OHLC; XAGUSD was blocked and not retried. OHLC readiness is now those five instruments at M15 plus SPX/DJI at D1. No signal implementation or D163B work started.
+
 - `docs/CROSS_ASSET_ZERO_COST_DATA.md`
 - `docs/CROSS_ASSET_SUPERVISOR_MVP.md`
 - `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`

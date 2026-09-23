@@ -671,7 +671,10 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
 
     assert set(VERIFIED_CAPABILITIES) == set(CANONICAL_INSTRUMENTS)
     verified = {k: v for k, v in VERIFIED_CAPABILITIES.items() if v}
-    assert set(verified) == {"XAUUSD", "WTIUSD", "BRENTUSD", "SPX", "DJI"}
+    assert set(verified) == {
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD",
+        "WTIUSD", "BRENTUSD", "SPX", "DJI",
+    }
 
     # A candidate registry entry is NOT evidence.
     for instrument in TWELVE_DATA_CANDIDATES:
@@ -680,11 +683,12 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
     for instrument in ("NDX", "DAX40"):
         assert verified_capabilities_for(instrument) == ()
 
-    # No candle capability was proven anywhere. D162 added only the XAU
-    # spot quote; the oil observations remain daily references.
+    # D163A1 added M15 candles only for the five live PASS results. Oil
+    # remains daily reference data and the accepted indices remain D1 only.
     for records in VERIFIED_CAPABILITIES.values():
         for record in records:
             assert record.data_kind in (
+                DataKind.INTRADAY_CANDLES,
                 DataKind.SPOT_QUOTE,
                 DataKind.DAILY_REFERENCE,
                 DataKind.D1_CANDLES,

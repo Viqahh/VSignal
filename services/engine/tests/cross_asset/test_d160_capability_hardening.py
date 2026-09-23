@@ -379,10 +379,17 @@ def test_d160_19_catalog_serializes_evidence_truthfully():
         "provider": "ALPHA_VANTAGE", "instrument": "XAUUSD",
         "data_kind": "SPOT_QUOTE", "timeframe": None,
         "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D163A",
+    }, {
+        "provider": "TWELVE_DATA", "instrument": "XAUUSD",
+        "data_kind": "INTRADAY_CANDLES", "timeframe": "M15",
+        "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D163A1",
     }]
     # nothing was verified for anything else
     for name, entry in by_instrument.items():
-        if name not in ("XAUUSD", "WTIUSD", "BRENTUSD", "SPX", "DJI"):
+        if name not in (
+            "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD",
+            "WTIUSD", "BRENTUSD", "SPX", "DJI",
+        ):
             assert entry.verified_capabilities == ()
 
 
@@ -391,4 +398,7 @@ def test_d160_20_evidence_is_never_derived_from_the_probe_plan():
     planned = {p.instrument for p in PROBE_PLAN}
     verified = {k for k, v in VERIFIED_CAPABILITIES.items() if v}
     assert verified < planned            # strictly fewer, never equal
-    assert verified == {"XAUUSD", "WTIUSD", "BRENTUSD", "SPX", "DJI"}
+    assert verified == {
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD",
+        "WTIUSD", "BRENTUSD", "SPX", "DJI",
+    }

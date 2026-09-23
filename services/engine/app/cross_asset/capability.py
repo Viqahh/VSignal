@@ -396,6 +396,42 @@ def _accepted_evidence(
 VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingProxyType(
     {
         **{instrument: () for instrument in CANONICAL_INSTRUMENTS},
+        "EURUSD": (
+            _accepted_evidence(
+                provider="TWELVE_DATA",
+                instrument="EURUSD",
+                data_kind=DataKind.INTRADAY_CANDLES,
+                timeframe="M15",
+                verified_in="D163A1",
+            ),
+        ),
+        "GBPUSD": (
+            _accepted_evidence(
+                provider="TWELVE_DATA",
+                instrument="GBPUSD",
+                data_kind=DataKind.INTRADAY_CANDLES,
+                timeframe="M15",
+                verified_in="D163A1",
+            ),
+        ),
+        "USDJPY": (
+            _accepted_evidence(
+                provider="TWELVE_DATA",
+                instrument="USDJPY",
+                data_kind=DataKind.INTRADAY_CANDLES,
+                timeframe="M15",
+                verified_in="D163A1",
+            ),
+        ),
+        "AUDUSD": (
+            _accepted_evidence(
+                provider="TWELVE_DATA",
+                instrument="AUDUSD",
+                data_kind=DataKind.INTRADAY_CANDLES,
+                timeframe="M15",
+                verified_in="D163A1",
+            ),
+        ),
         "XAUUSD": (
             _accepted_evidence(
                 provider="ALPHA_VANTAGE",
@@ -410,6 +446,13 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 data_kind=DataKind.SPOT_QUOTE,
                 timeframe=None,
                 verified_in="D163A",
+            ),
+            _accepted_evidence(
+                provider="TWELVE_DATA",
+                instrument="XAUUSD",
+                data_kind=DataKind.INTRADAY_CANDLES,
+                timeframe="M15",
+                verified_in="D163A1",
             ),
         ),
         "WTIUSD": (

@@ -405,3 +405,19 @@ readiness: D163B has not started, no cross-asset strategy/risk calibration or
 BUY/SELL output exists, and the other ten instruments still have no verified
 OHLC capability. Spend remained **$0/month**, with no ETF/futures substitution
 and no secret or price recorded.
+
+## 12. D163A.1 Twelve Data free-window confirmation
+
+After a fresh minute boundary plus safety margin, one narrow sequential run
+made exactly **6 Twelve Data requests** and zero Alpha Vantage/FMP requests.
+`EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD` and `XAUUSD` each PASSed with four real,
+closed M15 OHLC candles. Each PASS was converted through
+`evidence_from_result(..., verified_in="D163A1")`; M15 is the only timeframe
+proved. `XAGUSD` was `BLOCKED` on its sole request and was not retried or stored
+as evidence. WTI/BRENT were deliberately not probed.
+
+The four Forex mappings and the XAUUSD Twelve Data mapping are now
+live-verified at M15. XAGUSD retains its existing mapping but has no verified
+OHLC capability. Together with D163A, the exact OHLC-ready set is now
+**EURUSD, GBPUSD, USDJPY, AUDUSD and XAUUSD at M15**, plus **SPX and DJI at
+D1**. No signal, strategy/risk calibration or D163B work was started.

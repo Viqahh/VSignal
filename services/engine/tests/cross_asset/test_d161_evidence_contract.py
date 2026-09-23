@@ -375,10 +375,18 @@ def test_d161_22_catalog_asserts_evidence_belongs_to_its_entry():
         assert all(record.provider == "ALPHA_VANTAGE" for record in records)
 
     xau = by_instrument["XAUUSD"].verified_capabilities
-    assert {record.verified_in for record in xau} == {"D162", "D163A"}
-    assert all(record.data_kind is DataKind.SPOT_QUOTE for record in xau)
-    assert all(record.timeframe is None for record in xau)
-    assert all(record.provider == "ALPHA_VANTAGE" for record in xau)
+    assert {record.verified_in for record in xau} == {"D162", "D163A", "D163A1"}
+    spot = [record for record in xau if record.data_kind is DataKind.SPOT_QUOTE]
+    candles = [
+        record for record in xau if record.data_kind is DataKind.INTRADAY_CANDLES
+    ]
+    assert {record.verified_in for record in spot} == {"D162", "D163A"}
+    assert all(record.timeframe is None for record in spot)
+    assert all(record.provider == "ALPHA_VANTAGE" for record in spot)
+    assert len(candles) == 1
+    assert candles[0].timeframe == "M15"
+    assert candles[0].verified_in == "D163A1"
+    assert candles[0].provider == "TWELVE_DATA"
 
 
 def test_d161_23_every_stored_record_satisfies_the_contract():
