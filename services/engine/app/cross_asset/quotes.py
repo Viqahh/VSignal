@@ -12,9 +12,14 @@ analysable and is not. Three concepts therefore stay distinct:
 3. ``ReferenceSeriesPoint`` -- a date plus one value or close, such as a
    published WTI daily benchmark. Not OHLC, because the provider did not
    supply OHLC.
+4. ``DailyOhlcBar`` (D160) -- genuine end-of-day OHLC keyed by a
+   **session date**. Real OHLC, but no intraday instant: the provider
+   states a trading date, not a moment. It is deliberately *not* a
+   ``CrossAssetCandle``, because becoming one would require inventing an
+   ``open_time`` -- the same mistake D157 closed for Twelve Data's D1.
 
-None of these carries a fabricated volume, and neither of the two types
-here can be silently widened into a candle: they have no OHLC fields to
+None of these carries a fabricated volume, and the two price-only types
+cannot be silently widened into a candle: they have no OHLC fields to
 widen into.
 """
 
@@ -27,12 +32,13 @@ from typing import Annotated
 
 from pydantic import BaseModel, PlainSerializer, model_validator
 
-from .domain import CANONICAL_INSTRUMENTS
+from .domain import CANONICAL_INSTRUMENTS, VolumeSemantics
 
 __all__ = [
     "QuoteKind",
     "ProviderQuote",
     "ReferenceSeriesPoint",
+    "DailyOhlcBar",
 ]
 
 DecimalStr = Annotated[Decimal, PlainSerializer(str, return_type=str, when_used="json")]
@@ -93,4 +99,59 @@ class ReferenceSeriesPoint(BaseModel):
             raise ValueError(f"instrument '{self.instrument}' is not canonical")
         if not self.value.is_finite() or self.value <= 0:
             raise ValueError("value must be a finite positive decimal")
+        return self
+
+
+class DailyOhlcBar(BaseModel):
+    """Genuine end-of-day OHLC, keyed by a session date (D160).
+
+    The distinction from ``CrossAssetCandle`` is the *timestamp*, not the
+    prices. A cash-index EOD row carries real open/high/low/close but only
+    a trading date: the session's open and close instants depend on the
+    exchange's calendar, holidays and any half-day schedule, none of which
+    VSignal has frozen. Forcing that date into ``open_time`` would invent
+    an instant -- exactly what D157 refused to do for Twelve Data's D1 --
+    so the honest type keeps the date and nothing more.
+
+    This is a real ``D1_CANDLES`` capability. It simply does not require
+    an intraday instant to be one.
+    """
+
+    model_config = {"frozen": True}
+
+    provider: str
+    instrument: str
+    session_date: date
+    open: DecimalStr
+    high: DecimalStr
+    low: DecimalStr
+    close: DecimalStr
+    volume: DecimalStr | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> DailyOhlcBar:
+        spec = CANONICAL_INSTRUMENTS.get(self.instrument)
+        if spec is None:
+            raise ValueError(f"instrument '{self.instrument}' is not canonical")
+
+        for name in ("open", "high", "low", "close"):
+            value: Decimal = getattr(self, name)
+            if not value.is_finite():
+                raise ValueError(f"{name} must be a finite decimal")
+
+        if self.high < self.low:
+            raise ValueError("high < low")
+        if not (self.low <= self.open <= self.high):
+            raise ValueError("open outside [low, high]")
+        if not (self.low <= self.close <= self.high):
+            raise ValueError("close outside [low, high]")
+
+        if self.volume is not None:
+            if spec.volume_semantics is VolumeSemantics.NO_EXCHANGE_VOLUME:
+                raise ValueError(
+                    f"'{self.instrument}' has no consolidated exchange volume; "
+                    "volume must be None"
+                )
+            if not self.volume.is_finite() or self.volume < 0:
+                raise ValueError("volume must be a finite, non-negative decimal")
         return self

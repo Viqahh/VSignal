@@ -13,7 +13,7 @@ import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from app.cross_asset import CANONICAL_INSTRUMENTS, AssetClass, CrossAssetCandle
+from app.cross_asset import CANONICAL_INSTRUMENTS, CrossAssetCandle
 from app.cross_asset.alpha_vantage import AlphaVantageCrossAssetProvider
 from app.cross_asset.capability import (
     ALPHA_VANTAGE_CANDIDATES,
@@ -230,25 +230,24 @@ def test_d159_10_crude_non_publication_marker_is_skipped_not_carried():
     assert [str(p.observed_on) for p in points] == ["2024-02-29"]
 
 
-def test_d159_11_metal_daily_gives_candles_only_with_full_ohlc():
-    full = {"Time Series FX (Daily)": {"2024-03-01": {
-        "1. open": "2000.0", "2. high": "2010.0",
-        "3. low": "1990.0", "4. close": "2005.0"}}}
-    provider, _ = _av(lambda _r: httpx.Response(200, json=full))
+def test_d159_11_metal_daily_is_reference_only_never_a_candle():
+    """D160: GOLD_SILVER_HISTORY is a daily close/reference series, not a
+    verified OHLC feed, so no candle is built from it -- even if a row
+    happens to carry extra fields."""
+    body = {"symbol": "XAU", "data": [
+        {"date": "2024-03-01", "value": "2005.0",
+         "open": "2000.0", "high": "2010.0", "low": "1990.0", "close": "2005.0"},
+    ]}
+    provider, _ = _av(lambda _r: httpx.Response(200, json=body))
     with provider:
-        candles, points = provider.fetch_metal_daily(instrument="XAUUSD")
-    assert len(candles) == 1 and points == ()
-    assert candles[0].volume is None          # never fabricated
-    assert candles[0].timeframe == "D1"
-    assert candles[0].open_time == datetime(2024, 3, 1, tzinfo=UTC)
+        points = provider.fetch_metal_daily(instrument="XAUUSD")
 
-    close_only = {"Time Series FX (Daily)": {"2024-03-01": {"4. close": "2005.0"}}}
-    provider, _ = _av(lambda _r: httpx.Response(200, json=close_only))
-    with provider:
-        candles, points = provider.fetch_metal_daily(instrument="XAUUSD")
-    # the close is NOT widened into open==high==low==close
-    assert candles == ()
-    assert len(points) == 1 and isinstance(points[0], ReferenceSeriesPoint)
+    assert all(isinstance(p, ReferenceSeriesPoint) for p in points)
+    assert not any(isinstance(p, CrossAssetCandle) for p in points)
+    assert points[0].value == Decimal("2005.0")
+    # a date, never an invented instant
+    assert isinstance(points[0].observed_on, date)
+    assert not isinstance(points[0].observed_on, datetime)
 
 
 def test_d159_12_metal_spot_identity_is_checked():
@@ -329,13 +328,15 @@ def _fmp_body(symbol="^GSPC", **over):
 def test_d159_17_index_volume_is_discarded_not_attached():
     provider, counter = _fmp(lambda _r: httpx.Response(200, json=_fmp_body()))
     with provider:
-        candles = provider.fetch_index_daily(instrument="SPX")
+        bars = provider.fetch_index_daily(instrument="SPX")
     assert counter.count == 1
-    assert len(candles) == 1
+    assert len(bars) == 1
     # the vendor sent a volume; a cash index has none, so it is dropped
-    assert candles[0].volume is None
-    assert candles[0].timeframe == "D1"
-    assert candles[0].asset_class is AssetClass.INDEX
+    assert bars[0].volume is None
+    # D160: a session date, not an invented intraday instant
+    assert bars[0].session_date == date(2024, 3, 1)
+    assert not isinstance(bars[0], CrossAssetCandle)
+    assert "open_time" not in bars[0].model_dump()
 
 
 def test_d159_18_index_close_only_row_is_rejected_not_widened():
@@ -386,9 +387,9 @@ def test_d159_21_fmp_rejects_non_index_and_missing_credential():
 def test_d159_22_fmp_decimal_fidelity_from_json_numbers():
     provider, _ = _fmp(lambda _r: httpx.Response(200, json=_fmp_body(close=5040.45)))
     with provider:
-        candle = provider.fetch_index_daily(instrument="SPX")[0]
-    assert candle.close == Decimal("5040.45")
-    assert isinstance(candle.close, Decimal)
+        bar = provider.fetch_index_daily(instrument="SPX")[0]
+    assert bar.close == Decimal("5040.45")
+    assert isinstance(bar.close, Decimal)
 
 
 # ===== Twelve Data candidate probe =========================================
@@ -612,8 +613,8 @@ class FakeAv:
 
     def fetch_metal_daily(self, *, instrument, limit=5):
         self.calls += 1
-        # close-only: no OHLC supplied, so no candle may be claimed
-        return (), (ReferenceSeriesPoint(
+        # GOLD_SILVER_HISTORY is a reference series; points only.
+        return (ReferenceSeriesPoint(
             provider="ALPHA_VANTAGE", instrument=instrument,
             observed_on=date(2024, 3, 1), value=Decimal("2005"),
         ),)
@@ -648,39 +649,17 @@ def test_d159_36_preflight_reports_the_honest_data_kind_per_shape():
         assert (instrument, DataKind.D1_CANDLES) not in by_key
         assert (instrument, DataKind.INTRADAY_CANDLES) not in by_key
 
-    # metals daily probed as D1_CANDLES but served close-only -> the
-    # recorded capability degrades to DAILY_REFERENCE, not a fake candle
+    # metals: D160 probes GOLD_SILVER_HISTORY as a reference series, so no
+    # candle capability is ever claimed for them either
     for instrument in ("XAUUSD", "XAGUSD"):
         assert (instrument, DataKind.D1_CANDLES) not in by_key
-        degraded = by_key[(instrument, DataKind.DAILY_REFERENCE)]
-        assert degraded.status is CapabilityStatus.PASS
-        assert "no OHLC supplied" in (degraded.note or "")
+        assert (instrument, DataKind.INTRADAY_CANDLES) not in by_key
+        daily = by_key[(instrument, DataKind.DAILY_REFERENCE)]
+        assert daily.status is CapabilityStatus.PASS
+        assert "not a verified OHLC feed" in (daily.note or "")
         spot = by_key[(instrument, DataKind.SPOT_QUOTE)]
         assert spot.status is CapabilityStatus.PASS
         assert "not a candle" in (spot.note or "")
-
-
-def test_d159_37_metal_daily_with_real_ohlc_is_recorded_as_d1_candles():
-    class FullOhlcAv(FakeAv):
-        def fetch_metal_daily(self, *, instrument, limit=5):
-            self.calls += 1
-            spec = CANONICAL_INSTRUMENTS[instrument]
-            return (CrossAssetCandle(
-                provider="ALPHA_VANTAGE", instrument=instrument,
-                asset_class=spec.asset_class, timeframe="D1",
-                open_time=datetime(2024, 3, 1, tzinfo=UTC),
-                open=Decimal("2000"), high=Decimal("2010"),
-                low=Decimal("1990"), close=Decimal("2005"), is_closed=True,
-            ),), ()
-
-    report = run_free_preflight(
-        settings=_settings(av="k"), alpha_vantage_factory=FullOhlcAv
-    )
-    by_key = {(r.instrument, r.data_kind): r for r in report}
-    for instrument in ("XAUUSD", "XAGUSD"):
-        result = by_key[(instrument, DataKind.D1_CANDLES)]
-        assert result.status is CapabilityStatus.PASS
-        assert "D1 only" in (result.note or "")
 
 
 def test_d159_38_verified_capabilities_record_only_live_evidence():
@@ -689,19 +668,17 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
     from app.cross_asset import VERIFIED_CAPABILITIES, verified_capabilities_for
 
     assert set(VERIFIED_CAPABILITIES) == set(CANONICAL_INSTRUMENTS)
-    # D159 proved exactly two capabilities, both reference-only.
     verified = {k: v for k, v in VERIFIED_CAPABILITIES.items() if v}
-    assert verified == {
-        "WTIUSD": (DataKind.DAILY_REFERENCE,),
-        "BRENTUSD": (DataKind.DAILY_REFERENCE,),
-    }
+    assert set(verified) == {"WTIUSD", "BRENTUSD"}
+
     # A candidate registry entry is NOT evidence.
     for instrument in TWELVE_DATA_CANDIDATES:
         if instrument not in verified:
             assert verified_capabilities_for(instrument) == ()
     for instrument in FMP_INDEX_CANDIDATES:
         assert verified_capabilities_for(instrument) == ()
-    # No candle capability was proven anywhere in D159.
-    for kinds in VERIFIED_CAPABILITIES.values():
-        assert DataKind.INTRADAY_CANDLES not in kinds
-        assert DataKind.D1_CANDLES not in kinds
+
+    # No candle capability was proven anywhere.
+    for records in VERIFIED_CAPABILITIES.values():
+        for record in records:
+            assert record.data_kind is DataKind.DAILY_REFERENCE

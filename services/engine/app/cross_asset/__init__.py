@@ -13,9 +13,11 @@ validated on crypto data only.
 from .capability import (
     PROBE_PLAN,
     VERIFIED_CAPABILITIES,
+    CapabilityEvidence,
     CapabilityResult,
     CapabilityStatus,
     DataKind,
+    EvidenceScope,
     verified_capabilities_for,
 )
 from .catalog import (
@@ -53,7 +55,7 @@ from .providers import (
     ProviderMapping,
     provider_mapping_for,
 )
-from .quotes import ProviderQuote, QuoteKind, ReferenceSeriesPoint
+from .quotes import DailyOhlcBar, ProviderQuote, QuoteKind, ReferenceSeriesPoint
 
 __all__ = [
     "AssetClass",
@@ -82,12 +84,15 @@ __all__ = [
     "DataKind",
     "CapabilityStatus",
     "CapabilityResult",
+    "CapabilityEvidence",
+    "EvidenceScope",
     "PROBE_PLAN",
     "VERIFIED_CAPABILITIES",
     "verified_capabilities_for",
     "ProviderQuote",
     "QuoteKind",
     "ReferenceSeriesPoint",
+    "DailyOhlcBar",
     "CrossAssetProviderNotConfigured",
     "ProviderTimeframeUnsupported",
     "CrossAssetDataUnavailable",

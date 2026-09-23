@@ -1,7 +1,12 @@
 # Cross-Asset Zero-Cost Data Capability (D159)
 
 **Status: `ZERO-COST DATA CAPABILITY = IMPLEMENTED / REVIEW_PENDING`.**
-Not accepted; external review required.
+Not accepted; independent external review required.
+
+**D159 external review: P0 = 0 · P1 = 4 · P2 = 1.** D160 is the
+author-side response and closed all five; see §8. **D159 + D160 remain
+`REVIEW_PENDING`** until independently reviewed. **D160 made zero live
+provider requests.**
 
 **Cross-Asset Foundation remains `DONE / ACCEPTED` (D158)** — its
 canonical 12-instrument universe and every accepted semantic is
@@ -24,9 +29,10 @@ distinct so a single value can never become a bar:
 
 | Type | What it is | What it is not |
 |---|---|---|
-| `CrossAssetCandle` (accepted, frozen) | real OHLC, analysable | — |
+| `CrossAssetCandle` (accepted, frozen) | real OHLC at a real instant | — |
 | `ProviderQuote` | one current/reference price | not a candle, not history |
 | `ReferenceSeriesPoint` | a **date** + one value | not OHLC, no intraday instant |
+| `DailyOhlcBar` (D160) | real OHLC keyed by a **session date** | not a `CrossAssetCandle`: no invented `open_time` |
 
 `ProviderQuote` and `ReferenceSeriesPoint` have **no OHLC fields at all**,
 so nothing can be silently widened into a bar. `open = high = low = close
@@ -59,7 +65,7 @@ catalog reads it; **the catalog performs no provider request**.
 |---|---|---|
 | Twelve Data | EURUSD, GBPUSD, USDJPY, AUDUSD | `EUR/USD`, `GBP/USD`, `USD/JPY`, `AUD/USD` |
 | Twelve Data | XAUUSD, XAGUSD, WTIUSD, BRENTUSD | `XAU/USD`, `XAG/USD`, `WTI/USD`, `XBR/USD` |
-| Alpha Vantage | XAUUSD, XAGUSD, WTIUSD, BRENTUSD | `XAU`, `XAG`, `WTI`, `BRENT` |
+| Alpha Vantage | XAUUSD, XAGUSD (dedicated commodity APIs), WTIUSD, BRENTUSD | `XAU`, `XAG`, `WTI`, `BRENT` |
 | FMP | SPX, NDX, DJI, DAX40 | `^GSPC`, `^NDX`, `^DJI`, `^GDAXI` |
 
 These are **probe candidates**. Nothing promotes them into the accepted
@@ -82,20 +88,24 @@ fetch. There is no duplicate parser, so a probe cannot accept data the
 production path would reject. In-band `status: error` bodies are now
 classified: `401/403` → `ENTITLEMENT_UNAVAILABLE`, `429` → rate limited.
 
-**Alpha Vantage** — a new minimal read-only adapter for metals spot,
-metals daily and the WTI/Brent benchmarks. It reads
+**Alpha Vantage** — a minimal read-only adapter for metals spot, metals
+daily and the WTI/Brent benchmarks, using the **dedicated commodity
+functions** `GOLD_SILVER_SPOT` and `GOLD_SILVER_HISTORY` (D160). It reads
 `ALPHA_VANTAGE_API_KEY` through this package's **own** settings and does
 not touch, import or change the accepted A9 NEWS provider or its
-semantics. Metals daily yields a candle **only when all four OHLC fields
-are genuinely supplied**, and degrades to reference points otherwise. A
-`"."` non-publication marker is skipped, never carried forward. Alpha
+semantics. `GOLD_SILVER_HISTORY` is a daily close/reference series, **not a verified
+OHLC feed**, so it yields `ReferenceSeriesPoint` values only and no
+candle is ever constructed from it. A `"."` non-publication marker is
+skipped, never carried forward. Alpha
 Vantage refuses in-band under HTTP 200, so every body is classified
 before parsing.
 
-**FMP** — a new minimal cash-index EOD adapter. Requires all four OHLC
-fields; a close-only row is rejected rather than widened. Any `volume`
-the vendor sends is **discarded** — `SPX`/`NDX`/`DJI`/`DAX40` are
-`NO_EXCHANGE_VOLUME`.
+**FMP** — a minimal cash-index EOD adapter on the current stable
+endpoint `/stable/historical-price-eod/full?symbol=<candidate>` (D160).
+Requires all four OHLC fields; a close-only row is rejected rather than
+widened. Output is `DailyOhlcBar` — real OHLC, session date, no invented
+instant. Any `volume` the vendor sends is **discarded** —
+`SPX`/`NDX`/`DJI`/`DAX40` are `NO_EXCHANGE_VOLUME`.
 
 All three: typed errors, bounded timeouts, sanitized messages, no key or
 raw body in any error, and no fallback that changes instrument identity.
@@ -165,3 +175,93 @@ No raw provider price is displayed. No BUY/SELL, entry, stop loss, take
 profit, win rate, accuracy or Signal Coverage appears for any
 cross-asset instrument, and **catalog rendering makes no provider HTTP
 call** — asserted by a test over every `fetch` the page issues.
+
+## 8. D160 external-review hardening
+
+D159 external review returned **P0 = 0 · P1 = 4 · P2 = 1**; all five are
+closed below. **D160 made no live provider request of any kind**, added
+no paid plan, and changed no accepted D158 semantic.
+
+### 8.1 Alpha Vantage metals used the wrong APIs (P1)
+
+D159 routed gold and silver through `CURRENCY_EXCHANGE_RATE` and
+`FX_DAILY` — the **FX** surface. A metal is a commodity, not a currency
+pair, and reading it through the FX contract reads a different product's
+shape.
+
+Both now use the dedicated commodity functions: `GOLD_SILVER_SPOT`
+(`symbol=XAU|XAG`) and `GOLD_SILVER_HISTORY`
+(`symbol=XAU|XAG`, `interval=daily`). Tests assert the exact path and
+query of each, and assert `CURRENCY_EXCHANGE_RATE` and `FX_DAILY` are
+**never requested for a metal**.
+
+`GOLD_SILVER_HISTORY` is a daily close/reference series, so it produces
+`ReferenceSeriesPoint` only. **No `CrossAssetCandle` is built from it** —
+not even when a row happens to carry OHLC-looking fields, which a test
+proves directly. Spot output stays `ProviderQuote`.
+
+### 8.2 Date-only data must stay date-only (P1)
+
+`DailyOhlcBar` is new: `provider`, `instrument`, `session_date`, real
+OHLC, optional volume, with canonical-instrument validation, finite
+decimals, `low <= open/close <= high` and `volume is None` for every
+`NO_EXCHANGE_VOLUME` instrument.
+
+It exists because FMP's cash-index EOD supplies **genuine OHLC but only a
+session date**. A session's open and close instants depend on the
+exchange calendar, holidays and half-days, none of which VSignal has
+frozen — so forcing that date into `CrossAssetCandle.open_time` would
+invent an instant, exactly the mistake D157 closed for Twelve Data's D1.
+`D1_CANDLES` is a real capability; it does not require an intraday
+instant to be one. **`CrossAssetCandle` was not weakened** — its naive
+and non-UTC rejections and its volume rules are unchanged and retested.
+
+### 8.3 FMP legacy v3 path (P1)
+
+Replaced with the current dedicated stable endpoint
+`/stable/historical-price-eod/full?symbol=<candidate>`. The legacy
+`/api/v3/historical-price-full` path and its `serietype` parameter are
+gone, asserted by a test on the exact path and query. The closed
+candidate registry is unchanged (`^GSPC`, `^NDX`, `^DJI`, `^GDAXI`) and
+those stay **candidates until live-verified**. Full OHLC is required, a
+symbol mismatch is rejected in **both** the envelope and each row, and
+volume is discarded. **No ETF or future substitution** — still asserted
+against `SPY`/`QQQ`/`DIA`/`IVV`/`VOO`/`ES`/`NQ`/`YM`/`FDAX`.
+
+### 8.4 Capability evidence was lossy (P1)
+
+`instrument -> tuple[DataKind]` dropped two facts that matter: **which
+provider** served the data, and **which timeframe** was probed — the
+second invites reading one `M15` response as "intraday works".
+
+Replaced with immutable `CapabilityEvidence` records carrying `provider`,
+`instrument`, `data_kind`, `timeframe | None`, `scope`
+(`CONTROLLED_PREFLIGHT`) and `verified_in`. `timeframe` is `None` only
+where the data kind genuinely has none. The catalog and API serialize
+these truthfully, for example:
+
+```json
+{"provider": "ALPHA_VANTAGE", "instrument": "WTIUSD",
+ "data_kind": "DAILY_REFERENCE", "timeframe": null,
+ "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D159"}
+```
+
+The D159 WTI/Brent observation is **preserved as historical preflight
+evidence** and re-recorded in the new shape; **no new request was made**.
+
+### 8.5 UI wording contradicted the evidence (P2)
+
+Production provider mapping and verified capability are different facts
+that can legitimately disagree — WTI has no frozen production provider
+*and* a verified daily reference series. Saying only "Provider belum
+tersedia" contradicted the evidence.
+
+They are now worded apart: the mapping line reads **"Provider produksi
+belum ditetapkan"**, while capability reads **"Harga referensi harian
+terverifikasi"**. Capability labels keep timeframe specificity — an M15
+verification renders **"Data M15 terverifikasi"**, never a blanket "Data
+intraday tersedia" — and with nothing verified the line reads "Belum ada
+kapabilitas terverifikasi", which is about evidence, not the mapping.
+
+No price, no BUY/SELL, no performance figure, and catalog rendering still
+makes no provider HTTP call.

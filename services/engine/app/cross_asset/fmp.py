@@ -1,9 +1,16 @@
 """Minimal Financial Modeling Prep cash-index EOD adapter (D159, free).
 
-One capability: end-of-day OHLC for a **cash index**. Nothing intraday is
-claimed, and a D1 candle is produced only when the provider genuinely
-supplies all four price fields -- a row with a close alone is rejected
-rather than widened into a flat bar.
+One capability: end-of-day OHLC for a **cash index**, via the current
+dedicated stable endpoint ``/stable/historical-price-eod/full``. Nothing
+intraday is claimed, and a bar is produced only when the provider
+genuinely supplies all four price fields -- a row with a close alone is
+rejected rather than widened into a flat bar.
+
+The output is ``DailyOhlcBar``, keyed by a **session date** (D160). The
+prices are real OHLC; the timestamp is not. A cash index's session open
+and close instants depend on its exchange calendar, which VSignal has not
+frozen, so forcing the date into ``CrossAssetCandle.open_time`` would
+invent an instant -- the mistake D157 closed for Twelve Data's D1.
 
 **Never an ETF or a future.** ``SPY`` is not ``SPX``, ``QQQ`` is not
 ``NDX``, ``DIA`` is not ``DJI``, and an index future is not the cash
@@ -19,7 +26,7 @@ field the provider sends is **discarded**, never attached.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 import httpx
@@ -33,10 +40,11 @@ from .errors import (
     CrossAssetProviderNotConfigured,
     CrossAssetRateLimited,
 )
-from .providers import CrossAssetCandle, CrossAssetProviderId
+from .providers import CrossAssetProviderId
+from .quotes import DailyOhlcBar
 from .settings import CrossAssetSettings, cross_asset_settings
 
-_HISTORY_PATH = "/api/v3/historical-price-full"
+_EOD_FULL_PATH = "/stable/historical-price-eod/full"
 
 
 class FmpIndexProvider:
@@ -69,7 +77,7 @@ class FmpIndexProvider:
 
     def fetch_index_daily(
         self, *, instrument: str, limit: int = 5
-    ) -> Sequence[CrossAssetCandle]:
+    ) -> Sequence[DailyOhlcBar]:
         canonical = validate_instrument(instrument)
         spec = CANONICAL_INSTRUMENTS[canonical]
         if spec.asset_class is not AssetClass.INDEX:
@@ -86,9 +94,9 @@ class FmpIndexProvider:
 
         try:
             response = self._client.get(
-                f"{_HISTORY_PATH}/{candidate}",
+                _EOD_FULL_PATH,
                 params={
-                    "serietype": "bar",
+                    "symbol": candidate,
                     # Documented vendor auth scheme. Never logged or echoed.
                     "apikey": self._settings.fmp_api_key.get_secret_value(),  # type: ignore[union-attr]
                 },
@@ -113,40 +121,44 @@ class FmpIndexProvider:
             payload = response.json()
         except ValueError as exc:
             raise CrossAssetDataInvalid("FMP returned a non-JSON body") from exc
-        if not isinstance(payload, dict):
+
+        # The stable endpoint returns a bare list of rows; older shapes
+        # wrapped them in an object. Both are accepted, neither is guessed.
+        if isinstance(payload, dict):
+            message = payload.get("Error Message")
+            if isinstance(message, str) and message.strip():
+                raise CrossAssetEntitlementUnavailable("FMP refused the request")
+            returned = str(payload.get("symbol", "")).strip()
+            if returned and returned.upper() != candidate.upper():
+                raise CrossAssetDataInvalid(
+                    "FMP returned a different symbol than the one requested"
+                )
+            rows = payload.get("historical")
+        elif isinstance(payload, list):
+            rows = payload
+        else:
             raise CrossAssetDataInvalid("FMP returned an unexpected body")
 
-        # The vendor also refuses in-band under HTTP 200.
-        message = payload.get("Error Message")
-        if isinstance(message, str) and message.strip():
-            raise CrossAssetEntitlementUnavailable("FMP refused the request")
-
-        returned = str(payload.get("symbol", "")).strip()
-        if returned and returned.upper() != candidate.upper():
-            raise CrossAssetDataInvalid(
-                "FMP returned a different symbol than the one requested"
-            )
-
-        rows = payload.get("historical")
         if not isinstance(rows, list):
-            raise CrossAssetDataInvalid("FMP body has no 'historical' list")
+            raise CrossAssetDataInvalid("FMP body has no EOD row list")
 
-        candles: list[CrossAssetCandle] = []
+        bars: list[DailyOhlcBar] = []
         for row in rows[: max(1, int(limit))]:
             if not isinstance(row, dict):
                 raise CrossAssetDataInvalid("FMP row is not an object")
-            observed_on = _iso_date(row.get("date"))
+            # Per-row identity check: a redirect to a tracking ETF must
+            # never pass as the cash index.
+            row_symbol = str(row.get("symbol", "")).strip()
+            if row_symbol and row_symbol.upper() != candidate.upper():
+                raise CrossAssetDataInvalid(
+                    "FMP returned a different symbol than the one requested"
+                )
             try:
-                candles.append(
-                    CrossAssetCandle(
-                        provider=self.provider_id,
+                bars.append(
+                    DailyOhlcBar(
+                        provider=self.provider_id.value,
                         instrument=canonical,
-                        asset_class=spec.asset_class,
-                        timeframe="D1",
-                        open_time=datetime(
-                            observed_on.year, observed_on.month,
-                            observed_on.day, tzinfo=UTC,
-                        ),
+                        session_date=_iso_date(row.get("date")),
                         open=_decimal(row.get("open"), "open"),
                         high=_decimal(row.get("high"), "high"),
                         low=_decimal(row.get("low"), "low"),
@@ -155,16 +167,14 @@ class FmpIndexProvider:
                         # the vendor sends belongs to something else. It is
                         # dropped, not attached.
                         volume=None,
-                        is_closed=True,
                     )
                 )
             except (TypeError, ValueError) as exc:
                 raise CrossAssetDataInvalid(
                     f"FMP row failed validation: {type(exc).__name__}"
                 ) from exc
-        # Newest-first from the vendor; return ascending like every other
-        # candle path in this package.
-        return tuple(reversed(candles))
+        # Newest-first from the vendor; return ascending by session date.
+        return tuple(sorted(bars, key=lambda bar: bar.session_date))
 
 
 def _decimal(raw: object, field: str) -> Decimal:

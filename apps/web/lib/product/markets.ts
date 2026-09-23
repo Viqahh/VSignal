@@ -1,4 +1,4 @@
-import type { CrossAssetCatalogEntry, DataKind } from "../contracts/crossAssets";
+import type { CapabilityEvidence, CrossAssetCatalogEntry } from "../contracts/crossAssets";
 import { CROSS_ASSET_CAPABILITY_LABEL } from "./crossAssetCopy";
 import { SUPPORTED_SYMBOLS, type Symbol } from "./constants";
 import { SYMBOL_DISPLAY_LABEL } from "./v3Constants";
@@ -50,29 +50,35 @@ export interface MarketOption {
   /** Only crypto is analyzable in D156. */
   analyzable: boolean;
   dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE";
-  /** Verified free-provider capabilities (D159); empty when none. */
-  capabilities: readonly DataKind[];
+  /** Verified free-provider capability evidence (D160); empty when none. */
+  capabilities: readonly CapabilityEvidence[];
 }
 
 /**
- * The single capability sentence for an instrument. Candles outrank a
- * reference price because they are strictly more capable; with nothing
- * verified the answer is plainly "no provider yet".
+ * The single capability sentence for an instrument.
+ *
+ * Candles outrank a reference price because they are strictly more
+ * capable. An intraday label names the **probed timeframe**, since one
+ * M15 response verifies M15 and nothing else. With nothing verified the
+ * answer is "no verified capability yet" -- which is about evidence, not
+ * about the production provider mapping shown separately.
  */
-export function capabilityLabel(capabilities: readonly DataKind[]): string {
-  if (capabilities.includes("INTRADAY_CANDLES")) {
-    return CROSS_ASSET_CAPABILITY_LABEL.INTRADAY_CANDLES;
+export function capabilityLabel(
+  capabilities: readonly CapabilityEvidence[],
+): string {
+  const find = (kind: CapabilityEvidence["data_kind"]) =>
+    capabilities.find((evidence) => evidence.data_kind === kind);
+
+  const intraday = find("INTRADAY_CANDLES");
+  if (intraday) {
+    return CROSS_ASSET_CAPABILITY_LABEL.INTRADAY_CANDLES(intraday.timeframe);
   }
-  if (capabilities.includes("D1_CANDLES")) {
-    return CROSS_ASSET_CAPABILITY_LABEL.D1_CANDLES;
+  if (find("D1_CANDLES")) return CROSS_ASSET_CAPABILITY_LABEL.D1_CANDLES();
+  if (find("DAILY_REFERENCE")) {
+    return CROSS_ASSET_CAPABILITY_LABEL.DAILY_REFERENCE();
   }
-  if (
-    capabilities.includes("SPOT_QUOTE") ||
-    capabilities.includes("DAILY_REFERENCE")
-  ) {
-    return CROSS_ASSET_CAPABILITY_LABEL.SPOT_QUOTE;
-  }
-  return CROSS_ASSET_CAPABILITY_LABEL.NONE;
+  if (find("SPOT_QUOTE")) return CROSS_ASSET_CAPABILITY_LABEL.SPOT_QUOTE();
+  return CROSS_ASSET_CAPABILITY_LABEL.NONE();
 }
 
 export const CRYPTO_OPTION_PREFIX = "CRYPTO:";
@@ -89,9 +95,9 @@ export const CRYPTO_MARKET_OPTIONS: readonly MarketOption[] = SUPPORTED_SYMBOLS.
     // The status vocabulary is shared with cross-assets and, like theirs,
     // is a configuration statement rather than a live-connectivity claim.
     dataStatus: "PROVIDER_CONFIGURED" as const,
-    // Crypto's own capability wording is out of scope for D159, which
-    // only verified free cross-asset providers.
-    capabilities: [] as readonly DataKind[],
+    // Crypto's own capability wording is out of scope: D159/D160 only
+    // verified free cross-asset providers.
+    capabilities: [] as readonly CapabilityEvidence[],
   }),
 );
 

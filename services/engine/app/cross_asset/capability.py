@@ -38,6 +38,8 @@ __all__ = [
     "PROBE_PLAN",
     "VERIFIED_CAPABILITIES",
     "verified_capabilities_for",
+    "CapabilityEvidence",
+    "EvidenceScope",
 ]
 
 
@@ -194,13 +196,16 @@ PROBE_PLAN: tuple[CandidateProbe, ...] = (
         provider="ALPHA_VANTAGE", instrument="XAGUSD",
         data_kind=DataKind.SPOT_QUOTE, candidate_ticker="XAG",
     ),
+    # GOLD_SILVER_HISTORY is a daily close/reference series, not a
+    # verified OHLC feed, so the probe asks for exactly that and no candle
+    # capability is ever claimed from it.
     CandidateProbe(
         provider="ALPHA_VANTAGE", instrument="XAUUSD",
-        data_kind=DataKind.D1_CANDLES, candidate_ticker="XAU", timeframe="D1",
+        data_kind=DataKind.DAILY_REFERENCE, candidate_ticker="XAU",
     ),
     CandidateProbe(
         provider="ALPHA_VANTAGE", instrument="XAGUSD",
-        data_kind=DataKind.D1_CANDLES, candidate_ticker="XAG", timeframe="D1",
+        data_kind=DataKind.DAILY_REFERENCE, candidate_ticker="XAG",
     ),
     CandidateProbe(
         provider="ALPHA_VANTAGE", instrument="WTIUSD",
@@ -230,27 +235,81 @@ PROBE_PLAN: tuple[CandidateProbe, ...] = (
 #: for it, never from configuration, documentation or a candidate
 #: registry. The catalog reads this; it never performs a request itself.
 #:
+class EvidenceScope(StrEnum):
+    """How a capability came to be believed."""
+
+    #: Observed in a controlled zero-cost operator preflight run.
+    CONTROLLED_PREFLIGHT = "CONTROLLED_PREFLIGHT"
+
+
+class CapabilityEvidence(BaseModel):
+    """One verified capability, with the facts that make it meaningful.
+
+    A bare ``DataKind`` is lossy in two ways that matter. It drops **which
+    provider** served the data -- so an Alpha Vantage reference series and
+    a Twelve Data candle feed become indistinguishable -- and it drops
+    **which timeframe** was actually probed, which invites reading one
+    ``M15`` response as "intraday works". Both are kept here, and
+    ``timeframe`` is ``None`` only where the data kind genuinely has no
+    timeframe (a spot quote, a daily reference series).
+    """
+
+    model_config = {"frozen": True}
+
+    provider: str
+    instrument: str
+    data_kind: DataKind
+    #: The exact canonical timeframe verified, or ``None`` when the data
+    #: kind has none. **A value here means that timeframe only.**
+    timeframe: str | None = None
+    scope: EvidenceScope = EvidenceScope.CONTROLLED_PREFLIGHT
+    #: The task that observed it, so evidence stays auditable.
+    verified_in: str
+
+
+#: Capabilities **verified by a controlled live probe** and accepted as
+#: evidence. An instrument gains an entry only after a real provider
+#: request returned real data for it -- never from configuration,
+#: documentation or a candidate registry.
+#:
 #: D159 live evidence, from one controlled free-tier pass:
 #:
 #: * ``WTIUSD`` / ``BRENTUSD`` -- Alpha Vantage served the published daily
 #:   benchmark. ``DAILY_REFERENCE`` only: one value per date, so no candle
 #:   and no intraday capability is implied.
-#: * ``XAUUSD`` / ``XAGUSD`` -- **inconclusive**, not denied. The free-tier
+#: * ``XAUUSD`` / ``XAGUSD`` -- **inconclusive, not denied.** The free-tier
 #:   daily request budget was exhausted mid-run (the key is shared with the
 #:   accepted A9 NEWS provider), so these probes were blocked before any
 #:   verdict. Nothing is recorded for them.
 #: * Twelve Data and FMP -- **no credential configured**, so they were never
 #:   contacted and have nothing verified.
 #:
-#: See docs/CROSS_ASSET_ZERO_COST_DATA.md.
-VERIFIED_CAPABILITIES: Mapping[str, tuple[DataKind, ...]] = MappingProxyType(
+#: D160 re-recorded this same D159 observation as evidence records; it made
+#: no new provider request. See docs/CROSS_ASSET_ZERO_COST_DATA.md.
+VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingProxyType(
     {
         **{instrument: () for instrument in CANONICAL_INSTRUMENTS},
-        "WTIUSD": (DataKind.DAILY_REFERENCE,),
-        "BRENTUSD": (DataKind.DAILY_REFERENCE,),
+        "WTIUSD": (
+            CapabilityEvidence(
+                provider="ALPHA_VANTAGE",
+                instrument="WTIUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D159",
+            ),
+        ),
+        "BRENTUSD": (
+            CapabilityEvidence(
+                provider="ALPHA_VANTAGE",
+                instrument="BRENTUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D159",
+            ),
+        ),
     }
 )
 
 
-def verified_capabilities_for(instrument: str) -> tuple[DataKind, ...]:
+def verified_capabilities_for(instrument: str) -> tuple[CapabilityEvidence, ...]:
     return VERIFIED_CAPABILITIES.get(instrument, ())

@@ -13017,3 +13017,84 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `2025 MODEL PERFORMANCE = UNCONSUMED`,
   `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Historical replay remains
   `PAUSED / STILL UNLOCKED`; `A10 = ACTIVE / NOT COMPLETE`.
+
+### D160 — Zero-cost cross-asset capability hardening
+
+- **Start gate:** clean tree, HEAD exactly
+  `e01b9efeacfc698d835e3efa61f03347a4bea986`. D159 CI `35823664390`
+  `completed`/`success` on both `engine` and `web` (engine was still
+  running at first inspection; waited rather than guessing).
+- **D159 external review: P0 = 0 / P1 = 4 / P2 = 1.** All five closed
+  here. **D159 + D160 remain `IMPLEMENTED / REVIEW_PENDING`** until
+  independent review. **D160 made zero live provider requests**, added no
+  paid plan and changed no accepted D158 semantic.
+- **P1-1 — Alpha Vantage metals used the wrong APIs.** D159 routed gold
+  and silver through `CURRENCY_EXCHANGE_RATE` and `FX_DAILY` — the **FX**
+  surface. A metal is a commodity, not a currency pair. Both now use the
+  dedicated `GOLD_SILVER_SPOT` (`symbol=XAU|XAG`) and
+  `GOLD_SILVER_HISTORY` (`symbol=XAU|XAG`, `interval=daily`) functions,
+  with tests asserting the exact path and query of each **and** that
+  neither FX function is ever requested for a metal.
+  `GOLD_SILVER_HISTORY` is a daily close/reference series, so it yields
+  `ReferenceSeriesPoint` only — **no `CrossAssetCandle` is built from it**,
+  proven even for a row carrying OHLC-looking fields. Spot stays
+  `ProviderQuote`.
+- **P1-2 — date-only data must stay date-only.** New immutable
+  `DailyOhlcBar` (`provider`, `instrument`, `session_date`, OHLC, optional
+  volume) with canonical-instrument validation, finite decimals,
+  `low <= open/close <= high`, and `volume is None` for every
+  `NO_EXCHANGE_VOLUME` instrument. It exists because FMP's cash-index EOD
+  supplies **genuine OHLC but only a session date**: the session's open
+  and close instants depend on an exchange calendar VSignal has not
+  frozen, so forcing that date into `CrossAssetCandle.open_time` would
+  invent an instant — the mistake D157 closed for Twelve Data's D1.
+  `D1_CANDLES` stays a real capability without needing one.
+  **`CrossAssetCandle` was not weakened**; its naive/non-UTC rejections
+  and volume rules are unchanged and retested.
+- **P1-3 — FMP legacy v3 path.** Replaced with the current dedicated
+  stable endpoint `/stable/historical-price-eod/full?symbol=<candidate>`;
+  the old `/api/v3/historical-price-full` path and its `serietype`
+  parameter are gone, asserted on exact path and query. The closed
+  candidate registry (`^GSPC`, `^NDX`, `^DJI`, `^GDAXI`) is unchanged and
+  those remain **candidates until live-verified**. Full OHLC required;
+  symbol mismatch rejected in **both** the envelope and each row; volume
+  discarded. **No ETF or future substitution** — still asserted against
+  `SPY`/`QQQ`/`DIA`/`IVV`/`VOO`/`ES`/`NQ`/`YM`/`FDAX`.
+- **P1-4 — capability evidence was lossy.** `instrument -> tuple[DataKind]`
+  dropped **which provider** served the data and **which timeframe** was
+  probed; the second invites reading one `M15` response as "intraday
+  works". Replaced with immutable `CapabilityEvidence` records carrying
+  `provider`, `instrument`, `data_kind`, `timeframe | None`, `scope`
+  (`CONTROLLED_PREFLIGHT`) and `verified_in`, serialized truthfully by the
+  catalog and API. The D159 WTI/Brent observation is **preserved as
+  historical preflight evidence** in the new shape; **no new request was
+  made** to re-derive it.
+- **P2-1 — UI wording contradicted the evidence.** Production provider
+  mapping and verified capability are different facts that can legitimately
+  disagree — WTI has no frozen production provider *and* a verified daily
+  reference series. They are now worded apart: **"Provider produksi belum
+  ditetapkan"** for the mapping, **"Harga referensi harian terverifikasi"**
+  for the capability. Capability labels keep timeframe specificity — an M15
+  verification renders **"Data M15 terverifikasi"**, never a blanket "Data
+  intraday tersedia" — and with nothing verified the line reads "Belum ada
+  kapabilitas terverifikasi". No price, no BUY/SELL, no performance figure.
+- **Checks run.** `ruff check .` clean; **focused `tests/cross_asset`: 159
+  passed** (138 carried forward + 21 new D160 regressions); **full engine
+  `pytest -q`: 3005 passed / 151 skipped / 0 failed**; web `vitest run`
+  **359 passed**; `eslint` clean; `tsc --noEmit` clean; `next build`
+  succeeded; **full Playwright: 32 passed / 0 failed** (run because
+  supervisor-facing capability copy changed); `git diff --check` clean.
+- **Boundaries held.** **Zero live provider requests in D160** — every
+  adapter test uses a mocked `httpx` transport and the operator preflight
+  was not run. No credential setup or readout, no `.env` access, $0 spend,
+  no provider upgrade, no Vercel secret change. No dataset acquisition, no
+  A10 replay, no cross-asset signal calibration, no model training, no
+  historical performance. `services/engine/research/`, `app/market_data/`,
+  `app/analysis/`, `app/trading_modes/`, `app/multi_strategy/`,
+  `app/api/analysis*.py`, `app/config.py`, `app/backtest/` and
+  `app/historical_evaluation/` are **byte-identical** to the starting SHA.
+  `R2C = LOCKED / DO NOT RUN`, `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Cross-Asset Foundation remains
+  `DONE / ACCEPTED` (D158); historical replay remains
+  `PAUSED / STILL UNLOCKED`; `A10 = ACTIVE / NOT COMPLETE`.

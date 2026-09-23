@@ -2,16 +2,23 @@
 
 Scope is four capabilities and nothing else:
 
-* ``GOLD_SILVER_SPOT`` -- one exchange rate for ``XAU``/``XAG`` vs USD.
-* ``GOLD_SILVER_HISTORY`` -- the daily FX series for the same pairs.
+* ``GOLD_SILVER_SPOT`` -- the current gold/silver reference price.
+* ``GOLD_SILVER_HISTORY`` -- the daily gold/silver reference series.
 * ``WTI`` / ``BRENT`` -- the published daily crude benchmarks.
 
-**Honest typing is the whole point.** The crude endpoints return one
-value per date, so they produce ``ReferenceSeriesPoint``, never a candle:
-turning a single value into ``open == high == low == close`` would
-manufacture a bar that never existed. The metals daily series produces a
-``CrossAssetCandle`` **only when the provider genuinely supplies all four
-OHLC fields**, and degrades to reference points otherwise.
+**The dedicated commodity functions are used, not the FX ones (D160).**
+Gold and silver are commodities with their own documented endpoints;
+routing them through ``CURRENCY_EXCHANGE_RATE``/``FX_DAILY`` treats a
+metal as a currency pair and reads a different product's contract. Tests
+assert those two FX functions are never requested for a metal.
+
+**Honest typing is the whole point.** Every one of these four endpoints
+returns one value per date or per moment, so they produce
+``ProviderQuote`` and ``ReferenceSeriesPoint`` -- **never** a
+``CrossAssetCandle``. ``GOLD_SILVER_HISTORY`` is a daily close/reference
+series, not a verified OHLC feed, so no candle is constructed from it at
+all: turning a single value into ``open == high == low == close`` would
+manufacture a bar that never existed.
 
 This adapter reads ``ALPHA_VANTAGE_API_KEY`` through this package's own
 settings. It does not touch, import, or change the accepted A9 NEWS
@@ -40,7 +47,7 @@ from .errors import (
     CrossAssetProviderNotConfigured,
     CrossAssetRateLimited,
 )
-from .providers import CrossAssetCandle, CrossAssetProviderId
+from .providers import CrossAssetProviderId
 from .quotes import ProviderQuote, QuoteKind, ReferenceSeriesPoint
 from .settings import CrossAssetSettings, cross_asset_settings
 
@@ -122,23 +129,25 @@ class AlphaVantageCrossAssetProvider:
     # -- capabilities -------------------------------------------------------
 
     def fetch_metal_spot(self, *, instrument: str) -> ProviderQuote:
-        """GOLD_SILVER_SPOT -- one reference rate, explicitly not a bar."""
-        canonical = _validate_metal(instrument)
-        payload = self._get(
-            {
-                "function": "CURRENCY_EXCHANGE_RATE",
-                "from_currency": ALPHA_VANTAGE_CANDIDATES[canonical],
-                "to_currency": "USD",
-            }
-        )
-        block = payload.get("Realtime Currency Exchange Rate")
-        if not isinstance(block, dict):
-            raise CrossAssetDataInvalid("Alpha Vantage body has no exchange-rate block")
+        """``GOLD_SILVER_SPOT`` -- one reference price, explicitly not a bar.
 
-        # Identity check: the vendor echoes the pair it actually priced.
-        returned = str(block.get("1. From_Currency Code", "")).strip().upper()
-        expected = ALPHA_VANTAGE_CANDIDATES[canonical]
-        if returned and returned != expected:
+        The dedicated commodity function, not ``CURRENCY_EXCHANGE_RATE``:
+        gold is not a currency pair.
+        """
+        canonical = _validate_metal(instrument)
+        symbol = ALPHA_VANTAGE_CANDIDATES[canonical]
+        payload = self._get({"function": "GOLD_SILVER_SPOT", "symbol": symbol})
+
+        block = payload.get("data")
+        if isinstance(block, list):
+            # Some shapes wrap the single current reading in a list.
+            block = block[0] if block else None
+        if not isinstance(block, dict):
+            raise CrossAssetDataInvalid("Alpha Vantage body has no spot block")
+
+        # Identity check where the vendor echoes what it actually priced.
+        returned = str(payload.get("symbol") or block.get("symbol") or "").strip().upper()
+        if returned and returned != symbol:
             raise CrossAssetDataInvalid(
                 f"Alpha Vantage priced '{returned}', not the requested instrument"
             )
@@ -147,95 +156,62 @@ class AlphaVantageCrossAssetProvider:
             provider=self.provider_id.value,
             instrument=canonical,
             kind=QuoteKind.SPOT,
-            price=_decimal(block.get("5. Exchange Rate"), "exchange rate"),
-            as_of=_utc_datetime(block.get("6. Last Refreshed")),
+            price=_decimal(_first(block, "price", "value", "close"), "spot price"),
+            as_of=_utc_datetime(_first(block, "timestamp", "date", "last_refreshed")),
         )
 
     def fetch_metal_daily(
         self, *, instrument: str, limit: int = 5
-    ) -> tuple[Sequence[CrossAssetCandle], Sequence[ReferenceSeriesPoint]]:
-        """GOLD_SILVER_HISTORY.
+    ) -> Sequence[ReferenceSeriesPoint]:
+        """``GOLD_SILVER_HISTORY`` -- a daily reference series.
 
-        Returns ``(candles, reference_points)``. A row becomes a candle
-        **only** when the provider supplies all four OHLC fields; a row
-        that carries only a close becomes a reference point instead. The
-        two lists are never merged, and a missing field is never filled in
-        from a neighbouring one.
+        Returns ``ReferenceSeriesPoint`` values **only**. This endpoint is
+        a daily close/reference history, not a verified OHLC feed, so no
+        ``CrossAssetCandle`` is constructed from it under any
+        circumstances -- not even if a row happened to carry extra fields.
+
+        Each point keeps a **date**. The vendor states a trading date, not
+        an instant, and inventing UTC midnight for it would fabricate a
+        timestamp.
         """
         canonical = _validate_metal(instrument)
         symbol = ALPHA_VANTAGE_CANDIDATES[canonical]
         payload = self._get(
             {
-                "function": "FX_DAILY",
-                "from_symbol": symbol,
-                "to_symbol": "USD",
-                "outputsize": "compact",
+                "function": "GOLD_SILVER_HISTORY",
+                "symbol": symbol,
+                "interval": "daily",
             }
         )
-        series = payload.get("Time Series FX (Daily)")
-        if not isinstance(series, dict):
-            raise CrossAssetDataInvalid("Alpha Vantage body has no daily FX series")
 
-        spec = CANONICAL_INSTRUMENTS[canonical]
-        candles: list[CrossAssetCandle] = []
+        returned = str(payload.get("symbol", "")).strip().upper()
+        if returned and returned != symbol:
+            raise CrossAssetDataInvalid(
+                f"Alpha Vantage returned '{returned}', not the requested instrument"
+            )
+
+        rows = payload.get("data")
+        if not isinstance(rows, list):
+            raise CrossAssetDataInvalid("Alpha Vantage body has no 'data' list")
+
         points: list[ReferenceSeriesPoint] = []
-        for raw_date in sorted(series)[-max(1, int(limit)):]:
-            row = series[raw_date]
+        for row in rows[: max(1, int(limit))]:
             if not isinstance(row, dict):
-                raise CrossAssetDataInvalid("Alpha Vantage daily row is not an object")
-            observed_on = _iso_date(raw_date)
-            fields = {
-                name: row.get(key)
-                for name, key in (
-                    ("open", "1. open"),
-                    ("high", "2. high"),
-                    ("low", "3. low"),
-                    ("close", "4. close"),
+                raise CrossAssetDataInvalid("Alpha Vantage metals row is not an object")
+            raw_value = _first(row, "value", "close", "price")
+            # A non-publication day is a hole, not a price: skipped rather
+            # than carried forward from the previous row.
+            if isinstance(raw_value, str) and raw_value.strip() in (".", ""):
+                continue
+            points.append(
+                ReferenceSeriesPoint(
+                    provider=self.provider_id.value,
+                    instrument=canonical,
+                    observed_on=_iso_date(_first(row, "date", "timestamp")),
+                    value=_decimal(raw_value, "value"),
                 )
-            }
-            if all(isinstance(value, str) and value.strip() for value in fields.values()):
-                try:
-                    candles.append(
-                        CrossAssetCandle(
-                            provider=self.provider_id,
-                            instrument=canonical,
-                            asset_class=spec.asset_class,
-                            timeframe="D1",
-                            # A daily FX row's session boundary is the
-                            # vendor's own; it is recorded as that date at
-                            # 00:00Z, which is the only instant the vendor
-                            # actually states.
-                            open_time=datetime(
-                                observed_on.year, observed_on.month,
-                                observed_on.day, tzinfo=UTC,
-                            ),
-                            open=_decimal(fields["open"], "open"),
-                            high=_decimal(fields["high"], "high"),
-                            low=_decimal(fields["low"], "low"),
-                            close=_decimal(fields["close"], "close"),
-                            # Spot metals have no consolidated exchange
-                            # volume; nothing is invented here.
-                            volume=None,
-                            is_closed=True,
-                        )
-                    )
-                except (TypeError, ValueError) as exc:
-                    raise CrossAssetDataInvalid(
-                        f"Alpha Vantage daily row failed validation: {type(exc).__name__}"
-                    ) from exc
-            elif isinstance(fields["close"], str) and fields["close"].strip():
-                # Close only: a reference point, never a one-value candle.
-                points.append(
-                    ReferenceSeriesPoint(
-                        provider=self.provider_id.value,
-                        instrument=canonical,
-                        observed_on=observed_on,
-                        value=_decimal(fields["close"], "close"),
-                    )
-                )
-            else:
-                raise CrossAssetDataInvalid("Alpha Vantage daily row has no usable price")
-        return tuple(candles), tuple(points)
+            )
+        return tuple(points)
 
     def fetch_crude_daily(
         self, *, instrument: str, limit: int = 5
@@ -309,7 +285,21 @@ def _raise_for_inband_refusal(payload: dict) -> None:
         raise CrossAssetDataUnavailable("Alpha Vantage refused the request")
 
 
+def _first(block: dict, *keys: str) -> object:
+    """First present key. Vendor commodity shapes vary by endpoint, and a
+    missing value must surface as a typed parse error rather than as a
+    silently-defaulted zero."""
+    for key in keys:
+        if key in block and block[key] not in (None, ""):
+            return block[key]
+    return None
+
+
 def _decimal(raw: object, field: str) -> Decimal:
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        # `repr` keeps the printed value rather than the binary float
+        # expansion, so a JSON number survives as the decimal it looked like.
+        raw = repr(raw)
     if not isinstance(raw, str) or not raw.strip():
         raise CrossAssetDataInvalid(f"Alpha Vantage {field} is missing")
     try:

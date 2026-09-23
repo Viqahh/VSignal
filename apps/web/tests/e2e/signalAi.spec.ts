@@ -631,11 +631,14 @@ test.describe("A9C supervisor Signal AI demo", () => {
       "Penyedia data sudah dikonfigurasi",
     );
 
-    // An unresolved provider states that plainly, with no price.
+    // An unresolved *production* mapping states that plainly, with no
+    // price -- and D160 keeps it separate from verified capability
+    // evidence, so the two lines never contradict each other.
     await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:BRENTUSD");
     await expect(page.getByTestId("cross-asset-data-status")).toHaveText(
-      "Penyedia data belum tersedia",
+      "Provider produksi belum ditetapkan",
     );
+    await expect(page.getByTestId("cross-asset-capability")).toBeVisible();
 
     // Never "coming soon", never a connectivity claim, never a quoted level.
     const body = (await page.locator("body").innerText()).toLowerCase();

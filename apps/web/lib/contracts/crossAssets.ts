@@ -13,6 +13,31 @@ import { z } from "zod";
 export const ASSET_CLASSES = ["FOREX", "METAL", "ENERGY", "INDEX"] as const;
 export type AssetClass = (typeof ASSET_CLASSES)[number];
 
+export const DATA_KINDS = [
+  "INTRADAY_CANDLES",
+  "D1_CANDLES",
+  "SPOT_QUOTE",
+  "DAILY_REFERENCE",
+  "UNAVAILABLE",
+] as const;
+export type DataKind = (typeof DATA_KINDS)[number];
+
+/**
+ * One verified capability. It keeps **which provider** served the data and
+ * **which timeframe** was actually probed -- a bare data kind loses both,
+ * and losing the timeframe invites reading one M15 response as "intraday
+ * works". `timeframe` is null only where the data kind genuinely has none.
+ */
+export const capabilityEvidenceSchema = z.object({
+  provider: z.string().min(1),
+  instrument: z.string().min(1),
+  data_kind: z.enum(DATA_KINDS),
+  timeframe: z.string().nullable().default(null),
+  scope: z.string().default("CONTROLLED_PREFLIGHT"),
+  verified_in: z.string().default(""),
+});
+export type CapabilityEvidence = z.infer<typeof capabilityEvidenceSchema>;
+
 export const crossAssetCatalogEntrySchema = z.object({
   instrument: z.string().min(1),
   display_name: z.string().min(1),
@@ -41,22 +66,11 @@ export const crossAssetCatalogEntrySchema = z.object({
    * an instrument supporting seven canonical product timeframes says
    * nothing about what any provider can actually deliver for it.
    */
-  verified_capabilities: z
-    .array(
-      z.enum([
-        "INTRADAY_CANDLES",
-        "D1_CANDLES",
-        "SPOT_QUOTE",
-        "DAILY_REFERENCE",
-        "UNAVAILABLE",
-      ]),
-    )
-    .default([]),
+  verified_capabilities: z.array(capabilityEvidenceSchema).default([]),
   market_available: z.boolean(),
 });
 
-export type DataKind =
-  CrossAssetCatalogEntry["verified_capabilities"][number];
+
 
 export const crossAssetCatalogSchema = z.object({
   count: z.number().int().nonnegative(),

@@ -20,7 +20,7 @@ export const CROSS_ASSET_CALIBRATION_NOTICE =
 
 export const CROSS_ASSET_DATA_STATUS_LABEL = {
   PROVIDER_CONFIGURED: "Penyedia data sudah dikonfigurasi",
-  PROVIDER_NOT_AVAILABLE: "Penyedia data belum tersedia",
+  PROVIDER_NOT_AVAILABLE: "Provider produksi belum ditetapkan",
 } as const;
 
 export const CROSS_ASSET_DATA_STATUS_DETAIL = {
@@ -30,25 +30,41 @@ export const CROSS_ASSET_DATA_STATUS_DETAIL = {
     "sinyal beli/jual belum diterbitkan karena kalibrasi strategi dan risiko " +
     "lintas aset belum divalidasi.",
   PROVIDER_NOT_AVAILABLE:
-    "Instrumen ini bagian dari universe pasar VSignal, namun penyedia datanya " +
-    "belum ditetapkan. Harga tidak ditampilkan dan tidak diperkirakan.",
+    "Instrumen ini bagian dari universe pasar VSignal, namun provider " +
+    "produksinya belum ditetapkan. Kapabilitas data gratis yang sudah " +
+    "terverifikasi ditampilkan terpisah di bawah. Harga tidak ditampilkan " +
+    "dan tidak diperkirakan.",
 } as const;
 
 /**
- * Capability wording (D159). Derived from what a free provider was
- * *verified* to serve, never from configuration and never from the
- * canonical product timeframes.
+ * Capability wording (D159, corrected D160). Derived from what a free
+ * provider was *verified* to serve, never from configuration and never
+ * from the canonical product timeframes.
  *
- * "Harga referensi" is deliberately distinct from "Data harian": a
- * published daily benchmark is one value per date, not an OHLC bar, and
- * calling it daily candle data would overstate it.
+ * Two independent facts, never merged (D160):
+ *
+ * - **Production provider mapping** -- whether VSignal has frozen a vendor
+ *   for this instrument. `PROVIDER_NOT_AVAILABLE` here is a statement
+ *   about the *production* integration.
+ * - **Verified zero-cost capability** -- what a controlled preflight
+ *   actually observed.
+ *
+ * These can legitimately disagree: WTI has no frozen production provider
+ * *and* a verified daily reference series. Saying only "Provider belum
+ * tersedia" would contradict the evidence, so the two are worded apart.
+ *
+ * "Harga referensi" stays distinct from "Data harian (OHLC)": a published
+ * daily benchmark is one value per date, not a bar. And an intraday label
+ * names the probed timeframe, because one M15 response verifies M15 only.
  */
 export const CROSS_ASSET_CAPABILITY_LABEL = {
-  INTRADAY_CANDLES: "Data intraday tersedia",
-  D1_CANDLES: "Data harian tersedia",
-  SPOT_QUOTE: "Harga referensi tersedia",
-  DAILY_REFERENCE: "Harga referensi tersedia",
-  NONE: "Provider belum tersedia",
+  /** Only the probed timeframe is claimed -- "M15" means M15, not intraday. */
+  INTRADAY_CANDLES: (timeframe: string | null) =>
+    timeframe ? `Data ${timeframe} terverifikasi` : "Data intraday terverifikasi",
+  D1_CANDLES: () => "Data harian (OHLC) terverifikasi",
+  SPOT_QUOTE: () => "Harga referensi terverifikasi",
+  DAILY_REFERENCE: () => "Harga referensi harian terverifikasi",
+  NONE: () => "Belum ada kapabilitas terverifikasi",
 } as const;
 
 /** Rendered once, so the supervisor never reads availability as evidence. */

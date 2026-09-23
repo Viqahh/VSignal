@@ -158,8 +158,16 @@ def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
         return _candle_result(probe, candles)
 
     if probe.provider == "FMP":
-        candles = provider.fetch_index_daily(instrument=probe.instrument, limit=5)
-        return _candle_result(probe, candles)
+        bars = provider.fetch_index_daily(instrument=probe.instrument, limit=5)
+        return CapabilityResult(
+            provider=probe.provider,
+            instrument=probe.instrument,
+            data_kind=DataKind.D1_CANDLES,
+            status=CapabilityStatus.PASS if bars else CapabilityStatus.BLOCKED,
+            sample_count=len(bars),
+            latest_observation=bars[-1].session_date.isoformat() if bars else None,
+            note="date-keyed EOD OHLC; no intraday instant is claimed",
+        )
 
     # Alpha Vantage: three distinct shapes, kept distinct.
     if probe.data_kind is DataKind.SPOT_QUOTE:
@@ -174,14 +182,11 @@ def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
             note="reference quote only; not a candle and not history",
         )
 
-    if probe.data_kind is DataKind.D1_CANDLES:
-        candles, points = provider.fetch_metal_daily(
-            instrument=probe.instrument, limit=5
-        )
-        if candles:
-            return _candle_result(probe, candles)
-        # The provider served the series but without full OHLC, so the
-        # honest capability is DAILY_REFERENCE -- not a downgraded candle.
+    if probe.data_kind is DataKind.DAILY_REFERENCE and probe.instrument in (
+        "XAUUSD",
+        "XAGUSD",
+    ):
+        points = provider.fetch_metal_daily(instrument=probe.instrument, limit=5)
         return CapabilityResult(
             provider=probe.provider,
             instrument=probe.instrument,
@@ -189,7 +194,7 @@ def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
             status=CapabilityStatus.PASS if points else CapabilityStatus.BLOCKED,
             sample_count=len(points),
             latest_observation=points[-1].observed_on.isoformat() if points else None,
-            note="close-only series; no OHLC supplied, so no candle is claimed",
+            note="daily reference series; not a verified OHLC feed",
         )
 
     points = provider.fetch_crude_daily(instrument=probe.instrument, limit=5)
