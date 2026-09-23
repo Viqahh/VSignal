@@ -60,7 +60,12 @@ async function analyze() {
 describe("/signal-ai selection universe", () => {
   it("offers all four accepted symbols", () => {
     render(<SignalAiPage />);
-    expect(optionValues(selectFor("Simbol"))).toEqual([...SUPPORTED_SYMBOLS]);
+    // D156 renamed the control to "Pasar" and namespaced its option
+    // values, because it now carries cross-asset instruments too. The
+    // accepted crypto universe inside it is unchanged.
+    expect(optionValues(selectFor("Pasar"))).toEqual(
+      SUPPORTED_SYMBOLS.map((symbol) => `CRYPTO:${symbol}`),
+    );
     for (const symbol of SUPPORTED_SYMBOLS) {
       expect(
         screen.getByText(SYMBOL_DISPLAY_LABEL[symbol]),
@@ -97,7 +102,7 @@ describe("/signal-ai selection universe", () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
     render(<SignalAiPage />);
 
-    await userEvent.selectOptions(selectFor("Simbol"), "SOLUSDT");
+    await userEvent.selectOptions(selectFor("Pasar"), "CRYPTO:SOLUSDT");
     await userEvent.selectOptions(selectFor("Timeframe"), "M5");
     await userEvent.selectOptions(selectFor("Trading Style"), "SCALPING");
     await userEvent.selectOptions(selectFor("Strategy"), "MEAN_REVERSION");

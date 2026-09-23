@@ -1,14 +1,21 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import { ApiError, fetchAnalysisV3 } from "../../lib/api/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, fetchAnalysisV3, fetchCrossAssetCatalog } from "../../lib/api/client";
 import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
+import type { CrossAssetCatalogEntry } from "../../lib/contracts/crossAssets";
+import {
+  buildMarketOptions,
+  DEFAULT_MARKET_VALUE,
+  findMarketOption,
+  isCryptoSelection,
+  type MarketOption,
+} from "../../lib/product/markets";
 import {
   DEFAULT_STRATEGY_FAMILY,
   DEFAULT_TRADING_STYLE,
   DEFAULT_V3_TIMEFRAME,
   type StrategyFamily,
-  type Symbol,
   type TradingStyle,
   type V3Timeframe,
 } from "../../lib/product/v3Constants";
@@ -41,7 +48,8 @@ function isAbortError(error: unknown): boolean {
  * next to a newer selection.
  */
 export function useSignalAiWorkflow() {
-  const [symbol, setSymbolState] = useState<Symbol>("BTCUSDT" as Symbol);
+  const [market, setMarketState] = useState<string>(DEFAULT_MARKET_VALUE);
+  const [crossAssets, setCrossAssets] = useState<CrossAssetCatalogEntry[]>([]);
   const [timeframe, setTimeframeState] = useState<V3Timeframe>(DEFAULT_V3_TIMEFRAME);
   const [tradingStyle, setTradingStyleState] = useState<TradingStyle>(DEFAULT_TRADING_STYLE);
   const [strategyFamily, setStrategyFamilyState] =
@@ -58,9 +66,9 @@ export function useSignalAiWorkflow() {
     setAnalysis(IDLE);
   }, []);
 
-  const setSymbol = useCallback(
-    (next: Symbol) => {
-      setSymbolState(next);
+  const setMarket = useCallback(
+    (next: string) => {
+      setMarketState(next);
       resetForSelectionChange();
     },
     [resetForSelectionChange],
@@ -90,7 +98,41 @@ export function useSignalAiWorkflow() {
     [resetForSelectionChange],
   );
 
+  const marketOptions: MarketOption[] = useMemo(
+    () => buildMarketOptions(crossAssets),
+    [crossAssets],
+  );
+  const selectedOption = useMemo(
+    () => findMarketOption(marketOptions, market) ?? marketOptions[0],
+    [marketOptions, market],
+  );
+  const selection = selectedOption.selection;
+  const isCrypto = isCryptoSelection(selection);
+
+  /**
+   * The cross-asset catalog is loaded once. A failure is not an error
+   * state for the page: the crypto groups stay fully usable and the
+   * cross-asset groups simply do not appear, which is honest -- it never
+   * invents an instrument list the server did not return.
+   */
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchCrossAssetCatalog(controller.signal)
+      .then((catalog) => setCrossAssets(catalog.instruments))
+      .catch(() => setCrossAssets([]));
+    return () => controller.abort();
+  }, []);
+
   const runAnalysis = useCallback(async () => {
+    /**
+     * The one runtime gate. A cross-asset instrument must never reach the
+     * accepted crypto-only v3 semantics: its strategy thresholds and risk
+     * calibration were validated on crypto data alone, so running them on
+     * FX, metals, energy or an index would produce an unvalidated signal
+     * wearing a validated signal's clothes.
+     */
+    if (!isCryptoSelection(selection)) return;
+
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -100,7 +142,7 @@ export function useSignalAiWorkflow() {
 
     try {
       const data = await fetchAnalysisV3(
-        { symbol, timeframe, tradingStyle, strategyFamily },
+        { symbol: selection.symbol, timeframe, tradingStyle, strategyFamily },
         controller.signal,
       );
       if (requestId.current !== id) return;
@@ -111,14 +153,18 @@ export function useSignalAiWorkflow() {
       const code = error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR";
       setAnalysis({ status: "error", data: null, errorCode: code });
     }
-  }, [symbol, timeframe, tradingStyle, strategyFamily]);
+  }, [selection, timeframe, tradingStyle, strategyFamily]);
 
   return {
-    symbol,
+    market,
+    marketOptions,
+    selectedOption,
+    selection,
+    isCrypto,
     timeframe,
     tradingStyle,
     strategyFamily,
-    setSymbol,
+    setMarket,
     setTimeframe,
     setTradingStyle,
     setStrategyFamily,

@@ -34,6 +34,27 @@ dataset — is `UNLOCKED / NEXT` and has not started. No historical replay has r
 and no historical performance result, TP-vs-SL outcome, win rate, Signal
 Coverage, profitability or global VSignal accuracy number exists.**
 
+**Cross-Asset Supervisor MVP = `ACTIVE / IMPLEMENTATION` (D156).** A
+controlled priority insertion requested by the supervisor, taken *before*
+historical replay continues: FOREX, METAL (Gold/Silver), ENERGY (WTI,
+Brent) and INDEX (S&P 500, Nasdaq 100, Dow Jones, DAX 40) now exist as
+twelve canonical VSignal instruments with a provider-neutral data
+boundary (`services/engine/app/cross_asset/`), a server-owned catalog at
+`GET /api/v1/cross-assets`, and a grouped market selector on
+`/signal-ai`. **No cross-asset signal exists**: no BUY/SELL, direction,
+strength, entry, stop loss, take profit or risk level, because
+cross-asset strategy and risk calibration has not been validated and
+**none of the accepted crypto thresholds is reused**. Energy and index
+vendor mappings are deliberately **unresolved rather than guessed**, and
+an ETF is never substituted for an index. **Historical replay =
+`PAUSED / STILL UNLOCKED`** — D155 unlocked it and it has not started.
+This does **not** invalidate the accepted crypto dataset: `A10B2` remains
+`DONE / ACCEPTED` (D155), `historical-dataset-v0.1` and its hash
+`ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7` are
+untouched, and **A10 remains `ACTIVE / NOT COMPLETE`**. See
+`docs/CROSS_ASSET_SUPERVISOR_MVP.md`.
+
+- `docs/CROSS_ASSET_SUPERVISOR_MVP.md`
 - `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`
 - `reviews/OPTION_A_A10A_DESIGN_REVIEW_CHECKLIST.md`
 - `docs/A10B1_HISTORICAL_OUTCOME_CORE.md`

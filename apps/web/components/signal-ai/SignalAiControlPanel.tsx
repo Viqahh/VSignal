@@ -1,21 +1,19 @@
 "use client";
 
 import { Select } from "../ui/Select";
+import { MarketSelect } from "../ui/MarketSelect";
 import { Button } from "../ui/Button";
+import type { MarketOption } from "../../lib/product/markets";
 import {
   isStrategyFamily,
-  isSupportedSymbol,
   isTradingStyle,
   isV3Timeframe,
   STRATEGY_FAMILIES,
   STRATEGY_FAMILY_LABEL,
-  SUPPORTED_SYMBOLS,
-  SYMBOL_DISPLAY_LABEL,
   TRADING_STYLES,
   TRADING_STYLE_LABEL,
   V3_TIMEFRAMES,
   type StrategyFamily,
-  type Symbol,
   type TradingStyle,
   type V3Timeframe,
 } from "../../lib/product/v3Constants";
@@ -24,24 +22,30 @@ import {
  * The four independent v3 selections. `TradingStyle` is a first-class
  * input, never derived from timeframe, and every style x timeframe pair
  * is offered -- the accepted domain has no compatibility matrix.
+ *
+ * D156 widens only the first selection: the symbol dropdown became the
+ * grouped market selector over the whole supervisor universe. The other
+ * three selections, and the v3 semantics behind them, are unchanged.
  */
 export function SignalAiControlPanel({
-  symbol,
+  market,
+  marketOptions,
   timeframe,
   tradingStyle,
   strategyFamily,
-  onSymbolChange,
+  onMarketChange,
   onTimeframeChange,
   onTradingStyleChange,
   onStrategyFamilyChange,
   onAnalyze,
   loading,
 }: {
-  symbol: Symbol;
+  market: string;
+  marketOptions: readonly MarketOption[];
   timeframe: V3Timeframe;
   tradingStyle: TradingStyle;
   strategyFamily: StrategyFamily;
-  onSymbolChange: (value: Symbol) => void;
+  onMarketChange: (value: string) => void;
   onTimeframeChange: (value: V3Timeframe) => void;
   onTradingStyleChange: (value: TradingStyle) => void;
   onStrategyFamilyChange: (value: StrategyFamily) => void;
@@ -51,18 +55,12 @@ export function SignalAiControlPanel({
   return (
     <section className="vs-card">
       <div className="vs-control-panel">
-        <Select
+        <MarketSelect
           id="v3-symbol-select"
-          label="Simbol"
-          value={symbol}
-          onChange={(event) => {
-            const value = event.target.value;
-            if (isSupportedSymbol(value)) onSymbolChange(value);
-          }}
-          options={SUPPORTED_SYMBOLS.map((value) => ({
-            value,
-            label: SYMBOL_DISPLAY_LABEL[value] ?? value,
-          }))}
+          label="Pasar"
+          value={market}
+          options={marketOptions}
+          onChange={onMarketChange}
         />
         <Select
           id="v3-timeframe-select"

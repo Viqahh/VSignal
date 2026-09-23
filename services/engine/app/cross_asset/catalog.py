@@ -1,0 +1,113 @@
+"""Server-owned cross-asset catalog.
+
+The catalog is the single source of truth the supervisor UI reads. It
+composes canonical identity (``domain``) with the frozen vendor mapping
+and live credential presence (``providers`` / ``settings``) to answer one
+question per instrument: *can data actually be served right now?*
+
+Two facts are kept separate on purpose:
+
+* **Market availability** -- every canonical instrument is part of the
+  official VSignal market universe today. Nothing here is "coming soon".
+* **Data status** -- whether a vendor is frozen and credentialled.
+
+No API key, base URL or vendor ticker is exposed. The vendor *name* is
+returned only where a mapping is resolved, because the supervisor needs to
+know which integration is pending; the ticker stays inside the adapter.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from pydantic import BaseModel
+
+from .domain import (
+    CANONICAL_INSTRUMENTS,
+    CROSS_ASSET_TIMEFRAMES,
+    AssetClass,
+    VolumeSemantics,
+    validate_instrument,
+)
+from .providers import CrossAssetDataStatus, provider_mapping_for
+from .settings import CrossAssetSettings, cross_asset_settings
+
+
+class CrossAssetCatalogEntry(BaseModel):
+    model_config = {"frozen": True}
+
+    instrument: str
+    display_name: str
+    asset_class: AssetClass
+    quote_currency: str | None
+    denominated_in: str
+    supported_timeframes: tuple[str, ...]
+    volume_semantics: VolumeSemantics
+    data_status: CrossAssetDataStatus
+    #: Vendor name where a mapping is frozen, else ``None``. Never a key,
+    #: never a base URL, never the vendor's ticker.
+    provider: str | None
+    #: Reviewer-facing explanation when the mapping is unresolved.
+    provider_note: str | None
+    #: Always true: a canonical instrument is part of the market universe
+    #: whether or not its data integration is live.
+    market_available: bool = True
+
+
+class CrossAssetCatalog(BaseModel):
+    model_config = {"frozen": True}
+
+    count: int
+    supported_timeframes: tuple[str, ...]
+    instruments: tuple[CrossAssetCatalogEntry, ...]
+
+
+def _credential_present(
+    provider_name: str | None, settings: CrossAssetSettings
+) -> bool:
+    if provider_name == "TWELVE_DATA":
+        return settings.has_twelve_data_credential()
+    return False
+
+
+def catalog_entry(
+    instrument: str, *, settings: CrossAssetSettings | None = None
+) -> CrossAssetCatalogEntry:
+    resolved_settings = settings or cross_asset_settings
+    canonical = validate_instrument(instrument)
+    spec = CANONICAL_INSTRUMENTS[canonical]
+    mapping = provider_mapping_for(canonical)
+
+    provider_name = mapping.provider.value if mapping.provider is not None else None
+    connected = mapping.is_resolved and _credential_present(
+        provider_name, resolved_settings
+    )
+
+    return CrossAssetCatalogEntry(
+        instrument=spec.instrument,
+        display_name=spec.display_name,
+        asset_class=spec.asset_class,
+        quote_currency=spec.quote_currency,
+        denominated_in=spec.denominated_in,
+        supported_timeframes=CROSS_ASSET_TIMEFRAMES,
+        volume_semantics=spec.volume_semantics,
+        data_status=(
+            CrossAssetDataStatus.DATA_CONNECTED
+            if connected
+            else CrossAssetDataStatus.PROVIDER_NOT_AVAILABLE
+        ),
+        provider=provider_name,
+        provider_note=mapping.note,
+    )
+
+
+def build_catalog(*, settings: CrossAssetSettings | None = None) -> CrossAssetCatalog:
+    entries: Sequence[CrossAssetCatalogEntry] = tuple(
+        catalog_entry(instrument, settings=settings)
+        for instrument in CANONICAL_INSTRUMENTS
+    )
+    return CrossAssetCatalog(
+        count=len(entries),
+        supported_timeframes=CROSS_ASSET_TIMEFRAMES,
+        instruments=tuple(entries),
+    )

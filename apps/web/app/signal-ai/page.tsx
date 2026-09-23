@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { CrossAssetNotice } from "../../components/signal-ai/CrossAssetNotice";
 import { SignalAiControlPanel } from "../../components/signal-ai/SignalAiControlPanel";
 import { SignalAiResultView } from "../../components/signal-ai/SignalAiResultView";
 import { useSignalAiWorkflow } from "../../components/signal-ai/useSignalAiWorkflow";
@@ -8,6 +9,7 @@ import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { LoadingCard, StateCard } from "../../components/ui/StateCard";
 import { analysisV3ErrorCopy } from "../../lib/product/copy";
+import { CROSS_ASSET_SCOPE_NOTE } from "../../lib/product/crossAssetCopy";
 import { SIGNAL_AI_DISCLOSURE } from "../../lib/product/disclosures";
 
 /**
@@ -22,14 +24,23 @@ import { SIGNAL_AI_DISCLOSURE } from "../../lib/product/disclosures";
  * deliberately not wired to Explanation/History/Chart Review: those
  * contracts are v1 artifacts and their compatibility with the v3 artifact
  * has not been proven.
+ *
+ * D156 widens the market selector to the full supervisor universe --
+ * Crypto, Forex, Logam, Energi and Indeks Saham. Only Crypto is
+ * analyzable: selecting a cross-asset instrument shows its market-data
+ * status and the calibration notice, and the Analyze action never reaches
+ * the crypto-only v3 boundary.
  */
 export default function SignalAiPage() {
   const {
-    symbol,
+    market,
+    marketOptions,
+    selectedOption,
+    isCrypto,
     timeframe,
     tradingStyle,
     strategyFamily,
-    setSymbol,
+    setMarket,
     setTimeframe,
     setTradingStyle,
     setStrategyFamily,
@@ -57,11 +68,12 @@ export default function SignalAiPage() {
       </div>
 
       <SignalAiControlPanel
-        symbol={symbol}
+        market={market}
+        marketOptions={marketOptions}
         timeframe={timeframe}
         tradingStyle={tradingStyle}
         strategyFamily={strategyFamily}
-        onSymbolChange={setSymbol}
+        onMarketChange={setMarket}
         onTimeframeChange={setTimeframe}
         onTradingStyleChange={setTradingStyle}
         onStrategyFamilyChange={setStrategyFamily}
@@ -71,7 +83,13 @@ export default function SignalAiPage() {
         loading={analysis.status === "loading"}
       />
 
-      {analysis.status === "idle" && (
+      <p className="vs-meta" data-testid="cross-asset-scope-note">
+        {CROSS_ASSET_SCOPE_NOTE}
+      </p>
+
+      {!isCrypto && <CrossAssetNotice option={selectedOption} />}
+
+      {isCrypto && analysis.status === "idle" && (
         <StateCard
           title="Belum ada analisis"
           body={
@@ -80,11 +98,11 @@ export default function SignalAiPage() {
         />
       )}
 
-      {analysis.status === "loading" && (
+      {isCrypto && analysis.status === "loading" && (
         <LoadingCard testId="signal-ai-loading" />
       )}
 
-      {analysis.status === "error" && (
+      {isCrypto && analysis.status === "error" && (
         <StateCard
           tone="danger"
           title="Analisis gagal dimuat"
@@ -103,7 +121,7 @@ export default function SignalAiPage() {
         />
       )}
 
-      {analysis.status === "success" && analysis.data && (
+      {isCrypto && analysis.status === "success" && analysis.data && (
         <div>
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
             Hasil analisis signal dimuat

@@ -7,6 +7,10 @@ import { explanationHttpResponseSchema, type ExplanationHttpResponse } from "../
 import { chartReviewResultSchema, type ChartReviewResult } from "../contracts/chartReview";
 import { engineErrorSchema } from "../contracts/common";
 import {
+  crossAssetCatalogSchema,
+  type CrossAssetCatalog,
+} from "../contracts/crossAssets";
+import {
   historyEntryDetailSchema,
   historyListResponseSchema,
   historyNoteRevisionSchema,
@@ -101,6 +105,30 @@ export async function fetchAnalysisV3(
   if (!response.ok) throw await parseErrorBody(response);
   const json = await response.json();
   const parsed = decisionSupportAnalysisV3Schema.safeParse(json);
+  if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
+  return parsed.data;
+}
+
+/**
+ * The server-owned cross-asset catalog (D156).
+ *
+ * Read-only metadata: instruments, display names, asset classes, the
+ * seven supported timeframes and each instrument's data status. It
+ * carries no price, no signal and no vendor ticker, so a failure here can
+ * never degrade into fabricated market data -- the caller shows the
+ * cross-asset groups as unavailable instead.
+ */
+export async function fetchCrossAssetCatalog(
+  signal: AbortSignal,
+): Promise<CrossAssetCatalog> {
+  const response = await fetch("/api/cross-assets", {
+    method: "GET",
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseErrorBody(response);
+  const json = await response.json();
+  const parsed = crossAssetCatalogSchema.safeParse(json);
   if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
   return parsed.data;
 }

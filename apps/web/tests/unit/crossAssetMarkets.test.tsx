@@ -1,0 +1,244 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import SignalAiPage from "../../app/signal-ai/page";
+import * as apiClient from "../../lib/api/client";
+import type { CrossAssetCatalog } from "../../lib/contracts/crossAssets";
+import { CROSS_ASSET_CALIBRATION_NOTICE } from "../../lib/product/crossAssetCopy";
+import { SUPPORTED_SYMBOLS } from "../../lib/product/constants";
+
+vi.mock("../../lib/api/client", async () => {
+  const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
+  return {
+    ...actual,
+    fetchAnalysisV3: vi.fn(),
+    fetchCrossAssetCatalog: vi.fn(),
+  };
+});
+
+const fetchAnalysisV3Mock = vi.mocked(apiClient.fetchAnalysisV3);
+const fetchCatalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
+
+const TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
+
+function entry(
+  instrument: string,
+  display_name: string,
+  asset_class: "FOREX" | "METAL" | "ENERGY" | "INDEX",
+  data_status: "DATA_CONNECTED" | "PROVIDER_NOT_AVAILABLE",
+  provider: string | null,
+) {
+  return {
+    instrument,
+    display_name,
+    asset_class,
+    quote_currency: asset_class === "INDEX" ? null : "USD",
+    denominated_in: "USD",
+    supported_timeframes: TIMEFRAMES,
+    volume_semantics:
+      asset_class === "FOREX" || asset_class === "METAL"
+        ? ("NO_EXCHANGE_VOLUME" as const)
+        : ("UNKNOWN" as const),
+    data_status,
+    provider,
+    provider_note: null,
+    market_available: true,
+  };
+}
+
+const CATALOG: CrossAssetCatalog = {
+  count: 12,
+  supported_timeframes: TIMEFRAMES,
+  instruments: [
+    entry("EURUSD", "EUR/USD", "FOREX", "DATA_CONNECTED", "TWELVE_DATA"),
+    entry("GBPUSD", "GBP/USD", "FOREX", "DATA_CONNECTED", "TWELVE_DATA"),
+    entry("USDJPY", "USD/JPY", "FOREX", "DATA_CONNECTED", "TWELVE_DATA"),
+    entry("AUDUSD", "AUD/USD", "FOREX", "DATA_CONNECTED", "TWELVE_DATA"),
+    entry("XAUUSD", "Gold (XAU/USD)", "METAL", "DATA_CONNECTED", "TWELVE_DATA"),
+    entry("XAGUSD", "Silver (XAG/USD)", "METAL", "DATA_CONNECTED", "TWELVE_DATA"),
+    entry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
+    entry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
+    entry("SPX", "S&P 500", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    entry("NDX", "Nasdaq 100", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    entry("DJI", "Dow Jones Industrial Average", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    entry("DAX40", "DAX 40", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+  ],
+};
+
+beforeEach(() => {
+  fetchCatalogMock.mockResolvedValue(CATALOG);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+function marketSelect(): HTMLSelectElement {
+  return screen.getByLabelText("Pasar") as HTMLSelectElement;
+}
+
+function groupLabels(select: HTMLSelectElement): string[] {
+  return [...select.querySelectorAll("optgroup")].map(
+    (group) => group.getAttribute("label") ?? "",
+  );
+}
+
+async function renderLoaded() {
+  render(<SignalAiPage />);
+  await waitFor(() => expect(groupLabels(marketSelect()).length).toBe(5));
+}
+
+describe("D156 supervisor market universe", () => {
+  it("shows all five market groups", async () => {
+    await renderLoaded();
+    expect(groupLabels(marketSelect())).toEqual([
+      "Crypto",
+      "Forex",
+      "Logam",
+      "Energi",
+      "Indeks Saham",
+    ]);
+  });
+
+  it("lists every requested supervisor market", async () => {
+    await renderLoaded();
+    const select = marketSelect();
+    const labels = [...select.querySelectorAll("option")].map((o) => o.textContent);
+    for (const expected of [
+      "BTC/USDT", "ETH/USDT", "BNB/USDT", "SOL/USDT",
+      "EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD",
+      "Gold (XAU/USD)", "Silver (XAG/USD)",
+      "WTI Crude Oil", "Brent Crude Oil",
+      "S&P 500", "Nasdaq 100", "Dow Jones Industrial Average", "DAX 40",
+    ]) {
+      expect(labels).toContain(expected);
+    }
+    expect(labels).toHaveLength(16);
+  });
+
+  it("never labels a cross-asset market 'coming soon'", async () => {
+    await renderLoaded();
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
+    const page = document.body.textContent ?? "";
+    for (const forbidden of ["coming soon", "Coming soon", "Segera hadir", "segera hadir"]) {
+      expect(page).not.toContain(forbidden);
+    }
+  });
+
+  // -- 13. cross-asset selection must NOT call crypto analysis --------------
+
+  it("does not call the crypto v3 analysis for a cross-asset instrument", async () => {
+    await renderLoaded();
+
+    for (const instrument of ["EURUSD", "XAUUSD", "WTIUSD", "SPX", "DAX40"]) {
+      await userEvent.selectOptions(marketSelect(), `CROSS_ASSET:${instrument}`);
+      await userEvent.click(
+        screen.getByRole("button", { name: /Analisis Signal/i }),
+      );
+      expect(fetchAnalysisV3Mock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("shows the calibration notice instead of a signal", async () => {
+    await renderLoaded();
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:XAUUSD");
+
+    const notice = screen.getByTestId("cross-asset-notice");
+    for (const line of CROSS_ASSET_CALIBRATION_NOTICE.split("\n")) {
+      expect(notice.textContent).toContain(line);
+    }
+    // no signal, price, or performance surface for a cross-asset
+    expect(screen.queryByTestId("signal-ai-loading")).not.toBeInTheDocument();
+
+    // Scoped to the cross-asset surface: the accepted page-level
+    // disclosure legitimately mentions win rate in order to DISCLAIM it,
+    // so asserting over the whole document would test the wrong thing.
+    const shown = notice.textContent ?? "";
+    for (const forbidden of ["Win Rate", "win rate", "Akurasi", "Signal Coverage",
+                             "Take Profit", "Stop Loss", "BUY", "SELL"]) {
+      expect(shown).not.toContain(forbidden);
+    }
+  });
+
+  it("distinguishes connected data from an unavailable provider", async () => {
+    await renderLoaded();
+
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:EURUSD");
+    expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
+      "Data pasar terhubung",
+    );
+
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
+    const status = screen.getByTestId("cross-asset-data-status");
+    expect(status).toHaveTextContent("Penyedia data belum tersedia");
+    expect(status.getAttribute("data-status")).toBe("PROVIDER_NOT_AVAILABLE");
+  });
+
+  it("fabricates no price for an unavailable instrument", async () => {
+    await renderLoaded();
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:BRENTUSD");
+    const notice = screen.getByTestId("cross-asset-notice");
+    // nothing that could be read as a quoted level
+    expect(notice.textContent).not.toMatch(/\d+[.,]\d{2,}/);
+  });
+
+  it("still analyzes crypto normally", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(
+      (await import("../fixtures/analysisV3")).buildAnalysisV3Fixture(),
+    );
+    await renderLoaded();
+
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
+    expect(screen.getByTestId("cross-asset-notice")).toBeInTheDocument();
+
+    await userEvent.selectOptions(marketSelect(), "CRYPTO:ETHUSDT");
+    expect(screen.queryByTestId("cross-asset-notice")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await waitFor(() => expect(fetchAnalysisV3Mock).toHaveBeenCalledTimes(1));
+    expect(fetchAnalysisV3Mock.mock.calls[0][0].symbol).toBe("ETHUSDT");
+  });
+
+  it("degrades to crypto-only when the catalog cannot be loaded", async () => {
+    fetchCatalogMock.mockRejectedValue(new Error("offline"));
+    render(<SignalAiPage />);
+
+    await waitFor(() => expect(fetchCatalogMock).toHaveBeenCalled());
+    const labels = [...marketSelect().querySelectorAll("option")].map(
+      (o) => o.getAttribute("value"),
+    );
+    // no invented instrument list; the accepted crypto universe is intact
+    expect(labels).toEqual(SUPPORTED_SYMBOLS.map((s) => `CRYPTO:${s}`));
+  });
+
+  // -- 14. mobile + desktop selector behaviour ------------------------------
+
+  it("uses one native grouped control on both mobile and desktop", async () => {
+    await renderLoaded();
+    const select = marketSelect();
+
+    // A native <select> with <optgroup> is the same element at every
+    // viewport: the platform supplies the mobile picker, so there is no
+    // second mobile-only control that could drift from this one.
+    expect(select.tagName).toBe("SELECT");
+    expect(select.multiple).toBe(false);
+    expect(document.querySelectorAll('[id="v3-symbol-select"]')).toHaveLength(1);
+    expect(screen.getAllByLabelText("Pasar")).toHaveLength(1);
+
+    for (const group of select.querySelectorAll("optgroup")) {
+      expect(group.getAttribute("label")).toBeTruthy();
+      expect(within(group as unknown as HTMLElement).queryAllByRole("option").length)
+        .toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps the selection working via the keyboard", async () => {
+    await renderLoaded();
+    const select = marketSelect();
+    select.focus();
+    expect(document.activeElement).toBe(select);
+    await userEvent.selectOptions(select, "CROSS_ASSET:DAX40");
+    expect(select.value).toBe("CROSS_ASSET:DAX40");
+  });
+});

@@ -12631,3 +12631,115 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `Phase 12B = LOCKED / DO NOT RUN`,
   `2025 MODEL PERFORMANCE = UNCONSUMED`,
   `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+
+### D156 — Cross-Asset Supervisor MVP: market universe foundation
+
+- **Start gate:** clean tree, HEAD exactly
+  `9a4c86d883e6613afbbda68ea0a5fc956690baaf`, CI run `35814110245`
+  `completed`/`success` on both `engine` and `web` for that exact SHA.
+- **Why now.** The supervisor asked for FOREX, Gold, Silver, Oil and stock
+  indices. D156 is a **controlled priority insertion before historical
+  replay**, not a cancellation of it: the next A10B slice stays
+  `UNLOCKED / NEXT` and is recorded as `PAUSED`. Nothing here invalidates
+  the accepted crypto dataset — `A10B2` remains `DONE / ACCEPTED` (D155),
+  `historical-dataset-v0.1` and its hash are untouched, and **A10 remains
+  `ACTIVE / NOT COMPLETE`**.
+- **Canonical universe (12 instruments).** `FOREX`: `EURUSD`, `GBPUSD`,
+  `USDJPY`, `AUDUSD`. `METAL`: `XAUUSD`, `XAGUSD`. `ENERGY`: `WTIUSD`,
+  `BRENTUSD`. `INDEX`: `SPX`, `NDX`, `DJI`, `DAX40`. Identity is VSignal's
+  and never a vendor's spelling: `validate_instrument("EUR/USD")` raises.
+  The accepted crypto universe is untouched and disjoint; `app/market_data/`
+  was not modified or broadened; the seven canonical timeframes are
+  **reused** from the accepted v2/v3 contract, not redefined.
+- **Architecture.** A sibling package `services/engine/app/cross_asset/`
+  (`domain`, `providers`, `twelve_data`, `settings`, `catalog`, `errors`)
+  with an immutable registry, a `CrossAssetProvider` protocol and a
+  `CrossAssetCandle` DTO carrying `Decimal` prices, an aware-UTC
+  `open_time` (a naive timestamp is rejected, not assumed) and an optional
+  `volume`. Credentials live in a **package-local** `CrossAssetSettings`;
+  the accepted `app/config.py` was not touched.
+- **Provider assumptions deliberately NOT frozen.** Only six Twelve Data
+  tickers are frozen (`EUR/USD`, `GBP/USD`, `USD/JPY`, `AUD/USD`,
+  `XAU/USD`, `XAG/USD`). **Energy and index mappings are explicitly
+  unresolved** — `provider=None, provider_ticker=None` with a recorded
+  reason — because a guessed crude ticker can resolve to a different
+  contract or benchmark, and no index vendor or entitlement has been
+  verified. **No ETF is substituted for an index**: no `SPY`-for-`SPX`, no
+  `QQQ`-for-`NDX`. Membership in `CrossAssetProviderId` is not an
+  entitlement claim.
+- **Volume is never fabricated.** Spot FX and spot metals are
+  `NO_EXCHANGE_VOLUME` and their candles carry `volume = None`; the
+  adapter discards the vendor's field rather than relabelling a tick count
+  as exchange volume, and `None` is never coerced to `0`. Energy and index
+  semantics are `UNKNOWN` while no vendor is frozen.
+- **Fail closed.** An unresolved mapping, an absent or empty credential, a
+  transport fault, a non-200 status, the vendor's in-band `status: error`
+  under HTTP 200, a malformed body and a non-ascending page each raise a
+  typed error. No synthesized bar, no proxy instrument, no substituted
+  ticker. A credential is never logged or echoed into an error message.
+- **API.** `GET /api/v1/cross-assets` (catalog),
+  `GET /api/v1/cross-assets/{instrument}` and
+  `GET /api/v1/cross-assets/{instrument}/candles`. **No cross-asset signal
+  endpoint** — no BUY/SELL, direction, strength, entry, stop loss, take
+  profit or risk level anywhere, because cross-asset calibration is
+  unvalidated. No API key, vendor base URL or vendor ticker is serialized.
+  The accepted v1/v2/v3 analysis, market-data, scanner, history,
+  explanation and chart-review routes are unchanged.
+- **UI.** `/signal-ai` now shows five groups — Crypto, Forex, Logam,
+  Energi, Indeks Saham — in one native grouped `<select>`, identical on
+  mobile and desktop, sourced from the server catalog. Cross-asset
+  selection shows **"Data pasar terhubung"** vs **"Penyedia data belum
+  tersedia"**, no price, no win rate or accuracy, and on Analyze only
+  *"Analisis sinyal lintas aset sedang dikalibrasi. Data pasar tersedia
+  terpisah dari validasi performa."* The assets are **not** labelled
+  "coming soon". The Analyze action returns early unless the selection is
+  `CRYPTO`, so a cross-asset instrument can never reach the crypto-only v3
+  semantics. If the catalog cannot be loaded the page degrades to the
+  accepted crypto universe rather than inventing an instrument list.
+- **No crypto-threshold reuse**, enforced mechanically on both sides:
+  cross-asset instruments are rejected by `/api/v*/analysis/{symbol}` with
+  `UNSUPPORTED_SYMBOL`, and the web selection is a tagged union the
+  compiler will not let through a crypto-typed call.
+- **Sessions and calendars documented, not assumed.** FX/metals close at
+  weekends with a daily rollover break, energy follows contract-roll
+  calendars, and cash indices trade only in their own regional session
+  (`DAX40` in `EUR`). A bar missing outside a session is not a gap, and
+  bar counts are not comparable across asset classes. D156 implements no
+  session model.
+- **Tests: 66 new** — 55 engine (`tests/cross_asset/`) and 11 web
+  (`tests/unit/crossAssetMarkets.test.tsx`) — covering single resolution,
+  arbitrary-instrument rejection, registry immutability, ticker-vs-identity
+  separation, explicit unresolved mappings, the no-ETF rule, all four asset
+  classes, the untouched crypto universe, timeframe reuse, Decimal
+  precision through a 25-significant-digit round trip, UTC normalization
+  including offset conversion, optional volume without fabrication,
+  fail-closed credential/provider/payload handling, credential
+  non-disclosure, catalog completeness, the absence of any signal route,
+  crypto route regression in both directions, the cross-asset analyze
+  block, and mobile/desktop selector behaviour.
+- **Checks run.** `ruff check .` clean; full engine suite **2901 passed /
+  151 skipped / 0 failed**; web `vitest run` **354 passed** (343
+  pre-existing + 11 new); `eslint` clean; `tsc --noEmit` clean;
+  `next build` succeeded with `/api/cross-assets` registered;
+  `git diff --check` clean. Five deliberate breakages — removing the
+  cross-asset analyze gate, guessing a Brent ticker, fabricating spot-FX
+  volume, allowing arbitrary instrument pass-through, and ignoring a
+  missing credential — each produced failures (1, 3, 1, 14 and 2
+  respectively) and were restored.
+- **Boundaries held.** No provider call of any kind: Binance = 0, Alpha
+  Vantage = 0, Gemini = 0, Twelve Data = 0 (every adapter test uses a
+  mocked `httpx` transport), Vercel = 0. The external production dataset
+  root was not opened, read or mutated. No replay, Stage A/B/C evaluation,
+  TP-vs-SL outcome, Signal Coverage, win rate, profitability or
+  performance aggregation. No model trained. `services/engine/research/`
+  untouched — `R2C = LOCKED / DO NOT RUN`,
+  `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No API key committed, no `.env`
+  read or printed.
+- **Status after D156.** **Cross-Asset Supervisor MVP =
+  `ACTIVE / IMPLEMENTATION`** — foundation submitted, **not accepted**.
+  Historical replay = `PAUSED / STILL UNLOCKED`. `A10B2 = DONE / ACCEPTED`
+  (D155). `A10 = ACTIVE / NOT COMPLETE`. Accepted A0-A9 behaviour
+  unchanged. Provider entitlement setup and cross-asset signal calibration
+  are **not** started and are out of scope for D156.
