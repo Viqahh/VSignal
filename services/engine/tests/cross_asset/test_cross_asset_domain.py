@@ -53,6 +53,7 @@ def _settings(key: str | None) -> CrossAssetSettings:
     return CrossAssetSettings(
         twelve_data_base_url="https://provider.invalid",
         twelve_data_api_key=SecretStr(key) if key is not None else None,
+        fmp_api_key=None,
     )
 
 
@@ -149,7 +150,7 @@ def test_d156_03_provider_ticker_is_not_canonical_identity():
 
 
 def test_d156_03b_unverified_mappings_are_explicit_not_guessed():
-    for instrument in EXPECTED_UNIVERSE["ENERGY"] + EXPECTED_UNIVERSE["INDEX"]:
+    for instrument in EXPECTED_UNIVERSE["ENERGY"] + ("NDX", "DAX40"):
         mapping = PROVIDER_MAPPINGS[instrument]
         assert mapping.provider is None
         assert mapping.provider_ticker is None
@@ -165,7 +166,8 @@ def test_d156_03c_no_etf_is_used_as_an_index_proxy():
     assert tickers.isdisjoint({"SPY", "QQQ", "DIA", "EXS1", "IVV", "VOO"})
     for index in EXPECTED_UNIVERSE["INDEX"]:
         note = PROVIDER_MAPPINGS[index].note or ""
-        assert "ETF is explicitly NOT an acceptable substitute" in note
+        if index in ("NDX", "DAX40"):
+            assert "ETF is explicitly NOT an acceptable substitute" in note
 
 
 # -- 4. all asset classes represented ---------------------------------------

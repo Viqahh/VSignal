@@ -84,7 +84,7 @@ def test_d156_11d_unknown_instrument_is_a_stable_400(client: TestClient):
     assert response.json()["detail"]["code"] == "UNSUPPORTED_INSTRUMENT"
 
 
-@pytest.mark.parametrize("instrument", ["SPX", "NDX", "DJI", "DAX40", "WTIUSD", "BRENTUSD"])
+@pytest.mark.parametrize("instrument", ["NDX", "DAX40", "WTIUSD", "BRENTUSD"])
 def test_d156_11e_unresolved_instruments_fail_closed_over_http(
     client: TestClient, instrument: str
 ):

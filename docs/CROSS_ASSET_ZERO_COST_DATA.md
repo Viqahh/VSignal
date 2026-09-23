@@ -380,3 +380,28 @@ Provider spend stayed **$0/month**; no plan or trial was activated, no ETF or
 future was substituted, and no credential, request URL, header, raw refusal
 body or price was recorded. **A10 remains `ACTIVE / NOT COMPLETE`; historical
 replay remains `PAUSED / STILL UNLOCKED`.**
+
+## 11. D163A zero-cost OHLC unlock
+
+All three free credential variables were present through
+`CrossAssetSettings`. One fixed sequential preflight spent **18 requests**:
+Twelve Data 8, Alpha Vantage 6 and FMP 4, with no retries and no paid plan.
+
+Twelve Data returned `BLOCKED` at the free request limit for all eight M15
+candidates, so it produced no new candle evidence. Alpha Vantage repeated the
+already accepted XAU spot and WTI/BRENT daily-reference PASS results; those
+remain reference data, never OHLC. FMP returned genuine date-keyed D1 OHLC for
+**SPX (`^GSPC`)** and **DJI (`^DJI`)**, five bars each through the controlled
+probe, with volume discarded. Those two results were converted through
+`evidence_from_result(..., verified_in="D163A")`, and their exact FMP mappings
+were promoted. **NDX (`^NDX`)** and **DAX40 (`^GDAXI`)** returned HTTP 402 and
+are recorded as `ENTITLEMENT_UNAVAILABLE`; their mappings remain unresolved.
+The FMP adapter now classifies HTTP 402 as an entitlement refusal rather than a
+generic block.
+
+Therefore the exact OHLC-ready cross-assets are **SPX / FMP / D1_CANDLES / D1**
+and **DJI / FMP / D1_CANDLES / D1**. This is data readiness only, not signal
+readiness: D163B has not started, no cross-asset strategy/risk calibration or
+BUY/SELL output exists, and the other ten instruments still have no verified
+OHLC capability. Spend remained **$0/month**, with no ETF/futures substitution
+and no secret or price recorded.

@@ -56,6 +56,7 @@ def _settings(key: str | None) -> CrossAssetSettings:
     return CrossAssetSettings(
         twelve_data_base_url="https://provider.invalid",
         twelve_data_api_key=SecretStr(key) if key is not None else None,
+        fmp_api_key=None,
     )
 
 

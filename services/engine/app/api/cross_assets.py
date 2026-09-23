@@ -23,12 +23,14 @@ from fastapi import APIRouter, HTTPException, Query
 from app.cross_asset import (
     CrossAssetError,
     CrossAssetProviderNotConfigured,
+    ProviderTimeframeUnsupported,
     build_catalog,
     catalog_entry,
     provider_mapping_for,
     validate_cross_asset_timeframe,
     validate_instrument,
 )
+from app.cross_asset.fmp import FmpIndexProvider
 from app.cross_asset.providers import CrossAssetProviderId
 from app.cross_asset.twelve_data import TwelveDataCrossAssetProvider
 
@@ -78,18 +80,30 @@ def get_cross_asset_candles(
             raise CrossAssetProviderNotConfigured(
                 f"no market-data provider is configured for '{canonical}'"
             )
-        if mapping.provider is not CrossAssetProviderId.TWELVE_DATA:
+        if mapping.provider is CrossAssetProviderId.TWELVE_DATA:
+            provider = TwelveDataCrossAssetProvider()
+            try:
+                candles = provider.fetch_candles(
+                    instrument=canonical, timeframe=canonical_timeframe, limit=limit
+                )
+            finally:
+                provider.close()
+        elif mapping.provider is CrossAssetProviderId.FMP:
+            if canonical_timeframe != "D1":
+                raise ProviderTimeframeUnsupported(
+                    "FMP cash-index capability is verified for D1 only"
+                )
+            provider = FmpIndexProvider()
+            try:
+                candles = provider.fetch_index_daily(
+                    instrument=canonical, limit=limit
+                )
+            finally:
+                provider.close()
+        else:
             raise CrossAssetProviderNotConfigured(
                 f"no adapter is available for provider '{mapping.provider.value}'"
             )
-
-        provider = TwelveDataCrossAssetProvider()
-        try:
-            candles = provider.fetch_candles(
-                instrument=canonical, timeframe=canonical_timeframe, limit=limit
-            )
-        finally:
-            provider.close()
     except CrossAssetError as exc:
         raise _http_exception(exc) from exc
 

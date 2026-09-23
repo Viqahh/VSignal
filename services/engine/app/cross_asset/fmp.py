@@ -108,7 +108,7 @@ class FmpIndexProvider:
                 f"FMP request failed: {type(exc).__name__}"
             ) from exc
 
-        if response.status_code in (401, 403):
+        if response.status_code in (401, 402, 403):
             raise CrossAssetEntitlementUnavailable(
                 "FMP does not serve this symbol on the current plan"
             )

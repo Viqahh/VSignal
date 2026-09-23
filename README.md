@@ -56,6 +56,8 @@ untouched, and **A10 remains `ACTIVE / NOT COMPLETE`**. **D157** closed the D156
 
 **Zero-Cost Cross-Asset Data Capability = `DONE / ACCEPTED` (D162).** The final web/BFF parent/evidence instrument mismatch is rejected before UI render. One controlled free-tier pass spent **6 requests (Alpha Vantage 6, Twelve Data 0, FMP 0)** and verified `XAUUSD / SPOT_QUOTE` plus `WTIUSD` and `BRENTUSD / DAILY_REFERENCE`; Twelve Data and FMP lacked credentials and made no calls, while the remaining Alpha probes were blocked by the free request limit. No candidate mapping was promoted, no substitute instrument or paid plan was used, and no secret or price was recorded. This accepts provider/data capability only—not cross-asset BUY/SELL analysis, calibration, performance, seven-timeframe availability, or OHLC for all instruments. **A10 remains `ACTIVE / NOT COMPLETE`; historical replay remains `PAUSED / STILL UNLOCKED`.** See `docs/CROSS_ASSET_ZERO_COST_DATA.md`.
 
+**D163A Zero-Cost OHLC Provider Unlock = `IMPLEMENTED / CI_PENDING`.** The single fixed free-tier pass verified genuine FMP `D1_CANDLES` for **SPX** and **DJI**, promoted only `^GSPC` and `^DJI`, and left NDX/DAX40 unresolved after HTTP 402 entitlement refusals. All eight Twelve Data M15 probes were rate-limited, so no Forex/metal/oil candle capability was added. SPX and DJI are OHLC-data-ready at D1 only; no cross-asset signal, strategy/risk calibration, or D163B work exists.
+
 - `docs/CROSS_ASSET_ZERO_COST_DATA.md`
 - `docs/CROSS_ASSET_SUPERVISOR_MVP.md`
 - `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`

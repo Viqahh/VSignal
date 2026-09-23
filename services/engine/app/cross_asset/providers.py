@@ -131,7 +131,9 @@ _UNVERIFIED_INDEX = ProviderMapping(
 #:
 #: Twelve Data's spot FX and spot-metal tickers are the standard
 #: ``BASE/QUOTE`` slash form, which is why only those six are frozen here.
-#: Energy and index mappings are deliberately unresolved (see the notes).
+#: Energy and unverified index mappings are deliberately unresolved (see
+#: the notes). D163A promoted only the exact FMP cash-index candidates that
+#: returned genuine date-keyed OHLC in the controlled free-tier preflight.
 PROVIDER_MAPPINGS: Mapping[str, ProviderMapping] = MappingProxyType(
     {
         "EURUSD": ProviderMapping(
@@ -154,9 +156,13 @@ PROVIDER_MAPPINGS: Mapping[str, ProviderMapping] = MappingProxyType(
         ),
         "WTIUSD": _UNVERIFIED_ENERGY,
         "BRENTUSD": _UNVERIFIED_ENERGY,
-        "SPX": _UNVERIFIED_INDEX,
+        "SPX": ProviderMapping(
+            provider=CrossAssetProviderId.FMP, provider_ticker="^GSPC"
+        ),
         "NDX": _UNVERIFIED_INDEX,
-        "DJI": _UNVERIFIED_INDEX,
+        "DJI": ProviderMapping(
+            provider=CrossAssetProviderId.FMP, provider_ticker="^DJI"
+        ),
         "DAX40": _UNVERIFIED_INDEX,
     }
 )

@@ -390,7 +390,8 @@ def _accepted_evidence(
 #:
 #: D160 re-recorded this same D159 observation as evidence records; it made
 #: no new provider request. D162 preserved those records and added only the
-#: three PASS observations from its single controlled run. See
+#: three PASS observations from its single controlled run. D163A preserved
+#: all earlier evidence and added its five PASS observations. See
 #: docs/CROSS_ASSET_ZERO_COST_DATA.md.
 VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingProxyType(
     {
@@ -402,6 +403,13 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 data_kind=DataKind.SPOT_QUOTE,
                 timeframe=None,
                 verified_in="D162",
+            ),
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="XAUUSD",
+                data_kind=DataKind.SPOT_QUOTE,
+                timeframe=None,
+                verified_in="D163A",
             ),
         ),
         "WTIUSD": (
@@ -419,6 +427,13 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe=None,
                 verified_in="D162",
             ),
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="WTIUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D163A",
+            ),
         ),
         "BRENTUSD": (
             _accepted_evidence(
@@ -434,6 +449,31 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 data_kind=DataKind.DAILY_REFERENCE,
                 timeframe=None,
                 verified_in="D162",
+            ),
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="BRENTUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D163A",
+            ),
+        ),
+        "SPX": (
+            _accepted_evidence(
+                provider="FMP",
+                instrument="SPX",
+                data_kind=DataKind.D1_CANDLES,
+                timeframe="D1",
+                verified_in="D163A",
+            ),
+        ),
+        "DJI": (
+            _accepted_evidence(
+                provider="FMP",
+                instrument="DJI",
+                data_kind=DataKind.D1_CANDLES,
+                timeframe="D1",
+                verified_in="D163A",
             ),
         ),
     }

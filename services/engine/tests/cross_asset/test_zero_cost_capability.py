@@ -110,8 +110,8 @@ def test_d159_02_candidate_is_not_an_accepted_mapping():
             set(TWELVE_DATA_CANDIDATES) | set(FMP_INDEX_CANDIDATES)
             | set(ALPHA_VANTAGE_CANDIDATES)
         )
-    # energy + index accepted mappings stay unresolved after D159
-    for instrument in ("WTIUSD", "BRENTUSD", "SPX", "NDX", "DJI", "DAX40"):
+    # Energy and the two unentitled indices remain unresolved after D163A.
+    for instrument in ("WTIUSD", "BRENTUSD", "NDX", "DAX40"):
         assert PROVIDER_MAPPINGS[instrument].provider is None
         assert PROVIDER_MAPPINGS[instrument].provider_ticker is None
 
@@ -357,6 +357,7 @@ def test_d159_19_index_symbol_mismatch_is_rejected():
 
 def test_d159_20_fmp_status_codes_are_typed():
     for status, expected in ((401, CrossAssetEntitlementUnavailable),
+                             (402, CrossAssetEntitlementUnavailable),
                              (403, CrossAssetEntitlementUnavailable),
                              (429, CrossAssetRateLimited)):
         provider, counter = _fmp(lambda _r, s=status: httpx.Response(s, json={}))
@@ -670,17 +671,21 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
 
     assert set(VERIFIED_CAPABILITIES) == set(CANONICAL_INSTRUMENTS)
     verified = {k: v for k, v in VERIFIED_CAPABILITIES.items() if v}
-    assert set(verified) == {"XAUUSD", "WTIUSD", "BRENTUSD"}
+    assert set(verified) == {"XAUUSD", "WTIUSD", "BRENTUSD", "SPX", "DJI"}
 
     # A candidate registry entry is NOT evidence.
     for instrument in TWELVE_DATA_CANDIDATES:
         if instrument not in verified:
             assert verified_capabilities_for(instrument) == ()
-    for instrument in FMP_INDEX_CANDIDATES:
+    for instrument in ("NDX", "DAX40"):
         assert verified_capabilities_for(instrument) == ()
 
     # No candle capability was proven anywhere. D162 added only the XAU
     # spot quote; the oil observations remain daily references.
     for records in VERIFIED_CAPABILITIES.values():
         for record in records:
-            assert record.data_kind in (DataKind.SPOT_QUOTE, DataKind.DAILY_REFERENCE)
+            assert record.data_kind in (
+                DataKind.SPOT_QUOTE,
+                DataKind.DAILY_REFERENCE,
+                DataKind.D1_CANDLES,
+            )

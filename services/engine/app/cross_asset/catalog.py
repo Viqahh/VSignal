@@ -75,6 +75,8 @@ def _credential_present(
 ) -> bool:
     if provider_name == "TWELVE_DATA":
         return settings.has_twelve_data_credential()
+    if provider_name == "FMP":
+        return settings.has_fmp_credential()
     return False
 
 
