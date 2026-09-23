@@ -1,23 +1,34 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, fetchAnalysisV3, fetchCrossAssetCatalog } from "../../lib/api/client";
+import {
+  ApiError,
+  fetchAnalysisV3,
+  fetchCrossAssetAnalysis,
+  fetchCrossAssetCatalog,
+  saveHistoryEntry,
+  type CaptureToken,
+} from "../../lib/api/client";
 import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
+import type { CrossAssetAnalysis } from "../../lib/contracts/crossAssetAnalysis";
 import type { CrossAssetCatalogEntry } from "../../lib/contracts/crossAssets";
 import {
   buildMarketOptions,
+  compatibleStrategies,
+  compatibleStyles,
+  compatibleTimeframes,
   DEFAULT_MARKET_VALUE,
   findMarketOption,
   isCryptoSelection,
-  type MarketOption,
+  type SupervisorTimeframe,
 } from "../../lib/product/markets";
 import {
   DEFAULT_STRATEGY_FAMILY,
   DEFAULT_TRADING_STYLE,
   DEFAULT_V3_TIMEFRAME,
+  isV3Timeframe,
   type StrategyFamily,
   type TradingStyle,
-  type V3Timeframe,
 } from "../../lib/product/v3Constants";
 
 export interface AsyncState<T> {
@@ -26,60 +37,78 @@ export interface AsyncState<T> {
   errorCode: string | null;
 }
 
+export type SignalAiResult =
+  | { kind: "CRYPTO"; analysis: DecisionSupportAnalysisV3 }
+  | { kind: "CROSS_ASSET"; analysis: CrossAssetAnalysis };
+
+export type SaveState = "idle" | "saving" | "success" | "error";
+
 const IDLE: AsyncState<never> = { status: "idle", data: null, errorCode: null };
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
-/**
- * Race-safe v3 multi-strategy analysis workflow (A9C, D128).
- *
- * Mirrors the accepted A4 race-safety discipline exactly: every request
- * carries a monotonically increasing request ID and its own
- * `AbortController`. A response is applied only if its ID still matches
- * the latest request, so a slow earlier response can never overwrite a
- * newer selection's result; any in-flight request is aborted the moment
- * *any* of the four selections changes, and an `AbortError` never
- * surfaces as a user-visible error.
- *
- * Changing symbol, timeframe, trading style, or strategy family also
- * clears the displayed result immediately -- stale output is never shown
- * next to a newer selection.
- */
 export function useSignalAiWorkflow() {
   const [market, setMarketState] = useState<string>(DEFAULT_MARKET_VALUE);
   const [crossAssets, setCrossAssets] = useState<CrossAssetCatalogEntry[]>([]);
-  const [timeframe, setTimeframeState] = useState<V3Timeframe>(DEFAULT_V3_TIMEFRAME);
-  const [tradingStyle, setTradingStyleState] = useState<TradingStyle>(DEFAULT_TRADING_STYLE);
+  const [timeframe, setTimeframeState] =
+    useState<SupervisorTimeframe>(DEFAULT_V3_TIMEFRAME);
+  const [tradingStyle, setTradingStyleState] =
+    useState<TradingStyle>(DEFAULT_TRADING_STYLE);
   const [strategyFamily, setStrategyFamilyState] =
     useState<StrategyFamily>(DEFAULT_STRATEGY_FAMILY);
-
-  const [analysis, setAnalysis] = useState<AsyncState<DecisionSupportAnalysisV3>>(IDLE);
-
+  const [analysis, setAnalysis] = useState<AsyncState<SignalAiResult>>(IDLE);
+  const [captureToken, setCaptureToken] = useState<CaptureToken>(null);
+  const [saveState, setSaveState] = useState<SaveState>("idle");
   const requestId = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
+
+  const marketOptions = useMemo(() => buildMarketOptions(crossAssets), [crossAssets]);
+  const selectedOption = useMemo(
+    () => findMarketOption(marketOptions, market) ?? marketOptions[0],
+    [marketOptions, market],
+  );
+  const selection = selectedOption.selection;
+  const isCrypto = isCryptoSelection(selection);
+  const timeframeOptions = compatibleTimeframes(selectedOption);
+  const styleOptions = compatibleStyles(selectedOption, timeframe);
+  const strategyOptions = compatibleStrategies(selectedOption, timeframe);
 
   const resetForSelectionChange = useCallback(() => {
     controllerRef.current?.abort();
     requestId.current += 1;
     setAnalysis(IDLE);
+    setCaptureToken(null);
+    setSaveState("idle");
   }, []);
 
   const setMarket = useCallback(
     (next: string) => {
+      const option = findMarketOption(marketOptions, next);
+      if (!option) return;
+      const nextTimeframe = compatibleTimeframes(option)[0] ?? DEFAULT_V3_TIMEFRAME;
+      const nextStyles = compatibleStyles(option, nextTimeframe);
+      const nextStrategies = compatibleStrategies(option, nextTimeframe);
       setMarketState(next);
+      setTimeframeState(nextTimeframe);
+      if (!nextStyles.includes(tradingStyle)) setTradingStyleState(nextStyles[0]);
+      if (!nextStrategies.includes(strategyFamily)) setStrategyFamilyState(nextStrategies[0]);
       resetForSelectionChange();
     },
-    [resetForSelectionChange],
+    [marketOptions, resetForSelectionChange, strategyFamily, tradingStyle],
   );
 
   const setTimeframe = useCallback(
-    (next: V3Timeframe) => {
+    (next: SupervisorTimeframe) => {
+      const nextStyles = compatibleStyles(selectedOption, next);
+      const nextStrategies = compatibleStrategies(selectedOption, next);
       setTimeframeState(next);
+      if (!nextStyles.includes(tradingStyle)) setTradingStyleState(nextStyles[0]);
+      if (!nextStrategies.includes(strategyFamily)) setStrategyFamilyState(nextStrategies[0]);
       resetForSelectionChange();
     },
-    [resetForSelectionChange],
+    [resetForSelectionChange, selectedOption, strategyFamily, tradingStyle],
   );
 
   const setTradingStyle = useCallback(
@@ -89,7 +118,6 @@ export function useSignalAiWorkflow() {
     },
     [resetForSelectionChange],
   );
-
   const setStrategyFamily = useCallback(
     (next: StrategyFamily) => {
       setStrategyFamilyState(next);
@@ -98,23 +126,6 @@ export function useSignalAiWorkflow() {
     [resetForSelectionChange],
   );
 
-  const marketOptions: MarketOption[] = useMemo(
-    () => buildMarketOptions(crossAssets),
-    [crossAssets],
-  );
-  const selectedOption = useMemo(
-    () => findMarketOption(marketOptions, market) ?? marketOptions[0],
-    [marketOptions, market],
-  );
-  const selection = selectedOption.selection;
-  const isCrypto = isCryptoSelection(selection);
-
-  /**
-   * The cross-asset catalog is loaded once. A failure is not an error
-   * state for the page: the crypto groups stay fully usable and the
-   * cross-asset groups simply do not appear, which is honest -- it never
-   * invents an instrument list the server did not return.
-   */
   useEffect(() => {
     const controller = new AbortController();
     fetchCrossAssetCatalog(controller.signal)
@@ -124,51 +135,100 @@ export function useSignalAiWorkflow() {
   }, []);
 
   const runAnalysis = useCallback(async () => {
-    /**
-     * The one runtime gate. A cross-asset instrument must never reach the
-     * accepted crypto-only v3 semantics: its strategy thresholds and risk
-     * calibration were validated on crypto data alone, so running them on
-     * FX, metals, energy or an index would produce an unvalidated signal
-     * wearing a validated signal's clothes.
-     */
-    if (!isCryptoSelection(selection)) return;
-
+    if (!selectedOption.analyzable) return;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     const id = ++requestId.current;
-
     setAnalysis({ status: "loading", data: null, errorCode: null });
-
+    setCaptureToken(null);
+    setSaveState("idle");
     try {
-      const data = await fetchAnalysisV3(
-        { symbol: selection.symbol, timeframe, tradingStyle, strategyFamily },
-        controller.signal,
-      );
-      if (requestId.current !== id) return;
-      setAnalysis({ status: "success", data, errorCode: null });
+      if (isCryptoSelection(selection)) {
+        if (!isV3Timeframe(timeframe)) return;
+        const data = await fetchAnalysisV3(
+          { symbol: selection.symbol, timeframe, tradingStyle, strategyFamily },
+          controller.signal,
+        );
+        if (requestId.current !== id) return;
+        setAnalysis({
+          status: "success",
+          data: { kind: "CRYPTO", analysis: data },
+          errorCode: null,
+        });
+      } else {
+        const crossTimeframe =
+          timeframe === "M15" || timeframe === "D1" ? timeframe : null;
+        const result = await fetchCrossAssetAnalysis(
+          {
+            instrument: selection.instrument,
+            timeframe: crossTimeframe,
+            style: tradingStyle,
+            strategy: strategyFamily,
+          },
+          controller.signal,
+        );
+        if (requestId.current !== id) return;
+        setCaptureToken(result.captureToken);
+        setAnalysis({
+          status: "success",
+          data: { kind: "CROSS_ASSET", analysis: result.data },
+          errorCode: null,
+        });
+      }
     } catch (error) {
-      if (isAbortError(error)) return;
-      if (requestId.current !== id) return;
-      const code = error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR";
-      setAnalysis({ status: "error", data: null, errorCode: code });
+      if (isAbortError(error) || requestId.current !== id) return;
+      setAnalysis({
+        status: "error",
+        data: null,
+        errorCode: error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR",
+      });
     }
-  }, [selection, timeframe, tradingStyle, strategyFamily]);
+  }, [selectedOption.analyzable, selection, timeframe, tradingStyle, strategyFamily]);
+
+  const saveToHistory = useCallback(async () => {
+    if (
+      analysis.status !== "success" ||
+      analysis.data?.kind !== "CROSS_ASSET" ||
+      captureToken === null ||
+      saveState === "saving" ||
+      saveState === "success"
+    ) {
+      return;
+    }
+    setSaveState("saving");
+    try {
+      await saveHistoryEntry({
+        artifactType: "CROSS_ASSET_ANALYSIS",
+        artifact: analysis.data.analysis,
+        captureToken,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      setSaveState("success");
+    } catch {
+      setSaveState("error");
+    }
+  }, [analysis, captureToken, saveState]);
 
   return {
     market,
     marketOptions,
     selectedOption,
-    selection,
     isCrypto,
     timeframe,
+    timeframeOptions,
     tradingStyle,
+    styleOptions,
     strategyFamily,
+    strategyOptions,
     setMarket,
     setTimeframe,
     setTradingStyle,
     setStrategyFamily,
     analysis,
     runAnalysis,
+    saveState,
+    canSave: captureToken !== null,
+    saveToHistory,
   };
 }

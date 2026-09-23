@@ -1,0 +1,163 @@
+"""Server-owned acquisition for D163B cross-asset analysis."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+from typing import Protocol
+
+from app.cross_asset.alpha_vantage import AlphaVantageCrossAssetProvider
+from app.cross_asset.capability import DataKind, verified_capabilities_for
+from app.cross_asset.domain import validate_instrument
+from app.cross_asset.errors import CrossAssetError
+from app.cross_asset.fmp import FmpIndexProvider
+from app.cross_asset.providers import CrossAssetCandle
+from app.cross_asset.quotes import DailyOhlcBar, ReferenceSeriesPoint
+from app.cross_asset.runtime import (
+    CapabilityUnavailable,
+    CrossAssetAnalysis,
+    CrossAssetExplanation,
+    DataShape,
+    RuntimeCapability,
+    analyze_cross_asset,
+)
+from app.cross_asset.twelve_data import TwelveDataCrossAssetProvider
+from app.multi_strategy.domain import StrategyFamily
+from app.trading_modes.domain import TradingStyle
+
+RUNTIME_HISTORY_LIMIT = 120
+
+
+def default_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+class CrossAssetExplainer(Protocol):
+    def explain(self, analysis: CrossAssetAnalysis) -> CrossAssetExplanation: ...
+
+
+class CrossAssetMarketDataGateway(Protocol):
+    def fetch(
+        self, capability: RuntimeCapability, *, instrument: str, limit: int
+    ) -> Sequence[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint]: ...
+
+
+class LiveCrossAssetMarketDataGateway:
+    """Dispatch only through already-accepted capability/provider pairs."""
+
+    def fetch(
+        self, capability: RuntimeCapability, *, instrument: str, limit: int
+    ) -> Sequence[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint]:
+        if capability.provider == "TWELVE_DATA" and capability.timeframe == "M15":
+            with TwelveDataCrossAssetProvider() as provider:
+                return provider.fetch_candles(instrument=instrument, timeframe="M15", limit=limit)
+        if capability.provider == "FMP" and capability.timeframe == "D1":
+            with FmpIndexProvider() as provider:
+                return provider.fetch_index_daily(instrument=instrument, limit=limit)
+        if (
+            capability.provider == "ALPHA_VANTAGE"
+            and capability.data_shape is DataShape.DAILY_REFERENCE
+        ):
+            with AlphaVantageCrossAssetProvider() as provider:
+                points = provider.fetch_crude_daily(instrument=instrument, limit=limit)
+            return tuple(sorted(points, key=lambda point: point.observed_on))
+        raise CapabilityUnavailable(f"no accepted runtime adapter exists for '{instrument}'")
+
+
+def resolve_runtime_capability(*, instrument: str, timeframe: str | None) -> RuntimeCapability:
+    canonical = validate_instrument(instrument)
+    for evidence in reversed(verified_capabilities_for(canonical)):
+        if (
+            evidence.provider == "TWELVE_DATA"
+            and evidence.data_kind is DataKind.INTRADAY_CANDLES
+            and evidence.timeframe == timeframe == "M15"
+        ):
+            return RuntimeCapability(
+                data_shape=DataShape.OHLC,
+                timeframe="M15",
+                provider=evidence.provider,
+                evidence=evidence,
+            )
+        if (
+            evidence.provider == "FMP"
+            and evidence.data_kind is DataKind.D1_CANDLES
+            and evidence.timeframe == timeframe == "D1"
+        ):
+            return RuntimeCapability(
+                data_shape=DataShape.OHLC,
+                timeframe="D1",
+                provider=evidence.provider,
+                evidence=evidence,
+            )
+        if (
+            evidence.provider == "ALPHA_VANTAGE"
+            and evidence.data_kind is DataKind.DAILY_REFERENCE
+            and timeframe is None
+        ):
+            return RuntimeCapability(
+                data_shape=DataShape.DAILY_REFERENCE,
+                timeframe=None,
+                provider=evidence.provider,
+                evidence=evidence,
+            )
+    rendered_timeframe = timeframe or "DAILY_REFERENCE"
+    raise CapabilityUnavailable(
+        f"'{canonical}' has no verified runtime analysis capability for '{rendered_timeframe}'"
+    )
+
+
+class CrossAssetAnalysisService:
+    def __init__(
+        self,
+        gateway: CrossAssetMarketDataGateway,
+        *,
+        clock: Callable[[], datetime] = default_clock,
+        explainer: CrossAssetExplainer | None = None,
+    ) -> None:
+        self._gateway = gateway
+        self._clock = clock
+        self._explainer = explainer
+
+    def analyze(
+        self,
+        *,
+        instrument: str,
+        timeframe: str | None,
+        style: TradingStyle,
+        strategy: StrategyFamily,
+    ) -> CrossAssetAnalysis:
+        canonical = validate_instrument(instrument)
+        capability = resolve_runtime_capability(instrument=canonical, timeframe=timeframe)
+        # Compatibility is evaluated inside ``analyze_cross_asset``.  It is
+        # also intentionally evaluated before acquisition by a zero-data call
+        # through its public helper so invalid requests spend no provider call.
+        from app.cross_asset.runtime import validate_compatibility
+
+        validate_compatibility(capability=capability, style=style, strategy=strategy)
+        reference_time = self._clock()
+        observations = self._gateway.fetch(
+            capability, instrument=canonical, limit=RUNTIME_HISTORY_LIMIT
+        )
+        analysis = analyze_cross_asset(
+            instrument=canonical,
+            capability=capability,
+            style=style,
+            requested_strategy=strategy,
+            observations=observations,
+            generated_at=reference_time,
+        )
+        if self._explainer is None:
+            return analysis
+        try:
+            explanation = self._explainer.explain(analysis)
+        except Exception:  # noqa: BLE001 - explanation is non-authoritative
+            return analysis
+        return analysis.model_copy(update={"explanation": explanation})
+
+
+__all__ = [
+    "CrossAssetAnalysisService",
+    "CrossAssetError",
+    "LiveCrossAssetMarketDataGateway",
+    "resolve_runtime_capability",
+]

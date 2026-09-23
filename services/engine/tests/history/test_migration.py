@@ -1,9 +1,9 @@
-"""A5 migration `0003_a5_history_journal` — DB-gated (§40).
+"""History migration chain through the current head — DB-gated (§40).
 
-Proves: 0001 -> 0002 -> 0003 upgrades cleanly; existing Phase 6/7 tables
-and data survive; the two new A5 tables/constraints/indexes/append-only
-triggers exist; downgrading 0003 removes only the A5-owned objects,
-leaving 0001/0002 fully intact.
+Proves: 0001 -> 0002 -> 0003 -> 0004 upgrades cleanly; existing Phase 6/7
+tables and data survive; the A5 tables plus D163B column/constraints/indexes/
+append-only triggers exist; downgrading to 0002 removes only History-owned
+objects, leaving 0001/0002 fully intact.
 """
 
 from __future__ import annotations
@@ -44,12 +44,29 @@ def test_history_entries_columns():
     insp = inspect(get_engine())
     cols = {c["name"] for c in insp.get_columns("history_entries")}
     for expected in (
-        "id", "owner_key", "history_schema_version", "artifact_type",
-        "artifact_contract_version", "symbol", "timeframe", "analysis_open_time",
-        "market_data_as_of", "market_data_provider", "technical_bias", "feature_version",
-        "strategy_version", "risk_version", "risk_status", "artifact_status",
-        "reconciliation_classification", "image_digest", "payload_json", "payload_digest",
-        "idempotency_key", "saved_at",
+        "id",
+        "owner_key",
+        "history_schema_version",
+        "artifact_type",
+        "artifact_contract_version",
+        "symbol",
+        "timeframe",
+        "analysis_open_time",
+        "market_data_as_of",
+        "data_observation",
+        "market_data_provider",
+        "technical_bias",
+        "feature_version",
+        "strategy_version",
+        "risk_version",
+        "risk_status",
+        "artifact_status",
+        "reconciliation_classification",
+        "image_digest",
+        "payload_json",
+        "payload_digest",
+        "idempotency_key",
+        "saved_at",
     ):
         assert expected in cols, expected
     assert insp.get_pk_constraint("history_entries")["constrained_columns"] == ["id"]
@@ -57,14 +74,21 @@ def test_history_entries_columns():
     typed = {c["name"]: c for c in insp.get_columns("history_entries")}
     assert typed["payload_json"]["type"].__class__.__name__ == "TEXT"
     assert typed["saved_at"]["type"].timezone is True
+    assert typed["data_observation"]["nullable"] is True
 
 
 def test_history_note_revisions_columns():
     insp = inspect(get_engine())
     cols = {c["name"] for c in insp.get_columns("history_note_revisions")}
     for expected in (
-        "id", "entry_id", "owner_key", "revision", "base_revision", "note_text",
-        "idempotency_key", "created_at",
+        "id",
+        "entry_id",
+        "owner_key",
+        "revision",
+        "base_revision",
+        "note_text",
+        "idempotency_key",
+        "created_at",
     ):
         assert expected in cols, expected
     assert insp.get_pk_constraint("history_note_revisions")["constrained_columns"] == ["id"]
@@ -95,7 +119,8 @@ def test_history_entries_unique_and_indexes_present():
     entry_indexes = {ix["name"]: ix for ix in insp.get_indexes("history_entries")}
     assert entry_indexes["uq_history_entries_owner_key_idempotency_key"]["unique"] is True
     assert entry_indexes["uq_history_entries_owner_key_idempotency_key"]["column_names"] == [
-        "owner_key", "idempotency_key",
+        "owner_key",
+        "idempotency_key",
     ]
     assert "ix_history_entries_owner_key_saved_at_id" in entry_indexes
     assert "ix_history_entries_owner_key_symbol_timeframe_saved_at_id" in entry_indexes
@@ -108,9 +133,11 @@ def test_history_entries_unique_and_indexes_present():
 
 def test_append_only_triggers_exist():
     with get_engine().connect() as conn:
-        trg = conn.execute(
-            text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")
-        ).scalars().all()
+        trg = (
+            conn.execute(text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal"))
+            .scalars()
+            .all()
+        )
     assert "trg_history_entries_append_only" in trg
     assert "trg_history_note_revisions_append_only" in trg
 

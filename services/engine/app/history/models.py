@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.analysis.models import DecisionSupportAnalysis
 from app.api.ai_models import ExplanationHttpResponse
 from app.chart_review.models import ChartReviewResult
+from app.cross_asset.runtime import CrossAssetAnalysis
 
 from .errors import InvalidHistoryArtifact
 
@@ -31,6 +32,7 @@ class HistoryArtifactType(StrEnum):
     ANALYSIS = "ANALYSIS"
     EXPLANATION = "EXPLANATION"
     CHART_REVIEW = "CHART_REVIEW"
+    CROSS_ASSET_ANALYSIS = "CROSS_ASSET_ANALYSIS"
 
 
 #: The one, exact accepted public model for each artifact type — the
@@ -39,6 +41,7 @@ _ARTIFACT_MODEL_BY_TYPE: dict[HistoryArtifactType, type[BaseModel]] = {
     HistoryArtifactType.ANALYSIS: DecisionSupportAnalysis,
     HistoryArtifactType.EXPLANATION: ExplanationHttpResponse,
     HistoryArtifactType.CHART_REVIEW: ChartReviewResult,
+    HistoryArtifactType.CROSS_ASSET_ANALYSIS: CrossAssetAnalysis,
 }
 
 
@@ -89,6 +92,7 @@ class HistoryEntrySummary(BaseModel):
     timeframe: str
     technical_bias: str | None = None
     market_data_as_of: datetime
+    data_observation: str | None = None
     saved_at: datetime
     artifact_status: str | None = None
     risk_status: str | None = None
@@ -119,7 +123,9 @@ class HistoryEntryDetail(BaseModel):
     symbol: str
     timeframe: str
     saved_at: datetime
-    artifact: DecisionSupportAnalysis | ExplanationHttpResponse | ChartReviewResult
+    artifact: (
+        DecisionSupportAnalysis | ExplanationHttpResponse | ChartReviewResult | CrossAssetAnalysis
+    )
     latest_note: HistoryNoteRevisionPublic | None = None
 
 

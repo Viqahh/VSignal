@@ -1,0 +1,144 @@
+import { z } from "zod";
+import { decimalString, isoDatetimeString } from "./common";
+import { capabilityEvidenceSchema } from "./crossAssets";
+import { strategyFamilySchema, tradingStyleSchema } from "./analysisV3";
+
+const directionSchema = z.enum(["BUY", "SELL", "NO_TRADE"]);
+const nullableDecimal = decimalString.nullable();
+
+export const crossAssetExplanationSchema = z
+  .object({
+    status: z.enum(["GENERATED", "DETERMINISTIC_FALLBACK"]),
+    summary: z.string().min(1),
+    points: z.array(z.string().min(1)),
+  })
+  .strict();
+
+export const indicatorEvidenceSchema = z
+  .object({
+    indicator: z.string().min(1),
+    value: decimalString,
+    bias: z.enum(["BULLISH", "BEARISH", "NEUTRAL"]),
+    score: z.number().int(),
+    description: z.string().min(1),
+  })
+  .strict();
+
+export const crossAssetAnalysisSchema = z
+  .object({
+    contract_version: z.literal("cross-asset-analysis-v0.1"),
+    feature_version: z.literal("cross-asset-features-v0.1"),
+    risk_version: z.literal("cross-asset-risk-v0.1"),
+    instrument: z.string().min(1),
+    asset_class: z.enum(["FOREX", "METAL", "ENERGY", "INDEX"]),
+    timeframe: z.enum(["M15", "D1"]).nullable(),
+    data_shape: z.enum(["OHLC", "DAILY_REFERENCE"]),
+    direction: directionSchema,
+    signal_strength: z.number().int().min(0).max(100),
+    confidence: z.null(),
+    strategy_requested: strategyFamilySchema,
+    strategy_used: z.enum([
+      "TREND_FOLLOWING",
+      "MEAN_REVERSION",
+      "BREAKOUT",
+      "SYSTEMATIC_QUANT",
+    ]),
+    style: tradingStyleSchema,
+    market_state: z.enum(["TRENDING_UP", "TRENDING_DOWN", "RANGE", "VOLATILE"]),
+    indicators: z.array(indicatorEvidenceSchema).min(1),
+    entry: nullableDecimal,
+    stop_loss: nullableDecimal,
+    take_profit: nullableDecimal,
+    generated_at: isoDatetimeString,
+    latest_observation: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}(?:T.*(?:Z|[+-]\d{2}:\d{2}))?$/),
+    provider: z.enum(["TWELVE_DATA", "ALPHA_VANTAGE", "FMP"]),
+    data_semantics: z.string().min(1),
+    capability_provenance: capabilityEvidenceSchema,
+    explanation: crossAssetExplanationSchema,
+  })
+  .strict()
+  .superRefine((analysis, ctx) => {
+    const levels = [analysis.entry, analysis.stop_loss, analysis.take_profit];
+    const fail = (message: string, path: (string | number)[]) =>
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message, path });
+    if (analysis.direction === "NO_TRADE" && levels.some((level) => level !== null)) {
+      fail("NO_TRADE cannot carry actionable levels", ["entry"]);
+    }
+    if (analysis.direction !== "NO_TRADE" && levels.some((level) => level === null)) {
+      fail("directional result requires all actionable levels", ["entry"]);
+    }
+    if (levels.every((level) => level !== null)) {
+      const [entry, stop, target] = levels.map((level) => Number(level));
+      if (![entry, stop, target].every((level) => Number.isFinite(level) && level > 0)) {
+        fail("actionable levels must be finite and positive", ["entry"]);
+      } else if (
+        (analysis.direction === "BUY" && !(stop < entry && entry < target)) ||
+        (analysis.direction === "SELL" && !(target < entry && entry < stop))
+      ) {
+        fail("actionable level ordering does not match direction", ["entry"]);
+      }
+    }
+    if (
+      analysis.data_shape === "DAILY_REFERENCE" &&
+      (analysis.timeframe !== null || analysis.strategy_used === "BREAKOUT")
+    ) {
+      fail("daily reference analysis cannot claim candle semantics", ["data_shape"]);
+    }
+    if (analysis.data_shape === "OHLC" && analysis.timeframe === null) {
+      fail("OHLC analysis requires an exact timeframe", ["timeframe"]);
+    }
+    const evidence = analysis.capability_provenance;
+    if (
+      evidence.instrument !== analysis.instrument ||
+      evidence.provider !== analysis.provider ||
+      evidence.timeframe !== analysis.timeframe
+    ) {
+      fail("capability evidence must match the analysis identity", [
+        "capability_provenance",
+      ]);
+    }
+    const expectedKind =
+      analysis.data_shape === "DAILY_REFERENCE"
+        ? "DAILY_REFERENCE"
+        : analysis.timeframe === "D1"
+          ? "D1_CANDLES"
+          : "INTRADAY_CANDLES";
+    if (evidence.data_kind !== expectedKind) {
+      fail("capability evidence data kind must match the analysis shape", [
+        "capability_provenance",
+        "data_kind",
+      ]);
+    }
+    const expectedStyles = analysis.timeframe === "M15"
+      ? ["SCALPING", "DAY_TRADE"]
+      : ["SWING", "POSITION"];
+    if (!expectedStyles.includes(analysis.style)) {
+      fail("trading style is incompatible with the analysis timeframe", ["style"]);
+    }
+    if (
+      analysis.data_shape === "DAILY_REFERENCE" &&
+      analysis.latest_observation.includes("T")
+    ) {
+      fail("daily reference observation must remain a date", ["latest_observation"]);
+    }
+    if (
+      analysis.data_shape === "OHLC" &&
+      analysis.timeframe === "M15" &&
+      !analysis.latest_observation.includes("T")
+    ) {
+      fail("intraday OHLC observation requires a timestamp", ["latest_observation"]);
+    }
+  });
+
+export type CrossAssetAnalysis = z.infer<typeof crossAssetAnalysisSchema>;
+
+export const crossAssetAnalysisRequestSchema = z
+  .object({
+    instrument: z.string().trim().min(1),
+    timeframe: z.enum(["M15", "D1"]).nullable(),
+    style: tradingStyleSchema,
+    strategy: strategyFamilySchema,
+  })
+  .strict();

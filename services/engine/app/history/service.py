@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.analysis.models import DecisionSupportAnalysis
 from app.api.ai_models import ExplanationHttpResponse
 from app.chart_review.models import ChartReviewResult
+from app.cross_asset.runtime import CrossAssetAnalysis
 from app.persistence.db import get_engine
 from app.persistence.errors import PersistenceConfigurationError
 
@@ -52,6 +53,7 @@ _ARTIFACT_MODEL_BY_TYPE: dict[HistoryArtifactType, type[BaseModel]] = {
     HistoryArtifactType.ANALYSIS: DecisionSupportAnalysis,
     HistoryArtifactType.EXPLANATION: ExplanationHttpResponse,
     HistoryArtifactType.CHART_REVIEW: ChartReviewResult,
+    HistoryArtifactType.CROSS_ASSET_ANALYSIS: CrossAssetAnalysis,
 }
 
 
@@ -63,6 +65,7 @@ class _Summary:
     analysis_open_time: datetime
     market_data_as_of: datetime
     market_data_provider: str
+    data_observation: str | None
     technical_bias: str | None
     feature_version: str | None
     strategy_version: str | None
@@ -84,6 +87,7 @@ def _summarize(artifact_type: HistoryArtifactType, model: BaseModel) -> _Summary
             analysis_open_time=mo.latest_closed_candle.open_time,
             market_data_as_of=mo.market_data_as_of,
             market_data_provider=mo.market_data_provider,
+            data_observation=mo.market_data_as_of.isoformat(),
             technical_bias=str(analysis.technical_analysis.technical_bias),
             feature_version=analysis.versions.feature_version,
             strategy_version=analysis.versions.strategy_version,
@@ -108,12 +112,34 @@ def _summarize(artifact_type: HistoryArtifactType, model: BaseModel) -> _Summary
             analysis_open_time=mo.latest_closed_candle.open_time,
             market_data_as_of=mo.market_data_as_of,
             market_data_provider=mo.market_data_provider,
+            data_observation=mo.market_data_as_of.isoformat(),
             technical_bias=str(analysis.technical_analysis.technical_bias),
             feature_version=analysis.versions.feature_version,
             strategy_version=analysis.versions.strategy_version,
             risk_version=analysis.versions.risk_version,
             risk_status=str(analysis.risk_scenario.status),
             artifact_status=str(explanation.ai_explanation.status),
+            reconciliation_classification=None,
+            image_digest=None,
+        )
+    if artifact_type is HistoryArtifactType.CROSS_ASSET_ANALYSIS:
+        cross_asset: CrossAssetAnalysis = model  # type: ignore[assignment]
+        return _Summary(
+            artifact_contract_version=cross_asset.contract_version,
+            symbol=cross_asset.instrument,
+            timeframe=cross_asset.timeframe or "D1",
+            analysis_open_time=cross_asset.generated_at,
+            market_data_as_of=cross_asset.generated_at,
+            market_data_provider=cross_asset.provider,
+            data_observation=cross_asset.latest_observation,
+            technical_bias=cross_asset.direction.value,
+            feature_version=cross_asset.feature_version,
+            strategy_version=cross_asset.strategy_used.value,
+            risk_version=cross_asset.risk_version,
+            risk_status=(
+                "AVAILABLE" if cross_asset.direction.value != "NO_TRADE" else "NO_ACTIONABLE_LEVELS"
+            ),
+            artifact_status=cross_asset.explanation.status.value,
             reconciliation_classification=None,
             image_digest=None,
         )
@@ -127,6 +153,7 @@ def _summarize(artifact_type: HistoryArtifactType, model: BaseModel) -> _Summary
         analysis_open_time=chart.provenance.analysis_open_time,
         market_data_as_of=snapshot.market_data_as_of,
         market_data_provider=snapshot.market_data_provider,
+        data_observation=snapshot.market_data_as_of.isoformat(),
         technical_bias=snapshot.technical_bias,
         feature_version=snapshot.feature_version,
         strategy_version=snapshot.strategy_version,
@@ -148,6 +175,7 @@ def _entry_dict_to_summary(entry: dict) -> HistoryEntrySummary:
         timeframe=entry["timeframe"],
         technical_bias=entry["technical_bias"],
         market_data_as_of=entry["market_data_as_of"],
+        data_observation=entry.get("data_observation"),
         saved_at=entry["saved_at"],
         artifact_status=entry["artifact_status"],
         risk_status=entry["risk_status"],
@@ -235,6 +263,7 @@ def save_artifact(
         "analysis_open_time": summary.analysis_open_time,
         "market_data_as_of": summary.market_data_as_of,
         "market_data_provider": summary.market_data_provider,
+        "data_observation": summary.data_observation,
         "technical_bias": summary.technical_bias,
         "feature_version": summary.feature_version,
         "strategy_version": summary.strategy_version,

@@ -2,8 +2,8 @@
 `history_note_revisions` (A5, D99).
 
 Mirrors `app/persistence/schema.py`'s own style: the **authoritative**
-schema is the Alembic migration
-(`alembic/versions/0003_a5_history_journal.py`); this module is the query
+schema is the Alembic migration chain through
+`alembic/versions/0004_d163b_cross_asset_history.py`; this module is the query
 layer used by `repository.py`. A migration test checks the two stay
 consistent.
 
@@ -44,9 +44,12 @@ metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 _TS = DateTime(timezone=True)
 
-_ARTIFACT_TYPE_SQL = "('ANALYSIS','EXPLANATION','CHART_REVIEW')"
-_TIMEFRAME_SQL = "('M15','H1','H4')"
-_SYMBOL_SQL = "('BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT')"
+_ARTIFACT_TYPE_SQL = "('ANALYSIS','EXPLANATION','CHART_REVIEW','CROSS_ASSET_ANALYSIS')"
+_TIMEFRAME_SQL = "('M1','M5','M15','M30','H1','H4','D1')"
+_SYMBOL_SQL = (
+    "('BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','EURUSD','GBPUSD','USDJPY',"
+    "'AUDUSD','XAUUSD','XAGUSD','WTIUSD','BRENTUSD','SPX','NDX','DJI','DAX40')"
+)
 _HEX64_SQL = "'^[0-9a-f]{64}$'"
 _HEX64_NULLABLE_SQL = f"image_digest IS NULL OR image_digest ~ {_HEX64_SQL}"
 
@@ -63,6 +66,7 @@ history_entries = Table(
     Column("analysis_open_time", _TS, nullable=False),
     Column("market_data_as_of", _TS, nullable=False),
     Column("market_data_provider", String, nullable=False),
+    Column("data_observation", String, nullable=True),
     Column("technical_bias", String, nullable=True),
     Column("feature_version", String, nullable=True),
     Column("strategy_version", String, nullable=True),
@@ -75,9 +79,7 @@ history_entries = Table(
     Column("payload_digest", String(64), nullable=False),
     Column("idempotency_key", Uuid, nullable=False),
     Column("saved_at", _TS, nullable=False, server_default=func.now()),
-    CheckConstraint(
-        "history_schema_version = 'history-entry-v0.1'", name="schema_version"
-    ),
+    CheckConstraint("history_schema_version = 'history-entry-v0.1'", name="schema_version"),
     CheckConstraint(f"artifact_type IN {_ARTIFACT_TYPE_SQL}", name="artifact_type"),
     CheckConstraint(f"timeframe IN {_TIMEFRAME_SQL}", name="timeframe"),
     CheckConstraint(f"symbol IN {_SYMBOL_SQL}", name="symbol"),

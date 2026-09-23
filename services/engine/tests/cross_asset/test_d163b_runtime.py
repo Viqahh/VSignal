@@ -1,0 +1,331 @@
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from app.api.cross_asset_analysis_service import (
+    CrossAssetAnalysisService,
+    resolve_runtime_capability,
+)
+from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
+from app.cross_asset.quotes import DailyOhlcBar, ReferenceSeriesPoint
+from app.cross_asset.runtime import (
+    MINIMUM_OBSERVATIONS,
+    CapabilityUnavailable,
+    DataShape,
+    IncompatibleAnalysisInput,
+    InsufficientCrossAssetHistory,
+    InvalidCrossAssetHistory,
+    analyze_cross_asset,
+)
+from app.history.models import HistoryArtifactType, validate_artifact
+from app.history.service import _summarize
+from app.signals.models import Direction
+
+NOW = datetime(2026, 9, 23, 12, tzinfo=UTC)
+
+
+def _candles(
+    instrument: str = "EURUSD", *, slope: Decimal = Decimal("0.001")
+) -> tuple[CrossAssetCandle, ...]:
+    asset_class = "METAL" if instrument == "XAUUSD" else "FOREX"
+    start = NOW - timedelta(minutes=15 * (MINIMUM_OBSERVATIONS + 1))
+    rows = []
+    for index in range(MINIMUM_OBSERVATIONS):
+        close = Decimal("1.1") + slope * index
+        rows.append(
+            CrossAssetCandle(
+                provider=CrossAssetProviderId.TWELVE_DATA,
+                instrument=instrument,
+                asset_class=asset_class,
+                timeframe="M15",
+                open_time=start + timedelta(minutes=15 * index),
+                open=close - slope / 2,
+                high=max(close, close - slope / 2) + Decimal("0.002"),
+                low=min(close, close - slope / 2) - Decimal("0.002"),
+                close=close,
+                volume=None,
+                is_closed=True,
+            )
+        )
+    return tuple(rows)
+
+
+def _daily_bars(
+    instrument: str = "SPX", *, slope: Decimal = Decimal("5")
+) -> tuple[DailyOhlcBar, ...]:
+    start = date(2026, 6, 1)
+    rows = []
+    for index in range(MINIMUM_OBSERVATIONS):
+        close = Decimal("5000") + slope * index
+        open_price = close - slope / 2
+        rows.append(
+            DailyOhlcBar(
+                provider="FMP",
+                instrument=instrument,
+                session_date=start + timedelta(days=index),
+                open=open_price,
+                high=max(close, open_price) + Decimal("2"),
+                low=min(close, open_price) - Decimal("2"),
+                close=close,
+                volume=None,
+            )
+        )
+    return tuple(rows)
+
+
+def _reference(
+    instrument: str = "WTIUSD", *, slope: Decimal = Decimal("0.1")
+) -> tuple[ReferenceSeriesPoint, ...]:
+    start = date(2026, 6, 1)
+    return tuple(
+        ReferenceSeriesPoint(
+            provider="ALPHA_VANTAGE",
+            instrument=instrument,
+            observed_on=start + timedelta(days=index),
+            value=Decimal("70") + slope * index,
+        )
+        for index in range(MINIMUM_OBSERVATIONS)
+    )
+
+
+def test_exact_runtime_capabilities_come_from_accepted_evidence() -> None:
+    for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
+        capability = resolve_runtime_capability(instrument=instrument, timeframe="M15")
+        assert capability.data_shape is DataShape.OHLC
+        assert capability.provider == "TWELVE_DATA"
+        assert capability.evidence.verified_in == "D163A1"
+
+    for instrument in ("SPX", "DJI"):
+        capability = resolve_runtime_capability(instrument=instrument, timeframe="D1")
+        assert capability.data_shape is DataShape.OHLC
+        assert capability.provider == "FMP"
+
+    for instrument in ("WTIUSD", "BRENTUSD"):
+        capability = resolve_runtime_capability(instrument=instrument, timeframe=None)
+        assert capability.data_shape is DataShape.DAILY_REFERENCE
+        assert capability.provider == "ALPHA_VANTAGE"
+
+
+@pytest.mark.parametrize(
+    "instrument,timeframe", [("XAGUSD", "M15"), ("NDX", "D1"), ("DAX40", "D1")]
+)
+def test_unverified_instruments_fail_closed(instrument: str, timeframe: str) -> None:
+    with pytest.raises(CapabilityUnavailable):
+        resolve_runtime_capability(instrument=instrument, timeframe=timeframe)
+
+
+def test_unverified_timeframe_fails_closed() -> None:
+    with pytest.raises(CapabilityUnavailable):
+        resolve_runtime_capability(instrument="EURUSD", timeframe="H1")
+
+
+def test_forex_and_gold_m15_use_real_ohlc_path_with_ordered_buy_levels() -> None:
+    for instrument in ("EURUSD", "XAUUSD"):
+        result = analyze_cross_asset(
+            instrument=instrument,
+            capability=resolve_runtime_capability(instrument=instrument, timeframe="M15"),
+            style="DAY_TRADE",
+            requested_strategy="TREND_FOLLOWING",
+            observations=_candles(instrument),
+            generated_at=NOW,
+        )
+        assert result.direction is Direction.BUY
+        assert result.stop_loss < result.entry < result.take_profit
+        assert result.confidence is None
+        assert 0 <= result.signal_strength <= 100
+
+
+@pytest.mark.parametrize("instrument", ["SPX", "DJI"])
+def test_index_d1_uses_date_keyed_ohlc_with_ordered_sell_levels(
+    instrument: str,
+) -> None:
+    result = analyze_cross_asset(
+        instrument=instrument,
+        capability=resolve_runtime_capability(instrument=instrument, timeframe="D1"),
+        style="SWING",
+        requested_strategy="TREND_FOLLOWING",
+        observations=_daily_bars(instrument=instrument, slope=Decimal("-5")),
+        generated_at=NOW,
+    )
+    assert result.direction is Direction.SELL
+    assert result.take_profit < result.entry < result.stop_loss
+    assert result.latest_observation == "2026-07-30"
+
+
+@pytest.mark.parametrize("instrument", ["WTIUSD", "BRENTUSD"])
+def test_oil_reference_path_never_uses_ohlc_only_indicators(instrument: str) -> None:
+    result = analyze_cross_asset(
+        instrument=instrument,
+        capability=resolve_runtime_capability(instrument=instrument, timeframe=None),
+        style="SWING",
+        requested_strategy="AUTO",
+        observations=_reference(instrument),
+        generated_at=NOW,
+    )
+    assert result.data_shape is DataShape.DAILY_REFERENCE
+    names = {item.indicator for item in result.indicators}
+    assert "ATR14" not in names
+    assert "RANGE_BREAKOUT20" not in names
+    assert "no candle indicators" in result.explanation.points[0]
+
+
+def test_reference_path_rejects_candles_and_breakout_strategy() -> None:
+    capability = resolve_runtime_capability(instrument="WTIUSD", timeframe=None)
+    with pytest.raises(IncompatibleAnalysisInput):
+        analyze_cross_asset(
+            instrument="WTIUSD",
+            capability=capability,
+            style="SWING",
+            requested_strategy="BREAKOUT",
+            observations=_reference(),
+            generated_at=NOW,
+        )
+    with pytest.raises(InvalidCrossAssetHistory):
+        analyze_cross_asset(
+            instrument="WTIUSD",
+            capability=capability,
+            style="SWING",
+            requested_strategy="TREND_FOLLOWING",
+            observations=_candles(),
+            generated_at=NOW,
+        )
+
+
+def test_news_and_incompatible_style_fail_before_provider_call() -> None:
+    calls = 0
+
+    class Gateway:
+        def fetch(self, *_args, **_kwargs):
+            nonlocal calls
+            calls += 1
+            return _candles()
+
+    service = CrossAssetAnalysisService(Gateway(), clock=lambda: NOW)
+    with pytest.raises(IncompatibleAnalysisInput):
+        service.analyze(
+            instrument="EURUSD",
+            timeframe="M15",
+            style="POSITION",
+            strategy="TREND_FOLLOWING",
+        )
+    with pytest.raises(IncompatibleAnalysisInput):
+        service.analyze(
+            instrument="EURUSD",
+            timeframe="M15",
+            style="DAY_TRADE",
+            strategy="NEWS",
+        )
+    assert calls == 0
+
+
+def test_insufficient_history_and_unfinished_bar_fail_closed() -> None:
+    capability = resolve_runtime_capability(instrument="EURUSD", timeframe="M15")
+    with pytest.raises(InsufficientCrossAssetHistory):
+        analyze_cross_asset(
+            instrument="EURUSD",
+            capability=capability,
+            style="DAY_TRADE",
+            requested_strategy="TREND_FOLLOWING",
+            observations=_candles()[:-1],
+            generated_at=NOW,
+        )
+    future = list(_candles())
+    future[-1] = future[-1].model_copy(update={"open_time": NOW})
+    with pytest.raises(InvalidCrossAssetHistory, match="unfinished"):
+        analyze_cross_asset(
+            instrument="EURUSD",
+            capability=capability,
+            style="DAY_TRADE",
+            requested_strategy="TREND_FOLLOWING",
+            observations=future,
+            generated_at=NOW,
+        )
+
+
+def test_observation_identity_must_match_requested_capability() -> None:
+    with pytest.raises(InvalidCrossAssetHistory, match="identity"):
+        analyze_cross_asset(
+            instrument="EURUSD",
+            capability=resolve_runtime_capability(instrument="EURUSD", timeframe="M15"),
+            style="DAY_TRADE",
+            requested_strategy="TREND_FOLLOWING",
+            observations=_candles("GBPUSD"),
+            generated_at=NOW,
+        )
+
+    with pytest.raises(InvalidCrossAssetHistory, match="identity"):
+        analyze_cross_asset(
+            instrument="WTIUSD",
+            capability=resolve_runtime_capability(instrument="WTIUSD", timeframe=None),
+            style="SWING",
+            requested_strategy="TREND_FOLLOWING",
+            observations=_reference("BRENTUSD"),
+            generated_at=NOW,
+        )
+
+
+def test_no_trade_has_no_actionable_levels() -> None:
+    result = analyze_cross_asset(
+        instrument="EURUSD",
+        capability=resolve_runtime_capability(instrument="EURUSD", timeframe="M15"),
+        style="DAY_TRADE",
+        requested_strategy="SYSTEMATIC_QUANT",
+        observations=_candles(slope=Decimal(0)),
+        generated_at=NOW,
+    )
+    assert result.direction is Direction.NO_TRADE
+    assert result.entry is result.stop_loss is result.take_profit is None
+
+
+def test_explanation_failure_never_changes_deterministic_decision() -> None:
+    class Gateway:
+        def fetch(self, *_args, **_kwargs):
+            return _candles()
+
+    class Exploder:
+        def explain(self, _analysis):
+            raise RuntimeError("provider failed")
+
+    baseline = CrossAssetAnalysisService(Gateway(), clock=lambda: NOW).analyze(
+        instrument="EURUSD",
+        timeframe="M15",
+        style="DAY_TRADE",
+        strategy="TREND_FOLLOWING",
+    )
+    degraded = CrossAssetAnalysisService(
+        Gateway(), clock=lambda: NOW, explainer=Exploder()
+    ).analyze(
+        instrument="EURUSD",
+        timeframe="M15",
+        style="DAY_TRADE",
+        strategy="TREND_FOLLOWING",
+    )
+    assert degraded.direction == baseline.direction
+    assert degraded.signal_strength == baseline.signal_strength
+    assert degraded.entry == baseline.entry
+    assert degraded.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+def test_cross_asset_history_summary_preserves_exact_runtime_signal() -> None:
+    result = analyze_cross_asset(
+        instrument="EURUSD",
+        capability=resolve_runtime_capability(instrument="EURUSD", timeframe="M15"),
+        style="DAY_TRADE",
+        requested_strategy="AUTO",
+        observations=_candles(),
+        generated_at=NOW,
+    )
+    parsed = validate_artifact(
+        HistoryArtifactType.CROSS_ASSET_ANALYSIS,
+        result.model_dump(mode="json"),
+    )
+    summary = _summarize(HistoryArtifactType.CROSS_ASSET_ANALYSIS, parsed)
+    assert summary.symbol == result.instrument
+    assert summary.timeframe == result.timeframe
+    assert summary.technical_bias == result.direction.value
+    assert summary.strategy_version == result.strategy_used.value
+    assert summary.risk_version == result.risk_version
+    assert summary.data_observation == result.latest_observation

@@ -8,6 +8,7 @@ import { TechnicalAnalysisCard } from "../../../components/analysis/TechnicalAna
 import { RiskScenarioCard } from "../../../components/analysis/RiskScenarioCard";
 import { ExplanationResultView } from "../../../components/analysis/ExplanationPanel";
 import { ChartReviewResultView } from "../../../components/chart-review/ChartReviewResultView";
+import { CrossAssetResultView } from "../../../components/signal-ai/CrossAssetResultView";
 import { JournalNote } from "../../../components/history/JournalNote";
 import { PageHeader } from "../../../components/ui/PageHeader";
 import { LoadingCard, StateCard } from "../../../components/ui/StateCard";
@@ -16,6 +17,7 @@ import type { HistoryEntryDetail } from "../../../lib/contracts/history";
 import type { DecisionSupportAnalysis } from "../../../lib/contracts/analysis";
 import type { ExplanationHttpResponse } from "../../../lib/contracts/explanation";
 import type { ChartReviewResult } from "../../../lib/contracts/chartReview";
+import type { CrossAssetAnalysis } from "../../../lib/contracts/crossAssetAnalysis";
 
 type Status = "loading" | "success" | "error";
 
@@ -140,6 +142,13 @@ function HistoryDetailContent({ id }: { id: string }) {
               result={entry.artifact as ChartReviewResult}
               historical
             />
+          )}
+
+          {entry.artifact_type === "CROSS_ASSET_ANALYSIS" && (
+            <>
+              <span className="vs-history-detail-label">Snapshot Tersimpan</span>
+              <CrossAssetResultView analysis={entry.artifact as CrossAssetAnalysis} />
+            </>
           )}
 
           <JournalNote entryId={entry.id} initialNote={entry.latest_note} />

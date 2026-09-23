@@ -264,6 +264,14 @@ function crossAssetEntry(
   asset_class: "FOREX" | "METAL" | "ENERGY" | "INDEX",
   data_status: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
   provider: string | null,
+  verified_capabilities: Array<{
+    provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP";
+    instrument: string;
+    data_kind: "INTRADAY_CANDLES" | "D1_CANDLES" | "DAILY_REFERENCE";
+    timeframe: string | null;
+    scope: "CONTROLLED_PREFLIGHT";
+    verified_in: string;
+  }> = [],
 ) {
   return {
     instrument,
@@ -277,7 +285,66 @@ function crossAssetEntry(
     data_status,
     provider,
     provider_note: null,
+    verified_capabilities,
     market_available: true,
+  };
+}
+
+function capability(
+  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP",
+  instrument: string,
+  data_kind: "INTRADAY_CANDLES" | "D1_CANDLES" | "DAILY_REFERENCE",
+  timeframe: string | null,
+  verified_in: string,
+) {
+  return {
+    provider,
+    instrument,
+    data_kind,
+    timeframe,
+    scope: "CONTROLLED_PREFLIGHT" as const,
+    verified_in,
+  };
+}
+
+function crossAssetAnalysisResult() {
+  return {
+    contract_version: "cross-asset-analysis-v0.1",
+    feature_version: "cross-asset-features-v0.1",
+    risk_version: "cross-asset-risk-v0.1",
+    instrument: "EURUSD",
+    asset_class: "FOREX",
+    timeframe: "M15",
+    data_shape: "OHLC",
+    direction: "BUY",
+    signal_strength: 83,
+    confidence: null,
+    strategy_requested: "AUTO",
+    strategy_used: "TREND_FOLLOWING",
+    style: "DAY_TRADE",
+    market_state: "TRENDING_UP",
+    indicators: [{
+      indicator: "MA20_RELATION",
+      value: "0.012",
+      bias: "BULLISH",
+      score: 2,
+      description: "Price versus 20-observation mean",
+    }],
+    entry: "1.125",
+    stop_loss: "1.12",
+    take_profit: "1.134",
+    generated_at: "2026-09-23T12:00:00Z",
+    latest_observation: "2026-09-23T11:30:00Z",
+    provider: "TWELVE_DATA",
+    data_semantics: "Real closed OHLC bars; volume is not used.",
+    capability_provenance: capability(
+      "TWELVE_DATA", "EURUSD", "INTRADAY_CANDLES", "M15", "D163A1",
+    ),
+    explanation: {
+      status: "DETERMINISTIC_FALLBACK",
+      summary: "BUY was produced by deterministic trend rules.",
+      points: ["closed OHLC bars", "Price versus 20-observation mean"],
+    },
   };
 }
 
@@ -285,17 +352,17 @@ const CROSS_ASSET_CATALOG = {
   count: 12,
   supported_timeframes: CROSS_ASSET_TIMEFRAMES,
   instruments: [
-    crossAssetEntry("EURUSD", "EUR/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
-    crossAssetEntry("GBPUSD", "GBP/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
-    crossAssetEntry("USDJPY", "USD/JPY", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
-    crossAssetEntry("AUDUSD", "AUD/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
-    crossAssetEntry("XAUUSD", "Gold (XAU/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    crossAssetEntry("EURUSD", "EUR/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("TWELVE_DATA", "EURUSD", "INTRADAY_CANDLES", "M15", "D163A1")]),
+    crossAssetEntry("GBPUSD", "GBP/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("TWELVE_DATA", "GBPUSD", "INTRADAY_CANDLES", "M15", "D163A1")]),
+    crossAssetEntry("USDJPY", "USD/JPY", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("TWELVE_DATA", "USDJPY", "INTRADAY_CANDLES", "M15", "D163A1")]),
+    crossAssetEntry("AUDUSD", "AUD/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("TWELVE_DATA", "AUDUSD", "INTRADAY_CANDLES", "M15", "D163A1")]),
+    crossAssetEntry("XAUUSD", "Gold (XAU/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("TWELVE_DATA", "XAUUSD", "INTRADAY_CANDLES", "M15", "D163A1")]),
     crossAssetEntry("XAGUSD", "Silver (XAG/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
-    crossAssetEntry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
-    crossAssetEntry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
-    crossAssetEntry("SPX", "S&P 500", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    crossAssetEntry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null, [capability("ALPHA_VANTAGE", "WTIUSD", "DAILY_REFERENCE", null, "D162")]),
+    crossAssetEntry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null, [capability("ALPHA_VANTAGE", "BRENTUSD", "DAILY_REFERENCE", null, "D162")]),
+    crossAssetEntry("SPX", "S&P 500", "INDEX", "PROVIDER_CONFIGURED", "FMP", [capability("FMP", "SPX", "D1_CANDLES", "D1", "D163A")]),
     crossAssetEntry("NDX", "Nasdaq 100", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
-    crossAssetEntry("DJI", "Dow Jones Industrial Average", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    crossAssetEntry("DJI", "Dow Jones Industrial Average", "INDEX", "PROVIDER_CONFIGURED", "FMP", [capability("FMP", "DJI", "D1_CANDLES", "D1", "D163A")]),
     crossAssetEntry("DAX40", "DAX 40", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
   ],
 };
@@ -588,7 +655,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     expect(requestedUrls[0]).toContain("/api/v3/analysis/ETHUSDT");
   });
 
-  test("Scenario 10: a cross-asset selection never calls /api/v3/analysis", async ({
+  test("Scenario 10: supported cross-asset analysis uses only its dedicated boundary", async ({
     page,
   }) => {
     await stubCrossAssetCatalog(page);
@@ -597,18 +664,30 @@ test.describe("A9C supervisor Signal AI demo", () => {
       requestedUrls.push(route.request().url());
       await route.fulfill({ json: trendFollowingResult() });
     });
+    const crossRequests: string[] = [];
+    await page.route("**/api/cross-assets/analysis", async (route) => {
+      crossRequests.push(route.request().url());
+      await route.fulfill({ json: crossAssetAnalysisResult() });
+    });
 
     await page.goto("/signal-ai");
     await expect.poll(() => groupOptions(page, "Logam")).toHaveLength(2);
 
-    for (const instrument of ["EURUSD", "XAUUSD", "WTIUSD", "SPX", "DAX40"]) {
-      await page.getByLabel("Pasar", { exact: true }).selectOption(`CROSS_ASSET:${instrument}`);
-      await page.getByRole("button", { name: "Analisis Signal" }).click();
-      await expect(page.getByTestId("cross-asset-notice")).toBeVisible();
-      await expect(page.getByTestId("signal-direction")).toHaveCount(0);
-    }
+    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:EURUSD");
+    await expect(page.getByLabel("Timeframe")).toHaveValue("M15");
+    await expect(page.getByLabel("Timeframe")).toBeDisabled();
+    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await expect(page.getByTestId("cross-asset-analysis-result")).toBeVisible();
+    await expect(page.getByTestId("cross-signal-direction")).toHaveText("BUY");
+
+    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:DAX40");
+    await expect(page.getByRole("button", { name: "Analisis Signal" })).toBeDisabled();
+    await expect(page.getByTestId("cross-asset-notice")).toContainText(
+      "Belum ada kapabilitas terverifikasi",
+    );
 
     expect(requestedUrls).toEqual([]);
+    expect(crossRequests).toHaveLength(1);
   });
 
   test("Scenario 11: cross-asset calibration and status copy renders", async ({
@@ -618,15 +697,11 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await page.goto("/signal-ai");
     await expect.poll(() => groupOptions(page, "Forex")).toHaveLength(4);
 
-    // A configured provider: still not a connectivity claim (D157).
+    // A configured, verified runtime capability remains distinct from a
+    // connectivity claim (D157).
     await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:XAUUSD");
     const notice = page.getByTestId("cross-asset-notice");
-    await expect(notice).toContainText(
-      "Analisis sinyal lintas aset sedang dikalibrasi.",
-    );
-    await expect(notice).toContainText(
-      "Data pasar tersedia terpisah dari validasi performa.",
-    );
+    await expect(notice).not.toContainText("analisis tidak tersedia");
     await expect(page.getByTestId("cross-asset-data-status")).toHaveText(
       "Penyedia data sudah dikonfigurasi",
     );

@@ -74,6 +74,7 @@ from app.api.analysis import router as analysis_router
 from app.api.analysis_v2 import router as analysis_v2_router
 from app.api.analysis_v3 import router as analysis_v3_router
 from app.api.chart_review import router as chart_review_router
+from app.api.cross_asset_analysis import router as cross_asset_analysis_router
 from app.api.cross_assets import router as cross_assets_router
 from app.api.explanations import router as explanations_router
 from app.api.history import router as history_router
@@ -90,9 +91,10 @@ app.include_router(explanations_router)
 app.include_router(chart_review_router)
 app.include_router(history_router)
 app.include_router(scanner_router)
-# D156: cross-asset catalog + candles. A sibling surface only -- it adds no
-# cross-asset signal endpoint, and changes none of the routers above.
+# D156 market-data surface plus D163B's dedicated analysis sibling. Neither
+# routes a cross-asset instrument through the accepted crypto analysis APIs.
 app.include_router(cross_assets_router)
+app.include_router(cross_asset_analysis_router)
 
 
 @app.get("/health")

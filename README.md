@@ -60,6 +60,8 @@ untouched, and **A10 remains `ACTIVE / NOT COMPLETE`**. **D157** closed the D156
 
 **D163A.1 Twelve Data Free-Window Confirmation = `IMPLEMENTED / CI_PENDING`.** One fresh-minute run made six Twelve Data requests only: EURUSD, GBPUSD, USDJPY, AUDUSD and XAUUSD verified genuine M15 OHLC; XAGUSD was blocked and not retried. OHLC readiness is now those five instruments at M15 plus SPX/DJI at D1. No signal implementation or D163B work started.
 
+**D163B Cross-Asset Supervisor Runtime = `IMPLEMENTED / REVIEW_PENDING`.** The dedicated `POST /api/v1/cross-assets/analysis` runtime supports M15 OHLC for EURUSD/GBPUSD/USDJPY/AUDUSD/XAUUSD, D1 OHLC for SPX/DJI, and daily reference-series analysis for WTIUSD/BRENTUSD. It uses deterministic data-shape-compatible strategies and asset-class-aware risk, never crypto v3 calibration; the web enforces compatible controls, validates the BFF response, renders source/recency semantics, and can save the signed artifact to Signal History. XAGUSD/NDX/DAX40 remain visible and unavailable. No historical-performance claim or A10/replay change is included.
+
 - `docs/CROSS_ASSET_ZERO_COST_DATA.md`
 - `docs/CROSS_ASSET_SUPERVISOR_MVP.md`
 - `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`

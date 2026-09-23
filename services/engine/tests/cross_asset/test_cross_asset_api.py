@@ -114,9 +114,7 @@ def test_d157_d1_fetch_fails_closed_over_http(client: TestClient):
     assert "D1" in catalog_entry["supported_timeframes"]
 
 
-def test_d156_11g_no_cross_asset_signal_endpoint_exists():
-    """D156 adds catalog + candles only. Any BUY/SELL, direction, TP, SL,
-    risk or scanner route on this prefix would be unvalidated calibration."""
+def test_d163b_dedicated_cross_asset_analysis_endpoint_is_a_sibling():
     cross_asset_paths = [
         path
         for path in app.openapi()["paths"]
@@ -124,12 +122,11 @@ def test_d156_11g_no_cross_asset_signal_endpoint_exists():
     ]
     assert sorted(cross_asset_paths) == [
         "/api/v1/cross-assets",
+        "/api/v1/cross-assets/analysis",
         "/api/v1/cross-assets/{instrument}",
         "/api/v1/cross-assets/{instrument}/candles",
     ]
-    for path in cross_asset_paths:
-        for forbidden in ("signal", "analysis", "scanner", "risk", "performance"):
-            assert forbidden not in path
+    assert "/api/v3/analysis/{symbol}" in app.openapi()["paths"]
 
 
 # -- 12. the accepted v1/v2/v3 crypto routes regress unchanged --------------

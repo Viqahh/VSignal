@@ -1,13 +1,12 @@
-"""Cross-asset supervisor MVP (D156).
+"""Cross-asset supervisor market-data and runtime domain (D156-D163B).
 
 A sibling boundary to the accepted crypto stack: FOREX, METAL, ENERGY and
 INDEX instruments with canonical VSignal identities, a provider-neutral
 market-data protocol and a server-owned catalog.
 
-It deliberately does **not** produce signals. No cross-asset strategy,
-threshold, risk level or TP/SL semantics exists, and none of the accepted
-crypto calibration is reused on these instruments -- that calibration was
-validated on crypto data only.
+D163B adds a dedicated deterministic runtime for capabilities backed by
+verified provider evidence. It remains separate from crypto v1/v2/v3 and
+does not reuse crypto-calibrated strategy thresholds or risk policies.
 """
 
 from .capability import (

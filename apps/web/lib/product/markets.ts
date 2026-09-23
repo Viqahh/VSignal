@@ -2,6 +2,14 @@ import type { CapabilityEvidence, CrossAssetCatalogEntry } from "../contracts/cr
 import { CROSS_ASSET_CAPABILITY_LABEL } from "./crossAssetCopy";
 import { SUPPORTED_SYMBOLS, type Symbol } from "./constants";
 import { SYMBOL_DISPLAY_LABEL } from "./v3Constants";
+import {
+  STRATEGY_FAMILIES,
+  TRADING_STYLES,
+  V3_TIMEFRAMES,
+  type StrategyFamily,
+  type TradingStyle,
+  type V3Timeframe,
+} from "./v3Constants";
 
 /**
  * The supervisor market universe as one selectable list (D156).
@@ -11,8 +19,8 @@ import { SYMBOL_DISPLAY_LABEL } from "./v3Constants";
  * - `CRYPTO` -- the four accepted symbols. These, and only these, may be
  *   sent to the accepted v3 analysis boundary.
  * - `CROSS_ASSET` -- FOREX / METAL / ENERGY / INDEX instruments from the
- *   server catalog. Their strategy and risk calibration has not been
- *   validated, so they are deliberately *not* analyzable yet.
+ *   server catalog. Only exact verified capabilities are analyzable through
+ *   the dedicated cross-asset boundary; unsupported instruments stay visible.
  *
  * The selection is a tagged union rather than a bare string so a
  * cross-asset instrument cannot be passed to a crypto-typed function by
@@ -47,12 +55,14 @@ export interface MarketOption {
   label: string;
   group: MarketGroupId;
   selection: MarketSelection;
-  /** Only crypto is analyzable in D156. */
+  /** Whether an accepted runtime capability exists for this option. */
   analyzable: boolean;
   dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE";
   /** Verified free-provider capability evidence (D160); empty when none. */
   capabilities: readonly CapabilityEvidence[];
 }
+
+export type SupervisorTimeframe = V3Timeframe | "DAILY_REFERENCE";
 
 /**
  * The single capability sentence for an instrument.
@@ -102,17 +112,61 @@ export const CRYPTO_MARKET_OPTIONS: readonly MarketOption[] = SUPPORTED_SYMBOLS.
 );
 
 export function crossAssetOption(entry: CrossAssetCatalogEntry): MarketOption {
+  const analyzable = entry.verified_capabilities.some(
+    (evidence) =>
+      (evidence.data_kind === "INTRADAY_CANDLES" && evidence.timeframe === "M15") ||
+      (evidence.data_kind === "D1_CANDLES" && evidence.timeframe === "D1") ||
+      evidence.data_kind === "DAILY_REFERENCE",
+  );
   return {
     value: `${CROSS_ASSET_OPTION_PREFIX}${entry.instrument}`,
     label: entry.display_name,
     group: entry.asset_class,
     selection: { kind: "CROSS_ASSET", instrument: entry.instrument },
-    // Never analyzable in D156, regardless of data status: market data
-    // availability and signal calibration are separate questions.
-    analyzable: false,
+    analyzable,
     dataStatus: entry.data_status,
     capabilities: entry.verified_capabilities,
   };
+}
+
+export function compatibleTimeframes(option: MarketOption): readonly SupervisorTimeframe[] {
+  if (option.selection.kind === "CRYPTO") return V3_TIMEFRAMES;
+  const values: SupervisorTimeframe[] = [];
+  for (const evidence of option.capabilities) {
+    if (evidence.data_kind === "INTRADAY_CANDLES" && evidence.timeframe === "M15") {
+      values.push("M15");
+    } else if (evidence.data_kind === "D1_CANDLES" && evidence.timeframe === "D1") {
+      values.push("D1");
+    } else if (evidence.data_kind === "DAILY_REFERENCE") {
+      values.push("DAILY_REFERENCE");
+    }
+  }
+  return [...new Set(values)];
+}
+
+export function compatibleStyles(
+  option: MarketOption,
+  timeframe: SupervisorTimeframe,
+): readonly TradingStyle[] {
+  if (option.selection.kind === "CRYPTO") return TRADING_STYLES;
+  return timeframe === "M15" ? ["SCALPING", "DAY_TRADE"] : ["SWING", "POSITION"];
+}
+
+export function compatibleStrategies(
+  option: MarketOption,
+  timeframe: SupervisorTimeframe,
+): readonly StrategyFamily[] {
+  if (option.selection.kind === "CRYPTO") return STRATEGY_FAMILIES;
+  if (timeframe === "DAILY_REFERENCE") {
+    return ["AUTO", "TREND_FOLLOWING", "MEAN_REVERSION", "SYSTEMATIC_QUANT"];
+  }
+  return [
+    "AUTO",
+    "TREND_FOLLOWING",
+    "MEAN_REVERSION",
+    "BREAKOUT",
+    "SYSTEMATIC_QUANT",
+  ];
 }
 
 export function buildMarketOptions(

@@ -29,6 +29,7 @@ function summary(
     timeframe: "H1",
     technical_bias: "BUY",
     market_data_as_of: "2026-09-20T07:00:05Z",
+    data_observation: null,
     saved_at: "2026-09-20T07:05:00Z",
     artifact_status: null,
     risk_status: "UNAVAILABLE_NO_REFERENCE_ENTRY",

@@ -22,6 +22,7 @@ const ARTIFACT_TYPE_LABEL: Record<HistoryArtifactType, string> = {
   ANALYSIS: "Analisis",
   EXPLANATION: "Analisis + AI",
   CHART_REVIEW: "Review Chart",
+  CROSS_ASSET_ANALYSIS: "Signal Lintas Aset",
 };
 
 const ARTIFACT_TYPE_OPTIONS = [
@@ -29,6 +30,10 @@ const ARTIFACT_TYPE_OPTIONS = [
   { value: "ANALYSIS", label: ARTIFACT_TYPE_LABEL.ANALYSIS },
   { value: "EXPLANATION", label: ARTIFACT_TYPE_LABEL.EXPLANATION },
   { value: "CHART_REVIEW", label: ARTIFACT_TYPE_LABEL.CHART_REVIEW },
+  {
+    value: "CROSS_ASSET_ANALYSIS",
+    label: ARTIFACT_TYPE_LABEL.CROSS_ASSET_ANALYSIS,
+  },
 ];
 
 export default function HistoryPage() {
@@ -137,7 +142,8 @@ export default function HistoryPage() {
                     {item.technical_bias ? ` · ${item.technical_bias}` : ""}
                   </span>
                   <span className="vs-history-card__meta">
-                    Data pasar: {formatUtcTimestamp(item.market_data_as_of)}
+                    Data pasar:{" "}
+                    {item.data_observation ?? formatUtcTimestamp(item.market_data_as_of)}
                   </span>
                 </div>
               </Link>

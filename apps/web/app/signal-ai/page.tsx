@@ -2,9 +2,11 @@
 
 import { useEffect, useRef } from "react";
 import { CrossAssetNotice } from "../../components/signal-ai/CrossAssetNotice";
+import { CrossAssetResultView } from "../../components/signal-ai/CrossAssetResultView";
 import { SignalAiControlPanel } from "../../components/signal-ai/SignalAiControlPanel";
 import { SignalAiResultView } from "../../components/signal-ai/SignalAiResultView";
 import { useSignalAiWorkflow } from "../../components/signal-ai/useSignalAiWorkflow";
+import { SaveToHistoryButton } from "../../components/history/SaveToHistoryButton";
 import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { LoadingCard, StateCard } from "../../components/ui/StateCard";
@@ -38,14 +40,20 @@ export default function SignalAiPage() {
     selectedOption,
     isCrypto,
     timeframe,
+    timeframeOptions,
     tradingStyle,
+    styleOptions,
     strategyFamily,
+    strategyOptions,
     setMarket,
     setTimeframe,
     setTradingStyle,
     setStrategyFamily,
     analysis,
     runAnalysis,
+    saveState,
+    canSave,
+    saveToHistory,
   } = useSignalAiWorkflow();
 
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -71,8 +79,11 @@ export default function SignalAiPage() {
         market={market}
         marketOptions={marketOptions}
         timeframe={timeframe}
+        timeframeOptions={timeframeOptions}
         tradingStyle={tradingStyle}
+        styleOptions={styleOptions}
         strategyFamily={strategyFamily}
+        strategyOptions={strategyOptions}
         onMarketChange={setMarket}
         onTimeframeChange={setTimeframe}
         onTradingStyleChange={setTradingStyle}
@@ -81,6 +92,7 @@ export default function SignalAiPage() {
           void runAnalysis();
         }}
         loading={analysis.status === "loading"}
+        analyzable={selectedOption.analyzable}
       />
 
       <p className="vs-meta" data-testid="cross-asset-scope-note">
@@ -89,7 +101,7 @@ export default function SignalAiPage() {
 
       {!isCrypto && <CrossAssetNotice option={selectedOption} />}
 
-      {isCrypto && analysis.status === "idle" && (
+      {selectedOption.analyzable && analysis.status === "idle" && (
         <StateCard
           title="Belum ada analisis"
           body={
@@ -98,11 +110,11 @@ export default function SignalAiPage() {
         />
       )}
 
-      {isCrypto && analysis.status === "loading" && (
+      {selectedOption.analyzable && analysis.status === "loading" && (
         <LoadingCard testId="signal-ai-loading" />
       )}
 
-      {isCrypto && analysis.status === "error" && (
+      {selectedOption.analyzable && analysis.status === "error" && (
         <StateCard
           tone="danger"
           title="Analisis gagal dimuat"
@@ -121,12 +133,25 @@ export default function SignalAiPage() {
         />
       )}
 
-      {isCrypto && analysis.status === "success" && analysis.data && (
+      {selectedOption.analyzable && analysis.status === "success" && analysis.data && (
         <div>
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
             Hasil analisis signal dimuat
           </h2>
-          <SignalAiResultView analysis={analysis.data} />
+          {analysis.data.kind === "CRYPTO" ? (
+            <SignalAiResultView analysis={analysis.data.analysis} />
+          ) : (
+            <>
+              <CrossAssetResultView analysis={analysis.data.analysis} />
+              <SaveToHistoryButton
+                saveState={saveState}
+                canSave={canSave}
+                onSave={() => {
+                  void saveToHistory();
+                }}
+              />
+            </>
+          )}
         </div>
       )}
     </div>

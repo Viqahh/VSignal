@@ -11,6 +11,10 @@ import {
   type CrossAssetCatalog,
 } from "../contracts/crossAssets";
 import {
+  crossAssetAnalysisSchema,
+  type CrossAssetAnalysis,
+} from "../contracts/crossAssetAnalysis";
+import {
   historyEntryDetailSchema,
   historyListResponseSchema,
   historyNoteRevisionSchema,
@@ -131,6 +135,32 @@ export async function fetchCrossAssetCatalog(
   const parsed = crossAssetCatalogSchema.safeParse(json);
   if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
   return parsed.data;
+}
+
+export async function fetchCrossAssetAnalysis(
+  params: {
+    instrument: string;
+    timeframe: "M15" | "D1" | null;
+    style: TradingStyle;
+    strategy: StrategyFamily;
+  },
+  signal: AbortSignal,
+): Promise<{ data: CrossAssetAnalysis; captureToken: CaptureToken }> {
+  const response = await fetch("/api/cross-assets/analysis", {
+    method: "POST",
+    signal,
+    cache: "no-store",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) throw await parseErrorBody(response);
+  const captureToken = readCaptureToken(response);
+  const json = await response.json();
+  const parsed = crossAssetAnalysisSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
+  }
+  return { data: parsed.data, captureToken };
 }
 
 export async function fetchExplanation(

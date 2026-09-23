@@ -3,19 +3,18 @@
 import { Select } from "../ui/Select";
 import { MarketSelect } from "../ui/MarketSelect";
 import { Button } from "../ui/Button";
-import type { MarketOption } from "../../lib/product/markets";
+import type {
+  MarketOption,
+  SupervisorTimeframe,
+} from "../../lib/product/markets";
 import {
   isStrategyFamily,
   isTradingStyle,
   isV3Timeframe,
-  STRATEGY_FAMILIES,
   STRATEGY_FAMILY_LABEL,
-  TRADING_STYLES,
   TRADING_STYLE_LABEL,
-  V3_TIMEFRAMES,
   type StrategyFamily,
   type TradingStyle,
-  type V3Timeframe,
 } from "../../lib/product/v3Constants";
 
 /**
@@ -31,26 +30,34 @@ export function SignalAiControlPanel({
   market,
   marketOptions,
   timeframe,
+  timeframeOptions,
   tradingStyle,
+  styleOptions,
   strategyFamily,
+  strategyOptions,
   onMarketChange,
   onTimeframeChange,
   onTradingStyleChange,
   onStrategyFamilyChange,
   onAnalyze,
   loading,
+  analyzable,
 }: {
   market: string;
   marketOptions: readonly MarketOption[];
-  timeframe: V3Timeframe;
+  timeframe: SupervisorTimeframe;
+  timeframeOptions: readonly SupervisorTimeframe[];
   tradingStyle: TradingStyle;
+  styleOptions: readonly TradingStyle[];
   strategyFamily: StrategyFamily;
+  strategyOptions: readonly StrategyFamily[];
   onMarketChange: (value: string) => void;
-  onTimeframeChange: (value: V3Timeframe) => void;
+  onTimeframeChange: (value: SupervisorTimeframe) => void;
   onTradingStyleChange: (value: TradingStyle) => void;
   onStrategyFamilyChange: (value: StrategyFamily) => void;
   onAnalyze: () => void;
   loading: boolean;
+  analyzable: boolean;
 }) {
   return (
     <section className="vs-card">
@@ -68,9 +75,15 @@ export function SignalAiControlPanel({
           value={timeframe}
           onChange={(event) => {
             const value = event.target.value;
-            if (isV3Timeframe(value)) onTimeframeChange(value);
+            if (value === "DAILY_REFERENCE" || isV3Timeframe(value)) {
+              onTimeframeChange(value);
+            }
           }}
-          options={V3_TIMEFRAMES.map((value) => ({ value, label: value }))}
+          options={timeframeOptions.map((value) => ({
+            value,
+            label: value === "DAILY_REFERENCE" ? "Referensi harian" : value,
+          }))}
+          disabled={timeframeOptions.length <= 1}
         />
         <Select
           id="v3-trading-style-select"
@@ -80,7 +93,7 @@ export function SignalAiControlPanel({
             const value = event.target.value;
             if (isTradingStyle(value)) onTradingStyleChange(value);
           }}
-          options={TRADING_STYLES.map((value) => ({
+          options={styleOptions.map((value) => ({
             value,
             label: TRADING_STYLE_LABEL[value],
           }))}
@@ -93,12 +106,17 @@ export function SignalAiControlPanel({
             const value = event.target.value;
             if (isStrategyFamily(value)) onStrategyFamilyChange(value);
           }}
-          options={STRATEGY_FAMILIES.map((value) => ({
+          options={strategyOptions.map((value) => ({
             value,
             label: STRATEGY_FAMILY_LABEL[value],
           }))}
         />
-        <Button type="button" onClick={onAnalyze} disabled={loading} aria-busy={loading}>
+        <Button
+          type="button"
+          onClick={onAnalyze}
+          disabled={loading || !analyzable}
+          aria-busy={loading}
+        >
           {loading ? "Menganalisis..." : "Analisis Signal"}
         </Button>
       </div>

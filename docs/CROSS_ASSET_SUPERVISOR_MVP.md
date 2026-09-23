@@ -11,6 +11,9 @@ identity, the provider-neutral data boundary, the catalog API and the
 supervisor-visible UI. **D157** closed the D156 external review
 (P0 = 0 · P1 = 7 · P2 = 2, all nine; see §9). **D158** is the acceptance.
 
+The statements in §§1-9 record that accepted foundation checkpoint. The
+current D163B runtime status is additive and recorded in §10.
+
 **What acceptance covers: the market-universe foundation only.**
 
 - The **canonical 12-instrument universe is accepted unchanged** — four
@@ -21,7 +24,7 @@ supervisor-visible UI. **D157** closed the D156 external review
 
 **What acceptance does NOT cover, stated explicitly:**
 
-- **No cross-asset BUY/SELL signal exists.** No direction, strength,
+- **At the D158 checkpoint, no cross-asset BUY/SELL signal existed.** No direction, strength,
   entry, stop loss, take profit or risk level, for any cross-asset
   instrument. Cross-asset strategy and risk calibration remains
   unvalidated, and no accepted crypto threshold is reused.
@@ -170,7 +173,7 @@ outside a session is **not** a gap, bar counts per calendar period are
 historical evaluation needs its own session/calendar model. D156 neither
 implements nor assumes one.
 
-## 6. No crypto-threshold reuse
+## 6. D156 guard: no crypto-threshold reuse
 
 The accepted A9 strategy families, thresholds, risk levels, TP/SL
 geometry and `AUTO` routing were calibrated and validated on **crypto**
@@ -179,7 +182,7 @@ form, anywhere in D156. There is no cross-asset signal endpoint, no
 direction, no strength, no entry, no stop loss, no take profit and no
 risk level.
 
-Two mechanical guards enforce this:
+Two mechanical guards enforced the D156 boundary:
 
 - **Engine** — cross-asset instruments are not in `SUPPORTED_SYMBOLS`, so
   `/api/v1|v2|v3/analysis/{symbol}` rejects them with
@@ -188,7 +191,7 @@ Two mechanical guards enforce this:
 - **Web** — the market selection is a tagged union, and the Analyze
   action returns early unless the selection is `CRYPTO`.
 
-## 7. Supervisor-visible surfaces
+## 7. D156 supervisor-visible surfaces
 
 `GET /api/v1/cross-assets` returns server-owned canonical metadata per
 instrument: instrument, display name, asset class, quote currency,
@@ -211,7 +214,7 @@ cannot know any of that. There is deliberately no "connected" status; one
 can only be introduced by a later controlled slice that performs a real,
 successful request.
 
-The UI shows five groups — Crypto, Forex, Logam, Energi, Indeks Saham —
+At D156 the UI showed five groups — Crypto, Forex, Logam, Energi, Indeks Saham —
 in one native grouped `<select>`, identical on mobile and desktop. The
 server catalog is the source of truth; the browser hardcodes no
 instrument list and no vendor semantics. For a cross-asset instrument it
@@ -222,8 +225,8 @@ data belum tersedia"**, shows no price, and on Analyze shows only:
 > Data pasar tersedia terpisah dari validasi performa.
 
 These markets are **not** labelled "coming soon" — they are part of the
-official VSignal market universe today. Only the signal calibration and,
-for some instruments, the data integration are pending.
+official VSignal market universe. D163B supersedes the Analyze behavior for
+the exact verified runtime-ready capabilities listed in §10.
 
 ## 8. Historical evaluation for cross-assets is separate future evidence
 
@@ -334,3 +337,33 @@ absence of any cross-asset signal, the accepted crypto `market_data` and
 v1/v2/v3 analysis semantics, the A10 dataset and its hash, and the A10
 replay state are all untouched. No provider call, no API-key setup, no
 dataset access, no replay or performance work, no research change.
+
+## 10. D163B functional runtime
+
+**Status: `IMPLEMENTED / REVIEW_PENDING`.** D163B adds a dedicated
+`POST /api/v1/cross-assets/analysis` boundary; it does not route any
+cross-asset instrument through crypto v1/v2/v3 or reuse crypto-calibrated
+thresholds. Runtime capability is derived from `VERIFIED_CAPABILITIES`:
+
+| Data shape | Exact runtime-ready instruments | Runtime mode |
+|---|---|---|
+| M15 OHLC | `EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD` | Closed-candle technical analysis |
+| D1 OHLC | `SPX`, `DJI` | Closed daily-candle technical analysis |
+| Daily reference | `WTIUSD`, `BRENTUSD` | Value/return-series analysis; never synthesized OHLC |
+
+OHLC supports `AUTO`, `TREND_FOLLOWING`, `MEAN_REVERSION`, `BREAKOUT`
+and `SYSTEMATIC_QUANT`; reference series excludes `BREAKOUT`, and all
+cross-asset modes exclude `NEWS`. The engine returns deterministic
+`BUY`/`SELL`/`NO_TRADE`; Signal Strength is a 0-100 rule-confluence score,
+not probability, accuracy or win rate. Actionable OHLC levels use explicit
+Forex/Metal/Index policies; oil levels use observed reference-series return
+volatility and never ATR or invented highs/lows.
+
+`XAGUSD`, `NDX` and `DAX40` remain canonical and visible but have no verified
+runtime capability, so analysis fails closed without a signal or synthetic
+price. The UI enforces the compatibility matrix, validates the BFF contract,
+shows data recency/semantics, and stores the exact signed runtime artifact in
+Signal History. This is current signal history, not historical evaluation.
+No provider acceptance probe, backtest, replay, accuracy result, ETF/future
+proxy, paid dependency, or A10 change is part of D163B. A10 remains `ACTIVE /
+NOT COMPLETE`; historical replay remains `PAUSED / STILL UNLOCKED`.

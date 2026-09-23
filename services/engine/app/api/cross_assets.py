@@ -1,12 +1,10 @@
 """Cross-asset catalog + candle HTTP boundary (D156).
 
-A new sibling surface. It does not touch, wrap or re-route the accepted
+A sibling market-data surface. It does not touch, wrap or re-route the accepted
 crypto endpoints (`/api/v1/analysis`, `/api/v2/analysis`,
-`/api/v3/analysis`, `/api/v1/market-data`, scanner, history,
-explanations, chart review), and it adds **no signal endpoint**: there is
-no cross-asset BUY/SELL, direction, strength, TP, SL or risk output
-anywhere in this module, because cross-asset strategy and risk
-calibration has not been validated.
+`/api/v3/analysis`, `/api/v1/market-data`, scanner, explanations or chart
+review). The dedicated D163B analysis route is implemented separately in
+``app.api.cross_asset_analysis``; this module remains catalog/candles only.
 
 Every failure -- unknown instrument, unresolved vendor mapping, missing
 credential, provider fault -- returns the same stable

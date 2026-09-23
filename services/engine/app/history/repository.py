@@ -35,6 +35,7 @@ def _entry_row_to_dict(row: Any) -> dict[str, Any]:
         "analysis_open_time": _utc(m["analysis_open_time"]),
         "market_data_as_of": _utc(m["market_data_as_of"]),
         "market_data_provider": m["market_data_provider"],
+        "data_observation": m["data_observation"],
         "technical_bias": m["technical_bias"],
         "feature_version": m["feature_version"],
         "strategy_version": m["strategy_version"],

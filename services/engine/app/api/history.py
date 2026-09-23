@@ -23,6 +23,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
+from app.cross_asset.domain import CANONICAL_INSTRUMENTS, CROSS_ASSET_TIMEFRAMES
 from app.history import service
 from app.history.errors import HistoryError
 from app.history.models import (
@@ -142,12 +143,15 @@ def list_history_entries(
 ):
     owner_key = _require_owner_key(x_vsignal_history_session)
 
-    if symbol is not None and symbol not in SUPPORTED_SYMBOLS:
+    if symbol is not None and symbol not in (*SUPPORTED_SYMBOLS, *CANONICAL_INSTRUMENTS):
         raise HTTPException(
             status_code=400,
             detail={"code": "INVALID_HISTORY_ARTIFACT", "message": "unsupported symbol filter"},
         )
-    if timeframe is not None and timeframe not in TIMEFRAME_TO_BINANCE:
+    if timeframe is not None and timeframe not in (
+        *TIMEFRAME_TO_BINANCE,
+        *CROSS_ASSET_TIMEFRAMES,
+    ):
         raise HTTPException(
             status_code=400,
             detail={"code": "INVALID_HISTORY_ARTIFACT", "message": "unsupported timeframe filter"},

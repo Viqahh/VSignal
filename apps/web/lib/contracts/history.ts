@@ -3,6 +3,7 @@ import { decisionSupportAnalysisSchema } from "./analysis";
 import { explanationHttpResponseSchema } from "./explanation";
 import { chartReviewResultSchema } from "./chartReview";
 import { isoDatetimeString } from "./common";
+import { crossAssetAnalysisSchema } from "./crossAssetAnalysis";
 
 /**
  * A5 History / Journal contracts. Reuses (never duplicates) the already-
@@ -11,7 +12,12 @@ import { isoDatetimeString } from "./common";
  * shape its live counterpart is.
  */
 
-export const historyArtifactTypeSchema = z.enum(["ANALYSIS", "EXPLANATION", "CHART_REVIEW"]);
+export const historyArtifactTypeSchema = z.enum([
+  "ANALYSIS",
+  "EXPLANATION",
+  "CHART_REVIEW",
+  "CROSS_ASSET_ANALYSIS",
+]);
 export type HistoryArtifactType = z.infer<typeof historyArtifactTypeSchema>;
 
 export const historyEntrySummarySchema = z
@@ -22,6 +28,7 @@ export const historyEntrySummarySchema = z
     timeframe: z.string(),
     technical_bias: z.string().nullable(),
     market_data_as_of: isoDatetimeString,
+    data_observation: z.string().nullable().default(null),
     saved_at: isoDatetimeString,
     artifact_status: z.string().nullable(),
     risk_status: z.string().nullable(),
@@ -65,6 +72,8 @@ function artifactSchemaFor(artifactType: HistoryArtifactType) {
       return explanationHttpResponseSchema;
     case "CHART_REVIEW":
       return chartReviewResultSchema;
+    case "CROSS_ASSET_ANALYSIS":
+      return crossAssetAnalysisSchema;
   }
 }
 
