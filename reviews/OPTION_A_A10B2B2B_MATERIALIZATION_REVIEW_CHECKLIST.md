@@ -120,10 +120,32 @@ after the paragraph recording the 8,342,336-candle materialization.
       time-qualified earlier-state evidence left intact; no status
       upgraded.
 
+**D153 did not fully close P1-1 either.** Independent review of the D153
+repository returned **P0 = 0 · P1 = 1 · P2 = 0**: `README.md` carries two
+A10 current-state surfaces, and while the opening Source-of-Truth summary
+was corrected, the later duplicated "Current phase" A10 paragraph still
+described **A10B2B1 (D145)** as `EXTERNAL_REVIEW_HARDENED /
+REVIEW_PENDING` — stale, because D147 accepted it.
+
+**D154 — single-residual correction (author side).**
+
+- [x] The duplicated `README.md` "Current phase" A10 paragraph now reads
+      D145 built → D146 hardened → **D147 accepted**, stating
+      **A10B2B1 = `DONE / ACCEPTED` (D147)** and keeping the earlier
+      review-pending state only as an explicit
+      "At D145, before D147 acceptance, …" qualifier.
+- [x] The same paragraph's A10 header now reads
+      `ACTIVE / NOT COMPLETE`, and the opening summary now names
+      **A10B2B2A = `DONE / ACCEPTED` (D150)** explicitly, so both README
+      current-state surfaces assert the identical seven facts.
+- [x] Scope held to `README.md` plus this checklist and the decision log;
+      no broad repository rewrite, no prompt or decision-log history
+      rewritten.
+
 *Author-side closure evidence only. P1-1 remains open until independently
 confirmed below.*
 
-### External review of the D152 + D153 documentation fixes
+### External review of the D152 + D153 + D154 documentation fixes
 
 - [ ] The post-D151 state is stated consistently across
       `CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md` and

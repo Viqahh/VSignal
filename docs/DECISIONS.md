@@ -12523,3 +12523,59 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`;
   **no historical performance result exists and historical replay remains
   locked pending final external acceptance.**
+
+### D154 — A10B2B2B final single-residual documentation fix
+
+- **Start gate:** clean tree, HEAD exactly
+  `a412a6f7cc6c763faaf2b97893ed89b2746ca0e6`, CI run `35812070188`
+  `completed`/`success` on both `engine` and `web` for that exact SHA.
+- **Independent review of D153:** **P0 = 0 / P1 = 1 / P2 = 0.** `README.md`
+  carries **two** A10 current-state surfaces. D153 corrected the opening
+  Source-of-Truth summary but left the later duplicated "Current phase" A10
+  paragraph describing **A10B2B1 (D145)** as
+  `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING` — stale as current state,
+  because **D147 accepted A10B2B1**.
+- **Correction.** That single clause now reads D145 built the
+  acquisition/persistence foundation → **D146** hardened it (P0=0/P1=2/P2=0,
+  both closed) → **D147 accepted it** (final external review PASS,
+  P0=0/P1=0/P2=0, D146 CI `35734836978` on SHA
+  `36189f5192d1af755dad19173774e71910c9d433`), stating
+  **`A10B2B1 = DONE / ACCEPTED` (D147)** and retaining the earlier state
+  only as the explicit qualifier "At D145, before D147 acceptance, it was
+  `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`."
+- **Two one-clause consistency edits in the same file**, so both README
+  current-state surfaces assert the identical facts: the duplicated
+  paragraph's A10 header now reads `ACTIVE / NOT COMPLETE` (it previously
+  said only `ACTIVE`), and the opening summary now names
+  **A10B2B2A = `DONE / ACCEPTED` (D150)** explicitly rather than
+  "accepted D150".
+- **Read-back proof.** Both README A10 sections were re-read and mechanically
+  checked: each asserts `A10B2B1 = DONE / ACCEPTED`,
+  `A10B2B2A = DONE / ACCEPTED`,
+  `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`, the production
+  dataset's existence (8,342,336 candles), that no replay has run, that no
+  historical performance result exists, and `A10 = ACTIVE / NOT COMPLETE`.
+  No surviving `A10B2B1 … is EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`
+  current-state claim remains in either section.
+- **Scope.** `README.md`,
+  `reviews/OPTION_A_A10B2B2B_MATERIALIZATION_REVIEW_CHECKLIST.md` and this
+  log only. No broad repository rewrite; archived prompts and historical
+  decision entries untouched.
+- **Zero executable diff, proven:** `git diff a412a6f` over
+  `services/engine/app`, `services/engine/scripts`,
+  `services/engine/tests`, `services/engine/research` and `apps/web` is
+  **empty**; `git diff --check` clean.
+- **No provider calls, no dataset access:** Binance = 0, Alpha Vantage = 0,
+  Gemini = 0, Vercel = 0. The external production dataset root was not
+  opened, read or mutated; no hash regenerated. No replay, Stage A/B/C
+  evaluation, TP-vs-SL outcome, Signal Coverage, win rate, profitability or
+  performance aggregation. `R2C = LOCKED / DO NOT RUN`,
+  `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Status after D154 (unchanged by D154):** `A10B2B1 = DONE / ACCEPTED`
+  (D147); `A10B2B2A = DONE / ACCEPTED` (D150);
+  **`A10B2B2B = REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`** —
+  **not** accepted; `A10B2B = ACTIVE / IMPLEMENTATION`;
+  `A10 = ACTIVE / NOT COMPLETE`. Historical replay remains locked pending
+  final external acceptance.
