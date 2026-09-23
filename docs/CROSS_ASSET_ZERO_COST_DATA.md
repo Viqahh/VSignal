@@ -1,12 +1,11 @@
-# Cross-Asset Zero-Cost Data Capability (D159)
+# Cross-Asset Zero-Cost Data Capability (D159-D162)
 
-**Status: `ZERO-COST DATA CAPABILITY = IMPLEMENTED / REVIEW_PENDING`.**
-Not accepted; independent external review required.
+**Status: `ZERO-COST DATA CAPABILITY = DONE / ACCEPTED` (D162).**
 
 **D159 external review: P0 = 0 · P1 = 4 · P2 = 1** — closed by D160, §8.
 **D160 external review: P0 = 0 · P1 = 2 · P2 = 1** — closed by D161, §9.
-**D159, D160 and D161 all remain `REVIEW_PENDING`** until independently
-reviewed. **Neither D160 nor D161 made any live provider request.**
+**D159-D161 are accepted through the D162 closure.** Neither D160 nor D161
+made any live provider request.
 
 **Cross-Asset Foundation remains `DONE / ACCEPTED` (D158)** — its
 canonical 12-instrument universe and every accepted semantic is
@@ -333,3 +332,51 @@ carrying one is rejected whole.
 The `capability.py` note claiming metals go through the FX surface is
 gone. They use the dedicated `GOLD_SILVER_SPOT`/`GOLD_SILVER_HISTORY`
 commodity endpoints, as §8.1 records.
+
+## 10. D162 acceptance
+
+D162 closed the remaining web/BFF P2 by rejecting a catalog entry whenever
+any evidence record's `instrument` differs from its parent entry. The browser
+does not duplicate the server's 12-instrument registry; the server remains the
+canonical universe authority, while the BFF enforces the parent/child
+relationship before any payload reaches the UI.
+
+One controlled free-tier preflight ran sequentially with no retries. It spent
+**6 requests: Alpha Vantage 6, Twelve Data 0, FMP 0**. The latter two had no
+configured free credential and therefore made zero calls.
+
+| Instrument | Provider | Data kind | Timeframe | Result |
+|---|---|---|---|---|
+| EURUSD | Twelve Data | `INTRADAY_CANDLES` | M15 | `CREDENTIAL_MISSING` |
+| GBPUSD | Twelve Data | `INTRADAY_CANDLES` | M15 | `CREDENTIAL_MISSING` |
+| USDJPY | Twelve Data | `INTRADAY_CANDLES` | M15 | `CREDENTIAL_MISSING` |
+| AUDUSD | Twelve Data | `INTRADAY_CANDLES` | M15 | `CREDENTIAL_MISSING` |
+| XAUUSD | Twelve Data | `INTRADAY_CANDLES` | M15 | `CREDENTIAL_MISSING` |
+| XAGUSD | Twelve Data | `INTRADAY_CANDLES` | M15 | `CREDENTIAL_MISSING` |
+| WTIUSD | Twelve Data | `INTRADAY_CANDLES` | M15 | `CREDENTIAL_MISSING` |
+| BRENTUSD | Twelve Data | `INTRADAY_CANDLES` | M15 | `CREDENTIAL_MISSING` |
+| **XAUUSD** | **Alpha Vantage** | **`SPOT_QUOTE`** | — | **`PASS` — 1 quote; provider timestamp unavailable** |
+| XAGUSD | Alpha Vantage | `SPOT_QUOTE` | — | `BLOCKED` — free request limit |
+| XAUUSD | Alpha Vantage | `DAILY_REFERENCE` | — | `BLOCKED` — free request limit |
+| XAGUSD | Alpha Vantage | `DAILY_REFERENCE` | — | `BLOCKED` — free request limit |
+| **WTIUSD** | **Alpha Vantage** | **`DAILY_REFERENCE`** | — | **`PASS` — 5 points; latest 2026-09-09** |
+| **BRENTUSD** | **Alpha Vantage** | **`DAILY_REFERENCE`** | — | **`PASS` — 5 points; latest 2026-09-09** |
+| SPX | FMP | `D1_CANDLES` | D1 | `CREDENTIAL_MISSING` |
+| NDX | FMP | `D1_CANDLES` | D1 | `CREDENTIAL_MISSING` |
+| DJI | FMP | `D1_CANDLES` | D1 | `CREDENTIAL_MISSING` |
+| DAX40 | FMP | `D1_CANDLES` | D1 | `CREDENTIAL_MISSING` |
+
+The three PASS results were converted through `evidence_from_result` with
+`verified_in="D162"`; the older D159 WTI/BRENT records remain intact. No
+blocked or missing-credential result became evidence. No candidate mapping
+was promoted: the XAU result is a quote-only Alpha Vantage capability, oil is
+still reference-only rather than OHLC, and the index candidates were not
+contacted. Energy and index production mappings therefore remain unresolved.
+
+This acceptance covers provider/data capability and mapping evidence only.
+It does **not** accept cross-asset BUY/SELL analysis, strategy calibration,
+historical performance, all seven timeframes, or OHLC for all 12 instruments.
+Provider spend stayed **$0/month**; no plan or trial was activated, no ETF or
+future was substituted, and no credential, request URL, header, raw refusal
+body or price was recorded. **A10 remains `ACTIVE / NOT COMPLETE`; historical
+replay remains `PAUSED / STILL UNLOCKED`.**

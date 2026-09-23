@@ -88,14 +88,15 @@ export const capabilityEvidenceSchema = z
   });
 export type CapabilityEvidence = z.infer<typeof capabilityEvidenceSchema>;
 
-export const crossAssetCatalogEntrySchema = z.object({
-  instrument: z.string().min(1),
-  display_name: z.string().min(1),
-  asset_class: z.enum(ASSET_CLASSES),
-  quote_currency: z.string().nullable(),
-  denominated_in: z.string().min(1),
-  supported_timeframes: z.array(z.string().min(1)).min(1),
-  volume_semantics: z.enum(["EXCHANGE_VOLUME", "NO_EXCHANGE_VOLUME", "UNKNOWN"]),
+export const crossAssetCatalogEntrySchema = z
+  .object({
+    instrument: z.string().min(1),
+    display_name: z.string().min(1),
+    asset_class: z.enum(ASSET_CLASSES),
+    quote_currency: z.string().nullable(),
+    denominated_in: z.string().min(1),
+    supported_timeframes: z.array(z.string().min(1)).min(1),
+    volume_semantics: z.enum(["EXCHANGE_VOLUME", "NO_EXCHANGE_VOLUME", "UNKNOWN"]),
   /**
    * `PROVIDER_CONFIGURED` means a vendor ticker is frozen and a non-blank
    * credential is present, so a fetch may be *attempted*. It is
@@ -107,18 +108,29 @@ export const crossAssetCatalogEntrySchema = z.object({
    * Neither is ever rendered as a price, and neither means "coming soon":
    * the market is part of the universe either way.
    */
-  data_status: z.enum(["PROVIDER_CONFIGURED", "PROVIDER_NOT_AVAILABLE"]),
-  provider: z.string().nullable(),
-  provider_note: z.string().nullable(),
+    data_status: z.enum(["PROVIDER_CONFIGURED", "PROVIDER_NOT_AVAILABLE"]),
+    provider: z.string().nullable(),
+    provider_note: z.string().nullable(),
   /**
    * Data kinds a free provider was **verified** to serve by a controlled
    * live probe (D159). Empty until a real request returned real data --
    * an instrument supporting seven canonical product timeframes says
    * nothing about what any provider can actually deliver for it.
    */
-  verified_capabilities: z.array(capabilityEvidenceSchema).default([]),
-  market_available: z.boolean(),
-});
+    verified_capabilities: z.array(capabilityEvidenceSchema).default([]),
+    market_available: z.boolean(),
+  })
+  .superRefine((entry, ctx) => {
+    entry.verified_capabilities.forEach((evidence, index) => {
+      if (evidence.instrument !== entry.instrument) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "capability evidence must belong to its parent instrument",
+          path: ["verified_capabilities", index, "instrument"],
+        });
+      }
+    });
+  });
 
 
 

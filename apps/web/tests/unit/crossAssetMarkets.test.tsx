@@ -418,6 +418,40 @@ describe("D161 evidence contract at the BFF boundary", () => {
     expect(crossAssetCatalogSchema.safeParse(poisoned).success).toBe(false);
   });
 
+  it("rejects evidence filed under a different parent instrument", () => {
+    const poisoned = {
+      ...CATALOG,
+      instruments: CATALOG.instruments.map((instrument) =>
+        instrument.instrument === "WTIUSD"
+          ? {
+              ...instrument,
+              verified_capabilities: [
+                { ...valid, instrument: "BRENTUSD" },
+              ],
+            }
+          : instrument,
+      ),
+    };
+
+    const parsed = crossAssetCatalogSchema.safeParse(poisoned);
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: [
+              "instruments",
+              6,
+              "verified_capabilities",
+              0,
+              "instrument",
+            ],
+          }),
+        ]),
+      );
+    }
+  });
+
   it("never renders a capability the contract would reject", async () => {
     // The BFF parses before the page ever sees the payload, so a bad
     // record cannot become a rendered claim.

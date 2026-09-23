@@ -323,54 +323,6 @@ class CapabilityEvidence(BaseModel):
         return self
 
 
-#: Capabilities **verified by a controlled live probe** and accepted as
-#: evidence. An instrument gains an entry only after a real provider
-#: request returned real data for it -- never from configuration,
-#: documentation or a candidate registry.
-#:
-#: D159 live evidence, from one controlled free-tier pass:
-#:
-#: * ``WTIUSD`` / ``BRENTUSD`` -- Alpha Vantage served the published daily
-#:   benchmark. ``DAILY_REFERENCE`` only: one value per date, so no candle
-#:   and no intraday capability is implied.
-#: * ``XAUUSD`` / ``XAGUSD`` -- **inconclusive, not denied.** The free-tier
-#:   daily request budget was exhausted mid-run (the key is shared with the
-#:   accepted A9 NEWS provider), so these probes were blocked before any
-#:   verdict. Nothing is recorded for them.
-#: * Twelve Data and FMP -- **no credential configured**, so they were never
-#:   contacted and have nothing verified.
-#:
-#: D160 re-recorded this same D159 observation as evidence records; it made
-#: no new provider request. See docs/CROSS_ASSET_ZERO_COST_DATA.md.
-VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingProxyType(
-    {
-        **{instrument: () for instrument in CANONICAL_INSTRUMENTS},
-        "WTIUSD": (
-            CapabilityEvidence(
-                provider="ALPHA_VANTAGE",
-                instrument="WTIUSD",
-                data_kind=DataKind.DAILY_REFERENCE,
-                timeframe=None,
-                verified_in="D159",
-            ),
-        ),
-        "BRENTUSD": (
-            CapabilityEvidence(
-                provider="ALPHA_VANTAGE",
-                instrument="BRENTUSD",
-                data_kind=DataKind.DAILY_REFERENCE,
-                timeframe=None,
-                verified_in="D159",
-            ),
-        ),
-    }
-)
-
-
-def verified_capabilities_for(instrument: str) -> tuple[CapabilityEvidence, ...]:
-    return VERIFIED_CAPABILITIES.get(instrument, ())
-
-
 def evidence_from_result(
     result: CapabilityResult, *, verified_in: str
 ) -> CapabilityEvidence:
@@ -396,3 +348,97 @@ def evidence_from_result(
         scope=EvidenceScope.CONTROLLED_PREFLIGHT,
         verified_in=verified_in,
     )
+
+
+def _accepted_evidence(
+    *,
+    provider: str,
+    instrument: str,
+    data_kind: DataKind,
+    timeframe: str | None,
+    verified_in: str,
+) -> CapabilityEvidence:
+    """Record one accepted PASS through the same result conversion path."""
+    return evidence_from_result(
+        CapabilityResult(
+            provider=provider,
+            instrument=instrument,
+            data_kind=data_kind,
+            timeframe=timeframe,
+            status=CapabilityStatus.PASS,
+        ),
+        verified_in=verified_in,
+    )
+
+
+#: Capabilities **verified by a controlled live probe** and accepted as
+#: evidence. An instrument gains an entry only after a real provider
+#: request returned real data for it -- never from configuration,
+#: documentation or a candidate registry.
+#:
+#: D159 live evidence, from one controlled free-tier pass:
+#:
+#: * ``WTIUSD`` / ``BRENTUSD`` -- Alpha Vantage served the published daily
+#:   benchmark. ``DAILY_REFERENCE`` only: one value per date, so no candle
+#:   and no intraday capability is implied.
+#: * ``XAUUSD`` / ``XAGUSD`` -- **inconclusive, not denied.** The free-tier
+#:   daily request budget was exhausted mid-run (the key is shared with the
+#:   accepted A9 NEWS provider), so these probes were blocked before any
+#:   verdict. Nothing is recorded for them.
+#: * Twelve Data and FMP -- **no credential configured**, so they were never
+#:   contacted and have nothing verified.
+#:
+#: D160 re-recorded this same D159 observation as evidence records; it made
+#: no new provider request. D162 preserved those records and added only the
+#: three PASS observations from its single controlled run. See
+#: docs/CROSS_ASSET_ZERO_COST_DATA.md.
+VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingProxyType(
+    {
+        **{instrument: () for instrument in CANONICAL_INSTRUMENTS},
+        "XAUUSD": (
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="XAUUSD",
+                data_kind=DataKind.SPOT_QUOTE,
+                timeframe=None,
+                verified_in="D162",
+            ),
+        ),
+        "WTIUSD": (
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="WTIUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D159",
+            ),
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="WTIUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D162",
+            ),
+        ),
+        "BRENTUSD": (
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="BRENTUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D159",
+            ),
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="BRENTUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D162",
+            ),
+        ),
+    }
+)
+
+
+def verified_capabilities_for(instrument: str) -> tuple[CapabilityEvidence, ...]:
+    return VERIFIED_CAPABILITIES.get(instrument, ())

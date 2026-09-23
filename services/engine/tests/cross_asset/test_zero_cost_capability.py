@@ -670,7 +670,7 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
 
     assert set(VERIFIED_CAPABILITIES) == set(CANONICAL_INSTRUMENTS)
     verified = {k: v for k, v in VERIFIED_CAPABILITIES.items() if v}
-    assert set(verified) == {"WTIUSD", "BRENTUSD"}
+    assert set(verified) == {"XAUUSD", "WTIUSD", "BRENTUSD"}
 
     # A candidate registry entry is NOT evidence.
     for instrument in TWELVE_DATA_CANDIDATES:
@@ -679,7 +679,8 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
     for instrument in FMP_INDEX_CANDIDATES:
         assert verified_capabilities_for(instrument) == ()
 
-    # No candle capability was proven anywhere.
+    # No candle capability was proven anywhere. D162 added only the XAU
+    # spot quote; the oil observations remain daily references.
     for records in VERIFIED_CAPABILITIES.values():
         for record in records:
-            assert record.data_kind is DataKind.DAILY_REFERENCE
+            assert record.data_kind in (DataKind.SPOT_QUOTE, DataKind.DAILY_REFERENCE)

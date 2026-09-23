@@ -363,13 +363,20 @@ def test_d161_22_catalog_asserts_evidence_belongs_to_its_entry():
     for entry in catalog.instruments:
         for record in entry.verified_capabilities:
             assert record.instrument == entry.instrument
-    # and the recorded D159 evidence is still exactly what was observed
+    # and the recorded D159 evidence is preserved alongside D162
     by_instrument = {e.instrument: e for e in catalog.instruments}
     for instrument in ("WTIUSD", "BRENTUSD"):
-        (record,) = by_instrument[instrument].verified_capabilities
-        assert record.data_kind is DataKind.DAILY_REFERENCE
-        assert record.timeframe is None
-        assert record.provider == "ALPHA_VANTAGE"
+        records = by_instrument[instrument].verified_capabilities
+        assert {record.verified_in for record in records} == {"D159", "D162"}
+        assert all(record.data_kind is DataKind.DAILY_REFERENCE for record in records)
+        assert all(record.timeframe is None for record in records)
+        assert all(record.provider == "ALPHA_VANTAGE" for record in records)
+
+    (xau,) = by_instrument["XAUUSD"].verified_capabilities
+    assert xau.data_kind is DataKind.SPOT_QUOTE
+    assert xau.timeframe is None
+    assert xau.provider == "ALPHA_VANTAGE"
+    assert xau.verified_in == "D162"
 
 
 def test_d161_23_every_stored_record_satisfies_the_contract():

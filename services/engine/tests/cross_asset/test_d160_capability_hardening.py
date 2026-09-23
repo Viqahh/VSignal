@@ -326,13 +326,13 @@ def test_d160_16_evidence_records_keep_provider_and_timeframe():
 def test_d160_17_wti_brent_evidence_is_daily_reference_only():
     for instrument in ("WTIUSD", "BRENTUSD"):
         records = VERIFIED_CAPABILITIES[instrument]
-        assert len(records) == 1
-        record = records[0]
-        assert record.provider == "ALPHA_VANTAGE"
-        assert record.data_kind is DataKind.DAILY_REFERENCE
+        assert {record.verified_in for record in records} == {"D159", "D162"}
+        assert all(record.provider == "ALPHA_VANTAGE" for record in records)
+        assert all(
+            record.data_kind is DataKind.DAILY_REFERENCE for record in records
+        )
         # a daily benchmark has no timeframe -- and no candle claim
-        assert record.timeframe is None
-        assert record.verified_in == "D159"
+        assert all(record.timeframe is None for record in records)
 
 
 def test_d160_18_m15_evidence_never_implies_other_timeframes():
@@ -359,10 +359,20 @@ def test_d160_19_catalog_serializes_evidence_truthfully():
         "provider": "ALPHA_VANTAGE", "instrument": "WTIUSD",
         "data_kind": "DAILY_REFERENCE", "timeframe": None,
         "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D159",
+    }, {
+        "provider": "ALPHA_VANTAGE", "instrument": "WTIUSD",
+        "data_kind": "DAILY_REFERENCE", "timeframe": None,
+        "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D162",
+    }]
+    xau = by_instrument["XAUUSD"].model_dump(mode="json")["verified_capabilities"]
+    assert xau == [{
+        "provider": "ALPHA_VANTAGE", "instrument": "XAUUSD",
+        "data_kind": "SPOT_QUOTE", "timeframe": None,
+        "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D162",
     }]
     # nothing was verified for anything else
     for name, entry in by_instrument.items():
-        if name not in ("WTIUSD", "BRENTUSD"):
+        if name not in ("XAUUSD", "WTIUSD", "BRENTUSD"):
             assert entry.verified_capabilities == ()
 
 
@@ -371,4 +381,4 @@ def test_d160_20_evidence_is_never_derived_from_the_probe_plan():
     planned = {p.instrument for p in PROBE_PLAN}
     verified = {k for k, v in VERIFIED_CAPABILITIES.items() if v}
     assert verified < planned            # strictly fewer, never equal
-    assert verified == {"WTIUSD", "BRENTUSD"}
+    assert verified == {"XAUUSD", "WTIUSD", "BRENTUSD"}
