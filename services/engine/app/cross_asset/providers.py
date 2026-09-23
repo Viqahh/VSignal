@@ -57,6 +57,8 @@ class CrossAssetProviderId(StrEnum):
     entitlement claim -- it only says an adapter exists."""
 
     TWELVE_DATA = "TWELVE_DATA"
+    ALPHA_VANTAGE = "ALPHA_VANTAGE"
+    FMP = "FMP"
 
 
 class CrossAssetDataStatus(StrEnum):

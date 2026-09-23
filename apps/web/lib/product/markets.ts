@@ -1,4 +1,5 @@
-import type { CrossAssetCatalogEntry } from "../contracts/crossAssets";
+import type { CrossAssetCatalogEntry, DataKind } from "../contracts/crossAssets";
+import { CROSS_ASSET_CAPABILITY_LABEL } from "./crossAssetCopy";
 import { SUPPORTED_SYMBOLS, type Symbol } from "./constants";
 import { SYMBOL_DISPLAY_LABEL } from "./v3Constants";
 
@@ -49,6 +50,29 @@ export interface MarketOption {
   /** Only crypto is analyzable in D156. */
   analyzable: boolean;
   dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE";
+  /** Verified free-provider capabilities (D159); empty when none. */
+  capabilities: readonly DataKind[];
+}
+
+/**
+ * The single capability sentence for an instrument. Candles outrank a
+ * reference price because they are strictly more capable; with nothing
+ * verified the answer is plainly "no provider yet".
+ */
+export function capabilityLabel(capabilities: readonly DataKind[]): string {
+  if (capabilities.includes("INTRADAY_CANDLES")) {
+    return CROSS_ASSET_CAPABILITY_LABEL.INTRADAY_CANDLES;
+  }
+  if (capabilities.includes("D1_CANDLES")) {
+    return CROSS_ASSET_CAPABILITY_LABEL.D1_CANDLES;
+  }
+  if (
+    capabilities.includes("SPOT_QUOTE") ||
+    capabilities.includes("DAILY_REFERENCE")
+  ) {
+    return CROSS_ASSET_CAPABILITY_LABEL.SPOT_QUOTE;
+  }
+  return CROSS_ASSET_CAPABILITY_LABEL.NONE;
 }
 
 export const CRYPTO_OPTION_PREFIX = "CRYPTO:";
@@ -65,6 +89,9 @@ export const CRYPTO_MARKET_OPTIONS: readonly MarketOption[] = SUPPORTED_SYMBOLS.
     // The status vocabulary is shared with cross-assets and, like theirs,
     // is a configuration statement rather than a live-connectivity claim.
     dataStatus: "PROVIDER_CONFIGURED" as const,
+    // Crypto's own capability wording is out of scope for D159, which
+    // only verified free cross-asset providers.
+    capabilities: [] as readonly DataKind[],
   }),
 );
 
@@ -78,6 +105,7 @@ export function crossAssetOption(entry: CrossAssetCatalogEntry): MarketOption {
     // availability and signal calibration are separate questions.
     analyzable: false,
     dataStatus: entry.data_status,
+    capabilities: entry.verified_capabilities,
   };
 }
 

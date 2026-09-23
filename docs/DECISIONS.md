@@ -12914,3 +12914,106 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `Phase 12B = LOCKED / DO NOT RUN`,
   `2025 MODEL PERFORMANCE = UNCONSUMED`,
   `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+
+### D159 — Zero-cost cross-asset data capability
+
+- **Start gate:** clean tree, HEAD exactly
+  `b6c924890fe2a58753ccb66fc25495522089f6b6`, CI run `35820274932`
+  `completed`/`success` on both `engine` and `web`.
+- **Status: `ZERO-COST DATA CAPABILITY = IMPLEMENTED / REVIEW_PENDING`** —
+  **not accepted**, external review required. The Cross-Asset Foundation
+  stays `DONE / ACCEPTED` (D158) with its canonical 12-instrument universe
+  and every accepted semantic unchanged.
+- **$0/month, mechanically.** Every probe targets a provider **free
+  tier**. No paid plan was added, activated, recommended or required, and
+  a provider refusal is typed as `ENTITLEMENT_UNAVAILABLE` and **recorded
+  as a limitation**, never bypassed or upgraded.
+- **Honest data types.** `ProviderQuote` (one reference price) and
+  `ReferenceSeriesPoint` (a **date** + one value) are new and carry **no
+  OHLC fields at all**, so nothing can be silently widened into a bar.
+  `open = high = low = close = value` is never constructed, no volume is
+  fabricated, and a daily benchmark keeps a `date` rather than an invented
+  UTC instant. The accepted `CrossAssetCandle` invariants are untouched.
+- **Capability model.** `DataKind`
+  (`INTRADAY_CANDLES`/`D1_CANDLES`/`SPOT_QUOTE`/`DAILY_REFERENCE`/
+  `UNAVAILABLE`) and `CapabilityStatus`
+  (`PASS`/`ENTITLEMENT_UNAVAILABLE`/`BLOCKED`/`CREDENTIAL_MISSING`/
+  `NOT_PROBED`), recorded per provider × instrument × data kind, and per
+  timeframe for candles. **Product support and provider capability are
+  separate**: the seven canonical timeframes remain the product universe,
+  and a `PASS` at `M15` records "M15 only; other timeframes are not
+  implied". `VERIFIED_CAPABILITIES` is populated **only** by a real
+  request that returned real data; the catalog reads it and **performs no
+  provider request**.
+- **Candidates, not mappings.** Closed registries for Twelve Data (the
+  four FX majors plus `XAU/USD`, `XAG/USD`, `WTI/USD`, `XBR/USD`), Alpha
+  Vantage (`XAU`, `XAG`, `WTI`, `BRENT`) and FMP (`^GSPC`, `^NDX`, `^DJI`,
+  `^GDAXI`). **No arbitrary provider ticker can be supplied**, by a caller
+  or on the command line, and nothing is promoted into the accepted
+  `PROVIDER_MAPPINGS` — energy and index mappings there remain
+  `provider=None` after D159. **No ETF or future substitution**:
+  `SPY`/`QQQ`/`DIA`/`IVV`/`VOO`/`ES`/`NQ`/`YM`/`FDAX` are asserted absent
+  from every registry, and FMP rejects a response whose returned symbol
+  differs from the one requested.
+- **Adapters.** Twelve Data gained `probe_candidate()` reusing the **same
+  transport and parser** as the accepted production fetch (no duplicate
+  parser), plus in-band 401/403/429 classification. New minimal Alpha
+  Vantage adapter (metals spot, metals daily, WTI/Brent benchmarks) reads
+  `ALPHA_VANTAGE_API_KEY` through this package's **own** settings and does
+  not touch the accepted A9 NEWS provider or its semantics; it yields a
+  candle only when all four OHLC fields are genuinely supplied and skips a
+  `"."` non-publication marker rather than carrying a value forward. New
+  minimal FMP cash-index EOD adapter requires full OHLC and **discards**
+  any vendor volume. All three: typed errors, bounded timeouts, sanitized
+  messages, no key or raw body in any error, no identity-changing
+  fallback.
+- **Operator preflight.** `scripts/preflight_free_cross_asset_data.py`
+  with `plan` (offline, zero requests) and `preflight-free`. Sequential,
+  **one request per probe, no retries**, no polling, no loops, no bulk
+  download. Credentials come only from package settings — the script never
+  opens, reads or prints `.env` and never dumps the environment. Output is
+  instrument, provider, data kind, status, count and date only.
+- **Controlled live pass — exactly one, 6 requests total.** Alpha
+  Vantage 6, **Twelve Data 0, FMP 0**.
+  - **PASS:** `WTIUSD` and `BRENTUSD` = `DAILY_REFERENCE` (5 points each,
+    latest 2026-09-09). A published daily benchmark: **not OHLC, not
+    intraday, not historical evidence**, and recorded as no kind of candle.
+  - **BLOCKED (inconclusive, not denied):** `XAUUSD` and `XAGUSD` spot and
+    daily. The Alpha Vantage **free daily request budget was exhausted**
+    mid-run — that key is shared with the accepted A9 NEWS provider — so
+    these were blocked *before* any entitlement verdict. Nothing is
+    recorded for them; re-probing needs a fresh daily budget, **not** a
+    paid plan.
+  - **CREDENTIAL_MISSING (zero requests):** all eight Twelve Data probes
+    and all four FMP index probes.
+  - **Free credentials still needed, both free tier:**
+    `TWELVE_DATA_API_KEY` and `FMP_API_KEY`.
+- **UI.** One capability sentence per cross-asset instrument from the
+  server catalog — "Data intraday tersedia" / "Data harian tersedia" /
+  "Harga referensi tersedia" / "Provider belum tersedia". A daily
+  benchmark reads as a **reference price**, never as daily candle data.
+  **No raw provider price is displayed**, no BUY/SELL, entry, stop loss,
+  take profit, win rate, accuracy or Signal Coverage appears, and catalog
+  rendering makes **no provider HTTP call** — asserted over every `fetch`
+  the page issues.
+- **Checks run.** `ruff check .` clean; **focused `tests/cross_asset`: 139
+  passed** (101 accepted D156/D157 unchanged + 38 new); **full engine
+  `pytest -q`: 2985 passed / 151 skipped / 0 failed**; web `vitest run`
+  **356 passed**; `eslint` clean; `tsc --noEmit` clean; `next build`
+  succeeded; **full Playwright: 32 passed / 0 failed**;
+  `git diff --check` clean. Four deliberate breakages were caught and
+  restored: attaching vendor volume to a cash index (2 failures),
+  substituting `SPY` for `SPX` (5), recording a crude benchmark as
+  `D1_CANDLES` (1), and widening a close-only metals row into a candle (1).
+- **Boundaries held.** $0 spend, no provider upgrade, no Vercel secret
+  change, no API-key setup. Binance = 0, Gemini = 0. No dataset
+  acquisition, no A10 replay, no cross-asset signal calibration, no model
+  training, no historical performance. `services/engine/research/`,
+  `app/market_data/`, `app/analysis/`, `app/trading_modes/`,
+  `app/multi_strategy/`, `app/api/analysis*.py`, `app/config.py`,
+  `app/backtest/` and `app/historical_evaluation/` are **byte-identical**
+  to the starting SHA. `R2C = LOCKED / DO NOT RUN`,
+  `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Historical replay remains
+  `PAUSED / STILL UNLOCKED`; `A10 = ACTIVE / NOT COMPLETE`.

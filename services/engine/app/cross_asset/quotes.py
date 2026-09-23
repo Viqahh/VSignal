@@ -1,0 +1,96 @@
+"""Non-candle cross-asset market data types (D159).
+
+A provider's output is not automatically a candle. Forcing everything
+into ``CrossAssetCandle`` is how a single daily *value* becomes a bar with
+``open == high == low == close`` -- a fabricated OHLC shape that looks
+analysable and is not. Three concepts therefore stay distinct:
+
+1. ``CrossAssetCandle`` (accepted, frozen in ``providers``) -- a real
+   open/high/low/close series, suitable for technical analysis.
+2. ``ProviderQuote`` -- one current or reference price. Not a candle, not
+   historical evidence, and never a bar of any timeframe.
+3. ``ReferenceSeriesPoint`` -- a date plus one value or close, such as a
+   published WTI daily benchmark. Not OHLC, because the provider did not
+   supply OHLC.
+
+None of these carries a fabricated volume, and neither of the two types
+here can be silently widened into a candle: they have no OHLC fields to
+widen into.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from enum import StrEnum
+from typing import Annotated
+
+from pydantic import BaseModel, PlainSerializer, model_validator
+
+from .domain import CANONICAL_INSTRUMENTS
+
+__all__ = [
+    "QuoteKind",
+    "ProviderQuote",
+    "ReferenceSeriesPoint",
+]
+
+DecimalStr = Annotated[Decimal, PlainSerializer(str, return_type=str, when_used="json")]
+
+
+class QuoteKind(StrEnum):
+    """What a single price actually is."""
+
+    #: A current or near-current exchange/reference rate.
+    SPOT = "SPOT"
+    #: A published daily benchmark or settlement value.
+    DAILY_BENCHMARK = "DAILY_BENCHMARK"
+
+
+class ProviderQuote(BaseModel):
+    """One price, with no pretence of being a bar."""
+
+    model_config = {"frozen": True}
+
+    provider: str
+    instrument: str
+    kind: QuoteKind
+    price: DecimalStr
+    #: When the provider says the price was observed, as aware UTC.
+    as_of: datetime
+
+    @model_validator(mode="after")
+    def _check(self) -> ProviderQuote:
+        if self.instrument not in CANONICAL_INSTRUMENTS:
+            raise ValueError(f"instrument '{self.instrument}' is not canonical")
+        if not self.price.is_finite() or self.price <= 0:
+            raise ValueError("price must be a finite positive decimal")
+        if self.as_of.tzinfo is None or self.as_of.utcoffset() is None:
+            raise ValueError("as_of must be timezone-aware")
+        if self.as_of.utcoffset() != timedelta(0):
+            raise ValueError("as_of must be normalized to UTC")
+        return self
+
+
+class ReferenceSeriesPoint(BaseModel):
+    """A date and one value from a published reference series.
+
+    Deliberately a **date**, not a datetime: a daily benchmark has no
+    verified intraday instant, and inventing a UTC time for it would be
+    the same mistake as inventing a D1 candle timestamp.
+    """
+
+    model_config = {"frozen": True}
+
+    provider: str
+    instrument: str
+    observed_on: date
+    value: DecimalStr
+
+    @model_validator(mode="after")
+    def _check(self) -> ReferenceSeriesPoint:
+        if self.instrument not in CANONICAL_INSTRUMENTS:
+            raise ValueError(f"instrument '{self.instrument}' is not canonical")
+        if not self.value.is_finite() or self.value <= 0:
+            raise ValueError("value must be a finite positive decimal")
+        return self

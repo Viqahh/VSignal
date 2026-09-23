@@ -6,7 +6,7 @@ import {
   CROSS_ASSET_DATA_STATUS_DETAIL,
   CROSS_ASSET_DATA_STATUS_LABEL,
 } from "../../lib/product/crossAssetCopy";
-import type { MarketOption } from "../../lib/product/markets";
+import { capabilityLabel, type MarketOption } from "../../lib/product/markets";
 
 /**
  * What the supervisor sees when a cross-asset instrument is selected.
@@ -19,6 +19,11 @@ import type { MarketOption } from "../../lib/product/markets";
  * Also deliberately absent: the words "coming soon". The instrument is
  * part of the official market universe today; what is pending is the
  * signal calibration and, for some instruments, the data integration.
+ *
+ * D159 adds one capability sentence, sourced from the server catalog's
+ * *verified* capabilities. It never triggers a provider request, and it
+ * never shows a price -- a capability is "what data exists", not the
+ * data.
  */
 export function CrossAssetNotice({ option }: { option: MarketOption }) {
   return (
@@ -36,6 +41,20 @@ export function CrossAssetNotice({ option }: { option: MarketOption }) {
             data-testid="cross-asset-data-status"
           >
             {CROSS_ASSET_DATA_STATUS_LABEL[option.dataStatus]}
+          </span>
+        </div>
+        <div className="vs-stat">
+          <span className="vs-stat__label">Kapabilitas data terverifikasi</span>
+          <span
+            className="vs-data-status"
+            data-status={
+              option.capabilities.length > 0
+                ? "PROVIDER_CONFIGURED"
+                : "PROVIDER_NOT_AVAILABLE"
+            }
+            data-testid="cross-asset-capability"
+          >
+            {capabilityLabel(option.capabilities)}
           </span>
         </div>
         <p className="vs-meta">

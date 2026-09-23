@@ -34,6 +34,23 @@ export const CROSS_ASSET_DATA_STATUS_DETAIL = {
     "belum ditetapkan. Harga tidak ditampilkan dan tidak diperkirakan.",
 } as const;
 
+/**
+ * Capability wording (D159). Derived from what a free provider was
+ * *verified* to serve, never from configuration and never from the
+ * canonical product timeframes.
+ *
+ * "Harga referensi" is deliberately distinct from "Data harian": a
+ * published daily benchmark is one value per date, not an OHLC bar, and
+ * calling it daily candle data would overstate it.
+ */
+export const CROSS_ASSET_CAPABILITY_LABEL = {
+  INTRADAY_CANDLES: "Data intraday tersedia",
+  D1_CANDLES: "Data harian tersedia",
+  SPOT_QUOTE: "Harga referensi tersedia",
+  DAILY_REFERENCE: "Harga referensi tersedia",
+  NONE: "Provider belum tersedia",
+} as const;
+
 /** Rendered once, so the supervisor never reads availability as evidence. */
 export const CROSS_ASSET_SCOPE_NOTE =
   "Universe pasar lintas aset (Forex, Logam, Energi, Indeks Saham) sudah " +

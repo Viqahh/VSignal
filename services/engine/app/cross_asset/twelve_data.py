@@ -36,6 +36,7 @@ from decimal import Decimal, InvalidOperation
 
 import httpx
 
+from .capability import TWELVE_DATA_CANDIDATES
 from .domain import (
     CANONICAL_INSTRUMENTS,
     interval_seconds,
@@ -45,7 +46,9 @@ from .domain import (
 from .errors import (
     CrossAssetDataInvalid,
     CrossAssetDataUnavailable,
+    CrossAssetEntitlementUnavailable,
     CrossAssetProviderNotConfigured,
+    CrossAssetRateLimited,
     ProviderTimeframeUnsupported,
 )
 from .providers import (
@@ -145,10 +148,66 @@ class TwelveDataCrossAssetProvider:
                 "Twelve Data credential is not configured"
             )
 
+        payload = self._request_series(
+            ticker=mapping.provider_ticker,
+            timeframe=canonical_timeframe,
+            limit=limit,
+        )
+        candles = self._parse(payload, canonical, canonical_timeframe)
+        ensure_ascending_unique(candles)
+        return candles
+
+    # -- candidate capability probe ----------------------------------------
+
+    def probe_candidate(
+        self, *, instrument: str, timeframe: str, limit: int = 5
+    ) -> Sequence[CrossAssetCandle]:
+        """Fetch through a **candidate** ticker, for capability probing only.
+
+        The candidate comes from the closed ``TWELVE_DATA_CANDIDATES``
+        registry -- there is no arbitrary ticker input here either. A
+        successful probe records a capability; it does **not** promote the
+        candidate into the accepted ``PROVIDER_MAPPINGS``, which only a
+        separate explicit acceptance may do.
+
+        The same transport and the same parser as ``fetch_candles`` are
+        used, so a probe cannot accidentally accept data the production
+        path would reject.
+        """
+        canonical = validate_instrument(instrument)
+        canonical_timeframe = validate_cross_asset_timeframe(timeframe)
+
+        if canonical_timeframe in PROVIDER_UNSUPPORTED_TIMEFRAMES:
+            raise ProviderTimeframeUnsupported(
+                f"Twelve Data fetch for timeframe '{canonical_timeframe}' is not "
+                f"a verified capability: "
+                f"{PROVIDER_UNSUPPORTED_TIMEFRAMES[canonical_timeframe]}"
+            )
+        candidate = TWELVE_DATA_CANDIDATES.get(canonical)
+        if candidate is None:
+            raise CrossAssetProviderNotConfigured(
+                f"no Twelve Data candidate is registered for '{canonical}'"
+            )
+        if not self._settings.has_twelve_data_credential():
+            raise CrossAssetProviderNotConfigured(
+                "Twelve Data credential is not configured"
+            )
+
+        payload = self._request_series(
+            ticker=candidate, timeframe=canonical_timeframe, limit=limit
+        )
+        candles = self._parse(payload, canonical, canonical_timeframe)
+        ensure_ascending_unique(candles)
+        return candles
+
+    # -- transport ----------------------------------------------------------
+
+    def _request_series(self, *, ticker: str, timeframe: str, limit: int) -> object:
+        """One request. Shared by the production fetch and the probe."""
         page_size = max(1, min(int(limit), self.MAX_PAGE_SIZE))
         params = {
-            "symbol": mapping.provider_ticker,
-            "interval": TIMEFRAME_TO_TWELVE_DATA[canonical_timeframe],
+            "symbol": ticker,
+            "interval": TIMEFRAME_TO_TWELVE_DATA[timeframe],
             "outputsize": page_size,
             "timezone": "UTC",
             "order": "ASC",
@@ -165,19 +224,21 @@ class TwelveDataCrossAssetProvider:
                 f"Twelve Data request failed: {type(exc).__name__}"
             ) from exc
 
+        if response.status_code in (401, 403):
+            raise CrossAssetEntitlementUnavailable(
+                "Twelve Data does not serve this symbol on the current plan"
+            )
+        if response.status_code == 429:
+            raise CrossAssetRateLimited("Twelve Data free-tier request limit reached")
         if response.status_code != 200:
             raise CrossAssetDataUnavailable(
                 f"Twelve Data returned HTTP {response.status_code}"
             )
 
         try:
-            payload = response.json()
+            return response.json()
         except ValueError as exc:
             raise CrossAssetDataInvalid("Twelve Data returned a non-JSON body") from exc
-
-        candles = self._parse(payload, canonical, canonical_timeframe)
-        ensure_ascending_unique(candles)
-        return candles
 
     # -- parsing ------------------------------------------------------------
 
@@ -187,9 +248,18 @@ class TwelveDataCrossAssetProvider:
         if not isinstance(payload, dict):
             raise CrossAssetDataInvalid("Twelve Data returned an unexpected body")
 
-        # The vendor signals errors in-band with a 200 status.
-        status = payload.get("status")
-        if status == "error":
+        # The vendor signals errors in-band with a 200 status, including
+        # plan/entitlement refusals and its free-tier request budget.
+        if payload.get("status") == "error":
+            code = payload.get("code")
+            if code in (401, 403):
+                raise CrossAssetEntitlementUnavailable(
+                    "Twelve Data does not serve this symbol on the current plan"
+                )
+            if code == 429:
+                raise CrossAssetRateLimited(
+                    "Twelve Data free-tier request limit reached"
+                )
             raise CrossAssetDataUnavailable("Twelve Data reported an error status")
 
         values = payload.get("values")

@@ -22,6 +22,7 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel
 
+from .capability import DataKind, verified_capabilities_for
 from .domain import (
     CANONICAL_INSTRUMENTS,
     CROSS_ASSET_TIMEFRAMES,
@@ -49,6 +50,11 @@ class CrossAssetCatalogEntry(BaseModel):
     provider: str | None
     #: Reviewer-facing explanation when the mapping is unresolved.
     provider_note: str | None
+    #: Data kinds **verified by a controlled live probe** (D159). Empty
+    #: until a real request returned real data: a canonical instrument
+    #: supporting seven product timeframes says nothing about what a free
+    #: provider can actually serve for it.
+    verified_capabilities: tuple[DataKind, ...] = ()
     #: Always true: a canonical instrument is part of the market universe
     #: whether or not its data integration is live.
     market_available: bool = True
@@ -98,6 +104,7 @@ def catalog_entry(
         ),
         provider=provider_name,
         provider_note=mapping.note,
+        verified_capabilities=verified_capabilities_for(canonical),
     )
 
 

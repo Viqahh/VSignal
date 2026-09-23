@@ -63,6 +63,9 @@ def test_d156_11b_catalog_exposes_no_secret_or_vendor_ticker(client: TestClient)
         "instrument", "display_name", "asset_class", "quote_currency",
         "denominated_in", "supported_timeframes", "volume_semantics",
         "data_status", "provider", "provider_note", "market_available",
+        # D159: what a free provider was *verified* to serve, separate
+        # from the canonical product timeframes above.
+        "verified_capabilities",
     }
 
 

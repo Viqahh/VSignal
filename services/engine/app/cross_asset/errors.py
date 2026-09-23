@@ -64,6 +64,25 @@ class CrossAssetDataUnavailable(CrossAssetError):
     http_status = 503
 
 
+class CrossAssetEntitlementUnavailable(CrossAssetError):
+    """The provider answered and refused: this instrument or data kind is
+    not served on the current (free) plan.
+
+    A clean, deliberate "no" -- distinct from a transport failure and
+    **never** a reason to upgrade a plan. It is recorded as a limitation.
+    """
+
+    code = "CROSS_ASSET_ENTITLEMENT_UNAVAILABLE"
+    http_status = 503
+
+
+class CrossAssetRateLimited(CrossAssetError):
+    """The provider's free-tier request budget is exhausted."""
+
+    code = "CROSS_ASSET_RATE_LIMITED"
+    http_status = 503
+
+
 class CrossAssetDataInvalid(CrossAssetError):
     """Provider returned data that failed parsing or integrity checks."""
 

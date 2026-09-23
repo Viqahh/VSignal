@@ -35,8 +35,28 @@ export const crossAssetCatalogEntrySchema = z.object({
   data_status: z.enum(["PROVIDER_CONFIGURED", "PROVIDER_NOT_AVAILABLE"]),
   provider: z.string().nullable(),
   provider_note: z.string().nullable(),
+  /**
+   * Data kinds a free provider was **verified** to serve by a controlled
+   * live probe (D159). Empty until a real request returned real data --
+   * an instrument supporting seven canonical product timeframes says
+   * nothing about what any provider can actually deliver for it.
+   */
+  verified_capabilities: z
+    .array(
+      z.enum([
+        "INTRADAY_CANDLES",
+        "D1_CANDLES",
+        "SPOT_QUOTE",
+        "DAILY_REFERENCE",
+        "UNAVAILABLE",
+      ]),
+    )
+    .default([]),
   market_available: z.boolean(),
 });
+
+export type DataKind =
+  CrossAssetCatalogEntry["verified_capabilities"][number];
 
 export const crossAssetCatalogSchema = z.object({
   count: z.number().int().nonnegative(),

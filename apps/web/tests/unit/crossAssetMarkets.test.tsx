@@ -27,6 +27,12 @@ function entry(
   asset_class: "FOREX" | "METAL" | "ENERGY" | "INDEX",
   data_status: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
   provider: string | null,
+  verified_capabilities: (
+    | "INTRADAY_CANDLES"
+    | "D1_CANDLES"
+    | "SPOT_QUOTE"
+    | "DAILY_REFERENCE"
+  )[] = [],
 ) {
   return {
     instrument,
@@ -42,6 +48,7 @@ function entry(
     data_status,
     provider,
     provider_note: null,
+    verified_capabilities,
     market_available: true,
   };
 }
@@ -56,8 +63,10 @@ const CATALOG: CrossAssetCatalog = {
     entry("AUDUSD", "AUD/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
     entry("XAUUSD", "Gold (XAU/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
     entry("XAGUSD", "Silver (XAG/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
-    entry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
-    entry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null),
+    entry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null,
+      ["DAILY_REFERENCE"]),
+    entry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null,
+      ["DAILY_REFERENCE"]),
     entry("SPX", "S&P 500", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
     entry("NDX", "Nasdaq 100", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
     entry("DJI", "Dow Jones Industrial Average", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
@@ -242,5 +251,46 @@ describe("D156 supervisor market universe", () => {
     expect(document.activeElement).toBe(select);
     await userEvent.selectOptions(select, "CROSS_ASSET:DAX40");
     expect(select.value).toBe("CROSS_ASSET:DAX40");
+  });
+});
+
+describe("D159 verified capability wording", () => {
+  it("states the verified capability, never a price", async () => {
+    await renderLoaded();
+
+    // WTI was verified as a daily benchmark only -> reference price wording.
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:WTIUSD");
+    expect(screen.getByTestId("cross-asset-capability")).toHaveTextContent(
+      "Harga referensi tersedia",
+    );
+
+    // Nothing verified -> the honest "no provider yet".
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
+    expect(screen.getByTestId("cross-asset-capability")).toHaveTextContent(
+      "Provider belum tersedia",
+    );
+
+    // A reference capability must never be worded as candle data.
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:BRENTUSD");
+    const notice = screen.getByTestId("cross-asset-notice");
+    expect(notice.textContent).not.toContain("Data intraday tersedia");
+    expect(notice.textContent).not.toContain("Data harian tersedia");
+    // and still no price of any kind
+    expect(notice.textContent).not.toMatch(/\d+[.,]\d{2,}/);
+  });
+
+  it("does not call any provider or candle endpoint while rendering", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await renderLoaded();
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:WTIUSD");
+
+    for (const call of fetchSpy.mock.calls) {
+      const url = String(call[0]);
+      expect(url).not.toContain("/candles");
+      expect(url).not.toContain("twelvedata");
+      expect(url).not.toContain("alphavantage");
+      expect(url).not.toContain("financialmodelingprep");
+    }
+    fetchSpy.mockRestore();
   });
 });

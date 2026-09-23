@@ -10,6 +10,14 @@ crypto calibration is reused on these instruments -- that calibration was
 validated on crypto data only.
 """
 
+from .capability import (
+    PROBE_PLAN,
+    VERIFIED_CAPABILITIES,
+    CapabilityResult,
+    CapabilityStatus,
+    DataKind,
+    verified_capabilities_for,
+)
 from .catalog import (
     CrossAssetCatalog,
     CrossAssetCatalogEntry,
@@ -45,6 +53,7 @@ from .providers import (
     ProviderMapping,
     provider_mapping_for,
 )
+from .quotes import ProviderQuote, QuoteKind, ReferenceSeriesPoint
 
 __all__ = [
     "AssetClass",
@@ -70,6 +79,15 @@ __all__ = [
     "CrossAssetError",
     "UnsupportedInstrument",
     "UnsupportedCrossAssetTimeframe",
+    "DataKind",
+    "CapabilityStatus",
+    "CapabilityResult",
+    "PROBE_PLAN",
+    "VERIFIED_CAPABILITIES",
+    "verified_capabilities_for",
+    "ProviderQuote",
+    "QuoteKind",
+    "ReferenceSeriesPoint",
     "CrossAssetProviderNotConfigured",
     "ProviderTimeframeUnsupported",
     "CrossAssetDataUnavailable",
