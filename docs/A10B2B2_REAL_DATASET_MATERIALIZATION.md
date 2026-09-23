@@ -5,9 +5,19 @@
 `674d2230c8a7ebc97e94794a2d3054cbdc979ef3` (D149) with CI run
 `35744715400` green on `engine` and `web`.
 
-**A10B2B2B status: `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`
-(D151).** The production dataset was materialized and verified twice; see
-§8. It is **not** accepted yet.
+**A10B2B2B status: `DONE / ACCEPTED` (D155).** Final external review:
+**PASS — P0 = 0 · P1 = 0 · P2 = 0.** The production dataset was
+materialized and verified twice in D151 (see §8); D152, D153 and D154 were
+documentation-consistency passes, and **D155 is the acceptance**. Accepted
+head `c01e3c9f3e895519e3bf4d29df656f93c4948107` (D154) with CI run
+`35812884723` green on `engine` and `web`. This accepts the dataset's
+materialization and **identity only** — the hash
+`ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7` over
+28/28 canonical series and **8,342,336 candles** — never performance.
+A10B2B2B's acceptance completes **A10B2B2**, **A10B2B** and **A10B2**;
+**A10 remains `ACTIVE / NOT COMPLETE`**, and the next A10B implementation
+slice, historical replay over the accepted dataset, is now
+`UNLOCKED / NEXT` and has not started.
 
 **No full production dataset was downloaded in D149 or D150** — the only
 live call across those two tasks was a single five-minute preflight that
@@ -162,7 +172,7 @@ or accuracy figure exists. Protected research is untouched: `R2C` and
 
 ## 8. D151 — production dataset materialization evidence
 
-**A10B2B2B status: `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`.**
+**A10B2B2B status at D151: `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`; accepted in D155 — see the header.**
 
 This section records the first real production materialization. It is
 **dataset-identity evidence only**: no replay ran, and no performance,

@@ -12579,3 +12579,55 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   **not** accepted; `A10B2B = ACTIVE / IMPLEMENTATION`;
   `A10 = ACTIVE / NOT COMPLETE`. Historical replay remains locked pending
   final external acceptance.
+
+### D155 — A10B2B2B final acceptance closeout
+
+- **Start gate:** clean tree, HEAD exactly
+  `c01e3c9f3e895519e3bf4d29df656f93c4948107`, CI run `35812884723`
+  `completed`/`success` on both `engine` and `web` for that exact SHA.
+- **Independent final external review: PASS — P0 = 0 / P1 = 0 / P2 = 0.**
+  The D151 materialization evidence and the D152/D153/D154 documentation
+  corrections were reviewed together; P1-1 (documentation consistency) is
+  independently confirmed closed. No further hardening is required.
+- **Accepted statuses.** **A10B2B1 = `DONE / ACCEPTED` (D147)**;
+  **A10B2B2A = `DONE / ACCEPTED` (D150)**;
+  **A10B2B2B = `DONE / ACCEPTED` (D155)**, which completes **A10B2B2**,
+  **A10B2B** and **A10B2 = `DONE / ACCEPTED`**. **A10 remains
+  `ACTIVE / NOT COMPLETE`.**
+- **What is accepted.** The production dataset `historical-dataset-v0.1`:
+  **28/28 canonical series**, **8,342,336 candles**, window
+  `[2022-01-01T00:00:00Z, 2025-01-01T00:00:00Z)`, production hash
+  `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`,
+  materialized in one uninterrupted D151 run and reproduced by a second
+  provider-free verification.
+- **What the hash is not.** The hash is **dataset identity under the
+  accepted protocol only**. It is not accuracy, TP-vs-SL outcome, win
+  rate, Signal Coverage, profitability, historical performance or a global
+  "VSignal accuracy" number. **No replay has run and no historical
+  performance result exists.**
+- **Next slice unlocked, not started.** The next A10B implementation slice
+  — **historical replay over the accepted dataset**, including the causal
+  no-lookahead replay timeline and the opportunity population/identity
+  frozen by A10A — is now **`UNLOCKED / NEXT`** and **has not started**.
+  No slice number beyond `A10B2` is defined in this repository, so none is
+  asserted. **D155 implemented and ran nothing**: no
+  `HistoricalDecisionSnapshot` replay, no Stage A/B/C evaluation, no
+  TP-vs-SL outcome evaluation, no Signal Coverage, no win rate, no
+  profitability and no performance aggregation.
+- **Scope.** `reviews/OPTION_A_A10B2B2B_MATERIALIZATION_REVIEW_CHECKLIST.md`,
+  `CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md`,
+  `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md`, the D136 status
+  annotation in `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md` (the
+  accepted protocol semantics in that document are unchanged) and this
+  log. Documentation only.
+- **Zero executable diff, proven:** `git diff c01e3c9` over
+  `services/engine/app`, `services/engine/scripts`,
+  `services/engine/tests`, `services/engine/research` and `apps/web` is
+  **empty**; `git diff --check` clean.
+- **No provider calls, no dataset access:** Binance = 0, Alpha Vantage = 0,
+  Gemini = 0, Vercel = 0. The external production dataset root was not
+  opened, read, mutated or re-verified, and no hash was regenerated.
+  Protected research untouched — `R2C = LOCKED / DO NOT RUN`,
+  `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.

@@ -1,10 +1,26 @@
-# A10B2B2B — Production Dataset Materialization Review Checklist (D151)
+# A10B2B2B — Production Dataset Materialization Review Checklist (D151 → D152 → D153 → D154 → D155)
 
-**Neither D151 nor D152 is acceptance.** A10B2B2B remains
-`REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING` — D152 closed the
-documentation-consistency finding below and upgraded no status. The
-independent external-review items are deliberately left unchecked, and
-**historical replay remains locked.**
+**Status: `DONE / ACCEPTED` (D155).**
+
+**Final external review: PASS · P0 = 0 · P1 = 0 · P2 = 0.**
+
+D151 materialized and twice-verified the production dataset; D152, D153
+and D154 were documentation-consistency passes, none of which was
+acceptance. **D155 is the acceptance**, on an independent final review of
+the D151 evidence and the corrected documentation. Accepted head
+`c01e3c9f3e895519e3bf4d29df656f93c4948107` (D154), with CI run
+`35812884723` `completed`/`success` on both `engine` and `web` for exactly
+that SHA as the acceptance gate.
+
+**A10B2B1 = `DONE / ACCEPTED` (D147)** · **A10B2B2A = `DONE / ACCEPTED`
+(D150)** · **A10B2B2B = `DONE / ACCEPTED` (D155)**, which completes
+A10B2B2, A10B2B and **A10B2**. **A10 remains `ACTIVE / NOT COMPLETE`.**
+
+Acceptance covers **the production dataset's materialization and identity
+only**. It is not acceptance of any historical result: **no replay has
+run, and no historical performance result, TP-vs-SL outcome, win rate,
+Signal Coverage, profitability or global "VSignal accuracy" number
+exists.**
 
 Reference: `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md` §8.
 
@@ -71,7 +87,7 @@ performance, and no replay was run.
 
 **P0 = 0 · P1 = 1 · P2 = 0**
 
-- [ ] **P1-1 — OPEN through D152, author-side closure re-attempted in D153** — documentation carried stale,
+- [x] **P1-1 CLOSED** *(author side D152 → D153 → D154; independently confirmed D155)* — documentation carried stale,
       internally contradictory pre-D151 current-state claims.
       `CURRENT_PHASE.md` still summarised `A10B2 = UNLOCKED / NEXT and
       not started` and, right after correctly describing the D151
@@ -142,67 +158,86 @@ REVIEW_PENDING` — stale, because D147 accepted it.
       no broad repository rewrite, no prompt or decision-log history
       rewritten.
 
-*Author-side closure evidence only. P1-1 remains open until independently
-confirmed below.*
+*Author-side closure evidence, independently confirmed in the D155 final
+review below.*
 
 ### External review of the D152 + D153 + D154 documentation fixes
 
-- [ ] The post-D151 state is stated consistently across
+- [x] The post-D151 state is stated consistently across
       `CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md` and
       `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md`, with no surviving
       current-state claim that the dataset does not exist.
-- [ ] Historical truth is preserved: D149/D150 had no production dataset,
+- [x] Historical truth is preserved: D149/D150 had no production dataset,
       D150 unlocked A10B2B2B, D151 materialized it — and archived prompts
       and historical decision entries were not rewritten.
-- [ ] No status was upgraded by D152: A10B2B2B is still submitted for
-      acceptance, not accepted, and replay remains locked.
+- [x] No status was upgraded by D152, D153 or D154: A10B2B2B was still
+      only submitted for acceptance across all three, and replay stayed
+      locked until this acceptance.
 
 ## Required external review
 
 ### Materialization integrity
-- [ ] The dataset was acquired by the accepted operator and accepted
+- [x] The dataset was acquired by the accepted operator and accepted
       A10B2B1 layer, with no executable change smuggled in alongside the
       production evidence.
-- [ ] Both verification runs genuinely re-read the persisted candles
+- [x] Both verification runs genuinely re-read the persisted candles
       rather than trusting checkpoints or the sidecar.
-- [ ] The two hashes are identical and the sidecar agrees with them.
-- [ ] 28/28 COMPLETE with zero partial files, and every series carries
+- [x] The two hashes are identical and the sidecar agrees with them.
+- [x] 28/28 COMPLETE with zero partial files, and every series carries
       the expected files.
-- [ ] Candle counts are consistent with the frozen window and each
+- [x] Candle counts are consistent with the frozen window and each
       timeframe's interval.
 
 ### Gap evidence
-- [ ] The observed persisted-data gap (~12:40–14:00 UTC on 2023-03-24) is
+- [x] The observed persisted-data gap (~12:40–14:00 UTC on 2023-03-24) is
       market evidence rather than an acquisition defect — confirm the
       interval-scaled missing-bar counts per symbol (`M1` 80, `M5` 16,
       `M15` 5, `M30` 2, `H1` 1, `H4` 0, `D1` 0) and their consistency
       across all four symbols.
-- [ ] The documentation says the observed gap is **consistent with** the
+- [x] The documentation says the observed gap is **consistent with** the
       Binance Spot interruption publicly documented that day (beginning
       11:27 UTC, normal spot trading resuming 14:00 UTC), and does **not**
       claim the missing-candle interval proves the exact full maintenance
       duration.
-- [ ] Nothing was filled, interpolated, forward-filled or repaired.
-- [ ] Gaps are not presented as a trading-performance signal.
+- [x] Nothing was filled, interpolated, forward-filled or repaired.
+- [x] Gaps are not presented as a trading-performance signal.
 
 ### Boundaries and claims
-- [ ] The production hash is presented as dataset identity only, never as
+- [x] The production hash is presented as dataset identity only, never as
       accuracy, win rate, profitability or performance.
-- [ ] The dataset lives outside the repository and nothing raw was
+- [x] The dataset lives outside the repository and nothing raw was
       committed.
-- [ ] Protected research remains untouched and was not a source.
-- [ ] No replay or performance work was performed or unlocked.
+- [x] Protected research remains untouched and was not a source.
+- [x] No replay or performance work was performed in D151, D152, D153 or
+      D154, and none was unlocked before this acceptance.
 
-## Final acceptance gate — do NOT check until a genuine external review
-## of this evidence has been performed
+## Final acceptance gate — COMPLETE (D155)
 
-- [ ] *(external review)* Independent confirmation of the materialization
+Independent external review of the D151 evidence and the D152/D153/D154
+documentation corrections returned **PASS**, **P0 = 0 · P1 = 0 · P2 = 0**.
+No further hardening is required.
+
+- [x] *(external review)* Independent confirmation of the materialization
       and both verification results.
-- [ ] *(external review)* Independent confirmation that the recorded gaps
+- [x] *(external review)* Independent confirmation that the recorded gaps
       are legitimate market evidence.
-- [ ] *(external review)* Independent confirmation that no executable
+- [x] *(external review)* Independent confirmation that no executable
       change and no dataset data entered the repository.
-- [ ] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
-- [ ] *(external review)* A10B2B2B may then be marked `DONE / ACCEPTED`,
-      and only then may the next A10 slice (historical replay) be
-      considered.
+- [x] *(external review)* Final PASS/FAIL with P0/P1/P2 counts.
+- [x] *(external review)* **Final result: PASS — P0 = 0, P1 = 0, P2 = 0.**
+- [x] *(product owner)* **A10B2B2B = `DONE / ACCEPTED`**, completing
+      A10B2B2, A10B2B and **A10B2**. The production dataset
+      `historical-dataset-v0.1` — 28/28 canonical series, **8,342,336
+      candles**, hash
+      `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7` —
+      is accepted as **dataset identity only, never performance**.
+- [x] *(product owner)* **The next A10B implementation slice — historical
+      replay over the accepted dataset, including the replay timeline and
+      the opportunity population/identity — is now `UNLOCKED / NEXT` and
+      has not started.** No slice number beyond A10B2 is defined in this
+      repository, so none is asserted here. **D155 implemented and ran
+      nothing**: no replay, no Stage A/B/C evaluation, no TP-vs-SL
+      outcome, no Signal Coverage, no win rate, no profitability and no
+      performance aggregation. `R2C` and `Phase 12B` remain
+      `LOCKED / DO NOT RUN`, 2025 model performance remains `UNCONSUMED`
+      and the 2026 external holdout remains `UNTOUCHED`.

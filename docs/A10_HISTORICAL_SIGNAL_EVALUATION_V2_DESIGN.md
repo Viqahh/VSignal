@@ -15,15 +15,20 @@ A10A accepts the *protocol*, not an implementation.
 > **Current status annotation (added D136, not part of the accepted
 > design):** **A10B1 = `DONE / ACCEPTED` (D135)** — the
 > `app/historical_evaluation/` outcome core, implemented in D133 and
-> hardened in D134. **A10B2 = `UNLOCKED / NEXT`** and not started.
-> **A10 = `ACTIVE`**, not complete. Still true today: **no historical
-> dataset has been downloaded and no historical performance result has
-> been generated.** *The protocol semantics in this document remain
-> accepted and unchanged.*
+> hardened in D134. *(At D136, A10B2 was `UNLOCKED / NEXT` and not
+> started; it has since been implemented and **accepted — A10B2 =
+> `DONE / ACCEPTED` (D155)**, and the production dataset
+> `historical-dataset-v0.1` now exists: 28/28 canonical series, 8,342,336
+> candles, hash
+> `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7` —
+> dataset identity only, never performance.)* **A10 = `ACTIVE / NOT
+> COMPLETE`.** Still true today: **no historical replay has run and no
+> historical performance result has been generated.** *The protocol
+> semantics in this document remain accepted and unchanged.*
 
 `A10 = ACTIVE` · `A10A = DONE / ACCEPTED` (D132) ·
 `A10B = ACTIVE / IMPLEMENTATION` · `A10B1 = DONE / ACCEPTED` (D135) ·
-`A10B2 = UNLOCKED / NEXT` (not started) ·
+`A10B2 = DONE / ACCEPTED` (D155) ·
 `A9 = DONE / ACCEPTED` (unchanged) · `A11-A14 = LOCKED / FUTURE`
 
 **D130 external review:** P0 = 0, P1 = 4, P2 = 3 — all seven closed here.
