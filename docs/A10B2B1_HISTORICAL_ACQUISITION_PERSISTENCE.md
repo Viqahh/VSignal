@@ -38,7 +38,10 @@ So the work is two milestones:
   persistence infrastructure offline.
 - **A10B2B2** — the controlled real materialization run, held **LOCKED**
   until A10B2B1 was externally accepted. That acceptance landed in D147,
-  so A10B2B2 is now `UNLOCKED / NEXT` and has not started.
+  which unlocked A10B2B2. It has since run: A10B2B2A was accepted in
+  D150 and **D151 materialized the real dataset**, now
+  `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING` — see
+  `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md`.
 
 ## 2. Frozen acquisition contract
 
@@ -301,7 +304,12 @@ semantics.
 
 ## 11. Claim boundaries
 
-After D145 it remains true that no real historical dataset has been
-downloaded, no real production dataset hash exists, historical replay has
-not run, and no win rate, Signal Coverage, profitability, forward-observed
-evidence or global "VSignal accuracy" number exists.
+As of D145 — the state this slice documents — no real historical dataset
+had been downloaded and no real production dataset hash existed. **D151
+has since materialized the production dataset** (28/28 series, 8,342,336
+candles, hash
+`ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`), so
+that part is no longer current. What this slice never claimed, and what
+still does not exist, is historical replay output: replay has not run, and
+no win rate, Signal Coverage, profitability, forward-observed evidence or
+global "VSignal accuracy" number exists.

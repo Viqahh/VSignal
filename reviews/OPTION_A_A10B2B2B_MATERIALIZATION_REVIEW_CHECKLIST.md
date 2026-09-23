@@ -71,7 +71,7 @@ performance, and no replay was run.
 
 **P0 = 0 · P1 = 1 · P2 = 0**
 
-- [x] **P1-1 CLOSED** *(D152)* — documentation carried stale,
+- [ ] **P1-1 — OPEN through D152, author-side closure re-attempted in D153** — documentation carried stale,
       internally contradictory pre-D151 current-state claims.
       `CURRENT_PHASE.md` still summarised `A10B2 = UNLOCKED / NEXT and
       not started` and, right after correctly describing the D151
@@ -87,9 +87,43 @@ performance, and no replay was run.
       prompts, historical decision entries and explicitly time-qualified
       earlier-state evidence were deliberately left intact.
 
-*Closure claimed by the author; requires independent confirmation below.*
+**D152 did not close P1-1.** Independent review of the actual D152
+repository returned **P0 = 0 · P1 = 1 · P2 = 0**: residual current-state
+contradictions survived D152's edits. Specifically, the `README.md` A10
+summary still ended the D151 sentence with "no historical dataset has been
+downloaded"; a deeper current A10 block in `CURRENT_PHASE.md` still called
+A10B2B1 `EXTERNAL_REVIEW_HARDENED / REVIEW_PENDING`, not accepted, despite
+its D147 acceptance; and a later `CURRENT_PHASE.md` current-state
+paragraph still asserted "No historical dataset was downloaded" directly
+after the paragraph recording the 8,342,336-candle materialization.
 
-### External review of the D152 documentation fix
+**D153 — residual hardening response (author side).**
+
+- [x] `README.md` A10 summary: the contradicting tail replaced with the
+      production dataset's existence, identity and hash, plus the
+      still-true limit that no replay or historical performance result
+      exists.
+- [x] `CURRENT_PHASE.md` A10B2B1: current state now reads
+      `DONE / ACCEPTED` (D147), with the `EXTERNAL_REVIEW_HARDENED /
+      REVIEW_PENDING` state kept as explicit D145 history.
+- [x] `CURRENT_PHASE.md` dataset-existence paragraph: replaced with the
+      correct distinction — the dataset exists; replay output, Stage
+      A/B/C evaluation, TP-vs-SL results, win rate, Signal Coverage,
+      profitability, historical performance and global accuracy do not.
+- [x] Sibling surfaces carrying the same present-tense superseded claim
+      (`docs/A10B2A_HISTORICAL_DATASET_CORE.md`,
+      `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md`,
+      `reviews/OPTION_A_A10B2B1_REVIEW_CHECKLIST.md`,
+      `reviews/OPTION_A_A10B2B2A_PREFLIGHT_REVIEW_CHECKLIST.md`)
+      time-qualified rather than rewritten.
+- [x] Archived prompts, `docs/DECISIONS.md` history and explicitly
+      time-qualified earlier-state evidence left intact; no status
+      upgraded.
+
+*Author-side closure evidence only. P1-1 remains open until independently
+confirmed below.*
+
+### External review of the D152 + D153 documentation fixes
 
 - [ ] The post-D151 state is stated consistently across
       `CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md` and

@@ -12439,3 +12439,87 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   The production dataset exists with verified hash
   `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`;
   **no historical performance result exists and replay remains locked.**
+
+### D153 — A10B2B2B final documentation-consistency hardening (residual current-state claims only)
+
+- **Start gate:** clean tree, HEAD exactly
+  `441fbacaf26a805ebdfebc3d8b53214951fd9249`, CI run `35767785410`
+  `completed`/`success` on both `engine` and `web` for that exact SHA.
+- **Why D153 exists.** D152's author report claimed P1-1 closed.
+  Independent review of the actual D152 repository returned
+  **P0 = 0 / P1 = 1 / P2 = 0** — P1-1 remained **OPEN**, because residual
+  pre-D151 current-state claims survived D152's edits. The checklist entry
+  that marked P1-1 closed in D152 has been corrected; **D152 did not
+  independently close it.**
+- **Residual finding A — `README.md`.** The current A10 summary still
+  ended the D151 sentence with "no historical dataset has been downloaded,
+  and no historical performance result has been generated", directly
+  contradicting the `REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`
+  clause preceding it. Replaced with the production dataset's existence
+  (`historical-dataset-v0.1`, 28/28 series, 8,342,336 candles, the frozen
+  window and the production hash), its pending external review, and the
+  still-true limit that no replay and no historical performance result
+  exist.
+- **Residual finding B — `CURRENT_PHASE.md` / A10B2B1.** A deeper current
+  A10 block still called A10B2B1 `EXTERNAL_REVIEW_HARDENED /
+  REVIEW_PENDING`, not accepted. Corrected to
+  **`A10B2B1 = DONE / ACCEPTED` (D147)**, with the earlier state kept as
+  explicit D145 history and the D146 hardening and D147 acceptance gate
+  (`35734836978`, SHA `36189f5192d1af755dad19173774e71910c9d433`)
+  recorded.
+- **Residual finding C — `CURRENT_PHASE.md` / dataset existence.** A later
+  current-state paragraph still asserted "No historical dataset was
+  downloaded", immediately after the paragraph recording the D151
+  materialization. Replaced with the correct distinction: **the dataset
+  exists** (28/28 series, 8,342,336 candles, 3.1 GiB, production hash,
+  second provider-free verification); what does **not** exist is
+  historical replay output — no `HistoricalDecisionSnapshot` replay, no
+  Stage A/B/C evaluation, no TP-vs-SL result, no win rate, no Signal
+  Coverage, no profitability, no historical performance and no global
+  "VSignal accuracy" number.
+- **Further current-state hits found by the D153 audit, not named in the
+  finding list.** The D150 acceptance sentence "the preflight is not a
+  provider SLA and no dataset exists" appeared verbatim in both
+  `README.md` and `CURRENT_PHASE.md` and was time-qualified to "no dataset
+  existed at that point"; `docs/A10B2A_HISTORICAL_DATASET_CORE.md` carried
+  two present-tense claims (§13 "No real historical dataset exists after
+  D140" and §17 "No historical dataset has been downloaded … A10B2B is
+  `UNLOCKED / NEXT` and has not started"), both rewritten as D140-state
+  history with the post-D151 correction stated;
+  `docs/A10B2B1_HISTORICAL_ACQUISITION_PERSISTENCE.md` §1 and §11, and the
+  A10B2B1 and A10B2B2A review checklists, were time-qualified the same
+  way. Every edit preserves the original finding, evidence and verdict.
+- **Historical truth preserved.** Archived prompts under `prompts/`,
+  historical entries in `docs/DECISIONS.md`, and explicitly time-qualified
+  earlier-state evidence (including §7 of the materialization doc and the
+  `A10B2B2B = UNLOCKED / NEXT` line in its §8.1 D151 start-gate record)
+  were left intact. The chronology D145 → D146 → D147 acceptance → D149 →
+  D150 acceptance and unlock → D151 materialization → D152 first
+  documentation pass → D153 residual hardening stands as written.
+- **Gap wording unchanged.** The accepted evidence — observed
+  persisted-data gap ~12:40-14:00 UTC on 2023-03-24, per-symbol counts
+  `M1` 80, `M5` 16, `M15` 5, `M30` 2, `H1` 1, `H4` 0, `D1` 0, described as
+  consistent with the Binance Spot interruption that day and explicitly
+  not proof of the exact full outage duration — was neither broadened nor
+  altered.
+- **Zero executable diff, proven:** `git diff 441fbac` over
+  `services/engine/app`, `services/engine/scripts`,
+  `services/engine/tests`, `services/engine/research` and `apps/web` is
+  **empty**; `git diff --check` clean.
+- **No provider calls, no dataset access:** Binance = 0, Alpha
+  Vantage = 0, Gemini = 0, Vercel = 0. The external production dataset
+  root was not opened, read, mutated, re-acquired or re-verified, no hash
+  was regenerated and no second dataset root was created. No replay,
+  Stage A/B/C evaluation, TP-vs-SL outcome, Signal Coverage, win rate,
+  profitability or performance aggregation was run or created.
+  `R2C = LOCKED / DO NOT RUN`, `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Status after D153 (unchanged by D153):** `A10B2B1 = DONE / ACCEPTED`
+  (D147); `A10B2B2A = DONE / ACCEPTED` (D150);
+  **`A10B2B2B = REAL DATASET MATERIALIZED / EXTERNAL_REVIEW_PENDING`** —
+  **not** accepted; `A10B2B = ACTIVE / IMPLEMENTATION`;
+  `A10 = ACTIVE / NOT COMPLETE`. The production dataset exists with hash
+  `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`;
+  **no historical performance result exists and historical replay remains
+  locked pending final external acceptance.**

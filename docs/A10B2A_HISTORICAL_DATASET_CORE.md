@@ -498,8 +498,10 @@ opportunity generation, strategy/`AUTO` evaluation, risk orchestration,
 target evaluation over real history, metrics, win rates, Signal Coverage,
 `ReportCore`, database, API, web UI and deployment — all later slices.
 
-**No real historical dataset exists after D140.** Acceptance of the
-core does not create one — see §17.
+**No real historical dataset existed at D140.** Acceptance of the core
+did not create one — see §17. *(**D151 has since materialized the
+production dataset** under A10B2B2B; that is D151 evidence, outside this
+acceptance — see `docs/A10B2B2_REAL_DATASET_MATERIALIZATION.md`.)*
 
 ## 14. D138 external-review hardening — what changed
 
@@ -605,11 +607,14 @@ are accepted. It does **not** mean:
 - forward-observed evidence exists;
 - any protected research is unlocked.
 
-**No historical dataset has been downloaded. No historical performance
-result has been generated. No global "VSignal accuracy" number exists.**
-`HISTORICAL_SIMULATED` remains distinct from `FORWARD_OBSERVED`. A10B2B
-(acquisition + persistence) is `UNLOCKED / NEXT` and has not started;
-A10B and A10 remain `ACTIVE / NOT COMPLETE`.
+**At D140 no historical dataset had been downloaded, and A10B2B
+(acquisition + persistence) was `UNLOCKED / NEXT` and had not started.**
+Both have since changed: A10B2B1 was accepted in D147, A10B2B2A in D150,
+and **D151 materialized the production dataset**. What has *not* changed
+is the claim boundary this section exists to state: **no historical
+performance result has been generated and no global "VSignal accuracy"
+number exists.** `HISTORICAL_SIMULATED` remains distinct from
+`FORWARD_OBSERVED`; A10B and A10 remain `ACTIVE / NOT COMPLETE`.
 
 ## 18. Protected research
 

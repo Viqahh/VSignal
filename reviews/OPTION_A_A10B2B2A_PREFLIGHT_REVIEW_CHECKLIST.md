@@ -15,10 +15,11 @@ that gate.** Those earlier states are history, preserved below.
 
 **No full dataset materialization occurred during D149 or D150.** The only
 live call in either task was D149's single Binance Spot historical-klines
-request covering five minutes of 2022 data, which persisted nothing. No
-production dataset exists, no production dataset hash exists, none of the
-28 production series has been materialized, and no replay or historical
-performance result has been generated.
+request covering five minutes of 2022 data, which persisted nothing. At
+D150 no production dataset existed, no production dataset hash existed and
+none of the 28 production series had been materialized; **D151 has since
+materialized all 28 series**. No replay has run and no historical
+performance result has been generated in any of these tasks.
 
 Accepted head `674d2230c8a7ebc97e94794a2d3054cbdc979ef3` (D149), with CI
 run `35744715400` `completed`/`success` on both `engine` and `web` for
@@ -149,8 +150,9 @@ the repository: the repository root and every descendant are rejected; an
 external path is accepted; an unrelated non-empty external directory with
 no `snapshot.json` is rejected; an empty external directory and an
 existing resumable A10 snapshot root are allowed. Recommended real-run
-root is `../VSignal-data/a10/historical-dataset-v0.1`. **No production
-dataset root exists yet.**
+root is `../VSignal-data/a10/historical-dataset-v0.1`. *(No production
+dataset root existed at D150; **D151 created and populated one** at that
+recommended external location.)*
 
 **Materialization** — `materialize` does exactly the accepted
 `acquire_production_dataset(...)` then the accepted

@@ -16,10 +16,12 @@ history, recorded below and not erased — what follows the "Final
 acceptance gate — COMPLETE (D147)" heading is the current state.
 
 Acceptance covers **the acquisition and persistence infrastructure only**.
-It is not acceptance of a real historical dataset, because none exists:
-no production dataset has been downloaded, no production hash exists, and
-**no live Binance dataset verification occurred** — every test in this
-lineage ran offline against a deterministic fake provider.
+It was not acceptance of a real historical dataset, because at D147 none
+existed: no production dataset had been downloaded, no production hash
+existed, and **no live Binance dataset verification occurred** — every
+test in this lineage ran offline against a deterministic fake provider.
+(**D151 has since materialized the production dataset**; that is D151
+evidence, not part of this acceptance.)
 
 Accepted head `36189f5192d1af755dad19173774e71910c9d433` (D146), with CI
 run `35734836978` `completed`/`success` on both `engine` and `web` for
