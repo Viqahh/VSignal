@@ -12850,3 +12850,67 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `ACTIVE / IMPLEMENTATION`** — hardened, **not accepted**; external review
   required. Historical replay = `PAUSED / STILL UNLOCKED`.
   `A10B2 = DONE / ACCEPTED` (D155). `A10 = ACTIVE / NOT COMPLETE`.
+
+### D158 — Cross-Asset Supervisor MVP Foundation: acceptance closeout
+
+- **Start gate:** clean tree, HEAD exactly
+  `be6b746829f1960a96df8e9b9bf5d15a248be874`, CI run `35819269901`
+  `completed`/`success` on both `engine` and `web` for that exact SHA.
+- **Independent final external review of D156 + D157: PASS — P0 = 0 /
+  P1 = 0 / P2 = 0.** No further hardening is required.
+- **Accepted lineage.** **D156** implemented the foundation — the canonical
+  cross-asset identities, the provider-neutral data boundary, the catalog
+  API and the supervisor-visible UI. **D157** closed the D156 external
+  review (P0=0/P1=7/P2=2, all nine: the A9 E2E contract, model-level
+  `CrossAssetCandle` invariants, Twelve Data D1 time semantics, closed-bar
+  truth, catalog status truthfulness, cash-index volume, and the
+  settings/error-narrowing pair). **D158 is the acceptance.**
+  **Cross-Asset Supervisor MVP Foundation = `DONE / ACCEPTED` (D158).**
+- **What is accepted.** The **canonical 12-instrument universe, unchanged**
+  — `EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD`, `XAGUSD`, `WTIUSD`,
+  `BRENTUSD`, `SPX`, `NDX`, `DJI`, `DAX40` — and the **provider-neutral
+  boundary**: canonical identity independent of any vendor spelling, the
+  `CrossAssetProvider` protocol, the `CrossAssetCandle` invariants, and
+  fail-closed behaviour on every unresolved mapping, absent credential,
+  unverified provider capability and provider fault.
+- **What is NOT accepted, stated explicitly.**
+  - **No cross-asset BUY/SELL signal exists** — no direction, strength,
+    entry, stop loss, take profit or risk level for any cross-asset
+    instrument. Cross-asset strategy and risk calibration remains
+    unvalidated, and no accepted crypto threshold is reused.
+  - **No cross-asset historical performance exists** — no replay, TP-vs-SL
+    outcome, win rate, Signal Coverage, profitability or accuracy figure.
+  - **Twelve Data live connectivity has NOT been tested or accepted.**
+    Every test in this lineage ran against a mocked transport and made
+    **zero** provider requests, so `PROVIDER_CONFIGURED` remains a
+    configuration statement and never a connectivity claim.
+- **Next slice unlocked, not started.** **Forex / Gold / Silver provider
+  setup and connectivity = `UNLOCKED / NEXT`.** That slice owns the Twelve
+  Data credential setup and the first controlled live request, and is the
+  only thing that may ever introduce a live data status. **D158 performed
+  no provider call and no API-key access or setup.**
+- **Unresolved by design, not a defect.** `WTIUSD`, `BRENTUSD`, `SPX`,
+  `NDX`, `DJI` and `DAX40` keep `provider=None` until a benchmark/vendor
+  contract is verified. **No ETF may ever substitute for an index.** This
+  acceptance does not close that gap and must not be read as doing so.
+- **Unchanged by this acceptance.** Historical replay =
+  `PAUSED / STILL UNLOCKED`; `A10B2 = DONE / ACCEPTED` (D155);
+  `A10 = ACTIVE / NOT COMPLETE`. The accepted crypto production dataset
+  `historical-dataset-v0.1` — 28/28 canonical series, 8,342,336 candles,
+  hash `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`
+  — remains **untouched**, as do the accepted A0-A9 behaviours, the crypto
+  `market_data` layer and the v1/v2/v3 analysis semantics.
+- **Scope.** `CURRENT_PHASE.md`, `README.md`,
+  `docs/CROSS_ASSET_SUPERVISOR_MVP.md`, `docs/ROADMAP.md` (one row, for
+  consistency) and this log. Documentation and status only.
+- **Zero executable diff, proven:** `git diff be6b746` over
+  `services/engine/app`, `services/engine/scripts`,
+  `services/engine/tests`, `services/engine/research` and `apps/web` is
+  **empty**; `git diff --check` clean.
+- **Boundaries held.** No provider call: Binance = 0, Alpha Vantage = 0,
+  Gemini = 0, Twelve Data = 0, Vercel = 0. No API-key access or setup. The
+  external production dataset root was not opened, read or mutated. No
+  replay, evaluation or performance work. `R2C = LOCKED / DO NOT RUN`,
+  `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.

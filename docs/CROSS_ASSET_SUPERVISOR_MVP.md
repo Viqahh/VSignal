@@ -1,13 +1,46 @@
-# Cross-Asset Supervisor MVP — Market Universe Foundation (D156)
+# Cross-Asset Supervisor MVP — Market Universe Foundation (D156 → D157 → D158)
 
-**Status: `ACTIVE / IMPLEMENTATION` — hardened in D157, still not
-accepted.** D156 is the foundation slice only: canonical identity, a
-provider-neutral data boundary, the catalog API and the supervisor-visible
-UI. It deliberately ships **no cross-asset signal**.
+**Status: `DONE / ACCEPTED` (D158).** Final external review of the
+D156 + D157 lineage: **PASS — P0 = 0 · P1 = 0 · P2 = 0.** Accepted head
+`be6b746829f1960a96df8e9b9bf5d15a248be874` (D157) with CI run
+`35819269901` `completed`/`success` on both `engine` and `web` for exactly
+that SHA as the acceptance gate.
 
-**D156 external review: P0 = 0 · P1 = 7 · P2 = 2.** D157 is the
-author-side response and closed all nine; see §9. **External review
-remains required** — the Cross-Asset MVP is **not** accepted.
+**Accepted lineage:** **D156** implemented the foundation — canonical
+identity, the provider-neutral data boundary, the catalog API and the
+supervisor-visible UI. **D157** closed the D156 external review
+(P0 = 0 · P1 = 7 · P2 = 2, all nine; see §9). **D158** is the acceptance.
+
+**What acceptance covers: the market-universe foundation only.**
+
+- The **canonical 12-instrument universe is accepted unchanged** — four
+  FX majors, gold and silver, WTI and Brent, and four cash indices.
+- The **provider-neutral boundary is accepted**: canonical identity
+  independent of vendor spelling, the `CrossAssetProvider` protocol, the
+  `CrossAssetCandle` invariants, and fail-closed behaviour throughout.
+
+**What acceptance does NOT cover, stated explicitly:**
+
+- **No cross-asset BUY/SELL signal exists.** No direction, strength,
+  entry, stop loss, take profit or risk level, for any cross-asset
+  instrument. Cross-asset strategy and risk calibration remains
+  unvalidated, and no accepted crypto threshold is reused.
+- **No cross-asset historical performance exists** — no replay, win rate,
+  Signal Coverage, profitability or accuracy figure.
+- **Twelve Data live connectivity has NOT been tested or accepted.**
+  Every test in this lineage ran against a mocked transport; zero provider
+  requests were made. `PROVIDER_CONFIGURED` is a configuration statement,
+  never a connectivity claim (§9.5).
+
+**Next: Forex / Gold / Silver provider setup and connectivity =
+`UNLOCKED / NEXT`** — not started. That slice owns the Twelve Data
+credential setup and the first controlled live request; it is the only
+thing that may ever introduce a live data status.
+
+**Energy and index provider mappings remain unresolved by design** and are
+*not* a defect closed by this acceptance. `WTIUSD`, `BRENTUSD`, `SPX`,
+`NDX`, `DJI` and `DAX40` stay `provider=None` until a benchmark/vendor
+contract is verified, and **no ETF may ever substitute for an index**.
 
 **Historical replay: `PAUSED / STILL UNLOCKED`.** The next A10B slice was
 unlocked by D155 and has not started. This supervisor MVP is a controlled
@@ -17,8 +50,8 @@ priority insertion *before* it, not a cancellation of it.
 accepted crypto work: the accepted production dataset
 `historical-dataset-v0.1` — 28/28 canonical series, 8,342,336 candles,
 hash `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7` —
-is untouched by D156, and A10B2 stays `DONE / ACCEPTED` (D155). No
-accepted A0-A9 behaviour changed.
+is untouched by D156, D157 and D158, and A10B2 stays `DONE / ACCEPTED`
+(D155). No accepted A0-A9 behaviour changed.
 
 ## 1. Canonical cross-asset universe
 
@@ -209,8 +242,8 @@ performance number exists**, and D156 produced none.
 ## 9. D157 external-review hardening
 
 D156 external review returned **P0 = 0 · P1 = 7 · P2 = 2**. All nine are
-closed below. **This is the author-side response; external review remains
-required and the Cross-Asset MVP is not accepted.**
+closed below. Independent review of the D156 + D157 lineage then returned
+**PASS — P0 = 0 · P1 = 0 · P2 = 0**, and **D158 accepted it**.
 
 ### 9.1 Web E2E contract (P1)
 
