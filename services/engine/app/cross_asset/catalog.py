@@ -78,6 +78,23 @@ def _credential_present(
     return False
 
 
+def _evidence_for(canonical: str) -> tuple[CapabilityEvidence, ...]:
+    """Evidence for this instrument, checked to actually be about it.
+
+    The registry is keyed by instrument, so a mis-keyed record would
+    otherwise be served under the wrong instrument -- attributing one
+    market's verified capability to another.
+    """
+    records = verified_capabilities_for(canonical)
+    for record in records:
+        if record.instrument != canonical:
+            raise ValueError(
+                f"capability evidence for '{record.instrument}' is filed under "
+                f"'{canonical}'"
+            )
+    return records
+
+
 def catalog_entry(
     instrument: str, *, settings: CrossAssetSettings | None = None
 ) -> CrossAssetCatalogEntry:
@@ -106,7 +123,7 @@ def catalog_entry(
         ),
         provider=provider_name,
         provider_note=mapping.note,
-        verified_capabilities=verified_capabilities_for(canonical),
+        verified_capabilities=_evidence_for(canonical),
     )
 
 

@@ -133,31 +133,39 @@ class AlphaVantageCrossAssetProvider:
 
         The dedicated commodity function, not ``CURRENCY_EXCHANGE_RATE``:
         gold is not a currency pair.
+
+        The vendor documents the endpoint and its parameters but does not
+        freeze a response envelope, so **both** the flat top-level record
+        and a nested ``data`` form are accepted -- through one strict
+        parser, so neither shape can relax the other's rules. An
+        unrecognized envelope is a typed parse error, never a guess.
         """
         canonical = _validate_metal(instrument)
         symbol = ALPHA_VANTAGE_CANDIDATES[canonical]
         payload = self._get({"function": "GOLD_SILVER_SPOT", "symbol": symbol})
 
-        block = payload.get("data")
-        if isinstance(block, list):
-            # Some shapes wrap the single current reading in a list.
-            block = block[0] if block else None
-        if not isinstance(block, dict):
-            raise CrossAssetDataInvalid("Alpha Vantage body has no spot block")
-
-        # Identity check where the vendor echoes what it actually priced.
-        returned = str(payload.get("symbol") or block.get("symbol") or "").strip().upper()
-        if returned and returned != symbol:
-            raise CrossAssetDataInvalid(
-                f"Alpha Vantage priced '{returned}', not the requested instrument"
-            )
+        record = _spot_record(payload)
+        # Identity check wherever the vendor echoes what it priced --
+        # checked on the envelope and the record, since either may carry it.
+        for source in (payload, record):
+            returned = str(source.get("symbol") or "").strip().upper()
+            if returned and returned != symbol:
+                raise CrossAssetDataInvalid(
+                    f"Alpha Vantage priced '{returned}', not the requested instrument"
+                )
 
         return ProviderQuote(
             provider=self.provider_id.value,
             instrument=canonical,
             kind=QuoteKind.SPOT,
-            price=_decimal(_first(block, "price", "value", "close"), "spot price"),
-            as_of=_utc_datetime(_first(block, "timestamp", "date", "last_refreshed")),
+            price=_positive_decimal(
+                _first(record, "price", "value", "close", "rate"), "spot price"
+            ),
+            # No timestamp, or one whose timezone is not established, means
+            # `None`. The local wall clock is never substituted.
+            as_of=_optional_utc(
+                _first(record, "timestamp", "date", "last_refreshed", "last_updated")
+            ),
         )
 
     def fetch_metal_daily(
@@ -285,6 +293,47 @@ def _raise_for_inband_refusal(payload: dict) -> None:
         raise CrossAssetDataUnavailable("Alpha Vantage refused the request")
 
 
+def _spot_record(payload: dict) -> dict:
+    """The single spot record, from whichever envelope the vendor used."""
+    block = payload.get("data")
+    if isinstance(block, list):
+        block = block[0] if block else None
+    if isinstance(block, dict):
+        return block
+    if block is None and any(
+        key in payload for key in ("price", "value", "close", "rate")
+    ):
+        # Flat top-level record.
+        return payload
+    raise CrossAssetDataInvalid("Alpha Vantage body has no recognizable spot record")
+
+
+def _positive_decimal(raw: object, field: str) -> Decimal:
+    value = _decimal(raw, field)
+    if not value.is_finite() or value <= 0:
+        raise CrossAssetDataInvalid(f"Alpha Vantage {field} is not a positive decimal")
+    return value
+
+
+def _optional_utc(raw: object) -> datetime | None:
+    """Aware timestamp -> UTC. Naive or absent -> ``None``.
+
+    A naive vendor timestamp has no established timezone on this endpoint,
+    so attaching UTC would invent one and silently shift the observation.
+    ``None`` says what is actually known.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip().replace(" ", "T")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
 def _first(block: dict, *keys: str) -> object:
     """First present key. Vendor commodity shapes vary by endpoint, and a
     missing value must surface as a typed parse error rather than as a
@@ -315,18 +364,3 @@ def _iso_date(raw: object) -> date:
         return date.fromisoformat(raw.strip()[:10])
     except ValueError as exc:
         raise CrossAssetDataInvalid("Alpha Vantage date is not ISO-8601") from exc
-
-
-def _utc_datetime(raw: object) -> datetime:
-    """Alpha Vantage stamps its exchange-rate block in UTC and says so in
-    a sibling field; the timestamp itself is naive, so UTC is attached
-    explicitly rather than left ambiguous."""
-    if not isinstance(raw, str) or not raw.strip():
-        raise CrossAssetDataInvalid("Alpha Vantage quote has no timestamp")
-    text = raw.strip().replace(" ", "T")
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError as exc:
-        raise CrossAssetDataInvalid("Alpha Vantage timestamp is not ISO-8601") from exc
-    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
-

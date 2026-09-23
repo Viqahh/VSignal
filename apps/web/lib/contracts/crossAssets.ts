@@ -22,20 +22,70 @@ export const DATA_KINDS = [
 ] as const;
 export type DataKind = (typeof DATA_KINDS)[number];
 
+export const CAPABILITY_PROVIDERS = [
+  "TWELVE_DATA",
+  "ALPHA_VANTAGE",
+  "FMP",
+] as const;
+
+/** The seven canonical timeframes minus D1, which has its own data kind. */
+export const INTRADAY_TIMEFRAMES = [
+  "M1",
+  "M5",
+  "M15",
+  "M30",
+  "H1",
+  "H4",
+] as const;
+
 /**
  * One verified capability. It keeps **which provider** served the data and
  * **which timeframe** was actually probed -- a bare data kind loses both,
  * and losing the timeframe invites reading one M15 response as "intraday
- * works". `timeframe` is null only where the data kind genuinely has none.
+ * works".
+ *
+ * The engine enforces these relational rules; the BFF mirrors them so a
+ * malformed record cannot reach the UI even if it somehow leaves the
+ * engine. `timeframe` is null exactly where the data kind has none.
  */
-export const capabilityEvidenceSchema = z.object({
-  provider: z.string().min(1),
-  instrument: z.string().min(1),
-  data_kind: z.enum(DATA_KINDS),
-  timeframe: z.string().nullable().default(null),
-  scope: z.string().default("CONTROLLED_PREFLIGHT"),
-  verified_in: z.string().default(""),
-});
+export const capabilityEvidenceSchema = z
+  .object({
+    provider: z.enum(CAPABILITY_PROVIDERS),
+    instrument: z.string().min(1),
+    data_kind: z.enum(DATA_KINDS),
+    timeframe: z.string().nullable().default(null),
+    scope: z.literal("CONTROLLED_PREFLIGHT"),
+    verified_in: z.string().trim().min(1),
+  })
+  .superRefine((evidence, ctx) => {
+    const fail = (message: string) =>
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: ["timeframe"] });
+
+    if (evidence.data_kind === "UNAVAILABLE") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "UNAVAILABLE is never verified evidence",
+        path: ["data_kind"],
+      });
+      return;
+    }
+    if (evidence.data_kind === "INTRADAY_CANDLES") {
+      if (
+        evidence.timeframe === null ||
+        !(INTRADAY_TIMEFRAMES as readonly string[]).includes(evidence.timeframe)
+      ) {
+        fail("INTRADAY_CANDLES requires one canonical intraday timeframe");
+      }
+      return;
+    }
+    if (evidence.data_kind === "D1_CANDLES") {
+      if (evidence.timeframe !== "D1") fail("D1_CANDLES requires timeframe 'D1'");
+      return;
+    }
+    if (evidence.timeframe !== null) {
+      fail(`${evidence.data_kind} has no timeframe; it must be null`);
+    }
+  });
 export type CapabilityEvidence = z.infer<typeof capabilityEvidenceSchema>;
 
 export const crossAssetCatalogEntrySchema = z.object({

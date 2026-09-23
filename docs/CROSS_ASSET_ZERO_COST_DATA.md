@@ -3,10 +3,10 @@
 **Status: `ZERO-COST DATA CAPABILITY = IMPLEMENTED / REVIEW_PENDING`.**
 Not accepted; independent external review required.
 
-**D159 external review: P0 = 0 · P1 = 4 · P2 = 1.** D160 is the
-author-side response and closed all five; see §8. **D159 + D160 remain
-`REVIEW_PENDING`** until independently reviewed. **D160 made zero live
-provider requests.**
+**D159 external review: P0 = 0 · P1 = 4 · P2 = 1** — closed by D160, §8.
+**D160 external review: P0 = 0 · P1 = 2 · P2 = 1** — closed by D161, §9.
+**D159, D160 and D161 all remain `REVIEW_PENDING`** until independently
+reviewed. **Neither D160 nor D161 made any live provider request.**
 
 **Cross-Asset Foundation remains `DONE / ACCEPTED` (D158)** — its
 canonical 12-instrument universe and every accepted semantic is
@@ -265,3 +265,71 @@ kapabilitas terverifikasi", which is about evidence, not the mapping.
 
 No price, no BUY/SELL, no performance figure, and catalog rendering still
 makes no provider HTTP call.
+
+## 9. D161 capability-contract sealing
+
+D160 external review returned **P0 = 0 · P1 = 2 · P2 = 1**; all three are
+closed below. **D161 made no live provider request**, added no paid plan,
+promoted no candidate, and changed no accepted D158 semantic.
+
+### 9.1 Gold/Silver spot response contract (P1)
+
+The endpoint and parameters were right, but the parser assumed a nested
+`data` envelope and a parseable UTC timestamp. The vendor documents the
+endpoint and its parameters; it does **not** freeze a response envelope or
+a timezone for this field.
+
+`fetch_metal_spot` now routes the **flat top-level record, the nested
+`data` object and a single-element `data` list through one strict
+parser**, so no envelope can relax another's rules, and an unrecognized
+body is a typed error rather than a guess. Price must be a finite
+**positive** Decimal. Symbol identity is checked on the envelope **and**
+the record, wherever the vendor echoes it.
+
+`ProviderQuote.as_of` is now `datetime | None`, with three explicit rules:
+
+| Provider timestamp | Stored |
+|---|---|
+| aware, explicit offset | normalized to UTC |
+| naive (no established timezone) | **`None`** |
+| absent or unparsable | **`None`** |
+
+The local wall clock is **never** substituted -- a guessed observation
+time silently mislabels the price. Preflight therefore accepts
+`latest_observation = None` for a spot quote.
+
+### 9.2 Result and evidence invariants (P1)
+
+`CapabilityResult` now carries `timeframe: str | None` as **structured
+data**. A timeframe living only in `note` cannot be validated, and cannot
+be copied into evidence without someone re-typing it.
+
+`CapabilityEvidence` validates relationally, so a malformed record cannot
+exist: canonical instrument; provider in `KNOWN_PROVIDER_IDS`; non-blank
+`verified_in`; `scope` an `EvidenceScope`; and the timeframe pairing --
+`INTRADAY_CANDLES` requires one of `M1/M5/M15/M30/H1/H4` (never `None`,
+never `D1`), `D1_CANDLES` requires exactly `D1`, and `SPOT_QUOTE` /
+`DAILY_REFERENCE` require `None`. **`UNAVAILABLE` can never be stored as
+verified evidence.**
+
+`evidence_from_result(result, verified_in=...)` is the one supported
+conversion: pure, field-by-field, and **refused for any status other than
+`PASS`** -- a blocked, rate-limited, unentitled or unconfigured probe
+observed nothing. The relational rules still apply afterwards, so a
+malformed `PASS` cannot smuggle bad evidence through.
+
+The catalog asserts every record's `instrument` equals the entry it is
+served under, so a mis-keyed record cannot attribute one market's
+capability to another.
+
+The web Zod contract **mirrors** all of it -- provider enum rather than a
+free string, exact `CONTROLLED_PREFLIGHT` scope, non-empty `verified_in`,
+and the same timeframe/data-kind relationship -- so a malformed record
+cannot reach the UI even if one somehow left the engine. A catalog
+carrying one is rejected whole.
+
+### 9.3 Stale doc comment (P2)
+
+The `capability.py` note claiming metals go through the FX surface is
+gone. They use the dedicated `GOLD_SILVER_SPOT`/`GOLD_SILVER_HISTORY`
+commodity endpoints, as §8.1 records.

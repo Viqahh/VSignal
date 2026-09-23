@@ -117,6 +117,7 @@ def run_free_preflight(
                         provider=probe.provider,
                         instrument=probe.instrument,
                         data_kind=probe.data_kind,
+                        timeframe=probe.timeframe,
                         status=CapabilityStatus.CREDENTIAL_MISSING,
                         note="no free credential configured; no request made",
                     )
@@ -136,6 +137,7 @@ def run_free_preflight(
                     provider=probe.provider,
                     instrument=probe.instrument,
                     data_kind=probe.data_kind,
+                    timeframe=probe.timeframe,
                     status=status,
                     note=note,
                 )
@@ -163,6 +165,7 @@ def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
             provider=probe.provider,
             instrument=probe.instrument,
             data_kind=DataKind.D1_CANDLES,
+            timeframe="D1",
             status=CapabilityStatus.PASS if bars else CapabilityStatus.BLOCKED,
             sample_count=len(bars),
             latest_observation=bars[-1].session_date.isoformat() if bars else None,
@@ -176,9 +179,12 @@ def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
             provider=probe.provider,
             instrument=probe.instrument,
             data_kind=DataKind.SPOT_QUOTE,
+            # A spot quote has no timeframe, and an absent provider
+            # timestamp stays absent rather than becoming a wall clock.
+            timeframe=None,
             status=CapabilityStatus.PASS,
             sample_count=1,
-            latest_observation=quote.as_of.isoformat(),
+            latest_observation=quote.as_of.isoformat() if quote.as_of else None,
             note="reference quote only; not a candle and not history",
         )
 
@@ -191,6 +197,7 @@ def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
             provider=probe.provider,
             instrument=probe.instrument,
             data_kind=DataKind.DAILY_REFERENCE,
+            timeframe=None,
             status=CapabilityStatus.PASS if points else CapabilityStatus.BLOCKED,
             sample_count=len(points),
             latest_observation=points[-1].observed_on.isoformat() if points else None,
@@ -202,6 +209,7 @@ def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
         provider=probe.provider,
         instrument=probe.instrument,
         data_kind=DataKind.DAILY_REFERENCE,
+        timeframe=None,
         status=CapabilityStatus.PASS if points else CapabilityStatus.BLOCKED,
         sample_count=len(points),
         latest_observation=points[-1].observed_on.isoformat() if points else None,
@@ -219,6 +227,7 @@ def _candle_result(probe: CandidateProbe, candles) -> CapabilityResult:
         provider=probe.provider,
         instrument=probe.instrument,
         data_kind=kind,
+        timeframe=probe.timeframe,
         status=CapabilityStatus.PASS if candles else CapabilityStatus.BLOCKED,
         sample_count=len(candles),
         latest_observation=candles[-1].open_time.isoformat() if candles else None,

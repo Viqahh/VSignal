@@ -13098,3 +13098,75 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Cross-Asset Foundation remains
   `DONE / ACCEPTED` (D158); historical replay remains
   `PAUSED / STILL UNLOCKED`; `A10 = ACTIVE / NOT COMPLETE`.
+
+### D161 — Zero-cost capability evidence contract sealing
+
+- **Start gate:** clean tree, HEAD exactly
+  `1ddf3c388410554f84242736a0e018d8a8c5a012`, D160 CI `35825473392`
+  `completed`/`success` on both `engine` and `web`.
+- **D160 external review: P0 = 0 / P1 = 2 / P2 = 1.** All three closed
+  here. **D159, D160 and D161 all remain `IMPLEMENTED / REVIEW_PENDING`**
+  — not accepted. **D161 made zero live provider requests**, added no paid
+  plan, promoted no candidate and changed no accepted D158 semantic.
+- **P1-1 — Gold/Silver spot response contract.** The endpoint and
+  parameters were correct, but the parser assumed a nested `data` envelope
+  and a parseable UTC timestamp; the vendor documents neither.
+  `fetch_metal_spot` now routes the **flat top-level record, the nested
+  `data` object and a single-element `data` list through one strict
+  parser**, so no envelope relaxes another's rules and an unrecognized
+  body is a typed error rather than a guess. Price must be a finite
+  **positive** Decimal, and symbol identity is checked on the envelope
+  **and** the record. `ProviderQuote.as_of` became `datetime | None`: an
+  aware timestamp with an explicit offset normalizes to UTC; a **naive**
+  one — whose timezone this endpoint does not establish — stays `None`
+  rather than being labelled UTC and silently shifted; an absent or
+  unparsable one stays `None`. **The local wall clock is never
+  substituted.** Preflight accepts `latest_observation = None` for a spot
+  quote, and operator output still carries no price.
+- **P1-2 — result and evidence invariants.** `CapabilityResult` now
+  carries `timeframe: str | None` as **structured data** — a timeframe
+  living only in `note` cannot be validated or copied without manual
+  re-typing. `CapabilityEvidence` validates relationally: canonical
+  instrument; provider in `KNOWN_PROVIDER_IDS`; non-blank `verified_in`;
+  `scope` an `EvidenceScope`; `INTRADAY_CANDLES` requires one of
+  `M1/M5/M15/M30/H1/H4` (never `None`, never `D1`), `D1_CANDLES` requires
+  exactly `D1`, and `SPOT_QUOTE`/`DAILY_REFERENCE` require `None`.
+  **`UNAVAILABLE` can never be stored as verified evidence.** New pure
+  `evidence_from_result(result, verified_in=...)` copies
+  provider/instrument/data_kind/timeframe field by field and is **refused
+  for any status other than `PASS`** — a blocked, rate-limited,
+  unentitled or unconfigured probe observed nothing; the relational rules
+  still apply after conversion, so a malformed `PASS` cannot smuggle bad
+  evidence through. The catalog asserts every record's `instrument`
+  matches the entry it is served under, so a mis-keyed record cannot
+  attribute one market's capability to another. The web Zod contract
+  **mirrors** all of it — provider enum rather than a free string, exact
+  `CONTROLLED_PREFLIGHT` scope, non-empty `verified_in`, and the same
+  timeframe/data-kind relationship — and a catalog carrying one malformed
+  record is rejected whole, so it cannot reach the UI.
+- **P2-1 — stale doc comment.** The `capability.py` note claiming metals
+  go through the FX surface is removed; they use the dedicated
+  `GOLD_SILVER_SPOT`/`GOLD_SILVER_HISTORY` commodity endpoints (D160).
+- **Checks run.** `ruff check .` clean; **focused `tests/cross_asset`: 197
+  passed** (159 carried forward + 38 new D161 regressions); **full engine
+  `pytest -q`: 3043 passed / 151 skipped / 0 failed**; web `vitest run`
+  **372 passed**; `eslint` clean; `tsc --noEmit` clean; `next build`
+  succeeded; **full Playwright: 32 passed / 0 failed** (run because the
+  stricter Zod contract sits on the rendered BFF path);
+  `git diff --check` clean.
+- **Boundaries held.** **Zero live provider requests in D161** — every
+  adapter test drives a mocked `httpx` transport and the operator
+  preflight was not run. Binance = 0, Alpha Vantage = 0, Twelve Data = 0,
+  FMP = 0, Gemini = 0, Vercel = 0. No API-key setup or readout, no `.env`
+  access, $0 spend, no provider upgrade. No candidate was promoted into
+  `PROVIDER_MAPPINGS`. No signal work, no dataset acquisition, no A10
+  replay, no performance work, no model training.
+  `services/engine/research/`, `app/market_data/`, `app/analysis/`,
+  `app/trading_modes/`, `app/multi_strategy/`, `app/api/analysis*.py`,
+  `app/config.py`, `app/backtest/` and `app/historical_evaluation/` are
+  **byte-identical** to the starting SHA. `R2C = LOCKED / DO NOT RUN`,
+  `Phase 12B = LOCKED / DO NOT RUN`,
+  `2025 MODEL PERFORMANCE = UNCONSUMED`,
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Cross-Asset Foundation remains
+  `DONE / ACCEPTED` (D158); historical replay remains
+  `PAUSED / STILL UNLOCKED`; `A10 = ACTIVE / NOT COMPLETE`.

@@ -23,9 +23,9 @@ from collections.abc import Mapping
 from enum import StrEnum
 from types import MappingProxyType
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
-from .domain import CANONICAL_INSTRUMENTS
+from .domain import CANONICAL_INSTRUMENTS, CROSS_ASSET_TIMEFRAMES
 
 __all__ = [
     "DataKind",
@@ -40,7 +40,23 @@ __all__ = [
     "verified_capabilities_for",
     "CapabilityEvidence",
     "EvidenceScope",
+    "evidence_from_result",
+    "INTRADAY_TIMEFRAMES",
+    "KNOWN_PROVIDER_IDS",
 ]
+
+
+#: Canonical intraday timeframes -- the seven-timeframe product universe
+#: minus ``D1``, which has its own data kind.
+INTRADAY_TIMEFRAMES: tuple[str, ...] = tuple(
+    timeframe for timeframe in CROSS_ASSET_TIMEFRAMES if timeframe != "D1"
+)
+
+#: Providers this boundary knows. Evidence naming anything else is a bug,
+#: not a new provider.
+KNOWN_PROVIDER_IDS: frozenset[str] = frozenset(
+    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP"}
+)
 
 
 class DataKind(StrEnum):
@@ -106,6 +122,10 @@ class CapabilityResult(BaseModel):
     provider: str
     instrument: str
     data_kind: DataKind
+    #: The exact canonical timeframe probed, as **structured data**. A
+    #: timeframe recorded only in ``note`` cannot be validated or copied
+    #: into evidence without someone re-typing it.
+    timeframe: str | None = None
     status: CapabilityStatus
     #: Number of rows/points the provider returned, when it returned any.
     sample_count: int = 0
@@ -133,9 +153,11 @@ TWELVE_DATA_CANDIDATES: Mapping[str, str] = MappingProxyType(
     }
 )
 
-#: Alpha Vantage probe candidates, as (endpoint-relevant symbol) only.
-#: Metals go through the FX surface; oil through its own benchmark
-#: endpoints, which return a single value per date -- never OHLC.
+#: Alpha Vantage probe candidates, as the endpoint-relevant symbol only.
+#: Metals use the dedicated ``GOLD_SILVER_SPOT``/``GOLD_SILVER_HISTORY``
+#: commodity endpoints -- never the FX surface, since a metal is not a
+#: currency pair -- and oil its own benchmark endpoints. All of them
+#: return a single value per date or moment, never OHLC.
 ALPHA_VANTAGE_CANDIDATES: Mapping[str, str] = MappingProxyType(
     {
         "XAUUSD": "XAU",
@@ -266,6 +288,40 @@ class CapabilityEvidence(BaseModel):
     #: The task that observed it, so evidence stays auditable.
     verified_in: str
 
+    @model_validator(mode="after")
+    def _check(self) -> CapabilityEvidence:
+        """Relational rules, so a malformed record cannot exist.
+
+        The timeframe/data-kind pairing is the point: a `SPOT_QUOTE` with
+        a timeframe, or an `INTRADAY_CANDLES` without one, would each
+        overstate what was observed.
+        """
+        if self.instrument not in CANONICAL_INSTRUMENTS:
+            raise ValueError(f"instrument '{self.instrument}' is not canonical")
+        if self.provider not in KNOWN_PROVIDER_IDS:
+            raise ValueError(f"provider '{self.provider}' is not a known provider")
+        if not self.verified_in.strip():
+            raise ValueError("verified_in must be non-blank")
+        if not isinstance(self.scope, EvidenceScope):
+            raise ValueError("scope must be an EvidenceScope")
+
+        if self.data_kind is DataKind.UNAVAILABLE:
+            raise ValueError("UNAVAILABLE is never verified evidence")
+        if self.data_kind is DataKind.INTRADAY_CANDLES:
+            if self.timeframe not in INTRADAY_TIMEFRAMES:
+                raise ValueError(
+                    "INTRADAY_CANDLES requires one canonical intraday timeframe "
+                    f"({', '.join(INTRADAY_TIMEFRAMES)})"
+                )
+        elif self.data_kind is DataKind.D1_CANDLES:
+            if self.timeframe != "D1":
+                raise ValueError("D1_CANDLES requires timeframe 'D1'")
+        elif self.timeframe is not None:
+            raise ValueError(
+                f"{self.data_kind.value} has no timeframe; it must be None"
+            )
+        return self
+
 
 #: Capabilities **verified by a controlled live probe** and accepted as
 #: evidence. An instrument gains an entry only after a real provider
@@ -313,3 +369,30 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
 
 def verified_capabilities_for(instrument: str) -> tuple[CapabilityEvidence, ...]:
     return VERIFIED_CAPABILITIES.get(instrument, ())
+
+
+def evidence_from_result(
+    result: CapabilityResult, *, verified_in: str
+) -> CapabilityEvidence:
+    """Convert a **PASS** probe result into evidence, field by field.
+
+    Pure, and deliberately the only supported path: hand-transcribing a
+    result into evidence is where a provider or timeframe silently drifts
+    from what was actually observed.
+
+    Anything other than ``PASS`` is refused. A blocked, rate-limited,
+    unentitled or unconfigured probe observed nothing, so it cannot become
+    evidence of anything.
+    """
+    if result.status is not CapabilityStatus.PASS:
+        raise ValueError(
+            f"only a PASS result is evidence; got {result.status.value}"
+        )
+    return CapabilityEvidence(
+        provider=result.provider,
+        instrument=result.instrument,
+        data_kind=result.data_kind,
+        timeframe=result.timeframe,
+        scope=EvidenceScope.CONTROLLED_PREFLIGHT,
+        verified_in=verified_in,
+    )

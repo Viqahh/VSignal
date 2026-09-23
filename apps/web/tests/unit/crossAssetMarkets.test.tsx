@@ -3,7 +3,11 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import SignalAiPage from "../../app/signal-ai/page";
 import * as apiClient from "../../lib/api/client";
-import type { CrossAssetCatalog } from "../../lib/contracts/crossAssets";
+import {
+  capabilityEvidenceSchema,
+  crossAssetCatalogSchema,
+  type CrossAssetCatalog,
+} from "../../lib/contracts/crossAssets";
 import { CROSS_ASSET_CALIBRATION_NOTICE } from "../../lib/product/crossAssetCopy";
 import { SUPPORTED_SYMBOLS } from "../../lib/product/constants";
 
@@ -25,14 +29,14 @@ function evidence(
   instrument: string,
   data_kind: "INTRADAY_CANDLES" | "D1_CANDLES" | "SPOT_QUOTE" | "DAILY_REFERENCE",
   timeframe: string | null,
-  provider = "ALPHA_VANTAGE",
+  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" = "ALPHA_VANTAGE",
 ) {
   return {
     provider,
     instrument,
     data_kind,
     timeframe,
-    scope: "CONTROLLED_PREFLIGHT",
+    scope: "CONTROLLED_PREFLIGHT" as const,
     verified_in: "D159",
   };
 }
@@ -343,5 +347,84 @@ describe("D160 capability wording", () => {
       expect(url).not.toContain("financialmodelingprep");
     }
     fetchSpy.mockRestore();
+  });
+});
+
+describe("D161 evidence contract at the BFF boundary", () => {
+  const valid = {
+    provider: "ALPHA_VANTAGE",
+    instrument: "WTIUSD",
+    data_kind: "DAILY_REFERENCE",
+    timeframe: null,
+    scope: "CONTROLLED_PREFLIGHT",
+    verified_in: "D159",
+  };
+
+  it("accepts a well-formed record", () => {
+    expect(capabilityEvidenceSchema.safeParse(valid).success).toBe(true);
+    expect(
+      capabilityEvidenceSchema.safeParse({
+        ...valid,
+        provider: "TWELVE_DATA",
+        instrument: "EURUSD",
+        data_kind: "INTRADAY_CANDLES",
+        timeframe: "M15",
+      }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    ["unknown provider", { provider: "YAHOO" }],
+    ["blank verified_in", { verified_in: "  " }],
+    ["wrong scope", { scope: "ASSUMED" }],
+    ["UNAVAILABLE stored as evidence", { data_kind: "UNAVAILABLE" }],
+    [
+      "intraday without a timeframe",
+      { data_kind: "INTRADAY_CANDLES", timeframe: null },
+    ],
+    [
+      "intraday claiming D1",
+      { data_kind: "INTRADAY_CANDLES", timeframe: "D1" },
+    ],
+    [
+      "intraday with a non-canonical timeframe",
+      { data_kind: "INTRADAY_CANDLES", timeframe: "W1" },
+    ],
+    ["D1 candles without D1", { data_kind: "D1_CANDLES", timeframe: "M15" }],
+    ["daily reference with a timeframe", { timeframe: "M15" }],
+    [
+      "spot quote with a timeframe",
+      { data_kind: "SPOT_QUOTE", timeframe: "H1" },
+    ],
+  ])("rejects %s", (_label, override) => {
+    expect(
+      capabilityEvidenceSchema.safeParse({ ...valid, ...override }).success,
+    ).toBe(false);
+  });
+
+  it("drops a whole catalog carrying malformed evidence", () => {
+    const poisoned = {
+      ...CATALOG,
+      instruments: CATALOG.instruments.map((instrument) =>
+        instrument.instrument === "WTIUSD"
+          ? {
+              ...instrument,
+              // an M15 probe cannot be evidence of daily reference data
+              verified_capabilities: [{ ...valid, timeframe: "M15" }],
+            }
+          : instrument,
+      ),
+    };
+    expect(crossAssetCatalogSchema.safeParse(poisoned).success).toBe(false);
+  });
+
+  it("never renders a capability the contract would reject", async () => {
+    // The BFF parses before the page ever sees the payload, so a bad
+    // record cannot become a rendered claim.
+    await renderLoaded();
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:WTIUSD");
+    const capability = screen.getByTestId("cross-asset-capability");
+    expect(capability).toHaveTextContent("Harga referensi harian terverifikasi");
+    expect(capability.textContent).not.toMatch(/M1|M5|M15|M30|H1|H4|D1/);
   });
 });

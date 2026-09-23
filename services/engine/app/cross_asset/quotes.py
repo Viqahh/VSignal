@@ -62,8 +62,11 @@ class ProviderQuote(BaseModel):
     instrument: str
     kind: QuoteKind
     price: DecimalStr
-    #: When the provider says the price was observed, as aware UTC.
-    as_of: datetime
+    #: When the provider says the price was observed, as aware UTC --
+    #: ``None`` when the provider gave no timestamp, or gave one whose
+    #: timezone semantics are not established. An absent observation time
+    #: is honest; a guessed one silently mislabels the price.
+    as_of: datetime | None = None
 
     @model_validator(mode="after")
     def _check(self) -> ProviderQuote:
@@ -71,10 +74,11 @@ class ProviderQuote(BaseModel):
             raise ValueError(f"instrument '{self.instrument}' is not canonical")
         if not self.price.is_finite() or self.price <= 0:
             raise ValueError("price must be a finite positive decimal")
-        if self.as_of.tzinfo is None or self.as_of.utcoffset() is None:
-            raise ValueError("as_of must be timezone-aware")
-        if self.as_of.utcoffset() != timedelta(0):
-            raise ValueError("as_of must be normalized to UTC")
+        if self.as_of is not None:
+            if self.as_of.tzinfo is None or self.as_of.utcoffset() is None:
+                raise ValueError("as_of must be timezone-aware when present")
+            if self.as_of.utcoffset() != timedelta(0):
+                raise ValueError("as_of must be normalized to UTC")
         return self
 
 

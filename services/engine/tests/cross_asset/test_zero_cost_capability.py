@@ -537,7 +537,8 @@ def test_d159_31_results_carry_no_price_or_payload():
     for result in report:
         dumped = result.model_dump()
         assert set(dumped) == {
-            "provider", "instrument", "data_kind", "status",
+            # D161: the probed timeframe is structured data, not prose.
+            "provider", "instrument", "data_kind", "timeframe", "status",
             "sample_count", "latest_observation", "note",
         }
         for field in ("price", "open", "close", "value", "payload", "url",
