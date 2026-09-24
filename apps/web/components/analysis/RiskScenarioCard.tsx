@@ -31,7 +31,7 @@ export function RiskScenarioCard({
   return (
     <section className="vs-card" aria-labelledby="risk-scenario-heading">
       <h2 id="risk-scenario-heading" className="vs-card__title">
-        System Risk Scenario
+        Trade Decision &amp; Risk
       </h2>
 
       {riskScenario.status === "UNAVAILABLE_NO_REFERENCE_ENTRY" ? (
@@ -73,7 +73,7 @@ function AvailableRiskScenario({
       {decision && (
         <div className="vs-setup">
           <span className="vs-setup__group">
-            <span className="vs-setup__label">Bias Kandidat</span>
+            <span className="vs-setup__label">Final Trade Decision</span>
             <span
               className="vs-badge"
               data-direction={decision.candidate_direction}

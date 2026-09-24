@@ -56,3 +56,12 @@ export function formatDecimalOrDash(
   if (raw === null || raw === undefined) return "—";
   return formatDecimalDisplay(raw, options);
 }
+
+/** Compact display for computed numeric features; contracts keep their raw values. */
+export function formatNumberDisplay(
+  value: number | null,
+  maxDecimals = 4,
+): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return formatDecimalDisplay(value.toFixed(maxDecimals), { maxDecimals });
+}

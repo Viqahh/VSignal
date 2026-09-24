@@ -67,7 +67,9 @@ describe("Analysis page", () => {
       expect(screen.getByText("Market Overview")).toBeInTheDocument(),
     );
     expect(screen.getByText("Technical Analysis")).toBeInTheDocument();
-    expect(screen.getByText("System Risk Scenario")).toBeInTheDocument();
+    expect(screen.getByText("Trade Decision & Risk")).toBeInTheDocument();
+    expect(screen.getByText("Technical Evidence")).toBeInTheDocument();
+    expect(screen.getByText("Data & Analysis Details")).toBeInTheDocument();
   });
 
   it("shows the mandatory Technical Analysis disclosure", async () => {
@@ -430,6 +432,13 @@ describe("Analysis page", () => {
         });
         render(<Home />);
         await userEvent.selectOptions(await screen.findByLabelText("Pasar"), market);
+        expect(screen.getByLabelText("Timeframe")).toBeDisabled();
+        expect(screen.getByRole("option", { name: "M15 — Day Trade" })).toBeInTheDocument();
+        expect(screen.getByTestId("fixed-timeframe-note")).toHaveTextContent("interval data yang telah terverifikasi");
+        const capabilityNotice = screen.getByTestId("cross-asset-notice");
+        expect(capabilityNotice).not.toHaveTextContent("live belum diverifikasi");
+        expect(capabilityNotice).not.toHaveTextContent("sinyal beli/jual belum diterbitkan");
+        expect(capabilityNotice).not.toHaveTextContent("kalibrasi strategi");
         await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
         await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
         expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
@@ -438,6 +447,8 @@ describe("Analysis page", () => {
           strategy: "AUTO",
         });
         expect(await screen.findByTestId("cross-asset-analysis-result")).toBeInTheDocument();
+        expect(screen.getByText("Day Trade")).toBeInTheDocument();
+        expect(screen.queryByText("Market lintas aset")).not.toBeInTheDocument();
         expect(screen.queryByText("Strategy diminta")).not.toBeInTheDocument();
       },
     );

@@ -56,7 +56,10 @@ export function AnalysisControlPanel({
           }}
           options={timeframeOptions.map((value) => ({
             value,
-            label: quickTimeframeLabel(value),
+            label:
+              timeframeOptions.length === 1 && value === "M15"
+                ? "M15 — Day Trade"
+                : quickTimeframeLabel(value),
           }))}
           disabled={timeframeOptions.length <= 1}
         />
@@ -64,6 +67,11 @@ export function AnalysisControlPanel({
           {loading ? "Menganalisis..." : "Analisis Sekarang"}
         </Button>
       </div>
+      {timeframeOptions.length === 1 && (
+        <p className="vs-disclosure" data-testid="fixed-timeframe-note">
+          Interval tetap: analisis menggunakan satu interval data yang telah terverifikasi untuk market ini.
+        </p>
+      )}
     </section>
   );
 }

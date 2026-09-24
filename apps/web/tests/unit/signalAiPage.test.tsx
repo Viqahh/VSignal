@@ -190,6 +190,8 @@ describe("/signal-ai result rendering", () => {
       expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY"),
     );
     expect(screen.getByTestId("signal-strength")).toHaveTextContent("75 / 100");
+    expect(screen.getByRole("button", { name: "Simpan ke Riwayat" })).toBeDisabled();
+    expect(screen.getByText(/Penyimpanan riwayat sedang tidak tersedia/)).toBeInTheDocument();
   });
 
   it("renders SELL for a directional NEWS result", async () => {

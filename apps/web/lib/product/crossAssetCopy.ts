@@ -48,7 +48,11 @@ export const CROSS_ASSET_DATA_STATUS_DETAIL = {
 export function crossAssetProviderStatusDetail(
   provider: string | null,
   dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
+  hasVerifiedCapability = false,
 ): string {
+  if (hasVerifiedCapability) {
+    return "Analisis tersedia menggunakan kapabilitas data yang telah diverifikasi. Status provider produksi ditampilkan terpisah dari kapabilitas analisis.";
+  }
   if (provider !== null && dataStatus === "PROVIDER_NOT_AVAILABLE") {
     return "Pemetaan provider sudah ditetapkan, tetapi runtime production belum aktif. Kapabilitas data terverifikasi ditampilkan terpisah.";
   }

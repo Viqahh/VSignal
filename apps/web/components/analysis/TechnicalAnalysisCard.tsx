@@ -1,22 +1,17 @@
-import type {
-  TechnicalAnalysis,
-  FeatureRow,
-} from "../../lib/contracts/analysis";
+import type { FeatureRow, TechnicalAnalysis } from "../../lib/contracts/analysis";
 import { formatSignalStrength } from "../../lib/format/percent";
-import {
-  DIRECTION_LABEL,
-  qualityNoteCopy,
-  readableCode,
-} from "../../lib/product/copy";
+import { DIRECTION_LABEL } from "../../lib/product/copy";
 import { TECHNICAL_ANALYSIS_DISCLOSURE } from "../../lib/product/disclosures";
-import { IndicatorContext } from "./IndicatorContext";
+import { TechnicalEvidenceContent } from "./TechnicalEvidenceCard";
 
 export function TechnicalAnalysisCard({
   technicalAnalysis,
   features,
+  showEvidence = true,
 }: {
   technicalAnalysis: TechnicalAnalysis;
-  features: FeatureRow;
+  features?: FeatureRow;
+  showEvidence?: boolean;
 }) {
   return (
     <section className="vs-card" aria-labelledby="technical-analysis-heading">
@@ -27,7 +22,7 @@ export function TechnicalAnalysisCard({
       {/* The decision-support summary, readable before any indicator. */}
       <div className="vs-setup">
         <span className="vs-setup__group">
-          <span className="vs-setup__label">Technical Bias</span>
+          <span className="vs-setup__label">Technical Signal</span>
           <span
             className="vs-badge"
             data-direction={technicalAnalysis.technical_bias}
@@ -49,37 +44,9 @@ export function TechnicalAnalysisCard({
         </span>
       </div>
 
-      <h3 className="vs-subheading">Kontribusi Aturan</h3>
-      {technicalAnalysis.contributions.length === 0 ? (
-        <p className="vs-empty-note">Tidak ada aturan yang aktif.</p>
-      ) : (
-        <ul className="vs-list">
-          {technicalAnalysis.contributions.map((contribution) => (
-            <li key={contribution.rule_id}>
-              {readableCode(contribution.rule_id)}{" "}
-              <strong>
-                {contribution.score > 0
-                  ? `+${contribution.score}`
-                  : contribution.score}
-              </strong>
-            </li>
-          ))}
-        </ul>
+      {showEvidence && features && (
+        <TechnicalEvidenceContent technicalAnalysis={technicalAnalysis} features={features} />
       )}
-
-      <h3 className="vs-subheading">Catatan Kualitas</h3>
-      {technicalAnalysis.quality_notes.length === 0 ? (
-        <p className="vs-empty-note">Tidak ada catatan tambahan.</p>
-      ) : (
-        <ul className="vs-list">
-          {technicalAnalysis.quality_notes.map((code) => (
-            <li key={code}>{qualityNoteCopy(code)}</li>
-          ))}
-        </ul>
-      )}
-
-      <h3 className="vs-subheading">Indikator Utama</h3>
-      <IndicatorContext features={features} />
 
       <div className="vs-disclosure">{TECHNICAL_ANALYSIS_DISCLOSURE}</div>
     </section>

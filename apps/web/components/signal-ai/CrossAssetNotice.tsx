@@ -58,7 +58,11 @@ export function CrossAssetNotice({ option }: { option: MarketOption }) {
           </span>
         </div>
         <p className="vs-meta">
-          {crossAssetProviderStatusDetail(option.provider, option.dataStatus)}
+          {crossAssetProviderStatusDetail(
+            option.provider,
+            option.dataStatus,
+            option.analyzable,
+          )}
         </p>
       </section>
     </div>

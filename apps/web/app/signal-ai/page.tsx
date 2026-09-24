@@ -27,11 +27,8 @@ import { SIGNAL_AI_DISCLOSURE } from "../../lib/product/disclosures";
  * contracts are v1 artifacts and their compatibility with the v3 artifact
  * has not been proven.
  *
- * D156 widens the market selector to the full supervisor universe --
- * Crypto, Forex, Logam, Energi and Indeks Saham. Only Crypto is
- * analyzable: selecting a cross-asset instrument shows its market-data
- * status and the calibration notice, and the Analyze action never reaches
- * the crypto-only v3 boundary.
+ * The grouped selector spans the supervisor universe. Crypto continues to
+ * use v3; cross-assets use their dedicated capability-sealed boundary.
  */
 export default function SignalAiPage() {
   const {
@@ -68,7 +65,7 @@ export default function SignalAiPage() {
     <div className="vs-stack">
       <PageHeader
         title="Signal AI"
-        lead="Analisis multi-strategy deterministik (v3) untuk pengujian fungsional tersupervisi."
+        lead="Analisis multi-strategy deterministik dengan keputusan risiko untuk market yang didukung."
       />
 
       <div className="vs-disclosure" data-testid="signal-ai-disclosure">
@@ -143,7 +140,14 @@ export default function SignalAiPage() {
             Hasil analisis signal dimuat
           </h2>
           {analysis.data.kind === "CRYPTO" ? (
-            <SignalAiResultView analysis={analysis.data.analysis} />
+            <>
+              <SignalAiResultView analysis={analysis.data.analysis} />
+              <SaveToHistoryButton
+                saveState={saveState}
+                canSave={false}
+                onSave={() => undefined}
+              />
+            </>
           ) : (
             <>
               <CrossAssetResultView analysis={analysis.data.analysis} />

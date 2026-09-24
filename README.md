@@ -64,7 +64,9 @@ untouched, and **A10 remains `ACTIVE / NOT COMPLETE`**. **D157** closed the D156
 
 **D163D Silver Zero-Cost Runtime Unlock = `DONE / EXTERNALLY REVIEWED`.** Exactly one Alpha Vantage `GOLD_SILVER_HISTORY` request for `XAG`/daily PASSed with 120 valid points through 2026-09-23. `XAGUSD / ALPHA_VANTAGE / DAILY_REFERENCE / timeframe=None` is recorded as `D163D` evidence and now uses the existing reference-series analysis path on Analisis, Signal AI, and Signal History. This is daily reference analysis only: no Silver OHLC, M15, ATR, candlestick, wick, or breakout claim. External review passed on `88d7cf62ef986cd7e8bc6fc2197ed2280242781c` with CI `35952251500` green for engine/web. Spend remains $0; NDX/DAX40 remain unavailable; A10/replay is untouched.
 
-**D163C.1 Cross-Asset History Save Lifecycle Hardening = `IMPLEMENTED / REVIEW_PENDING`.** Quick Analisis and Signal AI now keep one idempotency key per exact signed cross-asset artifact, reuse it on retry, replace it with each new artifact/token, and use generation guards so stale save completion cannot update newer state. Manual save UX and the existing history contract are unchanged.
+**D163C.1 Cross-Asset History Save Lifecycle Hardening = `DONE / ACCEPTED`.** Quick Analisis and Signal AI keep one idempotency key per exact signed cross-asset artifact, reuse it on retry, replace it with each new artifact/token, and use generation guards so stale save completion cannot update newer state. Manual save UX and the existing history contract are unchanged.
+
+**D163E Unified Analysis & Signal AI UX / Content Parity = `IMPLEMENTED / REVIEW_PENDING`.** Quick Analisis and Signal AI now use the same product hierarchy for market context, technical direction, final risk-qualified decision, evidence, explanation, details, and History save. Verified cross-asset intervals remain fixed to their recorded capabilities; daily-reference markets never render candle-only semantics; NDX/DAX40 remain unavailable. This is a presentation-only parity pass with no provider, engine, timeframe, news, A10, or replay capability change.
 
 - `docs/CROSS_ASSET_ZERO_COST_DATA.md`
 - `docs/CROSS_ASSET_SUPERVISOR_MVP.md`

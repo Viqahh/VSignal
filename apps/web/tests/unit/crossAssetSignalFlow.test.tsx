@@ -119,6 +119,54 @@ describe("D163B cross-asset Signal AI flow", () => {
     expect(screen.getByTestId("cross-strength-disclosure")).toHaveTextContent(
       "bukan probabilitas",
     );
+    expect(screen.getByText("Market Overview")).toBeInTheDocument();
+    expect(screen.getByText("Technical Signal")).toBeInTheDocument();
+    expect(screen.getByText("Final Trade Decision & Risk")).toBeInTheDocument();
+    expect(screen.getByText("Technical Evidence")).toBeInTheDocument();
+    expect(screen.getByText("News Context")).toBeInTheDocument();
+    expect(screen.getByText("AI Explanation")).toBeInTheDocument();
+    expect(screen.getByText("Analysis Details")).toBeInTheDocument();
+    expect(screen.queryByText("Market lintas aset")).not.toBeInTheDocument();
+    expect(screen.getByText(/Belum tersedia untuk market ini/)).toBeInTheDocument();
+  });
+
+  it("formats indicator precision and explains deterministic fallback without raw status", async () => {
+    crossAnalysisMock.mockResolvedValueOnce({
+      data: buildCrossAssetAnalysisFixture({
+        indicators: [{
+          indicator: "MA20_RELATION",
+          value: "0.000411967213300461546",
+          bias: "BULLISH",
+          score: 2,
+          description: "Price versus 20-observation mean",
+        }],
+      }),
+      captureToken: null,
+    });
+    render(<SignalAiPage />);
+    await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+
+    expect(await screen.findByText(/0\.0004 · Bullish · skor 2/)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.000411967213300461546/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Penjelasan AI tidak tersedia.*ringkasan deterministik/i)).toBeInTheDocument();
+    expect(screen.queryByText("DETERMINISTIC_FALLBACK")).not.toBeInTheDocument();
+  });
+
+  it("keeps daily-reference output free of candle-only semantics", async () => {
+    crossAnalysisMock.mockResolvedValueOnce({
+      data: buildSilverReferenceAnalysisFixture(),
+      captureToken: null,
+    });
+    render(<SignalAiPage />);
+    await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:XAGUSD");
+    expect(screen.getByLabelText("Timeframe")).toBeDisabled();
+    expect(screen.getByTestId("fixed-timeframe-note")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+
+    const result = await screen.findByTestId("cross-asset-analysis-result");
+    expect(result).toHaveTextContent("Referensi harian");
+    expect(result.textContent).not.toMatch(/OHLC|ATR|wick|candle|candlestick|breakout/i);
   });
 
   it("keeps an unsupported official market visible and disables Analyze", async () => {

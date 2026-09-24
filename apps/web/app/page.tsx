@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import { AnalysisControlPanel } from "../components/analysis/AnalysisControlPanel";
 import { MarketOverviewCard } from "../components/analysis/MarketOverviewCard";
 import { TechnicalAnalysisCard } from "../components/analysis/TechnicalAnalysisCard";
+import { TechnicalEvidenceCard } from "../components/analysis/TechnicalEvidenceCard";
+import { AnalysisDetailsCard } from "../components/analysis/AnalysisDetailsCard";
 import { RiskScenarioCard } from "../components/analysis/RiskScenarioCard";
 import { ExplanationPanel } from "../components/analysis/ExplanationPanel";
 import { AnalysisErrorNotice } from "../components/analysis/AnalysisErrorNotice";
@@ -102,18 +104,23 @@ export default function Home() {
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
             Hasil analisis dimuat
           </h2>
-          <MarketOverviewCard overview={cryptoAnalysis.data.market_overview} />
+          <MarketOverviewCard overview={cryptoAnalysis.data.market_overview} summaryOnly />
           <TechnicalAnalysisCard
+            technicalAnalysis={cryptoAnalysis.data.technical_analysis}
+            showEvidence={false}
+          />
+          <RiskScenarioCard riskScenario={cryptoAnalysis.data.risk_scenario} />
+          <TechnicalEvidenceCard
             technicalAnalysis={cryptoAnalysis.data.technical_analysis}
             features={cryptoAnalysis.data.market_overview.features}
           />
-          <RiskScenarioCard riskScenario={cryptoAnalysis.data.risk_scenario} />
           <ExplanationPanel
             explanation={explanation}
             canRequest={cryptoAnalysis.status === "success"}
             snapshotReplaced={snapshotReplaced}
             onRequest={runExplanation}
           />
+          <AnalysisDetailsCard overview={cryptoAnalysis.data.market_overview} />
           <SaveToHistoryButton
             saveState={saveState}
             canSave={canSave}

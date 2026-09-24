@@ -19,7 +19,13 @@ function styleLabelFor(timeframe: string): string {
  * provenance. Every contract field the card carried before is still
  * rendered; only their relative weight changed.
  */
-export function MarketOverviewCard({ overview }: { overview: MarketOverview }) {
+export function MarketOverviewCard({
+  overview,
+  summaryOnly = false,
+}: {
+  overview: MarketOverview;
+  summaryOnly?: boolean;
+}) {
   const candle = overview.latest_closed_candle;
 
   return (
@@ -38,7 +44,7 @@ export function MarketOverviewCard({ overview }: { overview: MarketOverview }) {
         />
       </div>
 
-      <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
+      {!summaryOnly && <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
         <DefinitionRow label="Open" value={formatDecimalOrDash(candle.open)} />
         <DefinitionRow label="High" value={formatDecimalOrDash(candle.high)} />
         <DefinitionRow label="Low" value={formatDecimalOrDash(candle.low)} />
@@ -47,9 +53,9 @@ export function MarketOverviewCard({ overview }: { overview: MarketOverview }) {
           value={formatDecimalOrDash(candle.volume)}
         />
         <DefinitionRow label="Jumlah Transaksi" value={candle.trade_count} />
-      </div>
+      </div>}
 
-      <div className="vs-meta">
+      {!summaryOnly && <div className="vs-meta">
         <span className="vs-meta__item">
           Buka candle: <b>{formatUtcTimestamp(candle.open_time)}</b>
         </span>
@@ -63,7 +69,7 @@ export function MarketOverviewCard({ overview }: { overview: MarketOverview }) {
         <span className="vs-meta__item">
           Penyedia data: <b>{overview.market_data_provider}</b>
         </span>
-      </div>
+      </div>}
     </section>
   );
 }

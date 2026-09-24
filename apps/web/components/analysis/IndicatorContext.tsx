@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import type { FeatureRow } from "../../lib/contracts/analysis";
+import { formatNumberDisplay } from "../../lib/format/decimal";
 
-function numOrDash(value: number | null): string {
-  return value === null ? "—" : String(value);
+function numOrDash(value: number | null, maxDecimals = 4): string {
+  return formatNumberDisplay(value, maxDecimals);
 }
 
 const SECONDARY_FIELDS: Array<{ key: keyof FeatureRow; label: string }> = [
@@ -39,24 +40,24 @@ export function IndicatorContext({ features }: { features: FeatureRow }) {
           <span className="vs-stat__value">{numOrDash(features.ema100)}</span>
         </div>
         <div className="vs-stat">
-          <span className="vs-stat__label">RSI14</span>
-          <span className="vs-stat__value">{numOrDash(features.rsi14)}</span>
+          <span className="vs-stat__label">RSI (14)</span>
+          <span className="vs-stat__value">{numOrDash(features.rsi14, 2)}</span>
         </div>
         <div className="vs-stat">
-          <span className="vs-stat__label">ATR14</span>
+          <span className="vs-stat__label">ATR (14)</span>
           <span className="vs-stat__value">{numOrDash(features.atr14)}</span>
         </div>
         <div className="vs-stat">
-          <span className="vs-stat__label">ADX14</span>
-          <span className="vs-stat__value">{numOrDash(features.adx14)}</span>
+          <span className="vs-stat__label">ADX (14)</span>
+          <span className="vs-stat__value">{numOrDash(features.adx14, 2)}</span>
         </div>
         <div className="vs-stat">
-          <span className="vs-stat__label">+DI14</span>
-          <span className="vs-stat__value">{numOrDash(features.plus_di14)}</span>
+          <span className="vs-stat__label">+DI (14)</span>
+          <span className="vs-stat__value">{numOrDash(features.plus_di14, 2)}</span>
         </div>
         <div className="vs-stat">
-          <span className="vs-stat__label">-DI14</span>
-          <span className="vs-stat__value">{numOrDash(features.minus_di14)}</span>
+          <span className="vs-stat__label">-DI (14)</span>
+          <span className="vs-stat__value">{numOrDash(features.minus_di14, 2)}</span>
         </div>
       </div>
 

@@ -404,3 +404,13 @@ artifact. Selection or analysis replacement invalidates the savable state and
 save generation, so an older async completion cannot mark newer state as
 success or error. The manual save UX, history contract, crypto path and D163D
 Silver reference-only semantics are unchanged.
+
+### D163E product UX parity
+
+Quick Analisis and Signal AI now present Crypto and cross-asset artifacts with
+the same decision hierarchy and user-facing section language. Technical signal
+is visibly separate from the final risk-qualified decision, numeric evidence is
+formatted for display, fixed cross-asset intervals identify the verified data
+constraint, and deterministic explanation fallback is described without raw
+status codes. Daily-reference output remains reference-only; no OHLC, intraday,
+news, provider, A10, replay, or unavailable-market capability was added.

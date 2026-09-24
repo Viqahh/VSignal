@@ -120,6 +120,11 @@ export function SignalAiControlPanel({
           {loading ? "Menganalisis..." : "Analisis Signal"}
         </Button>
       </div>
+      {timeframeOptions.length === 1 && (
+        <p className="vs-disclosure" data-testid="fixed-timeframe-note">
+          Interval tetap: analisis menggunakan satu interval data yang telah terverifikasi untuk market ini.
+        </p>
+      )}
     </section>
   );
 }

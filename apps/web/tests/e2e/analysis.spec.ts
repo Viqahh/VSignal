@@ -7,7 +7,7 @@ import {
 } from "../fixtures/crossAssetAnalysis";
 
 test.describe("Analysis workbench", () => {
-  test("desktop Analysis success shows Market Overview, Technical Bias, Risk, and disclosure", async ({
+  test("desktop Analysis success shows unified market, technical, risk, and evidence hierarchy", async ({
     page,
   }) => {
     await page.route("**/api/analysis/BTCUSDT**", async (route) => {
@@ -19,7 +19,8 @@ test.describe("Analysis workbench", () => {
 
     await expect(page.getByText("Market Overview")).toBeVisible();
     await expect(page.getByText("BUY", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("System Risk Scenario")).toBeVisible();
+    await expect(page.getByText("Trade Decision & Risk")).toBeVisible();
+    await expect(page.getByText("Technical Evidence")).toBeVisible();
     await expect(page.getByText(/Analisis teknikal ini dihitung secara deterministik/)).toBeVisible();
   });
 

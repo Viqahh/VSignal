@@ -94,7 +94,7 @@ export function SignalAiResultView({
       {/* A. Market context */}
       <section className="vs-card" aria-labelledby="v3-market-heading">
         <h2 id="v3-market-heading" className="vs-card__title">
-          Market
+          Market Overview
         </h2>
         <div className="vs-grid">
           <Stat
@@ -184,7 +184,7 @@ export function SignalAiResultView({
       {/* C. Signal */}
       <section className="vs-card" aria-labelledby="v3-signal-heading">
         <h2 id="v3-signal-heading" className="vs-card__title">
-          Signal
+          Technical Signal
         </h2>
 
         {strategy.status === "AVAILABLE" && decision ? (
@@ -235,14 +235,6 @@ export function SignalAiResultView({
                 )}
             </div>
 
-            {decision.quality_reasons.length > 0 && (
-              <ul className="vs-list" style={{ marginTop: "var(--s3)" }}>
-                {decision.quality_reasons.map((code) => (
-                  <li key={code}>{qualityNoteCopy(code)}</li>
-                ))}
-              </ul>
-            )}
-
             <p
               className="vs-disclosure"
               data-testid="signal-strength-disclosure"
@@ -265,7 +257,7 @@ export function SignalAiResultView({
       {/* D. Risk scenario */}
       <section className="vs-card" aria-labelledby="v3-risk-heading">
         <h2 id="v3-risk-heading" className="vs-card__title">
-          Skenario Risiko
+          Final Trade Decision &amp; Risk
         </h2>
 
         {riskDecision ? (
@@ -273,7 +265,7 @@ export function SignalAiResultView({
             {/* Bias and setup are two different claims (§18). */}
             <div className="vs-setup">
               <span className="vs-setup__group">
-                <span className="vs-setup__label">Arah rencana risiko</span>
+                <span className="vs-setup__label">Final Trade Decision</span>
                 <span
                   className="vs-badge"
                   data-direction={riskDecision.direction}
@@ -385,12 +377,30 @@ export function SignalAiResultView({
         )}
       </section>
 
+      <section className="vs-card" aria-labelledby="v3-evidence-heading">
+        <h2 id="v3-evidence-heading" className="vs-card__title">
+          Technical Evidence
+        </h2>
+        {decision && decision.quality_reasons.length > 0 ? (
+          <ul className="vs-list" data-testid="technical-evidence">
+            {decision.quality_reasons.map((code) => (
+              <li key={code}>{qualityNoteCopy(code)}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="vs-empty-note">
+            Tidak ada catatan bukti teknis tambahan untuk hasil ini.
+          </p>
+        )}
+      </section>
+
       {/* E. NEWS */}
-      {newsRelevant && (
-        <section className="vs-card" aria-labelledby="v3-news-heading">
+      <section className="vs-card" aria-labelledby="v3-news-heading">
           <h2 id="v3-news-heading" className="vs-card__title">
-            Berita (NEWS)
+            News Context
           </h2>
+          {newsRelevant ? (
+            <>
           <div className="vs-defs">
             <DefinitionRow
               label="Status penyedia berita"
@@ -448,13 +458,28 @@ export function SignalAiResultView({
             Arah signal ditentukan dari reaksi pasar setelah publikasi, bukan
             dari sentimen penyedia berita.
           </p>
-        </section>
-      )}
+            </>
+          ) : (
+            <p style={{ marginBottom: 0 }}>
+              Tidak ada bukti berita yang dipakai untuk hasil ini.
+            </p>
+          )}
+      </section>
+
+      <section className="vs-card" aria-labelledby="v3-explanation-heading">
+        <span className="vs-ai-tag">AI · Non-authoritative</span>
+        <h2 id="v3-explanation-heading" className="vs-card__title" style={{ marginTop: 8 }}>
+          AI Explanation
+        </h2>
+        <Notice>
+          Penjelasan AI terpisah belum tersedia untuk hasil Signal AI ini. Keputusan dan level tetap berasal dari engine deterministik; bukti yang digunakan ditampilkan pada Technical Evidence.
+        </Notice>
+      </section>
 
       {/* F. Technical metadata -- present and verifiable, visibly last. */}
       <section className="vs-card" aria-labelledby="v3-meta-heading">
         <h2 id="v3-meta-heading" className="vs-card__title">
-          Metadata Teknis
+          Analysis Details
         </h2>
         <div
           className="vs-meta"
