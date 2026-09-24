@@ -110,49 +110,67 @@
    overrides would have re-coloured only the legacy `vs-*` rules -- leaving
    the Figma-derived components dark on a light page. One theme, no mixture. */
 
-* {
-  box-sizing: border-box;
-}
+/*
+ * D163G: these element-level defaults live in the `base` layer.
+ *
+ * Unlayered CSS outranks every layer, so leaving `a { color }` unlayered
+ * made it beat the Tailwind text-colour utility on the nav links -- they
+ * rendered as default blue underlined anchors inside the sidebar. In the
+ * base layer the utilities win, while the `vs-*` component rules below
+ * stay unlayered and keep their existing precedence.
+ */
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-html,
-body {
-  margin: 0;
-  padding: 0;
-}
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+  }
 
-body {
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-}
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
 
-h1,
-h2,
-h3,
-h4 {
-  font-weight: 700;
-  margin: 0;
-}
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-weight: 700;
+    margin: 0;
+  }
 
-button,
-select,
-input {
-  font-family: inherit;
-  font-size: inherit;
-  color: inherit;
-}
+  button,
+  select,
+  input {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
 
-a {
-  color: var(--accent);
-}
+  a {
+    color: var(--accent);
+    text-decoration: none;
+  }
 
-:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-  border-radius: var(--radius-sm);
+  /* Prose links keep their underline; navigation and buttons do not. */
+  p a,
+  li a {
+    text-decoration: underline;
+  }
+
+  :focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+    border-radius: var(--radius-sm);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -301,3 +301,34 @@ test.describe("capability-aware market controls", () => {
     }
   });
 });
+
+test("navigation links are styled by the design system, not browser defaults", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+
+  // Unlayered CSS outranks every Tailwind layer, so a stray global
+  // `a { color }` silently beat the nav's own colour utility and rendered
+  // default blue underlined anchors inside the sidebar.
+  const styles = await page
+    .getByRole("navigation", { name: "Navigasi utama" })
+    .getByRole("link")
+    .evaluateAll((links) =>
+      links.map((link) => {
+        const computed = getComputedStyle(link);
+        return {
+          decoration: computed.textDecorationLine,
+          color: computed.color,
+        };
+      }),
+    );
+
+  expect(styles.length).toBeGreaterThan(0);
+  for (const style of styles) {
+    expect(style.decoration).toBe("none");
+  }
+  // The active item is the accent colour; the rest are muted, so the two
+  // are genuinely distinguishable rather than all one default blue.
+  expect(new Set(styles.map((style) => style.color)).size).toBeGreaterThan(1);
+});
