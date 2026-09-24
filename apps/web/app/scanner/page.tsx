@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ScanSearch } from "lucide-react";
 import { Select } from "../../components/ui/Select";
+import { TimeframeSelect } from "../../components/ui/TimeframeSelect";
 import { Button } from "../../components/ui/Button";
 import { Stat } from "../../components/ui/Stat";
 import { ScannerMarketRow } from "../../components/scanner/ScannerMarketRow";
@@ -73,35 +75,35 @@ export default function ScannerPage() {
         lead="Memindai kondisi teknikal deterministik pada seluruh pasar yang didukung."
       />
 
-      <div className="vs-history-filters">
-        <Select
-          id="scanner-timeframe"
-          label="Timeframe"
-          value={timeframe}
-          onChange={(event) => {
-            const value = event.target.value;
-            if (isSupportedTimeframe(value)) setTimeframe(value as Timeframe);
-          }}
-          options={SUPPORTED_TIMEFRAMES.map((value) => ({
-            value,
-            label: TIMEFRAME_OPTION_LABEL[value],
-          }))}
-        />
-      </div>
-
-      <div>
-        <Button
-          type="button"
-          onClick={() => void runScan()}
-          disabled={isLoading}
-        >
-          {isLoading
-            ? "Memindai pasar..."
-            : result
-              ? "Pindai Ulang"
-              : "Jalankan Scanner"}
-        </Button>
-      </div>
+      <section className="rounded-xl border border-border bg-card p-5 shadow-sm shadow-black/20">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+          <TimeframeSelect
+            id="scanner-timeframe"
+            value={timeframe}
+            onChange={(value) => {
+              if (isSupportedTimeframe(value)) setTimeframe(value as Timeframe);
+            }}
+            options={SUPPORTED_TIMEFRAMES.map((value) => ({
+              value,
+              label: TIMEFRAME_OPTION_LABEL[value],
+            }))}
+          />
+          <Button
+            type="button"
+            onClick={() => void runScan()}
+            disabled={isLoading}
+            aria-busy={isLoading}
+            className="h-11 w-full lg:w-auto"
+          >
+            <ScanSearch size={16} aria-hidden="true" />
+            {isLoading
+              ? "Memindai pasar..."
+              : result
+                ? "Pindai Ulang"
+                : "Jalankan Scanner"}
+          </Button>
+        </div>
+      </section>
 
       <div aria-live="polite" aria-busy={isLoading}>
         {status === "idle" && result === null && (

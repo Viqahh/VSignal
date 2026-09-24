@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectTimeframe } from "../support/controls";
 import ScannerPage from "../../app/scanner/page";
 import * as apiClient from "../../lib/api/client";
 import type {
@@ -285,7 +286,7 @@ describe("Scanner page", () => {
     );
     await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
-    await userEvent.selectOptions(screen.getByLabelText("Timeframe"), "H4");
+    await selectTimeframe("H4");
     expect(screen.queryByTestId("scanner-row-BTCUSDT")).not.toBeInTheDocument();
     expect(runScannerMock).toHaveBeenCalledTimes(1);
 
@@ -310,7 +311,7 @@ describe("Scanner page", () => {
       screen.getByRole("button", { name: "Jalankan Scanner" }),
     );
 
-    await userEvent.selectOptions(screen.getByLabelText("Timeframe"), "H4");
+    await selectTimeframe("H4");
     runScannerMock.mockResolvedValueOnce(
       result(withTimeframe(FOUR_MARKETS, "H4"), { timeframe: "H4" }),
     );

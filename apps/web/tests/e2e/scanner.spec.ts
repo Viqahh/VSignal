@@ -1,4 +1,8 @@
 import { test, expect } from "@playwright/test";
+import {
+  expectSelectedTimeframe,
+  selectTimeframe,
+} from "./support/controls";
 
 function scannerItem(overrides: Record<string, unknown> = {}) {
   return {
@@ -89,7 +93,7 @@ test.describe("A6 Daily Market Scanner", () => {
     await page.goto("/scanner");
     expect(scannerCalls).toBe(0);
 
-    await expect(page.getByLabel("Timeframe")).toHaveValue("H1");
+    await expectSelectedTimeframe(page, "H1");
 
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
@@ -215,7 +219,7 @@ test.describe("A6 Daily Market Scanner", () => {
     await page.goto("/scanner");
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
 
-    await page.getByLabel("Timeframe").selectOption("H4");
+    await selectTimeframe(page, "H4");
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H4");
 

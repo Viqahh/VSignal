@@ -1,3 +1,5 @@
+import { cn } from "../../lib/utils";
+
 /**
  * One label/value pair. Previously re-declared inside `SignalAiResultView`
  * and re-typed as raw markup in the scanner and analysis cards; consolidated
@@ -11,9 +13,13 @@ export function Stat({
   value: React.ReactNode;
 }) {
   return (
-    <div className="vs-stat">
-      <span className="vs-stat__label">{label}</span>
-      <span className="vs-stat__value">{value}</span>
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <span className="text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
+        {label}
+      </span>
+      <span className="break-words font-medium tabular-nums text-foreground">
+        {value}
+      </span>
     </div>
   );
 }
@@ -31,12 +37,20 @@ export function DefinitionRow({
   value: React.ReactNode;
 }) {
   return (
-    <div className="vs-def">
-      <span className="vs-def__label">{label}</span>
-      <span className="vs-def__value">{value}</span>
+    <div className="flex items-baseline justify-between gap-4 border-b border-border/50 py-2 text-sm last:border-b-0">
+      <span className="shrink-0 text-secondary-foreground">{label}</span>
+      <span className="min-w-0 break-words text-right font-mono text-xs text-foreground">
+        {value}
+      </span>
     </div>
   );
 }
+
+const METRIC_ROLES = {
+  entry: "text-foreground",
+  stop: "text-negative",
+  target: "text-positive",
+} as const;
 
 /**
  * A primary trading value: prominent, tabular, and never invented. An
@@ -56,13 +70,30 @@ export function Metric({
   note?: string;
   testId?: string;
 }) {
+  const empty = value === "—";
   return (
-    <div className="vs-metric" data-role={role} data-empty={value === "—"}>
-      <span className="vs-metric__label">{label}</span>
-      <span className="vs-metric__value" data-testid={testId}>
+    <div
+      className="rounded-lg border border-border bg-background/40 p-3"
+      data-role={role}
+      data-empty={empty}
+    >
+      <span className="block text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
+        {label}
+      </span>
+      <span
+        className={cn(
+          "mt-1 block text-lg font-bold tabular-nums",
+          empty || !role ? "text-muted-foreground" : METRIC_ROLES[role],
+        )}
+        data-testid={testId}
+      >
         {value}
       </span>
-      {note && <span className="vs-metric__note">{note}</span>}
+      {note && (
+        <span className="mt-1 block text-xs text-secondary-foreground">
+          {note}
+        </span>
+      )}
     </div>
   );
 }

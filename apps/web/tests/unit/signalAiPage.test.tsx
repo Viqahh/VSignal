@@ -7,6 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import {
+  marketOptionLabels,
+  selectMarket,
+  selectTimeframe,
+  timeframeLabels,
+} from "../support/controls";
 import SignalAiPage from "../../app/signal-ai/page";
 import * as apiClient from "../../lib/api/client";
 import { ApiError } from "../../lib/api/client";
@@ -58,24 +64,19 @@ async function analyze() {
 }
 
 describe("/signal-ai selection universe", () => {
-  it("offers all four accepted symbols", () => {
+  it("offers all four accepted symbols", async () => {
     render(<SignalAiPage />);
     // D156 renamed the control to "Pasar" and namespaced its option
     // values, because it now carries cross-asset instruments too. The
     // accepted crypto universe inside it is unchanged.
-    expect(optionValues(selectFor("Pasar"))).toEqual(
-      SUPPORTED_SYMBOLS.map((symbol) => `CRYPTO:${symbol}`),
+    expect(await marketOptionLabels()).toEqual(
+      SUPPORTED_SYMBOLS.map((symbol) => SYMBOL_DISPLAY_LABEL[symbol]),
     );
-    for (const symbol of SUPPORTED_SYMBOLS) {
-      expect(
-        screen.getByText(SYMBOL_DISPLAY_LABEL[symbol]),
-      ).toBeInTheDocument();
-    }
   });
 
   it("offers all seven accepted timeframes", () => {
     render(<SignalAiPage />);
-    expect(optionValues(selectFor("Timeframe"))).toEqual([...V3_TIMEFRAMES]);
+    expect(timeframeLabels()).toEqual([...V3_TIMEFRAMES]);
   });
 
   it("offers all four accepted trading styles", () => {
@@ -102,8 +103,8 @@ describe("/signal-ai selection universe", () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
     render(<SignalAiPage />);
 
-    await userEvent.selectOptions(selectFor("Pasar"), "CRYPTO:SOLUSDT");
-    await userEvent.selectOptions(selectFor("Timeframe"), "M5");
+    await selectMarket("CRYPTO:SOLUSDT");
+    await selectTimeframe("M5");
     await userEvent.selectOptions(selectFor("Trading Style"), "SCALPING");
     await userEvent.selectOptions(selectFor("Strategy"), "MEAN_REVERSION");
     await analyze();
@@ -176,7 +177,7 @@ describe("/signal-ai loading and race safety", () => {
       expect(screen.getByTestId("signal-direction")).toBeInTheDocument(),
     );
 
-    await userEvent.selectOptions(selectFor("Timeframe"), "H4");
+    await selectTimeframe("H4");
     expect(screen.queryByTestId("signal-direction")).not.toBeInTheDocument();
   });
 });

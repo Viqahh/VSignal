@@ -1,6 +1,19 @@
+import { cn } from "../../lib/utils";
 import { Skeleton } from "./Skeleton";
 
 type Tone = "default" | "warning" | "danger";
+
+const TONES: Record<Tone, string> = {
+  default: "border-border bg-card",
+  warning: "border-warning/30 bg-warning-muted/20",
+  danger: "border-negative/30 bg-negative-muted/20",
+};
+
+const TITLE_TONES: Record<Tone, string> = {
+  default: "text-foreground",
+  warning: "text-warning",
+  danger: "text-negative",
+};
 
 /**
  * Idle / empty / error / unavailable, in one shape.
@@ -25,15 +38,21 @@ export function StateCard({
 }) {
   return (
     <section
-      className="vs-state"
+      className={cn("rounded-xl border p-5 shadow-sm shadow-black/20", TONES[tone])}
       data-tone={tone}
       data-testid={testId}
       role={tone === "danger" ? "alert" : "status"}
       aria-live="polite"
     >
-      {title && <h2 className="vs-state__title">{title}</h2>}
-      <p className="vs-state__body">{body}</p>
-      {actions && <div className="vs-state__actions">{actions}</div>}
+      {title && (
+        <h2 className={cn("mb-1 font-semibold tracking-tight", TITLE_TONES[tone])}>
+          {title}
+        </h2>
+      )}
+      <p className="whitespace-pre-line text-sm leading-relaxed text-secondary-foreground">
+        {body}
+      </p>
+      {actions && <div className="mt-4 flex flex-wrap gap-2">{actions}</div>}
     </section>
   );
 }
@@ -42,7 +61,7 @@ export function StateCard({
 export function LoadingCard({ testId }: { testId?: string }) {
   return (
     <section
-      className="vs-state"
+      className="rounded-xl border border-border bg-card p-5 shadow-sm shadow-black/20"
       aria-busy="true"
       aria-live="polite"
       data-testid={testId}
