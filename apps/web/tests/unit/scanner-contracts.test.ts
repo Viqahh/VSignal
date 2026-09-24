@@ -9,14 +9,17 @@ import {
 function availableItem(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     symbol: "BTCUSDT",
+    asset_class: "CRYPTO",
     timeframe: "H1",
     status: "AVAILABLE" as const,
     market_data_as_of: "2026-09-20T07:00:05Z",
     market_data_provider: "BINANCE",
+    latest_observation: "2026-09-20T06:59:59.999000Z",
     latest_closed_candle_open_time: "2026-09-20T06:00:00Z",
     latest_closed_candle_close_time: "2026-09-20T06:59:59.999000Z",
     latest_closed_candle_close: "65000.5",
     technical_bias: "BUY" as const,
+    final_decision: null,
     technical_score: 5,
     signal_strength: 80,
     rsi14: 55.0,
@@ -36,14 +39,17 @@ function availableItem(overrides: Partial<Record<string, unknown>> = {}) {
 function unavailableItem(symbol: string, reason = "MARKET_DATA_UNAVAILABLE") {
   return {
     symbol,
+    asset_class: "CRYPTO",
     timeframe: "H1",
     status: "UNAVAILABLE" as const,
     market_data_as_of: null,
     market_data_provider: null,
+    latest_observation: null,
     latest_closed_candle_open_time: null,
     latest_closed_candle_close_time: null,
     latest_closed_candle_close: null,
     technical_bias: null,
+    final_decision: null,
     technical_score: null,
     signal_strength: null,
     rsi14: null,
@@ -145,12 +151,12 @@ describe("dailyScannerResultSchema", () => {
   });
 
   it("rejects an unexpected contract_version", () => {
-    const result = { ...scannerResult([]), contract_version: "daily-scanner-v0.2" };
+    const result = { ...scannerResult([]), contract_version: "daily-scanner-v0.1" };
     expect(dailyScannerResultSchema.safeParse(result).success).toBe(false);
   });
 
   it("rejects an unsupported timeframe", () => {
-    const result = { ...scannerResult([]), timeframe: "D1" };
+    const result = { ...scannerResult([]), timeframe: "W1" };
     expect(dailyScannerResultSchema.safeParse(result).success).toBe(false);
   });
 
@@ -210,7 +216,7 @@ describe("D104: scannerItemSchema semantic invariants", () => {
   });
 
   it("rejects an unsupported timeframe", () => {
-    expect(scannerItemSchema.safeParse(availableItem({ timeframe: "D1" })).success).toBe(false);
+    expect(scannerItemSchema.safeParse(availableItem({ timeframe: "W1" })).success).toBe(false);
   });
 
   it("rejects an AVAILABLE item missing a required fact", () => {

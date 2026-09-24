@@ -20,19 +20,27 @@ from collections.abc import Callable
 from datetime import datetime
 
 from app.analysis import AnalysisError
+from app.cross_asset.errors import CrossAssetError
+from app.cross_asset.runtime import CrossAssetRuntimeError
 from app.market_data.errors import MarketDataError
 from app.market_data.service import MarketDataService
-from app.market_data.symbols import validate_timeframe
+from app.market_data.symbols import SUPPORTED_SYMBOLS, TIMEFRAME_TO_BINANCE
+from app.multi_strategy.domain import StrategyFamily
 from app.scanner import (
-    CANONICAL_SCANNER_UNIVERSE,
     DailyScannerResult,
     ScannerUnavailableReason,
     build_available_item,
+    build_cross_asset_available_item,
     build_scanner_result,
     build_unavailable_item,
+    eligible_scanner_universe,
 )
+from app.trading_modes.acquisition import TradingModeMarketDataService
+from app.trading_modes.analysis import build_analysis_snapshot_v2
+from app.trading_modes.domain import TradingStyle, validate_timeframe_v2
 
 from .analysis_service import AnalysisHttpService, default_clock
+from .cross_asset_analysis_service import CrossAssetAnalysisService, CrossAssetMarketDataGateway
 
 #: `AnalysisError.code` -> `ScannerUnavailableReason`. Deliberately a
 #: small, independent mapping -- never a reuse of A3B1/A3B2's own HTTP
@@ -54,6 +62,14 @@ _MARKET_DATA_ERROR_REASON: dict[str, ScannerUnavailableReason] = {
 }
 
 
+def _automatic_style(timeframe: str) -> TradingStyle:
+    if timeframe in ("M1", "M5"):
+        return TradingStyle.SCALPING
+    if timeframe in ("M15", "M30", "H1"):
+        return TradingStyle.DAY_TRADE
+    return TradingStyle.SWING
+
+
 class DailyScannerService:
     """Scans the exact `CANONICAL_SCANNER_UNIVERSE` at one requested
     timeframe. Sequential, bounded (four symbols) -- no async fanout, no
@@ -66,15 +82,19 @@ class DailyScannerService:
         self,
         market_data_service: MarketDataService,
         *,
+        expanded_market_data_service: TradingModeMarketDataService | None = None,
+        cross_asset_gateway: CrossAssetMarketDataGateway | None = None,
         clock: Callable[[], datetime] = default_clock,
     ) -> None:
         self._market_data_service = market_data_service
+        self._expanded_market_data_service = expanded_market_data_service
+        self._cross_asset_gateway = cross_asset_gateway
         self._clock = clock
 
     def scan(self, *, timeframe: str) -> DailyScannerResult:
         # Reject an invalid timeframe before any clock call or provider
         # work -- the only client-controlled input to the whole scan.
-        canonical_timeframe = validate_timeframe(timeframe)
+        canonical_timeframe = validate_timeframe_v2(timeframe)
 
         # Called exactly once per scan: every one of the four symbols
         # below is evaluated against this same instant, never four
@@ -83,7 +103,97 @@ class DailyScannerService:
         fixed_clock: Callable[[], datetime] = lambda: scan_reference_time  # noqa: E731
 
         items = []
-        for symbol in CANONICAL_SCANNER_UNIVERSE:
+        for symbol in eligible_scanner_universe(canonical_timeframe):
+            if symbol not in SUPPORTED_SYMBOLS:
+                try:
+                    if self._cross_asset_gateway is None:
+                        raise RuntimeError("cross-asset scanner dependency unavailable")
+                    analysis = CrossAssetAnalysisService(
+                        self._cross_asset_gateway, clock=fixed_clock
+                    ).analyze(
+                        instrument=symbol,
+                        timeframe=canonical_timeframe,
+                        style=_automatic_style(canonical_timeframe),
+                        strategy=StrategyFamily.AUTO,
+                    )
+                    items.append(build_cross_asset_available_item(analysis))
+                except CrossAssetRuntimeError as exc:
+                    reason = (
+                        ScannerUnavailableReason.INSUFFICIENT_HISTORY
+                        if exc.code == "CROSS_ASSET_INSUFFICIENT_HISTORY"
+                        else ScannerUnavailableReason.INVALID_MARKET_DATA
+                        if exc.code == "CROSS_ASSET_INVALID_HISTORY"
+                        else ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE
+                    )
+                    items.append(
+                        build_unavailable_item(
+                            symbol=symbol, timeframe=canonical_timeframe, reason=reason
+                        )
+                    )
+                except CrossAssetError:
+                    items.append(
+                        build_unavailable_item(
+                            symbol=symbol,
+                            timeframe=canonical_timeframe,
+                            reason=ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE,
+                        )
+                    )
+                except Exception:  # noqa: BLE001
+                    items.append(
+                        build_unavailable_item(
+                            symbol=symbol,
+                            timeframe=canonical_timeframe,
+                            reason=ScannerUnavailableReason.SCANNER_ITEM_ERROR,
+                        )
+                    )
+                continue
+
+            if canonical_timeframe not in TIMEFRAME_TO_BINANCE:
+                try:
+                    if self._expanded_market_data_service is None:
+                        raise RuntimeError("expanded crypto scanner dependency unavailable")
+                    candles = self._expanded_market_data_service.get_analysis_history(
+                        symbol=symbol,
+                        timeframe=canonical_timeframe,
+                        reference_time=scan_reference_time,
+                    )
+                    analysis = build_analysis_snapshot_v2(
+                        candles,
+                        trading_style=_automatic_style(canonical_timeframe),
+                        reference_quote=None,
+                    )
+                    items.append(
+                        build_available_item(
+                            symbol=symbol, timeframe=canonical_timeframe, analysis=analysis
+                        )
+                    )
+                except MarketDataError as exc:
+                    reason = _MARKET_DATA_ERROR_REASON.get(
+                        exc.code, ScannerUnavailableReason.SCANNER_ITEM_ERROR
+                    )
+                    items.append(
+                        build_unavailable_item(
+                            symbol=symbol, timeframe=canonical_timeframe, reason=reason
+                        )
+                    )
+                except AnalysisError as exc:
+                    reason = _ANALYSIS_ERROR_REASON.get(
+                        exc.code, ScannerUnavailableReason.SCANNER_ITEM_ERROR
+                    )
+                    items.append(
+                        build_unavailable_item(
+                            symbol=symbol, timeframe=canonical_timeframe, reason=reason
+                        )
+                    )
+                except Exception:  # noqa: BLE001
+                    items.append(
+                        build_unavailable_item(
+                            symbol=symbol,
+                            timeframe=canonical_timeframe,
+                            reason=ScannerUnavailableReason.SCANNER_ITEM_ERROR,
+                        )
+                    )
+                continue
             # A fresh AnalysisHttpService per symbol (cheap, stateless) --
             # quote_service is never supplied, so this never resolves a
             # ReferenceQuote or calls Binance's last-trade endpoint.

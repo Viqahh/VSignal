@@ -29,8 +29,12 @@ from starlette.concurrency import run_in_threadpool
 
 from app.market_data.service import MarketDataService
 from app.scanner import DailyScannerResult
+from app.trading_modes.acquisition import TradingModeMarketDataService
 
 from .analysis import get_clock
+from .analysis_v2 import get_market_data_service as get_expanded_market_data_service
+from .cross_asset_analysis import get_gateway as get_cross_asset_gateway
+from .cross_asset_analysis_service import LiveCrossAssetMarketDataGateway
 from .errors import deterministic_analysis_http_exception
 from .market_data import get_service as get_market_data_service
 from .scanner_service import DailyScannerService
@@ -40,9 +44,20 @@ router = APIRouter(prefix="/api/v1/scanner", tags=["scanner"])
 
 def get_scanner_service(
     market_data_service: Annotated[MarketDataService, Depends(get_market_data_service)],
+    expanded_market_data_service: Annotated[
+        TradingModeMarketDataService, Depends(get_expanded_market_data_service)
+    ],
+    cross_asset_gateway: Annotated[
+        LiveCrossAssetMarketDataGateway, Depends(get_cross_asset_gateway)
+    ],
     clock: Annotated[Callable[[], datetime], Depends(get_clock)],
 ) -> DailyScannerService:
-    return DailyScannerService(market_data_service, clock=clock)
+    return DailyScannerService(
+        market_data_service,
+        expanded_market_data_service=expanded_market_data_service,
+        cross_asset_gateway=cross_asset_gateway,
+        clock=clock,
+    )
 
 
 @router.get("", response_model=DailyScannerResult)

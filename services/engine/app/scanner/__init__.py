@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from .engine import (
     build_available_item,
+    build_cross_asset_available_item,
     build_scanner_result,
     build_unavailable_item,
     evaluate_conditions,
@@ -22,10 +23,13 @@ from .models import (
     CANONICAL_SCANNER_UNIVERSE,
     SCANNER_VERSION,
     DailyScannerResult,
+    ScannerAssetClass,
     ScannerCondition,
     ScannerItem,
     ScannerItemStatus,
     ScannerUnavailableReason,
+    eligible_scanner_universe,
+    scanner_asset_class,
 )
 
 __all__ = [
@@ -33,11 +37,15 @@ __all__ = [
     "SCANNER_VERSION",
     "DailyScannerResult",
     "ScannerCondition",
+    "ScannerAssetClass",
     "ScannerItem",
     "ScannerItemStatus",
     "ScannerUnavailableReason",
     "build_available_item",
+    "build_cross_asset_available_item",
     "build_scanner_result",
     "build_unavailable_item",
     "evaluate_conditions",
+    "eligible_scanner_universe",
+    "scanner_asset_class",
 ]

@@ -17,6 +17,19 @@ supported by the accepted A3 `DecisionSupportAnalysis` and answers "what
 is happening across the supported markets right now?" — never "which
 trade will be profitable?"
 
+## D163G.2 capability-aware expansion
+
+D163G.2 preserves the accepted manual, one-timeframe-per-request interaction
+while expanding the selector to `M1/M5/M15/M30/H1/H4/D1`. Scanner v0.2 builds
+its eligible universe on the engine from authoritative accepted OHLC evidence
+for the exact selected timeframe. Crypto remains eligible at all seven accepted
+timeframes; cross-assets enter only where genuine OHLC evidence exists.
+`DAILY_REFERENCE`-only WTIUSD/BRENTUSD, unavailable DAX40, unsupported cells,
+and proxy instruments never enter technical scanning. A provider failure is an
+explicit per-instrument `UNAVAILABLE` result and never a fabricated
+`NO_TRADE`; successful instruments remain visible. The historical sections
+below describe the accepted A6 v0.1 baseline that this expansion preserves.
+
 ## Deliberate v0.1 rescope: no background scheduler
 
 The historical Phase 14 concept described a scheduled candle-close

@@ -16,14 +16,17 @@ function makeRequest(url: string): Request {
 function scannerFixture(timeframe: string = "H1") {
   const itemFor = (symbol: string) => ({
     symbol,
+    asset_class: "CRYPTO",
     timeframe,
     status: "AVAILABLE" as const,
     market_data_as_of: "2026-09-20T07:00:05Z",
     market_data_provider: "BINANCE",
+    latest_observation: "2026-09-20T06:59:59.999000Z",
     latest_closed_candle_open_time: "2026-09-20T06:00:00Z",
     latest_closed_candle_close_time: "2026-09-20T06:59:59.999000Z",
     latest_closed_candle_close: "65000.5",
     technical_bias: "NO_TRADE" as const,
+    final_decision: null,
     technical_score: 0,
     signal_strength: 0,
     rsi14: 50.0,
@@ -72,12 +75,12 @@ describe("GET /api/scanner", () => {
   });
 
   it("validates timeframe before forwarding upstream (unsupported value)", async () => {
-    const response = await GET(makeRequest("http://localhost/api/scanner?timeframe=D1"));
+    const response = await GET(makeRequest("http://localhost/api/scanner?timeframe=W1"));
     expect(response.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each(["M15", "H1", "H4"])("forwards a valid timeframe (%s)", async (timeframe) => {
+  it.each(["M1", "M5", "M15", "M30", "H1", "H4", "D1"])("forwards a valid timeframe (%s)", async (timeframe) => {
     fetchMock.mockResolvedValueOnce(jsonResponse(scannerFixture(timeframe)));
     const response = await GET(makeRequest(`http://localhost/api/scanner?timeframe=${timeframe}`));
     expect(fetchMock).toHaveBeenCalledTimes(1);

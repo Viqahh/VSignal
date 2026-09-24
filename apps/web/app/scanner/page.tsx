@@ -13,12 +13,10 @@ import { useScannerWorkflow } from "../../components/scanner/useScannerWorkflow"
 import { SCANNER_DISCLOSURE } from "../../lib/product/disclosures";
 import { scannerErrorCopy } from "../../lib/product/copy";
 import {
-  SUPPORTED_TIMEFRAMES,
-  TIMEFRAME_OPTION_LABEL,
-  isSupportedTimeframe,
-  type Timeframe,
-} from "../../lib/product/constants";
-import type { ScannerItem } from "../../lib/contracts/scanner";
+  SCANNER_TIMEFRAMES,
+  isScannerTimeframe,
+  type ScannerItem,
+} from "../../lib/contracts/scanner";
 
 type DisplayFilter =
   "ALL" | "QUALIFYING" | "BUY" | "SELL" | "NO_TRADE" | "UNAVAILABLE";
@@ -81,11 +79,11 @@ export default function ScannerPage() {
             id="scanner-timeframe"
             value={timeframe}
             onChange={(value) => {
-              if (isSupportedTimeframe(value)) setTimeframe(value as Timeframe);
+              if (isScannerTimeframe(value)) setTimeframe(value);
             }}
-            options={SUPPORTED_TIMEFRAMES.map((value) => ({
+            options={SCANNER_TIMEFRAMES.map((value) => ({
               value,
-              label: TIMEFRAME_OPTION_LABEL[value],
+              label: value,
             }))}
           />
           <Button
@@ -172,6 +170,11 @@ export default function ScannerPage() {
               />
             ) : (
               <section className="vs-card">
+                {result.unavailable_markets > 0 && (
+                  <div className="vs-disclosure" role="status">
+                    Sebagian pasar tidak tersedia pada pemindaian ini. Hasil pasar lain tetap dipertahankan tanpa membuat hasil pengganti.
+                  </div>
+                )}
                 <div className="vs-records-scroll">
                   <table className="vs-records">
                     <caption className="vs-sr-only">
@@ -180,15 +183,18 @@ export default function ScannerPage() {
                     <thead>
                       <tr>
                         <th scope="col">Pasar</th>
-                        <th scope="col">Technical Bias</th>
+                        <th scope="col">Kelas aset</th>
+                        <th scope="col">Timeframe</th>
+                        <th scope="col">Arah teknikal</th>
+                        <th scope="col">Keputusan akhir</th>
                         <th scope="col">Signal Strength</th>
                         <th scope="col">Score</th>
                         <th scope="col">RSI14</th>
                         <th scope="col">ADX14</th>
                         <th scope="col">Breakout 20-bar</th>
                         <th scope="col">Breakdown 20-bar</th>
-                        <th scope="col">Harga penutupan</th>
-                        <th scope="col">Data pasar per</th>
+                        <th scope="col">Provider</th>
+                        <th scope="col">Observasi terakhir</th>
                       </tr>
                     </thead>
                     <tbody>

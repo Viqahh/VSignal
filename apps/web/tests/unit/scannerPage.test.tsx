@@ -27,14 +27,17 @@ afterEach(() => {
 function item(overrides: Partial<ScannerItem> = {}): ScannerItem {
   return {
     symbol: "BTCUSDT",
+    asset_class: "CRYPTO",
     timeframe: "H1",
     status: "AVAILABLE",
     market_data_as_of: "2026-09-20T07:00:05Z",
     market_data_provider: "BINANCE",
+    latest_observation: "2026-09-20T06:59:59.999000Z",
     latest_closed_candle_open_time: "2026-09-20T06:00:00Z",
     latest_closed_candle_close_time: "2026-09-20T06:59:59.999000Z",
     latest_closed_candle_close: "65000.5",
     technical_bias: "NO_TRADE",
+    final_decision: null,
     technical_score: 0,
     signal_strength: 0,
     rsi14: 50.0,
@@ -57,8 +60,8 @@ function result(
 ): DailyScannerResult {
   const available = items.filter((i) => i.status === "AVAILABLE").length;
   return {
-    contract_version: "daily-scanner-v0.1",
-    scanner_version: "daily-scanner-v0.1",
+    contract_version: "daily-scanner-v0.2",
+    scanner_version: "daily-scanner-v0.2",
     timeframe: "H1",
     scan_reference_time: "2026-09-20T07:00:00Z",
     universe: ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"],
@@ -123,6 +126,13 @@ function cellText(symbol: string, label: string): string {
 }
 
 describe("Scanner page", () => {
+  it("offers exactly the seven canonical scanner timeframes", () => {
+    render(<ScannerPage />);
+    expect(
+      screen.getAllByRole("radio").map((option) => option.textContent),
+    ).toEqual(["M1", "M5", "M15", "M30", "H1", "H4", "D1"]);
+  });
+
   it("does not scan on initial mount", () => {
     render(<ScannerPage />);
     expect(runScannerMock).not.toHaveBeenCalled();

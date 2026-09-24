@@ -17,7 +17,12 @@ from app.api.analysis import get_clock
 from app.api.scanner_service import DailyScannerService
 from app.main import app
 from app.market_data.errors import MarketDataInvalid, MarketDataUnavailable, UnsupportedTimeframe
-from app.scanner import CANONICAL_SCANNER_UNIVERSE, SCANNER_VERSION, ScannerUnavailableReason
+from app.scanner import (
+    CANONICAL_SCANNER_UNIVERSE,
+    SCANNER_VERSION,
+    ScannerUnavailableReason,
+    eligible_scanner_universe,
+)
 
 from .conftest import REFERENCE_TIME, make_candles, wavy_closes
 
@@ -51,11 +56,13 @@ def _all_ready(symbols=CANONICAL_SCANNER_UNIVERSE) -> _PerSymbolMarketDataServic
 
 
 def _use(*, market_data_service=None, clock=None) -> TestClient:
-    from app.api.market_data import get_service
+    from app.api.scanner import get_scanner_service
 
-    if market_data_service is not None:
-        app.dependency_overrides[get_service] = lambda: market_data_service
-    app.dependency_overrides[get_clock] = lambda: (clock or (lambda: REFERENCE_TIME))
+    service = DailyScannerService(
+        market_data_service or _all_ready(),
+        clock=clock or (lambda: REFERENCE_TIME),
+    )
+    app.dependency_overrides[get_scanner_service] = lambda: service
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -89,7 +96,7 @@ def test_valid_other_timeframes(timeframe):
 def test_invalid_timeframe_rejected_before_any_network_call():
     stub = _all_ready()
     client = _use(market_data_service=stub)
-    resp = client.get(PATH, params={"timeframe": "D1"})
+    resp = client.get(PATH, params={"timeframe": "W1"})
     assert resp.status_code == 400
     assert resp.json()["detail"]["code"] == "UNSUPPORTED_TIMEFRAME"
     assert stub.calls == []
@@ -110,24 +117,25 @@ def test_symbols_query_parameter_has_no_effect_on_universe():
     resp = client.get(PATH, params={"timeframe": "H1", "symbols": "DOGEUSDT"})
     assert resp.status_code == 200
     body = resp.json()
-    assert tuple(item["symbol"] for item in body["items"]) == CANONICAL_SCANNER_UNIVERSE
+    assert tuple(item["symbol"] for item in body["items"]) == eligible_scanner_universe("H1")
     assert all(call["symbol"] in CANONICAL_SCANNER_UNIVERSE for call in stub.calls)
 
 
 def test_item_order_is_canonical_and_stable():
     client = _use(market_data_service=_all_ready())
     body = client.get(PATH, params={"timeframe": "H1"}).json()
-    assert tuple(item["symbol"] for item in body["items"]) == CANONICAL_SCANNER_UNIVERSE
+    assert tuple(item["symbol"] for item in body["items"]) == eligible_scanner_universe("H1")
     assert body["items"][0]["symbol"] == "BTCUSDT"
-    assert body["items"][-1]["symbol"] == "SOLUSDT"
+    assert body["items"][-1]["symbol"] == "NDX"
 
 
 def test_response_contract_invariants():
     client = _use(market_data_service=_all_ready())
     body = client.get(PATH, params={"timeframe": "H1"}).json()
-    assert body["total_markets"] == 4
-    assert body["available_markets"] + body["unavailable_markets"] == 4
-    assert body["universe"] == list(CANONICAL_SCANNER_UNIVERSE)
+    expected = eligible_scanner_universe("H1")
+    assert body["total_markets"] == len(expected)
+    assert body["available_markets"] + body["unavailable_markets"] == len(expected)
+    assert body["universe"] == list(expected)
     qualifying = sum(
         1 for item in body["items"] if item["status"] == "AVAILABLE" and item["qualifies"]
     )
@@ -136,8 +144,11 @@ def test_response_contract_invariants():
 
 def test_partial_unavailable_still_returns_200_with_others_visible():
     stub = _PerSymbolMarketDataService(
-        results={"BTCUSDT": _ready_candles("BTCUSDT"), "ETHUSDT": _ready_candles("ETHUSDT"),
-                 "SOLUSDT": _ready_candles("SOLUSDT")},
+        results={
+            "BTCUSDT": _ready_candles("BTCUSDT"),
+            "ETHUSDT": _ready_candles("ETHUSDT"),
+            "SOLUSDT": _ready_candles("SOLUSDT"),
+        },
         errors={"BNBUSDT": MarketDataUnavailable("boom")},
     )
     client = _use(market_data_service=stub)
@@ -151,7 +162,7 @@ def test_partial_unavailable_still_returns_200_with_others_visible():
     assert by_symbol["ETHUSDT"]["status"] == "AVAILABLE"
     assert by_symbol["SOLUSDT"]["status"] == "AVAILABLE"
     assert body["available_markets"] == 3
-    assert body["unavailable_markets"] == 1
+    assert body["unavailable_markets"] == len(eligible_scanner_universe("H1")) - 3
 
 
 def test_all_four_unavailable_still_returns_200_valid_result():
@@ -163,7 +174,7 @@ def test_all_four_unavailable_still_returns_200_valid_result():
     assert resp.status_code == 200
     body = resp.json()
     assert body["available_markets"] == 0
-    assert body["unavailable_markets"] == 4
+    assert body["unavailable_markets"] == len(eligible_scanner_universe("H1"))
     assert body["qualifying_markets"] == 0
     assert all(item["status"] == "UNAVAILABLE" for item in body["items"])
 
@@ -213,7 +224,7 @@ def test_exactly_four_symbols_scanned_in_canonical_order():
     stub = _all_ready()
     service = DailyScannerService(stub, clock=lambda: REFERENCE_TIME)
     result = service.scan(timeframe="H1")
-    assert [item.symbol for item in result.items] == list(CANONICAL_SCANNER_UNIVERSE)
+    assert [item.symbol for item in result.items] == list(eligible_scanner_universe("H1"))
     assert [call["symbol"] for call in stub.calls] == list(CANONICAL_SCANNER_UNIVERSE)
 
 
@@ -244,7 +255,7 @@ def test_all_child_analyses_share_the_same_scan_reference_time():
     service = DailyScannerService(stub, clock=lambda: REFERENCE_TIME)
     result = service.scan(timeframe="H1")
     assert result.scan_reference_time == REFERENCE_TIME
-    for item in result.items:
+    for item in result.items[:4]:
         assert item.market_data_as_of is not None
 
 
@@ -258,9 +269,9 @@ def test_summary_counts_correct_for_mixed_result():
     )
     service = DailyScannerService(stub, clock=lambda: REFERENCE_TIME)
     result = service.scan(timeframe="H1")
-    assert result.total_markets == 4
+    assert result.total_markets == len(eligible_scanner_universe("H1"))
     assert result.available_markets == 2
-    assert result.unavailable_markets == 2
+    assert result.unavailable_markets == len(eligible_scanner_universe("H1")) - 2
     reasons = {
         item.symbol: item.unavailable_reason for item in result.items if item.unavailable_reason
     }
@@ -272,7 +283,7 @@ def test_scan_raises_unsupported_timeframe_before_any_call():
     stub = _all_ready()
     service = DailyScannerService(stub, clock=lambda: REFERENCE_TIME)
     with pytest.raises(UnsupportedTimeframe):
-        service.scan(timeframe="D1")
+        service.scan(timeframe="W1")
     assert stub.calls == []
 
 
@@ -306,7 +317,7 @@ def test_no_db_dependency_database_url_absent(monkeypatch):
     stub = _all_ready()
     service = DailyScannerService(stub, clock=lambda: REFERENCE_TIME)
     result = service.scan(timeframe="H1")
-    assert result.total_markets == 4
+    assert result.total_markets == len(eligible_scanner_universe("H1"))
 
 
 def test_no_forbidden_imports_in_scanner_api_modules():
@@ -346,9 +357,9 @@ def test_no_forbidden_imports_in_scanner_api_modules():
 def test_no_test_can_reach_the_real_binance_base_url():
     stub = _all_ready()
     client = _use(market_data_service=stub)
-    from app.api.market_data import get_service
+    from app.api.scanner import get_scanner_service
 
-    assert get_service in app.dependency_overrides
+    assert get_scanner_service in app.dependency_overrides
     client.get(PATH, params={"timeframe": "H1"})
 
 
@@ -406,10 +417,11 @@ def test_blocking_scan_does_not_block_the_event_loop(monkeypatch):
                 assert release.wait(timeout=5), "release event was never set (test bug)"
             return stub.get_candles(**kwargs)
 
-    app.dependency_overrides[get_clock] = lambda: (lambda: REFERENCE_TIME)
-    from app.api.market_data import get_service
+    from app.api.scanner import get_scanner_service
 
-    app.dependency_overrides[get_service] = lambda: _BlockingMarketDataService()
+    app.dependency_overrides[get_scanner_service] = lambda: DailyScannerService(
+        _BlockingMarketDataService(), clock=lambda: REFERENCE_TIME
+    )
 
     async def scenario() -> None:
         transport = httpx.ASGITransport(app=app)

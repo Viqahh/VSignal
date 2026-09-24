@@ -8,15 +8,24 @@ import {
   scannerUnavailableReasonCopy,
 } from "../../lib/product/copy";
 
-function numOrDash(value: number | null | undefined): string {
-  return value === null || value === undefined ? "—" : String(value);
+const ASSET_CLASS_LABEL = {
+  CRYPTO: "Kripto",
+  FOREX: "Forex",
+  METAL: "Logam",
+  ENERGY: "Energi",
+  INDEX: "Indeks",
+} as const;
+
+function observationCopy(value: string | null): string {
+  if (!value) return "—";
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : formatUtcTimestamp(value);
 }
 
-/** Factual state display only -- never "Strong Buy"/"Strong Sell"/a
- * bullish-bearish or recommendation claim. `null` (kept for component
- * safety; the hardened contract already prevents it on an AVAILABLE
- * item) renders as "—", distinct from the explicit true/false states. */
-function booleanStateCopy(value: boolean | null | undefined): string {
+function numOrDash(value: number | null): string {
+  return value === null ? "—" : String(value);
+}
+
+function booleanStateCopy(value: boolean | null): string {
   if (value === true) return "Terdeteksi";
   if (value === false) return "Tidak terdeteksi";
   return "—";
@@ -40,7 +49,9 @@ export function ScannerMarketRow({ item }: { item: ScannerItem }) {
         <th scope="row" className="vs-records__symbol" data-label="Pasar">
           {item.symbol}
         </th>
-        <td data-label="Status" colSpan={9}>
+        <td data-label="Kelas aset">{ASSET_CLASS_LABEL[item.asset_class]}</td>
+        <td data-label="Timeframe">{item.timeframe}</td>
+        <td data-label="Status" colSpan={10}>
           {scannerUnavailableReasonCopy(item.unavailable_reason)}
         </td>
       </tr>
@@ -60,9 +71,11 @@ export function ScannerMarketRow({ item }: { item: ScannerItem }) {
     <>
       <tr data-testid={`scanner-row-${item.symbol}`}>
         <th scope="row" className="vs-records__symbol" data-label="Pasar">
-          {item.symbol} <span className="vs-records__tf">{item.timeframe}</span>
+          {item.symbol}
         </th>
-        <td data-label="Technical Bias">
+        <td data-label="Kelas aset">{ASSET_CLASS_LABEL[item.asset_class]}</td>
+        <td data-label="Timeframe">{item.timeframe}</td>
+        <td data-label="Arah teknikal">
           {item.technical_bias ? (
             <span className="vs-badge" data-direction={item.technical_bias}>
               {DIRECTION_LABEL[item.technical_bias]}
@@ -71,27 +84,26 @@ export function ScannerMarketRow({ item }: { item: ScannerItem }) {
             "—"
           )}
         </td>
+        <td data-label="Keputusan akhir">
+          {item.final_decision ? (
+            <span className="vs-badge" data-direction={item.final_decision}>
+              {DIRECTION_LABEL[item.final_decision]}
+            </span>
+          ) : "Belum dievaluasi"}
+        </td>
         <td data-label="Signal Strength">
           {formatSignalStrength(item.signal_strength)}
         </td>
         <td data-label="Score">{numOrDash(item.technical_score)}</td>
         <td data-label="RSI14">{numOrDash(item.rsi14)}</td>
         <td data-label="ADX14">{numOrDash(item.adx14)}</td>
-        <td data-label="Breakout 20-bar">
-          {booleanStateCopy(item.breakout_high20)}
-        </td>
-        <td data-label="Breakdown 20-bar">
-          {booleanStateCopy(item.breakdown_low20)}
-        </td>
-        <td data-label="Harga penutupan">
-          {item.latest_closed_candle_close ?? "—"}
-        </td>
-        <td data-label="Data pasar per">
-          {formatUtcTimestamp(item.market_data_as_of)}
-        </td>
+        <td data-label="Breakout 20-bar">{booleanStateCopy(item.breakout_high20)}</td>
+        <td data-label="Breakdown 20-bar">{booleanStateCopy(item.breakdown_low20)}</td>
+        <td data-label="Provider">{item.market_data_provider}</td>
+        <td data-label="Observasi terakhir">{observationCopy(item.latest_observation)}</td>
       </tr>
       <tr className="vs-records__notes">
-        <td data-label="" colSpan={10}>
+        <td data-label="" colSpan={13}>
           <ul>
             {allNotes.map((note) => (
               <li key={note}>{note}</li>
