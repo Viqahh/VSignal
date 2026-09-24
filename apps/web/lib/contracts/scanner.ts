@@ -12,9 +12,9 @@ import { directionSchema } from "./analysis";
  *
  * D104: beyond primitive field types, `scannerItemSchema`/
  * `dailyScannerResultSchema` mechanically reject the same cross-field
- * contradictions the hardened engine Pydantic models reject (exact
- * symbol/timeframe enums, AVAILABLE/UNAVAILABLE field-presence
- * invariants, condition/qualification consistency, exact universe/item
+ * contradictions the hardened engine Pydantic models reject (canonical
+ * symbols/timeframes, AVAILABLE/UNAVAILABLE field-presence invariants,
+ * condition/qualification consistency, exact server universe/item
  * order, and count consistency) via `.superRefine()` -- the BFF never
  * silently transforms a semantically malformed upstream scanner result
  * into a valid one; it fails Zod parsing and the BFF maps that to a
@@ -255,8 +255,8 @@ const dailyScannerResultShape = z.object({
 });
 
 /** Mirrors `app.scanner.models.DailyScannerResult` exactly, including
- * its D104 cross-field invariants: exact canonical universe/order,
- * exactly four items in canonical order, every item's timeframe
+ * its D104 cross-field invariants: exact server universe/order,
+ * exactly one item per returned eligible symbol, every item's timeframe
  * matching the result's own, and exact count consistency. */
 export const dailyScannerResultSchema = dailyScannerResultShape
   .strict()

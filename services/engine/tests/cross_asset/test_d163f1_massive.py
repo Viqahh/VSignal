@@ -8,9 +8,11 @@ from pydantic import SecretStr
 
 from app.api import cross_asset_analysis_service as service_module
 from app.api.cross_asset_analysis_service import (
+    CrossAssetAnalysisService,
     LiveCrossAssetMarketDataGateway,
     resolve_runtime_capability,
 )
+from app.api.scanner_service import DailyScannerService
 from app.cross_asset.capability import (
     D163F1_PROBE_PLAN,
     FORBIDDEN_INDEX_SUBSTITUTES,
@@ -21,6 +23,7 @@ from app.cross_asset.capability import (
 )
 from app.cross_asset.errors import (
     CrossAssetDataInvalid,
+    CrossAssetDataUnavailable,
     CrossAssetEntitlementUnavailable,
     CrossAssetProviderNotConfigured,
     CrossAssetRateLimited,
@@ -33,9 +36,14 @@ from app.cross_asset.providers import (
     CrossAssetProviderId,
 )
 from app.cross_asset.quotes import DailyOhlcBar
+from app.cross_asset.runtime import StaleCrossAssetData
 from app.cross_asset.settings import CrossAssetSettings
+from app.multi_strategy.domain import StrategyFamily
+from app.scanner import ScannerItemStatus, ScannerUnavailableReason
+from app.trading_modes.domain import TradingStyle
 
 NOW = datetime(2026, 9, 24, 12, tzinfo=UTC)
+SCANNER_REFERENCE_TIME = datetime(2026, 9, 24, 18, 8, tzinfo=UTC)
 
 
 def _settings(key: str | None) -> CrossAssetSettings:
@@ -57,13 +65,13 @@ class Counter:
         return self.handler(request)
 
 
-def _provider(handler, *, key: str | None = "k"):
+def _provider(handler, *, key: str | None = "k", clock=lambda: NOW):
     counter = Counter(handler)
     client = httpx.Client(
         transport=httpx.MockTransport(counter), base_url="https://massive.invalid"
     )
     return MassiveCrossAssetProvider(
-        _settings(key), client=client, clock=lambda: NOW
+        _settings(key), client=client, clock=clock
     ), counter
 
 
@@ -72,6 +80,21 @@ def _rows(*, count: int = 61, step: timedelta = timedelta(minutes=1)):
     return [
         {
             "t": int((start + step * index).timestamp() * 1000),
+            "o": 100 + index,
+            "h": 102 + index,
+            "l": 99 + index,
+            "c": 101 + index,
+            "v": 999,
+        }
+        for index in range(count)
+    ]
+
+
+def _rows_ending_at(latest_open: datetime, *, count: int = 120):
+    start = latest_open - timedelta(hours=count - 1)
+    return [
+        {
+            "t": int((start + timedelta(hours=index)).timestamp() * 1000),
             "o": 100 + index,
             "h": 102 + index,
             "l": 99 + index,
@@ -265,3 +288,90 @@ def test_d163f1_one_provider_per_ohlc_cell() -> None:
     assert {by_cell[tf] for tf in ("M1", "M5", "M15", "M30", "H1", "H4")} == {
         "TWELVE_DATA"
     }
+
+
+@pytest.mark.parametrize(
+    ("instrument", "ticker", "latest_open"),
+    (
+        ("XAGUSD", "C:XAGUSD", datetime(2026, 9, 23, 23, tzinfo=UTC)),
+        ("NDX", "I:NDX", datetime(2026, 9, 23, 21, tzinfo=UTC)),
+    ),
+)
+def test_d163g2_massive_h1_payload_is_rejected_only_at_freshness(
+    monkeypatch, instrument: str, ticker: str, latest_open: datetime
+) -> None:
+    """The D163F.1-safe observations parse as real closed OHLC, then fail
+    the unchanged H1 active-session freshness budget at Scanner time."""
+    body = {
+        "ticker": ticker,
+        "status": "OK",
+        "results": _rows_ending_at(latest_open),
+    }
+    provider, counter = _provider(
+        lambda _request: httpx.Response(200, json=body),
+        clock=lambda: SCANNER_REFERENCE_TIME,
+    )
+    monkeypatch.setattr(
+        service_module, "MassiveCrossAssetProvider", lambda: provider
+    )
+
+    service = CrossAssetAnalysisService(
+        LiveCrossAssetMarketDataGateway(), clock=lambda: SCANNER_REFERENCE_TIME
+    )
+    with pytest.raises(
+        StaleCrossAssetData,
+        match="latest H1 market data is too old for analysis",
+    ):
+        service.analyze(
+            instrument=instrument,
+            timeframe="H1",
+            style=TradingStyle.DAY_TRADE,
+            strategy=StrategyFamily.AUTO,
+        )
+
+    assert counter.count == 1
+
+
+def test_d163g2_scanner_maps_stale_massive_payloads_to_unavailable() -> None:
+    bodies = {
+        "XAGUSD": {
+            "ticker": "C:XAGUSD",
+            "status": "OK",
+            "results": _rows_ending_at(datetime(2026, 9, 23, 23, tzinfo=UTC)),
+        },
+        "NDX": {
+            "ticker": "I:NDX",
+            "status": "OK",
+            "results": _rows_ending_at(datetime(2026, 9, 23, 21, tzinfo=UTC)),
+        },
+    }
+
+    class MassiveFixtureGateway:
+        def fetch(self, capability, *, instrument: str, limit: int):
+            if capability.provider != "MASSIVE":
+                raise CrossAssetDataUnavailable("not part of this fixture")
+            provider, _ = _provider(
+                lambda _request: httpx.Response(200, json=bodies[instrument]),
+                clock=lambda: SCANNER_REFERENCE_TIME,
+            )
+            return provider.fetch_candles(
+                instrument=instrument, timeframe="H1", limit=limit
+            )
+
+    class EmptyCryptoMarketData:
+        def get_candles(self, **_kwargs):
+            return ()
+
+    result = DailyScannerService(
+        EmptyCryptoMarketData(),
+        cross_asset_gateway=MassiveFixtureGateway(),
+        clock=lambda: SCANNER_REFERENCE_TIME,
+    ).scan(timeframe="H1")
+    by_symbol = {item.symbol: item for item in result.items}
+
+    for instrument in ("XAGUSD", "NDX"):
+        assert by_symbol[instrument].status is ScannerItemStatus.UNAVAILABLE
+        assert (
+            by_symbol[instrument].unavailable_reason
+            is ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE
+        )

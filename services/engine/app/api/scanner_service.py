@@ -2,8 +2,8 @@
 thin and independently testable, exactly like `analysis_service.py`'s own
 `AnalysisHttpService`.
 
-`DailyScannerService.scan()` reuses the accepted `AnalysisHttpService`
-once per canonical symbol -- never reimplementing candle acquisition,
+`DailyScannerService.scan()` reuses the accepted crypto and cross-asset
+analysis boundaries once per eligible canonical symbol -- never reimplementing candle acquisition,
 feature calculation, Technical Bias, or Signal Strength. Every symbol in
 one scan is evaluated against the exact same `scan_reference_time` (the
 injected clock is called exactly once per scan, not once per symbol);
@@ -71,8 +71,8 @@ def _automatic_style(timeframe: str) -> TradingStyle:
 
 
 class DailyScannerService:
-    """Scans the exact `CANONICAL_SCANNER_UNIVERSE` at one requested
-    timeframe. Sequential, bounded (four symbols) -- no async fanout, no
+    """Scans the evidence-backed eligible universe at one requested
+    timeframe. Sequential and bounded -- no async fanout, no
     thread pool per symbol, no new provider client per symbol. The
     caller (the FastAPI route) is responsible for offloading this whole
     synchronous `scan()` call off the event loop via
@@ -96,9 +96,9 @@ class DailyScannerService:
         # work -- the only client-controlled input to the whole scan.
         canonical_timeframe = validate_timeframe_v2(timeframe)
 
-        # Called exactly once per scan: every one of the four symbols
-        # below is evaluated against this same instant, never four
-        # independent wall-clock reads.
+        # Called exactly once per scan: every eligible symbol below is
+        # evaluated against this same instant, never independent
+        # wall-clock reads.
         scan_reference_time = self._clock()
         fixed_clock: Callable[[], datetime] = lambda: scan_reference_time  # noqa: E731
 

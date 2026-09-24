@@ -1,22 +1,22 @@
-"""A6 Daily Market Scanner / Watchlist — frozen product contract (v0.1).
+"""Daily Market Scanner / Watchlist — capability-driven v0.2 contract.
 
-Every field here is derived only from an already-produced, trusted A3A
-`DecisionSupportAnalysis` (see `app.scanner.engine`) — this module never
+Every field here is derived only from an already-produced, trusted crypto
+or cross-asset analysis (see `app.scanner.engine`) — this module never
 computes a candle, indicator, Technical Bias, or risk value itself, and
 never accepts one from a client. There is no `ReferenceQuote`/
 `reference_entry`/stop/target field anywhere in this contract: the
 scanner answers market-condition questions, not trade-plan questions
 (that remains `GET /api/v1/analysis/{symbol}` scope).
 
-`SCANNER_VERSION` describes the scanner's condition mapping, fixed market
-universe, and response contract — it is independent of, and never a
+`SCANNER_VERSION` describes the scanner's condition mapping,
+capability-derived universe, and response contract — it is independent of, and never a
 substitute for, `feature_version`/`strategy_version`/`risk_version` or
 any predictive-model/probability version.
 
 D104: beyond plausible primitive types, both `ScannerItem` and
 `DailyScannerResult` mechanically enforce their full semantic contract
-(exact symbol/timeframe enums, AVAILABLE/UNAVAILABLE field-presence
-invariants, condition/qualification consistency, exact universe/order,
+(canonical symbols/timeframes, AVAILABLE/UNAVAILABLE field-presence
+invariants, condition/qualification consistency, exact derived universe/order,
 and count consistency) via Pydantic v2 `@model_validator`s — an object
 that violates any of these invariants fails to construct at all, rather
 than being silently accepted with a merely-plausible shape. This is
@@ -42,11 +42,11 @@ from app.signals.models import Direction
 from app.trading_modes.domain import TIMEFRAME_TO_BINANCE_V2
 
 #: A6's own contract version. Never a predictive-model or probability
-#: version -- it only describes the scanner's condition enum, fixed
-#: four-market universe, and response shape.
+#: version -- it only describes the scanner's condition enum,
+#: capability-derived universe, and response shape.
 SCANNER_VERSION = "daily-scanner-v0.2"
 
-#: The exact, ordered, fixed VSignal market universe A6 scans. Every
+#: The exact, ordered crypto base universe. Every
 #: member is asserted (at import time, below) to be a member of the
 #: canonical `app.market_data.symbols.SUPPORTED_SYMBOLS` set -- this is
 #: deliberately an explicit tuple, never a `frozenset` iteration (whose
@@ -68,8 +68,7 @@ del _symbol
 
 ScannerSymbol = str
 
-#: Type-level mirror of the accepted canonical timeframes
-#: (`app.market_data.symbols.TIMEFRAME_TO_BINANCE`).
+#: Accepted scanner timeframes shared by the capability-driven universe.
 ScannerTimeframe = Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
 
 
@@ -292,8 +291,8 @@ class DailyScannerResult(BaseModel):
     derived from this same `items` tuple -- never combined across two
     separate scan generations.
 
-    D104: mechanically enforces the exact canonical universe/order,
-    exactly four items in exactly canonical symbol order, every item's
+    D104: mechanically enforces the exact evidence-backed universe/order,
+    exactly one item per eligible canonical symbol, every item's
     `timeframe` matching the result's own `timeframe`, and every summary
     count (`total_markets`/`available_markets`/`unavailable_markets`/
     `qualifying_markets`) being exactly consistent with `items` -- no bad

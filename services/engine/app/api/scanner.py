@@ -1,9 +1,8 @@
 """A6 Daily Market Scanner / Watchlist public HTTP boundary.
 
-``GET /api/v1/scanner?timeframe=H1`` scans the fixed, four-symbol
-canonical VSignal universe (`app.scanner.CANONICAL_SCANNER_UNIVERSE`) at
-one client-selected timeframe, reusing the accepted `AnalysisHttpService`
-per symbol -- never reimplementing candle acquisition, features,
+``GET /api/v1/scanner?timeframe=H1`` scans the capability-derived canonical
+VSignal universe at one client-selected timeframe, reusing accepted crypto
+and cross-asset analysis boundaries per symbol -- never reimplementing acquisition, features,
 Technical Bias, or Signal Strength. The client controls only
 `timeframe`; there is no symbol/universe/markets query parameter, and an
 invalid timeframe is rejected before any provider/network call.
@@ -66,7 +65,7 @@ async def get_scanner(
     service: Annotated[DailyScannerService, Depends(get_scanner_service)],
 ) -> DailyScannerResult:
     try:
-        # The whole synchronous four-symbol scan is offloaded to
+        # The whole synchronous capability-derived scan is offloaded to
         # Starlette's worker thread pool -- it never runs directly on the
         # asyncio event loop, exactly like A5 D101's
         # `service.save_artifact`/`service.save_note` offload.
