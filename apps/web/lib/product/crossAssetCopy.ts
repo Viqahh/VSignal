@@ -15,13 +15,22 @@
 
 /** Shown when Analyze is pressed on a cross-asset instrument. */
 export const CROSS_ASSET_CALIBRATION_NOTICE =
-  "Analisis sinyal lintas aset sedang dikalibrasi.\n" +
-  "Data pasar tersedia terpisah dari validasi performa.";
+  "Data analisis terverifikasi belum tersedia untuk instrumen ini.";
 
 export const CROSS_ASSET_DATA_STATUS_LABEL = {
   PROVIDER_CONFIGURED: "Penyedia data sudah dikonfigurasi",
-  PROVIDER_NOT_AVAILABLE: "Provider produksi belum ditetapkan",
 } as const;
+
+export function crossAssetProviderStatusLabel(
+  provider: string | null,
+  dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
+): string {
+  if (provider === null) return "Provider produksi belum ditetapkan";
+  if (dataStatus === "PROVIDER_NOT_AVAILABLE") {
+    return "Provider sudah dipetakan, runtime belum aktif";
+  }
+  return CROSS_ASSET_DATA_STATUS_LABEL.PROVIDER_CONFIGURED;
+}
 
 export const CROSS_ASSET_DATA_STATUS_DETAIL = {
   PROVIDER_CONFIGURED:
@@ -35,6 +44,16 @@ export const CROSS_ASSET_DATA_STATUS_DETAIL = {
     "terverifikasi ditampilkan terpisah di bawah. Harga tidak ditampilkan " +
     "dan tidak diperkirakan.",
 } as const;
+
+export function crossAssetProviderStatusDetail(
+  provider: string | null,
+  dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
+): string {
+  if (provider !== null && dataStatus === "PROVIDER_NOT_AVAILABLE") {
+    return "Pemetaan provider sudah ditetapkan, tetapi runtime production belum aktif. Kapabilitas data terverifikasi ditampilkan terpisah.";
+  }
+  return CROSS_ASSET_DATA_STATUS_DETAIL[dataStatus];
+}
 
 /**
  * Capability wording (D159, corrected D160). Derived from what a free

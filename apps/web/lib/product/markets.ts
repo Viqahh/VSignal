@@ -58,6 +58,7 @@ export interface MarketOption {
   /** Whether an accepted runtime capability exists for this option. */
   analyzable: boolean;
   dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE";
+  provider: string | null;
   /** Verified free-provider capability evidence (D160); empty when none. */
   capabilities: readonly CapabilityEvidence[];
 }
@@ -105,6 +106,7 @@ export const CRYPTO_MARKET_OPTIONS: readonly MarketOption[] = SUPPORTED_SYMBOLS.
     // The status vocabulary is shared with cross-assets and, like theirs,
     // is a configuration statement rather than a live-connectivity claim.
     dataStatus: "PROVIDER_CONFIGURED" as const,
+    provider: "BINANCE",
     // Crypto's own capability wording is out of scope: D159/D160 only
     // verified free cross-asset providers.
     capabilities: [] as readonly CapabilityEvidence[],
@@ -125,6 +127,7 @@ export function crossAssetOption(entry: CrossAssetCatalogEntry): MarketOption {
     selection: { kind: "CROSS_ASSET", instrument: entry.instrument },
     analyzable,
     dataStatus: entry.data_status,
+    provider: entry.provider,
     capabilities: entry.verified_capabilities,
   };
 }

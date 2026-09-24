@@ -8,8 +8,8 @@ test("keyboard: selectors and Analyze reachable by Tab, result focused after suc
 
   await page.goto("/");
 
-  await page.getByLabel("Simbol").focus();
-  await expect(page.getByLabel("Simbol")).toBeFocused();
+  await page.getByLabel("Pasar").focus();
+  await expect(page.getByLabel("Pasar")).toBeFocused();
 
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("Timeframe")).toBeFocused();

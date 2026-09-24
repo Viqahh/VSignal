@@ -10,23 +10,33 @@ import { AnalysisErrorNotice } from "../components/analysis/AnalysisErrorNotice"
 import { PageHeader } from "../components/ui/PageHeader";
 import { LoadingCard, StateCard } from "../components/ui/StateCard";
 import { SaveToHistoryButton } from "../components/history/SaveToHistoryButton";
-import { useAnalysisWorkflow } from "../components/analysis/useAnalysisWorkflow";
+import { useQuickAnalysisWorkflow } from "../components/analysis/useQuickAnalysisWorkflow";
+import { CrossAssetNotice } from "../components/signal-ai/CrossAssetNotice";
+import { CrossAssetResultView } from "../components/signal-ai/CrossAssetResultView";
+import { Button } from "../components/ui/Button";
+import { crossAssetErrorCopy } from "../lib/product/copy";
 
 export default function Home() {
   const {
-    symbol,
+    market,
+    marketOptions,
+    selectedOption,
+    isCrypto,
     timeframe,
-    setSymbol,
+    timeframeOptions,
+    setMarket,
     setTimeframe,
     analysis,
+    cryptoAnalysis,
+    crossAnalysis,
     explanation,
     snapshotReplaced,
     runAnalysis,
     runExplanation,
-    savable,
+    canSave,
     saveState,
     saveCurrentToHistory,
-  } = useAnalysisWorkflow();
+  } = useQuickAnalysisWorkflow();
 
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
 
@@ -44,52 +54,86 @@ export default function Home() {
       />
 
       <AnalysisControlPanel
-        symbol={symbol}
+        market={market}
+        marketOptions={marketOptions}
         timeframe={timeframe}
-        onSymbolChange={setSymbol}
+        timeframeOptions={timeframeOptions}
+        onMarketChange={setMarket}
         onTimeframeChange={setTimeframe}
-        onAnalyze={runAnalysis}
+        onAnalyze={() => {
+          void runAnalysis();
+        }}
         loading={analysis.status === "loading"}
+        analyzable={selectedOption.analyzable}
       />
 
-      {analysis.status === "idle" && (
+      {!isCrypto && <CrossAssetNotice option={selectedOption} />}
+
+      {selectedOption.analyzable && analysis.status === "idle" && (
         <StateCard
           title="Belum ada analisis"
           body={
-            "Pilih simbol dan timeframe, lalu tekan \u201cAnalisis Sekarang\u201d untuk memuat data pasar dan hasil analisis."
+            "Pilih pasar dan timeframe, lalu tekan \u201cAnalisis Sekarang\u201d untuk memuat data pasar dan hasil analisis."
           }
         />
       )}
 
-      {analysis.status === "loading" && <LoadingCard />}
+      {selectedOption.analyzable && analysis.status === "loading" && <LoadingCard />}
 
-      {analysis.status === "error" && (
-        <AnalysisErrorNotice code={analysis.errorCode} onRetry={runAnalysis} />
+      {selectedOption.analyzable && analysis.status === "error" && (
+        isCrypto ? (
+          <AnalysisErrorNotice code={analysis.errorCode} onRetry={runAnalysis} />
+        ) : (
+          <StateCard
+            tone="danger"
+            title="Analisis gagal dimuat"
+            body={crossAssetErrorCopy(analysis.errorCode ?? undefined)}
+            actions={
+              <Button type="button" variant="secondary" onClick={() => void runAnalysis()}>
+                Coba lagi
+              </Button>
+            }
+          />
+        )
       )}
 
-      {analysis.status === "success" && analysis.data && (
+      {isCrypto && cryptoAnalysis.status === "success" && cryptoAnalysis.data && (
         <div className="vs-stack">
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
             Hasil analisis dimuat
           </h2>
-          <MarketOverviewCard overview={analysis.data.market_overview} />
+          <MarketOverviewCard overview={cryptoAnalysis.data.market_overview} />
           <TechnicalAnalysisCard
-            technicalAnalysis={analysis.data.technical_analysis}
-            features={analysis.data.market_overview.features}
+            technicalAnalysis={cryptoAnalysis.data.technical_analysis}
+            features={cryptoAnalysis.data.market_overview.features}
           />
-          <RiskScenarioCard riskScenario={analysis.data.risk_scenario} />
+          <RiskScenarioCard riskScenario={cryptoAnalysis.data.risk_scenario} />
           <ExplanationPanel
             explanation={explanation}
-            canRequest={analysis.status === "success"}
+            canRequest={cryptoAnalysis.status === "success"}
             snapshotReplaced={snapshotReplaced}
             onRequest={runExplanation}
           />
           <SaveToHistoryButton
             saveState={saveState}
-            canSave={savable !== null}
+            canSave={canSave}
             onSave={() => {
               void saveCurrentToHistory();
             }}
+          />
+        </div>
+      )}
+
+      {!isCrypto && crossAnalysis.status === "success" && crossAnalysis.data && (
+        <div className="vs-stack">
+          <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
+            Hasil analisis lintas aset dimuat
+          </h2>
+          <CrossAssetResultView analysis={crossAnalysis.data} mode="quick" />
+          <SaveToHistoryButton
+            saveState={saveState}
+            canSave={canSave}
+            onSave={() => void saveCurrentToHistory()}
           />
         </div>
       )}

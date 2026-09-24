@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -18,6 +18,7 @@ from app.cross_asset.runtime import (
     IncompatibleAnalysisInput,
     InsufficientCrossAssetHistory,
     InvalidCrossAssetHistory,
+    StaleCrossAssetData,
     analyze_cross_asset,
 )
 from app.history.models import HistoryArtifactType, validate_artifact
@@ -56,7 +57,7 @@ def _candles(
 def _daily_bars(
     instrument: str = "SPX", *, slope: Decimal = Decimal("5")
 ) -> tuple[DailyOhlcBar, ...]:
-    start = date(2026, 6, 1)
+    start = NOW.date() - timedelta(days=MINIMUM_OBSERVATIONS - 1)
     rows = []
     for index in range(MINIMUM_OBSERVATIONS):
         close = Decimal("5000") + slope * index
@@ -79,7 +80,7 @@ def _daily_bars(
 def _reference(
     instrument: str = "WTIUSD", *, slope: Decimal = Decimal("0.1")
 ) -> tuple[ReferenceSeriesPoint, ...]:
-    start = date(2026, 6, 1)
+    start = NOW.date() - timedelta(days=MINIMUM_OBSERVATIONS - 1)
     return tuple(
         ReferenceSeriesPoint(
             provider="ALPHA_VANTAGE",
@@ -152,7 +153,7 @@ def test_index_d1_uses_date_keyed_ohlc_with_ordered_sell_levels(
     )
     assert result.direction is Direction.SELL
     assert result.take_profit < result.entry < result.stop_loss
-    assert result.latest_observation == "2026-07-30"
+    assert result.latest_observation == NOW.date().isoformat()
 
 
 @pytest.mark.parametrize("instrument", ["WTIUSD", "BRENTUSD"])
@@ -280,33 +281,102 @@ def test_no_trade_has_no_actionable_levels() -> None:
     assert result.entry is result.stop_loss is result.take_profit is None
 
 
-def test_explanation_failure_never_changes_deterministic_decision() -> None:
-    class Gateway:
-        def fetch(self, *_args, **_kwargs):
-            return _candles()
-
-    class Exploder:
-        def explain(self, _analysis):
-            raise RuntimeError("provider failed")
-
-    baseline = CrossAssetAnalysisService(Gateway(), clock=lambda: NOW).analyze(
+def test_freshness_policy_accepts_recent_and_weekend_safe_m15() -> None:
+    capability = resolve_runtime_capability(instrument="EURUSD", timeframe="M15")
+    analyze_cross_asset(
         instrument="EURUSD",
-        timeframe="M15",
+        capability=capability,
         style="DAY_TRADE",
-        strategy="TREND_FOLLOWING",
+        requested_strategy="AUTO",
+        observations=_candles(),
+        generated_at=NOW,
     )
-    degraded = CrossAssetAnalysisService(
-        Gateway(), clock=lambda: NOW, explainer=Exploder()
-    ).analyze(
+    friday_close = datetime(2026, 9, 25, 21, 45, tzinfo=UTC)
+    weekend_now = datetime(2026, 9, 27, 12, tzinfo=UTC)
+    weekend_rows = tuple(
+        row.model_copy(
+            update={
+                "open_time": friday_close
+                - timedelta(minutes=15 * (MINIMUM_OBSERVATIONS - index))
+            }
+        )
+        for index, row in enumerate(_candles())
+    )
+    analyze_cross_asset(
         instrument="EURUSD",
-        timeframe="M15",
+        capability=capability,
         style="DAY_TRADE",
-        strategy="TREND_FOLLOWING",
+        requested_strategy="AUTO",
+        observations=weekend_rows,
+        generated_at=weekend_now,
     )
-    assert degraded.direction == baseline.direction
-    assert degraded.signal_strength == baseline.signal_strength
-    assert degraded.entry == baseline.entry
-    assert degraded.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+def test_clearly_stale_m15_fails_closed() -> None:
+    old = tuple(
+        row.model_copy(update={"open_time": row.open_time - timedelta(days=4)})
+        for row in _candles()
+    )
+    with pytest.raises(StaleCrossAssetData) as exc_info:
+        analyze_cross_asset(
+            instrument="EURUSD",
+            capability=resolve_runtime_capability(instrument="EURUSD", timeframe="M15"),
+            style="DAY_TRADE",
+            requested_strategy="AUTO",
+            observations=old,
+            generated_at=NOW,
+        )
+    assert exc_info.value.code == "CROSS_ASSET_STALE_DATA"
+
+
+@pytest.mark.parametrize(
+    "lag_days,stale",
+    [(0, False), (3, False), (6, True)],
+)
+def test_d1_freshness_policy(lag_days: int, stale: bool) -> None:
+    rows = tuple(
+        row.model_copy(update={"session_date": row.session_date - timedelta(days=lag_days)})
+        for row in _daily_bars()
+    )
+    def call():
+        return analyze_cross_asset(
+            instrument="SPX",
+            capability=resolve_runtime_capability(instrument="SPX", timeframe="D1"),
+            style="SWING",
+            requested_strategy="AUTO",
+            observations=rows,
+            generated_at=NOW,
+        )
+    if stale:
+        with pytest.raises(StaleCrossAssetData):
+            call()
+    else:
+        call()
+
+
+@pytest.mark.parametrize(
+    "lag_days,stale",
+    [(0, False), (6, False), (8, True)],
+)
+def test_daily_reference_freshness_policy(lag_days: int, stale: bool) -> None:
+    rows = tuple(
+        row.model_copy(update={"observed_on": row.observed_on - timedelta(days=lag_days)})
+        for row in _reference()
+    )
+    def call():
+        return analyze_cross_asset(
+            instrument="WTIUSD",
+            capability=resolve_runtime_capability(instrument="WTIUSD", timeframe=None),
+            style="SWING",
+            requested_strategy="AUTO",
+            observations=rows,
+            generated_at=NOW,
+        )
+    if stale:
+        with pytest.raises(StaleCrossAssetData):
+            call()
+    else:
+        call()
 
 
 def test_cross_asset_history_summary_preserves_exact_runtime_signal() -> None:

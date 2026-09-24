@@ -16,7 +16,6 @@ from app.cross_asset.quotes import DailyOhlcBar, ReferenceSeriesPoint
 from app.cross_asset.runtime import (
     CapabilityUnavailable,
     CrossAssetAnalysis,
-    CrossAssetExplanation,
     DataShape,
     RuntimeCapability,
     analyze_cross_asset,
@@ -30,10 +29,6 @@ RUNTIME_HISTORY_LIMIT = 120
 
 def default_clock() -> datetime:
     return datetime.now(UTC)
-
-
-class CrossAssetExplainer(Protocol):
-    def explain(self, analysis: CrossAssetAnalysis) -> CrossAssetExplanation: ...
 
 
 class CrossAssetMarketDataGateway(Protocol):
@@ -112,11 +107,9 @@ class CrossAssetAnalysisService:
         gateway: CrossAssetMarketDataGateway,
         *,
         clock: Callable[[], datetime] = default_clock,
-        explainer: CrossAssetExplainer | None = None,
     ) -> None:
         self._gateway = gateway
         self._clock = clock
-        self._explainer = explainer
 
     def analyze(
         self,
@@ -146,13 +139,7 @@ class CrossAssetAnalysisService:
             observations=observations,
             generated_at=reference_time,
         )
-        if self._explainer is None:
-            return analysis
-        try:
-            explanation = self._explainer.explain(analysis)
-        except Exception:  # noqa: BLE001 - explanation is non-authoritative
-            return analysis
-        return analysis.model_copy(update={"explanation": explanation})
+        return analysis
 
 
 __all__ = [

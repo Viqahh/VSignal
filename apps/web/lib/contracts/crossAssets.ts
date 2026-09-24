@@ -13,6 +13,41 @@ import { z } from "zod";
 export const ASSET_CLASSES = ["FOREX", "METAL", "ENERGY", "INDEX"] as const;
 export type AssetClass = (typeof ASSET_CLASSES)[number];
 
+export const CROSS_ASSET_INSTRUMENTS = [
+  "EURUSD",
+  "GBPUSD",
+  "USDJPY",
+  "AUDUSD",
+  "XAUUSD",
+  "XAGUSD",
+  "WTIUSD",
+  "BRENTUSD",
+  "SPX",
+  "NDX",
+  "DJI",
+  "DAX40",
+] as const;
+export type CrossAssetInstrument = (typeof CROSS_ASSET_INSTRUMENTS)[number];
+export const crossAssetInstrumentSchema = z.enum(CROSS_ASSET_INSTRUMENTS);
+
+export const CROSS_ASSET_CLASS_BY_INSTRUMENT: Record<
+  CrossAssetInstrument,
+  AssetClass
+> = {
+  EURUSD: "FOREX",
+  GBPUSD: "FOREX",
+  USDJPY: "FOREX",
+  AUDUSD: "FOREX",
+  XAUUSD: "METAL",
+  XAGUSD: "METAL",
+  WTIUSD: "ENERGY",
+  BRENTUSD: "ENERGY",
+  SPX: "INDEX",
+  NDX: "INDEX",
+  DJI: "INDEX",
+  DAX40: "INDEX",
+};
+
 export const DATA_KINDS = [
   "INTRADAY_CANDLES",
   "D1_CANDLES",
@@ -51,7 +86,7 @@ export const INTRADAY_TIMEFRAMES = [
 export const capabilityEvidenceSchema = z
   .object({
     provider: z.enum(CAPABILITY_PROVIDERS),
-    instrument: z.string().min(1),
+    instrument: crossAssetInstrumentSchema,
     data_kind: z.enum(DATA_KINDS),
     timeframe: z.string().nullable().default(null),
     scope: z.literal("CONTROLLED_PREFLIGHT"),
@@ -86,11 +121,14 @@ export const capabilityEvidenceSchema = z
       fail(`${evidence.data_kind} has no timeframe; it must be null`);
     }
   });
-export type CapabilityEvidence = z.infer<typeof capabilityEvidenceSchema>;
+type ParsedCapabilityEvidence = z.infer<typeof capabilityEvidenceSchema>;
+export type CapabilityEvidence = Omit<ParsedCapabilityEvidence, "instrument"> & {
+  instrument: string;
+};
 
 export const crossAssetCatalogEntrySchema = z
   .object({
-    instrument: z.string().min(1),
+    instrument: crossAssetInstrumentSchema,
     display_name: z.string().min(1),
     asset_class: z.enum(ASSET_CLASSES),
     quote_currency: z.string().nullable(),
@@ -121,6 +159,13 @@ export const crossAssetCatalogEntrySchema = z
     market_available: z.boolean(),
   })
   .superRefine((entry, ctx) => {
+    if (CROSS_ASSET_CLASS_BY_INSTRUMENT[entry.instrument] !== entry.asset_class) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "asset class must match canonical instrument identity",
+        path: ["asset_class"],
+      });
+    }
     entry.verified_capabilities.forEach((evidence, index) => {
       if (evidence.instrument !== entry.instrument) {
         ctx.addIssue({
@@ -140,5 +185,17 @@ export const crossAssetCatalogSchema = z.object({
   instruments: z.array(crossAssetCatalogEntrySchema),
 });
 
-export type CrossAssetCatalogEntry = z.infer<typeof crossAssetCatalogEntrySchema>;
-export type CrossAssetCatalog = z.infer<typeof crossAssetCatalogSchema>;
+type ParsedCrossAssetCatalogEntry = z.infer<typeof crossAssetCatalogEntrySchema>;
+export type CrossAssetCatalogEntry = Omit<
+  ParsedCrossAssetCatalogEntry,
+  "instrument" | "verified_capabilities"
+> & {
+  instrument: string;
+  verified_capabilities: CapabilityEvidence[];
+};
+export type CrossAssetCatalog = Omit<
+  z.infer<typeof crossAssetCatalogSchema>,
+  "instruments"
+> & {
+  instruments: CrossAssetCatalogEntry[];
+};

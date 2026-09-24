@@ -1,19 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   fetchAnalysisV3,
   fetchCrossAssetAnalysis,
-  fetchCrossAssetCatalog,
   saveHistoryEntry,
   type CaptureToken,
 } from "../../lib/api/client";
 import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
 import type { CrossAssetAnalysis } from "../../lib/contracts/crossAssetAnalysis";
-import type { CrossAssetCatalogEntry } from "../../lib/contracts/crossAssets";
 import {
-  buildMarketOptions,
   compatibleStrategies,
   compatibleStyles,
   compatibleTimeframes,
@@ -30,6 +27,7 @@ import {
   type StrategyFamily,
   type TradingStyle,
 } from "../../lib/product/v3Constants";
+import { useMarketCatalog } from "../markets/useMarketCatalog";
 
 export interface AsyncState<T> {
   status: "idle" | "loading" | "success" | "error";
@@ -51,7 +49,6 @@ function isAbortError(error: unknown): boolean {
 
 export function useSignalAiWorkflow() {
   const [market, setMarketState] = useState<string>(DEFAULT_MARKET_VALUE);
-  const [crossAssets, setCrossAssets] = useState<CrossAssetCatalogEntry[]>([]);
   const [timeframe, setTimeframeState] =
     useState<SupervisorTimeframe>(DEFAULT_V3_TIMEFRAME);
   const [tradingStyle, setTradingStyleState] =
@@ -64,7 +61,7 @@ export function useSignalAiWorkflow() {
   const requestId = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
 
-  const marketOptions = useMemo(() => buildMarketOptions(crossAssets), [crossAssets]);
+  const marketOptions = useMarketCatalog();
   const selectedOption = useMemo(
     () => findMarketOption(marketOptions, market) ?? marketOptions[0],
     [marketOptions, market],
@@ -125,14 +122,6 @@ export function useSignalAiWorkflow() {
     },
     [resetForSelectionChange],
   );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchCrossAssetCatalog(controller.signal)
-      .then((catalog) => setCrossAssets(catalog.instruments))
-      .catch(() => setCrossAssets([]));
-    return () => controller.abort();
-  }, []);
 
   const runAnalysis = useCallback(async () => {
     if (!selectedOption.analyzable) return;

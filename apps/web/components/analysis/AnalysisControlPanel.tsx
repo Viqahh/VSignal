@@ -1,59 +1,66 @@
 "use client";
 
 import { Select } from "../ui/Select";
+import { MarketSelect } from "../ui/MarketSelect";
 import { Button } from "../ui/Button";
 import {
-  SUPPORTED_SYMBOLS,
-  SUPPORTED_TIMEFRAMES,
   TIMEFRAME_OPTION_LABEL,
-  isSupportedSymbol,
-  isSupportedTimeframe,
-  type Symbol,
-  type Timeframe,
 } from "../../lib/product/constants";
+import type { MarketOption, SupervisorTimeframe } from "../../lib/product/markets";
+
+function quickTimeframeLabel(value: SupervisorTimeframe): string {
+  if (value === "DAILY_REFERENCE") return "Referensi harian";
+  if (value === "M15" || value === "H1" || value === "H4") {
+    return TIMEFRAME_OPTION_LABEL[value];
+  }
+  return value;
+}
 
 export function AnalysisControlPanel({
-  symbol,
+  market,
+  marketOptions,
   timeframe,
-  onSymbolChange,
+  timeframeOptions,
+  onMarketChange,
   onTimeframeChange,
   onAnalyze,
   loading,
+  analyzable,
 }: {
-  symbol: Symbol;
-  timeframe: Timeframe;
-  onSymbolChange: (value: Symbol) => void;
-  onTimeframeChange: (value: Timeframe) => void;
+  market: string;
+  marketOptions: readonly MarketOption[];
+  timeframe: SupervisorTimeframe;
+  timeframeOptions: readonly SupervisorTimeframe[];
+  onMarketChange: (value: string) => void;
+  onTimeframeChange: (value: SupervisorTimeframe) => void;
   onAnalyze: () => void;
   loading: boolean;
+  analyzable: boolean;
 }) {
   return (
     <section className="vs-card">
       <div className="vs-control-panel">
-        <Select
+        <MarketSelect
           id="symbol-select"
-          label="Simbol"
-          value={symbol}
-          onChange={(event) => {
-            const value = event.target.value;
-            if (isSupportedSymbol(value)) onSymbolChange(value);
-          }}
-          options={SUPPORTED_SYMBOLS.map((value) => ({ value, label: value }))}
+          label="Pasar"
+          value={market}
+          options={marketOptions}
+          onChange={onMarketChange}
         />
         <Select
           id="timeframe-select"
           label="Timeframe"
           value={timeframe}
           onChange={(event) => {
-            const value = event.target.value;
-            if (isSupportedTimeframe(value)) onTimeframeChange(value);
+            onTimeframeChange(event.target.value as SupervisorTimeframe);
           }}
-          options={SUPPORTED_TIMEFRAMES.map((value) => ({
+          options={timeframeOptions.map((value) => ({
             value,
-            label: TIMEFRAME_OPTION_LABEL[value],
+            label: quickTimeframeLabel(value),
           }))}
+          disabled={timeframeOptions.length <= 1}
         />
-        <Button type="button" onClick={onAnalyze} disabled={loading} aria-busy={loading}>
+        <Button type="button" onClick={onAnalyze} disabled={loading || !analyzable} aria-busy={loading}>
           {loading ? "Menganalisis..." : "Analisis Sekarang"}
         </Button>
       </div>

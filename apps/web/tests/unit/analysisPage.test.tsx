@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Home from "../../app/page";
@@ -12,6 +12,8 @@ import {
   buildExplanationAvailableFixture,
   buildExplanationDegradedFixture,
 } from "../fixtures/explanation";
+import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
+import { buildCrossAssetAnalysisFixture } from "../fixtures/crossAssetAnalysis";
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>(
@@ -21,6 +23,8 @@ vi.mock("../../lib/api/client", async () => {
     ...actual,
     fetchAnalysis: vi.fn(),
     fetchExplanation: vi.fn(),
+    fetchCrossAssetCatalog: vi.fn(),
+    fetchCrossAssetAnalysis: vi.fn(),
     saveHistoryEntry: vi.fn(),
   };
 });
@@ -28,6 +32,12 @@ vi.mock("../../lib/api/client", async () => {
 const fetchAnalysisMock = vi.mocked(apiClient.fetchAnalysis);
 const fetchExplanationMock = vi.mocked(apiClient.fetchExplanation);
 const saveHistoryEntryMock = vi.mocked(apiClient.saveHistoryEntry);
+const fetchCatalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
+const fetchCrossAssetAnalysisMock = vi.mocked(apiClient.fetchCrossAssetAnalysis);
+
+beforeEach(() => {
+  fetchCatalogMock.mockResolvedValue(CROSS_ASSET_CATALOG_FIXTURE);
+});
 
 function withCapture<T>(data: T): { data: T; captureToken: string } {
   return { data, captureToken: "test-capture-token" };
@@ -216,7 +226,7 @@ describe("Analysis page", () => {
       screen.getByRole("button", { name: "Analisis Sekarang" }),
     );
 
-    await userEvent.selectOptions(screen.getByLabelText("Simbol"), "ETHUSDT");
+    await userEvent.selectOptions(screen.getByLabelText("Pasar"), "CRYPTO:ETHUSDT");
     await userEvent.click(
       screen.getByRole("button", { name: "Analisis Sekarang" }),
     );
@@ -394,6 +404,116 @@ describe("Analysis page", () => {
     });
   });
 
+  describe("cross-asset quick mode", () => {
+    it("shows the same five grouped market categories", async () => {
+      render(<Home />);
+      const select = screen.getByLabelText("Pasar");
+      await waitFor(() => expect(select.querySelectorAll("optgroup")).toHaveLength(5));
+      expect([...select.querySelectorAll("optgroup")].map((group) => group.label)).toEqual([
+        "Crypto",
+        "Forex",
+        "Logam",
+        "Energi",
+        "Indeks Saham",
+      ]);
+    });
+
+    it.each(["CROSS_ASSET:EURUSD", "CROSS_ASSET:XAUUSD"])(
+      "sends M15 + DAY_TRADE + AUTO for %s",
+      async (market) => {
+        fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
+          data: buildCrossAssetAnalysisFixture({
+            instrument: market.endsWith("XAUUSD") ? "XAUUSD" : "EURUSD",
+            asset_class: market.endsWith("XAUUSD") ? "METAL" : "FOREX",
+          }),
+          captureToken: null,
+        });
+        render(<Home />);
+        await userEvent.selectOptions(await screen.findByLabelText("Pasar"), market);
+        await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+        await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
+        expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
+          timeframe: "M15",
+          style: "DAY_TRADE",
+          strategy: "AUTO",
+        });
+        expect(await screen.findByTestId("cross-asset-analysis-result")).toBeInTheDocument();
+        expect(screen.queryByText("Strategy diminta")).not.toBeInTheDocument();
+      },
+    );
+
+    it.each([
+      ["CROSS_ASSET:SPX", "D1", "D1"],
+      ["CROSS_ASSET:WTIUSD", "DAILY_REFERENCE", null],
+    ] as const)("derives SWING + AUTO for %s", async (market, selected, sent) => {
+      fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
+        data: buildCrossAssetAnalysisFixture(),
+        captureToken: null,
+      });
+      render(<Home />);
+      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), market);
+      expect(screen.getByLabelText("Timeframe")).toHaveValue(selected);
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
+      expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
+        timeframe: sent,
+        style: "SWING",
+        strategy: "AUTO",
+      });
+    });
+
+    it.each(["XAGUSD", "NDX", "DAX40"])(
+      "keeps unsupported %s visible and disables Analyze",
+      async (instrument) => {
+        render(<Home />);
+        await userEvent.selectOptions(
+          await screen.findByLabelText("Pasar"),
+          `CROSS_ASSET:${instrument}`,
+        );
+        expect(screen.getByRole("button", { name: "Analisis Sekarang" })).toBeDisabled();
+        expect(screen.getByText(/Data analisis terverifikasi belum tersedia/)).toBeInTheDocument();
+        expect(fetchCrossAssetAnalysisMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it("uses safe stale-data copy", async () => {
+      const { ApiError } = await vi.importActual<typeof apiClient>("../../lib/api/client");
+      fetchCrossAssetAnalysisMock.mockRejectedValueOnce(
+        new ApiError("CROSS_ASSET_STALE_DATA", "raw provider detail"),
+      );
+      render(<Home />);
+      await userEvent.selectOptions(
+        await screen.findByLabelText("Pasar"),
+        "CROSS_ASSET:EURUSD",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      expect(await screen.findByText(/sudah terlalu lama/)).toBeInTheDocument();
+      expect(screen.queryByText(/raw provider detail/)).not.toBeInTheDocument();
+    });
+
+    it("saves the exact signed quick-mode artifact", async () => {
+      const artifact = buildCrossAssetAnalysisFixture();
+      fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
+        data: artifact,
+        captureToken: "quick-cross-capture",
+      });
+      saveHistoryEntryMock.mockResolvedValueOnce({} as never);
+      render(<Home />);
+      await userEvent.selectOptions(
+        await screen.findByLabelText("Pasar"),
+        "CROSS_ASSET:EURUSD",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
+      expect(saveHistoryEntryMock.mock.calls[0][0]).toMatchObject({
+        artifactType: "CROSS_ASSET_ANALYSIS",
+        artifact,
+        captureToken: "quick-cross-capture",
+      });
+    });
+  });
+
   describe("A5 History save", () => {
     it("does not auto-save -- only a manual click saves", async () => {
       fetchAnalysisMock.mockResolvedValueOnce(
@@ -474,11 +594,11 @@ describe("Analysis page", () => {
       );
       await screen.findByRole("button", { name: "Simpan ke Riwayat" });
 
-      await userEvent.selectOptions(screen.getByLabelText("Simbol"), "ETHUSDT");
+      await userEvent.selectOptions(screen.getByLabelText("Pasar"), "CRYPTO:ETHUSDT");
 
       await waitFor(() =>
         expect(
-          screen.getByText(/Pilih simbol dan timeframe/),
+          screen.getByText(/Pilih pasar dan timeframe/),
         ).toBeInTheDocument(),
       );
       expect(

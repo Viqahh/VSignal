@@ -58,6 +58,45 @@ describe("POST /api/cross-assets/analysis", () => {
     expect((await response.json()).detail.code).toBe("ENGINE_UPSTREAM_ERROR");
   });
 
+  it("rejects a noncanonical analysis instrument", async () => {
+    fetchMock.mockResolvedValueOnce(
+      upstream({ ...buildCrossAssetAnalysisFixture(), instrument: "FAKEUSD" }),
+    );
+    expect((await POST(request(VALID_REQUEST))).status).toBe(502);
+  });
+
+  it.each([
+    ["EURUSD", "METAL"],
+    ["XAUUSD", "FOREX"],
+    ["WTIUSD", "INDEX"],
+    ["SPX", "ENERGY"],
+  ] as const)("rejects canonical identity mismatch %s + %s", async (instrument, assetClass) => {
+    const provider = instrument === "WTIUSD" ? "ALPHA_VANTAGE" : instrument === "SPX" ? "FMP" : "TWELVE_DATA";
+    const timeframe = instrument === "WTIUSD" ? null : instrument === "SPX" ? "D1" : "M15";
+    const dataShape = instrument === "WTIUSD" ? "DAILY_REFERENCE" : "OHLC";
+    const dataKind = instrument === "WTIUSD" ? "DAILY_REFERENCE" : instrument === "SPX" ? "D1_CANDLES" : "INTRADAY_CANDLES";
+    fetchMock.mockResolvedValueOnce(
+      upstream({
+        ...buildCrossAssetAnalysisFixture(),
+        instrument,
+        asset_class: assetClass,
+        provider,
+        timeframe,
+        data_shape: dataShape,
+        latest_observation: instrument === "WTIUSD" ? "2026-09-23" : buildCrossAssetAnalysisFixture().latest_observation,
+        capability_provenance: {
+          provider,
+          instrument,
+          data_kind: dataKind,
+          timeframe,
+          scope: "CONTROLLED_PREFLIGHT",
+          verified_in: "D163",
+        },
+      }),
+    );
+    expect((await POST(request(VALID_REQUEST))).status).toBe(502);
+  });
+
   it("rejects capability evidence for a different instrument", async () => {
     fetchMock.mockResolvedValueOnce(
       upstream(

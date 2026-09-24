@@ -32,6 +32,10 @@ ANALYSIS_VERSION = "cross-asset-analysis-v0.1"
 FEATURE_VERSION = "cross-asset-features-v0.1"
 RISK_VERSION = "cross-asset-risk-v0.1"
 MINIMUM_OBSERVATIONS = 60
+M15_ACTIVE_MAX_AGE = timedelta(hours=4)
+M15_CLOSED_SESSION_MAX_AGE = timedelta(hours=72)
+D1_MAX_SESSION_AGE_DAYS = 5
+DAILY_REFERENCE_MAX_AGE_DAYS = 7
 
 
 class CrossAssetRuntimeError(Exception):
@@ -57,6 +61,11 @@ class InsufficientCrossAssetHistory(CrossAssetRuntimeError):
 class InvalidCrossAssetHistory(CrossAssetRuntimeError):
     code = "CROSS_ASSET_INVALID_HISTORY"
     http_status = 502
+
+
+class StaleCrossAssetData(CrossAssetRuntimeError):
+    code = "CROSS_ASSET_STALE_DATA"
+    http_status = 503
 
 
 class DataShape(StrEnum):
@@ -508,6 +517,49 @@ def _fallback_explanation(
     )
 
 
+def _market_is_in_weekend_closure(reference_time: datetime) -> bool:
+    """Conservative FX/metals closure window without pretending to own a holiday calendar."""
+    utc_time = reference_time.astimezone(UTC)
+    return utc_time.weekday() == 5 or (
+        utc_time.weekday() == 6 and utc_time.hour < 22
+    )
+
+
+def _validate_freshness(
+    *,
+    capability: RuntimeCapability,
+    latest: date | datetime,
+    generated_at: datetime,
+) -> None:
+    """Reject clearly stale inputs while allowing normal session/publication lag.
+
+    Intraday data gets a wider wall-clock allowance during the weekend close.
+    Daily OHLC and reference series use conservative calendar-day budgets that
+    cover weekends and ordinary holiday/publication delays without a fragile
+    exchange-holiday calendar.
+    """
+    if capability.timeframe == "M15":
+        assert isinstance(latest, datetime)
+        close_time = latest + timedelta(seconds=interval_seconds("M15"))
+        max_age = (
+            M15_CLOSED_SESSION_MAX_AGE
+            if _market_is_in_weekend_closure(generated_at)
+            else M15_ACTIVE_MAX_AGE
+        )
+        if generated_at - close_time > max_age:
+            raise StaleCrossAssetData("latest M15 market data is too old for analysis")
+        return
+
+    assert isinstance(latest, date) and not isinstance(latest, datetime)
+    max_days = (
+        DAILY_REFERENCE_MAX_AGE_DAYS
+        if capability.data_shape is DataShape.DAILY_REFERENCE
+        else D1_MAX_SESSION_AGE_DAYS
+    )
+    if (generated_at.date() - latest).days > max_days:
+        raise StaleCrossAssetData("latest daily market data is too old for analysis")
+
+
 def analyze_cross_asset(
     *,
     instrument: str,
@@ -550,6 +602,9 @@ def analyze_cross_asset(
         closes = [item.value for item in points]
         if any(value <= 0 for value in closes):
             raise InvalidCrossAssetHistory("reference values must be positive")
+        _validate_freshness(
+            capability=capability, latest=dates[-1], generated_at=generated_at
+        )
         features = _features(closes)
         latest_observation = dates[-1].isoformat()
         semantics = "Daily benchmark/reference series; no OHLC, ATR, wick or breakout semantics."
@@ -598,6 +653,9 @@ def analyze_cross_asset(
                 raise InvalidCrossAssetHistory("OHLC history contains an unfinished bar")
         elif ohlc[-1].session_date > generated_at.date():
             raise InvalidCrossAssetHistory("OHLC history contains a future session")
+        _validate_freshness(
+            capability=capability, latest=keys[-1], generated_at=generated_at
+        )
         features = _features(closes, highs=highs, lows=lows)
         last_key = keys[-1]
         latest_observation = last_key.isoformat().replace("+00:00", "Z")

@@ -7,13 +7,17 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from starlette.concurrency import run_in_threadpool
 
+from app.api.ai_dependencies import get_explanation_provider_factory
 from app.cross_asset.errors import CrossAssetError
+from app.cross_asset.explanation import CrossAssetExplanationService
 from app.cross_asset.runtime import (
     CrossAssetAnalysis,
     CrossAssetAnalysisRequest,
     CrossAssetRuntimeError,
 )
+from app.explanations.provider import ExplanationProvider
 from app.history.signing import sign_artifact
 
 from .cross_asset_analysis_service import (
@@ -34,15 +38,19 @@ def get_gateway() -> LiveCrossAssetMarketDataGateway:
 
 
 @router.post("", response_model=CrossAssetAnalysis)
-def post_cross_asset_analysis(
+async def post_cross_asset_analysis(
     request: CrossAssetAnalysisRequest,
     response: Response,
     gateway: Annotated[LiveCrossAssetMarketDataGateway, Depends(get_gateway)],
     clock: Annotated[Callable[[], datetime], Depends(get_clock)],
+    provider_factory: Annotated[
+        Callable[[], ExplanationProvider | None], Depends(get_explanation_provider_factory)
+    ],
 ) -> CrossAssetAnalysis:
     service = CrossAssetAnalysisService(gateway, clock=clock)
     try:
-        result = service.analyze(
+        result = await run_in_threadpool(
+            service.analyze,
             instrument=request.instrument,
             timeframe=request.timeframe,
             style=request.style,
@@ -61,6 +69,8 @@ def post_cross_asset_analysis(
                 "message": "an unexpected internal error occurred",
             },
         ) from exc
+
+    result = await CrossAssetExplanationService(provider_factory).explain(result)
 
     token = sign_artifact("CROSS_ASSET_ANALYSIS", result)
     if token is not None:

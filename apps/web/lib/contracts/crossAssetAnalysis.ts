@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { decimalString, isoDatetimeString } from "./common";
-import { capabilityEvidenceSchema } from "./crossAssets";
+import {
+  capabilityEvidenceSchema,
+  CROSS_ASSET_CLASS_BY_INSTRUMENT,
+  crossAssetInstrumentSchema,
+} from "./crossAssets";
 import { strategyFamilySchema, tradingStyleSchema } from "./analysisV3";
 
 const directionSchema = z.enum(["BUY", "SELL", "NO_TRADE"]);
@@ -29,7 +33,7 @@ export const crossAssetAnalysisSchema = z
     contract_version: z.literal("cross-asset-analysis-v0.1"),
     feature_version: z.literal("cross-asset-features-v0.1"),
     risk_version: z.literal("cross-asset-risk-v0.1"),
-    instrument: z.string().min(1),
+    instrument: crossAssetInstrumentSchema,
     asset_class: z.enum(["FOREX", "METAL", "ENERGY", "INDEX"]),
     timeframe: z.enum(["M15", "D1"]).nullable(),
     data_shape: z.enum(["OHLC", "DAILY_REFERENCE"]),
@@ -63,6 +67,9 @@ export const crossAssetAnalysisSchema = z
     const levels = [analysis.entry, analysis.stop_loss, analysis.take_profit];
     const fail = (message: string, path: (string | number)[]) =>
       ctx.addIssue({ code: z.ZodIssueCode.custom, message, path });
+    if (CROSS_ASSET_CLASS_BY_INSTRUMENT[analysis.instrument] !== analysis.asset_class) {
+      fail("asset class must match canonical instrument identity", ["asset_class"]);
+    }
     if (analysis.direction === "NO_TRADE" && levels.some((level) => level !== null)) {
       fail("NO_TRADE cannot carry actionable levels", ["entry"]);
     }
@@ -136,7 +143,7 @@ export type CrossAssetAnalysis = z.infer<typeof crossAssetAnalysisSchema>;
 
 export const crossAssetAnalysisRequestSchema = z
   .object({
-    instrument: z.string().trim().min(1),
+    instrument: crossAssetInstrumentSchema,
     timeframe: z.enum(["M15", "D1"]).nullable(),
     style: tradingStyleSchema,
     strategy: strategyFamilySchema,

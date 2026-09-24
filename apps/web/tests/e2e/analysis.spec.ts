@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { buildAnalysisFixture } from "../fixtures/analysis";
 import { buildExplanationAvailableFixture, buildExplanationDegradedFixture } from "../fixtures/explanation";
+import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
+import { buildCrossAssetAnalysisFixture } from "../fixtures/crossAssetAnalysis";
 
 test.describe("Analysis workbench", () => {
   test("desktop Analysis success shows Market Overview, Technical Bias, Risk, and disclosure", async ({
@@ -56,5 +58,61 @@ test.describe("Analysis workbench", () => {
     await page.getByRole("button", { name: "Jelaskan dengan AI" }).click();
     await expect(page.getByText("77,777")).toBeVisible();
     await expect(page.getByText(/Analisis diperbarui agar sesuai/)).toBeVisible();
+  });
+
+  test("cross-asset Quick Analisis uses AUTO and the compatible default style", async ({
+    page,
+  }) => {
+    await page.route("**/api/cross-assets", async (route) => {
+      await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
+    });
+    let requestBody: Record<string, unknown> | null = null;
+    await page.route("**/api/cross-assets/analysis", async (route) => {
+      requestBody = route.request().postDataJSON();
+      await route.fulfill({ json: buildCrossAssetAnalysisFixture() });
+    });
+    await page.goto("/");
+    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:EURUSD");
+    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
+    await expect(page.getByTestId("cross-asset-analysis-result")).toBeVisible();
+    expect(requestBody).toEqual({
+      instrument: "EURUSD",
+      timeframe: "M15",
+      style: "DAY_TRADE",
+      strategy: "AUTO",
+    });
+    await expect(page.getByText("Strategy diminta")).toHaveCount(0);
+  });
+
+  test("unsupported cross-asset remains visible and cannot be analyzed", async ({ page }) => {
+    await page.route("**/api/cross-assets", async (route) => {
+      await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
+    });
+    await page.goto("/");
+    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:XAGUSD");
+    await expect(page.getByText(/Data analisis terverifikasi belum tersedia/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Analisis Sekarang" })).toBeDisabled();
+  });
+
+  test("cross-asset stale response renders only sanitized safe copy", async ({ page }) => {
+    await page.route("**/api/cross-assets", async (route) => {
+      await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
+    });
+    await page.route("**/api/cross-assets/analysis", async (route) => {
+      await route.fulfill({
+        status: 503,
+        json: {
+          detail: {
+            code: "CROSS_ASSET_STALE_DATA",
+            message: "raw provider secret detail",
+          },
+        },
+      });
+    });
+    await page.goto("/");
+    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:EURUSD");
+    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
+    await expect(page.getByText(/sudah terlalu lama/)).toBeVisible();
+    await expect(page.getByText(/raw provider secret detail/)).toHaveCount(0);
   });
 });

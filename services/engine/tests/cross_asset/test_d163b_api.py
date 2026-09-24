@@ -6,8 +6,10 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.ai_dependencies import get_explanation_provider_factory
 from app.api.cross_asset_analysis import get_clock, get_gateway
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
+from app.explanations.models import ProviderResponse
 from app.main import app
 
 NOW = datetime(2026, 9, 23, 12, tzinfo=UTC)
@@ -48,9 +50,10 @@ def _clear_overrides():
     app.dependency_overrides.clear()
 
 
-def _client(gateway: Gateway) -> TestClient:
+def _client(gateway: Gateway, provider_factory=lambda: None) -> TestClient:
     app.dependency_overrides[get_gateway] = lambda: gateway
     app.dependency_overrides[get_clock] = lambda: lambda: NOW
+    app.dependency_overrides[get_explanation_provider_factory] = lambda: provider_factory
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -72,6 +75,82 @@ def test_supported_analysis_uses_dedicated_cross_asset_boundary() -> None:
     assert body["direction"] == "BUY"
     assert body["confidence"] is None
     assert gateway.calls == 1
+
+
+def test_endpoint_wires_validated_ai_explanation_after_deterministic_success() -> None:
+    class Provider:
+        async def generate(self, _request):
+            return ProviderResponse(
+                provider="GEMINI",
+                model="test",
+                output={
+                    "market_context": "The supplied market state is TRENDING_UP.",
+                    "why_technical_bias_exists": "The deterministic direction is BUY.",
+                    "supporting_evidence": [
+                        {
+                            "statement": "The indicator bias is BULLISH.",
+                            "fact_refs": ["indicator_0_bias"],
+                        }
+                    ],
+                    "contradicting_evidence": [
+                        {
+                            "statement": "No supplied contradiction changes the direction.",
+                            "fact_refs": ["direction"],
+                        }
+                    ],
+                    "risk_invalidation": "Use only the supplied stop loss.",
+                    "what_would_change_interpretation": (
+                        "A different deterministic direction would change it."
+                    ),
+                    "limitations": ["This explains only supplied technical facts."],
+                },
+            )
+
+        async def aclose(self):
+            pass
+
+    response = _client(Gateway(), provider_factory=Provider).post(
+        "/api/v1/cross-assets/analysis",
+        json={
+            "instrument": "EURUSD",
+            "timeframe": "M15",
+            "style": "DAY_TRADE",
+            "strategy": "TREND_FOLLOWING",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["explanation"]["status"] == "GENERATED"
+
+
+def test_stale_data_never_constructs_ai_or_returns_signed_artifact() -> None:
+    class StaleGateway(Gateway):
+        def fetch(self, *_args, **_kwargs):
+            self.calls += 1
+            return tuple(
+                row.model_copy(update={"open_time": row.open_time - timedelta(days=4)})
+                for row in _candles()
+            )
+
+    constructions = 0
+
+    def provider_factory():
+        nonlocal constructions
+        constructions += 1
+        return None
+
+    response = _client(StaleGateway(), provider_factory=provider_factory).post(
+        "/api/v1/cross-assets/analysis",
+        json={
+            "instrument": "EURUSD",
+            "timeframe": "M15",
+            "style": "DAY_TRADE",
+            "strategy": "AUTO",
+        },
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "CROSS_ASSET_STALE_DATA"
+    assert response.headers.get("X-VSignal-History-Capture") is None
+    assert constructions == 0
 
 
 def test_arbitrary_provider_ticker_is_not_accepted() -> None:

@@ -245,3 +245,30 @@ export function analysisV3ErrorCopy(code: string | undefined): string {
   if (!code) return "Analisis belum dapat dimuat.";
   return ANALYSIS_V3_ERROR_COPY[code] ?? "Analisis belum dapat dimuat.";
 }
+
+/** Dedicated cross-asset failures, shared by Quick Analisis and Signal AI. */
+const CROSS_ASSET_ERROR_COPY: Record<string, string> = {
+  CROSS_ASSET_ANALYSIS_UNAVAILABLE:
+    "Data analisis terverifikasi belum tersedia untuk instrumen ini.",
+  CROSS_ASSET_STALE_DATA:
+    "Data pasar terbaru sudah terlalu lama untuk analisis. Coba lagi setelah data diperbarui.",
+  CROSS_ASSET_INSUFFICIENT_HISTORY:
+    "Riwayat data belum cukup untuk menghitung analisis saat ini.",
+  CROSS_ASSET_PROVIDER_NOT_AVAILABLE:
+    "Provider sudah dipetakan, tetapi runtime production belum aktif.",
+  CROSS_ASSET_DATA_UNAVAILABLE:
+    "Data provider sedang tidak tersedia. Coba lagi sebentar lagi.",
+  CROSS_ASSET_RATE_LIMITED:
+    "Provider sedang membatasi permintaan. Coba lagi sebentar lagi.",
+  CROSS_ASSET_ENTITLEMENT_UNAVAILABLE:
+    "Data ini tidak tersedia pada akses provider yang digunakan.",
+  CROSS_ASSET_DATA_INVALID: "Data provider tidak lolos validasi.",
+  CROSS_ASSET_INVALID_HISTORY: "Data pasar tidak lolos validasi analisis.",
+  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
+  ENGINE_UPSTREAM_ERROR: "Analisis belum dapat dimuat.",
+};
+
+export function crossAssetErrorCopy(code: string | undefined): string {
+  if (!code) return "Analisis belum dapat dimuat.";
+  return CROSS_ASSET_ERROR_COPY[code] ?? "Analisis belum dapat dimuat.";
+}

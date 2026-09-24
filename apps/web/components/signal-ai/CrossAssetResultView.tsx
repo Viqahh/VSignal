@@ -7,7 +7,13 @@ import { STRATEGY_FAMILY_LABEL, TRADING_STYLE_LABEL } from "../../lib/product/v3
 import { Notice } from "../ui/Notice";
 import { DefinitionRow, Metric, Stat } from "../ui/Stat";
 
-export function CrossAssetResultView({ analysis }: { analysis: CrossAssetAnalysis }) {
+export function CrossAssetResultView({
+  analysis,
+  mode = "advanced",
+}: {
+  analysis: CrossAssetAnalysis;
+  mode?: "quick" | "advanced";
+}) {
   const actionable = analysis.direction !== "NO_TRADE";
   const observation = analysis.latest_observation.includes("T")
     ? formatUtcTimestamp(analysis.latest_observation)
@@ -65,15 +71,19 @@ export function CrossAssetResultView({ analysis }: { analysis: CrossAssetAnalysi
           </span>
         </div>
         <div className="vs-defs">
-          <DefinitionRow
-            label="Strategy diminta"
-            value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]}
-          />
+          {mode === "advanced" && (
+            <DefinitionRow
+              label="Strategy diminta"
+              value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]}
+            />
+          )}
           <DefinitionRow
             label="Strategy dijalankan"
             value={STRATEGY_FAMILY_LABEL[analysis.strategy_used]}
           />
-          <DefinitionRow label="Trading Style" value={TRADING_STYLE_LABEL[analysis.style]} />
+          {mode === "advanced" && (
+            <DefinitionRow label="Trading Style" value={TRADING_STYLE_LABEL[analysis.style]} />
+          )}
         </div>
         <p className="vs-disclosure" data-testid="cross-strength-disclosure">
           Signal Strength adalah skor konfluensi aturan 0–100, bukan probabilitas,

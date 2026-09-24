@@ -272,6 +272,22 @@ describe("D156 supervisor market universe", () => {
 });
 
 describe("D160 capability wording", () => {
+  it("distinguishes a mapped provider whose runtime is inactive", async () => {
+    fetchCatalogMock.mockResolvedValueOnce({
+      ...CATALOG,
+      instruments: CATALOG.instruments.map((item) =>
+        item.instrument === "XAGUSD"
+          ? { ...item, data_status: "PROVIDER_NOT_AVAILABLE" as const }
+          : item,
+      ),
+    });
+    await renderLoaded();
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:XAGUSD");
+    expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
+      "Provider sudah dipetakan, runtime belum aktif",
+    );
+  });
+
   it("does not contradict the production provider mapping", async () => {
     await renderLoaded();
 

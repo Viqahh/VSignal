@@ -340,7 +340,7 @@ dataset access, no replay or performance work, no research change.
 
 ## 10. D163B functional runtime
 
-**Status: `IMPLEMENTED / REVIEW_PENDING`.** D163B adds a dedicated
+**Status: `IMPLEMENTED / EXTERNAL_REVIEW_PENDING`.** D163B adds a dedicated
 `POST /api/v1/cross-assets/analysis` boundary; it does not route any
 cross-asset instrument through crypto v1/v2/v3 or reuse crypto-calibrated
 thresholds. Runtime capability is derived from `VERIFIED_CAPABILITIES`:
@@ -367,3 +367,20 @@ Signal History. This is current signal history, not historical evaluation.
 No provider acceptance probe, backtest, replay, accuracy result, ETF/future
 proxy, paid dependency, or A10 change is part of D163B. A10 remains `ACTIVE /
 NOT COMPLETE`; historical replay remains `PAUSED / STILL UNLOCKED`.
+
+### D163C runtime hardening and page roles
+
+D163C rejects clearly stale inputs before feature, decision, risk, signing, or
+AI work. M15 permits a conservative weekend/session-close window; D1 OHLC and
+daily reference series permit bounded session/publication lag. Validated Gemini
+output may explain the immutable deterministic artifact, but cannot change its
+direction, strength, indicators, or risk levels; every AI failure returns the
+complete deterministic fallback.
+
+The product pages remain separate: **Analisis** is quick automatic analysis
+(market and timeframe only, with `AUTO` plus the compatible default style),
+while **Signal AI** is advanced configurable decision support. Both read the
+same server-owned market catalog, route cross-assets only through the dedicated
+boundary, and save the same signed cross-asset history artifact. Runtime-ready
+markets remain EURUSD/GBPUSD/USDJPY/AUDUSD/XAUUSD at M15, SPX/DJI at D1, and
+WTIUSD/BRENTUSD as daily reference series; XAGUSD/NDX/DAX40 remain unavailable.

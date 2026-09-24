@@ -127,4 +127,17 @@ describe("D163B cross-asset Signal AI flow", () => {
     expect(call.artifact).toEqual(analysis);
     expect(call.captureToken).toBe("test-cross-asset-capture");
   });
+
+  it("uses the shared safe stale-data copy on Signal AI", async () => {
+    const { ApiError } = await vi.importActual<typeof apiClient>("../../lib/api/client");
+    crossAnalysisMock.mockRejectedValueOnce(
+      new ApiError("CROSS_ASSET_STALE_DATA", "raw upstream detail"),
+    );
+    render(<SignalAiPage />);
+    const market = await screen.findByLabelText("Pasar");
+    await userEvent.selectOptions(market, "CROSS_ASSET:EURUSD");
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    expect(await screen.findByText(/sudah terlalu lama/)).toBeInTheDocument();
+    expect(screen.queryByText(/raw upstream detail/)).not.toBeInTheDocument();
+  });
 });

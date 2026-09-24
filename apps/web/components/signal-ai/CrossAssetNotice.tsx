@@ -3,8 +3,8 @@
 import { StateCard } from "../ui/StateCard";
 import {
   CROSS_ASSET_CALIBRATION_NOTICE,
-  CROSS_ASSET_DATA_STATUS_DETAIL,
-  CROSS_ASSET_DATA_STATUS_LABEL,
+  crossAssetProviderStatusDetail,
+  crossAssetProviderStatusLabel,
 } from "../../lib/product/crossAssetCopy";
 import { capabilityLabel, type MarketOption } from "../../lib/product/markets";
 
@@ -40,7 +40,7 @@ export function CrossAssetNotice({ option }: { option: MarketOption }) {
             data-status={option.dataStatus}
             data-testid="cross-asset-data-status"
           >
-            {CROSS_ASSET_DATA_STATUS_LABEL[option.dataStatus]}
+            {crossAssetProviderStatusLabel(option.provider, option.dataStatus)}
           </span>
         </div>
         <div className="vs-stat">
@@ -58,7 +58,7 @@ export function CrossAssetNotice({ option }: { option: MarketOption }) {
           </span>
         </div>
         <p className="vs-meta">
-          {CROSS_ASSET_DATA_STATUS_DETAIL[option.dataStatus]}
+          {crossAssetProviderStatusDetail(option.provider, option.dataStatus)}
         </p>
       </section>
     </div>

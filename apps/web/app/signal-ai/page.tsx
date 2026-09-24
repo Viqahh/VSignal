@@ -10,7 +10,7 @@ import { SaveToHistoryButton } from "../../components/history/SaveToHistoryButto
 import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { LoadingCard, StateCard } from "../../components/ui/StateCard";
-import { analysisV3ErrorCopy } from "../../lib/product/copy";
+import { analysisV3ErrorCopy, crossAssetErrorCopy } from "../../lib/product/copy";
 import { CROSS_ASSET_SCOPE_NOTE } from "../../lib/product/crossAssetCopy";
 import { SIGNAL_AI_DISCLOSURE } from "../../lib/product/disclosures";
 
@@ -118,7 +118,11 @@ export default function SignalAiPage() {
         <StateCard
           tone="danger"
           title="Analisis gagal dimuat"
-          body={analysisV3ErrorCopy(analysis.errorCode ?? undefined)}
+          body={
+            isCrypto
+              ? analysisV3ErrorCopy(analysis.errorCode ?? undefined)
+              : crossAssetErrorCopy(analysis.errorCode ?? undefined)
+          }
           actions={
             <Button
               type="button"
