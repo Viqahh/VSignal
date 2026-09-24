@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SignalAiPage from "../../app/signal-ai/page";
 import * as apiClient from "../../lib/api/client";
@@ -176,6 +176,85 @@ describe("D163B cross-asset Signal AI flow", () => {
     expect(call.artifactType).toBe("CROSS_ASSET_ANALYSIS");
     expect(call.artifact).toEqual(analysis);
     expect(call.captureToken).toBe("test-cross-asset-capture");
+  });
+
+  it("retries the same Signal AI artifact with the same idempotency key", async () => {
+    const analysis = buildSilverReferenceAnalysisFixture();
+    crossAnalysisMock.mockResolvedValueOnce({
+      data: analysis,
+      captureToken: "signal-retry-capture",
+    });
+    saveHistoryEntryMock
+      .mockRejectedValueOnce(new Error("save failed"))
+      .mockResolvedValueOnce({} as never);
+    render(<SignalAiPage />);
+    await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:XAGUSD");
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Coba Lagi" }));
+
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
+    expect(saveHistoryEntryMock.mock.calls[1][0]).toEqual(
+      saveHistoryEntryMock.mock.calls[0][0],
+    );
+  });
+
+  it("uses a new Signal AI idempotency key for a new signed artifact", async () => {
+    const first = buildSilverReferenceAnalysisFixture();
+    const second = buildSilverReferenceAnalysisFixture({ latest_observation: "2026-09-24" });
+    crossAnalysisMock
+      .mockResolvedValueOnce({ data: first, captureToken: "signal-first-capture" })
+      .mockResolvedValueOnce({ data: second, captureToken: "signal-second-capture" });
+    saveHistoryEntryMock.mockResolvedValue({} as never);
+    render(<SignalAiPage />);
+    await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:XAGUSD");
+
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
+
+    expect(saveHistoryEntryMock.mock.calls[1][0].idempotencyKey).not.toBe(
+      saveHistoryEntryMock.mock.calls[0][0].idempotencyKey,
+    );
+    expect(saveHistoryEntryMock.mock.calls[1][0]).toMatchObject({
+      artifact: second,
+      captureToken: "signal-second-capture",
+    });
+  });
+
+  it("ignores a stale Signal AI save completion after analysis replacement", async () => {
+    let resolveOldSave!: (value: never) => void;
+    const oldSave = new Promise<never>((resolve) => { resolveOldSave = resolve; });
+    crossAnalysisMock
+      .mockResolvedValueOnce({
+        data: buildSilverReferenceAnalysisFixture(),
+        captureToken: "signal-old-capture",
+      })
+      .mockResolvedValueOnce({
+        data: buildSilverReferenceAnalysisFixture({ latest_observation: "2026-09-24" }),
+        captureToken: "signal-new-capture",
+      });
+    saveHistoryEntryMock
+      .mockReturnValueOnce(oldSave)
+      .mockResolvedValueOnce({} as never);
+    render(<SignalAiPage />);
+    await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:XAGUSD");
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
+
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await screen.findByRole("button", { name: "Simpan ke Riwayat" });
+    await act(async () => {
+      resolveOldSave({} as never);
+      await oldSave;
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Simpan ke Riwayat" }));
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
+    expect(saveHistoryEntryMock.mock.calls[1][0].captureToken).toBe("signal-new-capture");
   });
 
   it("uses the shared safe stale-data copy on Signal AI", async () => {

@@ -395,3 +395,12 @@ both product pages and the existing signed history artifact. Reference-safe
 controls continue to exclude BREAKOUT and NEWS and allow only SWING/POSITION.
 No Silver OHLC, ATR, candle/wick or intraday claim is introduced; no A10,
 replay, provider mapping, paid-plan, or performance semantics changed.
+
+### D163C.1 History save lifecycle hardening
+
+Quick Analisis and Signal AI bind one idempotency key to each exact signed
+cross-asset artifact/token, reuse it for retry, and replace it with a new
+artifact. Selection or analysis replacement invalidates the savable state and
+save generation, so an older async completion cannot mark newer state as
+success or error. The manual save UX, history contract, crypto path and D163D
+Silver reference-only semantics are unchanged.

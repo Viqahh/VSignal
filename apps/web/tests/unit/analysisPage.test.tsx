@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Home from "../../app/page";
 import * as apiClient from "../../lib/api/client";
@@ -512,6 +512,85 @@ describe("Analysis page", () => {
         artifact,
         captureToken: "quick-cross-capture",
       });
+    });
+
+    it("retries the same quick-mode artifact with the same idempotency key", async () => {
+      const artifact = buildCrossAssetAnalysisFixture();
+      fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
+        data: artifact,
+        captureToken: "quick-retry-capture",
+      });
+      saveHistoryEntryMock
+        .mockRejectedValueOnce(new Error("save failed"))
+        .mockResolvedValueOnce({} as never);
+      render(<Home />);
+      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Coba Lagi" }));
+
+      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
+      expect(saveHistoryEntryMock.mock.calls[1][0]).toEqual(
+        saveHistoryEntryMock.mock.calls[0][0],
+      );
+    });
+
+    it("uses a new quick-mode idempotency key for a new signed artifact", async () => {
+      const first = buildCrossAssetAnalysisFixture();
+      const second = buildCrossAssetAnalysisFixture({ latest_observation: "2026-09-23T11:45:00Z" });
+      fetchCrossAssetAnalysisMock
+        .mockResolvedValueOnce({ data: first, captureToken: "quick-first-capture" })
+        .mockResolvedValueOnce({ data: second, captureToken: "quick-second-capture" });
+      saveHistoryEntryMock.mockResolvedValue({} as never);
+      render(<Home />);
+      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
+
+      expect(saveHistoryEntryMock.mock.calls[1][0].idempotencyKey).not.toBe(
+        saveHistoryEntryMock.mock.calls[0][0].idempotencyKey,
+      );
+      expect(saveHistoryEntryMock.mock.calls[1][0]).toMatchObject({
+        artifact: second,
+        captureToken: "quick-second-capture",
+      });
+    });
+
+    it("ignores a stale quick-mode save completion after analysis replacement", async () => {
+      let resolveOldSave!: (value: never) => void;
+      const oldSave = new Promise<never>((resolve) => { resolveOldSave = resolve; });
+      fetchCrossAssetAnalysisMock
+        .mockResolvedValueOnce({
+          data: buildCrossAssetAnalysisFixture(),
+          captureToken: "quick-old-capture",
+        })
+        .mockResolvedValueOnce({
+          data: buildCrossAssetAnalysisFixture({ latest_observation: "2026-09-23T11:45:00Z" }),
+          captureToken: "quick-new-capture",
+        });
+      saveHistoryEntryMock
+        .mockReturnValueOnce(oldSave)
+        .mockResolvedValueOnce({} as never);
+      render(<Home />);
+      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
+
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await screen.findByRole("button", { name: "Simpan ke Riwayat" });
+      await act(async () => {
+        resolveOldSave({} as never);
+        await oldSave;
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Simpan ke Riwayat" }));
+      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
+      expect(saveHistoryEntryMock.mock.calls[1][0].captureToken).toBe("quick-new-capture");
     });
   });
 

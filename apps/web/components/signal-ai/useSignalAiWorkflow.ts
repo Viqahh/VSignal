@@ -59,6 +59,8 @@ export function useSignalAiWorkflow() {
   const [captureToken, setCaptureToken] = useState<CaptureToken>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const requestId = useRef(0);
+  const saveRequestId = useRef(0);
+  const idempotencyKeyRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
   const marketOptions = useMarketCatalog();
@@ -72,13 +74,19 @@ export function useSignalAiWorkflow() {
   const styleOptions = compatibleStyles(selectedOption, timeframe);
   const strategyOptions = compatibleStrategies(selectedOption, timeframe);
 
+  const invalidateSave = useCallback(() => {
+    saveRequestId.current += 1;
+    idempotencyKeyRef.current = null;
+    setCaptureToken(null);
+    setSaveState("idle");
+  }, []);
+
   const resetForSelectionChange = useCallback(() => {
     controllerRef.current?.abort();
     requestId.current += 1;
     setAnalysis(IDLE);
-    setCaptureToken(null);
-    setSaveState("idle");
-  }, []);
+    invalidateSave();
+  }, [invalidateSave]);
 
   const setMarket = useCallback(
     (next: string) => {
@@ -130,8 +138,7 @@ export function useSignalAiWorkflow() {
     controllerRef.current = controller;
     const id = ++requestId.current;
     setAnalysis({ status: "loading", data: null, errorCode: null });
-    setCaptureToken(null);
-    setSaveState("idle");
+    invalidateSave();
     try {
       if (isCryptoSelection(selection)) {
         if (!isV3Timeframe(timeframe)) return;
@@ -158,6 +165,7 @@ export function useSignalAiWorkflow() {
           controller.signal,
         );
         if (requestId.current !== id) return;
+        idempotencyKeyRef.current = result.captureToken ? crypto.randomUUID() : null;
         setCaptureToken(result.captureToken);
         setAnalysis({
           status: "success",
@@ -173,28 +181,42 @@ export function useSignalAiWorkflow() {
         errorCode: error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR",
       });
     }
-  }, [selectedOption.analyzable, selection, timeframe, tradingStyle, strategyFamily]);
+  }, [
+    invalidateSave,
+    selectedOption.analyzable,
+    selection,
+    timeframe,
+    tradingStyle,
+    strategyFamily,
+  ]);
 
   const saveToHistory = useCallback(async () => {
     if (
       analysis.status !== "success" ||
       analysis.data?.kind !== "CROSS_ASSET" ||
       captureToken === null ||
+      idempotencyKeyRef.current === null ||
       saveState === "saving" ||
       saveState === "success"
     ) {
       return;
     }
+    const saveId = ++saveRequestId.current;
+    const artifact = analysis.data.analysis;
+    const token = captureToken;
+    const idempotencyKey = idempotencyKeyRef.current;
     setSaveState("saving");
     try {
       await saveHistoryEntry({
         artifactType: "CROSS_ASSET_ANALYSIS",
-        artifact: analysis.data.analysis,
-        captureToken,
-        idempotencyKey: crypto.randomUUID(),
+        artifact,
+        captureToken: token,
+        idempotencyKey,
       });
+      if (saveRequestId.current !== saveId) return;
       setSaveState("success");
     } catch {
+      if (saveRequestId.current !== saveId) return;
       setSaveState("error");
     }
   }, [analysis, captureToken, saveState]);

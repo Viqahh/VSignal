@@ -50,6 +50,8 @@ export function useQuickAnalysisWorkflow() {
   const [captureToken, setCaptureToken] = useState<CaptureToken>(null);
   const [crossSaveState, setCrossSaveState] = useState<SaveState>("idle");
   const requestId = useRef(0);
+  const saveRequestId = useRef(0);
+  const idempotencyKeyRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
   const selectedOption = useMemo(
@@ -62,13 +64,19 @@ export function useQuickAnalysisWorkflow() {
     ? SUPPORTED_TIMEFRAMES
     : compatibleTimeframes(selectedOption);
 
+  const invalidateCrossSave = useCallback(() => {
+    saveRequestId.current += 1;
+    idempotencyKeyRef.current = null;
+    setCaptureToken(null);
+    setCrossSaveState("idle");
+  }, []);
+
   const resetCross = useCallback(() => {
     controllerRef.current?.abort();
     requestId.current += 1;
     setCrossAnalysis(IDLE);
-    setCaptureToken(null);
-    setCrossSaveState("idle");
-  }, []);
+    invalidateCrossSave();
+  }, [invalidateCrossSave]);
 
   const setMarket = useCallback(
     (next: string) => {
@@ -106,8 +114,7 @@ export function useQuickAnalysisWorkflow() {
     controllerRef.current = controller;
     const id = ++requestId.current;
     setCrossAnalysis({ status: "loading", data: null, errorCode: null });
-    setCaptureToken(null);
-    setCrossSaveState("idle");
+    invalidateCrossSave();
     try {
       const result = await fetchCrossAssetAnalysis(
         {
@@ -124,6 +131,7 @@ export function useQuickAnalysisWorkflow() {
         controller.signal,
       );
       if (requestId.current !== id) return;
+      idempotencyKeyRef.current = result.captureToken ? crypto.randomUUID() : null;
       setCaptureToken(result.captureToken);
       setCrossAnalysis({ status: "success", data: result.data, errorCode: null });
     } catch (error) {
@@ -134,20 +142,31 @@ export function useQuickAnalysisWorkflow() {
         errorCode: error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR",
       });
     }
-  }, [isCrypto, runCryptoAnalysis, selectedOption, timeframe]);
+  }, [invalidateCrossSave, isCrypto, runCryptoAnalysis, selectedOption, timeframe]);
 
   const saveCrossToHistory = useCallback(async () => {
-    if (crossAnalysis.status !== "success" || !crossAnalysis.data || !captureToken) return;
+    if (
+      crossAnalysis.status !== "success" ||
+      !crossAnalysis.data ||
+      !captureToken ||
+      !idempotencyKeyRef.current
+    ) return;
+    const saveId = ++saveRequestId.current;
+    const artifact = crossAnalysis.data;
+    const token = captureToken;
+    const idempotencyKey = idempotencyKeyRef.current;
     setCrossSaveState("saving");
     try {
       await saveHistoryEntry({
         artifactType: "CROSS_ASSET_ANALYSIS",
-        artifact: crossAnalysis.data,
-        captureToken,
-        idempotencyKey: crypto.randomUUID(),
+        artifact,
+        captureToken: token,
+        idempotencyKey,
       });
+      if (saveRequestId.current !== saveId) return;
       setCrossSaveState("success");
     } catch {
+      if (saveRequestId.current !== saveId) return;
       setCrossSaveState("error");
     }
   }, [captureToken, crossAnalysis]);
