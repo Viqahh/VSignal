@@ -154,8 +154,14 @@ def run_free_preflight(
 def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
     """Exactly one request. No retry, no fallback to another instrument."""
     if probe.provider == "TWELVE_DATA":
-        candles = provider.probe_candidate(
-            instrument=probe.instrument, timeframe=probe.timeframe or "M15", limit=5
+        candles = (
+            provider.probe_candidate_daily(instrument=probe.instrument, limit=5)
+            if probe.timeframe == "D1"
+            else provider.probe_candidate(
+                instrument=probe.instrument,
+                timeframe=probe.timeframe or "M15",
+                limit=5,
+            )
         )
         return _candle_result(probe, candles)
 
@@ -230,7 +236,15 @@ def _candle_result(probe: CandidateProbe, candles) -> CapabilityResult:
         timeframe=probe.timeframe,
         status=CapabilityStatus.PASS if candles else CapabilityStatus.BLOCKED,
         sample_count=len(candles),
-        latest_observation=candles[-1].open_time.isoformat() if candles else None,
+        latest_observation=(
+            (
+                candles[-1].session_date.isoformat()
+                if probe.timeframe == "D1"
+                else candles[-1].open_time.isoformat()
+            )
+            if candles
+            else None
+        ),
         note=(
             f"verified at {probe.timeframe} only; other timeframes are not implied"
             if candles

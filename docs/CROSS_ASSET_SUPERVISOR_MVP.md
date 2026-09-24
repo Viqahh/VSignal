@@ -414,3 +414,18 @@ formatted for display, fixed cross-asset intervals identify the verified data
 constraint, and deterministic explanation fallback is described without raw
 status codes. Daily-reference output remains reference-only; no OHLC, intraday,
 news, provider, A10, replay, or unavailable-market capability was added.
+
+### D163F evidence-backed timeframe expansion
+
+The four Forex majors now run on genuine Twelve Data OHLC at all seven
+canonical timeframes. XAUUSD runs at M1/M5/M15/M30/H1/H4; its sole D1 request
+timed out and was not retried or promoted. Runtime resolution, provider
+dispatch, freshness checks and both product selectors now follow the exact
+verified evidence rows. Twelve Data D1 stays a genuine date-keyed
+`DailyOhlcBar`, never a fabricated UTC candle.
+
+Silver and Oil remain Alpha Vantage `DAILY_REFERENCE` only, SPX/DJI remain FMP
+D1 only, and NDX/DAX40 remain unavailable. These gaps are explicit and make
+D163F `IMPLEMENTED / REVIEW_PENDING`, not completion of the overall
+multi-timeframe product target. D163E also remains review-pending. No crypto,
+NEWS, risk, History, A10/replay or provider-secret contract changed.

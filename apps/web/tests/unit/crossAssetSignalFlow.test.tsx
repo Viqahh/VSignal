@@ -98,6 +98,56 @@ afterEach(() => {
 });
 
 describe("D163B cross-asset Signal AI flow", () => {
+  it("offers only verified cross-asset timeframes and sends the selected one", async () => {
+    catalogMock.mockResolvedValueOnce({
+      ...catalog,
+      instruments: catalog.instruments.map((entry) =>
+        entry.instrument === "EURUSD"
+          ? {
+              ...entry,
+              verified_capabilities: [
+                ...entry.verified_capabilities,
+                {
+                  provider: "TWELVE_DATA" as const,
+                  instrument: "EURUSD",
+                  data_kind: "INTRADAY_CANDLES" as const,
+                  timeframe: "H1",
+                  scope: "CONTROLLED_PREFLIGHT" as const,
+                  verified_in: "D163F",
+                },
+              ],
+            }
+          : entry,
+      ),
+    });
+    crossAnalysisMock.mockResolvedValueOnce({
+      data: buildCrossAssetAnalysisFixture({ timeframe: "H1", style: "SWING" }),
+      captureToken: null,
+    });
+    render(<SignalAiPage />);
+    await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+
+    const timeframe = screen.getByLabelText("Timeframe");
+    expect(timeframe).toBeEnabled();
+    expect([...timeframe.querySelectorAll("option")].map((option) => option.value)).toEqual([
+      "M15",
+      "H1",
+    ]);
+    await userEvent.selectOptions(timeframe, "H1");
+    expect([...screen.getByLabelText("Trading Style").querySelectorAll("option")].map(
+      (option) => option.value,
+    )).toEqual(["DAY_TRADE", "SWING"]);
+    await userEvent.selectOptions(screen.getByLabelText("Trading Style"), "SWING");
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+
+    await waitFor(() => expect(crossAnalysisMock).toHaveBeenCalledTimes(1));
+    expect(crossAnalysisMock.mock.calls[0][0]).toMatchObject({
+      instrument: "EURUSD",
+      timeframe: "H1",
+      style: "SWING",
+    });
+  });
+
   it("enforces compatibility and renders a supported result", async () => {
     crossAnalysisMock.mockResolvedValueOnce({
       data: buildCrossAssetAnalysisFixture(),

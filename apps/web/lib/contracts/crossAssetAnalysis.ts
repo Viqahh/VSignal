@@ -35,7 +35,7 @@ export const crossAssetAnalysisSchema = z
     risk_version: z.literal("cross-asset-risk-v0.1"),
     instrument: crossAssetInstrumentSchema,
     asset_class: z.enum(["FOREX", "METAL", "ENERGY", "INDEX"]),
-    timeframe: z.enum(["M15", "D1"]).nullable(),
+    timeframe: z.enum(["M1", "M5", "M15", "M30", "H1", "H4", "D1"]).nullable(),
     data_shape: z.enum(["OHLC", "DAILY_REFERENCE"]),
     direction: directionSchema,
     signal_strength: z.number().int().min(0).max(100),
@@ -118,9 +118,11 @@ export const crossAssetAnalysisSchema = z
         "data_kind",
       ]);
     }
-    const expectedStyles = analysis.timeframe === "M15"
+    const expectedStyles = analysis.timeframe !== null && ["M1", "M5", "M15"].includes(analysis.timeframe)
       ? ["SCALPING", "DAY_TRADE"]
-      : ["SWING", "POSITION"];
+      : analysis.timeframe !== null && ["M30", "H1"].includes(analysis.timeframe)
+        ? ["DAY_TRADE", "SWING"]
+        : ["SWING", "POSITION"];
     if (!expectedStyles.includes(analysis.style)) {
       fail("trading style is incompatible with the analysis timeframe", ["style"]);
     }
@@ -132,7 +134,8 @@ export const crossAssetAnalysisSchema = z
     }
     if (
       analysis.data_shape === "OHLC" &&
-      analysis.timeframe === "M15" &&
+      analysis.timeframe !== null &&
+      analysis.timeframe !== "D1" &&
       !analysis.latest_observation.includes("T")
     ) {
       fail("intraday OHLC observation requires a timestamp", ["latest_observation"]);
@@ -144,7 +147,7 @@ export type CrossAssetAnalysis = z.infer<typeof crossAssetAnalysisSchema>;
 export const crossAssetAnalysisRequestSchema = z
   .object({
     instrument: crossAssetInstrumentSchema,
-    timeframe: z.enum(["M15", "D1"]).nullable(),
+    timeframe: z.enum(["M1", "M5", "M15", "M30", "H1", "H4", "D1"]).nullable(),
     style: tradingStyleSchema,
     strategy: strategyFamilySchema,
   })

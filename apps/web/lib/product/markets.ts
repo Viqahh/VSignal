@@ -80,9 +80,17 @@ export function capabilityLabel(
   const find = (kind: CapabilityEvidence["data_kind"]) =>
     capabilities.find((evidence) => evidence.data_kind === kind);
 
-  const intraday = find("INTRADAY_CANDLES");
-  if (intraday) {
-    return CROSS_ASSET_CAPABILITY_LABEL.INTRADAY_CANDLES(intraday.timeframe);
+  const candleTimeframes = V3_TIMEFRAMES.filter((timeframe) =>
+    capabilities.some((evidence) =>
+      (evidence.data_kind === "INTRADAY_CANDLES" && evidence.timeframe === timeframe) ||
+      (evidence.data_kind === "D1_CANDLES" && timeframe === "D1"),
+    ),
+  );
+  if (candleTimeframes.length > 1) {
+    return `OHLC terverifikasi: ${candleTimeframes.join(", ")}`;
+  }
+  if (candleTimeframes.length === 1 && candleTimeframes[0] !== "D1") {
+    return CROSS_ASSET_CAPABILITY_LABEL.INTRADAY_CANDLES(candleTimeframes[0]);
   }
   if (find("D1_CANDLES")) return CROSS_ASSET_CAPABILITY_LABEL.D1_CANDLES();
   if (find("DAILY_REFERENCE")) {
@@ -116,7 +124,7 @@ export const CRYPTO_MARKET_OPTIONS: readonly MarketOption[] = SUPPORTED_SYMBOLS.
 export function crossAssetOption(entry: CrossAssetCatalogEntry): MarketOption {
   const analyzable = entry.verified_capabilities.some(
     (evidence) =>
-      (evidence.data_kind === "INTRADAY_CANDLES" && evidence.timeframe === "M15") ||
+      evidence.data_kind === "INTRADAY_CANDLES" ||
       (evidence.data_kind === "D1_CANDLES" && evidence.timeframe === "D1") ||
       evidence.data_kind === "DAILY_REFERENCE",
   );
@@ -134,17 +142,23 @@ export function crossAssetOption(entry: CrossAssetCatalogEntry): MarketOption {
 
 export function compatibleTimeframes(option: MarketOption): readonly SupervisorTimeframe[] {
   if (option.selection.kind === "CRYPTO") return V3_TIMEFRAMES;
-  const values: SupervisorTimeframe[] = [];
+  const values = new Set<SupervisorTimeframe>();
   for (const evidence of option.capabilities) {
-    if (evidence.data_kind === "INTRADAY_CANDLES" && evidence.timeframe === "M15") {
-      values.push("M15");
+    if (
+      evidence.data_kind === "INTRADAY_CANDLES" &&
+      (V3_TIMEFRAMES as readonly string[]).includes(evidence.timeframe ?? "")
+    ) {
+      values.add(evidence.timeframe as V3Timeframe);
     } else if (evidence.data_kind === "D1_CANDLES" && evidence.timeframe === "D1") {
-      values.push("D1");
+      values.add("D1");
     } else if (evidence.data_kind === "DAILY_REFERENCE") {
-      values.push("DAILY_REFERENCE");
+      values.add("DAILY_REFERENCE");
     }
   }
-  return [...new Set(values)];
+  return [
+    ...V3_TIMEFRAMES.filter((timeframe) => values.has(timeframe)),
+    ...(values.has("DAILY_REFERENCE") ? ["DAILY_REFERENCE" as const] : []),
+  ];
 }
 
 export function compatibleStyles(
@@ -152,7 +166,17 @@ export function compatibleStyles(
   timeframe: SupervisorTimeframe,
 ): readonly TradingStyle[] {
   if (option.selection.kind === "CRYPTO") return TRADING_STYLES;
-  return timeframe === "M15" ? ["SCALPING", "DAY_TRADE"] : ["SWING", "POSITION"];
+  if (["M1", "M5", "M15"].includes(timeframe)) return ["SCALPING", "DAY_TRADE"];
+  if (["M30", "H1"].includes(timeframe)) return ["DAY_TRADE", "SWING"];
+  return ["SWING", "POSITION"];
+}
+
+export function automaticStyle(timeframe: SupervisorTimeframe): TradingStyle {
+  if (timeframe === "M1" || timeframe === "M5") return "SCALPING";
+  if (timeframe === "M15" || timeframe === "M30" || timeframe === "H1") {
+    return "DAY_TRADE";
+  }
+  return "SWING";
 }
 
 export function compatibleStrategies(

@@ -12,14 +12,9 @@ to a caller.
 
 Two time-semantics rules, both deliberate:
 
-**D1 is not a verified fetch capability here.** The vendor documents its
-``timezone`` parameter as applying to *intraday* series; a ``1day`` row's
-``datetime`` is a session date whose exchange, session-close convention
-and effective instant are not established for spot FX or spot metals.
-Attaching UTC midnight to it would invent a timestamp. ``D1`` therefore
-remains part of VSignal's canonical timeframe universe -- a product
-concept -- while failing closed as a *provider capability* with
-``ProviderTimeframeUnsupported`` until a session-date policy is verified.
+**D1 stays date-keyed.** The vendor's ``1day`` row states a session date,
+not a verified UTC instant. Daily reads therefore produce
+``DailyOhlcBar`` and never attach a made-up midnight timestamp.
 
 **Closedness is derived, never assumed.** The vendor returns the running
 bar alongside completed ones, so a bar is treated as closed only when
@@ -31,7 +26,7 @@ returned, and no test has to depend on a wall clock.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import httpx
@@ -57,6 +52,7 @@ from .providers import (
     ensure_ascending_unique,
     provider_mapping_for,
 )
+from .quotes import DailyOhlcBar
 from .settings import CrossAssetSettings, cross_asset_settings
 
 _TIME_SERIES_PATH = "/time_series"
@@ -71,19 +67,12 @@ TIMEFRAME_TO_TWELVE_DATA: dict[str, str] = {
     "M30": "30min",
     "H1": "1h",
     "H4": "4h",
+    "D1": "1day",
 }
 
 #: Canonical VSignal timeframes this adapter cannot yet fetch, with why.
 #: A product timeframe is not automatically a provider capability.
-PROVIDER_UNSUPPORTED_TIMEFRAMES: dict[str, str] = {
-    "D1": (
-        "Twelve Data documents `timezone` as applying to intraday series, so a "
-        "`1day` row's `datetime` is a session date with no verified exchange, "
-        "session-close convention or effective UTC instant for spot FX and "
-        "spot metals. Until that policy is verified, D1 fails closed here "
-        "rather than being given an invented UTC midnight."
-    ),
-}
+PROVIDER_UNSUPPORTED_TIMEFRAMES: dict[str, str] = {}
 
 
 def _utc_now() -> datetime:
@@ -133,6 +122,10 @@ class TwelveDataCrossAssetProvider:
         canonical_timeframe = validate_cross_asset_timeframe(timeframe)
         mapping = provider_mapping_for(canonical)
 
+        if canonical_timeframe == "D1":
+            raise ProviderTimeframeUnsupported(
+                "D1 is date-keyed; use fetch_daily rather than inventing an open_time"
+            )
         if canonical_timeframe in PROVIDER_UNSUPPORTED_TIMEFRAMES:
             raise ProviderTimeframeUnsupported(
                 f"Twelve Data fetch for timeframe '{canonical_timeframe}' is not "
@@ -153,7 +146,9 @@ class TwelveDataCrossAssetProvider:
             timeframe=canonical_timeframe,
             limit=limit,
         )
-        candles = self._parse(payload, canonical, canonical_timeframe)
+        candles = self._parse(
+            payload, canonical, canonical_timeframe, mapping.provider_ticker
+        )
         ensure_ascending_unique(candles)
         return candles
 
@@ -177,6 +172,10 @@ class TwelveDataCrossAssetProvider:
         canonical = validate_instrument(instrument)
         canonical_timeframe = validate_cross_asset_timeframe(timeframe)
 
+        if canonical_timeframe == "D1":
+            raise ProviderTimeframeUnsupported(
+                "D1 is date-keyed; use probe_candidate_daily"
+            )
         if canonical_timeframe in PROVIDER_UNSUPPORTED_TIMEFRAMES:
             raise ProviderTimeframeUnsupported(
                 f"Twelve Data fetch for timeframe '{canonical_timeframe}' is not "
@@ -196,9 +195,43 @@ class TwelveDataCrossAssetProvider:
         payload = self._request_series(
             ticker=candidate, timeframe=canonical_timeframe, limit=limit
         )
-        candles = self._parse(payload, canonical, canonical_timeframe)
+        candles = self._parse(payload, canonical, canonical_timeframe, candidate)
         ensure_ascending_unique(candles)
         return candles
+
+    def fetch_daily(
+        self, *, instrument: str, limit: int = 100
+    ) -> Sequence[DailyOhlcBar]:
+        canonical = validate_instrument(instrument)
+        mapping = provider_mapping_for(canonical)
+        if mapping.provider is not self.provider_id or mapping.provider_ticker is None:
+            raise CrossAssetProviderNotConfigured(
+                f"no Twelve Data ticker is frozen for instrument '{canonical}'"
+            )
+        return self._fetch_daily(
+            instrument=canonical, ticker=mapping.provider_ticker, limit=limit
+        )
+
+    def probe_candidate_daily(
+        self, *, instrument: str, limit: int = 5
+    ) -> Sequence[DailyOhlcBar]:
+        canonical = validate_instrument(instrument)
+        candidate = TWELVE_DATA_CANDIDATES.get(canonical)
+        if candidate is None:
+            raise CrossAssetProviderNotConfigured(
+                f"no Twelve Data candidate is registered for '{canonical}'"
+            )
+        return self._fetch_daily(instrument=canonical, ticker=candidate, limit=limit)
+
+    def _fetch_daily(
+        self, *, instrument: str, ticker: str, limit: int
+    ) -> Sequence[DailyOhlcBar]:
+        if not self._settings.has_twelve_data_credential():
+            raise CrossAssetProviderNotConfigured(
+                "Twelve Data credential is not configured"
+            )
+        payload = self._request_series(ticker=ticker, timeframe="D1", limit=limit)
+        return self._parse_daily(payload, instrument, ticker)
 
     # -- transport ----------------------------------------------------------
 
@@ -243,7 +276,7 @@ class TwelveDataCrossAssetProvider:
     # -- parsing ------------------------------------------------------------
 
     def _parse(
-        self, payload: object, instrument: str, timeframe: str
+        self, payload: object, instrument: str, timeframe: str, ticker: str
     ) -> tuple[CrossAssetCandle, ...]:
         if not isinstance(payload, dict):
             raise CrossAssetDataInvalid("Twelve Data returned an unexpected body")
@@ -265,6 +298,8 @@ class TwelveDataCrossAssetProvider:
         values = payload.get("values")
         if not isinstance(values, list):
             raise CrossAssetDataInvalid("Twelve Data body has no 'values' list")
+
+        _validate_metadata(payload, ticker=ticker, timeframe=timeframe)
 
         spec = CANONICAL_INSTRUMENTS[instrument]
         interval = timedelta(seconds=interval_seconds(timeframe))
@@ -305,6 +340,78 @@ class TwelveDataCrossAssetProvider:
                 ) from exc
             parsed.append(candle)
         return tuple(parsed)
+
+    def _parse_daily(
+        self, payload: object, instrument: str, ticker: str
+    ) -> tuple[DailyOhlcBar, ...]:
+        if not isinstance(payload, dict):
+            raise CrossAssetDataInvalid("Twelve Data returned an unexpected body")
+        if payload.get("status") == "error":
+            code = payload.get("code")
+            if code in (401, 403):
+                raise CrossAssetEntitlementUnavailable(
+                    "Twelve Data does not serve this symbol on the current plan"
+                )
+            if code == 429:
+                raise CrossAssetRateLimited(
+                    "Twelve Data free-tier request limit reached"
+                )
+            raise CrossAssetDataUnavailable("Twelve Data reported an error status")
+        values = payload.get("values")
+        if not isinstance(values, list):
+            raise CrossAssetDataInvalid("Twelve Data body has no 'values' list")
+        _validate_metadata(payload, ticker=ticker, timeframe="D1")
+
+        today = self._clock().date()
+        parsed: list[DailyOhlcBar] = []
+        for row in values:
+            if not isinstance(row, dict):
+                raise CrossAssetDataInvalid("Twelve Data row is not an object")
+            raw_date = row.get("datetime")
+            if not isinstance(raw_date, str) or "T" in raw_date or " " in raw_date:
+                raise CrossAssetDataInvalid("Twelve Data D1 row is not date-keyed")
+            try:
+                session_date = date.fromisoformat(raw_date)
+            except ValueError as exc:
+                raise CrossAssetDataInvalid("Twelve Data D1 date is not ISO-8601") from exc
+            if session_date >= today:
+                continue
+            try:
+                parsed.append(
+                    DailyOhlcBar(
+                        provider=self.provider_id.value,
+                        instrument=instrument,
+                        session_date=session_date,
+                        open=_parse_decimal(row.get("open")),
+                        high=_parse_decimal(row.get("high")),
+                        low=_parse_decimal(row.get("low")),
+                        close=_parse_decimal(row.get("close")),
+                        volume=None,
+                    )
+                )
+            except (TypeError, ValueError) as exc:
+                raise CrossAssetDataInvalid(
+                    f"Twelve Data D1 row failed validation: {type(exc).__name__}"
+                ) from exc
+        dates = [bar.session_date for bar in parsed]
+        if dates != sorted(dates) or len(dates) != len(set(dates)):
+            raise CrossAssetDataInvalid(
+                "Twelve Data D1 rows must be ascending and unique"
+            )
+        return tuple(parsed)
+
+
+def _validate_metadata(payload: dict, *, ticker: str, timeframe: str) -> None:
+    meta = payload.get("meta")
+    if not isinstance(meta, dict):
+        return
+    returned_symbol = meta.get("symbol")
+    if returned_symbol is not None and returned_symbol != ticker:
+        raise CrossAssetDataInvalid("Twelve Data returned a different symbol")
+    returned_interval = meta.get("interval")
+    expected_interval = TIMEFRAME_TO_TWELVE_DATA[timeframe]
+    if returned_interval is not None and returned_interval != expected_interval:
+        raise CrossAssetDataInvalid("Twelve Data returned a different interval")
 
 
 def _parse_decimal(raw: object) -> Decimal:

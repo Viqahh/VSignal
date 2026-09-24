@@ -435,3 +435,48 @@ This is a real daily reference series only. It creates no OHLC, timestamp,
 volume, M15, ATR, wick, candlestick or breakout claim, and it does not replace
 the separate Twelve Data production mapping. No other provider was contacted,
 no retry occurred, no price or secret was recorded, and spend remained **$0**.
+
+## 14. D163F multi-timeframe verification
+
+One controlled Twelve Data run made exactly **30 requests**, sequentially in
+fresh free-credit windows, with **zero retries**. Alpha Vantage and FMP each
+received **zero** requests. The 29 PASS results were converted through
+`evidence_from_result(..., verified_in="D163F")`; the single blocked result was
+not promoted. No credential, URL, header, response body or price was recorded.
+
+New sanitized observations (each cell is sample count / latest safe UTC
+observation) were:
+
+| Instrument | M1 | M5 | M30 | H1 | H4 | D1 |
+|---|---|---|---|---|---|---|
+| EURUSD | 5 / `2026-09-24T08:20:00Z` | 4 / `2026-09-24T08:15:00Z` | 4 / `2026-09-24T07:30:00Z` | 4 / `2026-09-24T07:00:00Z` | 4 / `2026-09-24T01:00:00Z` | 4 / `2026-09-23` |
+| GBPUSD | 5 / `2026-09-24T08:21:00Z` | 4 / `2026-09-24T08:15:00Z` | 4 / `2026-09-24T07:30:00Z` | 4 / `2026-09-24T07:00:00Z` | 4 / `2026-09-24T01:00:00Z` | 4 / `2026-09-23` |
+| USDJPY | 5 / `2026-09-24T08:22:00Z` | 4 / `2026-09-24T08:15:00Z` | 4 / `2026-09-24T07:30:00Z` | 4 / `2026-09-24T07:00:00Z` | 4 / `2026-09-24T01:00:00Z` | 4 / `2026-09-23` |
+| AUDUSD | 5 / `2026-09-24T08:23:00Z` | 5 / `2026-09-24T08:20:00Z` | 4 / `2026-09-24T07:30:00Z` | 4 / `2026-09-24T07:00:00Z` | 4 / `2026-09-24T01:00:00Z` | 4 / `2026-09-23` |
+| XAUUSD | 5 / `2026-09-24T08:24:00Z` | 5 / `2026-09-24T08:20:00Z` | 4 / `2026-09-24T07:30:00Z` | 4 / `2026-09-24T07:00:00Z` | 4 / `2026-09-24T01:00:00Z` | `BLOCKED` / timeout |
+
+Together with prior accepted evidence, the final matrix is:
+
+| Instrument | M1 | M5 | M15 | M30 | H1 | H4 | D1 | Other verified data |
+|---|---|---|---|---|---|---|---|---|
+| EURUSD | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | — |
+| GBPUSD | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | — |
+| USDJPY | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | — |
+| AUDUSD | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | — |
+| XAUUSD | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | `BLOCKED` | Alpha spot quote |
+| XAGUSD | — | — | — | — | — | — | — | Alpha `DAILY_REFERENCE` |
+| WTIUSD | — | — | — | — | — | — | — | Alpha `DAILY_REFERENCE` |
+| BRENTUSD | — | — | — | — | — | — | — | Alpha `DAILY_REFERENCE` |
+| SPX | — | — | — | — | — | — | FMP PASS | — |
+| DJI | — | — | — | — | — | — | FMP PASS | — |
+| NDX | — | — | — | — | — | — | `ENTITLEMENT_UNAVAILABLE` | — |
+| DAX40 | — | — | — | — | — | — | `ENTITLEMENT_UNAVAILABLE` | — |
+
+`TD` means Twelve Data genuine OHLC. D1 PASS rows are genuine OHLC keyed by
+provider session date; no UTC instant was invented. Dashes are unsupported
+OHLC cells, not synthesized data. Silver's Twelve Data path remains retired;
+the prior FMP NDX/DAX40 denials were not re-probed. XAGUSD/WTIUSD/BRENTUSD
+remain reference-only, SPX/DJI remain D1-only, and NDX/DAX40 remain
+unavailable. D163F is **not completion of the overall multi-timeframe coverage
+target**; the remaining cells are deferred to D163F.1. Spend remained **$0**,
+with no proxy instrument or fabricated candle.

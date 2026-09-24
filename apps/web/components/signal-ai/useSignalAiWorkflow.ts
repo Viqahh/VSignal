@@ -153,8 +153,7 @@ export function useSignalAiWorkflow() {
           errorCode: null,
         });
       } else {
-        const crossTimeframe =
-          timeframe === "M15" || timeframe === "D1" ? timeframe : null;
+        const crossTimeframe = timeframe === "DAILY_REFERENCE" ? null : timeframe;
         const result = await fetchCrossAssetAnalysis(
           {
             instrument: selection.instrument,

@@ -24,14 +24,26 @@ import { capabilityLabel, type MarketOption } from "../../lib/product/markets";
  * data.
  */
 export function CrossAssetNotice({ option }: { option: MarketOption }) {
+  if (option.analyzable) {
+    return (
+      <p className="vs-disclosure" data-testid="cross-asset-notice">
+        <span data-testid="cross-asset-data-status">
+          {crossAssetProviderStatusLabel(option.provider, option.dataStatus)}
+        </span>
+        {" · "}
+        <span data-testid="cross-asset-capability">
+          {capabilityLabel(option.capabilities)}
+        </span>
+      </p>
+    );
+  }
+
   return (
     <div data-testid="cross-asset-notice">
-      {!option.analyzable && (
-        <StateCard
-          title={`${option.label} — analisis tidak tersedia`}
-          body={CROSS_ASSET_CALIBRATION_NOTICE}
-        />
-      )}
+      <StateCard
+        title={`${option.label} — analisis tidak tersedia`}
+        body={CROSS_ASSET_CALIBRATION_NOTICE}
+      />
       <section className="vs-card" aria-label="Status penyedia data">
         <div className="vs-stat">
           <span className="vs-stat__label">Status penyedia data</span>

@@ -205,12 +205,23 @@ def test_d157_02j_volume_when_allowed_must_be_finite_and_non_negative():
 # ===== FINDING 3 — Twelve Data D1 time semantics ===========================
 
 
-def test_d157_03a_d1_is_canonical_but_not_a_twelve_data_capability():
-    assert "D1" in CROSS_ASSET_TIMEFRAMES                 # product timeframe
-    assert validate_cross_asset_timeframe("D1") == "D1"   # still valid input
-    assert "D1" not in TIMEFRAME_TO_TWELVE_DATA           # not a fetch capability
-    assert "D1" in PROVIDER_UNSUPPORTED_TIMEFRAMES
-    assert "intraday" in PROVIDER_UNSUPPORTED_TIMEFRAMES["D1"]
+def test_d163f_d1_is_date_keyed_without_an_invented_timestamp():
+    assert "D1" in CROSS_ASSET_TIMEFRAMES
+    assert validate_cross_asset_timeframe("D1") == "D1"
+    assert TIMEFRAME_TO_TWELVE_DATA["D1"] == "1day"
+    assert PROVIDER_UNSUPPORTED_TIMEFRAMES == {}
+
+    payload = {
+        "status": "ok",
+        "meta": {"symbol": "EUR/USD", "interval": "1day"},
+        "values": [_row("2024-03-01")],
+    }
+    with _provider(lambda _r: httpx.Response(200, json=payload)) as provider:
+        bars = provider.fetch_daily(instrument="EURUSD")
+    assert len(bars) == 1
+    assert bars[0].session_date.isoformat() == "2024-03-01"
+    assert not hasattr(bars[0], "open_time")
+    assert bars[0].volume is None
 
 
 def test_d157_03b_d1_fetch_fails_closed_before_any_request():
@@ -222,26 +233,43 @@ def test_d157_03b_d1_fetch_fails_closed_before_any_request():
             provider.fetch_candles(instrument="EURUSD", timeframe="D1")
 
 
-def test_d157_03c_no_utc_is_invented_for_a_daily_vendor_timestamp():
-    """Even given a perfectly well-formed 1day payload, nothing is parsed:
-    the failure is the *capability*, not the body."""
-    def handler(_r: httpx.Request) -> httpx.Response:  # pragma: no cover - guard
-        raise AssertionError("unreachable")
-
-    with _provider(handler) as provider:
-        with pytest.raises(ProviderTimeframeUnsupported) as excinfo:
-            provider.fetch_candles(instrument="XAUUSD", timeframe="D1")
-    assert "not a verified capability" in str(excinfo.value)
+def test_d163f_d1_drops_the_current_unfinished_date():
+    payload = {
+        "status": "ok",
+        "values": [_row("2024-03-01"), _row("2024-03-02")],
+    }
+    with _provider(lambda _r: httpx.Response(200, json=payload)) as provider:
+        bars = provider.fetch_daily(instrument="XAUUSD")
+    assert [bar.session_date.isoformat() for bar in bars] == ["2024-03-01"]
 
 
 def test_d157_03d_the_six_intraday_timeframes_remain_capable():
-    assert set(TIMEFRAME_TO_TWELVE_DATA) == {"M1", "M5", "M15", "M30", "H1", "H4"}
-    for timeframe in TIMEFRAME_TO_TWELVE_DATA:
+    intraday = {"M1", "M5", "M15", "M30", "H1", "H4"}
+    assert set(TIMEFRAME_TO_TWELVE_DATA) == {*intraday, "D1"}
+    for timeframe in intraday:
         interval = interval_seconds(timeframe)
         open_time = FIXED_NOW - timedelta(seconds=interval * 3)
         stamp = open_time.strftime("%Y-%m-%d %H:%M:%S")
         with _provider(lambda _r, s=stamp: httpx.Response(200, json=_rows(_row(s)))) as p:
             assert len(p.fetch_candles(instrument="EURUSD", timeframe=timeframe)) == 1
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {"symbol": "GBP/USD", "interval": "15min"},
+        {"symbol": "EUR/USD", "interval": "5min"},
+    ],
+)
+def test_d163f_provider_metadata_must_match_the_request(meta):
+    payload = {
+        "status": "ok",
+        "meta": meta,
+        "values": [_row("2024-03-01 12:00:00")],
+    }
+    with _provider(lambda _r: httpx.Response(200, json=payload)) as provider:
+        with pytest.raises(Exception, match="different"):
+            provider.fetch_candles(instrument="EURUSD", timeframe="M15")
 
 
 # ===== FINDING 4 — closed-bar truth ========================================

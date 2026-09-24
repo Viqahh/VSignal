@@ -371,7 +371,7 @@ def test_d160_19_catalog_serializes_evidence_truthfully():
         "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D163A",
     }]
     xau = by_instrument["XAUUSD"].model_dump(mode="json")["verified_capabilities"]
-    assert xau == [{
+    assert xau[:3] == [{
         "provider": "ALPHA_VANTAGE", "instrument": "XAUUSD",
         "data_kind": "SPOT_QUOTE", "timeframe": None,
         "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D162",
@@ -384,6 +384,14 @@ def test_d160_19_catalog_serializes_evidence_truthfully():
         "data_kind": "INTRADAY_CANDLES", "timeframe": "M15",
         "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D163A1",
     }]
+    assert {
+        row["timeframe"] for row in xau if row["verified_in"] == "D163F"
+    } == {"M1", "M5", "M30", "H1", "H4"}
+    assert all(
+        row["provider"] == "TWELVE_DATA"
+        and row["data_kind"] == "INTRADAY_CANDLES"
+        for row in xau[3:]
+    )
     # nothing was verified for anything else
     for name, entry in by_instrument.items():
         if name not in (

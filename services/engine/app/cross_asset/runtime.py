@@ -32,8 +32,17 @@ ANALYSIS_VERSION = "cross-asset-analysis-v0.1"
 FEATURE_VERSION = "cross-asset-features-v0.1"
 RISK_VERSION = "cross-asset-risk-v0.1"
 MINIMUM_OBSERVATIONS = 60
-M15_ACTIVE_MAX_AGE = timedelta(hours=4)
-M15_CLOSED_SESSION_MAX_AGE = timedelta(hours=72)
+INTRADAY_ACTIVE_MAX_AGE: Mapping[str, timedelta] = MappingProxyType(
+    {
+        "M1": timedelta(minutes=30),
+        "M5": timedelta(hours=1),
+        "M15": timedelta(hours=4),
+        "M30": timedelta(hours=6),
+        "H1": timedelta(hours=12),
+        "H4": timedelta(hours=24),
+    }
+)
+INTRADAY_CLOSED_SESSION_MAX_AGE = timedelta(hours=72)
 D1_MAX_SESSION_AGE_DAYS = 5
 DAILY_REFERENCE_MAX_AGE_DAYS = 7
 
@@ -197,7 +206,6 @@ class RuntimeCapability(BaseModel):
     evidence: CapabilityEvidence
 
 
-_M15_STYLES = frozenset({TradingStyle.SCALPING, TradingStyle.DAY_TRADE})
 _DAILY_STYLES = frozenset({TradingStyle.SWING, TradingStyle.POSITION})
 _OHLC_STRATEGIES = frozenset(
     {
@@ -220,7 +228,22 @@ _REFERENCE_STRATEGIES = frozenset(
 STYLE_COMPATIBILITY: Mapping[tuple[DataShape, str | None], frozenset[TradingStyle]] = (
     MappingProxyType(
         {
-            (DataShape.OHLC, "M15"): _M15_STYLES,
+            (DataShape.OHLC, "M1"): frozenset(
+                {TradingStyle.SCALPING, TradingStyle.DAY_TRADE}
+            ),
+            (DataShape.OHLC, "M5"): frozenset(
+                {TradingStyle.SCALPING, TradingStyle.DAY_TRADE}
+            ),
+            (DataShape.OHLC, "M15"): frozenset(
+                {TradingStyle.SCALPING, TradingStyle.DAY_TRADE}
+            ),
+            (DataShape.OHLC, "M30"): frozenset(
+                {TradingStyle.DAY_TRADE, TradingStyle.SWING}
+            ),
+            (DataShape.OHLC, "H1"): frozenset(
+                {TradingStyle.DAY_TRADE, TradingStyle.SWING}
+            ),
+            (DataShape.OHLC, "H4"): _DAILY_STYLES,
             (DataShape.OHLC, "D1"): _DAILY_STYLES,
             (DataShape.DAILY_REFERENCE, None): _DAILY_STYLES,
         }
@@ -538,16 +561,18 @@ def _validate_freshness(
     cover weekends and ordinary holiday/publication delays without a fragile
     exchange-holiday calendar.
     """
-    if capability.timeframe == "M15":
+    if capability.timeframe in INTRADAY_ACTIVE_MAX_AGE:
         assert isinstance(latest, datetime)
-        close_time = latest + timedelta(seconds=interval_seconds("M15"))
+        close_time = latest + timedelta(seconds=interval_seconds(capability.timeframe))
         max_age = (
-            M15_CLOSED_SESSION_MAX_AGE
+            INTRADAY_CLOSED_SESSION_MAX_AGE
             if _market_is_in_weekend_closure(generated_at)
-            else M15_ACTIVE_MAX_AGE
+            else INTRADAY_ACTIVE_MAX_AGE[capability.timeframe]
         )
         if generated_at - close_time > max_age:
-            raise StaleCrossAssetData("latest M15 market data is too old for analysis")
+            raise StaleCrossAssetData(
+                f"latest {capability.timeframe} market data is too old for analysis"
+            )
         return
 
     assert isinstance(latest, date) and not isinstance(latest, datetime)
@@ -610,7 +635,7 @@ def analyze_cross_asset(
         semantics = "Daily benchmark/reference series; no OHLC, ATR, wick or breakout semantics."
     else:
         expected_type: type[CrossAssetCandle] | type[DailyOhlcBar]
-        if capability.timeframe == "M15":
+        if capability.timeframe in INTRADAY_ACTIVE_MAX_AGE:
             expected_type = CrossAssetCandle
         elif capability.timeframe == "D1":
             expected_type = DailyOhlcBar

@@ -371,6 +371,33 @@ def _accepted_evidence(
     )
 
 
+def _d163f_twelve_evidence(
+    instrument: str, *, include_d1: bool
+) -> tuple[CapabilityEvidence, ...]:
+    timeframes = (
+        "M1",
+        "M5",
+        "M30",
+        "H1",
+        "H4",
+        *(("D1",) if include_d1 else ()),
+    )
+    return tuple(
+        _accepted_evidence(
+            provider="TWELVE_DATA",
+            instrument=instrument,
+            data_kind=(
+                DataKind.D1_CANDLES
+                if timeframe == "D1"
+                else DataKind.INTRADAY_CANDLES
+            ),
+            timeframe=timeframe,
+            verified_in="D163F",
+        )
+        for timeframe in timeframes
+    )
+
+
 #: Capabilities **verified by a controlled live probe** and accepted as
 #: evidence. An instrument gains an entry only after a real provider
 #: request returned real data for it -- never from configuration,
@@ -405,6 +432,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe="M15",
                 verified_in="D163A1",
             ),
+            *_d163f_twelve_evidence("EURUSD", include_d1=True),
         ),
         "GBPUSD": (
             _accepted_evidence(
@@ -414,6 +442,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe="M15",
                 verified_in="D163A1",
             ),
+            *_d163f_twelve_evidence("GBPUSD", include_d1=True),
         ),
         "USDJPY": (
             _accepted_evidence(
@@ -423,6 +452,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe="M15",
                 verified_in="D163A1",
             ),
+            *_d163f_twelve_evidence("USDJPY", include_d1=True),
         ),
         "AUDUSD": (
             _accepted_evidence(
@@ -432,6 +462,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe="M15",
                 verified_in="D163A1",
             ),
+            *_d163f_twelve_evidence("AUDUSD", include_d1=True),
         ),
         "XAUUSD": (
             _accepted_evidence(
@@ -455,6 +486,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe="M15",
                 verified_in="D163A1",
             ),
+            *_d163f_twelve_evidence("XAUUSD", include_d1=False),
         ),
         "XAGUSD": (
             _accepted_evidence(

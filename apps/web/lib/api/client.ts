@@ -140,7 +140,7 @@ export async function fetchCrossAssetCatalog(
 export async function fetchCrossAssetAnalysis(
   params: {
     instrument: string;
-    timeframe: "M15" | "D1" | null;
+    timeframe: V3Timeframe | null;
     style: TradingStyle;
     strategy: StrategyFamily;
   },

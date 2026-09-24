@@ -6,14 +6,19 @@ import { Button } from "../ui/Button";
 import {
   TIMEFRAME_OPTION_LABEL,
 } from "../../lib/product/constants";
-import type { MarketOption, SupervisorTimeframe } from "../../lib/product/markets";
+import {
+  automaticStyle,
+  type MarketOption,
+  type SupervisorTimeframe,
+} from "../../lib/product/markets";
+import { TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
 
-function quickTimeframeLabel(value: SupervisorTimeframe): string {
+function quickTimeframeLabel(value: SupervisorTimeframe, isCrypto: boolean): string {
   if (value === "DAILY_REFERENCE") return "Referensi harian";
-  if (value === "M15" || value === "H1" || value === "H4") {
+  if (isCrypto && (value === "M15" || value === "H1" || value === "H4")) {
     return TIMEFRAME_OPTION_LABEL[value];
   }
-  return value;
+  return `${value} — ${TRADING_STYLE_LABEL[automaticStyle(value)]}`;
 }
 
 export function AnalysisControlPanel({
@@ -26,6 +31,7 @@ export function AnalysisControlPanel({
   onAnalyze,
   loading,
   analyzable,
+  isCrypto,
 }: {
   market: string;
   marketOptions: readonly MarketOption[];
@@ -36,6 +42,7 @@ export function AnalysisControlPanel({
   onAnalyze: () => void;
   loading: boolean;
   analyzable: boolean;
+  isCrypto: boolean;
 }) {
   return (
     <section className="vs-card">
@@ -56,10 +63,7 @@ export function AnalysisControlPanel({
           }}
           options={timeframeOptions.map((value) => ({
             value,
-            label:
-              timeframeOptions.length === 1 && value === "M15"
-                ? "M15 — Day Trade"
-                : quickTimeframeLabel(value),
+            label: quickTimeframeLabel(value, isCrypto),
           }))}
           disabled={timeframeOptions.length <= 1}
         />

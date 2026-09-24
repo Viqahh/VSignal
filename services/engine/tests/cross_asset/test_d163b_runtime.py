@@ -29,7 +29,10 @@ NOW = datetime(2026, 9, 23, 12, tzinfo=UTC)
 
 
 def _candles(
-    instrument: str = "EURUSD", *, slope: Decimal = Decimal("0.001")
+    instrument: str = "EURUSD",
+    *,
+    timeframe: str = "M15",
+    slope: Decimal = Decimal("0.001"),
 ) -> tuple[CrossAssetCandle, ...]:
     if instrument in ("XAUUSD", "XAGUSD"):
         asset_class = "METAL"
@@ -37,7 +40,15 @@ def _candles(
         asset_class = "ENERGY"
     else:
         asset_class = "FOREX"
-    start = NOW - timedelta(minutes=15 * (MINIMUM_OBSERVATIONS + 1))
+    seconds = {
+        "M1": 60,
+        "M5": 300,
+        "M15": 900,
+        "M30": 1800,
+        "H1": 3600,
+        "H4": 14400,
+    }[timeframe]
+    start = NOW - timedelta(seconds=seconds * (MINIMUM_OBSERVATIONS + 1))
     rows = []
     for index in range(MINIMUM_OBSERVATIONS):
         close = Decimal("1.1") + slope * index
@@ -46,8 +57,8 @@ def _candles(
                 provider=CrossAssetProviderId.TWELVE_DATA,
                 instrument=instrument,
                 asset_class=asset_class,
-                timeframe="M15",
-                open_time=start + timedelta(minutes=15 * index),
+                timeframe=timeframe,
+                open_time=start + timedelta(seconds=seconds * index),
                 open=close - slope / 2,
                 high=max(close, close - slope / 2) + Decimal("0.002"),
                 low=min(close, close - slope / 2) - Decimal("0.002"),
@@ -132,7 +143,67 @@ def test_unverified_instruments_fail_closed(instrument: str, timeframe: str) -> 
 
 def test_unverified_timeframe_fails_closed() -> None:
     with pytest.raises(CapabilityUnavailable):
-        resolve_runtime_capability(instrument="EURUSD", timeframe="H1")
+        resolve_runtime_capability(instrument="XAUUSD", timeframe="D1")
+
+
+def test_d163f_exact_multi_timeframe_capabilities_come_from_pass_evidence() -> None:
+    expected = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
+    for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD"):
+        assert tuple(
+            resolve_runtime_capability(instrument=instrument, timeframe=timeframe).timeframe
+            for timeframe in expected
+        ) == expected
+    for timeframe in expected[:-1]:
+        capability = resolve_runtime_capability(
+            instrument="XAUUSD", timeframe=timeframe
+        )
+        assert capability.timeframe == timeframe
+    with pytest.raises(CapabilityUnavailable):
+        resolve_runtime_capability(instrument="XAUUSD", timeframe="D1")
+
+
+def test_d163f_intraday_analysis_accepts_exact_selected_timeframe() -> None:
+    capability = resolve_runtime_capability(instrument="EURUSD", timeframe="H1")
+    result = analyze_cross_asset(
+        instrument="EURUSD",
+        capability=capability,
+        style="DAY_TRADE",
+        requested_strategy="TREND_FOLLOWING",
+        observations=_candles(timeframe="H1"),
+        generated_at=NOW,
+    )
+    assert result.timeframe == "H1"
+    assert result.capability_provenance.timeframe == "H1"
+    assert result.capability_provenance.verified_in == "D163F"
+
+
+@pytest.mark.parametrize(
+    "timeframe,stale_by",
+    [
+        ("M1", timedelta(minutes=31)),
+        ("M5", timedelta(hours=1, minutes=1)),
+        ("M15", timedelta(hours=4, minutes=1)),
+        ("M30", timedelta(hours=6, minutes=1)),
+        ("H1", timedelta(hours=12, minutes=1)),
+        ("H4", timedelta(hours=24, minutes=1)),
+    ],
+)
+def test_d163f_intraday_staleness_fails_closed_per_timeframe(
+    timeframe: str, stale_by: timedelta
+) -> None:
+    capability = resolve_runtime_capability(instrument="EURUSD", timeframe=timeframe)
+    rows = _candles(timeframe=timeframe)
+    interval = rows[-1].open_time - rows[-2].open_time
+    generated_at = rows[-1].open_time + interval + stale_by
+    with pytest.raises(StaleCrossAssetData):
+        analyze_cross_asset(
+            instrument="EURUSD",
+            capability=capability,
+            style="SCALPING" if timeframe in ("M1", "M5", "M15") else "SWING",
+            requested_strategy="TREND_FOLLOWING",
+            observations=rows,
+            generated_at=generated_at,
+        )
 
 
 def test_forex_and_gold_m15_use_real_ohlc_path_with_ordered_buy_levels() -> None:

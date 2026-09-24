@@ -43,9 +43,13 @@ class LiveCrossAssetMarketDataGateway:
     def fetch(
         self, capability: RuntimeCapability, *, instrument: str, limit: int
     ) -> Sequence[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint]:
-        if capability.provider == "TWELVE_DATA" and capability.timeframe == "M15":
+        if capability.provider == "TWELVE_DATA" and capability.timeframe is not None:
             with TwelveDataCrossAssetProvider() as provider:
-                return provider.fetch_candles(instrument=instrument, timeframe="M15", limit=limit)
+                if capability.timeframe == "D1":
+                    return provider.fetch_daily(instrument=instrument, limit=limit)
+                return provider.fetch_candles(
+                    instrument=instrument, timeframe=capability.timeframe, limit=limit
+                )
         if capability.provider == "FMP" and capability.timeframe == "D1":
             with FmpIndexProvider() as provider:
                 return provider.fetch_index_daily(instrument=instrument, limit=limit)
@@ -76,19 +80,15 @@ def resolve_runtime_capability(*, instrument: str, timeframe: str | None) -> Run
         if (
             evidence.provider == "TWELVE_DATA"
             and evidence.data_kind is DataKind.INTRADAY_CANDLES
-            and evidence.timeframe == timeframe == "M15"
+            and evidence.timeframe == timeframe
         ):
             return RuntimeCapability(
                 data_shape=DataShape.OHLC,
-                timeframe="M15",
+                timeframe=evidence.timeframe,
                 provider=evidence.provider,
                 evidence=evidence,
             )
-        if (
-            evidence.provider == "FMP"
-            and evidence.data_kind is DataKind.D1_CANDLES
-            and evidence.timeframe == timeframe == "D1"
-        ):
+        if evidence.data_kind is DataKind.D1_CANDLES and evidence.timeframe == timeframe == "D1":
             return RuntimeCapability(
                 data_shape=DataShape.OHLC,
                 timeframe="D1",

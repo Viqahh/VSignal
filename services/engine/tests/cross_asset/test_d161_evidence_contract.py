@@ -375,7 +375,9 @@ def test_d161_22_catalog_asserts_evidence_belongs_to_its_entry():
         assert all(record.provider == "ALPHA_VANTAGE" for record in records)
 
     xau = by_instrument["XAUUSD"].verified_capabilities
-    assert {record.verified_in for record in xau} == {"D162", "D163A", "D163A1"}
+    assert {record.verified_in for record in xau} == {
+        "D162", "D163A", "D163A1", "D163F"
+    }
     spot = [record for record in xau if record.data_kind is DataKind.SPOT_QUOTE]
     candles = [
         record for record in xau if record.data_kind is DataKind.INTRADAY_CANDLES
@@ -383,10 +385,16 @@ def test_d161_22_catalog_asserts_evidence_belongs_to_its_entry():
     assert {record.verified_in for record in spot} == {"D162", "D163A"}
     assert all(record.timeframe is None for record in spot)
     assert all(record.provider == "ALPHA_VANTAGE" for record in spot)
-    assert len(candles) == 1
-    assert candles[0].timeframe == "M15"
-    assert candles[0].verified_in == "D163A1"
-    assert candles[0].provider == "TWELVE_DATA"
+    assert {record.timeframe for record in candles} == {
+        "M1", "M5", "M15", "M30", "H1", "H4"
+    }
+    assert all(record.provider == "TWELVE_DATA" for record in candles)
+    assert next(record for record in candles if record.timeframe == "M15").verified_in == "D163A1"
+    assert all(
+        record.verified_in == "D163F"
+        for record in candles
+        if record.timeframe != "M15"
+    )
 
 
 def test_d161_23_every_stored_record_satisfies_the_contract():

@@ -407,6 +407,47 @@ describe("Analysis page", () => {
   });
 
   describe("cross-asset quick mode", () => {
+    it("enables a verified multi-timeframe selector and derives Quick style", async () => {
+      fetchCatalogMock.mockResolvedValueOnce({
+        ...CROSS_ASSET_CATALOG_FIXTURE,
+        instruments: CROSS_ASSET_CATALOG_FIXTURE.instruments.map((entry) =>
+          entry.instrument === "EURUSD"
+            ? {
+                ...entry,
+                verified_capabilities: [
+                  ...entry.verified_capabilities,
+                  {
+                    provider: "TWELVE_DATA" as const,
+                    instrument: "EURUSD" as const,
+                    data_kind: "INTRADAY_CANDLES" as const,
+                    timeframe: "H1",
+                    scope: "CONTROLLED_PREFLIGHT" as const,
+                    verified_in: "D163F",
+                  },
+                ],
+              }
+            : entry,
+        ),
+      });
+      fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
+        data: buildCrossAssetAnalysisFixture({ timeframe: "H1", style: "DAY_TRADE" }),
+        captureToken: null,
+      });
+      render(<Home />);
+      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+      const timeframe = screen.getByLabelText("Timeframe");
+      expect(timeframe).toBeEnabled();
+      await userEvent.selectOptions(timeframe, "H1");
+      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+
+      await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
+      expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
+        timeframe: "H1",
+        style: "DAY_TRADE",
+        strategy: "AUTO",
+      });
+    });
+
     it("shows the same five grouped market categories", async () => {
       render(<Home />);
       const select = screen.getByLabelText("Pasar");

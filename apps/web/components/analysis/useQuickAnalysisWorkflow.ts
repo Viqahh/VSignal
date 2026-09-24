@@ -10,6 +10,7 @@ import {
 import type { CrossAssetAnalysis } from "../../lib/contracts/crossAssetAnalysis";
 import {
   DEFAULT_MARKET_VALUE,
+  automaticStyle,
   compatibleTimeframes,
   findMarketOption,
   isCryptoSelection,
@@ -120,12 +121,8 @@ export function useQuickAnalysisWorkflow() {
         {
           instrument: selectedOption.selection.instrument,
           timeframe:
-            timeframe === "DAILY_REFERENCE"
-              ? null
-              : timeframe === "D1"
-                ? "D1"
-                : "M15",
-          style: timeframe === "M15" ? "DAY_TRADE" : "SWING",
+            timeframe === "DAILY_REFERENCE" ? null : timeframe,
+          style: automaticStyle(timeframe),
           strategy: "AUTO",
         },
         controller.signal,
