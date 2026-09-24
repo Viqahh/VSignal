@@ -7,6 +7,7 @@ function capability(
   dataKind: "INTRADAY_CANDLES" | "D1_CANDLES" | "DAILY_REFERENCE",
   timeframe: string | null,
   provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP",
+  verifiedIn = "D163A1",
 ) {
   return {
     provider,
@@ -14,7 +15,7 @@ function capability(
     data_kind: dataKind,
     timeframe,
     scope: "CONTROLLED_PREFLIGHT" as const,
-    verified_in: "D163A1",
+    verified_in: verifiedIn,
   };
 }
 
@@ -61,7 +62,9 @@ export const CROSS_ASSET_CATALOG_FIXTURE: CrossAssetCatalog = {
     entry("XAUUSD", "Gold (XAU/USD)", "METAL", "TWELVE_DATA", [
       capability("XAUUSD", "INTRADAY_CANDLES", "M15", "TWELVE_DATA"),
     ]),
-    entry("XAGUSD", "Silver (XAG/USD)", "METAL", "TWELVE_DATA", []),
+    entry("XAGUSD", "Silver (XAG/USD)", "METAL", "TWELVE_DATA", [
+      capability("XAGUSD", "DAILY_REFERENCE", null, "ALPHA_VANTAGE", "D163D"),
+    ]),
     ...[
       ["WTIUSD", "WTI Crude Oil"],
       ["BRENTUSD", "Brent Crude Oil"],

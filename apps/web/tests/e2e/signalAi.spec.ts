@@ -357,7 +357,7 @@ const CROSS_ASSET_CATALOG = {
     crossAssetEntry("USDJPY", "USD/JPY", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("TWELVE_DATA", "USDJPY", "INTRADAY_CANDLES", "M15", "D163A1")]),
     crossAssetEntry("AUDUSD", "AUD/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("TWELVE_DATA", "AUDUSD", "INTRADAY_CANDLES", "M15", "D163A1")]),
     crossAssetEntry("XAUUSD", "Gold (XAU/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("TWELVE_DATA", "XAUUSD", "INTRADAY_CANDLES", "M15", "D163A1")]),
-    crossAssetEntry("XAGUSD", "Silver (XAG/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    crossAssetEntry("XAGUSD", "Silver (XAG/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA", [capability("ALPHA_VANTAGE", "XAGUSD", "DAILY_REFERENCE", null, "D163D")]),
     crossAssetEntry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null, [capability("ALPHA_VANTAGE", "WTIUSD", "DAILY_REFERENCE", null, "D162")]),
     crossAssetEntry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null, [capability("ALPHA_VANTAGE", "BRENTUSD", "DAILY_REFERENCE", null, "D162")]),
     crossAssetEntry("SPX", "S&P 500", "INDEX", "PROVIDER_CONFIGURED", "FMP", [capability("FMP", "SPX", "D1_CANDLES", "D1", "D163A")]),

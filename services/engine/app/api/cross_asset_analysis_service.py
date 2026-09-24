@@ -54,7 +54,18 @@ class LiveCrossAssetMarketDataGateway:
             and capability.data_shape is DataShape.DAILY_REFERENCE
         ):
             with AlphaVantageCrossAssetProvider() as provider:
-                points = provider.fetch_crude_daily(instrument=instrument, limit=limit)
+                if instrument == "XAGUSD":
+                    points = provider.fetch_metal_daily(
+                        instrument=instrument, limit=limit
+                    )
+                elif instrument in ("WTIUSD", "BRENTUSD"):
+                    points = provider.fetch_crude_daily(
+                        instrument=instrument, limit=limit
+                    )
+                else:
+                    raise CapabilityUnavailable(
+                        f"no accepted daily-reference adapter exists for '{instrument}'"
+                    )
             return tuple(sorted(points, key=lambda point: point.observed_on))
         raise CapabilityUnavailable(f"no accepted runtime adapter exists for '{instrument}'")
 

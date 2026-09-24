@@ -387,7 +387,7 @@ def test_d160_19_catalog_serializes_evidence_truthfully():
     # nothing was verified for anything else
     for name, entry in by_instrument.items():
         if name not in (
-            "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD",
+            "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
             "WTIUSD", "BRENTUSD", "SPX", "DJI",
         ):
             assert entry.verified_capabilities == ()
@@ -399,6 +399,6 @@ def test_d160_20_evidence_is_never_derived_from_the_probe_plan():
     verified = {k for k, v in VERIFIED_CAPABILITIES.items() if v}
     assert verified < planned            # strictly fewer, never equal
     assert verified == {
-        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD",
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
         "WTIUSD", "BRENTUSD", "SPX", "DJI",
     }

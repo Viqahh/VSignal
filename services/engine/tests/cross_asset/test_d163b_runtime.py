@@ -31,7 +31,12 @@ NOW = datetime(2026, 9, 23, 12, tzinfo=UTC)
 def _candles(
     instrument: str = "EURUSD", *, slope: Decimal = Decimal("0.001")
 ) -> tuple[CrossAssetCandle, ...]:
-    asset_class = "METAL" if instrument == "XAUUSD" else "FOREX"
+    if instrument in ("XAUUSD", "XAGUSD"):
+        asset_class = "METAL"
+    elif instrument in ("WTIUSD", "BRENTUSD"):
+        asset_class = "ENERGY"
+    else:
+        asset_class = "FOREX"
     start = NOW - timedelta(minutes=15 * (MINIMUM_OBSERVATIONS + 1))
     rows = []
     for index in range(MINIMUM_OBSERVATIONS):
@@ -109,6 +114,13 @@ def test_exact_runtime_capabilities_come_from_accepted_evidence() -> None:
         assert capability.data_shape is DataShape.DAILY_REFERENCE
         assert capability.provider == "ALPHA_VANTAGE"
 
+    silver = resolve_runtime_capability(instrument="XAGUSD", timeframe=None)
+    assert silver.data_shape is DataShape.DAILY_REFERENCE
+    assert silver.provider == "ALPHA_VANTAGE"
+    assert silver.timeframe is None
+    assert silver.evidence.verified_in == "D163D"
+    assert silver.evidence.data_kind.value == "DAILY_REFERENCE"
+
 
 @pytest.mark.parametrize(
     "instrument,timeframe", [("XAGUSD", "M15"), ("NDX", "D1"), ("DAX40", "D1")]
@@ -156,8 +168,8 @@ def test_index_d1_uses_date_keyed_ohlc_with_ordered_sell_levels(
     assert result.latest_observation == NOW.date().isoformat()
 
 
-@pytest.mark.parametrize("instrument", ["WTIUSD", "BRENTUSD"])
-def test_oil_reference_path_never_uses_ohlc_only_indicators(instrument: str) -> None:
+@pytest.mark.parametrize("instrument", ["XAGUSD", "WTIUSD", "BRENTUSD"])
+def test_reference_path_never_uses_ohlc_only_indicators(instrument: str) -> None:
     result = analyze_cross_asset(
         instrument=instrument,
         capability=resolve_runtime_capability(instrument=instrument, timeframe=None),
@@ -173,24 +185,42 @@ def test_oil_reference_path_never_uses_ohlc_only_indicators(instrument: str) -> 
     assert "no candle indicators" in result.explanation.points[0]
 
 
-def test_reference_path_rejects_candles_and_breakout_strategy() -> None:
-    capability = resolve_runtime_capability(instrument="WTIUSD", timeframe=None)
+def test_silver_stale_reference_data_still_fails_closed() -> None:
+    stale = tuple(
+        point.model_copy(update={"observed_on": point.observed_on - timedelta(days=8)})
+        for point in _reference("XAGUSD")
+    )
+    with pytest.raises(StaleCrossAssetData) as exc_info:
+        analyze_cross_asset(
+            instrument="XAGUSD",
+            capability=resolve_runtime_capability(instrument="XAGUSD", timeframe=None),
+            style="SWING",
+            requested_strategy="AUTO",
+            observations=stale,
+            generated_at=NOW,
+        )
+    assert exc_info.value.code == "CROSS_ASSET_STALE_DATA"
+
+
+@pytest.mark.parametrize("instrument", ["XAGUSD", "WTIUSD"])
+def test_reference_path_rejects_candles_and_breakout_strategy(instrument: str) -> None:
+    capability = resolve_runtime_capability(instrument=instrument, timeframe=None)
     with pytest.raises(IncompatibleAnalysisInput):
         analyze_cross_asset(
-            instrument="WTIUSD",
+            instrument=instrument,
             capability=capability,
             style="SWING",
             requested_strategy="BREAKOUT",
-            observations=_reference(),
+            observations=_reference(instrument),
             generated_at=NOW,
         )
     with pytest.raises(InvalidCrossAssetHistory):
         analyze_cross_asset(
-            instrument="WTIUSD",
+            instrument=instrument,
             capability=capability,
             style="SWING",
             requested_strategy="TREND_FOLLOWING",
-            observations=_candles(),
+            observations=_candles(instrument=instrument),
             generated_at=NOW,
         )
 

@@ -3,7 +3,10 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SignalAiPage from "../../app/signal-ai/page";
 import * as apiClient from "../../lib/api/client";
-import { buildCrossAssetAnalysisFixture } from "../fixtures/crossAssetAnalysis";
+import {
+  buildCrossAssetAnalysisFixture,
+  buildSilverReferenceAnalysisFixture,
+} from "../fixtures/crossAssetAnalysis";
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
@@ -22,7 +25,7 @@ const cryptoAnalysisMock = vi.mocked(apiClient.fetchAnalysisV3);
 const saveHistoryEntryMock = vi.mocked(apiClient.saveHistoryEntry);
 
 const catalog = {
-  count: 2,
+  count: 3,
   supported_timeframes: ["M1", "M5", "M15", "M30", "H1", "H4", "D1"],
   instruments: [
     {
@@ -58,6 +61,29 @@ const catalog = {
       volume_semantics: "NO_EXCHANGE_VOLUME" as const,
       data_status: "PROVIDER_CONFIGURED" as const,
       provider: "TWELVE_DATA",
+      provider_note: null,
+      verified_capabilities: [
+        {
+          provider: "ALPHA_VANTAGE" as const,
+          instrument: "XAGUSD",
+          data_kind: "DAILY_REFERENCE" as const,
+          timeframe: null,
+          scope: "CONTROLLED_PREFLIGHT" as const,
+          verified_in: "D163D",
+        },
+      ],
+      market_available: true,
+    },
+    {
+      instrument: "NDX",
+      display_name: "Nasdaq 100",
+      asset_class: "INDEX" as const,
+      quote_currency: null,
+      denominated_in: "USD",
+      supported_timeframes: ["M1", "M5", "M15", "M30", "H1", "H4", "D1"],
+      volume_semantics: "UNKNOWN" as const,
+      data_status: "PROVIDER_NOT_AVAILABLE" as const,
+      provider: null,
       provider_note: null,
       verified_capabilities: [],
       market_available: true,
@@ -98,7 +124,7 @@ describe("D163B cross-asset Signal AI flow", () => {
   it("keeps an unsupported official market visible and disables Analyze", async () => {
     render(<SignalAiPage />);
     const market = await screen.findByLabelText("Pasar");
-    await userEvent.selectOptions(market, "CROSS_ASSET:XAGUSD");
+    await userEvent.selectOptions(market, "CROSS_ASSET:NDX");
     expect(screen.getByTestId("cross-asset-notice")).toHaveTextContent(
       "Belum ada kapabilitas terverifikasi",
     );
@@ -106,8 +132,32 @@ describe("D163B cross-asset Signal AI flow", () => {
     expect(crossAnalysisMock).not.toHaveBeenCalled();
   });
 
+  it("uses only reference-safe controls for Silver", async () => {
+    crossAnalysisMock.mockResolvedValueOnce({
+      data: buildSilverReferenceAnalysisFixture(),
+      captureToken: null,
+    });
+    render(<SignalAiPage />);
+    const market = await screen.findByLabelText("Pasar");
+    await userEvent.selectOptions(market, "CROSS_ASSET:XAGUSD");
+
+    expect(screen.getByLabelText("Timeframe")).toHaveValue("DAILY_REFERENCE");
+    expect(screen.getByLabelText("Trading Style")).toHaveValue("SWING");
+    expect(screen.queryByRole("option", { name: "Breakout" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "News" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await waitFor(() => expect(crossAnalysisMock).toHaveBeenCalledTimes(1));
+    expect(crossAnalysisMock.mock.calls[0][0]).toMatchObject({
+      instrument: "XAGUSD",
+      timeframe: null,
+      style: "SWING",
+      strategy: "AUTO",
+    });
+  });
+
   it("saves the exact signed cross-asset artifact to Signal History", async () => {
-    const analysis = buildCrossAssetAnalysisFixture();
+    const analysis = buildSilverReferenceAnalysisFixture();
     crossAnalysisMock.mockResolvedValueOnce({
       data: analysis,
       captureToken: "test-cross-asset-capture",
@@ -115,7 +165,7 @@ describe("D163B cross-asset Signal AI flow", () => {
     saveHistoryEntryMock.mockResolvedValueOnce({} as never);
     render(<SignalAiPage />);
     const market = await screen.findByLabelText("Pasar");
-    await userEvent.selectOptions(market, "CROSS_ASSET:EURUSD");
+    await userEvent.selectOptions(market, "CROSS_ASSET:XAGUSD");
     await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
     await userEvent.click(
       await screen.findByRole("button", { name: "Simpan ke Riwayat" }),

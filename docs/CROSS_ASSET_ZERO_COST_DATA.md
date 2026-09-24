@@ -421,3 +421,17 @@ live-verified at M15. XAGUSD retains its existing mapping but has no verified
 OHLC capability. Together with D163A, the exact OHLC-ready set is now
 **EURUSD, GBPUSD, USDJPY, AUDUSD and XAUUSD at M15**, plus **SPX and DJI at
 D1**. No signal, strategy/risk calibration or D163B work was started.
+
+## 13. D163D Silver daily-reference confirmation
+
+After offline validation and credential-presence checking through
+`CrossAssetSettings`, exactly **one** Alpha Vantage request was made for
+`GOLD_SILVER_HISTORY`, provider symbol `XAG`, interval `daily`. It PASSed with
+**120** valid finite positive dated points, latest **2026-09-23**, and was
+converted through `evidence_from_result(..., verified_in="D163D")` as
+`XAGUSD / ALPHA_VANTAGE / DAILY_REFERENCE / timeframe=None`.
+
+This is a real daily reference series only. It creates no OHLC, timestamp,
+volume, M15, ATR, wick, candlestick or breakout claim, and it does not replace
+the separate Twelve Data production mapping. No other provider was contacted,
+no retry occurred, no price or secret was recorded, and spend remained **$0**.

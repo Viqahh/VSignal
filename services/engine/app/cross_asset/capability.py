@@ -391,7 +391,8 @@ def _accepted_evidence(
 #: D160 re-recorded this same D159 observation as evidence records; it made
 #: no new provider request. D162 preserved those records and added only the
 #: three PASS observations from its single controlled run. D163A preserved
-#: all earlier evidence and added its five PASS observations. See
+#: all earlier evidence and added its five PASS observations. D163D added the
+#: XAGUSD daily reference PASS only. See
 #: docs/CROSS_ASSET_ZERO_COST_DATA.md.
 VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingProxyType(
     {
@@ -453,6 +454,15 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 data_kind=DataKind.INTRADAY_CANDLES,
                 timeframe="M15",
                 verified_in="D163A1",
+            ),
+        ),
+        "XAGUSD": (
+            _accepted_evidence(
+                provider="ALPHA_VANTAGE",
+                instrument="XAGUSD",
+                data_kind=DataKind.DAILY_REFERENCE,
+                timeframe=None,
+                verified_in="D163D",
             ),
         ),
         "WTIUSD": (

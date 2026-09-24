@@ -9,7 +9,9 @@ from fastapi.testclient import TestClient
 from app.api.ai_dependencies import get_explanation_provider_factory
 from app.api.cross_asset_analysis import get_clock, get_gateway
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
+from app.cross_asset.quotes import ReferenceSeriesPoint
 from app.explanations.models import ProviderResponse
+from app.history.models import HistoryArtifactType, validate_artifact
 from app.main import app
 
 NOW = datetime(2026, 9, 23, 12, tzinfo=UTC)
@@ -74,6 +76,43 @@ def test_supported_analysis_uses_dedicated_cross_asset_boundary() -> None:
     assert body["data_shape"] == "OHLC"
     assert body["direction"] == "BUY"
     assert body["confidence"] is None
+    assert gateway.calls == 1
+
+
+def test_silver_daily_reference_runs_and_remains_an_exact_history_artifact() -> None:
+    class SilverGateway(Gateway):
+        def fetch(self, *_args, **_kwargs):
+            self.calls += 1
+            start = NOW.date() - timedelta(days=59)
+            return tuple(
+                ReferenceSeriesPoint(
+                    provider="ALPHA_VANTAGE",
+                    instrument="XAGUSD",
+                    observed_on=start + timedelta(days=index),
+                    value=Decimal("25") + Decimal("0.1") * index,
+                )
+                for index in range(60)
+            )
+
+    gateway = SilverGateway()
+    response = _client(gateway).post(
+        "/api/v1/cross-assets/analysis",
+        json={
+            "instrument": "XAGUSD",
+            "timeframe": None,
+            "style": "SWING",
+            "strategy": "AUTO",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["instrument"] == "XAGUSD"
+    assert body["data_shape"] == "DAILY_REFERENCE"
+    assert body["timeframe"] is None
+    assert body["provider"] == "ALPHA_VANTAGE"
+    assert body["capability_provenance"]["verified_in"] == "D163D"
+    replay = validate_artifact(HistoryArtifactType.CROSS_ASSET_ANALYSIS, body)
+    assert replay.model_dump(mode="json") == body
     assert gateway.calls == 1
 
 
@@ -169,7 +208,7 @@ def test_arbitrary_provider_ticker_is_not_accepted() -> None:
     assert gateway.calls == 0
 
 
-@pytest.mark.parametrize("instrument", ["XAGUSD", "NDX", "DAX40"])
+@pytest.mark.parametrize("instrument", ["NDX", "DAX40"])
 def test_unsupported_market_returns_stable_typed_error_without_provider_call(
     instrument: str,
 ) -> None:

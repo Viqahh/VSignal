@@ -2,7 +2,9 @@ import { test, expect } from "@playwright/test";
 import { buildAnalysisFixture } from "../fixtures/analysis";
 import { buildExplanationAvailableFixture, buildExplanationDegradedFixture } from "../fixtures/explanation";
 import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
-import { buildCrossAssetAnalysisFixture } from "../fixtures/crossAssetAnalysis";
+import {
+  buildSilverReferenceAnalysisFixture,
+} from "../fixtures/crossAssetAnalysis";
 
 test.describe("Analysis workbench", () => {
   test("desktop Analysis success shows Market Overview, Technical Bias, Risk, and disclosure", async ({
@@ -69,16 +71,16 @@ test.describe("Analysis workbench", () => {
     let requestBody: Record<string, unknown> | null = null;
     await page.route("**/api/cross-assets/analysis", async (route) => {
       requestBody = route.request().postDataJSON();
-      await route.fulfill({ json: buildCrossAssetAnalysisFixture() });
+      await route.fulfill({ json: buildSilverReferenceAnalysisFixture() });
     });
     await page.goto("/");
-    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:EURUSD");
+    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:XAGUSD");
     await page.getByRole("button", { name: "Analisis Sekarang" }).click();
     await expect(page.getByTestId("cross-asset-analysis-result")).toBeVisible();
     expect(requestBody).toEqual({
-      instrument: "EURUSD",
-      timeframe: "M15",
-      style: "DAY_TRADE",
+      instrument: "XAGUSD",
+      timeframe: null,
+      style: "SWING",
       strategy: "AUTO",
     });
     await expect(page.getByText("Strategy diminta")).toHaveCount(0);
@@ -89,7 +91,7 @@ test.describe("Analysis workbench", () => {
       await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
     });
     await page.goto("/");
-    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:XAGUSD");
+    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:NDX");
     await expect(page.getByText(/Data analisis terverifikasi belum tersedia/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Analisis Sekarang" })).toBeDisabled();
   });

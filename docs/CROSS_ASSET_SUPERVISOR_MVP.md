@@ -349,7 +349,7 @@ thresholds. Runtime capability is derived from `VERIFIED_CAPABILITIES`:
 |---|---|---|
 | M15 OHLC | `EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD` | Closed-candle technical analysis |
 | D1 OHLC | `SPX`, `DJI` | Closed daily-candle technical analysis |
-| Daily reference | `WTIUSD`, `BRENTUSD` | Value/return-series analysis; never synthesized OHLC |
+| Daily reference | `XAGUSD`, `WTIUSD`, `BRENTUSD` | Value/return-series analysis; never synthesized OHLC |
 
 OHLC supports `AUTO`, `TREND_FOLLOWING`, `MEAN_REVERSION`, `BREAKOUT`
 and `SYSTEMATIC_QUANT`; reference series excludes `BREAKOUT`, and all
@@ -359,9 +359,10 @@ not probability, accuracy or win rate. Actionable OHLC levels use explicit
 Forex/Metal/Index policies; oil levels use observed reference-series return
 volatility and never ATR or invented highs/lows.
 
-`XAGUSD`, `NDX` and `DAX40` remain canonical and visible but have no verified
-runtime capability, so analysis fails closed without a signal or synthetic
-price. The UI enforces the compatibility matrix, validates the BFF contract,
+`NDX` and `DAX40` remain canonical and visible but have no verified runtime
+capability, so analysis fails closed without a signal or synthetic price.
+`XAGUSD` is runtime-ready only as an Alpha Vantage daily reference series; it
+does not have Silver OHLC or M15 semantics. The UI enforces the compatibility matrix, validates the BFF contract,
 shows data recency/semantics, and stores the exact signed runtime artifact in
 Signal History. This is current signal history, not historical evaluation.
 No provider acceptance probe, backtest, replay, accuracy result, ETF/future
@@ -383,4 +384,14 @@ while **Signal AI** is advanced configurable decision support. Both read the
 same server-owned market catalog, route cross-assets only through the dedicated
 boundary, and save the same signed cross-asset history artifact. Runtime-ready
 markets remain EURUSD/GBPUSD/USDJPY/AUDUSD/XAUUSD at M15, SPX/DJI at D1, and
-WTIUSD/BRENTUSD as daily reference series; XAGUSD/NDX/DAX40 remain unavailable.
+XAGUSD/WTIUSD/BRENTUSD as daily reference series; NDX/DAX40 remain unavailable.
+
+### D163D Silver runtime unlock
+
+One zero-cost Alpha Vantage `GOLD_SILVER_HISTORY` daily request for `XAG`
+PASSed and produced 120 valid dated reference points through 2026-09-23. Exact
+`D163D` evidence unlocks `XAGUSD` through the existing reference-series path on
+both product pages and the existing signed history artifact. Reference-safe
+controls continue to exclude BREAKOUT and NEWS and allow only SWING/POSITION.
+No Silver OHLC, ATR, candle/wick or intraday claim is introduced; no A10,
+replay, provider mapping, paid-plan, or performance semantics changed.

@@ -672,7 +672,7 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
     assert set(VERIFIED_CAPABILITIES) == set(CANONICAL_INSTRUMENTS)
     verified = {k: v for k, v in VERIFIED_CAPABILITIES.items() if v}
     assert set(verified) == {
-        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD",
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
         "WTIUSD", "BRENTUSD", "SPX", "DJI",
     }
 
@@ -683,8 +683,9 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
     for instrument in ("NDX", "DAX40"):
         assert verified_capabilities_for(instrument) == ()
 
-    # D163A1 added M15 candles only for the five live PASS results. Oil
-    # remains daily reference data and the accepted indices remain D1 only.
+    # D163A1 added M15 candles only for its five live PASS results; D163D
+    # added XAG daily reference only. Oil remains daily reference data and
+    # the accepted indices remain D1 only.
     for records in VERIFIED_CAPABILITIES.values():
         for record in records:
             assert record.data_kind in (

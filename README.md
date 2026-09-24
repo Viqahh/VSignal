@@ -62,6 +62,8 @@ untouched, and **A10 remains `ACTIVE / NOT COMPLETE`**. **D157** closed the D156
 
 **D163B + D163C Cross-Asset Supervisor Runtime = `IMPLEMENTED / EXTERNAL_REVIEW_PENDING`.** The dedicated `POST /api/v1/cross-assets/analysis` runtime supports M15 OHLC for EURUSD/GBPUSD/USDJPY/AUDUSD/XAUUSD, D1 OHLC for SPX/DJI, and daily reference-series analysis for WTIUSD/BRENTUSD. D163C adds shape-aware stale-data rejection before signal generation, grounded Gemini explanation with deterministic fallback, and canonical BFF identity sealing. `Analisis` is the quick automatic surface (market + timeframe; AUTO/default style); `Signal AI` remains advanced configurable decision support. Both use the server-owned universe and signed Signal History artifact. XAGUSD/NDX/DAX40 remain visible and unavailable. No historical-performance claim or A10/replay change is included.
 
+**D163D Silver Zero-Cost Runtime Unlock = `IMPLEMENTED / PUSH_PENDING`.** Exactly one Alpha Vantage `GOLD_SILVER_HISTORY` request for `XAG`/daily PASSed with 120 valid points through 2026-09-23. `XAGUSD / ALPHA_VANTAGE / DAILY_REFERENCE / timeframe=None` is recorded as `D163D` evidence and now uses the existing reference-series analysis path on Analisis, Signal AI, and Signal History. This is daily reference analysis only: no Silver OHLC, M15, ATR, candlestick, wick, or breakout claim. Spend remains $0; NDX/DAX40 remain unavailable; A10/replay is untouched.
+
 - `docs/CROSS_ASSET_ZERO_COST_DATA.md`
 - `docs/CROSS_ASSET_SUPERVISOR_MVP.md`
 - `docs/A10_HISTORICAL_SIGNAL_EVALUATION_V2_DESIGN.md`

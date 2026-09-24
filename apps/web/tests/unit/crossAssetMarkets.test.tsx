@@ -77,7 +77,8 @@ const CATALOG: CrossAssetCatalog = {
     entry("USDJPY", "USD/JPY", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
     entry("AUDUSD", "AUD/USD", "FOREX", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
     entry("XAUUSD", "Gold (XAU/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
-    entry("XAGUSD", "Silver (XAG/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA"),
+    entry("XAGUSD", "Silver (XAG/USD)", "METAL", "PROVIDER_CONFIGURED", "TWELVE_DATA",
+      [evidence("XAGUSD", "DAILY_REFERENCE", null)]),
     entry("WTIUSD", "WTI Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null,
       [evidence("WTIUSD", "DAILY_REFERENCE", null)]),
     entry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null,
@@ -272,6 +273,16 @@ describe("D156 supervisor market universe", () => {
 });
 
 describe("D160 capability wording", () => {
+  it("exposes Silver as verified daily reference without an M15 claim", async () => {
+    await renderLoaded();
+    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:XAGUSD");
+    expect(screen.getByTestId("cross-asset-capability")).toHaveTextContent(
+      "Harga referensi harian terverifikasi",
+    );
+    expect(screen.getByLabelText("Timeframe")).toHaveValue("DAILY_REFERENCE");
+    expect(screen.getByTestId("cross-asset-capability")).not.toHaveTextContent("M15");
+  });
+
   it("distinguishes a mapped provider whose runtime is inactive", async () => {
     fetchCatalogMock.mockResolvedValueOnce({
       ...CATALOG,

@@ -445,6 +445,7 @@ describe("Analysis page", () => {
     it.each([
       ["CROSS_ASSET:SPX", "D1", "D1"],
       ["CROSS_ASSET:WTIUSD", "DAILY_REFERENCE", null],
+      ["CROSS_ASSET:XAGUSD", "DAILY_REFERENCE", null],
     ] as const)("derives SWING + AUTO for %s", async (market, selected, sent) => {
       fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
         data: buildCrossAssetAnalysisFixture(),
@@ -462,7 +463,7 @@ describe("Analysis page", () => {
       });
     });
 
-    it.each(["XAGUSD", "NDX", "DAX40"])(
+    it.each(["NDX", "DAX40"])(
       "keeps unsupported %s visible and disables Analyze",
       async (instrument) => {
         render(<Home />);
