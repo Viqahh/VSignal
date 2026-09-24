@@ -54,6 +54,7 @@ def _settings(key: str | None) -> CrossAssetSettings:
         twelve_data_base_url="https://provider.invalid",
         twelve_data_api_key=SecretStr(key) if key is not None else None,
         fmp_api_key=None,
+        massive_api_key=None,
     )
 
 
@@ -139,7 +140,7 @@ def test_d156_03_provider_ticker_is_not_canonical_identity():
         "USDJPY": "USD/JPY",
         "AUDUSD": "AUD/USD",
         "XAUUSD": "XAU/USD",
-        "XAGUSD": "XAG/USD",
+        "XAGUSD": "C:XAGUSD",
     }
     # the vendor spelling differs from the identity, and is never accepted
     # as an input identity
@@ -150,7 +151,7 @@ def test_d156_03_provider_ticker_is_not_canonical_identity():
 
 
 def test_d156_03b_unverified_mappings_are_explicit_not_guessed():
-    for instrument in EXPECTED_UNIVERSE["ENERGY"] + ("NDX", "DAX40"):
+    for instrument in EXPECTED_UNIVERSE["ENERGY"] + ("DAX40",):
         mapping = PROVIDER_MAPPINGS[instrument]
         assert mapping.provider is None
         assert mapping.provider_ticker is None
@@ -166,8 +167,9 @@ def test_d156_03c_no_etf_is_used_as_an_index_proxy():
     assert tickers.isdisjoint({"SPY", "QQQ", "DIA", "EXS1", "IVV", "VOO"})
     for index in EXPECTED_UNIVERSE["INDEX"]:
         note = PROVIDER_MAPPINGS[index].note or ""
-        if index in ("NDX", "DAX40"):
+        if index == "DAX40":
             assert "ETF is explicitly NOT an acceptable substitute" in note
+    assert PROVIDER_MAPPINGS["NDX"].provider_ticker == "I:NDX"
 
 
 # -- 4. all asset classes represented ---------------------------------------
@@ -468,7 +470,7 @@ def test_d156_10h_catalog_status_tracks_credential_presence():
         for e in with_key.instruments
         if e.data_status is CrossAssetDataStatus.PROVIDER_CONFIGURED
     }
-    assert configured == set(EXPECTED_UNIVERSE["FOREX"] + EXPECTED_UNIVERSE["METAL"])
+    assert configured == set(EXPECTED_UNIVERSE["FOREX"] + ("XAUUSD",))
     # a credential can never connect an instrument with no frozen ticker
     for entry in with_key.instruments:
         if entry.instrument in EXPECTED_UNIVERSE["ENERGY"] + EXPECTED_UNIVERSE["INDEX"]:

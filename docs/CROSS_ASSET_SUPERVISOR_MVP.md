@@ -429,3 +429,20 @@ D1 only, and NDX/DAX40 remain unavailable. These gaps are explicit and make
 D163F `IMPLEMENTED / REVIEW_PENDING`, not completion of the overall
 multi-timeframe product target. D163E also remains review-pending. No crypto,
 NEWS, risk, History, A10/replay or provider-secret contract changed.
+
+### D163F.1 provider-gap expansion
+
+Official free-tier discovery identified Massive as the only credible provider
+for remaining canonical OHLC cells: XAUUSD D1, all seven XAGUSD intervals and
+all seven NDX intervals. Exactly 15 sequential requests, with zero retries,
+returned 120 genuine OHLC observations per cell and became exact `D163F.1`
+evidence. Runtime selection remains evidence-driven: XAUUSD uses Twelve Data
+for M1 through H4 and Massive for D1; XAGUSD and NDX use Massive for all seven
+timeframes. No feeds are merged. D1 remains a date-keyed `DailyOhlcBar`.
+
+WTIUSD/BRENTUSD remain Alpha Vantage daily-reference only; SPX/DJI remain FMP
+D1 only; DAX40 remains unavailable. Those missing OHLC cells have no truthful
+zero-cost candidate under the audited provider entitlements. D163F.1 and D163E
+remain `IMPLEMENTED / REVIEW_PENDING`; final product parity still awaits
+external review plus the separate Figma integration/UAT. No proxy, future,
+CFD, aggregation, synthetic candle or paid plan was used.

@@ -34,6 +34,7 @@ from .errors import (
     CrossAssetRateLimited,
 )
 from .fmp import FmpIndexProvider
+from .massive import MassiveCrossAssetProvider
 from .settings import CrossAssetSettings, cross_asset_settings
 from .twelve_data import TwelveDataCrossAssetProvider
 
@@ -59,6 +60,7 @@ def _credential_missing(probe: CandidateProbe, settings: CrossAssetSettings) -> 
         "TWELVE_DATA": lambda: not settings.has_twelve_data_credential(),
         "ALPHA_VANTAGE": lambda: not settings.has_alpha_vantage_credential(),
         "FMP": lambda: not settings.has_fmp_credential(),
+        "MASSIVE": lambda: not settings.has_massive_credential(),
     }[probe.provider]()
 
 
@@ -87,10 +89,16 @@ def run_free_preflight(
     twelve_data_factory: Callable[[], TwelveDataCrossAssetProvider] | None = None,
     alpha_vantage_factory: Callable[[], AlphaVantageCrossAssetProvider] | None = None,
     fmp_factory: Callable[[], FmpIndexProvider] | None = None,
+    massive_factory: Callable[[], MassiveCrossAssetProvider] | None = None,
 ) -> PreflightReport:
     resolved = settings or cross_asset_settings
     results: list[CapabilityResult] = []
-    spent: dict[str, int] = {"TWELVE_DATA": 0, "ALPHA_VANTAGE": 0, "FMP": 0}
+    spent: dict[str, int] = {
+        "TWELVE_DATA": 0,
+        "ALPHA_VANTAGE": 0,
+        "FMP": 0,
+        "MASSIVE": 0,
+    }
 
     # Providers are constructed lazily and only when their credential is
     # present, so an unconfigured provider opens no client and makes no
@@ -105,6 +113,8 @@ def run_free_preflight(
                 "ALPHA_VANTAGE": alpha_vantage_factory
                 or (lambda: AlphaVantageCrossAssetProvider(resolved)),
                 "FMP": fmp_factory or (lambda: FmpIndexProvider(resolved)),
+                "MASSIVE": massive_factory
+                or (lambda: MassiveCrossAssetProvider(resolved)),
             }[name]
             clients[name] = factory()
         return clients[name]
@@ -177,6 +187,26 @@ def _run_probe(probe: CandidateProbe, provider) -> CapabilityResult:
             latest_observation=bars[-1].session_date.isoformat() if bars else None,
             note="date-keyed EOD OHLC; no intraday instant is claimed",
         )
+
+    if probe.provider == "MASSIVE":
+        rows = (
+            provider.probe_candidate_daily(instrument=probe.instrument, limit=120)
+            if probe.timeframe == "D1"
+            else provider.probe_candidate(
+                instrument=probe.instrument,
+                timeframe=probe.timeframe,
+                limit=120,
+            )
+        )
+        result = _candle_result(probe, rows)
+        if len(rows) < 60:
+            return result.model_copy(
+                update={
+                    "status": CapabilityStatus.BLOCKED,
+                    "note": "fewer than 60 genuine OHLC observations",
+                }
+            )
+        return result
 
     # Alpha Vantage: three distinct shapes, kept distinct.
     if probe.data_kind is DataKind.SPOT_QUOTE:

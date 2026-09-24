@@ -21,15 +21,17 @@ from fastapi import APIRouter, HTTPException, Query
 from app.cross_asset import (
     CrossAssetError,
     CrossAssetProviderNotConfigured,
+    DataKind,
     ProviderTimeframeUnsupported,
     build_catalog,
     catalog_entry,
     provider_mapping_for,
     validate_cross_asset_timeframe,
     validate_instrument,
+    verified_capabilities_for,
 )
 from app.cross_asset.fmp import FmpIndexProvider
-from app.cross_asset.providers import CrossAssetProviderId
+from app.cross_asset.massive import MassiveCrossAssetProvider
 from app.cross_asset.twelve_data import TwelveDataCrossAssetProvider
 
 router = APIRouter(prefix="/api/v1/cross-assets", tags=["cross-assets"])
@@ -73,24 +75,40 @@ def get_cross_asset_candles(
         canonical = validate_instrument(instrument)
         canonical_timeframe = validate_cross_asset_timeframe(timeframe)
         mapping = provider_mapping_for(canonical)
-
         if mapping.provider is None:
             raise CrossAssetProviderNotConfigured(
                 f"no market-data provider is configured for '{canonical}'"
             )
-        if mapping.provider is CrossAssetProviderId.TWELVE_DATA:
+        evidence = next(
+            (
+                record
+                for record in reversed(verified_capabilities_for(canonical))
+                if record.timeframe == canonical_timeframe
+                and record.data_kind
+                in (DataKind.INTRADAY_CANDLES, DataKind.D1_CANDLES)
+            ),
+            None,
+        )
+        if evidence is None:
+            raise ProviderTimeframeUnsupported(
+                f"'{canonical}' has no verified {canonical_timeframe} OHLC capability"
+            )
+
+        if evidence.provider == "TWELVE_DATA":
             provider = TwelveDataCrossAssetProvider()
             try:
-                candles = provider.fetch_candles(
-                    instrument=canonical, timeframe=canonical_timeframe, limit=limit
+                candles = (
+                    provider.fetch_daily(instrument=canonical, limit=limit)
+                    if canonical_timeframe == "D1"
+                    else provider.fetch_candles(
+                        instrument=canonical,
+                        timeframe=canonical_timeframe,
+                        limit=limit,
+                    )
                 )
             finally:
                 provider.close()
-        elif mapping.provider is CrossAssetProviderId.FMP:
-            if canonical_timeframe != "D1":
-                raise ProviderTimeframeUnsupported(
-                    "FMP cash-index capability is verified for D1 only"
-                )
+        elif evidence.provider == "FMP":
             provider = FmpIndexProvider()
             try:
                 candles = provider.fetch_index_daily(
@@ -98,9 +116,23 @@ def get_cross_asset_candles(
                 )
             finally:
                 provider.close()
+        elif evidence.provider == "MASSIVE":
+            provider = MassiveCrossAssetProvider()
+            try:
+                candles = (
+                    provider.fetch_daily(instrument=canonical, limit=limit)
+                    if canonical_timeframe == "D1"
+                    else provider.fetch_candles(
+                        instrument=canonical,
+                        timeframe=canonical_timeframe,
+                        limit=limit,
+                    )
+                )
+            finally:
+                provider.close()
         else:
             raise CrossAssetProviderNotConfigured(
-                f"no adapter is available for provider '{mapping.provider.value}'"
+                f"no adapter is available for provider '{evidence.provider}'"
             )
     except CrossAssetError as exc:
         raise _http_exception(exc) from exc

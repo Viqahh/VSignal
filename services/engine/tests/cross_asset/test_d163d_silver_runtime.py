@@ -28,7 +28,11 @@ def _points(instrument: str) -> tuple[ReferenceSeriesPoint, ...]:
 
 
 def test_d163d_evidence_is_exact() -> None:
-    evidence = verified_capabilities_for("XAGUSD")
+    evidence = tuple(
+        item
+        for item in verified_capabilities_for("XAGUSD")
+        if item.verified_in == "D163D"
+    )
     assert len(evidence) == 1
     item = evidence[0]
     assert item.provider == "ALPHA_VANTAGE"

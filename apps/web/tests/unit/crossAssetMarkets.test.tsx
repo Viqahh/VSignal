@@ -10,6 +10,7 @@ import {
 } from "../../lib/contracts/crossAssets";
 import { CROSS_ASSET_CALIBRATION_NOTICE } from "../../lib/product/crossAssetCopy";
 import { SUPPORTED_SYMBOLS } from "../../lib/product/constants";
+import { compatibleTimeframes, crossAssetOption } from "../../lib/product/markets";
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
@@ -29,7 +30,7 @@ function evidence(
   instrument: string,
   data_kind: "INTRADAY_CANDLES" | "D1_CANDLES" | "SPOT_QUOTE" | "DAILY_REFERENCE",
   timeframe: string | null,
-  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" = "ALPHA_VANTAGE",
+  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" | "MASSIVE" = "ALPHA_VANTAGE",
 ) {
   return {
     provider,
@@ -115,6 +116,22 @@ async function renderLoaded() {
 }
 
 describe("D156 supervisor market universe", () => {
+  it("exposes every exact Massive PASS timeframe and no extra option", () => {
+    const capabilities = TIMEFRAMES.map((timeframe) =>
+      evidence(
+        "NDX",
+        timeframe === "D1" ? "D1_CANDLES" : "INTRADAY_CANDLES",
+        timeframe,
+        "MASSIVE",
+      ),
+    );
+    const option = crossAssetOption(
+      entry("NDX", "Nasdaq 100", "INDEX", "PROVIDER_CONFIGURED", "MASSIVE", capabilities),
+    );
+
+    expect(compatibleTimeframes(option)).toEqual(TIMEFRAMES);
+  });
+
   it("shows all five market groups", async () => {
     await renderLoaded();
     expect(groupLabels(marketSelect())).toEqual([

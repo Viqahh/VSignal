@@ -45,6 +45,12 @@ class CrossAssetSettings(BaseSettings):
     #: Financial Modeling Prep API key, package-local.
     fmp_api_key: SecretStr | None = None
 
+    #: Massive REST base. Public host only.
+    massive_base_url: str = "https://api.massive.com"
+    #: Massive API key, package-local. The free account is sufficient for
+    #: controlled candidate verification; absence means zero requests.
+    massive_api_key: SecretStr | None = None
+
     @staticmethod
     def _present(secret: SecretStr | None) -> bool:
         """Whitespace-only counts as missing -- a mis-set variable is not
@@ -57,6 +63,9 @@ class CrossAssetSettings(BaseSettings):
 
     def has_fmp_credential(self) -> bool:
         return self._present(self.fmp_api_key)
+
+    def has_massive_credential(self) -> bool:
+        return self._present(self.massive_api_key)
 
     def has_twelve_data_credential(self) -> bool:
         """Presence only. The value itself never leaves this module.

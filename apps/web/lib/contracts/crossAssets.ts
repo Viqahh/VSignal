@@ -61,6 +61,7 @@ export const CAPABILITY_PROVIDERS = [
   "TWELVE_DATA",
   "ALPHA_VANTAGE",
   "FMP",
+  "MASSIVE",
 ] as const;
 
 /** The seven canonical timeframes minus D1, which has its own data kind. */

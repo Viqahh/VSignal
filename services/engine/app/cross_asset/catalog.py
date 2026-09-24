@@ -77,6 +77,8 @@ def _credential_present(
         return settings.has_twelve_data_credential()
     if provider_name == "FMP":
         return settings.has_fmp_credential()
+    if provider_name == "MASSIVE":
+        return settings.has_massive_credential()
     return False
 
 

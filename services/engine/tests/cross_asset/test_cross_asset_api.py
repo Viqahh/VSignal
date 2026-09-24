@@ -84,7 +84,7 @@ def test_d156_11d_unknown_instrument_is_a_stable_400(client: TestClient):
     assert response.json()["detail"]["code"] == "UNSUPPORTED_INSTRUMENT"
 
 
-@pytest.mark.parametrize("instrument", ["NDX", "DAX40", "WTIUSD", "BRENTUSD"])
+@pytest.mark.parametrize("instrument", ["DAX40", "WTIUSD", "BRENTUSD"])
 def test_d156_11e_unresolved_instruments_fail_closed_over_http(
     client: TestClient, instrument: str
 ):
@@ -100,18 +100,16 @@ def test_d156_11f_bad_timeframe_rejected_before_any_provider_work(client: TestCl
     assert response.json()["detail"]["code"] == "UNSUPPORTED_TIMEFRAME"
 
 
-def test_d157_d1_fetch_fails_closed_over_http(client: TestClient):
-    """D1 is a canonical product timeframe but not a verified Twelve Data
-    capability, so it is a 503 capability error -- not a 400 (the input
-    was valid) and never an invented daily bar."""
-    response = client.get("/api/v1/cross-assets/EURUSD/candles?timeframe=D1")
+def test_unverified_ohlc_timeframe_fails_closed_over_http(client: TestClient):
+    """A canonical timeframe without evidence is a capability error."""
+    response = client.get("/api/v1/cross-assets/SPX/candles?timeframe=H1")
     assert response.status_code == 503
     body = response.json()["detail"]
     assert body["code"] == "CROSS_ASSET_PROVIDER_TIMEFRAME_UNSUPPORTED"
     assert "candles" not in response.json()
     # D1 is still advertised as a canonical product timeframe
-    catalog_entry = client.get("/api/v1/cross-assets/EURUSD").json()
-    assert "D1" in catalog_entry["supported_timeframes"]
+    catalog_entry = client.get("/api/v1/cross-assets/SPX").json()
+    assert "H1" in catalog_entry["supported_timeframes"]
 
 
 def test_d163b_dedicated_cross_asset_analysis_endpoint_is_a_sibling():

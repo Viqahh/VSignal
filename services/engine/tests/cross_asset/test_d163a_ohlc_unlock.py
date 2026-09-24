@@ -28,9 +28,10 @@ def test_d163a_01_only_live_verified_indices_are_promoted():
     assert PROVIDER_MAPPINGS["DJI"].provider is CrossAssetProviderId.FMP
     assert PROVIDER_MAPPINGS["DJI"].provider_ticker == "^DJI"
 
-    for instrument in ("NDX", "DAX40"):
-        assert PROVIDER_MAPPINGS[instrument].provider is None
-        assert PROVIDER_MAPPINGS[instrument].provider_ticker is None
+    assert PROVIDER_MAPPINGS["NDX"].provider is CrossAssetProviderId.MASSIVE
+    assert PROVIDER_MAPPINGS["NDX"].provider_ticker == "I:NDX"
+    assert PROVIDER_MAPPINGS["DAX40"].provider is None
+    assert PROVIDER_MAPPINGS["DAX40"].provider_ticker is None
 
 
 def test_d163a_02_new_passes_are_exact_evidence():
@@ -49,7 +50,9 @@ def test_d163a_02_new_passes_are_exact_evidence():
 
 
 def test_d163a_03_catalog_recognizes_fmp_credential_presence():
-    settings = CrossAssetSettings(fmp_api_key=SecretStr("configured"))
+    settings = CrossAssetSettings(
+        fmp_api_key=SecretStr("configured"), massive_api_key=None
+    )
     by_instrument = {
         entry.instrument: entry for entry in build_catalog(settings=settings).instruments
     }
@@ -60,12 +63,10 @@ def test_d163a_03_catalog_recognizes_fmp_credential_presence():
             by_instrument[instrument].data_status
             is CrossAssetDataStatus.PROVIDER_CONFIGURED
         )
-    for instrument in ("NDX", "DAX40"):
-        assert by_instrument[instrument].provider is None
-        assert (
-            by_instrument[instrument].data_status
-            is CrossAssetDataStatus.PROVIDER_NOT_AVAILABLE
-        )
+    assert by_instrument["NDX"].provider == "MASSIVE"
+    assert by_instrument["NDX"].data_status is CrossAssetDataStatus.PROVIDER_NOT_AVAILABLE
+    assert by_instrument["DAX40"].provider is None
+    assert by_instrument["DAX40"].data_status is CrossAssetDataStatus.PROVIDER_NOT_AVAILABLE
 
 
 class _FakeFmp:

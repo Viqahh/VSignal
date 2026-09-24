@@ -208,7 +208,7 @@ def test_arbitrary_provider_ticker_is_not_accepted() -> None:
     assert gateway.calls == 0
 
 
-@pytest.mark.parametrize("instrument", ["NDX", "DAX40"])
+@pytest.mark.parametrize("instrument", ["DAX40"])
 def test_unsupported_market_returns_stable_typed_error_without_provider_call(
     instrument: str,
 ) -> None:

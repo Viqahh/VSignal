@@ -6,7 +6,7 @@ function capability(
   instrument: string,
   dataKind: "INTRADAY_CANDLES" | "D1_CANDLES" | "DAILY_REFERENCE",
   timeframe: string | null,
-  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP",
+  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" | "MASSIVE",
   verifiedIn = "D163A1",
 ) {
   return {

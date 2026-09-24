@@ -11,6 +11,7 @@ from app.cross_asset.capability import DataKind, verified_capabilities_for
 from app.cross_asset.domain import validate_instrument
 from app.cross_asset.errors import CrossAssetError
 from app.cross_asset.fmp import FmpIndexProvider
+from app.cross_asset.massive import MassiveCrossAssetProvider
 from app.cross_asset.providers import CrossAssetCandle
 from app.cross_asset.quotes import DailyOhlcBar, ReferenceSeriesPoint
 from app.cross_asset.runtime import (
@@ -53,6 +54,15 @@ class LiveCrossAssetMarketDataGateway:
         if capability.provider == "FMP" and capability.timeframe == "D1":
             with FmpIndexProvider() as provider:
                 return provider.fetch_index_daily(instrument=instrument, limit=limit)
+        if capability.provider == "MASSIVE" and capability.timeframe is not None:
+            with MassiveCrossAssetProvider() as provider:
+                if capability.timeframe == "D1":
+                    return provider.fetch_daily(instrument=instrument, limit=limit)
+                return provider.fetch_candles(
+                    instrument=instrument,
+                    timeframe=capability.timeframe,
+                    limit=limit,
+                )
         if (
             capability.provider == "ALPHA_VANTAGE"
             and capability.data_shape is DataShape.DAILY_REFERENCE
@@ -78,8 +88,7 @@ def resolve_runtime_capability(*, instrument: str, timeframe: str | None) -> Run
     canonical = validate_instrument(instrument)
     for evidence in reversed(verified_capabilities_for(canonical)):
         if (
-            evidence.provider == "TWELVE_DATA"
-            and evidence.data_kind is DataKind.INTRADAY_CANDLES
+            evidence.data_kind is DataKind.INTRADAY_CANDLES
             and evidence.timeframe == timeframe
         ):
             return RuntimeCapability(

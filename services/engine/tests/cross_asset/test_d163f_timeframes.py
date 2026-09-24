@@ -17,10 +17,14 @@ def test_d163f_records_only_the_29_pass_results() -> None:
         assert {record.timeframe for record in records} == set(ALL_TIMEFRAMES)
         assert sum(record.verified_in == "D163F" for record in records) == 6
 
-    gold = VERIFIED_CAPABILITIES["XAUUSD"]
-    assert {record.timeframe for record in gold if record.timeframe is not None} == set(
-        ALL_TIMEFRAMES[:-1]
+    gold = tuple(
+        record
+        for record in VERIFIED_CAPABILITIES["XAUUSD"]
+        if record.verified_in in {"D163A1", "D163F"}
     )
+    assert {
+        record.timeframe for record in gold if record.timeframe is not None
+    } == set(ALL_TIMEFRAMES[:-1])
     assert not any(
         record.verified_in == "D163F" and record.timeframe == "D1"
         for record in gold

@@ -246,7 +246,12 @@ def test_d161_13_evidence_rejects_a_non_canonical_instrument_or_provider():
     for bad in ("YAHOO", "alpha_vantage", "", "TWELVEDATA"):
         with pytest.raises(ValidationError):
             CapabilityEvidence(provider=bad, instrument="WTIUSD", **base)
-    assert KNOWN_PROVIDER_IDS == {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP"}
+    assert KNOWN_PROVIDER_IDS == {
+        "TWELVE_DATA",
+        "ALPHA_VANTAGE",
+        "FMP",
+        "MASSIVE",
+    }
 
 
 @pytest.mark.parametrize("blank", ["", " ", "\t", "\n"])
@@ -376,7 +381,7 @@ def test_d161_22_catalog_asserts_evidence_belongs_to_its_entry():
 
     xau = by_instrument["XAUUSD"].verified_capabilities
     assert {record.verified_in for record in xau} == {
-        "D162", "D163A", "D163A1", "D163F"
+            "D162", "D163A", "D163A1", "D163F", "D163F.1"
     }
     spot = [record for record in xau if record.data_kind is DataKind.SPOT_QUOTE]
     candles = [

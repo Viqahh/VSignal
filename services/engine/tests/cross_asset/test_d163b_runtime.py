@@ -134,16 +134,24 @@ def test_exact_runtime_capabilities_come_from_accepted_evidence() -> None:
 
 
 @pytest.mark.parametrize(
-    "instrument,timeframe", [("XAGUSD", "M15"), ("NDX", "D1"), ("DAX40", "D1")]
+    "instrument,timeframe", [("DAX40", "D1")]
 )
 def test_unverified_instruments_fail_closed(instrument: str, timeframe: str) -> None:
     with pytest.raises(CapabilityUnavailable):
         resolve_runtime_capability(instrument=instrument, timeframe=timeframe)
 
 
-def test_unverified_timeframe_fails_closed() -> None:
-    with pytest.raises(CapabilityUnavailable):
-        resolve_runtime_capability(instrument="XAUUSD", timeframe="D1")
+def test_d163f1_capabilities_use_exact_massive_evidence() -> None:
+    for instrument in ("XAGUSD", "NDX"):
+        for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
+            capability = resolve_runtime_capability(
+                instrument=instrument, timeframe=timeframe
+            )
+            assert capability.provider == "MASSIVE"
+            assert capability.evidence.verified_in == "D163F.1"
+    gold_daily = resolve_runtime_capability(instrument="XAUUSD", timeframe="D1")
+    assert gold_daily.provider == "MASSIVE"
+    assert gold_daily.evidence.verified_in == "D163F.1"
 
 
 def test_d163f_exact_multi_timeframe_capabilities_come_from_pass_evidence() -> None:
@@ -158,8 +166,9 @@ def test_d163f_exact_multi_timeframe_capabilities_come_from_pass_evidence() -> N
             instrument="XAUUSD", timeframe=timeframe
         )
         assert capability.timeframe == timeframe
-    with pytest.raises(CapabilityUnavailable):
-        resolve_runtime_capability(instrument="XAUUSD", timeframe="D1")
+    daily = resolve_runtime_capability(instrument="XAUUSD", timeframe="D1")
+    assert daily.provider == "MASSIVE"
+    assert daily.evidence.verified_in == "D163F.1"
 
 
 def test_d163f_intraday_analysis_accepts_exact_selected_timeframe() -> None:

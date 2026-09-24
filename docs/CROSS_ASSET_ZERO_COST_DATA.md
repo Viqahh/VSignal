@@ -480,3 +480,70 @@ remain reference-only, SPX/DJI remain D1-only, and NDX/DAX40 remain
 unavailable. D163F is **not completion of the overall multi-timeframe coverage
 target**; the remaining cells are deferred to D163F.1. Spend remained **$0**,
 with no proxy instrument or fabricated candle.
+
+## 15. D163F.1 provider-gap expansion
+
+Official documentation and free-tier entitlement were audited for Twelve Data,
+Alpha Vantage, FMP, Tiingo and Massive before implementation. Twelve Data's
+accepted D163F cells were not re-probed; its blocked XAUUSD D1 request was not
+retried. Alpha Vantage intraday FX/index endpoints and FMP intraday charts are
+paid capabilities, while Alpha's accepted metals/oil series remain reference
+values rather than OHLC. Tiingo documents a free FX feed but did not establish
+the exact remaining metal/oil/index identities. Massive documents free minute
+aggregates for currencies and selected indices, the exact spot-metal identities
+`C:XAUUSD`/`C:XAGUSD`, and free NDX; its SPX/DJI access is paid, its oil data is
+futures-only, and no exact free DAX40 identity was established. Official sources
+reviewed: [Twelve Data pricing](https://twelvedata.com/pricing), [Alpha Vantage
+documentation](https://www.alphavantage.co/documentation/), [FMP
+pricing](https://site.financialmodelingprep.com/developer/docs/pricing),
+[Tiingo Forex documentation](https://www.tiingo.com/documentation/forex), and
+[Massive pricing](https://massive.com/pricing).
+
+`MASSIVE_API_KEY` was present through `CrossAssetSettings`. The single
+controlled live run made exactly **15 Massive requests**, sequentially with
+**zero retries**. Twelve Data, Alpha Vantage, FMP and Tiingo each received
+**zero requests**. Every requested cell PASSed with 120 genuine provider OHLC
+observations and was converted through
+`evidence_from_result(..., verified_in="D163F.1")`:
+
+| Instrument | Timeframe | Provider ticker | Samples | Latest safe observation | Result |
+|---|---|---|---:|---|---|
+| XAUUSD | D1 | `C:XAUUSD` | 120 | `2026-09-23` | PASS |
+| XAGUSD | M1 | `C:XAGUSD` | 120 | `2026-09-23T23:59:00Z` | PASS |
+| XAGUSD | M5 | `C:XAGUSD` | 120 | `2026-09-23T23:55:00Z` | PASS |
+| XAGUSD | M15 | `C:XAGUSD` | 120 | `2026-09-23T23:45:00Z` | PASS |
+| XAGUSD | M30 | `C:XAGUSD` | 120 | `2026-09-23T23:30:00Z` | PASS |
+| XAGUSD | H1 | `C:XAGUSD` | 120 | `2026-09-23T23:00:00Z` | PASS |
+| XAGUSD | H4 | `C:XAGUSD` | 120 | `2026-09-23T20:00:00Z` | PASS |
+| XAGUSD | D1 | `C:XAGUSD` | 120 | `2026-09-23` | PASS |
+| NDX | M1 | `I:NDX` | 120 | `2026-09-23T21:15:00Z` | PASS |
+| NDX | M5 | `I:NDX` | 120 | `2026-09-23T21:15:00Z` | PASS |
+| NDX | M15 | `I:NDX` | 120 | `2026-09-23T21:15:00Z` | PASS |
+| NDX | M30 | `I:NDX` | 120 | `2026-09-23T21:00:00Z` | PASS |
+| NDX | H1 | `I:NDX` | 120 | `2026-09-23T21:00:00Z` | PASS |
+| NDX | H4 | `I:NDX` | 120 | `2026-09-23T21:00:00Z` | PASS |
+| NDX | D1 | `I:NDX` | 120 | `2026-09-23` | PASS |
+
+The final truthful matrix is:
+
+| Instrument | M1 | M5 | M15 | M30 | H1 | H4 | D1 | Other verified data |
+|---|---|---|---|---|---|---|---|---|
+| EURUSD | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | — |
+| GBPUSD | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | — |
+| USDJPY | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | — |
+| AUDUSD | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | — |
+| XAUUSD | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | TD PASS | Massive PASS | Alpha spot quote |
+| XAGUSD | Massive PASS | Massive PASS | Massive PASS | Massive PASS | Massive PASS | Massive PASS | Massive PASS | Alpha `DAILY_REFERENCE` preserved |
+| WTIUSD | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | Alpha `DAILY_REFERENCE` |
+| BRENTUSD | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | Alpha `DAILY_REFERENCE` |
+| SPX | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | FMP PASS | — |
+| DJI | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | FMP PASS | — |
+| NDX | Massive PASS | Massive PASS | Massive PASS | Massive PASS | Massive PASS | Massive PASS | Massive PASS | — |
+| DAX40 | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `NO_ZERO_COST_CANDIDATE` | `ENTITLEMENT_UNAVAILABLE` | prior FMP D1 denial preserved |
+
+`TD` means Twelve Data genuine OHLC. Massive D1 rows remain genuine date-keyed
+OHLC; no datetime was invented. The runtime chooses one deterministic provider
+per evidence-backed cell and never merges feeds. Spend remained **$0**. No ETF,
+future, CFD, proxy, lower-timeframe aggregation or fabricated candle was used.
+D163F.1 and D163E remain `IMPLEMENTED / REVIEW_PENDING` pending external review
+and the separate final Figma integration/UAT.

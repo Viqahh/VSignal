@@ -390,13 +390,19 @@ def test_d160_19_catalog_serializes_evidence_truthfully():
     assert all(
         row["provider"] == "TWELVE_DATA"
         and row["data_kind"] == "INTRADAY_CANDLES"
-        for row in xau[3:]
+        for row in xau
+        if row["verified_in"] == "D163F"
     )
+    assert [row for row in xau if row["verified_in"] == "D163F.1"] == [{
+        "provider": "MASSIVE", "instrument": "XAUUSD",
+        "data_kind": "D1_CANDLES", "timeframe": "D1",
+        "scope": "CONTROLLED_PREFLIGHT", "verified_in": "D163F.1",
+    }]
     # nothing was verified for anything else
     for name, entry in by_instrument.items():
         if name not in (
             "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
-            "WTIUSD", "BRENTUSD", "SPX", "DJI",
+            "WTIUSD", "BRENTUSD", "SPX", "NDX", "DJI",
         ):
             assert entry.verified_capabilities == ()
 
@@ -408,5 +414,5 @@ def test_d160_20_evidence_is_never_derived_from_the_probe_plan():
     assert verified < planned            # strictly fewer, never equal
     assert verified == {
         "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
-        "WTIUSD", "BRENTUSD", "SPX", "DJI",
+        "WTIUSD", "BRENTUSD", "SPX", "NDX", "DJI",
     }

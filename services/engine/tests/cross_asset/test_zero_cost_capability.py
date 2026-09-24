@@ -33,7 +33,7 @@ from app.cross_asset.errors import (
 )
 from app.cross_asset.fmp import FmpIndexProvider
 from app.cross_asset.preflight import run_free_preflight
-from app.cross_asset.providers import PROVIDER_MAPPINGS
+from app.cross_asset.providers import PROVIDER_MAPPINGS, CrossAssetProviderId
 from app.cross_asset.quotes import ProviderQuote, QuoteKind, ReferenceSeriesPoint
 from app.cross_asset.settings import CrossAssetSettings
 from app.cross_asset.twelve_data import TwelveDataCrossAssetProvider
@@ -49,6 +49,7 @@ def _settings(**keys) -> CrossAssetSettings:
         twelve_data_api_key=_secret(keys.get("td")),
         alpha_vantage_api_key=_secret(keys.get("av")),
         fmp_api_key=_secret(keys.get("fmp")),
+        massive_api_key=None,
     )
 
 
@@ -110,10 +111,11 @@ def test_d159_02_candidate_is_not_an_accepted_mapping():
             set(TWELVE_DATA_CANDIDATES) | set(FMP_INDEX_CANDIDATES)
             | set(ALPHA_VANTAGE_CANDIDATES)
         )
-    # Energy and the two unentitled indices remain unresolved after D163A.
-    for instrument in ("WTIUSD", "BRENTUSD", "NDX", "DAX40"):
+    # Energy and DAX40 remain unresolved; NDX was promoted later by D163F.1.
+    for instrument in ("WTIUSD", "BRENTUSD", "DAX40"):
         assert PROVIDER_MAPPINGS[instrument].provider is None
         assert PROVIDER_MAPPINGS[instrument].provider_ticker is None
+    assert PROVIDER_MAPPINGS["NDX"].provider is CrossAssetProviderId.MASSIVE
 
 
 def test_d159_03_no_etf_or_future_substitute_anywhere():
@@ -673,14 +675,14 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
     verified = {k: v for k, v in VERIFIED_CAPABILITIES.items() if v}
     assert set(verified) == {
         "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
-        "WTIUSD", "BRENTUSD", "SPX", "DJI",
+            "WTIUSD", "BRENTUSD", "SPX", "NDX", "DJI",
     }
 
     # A candidate registry entry is NOT evidence.
     for instrument in TWELVE_DATA_CANDIDATES:
         if instrument not in verified:
             assert verified_capabilities_for(instrument) == ()
-    for instrument in ("NDX", "DAX40"):
+    for instrument in ("DAX40",):
         assert verified_capabilities_for(instrument) == ()
 
     # D163A1 added M15 candles only for its five live PASS results; D163D

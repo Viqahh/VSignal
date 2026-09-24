@@ -35,6 +35,8 @@ __all__ = [
     "TWELVE_DATA_CANDIDATES",
     "ALPHA_VANTAGE_CANDIDATES",
     "FMP_INDEX_CANDIDATES",
+    "MASSIVE_CANDIDATES",
+    "D163F1_PROBE_PLAN",
     "PROBE_PLAN",
     "VERIFIED_CAPABILITIES",
     "verified_capabilities_for",
@@ -55,7 +57,7 @@ INTRADAY_TIMEFRAMES: tuple[str, ...] = tuple(
 #: Providers this boundary knows. Evidence naming anything else is a bug,
 #: not a new provider.
 KNOWN_PROVIDER_IDS: frozenset[str] = frozenset(
-    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP"}
+    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP", "MASSIVE"}
 )
 
 
@@ -181,6 +183,17 @@ FMP_INDEX_CANDIDATES: Mapping[str, str] = MappingProxyType(
     }
 )
 
+#: Massive's documented canonical spot-metal pairs and free-tier NDX cash
+#: index. SPX/DJI are deliberately absent because Massive documents them as
+#: paid-tier only; oil futures and any DAX lookalike are forbidden substitutes.
+MASSIVE_CANDIDATES: Mapping[str, str] = MappingProxyType(
+    {
+        "XAUUSD": "C:XAUUSD",
+        "XAGUSD": "C:XAGUSD",
+        "NDX": "I:NDX",
+    }
+)
+
 #: Forbidden substitutes, asserted in tests so a future edit cannot
 #: quietly introduce one.
 FORBIDDEN_INDEX_SUBSTITUTES: frozenset[str] = frozenset(
@@ -192,6 +205,7 @@ for _registry in (
     TWELVE_DATA_CANDIDATES,
     ALPHA_VANTAGE_CANDIDATES,
     FMP_INDEX_CANDIDATES,
+    MASSIVE_CANDIDATES,
 ):
     assert set(_registry).issubset(set(CANONICAL_INSTRUMENTS))
 
@@ -248,6 +262,29 @@ PROBE_PLAN: tuple[CandidateProbe, ...] = (
         )
         for instrument, ticker in FMP_INDEX_CANDIDATES.items()
     ),
+)
+
+#: D163F.1 probes only remaining cells with an official zero-cost candidate.
+#: Accepted D163F cells are absent by construction, as is the previously
+#: blocked Twelve Data XAUUSD/D1 request.
+D163F1_PROBE_PLAN: tuple[CandidateProbe, ...] = tuple(
+    CandidateProbe(
+        provider="MASSIVE",
+        instrument=instrument,
+        data_kind=(
+            DataKind.D1_CANDLES
+            if timeframe == "D1"
+            else DataKind.INTRADAY_CANDLES
+        ),
+        candidate_ticker=MASSIVE_CANDIDATES[instrument],
+        timeframe=timeframe,
+    )
+    for instrument, timeframes in {
+        "XAUUSD": ("D1",),
+        "XAGUSD": CROSS_ASSET_TIMEFRAMES,
+        "NDX": CROSS_ASSET_TIMEFRAMES,
+    }.items()
+    for timeframe in timeframes
 )
 
 
@@ -398,6 +435,25 @@ def _d163f_twelve_evidence(
     )
 
 
+def _d163f1_massive_evidence(
+    instrument: str, timeframes: tuple[str, ...]
+) -> tuple[CapabilityEvidence, ...]:
+    return tuple(
+        _accepted_evidence(
+            provider="MASSIVE",
+            instrument=instrument,
+            data_kind=(
+                DataKind.D1_CANDLES
+                if timeframe == "D1"
+                else DataKind.INTRADAY_CANDLES
+            ),
+            timeframe=timeframe,
+            verified_in="D163F.1",
+        )
+        for timeframe in timeframes
+    )
+
+
 #: Capabilities **verified by a controlled live probe** and accepted as
 #: evidence. An instrument gains an entry only after a real provider
 #: request returned real data for it -- never from configuration,
@@ -487,6 +543,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 verified_in="D163A1",
             ),
             *_d163f_twelve_evidence("XAUUSD", include_d1=False),
+            *_d163f1_massive_evidence("XAUUSD", ("D1",)),
         ),
         "XAGUSD": (
             _accepted_evidence(
@@ -496,6 +553,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe=None,
                 verified_in="D163D",
             ),
+            *_d163f1_massive_evidence("XAGUSD", CROSS_ASSET_TIMEFRAMES),
         ),
         "WTIUSD": (
             _accepted_evidence(
@@ -561,8 +619,28 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 verified_in="D163A",
             ),
         ),
+        "NDX": _d163f1_massive_evidence("NDX", CROSS_ASSET_TIMEFRAMES),
     }
 )
+
+
+# Exactly one provider may back each (instrument, OHLC data kind, timeframe)
+# cell. Runtime dispatch resolves a cell by scanning evidence and taking the
+# match, so two providers for one cell would make the served feed depend on
+# evidence ordering rather than on a decision -- and XAUUSD is already a
+# genuinely mixed-provider instrument (Twelve Data intraday, Massive D1), so
+# this is not hypothetical. Asserted at import, like the candidate registries
+# above, so a future promotion cannot introduce ambiguity silently.
+_OHLC_KINDS = (DataKind.INTRADAY_CANDLES, DataKind.D1_CANDLES)
+for _instrument, _records in VERIFIED_CAPABILITIES.items():
+    _cells = [
+        (record.data_kind, record.timeframe)
+        for record in _records
+        if record.data_kind in _OHLC_KINDS
+    ]
+    assert len(_cells) == len(set(_cells)), (
+        f"{_instrument} has more than one provider for the same OHLC cell"
+    )
 
 
 def verified_capabilities_for(instrument: str) -> tuple[CapabilityEvidence, ...]:

@@ -59,6 +59,7 @@ class CrossAssetProviderId(StrEnum):
     TWELVE_DATA = "TWELVE_DATA"
     ALPHA_VANTAGE = "ALPHA_VANTAGE"
     FMP = "FMP"
+    MASSIVE = "MASSIVE"
 
 
 class CrossAssetDataStatus(StrEnum):
@@ -152,14 +153,16 @@ PROVIDER_MAPPINGS: Mapping[str, ProviderMapping] = MappingProxyType(
             provider=CrossAssetProviderId.TWELVE_DATA, provider_ticker="XAU/USD"
         ),
         "XAGUSD": ProviderMapping(
-            provider=CrossAssetProviderId.TWELVE_DATA, provider_ticker="XAG/USD"
+            provider=CrossAssetProviderId.MASSIVE, provider_ticker="C:XAGUSD"
         ),
         "WTIUSD": _UNVERIFIED_ENERGY,
         "BRENTUSD": _UNVERIFIED_ENERGY,
         "SPX": ProviderMapping(
             provider=CrossAssetProviderId.FMP, provider_ticker="^GSPC"
         ),
-        "NDX": _UNVERIFIED_INDEX,
+        "NDX": ProviderMapping(
+            provider=CrossAssetProviderId.MASSIVE, provider_ticker="I:NDX"
+        ),
         "DJI": ProviderMapping(
             provider=CrossAssetProviderId.FMP, provider_ticker="^DJI"
         ),

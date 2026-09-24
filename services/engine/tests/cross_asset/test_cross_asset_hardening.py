@@ -57,6 +57,7 @@ def _settings(key: str | None) -> CrossAssetSettings:
         twelve_data_base_url="https://provider.invalid",
         twelve_data_api_key=SecretStr(key) if key is not None else None,
         fmp_api_key=None,
+        massive_api_key=None,
     )
 
 
@@ -333,7 +334,7 @@ def test_d157_05b_configuration_is_not_connectivity():
         for e in catalog.instruments
         if e.data_status is CrossAssetDataStatus.PROVIDER_CONFIGURED
     }
-    assert configured == {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD"}
+    assert configured == {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"}
     # a credential can never configure an instrument with no frozen ticker
     for entry in catalog.instruments:
         if entry.instrument not in configured:
