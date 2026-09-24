@@ -49,33 +49,92 @@ export function isNavItemActive(pathname: string, href: string): boolean {
  * - the User avatar and Settings entries. There is no account or settings
  *   surface behind them, and a control that does nothing is worse than no
  *   control.
+ *
+ * While the drawer is open it is a real modal: the page behind it is
+ * `inert`, so nothing there is focusable or reachable by assistive
+ * technology, and Tab wraps within the drawer's own controls.
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const restoreFocusRef = useRef(false);
 
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+
+  /**
+   * Close and hand focus back to the opener.
+   *
+   * The focus move has to wait for the re-render: the menu button lives
+   * inside the container that is `inert` while the drawer is open, and
+   * calling `focus()` on an inert element does nothing. Requesting it here
+   * and performing it in the effect below means the attribute is already
+   * gone by the time focus moves.
+   */
+  const closeAndRestoreFocus = useCallback(() => {
+    restoreFocusRef.current = true;
+    setDrawerOpen(false);
+  }, []);
+
+  /**
+   * Keep Tab inside the drawer.
+   *
+   * `inert` on the background already removes everything behind the
+   * overlay from the tab order, but at the ends of the drawer's own list
+   * focus would still escape to the browser's chrome and come back at the
+   * document's start. Wrapping explicitly keeps a keyboard user inside the
+   * modal, which is what `aria-modal` promises.
+   */
+  const onDrawerKeyDown = useCallback((event: React.KeyboardEvent) => {
+    if (event.key !== "Tab") return;
+    const drawer = drawerRef.current;
+    if (!drawer) return;
+
+    const focusable = Array.from(
+      drawer.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (focusable.length === 0) return;
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+
+    if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }, []);
 
   // Escape closes the drawer, and focus returns to the control that opened
   // it -- otherwise a keyboard user is left focused on a hidden element.
   useEffect(() => {
     if (!drawerOpen) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setDrawerOpen(false);
-        menuButtonRef.current?.focus();
-      }
+      if (event.key === "Escape") closeAndRestoreFocus();
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [drawerOpen]);
+  }, [drawerOpen, closeAndRestoreFocus]);
 
   // Move focus into the drawer when it opens, so the next Tab lands inside
-  // it rather than continuing through the page behind it.
+  // it rather than continuing through the page behind it; and hand it back
+  // to the opener once the drawer -- and the background's `inert` -- is gone.
   useEffect(() => {
-    if (drawerOpen) closeButtonRef.current?.focus();
+    if (drawerOpen) {
+      closeButtonRef.current?.focus();
+      return;
+    }
+    if (restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      menuButtonRef.current?.focus();
+    }
   }, [drawerOpen]);
 
   return (
@@ -90,6 +149,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <aside
         id="vs-sidebar"
+        ref={drawerRef}
+        onKeyDown={drawerOpen ? onDrawerKeyDown : undefined}
         className={cn(
           "fixed inset-y-0 left-0 z-40 flex w-64 max-w-[85vw] flex-col border-r border-border bg-card",
           "transition-transform duration-200 ease-in-out lg:translate-x-0",
@@ -107,7 +168,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             ref={closeButtonRef}
             type="button"
-            onClick={closeDrawer}
+            onClick={closeAndRestoreFocus}
             className="rounded-md p-1 text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
             aria-label="Tutup navigasi"
           >
@@ -156,7 +217,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </p>
       </aside>
 
-      <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:pl-64">
+      {/*
+        `inert` is the native way to take the page behind a modal out of
+        the tab order and out of the accessibility tree at once, so no
+        focus-trap dependency is needed. It is applied only while the
+        mobile drawer is open, which never happens at `lg` and above.
+      */}
+      <div
+        className="flex min-h-screen min-w-0 flex-1 flex-col lg:pl-64"
+        inert={drawerOpen}
+      >
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-card/80 px-4 backdrop-blur-sm lg:hidden">
           <button
             ref={menuButtonRef}

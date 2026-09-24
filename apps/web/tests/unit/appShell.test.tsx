@@ -118,6 +118,48 @@ describe("AppShell", () => {
       expect(open).toHaveAttribute("aria-expanded", "false");
     });
 
+    it("makes the page behind it non-focusable while open", async () => {
+      renderShell("/");
+      const background = document.querySelector<HTMLElement>(
+        "[data-testid='vs-shell-content'], .lg\\:pl-64",
+      );
+      expect(background).not.toBeNull();
+      // Closed: the page behind is ordinary, focusable content.
+      expect(background).not.toHaveAttribute("inert");
+
+      await userEvent.click(screen.getByRole("button", { name: "Buka navigasi" }));
+      // Open: `inert` removes it from the tab order and the a11y tree, so
+      // `aria-modal` is not a claim the markup fails to keep.
+      expect(background).toHaveAttribute("inert");
+
+      await userEvent.keyboard("{Escape}");
+      expect(background).not.toHaveAttribute("inert");
+    });
+
+    it("wraps Tab and Shift+Tab within the drawer's own controls", async () => {
+      renderShell("/");
+      await userEvent.click(screen.getByRole("button", { name: "Buka navigasi" }));
+
+      const drawer = document.getElementById("vs-sidebar");
+      expect(drawer).not.toBeNull();
+      const focusable = Array.from(
+        drawer!.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"),
+      );
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      expect(first).toBe(screen.getByRole("button", { name: "Tutup navigasi" }));
+
+      // Forward from the last control wraps to the first, rather than
+      // escaping into the page behind the overlay.
+      last.focus();
+      await userEvent.tab();
+      expect(document.activeElement).toBe(first);
+
+      // And backwards from the first wraps to the last.
+      await userEvent.tab({ shift: true });
+      expect(document.activeElement).toBe(last);
+    });
+
     it("is a dialog only while it is a drawer", async () => {
       renderShell("/");
       // On desktop the sidebar is permanent furniture, not a dialog.

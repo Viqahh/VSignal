@@ -332,3 +332,101 @@ test("navigation links are styled by the design system, not browser defaults", a
   // are genuinely distinguishable rather than all one default blue.
   expect(new Set(styles.map((style) => style.color)).size).toBeGreaterThan(1);
 });
+
+/**
+ * D163G.1: the mobile drawer declares `aria-modal`, so it must behave like
+ * one. jsdom does not implement `inert`, so the real isolation is asserted
+ * here in a browser.
+ */
+test("the mobile drawer traps keyboard focus while it is open", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+
+  const open = page.getByRole("button", { name: "Buka navigasi" });
+  const drawer = page.locator("#vs-sidebar");
+
+  await open.click();
+
+  // (b) initial focus is inside the drawer.
+  await expect(page.getByRole("button", { name: "Tutup navigasi" })).toBeFocused();
+
+  const focusableCount = await drawer
+    .locator('a[href], button:not([disabled])')
+    .count();
+  expect(focusableCount).toBeGreaterThan(1);
+
+  /** Whether the active element is inside the drawer. */
+  const focusInsideDrawer = () =>
+    page.evaluate(() => {
+      const sidebar = document.getElementById("vs-sidebar");
+      const active = document.activeElement;
+      return Boolean(sidebar && active && sidebar.contains(active));
+    });
+
+  // (c) Tab all the way round; focus never leaves the drawer.
+  for (let step = 0; step < focusableCount; step += 1) {
+    await page.keyboard.press("Tab");
+    expect(await focusInsideDrawer(), `escaped after ${step + 1} Tab(s)`).toBe(
+      true,
+    );
+  }
+
+  // (d) a full cycle wraps back to the first control.
+  await expect(page.getByRole("button", { name: "Tutup navigasi" })).toBeFocused();
+
+  // (e) Shift+Tab from the first wraps to the last.
+  await page.keyboard.press("Shift+Tab");
+  expect(await focusInsideDrawer()).toBe(true);
+  await expect(
+    drawer.locator('a[href], button:not([disabled])').last(),
+  ).toBeFocused();
+
+  // (f) Escape closes and hands focus back to the opener.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(open).toBeFocused();
+});
+
+test("the page behind the open drawer is inert", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+
+  const background = page.locator("#vs-sidebar + div");
+  await expect(background).not.toHaveAttribute("inert", /.*/);
+
+  await page.getByRole("button", { name: "Buka navigasi" }).click();
+  await expect(background).toHaveAttribute("inert", /.*/);
+
+  // Nothing behind the overlay can be reached or activated.
+  const reachable = await page.evaluate(() => {
+    const analyze = document.querySelector<HTMLElement>("main button");
+    analyze?.focus();
+    return document.activeElement === analyze;
+  });
+  expect(reachable).toBe(false);
+
+  await page.keyboard.press("Escape");
+  await expect(background).not.toHaveAttribute("inert", /.*/);
+});
+
+test("the desktop sidebar never makes the page inert", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+
+  // The permanent sidebar is not a modal, so nothing is isolated and the
+  // page stays fully keyboard-reachable.
+  await expect(page.locator("#vs-sidebar + div")).not.toHaveAttribute(
+    "inert",
+    /.*/,
+  );
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  const reachable = await page.evaluate(() => {
+    const analyze = document.querySelector<HTMLElement>("main button");
+    analyze?.focus();
+    return document.activeElement === analyze;
+  });
+  expect(reachable).toBe(true);
+});
