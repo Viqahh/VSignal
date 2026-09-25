@@ -1,7 +1,7 @@
 "use client";
 
-import { Select } from "../ui/Select";
 import { MarketSelect } from "../ui/MarketSelect";
+import { TimeframeSelect } from "../ui/TimeframeSelect";
 import { Button } from "../ui/Button";
 import {
   TIMEFRAME_OPTION_LABEL,
@@ -45,8 +45,8 @@ export function AnalysisControlPanel({
   isCrypto: boolean;
 }) {
   return (
-    <section className="vs-card">
-      <div className="vs-control-panel">
+    <section className="rounded-xl border border-border bg-card p-5 shadow-sm shadow-black/20">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)_auto] lg:items-end">
         <MarketSelect
           id="symbol-select"
           label="Pasar"
@@ -54,25 +54,31 @@ export function AnalysisControlPanel({
           options={marketOptions}
           onChange={onMarketChange}
         />
-        <Select
+        <TimeframeSelect
           id="timeframe-select"
-          label="Timeframe"
           value={timeframe}
-          onChange={(event) => {
-            onTimeframeChange(event.target.value as SupervisorTimeframe);
-          }}
+          onChange={(value) => onTimeframeChange(value as SupervisorTimeframe)}
           options={timeframeOptions.map((value) => ({
             value,
             label: quickTimeframeLabel(value, isCrypto),
           }))}
           disabled={timeframeOptions.length <= 1}
         />
-        <Button type="button" onClick={onAnalyze} disabled={loading || !analyzable} aria-busy={loading}>
+        <Button
+          type="button"
+          onClick={onAnalyze}
+          disabled={loading || !analyzable}
+          aria-busy={loading}
+          className="h-11 w-full lg:w-auto"
+        >
           {loading ? "Menganalisis..." : "Analisis Sekarang"}
         </Button>
       </div>
       {timeframeOptions.length === 1 && (
-        <p className="vs-disclosure" data-testid="fixed-timeframe-note">
+        <p
+          className="mt-4 rounded-lg border border-border bg-background/40 px-4 py-3 text-xs text-secondary-foreground"
+          data-testid="fixed-timeframe-note"
+        >
           Interval tetap: analisis menggunakan satu interval data yang telah terverifikasi untuk market ini.
         </p>
       )}

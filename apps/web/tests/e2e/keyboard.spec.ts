@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { buildAnalysisFixture } from "../fixtures/analysis";
+import { marketTrigger, timeframeGroup } from "./support/controls";
 
 test("keyboard: selectors and Analyze reachable by Tab, result focused after success", async ({ page }) => {
   await page.route("**/api/analysis/BTCUSDT**", async (route) => {
@@ -8,11 +9,16 @@ test("keyboard: selectors and Analyze reachable by Tab, result focused after suc
 
   await page.goto("/");
 
-  await page.getByLabel("Pasar").focus();
-  await expect(page.getByLabel("Pasar")).toBeFocused();
+  // D163G: the market control is a combobox button and the timeframe a
+  // chip radiogroup. Both stay in the natural tab order, ahead of Analyze.
+  const market = marketTrigger(page);
+  await market.focus();
+  await expect(market).toBeFocused();
 
   await page.keyboard.press("Tab");
-  await expect(page.getByLabel("Timeframe")).toBeFocused();
+  await expect(
+    timeframeGroup(page).getByRole("radio", { checked: true }),
+  ).toBeFocused();
 
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Analisis Sekarang" })).toBeFocused();

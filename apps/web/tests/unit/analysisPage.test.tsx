@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { automaticStyle } from "../../lib/product/markets";
+import { TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
+import {
+  marketGroupLabels,
+  selectMarket,
+  selectTimeframe,
+  selectedTimeframe,
+  timeframeDisabled,
+  timeframeLabels,
+} from "../support/controls";
 import Home from "../../app/page";
 import * as apiClient from "../../lib/api/client";
 import {
@@ -228,7 +238,7 @@ describe("Analysis page", () => {
       screen.getByRole("button", { name: "Analisis Sekarang" }),
     );
 
-    await userEvent.selectOptions(screen.getByLabelText("Pasar"), "CRYPTO:ETHUSDT");
+    await selectMarket("CRYPTO:ETHUSDT");
     await userEvent.click(
       screen.getByRole("button", { name: "Analisis Sekarang" }),
     );
@@ -434,10 +444,9 @@ describe("Analysis page", () => {
         captureToken: null,
       });
       render(<Home />);
-      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
-      const timeframe = screen.getByLabelText("Timeframe");
-      expect(timeframe).toBeEnabled();
-      await userEvent.selectOptions(timeframe, "H1");
+      await selectMarket("CROSS_ASSET:EURUSD");
+      expect(timeframeDisabled()).toBe(false);
+      await selectTimeframe("H1");
       await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
 
       await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
@@ -450,15 +459,15 @@ describe("Analysis page", () => {
 
     it("shows the same five grouped market categories", async () => {
       render(<Home />);
-      const select = screen.getByLabelText("Pasar");
-      await waitFor(() => expect(select.querySelectorAll("optgroup")).toHaveLength(5));
-      expect([...select.querySelectorAll("optgroup")].map((group) => group.label)).toEqual([
-        "Crypto",
-        "Forex",
-        "Logam",
-        "Energi",
-        "Indeks Saham",
-      ]);
+      await waitFor(async () =>
+        expect(await marketGroupLabels()).toEqual([
+          "Crypto",
+          "Forex",
+          "Logam",
+          "Energi",
+          "Indeks Saham",
+        ]),
+      );
     });
 
     it.each(["CROSS_ASSET:EURUSD", "CROSS_ASSET:XAUUSD"])(
@@ -472,9 +481,10 @@ describe("Analysis page", () => {
           captureToken: null,
         });
         render(<Home />);
-        await userEvent.selectOptions(await screen.findByLabelText("Pasar"), market);
-        expect(screen.getByLabelText("Timeframe")).toBeDisabled();
-        expect(screen.getByRole("option", { name: "M15 — Day Trade" })).toBeInTheDocument();
+        await selectMarket(market);
+        expect(timeframeDisabled()).toBe(true);
+        // One verified interval, shown in full rather than hidden in a list.
+        expect(timeframeLabels()).toEqual(["M15 — Day Trade"]);
         expect(screen.getByTestId("fixed-timeframe-note")).toHaveTextContent("interval data yang telah terverifikasi");
         const capabilityNotice = screen.getByTestId("cross-asset-notice");
         expect(capabilityNotice).not.toHaveTextContent("live belum diverifikasi");
@@ -504,8 +514,14 @@ describe("Analysis page", () => {
         captureToken: null,
       });
       render(<Home />);
-      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), market);
-      expect(screen.getByLabelText("Timeframe")).toHaveValue(selected);
+      await selectMarket(market);
+      // Derived from the production mapping, not restated, so a change to
+      // the style derivation fails in one place instead of silently here.
+      expect(selectedTimeframe()).toBe(
+        selected === "DAILY_REFERENCE"
+          ? "Referensi harian"
+          : `${selected} — ${TRADING_STYLE_LABEL[automaticStyle(selected)]}`,
+      );
       await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
       await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
       expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
@@ -519,10 +535,7 @@ describe("Analysis page", () => {
       "keeps unsupported %s visible and disables Analyze",
       async (instrument) => {
         render(<Home />);
-        await userEvent.selectOptions(
-          await screen.findByLabelText("Pasar"),
-          `CROSS_ASSET:${instrument}`,
-        );
+        await selectMarket(`CROSS_ASSET:${instrument}`);
         expect(screen.getByRole("button", { name: "Analisis Sekarang" })).toBeDisabled();
         expect(screen.getByText(/Data analisis terverifikasi belum tersedia/)).toBeInTheDocument();
         expect(fetchCrossAssetAnalysisMock).not.toHaveBeenCalled();
@@ -535,10 +548,7 @@ describe("Analysis page", () => {
         new ApiError("CROSS_ASSET_STALE_DATA", "raw provider detail"),
       );
       render(<Home />);
-      await userEvent.selectOptions(
-        await screen.findByLabelText("Pasar"),
-        "CROSS_ASSET:EURUSD",
-      );
+      await selectMarket("CROSS_ASSET:EURUSD");
       await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
       expect(await screen.findByText(/sudah terlalu lama/)).toBeInTheDocument();
       expect(screen.queryByText(/raw provider detail/)).not.toBeInTheDocument();
@@ -552,10 +562,7 @@ describe("Analysis page", () => {
       });
       saveHistoryEntryMock.mockResolvedValueOnce({} as never);
       render(<Home />);
-      await userEvent.selectOptions(
-        await screen.findByLabelText("Pasar"),
-        "CROSS_ASSET:EURUSD",
-      );
+      await selectMarket("CROSS_ASSET:EURUSD");
       await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
       await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
@@ -576,7 +583,7 @@ describe("Analysis page", () => {
         .mockRejectedValueOnce(new Error("save failed"))
         .mockResolvedValueOnce({} as never);
       render(<Home />);
-      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+      await selectMarket("CROSS_ASSET:EURUSD");
       await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
       await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
       await userEvent.click(await screen.findByRole("button", { name: "Coba Lagi" }));
@@ -595,7 +602,7 @@ describe("Analysis page", () => {
         .mockResolvedValueOnce({ data: second, captureToken: "quick-second-capture" });
       saveHistoryEntryMock.mockResolvedValue({} as never);
       render(<Home />);
-      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+      await selectMarket("CROSS_ASSET:EURUSD");
 
       await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
       await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
@@ -629,7 +636,7 @@ describe("Analysis page", () => {
         .mockReturnValueOnce(oldSave)
         .mockResolvedValueOnce({} as never);
       render(<Home />);
-      await userEvent.selectOptions(await screen.findByLabelText("Pasar"), "CROSS_ASSET:EURUSD");
+      await selectMarket("CROSS_ASSET:EURUSD");
       await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
       await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
@@ -726,7 +733,7 @@ describe("Analysis page", () => {
       );
       await screen.findByRole("button", { name: "Simpan ke Riwayat" });
 
-      await userEvent.selectOptions(screen.getByLabelText("Pasar"), "CRYPTO:ETHUSDT");
+      await selectMarket("CRYPTO:ETHUSDT");
 
       await waitFor(() =>
         expect(

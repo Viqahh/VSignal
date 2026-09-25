@@ -3,7 +3,6 @@
 import { useCallback, useRef, useState } from "react";
 import { runScanner, ApiError } from "../../lib/api/client";
 import type { DailyScannerResult, ScannerTimeframe } from "../../lib/contracts/scanner";
-import { DEFAULT_TIMEFRAME } from "../../lib/product/constants";
 
 export type ScannerStatus = "idle" | "loading" | "success" | "error";
 
@@ -26,7 +25,7 @@ function isAbortError(error: unknown): boolean {
  */
 export function useScannerWorkflow() {
   const [timeframe, setTimeframeState] = useState<ScannerTimeframe>(
-    DEFAULT_TIMEFRAME as ScannerTimeframe,
+    "H1",
   );
   const [status, setStatus] = useState<ScannerStatus>("idle");
   const [result, setResult] = useState<DailyScannerResult | null>(null);

@@ -12,16 +12,16 @@ import { directionSchema } from "./analysis";
  *
  * D104: beyond primitive field types, `scannerItemSchema`/
  * `dailyScannerResultSchema` mechanically reject the same cross-field
- * contradictions the hardened engine Pydantic models reject (exact
- * symbol/timeframe enums, AVAILABLE/UNAVAILABLE field-presence
- * invariants, condition/qualification consistency, exact universe/item
+ * contradictions the hardened engine Pydantic models reject (canonical
+ * symbols/timeframes, AVAILABLE/UNAVAILABLE field-presence invariants,
+ * condition/qualification consistency, exact server universe/item
  * order, and count consistency) via `.superRefine()` -- the BFF never
  * silently transforms a semantically malformed upstream scanner result
  * into a valid one; it fails Zod parsing and the BFF maps that to a
  * sanitized `502 ENGINE_UPSTREAM_ERROR`.
  */
 
-export const SCANNER_VERSION = "daily-scanner-v0.1" as const;
+export const SCANNER_VERSION = "daily-scanner-v0.2" as const;
 
 export const CANONICAL_SCANNER_UNIVERSE = [
   "BTCUSDT",
@@ -30,11 +30,22 @@ export const CANONICAL_SCANNER_UNIVERSE = [
   "SOLUSDT",
 ] as const;
 
-export const scannerSymbolSchema = z.enum(CANONICAL_SCANNER_UNIVERSE);
+export const SCANNER_SYMBOLS = [
+  ...CANONICAL_SCANNER_UNIVERSE,
+  "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
+  "WTIUSD", "BRENTUSD", "SPX", "DJI", "NDX", "DAX40",
+] as const;
+export const scannerSymbolSchema = z.enum(SCANNER_SYMBOLS);
 export type ScannerSymbol = z.infer<typeof scannerSymbolSchema>;
 
-export const scannerTimeframeSchema = z.enum(["M15", "H1", "H4"]);
+export const SCANNER_TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"] as const;
+export const scannerTimeframeSchema = z.enum(SCANNER_TIMEFRAMES);
 export type ScannerTimeframe = z.infer<typeof scannerTimeframeSchema>;
+export function isScannerTimeframe(value: string): value is ScannerTimeframe {
+  return scannerTimeframeSchema.safeParse(value).success;
+}
+
+export const scannerAssetClassSchema = z.enum(["CRYPTO", "FOREX", "METAL", "ENERGY", "INDEX"]);
 
 export const scannerItemStatusSchema = z.enum(["AVAILABLE", "UNAVAILABLE"]);
 export type ScannerItemStatus = z.infer<typeof scannerItemStatusSchema>;
@@ -61,10 +72,12 @@ export type ScannerUnavailableReason = z.infer<typeof scannerUnavailableReasonSc
 const ANALYSIS_DERIVED_FIELDS = [
   "market_data_as_of",
   "market_data_provider",
+  "latest_observation",
   "latest_closed_candle_open_time",
   "latest_closed_candle_close_time",
   "latest_closed_candle_close",
   "technical_bias",
+  "final_decision",
   "technical_score",
   "signal_strength",
   "rsi14",
@@ -74,6 +87,21 @@ const ANALYSIS_DERIVED_FIELDS = [
   "feature_version",
   "strategy_version",
 ] as const;
+
+const AVAILABLE_REQUIRED_FIELDS = [
+  "market_data_as_of",
+  "market_data_provider",
+  "latest_observation",
+  "technical_bias",
+  "signal_strength",
+  "feature_version",
+  "strategy_version",
+] as const;
+
+const observationString = z.string().refine(
+  (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) || isoDatetimeString.safeParse(value).success,
+  "must be an ISO date or timezone-aware datetime",
+);
 
 interface ConditionInputs {
   technical_bias: string | null;
@@ -98,17 +126,20 @@ function arraysEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
 
 const scannerItemShape = z.object({
   symbol: scannerSymbolSchema,
+  asset_class: scannerAssetClassSchema,
   timeframe: scannerTimeframeSchema,
   status: scannerItemStatusSchema,
 
   market_data_as_of: isoDatetimeString.nullable(),
   market_data_provider: z.string().nullable(),
+  latest_observation: observationString.nullable(),
 
   latest_closed_candle_open_time: isoDatetimeString.nullable(),
   latest_closed_candle_close_time: isoDatetimeString.nullable(),
   latest_closed_candle_close: decimalString.nullable(),
 
   technical_bias: directionSchema.nullable(),
+  final_decision: directionSchema.nullable(),
   technical_score: z.number().int().nullable(),
   signal_strength: z.number().int().nullable(),
 
@@ -139,7 +170,7 @@ export const scannerItemSchema = scannerItemShape.strict().superRefine((item, ct
         path: ["unavailable_reason"],
       });
     }
-    for (const field of ANALYSIS_DERIVED_FIELDS) {
+    for (const field of AVAILABLE_REQUIRED_FIELDS) {
       if (item[field] === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -213,36 +244,36 @@ const dailyScannerResultShape = z.object({
   timeframe: scannerTimeframeSchema,
   scan_reference_time: isoDatetimeString,
 
-  universe: z.array(scannerSymbolSchema).length(4),
+  universe: z.array(scannerSymbolSchema).min(1),
 
   total_markets: z.number().int(),
   available_markets: z.number().int(),
   unavailable_markets: z.number().int(),
   qualifying_markets: z.number().int(),
 
-  items: z.array(scannerItemSchema).length(4),
+  items: z.array(scannerItemSchema).min(1),
 });
 
 /** Mirrors `app.scanner.models.DailyScannerResult` exactly, including
- * its D104 cross-field invariants: exact canonical universe/order,
- * exactly four items in canonical order, every item's timeframe
+ * its D104 cross-field invariants: exact server universe/order,
+ * exactly one item per returned eligible symbol, every item's timeframe
  * matching the result's own, and exact count consistency. */
 export const dailyScannerResultSchema = dailyScannerResultShape
   .strict()
   .superRefine((result, ctx) => {
-    if (!arraysEqual(result.universe, CANONICAL_SCANNER_UNIVERSE)) {
+    if (new Set(result.universe).size !== result.universe.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "universe must equal the exact canonical scanner universe in order",
+        message: "universe must contain unique canonical symbols",
         path: ["universe"],
       });
     }
 
     const itemSymbols = result.items.map((item) => item.symbol);
-    if (!arraysEqual(itemSymbols, CANONICAL_SCANNER_UNIVERSE)) {
+    if (!arraysEqual(itemSymbols, result.universe)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "items must be exactly the canonical universe, in canonical order",
+        message: "items must match the server universe in order",
         path: ["items"],
       });
     }
@@ -255,10 +286,10 @@ export const dailyScannerResultSchema = dailyScannerResultShape
       });
     }
 
-    if (result.total_markets !== 4) {
+    if (result.total_markets !== result.items.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "total_markets must equal 4",
+        message: "total_markets must equal items length",
         path: ["total_markets"],
       });
     }
@@ -279,10 +310,10 @@ export const dailyScannerResultSchema = dailyScannerResultShape
         path: ["unavailable_markets"],
       });
     }
-    if (result.available_markets + result.unavailable_markets !== 4) {
+    if (result.available_markets + result.unavailable_markets !== result.total_markets) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "available_markets + unavailable_markets must equal 4",
+        message: "available_markets + unavailable_markets must equal total_markets",
         path: ["available_markets"],
       });
     }

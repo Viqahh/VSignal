@@ -35,7 +35,12 @@ from typing import Protocol
 from starlette.concurrency import run_in_threadpool
 
 from app.analysis import AnalysisBuildResult, ExplanationContextUnrepresentableRiskStateError
-from app.chart_review import ChartImagePayload, ChartReviewResult, ChartReviewService
+from app.chart_review import (
+    ChartImagePayload,
+    ChartReviewContext,
+    ChartReviewResult,
+    ChartReviewService,
+)
 from app.chart_review.provider import ChartVisionProvider
 from app.explanations import ExplanationService
 from app.explanations.provider import ExplanationProvider
@@ -49,6 +54,12 @@ from .ai_models import (
 
 class _AnalysisAcquirer(Protocol):
     def build_analysis(self, *, symbol: str, timeframe: str) -> AnalysisBuildResult: ...
+
+
+class _ChartReviewContextAcquirer(Protocol):
+    def build_chart_review_context(
+        self, *, symbol: str, timeframe: str
+    ) -> ChartReviewContext: ...
 
 
 async def _safe_aclose(provider: object | None) -> None:
@@ -114,16 +125,11 @@ class ExplanationHttpService:
 
 
 class ChartReviewHttpService:
-    """A3B3 orchestration for `POST /api/v1/chart-review/{symbol}`. The
-    injected `analysis_service` must never resolve a `ReferenceQuote` —
-    see `get_chart_review_analysis_service` in `chart_review.py`, which
-    always constructs `AnalysisHttpService(..., quote_service=None, ...)`
-    for this route, mechanically guaranteeing zero reference-quote
-    provider calls."""
+    """Chart Review orchestration over a server-owned context acquirer."""
 
     def __init__(
         self,
-        analysis_service: _AnalysisAcquirer,
+        analysis_service: _ChartReviewContextAcquirer,
         provider_factory: Callable[[], ChartVisionProvider | None],
     ) -> None:
         self._analysis_service = analysis_service
@@ -132,18 +138,19 @@ class ChartReviewHttpService:
     async def review(
         self, *, symbol: str, timeframe: str, payload: ChartImagePayload
     ) -> ChartReviewResult:
-        build = await run_in_threadpool(
-            self._analysis_service.build_analysis, symbol=symbol, timeframe=timeframe
+        context = await run_in_threadpool(
+            self._analysis_service.build_chart_review_context,
+            symbol=symbol,
+            timeframe=timeframe,
         )
-        context = build.build_chart_review_context()
 
         provider = _safe_build_provider(self._provider_factory)
         try:
             return await ChartReviewService(provider).review(
                 context,
                 payload,
-                user_selected_symbol=build.candle.symbol,
-                user_selected_timeframe=build.candle.timeframe,
+                user_selected_symbol=context.selected_symbol,
+                user_selected_timeframe=context.selected_timeframe,
             )
         finally:
             await _safe_aclose(provider)

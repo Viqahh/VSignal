@@ -2,6 +2,7 @@
 
 import { Select } from "../ui/Select";
 import { MarketSelect } from "../ui/MarketSelect";
+import { TimeframeSelect } from "../ui/TimeframeSelect";
 import { Button } from "../ui/Button";
 import type {
   MarketOption,
@@ -23,8 +24,10 @@ import {
  * is offered -- the accepted domain has no compatibility matrix.
  *
  * D156 widens only the first selection: the symbol dropdown became the
- * grouped market selector over the whole supervisor universe. The other
- * three selections, and the v3 semantics behind them, are unchanged.
+ * grouped market selector over the whole supervisor universe. D163G
+ * restyles the panel to the Figma system and turns the timeframe into
+ * visible chips. The v3 semantics behind all four selections, and the
+ * capability-derived option lists, are unchanged.
  */
 export function SignalAiControlPanel({
   market,
@@ -60,8 +63,8 @@ export function SignalAiControlPanel({
   analyzable: boolean;
 }) {
   return (
-    <section className="vs-card">
-      <div className="vs-control-panel">
+    <section className="rounded-xl border border-border bg-card p-5 shadow-sm shadow-black/20">
+      <div className="grid gap-5 lg:grid-cols-2">
         <MarketSelect
           id="v3-symbol-select"
           label="Pasar"
@@ -69,12 +72,10 @@ export function SignalAiControlPanel({
           options={marketOptions}
           onChange={onMarketChange}
         />
-        <Select
+        <TimeframeSelect
           id="v3-timeframe-select"
-          label="Timeframe"
           value={timeframe}
-          onChange={(event) => {
-            const value = event.target.value;
+          onChange={(value) => {
             if (value === "DAILY_REFERENCE" || isV3Timeframe(value)) {
               onTimeframeChange(value);
             }
@@ -111,20 +112,28 @@ export function SignalAiControlPanel({
             label: STRATEGY_FAMILY_LABEL[value],
           }))}
         />
+      </div>
+      <div className="mt-5 flex flex-col gap-4 border-t border-border/50 pt-5 sm:flex-row sm:items-center sm:justify-between">
+        {timeframeOptions.length === 1 ? (
+          <p
+            className="text-xs text-secondary-foreground"
+            data-testid="fixed-timeframe-note"
+          >
+            Interval tetap: analisis menggunakan satu interval data yang telah terverifikasi untuk market ini.
+          </p>
+        ) : (
+          <span />
+        )}
         <Button
           type="button"
           onClick={onAnalyze}
           disabled={loading || !analyzable}
           aria-busy={loading}
+          className="h-11 w-full sm:w-auto"
         >
           {loading ? "Menganalisis..." : "Analisis Signal"}
         </Button>
       </div>
-      {timeframeOptions.length === 1 && (
-        <p className="vs-disclosure" data-testid="fixed-timeframe-note">
-          Interval tetap: analisis menggunakan satu interval data yang telah terverifikasi untuk market ini.
-        </p>
-      )}
     </section>
   );
 }

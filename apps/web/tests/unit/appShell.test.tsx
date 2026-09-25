@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { AppShell } from "../../components/app-shell/AppShell";
 
 const pathname = vi.hoisted(() => ({ value: "/" }));
@@ -9,41 +10,40 @@ afterEach(() => {
   cleanup();
 });
 
-const NAV = ["Analisis", "Signal AI", "Review Chart", "Riwayat", "Scanner"];
+/** Figma sidebar order. */
+const NAV = ["Analisis", "Signal AI", "Scanner", "Riwayat", "Review Chart"];
+
+function renderShell(path: string) {
+  pathname.value = path;
+  return render(
+    <AppShell>
+      <p>konten</p>
+    </AppShell>,
+  );
+}
+
+function nav(): HTMLElement {
+  return screen.getByRole("navigation", { name: "Navigasi utama" });
+}
 
 describe("AppShell", () => {
-  it("keeps the accepted primary navigation, on desktop and mobile", () => {
-    pathname.value = "/";
-    render(
-      <AppShell>
-        <p>konten</p>
-      </AppShell>,
-    );
-
-    const desktop = screen.getByRole("navigation", { name: "Navigasi utama" });
+  it("keeps every accepted destination in one navigation", () => {
+    renderShell("/");
     expect(
-      within(desktop)
+      within(nav())
         .getAllByRole("link")
-        .map((a) => a.textContent),
-    ).toEqual(NAV);
-
-    const mobile = screen.getByRole("navigation", {
-      name: "Navigasi utama (mobile)",
-    });
-    expect(
-      within(mobile)
-        .getAllByRole("link")
-        .map((a) => a.textContent),
+        .map((link) => link.textContent),
     ).toEqual(NAV);
   });
 
-  /** The active item in one nav, by its accessible current state. */
-  function activeIn(navName: string): string[] {
-    const nav = screen.getByRole("navigation", { name: navName });
-    return within(nav)
-      .getAllByRole("link", { current: "page" })
-      .map((link) => link.textContent ?? "");
-  }
+  it("uses a single navigation on desktop and mobile", () => {
+    renderShell("/");
+    // D163G replaced the duplicated desktop nav + mobile bottom bar with
+    // one sidebar that becomes a drawer. One list of destinations means the
+    // two can no longer drift apart.
+    expect(screen.getAllByRole("navigation")).toHaveLength(1);
+    expect(screen.getAllByRole("link")).toHaveLength(NAV.length);
+  });
 
   it.each([
     ["/", "Analisis"],
@@ -54,65 +54,139 @@ describe("AppShell", () => {
     // D142: a nested history route still belongs to the Riwayat section.
     ["/history/abc-123", "Riwayat"],
     ["/history/some/deeper/path", "Riwayat"],
-  ])("marks exactly one item current in each nav at %s", (path, expected) => {
-    pathname.value = path;
-    render(
-      <AppShell>
-        <p>konten</p>
-      </AppShell>,
-    );
-
-    expect(activeIn("Navigasi utama")).toEqual([expected]);
-    expect(activeIn("Navigasi utama (mobile)")).toEqual([expected]);
+  ])("marks exactly one item current at %s", (path, expected) => {
+    renderShell(path);
+    expect(
+      within(nav())
+        .getAllByRole("link", { current: "page" })
+        .map((link) => link.textContent),
+    ).toEqual([expected]);
   });
 
   it("does not let a sibling path claim a section", () => {
     // `/history-other` shares a prefix with `/history` but not a segment
     // boundary, so it must not activate Riwayat -- and `/` must not be
     // activated by every route either.
-    pathname.value = "/history-other";
-    render(
-      <AppShell>
-        <p>konten</p>
-      </AppShell>,
-    );
-
+    renderShell("/history-other");
     expect(screen.queryAllByRole("link", { current: "page" })).toHaveLength(0);
   });
 
   it("marks the active page in a way that does not depend on colour", () => {
-    pathname.value = "/signal-ai";
-    render(
-      <AppShell>
-        <p>konten</p>
-      </AppShell>,
-    );
+    renderShell("/signal-ai");
 
-    // aria-current is the non-visual signal; both navs carry it.
     const current = screen.getAllByRole("link", { current: "page" });
-    expect(current).toHaveLength(2);
-    for (const link of current) {
-      expect(link).toHaveTextContent("Signal AI");
-    }
-    // Every other destination is explicitly not current.
-    const others = screen
+    expect(current).toHaveLength(1);
+    expect(current[0]).toHaveTextContent("Signal AI");
+
+    for (const link of screen
       .getAllByRole("link")
-      .filter((link) => !link.textContent?.includes("Signal AI"));
-    expect(others).toHaveLength(8);
-    for (const link of others) {
+      .filter((link) => !link.textContent?.includes("Signal AI"))) {
       expect(link).not.toHaveAttribute("aria-current");
     }
   });
 
-  it("renders the restrained brand and a main landmark", () => {
-    pathname.value = "/";
-    render(
-      <AppShell>
-        <p>konten</p>
-      </AppShell>,
-    );
-    expect(screen.getByText("VSignal")).toBeInTheDocument();
-    expect(screen.getByText("Trading Decision Support")).toBeInTheDocument();
+  it("renders the brand and a main landmark", () => {
+    renderShell("/");
+    // The brand splits its accent letter into its own element, so the name
+    // is asserted on rendered text rather than a single text node.
+    expect(document.body.textContent).toContain("VSignal");
     expect(screen.getByRole("main")).toHaveTextContent("konten");
+  });
+
+  describe("mobile drawer", () => {
+    it("opens, closes on navigation, and restores focus on Escape", async () => {
+      renderShell("/");
+      const open = screen.getByRole("button", { name: "Buka navigasi" });
+      expect(open).toHaveAttribute("aria-expanded", "false");
+
+      await userEvent.click(open);
+      expect(open).toHaveAttribute("aria-expanded", "true");
+      // Focus moves into the drawer, so the next Tab stays inside it.
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Tutup navigasi" }),
+      );
+
+      // Escape dismisses and hands focus back to the control that opened it.
+      await userEvent.keyboard("{Escape}");
+      expect(open).toHaveAttribute("aria-expanded", "false");
+      expect(document.activeElement).toBe(open);
+
+      // Following a link closes the drawer too.
+      await userEvent.click(open);
+      expect(open).toHaveAttribute("aria-expanded", "true");
+      await userEvent.click(within(nav()).getByRole("link", { name: "Scanner" }));
+      expect(open).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("makes the page behind it non-focusable while open", async () => {
+      renderShell("/");
+      const background = document.querySelector<HTMLElement>(
+        "[data-testid='vs-shell-content'], .lg\\:pl-64",
+      );
+      expect(background).not.toBeNull();
+      // Closed: the page behind is ordinary, focusable content.
+      expect(background).not.toHaveAttribute("inert");
+
+      await userEvent.click(screen.getByRole("button", { name: "Buka navigasi" }));
+      // Open: `inert` removes it from the tab order and the a11y tree, so
+      // `aria-modal` is not a claim the markup fails to keep.
+      expect(background).toHaveAttribute("inert");
+
+      await userEvent.keyboard("{Escape}");
+      expect(background).not.toHaveAttribute("inert");
+    });
+
+    it("wraps Tab and Shift+Tab within the drawer's own controls", async () => {
+      renderShell("/");
+      await userEvent.click(screen.getByRole("button", { name: "Buka navigasi" }));
+
+      const drawer = document.getElementById("vs-sidebar");
+      expect(drawer).not.toBeNull();
+      const focusable = Array.from(
+        drawer!.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"),
+      );
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      expect(first).toBe(screen.getByRole("button", { name: "Tutup navigasi" }));
+
+      // Forward from the last control wraps to the first, rather than
+      // escaping into the page behind the overlay.
+      last.focus();
+      await userEvent.tab();
+      expect(document.activeElement).toBe(first);
+
+      // And backwards from the first wraps to the last.
+      await userEvent.tab({ shift: true });
+      expect(document.activeElement).toBe(last);
+    });
+
+    it("is a dialog only while it is a drawer", async () => {
+      renderShell("/");
+      // On desktop the sidebar is permanent furniture, not a dialog.
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Buka navigasi" }));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+  });
+
+  it("ships no fabricated data-health or account widget", () => {
+    renderShell("/");
+    const shell = screen.getByRole("main").ownerDocument.body.textContent ?? "";
+    // The Figma prototype's "Market Data: Fresh / Binance / OANDA Agg /
+    // <100ms lag" popover and its User/Settings entries were mock: VSignal
+    // exposes no global data-health endpoint and no account surface.
+    for (const fabricated of [
+      "Market Data",
+      "OANDA",
+      "lag",
+      "Data Connection Status",
+      "Settings",
+    ]) {
+      expect(shell).not.toContain(fabricated);
+    }
+    expect(
+      screen.queryByRole("button", { name: /settings|akun|profil/i }),
+    ).not.toBeInTheDocument();
   });
 });

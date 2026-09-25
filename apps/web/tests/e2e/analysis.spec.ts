@@ -1,4 +1,7 @@
 import { test, expect } from "@playwright/test";
+import {
+  selectMarket,
+} from "./support/controls";
 import { buildAnalysisFixture } from "../fixtures/analysis";
 import { buildExplanationAvailableFixture, buildExplanationDegradedFixture } from "../fixtures/explanation";
 import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
@@ -75,7 +78,7 @@ test.describe("Analysis workbench", () => {
       await route.fulfill({ json: buildSilverReferenceAnalysisFixture() });
     });
     await page.goto("/");
-    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:XAGUSD");
+    await selectMarket(page, "CROSS_ASSET:XAGUSD");
     await page.getByRole("button", { name: "Analisis Sekarang" }).click();
     await expect(page.getByTestId("cross-asset-analysis-result")).toBeVisible();
     expect(requestBody).toEqual({
@@ -92,7 +95,7 @@ test.describe("Analysis workbench", () => {
       await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
     });
     await page.goto("/");
-    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:NDX");
+    await selectMarket(page, "CROSS_ASSET:NDX");
     await expect(page.getByText(/Data analisis terverifikasi belum tersedia/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Analisis Sekarang" })).toBeDisabled();
   });
@@ -113,7 +116,7 @@ test.describe("Analysis workbench", () => {
       });
     });
     await page.goto("/");
-    await page.getByLabel("Pasar").selectOption("CROSS_ASSET:EURUSD");
+    await selectMarket(page, "CROSS_ASSET:EURUSD");
     await page.getByRole("button", { name: "Analisis Sekarang" }).click();
     await expect(page.getByText(/sudah terlalu lama/)).toBeVisible();
     await expect(page.getByText(/raw provider secret detail/)).toHaveCount(0);

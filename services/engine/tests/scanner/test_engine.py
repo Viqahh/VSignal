@@ -200,7 +200,7 @@ def test_public_decimal_close_stays_string_serialized_through_api_model():
 
 
 def test_scanner_version_exact():
-    assert SCANNER_VERSION == "daily-scanner-v0.1"
+    assert SCANNER_VERSION == "daily-scanner-v0.2"
 
 
 def test_rsi_adx_breakout_flags_carried_through_item():

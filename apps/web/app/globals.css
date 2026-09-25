@@ -1,22 +1,86 @@
+/*
+ * VSignal design system.
+ *
+ * D163G folds the Figma visual language in as the single source of truth
+ * for colour, radius and typography. Tailwind 4 supplies the utilities the
+ * Figma components are written in, and the accepted `vs-*` component classes
+ * below now *derive* their values from the same tokens -- so there is one
+ * palette, not two competing ones, and restyling happens in one place.
+ *
+ * Preflight is deliberately NOT imported. `@import "tailwindcss"` would pull
+ * in a global reset that silently re-bases every accepted `vs-*` rule (list
+ * markers, heading sizes, form controls, borders). Importing only the theme
+ * and utilities layers gives the Figma utilities without touching a single
+ * accepted style.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo,
+    monospace;
+
+  /* Figma palette: dark graphite surfaces, restrained blue accent. */
+  --color-background: #0f1115;
+  --color-foreground: #f8fafc;
+
+  --color-card: #181b21;
+  --color-card-foreground: #f8fafc;
+
+  --color-primary: #3b82f6;
+  --color-primary-foreground: #ffffff;
+
+  --color-secondary: #262a33;
+  --color-secondary-foreground: #94a3b8;
+
+  --color-muted: #1e2229;
+  --color-muted-foreground: #64748b;
+
+  --color-accent: #1d4ed8;
+  --color-accent-foreground: #ffffff;
+
+  --color-border: #262a33;
+  --color-ring: #3b82f6;
+
+  /* Semantic colour is reserved for meaning, never decoration. */
+  --color-positive: #10b981;
+  --color-positive-muted: rgba(16, 185, 129, 0.15);
+  --color-negative: #ef4444;
+  --color-negative-muted: rgba(239, 68, 68, 0.15);
+  --color-warning: #f59e0b;
+  --color-warning-muted: rgba(245, 158, 11, 0.15);
+
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+}
+
 :root {
   color-scheme: dark;
 
-  --bg: #0a0e14;
-  --surface-1: #10161f;
-  --surface-2: #171e2a;
-  --border: #263140;
-  --text: #e7edf5;
-  --muted: #93a1b5;
-  --accent: #4da3ff;
-  --accent-text: #04101f;
-  --buy: #2fbf71;
-  --sell: #ef5f6a;
-  --neutral: #93a1b5;
-  --warning: #e6b64d;
-  --danger: #ef5f6a;
+  /* D163G: the accepted `vs-*` tokens now alias the Figma palette above,
+     so the two systems cannot drift apart. Renaming stays deliberate --
+     every existing rule keeps working against the name it already uses. */
+  --bg: var(--color-background);
+  --surface-1: var(--color-card);
+  --surface-2: var(--color-secondary);
+  --border: var(--color-border);
+  --text: var(--color-foreground);
+  --muted: var(--color-secondary-foreground);
+  --accent: var(--color-primary);
+  --accent-text: var(--color-primary-foreground);
+  --buy: var(--color-positive);
+  --sell: var(--color-negative);
+  --neutral: var(--color-secondary-foreground);
+  --warning: var(--color-warning);
+  --danger: var(--color-negative);
 
-  --success: #2fbf71;
-  --unavailable: #93a1b5;
+  --success: var(--color-positive);
+  --unavailable: var(--color-muted-foreground);
 
   /* D141: one restrained spacing ramp. No arbitrary values anywhere else. */
   --s1: 4px;
@@ -38,94 +102,75 @@
   --radius-lg: 14px;
   --focus-ring: 0 0 0 3px rgba(77, 163, 255, 0.55);
 
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
-    sans-serif;
+  /* D163G: one type stack, owned by the @theme block above. */
 }
 
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --bg: #f5f7fa;
-    --surface-1: #ffffff;
-    --surface-2: #eef1f6;
-    --border: #d7dde6;
-    --text: #10161f;
-    --muted: #5b6675;
-    --accent: #1f6fd6;
-    --accent-text: #ffffff;
-    --buy: #178a4c;
-    --sell: #c5313c;
-    --neutral: #5b6675;
-    --warning: #93700f;
-    --danger: #c5313c;
-    --success: #178a4c;
-    --unavailable: #5b6675;
+/* D163G: VSignal is a single dark graphite theme.
+   The Figma visual system defines no light palette, and the previous light
+   overrides would have re-coloured only the legacy `vs-*` rules -- leaving
+   the Figma-derived components dark on a light page. One theme, no mixture. */
+
+/*
+ * D163G: these element-level defaults live in the `base` layer.
+ *
+ * Unlayered CSS outranks every layer, so leaving `a { color }` unlayered
+ * made it beat the Tailwind text-colour utility on the nav links -- they
+ * rendered as default blue underlined anchors inside the sidebar. In the
+ * base layer the utilities win, while the `vs-*` component rules below
+ * stay unlayered and keep their existing precedence.
+ */
+@layer base {
+  * {
+    box-sizing: border-box;
   }
-}
 
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f5f7fa;
-  --surface-1: #ffffff;
-  --surface-2: #eef1f6;
-  --border: #d7dde6;
-  --text: #10161f;
-  --muted: #5b6675;
-  --accent: #1f6fd6;
-  --accent-text: #ffffff;
-  --buy: #178a4c;
-  --sell: #c5313c;
-  --neutral: #5b6675;
-  --warning: #93700f;
-  --danger: #c5313c;
-  --success: #178a4c;
-  --unavailable: #5b6675;
-}
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+  }
 
-* {
-  box-sizing: border-box;
-}
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
 
-html,
-body {
-  margin: 0;
-  padding: 0;
-}
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-weight: 700;
+    margin: 0;
+  }
 
-body {
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-}
+  button,
+  select,
+  input {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
 
-h1,
-h2,
-h3,
-h4 {
-  font-weight: 700;
-  margin: 0;
-}
+  a {
+    color: var(--accent);
+    text-decoration: none;
+  }
 
-button,
-select,
-input {
-  font-family: inherit;
-  font-size: inherit;
-  color: inherit;
-}
+  /* Prose links keep their underline; navigation and buttons do not. */
+  p a,
+  li a {
+    text-decoration: underline;
+  }
 
-a {
-  color: var(--accent);
-}
-
-:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-  border-radius: var(--radius-sm);
+  :focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+    border-radius: var(--radius-sm);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -272,11 +317,15 @@ a {
   }
 }
 
+/* D163G: the Figma card geometry. Every accepted surface already uses
+   `.vs-card`, so aligning the rule here restyles all of them at once
+   instead of rewriting a dozen components to the same effect. */
 .vs-card {
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--s4) var(--s5);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  padding: var(--s5);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .vs-card + .vs-card {
@@ -285,7 +334,8 @@ a {
 
 .vs-card__title {
   font-size: var(--t-section);
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   margin-bottom: 4px;
 }
 
@@ -297,13 +347,13 @@ a {
 
 .vs-disclosure {
   font-size: var(--t-meta);
-  color: var(--muted);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
+  color: var(--color-secondary-foreground);
+  background: rgba(15, 17, 21, 0.4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 12px 16px;
   margin-top: 12px;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .vs-field {
@@ -319,6 +369,7 @@ a {
 }
 
 .vs-select {
+  border-radius: var(--radius-md);
   min-height: 44px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
@@ -367,29 +418,40 @@ a {
   gap: var(--s3) var(--s4);
 }
 
+/* D163G: the Figma badge. Semantic colour carries a tinted fill as well as
+   a border, but the direction is always spelled out in the label -- colour
+   is never the only signal. */
 .vs-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: 2px 10px;
   border-radius: 999px;
-  font-size: 13px;
-  font-weight: 700;
-  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border: 1px solid var(--color-border);
+  background: var(--color-secondary);
+  color: var(--color-secondary-foreground);
 }
 
 .vs-badge[data-direction="BUY"] {
-  color: var(--buy);
-  border-color: var(--buy);
+  color: var(--color-positive);
+  border-color: rgba(16, 185, 129, 0.2);
+  background: var(--color-positive-muted);
 }
 
 .vs-badge[data-direction="SELL"] {
-  color: var(--sell);
-  border-color: var(--sell);
+  color: var(--color-negative);
+  border-color: rgba(239, 68, 68, 0.2);
+  background: var(--color-negative-muted);
 }
 
 .vs-badge[data-direction="NO_TRADE"] {
-  color: var(--neutral);
+  color: var(--color-warning);
+  border-color: rgba(245, 158, 11, 0.2);
+  background: var(--color-warning-muted);
 }
 
 .vs-grid {

@@ -3,9 +3,35 @@ import {
   buildChartReviewFullExtractionFixture,
   buildChartReviewSymbolMismatchFixture,
 } from "../fixtures/chartReview";
+import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const FAKE_PNG = Buffer.concat([PNG_SIGNATURE, Buffer.alloc(64)]);
+
+test("capability controls are keyboard-operable and responsive", async ({ page }) => {
+  await page.route("**/api/cross-assets", async (route) => {
+    await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
+  });
+  await page.goto("/chart-review");
+
+  const market = page.getByRole("combobox", { name: "Pasar" });
+  await market.focus();
+  await page.keyboard.press("Enter");
+  const search = page.getByRole("textbox", { name: "Cari pasar" });
+  await search.fill("S&P 500");
+  await page.keyboard.press("Enter");
+
+  await expect(market).toContainText("S&P 500");
+  await expect(page.getByRole("radio", { name: "D1" })).toBeChecked();
+  await expect(page.getByRole("radiogroup", { name: "Timeframe" })).toContainText("D1");
+
+  for (const width of [390, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  }
+});
 
 test("Chart Review mismatch: authoritative snapshot first, extracted ETH marked non-authoritative", async ({
   page,

@@ -181,8 +181,8 @@ export async function fetchExplanation(
 }
 
 export async function postChartReview(
-  symbol: Symbol,
-  timeframe: Timeframe,
+  symbol: string,
+  timeframe: V3Timeframe,
   file: File,
   signal: AbortSignal,
 ): Promise<{ data: ChartReviewResult; captureToken: CaptureToken }> {
@@ -306,7 +306,7 @@ export async function saveHistoryNote(params: {
 // --------------------------------------------------------------------------- #
 
 /**
- * Runs one on-demand scan of the fixed four-market canonical universe at
+ * Runs one on-demand scan of the server's capability-derived canonical universe at
  * `timeframe`. The browser controls only `timeframe` -- there is no
  * symbol/universe parameter. Never triggers a per-card drill-down
  * `/api/analysis` call; the scanner response is presented as-is.

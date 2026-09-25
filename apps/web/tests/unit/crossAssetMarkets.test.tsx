@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import {
+  VALUE_TO_LABEL,
+  marketGroupLabels,
+  marketOptionLabels,
+  marketTrigger,
+  selectMarket,
+  selectedTimeframe,
+} from "../support/controls";
 import SignalAiPage from "../../app/signal-ai/page";
 import * as apiClient from "../../lib/api/client";
 import {
@@ -100,19 +108,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function marketSelect(): HTMLSelectElement {
-  return screen.getByLabelText("Pasar") as HTMLSelectElement;
-}
-
-function groupLabels(select: HTMLSelectElement): string[] {
-  return [...select.querySelectorAll("optgroup")].map(
-    (group) => group.getAttribute("label") ?? "",
-  );
-}
-
 async function renderLoaded() {
   render(<SignalAiPage />);
-  await waitFor(() => expect(groupLabels(marketSelect()).length).toBe(5));
+  // The catalog arrives asynchronously; the cross-asset groups only exist
+  // once it has. Waiting on the rendered groups keeps this behavioural.
+  await waitFor(async () =>
+    expect((await marketGroupLabels()).length).toBe(5),
+  );
 }
 
 describe("D156 supervisor market universe", () => {
@@ -134,7 +136,7 @@ describe("D156 supervisor market universe", () => {
 
   it("shows all five market groups", async () => {
     await renderLoaded();
-    expect(groupLabels(marketSelect())).toEqual([
+    expect(await marketGroupLabels()).toEqual([
       "Crypto",
       "Forex",
       "Logam",
@@ -145,8 +147,7 @@ describe("D156 supervisor market universe", () => {
 
   it("lists every requested supervisor market", async () => {
     await renderLoaded();
-    const select = marketSelect();
-    const labels = [...select.querySelectorAll("option")].map((o) => o.textContent);
+    const labels = await marketOptionLabels();
     for (const expected of [
       "BTC/USDT", "ETH/USDT", "BNB/USDT", "SOL/USDT",
       "EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD",
@@ -161,7 +162,7 @@ describe("D156 supervisor market universe", () => {
 
   it("never labels a cross-asset market 'coming soon'", async () => {
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
+    await selectMarket("CROSS_ASSET:SPX");
     const page = document.body.textContent ?? "";
     for (const forbidden of ["coming soon", "Coming soon", "Segera hadir", "segera hadir"]) {
       expect(page).not.toContain(forbidden);
@@ -174,7 +175,7 @@ describe("D156 supervisor market universe", () => {
     await renderLoaded();
 
     for (const instrument of ["EURUSD", "XAUUSD", "WTIUSD", "SPX", "DAX40"]) {
-      await userEvent.selectOptions(marketSelect(), `CROSS_ASSET:${instrument}`);
+      await selectMarket(`CROSS_ASSET:${instrument}`);
       await userEvent.click(
         screen.getByRole("button", { name: /Analisis Signal/i }),
       );
@@ -184,7 +185,7 @@ describe("D156 supervisor market universe", () => {
 
   it("shows the calibration notice instead of a signal", async () => {
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:XAUUSD");
+    await selectMarket("CROSS_ASSET:XAUUSD");
 
     const notice = screen.getByTestId("cross-asset-notice");
     for (const line of CROSS_ASSET_CALIBRATION_NOTICE.split("\n")) {
@@ -206,14 +207,14 @@ describe("D156 supervisor market universe", () => {
   it("distinguishes a configured provider from an unavailable one", async () => {
     await renderLoaded();
 
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:EURUSD");
+    await selectMarket("CROSS_ASSET:EURUSD");
     expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
       "Penyedia data sudah dikonfigurasi",
     );
     // D157: configuration is not connectivity -- no "terhubung" claim.
     expect(document.body.textContent ?? "").not.toContain("terhubung");
 
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
+    await selectMarket("CROSS_ASSET:SPX");
     const status = screen.getByTestId("cross-asset-data-status");
     // D160: this line is about the *production provider mapping*, stated
     // separately from verified capability evidence.
@@ -223,7 +224,7 @@ describe("D156 supervisor market universe", () => {
 
   it("fabricates no price for an unavailable instrument", async () => {
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:BRENTUSD");
+    await selectMarket("CROSS_ASSET:BRENTUSD");
     const notice = screen.getByTestId("cross-asset-notice");
     // nothing that could be read as a quoted level
     expect(notice.textContent).not.toMatch(/\d+[.,]\d{2,}/);
@@ -235,10 +236,10 @@ describe("D156 supervisor market universe", () => {
     );
     await renderLoaded();
 
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
+    await selectMarket("CROSS_ASSET:SPX");
     expect(screen.getByTestId("cross-asset-notice")).toBeInTheDocument();
 
-    await userEvent.selectOptions(marketSelect(), "CRYPTO:ETHUSDT");
+    await selectMarket("CRYPTO:ETHUSDT");
     expect(screen.queryByTestId("cross-asset-notice")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
@@ -251,52 +252,55 @@ describe("D156 supervisor market universe", () => {
     render(<SignalAiPage />);
 
     await waitFor(() => expect(fetchCatalogMock).toHaveBeenCalled());
-    const labels = [...marketSelect().querySelectorAll("option")].map(
-      (o) => o.getAttribute("value"),
-    );
     // no invented instrument list; the accepted crypto universe is intact
-    expect(labels).toEqual(SUPPORTED_SYMBOLS.map((s) => `CRYPTO:${s}`));
+    expect(await marketOptionLabels()).toEqual(
+      SUPPORTED_SYMBOLS.map((symbol) => VALUE_TO_LABEL[`CRYPTO:${symbol}`]),
+    );
   });
 
   // -- 14. mobile + desktop selector behaviour ------------------------------
 
-  it("uses one native grouped control on both mobile and desktop", async () => {
+  it("uses one grouped control on both mobile and desktop", async () => {
     await renderLoaded();
-    const select = marketSelect();
 
-    // A native <select> with <optgroup> is the same element at every
-    // viewport: the platform supplies the mobile picker, so there is no
-    // second mobile-only control that could drift from this one.
-    expect(select.tagName).toBe("SELECT");
-    expect(select.multiple).toBe(false);
+    // One control at every viewport: there is no second mobile-only
+    // selector that could drift from this one.
+    expect(screen.getAllByRole("combobox", { name: "Pasar" })).toHaveLength(1);
     expect(document.querySelectorAll('[id="v3-symbol-select"]')).toHaveLength(1);
-    expect(screen.getAllByLabelText("Pasar")).toHaveLength(1);
 
-    for (const group of select.querySelectorAll("optgroup")) {
-      expect(group.getAttribute("label")).toBeTruthy();
-      expect(within(group as unknown as HTMLElement).queryAllByRole("option").length)
-        .toBeGreaterThan(0);
-    }
+    const groups = await marketGroupLabels();
+    expect(groups.every((label) => label.length > 0)).toBe(true);
+    expect((await marketOptionLabels()).length).toBeGreaterThan(groups.length);
   });
 
   it("keeps the selection working via the keyboard", async () => {
     await renderLoaded();
-    const select = marketSelect();
-    select.focus();
-    expect(document.activeElement).toBe(select);
-    await userEvent.selectOptions(select, "CROSS_ASSET:DAX40");
-    expect(select.value).toBe("CROSS_ASSET:DAX40");
+    const trigger = marketTrigger();
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    // Opened, filtered and committed entirely from the keyboard.
+    await userEvent.keyboard("{ArrowDown}");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    await userEvent.type(screen.getByLabelText("Cari pasar"), "DAX");
+    await userEvent.keyboard("{Enter}");
+
+    expect(trigger).toHaveTextContent("DAX 40");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    // Focus returns to the trigger, never stranded on a removed element.
+    expect(document.activeElement).toBe(trigger);
   });
 });
 
 describe("D160 capability wording", () => {
   it("exposes Silver as verified daily reference without an M15 claim", async () => {
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:XAGUSD");
+    await selectMarket("CROSS_ASSET:XAGUSD");
     expect(screen.getByTestId("cross-asset-capability")).toHaveTextContent(
       "Harga referensi harian terverifikasi",
     );
-    expect(screen.getByLabelText("Timeframe")).toHaveValue("DAILY_REFERENCE");
+    expect(selectedTimeframe()).toBe("Referensi harian");
     expect(screen.getByTestId("cross-asset-capability")).not.toHaveTextContent("M15");
   });
 
@@ -310,7 +314,7 @@ describe("D160 capability wording", () => {
       ),
     });
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:XAGUSD");
+    await selectMarket("CROSS_ASSET:XAGUSD");
     expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
       "Provider sudah dipetakan, runtime belum aktif",
     );
@@ -321,7 +325,7 @@ describe("D160 capability wording", () => {
 
     // WTI: no frozen production provider, but a verified daily reference
     // series. Both facts are stated, separately, without contradiction.
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:WTIUSD");
+    await selectMarket("CROSS_ASSET:WTIUSD");
     expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
       "Provider produksi belum ditetapkan",
     );
@@ -335,7 +339,7 @@ describe("D160 capability wording", () => {
 
   it("states no verified capability when there genuinely is none", async () => {
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:SPX");
+    await selectMarket("CROSS_ASSET:SPX");
     expect(screen.getByTestId("cross-asset-capability")).toHaveTextContent(
       "Belum ada kapabilitas terverifikasi",
     );
@@ -352,9 +356,9 @@ describe("D160 capability wording", () => {
       ],
     });
     render(<SignalAiPage />);
-    await waitFor(() => expect(groupLabels(marketSelect()).length).toBe(5));
+    await waitFor(async () => expect((await marketGroupLabels()).length).toBe(5));
 
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:EURUSD");
+    await selectMarket("CROSS_ASSET:EURUSD");
     const capability = screen.getByTestId("cross-asset-capability");
     expect(capability).toHaveTextContent("Data M15 terverifikasi");
     // one M15 probe must not be worded as blanket intraday support
@@ -369,7 +373,7 @@ describe("D160 capability wording", () => {
 
   it("never shows a price, signal or performance figure", async () => {
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:BRENTUSD");
+    await selectMarket("CROSS_ASSET:BRENTUSD");
     const notice = screen.getByTestId("cross-asset-notice");
     expect(notice.textContent).not.toMatch(/\d+[.,]\d{2,}/);
     for (const forbidden of ["BUY", "SELL", "Win Rate", "win rate",
@@ -381,7 +385,7 @@ describe("D160 capability wording", () => {
   it("does not call any provider or candle endpoint while rendering", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:WTIUSD");
+    await selectMarket("CROSS_ASSET:WTIUSD");
 
     for (const call of fetchSpy.mock.calls) {
       const url = String(call[0]);
@@ -500,7 +504,7 @@ describe("D161 evidence contract at the BFF boundary", () => {
     // The BFF parses before the page ever sees the payload, so a bad
     // record cannot become a rendered claim.
     await renderLoaded();
-    await userEvent.selectOptions(marketSelect(), "CROSS_ASSET:WTIUSD");
+    await selectMarket("CROSS_ASSET:WTIUSD");
     const capability = screen.getByTestId("cross-asset-capability");
     expect(capability).toHaveTextContent("Harga referensi harian terverifikasi");
     expect(capability.textContent).not.toMatch(/M1|M5|M15|M30|H1|H4|D1/);

@@ -1,12 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { postChartReview, saveHistoryEntry, ApiError, type CaptureToken } from "../../lib/api/client";
 import { validateChartFile } from "../../lib/product/chartImageValidation";
 import type { ChartReviewResult } from "../../lib/contracts/chartReview";
 import type { HistoryEntryDetail } from "../../lib/contracts/history";
-import type { Symbol, Timeframe } from "../../lib/product/constants";
+import {
+  chartReviewMarketOptions,
+  chartReviewTimeframes,
+  DEFAULT_MARKET_VALUE,
+  findMarketOption,
+} from "../../lib/product/markets";
+import type { V3Timeframe } from "../../lib/product/v3Constants";
 import type { AsyncState, SaveState } from "../analysis/useAnalysisWorkflow";
+import { useMarketCatalog } from "../markets/useMarketCatalog";
 
 const IDLE: AsyncState<never> = { status: "idle", data: null, errorCode: null };
 
@@ -19,8 +26,21 @@ function newIdempotencyKey(): string {
 }
 
 export function useChartReviewWorkflow() {
-  const [symbol, setSymbolState] = useState<Symbol>("BTCUSDT" as Symbol);
-  const [timeframe, setTimeframeState] = useState<Timeframe>("H1" as Timeframe);
+  const catalogOptions = useMarketCatalog();
+  const marketOptions = useMemo(
+    () => chartReviewMarketOptions(catalogOptions),
+    [catalogOptions],
+  );
+  const [market, setMarketState] = useState(DEFAULT_MARKET_VALUE);
+  const selectedMarket = useMemo(
+    () => findMarketOption(marketOptions, market) ?? marketOptions[0],
+    [marketOptions, market],
+  );
+  const timeframeOptions = useMemo(
+    () => selectedMarket ? chartReviewTimeframes(selectedMarket) : [],
+    [selectedMarket],
+  );
+  const [timeframe, setTimeframeState] = useState<V3Timeframe>("H1");
   const [file, setFile] = useState<File | null>(null);
   const [clientError, setClientError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -59,21 +79,20 @@ export function useChartReviewWorkflow() {
     invalidateSavable();
   }, [invalidateSavable]);
 
-  const setSymbol = useCallback(
-    (next: Symbol) => {
-      setSymbolState(next);
-      resetSelectionState();
-    },
-    [resetSelectionState],
-  );
+  function setMarket(next: string) {
+    const option = findMarketOption(marketOptions, next);
+    if (!option) return;
+    setMarketState(next);
+    const nextTimeframe = chartReviewTimeframes(option)[0];
+    if (nextTimeframe) setTimeframeState(nextTimeframe);
+    resetSelectionState();
+  }
 
-  const setTimeframe = useCallback(
-    (next: Timeframe) => {
-      setTimeframeState(next);
-      resetSelectionState();
-    },
-    [resetSelectionState],
-  );
+  function setTimeframe(next: V3Timeframe) {
+    if (!timeframeOptions.includes(next)) return;
+    setTimeframeState(next);
+    resetSelectionState();
+  }
 
   const selectFile = useCallback(
     (next: File | null) => {
@@ -110,8 +129,12 @@ export function useChartReviewWorkflow() {
     invalidateSavable();
 
     try {
+      if (!selectedMarket) return;
+      const selectedSymbol = selectedMarket.selection.kind === "CRYPTO"
+        ? selectedMarket.selection.symbol
+        : selectedMarket.selection.instrument;
       const { data, captureToken: token } = await postChartReview(
-        symbol,
+        selectedSymbol,
         timeframe,
         file,
         abort.signal,
@@ -128,7 +151,7 @@ export function useChartReviewWorkflow() {
       const code = error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR";
       setResult({ status: "error", data: null, errorCode: code });
     }
-  }, [file, symbol, timeframe, invalidateSavable]);
+  }, [file, selectedMarket, timeframe, invalidateSavable]);
 
   const saveCurrentToHistory = useCallback(async (): Promise<HistoryEntryDetail | null> => {
     if (result.status !== "success" || !result.data || !captureToken || !idempotencyKeyRef.current) {
@@ -158,9 +181,11 @@ export function useChartReviewWorkflow() {
   }, [result, captureToken]);
 
   return {
-    symbol,
+    market,
+    marketOptions,
     timeframe,
-    setSymbol,
+    timeframeOptions,
+    setMarket,
     setTimeframe,
     file,
     previewUrl,

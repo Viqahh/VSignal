@@ -1,16 +1,23 @@
 import { test, expect } from "@playwright/test";
+import {
+  expectSelectedTimeframe,
+  selectTimeframe,
+} from "./support/controls";
 
 function scannerItem(overrides: Record<string, unknown> = {}) {
   return {
     symbol: "BTCUSDT",
+    asset_class: "CRYPTO",
     timeframe: "H1",
     status: "AVAILABLE",
     market_data_as_of: "2026-09-20T07:00:05Z",
     market_data_provider: "BINANCE",
+    latest_observation: "2026-09-20T06:59:59.999000Z",
     latest_closed_candle_open_time: "2026-09-20T06:00:00Z",
     latest_closed_candle_close_time: "2026-09-20T06:59:59.999000Z",
     latest_closed_candle_close: "65000.5",
     technical_bias: "NO_TRADE",
+    final_decision: null,
     technical_score: 0,
     signal_strength: 0,
     rsi14: 50.0,
@@ -33,8 +40,8 @@ function scannerResult(
 ) {
   const list = items as Array<{ status: string; qualifies: boolean }>;
   return {
-    contract_version: "daily-scanner-v0.1",
-    scanner_version: "daily-scanner-v0.1",
+    contract_version: "daily-scanner-v0.2",
+    scanner_version: "daily-scanner-v0.2",
     timeframe: "H1",
     scan_reference_time: "2026-09-20T07:00:00Z",
     universe: ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"],
@@ -89,7 +96,7 @@ test.describe("A6 Daily Market Scanner", () => {
     await page.goto("/scanner");
     expect(scannerCalls).toBe(0);
 
-    await expect(page.getByLabel("Timeframe")).toHaveValue("H1");
+    await expectSelectedTimeframe(page, "H1");
 
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
@@ -159,6 +166,7 @@ test.describe("A6 Daily Market Scanner", () => {
         unavailable_reason: "MARKET_DATA_UNAVAILABLE",
         market_data_as_of: null,
         market_data_provider: null,
+        latest_observation: null,
         latest_closed_candle_open_time: null,
         latest_closed_candle_close_time: null,
         latest_closed_candle_close: null,
@@ -215,7 +223,7 @@ test.describe("A6 Daily Market Scanner", () => {
     await page.goto("/scanner");
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
 
-    await page.getByLabel("Timeframe").selectOption("H4");
+    await selectTimeframe(page, "H4");
     await page.getByRole("button", { name: "Jalankan Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H4");
 

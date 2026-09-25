@@ -12,15 +12,18 @@ here -- this module only *reads* facts A3A already computed.
 from __future__ import annotations
 
 from app.analysis.models import DecisionSupportAnalysis
+from app.cross_asset.runtime import CrossAssetAnalysis
 from app.signals.models import Direction
+from app.trading_modes.analysis import DecisionSupportAnalysisV2
 
 from .models import (
-    CANONICAL_SCANNER_UNIVERSE,
     DailyScannerResult,
     ScannerCondition,
     ScannerItem,
     ScannerItemStatus,
     ScannerUnavailableReason,
+    eligible_scanner_universe,
+    scanner_asset_class,
 )
 
 
@@ -47,7 +50,10 @@ def evaluate_conditions(analysis: DecisionSupportAnalysis) -> tuple[ScannerCondi
 
 
 def build_available_item(
-    *, symbol: str, timeframe: str, analysis: DecisionSupportAnalysis
+    *,
+    symbol: str,
+    timeframe: str,
+    analysis: DecisionSupportAnalysis | DecisionSupportAnalysisV2,
 ) -> ScannerItem:
     """Build the `AVAILABLE` scanner item for one market from its
     already-produced analysis. `qualifies` is exactly "at least one v0.1
@@ -60,14 +66,21 @@ def build_available_item(
 
     return ScannerItem(
         symbol=symbol,
+        asset_class=scanner_asset_class(symbol),
         timeframe=timeframe,
         status=ScannerItemStatus.AVAILABLE,
         market_data_as_of=market_overview.market_data_as_of,
         market_data_provider=market_overview.market_data_provider,
+        latest_observation=candle.close_time.isoformat(),
         latest_closed_candle_open_time=candle.open_time,
         latest_closed_candle_close_time=candle.close_time,
         latest_closed_candle_close=candle.close,
         technical_bias=technical_analysis.technical_bias,
+        final_decision=(
+            analysis.risk_scenario.decision.direction
+            if analysis.risk_scenario.decision is not None
+            else None
+        ),
         technical_score=technical_analysis.technical_score,
         signal_strength=technical_analysis.signal_strength,
         rsi14=features.rsi14,
@@ -82,6 +95,37 @@ def build_available_item(
     )
 
 
+def build_cross_asset_available_item(analysis: CrossAssetAnalysis) -> ScannerItem:
+    if analysis.timeframe is None:
+        raise ValueError("scanner requires genuine OHLC with an exact timeframe")
+    conditions: tuple[ScannerCondition, ...] = ()
+    if analysis.direction is Direction.BUY:
+        conditions = (ScannerCondition.TECHNICAL_BIAS_BUY,)
+    elif analysis.direction is Direction.SELL:
+        conditions = (ScannerCondition.TECHNICAL_BIAS_SELL,)
+
+    indicators = {item.indicator: item.value for item in analysis.indicators}
+    return ScannerItem(
+        symbol=analysis.instrument,
+        asset_class=scanner_asset_class(analysis.instrument),
+        timeframe=analysis.timeframe,
+        status=ScannerItemStatus.AVAILABLE,
+        market_data_as_of=analysis.generated_at,
+        market_data_provider=analysis.provider,
+        latest_observation=analysis.latest_observation,
+        technical_bias=analysis.direction,
+        final_decision=analysis.direction,
+        technical_score=sum(item.score for item in analysis.indicators),
+        signal_strength=analysis.signal_strength,
+        rsi14=float(indicators["RSI14"]) if "RSI14" in indicators else None,
+        quality_notes=(),
+        matched_conditions=conditions,
+        qualifies=bool(conditions),
+        feature_version=analysis.feature_version,
+        strategy_version=analysis.strategy_used.value,
+    )
+
+
 def build_unavailable_item(
     *, symbol: str, timeframe: str, reason: ScannerUnavailableReason
 ) -> ScannerItem:
@@ -91,6 +135,7 @@ def build_unavailable_item(
     fixed `ScannerUnavailableReason` values."""
     return ScannerItem(
         symbol=symbol,
+        asset_class=scanner_asset_class(symbol),
         timeframe=timeframe,
         status=ScannerItemStatus.UNAVAILABLE,
         unavailable_reason=reason,
@@ -106,14 +151,12 @@ def build_scanner_result(
     available = sum(1 for item in items if item.status == ScannerItemStatus.AVAILABLE)
     unavailable = len(items) - available
     qualifying = sum(
-        1
-        for item in items
-        if item.status == ScannerItemStatus.AVAILABLE and item.qualifies
+        1 for item in items if item.status == ScannerItemStatus.AVAILABLE and item.qualifies
     )
     return DailyScannerResult(
         timeframe=timeframe,
         scan_reference_time=scan_reference_time,
-        universe=CANONICAL_SCANNER_UNIVERSE,
+        universe=eligible_scanner_universe(timeframe),
         total_markets=len(items),
         available_markets=available,
         unavailable_markets=unavailable,

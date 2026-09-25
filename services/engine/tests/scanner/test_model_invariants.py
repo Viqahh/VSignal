@@ -16,12 +16,13 @@ import pytest
 from pydantic import ValidationError
 
 from app.scanner.models import (
-    CANONICAL_SCANNER_UNIVERSE,
     DailyScannerResult,
     ScannerCondition,
     ScannerItem,
     ScannerItemStatus,
     ScannerUnavailableReason,
+    eligible_scanner_universe,
+    scanner_asset_class,
 )
 from app.signals.models import Direction
 
@@ -33,14 +34,17 @@ _CLOSE_TIME = datetime(2026, 9, 20, 6, 59, 59, 999000, tzinfo=UTC)
 def _available_item(**overrides) -> dict:
     base = dict(
         symbol="BTCUSDT",
+        asset_class="CRYPTO",
         timeframe="H1",
         status=ScannerItemStatus.AVAILABLE,
         market_data_as_of=_AS_OF,
         market_data_provider="BINANCE",
+        latest_observation=_CLOSE_TIME.isoformat(),
         latest_closed_candle_open_time=_OPEN_TIME,
         latest_closed_candle_close_time=_CLOSE_TIME,
         latest_closed_candle_close=Decimal("65000.5"),
         technical_bias=Direction.BUY,
+        final_decision=None,
         technical_score=5,
         signal_strength=80,
         rsi14=55.0,
@@ -61,6 +65,7 @@ def _available_item(**overrides) -> dict:
 def _unavailable_item(symbol: str = "BTCUSDT", **overrides) -> dict:
     base = dict(
         symbol=symbol,
+        asset_class=scanner_asset_class(symbol),
         timeframe="H1",
         status=ScannerItemStatus.UNAVAILABLE,
         unavailable_reason=ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE,
@@ -69,8 +74,8 @@ def _unavailable_item(symbol: str = "BTCUSDT", **overrides) -> dict:
     return base
 
 
-def _four_items(timeframe: str = "H1") -> list[dict]:
-    return [
+def _items(timeframe: str = "H1") -> list[dict]:
+    crypto = [
         _available_item(
             symbol="BTCUSDT",
             timeframe=timeframe,
@@ -97,17 +102,22 @@ def _four_items(timeframe: str = "H1") -> list[dict]:
         ),
         _unavailable_item(symbol="SOLUSDT", timeframe=timeframe),
     ]
+    return crypto + [
+        _unavailable_item(symbol=symbol, timeframe=timeframe)
+        for symbol in eligible_scanner_universe(timeframe)[4:]
+    ]
 
 
 def _valid_result(**overrides) -> dict:
-    items = overrides.pop("items", _four_items())
+    items = overrides.pop("items", _items())
+    universe = eligible_scanner_universe("H1")
     base = dict(
         timeframe="H1",
         scan_reference_time=_AS_OF,
-        universe=CANONICAL_SCANNER_UNIVERSE,
-        total_markets=4,
+        universe=universe,
+        total_markets=len(universe),
         available_markets=3,
-        unavailable_markets=1,
+        unavailable_markets=len(universe) - 3,
         qualifying_markets=2,
         items=items,
     )
@@ -151,7 +161,7 @@ def test_unsupported_symbol_rejected():
 
 def test_unsupported_timeframe_rejected():
     with pytest.raises(ValidationError):
-        ScannerItem(**_available_item(timeframe="D1"))
+        ScannerItem(**_available_item(timeframe="W1"))
 
 
 # --- ScannerItem: AVAILABLE invariants -----------------------------------
@@ -302,31 +312,31 @@ def test_wrong_universe_order_rejected():
 
 def test_fewer_than_four_items_rejected():
     with pytest.raises(ValidationError):
-        DailyScannerResult(**_valid_result(items=_four_items()[:3], total_markets=3))
+        DailyScannerResult(**_valid_result(items=_items()[:3], total_markets=3))
 
 
 def test_more_than_four_items_rejected():
-    extra = _four_items() + [_unavailable_item(symbol="BTCUSDT")]
+    extra = _items() + [_unavailable_item(symbol="BTCUSDT")]
     with pytest.raises(ValidationError):
         DailyScannerResult(**_valid_result(items=extra))
 
 
 def test_wrong_item_order_rejected():
-    items = _four_items()
+    items = _items()
     items[0], items[1] = items[1], items[0]
     with pytest.raises(ValidationError):
         DailyScannerResult(**_valid_result(items=items))
 
 
 def test_duplicate_item_symbol_rejected():
-    items = _four_items()
+    items = _items()
     items[3] = _unavailable_item(symbol="BTCUSDT")
     with pytest.raises(ValidationError):
         DailyScannerResult(**_valid_result(items=items))
 
 
 def test_item_timeframe_mismatch_with_result_timeframe_rejected():
-    items = _four_items(timeframe="H1")
+    items = _items(timeframe="H1")
     items[0] = _available_item(
         symbol="BTCUSDT", timeframe="H4", matched_conditions=(ScannerCondition.TECHNICAL_BIAS_BUY,)
     )
@@ -359,7 +369,7 @@ def test_qualifying_markets_incorrect_rejected():
 
 def test_contract_version_mismatch_rejected():
     with pytest.raises(ValidationError):
-        DailyScannerResult(**_valid_result(contract_version="daily-scanner-v0.2"))
+        DailyScannerResult(**_valid_result(contract_version="daily-scanner-v0.1"))
 
 
 def test_extra_field_rejected():

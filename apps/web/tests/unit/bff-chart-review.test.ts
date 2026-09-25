@@ -83,6 +83,21 @@ describe("POST /api/chart-review/[symbol]", () => {
     expect((options.headers as Record<string, string>)["content-type"]).toBe("image/png");
   });
 
+  it("accepts genuine date-keyed D1 authoritative context", async () => {
+    const fixture = buildChartReviewMatchFixture();
+    fixture.authoritative_market_snapshot.latest_closed_candle_open_time = "2026-09-20";
+    fixture.provenance.analysis_open_time = "2026-09-20";
+    fetchMock.mockResolvedValueOnce(jsonResponse(fixture));
+    const request = new Request("http://localhost/api/chart-review/SPX?timeframe=D1", {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: pngBytes() as unknown as BodyInit,
+    });
+
+    const response = await POST(request, { params: Promise.resolve({ symbol: "SPX" }) });
+    expect(response.status).toBe(200);
+  });
+
   it("rejects an unsupported media type before reading the body", async () => {
     const request = new Request("http://localhost/api/chart-review/BTCUSDT?timeframe=H1", {
       method: "POST",

@@ -15,10 +15,10 @@ accepted public artifact from Analysis/Explanation/Chart Review, proven
 authentic via an engine-signed capture token — it never recomputes
 market/AI state and never modifies any of the routes above beyond
 optionally emitting one additional response header.
-A6 (D103): the Daily Market Scanner HTTP boundary
-(`app/api/scanner.py`/`app.scanner`) scans the fixed four-symbol
-canonical universe at one client-selected timeframe, reusing the
-accepted `AnalysisHttpService` per symbol — deterministic, no AI, no
+A6/D163G.2: the Daily Market Scanner HTTP boundary
+(`app/api/scanner.py`/`app.scanner`) scans the capability-derived canonical
+universe at one client-selected timeframe, reusing accepted crypto and
+cross-asset analysis boundaries — deterministic, no AI, no
 `ReferenceQuote`, no PostgreSQL/History dependency, no background
 scheduler.
 A8C (D114): the v2 Decision-Support Analysis HTTP boundary

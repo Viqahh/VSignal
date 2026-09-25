@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -26,6 +27,15 @@ from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
 
 RUNTIME_HISTORY_LIMIT = 120
+
+
+@dataclass(frozen=True)
+class CrossAssetAnalysisBuildResult:
+    """One analysis plus the exact trusted observations it consumed."""
+
+    analysis: CrossAssetAnalysis
+    capability: RuntimeCapability
+    observations: tuple[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint, ...]
 
 
 def default_clock() -> datetime:
@@ -139,6 +149,21 @@ class CrossAssetAnalysisService:
         style: TradingStyle,
         strategy: StrategyFamily,
     ) -> CrossAssetAnalysis:
+        return self.build(
+            instrument=instrument,
+            timeframe=timeframe,
+            style=style,
+            strategy=strategy,
+        ).analysis
+
+    def build(
+        self,
+        *,
+        instrument: str,
+        timeframe: str | None,
+        style: TradingStyle,
+        strategy: StrategyFamily,
+    ) -> CrossAssetAnalysisBuildResult:
         canonical = validate_instrument(instrument)
         capability = resolve_runtime_capability(instrument=canonical, timeframe=timeframe)
         # Compatibility is evaluated inside ``analyze_cross_asset``.  It is
@@ -148,8 +173,8 @@ class CrossAssetAnalysisService:
 
         validate_compatibility(capability=capability, style=style, strategy=strategy)
         reference_time = self._clock()
-        observations = self._gateway.fetch(
-            capability, instrument=canonical, limit=RUNTIME_HISTORY_LIMIT
+        observations = tuple(
+            self._gateway.fetch(capability, instrument=canonical, limit=RUNTIME_HISTORY_LIMIT)
         )
         analysis = analyze_cross_asset(
             instrument=canonical,
@@ -159,11 +184,16 @@ class CrossAssetAnalysisService:
             observations=observations,
             generated_at=reference_time,
         )
-        return analysis
+        return CrossAssetAnalysisBuildResult(
+            analysis=analysis,
+            capability=capability,
+            observations=observations,
+        )
 
 
 __all__ = [
     "CrossAssetAnalysisService",
+    "CrossAssetAnalysisBuildResult",
     "CrossAssetError",
     "LiveCrossAssetMarketDataGateway",
     "resolve_runtime_capability",

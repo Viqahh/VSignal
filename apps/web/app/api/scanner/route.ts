@@ -39,7 +39,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       {
         detail: {
           code: "UNSUPPORTED_TIMEFRAME",
-          message: "timeframe must be one of M15, H1, H4",
+          message: "timeframe must be one of M1, M5, M15, M30, H1, H4, D1",
         },
       },
       400,

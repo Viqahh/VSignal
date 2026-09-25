@@ -735,3 +735,20 @@ persistence|backtest|api/`, `app/main.py`, `app/config.py`,
 `services/engine/alembic/`, or `apps/web/`; no accepted research evidence
 modified; no historical guard baseline SHA moved; no 2025 model-performance
 access; no 2026 access.
+
+## D163G.3 capability-aware market parity
+
+Chart Review now acquires its server-owned context through the accepted
+seven-timeframe crypto analysis path or the evidence-driven cross-asset OHLC
+path. Its selectable universe is derived from genuine verified OHLC evidence:
+Crypto, the four Forex majors, XAUUSD, XAGUSD and NDX expose M1 through D1;
+SPX and DJI expose D1 only. WTIUSD/BRENTUSD remain excluded because their
+accepted data is reference-only, and DAX40 remains unavailable.
+
+The normalized context preserves authoritative symbol, timeframe, latest
+close, provider, technical facts and observation identity. Date-keyed
+cross-asset D1 bars stay dates; no UTC instant is invented. Image extraction
+remains non-authoritative, freshness and mismatch reconciliation remain
+fail-closed, and successful results retain the existing signed History
+capture lifecycle. D163G.3 made no provider probe, evidence, Gemini retry,
+Scanner, risk, or A10 change and remains `IMPLEMENTED / REVIEW_PENDING`.

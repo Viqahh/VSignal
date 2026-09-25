@@ -17,6 +17,11 @@ export const isoDatetimeString = z.string().refine((value) => !Number.isNaN(Date
   message: "expected an ISO-8601 datetime string",
 });
 
+export const isoDateOrDatetimeString = z.string().refine(
+  (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isNaN(Date.parse(value)),
+  { message: "expected an ISO-8601 date or datetime string" },
+);
+
 /** The accepted engine's stable public error shape. */
 export const engineErrorSchema = z.object({
   detail: z.object({

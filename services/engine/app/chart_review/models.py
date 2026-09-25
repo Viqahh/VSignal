@@ -10,7 +10,7 @@ or merge into the authoritative backend market snapshot.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -160,7 +160,7 @@ class AuthoritativeMarketSnapshot(BaseModel):
 
     symbol: str
     timeframe: str
-    latest_closed_candle_open_time: datetime
+    latest_closed_candle_open_time: datetime | date
     latest_close: DecimalStr
     market_data_provider: str
     market_data_as_of: datetime
@@ -192,7 +192,7 @@ class ChartReviewProvenance(BaseModel):
 
     symbol: str
     timeframe: str
-    analysis_open_time: datetime
+    analysis_open_time: datetime | date
     market_data_as_of: datetime
     image_digest: str
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { decimalString, isoDatetimeString } from "./common";
+import { decimalString, isoDateOrDatetimeString, isoDatetimeString } from "./common";
 
 export const chartReviewStatusSchema = z.enum([
   "AVAILABLE",
@@ -75,7 +75,7 @@ export const authoritativeMarketSnapshotSchema = z
   .object({
     symbol: z.string(),
     timeframe: z.string(),
-    latest_closed_candle_open_time: isoDatetimeString,
+    latest_closed_candle_open_time: isoDateOrDatetimeString,
     latest_close: decimalString,
     market_data_provider: z.string(),
     market_data_as_of: isoDatetimeString,
@@ -97,7 +97,7 @@ export const chartReviewProvenanceSchema = z
     reconciliation_version: z.string(),
     symbol: z.string(),
     timeframe: z.string(),
-    analysis_open_time: isoDatetimeString,
+    analysis_open_time: isoDateOrDatetimeString,
     market_data_as_of: isoDatetimeString,
     image_digest: z.string(),
   })

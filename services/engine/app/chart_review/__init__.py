@@ -13,7 +13,13 @@ module here imports from `services/engine/research/`.
 """
 
 from .claims import find_unsupported_claim, validate_chart_reading_claims
-from .context import ChartReviewContext, ChartReviewContextError, build_chart_review_context
+from .context import (
+    ChartReviewContext,
+    ChartReviewContextError,
+    build_chart_review_context,
+    build_chart_review_context_v2,
+    build_cross_asset_chart_review_context,
+)
 from .image import (
     ALLOWED_CHART_IMAGE_MIME_TYPES,
     MAX_CHART_IMAGE_BYTES,
@@ -85,6 +91,8 @@ __all__ = [
     "build_chart_image_input",
     "build_chart_image_payload",
     "build_chart_review_context",
+    "build_chart_review_context_v2",
+    "build_cross_asset_chart_review_context",
     "build_chart_vision_request",
     "find_unsupported_claim",
     "normalize_visible_symbol",

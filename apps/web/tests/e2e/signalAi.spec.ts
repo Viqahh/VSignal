@@ -1,4 +1,13 @@
 import { test, expect } from "@playwright/test";
+import {
+  expectSelectedTimeframe,
+  marketTrigger,
+  openMarketList,
+  expectTimeframeLocked,
+  selectMarket,
+  selectTimeframe,
+  timeframeLabels,
+} from "./support/controls";
 
 /**
  * A9C (D128) supervisor Signal AI demo E2E. Every engine call is stubbed
@@ -375,19 +384,30 @@ async function stubCrossAssetCatalog(page: import("@playwright/test").Page) {
 }
 
 /** Option labels inside one <optgroup> of the grouped market selector. */
+/**
+ * Option labels inside one group of the D163G market combobox.
+ *
+ * The list is opened to read it and closed again afterwards: leaving it
+ * open would cover the rest of the page and make the next click land on
+ * the dropdown instead of the control the test meant to press.
+ */
 async function groupOptions(
   page: import("@playwright/test").Page,
   groupLabel: string,
 ): Promise<string[]> {
-  return page.evaluate((label) => {
-    const select = document.getElementById("v3-symbol-select") as HTMLSelectElement | null;
-    const group = [...(select?.querySelectorAll("optgroup") ?? [])].find(
-      (candidate) => candidate.getAttribute("label") === label,
+  await openMarketList(page);
+  const labels = await page.evaluate((label) => {
+    const groups = [...document.querySelectorAll('[role="listbox"] > li')];
+    const group = groups.find(
+      (candidate) => candidate.querySelector("p")?.textContent?.trim() === label,
     );
-    return [...(group?.querySelectorAll("option") ?? [])].map(
-      (option) => option.textContent ?? "",
+    return [...(group?.querySelectorAll('[role="option"]') ?? [])].map(
+      (option) => option.textContent?.trim() ?? "",
     );
   }, groupLabel);
+  await page.keyboard.press("Escape");
+  await expect(marketTrigger(page)).toHaveAttribute("aria-expanded", "false");
+  return labels;
 }
 
 test.describe("A9C supervisor Signal AI demo", () => {
@@ -405,12 +425,11 @@ test.describe("A9C supervisor Signal AI demo", () => {
     // "Pasar" selector over the whole supervisor universe. The accepted A9
     // crypto universe inside it is unchanged -- still exactly four symbols,
     // in the accepted order.
-    const market = page.getByLabel("Pasar", { exact: true });
-    await expect(market).toBeVisible();
+    await expect(marketTrigger(page)).toBeVisible();
     await expect
       .poll(() => groupOptions(page, "Crypto"))
       .toEqual(["BTC/USDT", "ETH/USDT", "BNB/USDT", "SOL/USDT"]);
-    await expect(page.getByLabel("Timeframe").locator("option")).toHaveText([
+    expect(await timeframeLabels(page)).toEqual([
       "M1",
       "M5",
       "M15",
@@ -573,7 +592,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await page.getByRole("button", { name: "Analisis Signal" }).click();
     await expect(page.getByTestId("signal-direction")).toBeVisible();
 
-    await page.getByLabel("Timeframe").selectOption("H4");
+    await selectTimeframe(page, "H4");
     await expect(page.getByTestId("signal-direction")).toHaveCount(0);
   });
 
@@ -603,8 +622,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await expect(page.getByLabel("Strategy")).toBeVisible();
     // D156: the grouped market selector is one native control, so it is
     // the same element on mobile -- visible, single, and fully grouped.
-    const market = page.getByLabel("Pasar", { exact: true });
-    await expect(market).toBeVisible();
+    await expect(marketTrigger(page)).toBeVisible();
     await expect(page.locator("#v3-symbol-select")).toHaveCount(1);
     await expect
       .poll(() => groupOptions(page, "Indeks Saham"))
@@ -642,10 +660,10 @@ test.describe("A9C supervisor Signal AI demo", () => {
 
     // Pick a cross-asset first, then come back to crypto: the accepted
     // flow must not be damaged by having visited the new branch.
-    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:SPX");
+    await selectMarket(page, "CROSS_ASSET:SPX");
     await expect(page.getByTestId("cross-asset-notice")).toBeVisible();
 
-    await page.getByLabel("Pasar", { exact: true }).selectOption("CRYPTO:ETHUSDT");
+    await selectMarket(page, "CRYPTO:ETHUSDT");
     await expect(page.getByTestId("cross-asset-notice")).toHaveCount(0);
 
     await page.getByRole("button", { name: "Analisis Signal" }).click();
@@ -673,14 +691,14 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await page.goto("/signal-ai");
     await expect.poll(() => groupOptions(page, "Logam")).toHaveLength(2);
 
-    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:EURUSD");
-    await expect(page.getByLabel("Timeframe")).toHaveValue("M15");
-    await expect(page.getByLabel("Timeframe")).toBeDisabled();
+    await selectMarket(page, "CROSS_ASSET:EURUSD");
+    await expectSelectedTimeframe(page, "M15");
+    await expectTimeframeLocked(page);
     await page.getByRole("button", { name: "Analisis Signal" }).click();
     await expect(page.getByTestId("cross-asset-analysis-result")).toBeVisible();
     await expect(page.getByTestId("cross-signal-direction")).toHaveText("BUY");
 
-    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:DAX40");
+    await selectMarket(page, "CROSS_ASSET:DAX40");
     await expect(page.getByRole("button", { name: "Analisis Signal" })).toBeDisabled();
     await expect(page.getByTestId("cross-asset-notice")).toContainText(
       "Belum ada kapabilitas terverifikasi",
@@ -699,7 +717,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
 
     // A configured, verified runtime capability remains distinct from a
     // connectivity claim (D157).
-    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:XAUUSD");
+    await selectMarket(page, "CROSS_ASSET:XAUUSD");
     const notice = page.getByTestId("cross-asset-notice");
     await expect(notice).not.toContainText("analisis tidak tersedia");
     await expect(page.getByTestId("cross-asset-data-status")).toHaveText(
@@ -709,7 +727,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     // An unresolved *production* mapping states that plainly, with no
     // price -- and D160 keeps it separate from verified capability
     // evidence, so the two lines never contradict each other.
-    await page.getByLabel("Pasar", { exact: true }).selectOption("CROSS_ASSET:BRENTUSD");
+    await selectMarket(page, "CROSS_ASSET:BRENTUSD");
     await expect(page.getByTestId("cross-asset-data-status")).toHaveText(
       "Provider produksi belum ditetapkan",
     );
