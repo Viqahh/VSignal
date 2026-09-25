@@ -83,10 +83,10 @@ Client Component -> same-origin /api/* -> server-only FastAPI engine
   orchestration and must never fire before that orchestration's own
   graceful degradation can complete: `ANALYSIS_BFF_TIMEOUT_MS = 30_000`,
   `EXPLANATION_BFF_TIMEOUT_MS = 60_000` (A1's `ExplanationService`
-  accepts `MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=15.0`, plus deterministic
+  accepts one 32s outer attempt over the bounded model cascade, plus deterministic
   analysis acquisition beforehand), `CHART_REVIEW_BFF_TIMEOUT_MS =
-  45_000` (A2's `ChartReviewService` accepts
-  `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0`, plus deterministic analysis
+  60_000` (A2's `ChartReviewService` accepts
+  `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=42.0`, plus deterministic analysis
   acquisition beforehand). These are frontend transport safety ceilings
   only — **not** provider availability/latency SLOs, retry budgets, or
   deployment execution limits; A7 owns formal SLO/deployment timeout

@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, field_validator, model_validator
 
+from app.ai_failures import AiProviderFailureReason
 from app.market_data.models import DecimalStr
 
 #: The exact, fixed sanitized `failure_detail` strings A2A may ever store —
@@ -217,6 +218,7 @@ class ChartReviewResult(BaseModel):
     # only (see `FailureDetail`) — never str(exc)/repr(exc)/raw provider
     # or validation content.
     failure_detail: FailureDetail | None = None
+    failure_code: AiProviderFailureReason | None = None
 
     @model_validator(mode="after")
     def _status_invariants(self) -> ChartReviewResult:

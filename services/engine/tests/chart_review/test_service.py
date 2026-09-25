@@ -8,6 +8,7 @@ import hashlib
 
 from pydantic import ValidationError
 
+from app.ai_failures import AiProviderFailureReason
 from app.chart_review.image import build_chart_image_payload
 from app.chart_review.models import (
     ChartReviewResult,
@@ -87,6 +88,20 @@ def test_provider_error_yields_sanitized_fixed_failure_detail():
     assert result.failure_detail == "chart vision provider error"
 
 
+def test_sanitized_provider_failure_reason_is_preserved_with_snapshot():
+    resource = FakeChartVisionResource(
+        exc_factory=lambda: ChartVisionProviderError(
+            "sanitized",
+            retryable=False,
+            reason=AiProviderFailureReason.RATE_LIMITED,
+        )
+    )
+    result = run(ChartReviewService(resource).review(make_context(), make_image_payload()))
+    assert result.status is ChartReviewStatus.PROVIDER_ERROR
+    assert result.failure_code is AiProviderFailureReason.RATE_LIMITED
+    assert result.authoritative_market_snapshot.symbol == "BTCUSDT"
+
+
 def test_unexpected_ordinary_exception_becomes_safe_provider_error():
     resource = FakeChartVisionResource(exc_factory=lambda: RuntimeError("unexpected sdk failure"))
     service = ChartReviewService(resource)
@@ -117,9 +132,9 @@ def test_one_attempt_only_under_frozen_policy():
     assert len(resource.calls) == 1
 
 
-def test_frozen_defaults_are_exactly_one_attempt_twenty_seconds():
+def test_d164_outer_defaults_prevent_retry_multiplication():
     assert MAX_ATTEMPTS == 1
-    assert TIMEOUT_SECONDS == 20.0
+    assert TIMEOUT_SECONDS == 42.0
 
 
 def test_authoritative_snapshot_never_contains_image_derived_values():

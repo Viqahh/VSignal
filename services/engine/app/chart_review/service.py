@@ -33,14 +33,10 @@ from .prompt import ChartVisionProviderRequest, build_chart_vision_request
 from .provider import ChartVisionProvider, ChartVisionProviderError
 from .reconciliation import reconcile
 
-#: Frozen A2A offline-core retry/timeout policy. Chart Vision requests are
-#: heavier than text explanation (A1 live evidence already showed Gemini
-#: text latency can exceed 10s); A2B will collect real vision-latency
-#: evidence before this is revised. No second A2A application-level retry
-#: yet, to avoid duplicate image-model cost during initial vision
-#: integration.
+#: D164: the concrete Gemini adapter owns the bounded primary/fallback
+#: sequence (20s + 1s + 20s). This service gets one outer attempt only.
 MAX_ATTEMPTS = 1
-TIMEOUT_SECONDS = 20.0
+TIMEOUT_SECONDS = 42.0
 
 #: Fixed, sanitized `failure_detail` strings only — see `models.FailureDetail`.
 #: Never `str(exc)`/`repr(exc)`/raw provider text/raw pydantic validation
@@ -109,6 +105,9 @@ class ChartReviewService:
                     status=ChartReviewStatus.TIMEOUT,
                     provenance=provenance,
                     authoritative_market_snapshot=snapshot,
+                    failure_code=(
+                        provider_error.reason if provider_error is not None else None
+                    ),
                 )
             detail = _PROVIDER_ERROR_DETAIL if provider_error is not None else _NO_RESPONSE_DETAIL
             return ChartReviewResult(
@@ -116,6 +115,7 @@ class ChartReviewService:
                 provenance=provenance,
                 authoritative_market_snapshot=snapshot,
                 failure_detail=detail,
+                failure_code=provider_error.reason if provider_error is not None else None,
             )
 
         _latency_ms, output = response

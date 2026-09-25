@@ -19,6 +19,9 @@ export const explanationReasonCodeSchema = z.enum([
   "INVALID_RESPONSE",
   "GROUNDING_FAILURE",
   "PROVIDER_ERROR",
+  "RATE_LIMITED",
+  "TRANSIENT",
+  "AUTH_CONFIG",
 ]);
 export type ExplanationReasonCode = z.infer<typeof explanationReasonCodeSchema>;
 

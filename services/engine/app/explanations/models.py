@@ -14,6 +14,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.ai_failures import AiProviderFailureReason
+
 ANALYSIS_CONTEXT_VERSION = "analysis-context-v0.1"
 EXPLANATION_CONTRACT_VERSION = "ai-explanation-v0.1"
 EXPLANATION_SCHEMA_VERSION = "ai-explanation-schema-v0.1"
@@ -154,3 +156,4 @@ class ExplanationResult(BaseModel):
 
     # Populated only for a non-AVAILABLE status; never partial AI prose.
     failure_detail: str | None = None
+    failure_code: AiProviderFailureReason | None = None

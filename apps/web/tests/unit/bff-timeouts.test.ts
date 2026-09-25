@@ -111,7 +111,7 @@ describe("per-route BFF timeout ceilings (D96)", () => {
   it("freezes the three route-specific ceilings at the agreed values", () => {
     expect(ANALYSIS_BFF_TIMEOUT_MS).toBe(30_000);
     expect(EXPLANATION_BFF_TIMEOUT_MS).toBe(60_000);
-    expect(CHART_REVIEW_BFF_TIMEOUT_MS).toBe(45_000);
+    expect(CHART_REVIEW_BFF_TIMEOUT_MS).toBe(60_000);
   });
 
   it("A. Analysis survives a delay within its own 30s ceiling", async () => {
@@ -207,8 +207,8 @@ describe("per-route BFF timeout ceilings (D96)", () => {
     expect(body.authoritative_market_snapshot.symbol).toBe("BTCUSDT");
   });
 
-  it("F. Chart Review aborts past its own 45s ceiling with a sanitized 504", async () => {
-    const fetchMock = delayedFetchMock(50_000, buildChartReviewUnavailableFixture());
+  it("F. Chart Review aborts past its own 60s ceiling with a sanitized 504", async () => {
+    const fetchMock = delayedFetchMock(65_000, buildChartReviewUnavailableFixture());
     vi.stubGlobal("fetch", fetchMock);
 
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -220,7 +220,7 @@ describe("per-route BFF timeout ceilings (D96)", () => {
       }),
       { params: Promise.resolve({ symbol: "BTCUSDT" }) },
     );
-    await vi.advanceTimersByTimeAsync(50_000);
+    await vi.advanceTimersByTimeAsync(65_000);
     const response = await responsePromise;
 
     expect(response.status).toBe(504);
@@ -250,8 +250,8 @@ describe("end-to-end BFF transport deadline covers response-body consumption (D9
     expect(text).not.toContain("8000");
   });
 
-  it("Chart Review: headers return quickly but the body stalls past the 45s ceiling -> sanitized 504", async () => {
-    const fetchMock = stalledBodyFetchMock(50_000, buildChartReviewUnavailableFixture());
+  it("Chart Review: headers return quickly but the body stalls past the 60s ceiling -> sanitized 504", async () => {
+    const fetchMock = stalledBodyFetchMock(65_000, buildChartReviewUnavailableFixture());
     vi.stubGlobal("fetch", fetchMock);
 
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -263,7 +263,7 @@ describe("end-to-end BFF transport deadline covers response-body consumption (D9
       }),
       { params: Promise.resolve({ symbol: "BTCUSDT" }) },
     );
-    await vi.advanceTimersByTimeAsync(50_000);
+    await vi.advanceTimersByTimeAsync(65_000);
     const response = await responsePromise;
 
     expect(response.status).toBe(504);

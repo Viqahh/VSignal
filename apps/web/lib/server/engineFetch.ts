@@ -16,13 +16,12 @@ import { engineErrorSchema } from "../contracts/common";
  * window rather than competing with it and firing first (D96):
  *
  * - Analysis: no AI generation, bounded transport protection only.
- * - Explanation: A1's `ExplanationService` accepts
- *   `MAX_ATTEMPTS=2`/`TIMEOUT_SECONDS=15.0` -- provider waiting alone can
- *   legitimately approach ~30s -- plus authoritative analysis
- *   acquisition beforehand.
- * - Chart Review: A2's `ChartReviewService` accepts
- *   `MAX_ATTEMPTS=1`/`TIMEOUT_SECONDS=20.0`, plus authoritative analysis
- *   acquisition beforehand.
+ * - Explanation: D164 permits one primary + one fallback Gemini call
+ *   inside a single service attempt, with a ~32s engine ceiling, plus
+ *   authoritative analysis acquisition beforehand.
+ * - Chart Review: D164 permits one primary + one fallback Gemini call
+ *   inside a single service attempt, with a ~42s engine ceiling, plus
+ *   authoritative analysis acquisition beforehand.
  *
  * If the BFF ceiling fired before the backend's own bounded window
  * elapsed, a legitimate backend `TIMEOUT`/`PROVIDER_ERROR` degradation
@@ -46,7 +45,7 @@ export const ANALYSIS_BFF_TIMEOUT_MS = 30_000;
  */
 export const ANALYSIS_V3_BFF_TIMEOUT_MS = 45_000;
 export const EXPLANATION_BFF_TIMEOUT_MS = 60_000;
-export const CHART_REVIEW_BFF_TIMEOUT_MS = 45_000;
+export const CHART_REVIEW_BFF_TIMEOUT_MS = 60_000;
 
 /**
  * A5 (D99): the History BFF routes never call Binance/Gemini and never

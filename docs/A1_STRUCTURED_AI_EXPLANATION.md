@@ -258,23 +258,18 @@ provider (e.g. a future Gemini/OpenAI adapter), not the market-data source.
 A non-`AVAILABLE` result never carries `sections` — there is no partial,
 unvalidated AI prose on any failure path.
 
-## Retry and timeout policy (frozen for A1A)
+## Retry and timeout policy
 
 ```text
-MAX_ATTEMPTS    = 2
-TIMEOUT_SECONDS = 15.0
+MAX_ATTEMPTS    = 1
+TIMEOUT_SECONDS = 32.0
 ```
 
-`TIMEOUT_SECONDS` was raised from `10.0` to `15.0` after a controlled A1B
-live-latency diagnostic (real `GeminiExplanationProvider`, one real Gemini
-request, the existing synthetic smoke `AnalysisContext`, no live Binance)
-observed a valid `AVAILABLE` response at `10.947s` elapsed — demonstrating
-the old `10.0s` per-attempt budget was below real Gemini response latency.
-`15.0` gives that observed latency bounded headroom while keeping the
-two-attempt worst-case service budget near `30s`, rather than raising the
-per-attempt budget further. `MAX_ATTEMPTS` is unchanged; this is a timeout-
-policy adjustment only — no change to retry ownership, grounding, schema,
-claims, or provider error mapping. See `docs/DECISIONS.md` D74.
+D164 supersedes the earlier two-service-attempt policy. The Gemini adapter now
+owns one immutable primary/fallback sequence (15s + 1s + 15s); the
+provider-neutral service has one 32s outer attempt, so retry multiplication is
+impossible. Grounding/schema/claim failures still occur after generation and
+never trigger model fallback. See `docs/D164_GEMINI_RELIABILITY.md`.
 
 `ExplanationService.__init__` validates its configuration fail-fast:
 `timeout_seconds` must be `> 0` and `max_attempts` must be `>= 1`, or

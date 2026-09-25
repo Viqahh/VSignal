@@ -12,6 +12,7 @@ import hashlib
 import pytest
 from fastapi.testclient import TestClient
 
+from app.ai_failures import AiProviderFailureReason
 from app.analysis.service import build_analysis_snapshot
 from app.api.ai_dependencies import get_chart_vision_provider_factory
 from app.api.analysis import get_clock, get_quote_service
@@ -221,6 +222,27 @@ def test_provider_error_returns_200_and_leaks_nothing():
     body = resp.json()
     assert body["status"] == "PROVIDER_ERROR"
     assert body["failure_detail"] == "chart vision provider error"
+
+
+def test_rate_limit_returns_sanitized_code_and_keeps_authoritative_snapshot():
+    build = _build_result()
+    fake = FakeChartVisionProvider(
+        provider_error=ChartVisionProviderError(
+            "raw quota body must not escape",
+            retryable=False,
+            reason=AiProviderFailureReason.RATE_LIMITED,
+        )
+    )
+    client = _use(
+        chart_review_analysis_service=StubAnalysisAcquirer(result=build),
+        provider_factory=lambda: fake,
+    )
+    response = _post(client)
+    body = response.json()
+    assert response.status_code == 200
+    assert body["failure_code"] == "RATE_LIMITED"
+    assert body["authoritative_market_snapshot"]["symbol"] == build.candle.symbol
+    assert "quota" not in response.text
 
 
 def test_invalid_response_returns_200_with_only_fixed_failure_detail():

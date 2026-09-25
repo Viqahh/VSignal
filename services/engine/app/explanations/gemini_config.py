@@ -12,12 +12,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 GEMINI_PROVIDER_VERSION = "gemini-interactions-v0.1"
 GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+GEMINI_MODEL_SEQUENCE = (GEMINI_MODEL, GEMINI_FALLBACK_MODEL)
+GEMINI_ATTEMPT_TIMEOUT_SECONDS = 15.0
+GEMINI_FALLBACK_BACKOFF_SECONDS = 1.0
 GEMINI_THINKING_LEVEL = "low"
 GEMINI_STORE_INTERACTION = False
 #: Intended SDK-level attempt count for the Interactions bridge: 0 extra
-#: retries (exactly one HTTP attempt per `generate()` call). A1A
-#: (`MAX_ATTEMPTS`/`TIMEOUT_SECONDS`) is the single retry owner — the SDK
-#: must never silently multiply attempts.
+#: retries (exactly one HTTP attempt per model attempt). D164's adapter-level
+#: two-model cascade is the only fallback owner; the SDK must never silently
+#: multiply attempts.
 #:
 #: This value is NOT simply passed to `HttpRetryOptions(attempts=...)` at
 #: `genai.Client` construction, because `google-genai==2.23.0` has a verified

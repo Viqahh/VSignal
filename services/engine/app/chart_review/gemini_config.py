@@ -16,13 +16,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 GEMINI_CHART_PROVIDER_VERSION = "gemini-chart-interactions-v0.1"
 GEMINI_CHART_MODEL = "gemini-3.8-flash"
+GEMINI_CHART_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+GEMINI_CHART_MODEL_SEQUENCE = (GEMINI_CHART_MODEL, GEMINI_CHART_FALLBACK_MODEL)
+GEMINI_CHART_ATTEMPT_TIMEOUT_SECONDS = 20.0
+GEMINI_CHART_FALLBACK_BACKOFF_SECONDS = 1.0
 GEMINI_CHART_THINKING_LEVEL = "low"
 GEMINI_CHART_MEDIA_RESOLUTION = "high"
 GEMINI_CHART_STORE_INTERACTION = False
 GEMINI_CHART_MAX_OUTPUT_TOKENS = 4096
 #: Intended SDK-level attempt count for the Interactions bridge: 0 extra
-#: retries. `ChartReviewService` (`MAX_ATTEMPTS`/`TIMEOUT_SECONDS`) is the
-#: single retry owner — the SDK must never silently multiply attempts.
+#: retries. D164's adapter-level two-model cascade is the only fallback
+#: owner; the SDK must never silently multiply attempts.
 #:
 #: Same verified `google-genai==2.23.0` defect as A1B's
 #: `GEMINI_SDK_RETRY_ATTEMPTS` (see `docs/A1B_GEMINI_PROVIDER.md`/

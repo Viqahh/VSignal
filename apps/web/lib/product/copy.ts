@@ -7,7 +7,11 @@
 
 import type { DirectionValue } from "../contracts/analysis";
 import type { ExplanationStatus, ExplanationReasonCode } from "../contracts/explanation";
-import type { ChartReviewStatus, ReconciliationClassification } from "../contracts/chartReview";
+import type {
+  ChartReviewResult,
+  ChartReviewStatus,
+  ReconciliationClassification,
+} from "../contracts/chartReview";
 
 export function readableCode(code: string): string {
   return code
@@ -74,6 +78,18 @@ export const EXPLANATION_REASON_COPY: Record<ExplanationReasonCode, { title: str
     title: "Provider AI sedang mengalami gangguan.",
     body: "Coba lagi jika diperlukan.",
   },
+  RATE_LIMITED: {
+    title: "Layanan AI sedang mencapai batas penggunaan.",
+    body: "Coba lagi beberapa saat.",
+  },
+  TRANSIENT: {
+    title: "Layanan AI sedang lambat atau sementara tidak tersedia.",
+    body: "Coba lagi beberapa saat.",
+  },
+  AUTH_CONFIG: {
+    title: "Layanan AI belum tersedia karena konfigurasi provider.",
+    body: "Analisis deterministik tetap dapat digunakan.",
+  },
 };
 
 export function explanationStatusHeadline(status: ExplanationStatus): string {
@@ -98,6 +114,20 @@ export const CHART_STATUS_COPY: Record<Exclude<ChartReviewStatus, "AVAILABLE">, 
   INVALID_RESPONSE: "Respons AI tidak lolos validasi format.",
   PROVIDER_ERROR: "Provider AI Chart Review sedang mengalami gangguan.",
 };
+
+export function chartStatusCopy(result: ChartReviewResult): string {
+  if (result.status === "AVAILABLE") return "Pembacaan chart AI tersedia.";
+  if (result.failure_code === "RATE_LIMITED") {
+    return "Layanan AI sedang mencapai batas penggunaan. Coba lagi beberapa saat.";
+  }
+  if (result.failure_code === "TIMEOUT" || result.failure_code === "TRANSIENT") {
+    return "Layanan AI sedang lambat atau sementara tidak tersedia.";
+  }
+  if (result.failure_code === "AUTH_CONFIG") {
+    return "Layanan AI belum tersedia karena konfigurasi provider.";
+  }
+  return CHART_STATUS_COPY[result.status];
+}
 
 /** Stable backend/BFF error codes -> safe Indonesian UI copy (§23). */
 const ANALYSIS_ERROR_COPY: Record<string, string> = {

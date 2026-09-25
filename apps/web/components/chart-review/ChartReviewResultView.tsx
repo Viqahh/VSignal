@@ -1,7 +1,7 @@
 import type { ChartReviewResult } from "../../lib/contracts/chartReview";
 import { formatDecimalOrDash } from "../../lib/format/decimal";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
-import { CHART_STATUS_COPY, RECONCILIATION_COPY } from "../../lib/product/copy";
+import { chartStatusCopy, RECONCILIATION_COPY } from "../../lib/product/copy";
 import { CHART_REVIEW_DISCLOSURE } from "../../lib/product/disclosures";
 import { Button } from "../ui/Button";
 
@@ -73,7 +73,7 @@ export function ChartReviewResultView({
       ) : (
         <section className="vs-card" aria-live="polite">
           <div className="vs-notice vs-notice--warning" role="status">
-            {CHART_STATUS_COPY[result.status]}
+            {chartStatusCopy(result)}
           </div>
           {onRetry && (
             <Button type="button" variant="secondary" onClick={onRetry} style={{ marginTop: 12 }}>

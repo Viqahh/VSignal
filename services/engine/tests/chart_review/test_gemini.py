@@ -21,8 +21,10 @@ import pytest
 from google import genai
 from google.genai import types
 
+from app.ai_failures import AiProviderFailureReason
 from app.chart_review.gemini import GeminiChartVisionProvider
 from app.chart_review.gemini_config import (
+    GEMINI_CHART_FALLBACK_MODEL,
     GEMINI_CHART_MAX_OUTPUT_TOKENS,
     GEMINI_CHART_MEDIA_RESOLUTION,
     GEMINI_CHART_MODEL,
@@ -70,6 +72,7 @@ def test_correct_model_id_passed():
     provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
     payload = _payload()
     run(provider.generate(_request(payload), payload))
+    assert len(resource.calls) == 1
     assert resource.calls[0]["model"] == GEMINI_CHART_MODEL == "gemini-3.8-flash"
 
 
@@ -366,6 +369,26 @@ def test_non_retryable_status_codes(status):
     with pytest.raises(ChartVisionProviderError) as excinfo:
         run(provider.generate(_request(payload), payload))
     assert excinfo.value.retryable is False
+    assert len(resource.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (401, AiProviderFailureReason.AUTH_CONFIG),
+        (403, AiProviderFailureReason.AUTH_CONFIG),
+        (408, AiProviderFailureReason.TIMEOUT),
+        (429, AiProviderFailureReason.RATE_LIMITED),
+        (500, AiProviderFailureReason.TRANSIENT),
+    ],
+)
+def test_failure_reason_is_sanitized_and_specific(status, reason):
+    resource = FakeInteractionsResource(exc_factory=lambda: make_status_error(status))
+    provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
+    payload = _payload()
+    with pytest.raises(ChartVisionProviderError) as excinfo:
+        run(provider.generate(_request(payload), payload))
+    assert excinfo.value.reason is reason
 
 
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
@@ -405,8 +428,58 @@ def test_unknown_deterministic_4xx_is_non_retryable():
     assert excinfo.value.retryable is False
 
 
-def test_adapter_does_not_independently_retry():
+def test_retryable_failure_uses_only_primary_then_fallback():
     resource = FakeInteractionsResource(exc_factory=lambda: make_status_error(429))
+    provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
+    payload = _payload()
+    with pytest.raises(ChartVisionProviderError):
+        run(provider.generate(_request(payload), payload))
+    assert [call["model"] for call in resource.calls] == [
+        GEMINI_CHART_MODEL,
+        GEMINI_CHART_FALLBACK_MODEL,
+    ]
+
+
+@pytest.mark.parametrize("status", [429, 500])
+def test_transient_primary_failure_falls_back_once_and_reports_actual_model(status):
+    def result_factory(kwargs):
+        if kwargs["model"] == GEMINI_CHART_MODEL:
+            raise make_status_error(status)
+        return FakeInteraction(
+            output_text='{"readable": true}', model=GEMINI_CHART_FALLBACK_MODEL
+        )
+
+    resource = FakeInteractionsResource(result_factory=result_factory)
+    provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
+    payload = _payload()
+    response = run(provider.generate(_request(payload), payload))
+
+    assert response.model == GEMINI_CHART_FALLBACK_MODEL
+    assert [call["model"] for call in resource.calls] == [
+        GEMINI_CHART_MODEL,
+        GEMINI_CHART_FALLBACK_MODEL,
+    ]
+
+
+@pytest.mark.parametrize("exc_factory", [make_timeout_error, make_connection_error])
+def test_timeout_or_connection_failure_falls_back_once(exc_factory):
+    def result_factory(kwargs):
+        if kwargs["model"] == GEMINI_CHART_MODEL:
+            raise exc_factory()
+        return FakeInteraction(
+            output_text='{"readable": true}', model=GEMINI_CHART_FALLBACK_MODEL
+        )
+
+    resource = FakeInteractionsResource(result_factory=result_factory)
+    provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
+    payload = _payload()
+    response = run(provider.generate(_request(payload), payload))
+    assert response.model == GEMINI_CHART_FALLBACK_MODEL
+    assert len(resource.calls) == 2
+
+
+def test_invalid_structured_output_does_not_trigger_model_fallback():
+    resource = FakeInteractionsResource(result=FakeInteraction(output_text="not-json"))
     provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
     payload = _payload()
     with pytest.raises(ChartVisionProviderError):
@@ -434,6 +507,33 @@ def test_aclose_closes_underlying_client():
     provider = GeminiChartVisionProvider(client)
     run(provider.aclose())
     assert client.aclose_called is True
+    assert client.aclose_calls == 1
+
+
+def test_fallback_uses_injected_bounded_backoff_and_resource_closes_once():
+    delays: list[float] = []
+
+    async def sleeper(delay: float) -> None:
+        delays.append(delay)
+
+    def result_factory(kwargs):
+        if kwargs["model"] == GEMINI_CHART_MODEL:
+            raise make_status_error(429)
+        return FakeInteraction(
+            output_text='{"readable": true}', model=GEMINI_CHART_FALLBACK_MODEL
+        )
+
+    client = FakeGeminiClient(FakeInteractionsResource(result_factory=result_factory))
+    provider = GeminiChartVisionProvider(
+        client,
+        backoff_seconds=1.0,
+        sleeper=sleeper,
+    )
+    payload = _payload()
+    run(provider.generate(_request(payload), payload))
+    run(provider.aclose())
+    assert delays == [1.0]
+    assert client.aclose_calls == 1
 
 
 def test_concurrent_generate_calls_do_not_mix_image_bytes_or_metadata():
@@ -463,6 +563,34 @@ def test_concurrent_generate_calls_do_not_mix_image_bytes_or_metadata():
     actual_markers = [r.output["marker"] for r in results]
     assert actual_markers == expected_markers
     assert len(resource.calls) == 5
+
+
+def test_concurrent_fallbacks_keep_model_choice_request_local():
+    def result_factory(kwargs):
+        if kwargs["model"] == GEMINI_CHART_MODEL:
+            raise make_status_error(429)
+        return FakeInteraction(
+            output_text='{"readable": true}', model=GEMINI_CHART_FALLBACK_MODEL
+        )
+
+    resource = FakeInteractionsResource(result_factory=result_factory)
+    provider = GeminiChartVisionProvider(FakeGeminiClient(resource))
+    payloads = [
+        build_chart_image_payload(f"bytes-{index}".encode(), mime_type="image/png")
+        for index in range(4)
+    ]
+
+    async def main():
+        return await asyncio.gather(
+            *(provider.generate(_request(payload), payload) for payload in payloads)
+        )
+
+    results = run(main())
+    assert [result.model for result in results] == [GEMINI_CHART_FALLBACK_MODEL] * 4
+    assert [call["model"] for call in resource.calls].count(GEMINI_CHART_MODEL) == 4
+    assert [call["model"] for call in resource.calls].count(
+        GEMINI_CHART_FALLBACK_MODEL
+    ) == 4
 
 
 # =====================================================================
@@ -496,7 +624,7 @@ def test_real_sdk_interactions_resolved_max_retries_is_zero():
     assert retry_config.max_retries == 0
 
 
-def test_real_sdk_makes_exactly_one_http_attempt_on_retryable_failure():
+def test_real_sdk_makes_exactly_two_http_attempts_on_retryable_failure():
     calls = {"n": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -508,10 +636,10 @@ def test_real_sdk_makes_exactly_one_http_attempt_on_retryable_failure():
     payload = _payload()
     with pytest.raises(ChartVisionProviderError):
         run(provider.generate(_request(payload), payload))
-    assert calls["n"] == 1
+    assert calls["n"] == 2
 
 
-def test_real_sdk_makes_exactly_one_http_attempt_on_transport_failure():
+def test_real_sdk_makes_exactly_two_http_attempts_on_transport_failure():
     calls = {"n": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -523,7 +651,7 @@ def test_real_sdk_makes_exactly_one_http_attempt_on_transport_failure():
     payload = _payload()
     with pytest.raises(ChartVisionProviderError):
         run(provider.generate(_request(payload), payload))
-    assert calls["n"] == 1
+    assert calls["n"] == 2
 
 
 @pytest.mark.parametrize(

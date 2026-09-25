@@ -465,20 +465,17 @@ trusted ChartReviewContext + validated ChartImagePayload
         -> ChartReviewResult
 ```
 
-Frozen A2A offline-core policy:
+D164 production reliability policy:
 
 ```text
 MAX_ATTEMPTS    = 1
-TIMEOUT_SECONDS = 20.0
+TIMEOUT_SECONDS = 42.0
 ```
 
-Deliberately not copied from A1's values: chart vision requests are
-heavier than text explanation, A1's own live evidence already showed
-Gemini text latency can exceed 10s, and A2B will collect real
-vision-latency evidence before this is revised. No second A2A
-application-level retry — avoids duplicate image-model cost during initial
-vision integration. `ChartReviewService.__init__` fail-fast validates
-`timeout_seconds > 0`/`max_attempts >= 1`, mirroring A1A.
+The Gemini adapter owns one primary/fallback sequence (20s + 1s + 20s),
+while ChartReviewService retains one outer attempt. The same validated image
+and authoritative context are reused, and schema/claim/reconciliation
+failures never trigger fallback. See `docs/D164_GEMINI_RELIABILITY.md`.
 
 On provider failure (`None`, `UNAVAILABLE`; timeout, `TIMEOUT`;
 `ChartVisionProviderError`, `PROVIDER_ERROR`; schema violation,
