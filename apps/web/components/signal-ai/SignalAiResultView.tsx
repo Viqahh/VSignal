@@ -21,6 +21,8 @@ import {
   type TradingStyle,
 } from "../../lib/product/v3Constants";
 import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
+import type { PublicExplanationResult } from "../../lib/contracts/explanation";
+import { ExplanationResultView } from "../analysis/ExplanationPanel";
 
 function familyLabel(value: string): string {
   return STRATEGY_FAMILY_LABEL[value as StrategyFamily] ?? value;
@@ -34,7 +36,7 @@ function familyLabel(value: string): string {
  * - `NO_TRADE` is shown as `NO_TRADE`, never relabeled "HOLD".
  * - Signal Strength is rendered only when non-null; `NEWS` is scoreless
  *   by accepted contract, and a null score/strength is shown as an
- *   explicit "tidak berlaku" state, never as `0`.
+ *   explicit "not applicable" state, never as `0`.
  * - Provider news sentiment is never displayed, and NEWS evidence is
  *   never presented as the trade direction.
  * - An unavailable risk scenario shows its actual stable status, never a
@@ -50,8 +52,10 @@ function familyLabel(value: string): string {
  */
 export function SignalAiResultView({
   analysis,
+  explanation = null,
 }: {
   analysis: DecisionSupportAnalysisV3;
+  explanation?: PublicExplanationResult | null;
 }) {
   const {
     market_overview: overview,
@@ -98,7 +102,7 @@ export function SignalAiResultView({
         </h2>
         <div className="vs-grid">
           <Stat
-            label="Simbol"
+            label="Symbol"
             value={SYMBOL_DISPLAY_LABEL[overview.symbol] ?? overview.symbol}
           />
           <Stat label="Timeframe" value={overview.timeframe} />
@@ -110,21 +114,21 @@ export function SignalAiResultView({
             }
           />
           <Stat
-            label="Harga penutupan candle"
+            label="Candle Close"
             value={formatDecimalOrDash(overview.latest_closed_candle.close)}
           />
         </div>
         <div className="vs-meta">
           <span className="vs-meta__item">
-            Candle analisis:{" "}
+            Analysis Candle:{" "}
             <b>{formatUtcTimestamp(overview.latest_closed_candle.open_time)}</b>
           </span>
           <span className="vs-meta__item">
-            Data pasar per:{" "}
+            Market Data As Of:{" "}
             <b>{formatUtcTimestamp(overview.market_data_as_of)}</b>
           </span>
           <span className="vs-meta__item">
-            Sumber: <b>{overview.market_data_provider}</b>
+            Source: <b>{overview.market_data_provider}</b>
           </span>
         </div>
       </section>
@@ -136,7 +140,7 @@ export function SignalAiResultView({
         </h2>
         <div className="vs-grid">
           <Stat
-            label="Strategy diminta"
+            label="Requested Strategy"
             value={
               <span data-testid="requested-family">
                 {familyLabel(analysis.requested_strategy_family)}
@@ -144,7 +148,7 @@ export function SignalAiResultView({
             }
           />
           <Stat
-            label="Strategy dijalankan"
+            label="Selected Strategy"
             value={
               <span data-testid="selected-family">
                 {familyLabel(analysis.selected_strategy_family)}
@@ -163,16 +167,16 @@ export function SignalAiResultView({
             </p>
             <div className="vs-defs">
               <DefinitionRow
-                label="Alasan pemilihan"
+                label="Selection Reason"
                 value={autoSelectionReasonCopy(audit.selection_reason)}
               />
               <DefinitionRow
-                label="Status berita saat routing"
+                label="News Status During Routing"
                 value={audit.news_status}
               />
               {audit.news_degradation_reason && (
                 <DefinitionRow
-                  label="Keterbatasan penyedia berita"
+                  label="News Provider Limitation"
                   value={newsStateCopy(audit.news_degradation_reason)}
                 />
               )}
@@ -220,8 +224,8 @@ export function SignalAiResultView({
                   value={
                     <span data-testid="signal-strength-not-applicable">
                       {decision.strategy_family === "NEWS"
-                        ? "Tidak berlaku — strategi NEWS tidak memakai skor."
-                        : "Tidak tersedia untuk hasil ini."}
+                        ? "Not applicable — the NEWS strategy does not use a score."
+                        : "Unavailable for this result."}
                     </span>
                   }
                 />
@@ -229,8 +233,8 @@ export function SignalAiResultView({
               {decision.strategy_score !== null &&
                 decision.max_abs_strategy_score !== null && (
                   <DefinitionRow
-                    label="Skor strategi"
-                    value={`${decision.strategy_score} (skala ±${decision.max_abs_strategy_score})`}
+                    label="Strategy Score"
+                    value={`${decision.strategy_score} (scale ±${decision.max_abs_strategy_score})`}
                   />
                 )}
             </div>
@@ -245,7 +249,7 @@ export function SignalAiResultView({
         ) : (
           <div data-testid="strategy-unavailable">
             <Notice tone="warning">
-              Analisis strategi tidak tersedia untuk permintaan ini
+              Strategy analysis is unavailable for this request
               {strategy.unavailable_reason
                 ? `: ${newsStateCopy(strategy.unavailable_reason)}`
                 : "."}
@@ -281,7 +285,7 @@ export function SignalAiResultView({
                   data-usable={setupUsable}
                   data-testid="risk-setup-usability"
                 >
-                  {setupUsable ? "Dapat digunakan" : "Tidak dapat digunakan"}
+                  {setupUsable ? "Actionable" : "Not Actionable"}
                 </span>
               </span>
             </div>
@@ -313,16 +317,16 @@ export function SignalAiResultView({
             ) : (
               <>
                 <Notice tone="warning">
-                  Rencana risiko tidak menghasilkan setup yang dapat digunakan.
-                  Angka di bawah bersifat diagnostik, bukan rekomendasi entry.
+                  The risk plan did not produce an actionable setup. The values
+                  below are diagnostic, not an entry recommendation.
                 </Notice>
                 <div className="vs-defs" data-testid="risk-diagnostic-values">
                   <DefinitionRow
-                    label="Entry (diagnostik)"
+                    label="Entry (Diagnostic)"
                     value={formatDecimalOrDash(risk.reference_entry)}
                   />
                   <DefinitionRow
-                    label="Stop Loss (diagnostik)"
+                    label="Stop Loss (Diagnostic)"
                     value={formatDecimalOrDash(riskDecision.stop)}
                   />
                   <DefinitionRow
@@ -341,15 +345,15 @@ export function SignalAiResultView({
 
             <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
               <DefinitionRow
-                label="Sumber entry"
+                label="Entry Source"
                 value={risk.entry_source ?? "—"}
               />
               <DefinitionRow
-                label="Waktu entry"
+                label="Entry Time"
                 value={formatUtcTimestamp(risk.entry_as_of)}
               />
               <DefinitionRow
-                label="Kedaluwarsa"
+                label="Expires At"
                 value={formatUtcTimestamp(riskDecision.expires_at)}
               />
             </div>
@@ -358,7 +362,7 @@ export function SignalAiResultView({
           <div data-testid="risk-unavailable">
             <StateCard
               tone="warning"
-              title="Skenario risiko tidak tersedia"
+              title="Risk scenario unavailable"
               body={riskScenarioV3StatusCopy(risk.status)}
             />
           </div>
@@ -389,7 +393,7 @@ export function SignalAiResultView({
           </ul>
         ) : (
           <p className="vs-empty-note">
-            Tidak ada catatan bukti teknis tambahan untuk hasil ini.
+            No additional technical evidence notes are available for this result.
           </p>
         )}
       </section>
@@ -403,7 +407,7 @@ export function SignalAiResultView({
             <>
           <div className="vs-defs">
             <DefinitionRow
-              label="Status penyedia berita"
+              label="News Provider Status"
               value={
                 <span data-testid="news-status">
                   {audit ? audit.news_status : newsProviderStatus}
@@ -412,14 +416,14 @@ export function SignalAiResultView({
             />
             {audit?.news_degradation_reason && (
               <DefinitionRow
-                label="Keterbatasan"
+                label="Limitations"
                 value={newsStateCopy(audit.news_degradation_reason)}
               />
             )}
             {strategy.status === "UNAVAILABLE" &&
               strategy.unavailable_reason && (
                 <DefinitionRow
-                  label="Keterbatasan"
+                  label="Limitations"
                   value={newsStateCopy(strategy.unavailable_reason)}
                 />
               )}
@@ -428,21 +432,21 @@ export function SignalAiResultView({
           {strategy.news_evidence ? (
             <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
               <DefinitionRow
-                label="Sumber berita"
+                label="News Source"
                 value={strategy.news_evidence.event.source}
               />
               <DefinitionRow
-                label="Judul"
+                label="Headline"
                 value={strategy.news_evidence.event.title}
               />
               <DefinitionRow
-                label="Dipublikasikan"
+                label="Published At"
                 value={formatUtcTimestamp(
                   strategy.news_evidence.event.published_at,
                 )}
               />
               <DefinitionRow
-                label="Candle konfirmasi reaksi"
+                label="Reaction Confirmation Candle"
                 value={formatUtcTimestamp(
                   strategy.news_evidence.reaction_anchor_close_time,
                 )}
@@ -450,18 +454,18 @@ export function SignalAiResultView({
             </div>
           ) : (
             <p style={{ marginTop: "var(--s3)", marginBottom: 0 }}>
-              Tidak ada bukti berita yang dipakai untuk hasil ini.
+              No news evidence was used for this result.
             </p>
           )}
 
           <p className="vs-disclosure">
-            Arah signal ditentukan dari reaksi pasar setelah publikasi, bukan
-            dari sentimen penyedia berita.
+            Signal direction is based on the post-publication market reaction,
+            not provider sentiment.
           </p>
             </>
           ) : (
             <p style={{ marginBottom: 0 }}>
-              Tidak ada bukti berita yang dipakai untuk hasil ini.
+              No news evidence was used for this result.
             </p>
           )}
       </section>
@@ -471,9 +475,11 @@ export function SignalAiResultView({
         <h2 id="v3-explanation-heading" className="vs-card__title" style={{ marginTop: 8 }}>
           AI Explanation
         </h2>
-        <Notice>
-          Penjelasan AI terpisah belum tersedia untuk hasil Signal AI ini. Keputusan dan level tetap berasal dari engine deterministik; bukti yang digunakan ditampilkan pada Technical Evidence.
-        </Notice>
+        {explanation ? (
+          <ExplanationResultView result={explanation} />
+        ) : (
+          <Notice>The AI Explanation was not stored with this historical analysis artifact.</Notice>
+        )}
       </section>
 
       {/* F. Technical metadata -- present and verifiable, visibly last. */}
@@ -486,24 +492,24 @@ export function SignalAiResultView({
           style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}
         >
           <span className="vs-meta__item">
-            Versi strategy:{" "}
+            Strategy Version:{" "}
             <b data-testid="version-strategy">
               {analysis.versions.strategy_version}
             </b>
           </span>
           <span className="vs-meta__item">
-            Versi risk:{" "}
+            Risk Version:{" "}
             <b data-testid="version-risk">{analysis.versions.risk_version}</b>
           </span>
           <span className="vs-meta__item">
-            Versi kontrak:{" "}
+            Contract Version:{" "}
             <b data-testid="version-contract">
               {analysis.versions.contract_version}
             </b>
           </span>
           {audit && (
             <span className="vs-meta__item">
-              Versi router:{" "}
+              Router Version:{" "}
               <b data-testid="version-router">{audit.router_version}</b>
             </span>
           )}

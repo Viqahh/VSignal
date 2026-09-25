@@ -1,7 +1,7 @@
 /**
  * Centralized user-copy mapping layer. Backend machine codes are never
  * rendered verbatim to the user -- every stable code maps here to safe,
- * honest Indonesian copy. An unknown/future code falls back to a
+ * honest English copy. An unknown/future code falls back to a
  * readable, non-crashing rendering rather than breaking the UI.
  */
 
@@ -29,9 +29,9 @@ export const DIRECTION_LABEL: Record<DirectionValue, string> = {
 
 /** Backend `quality_notes` / `SignalDecision.quality_reasons` stable codes. */
 const QUALITY_NOTE_COPY: Record<string, string> = {
-  FEATURES_NOT_READY: "Riwayat data belum cukup untuk menghitung indikator.",
-  SCORE_BELOW_BUY_SELL_THRESHOLD: "Skor teknikal belum melewati ambang BUY/SELL.",
-  RSI_EXTREME_REDUCED_CANDIDATE: "RSI berada pada level ekstrem sehingga kandidat dikurangi.",
+  FEATURES_NOT_READY: "There is not enough history to calculate the indicators.",
+  SCORE_BELOW_BUY_SELL_THRESHOLD: "The technical score has not crossed the BUY/SELL threshold.",
+  RSI_EXTREME_REDUCED_CANDIDATE: "RSI is at an extreme level, reducing the candidate signal.",
 };
 
 export function qualityNoteCopy(code: string): string {
@@ -44,9 +44,9 @@ export function qualityNoteCopy(code: string): string {
 
 /** Backend `risk_reasons` stable codes (`services/engine/app/risk/models.py`). */
 const RISK_REASON_COPY: Record<string, string> = {
-  SIGNAL_NOT_DIRECTIONAL: "Technical Bias tidak searah (NO_TRADE), sehingga rencana risiko tidak dibuat.",
-  ATR_TOO_SMALL: "Volatilitas (ATR) terlalu kecil untuk menghitung stop yang wajar.",
-  STOP_TOO_WIDE: "Jarak stop yang dihitung terlalu lebar dari batas maksimum yang diizinkan.",
+  SIGNAL_NOT_DIRECTIONAL: "The technical signal is NO_TRADE, so no risk plan was produced.",
+  ATR_TOO_SMALL: "Volatility (ATR) is too low to calculate a meaningful stop.",
+  STOP_TOO_WIDE: "The calculated stop distance exceeds the permitted maximum.",
 };
 
 export function riskReasonCopy(code: string): string {
@@ -55,180 +55,180 @@ export function riskReasonCopy(code: string): string {
 
 export const EXPLANATION_REASON_COPY: Record<ExplanationReasonCode, { title: string; body: string }> = {
   PROVIDER_UNAVAILABLE: {
-    title: "Penjelasan AI sedang tidak tersedia.",
-    body: "Analisis teknikal tetap dapat digunakan.",
+    title: "AI Explanation is currently unavailable.",
+    body: "The deterministic analysis remains available.",
   },
   CONTEXT_UNAVAILABLE: {
-    title: "Penjelasan AI tidak tersedia untuk snapshot ini.",
-    body: "Analisis deterministik tetap tersedia.",
+    title: "AI Explanation is unavailable for this snapshot.",
+    body: "The deterministic analysis remains available.",
   },
   TIMEOUT: {
-    title: "Penjelasan AI memerlukan waktu terlalu lama.",
-    body: "Coba lagi jika diperlukan.",
+    title: "AI Explanation took too long.",
+    body: "Try again if needed.",
   },
   INVALID_RESPONSE: {
-    title: "Respons AI tidak lolos validasi format.",
-    body: "Coba lagi jika diperlukan.",
+    title: "The AI response did not pass format validation.",
+    body: "Try again if needed.",
   },
   GROUNDING_FAILURE: {
-    title: "Respons AI tidak lolos validasi terhadap data analisis.",
-    body: "Coba lagi jika diperlukan.",
+    title: "The AI response was not grounded in the analysis data.",
+    body: "Try again if needed.",
   },
   PROVIDER_ERROR: {
-    title: "Provider AI sedang mengalami gangguan.",
-    body: "Coba lagi jika diperlukan.",
+    title: "The AI provider is currently unavailable.",
+    body: "Try again if needed.",
   },
   RATE_LIMITED: {
-    title: "Layanan AI sedang mencapai batas penggunaan.",
-    body: "Coba lagi beberapa saat.",
+    title: "The AI service has reached its usage limit.",
+    body: "Try again later.",
   },
   TRANSIENT: {
-    title: "Layanan AI sedang lambat atau sementara tidak tersedia.",
-    body: "Coba lagi beberapa saat.",
+    title: "The AI service is slow or temporarily unavailable.",
+    body: "Try again later.",
   },
   AUTH_CONFIG: {
-    title: "Layanan AI belum tersedia karena konfigurasi provider.",
-    body: "Analisis deterministik tetap dapat digunakan.",
+    title: "The AI service is unavailable because of provider configuration.",
+    body: "The deterministic analysis remains available.",
   },
 };
 
 export function explanationStatusHeadline(status: ExplanationStatus): string {
-  if (status === "AVAILABLE") return "Penjelasan AI tersedia.";
-  return "Penjelasan AI tidak tersedia saat ini.";
+  if (status === "AVAILABLE") return "AI Explanation is available.";
+  return "AI Explanation is currently unavailable.";
 }
 
 export const RECONCILIATION_COPY: Record<ReconciliationClassification, string> = {
-  MATCH: "Tidak ada konflik yang terdeteksi pada pemeriksaan yang tersedia.",
+  MATCH: "No conflict was detected by the available checks.",
   SYMBOL_MISMATCH:
-    "Simbol pada chart tampak berbeda dari simbol yang dipilih. Periksa kembali chart Anda.",
-  TIMEFRAME_MISMATCH: "Timeframe pada chart tampak berbeda dari timeframe yang dipilih.",
-  STALE_CHART: "Chart ini tampak lebih lama dibandingkan data pasar terbaru.",
-  UNREADABLE_CHART: "AI tidak dapat membaca chart ini dengan jelas. Coba unggah gambar yang lebih jelas.",
-  MISSING_CONTEXT: "Informasi pada chart tidak cukup untuk dicocokkan dengan data pasar.",
-  DATA_CONFLICT: "Pembacaan chart tidak sesuai dengan data pasar backend saat ini.",
+    "The chart symbol appears different from the selected symbol. Check the chart and try again.",
+  TIMEFRAME_MISMATCH: "The chart timeframe appears different from the selected timeframe.",
+  STALE_CHART: "This chart appears older than the latest market data.",
+  UNREADABLE_CHART: "AI could not read this chart clearly. Upload a clearer image.",
+  MISSING_CONTEXT: "The chart does not contain enough information for reconciliation.",
+  DATA_CONFLICT: "The chart reading conflicts with the current authoritative market data.",
 };
 
 export const CHART_STATUS_COPY: Record<Exclude<ChartReviewStatus, "AVAILABLE">, string> = {
-  UNAVAILABLE: "AI Chart Review sedang tidak tersedia. Data pasar backend tetap ditampilkan.",
-  TIMEOUT: "Pembacaan chart oleh AI memerlukan waktu terlalu lama. Coba lagi.",
-  INVALID_RESPONSE: "Respons AI tidak lolos validasi format.",
-  PROVIDER_ERROR: "Provider AI Chart Review sedang mengalami gangguan.",
+  UNAVAILABLE: "AI Chart Review is unavailable. Authoritative market data remains visible.",
+  TIMEOUT: "AI Chart Review took too long. Try again.",
+  INVALID_RESPONSE: "The AI response did not pass format validation.",
+  PROVIDER_ERROR: "The AI Chart Review provider is currently unavailable.",
 };
 
 export function chartStatusCopy(result: ChartReviewResult): string {
-  if (result.status === "AVAILABLE") return "Pembacaan chart AI tersedia.";
+  if (result.status === "AVAILABLE") return "AI chart interpretation is available.";
   if (result.failure_code === "RATE_LIMITED") {
-    return "Layanan AI sedang mencapai batas penggunaan. Coba lagi beberapa saat.";
+    return "The AI service has reached its usage limit. Try again later.";
   }
   if (result.failure_code === "TIMEOUT" || result.failure_code === "TRANSIENT") {
-    return "Layanan AI sedang lambat atau sementara tidak tersedia.";
+    return "The AI service is slow or temporarily unavailable.";
   }
   if (result.failure_code === "AUTH_CONFIG") {
-    return "Layanan AI belum tersedia karena konfigurasi provider.";
+    return "The AI service is unavailable because of provider configuration.";
   }
   return CHART_STATUS_COPY[result.status];
 }
 
-/** Stable backend/BFF error codes -> safe Indonesian UI copy (§23). */
+/** Stable backend/BFF error codes -> safe English UI copy (§23). */
 const ANALYSIS_ERROR_COPY: Record<string, string> = {
-  UNSUPPORTED_SYMBOL: "Pilihan pasar tidak didukung.",
-  UNSUPPORTED_TIMEFRAME: "Pilihan pasar tidak didukung.",
-  MARKET_DATA_INVALID: "Data pasar sedang tidak tersedia. Coba lagi.",
-  MARKET_DATA_UNAVAILABLE: "Data pasar sedang tidak tersedia. Coba lagi.",
-  MARKET_DATA_STALE: "Data pasar sedang tidak tersedia. Coba lagi.",
-  PROVIDER_RATE_LIMITED: "Data pasar sedang tidak tersedia. Coba lagi.",
-  EMPTY_MARKET_DATA: "Data pasar sedang tidak tersedia. Coba lagi.",
-  INSUFFICIENT_FEATURE_HISTORY: "Data belum cukup untuk menghitung analisis saat ini.",
-  INVALID_MARKET_DATA: "Data pasar sedang tidak tersedia. Coba lagi.",
-  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
-  ENGINE_UPSTREAM_ERROR: "Analisis belum dapat dimuat.",
+  UNSUPPORTED_SYMBOL: "This market is not supported.",
+  UNSUPPORTED_TIMEFRAME: "This timeframe is not supported.",
+  MARKET_DATA_INVALID: "Market data is currently unavailable. Try again.",
+  MARKET_DATA_UNAVAILABLE: "Market data is currently unavailable. Try again.",
+  MARKET_DATA_STALE: "Market data is currently unavailable. Try again.",
+  PROVIDER_RATE_LIMITED: "Market data is currently unavailable. Try again.",
+  EMPTY_MARKET_DATA: "Market data is currently unavailable. Try again.",
+  INSUFFICIENT_FEATURE_HISTORY: "There is not enough data to calculate this analysis.",
+  INVALID_MARKET_DATA: "Market data is currently unavailable. Try again.",
+  ENGINE_UPSTREAM_TIMEOUT: "The request took too long. Try again.",
+  ENGINE_UPSTREAM_ERROR: "Analysis could not be loaded.",
 };
 
 export function analysisErrorCopy(code: string | undefined): string {
-  if (!code) return "Analisis belum dapat dimuat.";
-  return ANALYSIS_ERROR_COPY[code] ?? "Analisis belum dapat dimuat.";
+  if (!code) return "Analysis could not be loaded.";
+  return ANALYSIS_ERROR_COPY[code] ?? "Analysis could not be loaded.";
 }
 
-/** Chart-upload stable codes -> safe Indonesian UI copy. */
+/** Chart-upload stable codes -> safe English UI copy. */
 const CHART_UPLOAD_ERROR_COPY: Record<string, string> = {
-  UNSUPPORTED_IMAGE_MEDIA_TYPE: "Format gambar tidak didukung. Gunakan PNG, JPG, atau WEBP.",
-  IMAGE_TOO_LARGE: "Ukuran gambar melebihi batas maksimum 8 MB.",
-  EMPTY_IMAGE: "File gambar kosong.",
-  INVALID_IMAGE_CONTENT: "Isi file tidak sesuai dengan format gambar yang dipilih.",
-  INVALID_CONTENT_LENGTH: "Permintaan tidak valid. Coba unggah ulang.",
+  UNSUPPORTED_IMAGE_MEDIA_TYPE: "Unsupported image format. Use PNG, JPG, or WEBP.",
+  IMAGE_TOO_LARGE: "The image exceeds the 8 MB limit.",
+  EMPTY_IMAGE: "The image file is empty.",
+  INVALID_IMAGE_CONTENT: "The file content does not match the selected image format.",
+  INVALID_CONTENT_LENGTH: "The request is invalid. Upload the image again.",
   CROSS_ASSET_ANALYSIS_UNAVAILABLE:
-    "OHLC terverifikasi belum tersedia untuk market dan timeframe ini.",
+    "Verified OHLC is unavailable for this market and timeframe.",
   CROSS_ASSET_PROVIDER_NOT_AVAILABLE:
-    "Provider market belum dikonfigurasi untuk Review Chart.",
+    "The market-data provider is not configured for Chart Review.",
   CROSS_ASSET_STALE_DATA:
-    "Data pasar terbaru sudah terlalu lama untuk direview. Coba lagi setelah data diperbarui.",
+    "The latest market data is too old for review. Try again after it updates.",
   CROSS_ASSET_DATA_UNAVAILABLE:
-    "Data pasar sedang tidak tersedia. Coba lagi sebentar lagi.",
+    "Market data is currently unavailable. Try again later.",
   CROSS_ASSET_RATE_LIMITED:
-    "Batas permintaan provider sedang tercapai. Coba lagi nanti.",
+    "The provider request limit has been reached. Try again later.",
   CROSS_ASSET_INSUFFICIENT_HISTORY:
-    "Riwayat OHLC belum cukup untuk Review Chart.",
-  ENGINE_UPSTREAM_ERROR: "Chart belum dapat diproses.",
-  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
+    "There is not enough OHLC history for Chart Review.",
+  ENGINE_UPSTREAM_ERROR: "The chart could not be processed.",
+  ENGINE_UPSTREAM_TIMEOUT: "The request took too long. Try again.",
 };
 
 export function chartUploadErrorCopy(code: string | undefined): string {
-  if (!code) return "Chart belum dapat diproses.";
-  return CHART_UPLOAD_ERROR_COPY[code] ?? "Chart belum dapat diproses.";
+  if (!code) return "The chart could not be processed.";
+  return CHART_UPLOAD_ERROR_COPY[code] ?? "The chart could not be processed.";
 }
 
-/** A6 frozen v0.1 scanner condition -> safe Indonesian UI copy. Never an
+/** A6 frozen v0.1 scanner condition -> safe English UI copy. Never an
  * affirmative/ranking claim ("Strong Buy"/"Best Opportunity"). */
 export const SCANNER_CONDITION_COPY: Record<string, string> = {
   TECHNICAL_BIAS_BUY: "Technical Bias: BUY",
   TECHNICAL_BIAS_SELL: "Technical Bias: SELL",
-  BREAKOUT_HIGH20: "Breakout struktur 20-bar terdeteksi",
-  BREAKDOWN_LOW20: "Breakdown struktur 20-bar terdeteksi",
+  BREAKOUT_HIGH20: "20-bar structure breakout detected",
+  BREAKDOWN_LOW20: "20-bar structure breakdown detected",
 };
 
 export function scannerConditionCopy(code: string): string {
   return SCANNER_CONDITION_COPY[code] ?? readableCode(code);
 }
 
-/** A6 scanner item `unavailable_reason` -> safe Indonesian UI copy. */
+/** A6 scanner item `unavailable_reason` -> safe English UI copy. */
 const SCANNER_UNAVAILABLE_REASON_COPY: Record<string, string> = {
-  MARKET_DATA_UNAVAILABLE: "Data pasar belum tersedia untuk snapshot scanner ini.",
-  INSUFFICIENT_HISTORY: "Riwayat data belum cukup untuk snapshot scanner ini.",
-  INVALID_MARKET_DATA: "Data pasar belum tersedia untuk snapshot scanner ini.",
-  SCANNER_ITEM_ERROR: "Data pasar belum tersedia untuk snapshot scanner ini.",
+  MARKET_DATA_UNAVAILABLE: "Market data is unavailable for this scanner snapshot.",
+  INSUFFICIENT_HISTORY: "There is not enough history for this scanner snapshot.",
+  INVALID_MARKET_DATA: "Market data is unavailable for this scanner snapshot.",
+  SCANNER_ITEM_ERROR: "Market data is unavailable for this scanner snapshot.",
 };
 
 export function scannerUnavailableReasonCopy(code: string | null): string {
-  if (!code) return "Data pasar belum tersedia untuk snapshot scanner ini.";
-  return SCANNER_UNAVAILABLE_REASON_COPY[code] ?? "Data pasar belum tersedia untuk snapshot scanner ini.";
+  if (!code) return "Market data is unavailable for this scanner snapshot.";
+  return SCANNER_UNAVAILABLE_REASON_COPY[code] ?? "Market data is unavailable for this scanner snapshot.";
 }
 
 /** Stable backend/BFF error codes for the scanner endpoint -> safe copy. */
 const SCANNER_ERROR_COPY: Record<string, string> = {
-  UNSUPPORTED_TIMEFRAME: "Timeframe tidak didukung.",
-  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
-  ENGINE_UPSTREAM_ERROR: "Scanner sedang tidak tersedia. Coba lagi.",
+  UNSUPPORTED_TIMEFRAME: "This timeframe is not supported.",
+  ENGINE_UPSTREAM_TIMEOUT: "The request took too long. Try again.",
+  ENGINE_UPSTREAM_ERROR: "Scanner is currently unavailable. Try again.",
 };
 
 export function scannerErrorCopy(code: string | undefined): string {
-  if (!code) return "Scanner sedang tidak tersedia. Coba lagi.";
-  return SCANNER_ERROR_COPY[code] ?? "Scanner sedang tidak tersedia. Coba lagi.";
+  if (!code) return "Scanner is currently unavailable. Try again.";
+  return SCANNER_ERROR_COPY[code] ?? "Scanner is currently unavailable. Try again.";
 }
 
 // --------------------------------------------------------------------------- #
 // A9C (D128) v3 multi-strategy Signal AI demo
 // --------------------------------------------------------------------------- #
 
-/** Accepted `AutoSelectionReason` codes -> safe Indonesian copy. Describes
+/** Accepted `AutoSelectionReason` codes -> safe English copy. Describes
  * only *why this family was routed*, never an expected outcome. */
 const AUTO_SELECTION_REASON_COPY: Record<string, string> = {
   NEWS_ELIGIBLE:
-    "Terdapat berita relevan yang cukup baru dan sudah terkonfirmasi reaksi pasarnya.",
-  BREAKOUT_REGIME: "Kondisi pasar menunjukkan karakteristik breakout.",
-  TREND_FOLLOWING_REGIME: "Kondisi pasar menunjukkan karakteristik tren.",
-  MEAN_REVERSION_REGIME: "Kondisi pasar menunjukkan karakteristik mean reversion.",
+    "A recent relevant news event has a confirmed market reaction.",
+  BREAKOUT_REGIME: "Market conditions show breakout characteristics.",
+  TREND_FOLLOWING_REGIME: "Market conditions show trend-following characteristics.",
+  MEAN_REVERSION_REGIME: "Market conditions show mean-reversion characteristics.",
   SYSTEMATIC_QUANT_FALLBACK:
-    "Tidak ada regime spesifik yang terpenuhi, sehingga aturan systematic quant dipakai.",
+    "No specific regime matched, so the systematic quant rules were selected.",
 };
 
 export function autoSelectionReasonCopy(code: string): string {
@@ -236,81 +236,81 @@ export function autoSelectionReasonCopy(code: string): string {
 }
 
 /** Accepted NEWS unavailable/degradation codes (`app.multi_strategy.news`)
- * -> safe Indonesian copy. A degradation is an honest "tidak tersedia"
+ * -> safe English copy. A degradation is an honest unavailable
  * state, never a silent fallback presented as a result. */
 const NEWS_STATE_COPY: Record<string, string> = {
-  NO_FRESH_RELEVANT_NEWS: "Tidak ada berita relevan yang cukup baru untuk simbol ini.",
+  NO_FRESH_RELEVANT_NEWS: "No sufficiently recent relevant news was found for this symbol.",
   NEWS_AWAITING_POST_PUBLICATION_CANDLE:
-    "Berita ditemukan, tetapi candle setelah waktu publikasi belum tersedia untuk konfirmasi reaksi pasar.",
+    "News was found, but no post-publication candle is available to confirm the market reaction.",
   INSUFFICIENT_NEWS_REACTION_HISTORY:
-    "Riwayat candle belum cukup untuk menghitung reaksi pasar setelah berita.",
+    "There is not enough candle history to calculate the post-news market reaction.",
   NEWS_WITHOUT_MARKET_REACTION_CONFIRMATION:
-    "Berita ditemukan, tetapi reaksi pasar belum cukup untuk mengonfirmasi arah.",
-  NEWS_PROVIDER_NOT_CONFIGURED: "Penyedia berita belum dikonfigurasi di server.",
-  NEWS_PROVIDER_RATE_LIMITED: "Penyedia berita sedang membatasi jumlah permintaan.",
-  NEWS_PROVIDER_UNAVAILABLE: "Penyedia berita sedang tidak dapat dihubungi.",
-  NEWS_PROVIDER_INVALID_RESPONSE: "Respons penyedia berita tidak dapat diproses.",
+    "News was found, but the market reaction does not confirm a direction.",
+  NEWS_PROVIDER_NOT_CONFIGURED: "The news provider is not configured on the server.",
+  NEWS_PROVIDER_RATE_LIMITED: "The news provider is currently rate-limited.",
+  NEWS_PROVIDER_UNAVAILABLE: "The news provider is currently unavailable.",
+  NEWS_PROVIDER_INVALID_RESPONSE: "The news provider response could not be processed.",
 };
 
 export function newsStateCopy(code: string): string {
   return NEWS_STATE_COPY[code] ?? readableCode(code);
 }
 
-/** Accepted `RiskScenarioStatusV3` -> safe Indonesian copy. */
+/** Accepted `RiskScenarioStatusV3` -> safe English copy. */
 const RISK_SCENARIO_V3_STATUS_COPY: Record<string, string> = {
   UNAVAILABLE_NO_REFERENCE_ENTRY:
-    "Skenario risiko tidak dibuat karena harga entry acuan yang otoritatif belum tersedia. Harga penutupan candle tidak pernah dipakai sebagai pengganti.",
+    "No risk scenario was produced because an authoritative reference entry is unavailable. Candle close is never used as a substitute.",
   UNAVAILABLE_STRATEGY:
-    "Skenario risiko tidak dibuat karena analisis strategi untuk permintaan ini tidak tersedia.",
+    "No risk scenario was produced because strategy analysis is unavailable for this request.",
 };
 
 export function riskScenarioV3StatusCopy(code: string): string {
   return RISK_SCENARIO_V3_STATUS_COPY[code] ?? readableCode(code);
 }
 
-/** v3 BFF/engine error codes -> safe Indonesian copy. */
+/** v3 BFF/engine error codes -> safe English copy. */
 const ANALYSIS_V3_ERROR_COPY: Record<string, string> = {
-  UNSUPPORTED_SYMBOL: "Simbol tidak didukung.",
-  UNSUPPORTED_TIMEFRAME: "Timeframe tidak didukung.",
-  UNSUPPORTED_TRADING_STYLE: "Trading style tidak didukung.",
-  UNSUPPORTED_STRATEGY_FAMILY: "Strategy tidak didukung.",
-  EMPTY_MARKET_DATA: "Data pasar belum tersedia. Coba lagi sebentar lagi.",
+  UNSUPPORTED_SYMBOL: "This symbol is not supported.",
+  UNSUPPORTED_TIMEFRAME: "This timeframe is not supported.",
+  UNSUPPORTED_TRADING_STYLE: "This trading style is not supported.",
+  UNSUPPORTED_STRATEGY_FAMILY: "This strategy is not supported.",
+  EMPTY_MARKET_DATA: "Market data is currently unavailable. Try again later.",
   INSUFFICIENT_FEATURE_HISTORY:
-    "Riwayat data pasar belum cukup untuk timeframe ini. Coba timeframe lain.",
-  INVALID_MARKET_DATA: "Data pasar dari penyedia tidak valid.",
-  MISALIGNED_ANALYSIS_INPUT: "Analisis belum dapat dimuat.",
-  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
-  ENGINE_UPSTREAM_ERROR: "Analisis belum dapat dimuat.",
+    "There is not enough market history for this timeframe. Try another timeframe.",
+  INVALID_MARKET_DATA: "The provider returned invalid market data.",
+  MISALIGNED_ANALYSIS_INPUT: "Analysis could not be loaded.",
+  ENGINE_UPSTREAM_TIMEOUT: "The request took too long. Try again.",
+  ENGINE_UPSTREAM_ERROR: "Analysis could not be loaded.",
 };
 
 export function analysisV3ErrorCopy(code: string | undefined): string {
-  if (!code) return "Analisis belum dapat dimuat.";
-  return ANALYSIS_V3_ERROR_COPY[code] ?? "Analisis belum dapat dimuat.";
+  if (!code) return "Analysis could not be loaded.";
+  return ANALYSIS_V3_ERROR_COPY[code] ?? "Analysis could not be loaded.";
 }
 
-/** Dedicated cross-asset failures, shared by Quick Analisis and Signal AI. */
+/** Dedicated cross-asset failures, shared by Quick Analysis and Signal AI. */
 const CROSS_ASSET_ERROR_COPY: Record<string, string> = {
   CROSS_ASSET_ANALYSIS_UNAVAILABLE:
-    "Data analisis terverifikasi belum tersedia untuk instrumen ini.",
+    "Verified analysis data is unavailable for this instrument.",
   CROSS_ASSET_STALE_DATA:
-    "Data pasar terbaru sudah terlalu lama untuk analisis. Coba lagi setelah data diperbarui.",
+    "The latest market data is too old for analysis. Try again after it updates.",
   CROSS_ASSET_INSUFFICIENT_HISTORY:
-    "Riwayat data belum cukup untuk menghitung analisis saat ini.",
+    "There is not enough history to calculate this analysis.",
   CROSS_ASSET_PROVIDER_NOT_AVAILABLE:
-    "Provider sudah dipetakan, tetapi runtime production belum aktif.",
+    "The provider is mapped, but the production runtime is not active.",
   CROSS_ASSET_DATA_UNAVAILABLE:
-    "Data provider sedang tidak tersedia. Coba lagi sebentar lagi.",
+    "Provider data is currently unavailable. Try again later.",
   CROSS_ASSET_RATE_LIMITED:
-    "Provider sedang membatasi permintaan. Coba lagi sebentar lagi.",
+    "The provider is rate-limiting requests. Try again later.",
   CROSS_ASSET_ENTITLEMENT_UNAVAILABLE:
-    "Data ini tidak tersedia pada akses provider yang digunakan.",
-  CROSS_ASSET_DATA_INVALID: "Data provider tidak lolos validasi.",
-  CROSS_ASSET_INVALID_HISTORY: "Data pasar tidak lolos validasi analisis.",
-  ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
-  ENGINE_UPSTREAM_ERROR: "Analisis belum dapat dimuat.",
+    "This data is unavailable under the current provider access.",
+  CROSS_ASSET_DATA_INVALID: "Provider data did not pass validation.",
+  CROSS_ASSET_INVALID_HISTORY: "Market data did not pass analysis validation.",
+  ENGINE_UPSTREAM_TIMEOUT: "The request took too long. Try again.",
+  ENGINE_UPSTREAM_ERROR: "Analysis could not be loaded.",
 };
 
 export function crossAssetErrorCopy(code: string | undefined): string {
-  if (!code) return "Analisis belum dapat dimuat.";
-  return CROSS_ASSET_ERROR_COPY[code] ?? "Analisis belum dapat dimuat.";
+  if (!code) return "Analysis could not be loaded.";
+  return CROSS_ASSET_ERROR_COPY[code] ?? "Analysis could not be loaded.";
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isoDatetimeString } from "./common";
 import { decisionSupportAnalysisSchema } from "./analysis";
+import { decisionSupportAnalysisV3Schema } from "./analysisV3";
 
 export const explanationStatusSchema = z.enum([
   "AVAILABLE",
@@ -29,6 +30,7 @@ const riskContextStatusSchema = z.enum([
   "AVAILABLE",
   "UNAVAILABLE_NO_REFERENCE_ENTRY",
   "NOT_APPLICABLE",
+  "UNAVAILABLE_STRATEGY",
 ]);
 
 /** Mirrors `services/engine/app/explanations/models.py::ExplanationProvenance`. */
@@ -105,3 +107,11 @@ export const explanationHttpResponseSchema = z
   })
   .strict();
 export type ExplanationHttpResponse = z.infer<typeof explanationHttpResponseSchema>;
+
+export const explanationV3HttpResponseSchema = z
+  .object({
+    analysis: decisionSupportAnalysisV3Schema,
+    ai_explanation: publicExplanationResultSchema,
+  })
+  .strict();
+export type ExplanationV3HttpResponse = z.infer<typeof explanationV3HttpResponseSchema>;

@@ -65,7 +65,7 @@ export default function SignalAiPage() {
     <div className="vs-stack">
       <PageHeader
         title="Signal AI"
-        lead="Analisis multi-strategy deterministik dengan keputusan risiko untuk market yang didukung."
+        lead="Deterministic multi-strategy analysis with risk-qualified decisions for supported markets."
       />
 
       <div className="vs-disclosure" data-testid="signal-ai-disclosure">
@@ -100,9 +100,9 @@ export default function SignalAiPage() {
 
       {selectedOption.analyzable && analysis.status === "idle" && (
         <StateCard
-          title="Belum ada analisis"
+          title="No analysis yet"
           body={
-            "Pilih simbol, timeframe, trading style, dan strategy, lalu tekan \u201cAnalisis Signal\u201d."
+            "Select a market, timeframe, trading style, and strategy, then choose “Run Signal Analysis”."
           }
         />
       )}
@@ -114,7 +114,7 @@ export default function SignalAiPage() {
       {selectedOption.analyzable && analysis.status === "error" && (
         <StateCard
           tone="danger"
-          title="Analisis gagal dimuat"
+          title="Analysis could not be loaded"
           body={
             isCrypto
               ? analysisV3ErrorCopy(analysis.errorCode ?? undefined)
@@ -128,7 +128,7 @@ export default function SignalAiPage() {
                 void runAnalysis();
               }}
             >
-              Coba lagi
+              Try Again
             </Button>
           }
         />
@@ -137,15 +137,20 @@ export default function SignalAiPage() {
       {selectedOption.analyzable && analysis.status === "success" && analysis.data && (
         <div>
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
-            Hasil analisis signal dimuat
+            Signal analysis results loaded
           </h2>
           {analysis.data.kind === "CRYPTO" ? (
             <>
-              <SignalAiResultView analysis={analysis.data.analysis} />
+              <SignalAiResultView
+                analysis={analysis.data.analysis}
+                explanation={analysis.data.explanation}
+              />
               <SaveToHistoryButton
                 saveState={saveState}
-                canSave={false}
-                onSave={() => undefined}
+                canSave={canSave}
+                onSave={() => {
+                  void saveToHistory();
+                }}
               />
             </>
           ) : (

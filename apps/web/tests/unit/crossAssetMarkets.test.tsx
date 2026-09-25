@@ -20,16 +20,32 @@ import { CROSS_ASSET_CALIBRATION_NOTICE } from "../../lib/product/crossAssetCopy
 import { SUPPORTED_SYMBOLS } from "../../lib/product/constants";
 import { compatibleTimeframes, crossAssetOption } from "../../lib/product/markets";
 
+const fetchAnalysisV3Mock = vi.hoisted(() => vi.fn());
+
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
   return {
     ...actual,
-    fetchAnalysisV3: vi.fn(),
+    fetchExplanationV3: vi.fn(async (...args: unknown[]) => ({
+      data: {
+        analysis: await fetchAnalysisV3Mock(...args),
+        ai_explanation: {
+          status: "UNAVAILABLE",
+          reason_code: "PROVIDER_UNAVAILABLE",
+          provenance: null,
+          sections: null,
+          provider: null,
+          model: null,
+          latency_ms: null,
+          token_usage: null,
+        },
+      },
+      captureToken: null,
+    })),
     fetchCrossAssetCatalog: vi.fn(),
   };
 });
 
-const fetchAnalysisV3Mock = vi.mocked(apiClient.fetchAnalysisV3);
 const fetchCatalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
 
 const TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
@@ -139,9 +155,9 @@ describe("D156 supervisor market universe", () => {
     expect(await marketGroupLabels()).toEqual([
       "Crypto",
       "Forex",
-      "Logam",
-      "Energi",
-      "Indeks Saham",
+      "Metals",
+      "Energy",
+      "Equity Indices",
     ]);
   });
 
@@ -177,7 +193,7 @@ describe("D156 supervisor market universe", () => {
     for (const instrument of ["EURUSD", "XAUUSD", "WTIUSD", "SPX", "DAX40"]) {
       await selectMarket(`CROSS_ASSET:${instrument}`);
       await userEvent.click(
-        screen.getByRole("button", { name: /Analisis Signal/i }),
+        screen.getByRole("button", { name: /Run Signal Analysis/i }),
       );
       expect(fetchAnalysisV3Mock).not.toHaveBeenCalled();
     }
@@ -209,16 +225,16 @@ describe("D156 supervisor market universe", () => {
 
     await selectMarket("CROSS_ASSET:EURUSD");
     expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
-      "Penyedia data sudah dikonfigurasi",
+      "Data provider configured",
     );
-    // D157: configuration is not connectivity -- no "terhubung" claim.
-    expect(document.body.textContent ?? "").not.toContain("terhubung");
+    // D157: configuration is not connectivity -- no "connected" claim.
+    expect(document.body.textContent ?? "").not.toContain("connected");
 
     await selectMarket("CROSS_ASSET:SPX");
     const status = screen.getByTestId("cross-asset-data-status");
     // D160: this line is about the *production provider mapping*, stated
     // separately from verified capability evidence.
-    expect(status).toHaveTextContent("Provider produksi belum ditetapkan");
+    expect(status).toHaveTextContent("Production provider not assigned");
     expect(status.getAttribute("data-status")).toBe("PROVIDER_NOT_AVAILABLE");
   });
 
@@ -242,7 +258,7 @@ describe("D156 supervisor market universe", () => {
     await selectMarket("CRYPTO:ETHUSDT");
     expect(screen.queryByTestId("cross-asset-notice")).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
     await waitFor(() => expect(fetchAnalysisV3Mock).toHaveBeenCalledTimes(1));
     expect(fetchAnalysisV3Mock.mock.calls[0][0].symbol).toBe("ETHUSDT");
   });
@@ -265,7 +281,7 @@ describe("D156 supervisor market universe", () => {
 
     // One control at every viewport: there is no second mobile-only
     // selector that could drift from this one.
-    expect(screen.getAllByRole("combobox", { name: "Pasar" })).toHaveLength(1);
+    expect(screen.getAllByRole("combobox", { name: "Market" })).toHaveLength(1);
     expect(document.querySelectorAll('[id="v3-symbol-select"]')).toHaveLength(1);
 
     const groups = await marketGroupLabels();
@@ -283,7 +299,7 @@ describe("D156 supervisor market universe", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-    await userEvent.type(screen.getByLabelText("Cari pasar"), "DAX");
+    await userEvent.type(screen.getByLabelText("Search markets"), "DAX");
     await userEvent.keyboard("{Enter}");
 
     expect(trigger).toHaveTextContent("DAX 40");
@@ -298,9 +314,9 @@ describe("D160 capability wording", () => {
     await renderLoaded();
     await selectMarket("CROSS_ASSET:XAGUSD");
     expect(screen.getByTestId("cross-asset-capability")).toHaveTextContent(
-      "Harga referensi harian terverifikasi",
+      "Verified daily reference price",
     );
-    expect(selectedTimeframe()).toBe("Referensi harian");
+    expect(selectedTimeframe()).toBe("Daily reference");
     expect(screen.getByTestId("cross-asset-capability")).not.toHaveTextContent("M15");
   });
 
@@ -316,7 +332,7 @@ describe("D160 capability wording", () => {
     await renderLoaded();
     await selectMarket("CROSS_ASSET:XAGUSD");
     expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
-      "Provider sudah dipetakan, runtime belum aktif",
+      "Provider mapped; runtime not active",
     );
   });
 
@@ -327,21 +343,21 @@ describe("D160 capability wording", () => {
     // series. Both facts are stated, separately, without contradiction.
     await selectMarket("CROSS_ASSET:WTIUSD");
     expect(screen.getByTestId("cross-asset-data-status")).toHaveTextContent(
-      "Provider produksi belum ditetapkan",
+      "Production provider not assigned",
     );
     expect(screen.getByTestId("cross-asset-capability")).toHaveTextContent(
-      "Harga referensi harian terverifikasi",
+      "Verified daily reference price",
     );
     // the old contradictory phrasing is gone
     const notice = screen.getByTestId("cross-asset-notice");
-    expect(notice.textContent).not.toContain("Provider belum tersedia");
+    expect(notice.textContent).not.toContain("Provider unavailable");
   });
 
   it("states no verified capability when there genuinely is none", async () => {
     await renderLoaded();
     await selectMarket("CROSS_ASSET:SPX");
     expect(screen.getByTestId("cross-asset-capability")).toHaveTextContent(
-      "Belum ada kapabilitas terverifikasi",
+      "No verified capability",
     );
   });
 
@@ -360,13 +376,13 @@ describe("D160 capability wording", () => {
 
     await selectMarket("CROSS_ASSET:EURUSD");
     const capability = screen.getByTestId("cross-asset-capability");
-    expect(capability).toHaveTextContent("Data M15 terverifikasi");
+    expect(capability).toHaveTextContent("Verified M15 data");
     // one M15 probe must not be worded as blanket intraday support
-    expect(capability.textContent).not.toContain("Data intraday tersedia");
-    // word-boundary, since "Data M1" is a prefix of "Data M15"
+    expect(capability.textContent).not.toContain("Intraday data available");
+    // word-boundary, since "M1 data" can overlap nearby labels.
     for (const other of ["M1", "M5", "M30", "H1", "H4", "D1"]) {
       expect(capability.textContent).not.toMatch(
-        new RegExp(`Data ${other}\\b`),
+        new RegExp(`Verified ${other} data\\b`),
       );
     }
   });
@@ -506,7 +522,7 @@ describe("D161 evidence contract at the BFF boundary", () => {
     await renderLoaded();
     await selectMarket("CROSS_ASSET:WTIUSD");
     const capability = screen.getByTestId("cross-asset-capability");
-    expect(capability).toHaveTextContent("Harga referensi harian terverifikasi");
+    expect(capability).toHaveTextContent("Verified daily reference price");
     expect(capability.textContent).not.toMatch(/M1|M5|M15|M30|H1|H4|D1/);
   });
 });

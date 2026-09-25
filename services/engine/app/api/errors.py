@@ -16,6 +16,8 @@ from fastapi import HTTPException
 
 from app.analysis import AnalysisError
 from app.market_data.errors import MarketDataError
+from app.multi_strategy.errors import UnsupportedStrategyFamilyError
+from app.trading_modes.domain import UnsupportedTradingStyle
 
 #: HTTP status for each stable A3A error code (`app.analysis.errors`).
 #: Identical in meaning to A3B1/A3B2's own mapping in `app/api/analysis.py`.
@@ -36,6 +38,16 @@ def deterministic_analysis_http_exception(exc: Exception) -> HTTPException:
     `AnalysisError` messages are already sanitized by their own accepted
     classes."""
     if isinstance(exc, MarketDataError):
+        return HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": str(exc)},
+        )
+    if isinstance(exc, UnsupportedStrategyFamilyError):
+        return HTTPException(
+            status_code=400,
+            detail={"code": "UNSUPPORTED_STRATEGY_FAMILY", "message": str(exc)},
+        )
+    if isinstance(exc, UnsupportedTradingStyle):
         return HTTPException(
             status_code=exc.http_status,
             detail={"code": exc.code, "message": str(exc)},

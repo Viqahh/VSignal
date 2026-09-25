@@ -22,6 +22,7 @@ from app.explanations.models import (
     ExplanationStatus,
     ProviderExplanationOutput,
 )
+from app.multi_strategy.analysis import DecisionSupportAnalysisV3
 
 
 class ExplanationReasonCode(StrEnum):
@@ -104,6 +105,15 @@ class ExplanationHttpResponse(BaseModel):
     model_config = {"frozen": True, "extra": "forbid"}
 
     analysis: DecisionSupportAnalysis
+    ai_explanation: PublicExplanationResult
+
+
+class ExplanationV3HttpResponse(BaseModel):
+    """Exact v3 deterministic artifact plus its non-authoritative explanation."""
+
+    model_config = {"frozen": True, "extra": "forbid"}
+
+    analysis: DecisionSupportAnalysisV3
     ai_explanation: PublicExplanationResult
 
 

@@ -41,12 +41,12 @@ export function CrossAssetNotice({ option }: { option: MarketOption }) {
   return (
     <div data-testid="cross-asset-notice">
       <StateCard
-        title={`${option.label} — analisis tidak tersedia`}
+        title={`${option.label} — analysis unavailable`}
         body={CROSS_ASSET_CALIBRATION_NOTICE}
       />
-      <section className="vs-card" aria-label="Status penyedia data">
+      <section className="vs-card" aria-label="Data provider status">
         <div className="vs-stat">
-          <span className="vs-stat__label">Status penyedia data</span>
+          <span className="vs-stat__label">Data Provider Status</span>
           <span
             className="vs-data-status"
             data-status={option.dataStatus}
@@ -56,7 +56,7 @@ export function CrossAssetNotice({ option }: { option: MarketOption }) {
           </span>
         </div>
         <div className="vs-stat">
-          <span className="vs-stat__label">Kapabilitas data terverifikasi</span>
+          <span className="vs-stat__label">Verified Data Capability</span>
           <span
             className="vs-data-status"
             data-status={

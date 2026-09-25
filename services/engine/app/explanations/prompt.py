@@ -34,6 +34,7 @@ REQUIRED_OUTPUT_SECTIONS: tuple[str, ...] = (
 
 #: Mandatory prompt constraints — deterministic, never provider-specific.
 PROMPT_CONSTRAINTS: tuple[str, ...] = (
+    "write all user-facing explanatory prose in clear professional English",
     "explain supplied facts only",
     "do not predict future price",
     "do not claim profitability",

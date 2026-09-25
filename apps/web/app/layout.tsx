@@ -26,7 +26,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "VSignal — Trading Decision Support",
   description:
-    "Analisis pasar, Technical Bias, skenario risiko, dan penjelasan AI berbasis data backend yang terstruktur.",
+    "Market analysis, technical signals, risk scenarios, and AI explanations grounded in structured backend data.",
 };
 
 export default function RootLayout({
@@ -35,7 +35,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="id" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body>
         <AppShell>{children}</AppShell>
       </body>

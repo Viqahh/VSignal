@@ -20,6 +20,7 @@ from app.analysis.models import DecisionSupportAnalysis
 from app.api.ai_models import ExplanationHttpResponse
 from app.chart_review.models import ChartReviewResult
 from app.cross_asset.runtime import CrossAssetAnalysis
+from app.multi_strategy.analysis import DecisionSupportAnalysisV3
 from app.persistence.db import get_engine
 from app.persistence.errors import PersistenceConfigurationError
 
@@ -54,6 +55,7 @@ _ARTIFACT_MODEL_BY_TYPE: dict[HistoryArtifactType, type[BaseModel]] = {
     HistoryArtifactType.EXPLANATION: ExplanationHttpResponse,
     HistoryArtifactType.CHART_REVIEW: ChartReviewResult,
     HistoryArtifactType.CROSS_ASSET_ANALYSIS: CrossAssetAnalysis,
+    HistoryArtifactType.ANALYSIS_V3: DecisionSupportAnalysisV3,
 }
 
 
@@ -77,6 +79,27 @@ class _Summary:
 
 
 def _summarize(artifact_type: HistoryArtifactType, model: BaseModel) -> _Summary:
+    if artifact_type is HistoryArtifactType.ANALYSIS_V3:
+        analysis_v3: DecisionSupportAnalysisV3 = model  # type: ignore[assignment]
+        mo = analysis_v3.market_overview
+        decision = analysis_v3.strategy_analysis.decision
+        return _Summary(
+            artifact_contract_version=analysis_v3.contract_version,
+            symbol=mo.symbol,
+            timeframe=mo.timeframe,
+            analysis_open_time=mo.latest_closed_candle.open_time,
+            market_data_as_of=mo.market_data_as_of,
+            market_data_provider=mo.market_data_provider,
+            data_observation=mo.market_data_as_of.isoformat(),
+            technical_bias=None if decision is None else decision.direction.value,
+            feature_version=analysis_v3.versions.feature_version,
+            strategy_version=analysis_v3.versions.strategy_version,
+            risk_version=analysis_v3.versions.risk_version,
+            risk_status=analysis_v3.risk_scenario.status.value,
+            artifact_status=analysis_v3.strategy_analysis.status.value,
+            reconciliation_classification=None,
+            image_digest=None,
+        )
     if artifact_type is HistoryArtifactType.ANALYSIS:
         analysis: DecisionSupportAnalysis = model  # type: ignore[assignment]
         mo = analysis.market_overview

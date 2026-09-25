@@ -316,12 +316,18 @@ substituted as a fabricated reference entry (mechanically tested); a
 reference quote whose symbol does not match the analysis symbol raises
 `MisalignedAnalysisInputError`.
 
-## 22. No History / AI boundary
+## 22. Original A9C History / AI boundary
 
 A9C does not add History v3: no `sign_artifact()` call, no
 `X-VSignal-History-Capture` header. No Gemini import, no explanation-v3,
 no chart-review-v3 (mechanically tested by
 `test_no_history_capture_header`).
+
+D165 supersedes this original product limitation without changing A9C's
+deterministic contract: the dedicated v3 Explanation endpoint adapts the
+exact `DecisionSupportAnalysisV3` fact set into the accepted grounded
+Explanation boundary, and History validates/saves the exact artifact as
+`ANALYSIS_V3`. The original analysis-only endpoint remains unchanged.
 
 ## 23. Test evidence
 

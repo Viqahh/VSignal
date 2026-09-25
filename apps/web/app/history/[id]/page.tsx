@@ -9,6 +9,7 @@ import { RiskScenarioCard } from "../../../components/analysis/RiskScenarioCard"
 import { ExplanationResultView } from "../../../components/analysis/ExplanationPanel";
 import { ChartReviewResultView } from "../../../components/chart-review/ChartReviewResultView";
 import { CrossAssetResultView } from "../../../components/signal-ai/CrossAssetResultView";
+import { SignalAiResultView } from "../../../components/signal-ai/SignalAiResultView";
 import { JournalNote } from "../../../components/history/JournalNote";
 import { PageHeader } from "../../../components/ui/PageHeader";
 import { LoadingCard, StateCard } from "../../../components/ui/StateCard";
@@ -18,6 +19,7 @@ import type { DecisionSupportAnalysis } from "../../../lib/contracts/analysis";
 import type { ExplanationHttpResponse } from "../../../lib/contracts/explanation";
 import type { ChartReviewResult } from "../../../lib/contracts/chartReview";
 import type { CrossAssetAnalysis } from "../../../lib/contracts/crossAssetAnalysis";
+import type { DecisionSupportAnalysisV3 } from "../../../lib/contracts/analysisV3";
 
 type Status = "loading" | "success" | "error";
 
@@ -56,8 +58,8 @@ function HistoryDetailContent({ id }: { id: string }) {
   return (
     <div className="vs-stack">
       <PageHeader
-        title="Detail Riwayat"
-        lead="Snapshot tersimpan, ditampilkan persis seperti saat disimpan."
+        title="History Detail"
+        lead="A saved snapshot, displayed exactly as it was stored."
       />
 
       {status === "loading" && <LoadingCard />}
@@ -67,13 +69,13 @@ function HistoryDetailContent({ id }: { id: string }) {
           tone="danger"
           title={
             errorCode === "HISTORY_NOT_FOUND"
-              ? "Riwayat tidak ditemukan"
-              : "Riwayat tidak dapat dimuat"
+              ? "History entry not found"
+              : "History could not be loaded"
           }
           body={
             errorCode === "HISTORY_NOT_FOUND"
-              ? "Riwayat tidak ditemukan."
-              : "Riwayat sedang tidak tersedia."
+              ? "The requested history entry was not found."
+              : "History is currently unavailable."
           }
         />
       )}
@@ -86,7 +88,7 @@ function HistoryDetailContent({ id }: { id: string }) {
               return (
                 <>
                   <span className="vs-history-detail-label">
-                    Snapshot Historis
+                    Historical Snapshot
                   </span>
                   <MarketOverviewCard overview={artifact.market_overview} />
                   <TechnicalAnalysisCard
@@ -104,7 +106,7 @@ function HistoryDetailContent({ id }: { id: string }) {
               return (
                 <>
                   <span className="vs-history-detail-label">
-                    Snapshot Historis
+                    Historical Snapshot
                   </span>
                   <MarketOverviewCard
                     overview={artifact.analysis.market_overview}
@@ -126,7 +128,7 @@ function HistoryDetailContent({ id }: { id: string }) {
                       className="vs-card__title"
                       style={{ marginTop: 8 }}
                     >
-                      AI Explanation (Historis)
+                      AI Explanation (Historical)
                     </h2>
                     <ExplanationResultView result={artifact.ai_explanation} />
                     <div className="vs-disclosure">
@@ -146,8 +148,15 @@ function HistoryDetailContent({ id }: { id: string }) {
 
           {entry.artifact_type === "CROSS_ASSET_ANALYSIS" && (
             <>
-              <span className="vs-history-detail-label">Snapshot Tersimpan</span>
+              <span className="vs-history-detail-label">Saved Snapshot</span>
               <CrossAssetResultView analysis={entry.artifact as CrossAssetAnalysis} />
+            </>
+          )}
+
+          {entry.artifact_type === "ANALYSIS_V3" && (
+            <>
+              <span className="vs-history-detail-label">Saved Snapshot</span>
+              <SignalAiResultView analysis={entry.artifact as DecisionSupportAnalysisV3} />
             </>
           )}
 

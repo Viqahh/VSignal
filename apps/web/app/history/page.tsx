@@ -19,15 +19,17 @@ import {
 import type { HistoryArtifactType } from "../../lib/contracts/history";
 
 const ARTIFACT_TYPE_LABEL: Record<HistoryArtifactType, string> = {
-  ANALYSIS: "Analisis",
-  EXPLANATION: "Analisis + AI",
-  CHART_REVIEW: "Review Chart",
-  CROSS_ASSET_ANALYSIS: "Signal Lintas Aset",
+  ANALYSIS: "Analysis",
+  ANALYSIS_V3: "Signal AI Analysis",
+  EXPLANATION: "Analysis + AI",
+  CHART_REVIEW: "Chart Review",
+  CROSS_ASSET_ANALYSIS: "Cross-Asset Signal",
 };
 
 const ARTIFACT_TYPE_OPTIONS = [
-  { value: "", label: "Semua Jenis" },
+  { value: "", label: "All Types" },
   { value: "ANALYSIS", label: ARTIFACT_TYPE_LABEL.ANALYSIS },
+  { value: "ANALYSIS_V3", label: ARTIFACT_TYPE_LABEL.ANALYSIS_V3 },
   { value: "EXPLANATION", label: ARTIFACT_TYPE_LABEL.EXPLANATION },
   { value: "CHART_REVIEW", label: ARTIFACT_TYPE_LABEL.CHART_REVIEW },
   {
@@ -50,8 +52,8 @@ export default function HistoryPage() {
   return (
     <div className="vs-stack">
       <PageHeader
-        title="Riwayat Analisis"
-        lead="Tersimpan untuk browser ini dan belum terhubung ke akun. Sinkronisasi lintas perangkat menyusul setelah sistem akun ditambahkan."
+        title="Analysis History"
+        lead="Saved for this browser and not linked to an account. Cross-device sync will require a future account system."
       />
 
       <div className="vs-history-filters">
@@ -68,7 +70,7 @@ export default function HistoryPage() {
             });
           }}
           options={[
-            { value: "", label: "Semua Symbol" },
+            { value: "", label: "All Symbols" },
             ...SUPPORTED_SYMBOLS.map((value) => ({ value, label: value })),
           ]}
         />
@@ -87,7 +89,7 @@ export default function HistoryPage() {
             });
           }}
           options={[
-            { value: "", label: "Semua Timeframe" },
+            { value: "", label: "All Timeframes" },
             ...SUPPORTED_TIMEFRAMES.map((value) => ({
               value,
               label: TIMEFRAME_OPTION_LABEL[value],
@@ -96,7 +98,7 @@ export default function HistoryPage() {
         />
         <Select
           id="history-filter-type"
-          label="Jenis"
+          label="Type"
           value={filters.artifactType ?? ""}
           onChange={(event) => {
             const value = event.target.value as HistoryArtifactType | "";
@@ -111,15 +113,15 @@ export default function HistoryPage() {
       {status === "error" && (
         <StateCard
           tone="danger"
-          title="Riwayat tidak dapat dimuat"
-          body="Riwayat sedang tidak tersedia."
+          title="History could not be loaded"
+          body="History is currently unavailable."
         />
       )}
 
       {status === "success" && items.length === 0 && (
         <StateCard
-          title="Belum ada analisis yang disimpan"
-          body="Jalankan analisis di halaman Analisis atau Review Chart, lalu simpan hasilnya untuk melihatnya di sini."
+          title="No saved analysis yet"
+          body="Run an analysis or Chart Review, then save the result to see it here."
         />
       )}
 
@@ -142,7 +144,7 @@ export default function HistoryPage() {
                     {item.technical_bias ? ` · ${item.technical_bias}` : ""}
                   </span>
                   <span className="vs-history-card__meta">
-                    Data pasar:{" "}
+                    Market Data:{" "}
                     {item.data_observation ?? formatUtcTimestamp(item.market_data_as_of)}
                   </span>
                 </div>
@@ -160,7 +162,7 @@ export default function HistoryPage() {
             onClick={() => void loadMore()}
             disabled={loadingMore}
           >
-            {loadingMore ? "Memuat..." : "Muat lebih banyak"}
+            {loadingMore ? "Loading..." : "Load More"}
           </Button>
         </div>
       )}

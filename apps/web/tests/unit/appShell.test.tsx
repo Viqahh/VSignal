@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 /** Figma sidebar order. */
-const NAV = ["Analisis", "Signal AI", "Scanner", "Riwayat", "Review Chart"];
+const NAV = ["Analysis", "Signal AI", "Scanner", "History", "Chart Review"];
 
 function renderShell(path: string) {
   pathname.value = path;
@@ -23,7 +23,7 @@ function renderShell(path: string) {
 }
 
 function nav(): HTMLElement {
-  return screen.getByRole("navigation", { name: "Navigasi utama" });
+  return screen.getByRole("navigation", { name: "Main navigation" });
 }
 
 describe("AppShell", () => {
@@ -46,14 +46,14 @@ describe("AppShell", () => {
   });
 
   it.each([
-    ["/", "Analisis"],
+    ["/", "Analysis"],
     ["/signal-ai", "Signal AI"],
-    ["/chart-review", "Review Chart"],
-    ["/history", "Riwayat"],
+    ["/chart-review", "Chart Review"],
+    ["/history", "History"],
     ["/scanner", "Scanner"],
-    // D142: a nested history route still belongs to the Riwayat section.
-    ["/history/abc-123", "Riwayat"],
-    ["/history/some/deeper/path", "Riwayat"],
+    // D142: a nested history route still belongs to the History section.
+    ["/history/abc-123", "History"],
+    ["/history/some/deeper/path", "History"],
   ])("marks exactly one item current at %s", (path, expected) => {
     renderShell(path);
     expect(
@@ -65,7 +65,7 @@ describe("AppShell", () => {
 
   it("does not let a sibling path claim a section", () => {
     // `/history-other` shares a prefix with `/history` but not a segment
-    // boundary, so it must not activate Riwayat -- and `/` must not be
+    // boundary, so it must not activate History -- and `/` must not be
     // activated by every route either.
     renderShell("/history-other");
     expect(screen.queryAllByRole("link", { current: "page" })).toHaveLength(0);
@@ -96,14 +96,14 @@ describe("AppShell", () => {
   describe("mobile drawer", () => {
     it("opens, closes on navigation, and restores focus on Escape", async () => {
       renderShell("/");
-      const open = screen.getByRole("button", { name: "Buka navigasi" });
+      const open = screen.getByRole("button", { name: "Open navigation" });
       expect(open).toHaveAttribute("aria-expanded", "false");
 
       await userEvent.click(open);
       expect(open).toHaveAttribute("aria-expanded", "true");
       // Focus moves into the drawer, so the next Tab stays inside it.
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Tutup navigasi" }),
+        screen.getByRole("button", { name: "Close navigation" }),
       );
 
       // Escape dismisses and hands focus back to the control that opened it.
@@ -127,7 +127,7 @@ describe("AppShell", () => {
       // Closed: the page behind is ordinary, focusable content.
       expect(background).not.toHaveAttribute("inert");
 
-      await userEvent.click(screen.getByRole("button", { name: "Buka navigasi" }));
+      await userEvent.click(screen.getByRole("button", { name: "Open navigation" }));
       // Open: `inert` removes it from the tab order and the a11y tree, so
       // `aria-modal` is not a claim the markup fails to keep.
       expect(background).toHaveAttribute("inert");
@@ -138,7 +138,7 @@ describe("AppShell", () => {
 
     it("wraps Tab and Shift+Tab within the drawer's own controls", async () => {
       renderShell("/");
-      await userEvent.click(screen.getByRole("button", { name: "Buka navigasi" }));
+      await userEvent.click(screen.getByRole("button", { name: "Open navigation" }));
 
       const drawer = document.getElementById("vs-sidebar");
       expect(drawer).not.toBeNull();
@@ -147,7 +147,7 @@ describe("AppShell", () => {
       );
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      expect(first).toBe(screen.getByRole("button", { name: "Tutup navigasi" }));
+      expect(first).toBe(screen.getByRole("button", { name: "Close navigation" }));
 
       // Forward from the last control wraps to the first, rather than
       // escaping into the page behind the overlay.
@@ -165,7 +165,7 @@ describe("AppShell", () => {
       // On desktop the sidebar is permanent furniture, not a dialog.
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-      await userEvent.click(screen.getByRole("button", { name: "Buka navigasi" }));
+      await userEvent.click(screen.getByRole("button", { name: "Open navigation" }));
       expect(screen.getByRole("dialog")).toBeInTheDocument();
     });
   });

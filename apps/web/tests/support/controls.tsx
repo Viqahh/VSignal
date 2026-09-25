@@ -12,12 +12,12 @@ import userEvent from "@testing-library/user-event";
  */
 
 /** The market combobox trigger. */
-export function marketTrigger(label = "Pasar"): HTMLElement {
+export function marketTrigger(label = "Market"): HTMLElement {
   return screen.getByRole("combobox", { name: label });
 }
 
 /** Open the market list and return its `listbox`. */
-export async function openMarketList(label = "Pasar"): Promise<HTMLElement> {
+export async function openMarketList(label = "Market"): Promise<HTMLElement> {
   const trigger = marketTrigger(label);
   if (trigger.getAttribute("aria-expanded") !== "true") {
     await userEvent.click(trigger);
@@ -26,7 +26,7 @@ export async function openMarketList(label = "Pasar"): Promise<HTMLElement> {
 }
 
 /** Every option label currently offered, in visual order. */
-export async function marketOptionLabels(label = "Pasar"): Promise<string[]> {
+export async function marketOptionLabels(label = "Market"): Promise<string[]> {
   const list = await openMarketList(label);
   return within(list)
     .getAllByRole("option")
@@ -34,7 +34,7 @@ export async function marketOptionLabels(label = "Pasar"): Promise<string[]> {
 }
 
 /** The group headings currently offered, in visual order. */
-export async function marketGroupLabels(label = "Pasar"): Promise<string[]> {
+export async function marketGroupLabels(label = "Market"): Promise<string[]> {
   const list = await openMarketList(label);
   return Array.from(list.querySelectorAll("p")).map(
     (heading) => heading.textContent?.trim() ?? "",
@@ -44,7 +44,7 @@ export async function marketGroupLabels(label = "Pasar"): Promise<string[]> {
 /** Select a market by its catalog value, e.g. `CROSS_ASSET:EURUSD`. */
 export async function selectMarket(
   value: string,
-  label = "Pasar",
+  label = "Market",
 ): Promise<void> {
   const list = await openMarketList(label);
   const option = within(list)

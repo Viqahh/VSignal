@@ -9,11 +9,11 @@ import {
 } from "../../lib/product/copy";
 
 const ASSET_CLASS_LABEL = {
-  CRYPTO: "Kripto",
+  CRYPTO: "Crypto",
   FOREX: "Forex",
-  METAL: "Logam",
-  ENERGY: "Energi",
-  INDEX: "Indeks",
+  METAL: "Metals",
+  ENERGY: "Energy",
+  INDEX: "Indices",
 } as const;
 
 function observationCopy(value: string | null): string {
@@ -26,8 +26,8 @@ function numOrDash(value: number | null): string {
 }
 
 function booleanStateCopy(value: boolean | null): string {
-  if (value === true) return "Terdeteksi";
-  if (value === false) return "Tidak terdeteksi";
+  if (value === true) return "Detected";
+  if (value === false) return "Not Detected";
   return "—";
 }
 
@@ -46,10 +46,10 @@ export function ScannerMarketRow({ item }: { item: ScannerItem }) {
   if (item.status === "UNAVAILABLE") {
     return (
       <tr data-testid={`scanner-row-${item.symbol}`}>
-        <th scope="row" className="vs-records__symbol" data-label="Pasar">
+        <th scope="row" className="vs-records__symbol" data-label="Market">
           {item.symbol}
         </th>
-        <td data-label="Kelas aset">{ASSET_CLASS_LABEL[item.asset_class]}</td>
+        <td data-label="Asset Class">{ASSET_CLASS_LABEL[item.asset_class]}</td>
         <td data-label="Timeframe">{item.timeframe}</td>
         <td data-label="Status" colSpan={10}>
           {scannerUnavailableReasonCopy(item.unavailable_reason)}
@@ -60,7 +60,7 @@ export function ScannerMarketRow({ item }: { item: ScannerItem }) {
 
   const notes =
     item.matched_conditions.length === 0
-      ? ["Tidak ada kondisi scanner v0.1 yang terdeteksi pada snapshot ini."]
+      ? ["No scanner condition was detected in this snapshot."]
       : item.matched_conditions.map((code) => scannerConditionCopy(code));
   const allNotes = [
     ...notes,
@@ -70,12 +70,12 @@ export function ScannerMarketRow({ item }: { item: ScannerItem }) {
   return (
     <>
       <tr data-testid={`scanner-row-${item.symbol}`}>
-        <th scope="row" className="vs-records__symbol" data-label="Pasar">
+        <th scope="row" className="vs-records__symbol" data-label="Market">
           {item.symbol}
         </th>
-        <td data-label="Kelas aset">{ASSET_CLASS_LABEL[item.asset_class]}</td>
+        <td data-label="Asset Class">{ASSET_CLASS_LABEL[item.asset_class]}</td>
         <td data-label="Timeframe">{item.timeframe}</td>
-        <td data-label="Arah teknikal">
+        <td data-label="Technical Direction">
           {item.technical_bias ? (
             <span className="vs-badge" data-direction={item.technical_bias}>
               {DIRECTION_LABEL[item.technical_bias]}
@@ -84,12 +84,12 @@ export function ScannerMarketRow({ item }: { item: ScannerItem }) {
             "—"
           )}
         </td>
-        <td data-label="Keputusan akhir">
+        <td data-label="Final Decision">
           {item.final_decision ? (
             <span className="vs-badge" data-direction={item.final_decision}>
               {DIRECTION_LABEL[item.final_decision]}
             </span>
-          ) : "Belum dievaluasi"}
+          ) : "Not Evaluated"}
         </td>
         <td data-label="Signal Strength">
           {formatSignalStrength(item.signal_strength)}
@@ -100,7 +100,7 @@ export function ScannerMarketRow({ item }: { item: ScannerItem }) {
         <td data-label="Breakout 20-bar">{booleanStateCopy(item.breakout_high20)}</td>
         <td data-label="Breakdown 20-bar">{booleanStateCopy(item.breakdown_low20)}</td>
         <td data-label="Provider">{item.market_data_provider}</td>
-        <td data-label="Observasi terakhir">{observationCopy(item.latest_observation)}</td>
+        <td data-label="Latest Observation">{observationCopy(item.latest_observation)}</td>
       </tr>
       <tr className="vs-records__notes">
         <td data-label="" colSpan={13}>

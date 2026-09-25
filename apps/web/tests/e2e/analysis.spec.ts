@@ -18,13 +18,13 @@ test.describe("Analysis workbench", () => {
     });
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
+    await page.getByRole("button", { name: "Run Analysis" }).click();
 
     await expect(page.getByText("Market Overview")).toBeVisible();
     await expect(page.getByText("BUY", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Trade Decision & Risk")).toBeVisible();
     await expect(page.getByText("Technical Evidence")).toBeVisible();
-    await expect(page.getByText(/Analisis teknikal ini dihitung secara deterministik/)).toBeVisible();
+    await expect(page.getByText(/This technical analysis is calculated deterministically/)).toBeVisible();
   });
 
   test("AI unavailable keeps deterministic analysis visible with safe copy", async ({ page }) => {
@@ -38,13 +38,15 @@ test.describe("Analysis workbench", () => {
     });
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
+    await page.getByRole("button", { name: "Run Analysis" }).click();
     await expect(page.getByText("Market Overview")).toBeVisible();
 
-    await page.getByRole("button", { name: "Jelaskan dengan AI" }).click();
-    await expect(page.getByText("Penjelasan AI sedang tidak tersedia.")).toBeVisible();
+    await page.getByRole("button", { name: "Explain with AI" }).click();
+    await expect(page.getByText("AI Explanation is currently unavailable.")).toBeVisible();
     await expect(page.getByText("Market Overview")).toBeVisible();
-    await expect(page.getByText("Technical Analysis")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Technical Analysis" }),
+    ).toBeVisible();
   });
 
   test("Explanation response replaces the displayed analysis snapshot", async ({ page }) => {
@@ -58,15 +60,15 @@ test.describe("Analysis workbench", () => {
     });
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
+    await page.getByRole("button", { name: "Run Analysis" }).click();
     await expect(page.getByText("80,390.5")).toBeVisible();
 
-    await page.getByRole("button", { name: "Jelaskan dengan AI" }).click();
+    await page.getByRole("button", { name: "Explain with AI" }).click();
     await expect(page.getByText("77,777")).toBeVisible();
-    await expect(page.getByText(/Analisis diperbarui agar sesuai/)).toBeVisible();
+    await expect(page.getByText(/Analysis was updated to match/)).toBeVisible();
   });
 
-  test("cross-asset Quick Analisis uses AUTO and the compatible default style", async ({
+  test("cross-asset Quick Analysis uses AUTO and the compatible default style", async ({
     page,
   }) => {
     await page.route("**/api/cross-assets", async (route) => {
@@ -79,7 +81,7 @@ test.describe("Analysis workbench", () => {
     });
     await page.goto("/");
     await selectMarket(page, "CROSS_ASSET:XAGUSD");
-    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
+    await page.getByRole("button", { name: "Run Analysis" }).click();
     await expect(page.getByTestId("cross-asset-analysis-result")).toBeVisible();
     expect(requestBody).toEqual({
       instrument: "XAGUSD",
@@ -96,8 +98,8 @@ test.describe("Analysis workbench", () => {
     });
     await page.goto("/");
     await selectMarket(page, "CROSS_ASSET:NDX");
-    await expect(page.getByText(/Data analisis terverifikasi belum tersedia/)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Analisis Sekarang" })).toBeDisabled();
+    await expect(page.getByText(/Verified analysis data is unavailable/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run Analysis" })).toBeDisabled();
   });
 
   test("cross-asset stale response renders only sanitized safe copy", async ({ page }) => {
@@ -117,8 +119,8 @@ test.describe("Analysis workbench", () => {
     });
     await page.goto("/");
     await selectMarket(page, "CROSS_ASSET:EURUSD");
-    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
-    await expect(page.getByText(/sudah terlalu lama/)).toBeVisible();
+    await page.getByRole("button", { name: "Run Analysis" }).click();
+    await expect(page.getByText(/too old/)).toBeVisible();
     await expect(page.getByText(/raw provider secret detail/)).toHaveCount(0);
   });
 });

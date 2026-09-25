@@ -40,9 +40,9 @@ export type MarketGroupId = (typeof MARKET_GROUP_ORDER)[number];
 export const MARKET_GROUP_LABEL: Record<MarketGroupId, string> = {
   CRYPTO: "Crypto",
   FOREX: "Forex",
-  METAL: "Logam",
-  ENERGY: "Energi",
-  INDEX: "Indeks Saham",
+  METAL: "Metals",
+  ENERGY: "Energy",
+  INDEX: "Equity Indices",
 };
 
 export type MarketSelection =
@@ -87,7 +87,7 @@ export function capabilityLabel(
     ),
   );
   if (candleTimeframes.length > 1) {
-    return `OHLC terverifikasi: ${candleTimeframes.join(", ")}`;
+    return `Verified OHLC: ${candleTimeframes.join(", ")}`;
   }
   if (candleTimeframes.length === 1 && candleTimeframes[0] !== "D1") {
     return CROSS_ASSET_CAPABILITY_LABEL.INTRADAY_CANDLES(candleTimeframes[0]);

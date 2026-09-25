@@ -6,10 +6,10 @@ import { EXPLANATION_REASON_COPY, analysisErrorCopy } from "../../lib/product/co
 import { AI_EXPLANATION_DISCLOSURE } from "../../lib/product/disclosures";
 
 const SECTION_LABELS: Array<{ key: keyof NonNullable<PublicExplanationResult["sections"]>; label: string }> = [
-  { key: "market_context", label: "Konteks Pasar" },
-  { key: "why_technical_bias_exists", label: "Mengapa Technical Bias Ini Muncul" },
-  { key: "risk_invalidation", label: "Risk / Invalidation" },
-  { key: "what_would_change_interpretation", label: "Apa yang Dapat Mengubah Interpretasi" },
+  { key: "market_context", label: "Market Context" },
+  { key: "why_technical_bias_exists", label: "Why This Signal Appeared" },
+  { key: "risk_invalidation", label: "Trade Plan / Risk" },
+  { key: "what_would_change_interpretation", label: "What Would Change This Interpretation" },
 ];
 
 export function ExplanationPanel({
@@ -32,7 +32,7 @@ export function ExplanationPanel({
 
       {snapshotReplaced && (
         <div className="vs-notice" role="status" style={{ marginBottom: 14 }}>
-          Analisis diperbarui agar sesuai dengan snapshot yang digunakan untuk Penjelasan AI.
+          Analysis was updated to match the snapshot used by the AI Explanation.
         </div>
       )}
 
@@ -43,7 +43,7 @@ export function ExplanationPanel({
           onClick={onRequest}
           disabled={!canRequest}
         >
-          Jelaskan dengan AI
+          Explain with AI
         </Button>
       )}
 
@@ -61,7 +61,7 @@ export function ExplanationPanel({
             {analysisErrorCopy(explanation.errorCode ?? undefined)}
           </div>
           <Button type="button" variant="secondary" onClick={onRequest} style={{ marginTop: 12 }}>
-            Coba Lagi
+            Try Again
           </Button>
         </div>
       )}
@@ -89,12 +89,12 @@ export function ExplanationResultView({
     return (
       <div>
         <div className="vs-notice" role="status">
-          <strong>{reasonCopy?.title ?? "Penjelasan AI tidak tersedia."}</strong>
+          <strong>{reasonCopy?.title ?? "AI Explanation is unavailable."}</strong>
           <div>{reasonCopy?.body ?? ""}</div>
         </div>
         {onRetry && (
           <Button type="button" variant="secondary" onClick={onRetry} style={{ marginTop: 12 }}>
-            Coba Lagi
+            Try Again
           </Button>
         )}
       </div>
@@ -112,12 +112,12 @@ export function ExplanationResultView({
         </div>
       ))}
 
-      <EvidenceList title="Bukti Pendukung" items={sections.supporting_evidence} />
-      <EvidenceList title="Bukti yang Berlawanan" items={sections.contradicting_evidence} />
+      <EvidenceList title="Supporting Evidence" items={sections.supporting_evidence} />
+      <EvidenceList title="Contradicting Evidence" items={sections.contradicting_evidence} />
 
       {sections.limitations.length > 0 && (
         <div style={{ marginBottom: 14 }}>
-          <h3 style={{ fontSize: 14, marginBottom: 4 }}>Keterbatasan</h3>
+          <h3 style={{ fontSize: 14, marginBottom: 4 }}>Limitations</h3>
           <ul className="vs-list">
             {sections.limitations.map((limitation, index) => (
               <li key={index} className="vs-notice">

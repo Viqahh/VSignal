@@ -13,6 +13,6 @@ test("the launched server is VSignal, not an unrelated local app", async ({ page
   await page.goto("/");
 
   await expect(page).toHaveTitle("VSignal — Trading Decision Support");
-  await expect(page.getByRole("button", { name: "Analisis Sekarang" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run Analysis" })).toBeVisible();
   await expect(page.getByText(/smartin/i)).toHaveCount(0);
 });

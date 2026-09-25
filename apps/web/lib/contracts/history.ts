@@ -4,6 +4,7 @@ import { explanationHttpResponseSchema } from "./explanation";
 import { chartReviewResultSchema } from "./chartReview";
 import { isoDatetimeString } from "./common";
 import { crossAssetAnalysisSchema } from "./crossAssetAnalysis";
+import { decisionSupportAnalysisV3Schema } from "./analysisV3";
 
 /**
  * A5 History / Journal contracts. Reuses (never duplicates) the already-
@@ -17,6 +18,7 @@ export const historyArtifactTypeSchema = z.enum([
   "EXPLANATION",
   "CHART_REVIEW",
   "CROSS_ASSET_ANALYSIS",
+  "ANALYSIS_V3",
 ]);
 export type HistoryArtifactType = z.infer<typeof historyArtifactTypeSchema>;
 
@@ -74,6 +76,8 @@ function artifactSchemaFor(artifactType: HistoryArtifactType) {
       return chartReviewResultSchema;
     case "CROSS_ASSET_ANALYSIS":
       return crossAssetAnalysisSchema;
+    case "ANALYSIS_V3":
+      return decisionSupportAnalysisV3Schema;
   }
 }
 

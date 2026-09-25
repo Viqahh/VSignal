@@ -54,7 +54,7 @@ describe("History detail page", () => {
     render(<HistoryDetailPage />);
 
     await waitFor(() => expect(screen.getByText("Market Overview")).toBeInTheDocument());
-    expect(screen.getByText("Snapshot Historis")).toBeInTheDocument();
+    expect(screen.getByText("Historical Snapshot")).toBeInTheDocument();
     expect(screen.getByText("12,345")).toBeInTheDocument();
     expect(screen.getByText(/1 Jan 2020/)).toBeInTheDocument();
 
@@ -78,9 +78,9 @@ describe("History detail page", () => {
 
     render(<HistoryDetailPage />);
 
-    await waitFor(() => expect(screen.getByText("Data Pasar Backend (Otoritatif)")).toBeInTheDocument());
-    expect(screen.getByText("Dari gambar · non-authoritative")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Coba Lagi" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Authoritative Market Data")).toBeInTheDocument());
+    expect(screen.getByText("From Image · Non-Authoritative")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try Again" })).not.toBeInTheDocument();
   });
 
   it("shows a not-found message for a nonexistent entry", async () => {
@@ -89,7 +89,7 @@ describe("History detail page", () => {
 
     render(<HistoryDetailPage />);
 
-    await waitFor(() => expect(screen.getByText("Riwayat tidak ditemukan.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("The requested history entry was not found.")).toBeInTheDocument());
   });
 
   it("saves a journal note and shows the new revision", async () => {
@@ -104,19 +104,19 @@ describe("History detail page", () => {
     } as never);
     saveHistoryNoteMock.mockResolvedValueOnce({
       revision: 1,
-      note_text: "catatan pertama",
+      note_text: "first note",
       created_at: "2026-09-20T07:06:00Z",
     });
 
     render(<HistoryDetailPage />);
-    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText(/Note \(optional/)).toBeInTheDocument());
 
-    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), "catatan pertama");
-    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await userEvent.type(screen.getByLabelText(/Note \(optional/), "first note");
+    await userEvent.click(screen.getByRole("button", { name: "Save Note" }));
 
-    await waitFor(() => expect(screen.getByText(/Revisi 1/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Revision 1/)).toBeInTheDocument());
     expect(saveHistoryNoteMock).toHaveBeenCalledWith(
-      expect.objectContaining({ id: ENTRY_ID, expectedRevision: 0, noteText: "catatan pertama" }),
+      expect.objectContaining({ id: ENTRY_ID, expectedRevision: 0, noteText: "first note" }),
     );
   });
 
@@ -134,14 +134,14 @@ describe("History detail page", () => {
     saveHistoryNoteMock.mockRejectedValueOnce(new ApiError("HISTORY_NOTE_CONFLICT", "raw"));
 
     render(<HistoryDetailPage />);
-    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText(/Note \(optional/)).toBeInTheDocument());
 
-    await userEvent.clear(screen.getByLabelText(/Catatan \(opsional/));
-    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), "conflicting edit");
-    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await userEvent.clear(screen.getByLabelText(/Note \(optional/));
+    await userEvent.type(screen.getByLabelText(/Note \(optional/), "conflicting edit");
+    await userEvent.click(screen.getByRole("button", { name: "Save Note" }));
 
     await waitFor(() =>
-      expect(screen.getByText(/Catatan ini berubah sejak terakhir dimuat/)).toBeInTheDocument(),
+      expect(screen.getByText(/This note changed since it was loaded/)).toBeInTheDocument(),
     );
   });
 
@@ -159,8 +159,8 @@ describe("History detail page", () => {
 
     render(<HistoryDetailPage />);
 
-    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
-    const textarea = screen.getByLabelText(/Catatan \(opsional/) as HTMLTextAreaElement;
+    await waitFor(() => expect(screen.getByLabelText(/Note \(optional/)).toBeInTheDocument());
+    const textarea = screen.getByLabelText(/Note \(optional/) as HTMLTextAreaElement;
     expect(textarea.value).toBe(payload);
     expect(document.querySelector("script")).toBeNull();
   });
@@ -185,22 +185,22 @@ describe("History detail page", () => {
     // the already-committed revision.
     saveHistoryNoteMock.mockResolvedValueOnce({
       revision: 1,
-      note_text: "catatan pertama",
+      note_text: "first note",
       created_at: "2026-09-20T07:06:00Z",
     });
 
     render(<HistoryDetailPage />);
-    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText(/Note \(optional/)).toBeInTheDocument());
 
-    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), "catatan pertama");
-    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await userEvent.type(screen.getByLabelText(/Note \(optional/), "first note");
+    await userEvent.click(screen.getByRole("button", { name: "Save Note" }));
     await waitFor(() =>
-      expect(screen.getByText("Catatan belum dapat disimpan. Coba lagi.")).toBeInTheDocument(),
+      expect(screen.getByText("The note could not be saved. Try again.")).toBeInTheDocument(),
     );
 
     // Retry with the exact same draft/revision.
-    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
-    await waitFor(() => expect(screen.getByText(/Revisi 1/)).toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: "Save Note" }));
+    await waitFor(() => expect(screen.getByText(/Revision 1/)).toBeInTheDocument());
 
     expect(saveHistoryNoteMock).toHaveBeenCalledTimes(2);
     const firstKey = saveHistoryNoteMock.mock.calls[0][0].idempotencyKey;
@@ -221,23 +221,23 @@ describe("History detail page", () => {
     saveHistoryNoteMock.mockRejectedValueOnce(new TypeError("network error"));
     saveHistoryNoteMock.mockResolvedValueOnce({
       revision: 1,
-      note_text: "catatan kedua",
+      note_text: "second note",
       created_at: "2026-09-20T07:06:00Z",
     });
 
     render(<HistoryDetailPage />);
-    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText(/Note \(optional/)).toBeInTheDocument());
 
-    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), "catatan pertama");
-    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
+    await userEvent.type(screen.getByLabelText(/Note \(optional/), "first note");
+    await userEvent.click(screen.getByRole("button", { name: "Save Note" }));
     await waitFor(() =>
-      expect(screen.getByText("Catatan belum dapat disimpan. Coba lagi.")).toBeInTheDocument(),
+      expect(screen.getByText("The note could not be saved. Try again.")).toBeInTheDocument(),
     );
 
     // Edit the draft before retrying -- this is a NEW logical mutation.
-    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), " catatan kedua");
-    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
-    await waitFor(() => expect(screen.getByText(/Revisi 1/)).toBeInTheDocument());
+    await userEvent.type(screen.getByLabelText(/Note \(optional/), " second note");
+    await userEvent.click(screen.getByRole("button", { name: "Save Note" }));
+    await waitFor(() => expect(screen.getByText(/Revision 1/)).toBeInTheDocument());
 
     expect(saveHistoryNoteMock).toHaveBeenCalledTimes(2);
     const firstKey = saveHistoryNoteMock.mock.calls[0][0].idempotencyKey;
@@ -267,15 +267,15 @@ describe("History detail page", () => {
     });
 
     render(<HistoryDetailPage />);
-    await waitFor(() => expect(screen.getByLabelText(/Catatan \(opsional/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText(/Note \(optional/)).toBeInTheDocument());
 
-    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), "first");
-    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
-    await waitFor(() => expect(screen.getByText(/Revisi 1/)).toBeInTheDocument());
+    await userEvent.type(screen.getByLabelText(/Note \(optional/), "first");
+    await userEvent.click(screen.getByRole("button", { name: "Save Note" }));
+    await waitFor(() => expect(screen.getByText(/Revision 1/)).toBeInTheDocument());
 
-    await userEvent.type(screen.getByLabelText(/Catatan \(opsional/), " then second");
-    await userEvent.click(screen.getByRole("button", { name: "Simpan Catatan" }));
-    await waitFor(() => expect(screen.getByText(/Revisi 2/)).toBeInTheDocument());
+    await userEvent.type(screen.getByLabelText(/Note \(optional/), " then second");
+    await userEvent.click(screen.getByRole("button", { name: "Save Note" }));
+    await waitFor(() => expect(screen.getByText(/Revision 2/)).toBeInTheDocument());
 
     expect(saveHistoryNoteMock).toHaveBeenCalledTimes(2);
     const firstKey = saveHistoryNoteMock.mock.calls[0][0].idempotencyKey;
@@ -297,7 +297,7 @@ describe("History detail page", () => {
 
     render(<HistoryDetailPage />);
     await waitFor(() => expect(screen.getByText("Market Overview")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: /hapus/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
   });
 });

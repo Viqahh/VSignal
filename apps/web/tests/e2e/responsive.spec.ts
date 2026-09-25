@@ -5,6 +5,7 @@ import { selectMarket, timeframeLabels } from "./support/controls";
 /** The three viewports D163G targets, plus the narrowest supported width. */
 const VIEWPORTS = [
   { label: "mobile", width: 390, height: 844 },
+  { label: "small-tablet", width: 768, height: 1024 },
   { label: "tablet", width: 1024, height: 768 },
   { label: "desktop", width: 1440, height: 900 },
   { label: "narrow", width: 320, height: 640 },
@@ -26,7 +27,7 @@ async function horizontalOverflow(page: Page): Promise<number> {
  */
 async function openNavigation(page: Page, width: number) {
   if (width < 1024) {
-    await page.getByRole("button", { name: "Buka navigasi" }).click();
+    await page.getByRole("button", { name: "Open navigation" }).click();
   }
 }
 
@@ -54,13 +55,13 @@ for (const viewport of VIEWPORTS) {
     await page.goto("/");
     await openNavigation(page, viewport.width);
 
-    const nav = page.getByRole("navigation", { name: "Navigasi utama" });
+    const nav = page.getByRole("navigation", { name: "Main navigation" });
     for (const label of [
-      "Analisis",
+      "Analysis",
       "Signal AI",
       "Scanner",
-      "Riwayat",
-      "Review Chart",
+      "History",
+      "Chart Review",
     ]) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible();
     }
@@ -74,7 +75,7 @@ test("analysis result stays within the viewport at 390px", async ({ page }) => {
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Analisis Sekarang" }).click();
+  await page.getByRole("button", { name: "Run Analysis" }).click();
   await expect(page.getByText("Market Overview")).toBeVisible();
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1);
 });
@@ -85,8 +86,8 @@ test("the mobile drawer opens, closes on navigation, and closes on Escape", asyn
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
 
-  const open = page.getByRole("button", { name: "Buka navigasi" });
-  const nav = page.getByRole("navigation", { name: "Navigasi utama" });
+  const open = page.getByRole("button", { name: "Open navigation" });
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
 
   await open.click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -105,10 +106,10 @@ test("the sidebar is permanent furniture at 1440px", async ({ page }) => {
   await page.goto("/");
 
   // No menu button, no dialog: the sidebar is simply there.
-  await expect(page.getByRole("button", { name: "Buka navigasi" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Open navigation" })).toBeHidden();
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(
-    page.getByRole("navigation", { name: "Navigasi utama" }),
+    page.getByRole("navigation", { name: "Main navigation" }),
   ).toBeVisible();
 });
 
@@ -264,14 +265,14 @@ test.describe("capability-aware market controls", () => {
       ["CROSS_ASSET:XAUUSD", [...SEVEN]],
       // Silver reached 7/7 OHLC in D163F.1 while keeping its earlier
       // daily-reference evidence, so both are genuinely offered.
-      ["CROSS_ASSET:XAGUSD", [...SEVEN, "Referensi harian"]],
+      ["CROSS_ASSET:XAGUSD", [...SEVEN, "Daily reference"]],
       ["CROSS_ASSET:NDX", [...SEVEN]],
       // D1-only cash indices: no intraday claim is offered.
       ["CROSS_ASSET:SPX", ["D1"]],
       ["CROSS_ASSET:DJI", ["D1"]],
       // Reference-only benchmarks: no OHLC interval at all.
-      ["CROSS_ASSET:WTIUSD", ["Referensi harian"]],
-      ["CROSS_ASSET:BRENTUSD", ["Referensi harian"]],
+      ["CROSS_ASSET:WTIUSD", ["Daily reference"]],
+      ["CROSS_ASSET:BRENTUSD", ["Daily reference"]],
     ] as const) {
       await selectMarket(page, value);
       expect(await timeframeLabels(page), value).toEqual(expected);
@@ -289,7 +290,7 @@ test.describe("capability-aware market controls", () => {
     // it would hide the truth -- but cannot be analyzed.
     await selectMarket(page, "CROSS_ASSET:DAX40");
     await expect(
-      page.getByRole("button", { name: /Analisis Signal/ }),
+      page.getByRole("button", { name: /Run Signal Analysis/ }),
     ).toBeDisabled();
     await expect(page.getByTestId("cross-asset-notice")).toBeVisible();
 
@@ -312,7 +313,7 @@ test("navigation links are styled by the design system, not browser defaults", a
   // `a { color }` silently beat the nav's own colour utility and rendered
   // default blue underlined anchors inside the sidebar.
   const styles = await page
-    .getByRole("navigation", { name: "Navigasi utama" })
+    .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link")
     .evaluateAll((links) =>
       links.map((link) => {
@@ -344,13 +345,13 @@ test("the mobile drawer traps keyboard focus while it is open", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
 
-  const open = page.getByRole("button", { name: "Buka navigasi" });
+  const open = page.getByRole("button", { name: "Open navigation" });
   const drawer = page.locator("#vs-sidebar");
 
   await open.click();
 
   // (b) initial focus is inside the drawer.
-  await expect(page.getByRole("button", { name: "Tutup navigasi" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Close navigation" })).toBeFocused();
 
   const focusableCount = await drawer
     .locator('a[href], button:not([disabled])')
@@ -374,7 +375,7 @@ test("the mobile drawer traps keyboard focus while it is open", async ({
   }
 
   // (d) a full cycle wraps back to the first control.
-  await expect(page.getByRole("button", { name: "Tutup navigasi" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Close navigation" })).toBeFocused();
 
   // (e) Shift+Tab from the first wraps to the last.
   await page.keyboard.press("Shift+Tab");
@@ -396,7 +397,7 @@ test("the page behind the open drawer is inert", async ({ page }) => {
   const background = page.locator("#vs-sidebar + div");
   await expect(background).not.toHaveAttribute("inert", /.*/);
 
-  await page.getByRole("button", { name: "Buka navigasi" }).click();
+  await page.getByRole("button", { name: "Open navigation" }).click();
   await expect(background).toHaveAttribute("inert", /.*/);
 
   // Nothing behind the overlay can be reached or activated.

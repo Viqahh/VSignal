@@ -47,11 +47,11 @@ describe("History list page", () => {
     render(<HistoryPage />);
     await waitFor(() =>
       expect(
-        screen.getByText(/Belum ada analisis yang disimpan/),
+        screen.getByText(/No saved analysis yet/),
       ).toBeInTheDocument(),
     );
     // The empty state says what to do next, and invents no sample rows.
-    expect(screen.getByText(/Jalankan analisis/i)).toBeInTheDocument();
+    expect(screen.getByText(/Run an analysis/i)).toBeInTheDocument();
     expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
   });
 
@@ -62,7 +62,7 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+      expect(screen.getByText("Analysis")).toBeInTheDocument(),
     );
     expect(screen.getByText(/BTCUSDT · H1 · BUY/)).toBeInTheDocument();
   });
@@ -71,10 +71,10 @@ describe("History list page", () => {
     listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
     render(<HistoryPage />);
     expect(
-      screen.getByText(/Tersimpan untuk browser ini/i),
+      screen.getByText(/Saved for this browser/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/belum terhubung ke akun/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Riwayat akun/)).not.toBeInTheDocument();
+    expect(screen.getByText(/not linked to an account/i)).toBeInTheDocument();
+    expect(screen.queryByText(/History akun/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Akun saya/)).not.toBeInTheDocument();
   });
 
@@ -88,7 +88,7 @@ describe("History list page", () => {
     render(<HistoryPage />);
     await waitFor(() =>
       expect(
-        screen.getByText("Riwayat sedang tidak tersedia."),
+        screen.getByText("History is currently unavailable."),
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText("raw detail")).not.toBeInTheDocument();
@@ -101,7 +101,7 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+      expect(screen.getByText("Analysis")).toBeInTheDocument(),
     );
 
     listHistoryMock.mockResolvedValueOnce({
@@ -126,7 +126,7 @@ describe("History list page", () => {
     expect(lastCall.cursor).toBeUndefined();
   });
 
-  it("Muat lebih banyak fetches the next page using the returned cursor", async () => {
+  it("Load More fetches the next page using the returned cursor", async () => {
     listHistoryMock.mockResolvedValueOnce({
       items: [summary()],
       next_cursor: "opaque-cursor",
@@ -134,7 +134,7 @@ describe("History list page", () => {
     render(<HistoryPage />);
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Muat lebih banyak" }),
+        screen.getByRole("button", { name: "Load More" }),
       ).toBeInTheDocument(),
     );
 
@@ -143,7 +143,7 @@ describe("History list page", () => {
       next_cursor: null,
     });
     await userEvent.click(
-      screen.getByRole("button", { name: "Muat lebih banyak" }),
+      screen.getByRole("button", { name: "Load More" }),
     );
 
     await waitFor(() =>
@@ -152,7 +152,7 @@ describe("History list page", () => {
       ),
     );
     expect(
-      screen.queryByRole("button", { name: "Muat lebih banyak" }),
+      screen.queryByRole("button", { name: "Load More" }),
     ).not.toBeInTheDocument();
   });
 
@@ -225,7 +225,7 @@ describe("History list page", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText("Riwayat sedang tidak tersedia."),
+        screen.getByText("History is currently unavailable."),
       ).toBeInTheDocument(),
     );
     expect(
@@ -241,7 +241,7 @@ describe("History list page", () => {
     render(<HistoryPage />);
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Muat lebih banyak" }),
+        screen.getByRole("button", { name: "Load More" }),
       ).toBeInTheDocument(),
     );
 
@@ -257,7 +257,7 @@ describe("History list page", () => {
     });
     listHistoryMock.mockReturnValueOnce(loadMorePromise);
     await userEvent.click(
-      screen.getByRole("button", { name: "Muat lebih banyak" }),
+      screen.getByRole("button", { name: "Load More" }),
     );
 
     // Change filter while the load-more is still pending.
@@ -275,7 +275,7 @@ describe("History list page", () => {
     await userEvent.selectOptions(screen.getByLabelText("Symbol"), "ETHUSDT");
 
     // The stale load-more finally resolves late -- it must not append
-    // its rows or leave "Muat lebih banyak" permanently disabled/stuck.
+    // its rows or leave "Load More" permanently disabled/stuck.
     resolveLoadMore({
       items: [summary({ id: "stale-load-more", symbol: "BTCUSDT" })],
       next_cursor: null,
@@ -292,10 +292,10 @@ describe("History list page", () => {
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText("stale-load-more")).not.toBeInTheDocument();
-    // A fresh "Muat lebih banyak" for the new filter's own cursor must
+    // A fresh "Load More" for the new filter's own cursor must
     // be clickable, not stuck disabled from the stale load-more.
     const loadMoreButton = screen.getByRole("button", {
-      name: "Muat lebih banyak",
+      name: "Load More",
     });
     expect(loadMoreButton).not.toBeDisabled();
   });
@@ -307,7 +307,7 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+      expect(screen.getByText("Analysis")).toBeInTheDocument(),
     );
 
     listHistoryMock.mockResolvedValueOnce({
@@ -330,10 +330,10 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+      expect(screen.getByText("Analysis")).toBeInTheDocument(),
     );
     expect(
-      screen.queryByRole("button", { name: /hapus/i }),
+      screen.queryByRole("button", { name: /delete/i }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /delete/i }),

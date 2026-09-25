@@ -37,12 +37,12 @@ export function RiskScenarioCard({
       {riskScenario.status === "UNAVAILABLE_NO_REFERENCE_ENTRY" ? (
         <div data-testid="risk-no-reference-entry">
           <div className="vs-notice vs-notice--warning" role="status">
-            Skenario risiko belum tersedia karena reference entry pasar yang
-            memenuhi kontrak belum tersedia.
+            A risk scenario is unavailable because no authoritative market
+            reference entry is available.
           </div>
           <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
             <DefinitionRow
-              label="Harga analisis (diagnostik)"
+              label="Analysis Price (Diagnostic)"
               value={formatDecimalOrDash(riskScenario.analysis_price)}
             />
           </div>
@@ -89,7 +89,7 @@ function AvailableRiskScenario({
               data-usable={setupUsable}
               data-testid="risk-setup-usability"
             >
-              {setupUsable ? "Dapat digunakan" : "Tidak dapat digunakan"}
+              {setupUsable ? "Actionable" : "Not Actionable"}
             </span>
           </span>
         </div>
@@ -122,17 +122,17 @@ function AvailableRiskScenario({
       {decision && !setupUsable && (
         <div data-testid="risk-diagnostic-values">
           <div className="vs-notice" role="status">
-            Arah final adalah NO_TRADE — tidak ada rencana entry yang dibuat
-            untuk kondisi pasar saat ini. Angka di bawah bersifat diagnostik,
-            bukan rekomendasi entry.
+            The final decision is NO_TRADE. No entry plan was produced for
+            the current market conditions. The values below are diagnostic,
+            not an entry recommendation.
           </div>
           <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
             <DefinitionRow
-              label="Entry (diagnostik)"
+              label="Entry (Diagnostic)"
               value={formatDecimalOrDash(riskScenario.reference_entry)}
             />
             <DefinitionRow
-              label="Stop Loss (diagnostik)"
+              label="Stop Loss (Diagnostic)"
               value={formatDecimalOrDash(decision.stop)}
             />
             <DefinitionRow
@@ -150,7 +150,7 @@ function AvailableRiskScenario({
       {/* Supporting detail: available, and visibly not the decision. */}
       <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
         <DefinitionRow
-          label="Harga analisis"
+          label="Analysis Price"
           value={
             <span data-testid="risk-analysis-price">
               {formatDecimalOrDash(riskScenario.analysis_price)}
@@ -158,30 +158,30 @@ function AvailableRiskScenario({
           }
         />
         <DefinitionRow
-          label="Sumber entry"
+          label="Entry Source"
           value={riskScenario.entry_source ?? "—"}
         />
         <DefinitionRow
-          label="Waktu entry"
+          label="Entry Time"
           value={formatUtcTimestamp(riskScenario.entry_as_of)}
         />
         {decision && (
           <>
             <DefinitionRow
-              label="Arah final"
+              label="Final Direction"
               value={
                 <span data-testid="risk-final-direction">
                   {DIRECTION_LABEL[decision.direction]}
                 </span>
               }
             />
-            <DefinitionRow label="Gaya trading" value={decision.style} />
+            <DefinitionRow label="Trading Style" value={decision.style} />
             <DefinitionRow
-              label="Jarak risiko"
+              label="Risk Distance"
               value={formatDecimalOrDash(decision.risk_distance)}
             />
             <DefinitionRow
-              label="Referensi struktur"
+              label="Structure Reference"
               value={formatDecimalOrDash(decision.structure_reference)}
             />
             <DefinitionRow
@@ -189,7 +189,7 @@ function AvailableRiskScenario({
               value={decision.horizon_bars ?? "—"}
             />
             <DefinitionRow
-              label="Berlaku hingga"
+              label="Valid Until"
               value={formatUtcTimestamp(decision.expires_at)}
             />
           </>
@@ -198,7 +198,7 @@ function AvailableRiskScenario({
 
       {decision && decision.risk_reasons.length > 0 && (
         <>
-          <h3 className="vs-subheading">Alasan Risiko</h3>
+          <h3 className="vs-subheading">Risk Reasons</h3>
           <ul className="vs-list" data-testid="risk-reasons">
             {decision.risk_reasons.map((code) => (
               <li key={code}>{riskReasonCopy(code)}</li>

@@ -97,18 +97,18 @@ export function JournalNote({
   return (
     <section className="vs-card" aria-labelledby="journal-note-heading">
       <h2 id="journal-note-heading" className="vs-card__title">
-        Catatan Jurnal
+        Journal Note
       </h2>
 
       {savedText && (
         <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>
-          Revisi {revision}
-          {savedAt ? ` · disimpan ${formatUtcTimestamp(savedAt)}` : ""}
+          Revision {revision}
+          {savedAt ? ` · saved ${formatUtcTimestamp(savedAt)}` : ""}
         </p>
       )}
 
       <label htmlFor="journal-note-textarea" style={{ display: "block", marginBottom: 6 }}>
-        Catatan (opsional, teks biasa)
+        Note (optional, plain text)
       </label>
       <textarea
         id="journal-note-textarea"
@@ -123,13 +123,12 @@ export function JournalNote({
 
       {status === "conflict" && (
         <div className="vs-notice vs-notice--warning" role="alert" style={{ marginBottom: 12 }}>
-          Catatan ini berubah sejak terakhir dimuat. Muat ulang catatan terbaru sebelum menyimpan
-          lagi.
+          This note changed since it was loaded. Reload the latest revision before saving again.
         </div>
       )}
       {status === "error" && (
         <div className="vs-notice vs-notice--danger" role="alert" style={{ marginBottom: 12 }}>
-          Catatan belum dapat disimpan. Coba lagi.
+          The note could not be saved. Try again.
         </div>
       )}
 
@@ -139,7 +138,7 @@ export function JournalNote({
         onClick={() => void handleSave()}
         disabled={status === "saving" || status === "conflict"}
       >
-        {status === "saving" ? "Menyimpan..." : "Simpan Catatan"}
+        {status === "saving" ? "Saving..." : "Save Note"}
       </Button>
     </section>
   );
