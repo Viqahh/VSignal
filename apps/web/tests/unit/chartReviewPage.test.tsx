@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ChartReviewPage from "../../app/chart-review/page";
@@ -9,12 +9,19 @@ import {
   buildChartReviewSymbolMismatchFixture,
   buildChartReviewUnavailableFixture,
 } from "../fixtures/chartReview";
+import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
-  return { ...actual, postChartReview: vi.fn(), saveHistoryEntry: vi.fn() };
+  return {
+    ...actual,
+    fetchCrossAssetCatalog: vi.fn(),
+    postChartReview: vi.fn(),
+    saveHistoryEntry: vi.fn(),
+  };
 });
 
+const fetchCatalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
 const postChartReviewMock = vi.mocked(apiClient.postChartReview);
 const saveHistoryEntryMock = vi.mocked(apiClient.saveHistoryEntry);
 
@@ -35,7 +42,65 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+function expandedCatalog() {
+  const everyTimeframe = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
+  return {
+    ...CROSS_ASSET_CATALOG_FIXTURE,
+    instruments: CROSS_ASSET_CATALOG_FIXTURE.instruments.map((entry) => {
+      if (!["XAGUSD", "NDX"].includes(entry.instrument)) return entry;
+      return {
+        ...entry,
+        data_status: "PROVIDER_CONFIGURED" as const,
+        provider: "MASSIVE",
+        verified_capabilities: everyTimeframe.map((timeframe) => ({
+          provider: "MASSIVE" as const,
+          instrument: entry.instrument,
+          data_kind: timeframe === "D1" ? "D1_CANDLES" as const : "INTRADAY_CANDLES" as const,
+          timeframe,
+          scope: "CONTROLLED_PREFLIGHT" as const,
+          verified_in: "D163F1",
+        })),
+      };
+    }),
+  };
+}
+
+beforeEach(() => {
+  fetchCatalogMock.mockResolvedValue(expandedCatalog());
+});
+
 describe("Chart Review page", () => {
+  it("derives eligible markets and exact timeframes from OHLC capabilities", async () => {
+    render(<ChartReviewPage />);
+    const market = screen.getByRole("combobox", { name: "Pasar" });
+    await waitFor(() => expect(fetchCatalogMock).toHaveBeenCalledTimes(1));
+    await userEvent.click(market);
+
+    expect(await screen.findByRole("option", { name: "Silver (XAG/USD)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "S&P 500" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "WTI Crude Oil" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "DAX 40" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("option", { name: "S&P 500" }));
+    expect(screen.getByRole("radio", { name: "D1" })).toBeChecked();
+    expect(screen.getAllByRole("radio")).toHaveLength(1);
+    expect(screen.getByText(/Interval tetap/)).toBeInTheDocument();
+  });
+
+  it("sends a selected cross-asset timeframe unchanged", async () => {
+    postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
+    render(<ChartReviewPage />);
+    const market = screen.getByRole("combobox", { name: "Pasar" });
+    await userEvent.click(market);
+    await userEvent.click(await screen.findByRole("option", { name: "Silver (XAG/USD)" }));
+    await userEvent.click(screen.getByRole("radio", { name: "H1" }));
+    await userEvent.upload(screen.getByLabelText("Pilih File Chart"), pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+
+    await waitFor(() => expect(postChartReviewMock).toHaveBeenCalledTimes(1));
+    expect(postChartReviewMock.mock.calls[0].slice(0, 2)).toEqual(["XAGUSD", "H1"]);
+  });
+
   it("rejects an unsupported file type client-side without calling the BFF", async () => {
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;

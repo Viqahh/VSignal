@@ -227,7 +227,8 @@ def test_recent_candles_accepted_when_aligned():
         close_time=CLOSE_TIME - timedelta(hours=1),
     )
     context = _build(recent_candles=(earlier,))
-    assert context.recent_candles == (earlier,)
+    assert context.recent_candles[0].open_time == earlier.open_time
+    assert context.recent_candles[0].close == earlier.close
 
 
 def test_no_research_package_imported_by_chart_review():

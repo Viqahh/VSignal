@@ -1,27 +1,23 @@
 "use client";
 
-import { Select } from "../../components/ui/Select";
 import { Button } from "../../components/ui/Button";
+import { MarketSelect } from "../../components/ui/MarketSelect";
+import { TimeframeSelect } from "../../components/ui/TimeframeSelect";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { LoadingCard, StateCard } from "../../components/ui/StateCard";
 import { UploadZone } from "../../components/chart-review/UploadZone";
 import { ChartReviewResultView } from "../../components/chart-review/ChartReviewResultView";
 import { useChartReviewWorkflow } from "../../components/chart-review/useChartReviewWorkflow";
 import { SaveToHistoryButton } from "../../components/history/SaveToHistoryButton";
-import {
-  SUPPORTED_SYMBOLS,
-  SUPPORTED_TIMEFRAMES,
-  TIMEFRAME_OPTION_LABEL,
-  isSupportedSymbol,
-  isSupportedTimeframe,
-} from "../../lib/product/constants";
 import { chartUploadErrorCopy } from "../../lib/product/copy";
 
 export default function ChartReviewPage() {
   const {
-    symbol,
+    market,
+    marketOptions,
     timeframe,
-    setSymbol,
+    timeframeOptions,
+    setMarket,
     setTimeframe,
     file,
     previewUrl,
@@ -45,34 +41,31 @@ export default function ChartReviewPage() {
       />
 
       <section className="vs-card">
-        <div className="vs-control-panel">
-          <Select
-            id="chart-symbol-select"
-            label="Simbol"
-            value={symbol}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (isSupportedSymbol(value)) setSymbol(value);
-            }}
-            options={SUPPORTED_SYMBOLS.map((value) => ({
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+          <MarketSelect
+            id="chart-market-select"
+            label="Pasar"
+            value={market}
+            options={marketOptions}
+            onChange={setMarket}
+          />
+          <TimeframeSelect
+            id="chart-timeframe-select"
+            value={timeframe}
+            onChange={(value) => setTimeframe(value as typeof timeframe)}
+            options={timeframeOptions.map((value) => ({
               value,
               label: value,
             }))}
-          />
-          <Select
-            id="chart-timeframe-select"
-            label="Timeframe"
-            value={timeframe}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (isSupportedTimeframe(value)) setTimeframe(value);
-            }}
-            options={SUPPORTED_TIMEFRAMES.map((value) => ({
-              value,
-              label: TIMEFRAME_OPTION_LABEL[value],
-            }))}
+            disabled={timeframeOptions.length <= 1}
           />
         </div>
+
+        {timeframeOptions.length === 1 && (
+          <p className="mt-4 rounded-lg border border-border bg-background/40 px-4 py-3 text-xs text-secondary-foreground">
+            Interval tetap: Review Chart menggunakan satu interval OHLC yang telah terverifikasi untuk market ini.
+          </p>
+        )}
 
         <div style={{ height: "var(--s4)" }} />
 

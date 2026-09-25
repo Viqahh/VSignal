@@ -36,40 +36,54 @@ from app.chart_review import (
     ChartReviewResult,
     build_chart_image_payload,
 )
+from app.cross_asset.errors import CrossAssetError
+from app.cross_asset.runtime import CrossAssetRuntimeError
 from app.history.signing import sign_artifact
 from app.market_data.errors import MarketDataError
-from app.market_data.service import MarketDataService
-from app.market_data.symbols import validate_symbol, validate_timeframe
+from app.trading_modes.acquisition import TradingModeMarketDataService
 
 from .ai_dependencies import get_chart_vision_provider_factory
 from .ai_service import ChartReviewHttpService
-from .analysis import get_clock, get_market_data_service
-from .analysis_service import AnalysisHttpService
+from .analysis import get_clock
+from .analysis_v2 import get_market_data_service as get_expanded_market_data_service
+from .chart_review_service import (
+    ChartReviewAnalysisService,
+    validate_chart_review_selection,
+)
 from .chart_upload import (
     ChartUploadError,
     normalize_chart_mime_type,
     read_bounded_chart_image,
     validate_chart_image_signature,
 )
+from .cross_asset_analysis import get_gateway as get_cross_asset_gateway
+from .cross_asset_analysis_service import LiveCrossAssetMarketDataGateway
 from .errors import deterministic_analysis_http_exception
 
 router = APIRouter(prefix="/api/v1/chart-review", tags=["chart-review"])
 
 
 def get_chart_review_analysis_service(
-    market_data_service: Annotated[MarketDataService, Depends(get_market_data_service)],
+    market_data_service: Annotated[
+        TradingModeMarketDataService, Depends(get_expanded_market_data_service)
+    ],
+    cross_asset_gateway: Annotated[
+        LiveCrossAssetMarketDataGateway, Depends(get_cross_asset_gateway)
+    ],
     clock: Annotated[Callable[[], datetime], Depends(get_clock)],
-) -> AnalysisHttpService:
-    """Chart Review needs authoritative candles only — `quote_service` is
-    always `None` here, so this route's `AnalysisHttpService` never
-    resolves a `ReferenceQuote` and the `get_quote_service` dependency
-    (a real Binance last-trade provider in production) is never even
-    part of this route's dependency graph."""
-    return AnalysisHttpService(market_data_service, quote_service=None, clock=clock)
+) -> ChartReviewAnalysisService:
+    """Resolve only accepted crypto/cross-asset OHLC analysis paths."""
+    return ChartReviewAnalysisService(
+        market_data_service,
+        cross_asset_gateway,
+        clock=clock,
+    )
 
 
 def get_chart_review_http_service(
-    analysis_service: Annotated[AnalysisHttpService, Depends(get_chart_review_analysis_service)],
+    analysis_service: Annotated[
+        ChartReviewAnalysisService, Depends(get_chart_review_analysis_service)
+    ],
     provider_factory: Annotated[Callable, Depends(get_chart_vision_provider_factory)],
 ) -> ChartReviewHttpService:
     return ChartReviewHttpService(analysis_service, provider_factory)
@@ -102,9 +116,10 @@ async def post_chart_review(
     service: Annotated[ChartReviewHttpService, Depends(get_chart_review_http_service)],
 ) -> ChartReviewResult:
     try:
-        canonical_symbol = validate_symbol(symbol)
-        canonical_timeframe = validate_timeframe(timeframe)
-    except MarketDataError as exc:
+        canonical_symbol, canonical_timeframe = validate_chart_review_selection(
+            symbol=symbol, timeframe=timeframe
+        )
+    except (MarketDataError, CrossAssetError, CrossAssetRuntimeError) as exc:
         raise HTTPException(
             status_code=exc.http_status,
             detail={"code": exc.code, "message": str(exc)},
@@ -132,6 +147,11 @@ async def post_chart_review(
         result = await service.review(
             symbol=canonical_symbol, timeframe=canonical_timeframe, payload=payload
         )
+    except (CrossAssetError, CrossAssetRuntimeError) as exc:
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
     except Exception as exc:
         raise deterministic_analysis_http_exception(exc) from exc
 

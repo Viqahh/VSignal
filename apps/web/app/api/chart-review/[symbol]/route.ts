@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { chartReviewResultSchema } from "../../../../lib/contracts/chartReview";
-import { isSupportedSymbol, isSupportedTimeframe } from "../../../../lib/product/constants";
+import { CROSS_ASSET_INSTRUMENTS } from "../../../../lib/contracts/crossAssets";
+import { isSupportedSymbol } from "../../../../lib/product/constants";
+import { isV3Timeframe } from "../../../../lib/product/v3Constants";
 import {
   matchesDeclaredSignature,
   normalizeMimeType,
@@ -47,13 +49,16 @@ export async function POST(
   const symbol = rawSymbol.toUpperCase();
   const timeframe = new URL(request.url).searchParams.get("timeframe")?.toUpperCase() ?? "";
 
-  if (!isSupportedSymbol(symbol)) {
+  if (
+    !isSupportedSymbol(symbol) &&
+    !(CROSS_ASSET_INSTRUMENTS as readonly string[]).includes(symbol)
+  ) {
     return noStoreJson(
       { detail: { code: "UNSUPPORTED_SYMBOL", message: "unsupported symbol" } },
       400,
     );
   }
-  if (!isSupportedTimeframe(timeframe)) {
+  if (!isV3Timeframe(timeframe)) {
     return noStoreJson(
       { detail: { code: "UNSUPPORTED_TIMEFRAME", message: "unsupported timeframe" } },
       400,

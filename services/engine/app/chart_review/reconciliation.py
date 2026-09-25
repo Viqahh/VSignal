@@ -21,11 +21,11 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 
-from app.market_data.symbols import TIMEFRAME_SECONDS
+from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
 
 from .context import ChartReviewContext
 from .models import ChartReading, ReconciliationClassification, ReconciliationOutcome
@@ -60,12 +60,20 @@ _SYMBOL_ALIAS_STRIP = re.compile(r"[\s/\-]")
 #: canonical forms themselves. Never a fuzzy/general symbol or timeframe
 #: mapper.
 _TIMEFRAME_ALIASES: dict[str, str] = {
+    "1M": "M1",
+    "5M": "M5",
     "15M": "M15",
+    "30M": "M30",
     "1H": "H1",
     "4H": "H4",
+    "1D": "D1",
+    "M1": "M1",
+    "M5": "M5",
     "M15": "M15",
+    "M30": "M30",
     "H1": "H1",
     "H4": "H4",
+    "D1": "D1",
 }
 
 
@@ -173,9 +181,30 @@ def _is_stale(context: ChartReviewContext, reading: ChartReading) -> bool:
     # visible timestamp is ever guessed, never inferred as stale.
     if reading.visible_timestamp is None:
         return False
-    timeframe_seconds = TIMEFRAME_SECONDS[context.selected_timeframe]
-    threshold = context.candle.open_time - timedelta(seconds=timeframe_seconds * STALE_AFTER_BARS)
-    return reading.visible_timestamp.value < threshold
+    authoritative_time = context.candle.open_time
+    if isinstance(authoritative_time, datetime):
+        timeframe_seconds = TIMEFRAME_SECONDS_V2[context.selected_timeframe]
+        threshold = authoritative_time - timedelta(
+            seconds=timeframe_seconds * STALE_AFTER_BARS
+        )
+        return reading.visible_timestamp.value < threshold
+
+    # A genuine D1 cash-index bar has a provider session date, not an
+    # intraday timestamp. Compare the screenshot's visible UTC date with
+    # the oldest of the latest three authoritative sessions when possible,
+    # preserving the frozen "strictly older than two bars" policy without
+    # inventing a midnight timestamp or assuming weekends are sessions.
+    dated = [
+        candle.open_time
+        for candle in context.recent_candles
+        if isinstance(candle.open_time, date) and not isinstance(candle.open_time, datetime)
+    ]
+    threshold_date = (
+        dated[-(STALE_AFTER_BARS + 1)]
+        if len(dated) > STALE_AFTER_BARS
+        else authoritative_time
+    )
+    return reading.visible_timestamp.value.date() < threshold_date
 
 
 def _compare_current_price(
@@ -189,11 +218,11 @@ def _compare_current_price(
         return _PriceComparison.UNAVAILABLE
 
     reference_candle = None
-    if reading.visible_timestamp.value == context.candle.open_time:
+    if _same_observation(reading.visible_timestamp.value, context.candle.open_time):
         reference_candle = context.candle
     else:
         for candle in context.recent_candles:
-            if candle.open_time == reading.visible_timestamp.value:
+            if _same_observation(reading.visible_timestamp.value, candle.open_time):
                 reference_candle = candle
                 break
 
@@ -216,3 +245,9 @@ def _compare_current_price(
     diff = abs(reading.visible_current_price.value - reference_candle.close)
     threshold = Decimal(str(atr)) * Decimal(str(CURRENT_PRICE_CONFLICT_ATR_MULTIPLIER))
     return _PriceComparison.CONFLICT if diff > threshold else _PriceComparison.NO_CONFLICT
+
+
+def _same_observation(visible: datetime, authoritative: datetime | date) -> bool:
+    if isinstance(authoritative, datetime):
+        return visible == authoritative
+    return visible.date() == authoritative

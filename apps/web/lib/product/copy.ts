@@ -126,6 +126,18 @@ const CHART_UPLOAD_ERROR_COPY: Record<string, string> = {
   EMPTY_IMAGE: "File gambar kosong.",
   INVALID_IMAGE_CONTENT: "Isi file tidak sesuai dengan format gambar yang dipilih.",
   INVALID_CONTENT_LENGTH: "Permintaan tidak valid. Coba unggah ulang.",
+  CROSS_ASSET_ANALYSIS_UNAVAILABLE:
+    "OHLC terverifikasi belum tersedia untuk market dan timeframe ini.",
+  CROSS_ASSET_PROVIDER_NOT_AVAILABLE:
+    "Provider market belum dikonfigurasi untuk Review Chart.",
+  CROSS_ASSET_STALE_DATA:
+    "Data pasar terbaru sudah terlalu lama untuk direview. Coba lagi setelah data diperbarui.",
+  CROSS_ASSET_DATA_UNAVAILABLE:
+    "Data pasar sedang tidak tersedia. Coba lagi sebentar lagi.",
+  CROSS_ASSET_RATE_LIMITED:
+    "Batas permintaan provider sedang tercapai. Coba lagi nanti.",
+  CROSS_ASSET_INSUFFICIENT_HISTORY:
+    "Riwayat OHLC belum cukup untuk Review Chart.",
   ENGINE_UPSTREAM_ERROR: "Chart belum dapat diproses.",
   ENGINE_UPSTREAM_TIMEOUT: "Permintaan memerlukan waktu terlalu lama. Coba lagi.",
 };

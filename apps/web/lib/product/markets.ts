@@ -161,6 +161,19 @@ export function compatibleTimeframes(option: MarketOption): readonly SupervisorT
   ];
 }
 
+/** Exact genuine-OHLC intervals eligible for Chart Review. */
+export function chartReviewTimeframes(option: MarketOption): readonly V3Timeframe[] {
+  return compatibleTimeframes(option).filter(
+    (timeframe): timeframe is V3Timeframe => timeframe !== "DAILY_REFERENCE",
+  );
+}
+
+export function chartReviewMarketOptions(
+  options: readonly MarketOption[],
+): MarketOption[] {
+  return options.filter((option) => chartReviewTimeframes(option).length > 0);
+}
+
 export function compatibleStyles(
   option: MarketOption,
   timeframe: SupervisorTimeframe,

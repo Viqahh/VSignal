@@ -181,8 +181,8 @@ export async function fetchExplanation(
 }
 
 export async function postChartReview(
-  symbol: Symbol,
-  timeframe: Timeframe,
+  symbol: string,
+  timeframe: V3Timeframe,
   file: File,
   signal: AbortSignal,
 ): Promise<{ data: ChartReviewResult; captureToken: CaptureToken }> {

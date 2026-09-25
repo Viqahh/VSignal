@@ -274,6 +274,12 @@ class StubAnalysisAcquirer:
             raise self.error
         return self.result
 
+    def build_chart_review_context(self, *, symbol: str, timeframe: str):
+        self.calls.append({"symbol": symbol, "timeframe": timeframe})
+        if self.error is not None:
+            raise self.error
+        return self.result.build_chart_review_context()
+
 
 def valid_explanation_output_payload(fact_id: str = "technical.bias") -> dict:
     """A minimal, schema-conformant, fully-grounded raw provider payload

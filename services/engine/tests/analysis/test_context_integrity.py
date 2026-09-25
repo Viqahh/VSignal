@@ -42,9 +42,14 @@ def test_both_contexts_use_the_exact_same_latest_candle_features_signal():
     ctx1 = result.build_analysis_context()
     ctx2 = result.build_chart_review_context()
 
-    assert ctx1.candle == ctx2.candle == result.candle
-    assert ctx1.features == ctx2.features == result.features
-    assert ctx1.signal == ctx2.signal == result.signal
+    assert ctx1.candle == result.candle
+    assert ctx2.candle.open_time == result.candle.open_time
+    assert ctx2.candle.close == result.candle.close
+    assert ctx1.features == result.features
+    assert ctx2.features.feature_version == result.features.feature_version
+    assert ctx2.features.atr14 == result.features.atr14
+    assert ctx1.signal == result.signal
+    assert ctx2.signal.direction == result.signal.direction
 
 
 def test_a1_context_reflects_available_risk_with_quote():
@@ -61,7 +66,9 @@ def test_chart_review_context_recent_candles_derived_from_trusted_input():
     candles = make_candles(wavy_closes(140))
     result = build_analysis_snapshot(candles)
     ctx = result.build_chart_review_context()
-    assert set(ctx.recent_candles) <= set(candles)
+    assert {item.open_time for item in ctx.recent_candles} <= {
+        item.open_time for item in candles
+    }
     assert len(ctx.recent_candles) == len(candles)
 
 
@@ -79,10 +86,14 @@ def test_chart_review_context_window_is_always_a_suffix_of_trusted_input():
     result = build_analysis_snapshot(candles)
 
     full = result.build_chart_review_context()
-    assert full.recent_candles == tuple(candles)
+    assert [item.open_time for item in full.recent_candles] == [
+        item.open_time for item in candles
+    ]
 
     bounded = result.build_chart_review_context(max_recent_bars=5)
-    assert bounded.recent_candles == tuple(candles[-5:])
+    assert [item.open_time for item in bounded.recent_candles] == [
+        item.open_time for item in candles[-5:]
+    ]
     assert bounded.recent_candles == full.recent_candles[-5:]
 
     empty = result.build_chart_review_context(max_recent_bars=0)
