@@ -4,8 +4,10 @@ Production evidence showed healthy authoritative BTCUSDT H1 acquisition and
 Chart Review context while Gemini returned HTTP 429. D164 keeps that backend
 truth independent from the optional AI layer.
 
-- Primary model: `gemini-3.8-flash`.
-- Fallback model: `gemini-3.5-flash-lite`.
+- Primary model: `gemini-3.5-flash-lite`.
+- Fallback model: `gemini-3.8-flash`.
+- This order favors the current Free Tier limits and can be revisited if the
+  project moves to a higher billing tier.
 - Fallback eligibility: HTTP 408/429/5xx, SDK timeout, application timeout,
   or connection/transport failure.
 - No fallback: HTTP 400/401/403/404/409/422, invalid application/image input,

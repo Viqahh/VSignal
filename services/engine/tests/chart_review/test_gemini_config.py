@@ -22,8 +22,8 @@ from app.chart_review.gemini_config import (
 
 def test_frozen_constants_exact():
     assert GEMINI_CHART_PROVIDER_VERSION == "gemini-chart-interactions-v0.1"
-    assert GEMINI_CHART_MODEL == "gemini-3.8-flash"
-    assert GEMINI_CHART_FALLBACK_MODEL == "gemini-3.5-flash-lite"
+    assert GEMINI_CHART_MODEL == "gemini-3.5-flash-lite"
+    assert GEMINI_CHART_FALLBACK_MODEL == "gemini-3.8-flash"
     assert GEMINI_CHART_MODEL_SEQUENCE == (
         GEMINI_CHART_MODEL,
         GEMINI_CHART_FALLBACK_MODEL,

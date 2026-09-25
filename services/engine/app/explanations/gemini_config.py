@@ -11,8 +11,8 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 GEMINI_PROVIDER_VERSION = "gemini-interactions-v0.1"
-GEMINI_MODEL = "gemini-3.8-flash"
-GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
 GEMINI_MODEL_SEQUENCE = (GEMINI_MODEL, GEMINI_FALLBACK_MODEL)
 GEMINI_ATTEMPT_TIMEOUT_SECONDS = 15.0
 GEMINI_FALLBACK_BACKOFF_SECONDS = 1.0

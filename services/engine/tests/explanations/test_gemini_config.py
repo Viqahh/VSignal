@@ -15,8 +15,8 @@ from app.explanations.gemini_config import (
 
 
 def test_d164_model_sequence_is_exact_and_bounded():
-    assert GEMINI_MODEL == "gemini-3.8-flash"
-    assert GEMINI_FALLBACK_MODEL == "gemini-3.5-flash-lite"
+    assert GEMINI_MODEL == "gemini-3.5-flash-lite"
+    assert GEMINI_FALLBACK_MODEL == "gemini-3.8-flash"
     assert GEMINI_MODEL_SEQUENCE == (GEMINI_MODEL, GEMINI_FALLBACK_MODEL)
     assert GEMINI_FALLBACK_BACKOFF_SECONDS == 1.0
 

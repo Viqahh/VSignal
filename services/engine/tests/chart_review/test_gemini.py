@@ -73,7 +73,7 @@ def test_correct_model_id_passed():
     payload = _payload()
     run(provider.generate(_request(payload), payload))
     assert len(resource.calls) == 1
-    assert resource.calls[0]["model"] == GEMINI_CHART_MODEL == "gemini-3.8-flash"
+    assert resource.calls[0]["model"] == GEMINI_CHART_MODEL == "gemini-3.5-flash-lite"
 
 
 def test_store_is_always_false():

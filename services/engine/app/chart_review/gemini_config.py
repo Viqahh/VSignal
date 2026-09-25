@@ -15,8 +15,8 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 GEMINI_CHART_PROVIDER_VERSION = "gemini-chart-interactions-v0.1"
-GEMINI_CHART_MODEL = "gemini-3.8-flash"
-GEMINI_CHART_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+GEMINI_CHART_MODEL = "gemini-3.5-flash-lite"
+GEMINI_CHART_FALLBACK_MODEL = "gemini-3.8-flash"
 GEMINI_CHART_MODEL_SEQUENCE = (GEMINI_CHART_MODEL, GEMINI_CHART_FALLBACK_MODEL)
 GEMINI_CHART_ATTEMPT_TIMEOUT_SECONDS = 20.0
 GEMINI_CHART_FALLBACK_BACKOFF_SECONDS = 1.0

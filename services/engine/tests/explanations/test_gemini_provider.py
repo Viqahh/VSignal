@@ -47,7 +47,7 @@ def test_correct_model_id_passed():
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     run(provider.generate(_request()))
     assert len(resource.calls) == 1
-    assert resource.calls[0]["model"] == GEMINI_MODEL == "gemini-3.8-flash"
+    assert resource.calls[0]["model"] == GEMINI_MODEL == "gemini-3.5-flash-lite"
 
 
 def test_store_is_always_false():
