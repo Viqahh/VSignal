@@ -23,14 +23,14 @@
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo,
     monospace;
 
-  /* VSignal palette: dark graphite surfaces, restrained gold accent. */
+  /* VSignal palette: dark graphite surfaces, restrained metallic gold. */
   --color-background: #0f1115;
   --color-foreground: #f8fafc;
 
   --color-card: #181b21;
   --color-card-foreground: #f8fafc;
 
-  --color-primary: #d4af37;
+  --color-primary: var(--gold-base);
   --color-primary-foreground: #0f1115;
 
   --color-secondary: #262a33;
@@ -39,11 +39,11 @@
   --color-muted: #1e2229;
   --color-muted-foreground: #64748b;
 
-  --color-accent: #d4af37;
+  --color-accent: var(--gold-base);
   --color-accent-foreground: #0f1115;
 
   --color-border: #262a33;
-  --color-ring: #d4af37;
+  --color-ring: var(--gold-light);
 
   /* Semantic colour is reserved for meaning, never decoration. */
   --color-positive: #10b981;
@@ -61,6 +61,26 @@
 
 :root {
   color-scheme: dark;
+
+  /* D165.1: one restrained metallic-gold system. The gradient belongs only
+     to primary/selected interaction surfaces; semantic states stay separate. */
+  --gold-deep: #8f6b10;
+  --gold-base: #d4af37;
+  --gold-light: #f3d56b;
+  --gold-highlight: #fff0a3;
+  --gold-shadow: #a77c16;
+  --gold-metallic: linear-gradient(
+    135deg,
+    var(--gold-deep) 0%,
+    var(--gold-shadow) 18%,
+    var(--gold-base) 34%,
+    var(--gold-highlight) 48%,
+    var(--gold-light) 58%,
+    var(--gold-base) 76%,
+    var(--gold-deep) 100%
+  );
+  --gold-depth: inset 0 1px 0 rgba(255, 240, 163, 0.58),
+    0 3px 12px rgba(212, 175, 55, 0.24);
 
   /* D163G: the accepted `vs-*` tokens now alias the Figma palette above,
      so the two systems cannot drift apart. Renaming stays deliberate --
@@ -100,7 +120,8 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --focus-ring: 0 0 0 3px rgba(212, 175, 55, 0.55);
+  --focus-ring: 0 0 0 2px rgba(255, 240, 163, 0.72),
+    0 0 0 4px rgba(212, 175, 55, 0.22);
 
   /* D163G: one type stack, owned by the @theme block above. */
 }
@@ -386,12 +407,26 @@
   min-height: 44px;
   padding: 0 18px;
   border-radius: var(--radius-sm);
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, var(--gold-light) 64%, transparent);
   font-weight: 700;
   font-size: 14px;
   cursor: pointer;
-  background: var(--accent);
+  background: var(--gold-metallic);
   color: var(--accent-text);
+  box-shadow: var(--gold-depth);
+  transition: filter 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.vs-button:not(:disabled):not(.vs-button--secondary):not(.vs-button--ghost):hover {
+  filter: brightness(1.08);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 163, 0.72),
+    0 4px 15px rgba(212, 175, 55, 0.3);
+}
+
+.vs-button:not(:disabled):not(.vs-button--secondary):not(.vs-button--ghost):active {
+  filter: brightness(0.86);
+  box-shadow: inset 0 2px 4px rgba(83, 57, 7, 0.34),
+    0 1px 6px rgba(212, 175, 55, 0.14);
 }
 
 .vs-button:disabled {
@@ -399,16 +434,47 @@
   cursor: not-allowed;
 }
 
+.vs-button:not(.vs-button--secondary):not(.vs-button--ghost):disabled {
+  background: color-mix(in srgb, var(--gold-deep) 32%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--gold-base) 24%, var(--border));
+  box-shadow: none;
+}
+
 .vs-button--secondary {
   background: var(--surface-2);
   color: var(--text);
   border-color: var(--border);
+  box-shadow: none;
 }
 
 .vs-button--ghost {
   background: transparent;
   color: var(--accent);
   border-color: var(--border);
+  box-shadow: none;
+}
+
+/* The shared timeframe radiogroup is the only filled selected-control
+   treatment; unselected options remain neutral charcoal. */
+[role="radiogroup"] [role="radio"][aria-checked="true"] {
+  background: var(--gold-metallic);
+  border-color: color-mix(in srgb, var(--gold-light) 68%, transparent);
+  color: var(--accent-text);
+  box-shadow: var(--gold-depth);
+}
+
+[role="radiogroup"] [role="radio"][aria-checked="true"]:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+
+[role="radiogroup"] [role="radio"][aria-checked="true"]:not(:disabled):active {
+  filter: brightness(0.86);
+  box-shadow: inset 0 2px 4px rgba(83, 57, 7, 0.34);
+}
+
+[role="radiogroup"] [role="radio"][aria-checked="true"]:disabled {
+  filter: saturate(0.55);
+  box-shadow: none;
 }
 
 .vs-control-panel {
@@ -534,8 +600,13 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--accent);
-  border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gold-light) 38%, transparent);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--gold-deep) 14%, transparent),
+    color-mix(in srgb, var(--gold-highlight) 7%, transparent)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 240, 163, 0.08);
   border-radius: 999px;
   padding: 2px 8px;
 }
@@ -563,6 +634,44 @@
   background: var(--surface-1);
   cursor: pointer;
   font-weight: 600;
+}
+
+/* AppShell's active item stays dark-dominant; gold supplies provenance and
+   depth without turning navigation into a second primary CTA. */
+#vs-sidebar nav a[data-active="true"] {
+  color: var(--gold-light);
+  border-color: color-mix(in srgb, var(--gold-base) 46%, transparent);
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--gold-deep) 28%, var(--color-card)),
+    color-mix(in srgb, var(--gold-base) 12%, var(--color-card)) 62%,
+    color-mix(in srgb, var(--gold-highlight) 7%, var(--color-card))
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 240, 163, 0.12),
+    0 2px 10px rgba(212, 175, 55, 0.12);
+}
+
+#vs-sidebar nav a[data-active="true"] svg {
+  color: var(--gold-light);
+}
+
+/* Chart Review's native file label is a primary action but deliberately
+   remains a label, preserving its accepted upload behavior. */
+label[for="chart-file-input"] {
+  background: var(--gold-metallic);
+  border: 1px solid color-mix(in srgb, var(--gold-light) 64%, transparent);
+  color: var(--accent-text);
+  box-shadow: var(--gold-depth);
+  transition: filter 140ms ease, box-shadow 140ms ease;
+}
+
+label[for="chart-file-input"]:hover {
+  filter: brightness(1.08);
+}
+
+label[for="chart-file-input"]:active {
+  filter: brightness(0.86);
+  box-shadow: inset 0 2px 4px rgba(83, 57, 7, 0.34);
 }
 
 .vs-preview-image {
