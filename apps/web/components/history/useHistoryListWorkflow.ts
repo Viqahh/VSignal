@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listHistory, ApiError } from "../../lib/api/client";
-import type { HistoryArtifactType, HistoryEntrySummary } from "../../lib/contracts/history";
-import type { Symbol, Timeframe } from "../../lib/product/constants";
+import type {
+  HistoryArtifactType,
+  HistoryEntrySummary,
+  HistoryTimeframe,
+} from "../../lib/contracts/history";
 
 export interface HistoryListFilters {
-  symbol: Symbol | null;
-  timeframe: Timeframe | null;
+  symbol: string | null;
+  timeframe: HistoryTimeframe | null;
   artifactType: HistoryArtifactType | null;
 }
 
@@ -16,7 +19,7 @@ type ListStatus = "loading" | "success" | "error";
 /**
  * A5 (D99): keyset-paginated History list state. Changing any filter
  * resets the list and cursor (§57) -- it never merges pages across
- * different filter selections. Every fetch (initial + "Muat lebih
+ * different filter selections. Every fetch (initial + "Load more"
  * banyak") carries a monotonic request id so a stale response can never
  * clobber a newer filter selection's result.
  */

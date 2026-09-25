@@ -36,15 +36,15 @@ export default function ChartReviewPage() {
   return (
     <div className="vs-stack">
       <PageHeader
-        title="Review Chart"
-        lead="Pilih konteks pasar, unggah gambar chart, lalu jalankan review."
+        title="Chart Review"
+        lead="Select the market context, upload a chart image, then run the review."
       />
 
       <section className="vs-card">
         <div className="grid gap-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
           <MarketSelect
             id="chart-market-select"
-            label="Pasar"
+            label="Market"
             value={market}
             options={marketOptions}
             onChange={setMarket}
@@ -63,7 +63,7 @@ export default function ChartReviewPage() {
 
         {timeframeOptions.length === 1 && (
           <p className="mt-4 rounded-lg border border-border bg-background/40 px-4 py-3 text-xs text-secondary-foreground">
-            Interval tetap: Review Chart menggunakan satu interval OHLC yang telah terverifikasi untuk market ini.
+            Fixed interval: Chart Review uses the one verified OHLC interval available for this market.
           </p>
         )}
 
@@ -90,15 +90,15 @@ export default function ChartReviewPage() {
           aria-busy={result.status === "loading"}
         >
           {result.status === "loading"
-            ? "Membaca chart..."
-            : "Review Chart dengan AI"}
+            ? "Reading chart..."
+            : "Review Chart with AI"}
         </Button>
       </section>
 
       {result.status === "idle" && (
         <StateCard
-          title="Belum ada review"
-          body="Unggah gambar chart untuk simbol dan timeframe yang dipilih, lalu jalankan review."
+          title="No review yet"
+          body="Upload a chart image for the selected market and timeframe, then run the review."
         />
       )}
 
@@ -107,11 +107,11 @@ export default function ChartReviewPage() {
       {result.status === "error" && (
         <StateCard
           tone="danger"
-          title="Review chart gagal"
+          title="Chart review failed"
           body={chartUploadErrorCopy(result.errorCode ?? undefined)}
           actions={
             <Button type="button" variant="secondary" onClick={runReview}>
-              Coba Lagi
+              Try Again
             </Button>
           }
         />

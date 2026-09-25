@@ -98,14 +98,14 @@ test.describe("A6 Daily Market Scanner", () => {
 
     await expectSelectedTimeframe(page, "H1");
 
-    await page.getByRole("button", { name: "Jalankan Scanner" }).click();
+    await page.getByRole("button", { name: "Run Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
     await expect(page.getByTestId("scanner-row-ETHUSDT")).toContainText("H1");
     await expect(page.getByTestId("scanner-row-BNBUSDT")).toContainText("H1");
     await expect(page.getByTestId("scanner-row-SOLUSDT")).toContainText("H1");
     await expect(
       page.getByText(
-        "Daftar ini menampilkan kondisi pasar yang memenuhi kriteria teknikal tertentu, bukan sinyal yang tervalidasi atau rekomendasi keuntungan.",
+        "This list shows markets that meet specific technical criteria. It is not a validated signal or profit recommendation.",
       ),
     ).toBeVisible();
     expect(scannerCalls).toBe(1);
@@ -120,12 +120,12 @@ test.describe("A6 Daily Market Scanner", () => {
       page
         .getByTestId("scanner-row-BTCUSDT")
         .locator('[data-label="Breakout 20-bar"]'),
-    ).toHaveText("Terdeteksi");
+    ).toHaveText("Detected");
     await expect(
       page
         .getByTestId("scanner-row-ETHUSDT")
         .locator('[data-label="Breakout 20-bar"]'),
-    ).toHaveText("Tidak terdeteksi");
+    ).toHaveText("Not Detected");
   });
 
   test("Scenario 2: correct condition tags and semantics, no recommendation copy", async ({
@@ -136,15 +136,15 @@ test.describe("A6 Daily Market Scanner", () => {
     });
 
     await page.goto("/scanner");
-    await page.getByRole("button", { name: "Jalankan Scanner" }).click();
+    await page.getByRole("button", { name: "Run Scanner" }).click();
     await expect(page.getByText("Technical Bias: BUY")).toBeVisible();
     await expect(page.getByText("Technical Bias: SELL")).toBeVisible();
     await expect(
-      page.getByText("Breakout struktur 20-bar terdeteksi").first(),
+      page.getByText("20-bar structure breakout detected").first(),
     ).toBeVisible();
     await expect(
       page.getByText(
-        "Tidak ada kondisi scanner v0.1 yang terdeteksi pada snapshot ini.",
+        "No scanner condition was detected in this snapshot.",
       ),
     ).toBeVisible();
 
@@ -188,11 +188,11 @@ test.describe("A6 Daily Market Scanner", () => {
     });
 
     await page.goto("/scanner");
-    await page.getByRole("button", { name: "Jalankan Scanner" }).click();
+    await page.getByRole("button", { name: "Run Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
     await expect(page.getByText("ETHUSDT")).toBeVisible();
     await expect(
-      page.getByText("Data pasar belum tersedia untuk snapshot scanner ini."),
+      page.getByText("Market data is unavailable for this scanner snapshot."),
     ).toBeVisible();
     await expect(page.getByTestId("scanner-row-BNBUSDT")).toContainText("H1");
     await expect(page.getByTestId("scanner-row-SOLUSDT")).toContainText("H1");
@@ -221,10 +221,10 @@ test.describe("A6 Daily Market Scanner", () => {
     });
 
     await page.goto("/scanner");
-    await page.getByRole("button", { name: "Jalankan Scanner" }).click();
+    await page.getByRole("button", { name: "Run Scanner" }).click();
 
     await selectTimeframe(page, "H4");
-    await page.getByRole("button", { name: "Jalankan Scanner" }).click();
+    await page.getByRole("button", { name: "Run Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H4");
 
     if (resolveH1) (resolveH1 as () => void)();
@@ -248,7 +248,7 @@ test.describe("A6 Daily Market Scanner", () => {
       page.getByRole("link", { name: "Scanner" }).first(),
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "Jalankan Scanner" }).click();
+    await page.getByRole("button", { name: "Run Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
 
     const overflow = await page.evaluate(
@@ -288,7 +288,7 @@ test.describe("A6 Daily Market Scanner", () => {
     });
 
     await page.goto("/scanner");
-    await page.getByRole("button", { name: "Jalankan Scanner" }).click();
+    await page.getByRole("button", { name: "Run Scanner" }).click();
     await expect(page.getByTestId("scanner-row-BTCUSDT")).toContainText("H1");
     expect(forbiddenCalls).toEqual([]);
   });

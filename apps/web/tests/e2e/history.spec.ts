@@ -11,7 +11,7 @@ const CHART_CAPTURE_TOKEN =
 const HISTORY_ID = "11111111-1111-1111-1111-111111111111";
 
 test.describe("A5 History / Journal", () => {
-  test("Scenario 1: Analysis save then appears in Riwayat", async ({
+  test("Scenario 1: Analysis save then appears in History", async ({
     page,
   }) => {
     await page.route("**/api/analysis/BTCUSDT**", async (route) => {
@@ -60,15 +60,15 @@ test.describe("A5 History / Journal", () => {
     });
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
+    await page.getByRole("button", { name: "Run Analysis" }).click();
     await expect(page.getByText("Market Overview")).toBeVisible();
 
-    await page.getByRole("button", { name: "Simpan ke Riwayat" }).click();
+    await page.getByRole("button", { name: "Save to History" }).click();
     await expect(
-      page.getByRole("button", { name: "Tersimpan di Riwayat" }),
+      page.getByRole("button", { name: "Saved to History" }),
     ).toBeVisible();
 
-    await page.getByRole("link", { name: "Riwayat" }).click();
+    await page.getByRole("link", { name: "History" }).click();
     await expect(page.getByRole("listitem").first()).toContainText("BTCUSDT");
   });
 
@@ -123,19 +123,19 @@ test.describe("A5 History / Journal", () => {
     });
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Analisis Sekarang" }).click();
-    await page.getByRole("button", { name: "Jelaskan dengan AI" }).click();
+    await page.getByRole("button", { name: "Run Analysis" }).click();
+    await page.getByRole("button", { name: "Explain with AI" }).click();
     await expect(page.getByText("88,888")).toBeVisible();
 
-    await page.getByRole("button", { name: "Simpan ke Riwayat" }).click();
+    await page.getByRole("button", { name: "Save to History" }).click();
     await expect(
-      page.getByRole("button", { name: "Tersimpan di Riwayat" }),
+      page.getByRole("button", { name: "Saved to History" }),
     ).toBeVisible();
 
     await page.goto(`/history/${HISTORY_ID}`);
-    await expect(page.getByText("Snapshot Historis")).toBeVisible();
+    await expect(page.getByText("Historical Snapshot")).toBeVisible();
     await expect(page.getByText("88,888")).toBeVisible();
-    await expect(page.getByText("AI Explanation (Historis)")).toBeVisible();
+    await expect(page.getByText("AI Explanation (Historical)")).toBeVisible();
   });
 
   test("Scenario 3: Chart Review save -- history detail shows stored authoritative snapshot + non-authoritative extraction, no re-upload", async ({
@@ -191,23 +191,23 @@ test.describe("A5 History / Journal", () => {
       mimeType: "image/png",
       buffer: FAKE_PNG,
     });
-    await page.getByRole("button", { name: "Review Chart dengan AI" }).click();
+    await page.getByRole("button", { name: "Review Chart with AI" }).click();
     await expect(
-      page.getByText("Data Pasar Backend (Otoritatif)"),
+      page.getByText("Authoritative Market Data"),
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "Simpan ke Riwayat" }).click();
+    await page.getByRole("button", { name: "Save to History" }).click();
     await expect(
-      page.getByRole("button", { name: "Tersimpan di Riwayat" }),
+      page.getByRole("button", { name: "Saved to History" }),
     ).toBeVisible();
     expect(historyPostCount).toBe(1);
 
     await page.goto(`/history/${HISTORY_ID}`);
     await expect(
-      page.getByText("Data Pasar Backend (Otoritatif)"),
+      page.getByText("Authoritative Market Data"),
     ).toBeVisible();
     await expect(
-      page.getByText("Dari gambar · non-authoritative"),
+      page.getByText("From Image · Non-Authoritative"),
     ).toBeVisible();
   });
 
@@ -231,7 +231,7 @@ test.describe("A5 History / Journal", () => {
       await route.fulfill({
         json: {
           revision: 1,
-          note_text: "Catatan pengujian E2E",
+          note_text: "E2E test note",
           created_at: "2026-09-20T07:06:00Z",
         },
       });
@@ -240,10 +240,10 @@ test.describe("A5 History / Journal", () => {
     await page.goto(`/history/${HISTORY_ID}`);
     await expect(page.getByText("Market Overview")).toBeVisible();
 
-    await page.getByLabel(/Catatan \(opsional/).fill("Catatan pengujian E2E");
-    await page.getByRole("button", { name: "Simpan Catatan" }).click();
+    await page.getByLabel(/Note \(optional/).fill("E2E test note");
+    await page.getByRole("button", { name: "Save Note" }).click();
 
-    await expect(page.getByText(/Revisi 1/)).toBeVisible();
+    await expect(page.getByText(/Revision 1/)).toBeVisible();
   });
 
   test("Scenario 6: historical detail network safety -- opening /history/[id] never calls live Analysis/Explanation/Chart Review endpoints", async ({
@@ -278,7 +278,7 @@ test.describe("A5 History / Journal", () => {
 
     await page.goto(`/history/${HISTORY_ID}`);
     await expect(page.getByText("Market Overview")).toBeVisible();
-    await expect(page.getByText("Snapshot Historis")).toBeVisible();
+    await expect(page.getByText("Historical Snapshot")).toBeVisible();
 
     expect(forbiddenCalls).toEqual([]);
   });

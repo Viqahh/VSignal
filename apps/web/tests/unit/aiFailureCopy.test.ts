@@ -4,11 +4,11 @@ import { chartStatusCopy, EXPLANATION_REASON_COPY } from "../../lib/product/copy
 
 describe("sanitized Gemini failure copy", () => {
   it("distinguishes rate limit, transient/timeout, auth, and generic explanation states", () => {
-    expect(EXPLANATION_REASON_COPY.RATE_LIMITED.title).toContain("batas penggunaan");
-    expect(EXPLANATION_REASON_COPY.TRANSIENT.title).toContain("sementara tidak tersedia");
-    expect(EXPLANATION_REASON_COPY.TIMEOUT.title).toContain("terlalu lama");
-    expect(EXPLANATION_REASON_COPY.AUTH_CONFIG.title).toContain("konfigurasi provider");
-    expect(EXPLANATION_REASON_COPY.PROVIDER_ERROR.title).toContain("mengalami gangguan");
+    expect(EXPLANATION_REASON_COPY.RATE_LIMITED.title).toContain("usage limit");
+    expect(EXPLANATION_REASON_COPY.TRANSIENT.title).toContain("temporarily unavailable");
+    expect(EXPLANATION_REASON_COPY.TIMEOUT.title).toContain("too long");
+    expect(EXPLANATION_REASON_COPY.AUTH_CONFIG.title).toContain("provider configuration");
+    expect(EXPLANATION_REASON_COPY.PROVIDER_ERROR.title).toContain("currently unavailable");
   });
 
   it("uses only sanitized Chart Review failure codes", () => {
@@ -18,19 +18,19 @@ describe("sanitized Gemini failure copy", () => {
       failure_detail: "chart vision provider error" as const,
     };
     expect(chartStatusCopy({ ...base, failure_code: "RATE_LIMITED" })).toContain(
-      "batas penggunaan",
+      "usage limit",
     );
     expect(chartStatusCopy({ ...base, failure_code: "TIMEOUT" })).toContain(
-      "sementara tidak tersedia",
+      "temporarily unavailable",
     );
     expect(chartStatusCopy({ ...base, failure_code: "TRANSIENT" })).toContain(
-      "sementara tidak tersedia",
+      "temporarily unavailable",
     );
     expect(chartStatusCopy({ ...base, failure_code: "AUTH_CONFIG" })).toContain(
-      "konfigurasi provider",
+      "provider configuration",
     );
     expect(chartStatusCopy({ ...base, failure_code: "PROVIDER_ERROR" })).toContain(
-      "mengalami gangguan",
+      "currently unavailable",
     );
   });
 });

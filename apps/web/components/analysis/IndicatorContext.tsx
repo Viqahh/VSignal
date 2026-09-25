@@ -69,7 +69,7 @@ export function IndicatorContext({ features }: { features: FeatureRow }) {
         aria-controls="indicator-detail-panel"
         onClick={() => setExpanded((value) => !value)}
       >
-        Detail indikator
+        Indicator Details
       </button>
 
       {expanded && (
@@ -77,7 +77,7 @@ export function IndicatorContext({ features }: { features: FeatureRow }) {
           {SECONDARY_FIELDS.map(({ key, label }) => {
             const value = features[key];
             const display =
-              typeof value === "boolean" ? (value ? "Ya" : "Tidak") : numOrDash(value as number | null);
+              typeof value === "boolean" ? (value ? "Yes" : "No") : numOrDash(value as number | null);
             return (
               <div className="vs-stat" key={key}>
                 <span className="vs-stat__label">{label}</span>

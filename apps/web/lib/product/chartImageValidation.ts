@@ -50,20 +50,20 @@ export type ChartFileValidationResult =
  * the user immediate feedback and avoid an obviously-doomed upload. */
 export function validateChartFile(file: { type: string; size: number }): ChartFileValidationResult {
   if (file.size === 0) {
-    return { ok: false, code: "EMPTY_IMAGE", message: "File gambar kosong." };
+    return { ok: false, code: "EMPTY_IMAGE", message: "The image file is empty." };
   }
   if (file.size > MAX_CHART_IMAGE_BYTES) {
     return {
       ok: false,
       code: "IMAGE_TOO_LARGE",
-      message: "Ukuran gambar melebihi batas maksimum 8 MB.",
+      message: "The image exceeds the 8 MB limit.",
     };
   }
   if (!isAllowedChartImageMimeType(file.type)) {
     return {
       ok: false,
       code: "UNSUPPORTED_IMAGE_MEDIA_TYPE",
-      message: `Format gambar tidak didukung. Gunakan ${ALLOWED_CHART_IMAGE_MIME_TYPES.join(", ")}.`,
+      message: `Unsupported image format. Use ${ALLOWED_CHART_IMAGE_MIME_TYPES.join(", ")}.`,
     };
   }
   return { ok: true, mimeType: file.type };

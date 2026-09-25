@@ -13,7 +13,7 @@ function isAbortError(error: unknown): boolean {
 /**
  * A6 scanner workflow state. Deliberately manual-only: there is no scan
  * on initial mount and no polling/auto-refresh timer -- the user must
- * press "Jalankan Scanner" explicitly (§38/§39).
+ * press "Run Scanner" explicitly (§38/§39).
  *
  * Race-safe exactly like `useAnalysisWorkflow`: every scan request
  * carries a monotonically increasing request ID and its own

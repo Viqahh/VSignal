@@ -1,18 +1,28 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import HistoryPage from "../../app/history/page";
 import * as apiClient from "../../lib/api/client";
 import type { HistoryEntrySummary } from "../../lib/contracts/history";
+import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>(
     "../../lib/api/client",
   );
-  return { ...actual, listHistory: vi.fn() };
+  return {
+    ...actual,
+    fetchCrossAssetCatalog: vi.fn(),
+    listHistory: vi.fn(),
+  };
 });
 
 const listHistoryMock = vi.mocked(apiClient.listHistory);
+const catalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
+
+beforeEach(() => {
+  catalogMock.mockResolvedValue(CROSS_ASSET_CATALOG_FIXTURE);
+});
 
 afterEach(() => {
   cleanup();
@@ -42,16 +52,104 @@ function summary(
 }
 
 describe("History list page", () => {
+  it("offers crypto and only server-catalog cross-asset symbols", async () => {
+    listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+    render(<HistoryPage />);
+
+    const symbol = screen.getByLabelText("Symbol") as HTMLSelectElement;
+    await waitFor(() => expect(symbol.options).toHaveLength(17));
+    expect([...symbol.options].map((option) => option.value)).toEqual([
+      "",
+      "BTCUSDT",
+      "ETHUSDT",
+      "BNBUSDT",
+      "SOLUSDT",
+      ...CROSS_ASSET_CATALOG_FIXTURE.instruments.map((entry) => entry.instrument),
+    ]);
+  });
+
+  it.each(["XAUUSD", "EURUSD"])(
+    "selects catalog symbol %s and forwards it to History",
+    async (selectedSymbol) => {
+      listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+      render(<HistoryPage />);
+      await waitFor(() =>
+        expect(
+          screen.getByRole("option", { name: selectedSymbol }),
+        ).toBeInTheDocument(),
+      );
+
+      listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+      await userEvent.selectOptions(screen.getByLabelText("Symbol"), selectedSymbol);
+
+      await waitFor(() =>
+        expect(listHistoryMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ symbol: selectedSymbol }),
+        ),
+      );
+    },
+  );
+
+  it("offers and forwards the complete History timeframe union with distinct daily reference", async () => {
+    listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+    render(<HistoryPage />);
+
+    const timeframe = screen.getByLabelText("Timeframe") as HTMLSelectElement;
+    expect([...timeframe.options].map((option) => option.value)).toEqual([
+      "",
+      "M1",
+      "M5",
+      "M15",
+      "M30",
+      "H1",
+      "H4",
+      "D1",
+      "DAILY_REFERENCE",
+    ]);
+    expect(screen.getByRole("option", { name: "D1" })).toHaveValue("D1");
+    expect(screen.getByRole("option", { name: "Daily Reference" })).toHaveValue(
+      "DAILY_REFERENCE",
+    );
+
+    listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+    await userEvent.selectOptions(timeframe, "DAILY_REFERENCE");
+    await waitFor(() =>
+      expect(listHistoryMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ timeframe: "DAILY_REFERENCE" }),
+      ),
+    );
+  });
+
+  it("keeps History available with crypto filters when the catalog fails", async () => {
+    catalogMock.mockRejectedValueOnce(new Error("catalog unavailable"));
+    listHistoryMock.mockResolvedValueOnce({
+      items: [summary()],
+      next_cursor: null,
+    });
+    render(<HistoryPage />);
+
+    expect(await screen.findByText(/BTCUSDT · H1 · BUY/)).toBeInTheDocument();
+    const symbol = screen.getByLabelText("Symbol") as HTMLSelectElement;
+    await waitFor(() => expect(symbol.options).toHaveLength(5));
+    expect([...symbol.options].map((option) => option.value)).toEqual([
+      "",
+      "BTCUSDT",
+      "ETHUSDT",
+      "BNBUSDT",
+      "SOLUSDT",
+    ]);
+  });
+
   it("shows the empty state with no fake sample data", async () => {
     listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
     render(<HistoryPage />);
     await waitFor(() =>
       expect(
-        screen.getByText(/Belum ada analisis yang disimpan/),
+        screen.getByText(/No saved analysis yet/),
       ).toBeInTheDocument(),
     );
     // The empty state says what to do next, and invents no sample rows.
-    expect(screen.getByText(/Jalankan analisis/i)).toBeInTheDocument();
+    expect(screen.getByText(/Run an analysis/i)).toBeInTheDocument();
     expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
   });
 
@@ -62,7 +160,7 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+      expect(screen.getByText("Analysis")).toBeInTheDocument(),
     );
     expect(screen.getByText(/BTCUSDT · H1 · BUY/)).toBeInTheDocument();
   });
@@ -71,10 +169,10 @@ describe("History list page", () => {
     listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
     render(<HistoryPage />);
     expect(
-      screen.getByText(/Tersimpan untuk browser ini/i),
+      screen.getByText(/Saved for this browser/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/belum terhubung ke akun/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Riwayat akun/)).not.toBeInTheDocument();
+    expect(screen.getByText(/not linked to an account/i)).toBeInTheDocument();
+    expect(screen.queryByText(/History akun/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Akun saya/)).not.toBeInTheDocument();
   });
 
@@ -88,7 +186,7 @@ describe("History list page", () => {
     render(<HistoryPage />);
     await waitFor(() =>
       expect(
-        screen.getByText("Riwayat sedang tidak tersedia."),
+        screen.getByText("History is currently unavailable."),
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText("raw detail")).not.toBeInTheDocument();
@@ -101,7 +199,7 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+      expect(screen.getByText("Analysis")).toBeInTheDocument(),
     );
 
     listHistoryMock.mockResolvedValueOnce({
@@ -126,7 +224,7 @@ describe("History list page", () => {
     expect(lastCall.cursor).toBeUndefined();
   });
 
-  it("Muat lebih banyak fetches the next page using the returned cursor", async () => {
+  it("Load More fetches the next page using the returned cursor", async () => {
     listHistoryMock.mockResolvedValueOnce({
       items: [summary()],
       next_cursor: "opaque-cursor",
@@ -134,7 +232,7 @@ describe("History list page", () => {
     render(<HistoryPage />);
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Muat lebih banyak" }),
+        screen.getByRole("button", { name: "Load More" }),
       ).toBeInTheDocument(),
     );
 
@@ -143,7 +241,7 @@ describe("History list page", () => {
       next_cursor: null,
     });
     await userEvent.click(
-      screen.getByRole("button", { name: "Muat lebih banyak" }),
+      screen.getByRole("button", { name: "Load More" }),
     );
 
     await waitFor(() =>
@@ -152,7 +250,7 @@ describe("History list page", () => {
       ),
     );
     expect(
-      screen.queryByRole("button", { name: "Muat lebih banyak" }),
+      screen.queryByRole("button", { name: "Load More" }),
     ).not.toBeInTheDocument();
   });
 
@@ -225,7 +323,7 @@ describe("History list page", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText("Riwayat sedang tidak tersedia."),
+        screen.getByText("History is currently unavailable."),
       ).toBeInTheDocument(),
     );
     expect(
@@ -241,7 +339,7 @@ describe("History list page", () => {
     render(<HistoryPage />);
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Muat lebih banyak" }),
+        screen.getByRole("button", { name: "Load More" }),
       ).toBeInTheDocument(),
     );
 
@@ -257,7 +355,7 @@ describe("History list page", () => {
     });
     listHistoryMock.mockReturnValueOnce(loadMorePromise);
     await userEvent.click(
-      screen.getByRole("button", { name: "Muat lebih banyak" }),
+      screen.getByRole("button", { name: "Load More" }),
     );
 
     // Change filter while the load-more is still pending.
@@ -275,7 +373,7 @@ describe("History list page", () => {
     await userEvent.selectOptions(screen.getByLabelText("Symbol"), "ETHUSDT");
 
     // The stale load-more finally resolves late -- it must not append
-    // its rows or leave "Muat lebih banyak" permanently disabled/stuck.
+    // its rows or leave "Load More" permanently disabled/stuck.
     resolveLoadMore({
       items: [summary({ id: "stale-load-more", symbol: "BTCUSDT" })],
       next_cursor: null,
@@ -292,10 +390,10 @@ describe("History list page", () => {
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText("stale-load-more")).not.toBeInTheDocument();
-    // A fresh "Muat lebih banyak" for the new filter's own cursor must
+    // A fresh "Load More" for the new filter's own cursor must
     // be clickable, not stuck disabled from the stale load-more.
     const loadMoreButton = screen.getByRole("button", {
-      name: "Muat lebih banyak",
+      name: "Load More",
     });
     expect(loadMoreButton).not.toBeDisabled();
   });
@@ -307,7 +405,7 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+      expect(screen.getByText("Analysis")).toBeInTheDocument(),
     );
 
     listHistoryMock.mockResolvedValueOnce({
@@ -330,10 +428,10 @@ describe("History list page", () => {
     });
     render(<HistoryPage />);
     await waitFor(() =>
-      expect(screen.getByText("Analisis")).toBeInTheDocument(),
+      expect(screen.getByText("Analysis")).toBeInTheDocument(),
     );
     expect(
-      screen.queryByRole("button", { name: /hapus/i }),
+      screen.queryByRole("button", { name: /delete/i }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /delete/i }),

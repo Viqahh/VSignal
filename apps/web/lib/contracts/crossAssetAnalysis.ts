@@ -6,6 +6,7 @@ import {
   crossAssetInstrumentSchema,
 } from "./crossAssets";
 import { strategyFamilySchema, tradingStyleSchema } from "./analysisV3";
+import { providerExplanationOutputSchema } from "./explanation";
 
 const directionSchema = z.enum(["BUY", "SELL", "NO_TRADE"]);
 const nullableDecimal = decimalString.nullable();
@@ -15,6 +16,7 @@ export const crossAssetExplanationSchema = z
     status: z.enum(["GENERATED", "DETERMINISTIC_FALLBACK"]),
     summary: z.string().min(1),
     points: z.array(z.string().min(1)),
+    sections: providerExplanationOutputSchema.optional(),
   })
   .strict();
 

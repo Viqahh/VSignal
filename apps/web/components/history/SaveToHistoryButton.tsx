@@ -4,7 +4,7 @@ import { Button } from "../ui/Button";
 import type { SaveState } from "../analysis/useAnalysisWorkflow";
 
 /**
- * A5 (D99 §53/§54): manual "Simpan ke Riwayat" action. Never auto-saves.
+ * A5 (D99 §53/§54): manual "Save to History" action. Never auto-saves.
  * When no capture token is available (engine signing configuration
  * unavailable), the button is disabled with copy that never implies the
  * Analysis/Chart Review result itself failed.
@@ -22,9 +22,9 @@ export function SaveToHistoryButton({
     return (
       <div className="vs-history-save" aria-live="polite">
         <Button type="button" variant="secondary" disabled>
-          Simpan ke Riwayat
+          Save to History
         </Button>
-        <p className="vs-history-save__hint">Penyimpanan riwayat sedang tidak tersedia.</p>
+        <p className="vs-history-save__hint">History saving is currently unavailable.</p>
       </div>
     );
   }
@@ -38,16 +38,16 @@ export function SaveToHistoryButton({
         disabled={saveState === "saving" || saveState === "success"}
       >
         {saveState === "saving"
-          ? "Menyimpan..."
+          ? "Saving..."
           : saveState === "success"
-            ? "Tersimpan di Riwayat"
-            : "Simpan ke Riwayat"}
+            ? "Saved to History"
+            : "Save to History"}
       </Button>
       {saveState === "error" && (
         <div className="vs-history-save__hint vs-history-save__hint--error">
-          <span>Riwayat belum dapat disimpan.</span>{" "}
+          <span>History could not be saved.</span>{" "}
           <button type="button" className="vs-link-button" onClick={onSave}>
-            Coba Lagi
+            Try Again
           </button>
         </div>
       )}

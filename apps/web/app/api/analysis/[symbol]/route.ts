@@ -70,7 +70,7 @@ export async function GET(
     }
 
     // A5 (D99): forward the one validated capture-token header, if the
-    // engine emitted one, so the browser can offer "Simpan ke Riwayat"
+    // engine emitted one, so the browser can offer "Save to History"
     // for this exact snapshot. Never fabricated when absent.
     return noStoreJson(
       parsed.data,

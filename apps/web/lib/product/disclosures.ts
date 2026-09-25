@@ -5,21 +5,16 @@
  */
 
 export const TECHNICAL_ANALYSIS_DISCLOSURE =
-  "Analisis teknikal ini dihitung secara deterministik dari data pasar " +
-  "dan indikator. Ini bukan jaminan hasil atau probabilitas keuntungan.";
+  "This technical analysis is calculated deterministically from market data and indicators. It is not a guarantee of results or profit probability.";
 
 export const AI_EXPLANATION_DISCLOSURE =
-  "Penjelasan AI merangkum data dan hasil analisis yang tersedia. " +
-  "AI tidak mengubah nilai pasar, level risiko, atau menghasilkan " +
-  "jaminan prediksi.";
+  "AI Explanation summarizes available data and analysis results. AI cannot change market values or risk levels, and does not provide guaranteed predictions.";
 
 export const RISK_SCENARIO_DISCLOSURE =
-  "Skenario risiko ini dihasilkan secara otomatis dari mesin aturan " +
-  "risk-v0.1 dan bukan target keuntungan yang tervalidasi.";
+  "This risk scenario is generated automatically by the risk-v0.1 rule engine and is not a validated profit target.";
 
 export const CHART_REVIEW_DISCLOSURE =
-  "Pembacaan chart dari gambar dapat memiliki keterbatasan. " +
-  "Data pasar backend tetap menjadi sumber angka utama.";
+  "Image-based chart interpretation may be limited. Authoritative backend market data remains the primary numeric source.";
 
 /**
  * A9C (D128): the mandatory Signal AI demo disclosure. Always visible on
@@ -29,17 +24,14 @@ export const CHART_REVIEW_DISCLOSURE =
  * supervisor demo can never be read as a validated performance claim.
  */
 export const SIGNAL_AI_DISCLOSURE =
-  "VSignal adalah decision-support system. Signal dan Signal Strength " +
-  "bukan jaminan profit atau probabilitas kemenangan. Evaluasi historis " +
-  "akurasi/win rate dipisahkan dari analisis live.";
+  "VSignal is a decision-support system. Signals and Signal Strength are not profit guarantees or win probabilities. Historical accuracy and win-rate evaluation remain separate from live analysis.";
 
 /**
  * A9C (D128): shown wherever Signal Strength itself is rendered, so the
  * number is never read as a probability even out of context.
  */
 export const SIGNAL_STRENGTH_DISCLOSURE =
-  "Signal Strength bukan probabilitas kemenangan.";
+  "Signal Strength is not a win probability.";
 
 export const SCANNER_DISCLOSURE =
-  "Daftar ini menampilkan kondisi pasar yang memenuhi kriteria teknikal " +
-  "tertentu, bukan sinyal yang tervalidasi atau rekomendasi keuntungan.";
+  "This list shows markets that meet specific technical criteria. It is not a validated signal or profit recommendation.";

@@ -14,6 +14,9 @@ import {
   buildCrossAssetAnalysisFixture,
   buildSilverReferenceAnalysisFixture,
 } from "../fixtures/crossAssetAnalysis";
+import { crossAssetAnalysisSchema } from "../../lib/contracts/crossAssetAnalysis";
+
+const cryptoAnalysisMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
@@ -21,14 +24,28 @@ vi.mock("../../lib/api/client", async () => {
     ...actual,
     fetchCrossAssetCatalog: vi.fn(),
     fetchCrossAssetAnalysis: vi.fn(),
-    fetchAnalysisV3: vi.fn(),
+    fetchExplanationV3: vi.fn(async (...args: unknown[]) => ({
+      data: {
+        analysis: await cryptoAnalysisMock(...args),
+        ai_explanation: {
+          status: "UNAVAILABLE",
+          reason_code: "PROVIDER_UNAVAILABLE",
+          provenance: null,
+          sections: null,
+          provider: null,
+          model: null,
+          latency_ms: null,
+          token_usage: null,
+        },
+      },
+      captureToken: null,
+    })),
     saveHistoryEntry: vi.fn(),
   };
 });
 
 const catalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
 const crossAnalysisMock = vi.mocked(apiClient.fetchCrossAssetAnalysis);
-const cryptoAnalysisMock = vi.mocked(apiClient.fetchAnalysisV3);
 const saveHistoryEntryMock = vi.mocked(apiClient.saveHistoryEntry);
 
 const catalog = {
@@ -141,7 +158,7 @@ describe("D163B cross-asset Signal AI flow", () => {
       (option) => option.value,
     )).toEqual(["DAY_TRADE", "SWING"]);
     await userEvent.selectOptions(screen.getByLabelText("Trading Style"), "SWING");
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
 
     await waitFor(() => expect(crossAnalysisMock).toHaveBeenCalledTimes(1));
     expect(crossAnalysisMock.mock.calls[0][0]).toMatchObject({
@@ -163,13 +180,13 @@ describe("D163B cross-asset Signal AI flow", () => {
     expect(timeframeDisabled()).toBe(true);
     expect(screen.queryByRole("option", { name: "News" })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
     await waitFor(() => expect(crossAnalysisMock).toHaveBeenCalledTimes(1));
     expect(cryptoAnalysisMock).not.toHaveBeenCalled();
     expect(await screen.findByTestId("cross-asset-analysis-result")).toBeInTheDocument();
     expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("BUY");
     expect(screen.getByTestId("cross-strength-disclosure")).toHaveTextContent(
-      "bukan probabilitas",
+      "not a probability",
     );
     expect(screen.getByText("Market Overview")).toBeInTheDocument();
     expect(screen.getByText("Technical Signal")).toBeInTheDocument();
@@ -179,7 +196,7 @@ describe("D163B cross-asset Signal AI flow", () => {
     expect(screen.getByText("AI Explanation")).toBeInTheDocument();
     expect(screen.getByText("Analysis Details")).toBeInTheDocument();
     expect(screen.queryByText("Market lintas aset")).not.toBeInTheDocument();
-    expect(screen.getByText(/Belum tersedia untuk market ini/)).toBeInTheDocument();
+    expect(screen.getByText(/News context is not available for this market/)).toBeInTheDocument();
   });
 
   it("formats indicator precision and explains deterministic fallback without raw status", async () => {
@@ -197,12 +214,79 @@ describe("D163B cross-asset Signal AI flow", () => {
     });
     render(<SignalAiPage />);
     await selectMarket("CROSS_ASSET:EURUSD");
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
 
-    expect(await screen.findByText(/0\.0004 · Bullish · skor 2/)).toBeInTheDocument();
+    expect(await screen.findByText(/0\.0004 · Bullish · score 2/)).toBeInTheDocument();
     expect(screen.queryByText(/0\.000411967213300461546/)).not.toBeInTheDocument();
-    expect(screen.getByText(/Penjelasan AI tidak tersedia.*ringkasan deterministik/i)).toBeInTheDocument();
+    expect(screen.getByText(/AI-generated explanation was not accepted.*summary comes directly/i)).toBeInTheDocument();
     expect(screen.queryByText("DETERMINISTIC_FALLBACK")).not.toBeInTheDocument();
+    expect(screen.getByText("Market Context")).toBeInTheDocument();
+    expect(screen.getByText("Why This Signal Appeared")).toBeInTheDocument();
+    expect(screen.getByText("Supporting Evidence")).toBeInTheDocument();
+    expect(screen.getByText("Trade Plan / Risk")).toBeInTheDocument();
+    expect(screen.getByText("Limitations")).toBeInTheDocument();
+  });
+
+  it("renders generated cross-asset explanations with the shared structured hierarchy", async () => {
+    crossAnalysisMock.mockResolvedValueOnce({
+      data: buildCrossAssetAnalysisFixture({
+        explanation: {
+          status: "GENERATED",
+          summary: "The deterministic direction is BUY.",
+          points: ["Legacy compatibility point."],
+          sections: {
+            market_context: "EURUSD is trending up on verified M15 data.",
+            why_technical_bias_exists: "The deterministic direction is BUY.",
+            supporting_evidence: [
+              { statement: "The indicator bias is bullish.", fact_refs: ["indicator_0_bias"] },
+            ],
+            contradicting_evidence: [
+              { statement: "No supplied contradiction changes the direction.", fact_refs: ["direction"] },
+            ],
+            risk_invalidation: "Use only the authoritative stop loss.",
+            what_would_change_interpretation: "A different deterministic direction would change it.",
+            limitations: ["This explains only supplied technical facts."],
+          },
+        },
+      }),
+      captureToken: null,
+    });
+    render(<SignalAiPage />);
+    await selectMarket("CROSS_ASSET:EURUSD");
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+
+    const result = await screen.findByTestId("cross-asset-analysis-result");
+    const labels = [
+      "Market Context",
+      "Why This Signal Appeared",
+      "Supporting Evidence",
+      "Contradicting Evidence",
+      "Trade Plan / Risk",
+      "What Would Change This Interpretation",
+      "Limitations",
+    ];
+    for (const label of labels) expect(screen.getByText(label)).toBeInTheDocument();
+    const positions = labels.map((label) => result.textContent?.indexOf(label) ?? -1);
+    expect(positions).toEqual([...positions].sort((left, right) => left - right));
+    expect(screen.getByText("EURUSD is trending up on verified M15 data.")).toBeInTheDocument();
+    expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("BUY");
+    expect(screen.getByTestId("cross-signal-strength")).toHaveTextContent("83 / 100");
+    expect(screen.getByTestId("cross-risk-levels")).toHaveTextContent("1.125");
+    expect(screen.getByText(/AI · Non-authoritative/i)).toBeInTheDocument();
+  });
+
+  it("parses and renders legacy cross-asset artifacts without structured sections", async () => {
+    const legacy = buildCrossAssetAnalysisFixture();
+    const parsed = crossAssetAnalysisSchema.parse(legacy);
+    expect(parsed.explanation.sections).toBeUndefined();
+    crossAnalysisMock.mockResolvedValueOnce({ data: parsed, captureToken: null });
+    render(<SignalAiPage />);
+    await selectMarket("CROSS_ASSET:EURUSD");
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+
+    expect(await screen.findByText("Why This Signal Appeared")).toBeInTheDocument();
+    expect(screen.getByText("Supporting Evidence")).toBeInTheDocument();
+    expect(screen.getByText(/Price relative to the 20-period moving average/)).toBeInTheDocument();
   });
 
   it("keeps daily-reference output free of candle-only semantics", async () => {
@@ -214,10 +298,10 @@ describe("D163B cross-asset Signal AI flow", () => {
     await selectMarket("CROSS_ASSET:XAGUSD");
     expect(timeframeDisabled()).toBe(true);
     expect(screen.getByTestId("fixed-timeframe-note")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
 
     const result = await screen.findByTestId("cross-asset-analysis-result");
-    expect(result).toHaveTextContent("Referensi harian");
+    expect(result).toHaveTextContent("Daily reference");
     expect(result.textContent).not.toMatch(/OHLC|ATR|wick|candle|candlestick|breakout/i);
   });
 
@@ -225,9 +309,9 @@ describe("D163B cross-asset Signal AI flow", () => {
     render(<SignalAiPage />);
     await selectMarket("CROSS_ASSET:NDX");
     expect(screen.getByTestId("cross-asset-notice")).toHaveTextContent(
-      "Belum ada kapabilitas terverifikasi",
+      "No verified capability",
     );
-    expect(screen.getByRole("button", { name: /Analisis Signal/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Run Signal Analysis/i })).toBeDisabled();
     expect(crossAnalysisMock).not.toHaveBeenCalled();
   });
 
@@ -239,12 +323,12 @@ describe("D163B cross-asset Signal AI flow", () => {
     render(<SignalAiPage />);
     await selectMarket("CROSS_ASSET:XAGUSD");
 
-    expect(selectedTimeframe()).toBe("Referensi harian");
+    expect(selectedTimeframe()).toBe("Daily reference");
     expect(screen.getByLabelText("Trading Style")).toHaveValue("SWING");
     expect(screen.queryByRole("option", { name: "Breakout" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "News" })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
     await waitFor(() => expect(crossAnalysisMock).toHaveBeenCalledTimes(1));
     expect(crossAnalysisMock.mock.calls[0][0]).toMatchObject({
       instrument: "XAGUSD",
@@ -263,9 +347,9 @@ describe("D163B cross-asset Signal AI flow", () => {
     saveHistoryEntryMock.mockResolvedValueOnce({} as never);
     render(<SignalAiPage />);
     await selectMarket("CROSS_ASSET:XAGUSD");
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
     await userEvent.click(
-      await screen.findByRole("button", { name: "Simpan ke Riwayat" }),
+      await screen.findByRole("button", { name: "Save to History" }),
     );
 
     await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
@@ -286,9 +370,9 @@ describe("D163B cross-asset Signal AI flow", () => {
       .mockResolvedValueOnce({} as never);
     render(<SignalAiPage />);
     await selectMarket("CROSS_ASSET:XAGUSD");
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Coba Lagi" }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Try Again" }));
 
     await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
     expect(saveHistoryEntryMock.mock.calls[1][0]).toEqual(
@@ -306,11 +390,11 @@ describe("D163B cross-asset Signal AI flow", () => {
     render(<SignalAiPage />);
     await selectMarket("CROSS_ASSET:XAGUSD");
 
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
     await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
     await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
 
     expect(saveHistoryEntryMock.mock.calls[1][0].idempotencyKey).not.toBe(
@@ -339,17 +423,17 @@ describe("D163B cross-asset Signal AI flow", () => {
       .mockResolvedValueOnce({} as never);
     render(<SignalAiPage />);
     await selectMarket("CROSS_ASSET:XAGUSD");
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
     await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
 
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
-    await screen.findByRole("button", { name: "Simpan ke Riwayat" });
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+    await screen.findByRole("button", { name: "Save to History" });
     await act(async () => {
       resolveOldSave({} as never);
       await oldSave;
     });
-    await userEvent.click(screen.getByRole("button", { name: "Simpan ke Riwayat" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save to History" }));
     await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
     expect(saveHistoryEntryMock.mock.calls[1][0].captureToken).toBe("signal-new-capture");
   });
@@ -361,8 +445,8 @@ describe("D163B cross-asset Signal AI flow", () => {
     );
     render(<SignalAiPage />);
     await selectMarket("CROSS_ASSET:EURUSD");
-    await userEvent.click(screen.getByRole("button", { name: /Analisis Signal/i }));
-    expect(await screen.findByText(/sudah terlalu lama/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+    expect(await screen.findByText(/too old/)).toBeInTheDocument();
     expect(screen.queryByText(/raw upstream detail/)).not.toBeInTheDocument();
   });
 });

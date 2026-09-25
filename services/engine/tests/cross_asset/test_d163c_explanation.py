@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -9,8 +10,11 @@ import pytest
 from app.api.cross_asset_analysis_service import CrossAssetAnalysisService
 from app.cross_asset.explanation import CrossAssetExplanationService
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
+from app.cross_asset.runtime import CrossAssetAnalysis
 from app.explanations.models import ProviderResponse
 from app.explanations.provider import ProviderError
+from app.history.models import HistoryArtifactType, validate_artifact
+from app.history.signing import canonicalize_artifact
 
 NOW = datetime(2026, 9, 23, 12, tzinfo=UTC)
 
@@ -73,8 +77,10 @@ class Provider:
         self.output = output or _output()
         self.error = error
         self.closed = 0
+        self.calls = 0
 
     async def generate(self, _request):
+        self.calls += 1
         if self.error:
             raise self.error
         return ProviderResponse(provider="GEMINI", model="test", output=self.output)
@@ -89,8 +95,39 @@ def test_validated_explanation_changes_only_explanation() -> None:
     result = asyncio.run(CrossAssetExplanationService(lambda: provider).explain(baseline))
     assert result.explanation.status == "GENERATED"
     assert result.explanation.summary == "The deterministic direction is BUY."
+    assert result.explanation.sections is not None
+    assert result.explanation.sections.model_dump(mode="json") == _output()
     assert result.model_copy(update={"explanation": baseline.explanation}) == baseline
+    assert provider.calls == 1
     assert provider.closed == 1
+
+
+def test_legacy_explanation_without_sections_round_trips_without_shape_change() -> None:
+    old_payload = _analysis().model_dump(mode="json")
+    assert "sections" not in old_payload["explanation"]
+
+    restored = validate_artifact(HistoryArtifactType.CROSS_ASSET_ANALYSIS, old_payload)
+
+    assert isinstance(restored, CrossAssetAnalysis)
+    assert restored.explanation.sections is None
+    assert restored.model_dump(mode="json") == old_payload
+    assert canonicalize_artifact(restored) == json.dumps(
+        old_payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def test_no_provider_keeps_deterministic_fallback_provider_free() -> None:
+    baseline = _analysis()
+
+    result = asyncio.run(CrossAssetExplanationService(lambda: None).explain(baseline))
+
+    assert result == baseline
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
 
 
 @pytest.mark.parametrize(

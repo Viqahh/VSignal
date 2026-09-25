@@ -1,5 +1,5 @@
 /**
- * Supervisor-facing cross-asset copy (D156, hardened D157), Indonesian.
+ * Supervisor-facing cross-asset copy (D156, hardened D157), English.
  *
  * Three rules this copy exists to enforce:
  *
@@ -10,39 +10,33 @@
  *    Signal Coverage or historical evidence, so none is implied.
  * 3. No connectivity claim (D157). `PROVIDER_CONFIGURED` says a provider
  *    is configured, not that data has ever been received -- the catalog
- *    makes no provider request, so the copy must not say "terhubung".
+ *    makes no provider request, so the copy must not claim a live connection.
  */
 
 /** Shown when Analyze is pressed on a cross-asset instrument. */
 export const CROSS_ASSET_CALIBRATION_NOTICE =
-  "Data analisis terverifikasi belum tersedia untuk instrumen ini.";
+  "Verified analysis data is unavailable for this instrument.";
 
 export const CROSS_ASSET_DATA_STATUS_LABEL = {
-  PROVIDER_CONFIGURED: "Penyedia data sudah dikonfigurasi",
+  PROVIDER_CONFIGURED: "Data provider configured",
 } as const;
 
 export function crossAssetProviderStatusLabel(
   provider: string | null,
   dataStatus: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
 ): string {
-  if (provider === null) return "Provider produksi belum ditetapkan";
+  if (provider === null) return "Production provider not assigned";
   if (dataStatus === "PROVIDER_NOT_AVAILABLE") {
-    return "Provider sudah dipetakan, runtime belum aktif";
+    return "Provider mapped; runtime not active";
   }
   return CROSS_ASSET_DATA_STATUS_LABEL.PROVIDER_CONFIGURED;
 }
 
 export const CROSS_ASSET_DATA_STATUS_DETAIL = {
   PROVIDER_CONFIGURED:
-    "Instrumen ini bagian dari universe pasar VSignal dan penyedia datanya " +
-    "sudah dikonfigurasi. Ketersediaan data live belum diverifikasi, dan " +
-    "sinyal beli/jual belum diterbitkan karena kalibrasi strategi dan risiko " +
-    "lintas aset belum divalidasi.",
+    "This instrument is part of the VSignal market universe and its data provider is configured.",
   PROVIDER_NOT_AVAILABLE:
-    "Instrumen ini bagian dari universe pasar VSignal, namun provider " +
-    "produksinya belum ditetapkan. Kapabilitas data gratis yang sudah " +
-    "terverifikasi ditampilkan terpisah di bawah. Harga tidak ditampilkan " +
-    "dan tidak diperkirakan.",
+    "This instrument is part of the VSignal market universe, but its production provider is not assigned. Verified free-data capability is shown separately; no price is displayed or estimated.",
 } as const;
 
 export function crossAssetProviderStatusDetail(
@@ -51,10 +45,10 @@ export function crossAssetProviderStatusDetail(
   hasVerifiedCapability = false,
 ): string {
   if (hasVerifiedCapability) {
-    return "Analisis tersedia menggunakan kapabilitas data yang telah diverifikasi. Status provider produksi ditampilkan terpisah dari kapabilitas analisis.";
+    return "Analysis is available through verified data capability. Production-provider status is shown separately.";
   }
   if (provider !== null && dataStatus === "PROVIDER_NOT_AVAILABLE") {
-    return "Pemetaan provider sudah ditetapkan, tetapi runtime production belum aktif. Kapabilitas data terverifikasi ditampilkan terpisah.";
+    return "The provider mapping is set, but the production runtime is not active. Verified data capability is shown separately.";
   }
   return CROSS_ASSET_DATA_STATUS_DETAIL[dataStatus];
 }
@@ -73,25 +67,23 @@ export function crossAssetProviderStatusDetail(
  *   actually observed.
  *
  * These can legitimately disagree: WTI has no frozen production provider
- * *and* a verified daily reference series. Saying only "Provider belum
- * tersedia" would contradict the evidence, so the two are worded apart.
+ * *and* a verified daily reference series. Saying only "Provider unavailable"
+ * would contradict the evidence, so the two are worded apart.
  *
- * "Harga referensi" stays distinct from "Data harian (OHLC)": a published
+ * "Reference price" stays distinct from "Daily data (OHLC)": a published
  * daily benchmark is one value per date, not a bar. And an intraday label
  * names the probed timeframe, because one M15 response verifies M15 only.
  */
 export const CROSS_ASSET_CAPABILITY_LABEL = {
   /** Only the probed timeframe is claimed -- "M15" means M15, not intraday. */
   INTRADAY_CANDLES: (timeframe: string | null) =>
-    timeframe ? `Data ${timeframe} terverifikasi` : "Data intraday terverifikasi",
-  D1_CANDLES: () => "Data harian (OHLC) terverifikasi",
-  SPOT_QUOTE: () => "Harga referensi terverifikasi",
-  DAILY_REFERENCE: () => "Harga referensi harian terverifikasi",
-  NONE: () => "Belum ada kapabilitas terverifikasi",
+    timeframe ? `Verified ${timeframe} data` : "Verified intraday data",
+  D1_CANDLES: () => "Verified daily OHLC",
+  SPOT_QUOTE: () => "Verified reference price",
+  DAILY_REFERENCE: () => "Verified daily reference price",
+  NONE: () => "No verified capability",
 } as const;
 
 /** Rendered once, so the supervisor never reads availability as evidence. */
 export const CROSS_ASSET_SCOPE_NOTE =
-  "Universe pasar lintas aset (Forex, Logam, Energi, Indeks Saham) sudah " +
-  "terdaftar secara resmi. Belum ada hasil historis, win rate, atau akurasi " +
-  "untuk aset-aset ini.";
+  "The cross-asset universe includes Forex, Metals, Energy, and Equity Indices. No historical performance, win rate, or accuracy is claimed.";

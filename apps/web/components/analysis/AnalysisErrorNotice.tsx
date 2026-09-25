@@ -8,7 +8,7 @@ export function AnalysisErrorNotice({ code, onRetry }: { code: string | null; on
         {analysisErrorCopy(code ?? undefined)}
       </div>
       <Button type="button" variant="secondary" onClick={onRetry} style={{ marginTop: 12 }}>
-        Coba Lagi
+        Try Again
       </Button>
     </section>
   );

@@ -70,7 +70,7 @@ describe("Analysis page", () => {
     );
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
 
     await waitFor(() =>
@@ -88,11 +88,11 @@ describe("Analysis page", () => {
     );
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
     await waitFor(() =>
       expect(
-        screen.getByText(/Analisis teknikal ini dihitung secara deterministik/),
+        screen.getByText(/This technical analysis is calculated deterministically/),
       ).toBeInTheDocument(),
     );
   });
@@ -103,7 +103,7 @@ describe("Analysis page", () => {
     );
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
     await waitFor(() =>
       expect(screen.getByText("72 / 100")).toBeInTheDocument(),
@@ -117,12 +117,12 @@ describe("Analysis page", () => {
     );
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
 
     await waitFor(() =>
       expect(
-        screen.getByText(/Skenario risiko belum tersedia/),
+        screen.getByText(/A risk scenario is unavailable/),
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText("Reference Entry")).not.toBeInTheDocument();
@@ -135,7 +135,7 @@ describe("Analysis page", () => {
     );
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
 
     // An available evaluation whose final direction is NO_TRADE is a real
@@ -143,16 +143,16 @@ describe("Analysis page", () => {
     await waitFor(() =>
       expect(screen.getByTestId("risk-scenario-available")).toBeInTheDocument(),
     );
-    expect(screen.getByText(/Arah final adalah NO_TRADE/i)).toBeInTheDocument();
+    expect(screen.getByText(/final decision is NO_TRADE/i)).toBeInTheDocument();
     expect(
-      screen.queryByText(/Skenario risiko belum tersedia/),
+      screen.queryByText(/A risk scenario is unavailable/),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("risk-no-reference-entry"),
     ).not.toBeInTheDocument();
   });
 
-  it("maps a known Quality Notes code to Indonesian copy", async () => {
+  it("maps a known Quality Notes code to English copy", async () => {
     fetchAnalysisMock.mockResolvedValueOnce(
       withCapture(
         buildAnalysisFixture({
@@ -165,11 +165,11 @@ describe("Analysis page", () => {
     );
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
     await waitFor(() =>
       expect(
-        screen.getByText(/RSI berada pada level ekstrem/),
+        screen.getByText(/RSI is at an extreme level/),
       ).toBeInTheDocument(),
     );
   });
@@ -180,14 +180,14 @@ describe("Analysis page", () => {
     fetchAnalysisMock.mockResolvedValueOnce(withCapture(fixture));
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
     await waitFor(() => expect(screen.getByText("EMA20")).toBeInTheDocument());
     const emaLabel = screen.getByText("EMA20");
     expect(emaLabel.parentElement?.textContent).toContain("—");
   });
 
-  it("maps a stable error code to safe Indonesian copy and offers Coba Lagi", async () => {
+  it("maps a stable error code to safe Indonesian copy and offers Try Again", async () => {
     const { ApiError } = await vi.importActual<typeof apiClient>(
       "../../lib/api/client",
     );
@@ -196,17 +196,17 @@ describe("Analysis page", () => {
     );
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
     await waitFor(() =>
       expect(
         screen.getByText(
-          "Data belum cukup untuk menghitung analisis saat ini.",
+          "There is not enough data to calculate this analysis.",
         ),
       ).toBeInTheDocument(),
     );
     expect(
-      screen.getByRole("button", { name: "Coba Lagi" }),
+      screen.getByRole("button", { name: "Try Again" }),
     ).toBeInTheDocument();
   });
 
@@ -235,12 +235,12 @@ describe("Analysis page", () => {
 
     render(<Home />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
 
     await selectMarket("CRYPTO:ETHUSDT");
     await userEvent.click(
-      screen.getByRole("button", { name: "Analisis Sekarang" }),
+      screen.getByRole("button", { name: "Run Analysis" }),
     );
 
     // The first (BTC) request now resolves late -- it must never overwrite
@@ -264,7 +264,7 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
         expect(screen.getByText("AI Explanation")).toBeInTheDocument(),
@@ -281,17 +281,17 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
       await userEvent.click(
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
 
       await waitFor(() =>
-        expect(screen.getByText("Konteks Pasar")).toBeInTheDocument(),
+        expect(screen.getByText("Market Context")).toBeInTheDocument(),
       );
     });
 
@@ -309,18 +309,18 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
       await userEvent.click(
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
 
       await waitFor(() =>
         expect(
-          screen.getByText("Penjelasan AI sedang tidak tersedia."),
+          screen.getByText("AI Explanation is currently unavailable."),
         ).toBeInTheDocument(),
       );
       expect(screen.getByText("Market Overview")).toBeInTheDocument();
@@ -341,19 +341,19 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
       await userEvent.click(
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
 
       await waitFor(() =>
         expect(
           screen.getByText(
-            "Respons AI tidak lolos validasi terhadap data analisis.",
+            "The AI response was not grounded in the analysis data.",
           ),
         ).toBeInTheDocument(),
       );
@@ -370,20 +370,20 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
       await userEvent.click(
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
 
       await waitFor(() =>
-        expect(screen.getByText("99,999")).toBeInTheDocument(),
+        expect(screen.getByText(/99,999/)).toBeInTheDocument(),
       );
       expect(
-        screen.getByText(/Analisis diperbarui agar sesuai dengan snapshot/),
+        screen.getByText(/Analysis was updated to match the snapshot/),
       ).toBeInTheDocument();
     });
 
@@ -398,18 +398,18 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
       await userEvent.click(
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
 
       await waitFor(() =>
         expect(
-          screen.getByText("Provider AI sedang mengalami gangguan."),
+          screen.getByText("The AI provider is currently unavailable."),
         ).toBeInTheDocument(),
       );
       expect(screen.queryByText(/failure_detail/i)).not.toBeInTheDocument();
@@ -447,7 +447,7 @@ describe("Analysis page", () => {
       await selectMarket("CROSS_ASSET:EURUSD");
       expect(timeframeDisabled()).toBe(false);
       await selectTimeframe("H1");
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
 
       await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
       expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
@@ -463,9 +463,9 @@ describe("Analysis page", () => {
         expect(await marketGroupLabels()).toEqual([
           "Crypto",
           "Forex",
-          "Logam",
-          "Energi",
-          "Indeks Saham",
+          "Metals",
+          "Energy",
+          "Equity Indices",
         ]),
       );
     });
@@ -485,12 +485,12 @@ describe("Analysis page", () => {
         expect(timeframeDisabled()).toBe(true);
         // One verified interval, shown in full rather than hidden in a list.
         expect(timeframeLabels()).toEqual(["M15 — Day Trade"]);
-        expect(screen.getByTestId("fixed-timeframe-note")).toHaveTextContent("interval data yang telah terverifikasi");
+        expect(screen.getByTestId("fixed-timeframe-note")).toHaveTextContent("verified data interval");
         const capabilityNotice = screen.getByTestId("cross-asset-notice");
-        expect(capabilityNotice).not.toHaveTextContent("live belum diverifikasi");
-        expect(capabilityNotice).not.toHaveTextContent("sinyal beli/jual belum diterbitkan");
-        expect(capabilityNotice).not.toHaveTextContent("kalibrasi strategi");
-        await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+        expect(capabilityNotice).not.toHaveTextContent("live data is not verified");
+        expect(capabilityNotice).not.toHaveTextContent("BUY/SELL signals are not published");
+        expect(capabilityNotice).not.toHaveTextContent("strategy calibration");
+        await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
         await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
         expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
           timeframe: "M15",
@@ -499,8 +499,8 @@ describe("Analysis page", () => {
         });
         expect(await screen.findByTestId("cross-asset-analysis-result")).toBeInTheDocument();
         expect(screen.getByText("Day Trade")).toBeInTheDocument();
-        expect(screen.queryByText("Market lintas aset")).not.toBeInTheDocument();
-        expect(screen.queryByText("Strategy diminta")).not.toBeInTheDocument();
+        expect(screen.queryByText("Cross-asset market")).not.toBeInTheDocument();
+        expect(screen.queryByText("Requested strategy")).not.toBeInTheDocument();
       },
     );
 
@@ -519,10 +519,10 @@ describe("Analysis page", () => {
       // the style derivation fails in one place instead of silently here.
       expect(selectedTimeframe()).toBe(
         selected === "DAILY_REFERENCE"
-          ? "Referensi harian"
+          ? "Daily reference"
           : `${selected} — ${TRADING_STYLE_LABEL[automaticStyle(selected)]}`,
       );
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
       await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
       expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
         timeframe: sent,
@@ -536,8 +536,8 @@ describe("Analysis page", () => {
       async (instrument) => {
         render(<Home />);
         await selectMarket(`CROSS_ASSET:${instrument}`);
-        expect(screen.getByRole("button", { name: "Analisis Sekarang" })).toBeDisabled();
-        expect(screen.getByText(/Data analisis terverifikasi belum tersedia/)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Run Analysis" })).toBeDisabled();
+        expect(screen.getByText(/Verified analysis data is unavailable/)).toBeInTheDocument();
         expect(fetchCrossAssetAnalysisMock).not.toHaveBeenCalled();
       },
     );
@@ -549,8 +549,8 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await selectMarket("CROSS_ASSET:EURUSD");
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
-      expect(await screen.findByText(/sudah terlalu lama/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+      expect(await screen.findByText(/too old/)).toBeInTheDocument();
       expect(screen.queryByText(/raw provider detail/)).not.toBeInTheDocument();
     });
 
@@ -563,8 +563,8 @@ describe("Analysis page", () => {
       saveHistoryEntryMock.mockResolvedValueOnce({} as never);
       render(<Home />);
       await selectMarket("CROSS_ASSET:EURUSD");
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
       expect(saveHistoryEntryMock.mock.calls[0][0]).toMatchObject({
         artifactType: "CROSS_ASSET_ANALYSIS",
@@ -584,9 +584,9 @@ describe("Analysis page", () => {
         .mockResolvedValueOnce({} as never);
       render(<Home />);
       await selectMarket("CROSS_ASSET:EURUSD");
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Coba Lagi" }));
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Try Again" }));
 
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
       expect(saveHistoryEntryMock.mock.calls[1][0]).toEqual(
@@ -604,11 +604,11 @@ describe("Analysis page", () => {
       render(<Home />);
       await selectMarket("CROSS_ASSET:EURUSD");
 
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
 
       expect(saveHistoryEntryMock.mock.calls[1][0].idempotencyKey).not.toBe(
@@ -637,17 +637,17 @@ describe("Analysis page", () => {
         .mockResolvedValueOnce({} as never);
       render(<Home />);
       await selectMarket("CROSS_ASSET:EURUSD");
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
 
-      await userEvent.click(screen.getByRole("button", { name: "Analisis Sekarang" }));
-      await screen.findByRole("button", { name: "Simpan ke Riwayat" });
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+      await screen.findByRole("button", { name: "Save to History" });
       await act(async () => {
         resolveOldSave({} as never);
         await oldSave;
       });
-      await userEvent.click(screen.getByRole("button", { name: "Simpan ke Riwayat" }));
+      await userEvent.click(screen.getByRole("button", { name: "Save to History" }));
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
       expect(saveHistoryEntryMock.mock.calls[1][0].captureToken).toBe("quick-new-capture");
     });
@@ -660,11 +660,11 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
         expect(
-          screen.getByRole("button", { name: "Simpan ke Riwayat" }),
+          screen.getByRole("button", { name: "Save to History" }),
         ).toBeInTheDocument(),
       );
       expect(saveHistoryEntryMock).not.toHaveBeenCalled();
@@ -685,10 +685,10 @@ describe("Analysis page", () => {
       } as never);
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await userEvent.click(
-        await screen.findByRole("button", { name: "Simpan ke Riwayat" }),
+        await screen.findByRole("button", { name: "Save to History" }),
       );
 
       await waitFor(() =>
@@ -699,7 +699,7 @@ describe("Analysis page", () => {
       expect(call.captureToken).toBe("test-capture-token");
       await waitFor(() =>
         expect(
-          screen.getByRole("button", { name: "Tersimpan di Riwayat" }),
+          screen.getByRole("button", { name: "Saved to History" }),
         ).toBeInTheDocument(),
       );
     });
@@ -711,15 +711,15 @@ describe("Analysis page", () => {
       });
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
         expect(
-          screen.getByText("Penyimpanan riwayat sedang tidak tersedia."),
+          screen.getByText("History saving is currently unavailable."),
         ).toBeInTheDocument(),
       );
       expect(
-        screen.getByRole("button", { name: "Simpan ke Riwayat" }),
+        screen.getByRole("button", { name: "Save to History" }),
       ).toBeDisabled();
     });
 
@@ -729,19 +729,19 @@ describe("Analysis page", () => {
       );
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
-      await screen.findByRole("button", { name: "Simpan ke Riwayat" });
+      await screen.findByRole("button", { name: "Save to History" });
 
       await selectMarket("CRYPTO:ETHUSDT");
 
       await waitFor(() =>
         expect(
-          screen.getByText(/Pilih pasar dan timeframe/),
+          screen.getByText(/Select a market and timeframe/),
         ).toBeInTheDocument(),
       );
       expect(
-        screen.queryByRole("button", { name: "Simpan ke Riwayat" }),
+        screen.queryByRole("button", { name: "Save to History" }),
       ).not.toBeInTheDocument();
     });
 
@@ -763,17 +763,17 @@ describe("Analysis page", () => {
       } as never);
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
       await userEvent.click(
-        screen.getByRole("button", { name: "Jelaskan dengan AI" }),
+        screen.getByRole("button", { name: "Explain with AI" }),
       );
 
       await userEvent.click(
-        await screen.findByRole("button", { name: "Simpan ke Riwayat" }),
+        await screen.findByRole("button", { name: "Save to History" }),
       );
       await waitFor(() =>
         expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1),
@@ -798,10 +798,10 @@ describe("Analysis page", () => {
       } as never);
       render(<Home />);
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await userEvent.click(
-        await screen.findByRole("button", { name: "Simpan ke Riwayat" }),
+        await screen.findByRole("button", { name: "Save to History" }),
       );
       await waitFor(() =>
         expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1),
@@ -812,10 +812,10 @@ describe("Analysis page", () => {
         withCapture(buildAnalysisFixture()),
       );
       await userEvent.click(
-        screen.getByRole("button", { name: "Analisis Sekarang" }),
+        screen.getByRole("button", { name: "Run Analysis" }),
       );
       await userEvent.click(
-        await screen.findByRole("button", { name: "Simpan ke Riwayat" }),
+        await screen.findByRole("button", { name: "Save to History" }),
       );
       await waitFor(() =>
         expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2),

@@ -21,20 +21,20 @@ test("keyboard: selectors and Analyze reachable by Tab, result focused after suc
   ).toBeFocused();
 
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Analisis Sekarang" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Run Analysis" })).toBeFocused();
 
   await page.keyboard.press("Enter");
   await expect(page.getByText("Market Overview")).toBeVisible();
 
   const headingFocused = await page.evaluate(
-    () => document.activeElement?.textContent?.includes("Hasil analisis dimuat") ?? false,
+    () => document.activeElement?.textContent?.includes("Analysis results loaded") ?? false,
   );
   expect(headingFocused).toBe(true);
 });
 
 test("file input is keyboard/label accessible on the Chart Review page", async ({ page }) => {
   await page.goto("/chart-review");
-  const label = page.getByText("Pilih File Chart");
+  const label = page.getByText("Choose Chart File");
   await expect(label).toBeVisible();
   const input = page.locator("#chart-file-input");
   await expect(input).toHaveAttribute("type", "file");

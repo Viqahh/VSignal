@@ -111,9 +111,9 @@ export function buildChartReviewFullExtractionFixture(): ChartReviewResult {
           { value: "EMA(20) crossing above EMA(50)", source: "IMAGE_EXTRACTION", authoritative: false },
         ],
         annotations: [
-          { value: "Garis tren naik tergambar sejak awal sesi", source: "IMAGE_EXTRACTION", authoritative: false },
+          { value: "An upward trend line is visible from the start of the session", source: "IMAGE_EXTRACTION", authoritative: false },
         ],
-        limitations: ["Beberapa label harga tertutup oleh kursor pada tangkapan layar."],
+        limitations: ["Some price labels are obscured by the cursor in the screenshot."],
       },
     },
   };

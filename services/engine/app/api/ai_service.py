@@ -44,9 +44,12 @@ from app.chart_review import (
 from app.chart_review.provider import ChartVisionProvider
 from app.explanations import ExplanationService
 from app.explanations.provider import ExplanationProvider
+from app.explanations.v3 import build_v3_explanation_input
+from app.multi_strategy.analysis import AnalysisBuildResultV3
 
 from .ai_models import (
     ExplanationHttpResponse,
+    ExplanationV3HttpResponse,
     context_unavailable_result,
     map_internal_explanation_allowlist,
 )
@@ -54,6 +57,17 @@ from .ai_models import (
 
 class _AnalysisAcquirer(Protocol):
     def build_analysis(self, *, symbol: str, timeframe: str) -> AnalysisBuildResult: ...
+
+
+class _AnalysisV3Acquirer(Protocol):
+    def build_analysis(
+        self,
+        *,
+        symbol: str,
+        timeframe: str,
+        trading_style: str,
+        strategy_family: str,
+    ) -> AnalysisBuildResultV3: ...
 
 
 class _ChartReviewContextAcquirer(Protocol):
@@ -119,6 +133,47 @@ class ExplanationHttpService:
             await _safe_aclose(provider)
 
         return ExplanationHttpResponse(
+            analysis=build.analysis,
+            ai_explanation=map_internal_explanation_allowlist(internal),
+        )
+
+
+class ExplanationV3HttpService:
+    """D165 orchestration over the exact v3 deterministic artifact."""
+
+    def __init__(
+        self,
+        analysis_service: _AnalysisV3Acquirer,
+        provider_factory: Callable[[], ExplanationProvider | None],
+    ) -> None:
+        self._analysis_service = analysis_service
+        self._provider_factory = provider_factory
+
+    async def explain(
+        self,
+        *,
+        symbol: str,
+        timeframe: str,
+        trading_style: str,
+        strategy_family: str,
+    ) -> ExplanationV3HttpResponse:
+        build = await run_in_threadpool(
+            self._analysis_service.build_analysis,
+            symbol=symbol,
+            timeframe=timeframe,
+            trading_style=trading_style,
+            strategy_family=strategy_family,
+        )
+        facts, provenance = build_v3_explanation_input(build)
+        provider = _safe_build_provider(self._provider_factory)
+        try:
+            internal = await ExplanationService(provider).explain_facts(
+                facts=facts,
+                provenance=provenance,
+            )
+        finally:
+            await _safe_aclose(provider)
+        return ExplanationV3HttpResponse(
             analysis=build.analysis,
             ai_explanation=map_internal_explanation_allowlist(internal),
         )

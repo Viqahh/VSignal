@@ -96,7 +96,7 @@ describe("legacy RiskScenarioCard", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("risk-diagnostic-values")).toBeInTheDocument();
     expect(screen.getByTestId("risk-setup-usability")).toHaveTextContent(
-      /tidak dapat digunakan/i,
+      /not actionable/i,
     );
   });
 
@@ -136,7 +136,7 @@ describe("legacy RiskScenarioCard", () => {
 
     expect(
       within(screen.getByTestId("risk-reasons")).getByText(
-        /stop .*terlalu lebar/i,
+        /stop distance exceeds/i,
       ),
     ).toBeInTheDocument();
   });
@@ -154,7 +154,7 @@ describe("legacy RiskScenarioCard", () => {
     expect(screen.queryByText("Entry")).not.toBeInTheDocument();
     // The candle close is still shown, explicitly as a diagnostic.
     expect(
-      screen.getByText(/Harga analisis \(diagnostik\)/),
+      screen.getByText(/Analysis Price \(Diagnostic\)/),
     ).toBeInTheDocument();
   });
 });

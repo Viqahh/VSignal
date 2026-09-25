@@ -15,11 +15,11 @@ import {
 import { cn } from "../../lib/utils";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Analisis", icon: Activity },
+  { href: "/", label: "Analysis", icon: Activity },
   { href: "/signal-ai", label: "Signal AI", icon: BrainCircuit },
   { href: "/scanner", label: "Scanner", icon: ScanSearch },
-  { href: "/history", label: "Riwayat", icon: HistoryIcon },
-  { href: "/chart-review", label: "Review Chart", icon: LineChart },
+  { href: "/history", label: "History", icon: HistoryIcon },
+  { href: "/chart-review", label: "Chart Review", icon: LineChart },
 ];
 
 /**
@@ -159,7 +159,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         // The sidebar is permanent furniture on desktop; only the mobile
         // drawer is a dialog, so the role is applied only while it is one.
         {...(drawerOpen ? { role: "dialog", "aria-modal": true } : {})}
-        aria-label="Navigasi utama"
+        aria-label="Main navigation"
       >
         <div className="flex h-14 items-center justify-between border-b border-border px-6">
           <span className="text-xl font-bold tracking-tight">
@@ -170,7 +170,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={closeAndRestoreFocus}
             className="rounded-md p-1 text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
-            aria-label="Tutup navigasi"
+            aria-label="Close navigation"
           >
             <X size={20} aria-hidden="true" />
           </button>
@@ -178,7 +178,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav
           className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-6"
-          aria-label="Navigasi utama"
+          aria-label="Main navigation"
         >
           <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
             Menu
@@ -213,7 +213,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <p className="border-t border-border px-6 py-4 text-xs text-muted-foreground">
-          Decision support, bukan jaminan profit.
+          Decision support, not a profit guarantee.
         </p>
       </aside>
 
@@ -232,7 +232,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             ref={menuButtonRef}
             type="button"
             onClick={() => setDrawerOpen(true)}
-            aria-label="Buka navigasi"
+            aria-label="Open navigation"
             aria-expanded={drawerOpen}
             aria-controls="vs-sidebar"
             className="rounded-md p-1 text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

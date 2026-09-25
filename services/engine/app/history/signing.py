@@ -41,9 +41,11 @@ from ._strict_b64url import b64url_encode, strict_b64url_decode
 from .config import get_history_signing_key
 
 TOKEN_VERSION = "v1"
-ArtifactType = Literal["ANALYSIS", "EXPLANATION", "CHART_REVIEW", "CROSS_ASSET_ANALYSIS"]
+ArtifactType = Literal[
+    "ANALYSIS", "ANALYSIS_V3", "EXPLANATION", "CHART_REVIEW", "CROSS_ASSET_ANALYSIS"
+]
 _ALLOWED_ARTIFACT_TYPES: frozenset[str] = frozenset(
-    {"ANALYSIS", "EXPLANATION", "CHART_REVIEW", "CROSS_ASSET_ANALYSIS"}
+    {"ANALYSIS", "ANALYSIS_V3", "EXPLANATION", "CHART_REVIEW", "CROSS_ASSET_ANALYSIS"}
 )
 
 #: Generous but strict upper bound on the whole token string. The real

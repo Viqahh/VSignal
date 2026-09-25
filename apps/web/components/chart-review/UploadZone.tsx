@@ -52,7 +52,7 @@ export function UploadZone({
         className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-within:ring-2 focus-within:ring-ring"
         htmlFor="chart-file-input"
       >
-        Pilih File Chart
+        Choose Chart File
       </label>
       <input
         ref={inputRef}
@@ -63,17 +63,17 @@ export function UploadZone({
         onChange={(event) => onFileSelected(event.target.files?.[0] ?? null)}
       />
       <p className="mt-3 text-sm text-secondary-foreground">
-        atau seret file ke area ini
+        or drag a file into this area
       </p>
       <p className="mt-1 text-xs text-muted-foreground">
-        PNG, JPG, WEBP · maksimum 8 MB
+        PNG, JPG, WEBP · maximum 8 MB
       </p>
 
       {previewUrl && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={previewUrl}
-          alt="Pratinjau chart yang dipilih"
+          alt="Preview of the selected chart"
           className="mt-5 max-h-80 w-full rounded-lg border border-border object-contain"
         />
       )}

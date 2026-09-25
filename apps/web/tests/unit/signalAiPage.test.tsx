@@ -26,6 +26,7 @@ import {
   V3_TIMEFRAMES,
 } from "../../lib/product/v3Constants";
 import { SIGNAL_AI_DISCLOSURE } from "../../lib/product/disclosures";
+import type { PublicExplanationResult } from "../../lib/contracts/explanation";
 import {
   buildAnalysisV3Fixture,
   buildAutoRoutedV3Fixture,
@@ -35,14 +36,46 @@ import {
   buildNoTradeNoEntryV3Fixture,
 } from "../fixtures/analysisV3";
 
+const fetchAnalysisV3Mock = vi.hoisted(() => vi.fn());
+const captureTokenMock = vi.hoisted(() => vi.fn((): string | null => null));
+type SaveHistoryParams = {
+  artifactType: string;
+  artifact: unknown;
+  captureToken: string;
+  idempotencyKey: string;
+};
+const saveHistoryEntryMock = vi.hoisted(() =>
+  vi.fn<(params: SaveHistoryParams) => Promise<unknown>>(async () => ({})),
+);
+const explanationResultMock = vi.hoisted(() =>
+  vi.fn<() => PublicExplanationResult>(() => ({
+    status: "UNAVAILABLE" as const,
+    reason_code: "PROVIDER_UNAVAILABLE" as const,
+    provenance: null,
+    sections: null,
+    provider: null,
+    model: null,
+    latency_ms: null,
+    token_usage: null,
+  })),
+);
+
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>(
     "../../lib/api/client",
   );
-  return { ...actual, fetchAnalysisV3: vi.fn() };
+  return {
+    ...actual,
+    fetchExplanationV3: vi.fn(async (...args: unknown[]) => ({
+      data: {
+        analysis: await fetchAnalysisV3Mock(...args),
+        ai_explanation: explanationResultMock(),
+      },
+      captureToken: captureTokenMock(),
+    })),
+    saveHistoryEntry: saveHistoryEntryMock,
+  };
 });
-
-const fetchAnalysisV3Mock = vi.mocked(apiClient.fetchAnalysisV3);
 
 afterEach(() => {
   cleanup();
@@ -59,14 +92,14 @@ function selectFor(label: string): HTMLSelectElement {
 
 async function analyze() {
   await userEvent.click(
-    screen.getByRole("button", { name: /Analisis Signal/i }),
+    screen.getByRole("button", { name: /Run Signal Analysis/i }),
   );
 }
 
 describe("/signal-ai selection universe", () => {
   it("offers all four accepted symbols", async () => {
     render(<SignalAiPage />);
-    // D156 renamed the control to "Pasar" and namespaced its option
+    // D156 renamed the control to "Market" and namespaced its option
     // values, because it now carries cross-asset instruments too. The
     // accepted crypto universe inside it is unchanged.
     expect(await marketOptionLabels()).toEqual(
@@ -132,7 +165,7 @@ describe("/signal-ai loading and race safety", () => {
 
     expect(screen.getByTestId("signal-ai-loading")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Menganalisis/i }),
+      screen.getByRole("button", { name: /Analyzing/i }),
     ).toBeDisabled();
 
     resolve(buildAnalysisV3Fixture());
@@ -165,7 +198,7 @@ describe("/signal-ai loading and race safety", () => {
     });
     expect(screen.queryByTestId("signal-direction")).not.toBeInTheDocument();
     expect(
-      screen.getByText(/Pilih simbol, timeframe, trading style/i),
+      screen.getByText(/Select a market, timeframe, trading style/i),
     ).toBeInTheDocument();
   });
 
@@ -191,8 +224,8 @@ describe("/signal-ai result rendering", () => {
       expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY"),
     );
     expect(screen.getByTestId("signal-strength")).toHaveTextContent("75 / 100");
-    expect(screen.getByRole("button", { name: "Simpan ke Riwayat" })).toBeDisabled();
-    expect(screen.getByText(/Penyimpanan riwayat sedang tidak tersedia/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save to History" })).toBeDisabled();
+    expect(screen.getByText(/History saving is currently unavailable/)).toBeInTheDocument();
   });
 
   it("renders SELL for a directional NEWS result", async () => {
@@ -233,7 +266,7 @@ describe("/signal-ai result rendering", () => {
       "Breakout",
     );
     expect(screen.getByText("auto-router-v0.1")).toBeInTheDocument();
-    expect(screen.getByText(/karakteristik breakout/i)).toBeInTheDocument();
+    expect(screen.getByText(/breakout characteristics/i)).toBeInTheDocument();
     expect(screen.getByTestId("news-status")).toHaveTextContent("UNAVAILABLE");
   });
 
@@ -250,9 +283,9 @@ describe("/signal-ai result rendering", () => {
     expect(screen.queryByTestId("signal-strength")).not.toBeInTheDocument();
     expect(
       screen.getByTestId("signal-strength-not-applicable"),
-    ).toHaveTextContent(/tidak memakai skor/i);
+    ).toHaveTextContent(/does not use a score/i);
     expect(screen.queryByText("0 / 100")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Skor strategi/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Strategy Score/i)).not.toBeInTheDocument();
   });
 
   it("presents Entry, Stop Loss (SL) and a single Take Profit (TP) as the primary values", async () => {
@@ -272,7 +305,7 @@ describe("/signal-ai result rendering", () => {
     expect(within(risk).getByTestId("risk-entry-value")).toHaveTextContent(
       "80,400",
     );
-    expect(within(risk).getByText("Kedaluwarsa")).toBeInTheDocument();
+    expect(within(risk).getByText("Expires At")).toBeInTheDocument();
   });
 
   it("takes the displayed TP from the contract target whose level === 1", async () => {
@@ -353,7 +386,7 @@ describe("/signal-ai result rendering", () => {
     expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY");
     // ...but the trade setup is explicitly unusable, in text, not colour alone.
     expect(within(risk).getByTestId("risk-setup-usability")).toHaveTextContent(
-      /tidak dapat digunakan/i,
+      /not actionable/i,
     );
     expect(within(risk).getByTestId("risk-direction")).toHaveTextContent(
       "NO_TRADE",
@@ -367,7 +400,7 @@ describe("/signal-ai result rendering", () => {
     ).toBeInTheDocument();
     // The authoritative reason copy remains visible.
     expect(screen.getByTestId("risk-reasons")).toHaveTextContent(
-      /stop .*terlalu lebar/i,
+      /stop distance exceeds/i,
     );
     expect(within(risk).getByTestId("risk-target-value")).toHaveTextContent(
       "—",
@@ -407,9 +440,9 @@ describe("/signal-ai result rendering", () => {
 
     const notice = await screen.findByTestId("risk-unavailable");
     expect(notice).toHaveTextContent(
-      /harga entry acuan yang otoritatif belum tersedia/i,
+      /authoritative reference entry is unavailable/i,
     );
-    expect(notice).toHaveTextContent(/tidak pernah dipakai sebagai pengganti/i);
+    expect(notice).toHaveTextContent(/never used as a substitute/i);
     expect(screen.queryByTestId("risk-available")).not.toBeInTheDocument();
   });
 
@@ -420,10 +453,10 @@ describe("/signal-ai result rendering", () => {
 
     const unavailable = await screen.findByTestId("strategy-unavailable");
     expect(unavailable).toHaveTextContent(
-      /Penyedia berita belum dikonfigurasi/i,
+      /news provider is not configured/i,
     );
     expect(screen.getByTestId("risk-unavailable")).toHaveTextContent(
-      /analisis strategi untuk permintaan ini tidak tersedia/i,
+      /strategy analysis is unavailable for this request/i,
     );
     expect(screen.queryByTestId("signal-direction")).not.toBeInTheDocument();
   });
@@ -448,10 +481,10 @@ describe("/signal-ai result rendering", () => {
     expect(
       screen.getByTestId("signal-strength-not-applicable"),
     ).toBeInTheDocument();
-    // The stable NEWS reason code is rendered as Indonesian copy, never
+    // The stable NEWS reason code is rendered as English copy, never
     // as a raw backend machine code.
     expect(
-      screen.getByText(/Tidak ada berita relevan yang cukup baru/i),
+      screen.getByText(/No sufficiently recent relevant news/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/No Fresh Relevant News/i),
@@ -478,7 +511,7 @@ describe("/signal-ai result rendering", () => {
     );
 
     expect(
-      screen.getByText(/bukan dari\s+sentimen penyedia berita/i),
+      screen.getByText(/not provider sentiment/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/sentiment_score/i)).not.toBeInTheDocument();
   });
@@ -492,11 +525,11 @@ describe("/signal-ai result rendering", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(/Riwayat data pasar belum cukup/i),
+        screen.getByText(/There is not enough market history/i),
       ).toBeInTheDocument(),
     );
     expect(
-      screen.getByRole("button", { name: /Coba lagi/i }),
+      screen.getByRole("button", { name: /Try again/i }),
     ).toBeInTheDocument();
   });
 });
@@ -521,7 +554,131 @@ describe("/signal-ai mandatory disclosure", () => {
       SIGNAL_AI_DISCLOSURE,
     );
     expect(screen.getByTestId("signal-strength-disclosure")).toHaveTextContent(
-      "Signal Strength bukan probabilitas kemenangan.",
+      "Signal Strength is not a win probability.",
     );
+  });
+});
+
+describe("/signal-ai crypto v3 Explanation and History parity", () => {
+  function availableExplanation() {
+    return {
+      status: "AVAILABLE" as const,
+      reason_code: null,
+      provenance: {
+        context_version: "analysis-context-v0.3",
+        contract_version: "decision-support-analysis-v0.3",
+        prompt_version: "decision-support-explanation-v0.1",
+        schema_version: "ai-explanation-schema-v0.1",
+        symbol: "BTCUSDT",
+        timeframe: "H1",
+        analysis_open_time: "2026-09-21T14:00:00Z",
+        market_data_as_of: "2026-09-21T15:00:05Z",
+        market_data_provider: "BINANCE",
+        technical_bias: "BUY",
+        strategy_version: "trend-following-v0.1",
+        feature_version: "features-v0.2",
+        risk_version: "risk-v0.3",
+        risk_status: "AVAILABLE" as const,
+      },
+      sections: {
+        market_context: "The market snapshot supports the current context.",
+        why_technical_bias_exists: "The selected strategy produced a BUY signal.",
+        supporting_evidence: [
+          { statement: "The technical evidence supports BUY.", fact_refs: ["technical.direction"] },
+        ],
+        contradicting_evidence: [
+          { statement: "No additional contradiction is present.", fact_refs: ["technical.direction"] },
+        ],
+        risk_invalidation: "The authoritative risk plan defines invalidation.",
+        what_would_change_interpretation: "A new authoritative snapshot may change it.",
+        limitations: ["AI is non-authoritative."],
+      },
+      provider: "GEMINI",
+      model: "gemini-3.5-flash-lite",
+      latency_ms: 42,
+      token_usage: 120,
+    };
+  }
+
+  it("renders a generated grounded explanation and its actual model", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    explanationResultMock.mockReturnValueOnce(availableExplanation());
+    render(<SignalAiPage />);
+    await analyze();
+
+    expect(await screen.findByText("The market snapshot supports the current context.")).toBeInTheDocument();
+    expect(screen.getByText(/gemini-3.5-flash-lite/)).toBeInTheDocument();
+    expect(screen.getByText(/AI · Non-authoritative/i)).toBeInTheDocument();
+    const sections = screen.getByTestId("structured-explanation-sections");
+    const labels = [
+      "Market Context",
+      "Why This Signal Appeared",
+      "Supporting Evidence",
+      "Contradicting Evidence",
+      "Trade Plan / Risk",
+      "What Would Change This Interpretation",
+      "Limitations",
+    ];
+    for (const label of labels) expect(screen.getByText(label)).toBeInTheDocument();
+    const positions = labels.map((label) => sections.textContent?.indexOf(label) ?? -1);
+    expect(positions).toEqual([...positions].sort((left, right) => left - right));
+  });
+
+  it("saves the exact signed ANALYSIS_V3 and reuses its key on retry", async () => {
+    const artifact = buildAnalysisV3Fixture();
+    fetchAnalysisV3Mock.mockResolvedValue(artifact);
+    captureTokenMock.mockReturnValueOnce("signed-v3-token");
+    saveHistoryEntryMock.mockRejectedValueOnce(new Error("fail")).mockResolvedValueOnce({});
+    render(<SignalAiPage />);
+    await analyze();
+
+    const save = await screen.findByRole("button", { name: "Save to History" });
+    await userEvent.click(save);
+    await screen.findByRole("button", { name: "Try Again" });
+    await userEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
+
+    const first = saveHistoryEntryMock.mock.calls[0][0];
+    const second = saveHistoryEntryMock.mock.calls[1][0];
+    expect(first).toMatchObject({
+      artifactType: "ANALYSIS_V3",
+      artifact,
+      captureToken: "signed-v3-token",
+    });
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+  });
+
+  it("uses a fresh key for a new artifact", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    captureTokenMock.mockReturnValueOnce("token-one").mockReturnValueOnce("token-two");
+    render(<SignalAiPage />);
+    await analyze();
+    await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
+
+    await selectTimeframe("H4");
+    await analyze();
+    await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
+    expect(saveHistoryEntryMock.mock.calls[1][0].idempotencyKey).not.toBe(
+      saveHistoryEntryMock.mock.calls[0][0].idempotencyKey,
+    );
+  });
+
+  it("ignores an older save completion after the selection changes", async () => {
+    let finishSave!: () => void;
+    saveHistoryEntryMock.mockReturnValueOnce(new Promise((resolve) => {
+      finishSave = () => resolve({});
+    }));
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    captureTokenMock.mockReturnValueOnce("signed-v3-token");
+    render(<SignalAiPage />);
+    await analyze();
+    await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
+    await selectTimeframe("H4");
+    finishSave();
+
+    await waitFor(() => expect(screen.queryByText("Saved to History")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Save to History" })).not.toBeInTheDocument();
   });
 });

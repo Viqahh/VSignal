@@ -35,11 +35,11 @@ export function MarketOverviewCard({
       </h2>
 
       <div className="vs-grid">
-        <Stat label="Simbol" value={overview.symbol} />
+        <Stat label="Symbol" value={overview.symbol} />
         <Stat label="Timeframe" value={overview.timeframe} />
-        <Stat label="Gaya Trading" value={styleLabelFor(overview.timeframe)} />
+        <Stat label="Trading Style" value={styleLabelFor(overview.timeframe)} />
         <Stat
-          label="Harga Penutupan Terakhir"
+          label="Latest Close"
           value={formatDecimalOrDash(candle.close)}
         />
       </div>
@@ -52,22 +52,22 @@ export function MarketOverviewCard({
           label="Volume"
           value={formatDecimalOrDash(candle.volume)}
         />
-        <DefinitionRow label="Jumlah Transaksi" value={candle.trade_count} />
+        <DefinitionRow label="Trade Count" value={candle.trade_count} />
       </div>}
 
       {!summaryOnly && <div className="vs-meta">
         <span className="vs-meta__item">
-          Buka candle: <b>{formatUtcTimestamp(candle.open_time)}</b>
+          Candle Open: <b>{formatUtcTimestamp(candle.open_time)}</b>
         </span>
         <span className="vs-meta__item">
-          Tutup candle: <b>{formatUtcTimestamp(candle.close_time)}</b>
+          Candle Close: <b>{formatUtcTimestamp(candle.close_time)}</b>
         </span>
         <span className="vs-meta__item">
-          Data pasar per:{" "}
+          Market Data As Of:{" "}
           <b>{formatUtcTimestamp(overview.market_data_as_of)}</b>
         </span>
         <span className="vs-meta__item">
-          Penyedia data: <b>{overview.market_data_provider}</b>
+          Data Provider: <b>{overview.market_data_provider}</b>
         </span>
       </div>}
     </section>

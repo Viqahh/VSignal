@@ -13,13 +13,13 @@ export function AnalysisDetailsCard({ overview }: { overview: MarketOverview }) 
         <DefinitionRow label="High" value={formatDecimalOrDash(candle.high)} />
         <DefinitionRow label="Low" value={formatDecimalOrDash(candle.low)} />
         <DefinitionRow label="Volume" value={formatDecimalOrDash(candle.volume)} />
-        <DefinitionRow label="Jumlah Transaksi" value={candle.trade_count} />
+        <DefinitionRow label="Trade Count" value={candle.trade_count} />
       </div>
       <div className="vs-meta">
-        <span className="vs-meta__item">Buka candle: <b>{formatUtcTimestamp(candle.open_time)}</b></span>
-        <span className="vs-meta__item">Tutup candle: <b>{formatUtcTimestamp(candle.close_time)}</b></span>
-        <span className="vs-meta__item">Data pasar per: <b>{formatUtcTimestamp(overview.market_data_as_of)}</b></span>
-        <span className="vs-meta__item">Penyedia data: <b>{overview.market_data_provider}</b></span>
+        <span className="vs-meta__item">Candle Open: <b>{formatUtcTimestamp(candle.open_time)}</b></span>
+        <span className="vs-meta__item">Candle Close: <b>{formatUtcTimestamp(candle.close_time)}</b></span>
+        <span className="vs-meta__item">Market Data As Of: <b>{formatUtcTimestamp(overview.market_data_as_of)}</b></span>
+        <span className="vs-meta__item">Data Provider: <b>{overview.market_data_provider}</b></span>
       </div>
     </section>
   );

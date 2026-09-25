@@ -23,6 +23,7 @@ from .models import (
     ExplanationProvenance,
     ExplanationResult,
     ExplanationStatus,
+    Fact,
     ProviderExplanationOutput,
     ProviderResponse,
 )
@@ -53,13 +54,28 @@ class ExplanationService:
         self._max_attempts = max_attempts
 
     async def explain(self, context: AnalysisContext) -> ExplanationResult:
-        provenance = _build_provenance(context)
+        return await self.explain_facts(
+            facts=build_fact_catalog(context),
+            provenance=_build_provenance(context),
+        )
+
+    async def explain_facts(
+        self,
+        *,
+        facts: tuple[Fact, ...],
+        provenance: ExplanationProvenance,
+    ) -> ExplanationResult:
+        """Explain one server-owned fact catalog through the accepted boundary.
+
+        This exact seam lets newer deterministic artifacts reuse the D164
+        provider, validation, timeout, and fallback policy without pretending
+        to be the legacy ``AnalysisContext``.
+        """
 
         if self._provider is None:
             return ExplanationResult(status=ExplanationStatus.UNAVAILABLE, provenance=provenance)
 
-        fact_catalog = build_fact_catalog(context)
-        request = build_provider_request(fact_catalog)
+        request = build_provider_request(facts)
         allowed_fact_ids = frozenset(request.allowed_fact_ids)
 
         response, timed_out, provider_error = await self._generate_with_retry(request)
@@ -94,7 +110,7 @@ class ExplanationService:
                 failure_detail="unknown fact reference",
             )
 
-        if not validate_numeric_grounding(sections, fact_catalog):
+        if not validate_numeric_grounding(sections, facts):
             return ExplanationResult(
                 status=ExplanationStatus.GROUNDING_FAILURE,
                 provenance=provenance,

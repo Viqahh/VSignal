@@ -22,6 +22,7 @@ from app.analysis.models import DecisionSupportAnalysis
 from app.api.ai_models import ExplanationHttpResponse
 from app.chart_review.models import ChartReviewResult
 from app.cross_asset.runtime import CrossAssetAnalysis
+from app.multi_strategy.analysis import DecisionSupportAnalysisV3
 
 from .errors import InvalidHistoryArtifact
 
@@ -33,6 +34,7 @@ class HistoryArtifactType(StrEnum):
     EXPLANATION = "EXPLANATION"
     CHART_REVIEW = "CHART_REVIEW"
     CROSS_ASSET_ANALYSIS = "CROSS_ASSET_ANALYSIS"
+    ANALYSIS_V3 = "ANALYSIS_V3"
 
 
 #: The one, exact accepted public model for each artifact type — the
@@ -42,6 +44,7 @@ _ARTIFACT_MODEL_BY_TYPE: dict[HistoryArtifactType, type[BaseModel]] = {
     HistoryArtifactType.EXPLANATION: ExplanationHttpResponse,
     HistoryArtifactType.CHART_REVIEW: ChartReviewResult,
     HistoryArtifactType.CROSS_ASSET_ANALYSIS: CrossAssetAnalysis,
+    HistoryArtifactType.ANALYSIS_V3: DecisionSupportAnalysisV3,
 }
 
 
@@ -124,7 +127,11 @@ class HistoryEntryDetail(BaseModel):
     timeframe: str
     saved_at: datetime
     artifact: (
-        DecisionSupportAnalysis | ExplanationHttpResponse | ChartReviewResult | CrossAssetAnalysis
+        DecisionSupportAnalysis
+        | DecisionSupportAnalysisV3
+        | ExplanationHttpResponse
+        | ChartReviewResult
+        | CrossAssetAnalysis
     )
     latest_note: HistoryNoteRevisionPublic | None = None
 

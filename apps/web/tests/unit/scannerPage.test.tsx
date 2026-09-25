@@ -142,7 +142,7 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(runScannerMock).toHaveBeenCalledTimes(1));
     expect(runScannerMock).toHaveBeenCalledWith("H1", expect.anything());
@@ -157,12 +157,12 @@ describe("Scanner page", () => {
     );
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
-    expect(screen.getAllByText("Memindai pasar...").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Scanning markets...").length).toBeGreaterThan(0);
     resolvePromise(result(FOUR_MARKETS));
     await waitFor(() =>
-      expect(screen.getAllByText(/Memenuhi kondisi/).length).toBeGreaterThan(0),
+      expect(screen.getAllByText(/Meets Conditions/).length).toBeGreaterThan(0),
     );
   });
 
@@ -170,7 +170,7 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
     for (const symbol of ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"]) {
@@ -183,12 +183,12 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() =>
-      expect(screen.getByText("4 pasar")).toBeInTheDocument(),
+      expect(screen.getByText("4 markets")).toBeInTheDocument(),
     );
-    const summarySection = screen.getByText("4 pasar").closest("section")!;
+    const summarySection = screen.getByText("4 markets").closest("section")!;
     expect(summarySection).toHaveTextContent("3"); // qualifying markets
   });
 
@@ -196,7 +196,7 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     const { container } = render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() =>
       expect(container.querySelectorAll(".vs-badge").length).toBe(4),
@@ -211,14 +211,14 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() =>
       expect(screen.getByText("Technical Bias: BUY")).toBeInTheDocument(),
     );
     expect(screen.getByText("Technical Bias: SELL")).toBeInTheDocument();
     expect(
-      screen.getAllByText("Breakout struktur 20-bar terdeteksi").length,
+      screen.getAllByText("20-bar structure breakout detected").length,
     ).toBe(2);
     expect(screen.queryByText(/Confidence/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Win Probability/i)).not.toBeInTheDocument();
@@ -229,12 +229,12 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() =>
       expect(
         screen.getByText(
-          "Tidak ada kondisi scanner v0.1 yang terdeteksi pada snapshot ini.",
+          "No scanner condition was detected in this snapshot.",
         ),
       ).toBeInTheDocument(),
     );
@@ -256,13 +256,13 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(mixed));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() =>
       expect(screen.getByText("ETHUSDT")).toBeInTheDocument(),
     );
     expect(
-      screen.getByText("Data pasar belum tersedia untuk snapshot scanner ini."),
+      screen.getByText("Market data is unavailable for this scanner snapshot."),
     ).toBeInTheDocument();
   });
 
@@ -275,16 +275,16 @@ describe("Scanner page", () => {
     );
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() =>
       expect(
-        screen.getByText("Scanner sedang tidak tersedia. Coba lagi."),
+        screen.getByText("Scanner is currently unavailable. Try again."),
       ).toBeInTheDocument(),
     );
 
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
-    await userEvent.click(screen.getByRole("button", { name: "Coba Lagi" }));
+    await userEvent.click(screen.getByRole("button", { name: "Try Again" }));
     await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
   });
 
@@ -292,7 +292,7 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
@@ -304,7 +304,7 @@ describe("Scanner page", () => {
       result(withTimeframe(FOUR_MARKETS, "H4"), { timeframe: "H4" }),
     );
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(runScannerMock).toHaveBeenCalledTimes(2));
     expect(runScannerMock).toHaveBeenLastCalledWith("H4", expect.anything());
@@ -318,7 +318,7 @@ describe("Scanner page", () => {
     runScannerMock.mockReturnValueOnce(h1Promise);
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
 
     await selectTimeframe("H4");
@@ -326,7 +326,7 @@ describe("Scanner page", () => {
       result(withTimeframe(FOUR_MARKETS, "H4"), { timeframe: "H4" }),
     );
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(marketRow("BTCUSDT")).toHaveTextContent("H4"));
 
@@ -337,11 +337,11 @@ describe("Scanner page", () => {
     expect(marketRow("BTCUSDT")).not.toHaveTextContent("H1");
   });
 
-  it("D104 Finding 2: breakout=true renders 'Breakout 20-bar: Terdeteksi', breakout=false renders 'Tidak terdeteksi'", async () => {
+  it("D104 Finding 2: breakout=true renders Detected and false renders Not Detected", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
@@ -349,11 +349,11 @@ describe("Scanner page", () => {
     expect(
       screen.getByRole("columnheader", { name: "Breakout 20-bar" }),
     ).toBeInTheDocument();
-    expect(cellText("BTCUSDT", "Breakout 20-bar")).toBe("Terdeteksi");
-    expect(cellText("ETHUSDT", "Breakout 20-bar")).toBe("Tidak terdeteksi");
+    expect(cellText("BTCUSDT", "Breakout 20-bar")).toBe("Detected");
+    expect(cellText("ETHUSDT", "Breakout 20-bar")).toBe("Not Detected");
   });
 
-  it("D104 Finding 2: breakdown=true renders 'Breakdown 20-bar: Terdeteksi', breakdown=false renders 'Tidak terdeteksi'", async () => {
+  it("D104 Finding 2: breakdown=true renders Detected and false renders Not Detected", async () => {
     const withBreakdown = [
       item({
         symbol: "BTCUSDT",
@@ -385,35 +385,35 @@ describe("Scanner page", () => {
     runScannerMock.mockResolvedValueOnce(result(withBreakdown));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
     expect(
       screen.getByRole("columnheader", { name: "Breakdown 20-bar" }),
     ).toBeInTheDocument();
-    expect(cellText("BTCUSDT", "Breakdown 20-bar")).toBe("Terdeteksi");
-    expect(cellText("ETHUSDT", "Breakdown 20-bar")).toBe("Tidak terdeteksi");
+    expect(cellText("BTCUSDT", "Breakdown 20-bar")).toBe("Detected");
+    expect(cellText("ETHUSDT", "Breakdown 20-bar")).toBe("Not Detected");
   });
 
   it("D104 Finding 2: breakout/breakdown state renders for a NO_TRADE market too", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(marketRow("BNBUSDT")).toBeInTheDocument());
 
     // A NO_TRADE market still reports both trigger states explicitly.
-    expect(cellText("BNBUSDT", "Breakout 20-bar")).toBe("Tidak terdeteksi");
-    expect(cellText("BNBUSDT", "Breakdown 20-bar")).toBe("Tidak terdeteksi");
+    expect(cellText("BNBUSDT", "Breakout 20-bar")).toBe("Not Detected");
+    expect(cellText("BNBUSDT", "Breakdown 20-bar")).toBe("Not Detected");
   });
 
   it("D104 Finding 2: no recommendation/ranking wording is introduced by breakout/breakdown display", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() => expect(marketRow("BTCUSDT")).toBeInTheDocument());
 
@@ -421,21 +421,21 @@ describe("Scanner page", () => {
     expect(screen.queryByText(/Strong Sell/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/bullish/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/bearish/i)).not.toBeInTheDocument();
-    // "bukan ... rekomendasi keuntungan" is the required negative
+    // "not ... profit recommendation" is the required negative
     // disclosure -- only an affirmative recommendation is forbidden.
-    expect(screen.queryByText(/^Rekomendasi:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Recommendation:/)).not.toBeInTheDocument();
   });
 
   it("disclosure is always visible with results", async () => {
     runScannerMock.mockResolvedValueOnce(result(FOUR_MARKETS));
     render(<ScannerPage />);
     await userEvent.click(
-      screen.getByRole("button", { name: "Jalankan Scanner" }),
+      screen.getByRole("button", { name: "Run Scanner" }),
     );
     await waitFor(() =>
       expect(
         screen.getByText(
-          "Daftar ini menampilkan kondisi pasar yang memenuhi kriteria teknikal tertentu, bukan sinyal yang tervalidasi atau rekomendasi keuntungan.",
+          "This list shows markets that meet specific technical criteria. It is not a validated signal or profit recommendation.",
         ),
       ).toBeInTheDocument(),
     );

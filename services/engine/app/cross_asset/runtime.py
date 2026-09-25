@@ -15,8 +15,9 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated
 
-from pydantic import BaseModel, PlainSerializer, model_validator
+from pydantic import BaseModel, Field, PlainSerializer, model_validator
 
+from app.explanations.models import ProviderExplanationOutput
 from app.multi_strategy.domain import StrategyFamily, validate_strategy_family
 from app.signals.models import Direction
 from app.trading_modes.domain import TradingStyle, validate_trading_style
@@ -125,6 +126,10 @@ class CrossAssetExplanation(BaseModel):
     status: ExplanationStatus
     summary: str
     points: tuple[str, ...]
+    sections: ProviderExplanationOutput | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
 
 
 class CrossAssetAnalysis(BaseModel):

@@ -14,7 +14,7 @@ import {
 import { TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
 
 function quickTimeframeLabel(value: SupervisorTimeframe, isCrypto: boolean): string {
-  if (value === "DAILY_REFERENCE") return "Referensi harian";
+  if (value === "DAILY_REFERENCE") return "Daily reference";
   if (isCrypto && (value === "M15" || value === "H1" || value === "H4")) {
     return TIMEFRAME_OPTION_LABEL[value];
   }
@@ -49,7 +49,7 @@ export function AnalysisControlPanel({
       <div className="grid gap-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)_auto] lg:items-end">
         <MarketSelect
           id="symbol-select"
-          label="Pasar"
+          label="Market"
           value={market}
           options={marketOptions}
           onChange={onMarketChange}
@@ -71,7 +71,7 @@ export function AnalysisControlPanel({
           aria-busy={loading}
           className="h-11 w-full lg:w-auto"
         >
-          {loading ? "Menganalisis..." : "Analisis Sekarang"}
+          {loading ? "Analyzing..." : "Run Analysis"}
         </Button>
       </div>
       {timeframeOptions.length === 1 && (
@@ -79,7 +79,7 @@ export function AnalysisControlPanel({
           className="mt-4 rounded-lg border border-border bg-background/40 px-4 py-3 text-xs text-secondary-foreground"
           data-testid="fixed-timeframe-note"
         >
-          Interval tetap: analisis menggunakan satu interval data yang telah terverifikasi untuk market ini.
+          Fixed interval: analysis uses the one verified data interval available for this market.
         </p>
       )}
     </section>

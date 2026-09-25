@@ -1073,7 +1073,7 @@
 }
 
 /* D156 cross-asset: market availability is stated in words, and colour is
-   only a second cue -- "Penyedia data belum tersedia" reads correctly in
+   only a second cue -- "Data provider unavailable" reads correctly in
    monochrome and for a colour-blind reader. */
 .vs-data-status {
   font-size: var(--t-metric);

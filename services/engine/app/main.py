@@ -77,6 +77,7 @@ from app.api.chart_review import router as chart_review_router
 from app.api.cross_asset_analysis import router as cross_asset_analysis_router
 from app.api.cross_assets import router as cross_assets_router
 from app.api.explanations import router as explanations_router
+from app.api.explanations_v3 import router as explanations_v3_router
 from app.api.history import router as history_router
 from app.api.market_data import router as market_data_router
 from app.api.scanner import router as scanner_router
@@ -88,6 +89,7 @@ app.include_router(analysis_router)
 app.include_router(analysis_v2_router)
 app.include_router(analysis_v3_router)
 app.include_router(explanations_router)
+app.include_router(explanations_v3_router)
 app.include_router(chart_review_router)
 app.include_router(history_router)
 app.include_router(scanner_router)

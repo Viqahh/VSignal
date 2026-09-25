@@ -67,7 +67,7 @@ export function SignalAiControlPanel({
       <div className="grid gap-5 lg:grid-cols-2">
         <MarketSelect
           id="v3-symbol-select"
-          label="Pasar"
+          label="Market"
           value={market}
           options={marketOptions}
           onChange={onMarketChange}
@@ -82,7 +82,7 @@ export function SignalAiControlPanel({
           }}
           options={timeframeOptions.map((value) => ({
             value,
-            label: value === "DAILY_REFERENCE" ? "Referensi harian" : value,
+            label: value === "DAILY_REFERENCE" ? "Daily reference" : value,
           }))}
           disabled={timeframeOptions.length <= 1}
         />
@@ -119,7 +119,7 @@ export function SignalAiControlPanel({
             className="text-xs text-secondary-foreground"
             data-testid="fixed-timeframe-note"
           >
-            Interval tetap: analisis menggunakan satu interval data yang telah terverifikasi untuk market ini.
+            Fixed interval: analysis uses the one verified data interval available for this market.
           </p>
         ) : (
           <span />
@@ -131,7 +131,7 @@ export function SignalAiControlPanel({
           aria-busy={loading}
           className="h-11 w-full sm:w-auto"
         >
-          {loading ? "Menganalisis..." : "Analisis Signal"}
+          {loading ? "Analyzing..." : "Run Signal Analysis"}
         </Button>
       </div>
     </section>

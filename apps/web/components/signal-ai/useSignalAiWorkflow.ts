@@ -3,12 +3,13 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ApiError,
-  fetchAnalysisV3,
+  fetchExplanationV3,
   fetchCrossAssetAnalysis,
   saveHistoryEntry,
   type CaptureToken,
 } from "../../lib/api/client";
 import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
+import type { PublicExplanationResult } from "../../lib/contracts/explanation";
 import type { CrossAssetAnalysis } from "../../lib/contracts/crossAssetAnalysis";
 import {
   compatibleStrategies,
@@ -36,7 +37,11 @@ export interface AsyncState<T> {
 }
 
 export type SignalAiResult =
-  | { kind: "CRYPTO"; analysis: DecisionSupportAnalysisV3 }
+  | {
+      kind: "CRYPTO";
+      analysis: DecisionSupportAnalysisV3;
+      explanation: PublicExplanationResult;
+    }
   | { kind: "CROSS_ASSET"; analysis: CrossAssetAnalysis };
 
 export type SaveState = "idle" | "saving" | "success" | "error";
@@ -142,16 +147,22 @@ export function useSignalAiWorkflow() {
     try {
       if (isCryptoSelection(selection)) {
         if (!isV3Timeframe(timeframe)) return;
-        const data = await fetchAnalysisV3(
+        const result = await fetchExplanationV3(
           { symbol: selection.symbol, timeframe, tradingStyle, strategyFamily },
           controller.signal,
         );
         if (requestId.current !== id) return;
         setAnalysis({
           status: "success",
-          data: { kind: "CRYPTO", analysis: data },
+          data: {
+            kind: "CRYPTO",
+            analysis: result.data.analysis,
+            explanation: result.data.ai_explanation,
+          },
           errorCode: null,
         });
+        idempotencyKeyRef.current = result.captureToken ? crypto.randomUUID() : null;
+        setCaptureToken(result.captureToken);
       } else {
         const crossTimeframe = timeframe === "DAILY_REFERENCE" ? null : timeframe;
         const result = await fetchCrossAssetAnalysis(
@@ -192,7 +203,7 @@ export function useSignalAiWorkflow() {
   const saveToHistory = useCallback(async () => {
     if (
       analysis.status !== "success" ||
-      analysis.data?.kind !== "CROSS_ASSET" ||
+      analysis.data === null ||
       captureToken === null ||
       idempotencyKeyRef.current === null ||
       saveState === "saving" ||
@@ -207,7 +218,8 @@ export function useSignalAiWorkflow() {
     setSaveState("saving");
     try {
       await saveHistoryEntry({
-        artifactType: "CROSS_ASSET_ANALYSIS",
+        artifactType:
+          analysis.data.kind === "CRYPTO" ? "ANALYSIS_V3" : "CROSS_ASSET_ANALYSIS",
         artifact,
         captureToken: token,
         idempotencyKey,

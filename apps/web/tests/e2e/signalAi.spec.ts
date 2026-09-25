@@ -259,6 +259,22 @@ function noTradeNoEntryResult() {
   };
 }
 
+function explanationResponse(analysis: unknown) {
+  return {
+    analysis,
+    ai_explanation: {
+      status: "UNAVAILABLE",
+      reason_code: "PROVIDER_UNAVAILABLE",
+      provenance: null,
+      sections: null,
+      provider: null,
+      model: null,
+      latency_ms: null,
+      token_usage: null,
+    },
+  };
+}
+
 
 /**
  * D156/D157: the server-owned cross-asset catalog. Stubbed at the BFF
@@ -422,7 +438,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     ).toBeVisible();
 
     // D156 replaced the crypto-only "Simbol" dropdown with the grouped
-    // "Pasar" selector over the whole supervisor universe. The accepted A9
+    // "Market" selector over the whole supervisor universe. The accepted A9
     // crypto universe inside it is unchanged -- still exactly four symbols,
     // in the accepted order.
     await expect(marketTrigger(page)).toBeVisible();
@@ -457,15 +473,15 @@ test.describe("A9C supervisor Signal AI demo", () => {
       "USD/JPY",
       "AUD/USD",
     ]);
-    expect(await groupOptions(page, "Logam")).toEqual([
+    expect(await groupOptions(page, "Metals")).toEqual([
       "Gold (XAU/USD)",
       "Silver (XAG/USD)",
     ]);
-    expect(await groupOptions(page, "Energi")).toEqual([
+    expect(await groupOptions(page, "Energy")).toEqual([
       "WTI Crude Oil",
       "Brent Crude Oil",
     ]);
-    expect(await groupOptions(page, "Indeks Saham")).toEqual([
+    expect(await groupOptions(page, "Equity Indices")).toEqual([
       "S&P 500",
       "Nasdaq 100",
       "Dow Jones Industrial Average",
@@ -473,7 +489,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     ]);
 
     await expect(page.getByTestId("signal-ai-disclosure")).toContainText(
-      "VSignal adalah decision-support system.",
+      "VSignal is a decision-support system.",
     );
   });
 
@@ -481,21 +497,21 @@ test.describe("A9C supervisor Signal AI demo", () => {
     page,
   }) => {
     const requestedUrls: string[] = [];
-    await page.route("**/api/v3/analysis/**", async (route) => {
+    await page.route("**/api/v3/explanations/**", async (route) => {
       requestedUrls.push(route.request().url());
-      await route.fulfill({ json: trendFollowingResult() });
+      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
     });
 
     await page.goto("/signal-ai");
     await page.getByLabel("Strategy").selectOption("TREND_FOLLOWING");
-    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await page.getByRole("button", { name: "Run Signal Analysis" }).click();
 
     await expect(page.getByTestId("signal-direction")).toHaveText("BUY");
     await expect(page.getByTestId("signal-strength")).toContainText("75 / 100");
 
     expect(requestedUrls).toHaveLength(1);
     const url = new URL(requestedUrls[0]);
-    expect(url.pathname).toBe("/api/v3/analysis/BTCUSDT");
+    expect(url.pathname).toBe("/api/v3/explanations/BTCUSDT");
     expect(url.searchParams.get("timeframe")).toBe("H1");
     expect(url.searchParams.get("trading_style")).toBe("DAY_TRADE");
     expect(url.searchParams.get("strategy_family")).toBe("TREND_FOLLOWING");
@@ -505,7 +521,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await expect(risk).toContainText("Entry");
     await expect(risk).toContainText("Stop Loss (SL)");
     await expect(risk).toContainText("Take Profit (TP)");
-    await expect(risk).toContainText("Kedaluwarsa");
+    await expect(risk).toContainText("Expires At");
 
     // Exactly one Take Profit is shown, and it is the contract's level-1
     // target. TP2/TP3 stay in the payload and out of the interface.
@@ -517,19 +533,19 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await expect(page.getByText("85,400")).toHaveCount(0);
 
     await expect(page.getByTestId("signal-strength-disclosure")).toContainText(
-      "Signal Strength bukan probabilitas kemenangan.",
+      "Signal Strength is not a win probability.",
     );
   });
 
   test("Scenario 3: AUTO shows requested vs selected and the selection reason", async ({
     page,
   }) => {
-    await page.route("**/api/v3/analysis/**", async (route) => {
-      await route.fulfill({ json: autoRoutedResult() });
+    await page.route("**/api/v3/explanations/**", async (route) => {
+      await route.fulfill({ json: explanationResponse(autoRoutedResult()) });
     });
 
     await page.goto("/signal-ai");
-    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await page.getByRole("button", { name: "Run Signal Analysis" }).click();
 
     await expect(page.getByTestId("requested-family")).toHaveText("Auto");
     await expect(page.getByTestId("selected-family")).toHaveText("Breakout");
@@ -546,37 +562,37 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 4: NEWS is scoreless -- never a fabricated zero", async ({
     page,
   }) => {
-    await page.route("**/api/v3/analysis/**", async (route) => {
-      await route.fulfill({ json: newsScorelessResult() });
+    await page.route("**/api/v3/explanations/**", async (route) => {
+      await route.fulfill({ json: explanationResponse(newsScorelessResult()) });
     });
 
     await page.goto("/signal-ai");
     await page.getByLabel("Strategy").selectOption("NEWS");
-    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await page.getByRole("button", { name: "Run Signal Analysis" }).click();
 
     await expect(page.getByTestId("signal-direction")).toHaveText("SELL");
     await expect(
       page.getByTestId("signal-strength-not-applicable"),
-    ).toContainText("tidak memakai skor");
+    ).toContainText("does not use a score");
     await expect(page.getByTestId("signal-strength")).toHaveCount(0);
     await expect(page.getByText("0 / 100")).toHaveCount(0);
-    await expect(page.getByText("sentimen penyedia berita")).toBeVisible();
+    await expect(page.getByText("provider sentiment")).toBeVisible();
   });
 
   test("Scenario 5: NO_TRADE stays NO_TRADE and unavailable risk shows its real reason", async ({
     page,
   }) => {
-    await page.route("**/api/v3/analysis/**", async (route) => {
-      await route.fulfill({ json: noTradeNoEntryResult() });
+    await page.route("**/api/v3/explanations/**", async (route) => {
+      await route.fulfill({ json: explanationResponse(noTradeNoEntryResult()) });
     });
 
     await page.goto("/signal-ai");
-    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await page.getByRole("button", { name: "Run Signal Analysis" }).click();
 
     await expect(page.getByTestId("signal-direction")).toHaveText("NO_TRADE");
     await expect(page.getByText("HOLD", { exact: true })).toHaveCount(0);
     await expect(page.getByTestId("risk-unavailable")).toContainText(
-      "harga entry acuan yang otoritatif belum tersedia",
+      "authoritative reference entry is unavailable",
     );
     await expect(page.getByTestId("risk-available")).toHaveCount(0);
   });
@@ -584,12 +600,12 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 6: changing a selection invalidates the displayed result", async ({
     page,
   }) => {
-    await page.route("**/api/v3/analysis/**", async (route) => {
-      await route.fulfill({ json: trendFollowingResult() });
+    await page.route("**/api/v3/explanations/**", async (route) => {
+      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
     });
 
     await page.goto("/signal-ai");
-    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await page.getByRole("button", { name: "Run Signal Analysis" }).click();
     await expect(page.getByTestId("signal-direction")).toBeVisible();
 
     await selectTimeframe(page, "H4");
@@ -599,11 +615,11 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 7: the accepted legacy pages still work", async ({ page }) => {
     await page.goto("/");
     await expect(
-      page.getByRole("heading", { name: "Analisis", level: 1 }),
+      page.getByRole("heading", { name: "Analysis", level: 1 }),
     ).toBeVisible();
     await page.goto("/scanner");
     await expect(
-      page.getByRole("button", { name: "Jalankan Scanner" }),
+      page.getByRole("button", { name: "Run Scanner" }),
     ).toBeVisible();
     await page.goto("/chart-review");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -614,8 +630,8 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 8: usable on a mobile viewport", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await stubCrossAssetCatalog(page);
-    await page.route("**/api/v3/analysis/**", async (route) => {
-      await route.fulfill({ json: trendFollowingResult() });
+    await page.route("**/api/v3/explanations/**", async (route) => {
+      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
     });
 
     await page.goto("/signal-ai");
@@ -625,14 +641,14 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await expect(marketTrigger(page)).toBeVisible();
     await expect(page.locator("#v3-symbol-select")).toHaveCount(1);
     await expect
-      .poll(() => groupOptions(page, "Indeks Saham"))
+      .poll(() => groupOptions(page, "Equity Indices"))
       .toEqual([
         "S&P 500",
         "Nasdaq 100",
         "Dow Jones Industrial Average",
         "DAX 40",
       ]);
-    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await page.getByRole("button", { name: "Run Signal Analysis" }).click();
     await expect(page.getByTestId("signal-direction")).toBeVisible();
 
     // No horizontal overflow on a phone-width viewport.
@@ -648,9 +664,9 @@ test.describe("A9C supervisor Signal AI demo", () => {
   }) => {
     await stubCrossAssetCatalog(page);
     const requestedUrls: string[] = [];
-    await page.route("**/api/v3/analysis/**", async (route) => {
+    await page.route("**/api/v3/explanations/**", async (route) => {
       requestedUrls.push(route.request().url());
-      await route.fulfill({ json: trendFollowingResult() });
+      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
     });
 
     await page.goto("/signal-ai");
@@ -666,11 +682,11 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await selectMarket(page, "CRYPTO:ETHUSDT");
     await expect(page.getByTestId("cross-asset-notice")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await page.getByRole("button", { name: "Run Signal Analysis" }).click();
     await expect(page.getByTestId("signal-direction")).toBeVisible();
 
     expect(requestedUrls).toHaveLength(1);
-    expect(requestedUrls[0]).toContain("/api/v3/analysis/ETHUSDT");
+    expect(requestedUrls[0]).toContain("/api/v3/explanations/ETHUSDT");
   });
 
   test("Scenario 10: supported cross-asset analysis uses only its dedicated boundary", async ({
@@ -678,9 +694,9 @@ test.describe("A9C supervisor Signal AI demo", () => {
   }) => {
     await stubCrossAssetCatalog(page);
     const requestedUrls: string[] = [];
-    await page.route("**/api/v3/analysis/**", async (route) => {
+    await page.route("**/api/v3/explanations/**", async (route) => {
       requestedUrls.push(route.request().url());
-      await route.fulfill({ json: trendFollowingResult() });
+      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
     });
     const crossRequests: string[] = [];
     await page.route("**/api/cross-assets/analysis", async (route) => {
@@ -689,19 +705,19 @@ test.describe("A9C supervisor Signal AI demo", () => {
     });
 
     await page.goto("/signal-ai");
-    await expect.poll(() => groupOptions(page, "Logam")).toHaveLength(2);
+    await expect.poll(() => groupOptions(page, "Metals")).toHaveLength(2);
 
     await selectMarket(page, "CROSS_ASSET:EURUSD");
     await expectSelectedTimeframe(page, "M15");
     await expectTimeframeLocked(page);
-    await page.getByRole("button", { name: "Analisis Signal" }).click();
+    await page.getByRole("button", { name: "Run Signal Analysis" }).click();
     await expect(page.getByTestId("cross-asset-analysis-result")).toBeVisible();
     await expect(page.getByTestId("cross-signal-direction")).toHaveText("BUY");
 
     await selectMarket(page, "CROSS_ASSET:DAX40");
-    await expect(page.getByRole("button", { name: "Analisis Signal" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Run Signal Analysis" })).toBeDisabled();
     await expect(page.getByTestId("cross-asset-notice")).toContainText(
-      "Belum ada kapabilitas terverifikasi",
+      "No verified capability",
     );
 
     expect(requestedUrls).toEqual([]);
@@ -719,9 +735,9 @@ test.describe("A9C supervisor Signal AI demo", () => {
     // connectivity claim (D157).
     await selectMarket(page, "CROSS_ASSET:XAUUSD");
     const notice = page.getByTestId("cross-asset-notice");
-    await expect(notice).not.toContainText("analisis tidak tersedia");
+    await expect(notice).not.toContainText("analysis unavailable");
     await expect(page.getByTestId("cross-asset-data-status")).toHaveText(
-      "Penyedia data sudah dikonfigurasi",
+      "Data provider configured",
     );
 
     // An unresolved *production* mapping states that plainly, with no
@@ -729,7 +745,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     // evidence, so the two lines never contradict each other.
     await selectMarket(page, "CROSS_ASSET:BRENTUSD");
     await expect(page.getByTestId("cross-asset-data-status")).toHaveText(
-      "Provider produksi belum ditetapkan",
+      "Production provider not assigned",
     );
     await expect(page.getByTestId("cross-asset-capability")).toBeVisible();
 
@@ -737,7 +753,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     const body = (await page.locator("body").innerText()).toLowerCase();
     expect(body).not.toContain("coming soon");
     expect(body).not.toContain("segera hadir");
-    expect(body).not.toContain("terhubung");
+    expect(body).not.toContain("connected");
     expect(await notice.innerText()).not.toMatch(/\d+[.,]\d{2,}/);
   });
 });

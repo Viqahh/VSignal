@@ -184,8 +184,8 @@ export function MarketSelect({
                   setQuery(event.target.value);
                   setActiveIndex(0);
                 }}
-                placeholder="Cari pasar…"
-                aria-label="Cari pasar"
+                placeholder="Search markets…"
+                aria-label="Search markets"
                 className="h-8 w-full rounded bg-secondary/50 pl-8 pr-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary/50"
               />
             </div>
@@ -198,7 +198,7 @@ export function MarketSelect({
             >
               {flat.length === 0 && (
                 <li className="p-3 text-center text-xs text-secondary-foreground">
-                  Pasar tidak ditemukan
+                  No markets found
                 </li>
               )}
               {filtered.map((group) => (

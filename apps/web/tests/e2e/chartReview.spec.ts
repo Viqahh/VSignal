@@ -14,10 +14,10 @@ test("capability controls are keyboard-operable and responsive", async ({ page }
   });
   await page.goto("/chart-review");
 
-  const market = page.getByRole("combobox", { name: "Pasar" });
+  const market = page.getByRole("combobox", { name: "Market" });
   await market.focus();
   await page.keyboard.press("Enter");
-  const search = page.getByRole("textbox", { name: "Cari pasar" });
+  const search = page.getByRole("textbox", { name: "Search markets" });
   await search.fill("S&P 500");
   await page.keyboard.press("Enter");
 
@@ -46,10 +46,10 @@ test("Chart Review mismatch: authoritative snapshot first, extracted ETH marked 
     mimeType: "image/png",
     buffer: FAKE_PNG,
   });
-  await page.getByRole("button", { name: "Review Chart dengan AI" }).click();
+  await page.getByRole("button", { name: "Review Chart with AI" }).click();
 
-  const authoritative = page.getByText("Data Pasar Backend (Otoritatif)");
-  const extraction = page.getByText("Dari gambar · non-authoritative");
+  const authoritative = page.getByText("Authoritative Market Data");
+  const extraction = page.getByText("From Image · Non-Authoritative");
   await expect(authoritative).toBeVisible();
   await expect(extraction).toBeVisible();
 
@@ -57,7 +57,9 @@ test("Chart Review mismatch: authoritative snapshot first, extracted ETH marked 
   const extractionBox = await extraction.boundingBox();
   expect(authoritativeBox!.y).toBeLessThan(extractionBox!.y);
 
-  await expect(page.getByText(/Simbol pada chart tampak berbeda/)).toBeVisible();
+  await expect(
+    page.getByText(/chart symbol appears different from the selected symbol/),
+  ).toBeVisible();
 });
 
 test("D96 Finding 2: full extraction renders in authoritative -> reconciliation -> extraction DOM order, and extracted values never appear in the authoritative section", async ({
@@ -73,11 +75,11 @@ test("D96 Finding 2: full extraction renders in authoritative -> reconciliation 
     mimeType: "image/png",
     buffer: FAKE_PNG,
   });
-  await page.getByRole("button", { name: "Review Chart dengan AI" }).click();
+  await page.getByRole("button", { name: "Review Chart with AI" }).click();
 
-  const authoritative = page.getByText("Data Pasar Backend (Otoritatif)");
-  const reconciliation = page.getByText("Hasil Pencocokan");
-  const extraction = page.getByText("Dari gambar · non-authoritative");
+  const authoritative = page.getByText("Authoritative Market Data");
+  const reconciliation = page.getByText("Reconciliation Result");
+  const extraction = page.getByText("From Image · Non-Authoritative");
   await expect(authoritative).toBeVisible();
   await expect(reconciliation).toBeVisible();
   await expect(extraction).toBeVisible();
@@ -88,13 +90,13 @@ test("D96 Finding 2: full extraction renders in authoritative -> reconciliation 
   expect(authoritativeBox!.y).toBeLessThan(reconciliationBox!.y);
   expect(reconciliationBox!.y).toBeLessThan(extractionBox!.y);
 
-  await expect(page.getByText("Level Harga Terlihat")).toBeVisible();
-  await expect(page.getByText("Kandidat Support")).toBeVisible();
-  await expect(page.getByText("Kandidat Resistance")).toBeVisible();
-  await expect(page.getByText("Indikator Terlihat")).toBeVisible();
-  await expect(page.getByText("Anotasi")).toBeVisible();
+  await expect(page.getByText("Visible Price Levels")).toBeVisible();
+  await expect(page.getByText("Support Candidates")).toBeVisible();
+  await expect(page.getByText("Resistance Candidates")).toBeVisible();
+  await expect(page.getByText("Visible Indicators")).toBeVisible();
+  await expect(page.getByText("Annotations")).toBeVisible();
 
-  const authoritativeSection = page.locator("section", { hasText: "Data Pasar Backend (Otoritatif)" }).first();
+  const authoritativeSection = page.locator("section", { hasText: "Authoritative Market Data" }).first();
   await expect(authoritativeSection).not.toContainText("79,200");
   await expect(authoritativeSection).not.toContainText("80,900");
 });

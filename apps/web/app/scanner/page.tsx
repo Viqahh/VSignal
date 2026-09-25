@@ -22,12 +22,12 @@ type DisplayFilter =
   "ALL" | "QUALIFYING" | "BUY" | "SELL" | "NO_TRADE" | "UNAVAILABLE";
 
 const DISPLAY_FILTER_OPTIONS: Array<{ value: DisplayFilter; label: string }> = [
-  { value: "ALL", label: "Semua" },
-  { value: "QUALIFYING", label: "Memenuhi kondisi" },
+  { value: "ALL", label: "All" },
+  { value: "QUALIFYING", label: "Meets Conditions" },
   { value: "BUY", label: "BUY" },
   { value: "SELL", label: "SELL" },
   { value: "NO_TRADE", label: "NO_TRADE" },
-  { value: "UNAVAILABLE", label: "Tidak tersedia" },
+  { value: "UNAVAILABLE", label: "Unavailable" },
 ];
 
 function matchesDisplayFilter(
@@ -69,8 +69,8 @@ export default function ScannerPage() {
   return (
     <div className="vs-stack">
       <PageHeader
-        title="Scanner Pasar"
-        lead="Memindai kondisi teknikal deterministik pada seluruh pasar yang didukung."
+        title="Market Scanner"
+        lead="Scan deterministic technical conditions across all supported markets."
       />
 
       <section className="rounded-xl border border-border bg-card p-5 shadow-sm shadow-black/20">
@@ -95,10 +95,10 @@ export default function ScannerPage() {
           >
             <ScanSearch size={16} aria-hidden="true" />
             {isLoading
-              ? "Memindai pasar..."
+              ? "Scanning markets..."
               : result
-                ? "Pindai Ulang"
-                : "Jalankan Scanner"}
+                ? "Scan Again"
+                : "Run Scanner"}
           </Button>
         </div>
       </section>
@@ -106,8 +106,8 @@ export default function ScannerPage() {
       <div aria-live="polite" aria-busy={isLoading}>
         {status === "idle" && result === null && (
           <StateCard
-            title="Scanner belum dijalankan"
-            body="Pilih timeframe, lalu jalankan scanner untuk memindai seluruh pasar yang didukung."
+            title="Scanner has not run yet"
+            body="Select a timeframe, then run the scanner across all supported markets."
           />
         )}
 
@@ -116,7 +116,7 @@ export default function ScannerPage() {
         {status === "error" && (
           <StateCard
             tone="danger"
-            title="Scanner gagal dijalankan"
+            title="Scanner could not run"
             body={scannerErrorCopy(errorCode ?? undefined)}
             actions={
               <Button
@@ -124,7 +124,7 @@ export default function ScannerPage() {
                 variant="secondary"
                 onClick={() => void runScan()}
               >
-                Coba Lagi
+                Try Again
               </Button>
             }
           />
@@ -135,16 +135,16 @@ export default function ScannerPage() {
             <section className="vs-card">
               <div className="vs-grid">
                 <Stat
-                  label="Dipindai"
-                  value={`${result.total_markets} pasar`}
+                  label="Scanned"
+                  value={`${result.total_markets} markets`}
                 />
-                <Stat label="Data tersedia" value={result.available_markets} />
+                <Stat label="Available Data" value={result.available_markets} />
                 <Stat
-                  label="Memenuhi kondisi"
+                  label="Meets Conditions"
                   value={result.qualifying_markets}
                 />
                 <Stat
-                  label="Data tidak tersedia"
+                  label="Unavailable Data"
                   value={result.unavailable_markets}
                 />
               </div>
@@ -154,7 +154,7 @@ export default function ScannerPage() {
             <div className="vs-history-filters">
               <Select
                 id="scanner-display-filter"
-                label="Tampilkan"
+                label="Show"
                 value={displayFilter}
                 onChange={(event) =>
                   setDisplayFilter(event.target.value as DisplayFilter)
@@ -165,28 +165,28 @@ export default function ScannerPage() {
 
             {visibleItems.length === 0 ? (
               <StateCard
-                title="Tidak ada pasar pada filter ini"
-                body="Ubah filter tampilan untuk melihat pasar lain. Filter hanya mengubah tampilan dan tidak menjalankan pemindaian baru."
+                title="No markets match this filter"
+                body="Change the display filter to see other markets. Filtering does not run a new scan."
               />
             ) : (
               <section className="vs-card">
                 {result.unavailable_markets > 0 && (
                   <div className="vs-disclosure" role="status">
-                    Sebagian pasar tidak tersedia pada pemindaian ini. Hasil pasar lain tetap dipertahankan tanpa membuat hasil pengganti.
+                    Some markets were unavailable during this scan. Available results remain visible without fabricated replacements.
                   </div>
                 )}
                 <div className="vs-records-scroll">
                   <table className="vs-records">
                     <caption className="vs-sr-only">
-                      Hasil scanner per pasar, dalam urutan kanonik dari server.
+                      Scanner results by market in the server-defined canonical order.
                     </caption>
                     <thead>
                       <tr>
-                        <th scope="col">Pasar</th>
-                        <th scope="col">Kelas aset</th>
+                        <th scope="col">Market</th>
+                        <th scope="col">Asset Class</th>
                         <th scope="col">Timeframe</th>
-                        <th scope="col">Arah teknikal</th>
-                        <th scope="col">Keputusan akhir</th>
+                        <th scope="col">Technical Direction</th>
+                        <th scope="col">Final Decision</th>
                         <th scope="col">Signal Strength</th>
                         <th scope="col">Score</th>
                         <th scope="col">RSI14</th>
@@ -194,7 +194,7 @@ export default function ScannerPage() {
                         <th scope="col">Breakout 20-bar</th>
                         <th scope="col">Breakdown 20-bar</th>
                         <th scope="col">Provider</th>
-                        <th scope="col">Observasi terakhir</th>
+                        <th scope="col">Latest Observation</th>
                       </tr>
                     </thead>
                     <tbody>

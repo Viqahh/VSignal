@@ -29,12 +29,12 @@ export const MARKET_LABEL: Record<string, string> = {
   "CROSS_ASSET:DAX40": "DAX 40",
 };
 
-export function marketTrigger(page: Page, label = "Pasar"): Locator {
+export function marketTrigger(page: Page, label = "Market"): Locator {
   return page.getByRole("combobox", { name: label, exact: true });
 }
 
 /** Open the market list and return its listbox. */
-export async function openMarketList(page: Page, label = "Pasar"): Promise<Locator> {
+export async function openMarketList(page: Page, label = "Market"): Promise<Locator> {
   const trigger = marketTrigger(page, label);
   if ((await trigger.getAttribute("aria-expanded")) !== "true") {
     await trigger.click();
@@ -46,7 +46,7 @@ export async function openMarketList(page: Page, label = "Pasar"): Promise<Locat
 export async function selectMarket(
   page: Page,
   value: string,
-  label = "Pasar",
+  label = "Market",
 ): Promise<void> {
   const list = await openMarketList(page, label);
   const name = MARKET_LABEL[value] ?? value;
@@ -60,7 +60,7 @@ export async function selectMarket(
 /** Every option label currently offered. */
 export async function marketOptionLabels(
   page: Page,
-  label = "Pasar",
+  label = "Market",
 ): Promise<string[]> {
   const list = await openMarketList(page, label);
   return list.getByRole("option").allInnerTexts();

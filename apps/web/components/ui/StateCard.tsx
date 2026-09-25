@@ -66,7 +66,7 @@ export function LoadingCard({ testId }: { testId?: string }) {
       aria-live="polite"
       data-testid={testId}
     >
-      <span className="vs-sr-only">Memuat…</span>
+      <span className="vs-sr-only">Loading…</span>
       <Skeleton height={18} width="40%" />
       <div style={{ height: 12 }} />
       <Skeleton height={72} />

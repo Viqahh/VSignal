@@ -72,7 +72,7 @@ beforeEach(() => {
 describe("Chart Review page", () => {
   it("derives eligible markets and exact timeframes from OHLC capabilities", async () => {
     render(<ChartReviewPage />);
-    const market = screen.getByRole("combobox", { name: "Pasar" });
+    const market = screen.getByRole("combobox", { name: "Market" });
     await waitFor(() => expect(fetchCatalogMock).toHaveBeenCalledTimes(1));
     await userEvent.click(market);
 
@@ -84,18 +84,18 @@ describe("Chart Review page", () => {
     await userEvent.click(screen.getByRole("option", { name: "S&P 500" }));
     expect(screen.getByRole("radio", { name: "D1" })).toBeChecked();
     expect(screen.getAllByRole("radio")).toHaveLength(1);
-    expect(screen.getByText(/Interval tetap/)).toBeInTheDocument();
+    expect(screen.getByText(/Fixed interval/)).toBeInTheDocument();
   });
 
   it("sends a selected cross-asset timeframe unchanged", async () => {
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
     render(<ChartReviewPage />);
-    const market = screen.getByRole("combobox", { name: "Pasar" });
+    const market = screen.getByRole("combobox", { name: "Market" });
     await userEvent.click(market);
     await userEvent.click(await screen.findByRole("option", { name: "Silver (XAG/USD)" }));
     await userEvent.click(screen.getByRole("radio", { name: "H1" }));
-    await userEvent.upload(screen.getByLabelText("Pilih File Chart"), pngFile());
-    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+    await userEvent.upload(screen.getByLabelText("Choose Chart File"), pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
     await waitFor(() => expect(postChartReviewMock).toHaveBeenCalledTimes(1));
     expect(postChartReviewMock.mock.calls[0].slice(0, 2)).toEqual(["XAGUSD", "H1"]);
@@ -103,7 +103,7 @@ describe("Chart Review page", () => {
 
   it("rejects an unsupported file type client-side without calling the BFF", async () => {
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     const file = new File(["x"], "doc.pdf", { type: "application/pdf" });
     // `userEvent.upload` enforces the input's own `accept` attribute (as
     // a real browser file picker would), so a mismatched file never
@@ -113,21 +113,21 @@ describe("Chart Review page", () => {
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     fireEvent.change(input);
 
-    expect(screen.getByText(/Format gambar tidak didukung/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Review Chart dengan AI/ })).toBeDisabled();
+    expect(screen.getByText(/Unsupported image format/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Review Chart with AI/ })).toBeDisabled();
   });
 
   it("rejects an oversized file client-side", async () => {
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     const file = pngFile("big.png", 9 * 1024 * 1024);
     await userEvent.upload(input, file);
-    expect(screen.getByText(/Ukuran gambar melebihi batas maksimum/)).toBeInTheDocument();
+    expect(screen.getByText(/image exceeds the 8 MB limit/i)).toBeInTheDocument();
   });
 
   it("creates and revokes an object URL for the preview lifecycle", async () => {
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
     expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
 
@@ -138,13 +138,13 @@ describe("Chart Review page", () => {
   it("shows MATCH classification without claiming full verification", async () => {
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
-    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
     await waitFor(() =>
       expect(
-        screen.getByText("Tidak ada konflik yang terdeteksi pada pemeriksaan yang tersedia."),
+        screen.getByText("No conflict was detected by the available checks."),
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText(/Terverifikasi sepenuhnya/)).not.toBeInTheDocument();
@@ -153,23 +153,23 @@ describe("Chart Review page", () => {
   it("renders the authoritative snapshot before the AI extraction, and marks extraction non-authoritative", async () => {
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewSymbolMismatchFixture()));
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
-    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
-    await waitFor(() => expect(screen.getByText("Data Pasar Backend (Otoritatif)")).toBeInTheDocument());
-    expect(screen.getByText("Dari gambar · non-authoritative")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Authoritative Market Data")).toBeInTheDocument());
+    expect(screen.getByText("From Image · Non-Authoritative")).toBeInTheDocument();
     expect(
-      screen.getByText(/Simbol pada chart tampak berbeda dari simbol yang dipilih/),
+      screen.getByText(/chart symbol appears different from the selected symbol/),
     ).toBeInTheDocument();
   });
 
   it("always surfaces non-empty warnings", async () => {
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewSymbolMismatchFixture()));
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
-    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
     await waitFor(() =>
       expect(screen.getByText("chart symbol differs from the selected market")).toBeInTheDocument(),
@@ -179,49 +179,49 @@ describe("Chart Review page", () => {
   it("keeps the authoritative snapshot visible when AI is UNAVAILABLE", async () => {
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewUnavailableFixture()));
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
-    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
     await waitFor(() =>
       expect(
-        screen.getByText("AI Chart Review sedang tidak tersedia. Data pasar backend tetap ditampilkan."),
+        screen.getByText("AI Chart Review is unavailable. Authoritative market data remains visible."),
       ).toBeInTheDocument(),
     );
-    expect(screen.getByText("Data Pasar Backend (Otoritatif)")).toBeInTheDocument();
+    expect(screen.getByText("Authoritative Market Data")).toBeInTheDocument();
   });
 
   it("D96 Finding 2: renders every non-empty accepted ChartReading extraction field", async () => {
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewFullExtractionFixture()));
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
-    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
-    await waitFor(() => expect(screen.getByText("Level Harga Terlihat")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Visible Price Levels")).toBeInTheDocument());
     expect(screen.getByText("81,000, 79,500")).toBeInTheDocument();
 
-    expect(screen.getByText("Kandidat Support")).toBeInTheDocument();
+    expect(screen.getByText("Support Candidates")).toBeInTheDocument();
     expect(screen.getByText("79,200")).toBeInTheDocument();
 
-    expect(screen.getByText("Kandidat Resistance")).toBeInTheDocument();
+    expect(screen.getByText("Resistance Candidates")).toBeInTheDocument();
     expect(screen.getByText("80,900")).toBeInTheDocument();
 
-    expect(screen.getByText("Indikator Terlihat")).toBeInTheDocument();
+    expect(screen.getByText("Visible Indicators")).toBeInTheDocument();
     expect(screen.getByText("RSI(14) = 58, EMA(20) crossing above EMA(50)")).toBeInTheDocument();
 
-    expect(screen.getByText("Anotasi")).toBeInTheDocument();
-    expect(screen.getByText("Garis tren naik tergambar sejak awal sesi")).toBeInTheDocument();
+    expect(screen.getByText("Annotations")).toBeInTheDocument();
+    expect(screen.getByText("An upward trend line is visible from the start of the session")).toBeInTheDocument();
 
-    expect(screen.getByText("Keterbatasan")).toBeInTheDocument();
-    expect(screen.getByText("Dari gambar · non-authoritative")).toBeInTheDocument();
+    expect(screen.getByText("Limitations")).toBeInTheDocument();
+    expect(screen.getByText("From Image · Non-Authoritative")).toBeInTheDocument();
 
     // The extracted support/resistance values must never leak into the
     // authoritative snapshot section -- only the backend's own
     // authoritative fields (symbol/timeframe/close/bias/as-of) appear
     // there, none of which are these extracted decimal candidates.
     const authoritativeSection = screen
-      .getByText("Data Pasar Backend (Otoritatif)")
+      .getByText("Authoritative Market Data")
       .closest("section");
     expect(authoritativeSection).not.toBeNull();
     expect(authoritativeSection).not.toHaveTextContent("79,200");
@@ -231,16 +231,16 @@ describe("Chart Review page", () => {
   it("D96 Finding 2: never fabricates rows for empty extraction arrays", async () => {
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
     render(<ChartReviewPage />);
-    const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
-    await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
-    await waitFor(() => expect(screen.getByText("Dari gambar · non-authoritative")).toBeInTheDocument());
-    expect(screen.queryByText("Level Harga Terlihat")).not.toBeInTheDocument();
-    expect(screen.queryByText("Kandidat Support")).not.toBeInTheDocument();
-    expect(screen.queryByText("Kandidat Resistance")).not.toBeInTheDocument();
-    expect(screen.queryByText("Indikator Terlihat")).not.toBeInTheDocument();
-    expect(screen.queryByText("Anotasi")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("From Image · Non-Authoritative")).toBeInTheDocument());
+    expect(screen.queryByText("Visible Price Levels")).not.toBeInTheDocument();
+    expect(screen.queryByText("Support Candidates")).not.toBeInTheDocument();
+    expect(screen.queryByText("Resistance Candidates")).not.toBeInTheDocument();
+    expect(screen.queryByText("Visible Indicators")).not.toBeInTheDocument();
+    expect(screen.queryByText("Annotations")).not.toBeInTheDocument();
   });
 
   describe("A5 History save", () => {
@@ -261,11 +261,11 @@ describe("Chart Review page", () => {
         latest_note: null,
       } as never);
       render(<ChartReviewPage />);
-      const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+      const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
       await userEvent.upload(input, pngFile());
-      await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+      await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
-      await userEvent.click(await screen.findByRole("button", { name: "Simpan ke Riwayat" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
       await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
       const call = saveHistoryEntryMock.mock.calls[0][0];
       expect(call.artifactType).toBe("CHART_REVIEW");
@@ -282,26 +282,26 @@ describe("Chart Review page", () => {
         captureToken: null,
       });
       render(<ChartReviewPage />);
-      const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+      const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
       await userEvent.upload(input, pngFile());
-      await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
+      await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
       await waitFor(() =>
-        expect(screen.getByText("Penyimpanan riwayat sedang tidak tersedia.")).toBeInTheDocument(),
+        expect(screen.getByText("History saving is currently unavailable.")).toBeInTheDocument(),
       );
-      expect(screen.getByRole("button", { name: "Simpan ke Riwayat" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save to History" })).toBeDisabled();
     });
 
     it("changing the selected file clears the previous savable capture token", async () => {
       postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
       render(<ChartReviewPage />);
-      const input = screen.getByLabelText("Pilih File Chart") as HTMLInputElement;
+      const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
       await userEvent.upload(input, pngFile());
-      await userEvent.click(screen.getByRole("button", { name: /Review Chart dengan AI/ }));
-      await screen.findByRole("button", { name: "Simpan ke Riwayat" });
+      await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
+      await screen.findByRole("button", { name: "Save to History" });
 
       await userEvent.upload(input, pngFile("chart2.png"));
-      expect(screen.queryByRole("button", { name: "Simpan ke Riwayat" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Save to History" })).not.toBeInTheDocument();
     });
   });
 });

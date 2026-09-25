@@ -3,7 +3,12 @@ import {
   decisionSupportAnalysisV3Schema,
   type DecisionSupportAnalysisV3,
 } from "../contracts/analysisV3";
-import { explanationHttpResponseSchema, type ExplanationHttpResponse } from "../contracts/explanation";
+import {
+  explanationHttpResponseSchema,
+  explanationV3HttpResponseSchema,
+  type ExplanationHttpResponse,
+  type ExplanationV3HttpResponse,
+} from "../contracts/explanation";
 import { chartReviewResultSchema, type ChartReviewResult } from "../contracts/chartReview";
 import { engineErrorSchema } from "../contracts/common";
 import {
@@ -22,6 +27,7 @@ import {
   type HistoryEntryDetail,
   type HistoryListResponse,
   type HistoryNoteRevision,
+  type HistoryTimeframe,
 } from "../contracts/history";
 import type { Symbol, Timeframe } from "../product/constants";
 import type {
@@ -84,8 +90,7 @@ export async function fetchAnalysis(
  * A9C (D128): runs one accepted v3 multi-strategy analysis through the
  * same-origin BFF. All four inputs are canonical enum values from
  * `lib/product/v3Constants.ts`; the response is validated against the
- * strict v3 contract and never cast from unknown JSON. No capture token
- * is read -- the v3 artifact is deliberately not wired to A5 History.
+ * strict v3 contract and never cast from unknown JSON.
  */
 export async function fetchAnalysisV3(
   params: {
@@ -111,6 +116,33 @@ export async function fetchAnalysisV3(
   const parsed = decisionSupportAnalysisV3Schema.safeParse(json);
   if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
   return parsed.data;
+}
+
+export async function fetchExplanationV3(
+  params: {
+    symbol: Symbol;
+    timeframe: V3Timeframe;
+    tradingStyle: TradingStyle;
+    strategyFamily: StrategyFamily;
+  },
+  signal: AbortSignal,
+): Promise<{ data: ExplanationV3HttpResponse; captureToken: CaptureToken }> {
+  const query = new URLSearchParams({
+    timeframe: params.timeframe,
+    trading_style: params.tradingStyle,
+    strategy_family: params.strategyFamily,
+  });
+  const response = await fetch(`/api/v3/explanations/${params.symbol}?${query.toString()}`, {
+    method: "POST",
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseErrorBody(response);
+  const captureToken = readCaptureToken(response);
+  const json = await response.json();
+  const parsed = explanationV3HttpResponseSchema.safeParse(json);
+  if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
+  return { data: parsed.data, captureToken };
 }
 
 /**
@@ -231,8 +263,8 @@ export async function saveHistoryEntry(params: {
 }
 
 export async function listHistory(params: {
-  symbol?: Symbol;
-  timeframe?: Timeframe;
+  symbol?: string;
+  timeframe?: HistoryTimeframe;
   artifactType?: HistoryArtifactType;
   cursor?: string;
   limit?: number;

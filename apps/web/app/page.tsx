@@ -51,8 +51,8 @@ export default function Home() {
   return (
     <div className="vs-stack">
       <PageHeader
-        title="Analisis"
-        lead="Analisis teknikal deterministik dan skenario risiko untuk pasar yang didukung."
+        title="Analysis"
+        lead="Deterministic technical analysis and risk scenarios for supported markets."
       />
 
       <AnalysisControlPanel
@@ -74,9 +74,9 @@ export default function Home() {
 
       {selectedOption.analyzable && analysis.status === "idle" && (
         <StateCard
-          title="Belum ada analisis"
+          title="No analysis yet"
           body={
-            "Pilih pasar dan timeframe, lalu tekan \u201cAnalisis Sekarang\u201d untuk memuat data pasar dan hasil analisis."
+            "Select a market and timeframe, then choose “Run Analysis” to load market data and results."
           }
         />
       )}
@@ -89,11 +89,11 @@ export default function Home() {
         ) : (
           <StateCard
             tone="danger"
-            title="Analisis gagal dimuat"
+            title="Analysis could not be loaded"
             body={crossAssetErrorCopy(analysis.errorCode ?? undefined)}
             actions={
               <Button type="button" variant="secondary" onClick={() => void runAnalysis()}>
-                Coba lagi
+                Try Again
               </Button>
             }
           />
@@ -103,7 +103,7 @@ export default function Home() {
       {isCrypto && cryptoAnalysis.status === "success" && cryptoAnalysis.data && (
         <div className="vs-stack">
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
-            Hasil analisis dimuat
+            Analysis results loaded
           </h2>
           <MarketOverviewCard overview={cryptoAnalysis.data.market_overview} summaryOnly />
           <TechnicalAnalysisCard
@@ -135,7 +135,7 @@ export default function Home() {
       {!isCrypto && crossAnalysis.status === "success" && crossAnalysis.data && (
         <div className="vs-stack">
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
-            Hasil analisis lintas aset dimuat
+            Cross-asset analysis results loaded
           </h2>
           <CrossAssetResultView analysis={crossAnalysis.data} mode="quick" />
           <SaveToHistoryButton

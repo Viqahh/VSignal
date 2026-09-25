@@ -43,6 +43,8 @@ const FORBIDDEN_LABELS = [
   "Guaranteed",
 ];
 
+const ACTIVE_INDONESIAN_COPY = /\b(?:analisis|riwayat|simpan|menyimpan|belum|penjelasan|dibuat|keterbatasan|jalankan|tersimpan|pasar|harga|risiko|strategi|bukti|pilih|gambar|unggah|catatan|terdeteksi|skala|kedaluwarsa|navigasi|bukan|jaminan)\b/i;
+
 function collectSourceFiles(dir: string, files: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     if (entry === "node_modules" || entry === ".next" || entry === "tests") continue;
@@ -58,6 +60,22 @@ function collectSourceFiles(dir: string, files: string[] = []): string[] {
 }
 
 describe("copy regression", () => {
+  it("keeps active product source free of Indonesian presentation copy", () => {
+    const root = join(__dirname, "..", "..");
+    const files = [
+      ...collectSourceFiles(join(root, "app")),
+      ...collectSourceFiles(join(root, "components")),
+      ...collectSourceFiles(join(root, "lib")),
+    ];
+    const offenders = files.filter((file) => {
+      const content = readFileSync(file, "utf-8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
+      return ACTIVE_INDONESIAN_COPY.test(content);
+    });
+    expect(offenders).toEqual([]);
+  });
+
   it("never introduces a forbidden affirmative label in app/components/lib source", () => {
     const root = join(__dirname, "..", "..");
     const files = [
@@ -77,12 +95,12 @@ describe("copy regression", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("still allows the required negative disclosure phrases containing 'jaminan'", () => {
+  it("still allows required negative disclosure phrases containing 'guarantee'", () => {
     // The naive word-ban this suite implements must never fail the
-    // mandatory safety disclosures themselves -- "jaminan" (a negative
-    // denial, e.g. "bukan jaminan hasil") is expected and required copy.
-    expect(TECHNICAL_ANALYSIS_DISCLOSURE).toContain("jaminan");
-    expect(AI_EXPLANATION_DISCLOSURE).toContain("jaminan");
+    // mandatory safety disclosures themselves -- "guarantee" in a negative
+    // denial is expected and required copy.
+    expect(TECHNICAL_ANALYSIS_DISCLOSURE).toContain("guarantee");
+    expect(AI_EXPLANATION_DISCLOSURE).toContain("guarantee");
     for (const label of FORBIDDEN_LABELS) {
       expect(TECHNICAL_ANALYSIS_DISCLOSURE).not.toContain(label);
       expect(AI_EXPLANATION_DISCLOSURE).not.toContain(label);
@@ -110,11 +128,11 @@ describe("copy regression", () => {
   });
 
   it("falls back safely for an unknown analysis error code", () => {
-    expect(analysisErrorCopy("SOME_FUTURE_ERROR_CODE")).toBe("Analisis belum dapat dimuat.");
+    expect(analysisErrorCopy("SOME_FUTURE_ERROR_CODE")).toBe("Analysis could not be loaded.");
   });
 
   it("A6 scanner disclosure carries the required negative-disclosure wording", () => {
-    expect(SCANNER_DISCLOSURE).toContain("bukan sinyal yang tervalidasi");
+    expect(SCANNER_DISCLOSURE).toContain("not a validated signal");
     for (const label of FORBIDDEN_LABELS) {
       expect(SCANNER_DISCLOSURE).not.toContain(label);
     }
@@ -142,15 +160,15 @@ describe("copy regression", () => {
 
   it("falls back safely for an unknown scanner unavailable reason", () => {
     expect(scannerUnavailableReasonCopy("SOME_FUTURE_REASON")).toBe(
-      "Data pasar belum tersedia untuk snapshot scanner ini.",
+      "Market data is unavailable for this scanner snapshot.",
     );
     expect(scannerUnavailableReasonCopy(null)).toBe(
-      "Data pasar belum tersedia untuk snapshot scanner ini.",
+      "Market data is unavailable for this scanner snapshot.",
     );
   });
 
   it("falls back safely for an unknown scanner error code", () => {
-    expect(scannerErrorCopy("SOME_FUTURE_ERROR_CODE")).toBe("Scanner sedang tidak tersedia. Coba lagi.");
-    expect(scannerErrorCopy(undefined)).toBe("Scanner sedang tidak tersedia. Coba lagi.");
+    expect(scannerErrorCopy("SOME_FUTURE_ERROR_CODE")).toBe("Scanner is currently unavailable. Try again.");
+    expect(scannerErrorCopy(undefined)).toBe("Scanner is currently unavailable. Try again.");
   });
 });
