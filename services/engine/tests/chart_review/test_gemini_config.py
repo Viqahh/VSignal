@@ -6,9 +6,12 @@ from __future__ import annotations
 
 from app.chart_review.gemini import build_gemini_chart_vision_provider
 from app.chart_review.gemini_config import (
+    GEMINI_CHART_FALLBACK_BACKOFF_SECONDS,
+    GEMINI_CHART_FALLBACK_MODEL,
     GEMINI_CHART_MAX_OUTPUT_TOKENS,
     GEMINI_CHART_MEDIA_RESOLUTION,
     GEMINI_CHART_MODEL,
+    GEMINI_CHART_MODEL_SEQUENCE,
     GEMINI_CHART_PROVIDER_VERSION,
     GEMINI_CHART_SDK_RETRY_ATTEMPTS,
     GEMINI_CHART_STORE_INTERACTION,
@@ -19,7 +22,13 @@ from app.chart_review.gemini_config import (
 
 def test_frozen_constants_exact():
     assert GEMINI_CHART_PROVIDER_VERSION == "gemini-chart-interactions-v0.1"
-    assert GEMINI_CHART_MODEL == "gemini-3.8-flash"
+    assert GEMINI_CHART_MODEL == "gemini-3.5-flash-lite"
+    assert GEMINI_CHART_FALLBACK_MODEL == "gemini-3.8-flash"
+    assert GEMINI_CHART_MODEL_SEQUENCE == (
+        GEMINI_CHART_MODEL,
+        GEMINI_CHART_FALLBACK_MODEL,
+    )
+    assert GEMINI_CHART_FALLBACK_BACKOFF_SECONDS == 1.0
     assert GEMINI_CHART_THINKING_LEVEL == "low"
     assert GEMINI_CHART_MEDIA_RESOLUTION == "high"
     assert GEMINI_CHART_STORE_INTERACTION is False
@@ -51,6 +60,8 @@ def test_configured_provider_disables_sdk_retries():
     settings = GeminiChartSettings(gemini_api_key="not-a-real-key-000", _env_file=None)
     provider = build_gemini_chart_vision_provider(settings)
     assert provider is not None
+    assert provider._models == GEMINI_CHART_MODEL_SEQUENCE
+    assert provider._backoff_seconds == GEMINI_CHART_FALLBACK_BACKOFF_SECONDS
     resolved = provider._client._api_client._http_options.retry_options.attempts
     assert resolved == 0
 

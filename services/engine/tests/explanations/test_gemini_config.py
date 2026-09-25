@@ -4,7 +4,21 @@ by repr. No real API key anywhere in this file."""
 from __future__ import annotations
 
 from app.explanations.gemini import build_gemini_provider
-from app.explanations.gemini_config import GEMINI_SDK_RETRY_ATTEMPTS, GeminiSettings
+from app.explanations.gemini_config import (
+    GEMINI_FALLBACK_BACKOFF_SECONDS,
+    GEMINI_FALLBACK_MODEL,
+    GEMINI_MODEL,
+    GEMINI_MODEL_SEQUENCE,
+    GEMINI_SDK_RETRY_ATTEMPTS,
+    GeminiSettings,
+)
+
+
+def test_d164_model_sequence_is_exact_and_bounded():
+    assert GEMINI_MODEL == "gemini-3.5-flash-lite"
+    assert GEMINI_FALLBACK_MODEL == "gemini-3.8-flash"
+    assert GEMINI_MODEL_SEQUENCE == (GEMINI_MODEL, GEMINI_FALLBACK_MODEL)
+    assert GEMINI_FALLBACK_BACKOFF_SECONDS == 1.0
 
 
 def test_configured_with_key_resolves_secret_value():
@@ -32,6 +46,8 @@ def test_configured_provider_disables_sdk_retries():
     settings = GeminiSettings(gemini_api_key="not-a-real-key-000", _env_file=None)
     provider = build_gemini_provider(settings)
     assert provider is not None
+    assert provider._models == GEMINI_MODEL_SEQUENCE
+    assert provider._backoff_seconds == GEMINI_FALLBACK_BACKOFF_SECONDS
     resolved = provider._client._api_client._http_options.retry_options.attempts
     assert resolved == 0
 

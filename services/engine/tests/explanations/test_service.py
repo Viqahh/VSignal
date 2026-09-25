@@ -8,6 +8,7 @@ import asyncio
 
 import pytest
 
+from app.ai_failures import AiProviderFailureReason
 from app.explanations.models import ExplanationStatus
 from app.explanations.provider import ProviderError
 from app.explanations.service import ExplanationService
@@ -57,6 +58,19 @@ def test_retryable_provider_error_retried_to_max_then_provider_error():
     result = run(service.explain(make_context()))
     assert result.status is ExplanationStatus.PROVIDER_ERROR
     assert provider.calls == 2
+
+
+def test_sanitized_provider_failure_reason_is_preserved():
+    provider = RaisingProvider(
+        lambda: ProviderError(
+            "sanitized",
+            retryable=False,
+            reason=AiProviderFailureReason.RATE_LIMITED,
+        )
+    )
+    result = run(ExplanationService(provider).explain(make_context()))
+    assert result.status is ExplanationStatus.PROVIDER_ERROR
+    assert result.failure_code is AiProviderFailureReason.RATE_LIMITED
 
 
 def test_retryable_failure_then_success_is_available():
@@ -239,12 +253,8 @@ def test_negative_max_attempts_rejected():
         ExplanationService(None, max_attempts=-1)
 
 
-def test_frozen_defaults_unchanged():
-    """TIMEOUT_SECONDS was raised from 10.0 to 15.0 after a controlled A1B
-    live-latency diagnostic observed a valid AVAILABLE Gemini response at
-    10.947s elapsed -- above the old 10.0s per-attempt budget. MAX_ATTEMPTS
-    is unchanged; A1A remains the sole retry owner."""
+def test_d164_outer_defaults_prevent_retry_multiplication():
     from app.explanations.service import MAX_ATTEMPTS, TIMEOUT_SECONDS
 
-    assert TIMEOUT_SECONDS == 15.0
-    assert MAX_ATTEMPTS == 2
+    assert TIMEOUT_SECONDS == 32.0
+    assert MAX_ATTEMPTS == 1

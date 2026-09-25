@@ -8,13 +8,16 @@ No Gemini SDK type ever crosses into the provider-neutral domain models
 
 No external grounding/tools (Search, URL Context, Code Execution, function
 calling, etc.) are ever enabled. Every call is stateless (`store=False`).
-SDK-level HTTP retries are disabled at client construction — A1A's
-`ExplanationService` remains the single retry owner.
+SDK-level HTTP retries are disabled at client construction. This adapter
+owns one bounded primary/fallback model sequence; the outer service makes
+one call only.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol
 
 from google import genai
@@ -25,9 +28,13 @@ from google.genai._gaos.lib.compat_errors import (
     APITimeoutError,
 )
 
+from app.ai_failures import AiProviderFailureReason
+
 from .gemini_config import (
+    GEMINI_ATTEMPT_TIMEOUT_SECONDS,
+    GEMINI_FALLBACK_BACKOFF_SECONDS,
     GEMINI_MAX_OUTPUT_TOKENS,
-    GEMINI_MODEL,
+    GEMINI_MODEL_SEQUENCE,
     GEMINI_SDK_RETRY_ATTEMPTS,
     GEMINI_STORE_INTERACTION,
     GEMINI_THINKING_LEVEL,
@@ -60,21 +67,41 @@ def _sanitized_status_error(exc: APIError) -> ProviderError:
     if status == 400:
         return ProviderError("gemini malformed request (400)", retryable=False)
     if status == 401:
-        return ProviderError("gemini authentication failed (401)", retryable=False)
+        return ProviderError(
+            "gemini authentication failed (401)",
+            retryable=False,
+            reason=AiProviderFailureReason.AUTH_CONFIG,
+        )
     if status == 403:
-        return ProviderError("gemini permission denied (403)", retryable=False)
+        return ProviderError(
+            "gemini permission denied (403)",
+            retryable=False,
+            reason=AiProviderFailureReason.AUTH_CONFIG,
+        )
     if status == 404:
         return ProviderError("gemini resource not found (404)", retryable=False)
     if status == 408:
-        return ProviderError("gemini request timeout (408)", retryable=True)
+        return ProviderError(
+            "gemini request timeout (408)",
+            retryable=True,
+            reason=AiProviderFailureReason.TIMEOUT,
+        )
     if status == 409:
         return ProviderError("gemini conflict (409)", retryable=False)
     if status == 422:
         return ProviderError("gemini unprocessable request (422)", retryable=False)
     if status == 429:
-        return ProviderError("gemini rate limited (429)", retryable=True)
+        return ProviderError(
+            "gemini rate limited (429)",
+            retryable=True,
+            reason=AiProviderFailureReason.RATE_LIMITED,
+        )
     if status is not None and 500 <= status < 600:
-        return ProviderError(f"gemini transient server error ({status})", retryable=True)
+        return ProviderError(
+            f"gemini transient server error ({status})",
+            retryable=True,
+            reason=AiProviderFailureReason.TRANSIENT,
+        )
     return ProviderError(f"gemini request error ({status})", retryable=False)
 
 
@@ -84,46 +111,81 @@ class GeminiExplanationProvider:
     overwrite each other's request payload, model metadata, token
     accounting, or output."""
 
-    def __init__(self, client: _AsyncGeminiClient) -> None:
+    def __init__(
+        self,
+        client: _AsyncGeminiClient,
+        *,
+        models: Sequence[str] = GEMINI_MODEL_SEQUENCE,
+        attempt_timeout_seconds: float = GEMINI_ATTEMPT_TIMEOUT_SECONDS,
+        backoff_seconds: float = 0.0,
+        sleeper: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        if not models or len(models) > 2:
+            raise ValueError("models must contain one or two entries")
+        if attempt_timeout_seconds <= 0 or backoff_seconds < 0:
+            raise ValueError("invalid Gemini timeout/backoff")
         self._client = client
+        self._models = tuple(models)
+        self._attempt_timeout_seconds = attempt_timeout_seconds
+        self._backoff_seconds = backoff_seconds
+        self._sleeper = sleeper
 
     async def generate(self, request: ExplanationProviderRequest) -> ProviderResponse:
         input_text = build_gemini_input(request)
         schema = ProviderExplanationOutput.model_json_schema()
 
-        try:
-            interaction = await self._client.interactions.create(
-                model=GEMINI_MODEL,
-                input=input_text,
-                system_instruction=GEMINI_SYSTEM_INSTRUCTION,
-                generation_config={
-                    "thinking_level": GEMINI_THINKING_LEVEL,
-                    "max_output_tokens": GEMINI_MAX_OUTPUT_TOKENS,
-                },
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": schema,
-                },
-                store=GEMINI_STORE_INTERACTION,
-                stream=False,
-            )
-        except APITimeoutError as exc:
-            # `APITimeoutError` is a subclass of `APIConnectionError` and
-            # carries no `status_code` — must be caught before the broader
-            # `APIConnectionError`/`APIError` branches below.
-            raise ProviderError("gemini request timeout", retryable=True) from exc
-        except APIConnectionError as exc:
-            # Transport-level failure (connection refused, DNS, etc.) that
-            # never reached an HTTP status response.
-            raise ProviderError("gemini connection error", retryable=True) from exc
-        except APIError as exc:
-            # Covers every `APIStatusError` subclass (`BadRequestError`,
-            # `AuthenticationError`, `RateLimitError`, ...) uniformly via the
-            # shared `.status_code` attribute — never message substring
-            # matching, never the raw `str(exc)` (which embeds the raw
-            # response body).
-            raise _sanitized_status_error(exc) from exc
+        interaction = None
+        successful_model = self._models[0]
+        for index, model in enumerate(self._models):
+            try:
+                interaction = await asyncio.wait_for(
+                    self._client.interactions.create(
+                        model=model,
+                        input=input_text,
+                        system_instruction=GEMINI_SYSTEM_INSTRUCTION,
+                        generation_config={
+                            "thinking_level": GEMINI_THINKING_LEVEL,
+                            "max_output_tokens": GEMINI_MAX_OUTPUT_TOKENS,
+                        },
+                        response_format={
+                            "type": "text",
+                            "mime_type": "application/json",
+                            "schema": schema,
+                        },
+                        store=GEMINI_STORE_INTERACTION,
+                        stream=False,
+                    ),
+                    timeout=self._attempt_timeout_seconds,
+                )
+                successful_model = model
+                break
+            except TimeoutError:
+                error = ProviderError(
+                    "gemini request timeout",
+                    retryable=True,
+                    reason=AiProviderFailureReason.TIMEOUT,
+                )
+            except APITimeoutError:
+                # Must precede APIConnectionError: this subclass has no status code.
+                error = ProviderError(
+                    "gemini request timeout",
+                    retryable=True,
+                    reason=AiProviderFailureReason.TIMEOUT,
+                )
+            except APIConnectionError:
+                error = ProviderError(
+                    "gemini connection error",
+                    retryable=True,
+                    reason=AiProviderFailureReason.TRANSIENT,
+                )
+            except APIError as exc:
+                error = _sanitized_status_error(exc)
+
+            if not error.retryable or index == len(self._models) - 1:
+                raise error from None
+            await self._sleeper(self._backoff_seconds)
+
+        assert interaction is not None
 
         if interaction.status != "completed":
             raise ProviderError(
@@ -144,7 +206,7 @@ class GeminiExplanationProvider:
 
         return ProviderResponse(
             provider="GEMINI",
-            model=interaction.model or GEMINI_MODEL,
+            model=interaction.model or successful_model,
             output=output,
             token_usage=token_usage,
         )
@@ -182,4 +244,7 @@ def build_gemini_provider(
     # See `GEMINI_SDK_RETRY_ATTEMPTS` in `gemini_config.py` for the full
     # empirical trace.
     client._api_client._http_options.retry_options.attempts = GEMINI_SDK_RETRY_ATTEMPTS
-    return GeminiExplanationProvider(client.aio)
+    return GeminiExplanationProvider(
+        client.aio,
+        backoff_seconds=GEMINI_FALLBACK_BACKOFF_SECONDS,
+    )

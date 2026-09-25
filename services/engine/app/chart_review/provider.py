@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
+from app.ai_failures import AiProviderFailureReason
+
 if TYPE_CHECKING:
     from .image import ChartImagePayload
     from .models import ChartVisionProviderResponse
@@ -31,9 +33,16 @@ class ChartVisionProviderError(Exception):
     from a definitive one (reported as `PROVIDER_ERROR` immediately).
     """
 
-    def __init__(self, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        reason: AiProviderFailureReason = AiProviderFailureReason.PROVIDER_ERROR,
+    ) -> None:
         super().__init__(message)
         self.retryable = retryable
+        self.reason = reason
 
 
 @runtime_checkable

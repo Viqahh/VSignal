@@ -152,7 +152,7 @@ def test_real_sdk_interactions_resolved_max_retries_is_zero():
 # --- (D) exactly one SDK HTTP attempt per generate() call -----------------
 
 
-def test_real_sdk_makes_exactly_one_http_attempt_on_retryable_failure():
+def test_real_sdk_makes_exactly_two_http_attempts_on_retryable_failure():
     calls = {"n": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -163,10 +163,10 @@ def test_real_sdk_makes_exactly_one_http_attempt_on_retryable_failure():
     provider = GeminiExplanationProvider(client.aio)
     with pytest.raises(ProviderError):
         run(provider.generate(_request()))
-    assert calls["n"] == 1
+    assert calls["n"] == 2
 
 
-def test_real_sdk_makes_exactly_one_http_attempt_on_transport_failure():
+def test_real_sdk_makes_exactly_two_http_attempts_on_transport_failure():
     calls = {"n": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -177,4 +177,4 @@ def test_real_sdk_makes_exactly_one_http_attempt_on_transport_failure():
     provider = GeminiExplanationProvider(client.aio)
     with pytest.raises(ProviderError):
         run(provider.generate(_request()))
-    assert calls["n"] == 1
+    assert calls["n"] == 2

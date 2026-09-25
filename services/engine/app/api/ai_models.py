@@ -14,6 +14,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, model_validator
 
+from app.ai_failures import AiProviderFailureReason
 from app.analysis.models import DecisionSupportAnalysis
 from app.explanations.models import (
     ExplanationProvenance,
@@ -36,6 +37,9 @@ class ExplanationReasonCode(StrEnum):
     INVALID_RESPONSE = "INVALID_RESPONSE"
     GROUNDING_FAILURE = "GROUNDING_FAILURE"
     PROVIDER_ERROR = "PROVIDER_ERROR"
+    RATE_LIMITED = "RATE_LIMITED"
+    TRANSIENT = "TRANSIENT"
+    AUTH_CONFIG = "AUTH_CONFIG"
 
 
 #: `ExplanationService` only ever produces `ExplanationStatus.UNAVAILABLE`
@@ -132,9 +136,18 @@ def map_internal_explanation_allowlist(internal: ExplanationResult) -> PublicExp
             latency_ms=internal.latency_ms,
             token_usage=internal.token_usage,
         )
+    reason_code = _REASON_CODE_BY_STATUS[internal.status]
+    if internal.failure_code is not None:
+        reason_code = {
+            AiProviderFailureReason.RATE_LIMITED: ExplanationReasonCode.RATE_LIMITED,
+            AiProviderFailureReason.TIMEOUT: ExplanationReasonCode.TIMEOUT,
+            AiProviderFailureReason.AUTH_CONFIG: ExplanationReasonCode.AUTH_CONFIG,
+            AiProviderFailureReason.TRANSIENT: ExplanationReasonCode.TRANSIENT,
+            AiProviderFailureReason.PROVIDER_ERROR: ExplanationReasonCode.PROVIDER_ERROR,
+        }[internal.failure_code]
     return PublicExplanationResult(
         status=internal.status,
-        reason_code=_REASON_CODE_BY_STATUS[internal.status],
+        reason_code=reason_code,
         provenance=internal.provenance,
         sections=None,
         provider=None,

@@ -8,9 +8,11 @@ import asyncio
 
 import pytest
 
+from app.ai_failures import AiProviderFailureReason
 from app.explanations.facts import build_fact_catalog
 from app.explanations.gemini import GeminiExplanationProvider
 from app.explanations.gemini_config import (
+    GEMINI_FALLBACK_MODEL,
     GEMINI_MAX_OUTPUT_TOKENS,
     GEMINI_MODEL,
     GEMINI_THINKING_LEVEL,
@@ -44,7 +46,8 @@ def test_correct_model_id_passed():
     resource = FakeInteractionsResource(result=FakeInteraction())
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     run(provider.generate(_request()))
-    assert resource.calls[0]["model"] == GEMINI_MODEL == "gemini-3.8-flash"
+    assert len(resource.calls) == 1
+    assert resource.calls[0]["model"] == GEMINI_MODEL == "gemini-3.5-flash-lite"
 
 
 def test_store_is_always_false():
@@ -132,6 +135,25 @@ def test_non_retryable_status_codes(status):
     with pytest.raises(ProviderError) as excinfo:
         run(provider.generate(_request()))
     assert excinfo.value.retryable is False
+    assert len(resource.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (401, AiProviderFailureReason.AUTH_CONFIG),
+        (403, AiProviderFailureReason.AUTH_CONFIG),
+        (408, AiProviderFailureReason.TIMEOUT),
+        (429, AiProviderFailureReason.RATE_LIMITED),
+        (500, AiProviderFailureReason.TRANSIENT),
+    ],
+)
+def test_failure_reason_is_sanitized_and_specific(status, reason):
+    resource = FakeInteractionsResource(exc_factory=lambda: make_status_error(status))
+    provider = GeminiExplanationProvider(FakeGeminiClient(resource))
+    with pytest.raises(ProviderError) as excinfo:
+        run(provider.generate(_request()))
+    assert excinfo.value.reason is reason
 
 
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
@@ -173,8 +195,50 @@ def test_sanitized_error_contains_no_secret_or_raw_body():
     assert message == "gemini rate limited (429)"
 
 
-def test_adapter_does_not_independently_retry():
+def test_retryable_failure_uses_only_primary_then_fallback():
     resource = FakeInteractionsResource(exc_factory=lambda: make_status_error(429))
+    provider = GeminiExplanationProvider(FakeGeminiClient(resource))
+    with pytest.raises(ProviderError):
+        run(provider.generate(_request()))
+    assert [call["model"] for call in resource.calls] == [
+        GEMINI_MODEL,
+        GEMINI_FALLBACK_MODEL,
+    ]
+
+
+@pytest.mark.parametrize("status", [429, 500])
+def test_transient_primary_failure_falls_back_once_and_reports_actual_model(status):
+    def result_factory(kwargs):
+        if kwargs["model"] == GEMINI_MODEL:
+            raise make_status_error(status)
+        return FakeInteraction(output_text='{"a": 1}', model=GEMINI_FALLBACK_MODEL)
+
+    resource = FakeInteractionsResource(result_factory=result_factory)
+    provider = GeminiExplanationProvider(FakeGeminiClient(resource))
+    response = run(provider.generate(_request()))
+
+    assert response.model == GEMINI_FALLBACK_MODEL
+    assert [call["model"] for call in resource.calls] == [
+        GEMINI_MODEL,
+        GEMINI_FALLBACK_MODEL,
+    ]
+
+
+@pytest.mark.parametrize("exc_factory", [make_timeout_error, make_connection_error])
+def test_timeout_or_connection_failure_falls_back_once(exc_factory):
+    def result_factory(kwargs):
+        if kwargs["model"] == GEMINI_MODEL:
+            raise exc_factory()
+        return FakeInteraction(output_text='{"a": 1}', model=GEMINI_FALLBACK_MODEL)
+
+    resource = FakeInteractionsResource(result_factory=result_factory)
+    response = run(GeminiExplanationProvider(FakeGeminiClient(resource)).generate(_request()))
+    assert response.model == GEMINI_FALLBACK_MODEL
+    assert len(resource.calls) == 2
+
+
+def test_invalid_structured_output_does_not_trigger_model_fallback():
+    resource = FakeInteractionsResource(result=FakeInteraction(output_text="not-json"))
     provider = GeminiExplanationProvider(FakeGeminiClient(resource))
     with pytest.raises(ProviderError):
         run(provider.generate(_request()))
@@ -223,6 +287,30 @@ def test_aclose_closes_underlying_client():
     provider = GeminiExplanationProvider(client)
     run(provider.aclose())
     assert client.aclose_called is True
+    assert client.aclose_calls == 1
+
+
+def test_fallback_uses_injected_bounded_backoff_and_resource_closes_once():
+    delays: list[float] = []
+
+    async def sleeper(delay: float) -> None:
+        delays.append(delay)
+
+    def result_factory(kwargs):
+        if kwargs["model"] == GEMINI_MODEL:
+            raise make_status_error(429)
+        return FakeInteraction(output_text='{"ok": true}', model=GEMINI_FALLBACK_MODEL)
+
+    client = FakeGeminiClient(FakeInteractionsResource(result_factory=result_factory))
+    provider = GeminiExplanationProvider(
+        client,
+        backoff_seconds=1.0,
+        sleeper=sleeper,
+    )
+    run(provider.generate(_request()))
+    run(provider.aclose())
+    assert delays == [1.0]
+    assert client.aclose_calls == 1
 
 
 def test_concurrent_generate_calls_do_not_cross_contaminate():
@@ -246,3 +334,21 @@ def test_concurrent_generate_calls_do_not_cross_contaminate():
     # input length -> same marker; none overwrote another's output.
     assert markers == [markers[0]] * 5
     assert len(resource.calls) == 5
+
+
+def test_concurrent_fallbacks_keep_model_choice_request_local():
+    def result_factory(kwargs):
+        if kwargs["model"] == GEMINI_MODEL:
+            raise make_status_error(429)
+        return FakeInteraction(output_text='{"ok": true}', model=GEMINI_FALLBACK_MODEL)
+
+    resource = FakeInteractionsResource(result_factory=result_factory)
+    provider = GeminiExplanationProvider(FakeGeminiClient(resource))
+
+    async def main():
+        return await asyncio.gather(*(provider.generate(_request()) for _ in range(4)))
+
+    results = run(main())
+    assert [result.model for result in results] == [GEMINI_FALLBACK_MODEL] * 4
+    assert [call["model"] for call in resource.calls].count(GEMINI_MODEL) == 4
+    assert [call["model"] for call in resource.calls].count(GEMINI_FALLBACK_MODEL) == 4

@@ -10,6 +10,14 @@ export const chartReviewStatusSchema = z.enum([
 ]);
 export type ChartReviewStatus = z.infer<typeof chartReviewStatusSchema>;
 
+export const aiProviderFailureCodeSchema = z.enum([
+  "RATE_LIMITED",
+  "TIMEOUT",
+  "AUTH_CONFIG",
+  "TRANSIENT",
+  "PROVIDER_ERROR",
+]);
+
 export const reconciliationClassificationSchema = z.enum([
   "MATCH",
   "SYMBOL_MISMATCH",
@@ -113,6 +121,8 @@ export const chartReviewResultSchema = z
     warnings: z.array(z.string()),
     ai_chart_reading: aiChartReadingSchema.nullable(),
     failure_detail: chartFailureDetailSchema.nullable(),
+    // Optional keeps previously signed History artifacts readable.
+    failure_code: aiProviderFailureCodeSchema.nullable().optional(),
   })
   .strict();
 export type ChartReviewResult = z.infer<typeof chartReviewResultSchema>;

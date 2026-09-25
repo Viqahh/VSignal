@@ -94,6 +94,8 @@ class FakeGeminiClient:
     def __init__(self, interactions: FakeInteractionsResource) -> None:
         self.interactions = interactions
         self.aclose_called = False
+        self.aclose_calls = 0
 
     async def aclose(self) -> None:
         self.aclose_called = True
+        self.aclose_calls += 1

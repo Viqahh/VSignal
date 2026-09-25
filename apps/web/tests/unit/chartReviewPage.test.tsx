@@ -245,7 +245,12 @@ describe("Chart Review page", () => {
 
   describe("A5 History save", () => {
     it("saves exactly the CHART_REVIEW result and capture token, never the file itself", async () => {
-      postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewMatchFixture()));
+      const fallbackResult = buildChartReviewMatchFixture();
+      fallbackResult.ai_chart_reading = {
+        ...fallbackResult.ai_chart_reading!,
+        model: "gemini-3.5-flash-lite",
+      };
+      postChartReviewMock.mockResolvedValueOnce(withCapture(fallbackResult));
       saveHistoryEntryMock.mockResolvedValueOnce({
         id: "44444444-4444-4444-4444-444444444444",
         artifact_type: "CHART_REVIEW",
@@ -266,6 +271,9 @@ describe("Chart Review page", () => {
       expect(call.artifactType).toBe("CHART_REVIEW");
       expect(call.captureToken).toBe("test-capture-token");
       expect(call.artifact).not.toBeInstanceOf(File);
+      expect(
+        (call.artifact as { ai_chart_reading: { model: string } }).ai_chart_reading.model,
+      ).toBe("gemini-3.5-flash-lite");
     });
 
     it("disables save when no capture token is present", async () => {

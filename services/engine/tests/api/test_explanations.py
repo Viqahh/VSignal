@@ -12,6 +12,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from app.ai_failures import AiProviderFailureReason
 from app.analysis import ReferenceQuote
 from app.analysis.service import build_analysis_snapshot
 from app.api.ai_dependencies import get_explanation_provider_factory
@@ -218,6 +219,27 @@ def test_provider_error_returns_200_and_leaks_nothing():
     assert body["ai_explanation"]["status"] == "PROVIDER_ERROR"
     assert body["ai_explanation"]["reason_code"] == "PROVIDER_ERROR"
     assert fake.closed == 1
+
+
+def test_rate_limit_returns_sanitized_public_reason_and_keeps_analysis():
+    build = _directional_build_result()
+    fake = FakeExplanationProvider(
+        provider_error=ProviderError(
+            "raw quota body must not escape",
+            retryable=False,
+            reason=AiProviderFailureReason.RATE_LIMITED,
+        )
+    )
+    client = _use(
+        explanation_analysis_service=StubAnalysisAcquirer(result=build),
+        provider_factory=lambda: fake,
+    )
+    response = client.post(PATH, params={"timeframe": "H1"})
+    body = response.json()
+    assert response.status_code == 200
+    assert body["analysis"] == build.analysis.model_dump(mode="json")
+    assert body["ai_explanation"]["reason_code"] == "RATE_LIMITED"
+    assert "quota" not in response.text
 
 
 def test_invalid_response_returns_200_and_leaks_nothing():
