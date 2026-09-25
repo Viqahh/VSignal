@@ -23,15 +23,15 @@
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo,
     monospace;
 
-  /* Figma palette: dark graphite surfaces, restrained blue accent. */
+  /* VSignal palette: dark graphite surfaces, restrained gold accent. */
   --color-background: #0f1115;
   --color-foreground: #f8fafc;
 
   --color-card: #181b21;
   --color-card-foreground: #f8fafc;
 
-  --color-primary: #3b82f6;
-  --color-primary-foreground: #ffffff;
+  --color-primary: #d4af37;
+  --color-primary-foreground: #0f1115;
 
   --color-secondary: #262a33;
   --color-secondary-foreground: #94a3b8;
@@ -39,11 +39,11 @@
   --color-muted: #1e2229;
   --color-muted-foreground: #64748b;
 
-  --color-accent: #1d4ed8;
-  --color-accent-foreground: #ffffff;
+  --color-accent: #d4af37;
+  --color-accent-foreground: #0f1115;
 
   --color-border: #262a33;
-  --color-ring: #3b82f6;
+  --color-ring: #d4af37;
 
   /* Semantic colour is reserved for meaning, never decoration. */
   --color-positive: #10b981;
@@ -100,7 +100,7 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --focus-ring: 0 0 0 3px rgba(77, 163, 255, 0.55);
+  --focus-ring: 0 0 0 3px rgba(212, 175, 55, 0.55);
 
   /* D163G: one type stack, owned by the @theme block above. */
 }
@@ -533,8 +533,9 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--muted);
-  border: 1px dashed var(--border);
+  color: var(--accent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
   border-radius: 999px;
   padding: 2px 8px;
 }
