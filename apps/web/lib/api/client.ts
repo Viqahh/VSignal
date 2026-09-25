@@ -27,6 +27,7 @@ import {
   type HistoryEntryDetail,
   type HistoryListResponse,
   type HistoryNoteRevision,
+  type HistoryTimeframe,
 } from "../contracts/history";
 import type { Symbol, Timeframe } from "../product/constants";
 import type {
@@ -262,8 +263,8 @@ export async function saveHistoryEntry(params: {
 }
 
 export async function listHistory(params: {
-  symbol?: Symbol;
-  timeframe?: Timeframe;
+  symbol?: string;
+  timeframe?: HistoryTimeframe;
   artifactType?: HistoryArtifactType;
   cursor?: string;
   limit?: number;

@@ -6,17 +6,13 @@ import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { LoadingCard, StateCard } from "../../components/ui/StateCard";
 import { useHistoryListWorkflow } from "../../components/history/useHistoryListWorkflow";
+import { useMarketCatalog } from "../../components/markets/useMarketCatalog";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
 import {
-  SUPPORTED_SYMBOLS,
-  SUPPORTED_TIMEFRAMES,
-  TIMEFRAME_OPTION_LABEL,
-  isSupportedSymbol,
-  isSupportedTimeframe,
-  type Symbol,
-  type Timeframe,
-} from "../../lib/product/constants";
-import type { HistoryArtifactType } from "../../lib/contracts/history";
+  HISTORY_TIMEFRAMES,
+  isHistoryTimeframe,
+  type HistoryArtifactType,
+} from "../../lib/contracts/history";
 
 const ARTIFACT_TYPE_LABEL: Record<HistoryArtifactType, string> = {
   ANALYSIS: "Analysis",
@@ -39,6 +35,12 @@ const ARTIFACT_TYPE_OPTIONS = [
 ];
 
 export default function HistoryPage() {
+  const marketOptions = useMarketCatalog();
+  const historySymbols = marketOptions.map((option) =>
+    option.selection.kind === "CRYPTO"
+      ? option.selection.symbol
+      : option.selection.instrument,
+  );
   const {
     filters,
     setFilters,
@@ -65,13 +67,12 @@ export default function HistoryPage() {
             const value = event.target.value;
             setFilters({
               ...filters,
-              symbol:
-                value && isSupportedSymbol(value) ? (value as Symbol) : null,
+              symbol: value && historySymbols.includes(value) ? value : null,
             });
           }}
           options={[
             { value: "", label: "All Symbols" },
-            ...SUPPORTED_SYMBOLS.map((value) => ({ value, label: value })),
+            ...historySymbols.map((value) => ({ value, label: value })),
           ]}
         />
         <Select
@@ -83,16 +84,14 @@ export default function HistoryPage() {
             setFilters({
               ...filters,
               timeframe:
-                value && isSupportedTimeframe(value)
-                  ? (value as Timeframe)
-                  : null,
+                value && isHistoryTimeframe(value) ? value : null,
             });
           }}
           options={[
             { value: "", label: "All Timeframes" },
-            ...SUPPORTED_TIMEFRAMES.map((value) => ({
+            ...HISTORY_TIMEFRAMES.map((value) => ({
               value,
-              label: TIMEFRAME_OPTION_LABEL[value],
+              label: value === "DAILY_REFERENCE" ? "Daily Reference" : value,
             })),
           ]}
         />

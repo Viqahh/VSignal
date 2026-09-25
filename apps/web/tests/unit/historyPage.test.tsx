@@ -1,18 +1,28 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import HistoryPage from "../../app/history/page";
 import * as apiClient from "../../lib/api/client";
 import type { HistoryEntrySummary } from "../../lib/contracts/history";
+import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>(
     "../../lib/api/client",
   );
-  return { ...actual, listHistory: vi.fn() };
+  return {
+    ...actual,
+    fetchCrossAssetCatalog: vi.fn(),
+    listHistory: vi.fn(),
+  };
 });
 
 const listHistoryMock = vi.mocked(apiClient.listHistory);
+const catalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
+
+beforeEach(() => {
+  catalogMock.mockResolvedValue(CROSS_ASSET_CATALOG_FIXTURE);
+});
 
 afterEach(() => {
   cleanup();
@@ -42,6 +52,94 @@ function summary(
 }
 
 describe("History list page", () => {
+  it("offers crypto and only server-catalog cross-asset symbols", async () => {
+    listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+    render(<HistoryPage />);
+
+    const symbol = screen.getByLabelText("Symbol") as HTMLSelectElement;
+    await waitFor(() => expect(symbol.options).toHaveLength(17));
+    expect([...symbol.options].map((option) => option.value)).toEqual([
+      "",
+      "BTCUSDT",
+      "ETHUSDT",
+      "BNBUSDT",
+      "SOLUSDT",
+      ...CROSS_ASSET_CATALOG_FIXTURE.instruments.map((entry) => entry.instrument),
+    ]);
+  });
+
+  it.each(["XAUUSD", "EURUSD"])(
+    "selects catalog symbol %s and forwards it to History",
+    async (selectedSymbol) => {
+      listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+      render(<HistoryPage />);
+      await waitFor(() =>
+        expect(
+          screen.getByRole("option", { name: selectedSymbol }),
+        ).toBeInTheDocument(),
+      );
+
+      listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+      await userEvent.selectOptions(screen.getByLabelText("Symbol"), selectedSymbol);
+
+      await waitFor(() =>
+        expect(listHistoryMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ symbol: selectedSymbol }),
+        ),
+      );
+    },
+  );
+
+  it("offers and forwards the complete History timeframe union with distinct daily reference", async () => {
+    listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+    render(<HistoryPage />);
+
+    const timeframe = screen.getByLabelText("Timeframe") as HTMLSelectElement;
+    expect([...timeframe.options].map((option) => option.value)).toEqual([
+      "",
+      "M1",
+      "M5",
+      "M15",
+      "M30",
+      "H1",
+      "H4",
+      "D1",
+      "DAILY_REFERENCE",
+    ]);
+    expect(screen.getByRole("option", { name: "D1" })).toHaveValue("D1");
+    expect(screen.getByRole("option", { name: "Daily Reference" })).toHaveValue(
+      "DAILY_REFERENCE",
+    );
+
+    listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
+    await userEvent.selectOptions(timeframe, "DAILY_REFERENCE");
+    await waitFor(() =>
+      expect(listHistoryMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ timeframe: "DAILY_REFERENCE" }),
+      ),
+    );
+  });
+
+  it("keeps History available with crypto filters when the catalog fails", async () => {
+    catalogMock.mockRejectedValueOnce(new Error("catalog unavailable"));
+    listHistoryMock.mockResolvedValueOnce({
+      items: [summary()],
+      next_cursor: null,
+    });
+    render(<HistoryPage />);
+
+    expect(await screen.findByText(/BTCUSDT · H1 · BUY/)).toBeInTheDocument();
+    const symbol = screen.getByLabelText("Symbol") as HTMLSelectElement;
+    await waitFor(() => expect(symbol.options).toHaveLength(5));
+    expect([...symbol.options].map((option) => option.value)).toEqual([
+      "",
+      "BTCUSDT",
+      "ETHUSDT",
+      "BNBUSDT",
+      "SOLUSDT",
+    ]);
+  });
+
   it("shows the empty state with no fake sample data", async () => {
     listHistoryMock.mockResolvedValueOnce({ items: [], next_cursor: null });
     render(<HistoryPage />);

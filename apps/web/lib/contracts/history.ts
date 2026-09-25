@@ -5,6 +5,7 @@ import { chartReviewResultSchema } from "./chartReview";
 import { isoDatetimeString } from "./common";
 import { crossAssetAnalysisSchema } from "./crossAssetAnalysis";
 import { decisionSupportAnalysisV3Schema } from "./analysisV3";
+import { V3_TIMEFRAMES } from "../product/v3Constants";
 
 /**
  * A5 History / Journal contracts. Reuses (never duplicates) the already-
@@ -21,6 +22,13 @@ export const historyArtifactTypeSchema = z.enum([
   "ANALYSIS_V3",
 ]);
 export type HistoryArtifactType = z.infer<typeof historyArtifactTypeSchema>;
+
+export const HISTORY_TIMEFRAMES = [...V3_TIMEFRAMES, "DAILY_REFERENCE"] as const;
+export type HistoryTimeframe = (typeof HISTORY_TIMEFRAMES)[number];
+
+export function isHistoryTimeframe(value: string): value is HistoryTimeframe {
+  return (HISTORY_TIMEFRAMES as readonly string[]).includes(value);
+}
 
 export const historyEntrySummarySchema = z
   .object({

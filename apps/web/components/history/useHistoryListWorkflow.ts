@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listHistory, ApiError } from "../../lib/api/client";
-import type { HistoryArtifactType, HistoryEntrySummary } from "../../lib/contracts/history";
-import type { Symbol, Timeframe } from "../../lib/product/constants";
+import type {
+  HistoryArtifactType,
+  HistoryEntrySummary,
+  HistoryTimeframe,
+} from "../../lib/contracts/history";
 
 export interface HistoryListFilters {
-  symbol: Symbol | null;
-  timeframe: Timeframe | null;
+  symbol: string | null;
+  timeframe: HistoryTimeframe | null;
   artifactType: HistoryArtifactType | null;
 }
 
