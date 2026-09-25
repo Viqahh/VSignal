@@ -5,12 +5,15 @@ import type { PublicExplanationResult } from "../../lib/contracts/explanation";
 import { EXPLANATION_REASON_COPY, analysisErrorCopy } from "../../lib/product/copy";
 import { AI_EXPLANATION_DISCLOSURE } from "../../lib/product/disclosures";
 
-const SECTION_LABELS: Array<{ key: keyof NonNullable<PublicExplanationResult["sections"]>; label: string }> = [
-  { key: "market_context", label: "Market Context" },
-  { key: "why_technical_bias_exists", label: "Why This Signal Appeared" },
-  { key: "risk_invalidation", label: "Trade Plan / Risk" },
-  { key: "what_would_change_interpretation", label: "What Would Change This Interpretation" },
-];
+type StructuredExplanationSections = {
+  market_context?: string;
+  why_technical_bias_exists?: string;
+  supporting_evidence?: readonly { statement: string; fact_refs?: readonly string[] }[];
+  contradicting_evidence?: readonly { statement: string; fact_refs?: readonly string[] }[];
+  risk_invalidation?: string;
+  what_would_change_interpretation?: string;
+  limitations?: readonly string[];
+};
 
 export function ExplanationPanel({
   explanation,
@@ -101,32 +104,9 @@ export function ExplanationResultView({
     );
   }
 
-  const sections = result.sections;
-
   return (
     <div>
-      {SECTION_LABELS.map(({ key, label }) => (
-        <div key={key} style={{ marginBottom: 14 }}>
-          <h3 style={{ fontSize: 14, marginBottom: 4 }}>{label}</h3>
-          <p style={{ fontSize: 14, margin: 0 }}>{sections[key] as string}</p>
-        </div>
-      ))}
-
-      <EvidenceList title="Supporting Evidence" items={sections.supporting_evidence} />
-      <EvidenceList title="Contradicting Evidence" items={sections.contradicting_evidence} />
-
-      {sections.limitations.length > 0 && (
-        <div style={{ marginBottom: 14 }}>
-          <h3 style={{ fontSize: 14, marginBottom: 4 }}>Limitations</h3>
-          <ul className="vs-list">
-            {sections.limitations.map((limitation, index) => (
-              <li key={index} className="vs-notice">
-                {limitation}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <StructuredExplanationSectionsView sections={result.sections} />
 
       {(result.provider || result.model) && (
         <p style={{ fontSize: 12, color: "var(--muted)" }}>
@@ -137,12 +117,60 @@ export function ExplanationResultView({
   );
 }
 
+export function StructuredExplanationSectionsView({
+  sections,
+}: {
+  sections: StructuredExplanationSections;
+}) {
+  return (
+    <div data-testid="structured-explanation-sections">
+      <TextSection title="Market Context" value={sections.market_context} />
+      <TextSection
+        title="Why This Signal Appeared"
+        value={sections.why_technical_bias_exists}
+      />
+      <EvidenceList title="Supporting Evidence" items={sections.supporting_evidence ?? []} />
+      <EvidenceList
+        title="Contradicting Evidence"
+        items={sections.contradicting_evidence ?? []}
+      />
+      <TextSection title="Trade Plan / Risk" value={sections.risk_invalidation} />
+      <TextSection
+        title="What Would Change This Interpretation"
+        value={sections.what_would_change_interpretation}
+      />
+      {(sections.limitations?.length ?? 0) > 0 && (
+        <div style={{ marginBottom: 14 }}>
+          <h3 style={{ fontSize: 14, marginBottom: 4 }}>Limitations</h3>
+          <ul className="vs-list">
+            {sections.limitations?.map((limitation, index) => (
+              <li key={index} className="vs-notice">
+                {limitation}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TextSection({ title, value }: { title: string; value?: string }) {
+  if (!value) return null;
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <h3 style={{ fontSize: 14, marginBottom: 4 }}>{title}</h3>
+      <p style={{ fontSize: 14, margin: 0 }}>{value}</p>
+    </div>
+  );
+}
+
 function EvidenceList({
   title,
   items,
 }: {
   title: string;
-  items: readonly { statement: string; fact_refs: readonly string[] }[];
+  items: readonly { statement: string; fact_refs?: readonly string[] }[];
 }) {
   if (items.length === 0) return null;
   return (

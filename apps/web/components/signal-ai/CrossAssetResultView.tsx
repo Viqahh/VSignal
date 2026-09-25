@@ -6,6 +6,7 @@ import { formatUtcTimestamp } from "../../lib/format/datetime";
 import { STRATEGY_FAMILY_LABEL, TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
 import { Notice } from "../ui/Notice";
 import { DefinitionRow, Metric, Stat } from "../ui/Stat";
+import { StructuredExplanationSectionsView } from "../analysis/ExplanationPanel";
 
 const INDICATOR_LABEL: Record<string, string> = {
   MA20_RELATION: "Price vs MA20",
@@ -106,14 +107,6 @@ export function CrossAssetResultView({
     ? formatUtcTimestamp(analysis.latest_observation)
     : analysis.latest_observation;
   const dataLabel = analysis.data_shape === "OHLC" ? analysis.timeframe ?? "—" : "Daily reference";
-  const generatedExplanationPoints = analysis.data_shape === "DAILY_REFERENCE"
-    ? [
-        "Evidence comes from the daily reference-price series.",
-        ...analysis.explanation.points.filter(
-          (point) => !/OHLC|ATR|wick|candle|breakout/i.test(point),
-        ),
-      ]
-    : analysis.explanation.points;
   const fallbackPoints = analysis.indicators
     .filter(
       (item) =>
@@ -121,6 +114,52 @@ export function CrossAssetResultView({
         !/ATR|RANGE_BREAKOUT/i.test(item.indicator),
     )
     .map((item) => fallbackSentence(item.indicator, item.bias));
+  const referenceOnly = analysis.data_shape === "DAILY_REFERENCE";
+  const unsafeReferenceClaim = /OHLC|ATR|wick|candle|candlestick|breakout/i;
+  const safeText = (value: string | undefined) =>
+    value && (!referenceOnly || !unsafeReferenceClaim.test(value)) ? value : undefined;
+  const structured = analysis.explanation.sections;
+  const explanationSections = structured
+    ? {
+        market_context: safeText(structured.market_context),
+        why_technical_bias_exists: safeText(structured.why_technical_bias_exists),
+        supporting_evidence: structured.supporting_evidence.filter(
+          (item) => !referenceOnly || !unsafeReferenceClaim.test(item.statement),
+        ),
+        contradicting_evidence: structured.contradicting_evidence.filter(
+          (item) => !referenceOnly || !unsafeReferenceClaim.test(item.statement),
+        ),
+        risk_invalidation: safeText(structured.risk_invalidation),
+        what_would_change_interpretation: safeText(
+          structured.what_would_change_interpretation,
+        ),
+        limitations: structured.limitations.filter(
+          (item) => !referenceOnly || !unsafeReferenceClaim.test(item),
+        ),
+      }
+    : {
+        market_context:
+          analysis.explanation.status === "DETERMINISTIC_FALLBACK"
+            ? `${analysis.instrument} is in a ${analysis.market_state.toLowerCase().replaceAll("_", " ")} market state using ${dataLabel.toLowerCase()} data.`
+            : undefined,
+        why_technical_bias_exists:
+          analysis.explanation.status === "GENERATED"
+            ? analysis.explanation.summary
+            : `${analysis.instrument} produced a ${analysis.direction} technical direction with a Signal Strength of ${analysis.signal_strength} / 100.`,
+        supporting_evidence: (
+          analysis.explanation.status === "GENERATED"
+            ? analysis.explanation.points.filter(
+                (point) => !referenceOnly || !unsafeReferenceClaim.test(point),
+              )
+            : fallbackPoints
+        ).map((statement) => ({ statement })),
+        risk_invalidation: actionable
+          ? "The authoritative trade plan is shown in Final Trade Decision & Risk."
+          : "No actionable trade setup was produced for the current conditions.",
+        limitations: [
+          "This explanation is non-authoritative and cannot change the technical signal, final decision, or risk levels.",
+        ],
+      };
 
   return (
     <div className="vs-stack" data-testid="cross-asset-analysis-result">
@@ -219,26 +258,7 @@ export function CrossAssetResultView({
             The AI-generated explanation was not accepted. This summary comes directly from the deterministic analysis.
           </Notice>
         )}
-        <h3>Why This Signal Appeared</h3>
-        <p>
-          {analysis.explanation.status === "GENERATED"
-            ? analysis.explanation.summary
-            : `${analysis.instrument} produced a ${analysis.direction} technical direction with a Signal Strength of ${analysis.signal_strength} / 100.`}
-        </p>
-        <ul className="vs-list">
-          {(analysis.explanation.status === "GENERATED"
-            ? generatedExplanationPoints
-            : fallbackPoints
-          ).map((point) => <li key={point}>{point}</li>)}
-        </ul>
-        <h3>Trade Plan / Risk</h3>
-        <p>
-          {actionable
-            ? "The authoritative trade plan is shown in Final Trade Decision & Risk."
-            : "No actionable trade setup was produced for the current conditions."}
-        </p>
-        <h3>Limitations</h3>
-        <p className="vs-disclosure">This explanation is non-authoritative and cannot change the technical signal, final decision, or risk levels.</p>
+        <StructuredExplanationSectionsView sections={explanationSections} />
       </section>
 
       <section className="vs-card" aria-labelledby="cross-details-heading">

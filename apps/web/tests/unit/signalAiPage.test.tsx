@@ -609,6 +609,19 @@ describe("/signal-ai crypto v3 Explanation and History parity", () => {
     expect(await screen.findByText("The market snapshot supports the current context.")).toBeInTheDocument();
     expect(screen.getByText(/gemini-3.5-flash-lite/)).toBeInTheDocument();
     expect(screen.getByText(/AI · Non-authoritative/i)).toBeInTheDocument();
+    const sections = screen.getByTestId("structured-explanation-sections");
+    const labels = [
+      "Market Context",
+      "Why This Signal Appeared",
+      "Supporting Evidence",
+      "Contradicting Evidence",
+      "Trade Plan / Risk",
+      "What Would Change This Interpretation",
+      "Limitations",
+    ];
+    for (const label of labels) expect(screen.getByText(label)).toBeInTheDocument();
+    const positions = labels.map((label) => sections.textContent?.indexOf(label) ?? -1);
+    expect(positions).toEqual([...positions].sort((left, right) => left - right));
   });
 
   it("saves the exact signed ANALYSIS_V3 and reuses its key on retry", async () => {

@@ -149,6 +149,7 @@ class CrossAssetExplanationService:
                     sections.what_would_change_interpretation,
                     *sections.limitations,
                 ),
+                sections=sections,
             )
             return analysis.model_copy(update={"explanation": explanation})
         except Exception:  # noqa: BLE001 - AI always degrades safely
