@@ -13,11 +13,14 @@ The one controlled old-window pass and its sanitized evidence are recorded in
 `UNSUPPORTED`; `historical-dataset-v0.2` remains proposed and not materialized.
 
 **A10B3C status: BLOCKED / PARTIAL MATERIALIZATION.** The exact 36-cell
-acquisition/seal implementation and its offline gates are complete, but the
-controlled run stopped without retry at the first Twelve Data HTTP 429 after
-95 successful requests and 337,532 committed AUDUSD/M1 bars. No series or
-composite hash was accepted, no cross-asset cell became replay-eligible, and
-FMP/Massive were not called. See `docs/A10B3C_CROSS_ASSET_DATASET.md`.
+acquisition/seal implementation and its offline gates are complete. A
+checkpointed resume continued without reacquiring the original AUDUSD/M1
+prefix, then stopped without retry on its first transport read timeout.
+Cumulative Twelve Data evidence is 395 attempts / 393 successes: AUDUSD M1 and
+M5 are complete and M15 is resumable, for 1,380,514 committed external bars.
+No series/composite hash was accepted, no cross-asset cell became
+replay-eligible, and FMP/Massive were not called. See
+`docs/A10B3C_CROSS_ASSET_DATASET.md`.
 
 ## 1. Accepted state versus proposed extension
 

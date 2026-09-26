@@ -7,12 +7,17 @@
 - Logical external component root: `a10/historical-dataset-v0.2-cross-assets`
 - Session policy: `a10-cross-asset-session-policy-v0.1`
 - Preflight evidence: `A10B3B`
-- Controlled acquisition: Twelve Data 96 requests (95 successful, then one
-  HTTP 429 boundary), FMP 0, Massive 0; retries 0
+- Controlled acquisition: Twelve Data 395 requests (393 successful, one HTTP
+  429 boundary, then one transport read timeout on the later checkpointed
+  resume), FMP 0, Massive 0; retries 0
 - Replay runs: 0; performance metrics: 0
 
-The first Twelve Data rate-limit response stopped the controlled run. No retry,
-fallback provider, paid-plan action, or further provider request was made.
+The first Twelve Data rate-limit response stopped the initial controlled run.
+A later controlled resume continued from the first uncommitted AUDUSD M1
+window without reacquiring its 337,532-bar committed prefix. That resume made
+299 additional requests (298 successful) and stopped safely on its first
+transport read timeout. No retry, fallback provider, paid-plan action, or
+further provider request was made after either stop.
 `historical-dataset-v0.2` was therefore **not sealed**, no cross-asset series
 hash was accepted, and no cross-asset cell became replay-eligible.
 
@@ -57,14 +62,19 @@ session policy remains unverified and unavailable to this dataset.
 
 | Series | Status | Committed bars | First key | Last key | Gap count | Series hash |
 | --- | --- | ---: | --- | --- | --- | --- |
-| AUDUSD M1 | IN_PROGRESS | 337,532 | 2022-01-02T20:00:00Z | 2022-11-25T19:59:00Z | Not accepted | Not accepted |
-| Remaining 35 cells | NOT_STARTED | 0 | — | — | — | — |
+| AUDUSD M1 | COMPLETE | 1,110,988 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | Not accepted | Not accepted |
+| AUDUSD M5 | COMPLETE | 223,145 | 2022-01-02T20:00:00Z | 2024-12-31T12:55:00Z | Not accepted | Not accepted |
+| AUDUSD M15 | IN_PROGRESS | 46,381 | 2022-01-02T20:00:00Z | 2023-11-08T22:45:00Z | Not accepted | Not accepted |
+| Remaining 33 cells | NOT_STARTED | 0 | — | — | — | — |
 
-The committed prefix remains external, resumable, and unsealed. Its checkpoint
-was advanced only after validated bytes were flushed and fsynced. Because no
-series completed, provider-free whole-series verification, gap sealing, and
-the two independent composite verification passes did not run. Partial bytes
-are not evidence of replay eligibility.
+The 1,380,514 committed bars remain external, resumable, and unsealed. The M15
+checkpoint resumes after `2023-11-08T22:45:00Z`; completed M1/M5 observations
+will not be reacquired. Checkpoints were advanced only after validated bytes
+were flushed and fsynced. Although two acquisitions are complete, not all 36
+cells are complete, so no series hash or gap evidence was accepted;
+provider-free whole-series verification and the two independent composite
+verification passes did not run. Partial bytes are not evidence of replay
+eligibility.
 
 The accepted `historical-dataset-v0.1` was reverified before acquisition and
 still matches
