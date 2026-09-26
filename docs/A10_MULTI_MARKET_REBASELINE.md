@@ -1,11 +1,16 @@
 # A10 Multi-Market Rebaseline — Design Gate
 
-**A10B3A status: IMPLEMENTED / REVIEW PENDING.** This document audits the
+**A10B3A status: DONE / MERGED.** This document audits the
 repository at `afc3ca8fcfd841ff0589314d2c66765af2952119` and records the pure
-offline universe/session contract now implemented for review. It does not
+offline universe/session contract. It does not
 change or extend any accepted A10 contract. No replay, dataset acquisition,
 provider request, or performance calculation was run. A10 remains
 **ACTIVE / NOT COMPLETE**.
+
+**A10B3B status: IMPLEMENTED / LIVE PREFLIGHT COMPLETE / REVIEW PENDING.**
+The one controlled old-window pass and its sanitized evidence are recorded in
+`docs/A10B3B_HISTORICAL_PREFLIGHT.md`. Cross-assets remain `PARTIAL` or
+`UNSUPPORTED`; `historical-dataset-v0.2` remains proposed and not materialized.
 
 ## 1. Accepted state versus proposed extension
 
