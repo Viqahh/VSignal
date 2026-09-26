@@ -9,6 +9,9 @@ Provider acquisition, pagination, persistence, opportunity generation,
 replay, aggregation, the report contract, API and UI are later A10B
 slices and are deliberately absent. Nothing here performs I/O.
 
+A10B3A adds only a proposed multi-market universe and pure session metadata
+contract. It does not make a v0.2 dataset exist or make cross-assets replayable.
+
 Produces `HISTORICAL_SIMULATED` evidence only. Never `FORWARD_OBSERVED`.
 """
 
@@ -52,10 +55,25 @@ from .errors import (
     NonUtcTimestampError,
     UnsupportedHistoricalTimeframeError,
 )
+from .multimarket import (
+    ACCEPTED_CRYPTO_DATASET_HASH,
+    HISTORICAL_UNIVERSE,
+    PROPOSED_MULTI_MARKET_DATASET_VERSION,
+    HistoricalAssetClass,
+    HistoricalEligibility,
+    HistoricalInstrumentContract,
+    historical_contract_for,
+)
 from .outcomes import (
     LOWER_TIMEFRAME_PREFERENCE,
     SUPPORTED_BASE_TIMEFRAMES,
     resolve_target_historical,
+)
+from .sessions import (
+    SessionExpectation,
+    SessionFamily,
+    VerifiedCalendarState,
+    classify_session_time,
 )
 
 __all__ = [
@@ -71,6 +89,13 @@ __all__ = [
     "FROZEN_WINDOW_END",
     "FROZEN_WINDOW_START",
     "HISTORICAL_DATASET_VERSION",
+    "ACCEPTED_CRYPTO_DATASET_HASH",
+    "HISTORICAL_UNIVERSE",
+    "PROPOSED_MULTI_MARKET_DATASET_VERSION",
+    "HistoricalAssetClass",
+    "HistoricalEligibility",
+    "HistoricalInstrumentContract",
+    "historical_contract_for",
     "HistoricalDatasetError",
     "HistoricalDatasetHasher",
     "HistoricalDatasetManifest",
@@ -93,5 +118,9 @@ __all__ = [
     "SUPPORTED_BASE_TIMEFRAMES",
     "TargetState",
     "UnsupportedHistoricalTimeframeError",
+    "SessionExpectation",
+    "SessionFamily",
+    "VerifiedCalendarState",
+    "classify_session_time",
     "resolve_target_historical",
 ]
