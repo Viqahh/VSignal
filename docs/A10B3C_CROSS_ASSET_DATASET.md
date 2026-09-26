@@ -1,0 +1,86 @@
+# A10B3C Cross-Asset Dataset v0.2 Attempt
+
+**Status: BLOCKED / PARTIAL MATERIALIZATION.**
+
+- Starting main SHA: `ec801d7bcb6e26b85c005a1ca6b05010a36abe5f`
+- Evaluation window: `[2022-01-01T00:00:00Z, 2025-01-01T00:00:00Z)`
+- Logical external component root: `a10/historical-dataset-v0.2-cross-assets`
+- Session policy: `a10-cross-asset-session-policy-v0.1`
+- Preflight evidence: `A10B3B`
+- Controlled acquisition: Twelve Data 96 requests (95 successful, then one
+  HTTP 429 boundary), FMP 0, Massive 0; retries 0
+- Replay runs: 0; performance metrics: 0
+
+The first Twelve Data rate-limit response stopped the controlled run. No retry,
+fallback provider, paid-plan action, or further provider request was made.
+`historical-dataset-v0.2` was therefore **not sealed**, no cross-asset series
+hash was accepted, and no cross-asset cell became replay-eligible.
+
+## Frozen subset
+
+| Provider | Instruments | Included timeframes | Cells |
+| --- | --- | --- | ---: |
+| Twelve Data | EURUSD/GBPUSD/USDJPY/AUDUSD | M1/M5/M15/M30/H1/H4/D1 | 28 |
+| Twelve Data | XAUUSD | M1/M5/M15/M30/H1/H4 | 6 |
+| FMP | SPX/DJI | D1 | 2 |
+| **Total** |  |  | **36** |
+
+Explicitly excluded from this dataset version: XAUUSD D1; every XAGUSD and
+NDX timeframe; WTIUSD; BRENTUSD; DAX40. No Massive endpoint, ETF, future,
+CFD, proxy, alternate vendor, or synthetic/aggregated candle is used.
+
+## Session policy
+
+Twelve Data requests pin intraday output to UTC and preserve D1 as a genuine
+date key. The provider documents explicit `start_date`/`end_date` range
+selection and a 5,000-observation maximum. A10B3C uses inclusive, bounded,
+timeframe-aligned windows with one exact shared boundary; only an identical
+boundary is deduplicated and conflicting OHLC fails closed. Sources:
+[historical range semantics](https://support.twelvedata.com/en/articles/5214728-getting-historical-data)
+and [timezone semantics](https://support.twelvedata.com/en/articles/5745849-timezones).
+
+For OTC intraday data, Saturday is the sole asserted universal weekly closure.
+Sunday rollover and any weekday provider closure are conservatively treated as
+expected keys, so an absent observation becomes a recorded gap rather than an
+invented closure. OTC D1 uses date keys with Saturday/Sunday closed. No missing
+bar is interpolated, forward-filled, or synthesized.
+
+SPX/DJI D1 expected dates use the official ICE/NYSE calendars for
+[2022](https://www.nyse.com/publicdocs/ICE_NYSE_2022_Yearly_Trading_Calendar.pdf),
+[2023](https://www.nyse.com/publicdocs/ICE_NYSE_2023_Yearly_Trading_Calendar.pdf),
+and [2024](https://www.nyse.com/publicdocs/ICE_NYSE_2024_Yearly_Trading_Calendar.pdf).
+Weekends and exchange holidays are closures. An early-close date remains an
+expected D1 session because a daily OHLC bar still exists; intraday index
+session policy remains unverified and unavailable to this dataset.
+
+## Partial external state
+
+| Series | Status | Committed bars | First key | Last key | Gap count | Series hash |
+| --- | --- | ---: | --- | --- | --- | --- |
+| AUDUSD M1 | IN_PROGRESS | 337,532 | 2022-01-02T20:00:00Z | 2022-11-25T19:59:00Z | Not accepted | Not accepted |
+| Remaining 35 cells | NOT_STARTED | 0 | — | — | — | — |
+
+The committed prefix remains external, resumable, and unsealed. Its checkpoint
+was advanced only after validated bytes were flushed and fsynced. Because no
+series completed, provider-free whole-series verification, gap sealing, and
+the two independent composite verification passes did not run. Partial bytes
+are not evidence of replay eligibility.
+
+The accepted `historical-dataset-v0.1` was reverified before acquisition and
+still matches
+`ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`.
+Its bytes were neither copied nor modified. The proposed composite hash is
+absent because a hash is created only after all 36 required cross-asset series
+pass provider-free verification.
+
+## Live-runtime non-regression
+
+Historical eligibility is isolated from the accepted runtime capability
+catalog. XAUUSD D1, XAGUSD runtime OHLC timeframes, and NDX runtime OHLC
+timeframes remain available exactly as before. Historical exclusion does not
+filter runtime routing, Analysis, Signal AI, Scanner, Chart Review, or frontend
+market/timeframe options. A focused regression freezes that separation.
+
+A10B3A and A10B3B remain `DONE / MERGED`. A10B3C is
+`BLOCKED / PARTIAL MATERIALIZATION`; A10 remains `ACTIVE / NOT COMPLETE`.
+Protected research and holdout artifacts remain untouched.

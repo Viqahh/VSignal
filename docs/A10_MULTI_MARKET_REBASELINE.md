@@ -12,6 +12,13 @@ The one controlled old-window pass and its sanitized evidence are recorded in
 `docs/A10B3B_HISTORICAL_PREFLIGHT.md`. Cross-assets remain `PARTIAL` or
 `UNSUPPORTED`; `historical-dataset-v0.2` remains proposed and not materialized.
 
+**A10B3C status: BLOCKED / PARTIAL MATERIALIZATION.** The exact 36-cell
+acquisition/seal implementation and its offline gates are complete, but the
+controlled run stopped without retry at the first Twelve Data HTTP 429 after
+95 successful requests and 337,532 committed AUDUSD/M1 bars. No series or
+composite hash was accepted, no cross-asset cell became replay-eligible, and
+FMP/Massive were not called. See `docs/A10B3C_CROSS_ASSET_DATASET.md`.
+
 ## 1. Accepted state versus proposed extension
 
 ### Accepted existing contract
