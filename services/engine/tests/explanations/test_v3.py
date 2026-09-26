@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from app.api.ai_models import map_internal_explanation_allowlist
 from app.explanations.models import ExplanationStatus, ProviderResponse
-from app.explanations.prompt import ExplanationProviderRequest
+from app.explanations.prompt import CRYPTO_V3_PROMPT_CONSTRAINTS, ExplanationProviderRequest
 from app.explanations.service import ExplanationService
 from app.explanations.v3 import build_v3_explanation_input
 from app.multi_strategy.analysis import build_analysis_snapshot_v3
@@ -81,13 +81,16 @@ def test_v3_uses_existing_grounded_service_and_reports_actual_model():
     facts, provenance = build_v3_explanation_input(build)
     provider = CapturingProvider()
     result = asyncio.run(
-        ExplanationService(provider).explain_facts(facts=facts, provenance=provenance)
+        ExplanationService(provider, surface="CRYPTO_V3").explain_facts(
+            facts=facts, provenance=provenance
+        )
     )
     public = map_internal_explanation_allowlist(result)
 
     assert public.status is ExplanationStatus.AVAILABLE
     assert public.model == "gemini-3.5-flash-lite"
     assert len(provider.calls) == 1
+    assert provider.calls[0].positioning_constraints == CRYPTO_V3_PROMPT_CONSTRAINTS
     assert provider.calls[0].positioning_constraints[0].endswith(
         "clear professional English"
     )

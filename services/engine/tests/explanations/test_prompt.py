@@ -10,6 +10,7 @@ from app.explanations.models import (
     EXPLANATION_SCHEMA_VERSION,
 )
 from app.explanations.prompt import (
+    CRYPTO_V3_PROMPT_CONSTRAINTS,
     PROMPT_CONSTRAINTS,
     REQUIRED_OUTPUT_SECTIONS,
     build_provider_request,
@@ -54,6 +55,31 @@ def test_provider_request_output_sections_match_schema():
     context = make_context()
     request = build_provider_request(build_fact_catalog(context))
     assert request.required_output_sections == REQUIRED_OUTPUT_SECTIONS
+
+
+def test_crypto_v3_constraints_target_known_grounding_risks_without_templates():
+    assert CRYPTO_V3_PROMPT_CONSTRAINTS[: len(PROMPT_CONSTRAINTS)] == PROMPT_CONSTRAINTS
+    added = "\n".join(CRYPTO_V3_PROMPT_CONSTRAINTS[len(PROMPT_CONSTRAINTS) :])
+
+    for required in (
+        "use only the exact supplied value",
+        'do not add a denominator, say "out of 100"',
+        "convert it to a percentage",
+        "use only the exact supplied score",
+        "risk.status=AVAILABLE does not imply risk.stop or risk.target.1 exists",
+        "mention Stop Loss or Take Profit only when the corresponding fact is supplied",
+        "routing.news_status does not mean news evidence influenced the signal",
+        "use only explicitly supplied timestamps",
+        "do not calculate elapsed or freshness durations",
+        "use only an exact number present in fact_catalog",
+        "do not reduce the response to generic boilerplate",
+    ):
+        assert required in added
+
+
+def test_legacy_provider_request_keeps_existing_constraint_set():
+    request = build_provider_request(build_fact_catalog(make_context()))
+    assert request.positioning_constraints == PROMPT_CONSTRAINTS
 
 
 def test_allowed_fact_ids_match_catalog():

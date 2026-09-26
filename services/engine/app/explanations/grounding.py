@@ -49,10 +49,13 @@ def validate_numeric_grounding(
 ) -> bool:
     plain_values: list[Decimal] = []
     percent_values: list[Decimal] = []
+    authoritative_literals: list[str] = []
     for fact in fact_catalog:
         try:
             value = Decimal(fact.value)
         except InvalidOperation:
+            if fact.value:
+                authoritative_literals.append(fact.value)
             continue
         if fact.unit == "percent":
             percent_values.append(value)
@@ -60,7 +63,8 @@ def validate_numeric_grounding(
             plain_values.append(value)
 
     for text in output.prose_fields():
-        for match in _NUMBER_PATTERN.finditer(text):
+        text_to_scan = _mask_exact_literals(text, authoritative_literals)
+        for match in _NUMBER_PATTERN.finditer(text_to_scan):
             raw_number, percent_sign = match.group(1), match.group(2)
             value = Decimal(raw_number)
             pool = percent_values if percent_sign else plain_values
@@ -71,3 +75,9 @@ def validate_numeric_grounding(
 
 def _matches_any(value: Decimal, pool: list[Decimal]) -> bool:
     return any(value == candidate for candidate in pool)
+
+
+def _mask_exact_literals(text: str, authoritative_literals: list[str]) -> str:
+    for literal in sorted(set(authoritative_literals), key=len, reverse=True):
+        text = text.replace(literal, " " * len(literal))
+    return text
