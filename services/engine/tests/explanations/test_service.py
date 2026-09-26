@@ -5,6 +5,7 @@ is a deterministic fake; no network call is ever made."""
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
@@ -105,6 +106,53 @@ def test_grounding_failure_not_retried():
     assert result.status is ExplanationStatus.GROUNDING_FAILURE
     assert provider.calls == 1
     assert result.sections is None
+
+
+def test_numeric_grounding_failure_logs_only_sanitized_crypto_v3_category(
+    caplog: pytest.LogCaptureFixture,
+):
+    context = make_context()
+    payload = valid_output_payload(("technical.bias",))
+    generated_prose = "private-generated-prose with unsupported value 999"
+    payload["why_technical_bias_exists"] = generated_prose
+    provider = FakeProvider(payload, provider="private-provider-payload")
+
+    with caplog.at_level(logging.INFO, logger="vsignal.ai_explanation"):
+        result = run(ExplanationService(provider, surface="CRYPTO_V3").explain(context))
+
+    assert result.status is ExplanationStatus.GROUNDING_FAILURE
+    assert caplog.records[-1].getMessage() == (
+        "ai_explanation_outcome surface=CRYPTO_V3 outcome=NUMERIC_GROUNDING_FAILURE"
+    )
+    assert generated_prose not in caplog.text
+    assert "private-provider-payload" not in caplog.text
+
+
+def test_unknown_fact_reference_logs_stable_category(caplog: pytest.LogCaptureFixture):
+    context = make_context()
+    payload = valid_output_payload(("technical.bias",))
+    payload["supporting_evidence"][0]["fact_refs"] = ["unknown.private.fact"]
+
+    with caplog.at_level(logging.INFO, logger="vsignal.ai_explanation"):
+        result = run(
+            ExplanationService(FakeProvider(payload), surface="CRYPTO_V3").explain(context)
+        )
+
+    assert result.status is ExplanationStatus.GROUNDING_FAILURE
+    assert caplog.records[-1].getMessage() == (
+        "ai_explanation_outcome surface=CRYPTO_V3 outcome=UNKNOWN_FACT_REFERENCE"
+    )
+    assert "unknown.private.fact" not in caplog.text
+
+
+def test_legacy_explanation_surface_remains_standard(caplog: pytest.LogCaptureFixture):
+    with caplog.at_level(logging.INFO, logger="vsignal.ai_explanation"):
+        result = run(ExplanationService(None).explain(make_context()))
+
+    assert result.status is ExplanationStatus.UNAVAILABLE
+    assert caplog.records[-1].getMessage() == (
+        "ai_explanation_outcome surface=STANDARD outcome=UNAVAILABLE"
+    )
 
 
 def test_unsupported_claim_yields_invalid_response_not_retried():

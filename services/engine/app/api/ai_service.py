@@ -167,7 +167,7 @@ class ExplanationV3HttpService:
         facts, provenance = build_v3_explanation_input(build)
         provider = _safe_build_provider(self._provider_factory)
         try:
-            internal = await ExplanationService(provider).explain_facts(
+            internal = await ExplanationService(provider, surface="CRYPTO_V3").explain_facts(
                 facts=facts,
                 provenance=provenance,
             )

@@ -44,10 +44,12 @@ async def _explain_facts(
     facts: tuple[Fact, ...],
     provenance: ExplanationProvenance,
     provider_factory: Callable[[], ExplanationProvider | None],
+    *,
+    surface: str,
 ) -> ExplanationResult:
     provider = _safe_build_provider(provider_factory)
     try:
-        return await ExplanationService(provider).explain_facts(
+        return await ExplanationService(provider, surface=surface).explain_facts(
             facts=facts,
             provenance=provenance,
         )
@@ -69,7 +71,9 @@ async def explain_analysis_snapshot(
     ):
         raise _reject_invalid_snapshot()
     facts, provenance = build_analysis_artifact_explanation_input(artifact)
-    internal = await _explain_facts(facts, provenance, provider_factory)
+    internal = await _explain_facts(
+        facts, provenance, provider_factory, surface="STANDARD"
+    )
     result = ExplanationHttpResponse(
         analysis=artifact,
         ai_explanation=map_internal_explanation_allowlist(internal),
@@ -94,7 +98,9 @@ async def explain_analysis_v3_snapshot(
     ):
         raise _reject_invalid_snapshot()
     facts, provenance = build_v3_artifact_explanation_input(artifact)
-    internal = await _explain_facts(facts, provenance, provider_factory)
+    internal = await _explain_facts(
+        facts, provenance, provider_factory, surface="CRYPTO_V3"
+    )
     result = ExplanationV3HttpResponse(
         analysis=artifact,
         ai_explanation=map_internal_explanation_allowlist(internal),

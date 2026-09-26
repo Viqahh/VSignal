@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -36,12 +38,15 @@ def _clear_overrides():
     app.dependency_overrides.clear()
 
 
-def test_v3_explanation_returns_exact_analysis_and_signed_capture(monkeypatch):
+def test_v3_explanation_returns_exact_analysis_and_signed_capture(
+    monkeypatch, caplog: pytest.LogCaptureFixture
+):
     monkeypatch.setenv("VSIGNAL_HISTORY_SIGNING_KEY", "x" * 32)
     service = ExplanationV3HttpService(StubAnalysisService(), lambda: None)
     app.dependency_overrides[get_explanation_v3_http_service] = lambda: service
 
-    response = TestClient(app, raise_server_exceptions=False).post(PATH, params=PARAMS)
+    with caplog.at_level(logging.INFO, logger="vsignal.ai_explanation"):
+        response = TestClient(app, raise_server_exceptions=False).post(PATH, params=PARAMS)
 
     assert response.status_code == 200
     body = response.json()
@@ -50,6 +55,9 @@ def test_v3_explanation_returns_exact_analysis_and_signed_capture(monkeypatch):
     assert body["ai_explanation"]["status"] == "UNAVAILABLE"
     assert body["ai_explanation"]["reason_code"] == "PROVIDER_UNAVAILABLE"
     assert "failure_detail" not in body["ai_explanation"]
+    assert caplog.records[-1].getMessage() == (
+        "ai_explanation_outcome surface=CRYPTO_V3 outcome=UNAVAILABLE"
+    )
     token = response.headers["X-VSignal-History-Capture"]
     assert verify_capture_token(
         token,

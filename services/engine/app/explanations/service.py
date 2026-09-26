@@ -47,6 +47,7 @@ class ExplanationService:
         self,
         provider: ExplanationProvider | None,
         *,
+        surface: str = "STANDARD",
         timeout_seconds: float = TIMEOUT_SECONDS,
         max_attempts: int = MAX_ATTEMPTS,
     ) -> None:
@@ -55,6 +56,7 @@ class ExplanationService:
         if max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
         self._provider = provider
+        self._surface = surface
         self._timeout_seconds = timeout_seconds
         self._max_attempts = max_attempts
 
@@ -78,7 +80,7 @@ class ExplanationService:
         """
 
         if self._provider is None:
-            log_explanation_outcome("STANDARD", ExplanationOutcome.UNAVAILABLE)
+            log_explanation_outcome(self._surface, ExplanationOutcome.UNAVAILABLE)
             return ExplanationResult(status=ExplanationStatus.UNAVAILABLE, provenance=provenance)
 
         request = build_provider_request(facts)
@@ -88,12 +90,12 @@ class ExplanationService:
 
         if response is None:
             if timed_out:
-                log_explanation_outcome("STANDARD", ExplanationOutcome.PROVIDER_TIMEOUT)
+                log_explanation_outcome(self._surface, ExplanationOutcome.PROVIDER_TIMEOUT)
                 return ExplanationResult(status=ExplanationStatus.TIMEOUT, provenance=provenance)
             no_response_detail = "provider produced no response"
             detail = str(provider_error) if provider_error is not None else no_response_detail
             log_explanation_outcome(
-                "STANDARD",
+                self._surface,
                 provider_failure_outcome(
                     provider_error.reason if provider_error is not None else None
                 ),
@@ -110,7 +112,9 @@ class ExplanationService:
         try:
             sections = ProviderExplanationOutput.model_validate(output.output)
         except ValidationError as exc:
-            log_explanation_outcome("STANDARD", ExplanationOutcome.STRUCTURED_OUTPUT_INVALID)
+            log_explanation_outcome(
+                self._surface, ExplanationOutcome.STRUCTURED_OUTPUT_INVALID
+            )
             return ExplanationResult(
                 status=ExplanationStatus.INVALID_RESPONSE,
                 provenance=provenance,
@@ -118,7 +122,7 @@ class ExplanationService:
             )
 
         if not validate_fact_references(sections, allowed_fact_ids):
-            log_explanation_outcome("STANDARD", ExplanationOutcome.FACT_REFERENCE_FAILURE)
+            log_explanation_outcome(self._surface, ExplanationOutcome.UNKNOWN_FACT_REFERENCE)
             return ExplanationResult(
                 status=ExplanationStatus.GROUNDING_FAILURE,
                 provenance=provenance,
@@ -126,7 +130,9 @@ class ExplanationService:
             )
 
         if not validate_numeric_grounding(sections, facts):
-            log_explanation_outcome("STANDARD", ExplanationOutcome.NUMERIC_GROUNDING_FAILURE)
+            log_explanation_outcome(
+                self._surface, ExplanationOutcome.NUMERIC_GROUNDING_FAILURE
+            )
             return ExplanationResult(
                 status=ExplanationStatus.GROUNDING_FAILURE,
                 provenance=provenance,
@@ -135,14 +141,16 @@ class ExplanationService:
 
         claim_hit = validate_claims(sections)
         if claim_hit is not None:
-            log_explanation_outcome("STANDARD", ExplanationOutcome.CLAIM_VALIDATION_FAILURE)
+            log_explanation_outcome(
+                self._surface, ExplanationOutcome.CLAIM_VALIDATION_FAILURE
+            )
             return ExplanationResult(
                 status=ExplanationStatus.INVALID_RESPONSE,
                 provenance=provenance,
                 failure_detail=f"unsupported claim: {claim_hit}",
             )
 
-        log_explanation_outcome("STANDARD", ExplanationOutcome.AVAILABLE)
+        log_explanation_outcome(self._surface, ExplanationOutcome.AVAILABLE)
         return ExplanationResult(
             status=ExplanationStatus.AVAILABLE,
             provenance=provenance,
