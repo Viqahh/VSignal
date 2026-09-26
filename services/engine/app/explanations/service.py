@@ -32,7 +32,12 @@ from .observability import (
     log_explanation_outcome,
     provider_failure_outcome,
 )
-from .prompt import ExplanationProviderRequest, build_provider_request
+from .prompt import (
+    CRYPTO_V3_PROMPT_CONSTRAINTS,
+    PROMPT_CONSTRAINTS,
+    ExplanationProviderRequest,
+    build_provider_request,
+)
 from .provider import ExplanationProvider, ProviderError
 
 #: D164: the concrete Gemini adapter owns the bounded primary/fallback
@@ -83,7 +88,14 @@ class ExplanationService:
             log_explanation_outcome(self._surface, ExplanationOutcome.UNAVAILABLE)
             return ExplanationResult(status=ExplanationStatus.UNAVAILABLE, provenance=provenance)
 
-        request = build_provider_request(facts)
+        request = build_provider_request(
+            facts,
+            positioning_constraints=(
+                CRYPTO_V3_PROMPT_CONSTRAINTS
+                if self._surface == "CRYPTO_V3"
+                else PROMPT_CONSTRAINTS
+            ),
+        )
         allowed_fact_ids = frozenset(request.allowed_fact_ids)
 
         response, timed_out, provider_error = await self._generate_with_retry(request)

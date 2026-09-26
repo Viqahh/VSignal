@@ -50,6 +50,26 @@ PROMPT_CONSTRAINTS: tuple[str, ...] = (
     "if risk.status is not AVAILABLE, do not invent risk levels",
 )
 
+CRYPTO_V3_PROMPT_CONSTRAINTS: tuple[str, ...] = PROMPT_CONSTRAINTS + (
+    "for technical.signal_strength, use only the exact supplied value; do not add a "
+    'denominator, say "out of 100", convert it to a percentage, append a percent sign, '
+    "or infer a scale",
+    "for technical.strategy_score, use only the exact supplied score; do not normalize, "
+    "rescale, convert, or derive a percentage",
+    "risk.status=AVAILABLE does not imply risk.stop or risk.target.1 exists; mention Stop "
+    "Loss or Take Profit only when the corresponding fact is supplied, and do not "
+    "calculate missing risk distances or ratios",
+    "routing.news_status does not mean news evidence influenced the signal; claim news "
+    "influence only when explicit authoritative news facts are supplied",
+    "use only explicitly supplied timestamps; do not calculate elapsed or freshness "
+    "durations unless an authoritative duration fact is supplied",
+    "for every numeric statement, use only an exact number present in fact_catalog; do "
+    "not derive, transform, normalize, round into a new value, or add a scale denominator",
+    "write a detailed, natural explanation of the supplied decision, strategy, evidence, "
+    "risk state, trade-plan availability, applicable news context, limitations, and "
+    "invalidation conditions; do not reduce the response to generic boilerplate",
+)
+
 
 class ExplanationProviderRequest(BaseModel):
     model_config = {"frozen": True}
@@ -66,13 +86,17 @@ class ExplanationProviderRequest(BaseModel):
     required_output_sections: tuple[str, ...]
 
 
-def build_provider_request(fact_catalog: tuple[Fact, ...]) -> ExplanationProviderRequest:
+def build_provider_request(
+    fact_catalog: tuple[Fact, ...],
+    *,
+    positioning_constraints: tuple[str, ...] = PROMPT_CONSTRAINTS,
+) -> ExplanationProviderRequest:
     return ExplanationProviderRequest(
         contract_version=EXPLANATION_CONTRACT_VERSION,
         prompt_version=EXPLANATION_PROMPT_VERSION,
         schema_version=EXPLANATION_SCHEMA_VERSION,
         technical_bias_terminology=TECHNICAL_BIAS_TERMINOLOGY,
-        positioning_constraints=PROMPT_CONSTRAINTS,
+        positioning_constraints=positioning_constraints,
         fact_catalog=fact_catalog,
         allowed_fact_ids=tuple(fact.fact_id for fact in fact_catalog),
         required_output_sections=REQUIRED_OUTPUT_SECTIONS,

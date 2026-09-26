@@ -80,6 +80,34 @@ def test_unsupported_percent_conversion_rejected():
     assert not validate_numeric_grounding(output, catalog)
 
 
+def test_exact_signal_strength_33_is_grounded_without_inferred_scale():
+    catalog = (Fact(fact_id="technical.signal_strength", category="technical", value="33"),)
+    output = _output(why_technical_bias_exists="Signal Strength is 33.")
+    assert validate_numeric_grounding(output, catalog)
+
+
+def test_signal_strength_denominator_and_percent_remain_unsupported():
+    catalog = (Fact(fact_id="technical.signal_strength", category="technical", value="33"),)
+
+    assert not validate_numeric_grounding(
+        _output(why_technical_bias_exists="Signal Strength is 33 out of 100."), catalog
+    )
+    assert not validate_numeric_grounding(
+        _output(why_technical_bias_exists="Signal Strength is 33%."), catalog
+    )
+
+
+def test_exact_strategy_score_is_grounded_but_normalized_score_is_not():
+    catalog = (Fact(fact_id="technical.strategy_score", category="technical", value="-2"),)
+
+    assert validate_numeric_grounding(
+        _output(why_technical_bias_exists="The exact strategy score is -2."), catalog
+    )
+    assert not validate_numeric_grounding(
+        _output(why_technical_bias_exists="The score is -2, normalized to 49%."), catalog
+    )
+
+
 def test_negative_signed_number_grounded():
     catalog, _ = _catalog_and_ids()
     context_score_fact = next(f for f in catalog if f.fact_id == "technical.score")
