@@ -19,6 +19,7 @@ class ExplanationOutcome(StrEnum):
     PROVIDER_ERROR = "PROVIDER_ERROR"
     STRUCTURED_OUTPUT_INVALID = "STRUCTURED_OUTPUT_INVALID"
     FACT_REFERENCE_FAILURE = "FACT_REFERENCE_FAILURE"
+    UNKNOWN_FACT_REFERENCE = "UNKNOWN_FACT_REFERENCE"
     NUMERIC_GROUNDING_FAILURE = "NUMERIC_GROUNDING_FAILURE"
     CLAIM_VALIDATION_FAILURE = "CLAIM_VALIDATION_FAILURE"
     UNAVAILABLE = "UNAVAILABLE"
@@ -37,7 +38,4 @@ def provider_failure_outcome(reason: AiProviderFailureReason | None) -> Explanat
 
 def log_explanation_outcome(surface: str, outcome: ExplanationOutcome) -> None:
     """Log stable categories only; never payloads, tokens, URLs, or secrets."""
-    logger.info(
-        "ai_explanation_outcome",
-        extra={"surface": surface, "outcome": outcome.value},
-    )
+    logger.info("ai_explanation_outcome surface=%s outcome=%s", surface, outcome.value)

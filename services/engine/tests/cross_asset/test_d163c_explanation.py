@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -149,6 +150,24 @@ def test_provider_failure_malformed_and_ungrounded_content_fall_back(
     )
     assert result == baseline
     assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+def test_cross_asset_observability_surface_and_category_remain_unchanged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    baseline = _analysis()
+    output = _output()
+    output["supporting_evidence"][0]["fact_refs"] = ["unknown.private.fact"]
+
+    with caplog.at_level(logging.INFO, logger="vsignal.ai_explanation"):
+        result = asyncio.run(
+            CrossAssetExplanationService(lambda: Provider(output=output)).explain(baseline)
+        )
+
+    assert result == baseline
+    assert caplog.records[-1].getMessage() == (
+        "ai_explanation_outcome surface=CROSS_ASSET outcome=FACT_REFERENCE_FAILURE"
+    )
 
 
 def test_timeout_falls_back_without_changing_levels() -> None:

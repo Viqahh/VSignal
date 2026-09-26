@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api.ai_dependencies import get_explanation_provider_factory
+from app.explanations.models import ProviderResponse
 from app.history.signing import canonicalize_artifact, sign_artifact, verify_capture_token
 from app.main import app
 from app.multi_strategy.domain import StrategyFamily
@@ -16,6 +19,7 @@ from app.snapshot_signing import (
     verify_explanation_snapshot,
 )
 from tests.cross_asset.test_d163c_explanation import _analysis as cross_analysis
+from tests.explanations.test_v3 import _build as v3_build
 from tests.history.test_signing import _analysis as legacy_analysis
 
 
@@ -182,3 +186,55 @@ def test_snapshot_endpoint_rejects_modified_body_before_provider_construction() 
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "INVALID_EXPLANATION_SNAPSHOT"
     assert calls == 0
+
+
+class _NumericFailureProvider:
+    async def generate(self, request):
+        ref = request.allowed_fact_ids[0]
+        return ProviderResponse(
+            provider="private-provider-payload",
+            model="private-model-payload",
+            output={
+                "market_context": "The supplied snapshot is authoritative.",
+                "why_technical_bias_exists": "private-generated-prose value 999",
+                "supporting_evidence": [
+                    {"statement": "The supplied facts support the result.", "fact_refs": [ref]}
+                ],
+                "contradicting_evidence": [
+                    {"statement": "No extra contradiction is asserted.", "fact_refs": [ref]}
+                ],
+                "risk_invalidation": "Use only the supplied risk state.",
+                "what_would_change_interpretation": "A new snapshot may change the result.",
+                "limitations": ["Only supplied facts are explained."],
+            },
+        )
+
+
+def test_v3_snapshot_logs_sanitized_surface_without_changing_public_contract(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    artifact = v3_build().analysis
+    snapshot_token = sign_explanation_snapshot("ANALYSIS_V3", artifact)
+    assert snapshot_token is not None
+    app.dependency_overrides[get_explanation_provider_factory] = lambda: (
+        lambda: _NumericFailureProvider()
+    )
+
+    with caplog.at_level(logging.INFO, logger="vsignal.ai_explanation"):
+        response = TestClient(app, raise_server_exceptions=False).post(
+            "/api/v1/snapshot-explanations/analysis-v3",
+            headers={"X-VSignal-Explanation-Snapshot": snapshot_token},
+            json=artifact.model_dump(mode="json"),
+        )
+
+    assert response.status_code == 200
+    assert response.json()["analysis"] == artifact.model_dump(mode="json")
+    assert response.json()["ai_explanation"]["status"] == "GROUNDING_FAILURE"
+    assert "failure_detail" not in response.json()["ai_explanation"]
+    assert caplog.records[-1].getMessage() == (
+        "ai_explanation_outcome surface=CRYPTO_V3 outcome=NUMERIC_GROUNDING_FAILURE"
+    )
+    assert snapshot_token not in caplog.text
+    assert "private-generated-prose" not in caplog.text
+    assert "private-provider-payload" not in caplog.text
+    assert "clear professional English" not in caplog.text

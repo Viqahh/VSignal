@@ -37,7 +37,7 @@ def test_outcome_log_contains_only_surface_and_category(caplog: pytest.LogCaptur
         log_explanation_outcome("CRYPTO_V3", ExplanationOutcome.NUMERIC_GROUNDING_FAILURE)
 
     record = caplog.records[-1]
-    assert record.getMessage() == "ai_explanation_outcome"
-    assert record.surface == "CRYPTO_V3"
-    assert record.outcome == "NUMERIC_GROUNDING_FAILURE"
+    assert record.getMessage() == (
+        "ai_explanation_outcome surface=CRYPTO_V3 outcome=NUMERIC_GROUNDING_FAILURE"
+    )
     assert secret_marker not in caplog.text
