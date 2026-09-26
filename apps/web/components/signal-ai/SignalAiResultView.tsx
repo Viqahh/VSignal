@@ -23,6 +23,8 @@ import {
 import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
 import type { PublicExplanationResult } from "../../lib/contracts/explanation";
 import { ExplanationResultView } from "../analysis/ExplanationPanel";
+import { Skeleton } from "../ui/Skeleton";
+import { Button } from "../ui/Button";
 
 function familyLabel(value: string): string {
   return STRATEGY_FAMILY_LABEL[value as StrategyFamily] ?? value;
@@ -53,9 +55,13 @@ function familyLabel(value: string): string {
 export function SignalAiResultView({
   analysis,
   explanation = null,
+  explanationState = "success",
+  onRetryExplanation,
 }: {
   analysis: DecisionSupportAnalysisV3;
   explanation?: PublicExplanationResult | null;
+  explanationState?: "idle" | "loading" | "success" | "error";
+  onRetryExplanation?: () => void;
 }) {
   const {
     market_overview: overview,
@@ -475,8 +481,31 @@ export function SignalAiResultView({
         <h2 id="v3-explanation-heading" className="vs-card__title" style={{ marginTop: 8 }}>
           AI Explanation
         </h2>
-        {explanation ? (
+        {explanationState === "loading" ? (
+          <div aria-live="polite" aria-busy="true">
+            <p style={{ marginTop: 0 }}>Generating AI Explanation...</p>
+            <Skeleton height={14} width="90%" />
+            <div style={{ height: 8 }} />
+            <Skeleton height={14} width="70%" />
+          </div>
+        ) : explanation ? (
           <ExplanationResultView result={explanation} />
+        ) : explanationState === "error" ? (
+          <div>
+            <Notice>
+              AI Explanation is temporarily unavailable. The deterministic result above remains valid.
+            </Notice>
+            {onRetryExplanation && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={onRetryExplanation}
+                style={{ marginTop: 12 }}
+              >
+                Try Again
+              </Button>
+            )}
+          </div>
         ) : (
           <Notice>The AI Explanation was not stored with this historical analysis artifact.</Notice>
         )}

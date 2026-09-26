@@ -31,10 +31,12 @@ export default function Home() {
     analysis,
     cryptoAnalysis,
     crossAnalysis,
+    crossExplanation,
     explanation,
     snapshotReplaced,
     runAnalysis,
     runExplanation,
+    retryCrossExplanation,
     canSave,
     saveState,
     saveCurrentToHistory,
@@ -137,7 +139,12 @@ export default function Home() {
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
             Cross-asset analysis results loaded
           </h2>
-          <CrossAssetResultView analysis={crossAnalysis.data} mode="quick" />
+          <CrossAssetResultView
+            analysis={crossAnalysis.data}
+            mode="quick"
+            explanationState={crossExplanation.status}
+            onRetryExplanation={() => void retryCrossExplanation()}
+          />
           <SaveToHistoryButton
             saveState={saveState}
             canSave={canSave}

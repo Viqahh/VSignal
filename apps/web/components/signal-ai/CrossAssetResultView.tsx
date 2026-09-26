@@ -7,6 +7,8 @@ import { STRATEGY_FAMILY_LABEL, TRADING_STYLE_LABEL } from "../../lib/product/v3
 import { Notice } from "../ui/Notice";
 import { DefinitionRow, Metric, Stat } from "../ui/Stat";
 import { StructuredExplanationSectionsView } from "../analysis/ExplanationPanel";
+import { Button } from "../ui/Button";
+import { Skeleton } from "../ui/Skeleton";
 
 const INDICATOR_LABEL: Record<string, string> = {
   MA20_RELATION: "Price vs MA20",
@@ -98,9 +100,13 @@ function TechnicalSignal({ analysis }: { analysis: CrossAssetAnalysis }) {
 export function CrossAssetResultView({
   analysis,
   mode = "advanced",
+  explanationState = "success",
+  onRetryExplanation,
 }: {
   analysis: CrossAssetAnalysis;
   mode?: "quick" | "advanced";
+  explanationState?: "idle" | "loading" | "success" | "error";
+  onRetryExplanation?: () => void;
 }) {
   const actionable = analysis.direction !== "NO_TRADE";
   const observation = analysis.latest_observation.includes("T")
@@ -253,12 +259,28 @@ export function CrossAssetResultView({
       <section className="vs-card" aria-labelledby="cross-explanation-heading">
         <span className="vs-ai-tag">AI · Non-authoritative</span>
         <h2 id="cross-explanation-heading" className="vs-card__title" style={{ marginTop: 8 }}>AI Explanation</h2>
-        {analysis.explanation.status === "DETERMINISTIC_FALLBACK" && (
+        {explanationState === "loading" ? (
+          <div aria-live="polite" aria-busy="true">
+            <p style={{ marginTop: 0 }}>Generating AI Explanation...</p>
+            <Skeleton height={14} width="90%" />
+            <div style={{ height: 8 }} />
+            <Skeleton height={14} width="70%" />
+          </div>
+        ) : (
+          <>
+        {(analysis.explanation.status === "DETERMINISTIC_FALLBACK" || explanationState === "error") && (
           <Notice>
             The AI-generated explanation was not accepted. This summary comes directly from the deterministic analysis.
           </Notice>
         )}
         <StructuredExplanationSectionsView sections={explanationSections} />
+        {explanationState === "error" && onRetryExplanation && (
+          <Button type="button" variant="secondary" onClick={onRetryExplanation}>
+            Try Again
+          </Button>
+        )}
+          </>
+        )}
       </section>
 
       <section className="vs-card" aria-labelledby="cross-details-heading">

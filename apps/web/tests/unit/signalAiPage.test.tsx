@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -59,6 +60,7 @@ const explanationResultMock = vi.hoisted(() =>
     token_usage: null,
   })),
 );
+const snapshotExplanationMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>(
@@ -66,6 +68,12 @@ vi.mock("../../lib/api/client", async () => {
   );
   return {
     ...actual,
+    fetchAnalysisV3Snapshot: vi.fn(async (...args: unknown[]) => ({
+      data: await fetchAnalysisV3Mock(...args),
+      captureToken: captureTokenMock(),
+      explanationToken: "test-explanation-token",
+    })),
+    fetchAnalysisV3SnapshotExplanation: snapshotExplanationMock,
     fetchExplanationV3: vi.fn(async (...args: unknown[]) => ({
       data: {
         analysis: await fetchAnalysisV3Mock(...args),
@@ -75,6 +83,13 @@ vi.mock("../../lib/api/client", async () => {
     })),
     saveHistoryEntry: saveHistoryEntryMock,
   };
+});
+
+beforeEach(() => {
+  snapshotExplanationMock.mockImplementation(async (artifact: unknown) => ({
+    data: { analysis: artifact, ai_explanation: explanationResultMock() },
+    captureToken: null,
+  }));
 });
 
 afterEach(() => {
@@ -153,6 +168,34 @@ describe("/signal-ai selection universe", () => {
 });
 
 describe("/signal-ai loading and race safety", () => {
+  it("renders crypto deterministic output before its AI explanation resolves", async () => {
+    let resolveExplanation!: (value: unknown) => void;
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    snapshotExplanationMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveExplanation = resolve;
+      }),
+    );
+    render(<SignalAiPage />);
+
+    await analyze();
+
+    expect(await screen.findByTestId("signal-direction")).toHaveTextContent("BUY");
+    expect(screen.getByText("Generating AI Explanation...")).toBeInTheDocument();
+    await act(async () => {
+      resolveExplanation({
+        data: {
+          analysis: buildAnalysisV3Fixture(),
+          ai_explanation: explanationResultMock(),
+        },
+        captureToken: null,
+      });
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Generating AI Explanation...")).not.toBeInTheDocument(),
+    );
+  });
+
   it("shows a loading state and disables the CTA while running", async () => {
     let resolve!: (value: ReturnType<typeof buildAnalysisV3Fixture>) => void;
     fetchAnalysisV3Mock.mockReturnValue(
@@ -646,6 +689,28 @@ describe("/signal-ai crypto v3 Explanation and History parity", () => {
       captureToken: "signed-v3-token",
     });
     expect(second.idempotencyKey).toBe(first.idempotencyKey);
+  });
+
+  it("keeps the deterministic History token when the later explanation also returns one", async () => {
+    const artifact = buildAnalysisV3Fixture();
+    fetchAnalysisV3Mock.mockResolvedValue(artifact);
+    captureTokenMock.mockReturnValueOnce("deterministic-v3-token");
+    snapshotExplanationMock.mockResolvedValueOnce({
+      data: { analysis: artifact, ai_explanation: explanationResultMock() },
+      captureToken: "later-v3-token",
+    });
+    render(<SignalAiPage />);
+    await analyze();
+
+    await waitFor(() => expect(snapshotExplanationMock).toHaveBeenCalledTimes(1));
+    await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
+    await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
+
+    expect(saveHistoryEntryMock.mock.calls[0][0]).toMatchObject({
+      artifactType: "ANALYSIS_V3",
+      artifact,
+      captureToken: "deterministic-v3-token",
+    });
   });
 
   it("uses a fresh key for a new artifact", async () => {

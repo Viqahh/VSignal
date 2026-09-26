@@ -19,6 +19,10 @@ from app.cross_asset.runtime import (
 )
 from app.explanations.provider import ExplanationProvider
 from app.history.signing import sign_artifact
+from app.snapshot_signing import (
+    EXPLANATION_SNAPSHOT_HEADER,
+    sign_explanation_snapshot,
+)
 
 from .cross_asset_analysis_service import (
     CrossAssetAnalysisService,
@@ -37,19 +41,14 @@ def get_gateway() -> LiveCrossAssetMarketDataGateway:
     return LiveCrossAssetMarketDataGateway()
 
 
-@router.post("", response_model=CrossAssetAnalysis)
-async def post_cross_asset_analysis(
+async def _deterministic_analysis(
     request: CrossAssetAnalysisRequest,
-    response: Response,
-    gateway: Annotated[LiveCrossAssetMarketDataGateway, Depends(get_gateway)],
-    clock: Annotated[Callable[[], datetime], Depends(get_clock)],
-    provider_factory: Annotated[
-        Callable[[], ExplanationProvider | None], Depends(get_explanation_provider_factory)
-    ],
+    gateway: LiveCrossAssetMarketDataGateway,
+    clock: Callable[[], datetime],
 ) -> CrossAssetAnalysis:
     service = CrossAssetAnalysisService(gateway, clock=clock)
     try:
-        result = await run_in_threadpool(
+        return await run_in_threadpool(
             service.analyze,
             instrument=request.instrument,
             timeframe=request.timeframe,
@@ -64,11 +63,35 @@ async def post_cross_asset_analysis(
     except Exception as exc:
         raise HTTPException(
             status_code=500,
-            detail={
-                "code": "INTERNAL_ERROR",
-                "message": "an unexpected internal error occurred",
-            },
+            detail={"code": "INTERNAL_ERROR", "message": "an unexpected internal error occurred"},
         ) from exc
+
+
+@router.post("/deterministic", response_model=CrossAssetAnalysis)
+async def post_cross_asset_deterministic_analysis(
+    request: CrossAssetAnalysisRequest,
+    response: Response,
+    gateway: Annotated[LiveCrossAssetMarketDataGateway, Depends(get_gateway)],
+    clock: Annotated[Callable[[], datetime], Depends(get_clock)],
+) -> CrossAssetAnalysis:
+    result = await _deterministic_analysis(request, gateway, clock)
+    token = sign_explanation_snapshot("CROSS_ASSET_ANALYSIS", result)
+    if token is not None:
+        response.headers[EXPLANATION_SNAPSHOT_HEADER] = token
+    return result
+
+
+@router.post("", response_model=CrossAssetAnalysis)
+async def post_cross_asset_analysis(
+    request: CrossAssetAnalysisRequest,
+    response: Response,
+    gateway: Annotated[LiveCrossAssetMarketDataGateway, Depends(get_gateway)],
+    clock: Annotated[Callable[[], datetime], Depends(get_clock)],
+    provider_factory: Annotated[
+        Callable[[], ExplanationProvider | None], Depends(get_explanation_provider_factory)
+    ],
+) -> CrossAssetAnalysis:
+    result = await _deterministic_analysis(request, gateway, clock)
 
     result = await CrossAssetExplanationService(provider_factory).explain(result)
 

@@ -26,6 +26,27 @@ vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
   return {
     ...actual,
+    fetchAnalysisV3Snapshot: vi.fn(async (...args: unknown[]) => ({
+      data: await fetchAnalysisV3Mock(...args),
+      captureToken: null,
+      explanationToken: "test-explanation-token",
+    })),
+    fetchAnalysisV3SnapshotExplanation: vi.fn(async (artifact: unknown) => ({
+      data: {
+        analysis: artifact,
+        ai_explanation: {
+          status: "UNAVAILABLE",
+          reason_code: "PROVIDER_UNAVAILABLE",
+          provenance: null,
+          sections: null,
+          provider: null,
+          model: null,
+          latency_ms: null,
+          token_usage: null,
+        },
+      },
+      captureToken: null,
+    })),
     fetchExplanationV3: vi.fn(async (...args: unknown[]) => ({
       data: {
         analysis: await fetchAnalysisV3Mock(...args),

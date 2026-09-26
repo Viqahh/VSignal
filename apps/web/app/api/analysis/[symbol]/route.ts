@@ -5,6 +5,7 @@ import {
   ANALYSIS_BFF_TIMEOUT_MS,
   BffError,
   callEngine,
+  EXPLANATION_SNAPSHOT_HEADER_NAME,
   HISTORY_CAPTURE_HEADER_NAME,
   sanitizedEngineErrorBody,
 } from "../../../../lib/server/engineFetch";
@@ -52,7 +53,7 @@ export async function GET(
   }
 
   try {
-    const { httpStatus, json, captureHeader } = await callEngine(
+    const { httpStatus, json, captureHeader, explanationSnapshotHeader } = await callEngine(
       `/api/v1/analysis/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`,
       { method: "GET", timeoutMs: ANALYSIS_BFF_TIMEOUT_MS },
     );
@@ -75,7 +76,12 @@ export async function GET(
     return noStoreJson(
       parsed.data,
       200,
-      captureHeader ? { [HISTORY_CAPTURE_HEADER_NAME]: captureHeader } : undefined,
+      {
+        ...(captureHeader ? { [HISTORY_CAPTURE_HEADER_NAME]: captureHeader } : {}),
+        ...(explanationSnapshotHeader
+          ? { [EXPLANATION_SNAPSHOT_HEADER_NAME]: explanationSnapshotHeader }
+          : {}),
+      },
     );
   } catch (error) {
     if (error instanceof BffError) {

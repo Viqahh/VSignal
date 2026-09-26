@@ -37,6 +37,10 @@ Do not invent or modify market/risk numbers.
 Do not use outside knowledge or current-market information.
 Every supporting/contradicting evidence item must cite fact_refs from the \
 supplied allowlist.
+Use exact fact identifiers from allowed_fact_ids; never invent a reference.
+Preserve supplied direction, strategy, signal strength, and risk levels verbatim.
+Do not discuss news unless news facts are supplied.
+Do not claim historical performance.
 Always address contradicting evidence.
 If risk.status is not AVAILABLE, do not invent risk levels.
 

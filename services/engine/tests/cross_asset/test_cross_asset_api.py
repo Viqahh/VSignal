@@ -121,6 +121,7 @@ def test_d163b_dedicated_cross_asset_analysis_endpoint_is_a_sibling():
     assert sorted(cross_asset_paths) == [
         "/api/v1/cross-assets",
         "/api/v1/cross-assets/analysis",
+        "/api/v1/cross-assets/analysis/deterministic",
         "/api/v1/cross-assets/{instrument}",
         "/api/v1/cross-assets/{instrument}/candles",
     ]

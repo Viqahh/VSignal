@@ -52,6 +52,7 @@ export function ExplanationPanel({
 
       {explanation.status === "loading" && (
         <div aria-live="polite" aria-busy="true">
+          <p style={{ marginTop: 0 }}>Generating AI Explanation...</p>
           <Skeleton height={14} width="90%" />
           <div style={{ height: 8 }} />
           <Skeleton height={14} width="70%" />

@@ -28,10 +28,11 @@ from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.analysis import AnalysisError
 from app.config import settings
+from app.history.signing import sign_artifact
 from app.market_data.binance import BinanceSpotProvider
 from app.market_data.errors import MarketDataError
 from app.multi_strategy.analysis import DecisionSupportAnalysisV3
@@ -40,6 +41,10 @@ from app.multi_strategy.news import NewsService
 from app.multi_strategy.news_provider import AlphaVantageNewsProvider
 from app.multi_strategy.settings import NewsSettings
 from app.reference_quotes import BinanceReferenceQuoteProvider, ReferenceQuoteService
+from app.snapshot_signing import (
+    EXPLANATION_SNAPSHOT_HEADER,
+    sign_explanation_snapshot,
+)
 from app.trading_modes.acquisition import TradingModeMarketDataService
 from app.trading_modes.domain import UnsupportedTradingStyle
 
@@ -108,6 +113,7 @@ def get_analysis_v3(
     timeframe: str,
     trading_style: str,
     strategy_family: str,
+    response: Response,
     market_data_service: Annotated[TradingModeMarketDataService, Depends(get_market_data_service)],
     news_service: Annotated[NewsService, Depends(get_news_service)],
     quote_service: Annotated[ReferenceQuoteService, Depends(get_quote_service)],
@@ -150,4 +156,10 @@ def get_analysis_v3(
             },
         ) from exc
 
+    history_token = sign_artifact("ANALYSIS_V3", result.analysis)
+    if history_token is not None:
+        response.headers["X-VSignal-History-Capture"] = history_token
+    explanation_token = sign_explanation_snapshot("ANALYSIS_V3", result.analysis)
+    if explanation_token is not None:
+        response.headers[EXPLANATION_SNAPSHOT_HEADER] = explanation_token
     return result.analysis
