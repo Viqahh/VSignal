@@ -50,6 +50,7 @@ export class ApiError extends Error {
  * one -- `null` when saving to History is currently unavailable for this
  * result (missing/malformed engine signing configuration). */
 export type CaptureToken = string | null;
+export type ExplanationSnapshotToken = string | null;
 
 async function parseErrorBody(response: Response): Promise<ApiError> {
   let json: unknown;
@@ -69,21 +70,59 @@ function readCaptureToken(response: Response): CaptureToken {
   return response.headers.get("X-VSignal-History-Capture");
 }
 
+function readExplanationSnapshotToken(response: Response): ExplanationSnapshotToken {
+  return response.headers.get("X-VSignal-Explanation-Snapshot");
+}
+
 export async function fetchAnalysis(
   symbol: Symbol,
   timeframe: Timeframe,
   signal: AbortSignal,
-): Promise<{ data: DecisionSupportAnalysis; captureToken: CaptureToken }> {
+): Promise<{
+  data: DecisionSupportAnalysis;
+  captureToken: CaptureToken;
+  explanationToken?: ExplanationSnapshotToken;
+}> {
   const response = await fetch(
     `/api/analysis/${symbol}?timeframe=${timeframe}`,
     { method: "GET", signal, cache: "no-store" },
   );
   if (!response.ok) throw await parseErrorBody(response);
   const captureToken = readCaptureToken(response);
+  const explanationToken = readExplanationSnapshotToken(response);
   const json = await response.json();
   const parsed = decisionSupportAnalysisSchema.safeParse(json);
   if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
-  return { data: parsed.data, captureToken };
+  return { data: parsed.data, captureToken, explanationToken };
+}
+
+export async function fetchAnalysisV3Snapshot(
+  params: Parameters<typeof fetchAnalysisV3>[0],
+  signal: AbortSignal,
+): Promise<{
+  data: DecisionSupportAnalysisV3;
+  captureToken: CaptureToken;
+  explanationToken: ExplanationSnapshotToken;
+}> {
+  const query = new URLSearchParams({
+    timeframe: params.timeframe,
+    trading_style: params.tradingStyle,
+    strategy_family: params.strategyFamily,
+  });
+  const response = await fetch(`/api/v3/analysis/${params.symbol}?${query.toString()}`, {
+    method: "GET",
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseErrorBody(response);
+  const json = await response.json();
+  const parsed = decisionSupportAnalysisV3Schema.safeParse(json);
+  if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
+  return {
+    data: parsed.data,
+    captureToken: readCaptureToken(response),
+    explanationToken: readExplanationSnapshotToken(response),
+  };
 }
 
 /**
@@ -193,6 +232,71 @@ export async function fetchCrossAssetAnalysis(
     throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
   }
   return { data: parsed.data, captureToken };
+}
+
+export async function fetchCrossAssetDeterministicAnalysis(
+  params: Parameters<typeof fetchCrossAssetAnalysis>[0],
+  signal: AbortSignal,
+): Promise<{ data: CrossAssetAnalysis; explanationToken: ExplanationSnapshotToken }> {
+  const response = await fetch("/api/cross-assets/analysis/deterministic", {
+    method: "POST",
+    signal,
+    cache: "no-store",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) throw await parseErrorBody(response);
+  const json = await response.json();
+  const parsed = crossAssetAnalysisSchema.safeParse(json);
+  if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
+  return { data: parsed.data, explanationToken: readExplanationSnapshotToken(response) };
+}
+
+async function postSnapshot<T>(
+  kind: "analysis" | "analysis-v3" | "cross-asset",
+  artifact: unknown,
+  snapshotToken: string,
+  schema: { safeParse(value: unknown): { success: boolean; data?: T } },
+  signal: AbortSignal,
+): Promise<{ data: T; captureToken: CaptureToken }> {
+  const response = await fetch(`/api/snapshot-explanations/${kind}`, {
+    method: "POST",
+    signal,
+    cache: "no-store",
+    headers: {
+      "content-type": "application/json",
+      "X-VSignal-Explanation-Snapshot": snapshotToken,
+    },
+    body: JSON.stringify(artifact),
+  });
+  if (!response.ok) throw await parseErrorBody(response);
+  const parsed = schema.safeParse(await response.json());
+  if (!parsed.success) throw new ApiError("ENGINE_UPSTREAM_ERROR", "unexpected response shape");
+  return { data: parsed.data as T, captureToken: readCaptureToken(response) };
+}
+
+export function fetchAnalysisSnapshotExplanation(
+  artifact: DecisionSupportAnalysis,
+  token: string,
+  signal: AbortSignal,
+) {
+  return postSnapshot("analysis", artifact, token, explanationHttpResponseSchema, signal);
+}
+
+export function fetchAnalysisV3SnapshotExplanation(
+  artifact: DecisionSupportAnalysisV3,
+  token: string,
+  signal: AbortSignal,
+) {
+  return postSnapshot("analysis-v3", artifact, token, explanationV3HttpResponseSchema, signal);
+}
+
+export function fetchCrossAssetSnapshotExplanation(
+  artifact: CrossAssetAnalysis,
+  token: string,
+  signal: AbortSignal,
+) {
+  return postSnapshot("cross-asset", artifact, token, crossAssetAnalysisSchema, signal);
 }
 
 export async function fetchExplanation(

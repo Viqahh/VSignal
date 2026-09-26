@@ -10,15 +10,21 @@ import {
   ANALYSIS_V3_BFF_TIMEOUT_MS,
   BffError,
   callEngine,
+  EXPLANATION_SNAPSHOT_HEADER_NAME,
+  HISTORY_CAPTURE_HEADER_NAME,
   sanitizedEngineErrorBody,
 } from "../../../../../lib/server/engineFetch";
 
 export const dynamic = "force-dynamic";
 
-function noStoreJson(body: unknown, status: number): NextResponse {
+function noStoreJson(
+  body: unknown,
+  status: number,
+  extraHeaders?: Record<string, string>,
+): NextResponse {
   return NextResponse.json(body, {
     status,
-    headers: { "Cache-Control": "no-store" },
+    headers: { "Cache-Control": "no-store", ...extraHeaders },
   });
 }
 
@@ -90,7 +96,7 @@ export async function GET(
   });
 
   try {
-    const { httpStatus, json } = await callEngine(
+    const { httpStatus, json, captureHeader, explanationSnapshotHeader } = await callEngine(
       `/api/v3/analysis/${encodeURIComponent(symbol)}?${query.toString()}`,
       { method: "GET", timeoutMs: ANALYSIS_V3_BFF_TIMEOUT_MS },
     );
@@ -112,7 +118,12 @@ export async function GET(
       );
     }
 
-    return noStoreJson(parsed.data, 200);
+    return noStoreJson(parsed.data, 200, {
+      ...(captureHeader ? { [HISTORY_CAPTURE_HEADER_NAME]: captureHeader } : {}),
+      ...(explanationSnapshotHeader
+        ? { [EXPLANATION_SNAPSHOT_HEADER_NAME]: explanationSnapshotHeader }
+        : {}),
+    });
   } catch (error) {
     if (error instanceof BffError) {
       return noStoreJson({ detail: { code: error.code, message: error.message } }, error.httpStatus);

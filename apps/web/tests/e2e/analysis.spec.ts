@@ -9,12 +9,20 @@ import {
   buildSilverReferenceAnalysisFixture,
 } from "../fixtures/crossAssetAnalysis";
 
+const EXPLANATION_TOKEN = `es1.ANALYSIS.9999999999.${"a".repeat(64)}.fake-e2e-mac`;
+
+function snapshotHeaders(type = "ANALYSIS") {
+  return {
+    "X-VSignal-Explanation-Snapshot": EXPLANATION_TOKEN.replace("ANALYSIS", type),
+  };
+}
+
 test.describe("Analysis workbench", () => {
   test("desktop Analysis success shows unified market, technical, risk, and evidence hierarchy", async ({
     page,
   }) => {
     await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-      await route.fulfill({ json: buildAnalysisFixture() });
+      await route.fulfill({ json: buildAnalysisFixture(), headers: snapshotHeaders() });
     });
 
     await page.goto("/");
@@ -29,9 +37,9 @@ test.describe("Analysis workbench", () => {
 
   test("AI unavailable keeps deterministic analysis visible with safe copy", async ({ page }) => {
     await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-      await route.fulfill({ json: buildAnalysisFixture() });
+      await route.fulfill({ json: buildAnalysisFixture(), headers: snapshotHeaders() });
     });
-    await page.route("**/api/explanations/BTCUSDT**", async (route) => {
+    await page.route("**/api/snapshot-explanations/analysis", async (route) => {
       await route.fulfill({
         json: buildExplanationDegradedFixture("UNAVAILABLE", "PROVIDER_UNAVAILABLE"),
       });
@@ -41,7 +49,6 @@ test.describe("Analysis workbench", () => {
     await page.getByRole("button", { name: "Run Analysis" }).click();
     await expect(page.getByText("Market Overview")).toBeVisible();
 
-    await page.getByRole("button", { name: "Explain with AI" }).click();
     await expect(page.getByText("AI Explanation is currently unavailable.")).toBeVisible();
     await expect(page.getByText("Market Overview")).toBeVisible();
     await expect(
@@ -49,11 +56,11 @@ test.describe("Analysis workbench", () => {
     ).toBeVisible();
   });
 
-  test("Explanation response replaces the displayed analysis snapshot", async ({ page }) => {
+  test("Explanation response cannot replace the displayed deterministic snapshot", async ({ page }) => {
     await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-      await route.fulfill({ json: buildAnalysisFixture() });
+      await route.fulfill({ json: buildAnalysisFixture(), headers: snapshotHeaders() });
     });
-    await page.route("**/api/explanations/BTCUSDT**", async (route) => {
+    await page.route("**/api/snapshot-explanations/analysis", async (route) => {
       await route.fulfill({
         json: buildExplanationAvailableFixture({ analysisEntry: "77777.00000000" }),
       });
@@ -63,9 +70,9 @@ test.describe("Analysis workbench", () => {
     await page.getByRole("button", { name: "Run Analysis" }).click();
     await expect(page.getByText("80,390.5")).toBeVisible();
 
-    await page.getByRole("button", { name: "Explain with AI" }).click();
-    await expect(page.getByText("77,777")).toBeVisible();
-    await expect(page.getByText(/Analysis was updated to match/)).toBeVisible();
+    await expect(page.getByText("Market Context")).toBeVisible();
+    await expect(page.getByText("77,777")).toHaveCount(0);
+    await expect(page.getByText(/Analysis was updated to match/)).toHaveCount(0);
   });
 
   test("cross-asset Quick Analysis uses AUTO and the compatible default style", async ({
@@ -75,8 +82,14 @@ test.describe("Analysis workbench", () => {
       await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
     });
     let requestBody: Record<string, unknown> | null = null;
-    await page.route("**/api/cross-assets/analysis", async (route) => {
+    await page.route("**/api/cross-assets/analysis/deterministic", async (route) => {
       requestBody = route.request().postDataJSON();
+      await route.fulfill({
+        json: buildSilverReferenceAnalysisFixture(),
+        headers: snapshotHeaders("CROSS_ASSET_ANALYSIS"),
+      });
+    });
+    await page.route("**/api/snapshot-explanations/cross-asset", async (route) => {
       await route.fulfill({ json: buildSilverReferenceAnalysisFixture() });
     });
     await page.goto("/");
@@ -106,7 +119,7 @@ test.describe("Analysis workbench", () => {
     await page.route("**/api/cross-assets", async (route) => {
       await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
     });
-    await page.route("**/api/cross-assets/analysis", async (route) => {
+    await page.route("**/api/cross-assets/analysis/deterministic", async (route) => {
       await route.fulfill({
         status: 503,
         json: {

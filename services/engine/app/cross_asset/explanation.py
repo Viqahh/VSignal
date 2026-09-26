@@ -6,9 +6,16 @@ import asyncio
 import re
 from collections.abc import Callable
 
+from pydantic import ValidationError
+
 from app.explanations.claims import validate_claims
 from app.explanations.grounding import validate_fact_references, validate_numeric_grounding
 from app.explanations.models import Fact, ProviderExplanationOutput, ProviderResponse
+from app.explanations.observability import (
+    ExplanationOutcome,
+    log_explanation_outcome,
+    provider_failure_outcome,
+)
 from app.explanations.prompt import ExplanationProviderRequest, build_provider_request
 from app.explanations.provider import ExplanationProvider, ProviderError
 from app.explanations.service import MAX_ATTEMPTS, TIMEOUT_SECONDS
@@ -121,22 +128,44 @@ class CrossAssetExplanationService:
         except Exception:  # noqa: BLE001 - provider construction is non-authoritative
             provider = None
         if provider is None:
+            log_explanation_outcome("CROSS_ASSET", ExplanationOutcome.UNAVAILABLE)
             return analysis
 
         facts = _facts(analysis)
         request = build_provider_request(facts)
         try:
-            response = await self._generate(provider, request)
+            response, failure_outcome = await self._generate(provider, request)
             if response is None:
+                log_explanation_outcome(
+                    "CROSS_ASSET", failure_outcome or ExplanationOutcome.PROVIDER_ERROR
+                )
                 return analysis
-            sections = ProviderExplanationOutput.model_validate(response.output)
+            try:
+                sections = ProviderExplanationOutput.model_validate(response.output)
+            except ValidationError:
+                log_explanation_outcome(
+                    "CROSS_ASSET", ExplanationOutcome.STRUCTURED_OUTPUT_INVALID
+                )
+                return analysis
             if not validate_fact_references(sections, frozenset(request.allowed_fact_ids)):
+                log_explanation_outcome(
+                    "CROSS_ASSET", ExplanationOutcome.FACT_REFERENCE_FAILURE
+                )
                 return analysis
             if not validate_numeric_grounding(sections, facts):
+                log_explanation_outcome(
+                    "CROSS_ASSET", ExplanationOutcome.NUMERIC_GROUNDING_FAILURE
+                )
                 return analysis
             if validate_claims(sections) is not None:
+                log_explanation_outcome(
+                    "CROSS_ASSET", ExplanationOutcome.CLAIM_VALIDATION_FAILURE
+                )
                 return analysis
             if any(_UNSUPPORTED_CLAIM.search(text) for text in sections.prose_fields()):
+                log_explanation_outcome(
+                    "CROSS_ASSET", ExplanationOutcome.CLAIM_VALIDATION_FAILURE
+                )
                 return analysis
             explanation = CrossAssetExplanation(
                 status=ExplanationStatus.GENERATED,
@@ -151,23 +180,30 @@ class CrossAssetExplanationService:
                 ),
                 sections=sections,
             )
+            log_explanation_outcome("CROSS_ASSET", ExplanationOutcome.AVAILABLE)
             return analysis.model_copy(update={"explanation": explanation})
         except Exception:  # noqa: BLE001 - AI always degrades safely
+            log_explanation_outcome("CROSS_ASSET", ExplanationOutcome.PROVIDER_ERROR)
             return analysis
         finally:
             await _safe_aclose(provider)
 
     async def _generate(
         self, provider: ExplanationProvider, request: ExplanationProviderRequest
-    ) -> ProviderResponse | None:
+    ) -> tuple[ProviderResponse | None, ExplanationOutcome | None]:
+        failure_outcome = ExplanationOutcome.PROVIDER_ERROR
         for _attempt in range(self._max_attempts):
             try:
-                return await asyncio.wait_for(
-                    provider.generate(request), timeout=self._timeout_seconds
+                return (
+                    await asyncio.wait_for(
+                        provider.generate(request), timeout=self._timeout_seconds
+                    ),
+                    None,
                 )
             except TimeoutError:
-                continue
+                failure_outcome = ExplanationOutcome.PROVIDER_TIMEOUT
             except ProviderError as exc:
+                failure_outcome = provider_failure_outcome(exc.reason)
                 if not exc.retryable:
-                    return None
-        return None
+                    return None, failure_outcome
+        return None, failure_outcome

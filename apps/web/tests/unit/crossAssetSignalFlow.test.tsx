@@ -17,6 +17,9 @@ import {
 import { crossAssetAnalysisSchema } from "../../lib/contracts/crossAssetAnalysis";
 
 const cryptoAnalysisMock = vi.hoisted(() => vi.fn());
+const crossAnalysisApiMock = vi.hoisted(() => vi.fn());
+const crossCaptureState = vi.hoisted(() => ({ current: null as string | null }));
+const crossSnapshotExplanationMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
@@ -24,6 +27,33 @@ vi.mock("../../lib/api/client", async () => {
     ...actual,
     fetchCrossAssetCatalog: vi.fn(),
     fetchCrossAssetAnalysis: vi.fn(),
+    fetchCrossAssetDeterministicAnalysis: vi.fn(async (...args: unknown[]) => {
+      const result = await crossAnalysisApiMock(...args);
+      crossCaptureState.current = result.captureToken;
+      return { data: result.data, explanationToken: "test-explanation-token" };
+    }),
+    fetchCrossAssetSnapshotExplanation: crossSnapshotExplanationMock,
+    fetchAnalysisV3Snapshot: vi.fn(async (...args: unknown[]) => ({
+      data: await cryptoAnalysisMock(...args),
+      captureToken: null,
+      explanationToken: "test-explanation-token",
+    })),
+    fetchAnalysisV3SnapshotExplanation: vi.fn(async (artifact: unknown) => ({
+      data: {
+        analysis: artifact,
+        ai_explanation: {
+          status: "UNAVAILABLE",
+          reason_code: "PROVIDER_UNAVAILABLE",
+          provenance: null,
+          sections: null,
+          provider: null,
+          model: null,
+          latency_ms: null,
+          token_usage: null,
+        },
+      },
+      captureToken: null,
+    })),
     fetchExplanationV3: vi.fn(async (...args: unknown[]) => ({
       data: {
         analysis: await cryptoAnalysisMock(...args),
@@ -45,7 +75,7 @@ vi.mock("../../lib/api/client", async () => {
 });
 
 const catalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
-const crossAnalysisMock = vi.mocked(apiClient.fetchCrossAssetAnalysis);
+const crossAnalysisMock = crossAnalysisApiMock;
 const saveHistoryEntryMock = vi.mocked(apiClient.saveHistoryEntry);
 
 const catalog = {
@@ -115,7 +145,13 @@ const catalog = {
   ],
 };
 
-beforeEach(() => catalogMock.mockResolvedValue(catalog));
+beforeEach(() => {
+  catalogMock.mockResolvedValue(catalog);
+  crossSnapshotExplanationMock.mockImplementation(async (artifact: unknown) => ({
+    data: artifact,
+    captureToken: crossCaptureState.current,
+  }));
+});
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -197,6 +233,32 @@ describe("D163B cross-asset Signal AI flow", () => {
     expect(screen.getByText("Analysis Details")).toBeInTheDocument();
     expect(screen.queryByText("Market lintas aset")).not.toBeInTheDocument();
     expect(screen.getByText(/News context is not available for this market/)).toBeInTheDocument();
+  });
+
+  it("renders cross-asset deterministic output before its AI explanation resolves", async () => {
+    const artifact = buildCrossAssetAnalysisFixture();
+    let resolveExplanation!: (value: unknown) => void;
+    crossAnalysisMock.mockResolvedValueOnce({ data: artifact, captureToken: null });
+    crossSnapshotExplanationMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveExplanation = resolve;
+      }),
+    );
+    render(<SignalAiPage />);
+    await selectMarket("CROSS_ASSET:EURUSD");
+
+    await userEvent.click(screen.getByRole("button", { name: /Run Signal Analysis/i }));
+
+    expect(await screen.findByTestId("cross-signal-direction")).toHaveTextContent("BUY");
+    expect(screen.getByText("Generating AI Explanation...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save to History" })).toBeDisabled();
+    await act(async () => {
+      resolveExplanation({ data: artifact, captureToken: "signed-final-artifact" });
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Generating AI Explanation...")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Save to History" })).toBeEnabled();
   });
 
   it("formats indicator precision and explains deterministic fallback without raw status", async () => {

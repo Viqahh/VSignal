@@ -275,6 +275,28 @@ function explanationResponse(analysis: unknown) {
   };
 }
 
+const V3_EXPLANATION_TOKEN =
+  `es1.ANALYSIS_V3.9999999999.${"e".repeat(64)}.fake-e2e-mac`;
+const CROSS_EXPLANATION_TOKEN =
+  `es1.CROSS_ASSET_ANALYSIS.9999999999.${"f".repeat(64)}.fake-e2e-mac`;
+
+async function stubCryptoAnalysis(
+  page: import("@playwright/test").Page,
+  analysis: unknown,
+  requestedUrls?: string[],
+) {
+  await page.route("**/api/v3/analysis/**", async (route) => {
+    requestedUrls?.push(route.request().url());
+    await route.fulfill({
+      json: analysis,
+      headers: { "X-VSignal-Explanation-Snapshot": V3_EXPLANATION_TOKEN },
+    });
+  });
+  await page.route("**/api/snapshot-explanations/analysis-v3", async (route) => {
+    await route.fulfill({ json: explanationResponse(analysis) });
+  });
+}
+
 
 /**
  * D156/D157: the server-owned cross-asset catalog. Stubbed at the BFF
@@ -497,10 +519,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     page,
   }) => {
     const requestedUrls: string[] = [];
-    await page.route("**/api/v3/explanations/**", async (route) => {
-      requestedUrls.push(route.request().url());
-      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
-    });
+    await stubCryptoAnalysis(page, trendFollowingResult(), requestedUrls);
 
     await page.goto("/signal-ai");
     await page.getByLabel("Strategy").selectOption("TREND_FOLLOWING");
@@ -511,7 +530,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
 
     expect(requestedUrls).toHaveLength(1);
     const url = new URL(requestedUrls[0]);
-    expect(url.pathname).toBe("/api/v3/explanations/BTCUSDT");
+    expect(url.pathname).toBe("/api/v3/analysis/BTCUSDT");
     expect(url.searchParams.get("timeframe")).toBe("H1");
     expect(url.searchParams.get("trading_style")).toBe("DAY_TRADE");
     expect(url.searchParams.get("strategy_family")).toBe("TREND_FOLLOWING");
@@ -540,9 +559,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 3: AUTO shows requested vs selected and the selection reason", async ({
     page,
   }) => {
-    await page.route("**/api/v3/explanations/**", async (route) => {
-      await route.fulfill({ json: explanationResponse(autoRoutedResult()) });
-    });
+    await stubCryptoAnalysis(page, autoRoutedResult());
 
     await page.goto("/signal-ai");
     await page.getByRole("button", { name: "Run Signal Analysis" }).click();
@@ -562,9 +579,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 4: NEWS is scoreless -- never a fabricated zero", async ({
     page,
   }) => {
-    await page.route("**/api/v3/explanations/**", async (route) => {
-      await route.fulfill({ json: explanationResponse(newsScorelessResult()) });
-    });
+    await stubCryptoAnalysis(page, newsScorelessResult());
 
     await page.goto("/signal-ai");
     await page.getByLabel("Strategy").selectOption("NEWS");
@@ -582,9 +597,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 5: NO_TRADE stays NO_TRADE and unavailable risk shows its real reason", async ({
     page,
   }) => {
-    await page.route("**/api/v3/explanations/**", async (route) => {
-      await route.fulfill({ json: explanationResponse(noTradeNoEntryResult()) });
-    });
+    await stubCryptoAnalysis(page, noTradeNoEntryResult());
 
     await page.goto("/signal-ai");
     await page.getByRole("button", { name: "Run Signal Analysis" }).click();
@@ -600,9 +613,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 6: changing a selection invalidates the displayed result", async ({
     page,
   }) => {
-    await page.route("**/api/v3/explanations/**", async (route) => {
-      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
-    });
+    await stubCryptoAnalysis(page, trendFollowingResult());
 
     await page.goto("/signal-ai");
     await page.getByRole("button", { name: "Run Signal Analysis" }).click();
@@ -630,9 +641,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
   test("Scenario 8: usable on a mobile viewport", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await stubCrossAssetCatalog(page);
-    await page.route("**/api/v3/explanations/**", async (route) => {
-      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
-    });
+    await stubCryptoAnalysis(page, trendFollowingResult());
 
     await page.goto("/signal-ai");
     await expect(page.getByLabel("Strategy")).toBeVisible();
@@ -664,10 +673,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
   }) => {
     await stubCrossAssetCatalog(page);
     const requestedUrls: string[] = [];
-    await page.route("**/api/v3/explanations/**", async (route) => {
-      requestedUrls.push(route.request().url());
-      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
-    });
+    await stubCryptoAnalysis(page, trendFollowingResult(), requestedUrls);
 
     await page.goto("/signal-ai");
     await expect
@@ -686,7 +692,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     await expect(page.getByTestId("signal-direction")).toBeVisible();
 
     expect(requestedUrls).toHaveLength(1);
-    expect(requestedUrls[0]).toContain("/api/v3/explanations/ETHUSDT");
+    expect(requestedUrls[0]).toContain("/api/v3/analysis/ETHUSDT");
   });
 
   test("Scenario 10: supported cross-asset analysis uses only its dedicated boundary", async ({
@@ -694,13 +700,16 @@ test.describe("A9C supervisor Signal AI demo", () => {
   }) => {
     await stubCrossAssetCatalog(page);
     const requestedUrls: string[] = [];
-    await page.route("**/api/v3/explanations/**", async (route) => {
-      requestedUrls.push(route.request().url());
-      await route.fulfill({ json: explanationResponse(trendFollowingResult()) });
-    });
+    await stubCryptoAnalysis(page, trendFollowingResult(), requestedUrls);
     const crossRequests: string[] = [];
-    await page.route("**/api/cross-assets/analysis", async (route) => {
+    await page.route("**/api/cross-assets/analysis/deterministic", async (route) => {
       crossRequests.push(route.request().url());
+      await route.fulfill({
+        json: crossAssetAnalysisResult(),
+        headers: { "X-VSignal-Explanation-Snapshot": CROSS_EXPLANATION_TOKEN },
+      });
+    });
+    await page.route("**/api/snapshot-explanations/cross-asset", async (route) => {
       await route.fulfill({ json: crossAssetAnalysisResult() });
     });
 

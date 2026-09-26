@@ -9,6 +9,8 @@ const EXPLANATION_CAPTURE_TOKEN =
 const CHART_CAPTURE_TOKEN =
   "v1.CHART_REVIEW." + "c".repeat(64) + ".fake-e2e-mac";
 const HISTORY_ID = "11111111-1111-1111-1111-111111111111";
+const EXPLANATION_SNAPSHOT_TOKEN =
+  "es1.ANALYSIS.9999999999." + "d".repeat(64) + ".fake-e2e-mac";
 
 test.describe("A5 History / Journal", () => {
   test("Scenario 1: Analysis save then appears in History", async ({
@@ -72,21 +74,22 @@ test.describe("A5 History / Journal", () => {
     await expect(page.getByRole("listitem").first()).toContainText("BTCUSDT");
   });
 
-  test("Scenario 2: Explanation exact pairing -- historical detail shows the explained snapshot, not the initial one", async ({
+  test("Scenario 2: Explanation exact pairing -- historical detail keeps the signed snapshot", async ({
     page,
   }) => {
     const initialAnalysis = buildAnalysisFixture();
-    const explainedResponse = buildExplanationAvailableFixture({
-      analysisEntry: "88888.00000000",
-    });
+    const explainedResponse = buildExplanationAvailableFixture();
 
     await page.route("**/api/analysis/BTCUSDT**", async (route) => {
       await route.fulfill({
         json: initialAnalysis,
-        headers: { "X-VSignal-History-Capture": CAPTURE_TOKEN },
+        headers: {
+          "X-VSignal-History-Capture": CAPTURE_TOKEN,
+          "X-VSignal-Explanation-Snapshot": EXPLANATION_SNAPSHOT_TOKEN,
+        },
       });
     });
-    await page.route("**/api/explanations/BTCUSDT**", async (route) => {
+    await page.route("**/api/snapshot-explanations/analysis", async (route) => {
       await route.fulfill({
         json: explainedResponse,
         headers: { "X-VSignal-History-Capture": EXPLANATION_CAPTURE_TOKEN },
@@ -96,6 +99,7 @@ test.describe("A5 History / Journal", () => {
       if (route.request().method() !== "POST") return route.fallback();
       const body = route.request().postDataJSON();
       expect(body.artifact_type).toBe("EXPLANATION");
+      expect(body.artifact).toEqual(explainedResponse);
       await route.fulfill({
         json: {
           id: HISTORY_ID,
@@ -124,8 +128,7 @@ test.describe("A5 History / Journal", () => {
 
     await page.goto("/");
     await page.getByRole("button", { name: "Run Analysis" }).click();
-    await page.getByRole("button", { name: "Explain with AI" }).click();
-    await expect(page.getByText("88,888")).toBeVisible();
+    await expect(page.getByText("Market Context")).toBeVisible();
 
     await page.getByRole("button", { name: "Save to History" }).click();
     await expect(
@@ -134,7 +137,7 @@ test.describe("A5 History / Journal", () => {
 
     await page.goto(`/history/${HISTORY_ID}`);
     await expect(page.getByText("Historical Snapshot")).toBeVisible();
-    await expect(page.getByText("88,888")).toBeVisible();
+    await expect(page.getByText("80,390.5")).toBeVisible();
     await expect(page.getByText("AI Explanation (Historical)")).toBeVisible();
   });
 

@@ -3,8 +3,10 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ApiError,
-  fetchExplanationV3,
-  fetchCrossAssetAnalysis,
+  fetchAnalysisV3Snapshot,
+  fetchAnalysisV3SnapshotExplanation,
+  fetchCrossAssetDeterministicAnalysis,
+  fetchCrossAssetSnapshotExplanation,
   saveHistoryEntry,
   type CaptureToken,
 } from "../../lib/api/client";
@@ -40,7 +42,6 @@ export type SignalAiResult =
   | {
       kind: "CRYPTO";
       analysis: DecisionSupportAnalysisV3;
-      explanation: PublicExplanationResult;
     }
   | { kind: "CROSS_ASSET"; analysis: CrossAssetAnalysis };
 
@@ -61,12 +62,18 @@ export function useSignalAiWorkflow() {
   const [strategyFamily, setStrategyFamilyState] =
     useState<StrategyFamily>(DEFAULT_STRATEGY_FAMILY);
   const [analysis, setAnalysis] = useState<AsyncState<SignalAiResult>>(IDLE);
+  const [explanation, setExplanation] = useState<AsyncState<PublicExplanationResult | null>>(IDLE);
   const [captureToken, setCaptureToken] = useState<CaptureToken>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const requestId = useRef(0);
+  const explanationRequestId = useRef(0);
   const saveRequestId = useRef(0);
   const idempotencyKeyRef = useRef<string | null>(null);
+  const captureTokenRef = useRef<CaptureToken>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const explanationControllerRef = useRef<AbortController | null>(null);
+  const explanationArtifactRef = useRef<SignalAiResult | null>(null);
+  const explanationTokenRef = useRef<string | null>(null);
 
   const marketOptions = useMarketCatalog();
   const selectedOption = useMemo(
@@ -82,14 +89,20 @@ export function useSignalAiWorkflow() {
   const invalidateSave = useCallback(() => {
     saveRequestId.current += 1;
     idempotencyKeyRef.current = null;
+    captureTokenRef.current = null;
     setCaptureToken(null);
     setSaveState("idle");
   }, []);
 
   const resetForSelectionChange = useCallback(() => {
     controllerRef.current?.abort();
+    explanationControllerRef.current?.abort();
     requestId.current += 1;
+    explanationRequestId.current += 1;
+    explanationArtifactRef.current = null;
+    explanationTokenRef.current = null;
     setAnalysis(IDLE);
+    setExplanation(IDLE);
     invalidateSave();
   }, [invalidateSave]);
 
@@ -136,36 +149,105 @@ export function useSignalAiWorkflow() {
     [resetForSelectionChange],
   );
 
+  const requestExplanation = useCallback(async (
+    artifact: SignalAiResult,
+    token: string,
+    analysisId: number,
+  ) => {
+    explanationControllerRef.current?.abort();
+    const controller = new AbortController();
+    explanationControllerRef.current = controller;
+    const explanationId = ++explanationRequestId.current;
+    setExplanation({ status: "loading", data: null, errorCode: null });
+    try {
+      if (artifact.kind === "CRYPTO") {
+        const result = await fetchAnalysisV3SnapshotExplanation(
+          artifact.analysis,
+          token,
+          controller.signal,
+        );
+        if (requestId.current !== analysisId || explanationRequestId.current !== explanationId) return;
+        setExplanation({ status: "success", data: result.data.ai_explanation, errorCode: null });
+        if (captureTokenRef.current === null && result.captureToken) {
+          idempotencyKeyRef.current = crypto.randomUUID();
+          captureTokenRef.current = result.captureToken;
+          setCaptureToken(result.captureToken);
+        }
+      } else {
+        const result = await fetchCrossAssetSnapshotExplanation(
+          artifact.analysis,
+          token,
+          controller.signal,
+        );
+        if (requestId.current !== analysisId || explanationRequestId.current !== explanationId) return;
+        const finalResult: SignalAiResult = { kind: "CROSS_ASSET", analysis: result.data };
+        setAnalysis({ status: "success", data: finalResult, errorCode: null });
+        setExplanation({ status: "success", data: null, errorCode: null });
+        saveRequestId.current += 1;
+        idempotencyKeyRef.current = result.captureToken ? crypto.randomUUID() : null;
+        captureTokenRef.current = result.captureToken;
+        setCaptureToken(result.captureToken);
+        setSaveState("idle");
+      }
+    } catch (error) {
+      if (isAbortError(error) || explanationRequestId.current !== explanationId) return;
+      setExplanation({
+        status: "error",
+        data: null,
+        errorCode: error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR",
+      });
+    }
+  }, []);
+
+  const retryExplanation = useCallback(async () => {
+    if (!explanationArtifactRef.current || !explanationTokenRef.current) return;
+    await requestExplanation(
+      explanationArtifactRef.current,
+      explanationTokenRef.current,
+      requestId.current,
+    );
+  }, [requestExplanation]);
+
   const runAnalysis = useCallback(async () => {
     if (!selectedOption.analyzable) return;
     controllerRef.current?.abort();
+    explanationControllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     const id = ++requestId.current;
     setAnalysis({ status: "loading", data: null, errorCode: null });
+    setExplanation(IDLE);
     invalidateSave();
     try {
       if (isCryptoSelection(selection)) {
         if (!isV3Timeframe(timeframe)) return;
-        const result = await fetchExplanationV3(
+        const result = await fetchAnalysisV3Snapshot(
           { symbol: selection.symbol, timeframe, tradingStyle, strategyFamily },
           controller.signal,
         );
         if (requestId.current !== id) return;
+        const deterministic: SignalAiResult = {
+          kind: "CRYPTO",
+          analysis: result.data,
+        };
+        explanationArtifactRef.current = deterministic;
+        explanationTokenRef.current = result.explanationToken;
         setAnalysis({
           status: "success",
-          data: {
-            kind: "CRYPTO",
-            analysis: result.data.analysis,
-            explanation: result.data.ai_explanation,
-          },
+          data: deterministic,
           errorCode: null,
         });
         idempotencyKeyRef.current = result.captureToken ? crypto.randomUUID() : null;
+        captureTokenRef.current = result.captureToken;
         setCaptureToken(result.captureToken);
+        if (result.explanationToken) {
+          void requestExplanation(deterministic, result.explanationToken, id);
+        } else {
+          setExplanation({ status: "error", data: null, errorCode: "ENGINE_UPSTREAM_ERROR" });
+        }
       } else {
         const crossTimeframe = timeframe === "DAILY_REFERENCE" ? null : timeframe;
-        const result = await fetchCrossAssetAnalysis(
+        const result = await fetchCrossAssetDeterministicAnalysis(
           {
             instrument: selection.instrument,
             timeframe: crossTimeframe,
@@ -175,13 +257,19 @@ export function useSignalAiWorkflow() {
           controller.signal,
         );
         if (requestId.current !== id) return;
-        idempotencyKeyRef.current = result.captureToken ? crypto.randomUUID() : null;
-        setCaptureToken(result.captureToken);
+        const deterministic: SignalAiResult = { kind: "CROSS_ASSET", analysis: result.data };
+        explanationArtifactRef.current = deterministic;
+        explanationTokenRef.current = result.explanationToken;
         setAnalysis({
           status: "success",
-          data: { kind: "CROSS_ASSET", analysis: result.data },
+          data: deterministic,
           errorCode: null,
         });
+        if (result.explanationToken) {
+          void requestExplanation(deterministic, result.explanationToken, id);
+        } else {
+          setExplanation({ status: "error", data: null, errorCode: "ENGINE_UPSTREAM_ERROR" });
+        }
       }
     } catch (error) {
       if (isAbortError(error) || requestId.current !== id) return;
@@ -198,6 +286,7 @@ export function useSignalAiWorkflow() {
     timeframe,
     tradingStyle,
     strategyFamily,
+    requestExplanation,
   ]);
 
   const saveToHistory = useCallback(async () => {
@@ -248,6 +337,8 @@ export function useSignalAiWorkflow() {
     setTradingStyle,
     setStrategyFamily,
     analysis,
+    explanation,
+    retryExplanation,
     runAnalysis,
     saveState,
     canSave: captureToken !== null,

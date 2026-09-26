@@ -25,6 +25,10 @@ import {
 import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
 import { buildCrossAssetAnalysisFixture } from "../fixtures/crossAssetAnalysis";
 
+const explanationApiMock = vi.hoisted(() => vi.fn());
+const crossAnalysisApiMock = vi.hoisted(() => vi.fn());
+const crossCaptureState = vi.hoisted(() => ({ current: null as string | null }));
+
 vi.mock("../../lib/api/client", async () => {
   const actual = await vi.importActual<typeof apiClient>(
     "../../lib/api/client",
@@ -32,9 +36,19 @@ vi.mock("../../lib/api/client", async () => {
   return {
     ...actual,
     fetchAnalysis: vi.fn(),
-    fetchExplanation: vi.fn(),
+    fetchExplanation: explanationApiMock,
+    fetchAnalysisSnapshotExplanation: explanationApiMock,
     fetchCrossAssetCatalog: vi.fn(),
-    fetchCrossAssetAnalysis: vi.fn(),
+    fetchCrossAssetAnalysis: crossAnalysisApiMock,
+    fetchCrossAssetDeterministicAnalysis: vi.fn(async (...args: unknown[]) => {
+      const result = await crossAnalysisApiMock(...args);
+      crossCaptureState.current = result.captureToken;
+      return { data: result.data, explanationToken: "test-explanation-token" };
+    }),
+    fetchCrossAssetSnapshotExplanation: vi.fn(async (artifact: unknown) => ({
+      data: artifact,
+      captureToken: crossCaptureState.current,
+    })),
     saveHistoryEntry: vi.fn(),
   };
 });
@@ -49,8 +63,12 @@ beforeEach(() => {
   fetchCatalogMock.mockResolvedValue(CROSS_ASSET_CATALOG_FIXTURE);
 });
 
-function withCapture<T>(data: T): { data: T; captureToken: string } {
-  return { data, captureToken: "test-capture-token" };
+function withCapture<T>(data: T): { data: T; captureToken: string; explanationToken: string } {
+  return {
+    data,
+    captureToken: "test-capture-token",
+    explanationToken: "test-explanation-token",
+  };
 }
 
 afterEach(() => {
@@ -258,7 +276,29 @@ describe("Analysis page", () => {
   });
 
   describe("AI Explanation", () => {
-    it("makes no explanation request automatically after analysis succeeds", async () => {
+    it("renders the deterministic result while the AI explanation is still pending", async () => {
+      let resolveExplanation!: (
+        value: Awaited<ReturnType<typeof apiClient.fetchAnalysisSnapshotExplanation>>,
+      ) => void;
+      fetchAnalysisMock.mockResolvedValueOnce(withCapture(buildAnalysisFixture()));
+      fetchExplanationMock.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveExplanation = resolve;
+        }),
+      );
+      render(<Home />);
+
+      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+
+      expect(await screen.findByText("Market Overview")).toBeInTheDocument();
+      expect(screen.getByText("Generating AI Explanation...")).toBeInTheDocument();
+      await act(async () => {
+        resolveExplanation(withCapture(buildExplanationAvailableFixture()));
+      });
+      expect(await screen.findByText("Market Context")).toBeInTheDocument();
+    });
+
+    it("starts the snapshot explanation automatically after deterministic analysis succeeds", async () => {
       fetchAnalysisMock.mockResolvedValueOnce(
         withCapture(buildAnalysisFixture()),
       );
@@ -269,10 +309,10 @@ describe("Analysis page", () => {
       await waitFor(() =>
         expect(screen.getByText("AI Explanation")).toBeInTheDocument(),
       );
-      expect(fetchExplanationMock).not.toHaveBeenCalled();
+      expect(fetchExplanationMock).toHaveBeenCalledTimes(1);
     });
 
-    it("renders AVAILABLE sections on manual trigger", async () => {
+    it("renders AVAILABLE sections when the automatic explanation resolves", async () => {
       fetchAnalysisMock.mockResolvedValueOnce(
         withCapture(buildAnalysisFixture()),
       );
@@ -283,13 +323,6 @@ describe("Analysis page", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Run Analysis" }),
       );
-      await waitFor(() =>
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-
       await waitFor(() =>
         expect(screen.getByText("Market Context")).toBeInTheDocument(),
       );
@@ -311,13 +344,6 @@ describe("Analysis page", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Run Analysis" }),
       );
-      await waitFor(() =>
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-
       await waitFor(() =>
         expect(
           screen.getByText("AI Explanation is currently unavailable."),
@@ -344,13 +370,6 @@ describe("Analysis page", () => {
         screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-
-      await waitFor(() =>
         expect(
           screen.getByText(
             "The AI response was not grounded in the analysis data.",
@@ -359,7 +378,7 @@ describe("Analysis page", () => {
       );
     });
 
-    it("replaces the displayed analysis with the Explanation response's own analysis", async () => {
+    it("never replaces the displayed deterministic artifact with explanation response data", async () => {
       fetchAnalysisMock.mockResolvedValueOnce(
         withCapture(buildAnalysisFixture()),
       );
@@ -373,18 +392,10 @@ describe("Analysis page", () => {
         screen.getByRole("button", { name: "Run Analysis" }),
       );
       await waitFor(() =>
-        screen.getByRole("button", { name: "Explain with AI" }),
+        expect(screen.getByText("Market Context")).toBeInTheDocument(),
       );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-
-      await waitFor(() =>
-        expect(screen.getByText(/99,999/)).toBeInTheDocument(),
-      );
-      expect(
-        screen.getByText(/Analysis was updated to match the snapshot/),
-      ).toBeInTheDocument();
+      expect(screen.queryByText(/99,999/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Analysis was updated to match the snapshot/)).not.toBeInTheDocument();
     });
 
     it("never renders failure_detail because it is not part of the public schema", async () => {
@@ -400,13 +411,6 @@ describe("Analysis page", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Run Analysis" }),
       );
-      await waitFor(() =>
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-
       await waitFor(() =>
         expect(
           screen.getByText("The AI provider is currently unavailable."),
@@ -765,13 +769,6 @@ describe("Analysis page", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Run Analysis" }),
       );
-      await waitFor(() =>
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Explain with AI" }),
-      );
-
       await userEvent.click(
         await screen.findByRole("button", { name: "Save to History" }),
       );

@@ -70,15 +70,14 @@ export const HISTORY_BFF_TIMEOUT_MS = 15_000;
 export const SCANNER_BFF_TIMEOUT_MS = 60_000;
 
 /**
- * The one upstream response header the BFF ever inspects/forwards (A5,
- * D99) -- never arbitrary FastAPI headers. Its value is proof that a
- * specific accepted public artifact was produced by the engine (see
- * `docs/A5_HISTORY_JOURNAL.md`); it is not a secret, but forwarding an
- * unvalidated/oversized value verbatim would still be sloppy, so
- * `callEngine()` applies a cheap structural sanity check (length +
- * character set) before ever exposing it to a caller.
+ * The two artifact-signing headers the BFF may inspect/forward (A5,
+ * D99, D165.2) -- never arbitrary FastAPI headers. Their values bind to
+ * specific accepted public artifacts. `callEngine()` applies a cheap
+ * structural sanity check (length + character set) before exposing
+ * either header to a caller.
  */
 export const HISTORY_CAPTURE_HEADER_NAME = "X-VSignal-History-Capture";
+export const EXPLANATION_SNAPSHOT_HEADER_NAME = "X-VSignal-Explanation-Snapshot";
 const MAX_FORWARDED_CAPTURE_HEADER_LENGTH = 512;
 const CAPTURE_HEADER_SYNTAX = /^[A-Za-z0-9._-]+$/;
 
@@ -170,10 +169,11 @@ export interface EngineFetchResult {
    * the browser through this mechanism.
    */
   captureHeader: string | null;
+  explanationSnapshotHeader: string | null;
 }
 
-function extractCaptureHeader(response: Response): string | null {
-  const raw = response.headers.get(HISTORY_CAPTURE_HEADER_NAME);
+function extractSafeTokenHeader(response: Response, name: string): string | null {
+  const raw = response.headers.get(name);
   if (raw === null) return null;
   if (raw.length === 0 || raw.length > MAX_FORWARDED_CAPTURE_HEADER_LENGTH) return null;
   if (!CAPTURE_HEADER_SYNTAX.test(raw)) return null;
@@ -228,6 +228,7 @@ export async function callEngine(
   let httpStatus: number;
   let raw: string;
   let captureHeader: string | null = null;
+  let explanationSnapshotHeader: string | null = null;
   try {
     const response = await fetch(`${baseUrl}${path}`, {
       method: init.method,
@@ -237,7 +238,11 @@ export async function callEngine(
       signal: controller.signal,
     });
     httpStatus = response.status;
-    captureHeader = extractCaptureHeader(response);
+    captureHeader = extractSafeTokenHeader(response, HISTORY_CAPTURE_HEADER_NAME);
+    explanationSnapshotHeader = extractSafeTokenHeader(
+      response,
+      EXPLANATION_SNAPSHOT_HEADER_NAME,
+    );
     raw = await response.text();
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
@@ -261,7 +266,7 @@ export async function callEngine(
     }
   }
 
-  return { httpStatus, json, captureHeader };
+  return { httpStatus, json, captureHeader, explanationSnapshotHeader };
 }
 
 /**

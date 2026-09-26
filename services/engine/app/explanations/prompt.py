@@ -41,6 +41,11 @@ PROMPT_CONSTRAINTS: tuple[str, ...] = (
     "do not produce a confidence or win probability",
     "do not manufacture missing facts",
     "use fact references for every evidentiary statement",
+    "fact_refs must use exact identifiers from allowed_fact_ids",
+    "preserve supplied direction, strategy, signal strength, and risk levels verbatim",
+    "omit unsupported numeric claims instead of estimating or transforming them",
+    "do not discuss news unless news facts are supplied",
+    "do not claim historical performance",
     "contradicting evidence is mandatory, even if none is found",
     "if risk.status is not AVAILABLE, do not invent risk levels",
 )

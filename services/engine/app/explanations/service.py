@@ -27,6 +27,11 @@ from .models import (
     ProviderExplanationOutput,
     ProviderResponse,
 )
+from .observability import (
+    ExplanationOutcome,
+    log_explanation_outcome,
+    provider_failure_outcome,
+)
 from .prompt import ExplanationProviderRequest, build_provider_request
 from .provider import ExplanationProvider, ProviderError
 
@@ -73,6 +78,7 @@ class ExplanationService:
         """
 
         if self._provider is None:
+            log_explanation_outcome("STANDARD", ExplanationOutcome.UNAVAILABLE)
             return ExplanationResult(status=ExplanationStatus.UNAVAILABLE, provenance=provenance)
 
         request = build_provider_request(facts)
@@ -82,9 +88,16 @@ class ExplanationService:
 
         if response is None:
             if timed_out:
+                log_explanation_outcome("STANDARD", ExplanationOutcome.PROVIDER_TIMEOUT)
                 return ExplanationResult(status=ExplanationStatus.TIMEOUT, provenance=provenance)
             no_response_detail = "provider produced no response"
             detail = str(provider_error) if provider_error is not None else no_response_detail
+            log_explanation_outcome(
+                "STANDARD",
+                provider_failure_outcome(
+                    provider_error.reason if provider_error is not None else None
+                ),
+            )
             return ExplanationResult(
                 status=ExplanationStatus.PROVIDER_ERROR,
                 provenance=provenance,
@@ -97,6 +110,7 @@ class ExplanationService:
         try:
             sections = ProviderExplanationOutput.model_validate(output.output)
         except ValidationError as exc:
+            log_explanation_outcome("STANDARD", ExplanationOutcome.STRUCTURED_OUTPUT_INVALID)
             return ExplanationResult(
                 status=ExplanationStatus.INVALID_RESPONSE,
                 provenance=provenance,
@@ -104,6 +118,7 @@ class ExplanationService:
             )
 
         if not validate_fact_references(sections, allowed_fact_ids):
+            log_explanation_outcome("STANDARD", ExplanationOutcome.FACT_REFERENCE_FAILURE)
             return ExplanationResult(
                 status=ExplanationStatus.GROUNDING_FAILURE,
                 provenance=provenance,
@@ -111,6 +126,7 @@ class ExplanationService:
             )
 
         if not validate_numeric_grounding(sections, facts):
+            log_explanation_outcome("STANDARD", ExplanationOutcome.NUMERIC_GROUNDING_FAILURE)
             return ExplanationResult(
                 status=ExplanationStatus.GROUNDING_FAILURE,
                 provenance=provenance,
@@ -119,12 +135,14 @@ class ExplanationService:
 
         claim_hit = validate_claims(sections)
         if claim_hit is not None:
+            log_explanation_outcome("STANDARD", ExplanationOutcome.CLAIM_VALIDATION_FAILURE)
             return ExplanationResult(
                 status=ExplanationStatus.INVALID_RESPONSE,
                 provenance=provenance,
                 failure_detail=f"unsupported claim: {claim_hit}",
             )
 
+        log_explanation_outcome("STANDARD", ExplanationOutcome.AVAILABLE)
         return ExplanationResult(
             status=ExplanationStatus.AVAILABLE,
             provenance=provenance,

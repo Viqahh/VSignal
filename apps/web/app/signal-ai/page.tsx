@@ -47,6 +47,8 @@ export default function SignalAiPage() {
     setTradingStyle,
     setStrategyFamily,
     analysis,
+    explanation,
+    retryExplanation,
     runAnalysis,
     saveState,
     canSave,
@@ -143,7 +145,9 @@ export default function SignalAiPage() {
             <>
               <SignalAiResultView
                 analysis={analysis.data.analysis}
-                explanation={analysis.data.explanation}
+                explanation={explanation.data}
+                explanationState={explanation.status}
+                onRetryExplanation={() => void retryExplanation()}
               />
               <SaveToHistoryButton
                 saveState={saveState}
@@ -155,7 +159,11 @@ export default function SignalAiPage() {
             </>
           ) : (
             <>
-              <CrossAssetResultView analysis={analysis.data.analysis} />
+              <CrossAssetResultView
+                analysis={analysis.data.analysis}
+                explanationState={explanation.status}
+                onRetryExplanation={() => void retryExplanation()}
+              />
               <SaveToHistoryButton
                 saveState={saveState}
                 canSave={canSave}

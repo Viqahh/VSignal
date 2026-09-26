@@ -81,6 +81,7 @@ from app.api.explanations_v3 import router as explanations_v3_router
 from app.api.history import router as history_router
 from app.api.market_data import router as market_data_router
 from app.api.scanner import router as scanner_router
+from app.api.snapshot_explanations import router as snapshot_explanations_router
 from app.config import SERVICE_NAME
 
 app = FastAPI(title="VSignal Engine", version="0.8.0")
@@ -90,6 +91,7 @@ app.include_router(analysis_v2_router)
 app.include_router(analysis_v3_router)
 app.include_router(explanations_router)
 app.include_router(explanations_v3_router)
+app.include_router(snapshot_explanations_router)
 app.include_router(chart_review_router)
 app.include_router(history_router)
 app.include_router(scanner_router)

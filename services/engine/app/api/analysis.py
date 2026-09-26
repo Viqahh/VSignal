@@ -33,6 +33,10 @@ from app.history.signing import sign_artifact
 from app.market_data.errors import MarketDataError
 from app.market_data.service import MarketDataService
 from app.reference_quotes import BinanceReferenceQuoteProvider, ReferenceQuoteService
+from app.snapshot_signing import (
+    EXPLANATION_SNAPSHOT_HEADER,
+    sign_explanation_snapshot,
+)
 
 from .analysis_service import AnalysisHttpService, default_clock
 from .market_data import get_service as get_market_data_service
@@ -120,5 +124,8 @@ def get_analysis(
     token = sign_artifact("ANALYSIS", result.analysis)
     if token is not None:
         response.headers["X-VSignal-History-Capture"] = token
+    explanation_token = sign_explanation_snapshot("ANALYSIS", result.analysis)
+    if explanation_token is not None:
+        response.headers[EXPLANATION_SNAPSHOT_HEADER] = explanation_token
 
     return result.analysis

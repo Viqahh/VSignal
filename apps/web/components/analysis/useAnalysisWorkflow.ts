@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import {
   fetchAnalysis,
-  fetchExplanation,
+  fetchAnalysisSnapshotExplanation,
   saveHistoryEntry,
   ApiError,
   type CaptureToken,
@@ -73,6 +73,7 @@ export function useAnalysisWorkflow() {
   const analysisController = useRef<AbortController | null>(null);
   const explanationController = useRef<AbortController | null>(null);
   const latestAnalysisRef = useRef<DecisionSupportAnalysis | null>(null);
+  const explanationTokenRef = useRef<string | null>(null);
   const idempotencyKeyRef = useRef<string | null>(null);
 
   const invalidateSavable = useCallback(() => {
@@ -89,6 +90,7 @@ export function useAnalysisWorkflow() {
     analysisRequestId.current += 1;
     explanationRequestId.current += 1;
     latestAnalysisRef.current = null;
+    explanationTokenRef.current = null;
     setAnalysis(IDLE);
     setExplanation(IDLE);
     setSnapshotReplaced(false);
@@ -119,6 +121,37 @@ export function useAnalysisWorkflow() {
     }
   }, [invalidateSavable]);
 
+  const requestExplanation = useCallback(async (
+    artifact: DecisionSupportAnalysis,
+    token: string,
+    analysisId: number,
+  ) => {
+    explanationController.current?.abort();
+    const controller = new AbortController();
+    explanationController.current = controller;
+    const requestId = ++explanationRequestId.current;
+    setExplanation({ status: "loading", data: null, errorCode: null });
+    try {
+      const { data: result, captureToken } = await fetchAnalysisSnapshotExplanation(
+        artifact,
+        token,
+        controller.signal,
+      );
+      if (
+        explanationRequestId.current !== requestId ||
+        analysisRequestId.current !== analysisId
+      ) return;
+      setExplanation({ status: "success", data: result.ai_explanation, errorCode: null });
+      applySavable(
+        captureToken ? { type: "EXPLANATION", artifact: result, captureToken } : null,
+      );
+    } catch (error) {
+      if (isAbortError(error) || explanationRequestId.current !== requestId) return;
+      const code = error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR";
+      setExplanation({ status: "error", data: null, errorCode: code });
+    }
+  }, [applySavable]);
+
   const runAnalysis = useCallback(async () => {
     analysisController.current?.abort();
     explanationController.current?.abort();
@@ -133,68 +166,37 @@ export function useAnalysisWorkflow() {
     invalidateSavable();
 
     try {
-      const { data, captureToken } = await fetchAnalysis(symbol, timeframe, controller.signal);
+      const { data, captureToken, explanationToken } = await fetchAnalysis(
+        symbol,
+        timeframe,
+        controller.signal,
+      );
       if (analysisRequestId.current !== requestId) return;
       latestAnalysisRef.current = data;
+      explanationTokenRef.current = explanationToken ?? null;
       setAnalysis({ status: "success", data, errorCode: null });
       applySavable(
         captureToken ? { type: "ANALYSIS", artifact: data, captureToken } : null,
       );
+      if (explanationToken) {
+        void requestExplanation(data, explanationToken, requestId);
+      } else {
+        setExplanation({ status: "error", data: null, errorCode: "ENGINE_UPSTREAM_ERROR" });
+      }
     } catch (error) {
       if (isAbortError(error)) return;
       if (analysisRequestId.current !== requestId) return;
       const code = error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR";
       setAnalysis({ status: "error", data: null, errorCode: code });
     }
-  }, [symbol, timeframe, applySavable, invalidateSavable]);
+  }, [symbol, timeframe, applySavable, invalidateSavable, requestExplanation]);
 
   const runExplanation = useCallback(async () => {
-    explanationController.current?.abort();
-    const controller = new AbortController();
-    explanationController.current = controller;
-    const requestId = ++explanationRequestId.current;
-
-    setExplanation({ status: "loading", data: null, errorCode: null });
-
-    try {
-      const { data: response, captureToken } = await fetchExplanation(
-        symbol,
-        timeframe,
-        controller.signal,
-      );
-      if (explanationRequestId.current !== requestId) return;
-
-      // The Explanation endpoint recomputes analysis server-side; its
-      // response.analysis is the authoritative snapshot the AI actually
-      // explained (see docs/A4_PRODUCT_FRONTEND.md). Always replace the
-      // displayed deterministic analysis with it, even if AI status is
-      // non-AVAILABLE, before pairing/displaying the AI result.
-      const previous = latestAnalysisRef.current;
-      const changed =
-        previous !== null &&
-        (previous.risk_scenario.reference_entry !== response.analysis.risk_scenario.reference_entry ||
-          previous.market_overview.market_data_as_of !== response.analysis.market_overview.market_data_as_of);
-
-      latestAnalysisRef.current = response.analysis;
-      setSnapshotReplaced(changed);
-      setAnalysis({ status: "success", data: response.analysis, errorCode: null });
-      setExplanation({ status: "success", data: response.ai_explanation, errorCode: null });
-
-      // A5 (D99 §10): the Explanation artifact -- not the earlier
-      // standalone Analysis artifact -- becomes the new exact savable
-      // artifact. This holds even when AI status is degraded, since the
-      // artifact still carries the deterministic analysis that was
-      // actually returned.
-      applySavable(
-        captureToken ? { type: "EXPLANATION", artifact: response, captureToken } : null,
-      );
-    } catch (error) {
-      if (isAbortError(error)) return;
-      if (explanationRequestId.current !== requestId) return;
-      const code = error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR";
-      setExplanation({ status: "error", data: null, errorCode: code });
-    }
-  }, [symbol, timeframe, applySavable]);
+    const artifact = latestAnalysisRef.current;
+    const token = explanationTokenRef.current;
+    if (!artifact || !token) return;
+    await requestExplanation(artifact, token, analysisRequestId.current);
+  }, [requestExplanation]);
 
   const saveCurrentToHistory = useCallback(async (): Promise<HistoryEntryDetail | null> => {
     if (!savable || !idempotencyKeyRef.current) return null;

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.multi_strategy.analysis import AnalysisBuildResultV3
+from app.multi_strategy.analysis import AnalysisBuildResultV3, DecisionSupportAnalysisV3
 
 from .models import (
     EXPLANATION_CONTRACT_VERSION,
@@ -20,7 +20,13 @@ def build_v3_explanation_input(
     build: AnalysisBuildResultV3,
 ) -> tuple[tuple[Fact, ...], ExplanationProvenance]:
     """Project the authoritative v3 build into an explicit fact allowlist."""
-    analysis = build.analysis
+    return build_v3_artifact_explanation_input(build.analysis)
+
+
+def build_v3_artifact_explanation_input(
+    analysis: DecisionSupportAnalysisV3,
+) -> tuple[tuple[Fact, ...], ExplanationProvenance]:
+    """Project an authenticated public v3 artifact without reacquiring data."""
     overview = analysis.market_overview
     strategy = analysis.strategy_analysis
     decision = strategy.decision

@@ -3,7 +3,8 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ApiError,
-  fetchCrossAssetAnalysis,
+  fetchCrossAssetDeterministicAnalysis,
+  fetchCrossAssetSnapshotExplanation,
   saveHistoryEntry,
   type CaptureToken,
 } from "../../lib/api/client";
@@ -48,12 +49,17 @@ export function useQuickAnalysisWorkflow() {
   const [market, setMarketState] = useState(DEFAULT_MARKET_VALUE);
   const [crossTimeframe, setCrossTimeframe] = useState<SupervisorTimeframe>("M15");
   const [crossAnalysis, setCrossAnalysis] = useState<AsyncState<CrossAssetAnalysis>>(IDLE);
+  const [crossExplanation, setCrossExplanation] = useState<AsyncState<null>>(IDLE);
   const [captureToken, setCaptureToken] = useState<CaptureToken>(null);
   const [crossSaveState, setCrossSaveState] = useState<SaveState>("idle");
   const requestId = useRef(0);
+  const explanationRequestId = useRef(0);
   const saveRequestId = useRef(0);
   const idempotencyKeyRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const explanationControllerRef = useRef<AbortController | null>(null);
+  const crossArtifactRef = useRef<CrossAssetAnalysis | null>(null);
+  const crossExplanationTokenRef = useRef<string | null>(null);
 
   const selectedOption = useMemo(
     () => findMarketOption(marketOptions, market) ?? marketOptions[0],
@@ -74,8 +80,13 @@ export function useQuickAnalysisWorkflow() {
 
   const resetCross = useCallback(() => {
     controllerRef.current?.abort();
+    explanationControllerRef.current?.abort();
     requestId.current += 1;
+    explanationRequestId.current += 1;
+    crossArtifactRef.current = null;
+    crossExplanationTokenRef.current = null;
     setCrossAnalysis(IDLE);
+    setCrossExplanation(IDLE);
     invalidateCrossSave();
   }, [invalidateCrossSave]);
 
@@ -104,6 +115,46 @@ export function useQuickAnalysisWorkflow() {
     [isCrypto, resetCross, setCryptoTimeframe],
   );
 
+  const requestCrossExplanation = useCallback(async (
+    artifact: CrossAssetAnalysis,
+    token: string,
+    analysisId: number,
+  ) => {
+    explanationControllerRef.current?.abort();
+    const controller = new AbortController();
+    explanationControllerRef.current = controller;
+    const explanationId = ++explanationRequestId.current;
+    setCrossExplanation({ status: "loading", data: null, errorCode: null });
+    try {
+      const result = await fetchCrossAssetSnapshotExplanation(
+        artifact,
+        token,
+        controller.signal,
+      );
+      if (requestId.current !== analysisId || explanationRequestId.current !== explanationId) return;
+      idempotencyKeyRef.current = result.captureToken ? crypto.randomUUID() : null;
+      setCaptureToken(result.captureToken);
+      setCrossAnalysis({ status: "success", data: result.data, errorCode: null });
+      setCrossExplanation({ status: "success", data: null, errorCode: null });
+    } catch (error) {
+      if (isAbortError(error) || explanationRequestId.current !== explanationId) return;
+      setCrossExplanation({
+        status: "error",
+        data: null,
+        errorCode: error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR",
+      });
+    }
+  }, []);
+
+  const retryCrossExplanation = useCallback(async () => {
+    if (!crossArtifactRef.current || !crossExplanationTokenRef.current) return;
+    await requestCrossExplanation(
+      crossArtifactRef.current,
+      crossExplanationTokenRef.current,
+      requestId.current,
+    );
+  }, [requestCrossExplanation]);
+
   const runAnalysis = useCallback(async () => {
     if (isCrypto) {
       await runCryptoAnalysis();
@@ -117,7 +168,7 @@ export function useQuickAnalysisWorkflow() {
     setCrossAnalysis({ status: "loading", data: null, errorCode: null });
     invalidateCrossSave();
     try {
-      const result = await fetchCrossAssetAnalysis(
+      const result = await fetchCrossAssetDeterministicAnalysis(
         {
           instrument: selectedOption.selection.instrument,
           timeframe:
@@ -128,9 +179,14 @@ export function useQuickAnalysisWorkflow() {
         controller.signal,
       );
       if (requestId.current !== id) return;
-      idempotencyKeyRef.current = result.captureToken ? crypto.randomUUID() : null;
-      setCaptureToken(result.captureToken);
+      crossArtifactRef.current = result.data;
+      crossExplanationTokenRef.current = result.explanationToken;
       setCrossAnalysis({ status: "success", data: result.data, errorCode: null });
+      if (result.explanationToken) {
+        void requestCrossExplanation(result.data, result.explanationToken, id);
+      } else {
+        setCrossExplanation({ status: "error", data: null, errorCode: "ENGINE_UPSTREAM_ERROR" });
+      }
     } catch (error) {
       if (isAbortError(error) || requestId.current !== id) return;
       setCrossAnalysis({
@@ -139,7 +195,14 @@ export function useQuickAnalysisWorkflow() {
         errorCode: error instanceof ApiError ? error.code : "ENGINE_UPSTREAM_ERROR",
       });
     }
-  }, [invalidateCrossSave, isCrypto, runCryptoAnalysis, selectedOption, timeframe]);
+  }, [
+    invalidateCrossSave,
+    isCrypto,
+    requestCrossExplanation,
+    runCryptoAnalysis,
+    selectedOption,
+    timeframe,
+  ]);
 
   const saveCrossToHistory = useCallback(async () => {
     if (
@@ -180,10 +243,12 @@ export function useQuickAnalysisWorkflow() {
     analysis: isCrypto ? cryptoAnalysis : crossAnalysis,
     cryptoAnalysis,
     crossAnalysis,
+    crossExplanation,
     explanation,
     snapshotReplaced,
     runAnalysis,
     runExplanation,
+    retryCrossExplanation,
     saveState: isCrypto ? saveState : crossSaveState,
     canSave: isCrypto ? savable !== null : captureToken !== null,
     saveCurrentToHistory: isCrypto
