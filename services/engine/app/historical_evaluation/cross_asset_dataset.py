@@ -58,6 +58,7 @@ __all__ = [
     "read_cross_asset_state",
     "seal_composite_manifest",
     "series_paths",
+    "twelve_data_exchange_timezone",
     "verify_composite_manifest",
     "verify_cross_asset_series",
     "write_cross_asset_state",
@@ -126,15 +127,25 @@ CROSS_ASSET_SERIES_KEYS = tuple(
     )
 )
 assert len(CROSS_ASSET_SERIES_KEYS) == 36
-_TWELVE_DATA_FOREX_TIMEZONE = ZoneInfo("Australia/Sydney")
+_TWELVE_DATA_EXCHANGE_TIMEZONES: Mapping[str, str] = MappingProxyType(
+    {instrument: "Australia/Sydney" for instrument in (*_FX, "XAUUSD")}
+)
 
 
-def _is_intraday_grid_key(timeframe: str, key: datetime) -> bool:
-    if timeframe == "H4":
-        local = key.astimezone(_TWELVE_DATA_FOREX_TIMEZONE)
-        return not (local.minute or local.second or local.microsecond) and local.hour % 4 == 2
-    interval = timedelta(seconds=TIMEFRAME_SECONDS_V2[timeframe])
-    return not (key - FROZEN_WINDOW_START) % interval
+def twelve_data_exchange_timezone(key: CrossAssetSeriesKey) -> str:
+    """Return the independently evidenced exchange timezone for one TD series."""
+    if key.provider is not CrossAssetProviderId.TWELVE_DATA:
+        raise ValueError("series is not provided by Twelve Data")
+    return _TWELVE_DATA_EXCHANGE_TIMEZONES[key.instrument]
+
+
+def _is_intraday_grid_key(series: CrossAssetSeriesKey, key: datetime) -> bool:
+    if series.timeframe != "H4":
+        interval = timedelta(seconds=TIMEFRAME_SECONDS_V2[series.timeframe])
+        return not (key - FROZEN_WINDOW_START) % interval
+    local = key.astimezone(ZoneInfo(twelve_data_exchange_timezone(series)))
+    local_seconds = local.hour * 3600 + local.minute * 60 + local.second
+    return not local.microsecond and not (local_seconds - 2 * 3600) % (4 * 3600)
 
 
 def _canonical_key(value: date | datetime) -> str:
@@ -192,8 +203,8 @@ class CrossAssetDatasetBar:
             _canonical_key(self.key)
             if not (FROZEN_WINDOW_START <= self.key < FROZEN_WINDOW_END):
                 raise ValueError("intraday key is outside the evaluation window")
-            if not _is_intraday_grid_key(self.timeframe, self.key):
-                raise ValueError(f"key is off the {self.timeframe} UTC grid")
+            if not _is_intraday_grid_key(series, self.key):
+                raise ValueError(f"key is off the {self.timeframe} provider grid")
         for name in ("open", "high", "low", "close"):
             value = getattr(self, name)
             if not isinstance(value, Decimal) or not value.is_finite():
@@ -310,9 +321,7 @@ def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
     current_dt = FROZEN_WINDOW_START
     step = timedelta(hours=1) if key.timeframe == "H4" else key.interval
     while current_dt < FROZEN_WINDOW_END:
-        if _is_intraday_grid_key(
-            key.timeframe, current_dt
-        ) and historical_session_expectation(
+        if _is_intraday_grid_key(key, current_dt) and historical_session_expectation(
             family=SessionFamily.OTC_WEEKDAY,
             timeframe=key.timeframe,
             key=current_dt,

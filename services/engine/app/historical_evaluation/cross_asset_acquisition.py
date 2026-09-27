@@ -32,6 +32,7 @@ from .cross_asset_dataset import (
     prepare_cross_asset_resume,
     read_cross_asset_state,
     series_paths,
+    twelve_data_exchange_timezone,
     write_cross_asset_state,
 )
 from .dataset import FROZEN_WINDOW_END, FROZEN_WINDOW_START
@@ -90,7 +91,10 @@ def iter_acquisition_windows(
     current_dt = start or FROZEN_WINDOW_START
     if not isinstance(current_dt, datetime):
         raise TypeError("intraday acquisition cursor must be a datetime")
-    last_dt = FROZEN_WINDOW_END - key.interval
+    # Request bounds need not be candle keys. Stopping at window_end minus
+    # the interval would omit a final exchange-local candle when DST shifts
+    # its displayed UTC phase.
+    last_dt = FROZEN_WINDOW_END - timedelta(seconds=1)
     while current_dt <= last_dt:
         # Provider boundaries are inclusive. 4,999 intervals therefore cap
         # the response at exactly 5,000 possible observations. The next
@@ -163,6 +167,7 @@ class CrossAssetHistoricalTransport:
                     f"Twelve Data access boundary ({code}); provider acquisition stopped"
                 )
             raise HistoricalAcquisitionError("Twelve Data reported a provider error")
+        _validate_twelve_exchange_timezone(payload, key)
         parser = TwelveDataCrossAssetProvider(
             self.settings,
             client=self._twelve,
@@ -271,6 +276,16 @@ def _provider_bound(value: date | datetime) -> str:
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d %H:%M:%S")
     return value.isoformat()
+
+
+def _validate_twelve_exchange_timezone(payload: object, key: CrossAssetSeriesKey) -> None:
+    if not isinstance(payload, dict) or not isinstance(payload.get("meta"), dict):
+        return
+    returned = payload["meta"].get("exchange_timezone")
+    if returned is not None and returned != twelve_data_exchange_timezone(key):
+        raise HistoricalAcquisitionError(
+            "Twelve Data returned a different exchange timezone"
+        )
 
 
 def _bounded_rows(

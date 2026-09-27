@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from app.api.cross_asset_analysis_service import resolve_runtime_capability
-from app.cross_asset.capability import VERIFIED_CAPABILITIES
+from app.cross_asset.capability import TWELVE_DATA_CANDIDATES, VERIFIED_CAPABILITIES
 from app.historical_evaluation import cross_asset_dataset as dataset
 from app.historical_evaluation.cross_asset_dataset import (
     CROSS_ASSET_SERIES_KEYS,
@@ -23,6 +23,7 @@ from app.historical_evaluation.cross_asset_dataset import (
     prepare_cross_asset_resume,
     seal_composite_manifest,
     series_paths,
+    twelve_data_exchange_timezone,
     verify_composite_manifest,
     verify_cross_asset_series,
     write_cross_asset_state,
@@ -181,17 +182,137 @@ def test_uncertain_otc_sunday_is_conservatively_expected_not_silently_closed() -
     assert sunday in expected
 
 
-def test_h4_preserves_verified_twelve_data_sydney_grid_across_dst() -> None:
-    key = CrossAssetSeriesKey("AUDUSD", "H4")
+def test_twelve_data_identity_and_exchange_timezone_are_explicit_per_asset() -> None:
+    expected_tickers = {
+        "EURUSD": "EUR/USD",
+        "GBPUSD": "GBP/USD",
+        "USDJPY": "USD/JPY",
+        "AUDUSD": "AUD/USD",
+        "XAUUSD": "XAU/USD",
+    }
+    assert {
+        instrument: TWELVE_DATA_CANDIDATES[instrument]
+        for instrument in expected_tickers
+    } == expected_tickers
+    for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
+        assert (
+            twelve_data_exchange_timezone(CrossAssetSeriesKey(instrument, "H4"))
+            == "Australia/Sydney"
+        )
+    with pytest.raises(ValueError, match="not provided by Twelve Data"):
+        twelve_data_exchange_timezone(CrossAssetSeriesKey("SPX", "D1"))
+
+
+@pytest.mark.parametrize(
+    "year,month",
+    [(2022, 1), (2022, 7), (2023, 1), (2023, 7), (2024, 1), (2024, 7)],
+)
+@pytest.mark.parametrize("timeframe", ["M1", "M5", "M15", "M30", "H1"])
+def test_sub_h4_provider_grid_covers_2022_2024_and_matches_expected_keys(
+    monkeypatch: pytest.MonkeyPatch, year: int, month: int, timeframe: str
+) -> None:
+    start = datetime(year, month, 4, 12, tzinfo=UTC)
+    end = start + timedelta(hours=2)
+    monkeypatch.setattr(dataset, "FROZEN_WINDOW_START", start)
+    monkeypatch.setattr(dataset, "FROZEN_WINDOW_END", end)
+    for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
+        key = CrossAssetSeriesKey(instrument, timeframe)
+        assert _bar(key, start).key == start
+        with pytest.raises(ValueError, match=f"off the {timeframe} provider grid"):
+            _bar(key, start + timedelta(seconds=1))
+        expected = tuple(dataset._expected_keys(key))
+        assert start in expected
+        assert all(dataset._is_intraday_grid_key(key, value) for value in expected)
+
+
+@pytest.mark.parametrize("year", [2022, 2023, 2024])
+@pytest.mark.parametrize("instrument", ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"])
+def test_h4_uses_sydney_local_anchor_in_january_and_july(
+    instrument: str, year: int
+) -> None:
+    key = CrossAssetSeriesKey(instrument, "H4")
     for hour in (3, 7, 11, 15, 19, 23):
-        _bar(key, datetime(2022, 1, 4, hour, tzinfo=UTC))
+        january = datetime(year, 1, 4, hour, tzinfo=UTC)
+        assert _bar(key, january).key == january
     for hour in (0, 4, 8, 12, 16, 20):
-        _bar(key, datetime(2022, 7, 4, hour, tzinfo=UTC))
-    with pytest.raises(ValueError, match="off the H4 UTC grid"):
-        _bar(key, datetime(2022, 7, 4, 11, tzinfo=UTC))
-    expected = set(dataset._expected_keys(key))
-    assert datetime(2022, 1, 4, 11, tzinfo=UTC) in expected
-    assert datetime(2022, 7, 4, 12, tzinfo=UTC) in expected
+        july = datetime(year, 7, 4, hour, tzinfo=UTC)
+        assert _bar(key, july).key == july
+    with pytest.raises(ValueError, match="off the H4 provider grid"):
+        _bar(key, datetime(year, 7, 4, 11, tzinfo=UTC))
+
+
+@pytest.mark.parametrize(
+    "transition,direction",
+    [
+        (datetime(2022, 4, 2, 16, tzinfo=UTC), "END"),
+        (datetime(2022, 10, 1, 16, tzinfo=UTC), "START"),
+        (datetime(2023, 4, 1, 16, tzinfo=UTC), "END"),
+        (datetime(2023, 9, 30, 16, tzinfo=UTC), "START"),
+        (datetime(2024, 4, 6, 16, tzinfo=UTC), "END"),
+        (datetime(2024, 10, 5, 16, tzinfo=UTC), "START"),
+    ],
+)
+def test_h4_grid_tracks_both_sydney_dst_transitions(
+    transition: datetime, direction: str
+) -> None:
+    valid_offsets = (-1, 0, 4) if direction == "END" else (-4, 3)
+    invalid_offset = 1 if direction == "END" else 0
+    for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
+        key = CrossAssetSeriesKey(instrument, "H4")
+        assert all(
+            dataset._is_intraday_grid_key(key, transition + timedelta(hours=offset))
+            for offset in valid_offsets
+        )
+        assert not dataset._is_intraday_grid_key(
+            key, transition + timedelta(hours=invalid_offset)
+        )
+        for timeframe in ("M1", "M5", "M15", "M30", "H1"):
+            sub_h4 = CrossAssetSeriesKey(instrument, timeframe)
+            assert dataset._is_intraday_grid_key(sub_h4, transition)
+            assert not dataset._is_intraday_grid_key(
+                sub_h4, transition + timedelta(seconds=1)
+            )
+
+
+def test_expected_h4_keys_use_same_contract_across_dst_and_year_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = CrossAssetSeriesKey("AUDUSD", "H4")
+    for start in (
+        datetime(2022, 1, 4, 0, tzinfo=UTC),
+        datetime(2022, 7, 4, 0, tzinfo=UTC),
+        datetime(2023, 1, 1, 0, tzinfo=UTC),
+        datetime(2023, 7, 4, 0, tzinfo=UTC),
+        datetime(2024, 1, 1, 0, tzinfo=UTC),
+        datetime(2024, 7, 4, 0, tzinfo=UTC),
+        datetime(2024, 12, 31, 0, tzinfo=UTC),
+    ):
+        monkeypatch.setattr(dataset, "FROZEN_WINDOW_START", start)
+        monkeypatch.setattr(dataset, "FROZEN_WINDOW_END", start + timedelta(days=1))
+        expected = tuple(dataset._expected_keys(key))
+        assert expected
+        assert all(dataset._is_intraday_grid_key(key, value) for value in expected)
+        assert all(value.minute == value.second == value.microsecond == 0 for value in expected)
+
+
+@pytest.mark.parametrize(
+    "year,month",
+    [(2022, 1), (2022, 7), (2023, 1), (2023, 7), (2024, 1), (2024, 7)],
+)
+def test_d1_stays_date_keyed_and_index_calendar_is_unaffected(
+    monkeypatch: pytest.MonkeyPatch, year: int, month: int
+) -> None:
+    start = datetime(year, month, 1, tzinfo=UTC)
+    monkeypatch.setattr(dataset, "FROZEN_WINDOW_START", start)
+    monkeypatch.setattr(dataset, "FROZEN_WINDOW_END", start + timedelta(days=7))
+    forex = CrossAssetSeriesKey("EURUSD", "D1")
+    spx = CrossAssetSeriesKey("SPX", "D1")
+    representative = date(year, month, 5)
+    assert representative in tuple(dataset._expected_keys(forex))
+    assert representative in tuple(dataset._expected_keys(spx))
+    assert _bar(forex, representative).key == representative
+    with pytest.raises(TypeError, match="date keys"):
+        _bar(forex, datetime(year, month, 5, tzinfo=UTC))
 
 
 def test_provider_free_series_hash_is_stable(tmp_path: Path) -> None:

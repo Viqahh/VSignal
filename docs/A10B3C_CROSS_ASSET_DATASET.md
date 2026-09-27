@@ -31,6 +31,17 @@ both UTC phases before any future acquisition.
 `historical-dataset-v0.2` was therefore **not sealed**, no cross-asset series
 hash was accepted, and no cross-asset cell became replay-eligible.
 
+The subsequent provider-contract hardening pass was wholly offline: provider
+requests, new bars and checkpoint mutations were all zero. It proved the grid
+over the full 2022–2024 domain before any further acquisition. The four Forex
+pairs and XAUUSD now have separate canonical-instrument timezone entries even
+though both resolve to `Australia/Sydney`; XAUUSD is independently supported
+by Twelve Data's [Commodity exchange specification](https://twelvedata.com/exchanges/commodity?group=core),
+which identifies `XAU/USD` as the Gold Spot / US Dollar Commodity Aggregate
+and states that exchange timezone. The accepted January XAUUSD H4 preflight
+sample establishes its `02/06/10/14/18/22` exchange-local anchor. XAUUSD H4
+is therefore proven independently rather than inheriting a Forex assumption.
+
 ## Frozen subset
 
 | Provider | Instruments | Included timeframes | Cells |
@@ -56,6 +67,34 @@ and [timezone semantics](https://support.twelvedata.com/en/articles/5745849-time
 The latter documents `Australia/Sydney` as Forex's exchange timezone; H4 grid
 validation therefore uses exchange-local wall time and preserves its genuine
 DST-dependent UTC phase rather than forcing one synthetic UTC anchor.
+`timezone=UTC` controls the displayed intraday datetime and request-bound
+location; it does not redefine the provider's exchange-local bucket anchor.
+When response metadata supplies `exchange_timezone`, acquisition now requires
+the independently evidenced value.
+
+| Series | Exact timestamp contract |
+| --- | --- |
+| EURUSD/GBPUSD/USDJPY/AUDUSD M1/M5/M15/M30/H1 | `Australia/Sydney` exchange-local buckets anchored at local midnight; because Sydney offsets are whole hours, returned UTC keys remain on the corresponding UTC minute/hour grid. |
+| EURUSD/GBPUSD/USDJPY/AUDUSD H4 | Exchange-local opens at `02/06/10/14/18/22`; UTC phases are `03/07/11/15/19/23` during AEDT and `00/04/08/12/16/20` during AEST. |
+| EURUSD/GBPUSD/USDJPY/AUDUSD D1 | Genuine ISO session dates; no invented UTC timestamp. Twelve Data ignores the intraday timezone parameter for `1day`. |
+| XAUUSD M1/M5/M15/M30/H1 | XAU/USD Commodity Aggregate, independently resolved to `Australia/Sydney`; same interval-aligned local bucket rule, returned as UTC. |
+| XAUUSD H4 | Independently evidenced XAU exchange timezone plus accepted January sample: local `02/06/10/14/18/22`, with the same genuine DST-dependent UTC phases. |
+| XAUUSD D1 | Excluded from A10B3C; no historical contract is claimed. |
+
+Deterministic regressions cover January and July in 2022, 2023 and 2024;
+both April/October Sydney DST changes in each year; year boundaries; valid and
+invalid keys for all seven included Twelve Data timeframe shapes; and equality
+between bar validation and expected-key generation. SPX/DJI remain genuine
+date-keyed NYSE-calendar series and are unaffected. No included cell remains
+`CONTRACT_UNPROVEN`.
+
+The window audit also separated request bounds from candle keys. A bounded
+request may begin at the frozen evaluation boundary even when that instant is
+not an H4 open. The final intraday request now ends one second before the
+exclusive evaluation end rather than at `window_end - interval`, preventing a
+DST-shifted final H4 open from being omitted. Shared inclusive boundaries stay
+deterministic, every window advances, resume starts at the persisted request
+boundary, and no candle is forced at `2022-01-01T00:00:00Z`.
 
 For OTC intraday data, Saturday is the sole asserted universal weekly closure.
 Sunday rollover and any weekday provider closure are conservatively treated as

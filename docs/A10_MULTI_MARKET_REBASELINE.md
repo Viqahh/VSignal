@@ -20,7 +20,11 @@ first H4 page exposed a midnight-grid assumption contradicted by the existing
 A10B3B `03/07/11/15/19/23 UTC` evidence. One later request showed that a fixed
 UTC phase also fails across Sydney DST. The final minimal regression now
 validates Twelve Data's documented `Australia/Sydney` exchange-local H4 grid;
-no further live request was made. Cumulative Twelve Data activity is 423
+an offline hardening pass independently proved the same exchange timezone for
+the XAU/USD Commodity Aggregate, covered every 2022–2024 DST transition, and
+corrected the final request bound so a DST-shifted H4 open cannot be omitted.
+No further live request was made and the external checkpoint was untouched.
+Cumulative Twelve Data activity is 423
 attempts / 419 checkpointed successes, with five cells complete and 1,464,569
 committed external bars. No series/composite hash was accepted, no cross-asset
 cell became replay-eligible, and FMP/Massive were not called. See
