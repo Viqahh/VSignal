@@ -127,6 +127,11 @@ CROSS_ASSET_SERIES_KEYS = tuple(
 assert len(CROSS_ASSET_SERIES_KEYS) == 36
 
 
+def _intraday_grid_start(timeframe: str) -> datetime:
+    # A10B3B verified Twelve Data H4 at 03/07/11/15/19/23 UTC.
+    return FROZEN_WINDOW_START + (timedelta(hours=3) if timeframe == "H4" else timedelta())
+
+
 def _canonical_key(value: date | datetime) -> str:
     if isinstance(value, datetime):
         if value.tzinfo is None or value.utcoffset() != timedelta(0):
@@ -182,7 +187,7 @@ class CrossAssetDatasetBar:
             _canonical_key(self.key)
             if not (FROZEN_WINDOW_START <= self.key < FROZEN_WINDOW_END):
                 raise ValueError("intraday key is outside the evaluation window")
-            if (self.key - FROZEN_WINDOW_START) % series.interval:
+            if (self.key - _intraday_grid_start(self.timeframe)) % series.interval:
                 raise ValueError(f"key is off the {self.timeframe} UTC grid")
         for name in ("open", "high", "low", "close"):
             value = getattr(self, name)
@@ -297,7 +302,7 @@ def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
             current += timedelta(days=1)
         return
 
-    current_dt = FROZEN_WINDOW_START
+    current_dt = _intraday_grid_start(key.timeframe)
     while current_dt < FROZEN_WINDOW_END:
         if historical_session_expectation(
             family=SessionFamily.OTC_WEEKDAY,
