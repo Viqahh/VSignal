@@ -17,12 +17,13 @@ acquisition/seal implementation and its offline gates are complete. A
 checkpointed resumes continued without reacquiring completed prefixes. The
 latest run completed AUDUSD M15/M30/H1, then stopped before commit when its
 first H4 page exposed a midnight-grid assumption contradicted by the existing
-A10B3B `03/07/11/15/19/23 UTC` evidence. The narrow grid-phase defect now has
-an offline regression; no further live request was made. Cumulative Twelve
-Data activity is 422 attempts / 419 checkpointed successes, with five cells
-complete and 1,464,569 committed external bars. No series/composite hash was
-accepted, no cross-asset cell became replay-eligible, and FMP/Massive were not
-called. See
+A10B3B `03/07/11/15/19/23 UTC` evidence. One later request showed that a fixed
+UTC phase also fails across Sydney DST. The final minimal regression now
+validates Twelve Data's documented `Australia/Sydney` exchange-local H4 grid;
+no further live request was made. Cumulative Twelve Data activity is 423
+attempts / 419 checkpointed successes, with five cells complete and 1,464,569
+committed external bars. No series/composite hash was accepted, no cross-asset
+cell became replay-eligible, and FMP/Massive were not called. See
 `docs/A10B3C_CROSS_ASSET_DATASET.md`.
 
 ## 1. Accepted state versus proposed extension

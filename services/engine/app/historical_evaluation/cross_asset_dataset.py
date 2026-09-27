@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.backtest.canonical import canonical_decimal
 from app.cross_asset.providers import CrossAssetProviderId
@@ -125,11 +126,15 @@ CROSS_ASSET_SERIES_KEYS = tuple(
     )
 )
 assert len(CROSS_ASSET_SERIES_KEYS) == 36
+_TWELVE_DATA_FOREX_TIMEZONE = ZoneInfo("Australia/Sydney")
 
 
-def _intraday_grid_start(timeframe: str) -> datetime:
-    # A10B3B verified Twelve Data H4 at 03/07/11/15/19/23 UTC.
-    return FROZEN_WINDOW_START + (timedelta(hours=3) if timeframe == "H4" else timedelta())
+def _is_intraday_grid_key(timeframe: str, key: datetime) -> bool:
+    if timeframe == "H4":
+        local = key.astimezone(_TWELVE_DATA_FOREX_TIMEZONE)
+        return not (local.minute or local.second or local.microsecond) and local.hour % 4 == 2
+    interval = timedelta(seconds=TIMEFRAME_SECONDS_V2[timeframe])
+    return not (key - FROZEN_WINDOW_START) % interval
 
 
 def _canonical_key(value: date | datetime) -> str:
@@ -187,7 +192,7 @@ class CrossAssetDatasetBar:
             _canonical_key(self.key)
             if not (FROZEN_WINDOW_START <= self.key < FROZEN_WINDOW_END):
                 raise ValueError("intraday key is outside the evaluation window")
-            if (self.key - _intraday_grid_start(self.timeframe)) % series.interval:
+            if not _is_intraday_grid_key(self.timeframe, self.key):
                 raise ValueError(f"key is off the {self.timeframe} UTC grid")
         for name in ("open", "high", "low", "close"):
             value = getattr(self, name)
@@ -302,15 +307,18 @@ def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
             current += timedelta(days=1)
         return
 
-    current_dt = _intraday_grid_start(key.timeframe)
+    current_dt = FROZEN_WINDOW_START
+    step = timedelta(hours=1) if key.timeframe == "H4" else key.interval
     while current_dt < FROZEN_WINDOW_END:
-        if historical_session_expectation(
+        if _is_intraday_grid_key(
+            key.timeframe, current_dt
+        ) and historical_session_expectation(
             family=SessionFamily.OTC_WEEKDAY,
             timeframe=key.timeframe,
             key=current_dt,
         ) is SessionExpectation.EXPECTED_BAR:
             yield current_dt
-        current_dt += key.interval
+        current_dt += step
 
 
 def _series_hash(key: CrossAssetSeriesKey, bars: Iterator[CrossAssetDatasetBar]) -> str:

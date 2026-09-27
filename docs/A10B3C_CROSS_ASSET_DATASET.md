@@ -7,9 +7,9 @@
 - Logical external component root: `a10/historical-dataset-v0.2-cross-assets`
 - Session policy: `a10-cross-asset-session-policy-v0.1`
 - Preflight evidence: `A10B3B`
-- Controlled acquisition: Twelve Data 422 requests (419 checkpointed
-  successes, one HTTP 429 boundary, one transport read timeout, and one
-  HTTP-200 H4 response rejected before commit by the dataset grid validator),
+- Controlled acquisition: Twelve Data 423 requests (419 checkpointed
+  successes, one HTTP 429 boundary, one transport read timeout, and two
+  HTTP-200 H4 responses rejected before commit by the dataset grid validator),
   FMP 0, Massive 0; retries 0
 - Replay runs: 0; performance metrics: 0
 
@@ -22,9 +22,12 @@ further provider request was made after either stop. A second checkpointed
 resume made 27 requests and completed AUDUSD M15/M30/H1 before the first H4
 page exposed an implementation defect: the dataset assumed a midnight H4
 grid, while the already-recorded A10B3B evidence proves Twelve Data H4 bars at
-`03/07/11/15/19/23 UTC`. The response was not committed, no retry was made,
-and the narrow grid-phase defect was fixed with an offline regression before
-any future acquisition.
+`03/07/11/15/19/23 UTC`. A later single-request resume proved that a fixed UTC
+phase was still too narrow: Twelve Data anchors Forex H4 to its documented
+`Australia/Sydney` exchange timezone, so the displayed UTC phase changes with
+Sydney DST. Neither response was committed, no retry was made, and the final
+minimal fix validates the same `02/06/10/14/18/22` Sydney-local grid across
+both UTC phases before any future acquisition.
 `historical-dataset-v0.2` was therefore **not sealed**, no cross-asset series
 hash was accepted, and no cross-asset cell became replay-eligible.
 
@@ -50,6 +53,9 @@ timeframe-aligned windows with one exact shared boundary; only an identical
 boundary is deduplicated and conflicting OHLC fails closed. Sources:
 [historical range semantics](https://support.twelvedata.com/en/articles/5214728-getting-historical-data)
 and [timezone semantics](https://support.twelvedata.com/en/articles/5745849-timezones).
+The latter documents `Australia/Sydney` as Forex's exchange timezone; H4 grid
+validation therefore uses exchange-local wall time and preserves its genuine
+DST-dependent UTC phase rather than forcing one synthetic UTC anchor.
 
 For OTC intraday data, Saturday is the sole asserted universal weekly closure.
 Sunday rollover and any weekday provider closure are conservatively treated as

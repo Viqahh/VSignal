@@ -181,14 +181,17 @@ def test_uncertain_otc_sunday_is_conservatively_expected_not_silently_closed() -
     assert sunday in expected
 
 
-def test_h4_preserves_verified_twelve_data_three_utc_grid() -> None:
+def test_h4_preserves_verified_twelve_data_sydney_grid_across_dst() -> None:
     key = CrossAssetSeriesKey("AUDUSD", "H4")
     for hour in (3, 7, 11, 15, 19, 23):
         _bar(key, datetime(2022, 1, 4, hour, tzinfo=UTC))
+    for hour in (0, 4, 8, 12, 16, 20):
+        _bar(key, datetime(2022, 7, 4, hour, tzinfo=UTC))
     with pytest.raises(ValueError, match="off the H4 UTC grid"):
-        _bar(key, datetime(2022, 1, 4, 12, tzinfo=UTC))
-    expected = dataset._expected_keys(key)
+        _bar(key, datetime(2022, 7, 4, 11, tzinfo=UTC))
+    expected = set(dataset._expected_keys(key))
     assert datetime(2022, 1, 4, 11, tzinfo=UTC) in expected
+    assert datetime(2022, 7, 4, 12, tzinfo=UTC) in expected
 
 
 def test_provider_free_series_hash_is_stable(tmp_path: Path) -> None:
