@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
 import pytest
 
-from app.cross_asset.providers import CrossAssetProviderId
+from app.cross_asset.domain import AssetClass
+from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.cross_asset.settings import CrossAssetSettings
 from app.historical_evaluation import cross_asset_dataset as dataset
 from app.historical_evaluation.cross_asset_acquisition import (
     MAX_TWELVE_DATA_POINTS,
+    AcquisitionWindow,
     CrossAssetHistoricalTransport,
+    _dataset_bars,
     acquire_cross_asset_series,
     iter_acquisition_windows,
 )
@@ -160,6 +164,100 @@ def test_transport_rejects_wrong_exchange_timezone() -> None:
         key = CrossAssetSeriesKey("XAUUSD", "H4")
         with pytest.raises(HistoricalAcquisitionError, match="different exchange timezone"):
             transport.fetch(key, next(iter_acquisition_windows(key)))
+
+
+def test_grid_failure_reports_only_sanitized_structural_context(tmp_path: Path) -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            json={
+                "meta": {
+                    "symbol": "AUD/USD",
+                    "interval": "4h",
+                    "exchange_timezone": "Australia/Sydney",
+                },
+                "raw_marker": "RAW-PAYLOAD-MARKER",
+                "values": [
+                    {
+                        "datetime": timestamp,
+                        "open": "98765.4321",
+                        "high": "98766.4321",
+                        "low": "98764.4321",
+                        "close": "98765.9321",
+                    }
+                    for timestamp in (
+                        "2022-01-03 19:00:00",
+                        "2022-01-03 20:00:00",
+                        "2022-01-03 23:00:00",
+                    )
+                ],
+            },
+        )
+
+    settings = CrossAssetSettings(
+        TWELVE_DATA_API_KEY="API-KEY-MARKER",
+        FMP_API_KEY="configured-test-value",
+    )
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test")
+    key = CrossAssetSeriesKey("AUDUSD", "H4")
+    with CrossAssetHistoricalTransport(settings, twelve_client=client) as transport:
+        with pytest.raises(HistoricalAcquisitionError) as raised:
+            acquire_cross_asset_series(transport, tmp_path, key)
+
+    message = str(raised.value)
+    assert "instrument=AUDUSD" in message
+    assert "timeframe=H4" in message
+    assert "offending_utc=2022-01-03T20:00:00.000000Z" in message
+    assert "exchange_timezone=Australia/Sydney" in message
+    assert "offending_local=2022-01-04T07:00:00+11:00" in message
+    assert "request_start=2022-01-01T00:00:00.000000Z" in message
+    assert "request_end=2024-04-13T04:00:00.000000Z" in message
+    assert "previous_utc=2022-01-03T19:00:00.000000Z" in message
+    assert "next_utc=2022-01-03T23:00:00.000000Z" in message
+    for forbidden in (
+        "98765.4321",
+        "98766.4321",
+        "98764.4321",
+        "98765.9321",
+        "API-KEY-MARKER",
+        "RAW-PAYLOAD-MARKER",
+        "values",
+    ):
+        assert forbidden not in message
+    state = read_cross_asset_state(series_paths(tmp_path, key), key)
+    assert calls == 1
+    assert state is not None
+    assert state.committed_candle_count == 0
+    assert state.request_count == 0
+    assert state.committed_byte_offset == 0
+
+
+def test_valid_h4_row_conversion_is_unchanged() -> None:
+    key = CrossAssetSeriesKey("AUDUSD", "H4")
+    open_time = datetime(2022, 1, 3, 19, tzinfo=UTC)
+    row = CrossAssetCandle(
+        provider=CrossAssetProviderId.TWELVE_DATA,
+        instrument="AUDUSD",
+        asset_class=AssetClass.FOREX,
+        timeframe="H4",
+        open_time=open_time,
+        open=Decimal("1.0"),
+        high=Decimal("1.2"),
+        low=Decimal("0.9"),
+        close=Decimal("1.1"),
+        volume=None,
+        is_closed=True,
+    )
+    window = AcquisitionWindow(open_time, open_time)
+    converted = _dataset_bars(key, (row,), window)
+    assert len(converted) == 1
+    assert converted[0].key == open_time
+    assert (converted[0].open, converted[0].high) == (row.open, row.high)
+    assert (converted[0].low, converted[0].close) == (row.low, row.close)
 
 
 def test_no_retry_and_access_boundary_stops_at_one_request() -> None:

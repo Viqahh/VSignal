@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -26,6 +27,7 @@ from .cross_asset_dataset import (
     CrossAssetDatasetBar,
     CrossAssetSeriesKey,
     CrossAssetSeriesState,
+    _is_intraday_grid_key,
     append_cross_asset_page,
     complete_cross_asset_series,
     init_cross_asset_snapshot,
@@ -303,11 +305,43 @@ def _bounded_rows(
 
 
 def _dataset_bars(
-    key: CrossAssetSeriesKey, rows: Sequence[CrossAssetCandle | DailyOhlcBar]
+    key: CrossAssetSeriesKey,
+    rows: Sequence[CrossAssetCandle | DailyOhlcBar],
+    window: AcquisitionWindow,
 ) -> list[CrossAssetDatasetBar]:
     bars: list[CrossAssetDatasetBar] = []
-    for row in rows:
+    for index, row in enumerate(rows):
         row_key = row.session_date if isinstance(row, DailyOhlcBar) else row.open_time
+        if isinstance(row_key, datetime) and not _is_intraday_grid_key(key, row_key):
+            exchange_timezone = twelve_data_exchange_timezone(key)
+            fields = [
+                f"instrument={key.instrument}",
+                f"timeframe={key.timeframe}",
+                f"offending_utc={_canonical(row_key)}",
+                f"exchange_timezone={exchange_timezone}",
+                f"offending_local={row_key.astimezone(ZoneInfo(exchange_timezone)).isoformat()}",
+                f"request_start={_canonical(window.start)}",
+                f"request_end={_canonical(window.end)}",
+            ]
+            if index:
+                previous = rows[index - 1]
+                previous_key = (
+                    previous.session_date
+                    if isinstance(previous, DailyOhlcBar)
+                    else previous.open_time
+                )
+                fields.append(f"previous_utc={_canonical(previous_key)}")
+            if index + 1 < len(rows):
+                following = rows[index + 1]
+                following_key = (
+                    following.session_date
+                    if isinstance(following, DailyOhlcBar)
+                    else following.open_time
+                )
+                fields.append(f"next_utc={_canonical(following_key)}")
+            raise HistoricalAcquisitionError(
+                "provider-grid validation failed: " + " ".join(fields)
+            )
         bars.append(
             CrossAssetDatasetBar(
                 provider=key.provider,
@@ -379,7 +413,7 @@ def acquire_cross_asset_series(
             next_cursor = _canonical(window.end)
         state = append_cross_asset_page(
             paths,
-            _dataset_bars(key, rows),
+            _dataset_bars(key, rows, window),
             state,
             next_window_start=next_cursor,
         )
