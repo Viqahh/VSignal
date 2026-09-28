@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from app.cross_asset import twelve_data
 from app.cross_asset.capability import FMP_INDEX_CANDIDATES, TWELVE_DATA_CANDIDATES
 from app.cross_asset.errors import CrossAssetDataInvalid
 from app.cross_asset.fmp import _decimal as fmp_decimal
@@ -51,6 +52,12 @@ __all__ = [
 
 MAX_TWELVE_DATA_POINTS = 5000
 _COMPLETE_CURSOR = "COMPLETE"
+
+
+@dataclass(frozen=True)
+class _RejectedOhlcRow:
+    key: date | datetime
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -182,9 +189,21 @@ class CrossAssetHistoricalTransport:
                 else parser._parse(payload, key.instrument, key.timeframe, ticker)
             )
         except CrossAssetDataInvalid as exc:
-            raise HistoricalAcquisitionError(
-                "Twelve Data historical response failed canonical OHLC validation"
-            ) from exc
+            try:
+                rows, rejected = _parse_twelve_after_ohlc_quarantine(
+                    parser, payload, key, ticker, window
+                )
+            except CrossAssetDataInvalid:
+                raise HistoricalAcquisitionError(
+                    "Twelve Data historical response failed canonical OHLC validation"
+                ) from exc
+            for item in rejected:
+                print(
+                    "historical OHLC row quarantined: "
+                    f"instrument={key.instrument} timeframe={key.timeframe} "
+                    f"key={_canonical(item.key)} reason={item.reason}",
+                    flush=True,
+                )
         return _bounded_rows(rows, window)
 
     def _fetch_fmp(
@@ -278,6 +297,89 @@ def _provider_bound(value: date | datetime) -> str:
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d %H:%M:%S")
     return value.isoformat()
+
+
+def _parse_twelve_after_ohlc_quarantine(
+    parser: TwelveDataCrossAssetProvider,
+    payload: object,
+    key: CrossAssetSeriesKey,
+    ticker: str,
+    window: AcquisitionWindow,
+) -> tuple[
+    tuple[CrossAssetCandle, ...] | tuple[DailyOhlcBar, ...],
+    tuple[_RejectedOhlcRow, ...],
+]:
+    """Remove only unambiguous relation-invalid rows, then reuse the parser."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("values"), list):
+        raise CrossAssetDataInvalid("historical quarantine requires a values list")
+    twelve_data._validate_metadata(payload, ticker=ticker, timeframe=key.timeframe)
+
+    retained: list[object] = []
+    rejected: list[_RejectedOhlcRow] = []
+    observed_keys: list[date | datetime] = []
+    for raw in payload["values"]:
+        if not isinstance(raw, dict):
+            raise CrossAssetDataInvalid("historical quarantine requires object rows")
+        raw_key = raw.get("datetime")
+        if key.timeframe == "D1":
+            if not isinstance(raw_key, str) or raw_key != raw_key.strip():
+                raise CrossAssetDataInvalid("historical quarantine requires a canonical date")
+            try:
+                observation: date | datetime = date.fromisoformat(raw_key)
+            except ValueError as exc:
+                raise CrossAssetDataInvalid(
+                    "historical quarantine requires a canonical date"
+                ) from exc
+            if raw_key != observation.isoformat():
+                raise CrossAssetDataInvalid("historical quarantine requires a canonical date")
+        else:
+            observation = twelve_data._parse_utc(raw_key)
+            if not isinstance(raw_key, str) or raw_key != observation.strftime(
+                "%Y-%m-%d %H:%M:%S"
+            ):
+                raise CrossAssetDataInvalid(
+                    "historical quarantine requires a canonical UTC timestamp"
+                )
+        if observation < window.start or observation > window.end:
+            raise CrossAssetDataInvalid("historical quarantine row is outside its request")
+        observed_keys.append(observation)
+
+        prices = tuple(
+            twelve_data._parse_decimal(raw.get(field))
+            for field in ("open", "high", "low", "close")
+        )
+        if not all(value.is_finite() for value in prices):
+            raise CrossAssetDataInvalid("historical quarantine requires finite OHLC")
+        open_price, high, low, close = prices
+        reasons = []
+        if high < low:
+            reasons.append("HIGH_BELOW_LOW")
+        else:
+            if not low <= open_price <= high:
+                reasons.append("OPEN_OUTSIDE_RANGE")
+            if not low <= close <= high:
+                reasons.append("CLOSE_OUTSIDE_RANGE")
+        if reasons:
+            rejected.append(_RejectedOhlcRow(observation, "+".join(reasons)))
+        else:
+            retained.append(raw)
+
+    if observed_keys != sorted(observed_keys) or len(observed_keys) != len(
+        set(observed_keys)
+    ):
+        raise CrossAssetDataInvalid(
+            "historical quarantine requires ascending unique timestamps"
+        )
+    if not rejected:
+        raise CrossAssetDataInvalid("historical quarantine found no relation-invalid row")
+
+    sanitized = {**payload, "values": retained}
+    rows = (
+        parser._parse_daily(sanitized, key.instrument, ticker)
+        if key.timeframe == "D1"
+        else parser._parse(sanitized, key.instrument, key.timeframe, ticker)
+    )
+    return rows, tuple(rejected)
 
 
 def _validate_twelve_exchange_timezone(payload: object, key: CrossAssetSeriesKey) -> None:

@@ -7,10 +7,10 @@
 - Logical external component root: `a10/historical-dataset-v0.2-cross-assets`
 - Session policy: `a10-cross-asset-session-policy-v0.1`
 - Preflight evidence: `A10B3B`
-- Controlled acquisition: Twelve Data 424 requests (419 checkpointed
-  successes, one HTTP 429 boundary, one transport read timeout, and three
-  HTTP-200 H4 responses rejected before commit by the dataset grid validator),
-  FMP 0, Massive 0; retries 0
+- Controlled acquisition: Twelve Data 1,176 requests (1,168 checkpointed
+  successes, two HTTP 429 boundaries, two transport read timeouts, three
+  HTTP-200 H4 responses rejected before commit, and one pre-policy HTTP-200
+  invalid-OHLC page rejected before commit), FMP 3, Massive 0; retries 0
 - Replay runs: 0; performance metrics: 0
 
 The first Twelve Data rate-limit response stopped the initial controlled run.
@@ -31,6 +31,19 @@ made. Without a deterministic provider-free H4 completeness contract, all
 five Twelve Data H4 cells are historically ineligible for this dataset.
 `historical-dataset-v0.2` was therefore **not sealed**, no cross-asset series
 hash was accepted, and no cross-asset cell became replay-eligible.
+
+Historical acquisition now quarantines only individually identifiable rows
+whose metadata, identity, timeframe, canonical in-window key, row shape and
+finite Decimal OHLC all validate but whose OHLC relation is impossible. It
+never changes or synthesizes prices: the row is omitted and remains an
+authoritative verifier gap. The unchanged production parser revalidates every
+retained page, while duplicate, non-ascending, malformed, non-finite,
+out-of-window or otherwise ambiguous pages still fail closed with no
+checkpoint advance. The controlled resumes quarantined 1,904 EURUSD rows:
+M1 1,616, M5 211, M15 49, M30 20 and H1 8. Sanitized evidence ranges from
+`2022-11-29T10:32:00Z / CLOSE_OUTSIDE_RANGE` to
+`2024-12-05T19:00:00Z / OPEN_OUTSIDE_RANGE`; no rejected OHLC value or raw
+payload was logged or persisted.
 
 The 36-cell proposal is therefore rebaselined to 31 cells while it remains
 unsealed. This historical-only downgrade is recorded as
@@ -104,18 +117,30 @@ session policy remains unverified and unavailable to this dataset.
 | AUDUSD M15 | COMPLETE | 74,506 | 2022-01-02T20:00:00Z | 2024-12-31T12:45:00Z | Not accepted | Not accepted |
 | AUDUSD M30 | COMPLETE | 37,277 | 2022-01-02T20:00:00Z | 2024-12-31T12:30:00Z | Not accepted | Not accepted |
 | AUDUSD H1 | COMPLETE | 18,653 | 2022-01-02T20:00:00Z | 2024-12-31T12:00:00Z | Not accepted | Not accepted |
+| AUDUSD D1 | COMPLETE | 803 | 2022-01-03 | 2024-12-31 | Not accepted | Not accepted |
+| DJI D1 | COMPLETE | 753 | 2022-01-03 | 2024-12-31 | Not accepted | Not accepted |
+| EURUSD M1 | COMPLETE | 1,104,182 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | Not accepted | Not accepted |
+| EURUSD M5 | COMPLETE | 222,204 | 2022-01-02T20:00:00Z | 2024-12-31T12:55:00Z | Not accepted | Not accepted |
+| EURUSD M15 | COMPLETE | 74,191 | 2022-01-02T20:00:00Z | 2024-12-31T12:45:00Z | Not accepted | Not accepted |
+| EURUSD M30 | COMPLETE | 37,133 | 2022-01-02T20:00:00Z | 2024-12-31T12:30:00Z | Not accepted | Not accepted |
+| EURUSD H1 | COMPLETE | 18,588 | 2022-01-02T20:00:00Z | 2024-12-31T12:00:00Z | Not accepted | Not accepted |
+| EURUSD D1 | COMPLETE | 782 | 2022-01-03 | 2024-12-31 | Not accepted | Not accepted |
+| GBPUSD M1 | COMPLETE | 1,104,864 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | Not accepted | Not accepted |
+| GBPUSD M5 | IN_PROGRESS | 42,856 | 2022-01-02T20:00:00Z | 2022-07-28T07:00:00Z | Not accepted | Not accepted |
 | AUDUSD H4 | EXCLUDED attempt artifact | 0 | — | — | Not accepted | Not accepted |
-| Remaining 26 eligible cells | NOT_STARTED | 0 | — | — | — | — |
+| Remaining 16 eligible cells | NOT_STARTED | 0 | — | — | — | — |
 
-The 1,464,569 committed bars remain external, resumable, and unsealed. The H4
+The 4,070,925 committed bars remain external, resumable, and unsealed. GBPUSD
+M5 resumes from its first uncommitted window at `2022-07-28T07:00:00Z` after
+the latest controlled run stopped on its first HTTP 429 response. The H4
 checkpoint remains at its first uncommitted window beginning
 `2022-01-01T00:00:00Z`; it is preserved as an excluded artifact and cannot
 enter acquisition, verification, sealing, or replay eligibility. The exact
-known unsealed 36-cell snapshot is migrated to the 31-cell proposal on the next
-authorized operator run without reading or mutating that H4 checkpoint.
-Completed M1/M5/M15/M30/H1 observations will not be reacquired. Checkpoints
-were advanced only after validated bytes were flushed and fsynced. Although
-five acquisitions are complete, not all 31 cells are complete, so no series
+known unsealed 36-cell snapshot was migrated to the 31-cell proposal without
+reading or mutating that H4 checkpoint. Completed observations will not be
+reacquired. Checkpoints were advanced only after validated bytes were flushed
+and fsynced. Although 14 acquisitions are complete, not all 31 cells are
+complete, so no series
 hash or gap evidence was accepted;
 provider-free whole-series verification and the two independent composite
 verification passes did not run. Partial bytes are not evidence of replay

@@ -8,8 +8,10 @@ import httpx
 import pytest
 
 from app.cross_asset.domain import AssetClass
+from app.cross_asset.errors import CrossAssetDataInvalid
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.cross_asset.settings import CrossAssetSettings
+from app.cross_asset.twelve_data import TwelveDataCrossAssetProvider
 from app.historical_evaluation import cross_asset_acquisition as acquisition
 from app.historical_evaluation.cross_asset_acquisition import (
     MAX_TWELVE_DATA_POINTS,
@@ -22,8 +24,10 @@ from app.historical_evaluation.cross_asset_acquisition import (
 )
 from app.historical_evaluation.cross_asset_dataset import (
     CrossAssetSeriesKey,
+    iter_cross_asset_series,
     read_cross_asset_state,
     series_paths,
+    verify_cross_asset_series,
 )
 from app.historical_evaluation.dataset import FROZEN_WINDOW_END, FROZEN_WINDOW_START
 from app.historical_evaluation.errors import HistoricalAcquisitionError
@@ -34,6 +38,36 @@ def _settings() -> CrossAssetSettings:
         TWELVE_DATA_API_KEY="configured-test-value",
         FMP_API_KEY="configured-test-value",
     )
+
+
+def _m1_payload(*rows: dict[str, str]) -> dict[str, object]:
+    return {
+        "meta": {
+            "symbol": "EUR/USD",
+            "interval": "1min",
+            "exchange_timezone": "Australia/Sydney",
+        },
+        "values": list(rows),
+    }
+
+
+def _row(timestamp: str, **prices: str) -> dict[str, str]:
+    return {
+        "datetime": timestamp,
+        "open": "1.10",
+        "high": "1.20",
+        "low": "1.00",
+        "close": "1.15",
+        **prices,
+    }
+
+
+def _transport_for_payload(payload: object) -> CrossAssetHistoricalTransport:
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=payload)),
+        base_url="https://example.test",
+    )
+    return CrossAssetHistoricalTransport(_settings(), twelve_client=client)
 
 
 def test_windows_are_bounded_deterministic_and_continue_on_exact_boundary() -> None:
@@ -97,6 +131,134 @@ def test_transport_uses_exact_twelve_identity_timeframe_and_null_volume() -> Non
     assert len(seen) == 1 and len(rows) == 1
     assert rows[0].instrument == "EURUSD" and rows[0].timeframe == "H1"  # type: ignore[union-attr]
     assert rows[0].volume is None
+
+
+@pytest.mark.parametrize(
+    ("bad_prices", "reason"),
+    [
+        ({"close": "1.21"}, "CLOSE_OUTSIDE_RANGE"),
+        ({"close": "0.99"}, "CLOSE_OUTSIDE_RANGE"),
+        ({"open": "1.21"}, "OPEN_OUTSIDE_RANGE"),
+        ({"high": "0.90"}, "HIGH_BELOW_LOW"),
+    ],
+)
+def test_historical_transport_quarantines_only_relation_invalid_row(
+    bad_prices: dict[str, str], reason: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = _m1_payload(
+        _row("2022-01-03 00:00:00"),
+        _row("2022-01-03 00:01:00", **bad_prices),
+        _row("2022-01-03 00:02:00"),
+    )
+    key = CrossAssetSeriesKey("EURUSD", "M1")
+    window = AcquisitionWindow(
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 0, 2, tzinfo=UTC),
+    )
+    with _transport_for_payload(payload) as transport:
+        rows = transport.fetch(key, window)
+
+    assert [row.open_time for row in rows] == [  # type: ignore[union-attr]
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 0, 2, tzinfo=UTC),
+    ]
+    assert all(row.close == Decimal("1.15") for row in rows)
+    diagnostic = capsys.readouterr().out
+    assert "instrument=EURUSD timeframe=M1" in diagnostic
+    assert "key=2022-01-03T00:01:00.000000Z" in diagnostic
+    assert f"reason={reason}" in diagnostic
+    assert all(value not in diagnostic for value in bad_prices.values())
+
+
+def test_production_twelve_parser_still_rejects_relation_invalid_row() -> None:
+    payload = _m1_payload(_row("2022-01-03 00:00:00", close="1.21"))
+    parser = TwelveDataCrossAssetProvider(
+        _settings(),
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _request: httpx.Response(500)),
+            base_url="https://example.test",
+        ),
+        clock=lambda: FROZEN_WINDOW_END + timedelta(days=1),
+    )
+    with pytest.raises(CrossAssetDataInvalid, match="row failed validation"):
+        parser._parse(payload, "EURUSD", "M1", "EUR/USD")
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [
+            _row("2022-01-03 00:00:00", close="1.21"),
+            _row("2022-01-03 00:00:00"),
+        ],
+        [_row("2022-01-03 00:03:00", close="1.21")],
+        [_row("not-a-timestamp", close="1.21")],
+        [_row("2022-01-03 00:01:00", close="NaN")],
+    ],
+)
+def test_ambiguous_twelve_page_is_not_quarantined(rows: list[dict[str, str]]) -> None:
+    key = CrossAssetSeriesKey("EURUSD", "M1")
+    window = AcquisitionWindow(
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 0, 2, tzinfo=UTC),
+    )
+    with _transport_for_payload(_m1_payload(*rows)) as transport:
+        with pytest.raises(HistoricalAcquisitionError, match="canonical OHLC"):
+            transport.fetch(key, window)
+
+
+def test_quarantined_row_is_absent_and_verifies_as_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = CrossAssetSeriesKey("EURUSD", "M1")
+    window = AcquisitionWindow(
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 0, 2, tzinfo=UTC),
+    )
+    payload = _m1_payload(
+        _row("2022-01-03 00:00:00"),
+        _row("2022-01-03 00:01:00", close="1.21"),
+        _row("2022-01-03 00:02:00"),
+    )
+    monkeypatch.setattr(acquisition, "iter_acquisition_windows", lambda *_a, **_k: iter((window,)))
+    with _transport_for_payload(payload) as transport:
+        acquire_cross_asset_series(transport, tmp_path, key)
+
+    bars = list(iter_cross_asset_series(tmp_path, key))
+    state = read_cross_asset_state(series_paths(tmp_path, key), key)
+    summary = verify_cross_asset_series(tmp_path, key)
+    assert [bar.key for bar in bars] == [window.start, window.end]
+    assert state is not None and state.committed_candle_count == 2
+    assert state.request_count == 1
+    assert summary.candle_count == 2
+    assert any(
+        gap.first_key <= "2022-01-03T00:01:00.000000Z" <= gap.last_key
+        for gap in summary.gaps
+    )
+    assert summary.series_hash
+
+
+def test_ambiguous_page_advances_no_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = CrossAssetSeriesKey("EURUSD", "M1")
+    window = AcquisitionWindow(
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 0, 2, tzinfo=UTC),
+    )
+    payload = _m1_payload(
+        _row("2022-01-03 00:01:00", close="1.21"),
+        _row("2022-01-03 00:01:00"),
+    )
+    monkeypatch.setattr(acquisition, "iter_acquisition_windows", lambda *_a, **_k: iter((window,)))
+    with _transport_for_payload(payload) as transport:
+        with pytest.raises(HistoricalAcquisitionError):
+            acquire_cross_asset_series(transport, tmp_path, key)
+    state = read_cross_asset_state(series_paths(tmp_path, key), key)
+    assert state is not None
+    assert state.committed_candle_count == 0
+    assert state.request_count == 0
+    assert state.committed_byte_offset == 0
 
 
 @pytest.mark.parametrize(
