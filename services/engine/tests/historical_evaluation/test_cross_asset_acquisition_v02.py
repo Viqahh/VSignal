@@ -10,12 +10,13 @@ import pytest
 from app.cross_asset.domain import AssetClass
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.cross_asset.settings import CrossAssetSettings
-from app.historical_evaluation import cross_asset_dataset as dataset
+from app.historical_evaluation import cross_asset_acquisition as acquisition
 from app.historical_evaluation.cross_asset_acquisition import (
     MAX_TWELVE_DATA_POINTS,
     AcquisitionWindow,
     CrossAssetHistoricalTransport,
     _dataset_bars,
+    acquire_cross_asset_component,
     acquire_cross_asset_series,
     iter_acquisition_windows,
 )
@@ -46,37 +47,21 @@ def test_windows_are_bounded_deterministic_and_continue_on_exact_boundary() -> N
     assert second.end > second.start
 
 
-def test_h4_request_bounds_are_distinct_from_provider_grid_and_cover_final_candle() -> None:
-    key = CrossAssetSeriesKey("AUDUSD", "H4")
-    windows = list(iter_acquisition_windows(key))
-    assert windows[0].start == FROZEN_WINDOW_START
-    assert windows[-1].end == FROZEN_WINDOW_END - timedelta(seconds=1)
-    pairs = zip(windows, windows[1:], strict=False)
-    assert all(left.end == right.start for left, right in pairs)
-    pairs = zip(windows, windows[1:], strict=False)
-    assert all(left.start < right.start for left, right in pairs)
-    assert datetime(2024, 12, 31, 23, tzinfo=UTC) <= windows[-1].end
+def test_component_schedules_only_31_eligible_cells_without_h4_aggregation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduled: list[CrossAssetSeriesKey] = []
+    monkeypatch.setattr(acquisition, "init_cross_asset_snapshot", lambda _root: None)
+    monkeypatch.setattr(
+        acquisition,
+        "acquire_cross_asset_series",
+        lambda _transport, _root, key, *, before_request: scheduled.append(key),
+    )
 
-    resumed = next(iter_acquisition_windows(key, start=windows[0].end))
-    assert resumed.start == windows[0].end
-    assert resumed.end > resumed.start
+    acquire_cross_asset_component(object(), tmp_path)  # type: ignore[arg-type]
 
-    for instrument in ("AUDUSD", "XAUUSD"):
-        series = CrossAssetSeriesKey(instrument, "H4")
-        grid = []
-        current = FROZEN_WINDOW_START
-        while current < FROZEN_WINDOW_END:
-            if dataset._is_intraday_grid_key(series, current):
-                grid.append(current)
-            current += timedelta(hours=1)
-        assert all(
-            any(window.start <= value <= window.end for window in windows)
-            for value in grid
-        )
-        assert max(
-            sum(window.start <= value <= window.end for value in grid)
-            for window in windows
-        ) <= MAX_TWELVE_DATA_POINTS
+    assert len(scheduled) == 31
+    assert all(key.timeframe != "H4" for key in scheduled)
 
 
 def test_fmp_uses_non_overlapping_calendar_year_windows() -> None:
@@ -128,7 +113,7 @@ def test_transport_accepts_independently_evidenced_exchange_timezone(
             json={
                 "meta": {
                     "symbol": ticker,
-                    "interval": "4h",
+                    "interval": "1h",
                     "exchange_timezone": "Australia/Sydney",
                 },
                 "values": [{
@@ -140,7 +125,7 @@ def test_transport_accepts_independently_evidenced_exchange_timezone(
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test")
     with CrossAssetHistoricalTransport(_settings(), twelve_client=client) as transport:
-        key = CrossAssetSeriesKey(instrument, "H4")
+        key = CrossAssetSeriesKey(instrument, "H1")
         window = next(iter_acquisition_windows(key))
         assert len(transport.fetch(key, window)) == 1
 
@@ -152,7 +137,7 @@ def test_transport_rejects_wrong_exchange_timezone() -> None:
             json={
                 "meta": {
                     "symbol": "XAU/USD",
-                    "interval": "4h",
+                    "interval": "1h",
                     "exchange_timezone": "UTC",
                 },
                 "values": [],
@@ -161,7 +146,7 @@ def test_transport_rejects_wrong_exchange_timezone() -> None:
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test")
     with CrossAssetHistoricalTransport(_settings(), twelve_client=client) as transport:
-        key = CrossAssetSeriesKey("XAUUSD", "H4")
+        key = CrossAssetSeriesKey("XAUUSD", "H1")
         with pytest.raises(HistoricalAcquisitionError, match="different exchange timezone"):
             transport.fetch(key, next(iter_acquisition_windows(key)))
 
@@ -177,7 +162,7 @@ def test_grid_failure_reports_only_sanitized_structural_context(tmp_path: Path) 
             json={
                 "meta": {
                     "symbol": "AUD/USD",
-                    "interval": "4h",
+                    "interval": "1h",
                     "exchange_timezone": "Australia/Sydney",
                 },
                 "raw_marker": "RAW-PAYLOAD-MARKER",
@@ -191,8 +176,8 @@ def test_grid_failure_reports_only_sanitized_structural_context(tmp_path: Path) 
                     }
                     for timestamp in (
                         "2022-01-03 19:00:00",
+                        "2022-01-03 19:30:00",
                         "2022-01-03 20:00:00",
-                        "2022-01-03 23:00:00",
                     )
                 ],
             },
@@ -203,21 +188,21 @@ def test_grid_failure_reports_only_sanitized_structural_context(tmp_path: Path) 
         FMP_API_KEY="configured-test-value",
     )
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test")
-    key = CrossAssetSeriesKey("AUDUSD", "H4")
+    key = CrossAssetSeriesKey("AUDUSD", "H1")
     with CrossAssetHistoricalTransport(settings, twelve_client=client) as transport:
         with pytest.raises(HistoricalAcquisitionError) as raised:
             acquire_cross_asset_series(transport, tmp_path, key)
 
     message = str(raised.value)
     assert "instrument=AUDUSD" in message
-    assert "timeframe=H4" in message
-    assert "offending_utc=2022-01-03T20:00:00.000000Z" in message
+    assert "timeframe=H1" in message
+    assert "offending_utc=2022-01-03T19:30:00.000000Z" in message
     assert "exchange_timezone=Australia/Sydney" in message
-    assert "offending_local=2022-01-04T07:00:00+11:00" in message
+    assert "offending_local=2022-01-04T06:30:00+11:00" in message
     assert "request_start=2022-01-01T00:00:00.000000Z" in message
-    assert "request_end=2024-04-13T04:00:00.000000Z" in message
+    assert "request_end=2022-07-28T07:00:00.000000Z" in message
     assert "previous_utc=2022-01-03T19:00:00.000000Z" in message
-    assert "next_utc=2022-01-03T23:00:00.000000Z" in message
+    assert "next_utc=2022-01-03T20:00:00.000000Z" in message
     for forbidden in (
         "98765.4321",
         "98766.4321",
@@ -236,14 +221,14 @@ def test_grid_failure_reports_only_sanitized_structural_context(tmp_path: Path) 
     assert state.committed_byte_offset == 0
 
 
-def test_valid_h4_row_conversion_is_unchanged() -> None:
-    key = CrossAssetSeriesKey("AUDUSD", "H4")
+def test_valid_intraday_row_conversion_is_unchanged() -> None:
+    key = CrossAssetSeriesKey("AUDUSD", "H1")
     open_time = datetime(2022, 1, 3, 19, tzinfo=UTC)
     row = CrossAssetCandle(
         provider=CrossAssetProviderId.TWELVE_DATA,
         instrument="AUDUSD",
         asset_class=AssetClass.FOREX,
-        timeframe="H4",
+        timeframe="H1",
         open_time=open_time,
         open=Decimal("1.0"),
         high=Decimal("1.2"),
@@ -280,7 +265,7 @@ def test_no_retry_and_access_boundary_stops_at_one_request() -> None:
 def test_checkpoint_resume_starts_at_saved_window_without_crypto_or_massive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    key = CrossAssetSeriesKey("EURUSD", "H4")
+    key = CrossAssetSeriesKey("EURUSD", "H1")
     calls = []
 
     class FakeTransport:

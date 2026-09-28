@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -20,6 +21,7 @@ from app.historical_evaluation.cross_asset_dataset import (
     append_cross_asset_page,
     complete_cross_asset_series,
     historical_replay_cells,
+    init_cross_asset_snapshot,
     prepare_cross_asset_resume,
     seal_composite_manifest,
     series_paths,
@@ -62,16 +64,23 @@ def _persist(root: Path, key: CrossAssetSeriesKey, bars: list[CrossAssetDatasetB
     complete_cross_asset_series(paths, state)
 
 
-def test_exact_36_cell_subset_and_fail_closed_exclusions() -> None:
+def test_exact_31_cell_subset_and_fail_closed_exclusions() -> None:
     cells = {(key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS}
-    assert len(cells) == 36
+    assert len(cells) == 31
     for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD"):
         assert {
             (instrument, value)
-            for value in ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
+            for value in ("M1", "M5", "M15", "M30", "H1", "D1")
         } <= cells
-    assert {("XAUUSD", value) for value in ("M1", "M5", "M15", "M30", "H1", "H4")} <= cells
+    assert {("XAUUSD", value) for value in ("M1", "M5", "M15", "M30", "H1")} <= cells
     assert {("SPX", "D1"), ("DJI", "D1")} <= cells
+    assert not cells & {
+        (instrument, "H4")
+        for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD")
+    }
+    for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
+        with pytest.raises(ValueError, match="outside the sealed A10B3C subset"):
+            CrossAssetSeriesKey(instrument, "H4")
     assert ("XAUUSD", "D1") not in cells
     excluded = {
         (symbol, timeframe)
@@ -91,10 +100,23 @@ def test_historical_exclusion_cannot_mutate_live_runtime_capability() -> None:
     before = VERIFIED_CAPABILITIES
     live_before = {
         cell: resolve_runtime_capability(instrument=cell[0], timeframe=cell[1])
-        for cell in (("XAUUSD", "D1"), ("XAGUSD", "H1"), ("NDX", "H1"))
+        for cell in (
+            ("EURUSD", "H4"),
+            ("GBPUSD", "H4"),
+            ("USDJPY", "H4"),
+            ("AUDUSD", "H4"),
+            ("XAUUSD", "H4"),
+            ("XAUUSD", "D1"),
+            ("XAGUSD", "H1"),
+            ("NDX", "H1"),
+        )
     }
     replay = {(key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS}
     assert ("XAUUSD", "D1") not in replay
+    assert all(
+        (symbol, "H4") not in replay
+        for symbol in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD")
+    )
     assert all((symbol, "H1") not in replay for symbol in ("XAGUSD", "NDX"))
     assert VERIFIED_CAPABILITIES is before
     for cell, capability in live_before.items():
@@ -196,7 +218,7 @@ def test_twelve_data_identity_and_exchange_timezone_are_explicit_per_asset() -> 
     } == expected_tickers
     for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
         assert (
-            twelve_data_exchange_timezone(CrossAssetSeriesKey(instrument, "H4"))
+            twelve_data_exchange_timezone(CrossAssetSeriesKey(instrument, "H1"))
             == "Australia/Sydney"
         )
     with pytest.raises(ValueError, match="not provided by Twelve Data"):
@@ -223,76 +245,6 @@ def test_sub_h4_provider_grid_covers_2022_2024_and_matches_expected_keys(
         expected = tuple(dataset._expected_keys(key))
         assert start in expected
         assert all(dataset._is_intraday_grid_key(key, value) for value in expected)
-
-
-@pytest.mark.parametrize("year", [2022, 2023, 2024])
-@pytest.mark.parametrize("instrument", ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"])
-def test_h4_uses_sydney_local_anchor_in_january_and_july(
-    instrument: str, year: int
-) -> None:
-    key = CrossAssetSeriesKey(instrument, "H4")
-    for hour in (3, 7, 11, 15, 19, 23):
-        january = datetime(year, 1, 4, hour, tzinfo=UTC)
-        assert _bar(key, january).key == january
-    for hour in (0, 4, 8, 12, 16, 20):
-        july = datetime(year, 7, 4, hour, tzinfo=UTC)
-        assert _bar(key, july).key == july
-    with pytest.raises(ValueError, match="off the H4 provider grid"):
-        _bar(key, datetime(year, 7, 4, 11, tzinfo=UTC))
-
-
-@pytest.mark.parametrize(
-    "transition,direction",
-    [
-        (datetime(2022, 4, 2, 16, tzinfo=UTC), "END"),
-        (datetime(2022, 10, 1, 16, tzinfo=UTC), "START"),
-        (datetime(2023, 4, 1, 16, tzinfo=UTC), "END"),
-        (datetime(2023, 9, 30, 16, tzinfo=UTC), "START"),
-        (datetime(2024, 4, 6, 16, tzinfo=UTC), "END"),
-        (datetime(2024, 10, 5, 16, tzinfo=UTC), "START"),
-    ],
-)
-def test_h4_grid_tracks_both_sydney_dst_transitions(
-    transition: datetime, direction: str
-) -> None:
-    valid_offsets = (-1, 0, 4) if direction == "END" else (-4, 3)
-    invalid_offset = 1 if direction == "END" else 0
-    for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
-        key = CrossAssetSeriesKey(instrument, "H4")
-        assert all(
-            dataset._is_intraday_grid_key(key, transition + timedelta(hours=offset))
-            for offset in valid_offsets
-        )
-        assert not dataset._is_intraday_grid_key(
-            key, transition + timedelta(hours=invalid_offset)
-        )
-        for timeframe in ("M1", "M5", "M15", "M30", "H1"):
-            sub_h4 = CrossAssetSeriesKey(instrument, timeframe)
-            assert dataset._is_intraday_grid_key(sub_h4, transition)
-            assert not dataset._is_intraday_grid_key(
-                sub_h4, transition + timedelta(seconds=1)
-            )
-
-
-def test_expected_h4_keys_use_same_contract_across_dst_and_year_boundaries(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    key = CrossAssetSeriesKey("AUDUSD", "H4")
-    for start in (
-        datetime(2022, 1, 4, 0, tzinfo=UTC),
-        datetime(2022, 7, 4, 0, tzinfo=UTC),
-        datetime(2023, 1, 1, 0, tzinfo=UTC),
-        datetime(2023, 7, 4, 0, tzinfo=UTC),
-        datetime(2024, 1, 1, 0, tzinfo=UTC),
-        datetime(2024, 7, 4, 0, tzinfo=UTC),
-        datetime(2024, 12, 31, 0, tzinfo=UTC),
-    ):
-        monkeypatch.setattr(dataset, "FROZEN_WINDOW_START", start)
-        monkeypatch.setattr(dataset, "FROZEN_WINDOW_END", start + timedelta(days=1))
-        expected = tuple(dataset._expected_keys(key))
-        assert expected
-        assert all(dataset._is_intraday_grid_key(key, value) for value in expected)
-        assert all(value.minute == value.second == value.microsecond == 0 for value in expected)
 
 
 @pytest.mark.parametrize(
@@ -327,15 +279,48 @@ def test_composite_hash_is_deterministic_and_crypto_reference_fails_closed(
     key = CrossAssetSeriesKey("SPX", "D1")
     monkeypatch.setattr(dataset, "CROSS_ASSET_SERIES_KEYS", (key,))
     _persist(tmp_path, key, [_bar(key, date(2022, 1, 3))])
+    orphan = tmp_path / "series" / "AUDUSD" / "H4"
+    orphan.mkdir(parents=True)
+    (orphan / "state.json").write_text('{"excluded":"checkpoint"}')
     first = seal_composite_manifest(tmp_path, crypto_dataset_hash=ACCEPTED_CRYPTO_DATASET_HASH)
     second = verify_composite_manifest(tmp_path, crypto_dataset_hash=ACCEPTED_CRYPTO_DATASET_HASH)
     assert first == second
     assert historical_replay_cells(
         tmp_path, crypto_dataset_hash=ACCEPTED_CRYPTO_DATASET_HASH
     ) == {("SPX", "D1")}
+    assert all(item["timeframe"] != "H4" for item in first["series"])
     assert "/Users/" not in str(first)
     with pytest.raises(PersistedDatasetError, match="hash reference mismatch"):
         seal_composite_manifest(tmp_path, crypto_dataset_hash="0" * 64)
+
+
+def test_known_unsealed_36_cell_snapshot_rebaselines_without_h4_checkpoint_access(
+    tmp_path: Path,
+) -> None:
+    init_cross_asset_snapshot(tmp_path)
+    path = tmp_path / "snapshot.json"
+    snapshot = json.loads(path.read_text())
+    snapshot["series"] = sorted(
+        [
+            *snapshot["series"],
+            *[
+                [instrument, "H4"]
+                for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD")
+            ],
+        ],
+        key=lambda cell: (cell[0], dataset.TIMEFRAME_SECONDS_V2[cell[1]]),
+    )
+    path.write_text(json.dumps(snapshot))
+    orphan = tmp_path / "series" / "AUDUSD" / "H4" / "state.json"
+    orphan.parent.mkdir(parents=True)
+    orphan.write_text('{"preserved":"unchanged"}')
+
+    init_cross_asset_snapshot(tmp_path)
+
+    migrated = json.loads(path.read_text())
+    assert len(migrated["series"]) == 31
+    assert all(timeframe != "H4" for _, timeframe in migrated["series"])
+    assert orphan.read_text() == '{"preserved":"unchanged"}'
 
 
 def test_operator_refuses_repository_materialization(tmp_path: Path) -> None:

@@ -12,22 +12,17 @@ The one controlled old-window pass and its sanitized evidence are recorded in
 `docs/A10B3B_HISTORICAL_PREFLIGHT.md`. Cross-assets remain `PARTIAL` or
 `UNSUPPORTED`; `historical-dataset-v0.2` remains proposed and not materialized.
 
-**A10B3C status: BLOCKED / PARTIAL MATERIALIZATION.** The exact 36-cell
-acquisition/seal implementation and its offline gates are complete. A
-checkpointed resumes continued without reacquiring completed prefixes. The
-latest run completed AUDUSD M15/M30/H1, then stopped before commit when its
-first H4 page exposed a midnight-grid assumption contradicted by the existing
-A10B3B `03/07/11/15/19/23 UTC` evidence. One later request showed that a fixed
-UTC phase also fails across Sydney DST. The final minimal regression now
-validates Twelve Data's documented `Australia/Sydney` exchange-local H4 grid;
-an offline hardening pass independently proved the same exchange timezone for
-the XAU/USD Commodity Aggregate, covered every 2022–2024 DST transition, and
-corrected the final request bound so a DST-shifted H4 open cannot be omitted.
-No further live request was made and the external checkpoint was untouched.
-Cumulative Twelve Data activity is 423
-attempts / 419 checkpointed successes, with five cells complete and 1,464,569
-committed external bars. No series/composite hash was accepted, no cross-asset
-cell became replay-eligible, and FMP/Massive were not called. See
+**A10B3C status: BLOCKED / PARTIAL MATERIALIZATION.** Acquisition evidence
+disproved the deterministic Twelve Data H4 grid required for provider-free
+completeness verification: a sanitized non-DST response sequence contained
+`07:00Z`, `08:00Z`, `11:00Z`. The still-unsealed proposal is therefore
+rebaselined from 36 to exactly 31 cells, excluding Forex/XAUUSD H4 as
+`H4_PROVIDER_GRID_UNVERIFIED`. Live H4 capability remains unchanged and H1 is
+never aggregated into H4. Cumulative Twelve Data activity is 424 attempts /
+419 checkpointed successes, with five cells complete and 1,464,569 committed
+external bars. The zero-bar AUDUSD H4 checkpoint remains untouched as an
+excluded artifact. No series/composite hash was accepted, no cross-asset cell
+became replay-eligible, and FMP/Massive were not called. See
 `docs/A10B3C_CROSS_ASSET_DATASET.md`.
 
 ## 1. Accepted state versus proposed extension

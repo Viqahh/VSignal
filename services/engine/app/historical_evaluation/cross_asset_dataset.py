@@ -17,7 +17,6 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from app.backtest.canonical import canonical_decimal
 from app.cross_asset.providers import CrossAssetProviderId
@@ -69,12 +68,12 @@ SESSION_POLICY_VERSION = HISTORICAL_SESSION_POLICY_VERSION
 A10B3B_EVIDENCE_VERSION = "A10B3B"
 STORAGE_FORMAT_VERSION = 1
 
-_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
+_INTRADAY_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1")
 _FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD")
 _INCLUDED: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
-        **{instrument: _TIMEFRAMES for instrument in _FX},
-        "XAUUSD": _TIMEFRAMES[:-1],
+        **{instrument: (*_INTRADAY_TIMEFRAMES, "D1") for instrument in _FX},
+        "XAUUSD": _INTRADAY_TIMEFRAMES,
         "SPX": ("D1",),
         "DJI": ("D1",),
     }
@@ -126,7 +125,8 @@ CROSS_ASSET_SERIES_KEYS = tuple(
         key=lambda item: (item.instrument, TIMEFRAME_SECONDS_V2[item.timeframe]),
     )
 )
-assert len(CROSS_ASSET_SERIES_KEYS) == 36
+assert len(CROSS_ASSET_SERIES_KEYS) == 31
+_EXCLUDED_H4_SERIES = tuple((instrument, "H4") for instrument in (*_FX, "XAUUSD"))
 _TWELVE_DATA_EXCHANGE_TIMEZONES: Mapping[str, str] = MappingProxyType(
     {instrument: "Australia/Sydney" for instrument in (*_FX, "XAUUSD")}
 )
@@ -140,12 +140,8 @@ def twelve_data_exchange_timezone(key: CrossAssetSeriesKey) -> str:
 
 
 def _is_intraday_grid_key(series: CrossAssetSeriesKey, key: datetime) -> bool:
-    if series.timeframe != "H4":
-        interval = timedelta(seconds=TIMEFRAME_SECONDS_V2[series.timeframe])
-        return not (key - FROZEN_WINDOW_START) % interval
-    local = key.astimezone(ZoneInfo(twelve_data_exchange_timezone(series)))
-    local_seconds = local.hour * 3600 + local.minute * 60 + local.second
-    return not local.microsecond and not (local_seconds - 2 * 3600) % (4 * 3600)
+    interval = timedelta(seconds=TIMEFRAME_SECONDS_V2[series.timeframe])
+    return not (key - FROZEN_WINDOW_START) % interval
 
 
 def _canonical_key(value: date | datetime) -> str:
@@ -520,6 +516,16 @@ def init_cross_asset_snapshot(root: Path) -> None:
             existing = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise PersistedDatasetError("cross-asset snapshot is invalid") from exc
+        legacy = {
+            **payload,
+            "series": sorted(
+                [*payload["series"], *[list(cell) for cell in _EXCLUDED_H4_SERIES]],
+                key=lambda cell: (cell[0], TIMEFRAME_SECONDS_V2[cell[1]]),
+            ),
+        }
+        if existing == legacy:
+            _write_json_atomic(path, payload)
+            return
         if existing != payload:
             raise PersistedDatasetError("cross-asset snapshot contradicts the frozen contract")
         return
