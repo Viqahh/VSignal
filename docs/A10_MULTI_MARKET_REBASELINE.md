@@ -18,11 +18,13 @@ completeness verification: a sanitized non-DST response sequence contained
 `07:00Z`, `08:00Z`, `11:00Z`. The still-unsealed proposal is therefore
 rebaselined from 36 to exactly 31 cells, excluding Forex/XAUUSD H4 as
 `H4_PROVIDER_GRID_UNVERIFIED`. Live H4 capability remains unchanged and H1 is
-never aggregated into H4. Cumulative Twelve Data activity is 424 attempts /
-419 checkpointed successes, with five cells complete and 1,464,569 committed
-external bars. The zero-bar AUDUSD H4 checkpoint remains untouched as an
-excluded artifact. No series/composite hash was accepted, no cross-asset cell
-became replay-eligible, and FMP/Massive were not called. See
+never aggregated into H4. Cumulative Twelve Data activity is 1,180 attempts /
+1,168 checkpointed successes. Fourteen cells are complete, GBPUSD M5 remains
+at its durable 42,856-bar checkpoint after a bounded four-attempt HTTP 429
+stop, and 4,070,925 bars are committed externally. The zero-bar AUDUSD H4
+checkpoint remains untouched as an excluded artifact. No series/composite
+hash was accepted, no cross-asset cell became replay-eligible, FMP remains at
+three requests, and Massive was not called. See
 `docs/A10B3C_CROSS_ASSET_DATASET.md`.
 
 ## 1. Accepted state versus proposed extension

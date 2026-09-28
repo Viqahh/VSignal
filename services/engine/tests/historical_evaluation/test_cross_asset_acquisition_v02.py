@@ -407,13 +407,13 @@ def test_valid_intraday_row_conversion_is_unchanged() -> None:
     assert (converted[0].low, converted[0].close) == (row.low, row.close)
 
 
-def test_no_retry_and_access_boundary_stops_at_one_request() -> None:
+def test_auth_access_boundary_stops_at_one_request() -> None:
     calls = 0
 
     def handler(_request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(429, json={"status": "error"})
+        return httpx.Response(403, json={"status": "error"})
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test")
     with CrossAssetHistoricalTransport(_settings(), twelve_client=client) as transport:
@@ -422,6 +422,144 @@ def test_no_retry_and_access_boundary_stops_at_one_request() -> None:
         with pytest.raises(HistoricalAcquisitionError, match="access boundary"):
             transport.fetch(key, window)
     assert calls == 1
+
+
+def test_rate_limit_retries_same_page_after_retry_after_without_checkpoint_advance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str]] = []
+    sleeps: list[float] = []
+    window = AcquisitionWindow(
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 1, tzinfo=UTC),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(
+            (request.url.params["start_date"], request.url.params["end_date"])
+        )
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"Retry-After": "2"})
+        return httpx.Response(
+            200,
+            json={
+                "meta": {
+                    "symbol": "EUR/USD",
+                    "interval": "1h",
+                    "exchange_timezone": "Australia/Sydney",
+                },
+                "values": [_row("2022-01-03 00:00:00")],
+            },
+        )
+
+    monkeypatch.setattr(acquisition, "iter_acquisition_windows", lambda *_a, **_k: iter((window,)))
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test")
+    key = CrossAssetSeriesKey("EURUSD", "H1")
+    with CrossAssetHistoricalTransport(_settings(), twelve_client=client) as transport:
+        acquire_cross_asset_series(transport, tmp_path, key, sleeper=sleeps.append)
+
+    state = read_cross_asset_state(series_paths(tmp_path, key), key)
+    assert calls[0] == calls[1]
+    assert sleeps == [2.0]
+    assert state is not None
+    assert state.request_count == 1
+    assert state.committed_candle_count == 1
+
+
+def test_transport_timeout_uses_bounded_backoff_and_preserves_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+    sleeps: list[float] = []
+    window = AcquisitionWindow(
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 1, tzinfo=UTC),
+    )
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("transient")
+        return httpx.Response(
+            200,
+            json={
+                "meta": {
+                    "symbol": "EUR/USD",
+                    "interval": "1h",
+                    "exchange_timezone": "Australia/Sydney",
+                },
+                "values": [_row("2022-01-03 00:00:00")],
+            },
+        )
+
+    monkeypatch.setattr(acquisition, "iter_acquisition_windows", lambda *_a, **_k: iter((window,)))
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test")
+    key = CrossAssetSeriesKey("EURUSD", "H1")
+    with CrossAssetHistoricalTransport(_settings(), twelve_client=client) as transport:
+        acquire_cross_asset_series(transport, tmp_path, key, sleeper=sleeps.append)
+
+    state = read_cross_asset_state(series_paths(tmp_path, key), key)
+    assert calls == 2
+    assert sleeps == [5.0]
+    assert state is not None and state.request_count == 1
+
+
+def test_long_retry_after_stops_without_sleep_or_checkpoint_advance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleeps: list[float] = []
+    window = AcquisitionWindow(
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 1, tzinfo=UTC),
+    )
+    monkeypatch.setattr(acquisition, "iter_acquisition_windows", lambda *_a, **_k: iter((window,)))
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(429, headers={"Retry-After": "3600"})
+        ),
+        base_url="https://example.test",
+    )
+    key = CrossAssetSeriesKey("EURUSD", "H1")
+    with CrossAssetHistoricalTransport(_settings(), twelve_client=client) as transport:
+        with pytest.raises(HistoricalAcquisitionError, match="cooldown exceeds"):
+            acquire_cross_asset_series(transport, tmp_path, key, sleeper=sleeps.append)
+
+    state = read_cross_asset_state(series_paths(tmp_path, key), key)
+    assert sleeps == []
+    assert state is not None
+    assert state.request_count == 0
+    assert state.committed_candle_count == 0
+
+
+def test_rate_limit_retry_exhaustion_is_bounded_and_keeps_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+    sleeps: list[float] = []
+    window = AcquisitionWindow(
+        datetime(2022, 1, 3, tzinfo=UTC),
+        datetime(2022, 1, 3, 1, tzinfo=UTC),
+    )
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(429)
+
+    monkeypatch.setattr(acquisition, "iter_acquisition_windows", lambda *_a, **_k: iter((window,)))
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://example.test")
+    key = CrossAssetSeriesKey("EURUSD", "H1")
+    with CrossAssetHistoricalTransport(_settings(), twelve_client=client) as transport:
+        with pytest.raises(HistoricalAcquisitionError, match="persisted after 4 attempts"):
+            acquire_cross_asset_series(transport, tmp_path, key, sleeper=sleeps.append)
+
+    state = read_cross_asset_state(series_paths(tmp_path, key), key)
+    assert calls == 4
+    assert sleeps == [60.0, 120.0, 240.0]
+    assert state is not None
+    assert state.request_count == 0
+    assert state.committed_candle_count == 0
 
 
 def test_checkpoint_resume_starts_at_saved_window_without_crypto_or_massive(

@@ -131,8 +131,14 @@ session policy remains unverified and unavailable to this dataset.
 | Remaining 16 eligible cells | NOT_STARTED | 0 | — | — | — | — |
 
 The 4,070,925 committed bars remain external, resumable, and unsealed. GBPUSD
-M5 resumes from its first uncommitted window at `2022-07-28T07:00:00Z` after
-the latest controlled run stopped on its first HTTP 429 response. The H4
+M5 resumes from its first uncommitted window at `2022-07-28T07:00:00Z`. The
+latest controlled run retried only that exact uncommitted page after HTTP 429
+responses, using 60/120/240-second cooldowns. The provider remained
+rate-limited on all four attempts and supplied no safely usable short
+`Retry-After`, so the bounded run stopped without changing the checkpoint.
+The acquisition boundary now retries only transient transport/rate-limit
+failures; auth, entitlement, metadata, parsing and validation failures still
+stop immediately. The H4
 checkpoint remains at its first uncommitted window beginning
 `2022-01-01T00:00:00Z`; it is preserved as an excluded artifact and cannot
 enter acquisition, verification, sealing, or replay eligibility. The exact

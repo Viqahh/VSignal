@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -51,6 +53,10 @@ __all__ = [
 ]
 
 MAX_TWELVE_DATA_POINTS = 5000
+MAX_TRANSIENT_ATTEMPTS = 4
+RATE_LIMIT_RETRY_DELAYS = (60.0, 120.0, 240.0)
+TRANSPORT_RETRY_DELAYS = (5.0, 10.0, 20.0)
+MAX_RATE_LIMIT_COOLDOWN = 300.0
 _COMPLETE_CURSOR = "COMPLETE"
 
 
@@ -58,6 +64,13 @@ _COMPLETE_CURSOR = "COMPLETE"
 class _RejectedOhlcRow:
     key: date | datetime
     reason: str
+
+
+class _TransientProviderError(HistoricalAcquisitionError):
+    def __init__(self, kind: str, *, retry_after: float | None = None) -> None:
+        super().__init__(f"transient provider failure: {kind}")
+        self.kind = kind
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -171,7 +184,9 @@ class CrossAssetHistoricalTransport:
         payload = self._json(self._twelve, "/time_series", params=params, provider="Twelve Data")
         if isinstance(payload, dict) and payload.get("status") == "error":
             code = payload.get("code")
-            if code in (401, 403, 429):
+            if str(code) == "429":
+                raise _TransientProviderError("RATE_LIMIT")
+            if code in (401, 403):
                 raise HistoricalAcquisitionError(
                     f"Twelve Data access boundary ({code}); provider acquisition stopped"
                 )
@@ -280,8 +295,12 @@ class CrossAssetHistoricalTransport:
         try:
             response = client.get(path, params=params)
         except httpx.HTTPError as exc:
-            raise HistoricalAcquisitionError(f"{provider} transport failed") from exc
-        if response.status_code in (401, 402, 403, 429):
+            raise _TransientProviderError("TRANSPORT") from exc
+        if response.status_code == 429:
+            raise _TransientProviderError(
+                "RATE_LIMIT", retry_after=_retry_after_seconds(response)
+            )
+        if response.status_code in (401, 402, 403):
             raise HistoricalAcquisitionError(
                 f"{provider} access boundary (HTTP {response.status_code}); provider stopped"
             )
@@ -291,6 +310,23 @@ class CrossAssetHistoricalTransport:
             return response.json()
         except ValueError as exc:
             raise HistoricalAcquisitionError(f"{provider} returned non-JSON data") from exc
+
+
+def _retry_after_seconds(response: httpx.Response) -> float | None:
+    raw = response.headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            target = parsedate_to_datetime(raw)
+            if target.tzinfo is None:
+                return None
+            seconds = (target - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return max(0.0, seconds)
 
 
 def _provider_bound(value: date | datetime) -> str:
@@ -467,6 +503,7 @@ def acquire_cross_asset_series(
     key: CrossAssetSeriesKey,
     *,
     before_request: Callable[[CrossAssetProviderId], None] = lambda _provider: None,
+    sleeper: Callable[[float], None] = time.sleep,
 ) -> None:
     paths = series_paths(root, key)
     state = read_cross_asset_state(paths, key)
@@ -499,8 +536,13 @@ def acquire_cross_asset_series(
     prepare_cross_asset_resume(paths, state)
     cursor = _parse_cursor(state.next_window_start, key.timeframe)
     for window in iter_acquisition_windows(key, start=cursor):
-        before_request(key.provider)
-        rows = transport.fetch(key, window)
+        rows = _fetch_with_transient_retries(
+            transport,
+            key,
+            window,
+            before_request=before_request,
+            sleeper=sleeper,
+        )
         final_key: date | datetime = (
             FROZEN_WINDOW_END.date() - timedelta(days=1)
             if key.timeframe == "D1"
@@ -520,6 +562,49 @@ def acquire_cross_asset_series(
             next_window_start=next_cursor,
         )
     complete_cross_asset_series(paths, state)
+
+
+def _fetch_with_transient_retries(
+    transport: CrossAssetHistoricalTransport,
+    key: CrossAssetSeriesKey,
+    window: AcquisitionWindow,
+    *,
+    before_request: Callable[[CrossAssetProviderId], None],
+    sleeper: Callable[[float], None],
+) -> Sequence[CrossAssetCandle | DailyOhlcBar]:
+    for attempt in range(1, MAX_TRANSIENT_ATTEMPTS + 1):
+        before_request(key.provider)
+        try:
+            return transport.fetch(key, window)
+        except _TransientProviderError as exc:
+            if attempt == MAX_TRANSIENT_ATTEMPTS:
+                break
+            if exc.kind == "RATE_LIMIT":
+                delay = (
+                    exc.retry_after
+                    if exc.retry_after is not None
+                    else RATE_LIMIT_RETRY_DELAYS[attempt - 1]
+                )
+                if delay > MAX_RATE_LIMIT_COOLDOWN:
+                    raise HistoricalAcquisitionError(
+                        "provider rate-limit cooldown exceeds the active-task bound"
+                    ) from exc
+            else:
+                delay = TRANSPORT_RETRY_DELAYS[attempt - 1]
+            print(
+                "historical transient retry: "
+                f"provider={key.provider.value} instrument={key.instrument} "
+                f"timeframe={key.timeframe} kind={exc.kind} "
+                f"attempt={attempt + 1}/{MAX_TRANSIENT_ATTEMPTS} "
+                f"cooldown_seconds={delay:g}",
+                flush=True,
+            )
+            sleeper(delay)
+    raise HistoricalAcquisitionError(
+        f"{key.instrument}/{key.timeframe}: transient provider failure persisted after "
+        f"{MAX_TRANSIENT_ATTEMPTS} attempts for "
+        f"[{_canonical(window.start)}, {_canonical(window.end)}]"
+    )
 
 
 def acquire_cross_asset_component(
