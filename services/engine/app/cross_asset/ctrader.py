@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import json
 import ssl
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -103,6 +103,10 @@ _ENTITLEMENT_CODES = frozenset(
 _RATE_LIMIT_CODES = frozenset({"BLOCKED_PAYLOAD_TYPE", "REQUEST_FREQUENCY_EXCEEDED"})
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 class CtraderError(RuntimeError):
     """A vendor ``ProtoOAErrorRes``, carrying only its code."""
 
@@ -127,9 +131,14 @@ class CtraderCrossAssetProvider:
         *,
         connection: object | None = None,
         timeout: float = 30.0,
+        clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._settings = settings or cross_asset_settings
         self._timeout = timeout
+        # Injected so bar-closure is decided against a stated instant rather
+        # than the wall clock, exactly as the sibling Massive adapter does.
+        # The default is the real clock, so production behaviour is unchanged.
+        self._clock = clock
         self._owns_connection = connection is None
         self._connection = connection
         self._message_id = 0
@@ -406,7 +415,7 @@ class CtraderCrossAssetProvider:
         symbol_id = self._symbol_id(instrument)
         account_id = self._account()
         period = TIMEFRAME_TO_CTRADER[timeframe]
-        now = datetime.now(UTC)
+        now = self._clock()
         to_ms = int(now.timestamp() * 1000)
         seconds = interval_seconds(timeframe)
         body = self._call(
