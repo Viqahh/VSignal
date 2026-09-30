@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "../../app/api/cross-assets/analysis/route";
-import { buildCrossAssetAnalysisFixture } from "../fixtures/crossAssetAnalysis";
+import {
+  buildCrossAssetAnalysisFixture,
+  buildCtraderAnalysisFixture,
+} from "../fixtures/crossAssetAnalysis";
 
 function upstream(body: unknown, status = 200, capture?: string): Response {
   const headers = new Headers({ "content-type": "application/json" });
@@ -47,6 +50,20 @@ describe("POST /api/cross-assets/analysis", () => {
     );
     expect(response.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a cTrader engine response instead of turning it into 502", async () => {
+    // The regression: the analysis schema kept its own provider union, so a
+    // genuine 200 carrying provider="CTRADER" failed validation here and the
+    // BFF reported an upstream error for a healthy engine.
+    fetchMock.mockResolvedValueOnce(upstream(buildCtraderAnalysisFixture()));
+    const response = await POST(
+      request({ ...VALID_REQUEST, instrument: "US100" }),
+    );
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.provider).toBe("CTRADER");
+    expect(body.capability_provenance.provider).toBe("CTRADER");
   });
 
   it("rejects a malformed engine response instead of rendering it", async () => {

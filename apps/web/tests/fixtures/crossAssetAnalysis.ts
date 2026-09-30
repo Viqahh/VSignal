@@ -51,6 +51,30 @@ export function buildCrossAssetAnalysisFixture(
   };
 }
 
+/** A cTrader US100 analysis -- the exact shape production returned as 502. */
+export function buildCtraderAnalysisFixture(
+  overrides: Partial<CrossAssetAnalysis> = {},
+): CrossAssetAnalysis {
+  return buildCrossAssetAnalysisFixture({
+    instrument: "US100",
+    asset_class: "INDEX",
+    timeframe: "M15",
+    provider: "CTRADER",
+    capability_provenance: {
+      provider: "CTRADER",
+      instrument: "US100",
+      data_kind: "INTRADAY_CANDLES",
+      timeframe: "M15",
+      scope: "CONTROLLED_PREFLIGHT",
+      verified_in: "CTRADER_LIVE_RECOVERY",
+    },
+    entry: "24500",
+    stop_loss: "24400",
+    take_profit: "24700",
+    ...overrides,
+  });
+}
+
 export function buildSilverReferenceAnalysisFixture(
   overrides: Partial<CrossAssetAnalysis> = {},
 ): CrossAssetAnalysis {

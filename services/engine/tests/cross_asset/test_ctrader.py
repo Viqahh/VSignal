@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -167,6 +168,7 @@ def _provider(
     accounts: dict | None = None,
     settings: CrossAssetSettings | None = None,
     trendbar_handler: object | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> tuple[CtraderCrossAssetProvider, FakeConnection]:
     connection = FakeConnection(
         {
@@ -178,7 +180,15 @@ def _provider(
         }
     )
     return (
-        CtraderCrossAssetProvider(settings or _settings(), connection=connection),
+        CtraderCrossAssetProvider(
+            settings or _settings(),
+            connection=connection,
+            # Every closure decision in this module is made against NOW, not
+            # against the wall clock: the 18:00 H1 bar below is forming only
+            # relative to an 18:10 "now", so a suite that ran after 19:00 UTC
+            # used to fail on a correct production rule.
+            clock=clock or (lambda: NOW),
+        ),
         connection,
     )
 
@@ -233,15 +243,42 @@ def test_vendor_only_periods_are_not_reachable() -> None:
 
 
 def test_current_period_bar_is_excluded() -> None:
-    """The newest bar of the running period has no close yet."""
+    """The newest bar of the running period has no close yet.
+
+    At a fixed 18:10 UTC the 18:00 H1 bar closes at 19:00, so it is still
+    forming and is dropped.
+    """
     rows = _series(timeframe="H1", count=121, latest_open=NOW.replace(minute=0))
     provider, _ = _provider(rows=rows)
     candles = provider.fetch_candles(instrument="XAGUSD", timeframe="H1", limit=200)
 
-    # 18:00 opened at 18:10 "now" and closes at 19:00, so it is dropped.
     assert all(candle.open_time < NOW.replace(minute=0) for candle in candles)
     assert candles[-1].open_time == NOW.replace(minute=0) - timedelta(hours=1)
     assert len(candles) == 120
+
+
+@pytest.mark.parametrize(
+    ("now", "accepted"),
+    (
+        (NOW.replace(minute=0) + timedelta(hours=1), True),  # exactly at close
+        (NOW.replace(minute=0) + timedelta(hours=2), True),  # well past close
+        (NOW, False),  # mid-period
+    ),
+)
+def test_bar_closure_turns_on_the_close_boundary(
+    now: datetime, accepted: bool
+) -> None:
+    """The same 18:00 bar is forming before 19:00 and closed from 19:00 on.
+
+    This is the rule the old wall-clock tests were accidentally asserting
+    against; pinning both sides of the boundary states it on purpose.
+    """
+    open_time = NOW.replace(minute=0)
+    rows = _series(timeframe="H1", count=121, latest_open=open_time)
+    provider, _ = _provider(rows=rows, clock=lambda: now)
+    candles = provider.fetch_candles(instrument="XAGUSD", timeframe="H1", limit=200)
+
+    assert (candles[-1].open_time == open_time) is accepted
 
 
 # -- 5/6. malformed series fail closed -------------------------------------
@@ -315,11 +352,21 @@ def test_symbol_and_period_substitution_fail_closed() -> None:
 
 
 def test_empty_closed_series_fails_closed() -> None:
+    """A page holding only the forming bar yields nothing, not a partial bar."""
     provider, _ = _provider(
         rows=[_bar(NOW.replace(minute=0))]  # only the still-forming bar
     )
     with pytest.raises(CrossAssetDataUnavailable, match="no closed"):
         provider.fetch_candles(instrument="XAGUSD", timeframe="H1", limit=120)
+
+
+def test_production_default_clock_is_the_real_one() -> None:
+    """The seam is for tests; production keeps reading the wall clock."""
+    import app.cross_asset.ctrader as module
+
+    provider = CtraderCrossAssetProvider(_settings())
+    assert provider._clock is module._utc_now
+    assert (datetime.now(UTC) - module._utc_now()).total_seconds() < 5
 
 
 # -- 7/8. runtime rules still apply ----------------------------------------
