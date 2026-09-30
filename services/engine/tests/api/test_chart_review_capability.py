@@ -113,16 +113,13 @@ class CryptoHistory:
 def test_eligible_universe_and_timeframes_come_from_verified_ohlc_evidence() -> None:
     for symbol in ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"):
         assert eligible_chart_review_timeframes(symbol) == ALL_TIMEFRAMES
-    for instrument in (
-        "EURUSD",
-        "GBPUSD",
-        "USDJPY",
-        "AUDUSD",
-        "XAUUSD",
-        "XAGUSD",
-        "NDX",
-    ):
+    for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
         assert eligible_chart_review_timeframes(instrument) == ALL_TIMEFRAMES
+    # Silver and Nasdaq are D1-only: the live freshness audit found their
+    # Massive intraday feed carries no current-UTC-day bar, so there is no
+    # intraday chart to review against.
+    assert eligible_chart_review_timeframes("XAGUSD") == ("D1",)
+    assert eligible_chart_review_timeframes("NDX") == ("D1",)
     assert eligible_chart_review_timeframes("SPX") == ("D1",)
     assert eligible_chart_review_timeframes("DJI") == ("D1",)
     for excluded in ("WTIUSD", "BRENTUSD", "DAX40"):
@@ -157,18 +154,18 @@ def test_unsupported_cross_asset_cell_fails_before_acquisition() -> None:
 
 
 def test_cross_asset_intraday_builds_server_owned_context_from_exact_ohlc() -> None:
-    observations = _intraday()
+    observations = _intraday("XAUUSD", provider=CrossAssetProviderId.TWELVE_DATA)
     gateway = Gateway(observations)
     context = ChartReviewAnalysisService(
         UnusedCrypto(), gateway, clock=lambda: NOW
-    ).build_chart_review_context(symbol="XAGUSD", timeframe="H1")
+    ).build_chart_review_context(symbol="XAUUSD", timeframe="H1")
 
-    assert gateway.calls[0][1:] == ("XAGUSD", 120)
-    assert context.selected_symbol == "XAGUSD"
+    assert gateway.calls[0][1:] == ("XAUUSD", 120)
+    assert context.selected_symbol == "XAUUSD"
     assert context.selected_timeframe == "H1"
     assert context.candle.open_time == observations[-1].open_time
     assert context.candle.close == observations[-1].close
-    assert context.candle.provider == "MASSIVE"
+    assert context.candle.provider == "TWELVE_DATA"
     assert context.features.atr14 is not None
     assert context.signal.analysis_open_time == observations[-1].open_time
 
@@ -185,8 +182,12 @@ def test_cross_asset_daily_context_keeps_provider_session_date() -> None:
 
 
 def test_stale_cross_asset_data_fails_closed() -> None:
-    stale = _intraday(latest_open=NOW - timedelta(hours=24))
+    stale = _intraday(
+        "XAUUSD",
+        provider=CrossAssetProviderId.TWELVE_DATA,
+        latest_open=NOW - timedelta(hours=24),
+    )
     with pytest.raises(StaleCrossAssetData):
         ChartReviewAnalysisService(
             UnusedCrypto(), Gateway(stale), clock=lambda: NOW
-        ).build_chart_review_context(symbol="XAGUSD", timeframe="H1")
+        ).build_chart_review_context(symbol="XAUUSD", timeframe="H1")

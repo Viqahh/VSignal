@@ -2,14 +2,15 @@
 
 from app.scanner import CANONICAL_SCANNER_UNIVERSE, eligible_scanner_universe
 
+#: Cross-assets with accepted intraday OHLC evidence. Silver and Nasdaq are
+#: absent: the live freshness audit found their Massive intraday feed carries
+#: no current-UTC-day bar, so they are D1-only and leave the intraday scans.
 INTRADAY_CROSS = (
     "EURUSD",
     "GBPUSD",
     "USDJPY",
     "AUDUSD",
     "XAUUSD",
-    "XAGUSD",
-    "NDX",
 )
 
 
@@ -21,7 +22,8 @@ def test_all_seven_scanner_timeframes_have_an_evidence_driven_universe():
         )
     assert eligible_scanner_universe("D1") == (
         *CANONICAL_SCANNER_UNIVERSE,
-        *INTRADAY_CROSS[:-1],
+        *INTRADAY_CROSS,
+        "XAGUSD",
         "SPX",
         "NDX",
         "DJI",

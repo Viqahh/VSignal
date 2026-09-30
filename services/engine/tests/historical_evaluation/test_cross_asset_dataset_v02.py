@@ -107,8 +107,11 @@ def test_historical_exclusion_cannot_mutate_live_runtime_capability() -> None:
             ("AUDUSD", "H4"),
             ("XAUUSD", "H4"),
             ("XAUUSD", "D1"),
-            ("XAGUSD", "H1"),
-            ("NDX", "H1"),
+            # Silver/Nasdaq are D1-only live: their intraday Massive evidence
+            # was removed by the live freshness audit, not by any historical
+            # exclusion. The replay assertions below are unchanged.
+            ("XAGUSD", "D1"),
+            ("NDX", "D1"),
         )
     }
     replay = {(key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS}

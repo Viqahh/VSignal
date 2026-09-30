@@ -435,9 +435,35 @@ def _d163f_twelve_evidence(
     )
 
 
-def _d163f1_massive_evidence(
+def _massive_ohlc_evidence(
     instrument: str, timeframes: tuple[str, ...]
 ) -> tuple[CapabilityEvidence, ...]:
+    """Massive OHLC cells that are live-usable, not merely served.
+
+    D163F.1 probed all seven canonical timeframes for ``XAGUSD`` and
+    ``NDX`` and recorded a PASS for each, because each returned 120
+    genuine OHLC bars. That established *provider capability* and was
+    then read as runtime capability, which it is not: the live recovery
+    audit found that a Massive aggregate response contains **no bar from
+    the current UTC day at all**. On 2026-09-24 the newest ``XAGUSD``
+    M1 bar was ``2026-09-23T23:59:00Z``; on 2026-09-30 it was
+    ``2026-09-29T23:59:00Z``. The feed publishes a UTC day only once that
+    day is complete.
+
+    Intraday analysis on such a feed is therefore never operating on the
+    current session, and its age grows from zero to twenty-four hours
+    across each UTC day -- so an intraday cell passes
+    ``runtime._validate_freshness`` or fails it purely as a function of
+    the hour the request happens to arrive. That is what production hit:
+    ``XAGUSD`` and ``NDX`` intraday Analysis failed closed with
+    ``CROSS_ASSET_STALE_DATA``. Those cells are not evidence of live
+    capability and are not recorded here.
+
+    ``D1`` is kept because a completed previous-session daily bar is what
+    a daily bar *is*: it was live-audited at one day old, well inside the
+    unchanged ``D1_MAX_SESSION_AGE_DAYS`` budget, and it is the same
+    Massive daily route ``XAUUSD`` already runs on.
+    """
     return tuple(
         _accepted_evidence(
             provider="MASSIVE",
@@ -477,6 +503,13 @@ def _d163f1_massive_evidence(
 #: all earlier evidence and added its five PASS observations. D163D added the
 #: XAGUSD daily reference PASS only. See
 #: docs/CROSS_ASSET_ZERO_COST_DATA.md.
+#:
+#: The live market-data recovery audit then **removed** the D163F.1 Massive
+#: intraday cells for XAGUSD and NDX. Nothing was re-probed away on a whim:
+#: those cells were live-re-audited, found to carry no current-UTC-day bar,
+#: and were the direct cause of production Analysis failing closed with
+#: ``CROSS_ASSET_STALE_DATA``. See ``_massive_ohlc_evidence``. No freshness
+#: threshold was changed to accommodate them.
 VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingProxyType(
     {
         **{instrument: () for instrument in CANONICAL_INSTRUMENTS},
@@ -543,7 +576,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 verified_in="D163A1",
             ),
             *_d163f_twelve_evidence("XAUUSD", include_d1=False),
-            *_d163f1_massive_evidence("XAUUSD", ("D1",)),
+            *_massive_ohlc_evidence("XAUUSD", ("D1",)),
         ),
         "XAGUSD": (
             _accepted_evidence(
@@ -553,7 +586,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe=None,
                 verified_in="D163D",
             ),
-            *_d163f1_massive_evidence("XAGUSD", CROSS_ASSET_TIMEFRAMES),
+            *_massive_ohlc_evidence("XAGUSD", ("D1",)),
         ),
         "WTIUSD": (
             _accepted_evidence(
@@ -619,7 +652,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 verified_in="D163A",
             ),
         ),
-        "NDX": _d163f1_massive_evidence("NDX", CROSS_ASSET_TIMEFRAMES),
+        "NDX": _massive_ohlc_evidence("NDX", ("D1",)),
     }
 )
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -12,18 +13,18 @@ from app.api.cross_asset_analysis_service import (
     LiveCrossAssetMarketDataGateway,
     resolve_runtime_capability,
 )
-from app.api.scanner_service import DailyScannerService
 from app.cross_asset.capability import (
     D163F1_PROBE_PLAN,
     FORBIDDEN_INDEX_SUBSTITUTES,
     MASSIVE_CANDIDATES,
     VERIFIED_CAPABILITIES,
+    CapabilityEvidence,
     CapabilityStatus,
     DataKind,
 )
+from app.cross_asset.domain import CANONICAL_INSTRUMENTS
 from app.cross_asset.errors import (
     CrossAssetDataInvalid,
-    CrossAssetDataUnavailable,
     CrossAssetEntitlementUnavailable,
     CrossAssetProviderNotConfigured,
     CrossAssetRateLimited,
@@ -36,10 +37,17 @@ from app.cross_asset.providers import (
     CrossAssetProviderId,
 )
 from app.cross_asset.quotes import DailyOhlcBar
-from app.cross_asset.runtime import StaleCrossAssetData
+from app.cross_asset.runtime import (
+    INTRADAY_ACTIVE_MAX_AGE,
+    CapabilityUnavailable,
+    DataShape,
+    RuntimeCapability,
+    StaleCrossAssetData,
+    analyze_cross_asset,
+)
 from app.cross_asset.settings import CrossAssetSettings
 from app.multi_strategy.domain import StrategyFamily
-from app.scanner import ScannerItemStatus, ScannerUnavailableReason
+from app.scanner import eligible_scanner_universe
 from app.trading_modes.domain import TradingStyle
 
 NOW = datetime(2026, 9, 24, 12, tzinfo=UTC)
@@ -215,18 +223,31 @@ def test_d163f1_missing_credential_preflight_spends_zero_requests() -> None:
     assert report[0].status is CapabilityStatus.CREDENTIAL_MISSING
 
 
-def test_d163f1_promotes_exactly_the_15_pass_rows() -> None:
+def test_massive_keeps_only_the_daily_cells_that_survived_the_freshness_audit() -> None:
+    """D163F.1 probed 15 cells and promoted all 15; only 3 are live-usable.
+
+    The other 12 were intraday cells whose PASS meant "the provider
+    returned bars", not "the provider returned current bars" -- Massive
+    publishes a UTC day only after that day closes. They are gone, and
+    the probe plan is deliberately still the wider one: probing a cell
+    and accepting it are different acts.
+    """
     promoted = [
         evidence
         for records in VERIFIED_CAPABILITIES.values()
         for evidence in records
         if evidence.verified_in == "D163F.1"
     ]
-    assert len(promoted) == 15
     assert {
         (evidence.instrument, evidence.timeframe) for evidence in promoted
-    } == {(probe.instrument, probe.timeframe) for probe in D163F1_PROBE_PLAN}
+    } == {("XAUUSD", "D1"), ("XAGUSD", "D1"), ("NDX", "D1")}
     assert all(evidence.provider == "MASSIVE" for evidence in promoted)
+    assert all(evidence.data_kind is DataKind.D1_CANDLES for evidence in promoted)
+    # Every accepted cell is still one the probe plan actually covered.
+    planned = {(probe.instrument, probe.timeframe) for probe in D163F1_PROBE_PLAN}
+    assert {
+        (evidence.instrument, evidence.timeframe) for evidence in promoted
+    } <= planned
     assert PROVIDER_MAPPINGS["XAGUSD"].provider is CrossAssetProviderId.MASSIVE
     assert PROVIDER_MAPPINGS["NDX"].provider is CrossAssetProviderId.MASSIVE
     assert PROVIDER_MAPPINGS["XAUUSD"].provider is CrossAssetProviderId.TWELVE_DATA
@@ -253,7 +274,7 @@ def test_d163f1_runtime_dispatches_exact_massive_timeframe(monkeypatch) -> None:
     monkeypatch.setattr(service_module, "MassiveCrossAssetProvider", FakeMassive)
     gateway = LiveCrossAssetMarketDataGateway()
     gateway.fetch(
-        resolve_runtime_capability(instrument="XAGUSD", timeframe="H4"),
+        resolve_runtime_capability(instrument="XAGUSD", timeframe="D1"),
         instrument="XAGUSD",
         limit=120,
     )
@@ -262,7 +283,7 @@ def test_d163f1_runtime_dispatches_exact_massive_timeframe(monkeypatch) -> None:
         instrument="XAUUSD",
         limit=120,
     )
-    assert calls == [("XAGUSD", "H4", 120), ("XAUUSD", None, 120)]
+    assert calls == [("XAGUSD", None, 120), ("XAUUSD", None, 120)]
 
 
 def test_d163f1_one_provider_per_ohlc_cell() -> None:
@@ -291,87 +312,102 @@ def test_d163f1_one_provider_per_ohlc_cell() -> None:
 
 
 @pytest.mark.parametrize(
-    ("instrument", "ticker", "latest_open"),
+    ("instrument", "latest_open"),
     (
-        ("XAGUSD", "C:XAGUSD", datetime(2026, 9, 23, 23, tzinfo=UTC)),
-        ("NDX", "I:NDX", datetime(2026, 9, 23, 21, tzinfo=UTC)),
+        ("XAGUSD", datetime(2026, 9, 23, 23, tzinfo=UTC)),
+        ("NDX", datetime(2026, 9, 23, 21, tzinfo=UTC)),
     ),
 )
-def test_d163g2_massive_h1_payload_is_rejected_only_at_freshness(
-    monkeypatch, instrument: str, ticker: str, latest_open: datetime
+def test_massive_h1_bars_still_fail_the_unchanged_freshness_budget(
+    instrument: str, latest_open: datetime
 ) -> None:
-    """The D163F.1-safe observations parse as real closed OHLC, then fail
-    the unchanged H1 active-session freshness budget at Scanner time."""
-    body = {
-        "ticker": ticker,
-        "status": "OK",
-        "results": _rows_ending_at(latest_open),
-    }
+    """The freshness rule is what caught this, and it must keep catching it.
+
+    These are the exact D163F.1-era Massive H1 observations. They parse as
+    genuine closed OHLC and are rejected only by the H1 active-session
+    budget -- which this task did not widen. The capability is asserted
+    directly rather than resolved, so the regression survives the cell no
+    longer being promoted: this is the failure production would see were
+    it ever promoted again.
+    """
+    assert INTRADAY_ACTIVE_MAX_AGE["H1"] == timedelta(hours=12)
+    capability = RuntimeCapability(
+        data_shape=DataShape.OHLC,
+        timeframe="H1",
+        provider="MASSIVE",
+        evidence=CapabilityEvidence(
+            provider="MASSIVE",
+            instrument=instrument,
+            data_kind=DataKind.INTRADAY_CANDLES,
+            timeframe="H1",
+            verified_in="D163F.1",
+        ),
+    )
+    candles = tuple(
+        CrossAssetCandle(
+            provider=CrossAssetProviderId.MASSIVE,
+            instrument=instrument,
+            asset_class=CANONICAL_INSTRUMENTS[instrument].asset_class,
+            timeframe="H1",
+            open_time=latest_open - timedelta(hours=119 - index),
+            open=Decimal(100 + index),
+            high=Decimal(102 + index),
+            low=Decimal(99 + index),
+            close=Decimal(101 + index),
+            volume=None,
+            is_closed=True,
+        )
+        for index in range(120)
+    )
+    with pytest.raises(
+        StaleCrossAssetData, match="latest H1 market data is too old for analysis"
+    ):
+        analyze_cross_asset(
+            instrument=instrument,
+            capability=capability,
+            style=TradingStyle.DAY_TRADE,
+            requested_strategy=StrategyFamily.AUTO,
+            observations=candles,
+            generated_at=SCANNER_REFERENCE_TIME,
+        )
+
+
+@pytest.mark.parametrize("instrument", ("XAGUSD", "NDX"))
+def test_massive_intraday_now_fails_before_any_provider_request(
+    monkeypatch, instrument: str
+) -> None:
+    """Fail-closed moved earlier, and got cheaper.
+
+    Previously the cell resolved, a provider request was spent, and the
+    stale payload was rejected at freshness. With the cell unpromoted the
+    refusal happens during resolution, so a request that could never
+    produce a usable answer is no longer made at all.
+    """
     provider, counter = _provider(
-        lambda _request: httpx.Response(200, json=body),
+        lambda _request: httpx.Response(200, json={}),
         clock=lambda: SCANNER_REFERENCE_TIME,
     )
-    monkeypatch.setattr(
-        service_module, "MassiveCrossAssetProvider", lambda: provider
-    )
+    monkeypatch.setattr(service_module, "MassiveCrossAssetProvider", lambda: provider)
 
     service = CrossAssetAnalysisService(
         LiveCrossAssetMarketDataGateway(), clock=lambda: SCANNER_REFERENCE_TIME
     )
-    with pytest.raises(
-        StaleCrossAssetData,
-        match="latest H1 market data is too old for analysis",
-    ):
+    with pytest.raises(CapabilityUnavailable):
         service.analyze(
             instrument=instrument,
             timeframe="H1",
             style=TradingStyle.DAY_TRADE,
             strategy=StrategyFamily.AUTO,
         )
+    assert counter.count == 0
 
-    assert counter.count == 1
 
-
-def test_d163g2_scanner_maps_stale_massive_payloads_to_unavailable() -> None:
-    bodies = {
-        "XAGUSD": {
-            "ticker": "C:XAGUSD",
-            "status": "OK",
-            "results": _rows_ending_at(datetime(2026, 9, 23, 23, tzinfo=UTC)),
-        },
-        "NDX": {
-            "ticker": "I:NDX",
-            "status": "OK",
-            "results": _rows_ending_at(datetime(2026, 9, 23, 21, tzinfo=UTC)),
-        },
-    }
-
-    class MassiveFixtureGateway:
-        def fetch(self, capability, *, instrument: str, limit: int):
-            if capability.provider != "MASSIVE":
-                raise CrossAssetDataUnavailable("not part of this fixture")
-            provider, _ = _provider(
-                lambda _request: httpx.Response(200, json=bodies[instrument]),
-                clock=lambda: SCANNER_REFERENCE_TIME,
-            )
-            return provider.fetch_candles(
-                instrument=instrument, timeframe="H1", limit=limit
-            )
-
-    class EmptyCryptoMarketData:
-        def get_candles(self, **_kwargs):
-            return ()
-
-    result = DailyScannerService(
-        EmptyCryptoMarketData(),
-        cross_asset_gateway=MassiveFixtureGateway(),
-        clock=lambda: SCANNER_REFERENCE_TIME,
-    ).scan(timeframe="H1")
-    by_symbol = {item.symbol: item for item in result.items}
-
-    for instrument in ("XAGUSD", "NDX"):
-        assert by_symbol[instrument].status is ScannerItemStatus.UNAVAILABLE
-        assert (
-            by_symbol[instrument].unavailable_reason
-            is ScannerUnavailableReason.MARKET_DATA_UNAVAILABLE
-        )
+def test_scanner_drops_massive_intraday_cells_and_keeps_daily() -> None:
+    """The Scanner universe is evidence-derived, so it narrows with it."""
+    for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4"):
+        universe = eligible_scanner_universe(timeframe)
+        assert "XAGUSD" not in universe
+        assert "NDX" not in universe
+    daily = eligible_scanner_universe("D1")
+    assert "XAGUSD" in daily
+    assert "NDX" in daily

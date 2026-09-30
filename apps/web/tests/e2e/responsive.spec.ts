@@ -263,8 +263,11 @@ test.describe("capability-aware market controls", () => {
       ["CROSS_ASSET:USDJPY", [...SEVEN]],
       ["CROSS_ASSET:AUDUSD", [...SEVEN]],
       ["CROSS_ASSET:XAUUSD", [...SEVEN]],
-      // Silver reached 7/7 OHLC in D163F.1 while keeping its earlier
-      // daily-reference evidence, so both are genuinely offered.
+      // This spec stubs its own catalog to exercise the evidence-to-interval
+      // derivation, so these rows are fixture shapes rather than the live
+      // registry. Silver's real accepted state is now D1 OHLC plus its
+      // daily reference: the live freshness audit removed the D163F.1
+      // Massive intraday cells for XAGUSD and NDX.
       ["CROSS_ASSET:XAGUSD", [...SEVEN, "Daily reference"]],
       ["CROSS_ASSET:NDX", [...SEVEN]],
       // D1-only cash indices: no intraday claim is offered.

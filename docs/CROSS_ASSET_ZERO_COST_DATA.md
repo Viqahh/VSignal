@@ -547,3 +547,132 @@ per evidence-backed cell and never merges feeds. Spend remained **$0**. No ETF,
 future, CFD, proxy, lower-timeframe aggregation or fabricated candle was used.
 D163F.1 and D163E remain `IMPLEMENTED / REVIEW_PENDING` pending external review
 and the separate final Figma integration/UAT.
+
+> **Superseded for XAGUSD and NDX.** The matrix above records what D163F.1
+> observed, which was provider capability. Section 16 records the live
+> freshness audit that followed, which removed the twelve Massive intraday
+> cells for those two instruments. Read §16 for the current runtime mapping.
+
+## 16. Live market-data recovery — XAGUSD + NDX
+
+Production Analysis on Silver and Nasdaq 100 failed closed with
+`CROSS_ASSET_STALE_DATA` ("The latest market data is too old for analysis") at
+M1/M5/M15/M30. That fail-closed behaviour was correct. The defect was upstream
+of it: **D163F.1 recorded provider capability as if it were live capability.**
+Its 15 PASS rows meant "Massive returned 120 genuine OHLC bars", which it did.
+They did not mean "Massive returned bars from the current session", which it
+does not.
+
+### 16.1 Controlled live freshness audit
+
+One read-only pass, one request per cell, no retry loops. Every cell was
+evaluated against the **unchanged** `runtime._validate_freshness`, at
+`2026-09-30T06:23Z–06:26Z`:
+
+| Instrument | Timeframe | Latest closed observation | Age | Existing freshness rule |
+|---|---|---|---:|---|
+| XAGUSD | M1 | `2026-09-29T23:59:00Z` | 6h23m | **STALE** |
+| XAGUSD | M5 | `2026-09-29T23:55:00Z` | 6h23m | **STALE** |
+| XAGUSD | M15 | `2026-09-29T23:45:00Z` | 6h23m | **STALE** |
+| XAGUSD | M30 | `2026-09-29T23:30:00Z` | 6h23m | **STALE** |
+| XAGUSD | H1 | `2026-09-29T23:00:00Z` | 6h23m | PASS (clock-dependent) |
+| XAGUSD | H4 | `2026-09-29T20:00:00Z` | 6h24m | PASS (clock-dependent) |
+| XAGUSD | D1 | `2026-09-29` | 1 day | **PASS** |
+| NDX | M1 | `2026-09-29T20:00:00Z` | 10h23m | **STALE** |
+| NDX | M5 | `2026-09-29T20:00:00Z` | 10h19m | **STALE** |
+| NDX | M15 | `2026-09-29T20:00:00Z` | 10h10m | **STALE** |
+| NDX | M30 | `2026-09-29T20:00:00Z` | 9h55m | **STALE** |
+| NDX | H1 | `2026-09-29T20:00:00Z` | 9h25m | PASS (clock-dependent) |
+| NDX | H4 | `2026-09-29T17:00:00Z` | 9h25m | PASS (clock-dependent) |
+| NDX | D1 | `2026-09-29` | 1 day | **PASS** |
+
+Every cell returned 120 valid bars. **None returned a bar from the current UTC
+day.** The same pattern appears in the D163F.1 run itself: probed on
+2026-09-24, its newest XAGUSD M1 bar was `2026-09-23T23:59:00Z`. Two
+independent days, same rule — Massive publishes a UTC day only once that day is
+complete.
+
+The H1/H4 passes are therefore **not** evidence of live capability. On this
+feed the age of the newest bar equals hours-elapsed-since-00:00 UTC, so an
+intraday cell passes or fails purely according to the hour a request arrives:
+H1 (12h budget) passes only before 12:00 UTC, and no intraday cell is ever
+looking at the current session. The audit happened to run at 06:2x UTC.
+
+`D1` is different and is kept: a completed previous-session daily bar is what a
+daily bar *is*, it audited at one day old against the unchanged five-session
+budget, and it is the same Massive daily route `XAUUSD` already runs on.
+
+### 16.2 Candidate recovery routes
+
+| Instrument | Candidate | Requests | Outcome |
+|---|---|---:|---|
+| XAGUSD | Twelve Data `XAG/USD` M15 | 1 | HTTP 404 — not served. Not retried. |
+| XAGUSD | Twelve Data `XAU/USD` M15 (control) | 1 | PASS, latest `2026-09-30T06:00:00Z`, age 11m |
+| NDX | FMP `^NDX` D1 | 1 | `ENTITLEMENT_UNAVAILABLE` (HTTP 402) |
+
+The Gold control probe matters: it proves the Twelve Data credential, transport
+and parser were all healthy at that moment and that the feed is genuinely
+real-time. The Silver 404 is therefore a provider-side refusal of `XAG/USD`,
+not a VSignal fault — and not a rate limit to wait out.
+
+FMP still refuses `^NDX` outright, and FMP intraday charts are a paid
+capability (§15). No FMP intraday adapter was written to re-confirm a denial
+already established at the cheaper D1 endpoint. **No substitute was considered
+at any point: `QQQ` is not `NDX`, an NQ future is not `NDX`, and a silver
+future or ETF is not spot `XAGUSD`.**
+
+### 16.3 Resulting runtime mapping
+
+| Instrument | M1 | M5 | M15 | M30 | H1 | H4 | D1 | Other |
+|---|---|---|---|---|---|---|---|---|
+| XAGUSD | — | — | — | — | — | — | Massive `C:XAGUSD` | Alpha `DAILY_REFERENCE` preserved |
+| NDX | — | — | — | — | — | — | Massive `I:NDX` | — |
+
+Dashes are honestly unavailable cells that fail closed, not synthesized data.
+No H1→H4 or M1→M15 aggregation was introduced. EURUSD/GBPUSD/USDJPY/AUDUSD and
+XAUUSD intraday (Twelve Data), XAUUSD D1 (Massive), and SPX/DJI D1 (FMP) are
+untouched.
+
+**This is partial recovery, not full recovery.** Silver and Nasdaq 100 intraday
+Analysis has no genuinely fresh zero-cost provider under the current
+entitlements. Saying so is preferable to advertising a feed that is a day
+behind as live.
+
+### 16.4 Where the fix landed
+
+Only `capability.VERIFIED_CAPABILITIES` changed. Every consumer already derives
+from it, so all four surfaces narrowed together with no per-surface edit:
+
+* **Analysis / Signal AI** — `resolve_runtime_capability` no longer resolves
+  those cells, so the request is refused during resolution and **spends no
+  provider call at all**. Previously it resolved, spent a request, and then
+  failed at freshness.
+* **Scanner** — `eligible_scanner_universe` is evidence-derived, so XAGUSD and
+  NDX leave the intraday scans and stay in the D1 scan.
+* **Chart Review** — `chart_review_service` filters on the same OHLC evidence.
+* **Web** — `compatibleTimeframes` / `capabilityLabel` read the catalog, so the
+  selectors offer D1 only and the label reads "Verified daily OHLC".
+
+`massive.MassiveCrossAssetProvider._require_evidence` already gated fetches on
+evidence, so the intraday fetch path closed itself.
+
+### 16.5 Freshness thresholds and provider load
+
+No threshold moved. `INTRADAY_ACTIVE_MAX_AGE`, `INTRADAY_CLOSED_SESSION_MAX_AGE`,
+`D1_MAX_SESSION_AGE_DAYS`, `DAILY_REFERENCE_MAX_AGE_DAYS` and
+`MINIMUM_OBSERVATIONS` are unchanged and are now pinned literally by
+`test_freshness_budgets_are_frozen`, so relaxing one is an explicit reviewable
+edit rather than a quiet accommodation.
+
+Twelve Data load is unchanged: Silver was **not** adopted onto it, so live
+Twelve Data runtime capacity is still shared by EURUSD, GBPUSD, USDJPY, AUDUSD
+and XAUUSD only, one request per analysis per timeframe. Had Silver been
+adopted it would have become a sixth consumer of the same free-tier
+minute/daily budget. A10B3C historical acquisition is finished and no longer
+consumes quota. The free tiers remain an operational limit and are **not**
+claimed to be production-scale capacity.
+
+Total live requests in this task: **Massive 16, Twelve Data 2, FMP 1, Alpha
+Vantage 0, Tiingo 0.** One Massive rate limit was hit (free tier ~5 requests
+per window); the remaining cells were paced across windows rather than
+retry-looped, and no 429 was retried in place. Spend remained **$0**.

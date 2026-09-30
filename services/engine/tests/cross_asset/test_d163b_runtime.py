@@ -12,6 +12,10 @@ from app.api.cross_asset_analysis_service import (
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.cross_asset.quotes import DailyOhlcBar, ReferenceSeriesPoint
 from app.cross_asset.runtime import (
+    D1_MAX_SESSION_AGE_DAYS,
+    DAILY_REFERENCE_MAX_AGE_DAYS,
+    INTRADAY_ACTIVE_MAX_AGE,
+    INTRADAY_CLOSED_SESSION_MAX_AGE,
     MINIMUM_OBSERVATIONS,
     CapabilityUnavailable,
     DataShape,
@@ -141,14 +145,43 @@ def test_unverified_instruments_fail_closed(instrument: str, timeframe: str) -> 
         resolve_runtime_capability(instrument=instrument, timeframe=timeframe)
 
 
-def test_d163f1_capabilities_use_exact_massive_evidence() -> None:
+def test_freshness_budgets_are_frozen() -> None:
+    """The live recovery narrowed *capability*, never the safety margin.
+
+    Widening any of these would have made the stale Massive intraday
+    feed "pass" without a single extra fresh bar existing, which is the
+    one fix this repository must never take. Pinned literally so that
+    relaxing a budget is an explicit, reviewable edit here.
+    """
+    assert dict(INTRADAY_ACTIVE_MAX_AGE) == {
+        "M1": timedelta(minutes=30),
+        "M5": timedelta(hours=1),
+        "M15": timedelta(hours=4),
+        "M30": timedelta(hours=6),
+        "H1": timedelta(hours=12),
+        "H4": timedelta(hours=24),
+    }
+    assert INTRADAY_CLOSED_SESSION_MAX_AGE == timedelta(hours=72)
+    assert D1_MAX_SESSION_AGE_DAYS == 5
+    assert DAILY_REFERENCE_MAX_AGE_DAYS == 7
+    assert MINIMUM_OBSERVATIONS == 60
+
+
+def test_massive_capabilities_are_daily_only() -> None:
+    """Silver and Nasdaq resolve to Massive at D1 and to nothing intraday.
+
+    The live recovery audit found Massive publishes a UTC day only once
+    that day is complete, so no intraday cell can carry a current-session
+    bar. Resolution must fail here rather than downstream at freshness --
+    an unresolvable cell spends no provider request at all.
+    """
     for instrument in ("XAGUSD", "NDX"):
-        for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
-            capability = resolve_runtime_capability(
-                instrument=instrument, timeframe=timeframe
-            )
-            assert capability.provider == "MASSIVE"
-            assert capability.evidence.verified_in == "D163F.1"
+        daily = resolve_runtime_capability(instrument=instrument, timeframe="D1")
+        assert daily.provider == "MASSIVE"
+        assert daily.evidence.verified_in == "D163F.1"
+        for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4"):
+            with pytest.raises(CapabilityUnavailable):
+                resolve_runtime_capability(instrument=instrument, timeframe=timeframe)
     gold_daily = resolve_runtime_capability(instrument="XAUUSD", timeframe="D1")
     assert gold_daily.provider == "MASSIVE"
     assert gold_daily.evidence.verified_in == "D163F.1"
