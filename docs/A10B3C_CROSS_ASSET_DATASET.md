@@ -163,3 +163,66 @@ A10B3A and A10B3B remain `DONE / MERGED`. A10B3C is
 `IMPLEMENTED / DATASET SEALED / REVIEW PENDING`; A10 remains
 `ACTIVE / NOT COMPLETE`.
 Protected research and holdout artifacts remain untouched.
+
+## A10B4 multi-market replay core
+
+Offline deterministic replay over the sealed series. Decisions only: **no
+win rate, expectancy, Sharpe, PnL or any performance aggregate is computed,
+and none exists.** A10B5 has not started.
+
+**Public seam** — `app.historical_evaluation.replay`:
+`replay_series(root, key, *, max_decisions=None) -> ReplayResult`, plus
+`stage_a_at(root, key, *, decision_index)` for parity proofs.
+`REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.1"`.
+
+**Eligibility** — read from the sealed registry, not re-declared.
+`CrossAssetSeriesKey` already rejects anything outside the 31-cell A10B3C
+subset at construction, so XAGUSD, NDX, US100, WTIUSD, BRENTUSD, DAX40, the
+excluded H4 cells and XAUUSD D1 cannot be replayed. Live runtime capability
+is deliberately not consulted: US100 and XAGUSD have fresh live OHLC at
+every timeframe and no sealed historical series.
+
+**Stage A** — the accepted `analyze_cross_asset` is called unchanged. No
+indicator, signal, risk or threshold logic is reimplemented. `generated_at`
+is `C_k`'s close, so the sealed bar is current *as of the decision* and the
+accepted freshness rule passes on its own terms; no threshold was relaxed
+for replay.
+
+**Parity and prefix invariance** — Stage A at `C_k` receives exactly the
+bars up to and including `C_k`, so a later bar is not in scope. Proven two
+ways: replayed decisions equal a direct analyzer call over the same prefix,
+and a decision at `C_k` is identical across two sealed datasets that differ
+only in what follows `C_k`.
+
+**Stage B `NEXT_BAR_OPEN`** — the policy name is owned by A10 rather
+than imported from Phase 7, whose internals A10 must not depend on. The
+entry reference is the next genuine
+observed bar's real open, never `C_k.close`. The walk forward uses
+`is_expected_session_key`, the same predicate the dataset used to record its
+gaps, so the two cannot disagree about an absence. An asserted closure is
+skipped and counted; an *expected* absent bar is missing data and fails
+closed. Nothing is synthesized for a weekend, holiday or gap. Stage C and
+outcome policy are untouched.
+
+**Provider-free** — the only input is a sealed local series. The module
+imports no adapter, HTTP client or LLM client, asserted against its source.
+Zero live requests.
+
+**Checkpoint identity** — `ReplayCheckpoint` binds dataset version,
+component version, sealed `series_hash`, replay contract version, entry
+policy, instrument, timeframe, decision range and count; `digest()` is the
+sha256 of that canonical identity. A different dataset, contract or range
+yields a different digest, which is the minimum B5 needs to resume. No new
+database, no production-sized shard.
+
+**Tiny fixture proof** — `tests/historical_evaluation/test_replay_core.py`,
+23 tests on tmp-path fixtures: offline replay, Stage-A parity, prefix
+invariance, `NEXT_BAR_OPEN`, index weekend/holiday skipping, missing-bar
+fail-closed, ineligible-cell rejection, deterministic rerun hash, and
+provenance recorded as `SEALED_HISTORICAL_DATASET` rather than a live
+preflight. Efficacy confirmed by deliberate breakage: leaking future bars,
+substituting `C_k.close`, skipping a missing expected bar and dropping the
+series hash from the checkpoint each fail these tests.
+
+Sealed dataset bytes, manifests, hashes and replay eligibility are
+unchanged. A10 remains `ACTIVE / NOT COMPLETE`.

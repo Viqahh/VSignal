@@ -52,6 +52,7 @@ __all__ = [
     "encode_cross_asset_bar",
     "historical_replay_cells",
     "init_cross_asset_snapshot",
+    "is_expected_session_key",
     "iter_cross_asset_series",
     "prepare_cross_asset_resume",
     "read_cross_asset_state",
@@ -290,8 +291,15 @@ class CrossAssetSeriesSummary:
     series_hash: str
 
 
-def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
-    """Yield exact expected keys under the frozen session policy.
+def is_expected_session_key(
+    series: CrossAssetSeriesKey, candidate: date | datetime
+) -> bool:
+    """Whether the frozen session policy expects a bar at this exact key.
+
+    The single source for "should a bar exist here?". A replay walking
+    forward for its entry reference must ask the same question the dataset
+    asked when it recorded gaps, or the two would disagree about whether an
+    absence is a closure or missing data.
 
     OTC intraday is deliberately conservative: Saturday is the only asserted
     weekly closure. Sunday rollover and weekday provider closures are not
@@ -300,18 +308,36 @@ def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
     become gaps. Index D1 uses the frozen NYSE calendar; early-close dates
     remain expected sessions because a D1 bar still exists.
     """
+    if series.timeframe == "D1":
+        if not isinstance(candidate, date) or isinstance(candidate, datetime):
+            raise TypeError("D1 session keys must be dates")
+        if series.asset_class is not HistoricalAssetClass.INDEX:
+            return True
+        return (
+            historical_session_expectation(
+                family=SessionFamily.CASH_INDEX_EXCHANGE, timeframe="D1", key=candidate
+            )
+            is SessionExpectation.EXPECTED_BAR
+        )
+    if not isinstance(candidate, datetime):
+        raise TypeError("intraday session keys must be UTC datetimes")
+    return _is_intraday_grid_key(series, candidate) and (
+        historical_session_expectation(
+            family=SessionFamily.OTC_WEEKDAY,
+            timeframe=series.timeframe,
+            key=candidate,
+        )
+        is SessionExpectation.EXPECTED_BAR
+    )
+
+
+def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
+    """Yield every expected key in the frozen window, in order."""
     if key.timeframe == "D1":
         current = FROZEN_WINDOW_START.date()
         end = FROZEN_WINDOW_END.date()
         while current < end:
-            if key.asset_class is not HistoricalAssetClass.INDEX or (
-                historical_session_expectation(
-                    family=SessionFamily.CASH_INDEX_EXCHANGE,
-                    timeframe="D1",
-                    key=current,
-                )
-                is SessionExpectation.EXPECTED_BAR
-            ):
+            if is_expected_session_key(key, current):
                 yield current
             current += timedelta(days=1)
         return
@@ -319,11 +345,7 @@ def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
     current_dt = FROZEN_WINDOW_START
     step = timedelta(hours=1) if key.timeframe == "H4" else key.interval
     while current_dt < FROZEN_WINDOW_END:
-        if _is_intraday_grid_key(key, current_dt) and historical_session_expectation(
-            family=SessionFamily.OTC_WEEKDAY,
-            timeframe=key.timeframe,
-            key=current_dt,
-        ) is SessionExpectation.EXPECTED_BAR:
+        if is_expected_session_key(key, current_dt):
             yield current_dt
         current_dt += step
 
