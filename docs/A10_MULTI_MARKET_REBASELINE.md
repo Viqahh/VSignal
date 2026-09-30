@@ -9,8 +9,20 @@ provider request, or performance calculation was run. A10 remains
 
 **A10B3B status: IMPLEMENTED / LIVE PREFLIGHT COMPLETE / REVIEW PENDING.**
 The one controlled old-window pass and its sanitized evidence are recorded in
-`docs/A10B3B_HISTORICAL_PREFLIGHT.md`. Cross-assets remain `PARTIAL` or
-`UNSUPPORTED`; `historical-dataset-v0.2` remains proposed and not materialized.
+`docs/A10B3B_HISTORICAL_PREFLIGHT.md`.
+
+**A10B3C status: IMPLEMENTED / DATASET SEALED / REVIEW PENDING.** The final
+31-cell subset contains 7,233,852 provider-verified cross-asset candles. It
+excludes Forex/XAUUSD H4 as `H4_PROVIDER_GRID_UNVERIFIED`; live H4 capability
+remains unchanged and H1 is never aggregated into H4. Twelve Data Forex D1
+uses genuine exchange-local calendar dates, including provider-returned
+weekend labels, with missing dates recorded as gaps. Intraday OTC and NYSE
+index calendars are unchanged. All 31 series and the accepted crypto v0.1
+reference passed provider-free verification. The sealed composite hash is
+`c08bee77d211b750f915cfe833af66f97cf641f0ac7ebc6012f04f2c9817562c`,
+and exactly 31 cross-asset cells are replay-eligible. No replay or performance
+metric has run. See
+`docs/A10B3C_CROSS_ASSET_DATASET.md`.
 
 ## 1. Accepted state versus proposed extension
 
@@ -124,10 +136,10 @@ capability evidence therefore cannot be copied into a historical manifest.
 | Class | Instrument | Classification now | Exact candidate cells | Reason |
 | --- | --- | --- | --- | --- |
 | Crypto | BTCUSDT/ETHUSDT/BNBUSDT/SOLUSDT | **ELIGIBLE** | M1/M5/M15/M30/H1/H4/D1 | Accepted immutable dataset and hash exist |
-| Forex | EURUSD/GBPUSD/USDJPY/AUDUSD | **PARTIAL / NOT YET REPLAY-ELIGIBLE** | M1/M5/M15/M30/H1/H4/D1 | Genuine OHLC verified, historical window/session coverage unproven |
-| Metals | XAUUSD | **PARTIAL / NOT YET REPLAY-ELIGIBLE** | M1/M5/M15/M30/H1/H4/D1 | Genuine OHLC verified across two providers, historical range/calendar unproven |
+| Forex | EURUSD/GBPUSD/USDJPY/AUDUSD | **REPLAY-ELIGIBLE FROM SEALED v0.2** | M1/M5/M15/M30/H1/D1 | 24 provider-free verified cells; historical H4 excluded only |
+| Metals | XAUUSD | **REPLAY-ELIGIBLE FROM SEALED v0.2** | M1/M5/M15/M30/H1 | 5 provider-free verified cells; D1/H4 excluded |
 | Metals | XAGUSD | **PARTIAL / NOT YET REPLAY-ELIGIBLE** | M1/M5/M15/M30/H1/H4/D1 | Genuine OHLC verified, historical range/calendar unproven |
-| Indices | SPX/DJI | **PARTIAL / NOT YET REPLAY-ELIGIBLE** | D1 only | Genuine date-keyed D1 OHLC verified, 2022–2024 completeness/calendar unproven |
+| Indices | SPX/DJI | **REPLAY-ELIGIBLE FROM SEALED v0.2** | D1 only | 2 provider-free verified NYSE-calendar cells |
 | Indices | NDX | **PARTIAL / NOT YET REPLAY-ELIGIBLE** | M1/M5/M15/M30/H1/H4/D1 | Genuine OHLC verified, historical range/calendar unproven |
 | Energy | WTIUSD/BRENTUSD | **UNSUPPORTED** | None | Daily reference values are not OHLC |
 | Index | DAX40 | **UNSUPPORTED** | None | No accepted canonical OHLC capability |
