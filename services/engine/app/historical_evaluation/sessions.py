@@ -23,7 +23,7 @@ __all__ = [
     "historical_session_expectation",
 ]
 
-HISTORICAL_SESSION_POLICY_VERSION = "a10-cross-asset-session-policy-v0.1"
+HISTORICAL_SESSION_POLICY_VERSION = "a10-cross-asset-session-policy-v0.2"
 
 
 class SessionFamily(StrEnum):
@@ -145,8 +145,9 @@ def historical_session_expectation(
     OTC intraday asserts only Saturday as a universal weekly closure. The
     uncertain Sunday rollover and all weekday provider closures are treated
     conservatively as expected keys, so absence becomes explicit gap evidence.
-    OTC D1 uses date keys with Saturday/Sunday closed. Cash indices are D1-only
-    and use the frozen NYSE 2022–2024 holiday calendar.
+    Generic OTC D1 uses weekday dates. Provider-specific D1 calendars are
+    resolved by their dataset contract. Cash indices are D1-only and use the
+    frozen NYSE 2022–2024 holiday calendar.
     """
     canonical = validate_timeframe_v2(timeframe)
     _validate_key(canonical, key)

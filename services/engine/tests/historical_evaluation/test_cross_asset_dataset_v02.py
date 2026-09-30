@@ -204,6 +204,46 @@ def test_uncertain_otc_sunday_is_conservatively_expected_not_silently_closed() -
     assert sunday in expected
 
 
+def test_fx_d1_uses_provider_calendar_dates_without_changing_other_sessions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = datetime(2024, 2, 10, tzinfo=UTC)  # Saturday.
+    monkeypatch.setattr(dataset, "FROZEN_WINDOW_START", start)
+    monkeypatch.setattr(dataset, "FROZEN_WINDOW_END", start + timedelta(days=3))
+
+    fx = CrossAssetSeriesKey("AUDUSD", "D1")
+    spx = CrossAssetSeriesKey("SPX", "D1")
+    assert tuple(dataset._expected_keys(fx)) == (
+        date(2024, 2, 10),
+        date(2024, 2, 11),
+        date(2024, 2, 12),
+    )
+    assert tuple(dataset._expected_keys(spx)) == (date(2024, 2, 12),)
+    assert datetime(2024, 2, 10, tzinfo=UTC) not in tuple(
+        dataset._expected_keys(CrossAssetSeriesKey("AUDUSD", "H1"))
+    )
+
+
+def test_missing_fx_d1_calendar_date_is_a_gap_without_shifting_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = datetime(2024, 2, 10, tzinfo=UTC)
+    monkeypatch.setattr(dataset, "FROZEN_WINDOW_START", start)
+    monkeypatch.setattr(dataset, "FROZEN_WINDOW_END", start + timedelta(days=3))
+    key = CrossAssetSeriesKey("AUDUSD", "D1")
+    _persist(
+        tmp_path,
+        key,
+        [_bar(key, date(2024, 2, 10)), _bar(key, date(2024, 2, 12))],
+    )
+
+    summary = verify_cross_asset_series(tmp_path, key)
+    assert (summary.first_key, summary.last_key) == ("2024-02-10", "2024-02-12")
+    assert summary.expected_session_count == 3
+    assert summary.gap_count == 1
+    assert summary.gaps[0] == dataset.CrossAssetGap("2024-02-11", "2024-02-11", 1)
+
+
 def test_twelve_data_identity_and_exchange_timezone_are_explicit_per_asset() -> None:
     expected_tickers = {
         "EURUSD": "EUR/USD",
@@ -321,6 +361,22 @@ def test_known_unsealed_36_cell_snapshot_rebaselines_without_h4_checkpoint_acces
     assert len(migrated["series"]) == 31
     assert all(timeframe != "H4" for _, timeframe in migrated["series"])
     assert orphan.read_text() == '{"preserved":"unchanged"}'
+
+
+def test_unsealed_snapshot_migrates_only_the_session_policy(tmp_path: Path) -> None:
+    init_cross_asset_snapshot(tmp_path)
+    path = tmp_path / "snapshot.json"
+    snapshot = json.loads(path.read_text())
+    snapshot["session_policy"] = "a10-cross-asset-session-policy-v0.1"
+    path.write_text(json.dumps(snapshot))
+    raw = tmp_path / "series" / "AUDUSD" / "D1" / "bars.ndjson"
+    raw.parent.mkdir(parents=True)
+    raw.write_text("preserved raw bytes")
+
+    init_cross_asset_snapshot(tmp_path)
+
+    assert json.loads(path.read_text())["session_policy"] == SESSION_POLICY_VERSION
+    assert raw.read_text() == "preserved raw bytes"
 
 
 def test_operator_refuses_repository_materialization(tmp_path: Path) -> None:

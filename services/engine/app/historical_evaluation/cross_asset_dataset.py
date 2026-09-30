@@ -67,6 +67,7 @@ CROSS_ASSET_COMPONENT_VERSION = "historical-cross-asset-component-v0.1"
 SESSION_POLICY_VERSION = HISTORICAL_SESSION_POLICY_VERSION
 A10B3B_EVIDENCE_VERSION = "A10B3B"
 STORAGE_FORMAT_VERSION = 1
+_PREVIOUS_SESSION_POLICY_VERSION = "a10-cross-asset-session-policy-v0.1"
 
 _INTRADAY_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1")
 _FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD")
@@ -294,22 +295,23 @@ def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
 
     OTC intraday is deliberately conservative: Saturday is the only asserted
     weekly closure. Sunday rollover and weekday provider closures are not
-    guessed; absent keys there become gaps. D1 uses genuine dates and treats
-    both weekend days as closure. Index D1 uses the frozen NYSE calendar;
-    early-close dates remain expected sessions because a D1 bar still exists.
+    guessed; absent keys there become gaps. Twelve Data FX D1 uses genuine
+    exchange-local date labels and expects every calendar date; absent dates
+    become gaps. Index D1 uses the frozen NYSE calendar; early-close dates
+    remain expected sessions because a D1 bar still exists.
     """
     if key.timeframe == "D1":
         current = FROZEN_WINDOW_START.date()
         end = FROZEN_WINDOW_END.date()
-        family = (
-            SessionFamily.CASH_INDEX_EXCHANGE
-            if key.asset_class is HistoricalAssetClass.INDEX
-            else SessionFamily.OTC_WEEKDAY
-        )
         while current < end:
-            if historical_session_expectation(
-                family=family, timeframe="D1", key=current
-            ) is SessionExpectation.EXPECTED_BAR:
+            if key.asset_class is not HistoricalAssetClass.INDEX or (
+                historical_session_expectation(
+                    family=SessionFamily.CASH_INDEX_EXCHANGE,
+                    timeframe="D1",
+                    key=current,
+                )
+                is SessionExpectation.EXPECTED_BAR
+            ):
                 yield current
             current += timedelta(days=1)
         return
@@ -524,6 +526,13 @@ def init_cross_asset_snapshot(root: Path) -> None:
             ),
         }
         if existing == legacy:
+            _write_json_atomic(path, payload)
+            return
+        previous_policy = {
+            **payload,
+            "session_policy": _PREVIOUS_SESSION_POLICY_VERSION,
+        }
+        if existing == previous_policy:
             _write_json_atomic(path, payload)
             return
         if existing != payload:

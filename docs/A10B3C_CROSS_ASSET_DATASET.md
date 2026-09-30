@@ -1,36 +1,26 @@
-# A10B3C Cross-Asset Dataset v0.2 Attempt
+# A10B3C Cross-Asset Dataset v0.2 Seal
 
-**Status: BLOCKED / PARTIAL MATERIALIZATION.**
+**Status: IMPLEMENTED / DATASET SEALED / REVIEW PENDING.**
 
 - Starting main SHA: `ec801d7bcb6e26b85c005a1ca6b05010a36abe5f`
 - Evaluation window: `[2022-01-01T00:00:00Z, 2025-01-01T00:00:00Z)`
 - Logical external component root: `a10/historical-dataset-v0.2-cross-assets`
-- Session policy: `a10-cross-asset-session-policy-v0.1`
+- Session policy: `a10-cross-asset-session-policy-v0.2`
 - Preflight evidence: `A10B3B`
-- Controlled acquisition: Twelve Data 1,176 requests (1,168 checkpointed
-  successes, two HTTP 429 boundaries, two transport read timeouts, three
-  HTTP-200 H4 responses rejected before commit, and one pre-policy HTTP-200
-  invalid-OHLC page rejected before commit), FMP 3, Massive 0; retries 0
+- Final durable acquisition: 2,105 checkpointed pages (Twelve Data 2,099,
+  FMP 6), Massive 0. The final D1-policy correction, verification and seal
+  made zero provider requests.
 - Replay runs: 0; performance metrics: 0
 
-The first Twelve Data rate-limit response stopped the initial controlled run.
-A later controlled resume continued from the first uncommitted AUDUSD M1
-window without reacquiring its 337,532-bar committed prefix. That resume made
-299 additional requests (298 successful) and stopped safely on its first
-transport read timeout. No retry, fallback provider, paid-plan action, or
-further provider request was made after either stop. A second checkpointed
-resume made 27 requests and completed AUDUSD M15/M30/H1 before the first H4
-page exposed an implementation defect: the dataset assumed a midnight H4
-grid, while the already-recorded A10B3B sample showed H4 bars at
-`03/07/11/15/19/23 UTC`. A later request proved that a fixed UTC phase was too
-narrow. The final one-request diagnostic then identified a non-DST sequence of
-`07:00Z`, `08:00Z`, `11:00Z`; the `08:00Z` key is `19:00` in the documented
-`Australia/Sydney` exchange timezone and disproves the proposed fixed
-exchange-local H4 grid. None of these responses was committed and no retry was
-made. Without a deterministic provider-free H4 completeness contract, all
-five Twelve Data H4 cells are historically ineligible for this dataset.
-`historical-dataset-v0.2` was therefore **not sealed**, no cross-asset series
-hash was accepted, and no cross-asset cell became replay-eligible.
+Checkpointed resumes completed all 31 accepted cells without reacquiring a
+completed prefix. The earlier H4 diagnostic disproved a deterministic
+provider-free H4 completeness grid, so all five Twelve Data H4 cells remain
+historically ineligible. The final provider-free audit found that genuine
+Twelve Data Forex D1 exchange-local date labels can include weekends. The
+verifier now expects every calendar date for these four exact D1 series;
+missing dates are gaps, never invented closures or synthesized candles.
+Intraday OTC and NYSE index policies are unchanged. All 31 series then passed
+provider-free verification and `historical-dataset-v0.2` was sealed.
 
 Historical acquisition now quarantines only individually identifiable rows
 whose metadata, identity, timeframe, canonical in-window key, row shape and
@@ -45,8 +35,8 @@ M1 1,616, M5 211, M15 49, M30 20 and H1 8. Sanitized evidence ranges from
 `2024-12-05T19:00:00Z / OPEN_OUTSIDE_RANGE`; no rejected OHLC value or raw
 payload was logged or persisted.
 
-The 36-cell proposal is therefore rebaselined to 31 cells while it remains
-unsealed. This historical-only downgrade is recorded as
+The 36-cell proposal was therefore rebaselined to the sealed 31-cell subset.
+This historical-only downgrade is recorded as
 `H4_PROVIDER_GRID_UNVERIFIED`; accepted live H4 capability remains unchanged.
 
 ## Frozen subset
@@ -85,6 +75,11 @@ the independently evidenced value.
 | XAUUSD M1/M5/M15/M30/H1 | XAU/USD Commodity Aggregate, independently resolved to `Australia/Sydney`; same interval-aligned local bucket rule, returned as UTC. |
 | XAUUSD D1 | Excluded from A10B3C; no historical contract is claimed. |
 
+The provider-free FX D1 audit found strictly ascending, unique keys throughout:
+EURUSD and GBPUSD contained no weekend keys; USDJPY and AUDUSD each contained
+21 Saturday keys and no Sunday keys, from `2024-02-10` through `2024-12-28`.
+These genuine labels remain unchanged.
+
 Deterministic regressions cover valid and invalid keys for every included
 Twelve Data timeframe shape and equality between bar validation and
 expected-key generation. SPX/DJI remain genuine date-keyed NYSE-calendar
@@ -96,9 +91,10 @@ starts at the persisted request boundary, and no candle is forced at
 
 For OTC intraday data, Saturday is the sole asserted universal weekly closure.
 Sunday rollover and any weekday provider closure are conservatively treated as
-expected keys, so an absent observation becomes a recorded gap rather than an
-invented closure. OTC D1 uses date keys with Saturday/Sunday closed. No missing
-bar is interpolated, forward-filled, or synthesized.
+expected keys. For the accepted Twelve Data Forex D1 series, genuine
+exchange-local date labels use a calendar-day grid: observed weekend dates
+remain unchanged and every absent date becomes a recorded gap. No missing bar
+is interpolated, forward-filled, shifted, or synthesized.
 
 SPX/DJI D1 expected dates use the official ICE/NYSE calendars for
 [2022](https://www.nyse.com/publicdocs/ICE_NYSE_2022_Yearly_Trading_Calendar.pdf),
@@ -108,56 +104,51 @@ Weekends and exchange holidays are closures. An early-close date remains an
 expected D1 session because a daily OHLC bar still exists; intraday index
 session policy remains unverified and unavailable to this dataset.
 
-## Partial external state
+## Sealed external state
 
-| Series | Status | Committed bars | First key | Last key | Gap count | Series hash |
-| --- | --- | ---: | --- | --- | --- | --- |
-| AUDUSD M1 | COMPLETE | 1,110,988 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | Not accepted | Not accepted |
-| AUDUSD M5 | COMPLETE | 223,145 | 2022-01-02T20:00:00Z | 2024-12-31T12:55:00Z | Not accepted | Not accepted |
-| AUDUSD M15 | COMPLETE | 74,506 | 2022-01-02T20:00:00Z | 2024-12-31T12:45:00Z | Not accepted | Not accepted |
-| AUDUSD M30 | COMPLETE | 37,277 | 2022-01-02T20:00:00Z | 2024-12-31T12:30:00Z | Not accepted | Not accepted |
-| AUDUSD H1 | COMPLETE | 18,653 | 2022-01-02T20:00:00Z | 2024-12-31T12:00:00Z | Not accepted | Not accepted |
-| AUDUSD D1 | COMPLETE | 803 | 2022-01-03 | 2024-12-31 | Not accepted | Not accepted |
-| DJI D1 | COMPLETE | 753 | 2022-01-03 | 2024-12-31 | Not accepted | Not accepted |
-| EURUSD M1 | COMPLETE | 1,104,182 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | Not accepted | Not accepted |
-| EURUSD M5 | COMPLETE | 222,204 | 2022-01-02T20:00:00Z | 2024-12-31T12:55:00Z | Not accepted | Not accepted |
-| EURUSD M15 | COMPLETE | 74,191 | 2022-01-02T20:00:00Z | 2024-12-31T12:45:00Z | Not accepted | Not accepted |
-| EURUSD M30 | COMPLETE | 37,133 | 2022-01-02T20:00:00Z | 2024-12-31T12:30:00Z | Not accepted | Not accepted |
-| EURUSD H1 | COMPLETE | 18,588 | 2022-01-02T20:00:00Z | 2024-12-31T12:00:00Z | Not accepted | Not accepted |
-| EURUSD D1 | COMPLETE | 782 | 2022-01-03 | 2024-12-31 | Not accepted | Not accepted |
-| GBPUSD M1 | COMPLETE | 1,104,864 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | Not accepted | Not accepted |
-| GBPUSD M5 | IN_PROGRESS | 42,856 | 2022-01-02T20:00:00Z | 2022-07-28T07:00:00Z | Not accepted | Not accepted |
-| AUDUSD H4 | EXCLUDED attempt artifact | 0 | — | — | Not accepted | Not accepted |
-| Remaining 16 eligible cells | NOT_STARTED | 0 | — | — | — | — |
+All 31 accepted series are complete. Raw bytes remain outside Git.
 
-The 4,070,925 committed bars remain external, resumable, and unsealed. GBPUSD
-M5 resumes from its first uncommitted window at `2022-07-28T07:00:00Z`. The
-latest controlled run retried only that exact uncommitted page after HTTP 429
-responses, using 60/120/240-second cooldowns. The provider remained
-rate-limited on all four attempts and supplied no safely usable short
-`Retry-After`, so the bounded run stopped without changing the checkpoint.
-The acquisition boundary now retries only transient transport/rate-limit
-failures; auth, entitlement, metadata, parsing and validation failures still
-stop immediately. The H4
-checkpoint remains at its first uncommitted window beginning
-`2022-01-01T00:00:00Z`; it is preserved as an excluded artifact and cannot
-enter acquisition, verification, sealing, or replay eligibility. The exact
-known unsealed 36-cell snapshot was migrated to the 31-cell proposal without
-reading or mutating that H4 checkpoint. Completed observations will not be
-reacquired. Checkpoints were advanced only after validated bytes were flushed
-and fsynced. Although 14 acquisitions are complete, not all 31 cells are
-complete, so no series
-hash or gap evidence was accepted;
-provider-free whole-series verification and the two independent composite
-verification passes did not run. Partial bytes are not evidence of replay
-eligibility.
+| Series | Candles | First key | Last key | Gaps | Series hash |
+| --- | ---: | --- | --- | ---: | --- |
+| AUDUSD M1 | 1,110,988 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | 241,172 | `7920755c162508ce6a8db45fa99d1a997715a88fc3681e4bd5dcd070ad9511b2` |
+| AUDUSD M5 | 223,145 | 2022-01-02T20:00:00Z | 2024-12-31T12:55:00Z | 47,287 | `bdae8e2486f3ac4770b56c6f6fcd4f87e121111a0b1035ca658d8701334b89e1` |
+| AUDUSD M15 | 74,506 | 2022-01-02T20:00:00Z | 2024-12-31T12:45:00Z | 15,638 | `212c15e901c9f97ecd211b9f3d17ef457c4cc54d4ce39a043e1944d7629ef579` |
+| AUDUSD M30 | 37,277 | 2022-01-02T20:00:00Z | 2024-12-31T12:30:00Z | 7,795 | `6b7b928477d59ec980a0ebfdfe1a09c2797fe377faf5279a4cbb45928d9b1773` |
+| AUDUSD H1 | 18,653 | 2022-01-02T20:00:00Z | 2024-12-31T12:00:00Z | 3,883 | `42d6ba07b9a0854044c4fbf25ce0b64763ea9761b183739fb51c3b40e2633f3b` |
+| AUDUSD D1 | 803 | 2022-01-03 | 2024-12-31 | 293 | `48182a0414fc9b9c75b160bdd1e77df2422e8bbc917a19a71d3b4156e9582eea` |
+| DJI D1 | 753 | 2022-01-03 | 2024-12-31 | 0 | `8d6a5a5de8308aff0ac6697781f73d9510cbbff9a2199c0df91c7d6f0030a847` |
+| EURUSD M1 | 1,104,182 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | 247,978 | `75a322006e2bebb137eb99674f755f3b5568f5f115fe3fb1712eefa738823459` |
+| EURUSD M5 | 222,204 | 2022-01-02T20:00:00Z | 2024-12-31T12:55:00Z | 48,228 | `ff343d6df85ca5f3eaae3e6076f5af4212a2c30aec472f5fe7976a6a51867245` |
+| EURUSD M15 | 74,191 | 2022-01-02T20:00:00Z | 2024-12-31T12:45:00Z | 15,953 | `1d18c366b96ec315e4f91bb71bf1634389dcbe14701a2ce3d8e5a48f1325bbd9` |
+| EURUSD M30 | 37,133 | 2022-01-02T20:00:00Z | 2024-12-31T12:30:00Z | 7,939 | `ea54911af4a56d354d0021e9c8acc3a5e526e565df8b387256f173aa80cefd7d` |
+| EURUSD H1 | 18,588 | 2022-01-02T20:00:00Z | 2024-12-31T12:00:00Z | 3,948 | `de6416bcb10a18838116e28964336099db87d17e3d3414d2bfb2b0925a22d9ea` |
+| EURUSD D1 | 782 | 2022-01-03 | 2024-12-31 | 314 | `ecc2b527aa7e9820fbdc4f93b597b61b655ae4783cbe6b2464b085b15754f486` |
+| GBPUSD M1 | 1,104,864 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | 247,296 | `c50ece52648cdfd3ffbca5f0326ac46495733770d193b041771e6ea56c11d139` |
+| GBPUSD M5 | 222,317 | 2022-01-02T20:00:00Z | 2024-12-31T12:55:00Z | 48,115 | `e2bcbea93db9e2b14025dfad5e52ab0f0439a2e26fa0fa2e134b4080d88eceab` |
+| GBPUSD M15 | 74,262 | 2022-01-02T20:00:00Z | 2024-12-31T12:45:00Z | 15,882 | `46161e93440416493dbf39a221bffc1fd4f43ef37ef36cafd39f716b01ba5ef7` |
+| GBPUSD M30 | 37,175 | 2022-01-02T20:00:00Z | 2024-12-31T12:30:00Z | 7,897 | `0afc2233bd763601f4f6dd144f4a1c37151ff47d20850a0b8da0c50ca54449fc` |
+| GBPUSD H1 | 18,613 | 2022-01-02T20:00:00Z | 2024-12-31T12:00:00Z | 3,923 | `a283c4cbea09910124c3436edb3983aaf788694e05c52599099017d93003e137` |
+| GBPUSD D1 | 782 | 2022-01-03 | 2024-12-31 | 314 | `580e1c44e55721547b5caef9e4d11181223232a704052d49183ee36a9601eaa2` |
+| SPX D1 | 753 | 2022-01-03 | 2024-12-31 | 0 | `9db85fd6aaef25b5792861cf7ef11b388c45b717999755a983947fd2f0b91133` |
+| USDJPY M1 | 1,107,685 | 2022-01-02T20:00:00Z | 2024-12-31T12:59:00Z | 244,475 | `6cf51dcbd3be81b43143a5a6d71951f344dcaf6c7f23519bb07a47aff20610cf` |
+| USDJPY M5 | 222,431 | 2022-01-02T20:00:00Z | 2024-12-31T12:55:00Z | 48,001 | `e5ff1991e90ab8d172eeb8a17456c7309235d5842919468532c9b85afeb5ee09` |
+| USDJPY M15 | 74,269 | 2022-01-02T20:00:00Z | 2024-12-31T12:45:00Z | 15,875 | `acf6b51228f814941bd88a39db2ebac5571441c0d4ee8801cc194ad73c7673ca` |
+| USDJPY M30 | 37,173 | 2022-01-02T20:00:00Z | 2024-12-31T12:30:00Z | 7,899 | `b1542ed006908b9f735d1ad2b1d137e64dee21ed88516ce863aba80585bcef9b` |
+| USDJPY H1 | 18,606 | 2022-01-02T20:00:00Z | 2024-12-31T12:00:00Z | 3,930 | `d484aac7b08bec3698585b36ca8f17908cfda2097fe53422073c65a71d8dd6c1` |
+| USDJPY D1 | 802 | 2022-01-03 | 2024-12-31 | 294 | `6cd5b36b7bb5f2d358cd1cd161b3eeacaaaefda97f351f736e4845f20ee62c8f` |
+| XAUUSD M1 | 1,056,260 | 2022-01-02T23:00:00Z | 2024-12-31T21:58:00Z | 295,900 | `df420c26baa454a93596c7866d0f964dbeb2445206545427a3ff2875c2a0123c` |
+| XAUUSD M5 | 211,282 | 2022-01-02T23:00:00Z | 2024-12-31T21:55:00Z | 59,150 | `e2de933cb1f65a8db76d69c3ba6ee8fa416c302c4e9d522f73eb48d3a8acd98d` |
+| XAUUSD M15 | 70,476 | 2022-01-02T23:00:00Z | 2024-12-31T21:45:00Z | 19,668 | `65a3b47211cfb086350a750ba976095237b8e3929e558243a0ec2399ef474513` |
+| XAUUSD M30 | 35,253 | 2022-01-02T23:00:00Z | 2024-12-31T21:30:00Z | 9,819 | `54fa7c423ae4b57cbb5d5d7950a8c029d5c745260446a35fcfc417b52d149fef` |
+| XAUUSD H1 | 17,644 | 2022-01-02T23:00:00Z | 2024-12-31T21:00:00Z | 4,892 | `3616bf88b80df3613e503731d9a9027e864551d6e8ba605fe2707e29c22f0c3c` |
 
-The accepted `historical-dataset-v0.1` was reverified before acquisition and
-still matches
+Total cross-asset candles: **7,233,852**. The accepted crypto v0.1 hash was
+reverified as
 `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`.
-Its bytes were neither copied nor modified. The proposed composite hash is
-absent because a hash is created only after all 31 required cross-asset series
-pass provider-free verification.
+Two independent provider-free composite verification passes returned
+`c08bee77d211b750f915cfe833af66f97cf641f0ac7ebc6012f04f2c9817562c`.
+The verified manifest yields exactly 31 replay-eligible cross-asset cells and
+zero historical H4 cells. No replay or performance metric was run.
 
 ## Live-runtime non-regression
 
@@ -169,5 +160,6 @@ filter runtime routing, Analysis, Signal AI, Scanner, Chart Review, or frontend
 market/timeframe options. A focused regression freezes that separation.
 
 A10B3A and A10B3B remain `DONE / MERGED`. A10B3C is
-`BLOCKED / PARTIAL MATERIALIZATION`; A10 remains `ACTIVE / NOT COMPLETE`.
+`IMPLEMENTED / DATASET SEALED / REVIEW PENDING`; A10 remains
+`ACTIVE / NOT COMPLETE`.
 Protected research and holdout artifacts remain untouched.

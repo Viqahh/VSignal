@@ -60,7 +60,7 @@ def test_d1_uses_a_date_key_not_an_invented_datetime() -> None:
 
 
 def test_a10b3c_otc_policy_is_versioned_and_conservative_about_sunday() -> None:
-    assert HISTORICAL_SESSION_POLICY_VERSION == "a10-cross-asset-session-policy-v0.1"
+    assert HISTORICAL_SESSION_POLICY_VERSION == "a10-cross-asset-session-policy-v0.2"
     assert historical_session_expectation(
         family=SessionFamily.OTC_WEEKDAY,
         timeframe="H1",
