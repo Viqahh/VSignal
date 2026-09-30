@@ -1,4 +1,7 @@
-import type { CrossAssetCatalog } from "../../lib/contracts/crossAssets";
+import {
+  CAPABILITY_PROVIDERS,
+  type CrossAssetCatalog,
+} from "../../lib/contracts/crossAssets";
 
 const TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
 
@@ -6,7 +9,7 @@ function capability(
   instrument: string,
   dataKind: "INTRADAY_CANDLES" | "D1_CANDLES" | "DAILY_REFERENCE",
   timeframe: string | null,
-  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" | "MASSIVE" | "CTRADER",
+  provider: (typeof CAPABILITY_PROVIDERS)[number],
   verifiedIn = "D163A1",
 ) {
   return {

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { CAPABILITY_PROVIDERS } from "../../lib/contracts/crossAssets";
 import {
   expectSelectedTimeframe,
   marketTrigger,
@@ -312,7 +313,7 @@ function crossAssetEntry(
   data_status: "PROVIDER_CONFIGURED" | "PROVIDER_NOT_AVAILABLE",
   provider: string | null,
   verified_capabilities: Array<{
-    provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" | "MASSIVE";
+    provider: (typeof CAPABILITY_PROVIDERS)[number];
     instrument: string;
     data_kind: "INTRADAY_CANDLES" | "D1_CANDLES" | "DAILY_REFERENCE";
     timeframe: string | null;
@@ -338,7 +339,7 @@ function crossAssetEntry(
 }
 
 function capability(
-  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" | "MASSIVE",
+  provider: (typeof CAPABILITY_PROVIDERS)[number],
   instrument: string,
   data_kind: "INTRADAY_CANDLES" | "D1_CANDLES" | "DAILY_REFERENCE",
   timeframe: string | null,

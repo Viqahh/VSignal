@@ -12,6 +12,7 @@ import {
 import SignalAiPage from "../../app/signal-ai/page";
 import * as apiClient from "../../lib/api/client";
 import {
+  CAPABILITY_PROVIDERS,
   capabilityEvidenceSchema,
   crossAssetCatalogSchema,
   type CrossAssetCatalog,
@@ -78,7 +79,7 @@ function evidence(
   instrument: string,
   data_kind: "INTRADAY_CANDLES" | "D1_CANDLES" | "SPOT_QUOTE" | "DAILY_REFERENCE",
   timeframe: string | null,
-  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" | "MASSIVE" = "ALPHA_VANTAGE",
+  provider: (typeof CAPABILITY_PROVIDERS)[number] = "ALPHA_VANTAGE",
 ) {
   return {
     provider,
