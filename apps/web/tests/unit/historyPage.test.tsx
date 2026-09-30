@@ -57,7 +57,8 @@ describe("History list page", () => {
     render(<HistoryPage />);
 
     const symbol = screen.getByLabelText("Symbol") as HTMLSelectElement;
-    await waitFor(() => expect(symbol.options).toHaveLength(17));
+    // 17 before US100 joined the catalog as its own identity.
+    await waitFor(() => expect(symbol.options).toHaveLength(18));
     expect([...symbol.options].map((option) => option.value)).toEqual([
       "",
       "BTCUSDT",

@@ -115,11 +115,12 @@ def test_eligible_universe_and_timeframes_come_from_verified_ohlc_evidence() -> 
         assert eligible_chart_review_timeframes(symbol) == ALL_TIMEFRAMES
     for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD"):
         assert eligible_chart_review_timeframes(instrument) == ALL_TIMEFRAMES
-    # Silver and Nasdaq are D1-only: the live freshness audit found their
-    # Massive intraday feed carries no current-UTC-day bar, so there is no
-    # intraday chart to review against.
-    assert eligible_chart_review_timeframes("XAGUSD") == ("D1",)
-    assert eligible_chart_review_timeframes("NDX") == ("D1",)
+    # Silver and US100 carry fresh cTrader OHLC across all seven cells.
+    assert eligible_chart_review_timeframes("XAGUSD") == ALL_TIMEFRAMES
+    assert eligible_chart_review_timeframes("US100") == ALL_TIMEFRAMES
+    # The official NDX cash index has no live provider, so there is no
+    # chart to review -- and US100's is not offered under its name.
+    assert eligible_chart_review_timeframes("NDX") == ()
     assert eligible_chart_review_timeframes("SPX") == ("D1",)
     assert eligible_chart_review_timeframes("DJI") == ("D1",)
     for excluded in ("WTIUSD", "BRENTUSD", "DAX40"):

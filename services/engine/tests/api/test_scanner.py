@@ -126,9 +126,8 @@ def test_item_order_is_canonical_and_stable():
     body = client.get(PATH, params={"timeframe": "H1"}).json()
     assert tuple(item["symbol"] for item in body["items"]) == eligible_scanner_universe("H1")
     assert body["items"][0]["symbol"] == "BTCUSDT"
-    # Last H1 member: Silver and Nasdaq left the intraday universe when the
-    # live freshness audit removed their Massive intraday evidence.
-    assert body["items"][-1]["symbol"] == "XAUUSD"
+    # Last H1 member: US100 closes the intraday universe on cTrader evidence.
+    assert body["items"][-1]["symbol"] == "US100"
 
 
 def test_response_contract_invariants():

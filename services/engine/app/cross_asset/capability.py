@@ -36,6 +36,7 @@ __all__ = [
     "ALPHA_VANTAGE_CANDIDATES",
     "FMP_INDEX_CANDIDATES",
     "MASSIVE_CANDIDATES",
+    "CTRADER_CANDIDATES",
     "D163F1_PROBE_PLAN",
     "PROBE_PLAN",
     "VERIFIED_CAPABILITIES",
@@ -57,7 +58,7 @@ INTRADAY_TIMEFRAMES: tuple[str, ...] = tuple(
 #: Providers this boundary knows. Evidence naming anything else is a bug,
 #: not a new provider.
 KNOWN_PROVIDER_IDS: frozenset[str] = frozenset(
-    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP", "MASSIVE"}
+    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP", "MASSIVE", "CTRADER"}
 )
 
 
@@ -194,6 +195,21 @@ MASSIVE_CANDIDATES: Mapping[str, str] = MappingProxyType(
     }
 )
 
+#: cTrader candidate spellings on the authorized FP Markets demo account.
+#:
+#: These happen to look like VSignal identities, which is exactly why the
+#: mapping is written out rather than assumed: ``XAGUSD`` is the broker's
+#: own spelling that coincides with ours, and ``US100`` is the broker's
+#: spelling of its own Nasdaq-100 CFD -- it is **not** a spelling of
+#: ``NDX``. Nothing here resolves a canonical instrument to a provider
+#: symbol for a *different* instrument.
+CTRADER_CANDIDATES: Mapping[str, str] = MappingProxyType(
+    {
+        "XAGUSD": "XAGUSD",
+        "US100": "US100",
+    }
+)
+
 #: Forbidden substitutes, asserted in tests so a future edit cannot
 #: quietly introduce one.
 FORBIDDEN_INDEX_SUBSTITUTES: frozenset[str] = frozenset(
@@ -206,6 +222,7 @@ for _registry in (
     ALPHA_VANTAGE_CANDIDATES,
     FMP_INDEX_CANDIDATES,
     MASSIVE_CANDIDATES,
+    CTRADER_CANDIDATES,
 ):
     assert set(_registry).issubset(set(CANONICAL_INSTRUMENTS))
 
@@ -480,6 +497,34 @@ def _massive_ohlc_evidence(
     )
 
 
+def _ctrader_ohlc_evidence(instrument: str) -> tuple[CapabilityEvidence, ...]:
+    """All seven canonical timeframes, each individually live-verified.
+
+    This is the only registry entry in the package that covers the full
+    canonical timeframe set, so it is worth saying why it is not the same
+    mistake D163F.1 made with Massive. The cTrader probe measured
+    *freshness*, not merely that bars came back: the newest closed M1 bar
+    was 22 seconds old and the newest closed M5/M15/M30/H1 bar 3 minutes
+    old, on a feed that carries the current session. Every cell was
+    checked against the unchanged ``runtime._validate_freshness``
+    individually -- no cell was inferred from another.
+    """
+    return tuple(
+        _accepted_evidence(
+            provider="CTRADER",
+            instrument=instrument,
+            data_kind=(
+                DataKind.D1_CANDLES
+                if timeframe == "D1"
+                else DataKind.INTRADAY_CANDLES
+            ),
+            timeframe=timeframe,
+            verified_in="CTRADER_LIVE_RECOVERY",
+        )
+        for timeframe in CROSS_ASSET_TIMEFRAMES
+    )
+
+
 #: Capabilities **verified by a controlled live probe** and accepted as
 #: evidence. An instrument gains an entry only after a real provider
 #: request returned real data for it -- never from configuration,
@@ -504,8 +549,12 @@ def _massive_ohlc_evidence(
 #: XAGUSD daily reference PASS only. See
 #: docs/CROSS_ASSET_ZERO_COST_DATA.md.
 #:
-#: The live market-data recovery audit then **removed** the D163F.1 Massive
-#: intraday cells for XAGUSD and NDX. Nothing was re-probed away on a whim:
+#: The cTrader live recovery then moved XAGUSD to a genuinely real-time
+#: broker feed across all seven cells, introduced US100 as its own identity,
+#: and retired NDX's live claim. See ``_ctrader_ohlc_evidence``.
+#:
+#: The live market-data recovery audit had previously **removed** the D163F.1
+#: Massive intraday cells for XAGUSD and NDX. Nothing was re-probed away on a whim:
 #: those cells were live-re-audited, found to carry no current-UTC-day bar,
 #: and were the direct cause of production Analysis failing closed with
 #: ``CROSS_ASSET_STALE_DATA``. See ``_massive_ohlc_evidence``. No freshness
@@ -586,7 +635,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 timeframe=None,
                 verified_in="D163D",
             ),
-            *_massive_ohlc_evidence("XAGUSD", ("D1",)),
+            *_ctrader_ohlc_evidence("XAGUSD"),
         ),
         "WTIUSD": (
             _accepted_evidence(
@@ -652,7 +701,15 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
                 verified_in="D163A",
             ),
         ),
-        "NDX": _massive_ohlc_evidence("NDX", ("D1",)),
+        # NDX keeps its canonical identity and has **no** live evidence: the
+        # live Nasdaq-100 product is US100, and NDX is deliberately not an
+        # alias for it. Its Massive D1 bars were genuine, but a D1-only
+        # official index alongside a fully fresh broker product is a
+        # confusing half-capability, so the live claim is retired rather
+        # than left to compete with US100. Reinstating it means re-recording
+        # Massive D1 evidence here, explicitly.
+        "NDX": (),
+        "US100": _ctrader_ohlc_evidence("US100"),
     }
 )
 

@@ -13,6 +13,8 @@ is *present*, which is what the catalog's data status needs.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -51,6 +53,34 @@ class CrossAssetSettings(BaseSettings):
     #: controlled candidate verification; absence means zero requests.
     massive_api_key: SecretStr | None = None
 
+    #: cTrader Open API environment. **Demo only** for this integration:
+    #: the operator authorized exactly one FP Markets demo account, and the
+    #: adapter refuses any account the API reports as live. The two
+    #: environments are fully separated hosts, so this also selects the host.
+    ctrader_environment: Literal["demo"] = "demo"
+    #: cTrader Open API application credentials ("VSignal Market Data").
+    #: Both are required before any other message: the Open API rejects
+    #: every request until ``ProtoOAApplicationAuthReq`` succeeds, so an
+    #: access token alone cannot reach market data.
+    ctrader_client_id: SecretStr | None = None
+    ctrader_client_secret: SecretStr | None = None
+    #: Trader access token, scoped to the accounts the operator authorized.
+    ctrader_access_token: SecretStr | None = None
+    #: Optional refresh token. Access tokens expire; without this, a stale
+    #: token fails closed rather than silently serving nothing.
+    ctrader_refresh_token: SecretStr | None = None
+
+    @property
+    def ctrader_host(self) -> str:
+        """Public WebSocket host for the JSON protocol (port 5036).
+
+        Only the demo host can be produced: ``ctrader_environment`` is a
+        one-value ``Literal``, so a config typo cannot point this at the
+        live proxy. Widening it is a deliberate, reviewable edit.
+        """
+        assert self.ctrader_environment == "demo"
+        return "wss://demo.ctraderapi.com:5036"
+
     @staticmethod
     def _present(secret: SecretStr | None) -> bool:
         """Whitespace-only counts as missing -- a mis-set variable is not
@@ -66,6 +96,23 @@ class CrossAssetSettings(BaseSettings):
 
     def has_massive_credential(self) -> bool:
         return self._present(self.massive_api_key)
+
+    def has_ctrader_credentials(self) -> bool:
+        """All three mandatory pieces, or nothing.
+
+        Partial configuration is the dangerous state: an access token with
+        no application credentials looks configured but cannot pass
+        application auth, so the catalog would advertise a provider that
+        can never serve a bar.
+        """
+        return all(
+            self._present(secret)
+            for secret in (
+                self.ctrader_client_id,
+                self.ctrader_client_secret,
+                self.ctrader_access_token,
+            )
+        )
 
     def has_twelve_data_credential(self) -> bool:
         """Presence only. The value itself never leaves this module.

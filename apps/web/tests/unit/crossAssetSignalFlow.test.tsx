@@ -130,7 +130,7 @@ const catalog = {
     },
     {
       instrument: "NDX",
-      display_name: "Nasdaq 100",
+      display_name: "Nasdaq 100 (NDX cash index)",
       asset_class: "INDEX" as const,
       quote_currency: null,
       denominated_in: "USD",

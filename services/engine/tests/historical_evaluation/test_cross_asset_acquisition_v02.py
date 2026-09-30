@@ -35,6 +35,7 @@ from app.historical_evaluation.errors import HistoricalAcquisitionError
 
 def _settings() -> CrossAssetSettings:
     return CrossAssetSettings(
+        _env_file=None,
         TWELVE_DATA_API_KEY="configured-test-value",
         FMP_API_KEY="configured-test-value",
     )
@@ -346,6 +347,7 @@ def test_grid_failure_reports_only_sanitized_structural_context(tmp_path: Path) 
         )
 
     settings = CrossAssetSettings(
+        _env_file=None,
         TWELVE_DATA_API_KEY="API-KEY-MARKER",
         FMP_API_KEY="configured-test-value",
     )

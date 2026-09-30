@@ -56,6 +56,7 @@ SCANNER_REFERENCE_TIME = datetime(2026, 9, 24, 18, 8, tzinfo=UTC)
 
 def _settings(key: str | None) -> CrossAssetSettings:
     return CrossAssetSettings(
+        _env_file=None,
         massive_base_url="https://massive.invalid",
         massive_api_key=SecretStr(key) if key is not None else None,
     )
@@ -228,9 +229,11 @@ def test_massive_keeps_only_the_daily_cells_that_survived_the_freshness_audit() 
 
     The other 12 were intraday cells whose PASS meant "the provider
     returned bars", not "the provider returned current bars" -- Massive
-    publishes a UTC day only after that day closes. They are gone, and
-    the probe plan is deliberately still the wider one: probing a cell
-    and accepting it are different acts.
+    publishes a UTC day only after that day closes. Silver's surviving
+    daily cell then moved to cTrader with the rest of its timeframes, and
+    the Nasdaq-100 daily cell left with NDX, so XAUUSD D1 is all that
+    remains. The probe plan is deliberately still the wider one: probing
+    a cell and accepting it are different acts.
     """
     promoted = [
         evidence
@@ -240,7 +243,7 @@ def test_massive_keeps_only_the_daily_cells_that_survived_the_freshness_audit() 
     ]
     assert {
         (evidence.instrument, evidence.timeframe) for evidence in promoted
-    } == {("XAUUSD", "D1"), ("XAGUSD", "D1"), ("NDX", "D1")}
+    } == {("XAUUSD", "D1")}
     assert all(evidence.provider == "MASSIVE" for evidence in promoted)
     assert all(evidence.data_kind is DataKind.D1_CANDLES for evidence in promoted)
     # Every accepted cell is still one the probe plan actually covered.
@@ -248,8 +251,8 @@ def test_massive_keeps_only_the_daily_cells_that_survived_the_freshness_audit() 
     assert {
         (evidence.instrument, evidence.timeframe) for evidence in promoted
     } <= planned
-    assert PROVIDER_MAPPINGS["XAGUSD"].provider is CrossAssetProviderId.MASSIVE
-    assert PROVIDER_MAPPINGS["NDX"].provider is CrossAssetProviderId.MASSIVE
+    assert PROVIDER_MAPPINGS["XAGUSD"].provider is CrossAssetProviderId.CTRADER
+    assert PROVIDER_MAPPINGS["NDX"].provider is None
     assert PROVIDER_MAPPINGS["XAUUSD"].provider is CrossAssetProviderId.TWELVE_DATA
 
 
@@ -274,16 +277,11 @@ def test_d163f1_runtime_dispatches_exact_massive_timeframe(monkeypatch) -> None:
     monkeypatch.setattr(service_module, "MassiveCrossAssetProvider", FakeMassive)
     gateway = LiveCrossAssetMarketDataGateway()
     gateway.fetch(
-        resolve_runtime_capability(instrument="XAGUSD", timeframe="D1"),
-        instrument="XAGUSD",
-        limit=120,
-    )
-    gateway.fetch(
         resolve_runtime_capability(instrument="XAUUSD", timeframe="D1"),
         instrument="XAUUSD",
         limit=120,
     )
-    assert calls == [("XAGUSD", None, 120), ("XAUUSD", None, 120)]
+    assert calls == [("XAUUSD", None, 120)]
 
 
 def test_d163f1_one_provider_per_ohlc_cell() -> None:
@@ -372,17 +370,16 @@ def test_massive_h1_bars_still_fail_the_unchanged_freshness_budget(
         )
 
 
-@pytest.mark.parametrize("instrument", ("XAGUSD", "NDX"))
-def test_massive_intraday_now_fails_before_any_provider_request(
-    monkeypatch, instrument: str
-) -> None:
+def test_unpromoted_cells_fail_before_any_provider_request(monkeypatch) -> None:
     """Fail-closed moved earlier, and got cheaper.
 
-    Previously the cell resolved, a provider request was spent, and the
-    stale payload was rejected at freshness. With the cell unpromoted the
-    refusal happens during resolution, so a request that could never
-    produce a usable answer is no longer made at all.
+    Previously the Massive intraday cell resolved, a provider request was
+    spent, and the stale payload was rejected at freshness. With the cell
+    unpromoted the refusal happens during resolution, so a request that
+    could never produce a usable answer is no longer made at all. NDX is
+    the surviving example: it has no live provider in any timeframe.
     """
+    instrument = "NDX"
     provider, counter = _provider(
         lambda _request: httpx.Response(200, json={}),
         clock=lambda: SCANNER_REFERENCE_TIME,
@@ -402,12 +399,15 @@ def test_massive_intraday_now_fails_before_any_provider_request(
     assert counter.count == 0
 
 
-def test_scanner_drops_massive_intraday_cells_and_keeps_daily() -> None:
-    """The Scanner universe is evidence-derived, so it narrows with it."""
-    for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4"):
+def test_scanner_universe_follows_the_evidence() -> None:
+    """The Scanner universe is evidence-derived, so it moves with it.
+
+    Silver is back in every scan on cTrader evidence; NDX is in none,
+    because retiring its Massive daily cell left it with no live provider
+    and US100 is not scanned under NDX's name.
+    """
+    for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
         universe = eligible_scanner_universe(timeframe)
-        assert "XAGUSD" not in universe
+        assert "XAGUSD" in universe
+        assert "US100" in universe
         assert "NDX" not in universe
-    daily = eligible_scanner_universe("D1")
-    assert "XAGUSD" in daily
-    assert "NDX" in daily

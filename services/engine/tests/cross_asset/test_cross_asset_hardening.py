@@ -54,6 +54,7 @@ def candle(**overrides) -> CrossAssetCandle:
 
 def _settings(key: str | None) -> CrossAssetSettings:
     return CrossAssetSettings(
+        _env_file=None,
         twelve_data_base_url="https://provider.invalid",
         twelve_data_api_key=SecretStr(key) if key is not None else None,
         fmp_api_key=None,
@@ -346,7 +347,7 @@ def test_d157_05c_no_request_is_made_to_build_the_catalog():
     """The status is derived from configuration alone -- which is exactly
     why it may not claim connectivity."""
     catalog = build_catalog(settings=_settings("k"))
-    assert catalog.count == 12  # no provider, no network, no failure path
+    assert catalog.count == 13  # no provider, no network, no failure path
 
 
 # ===== FINDING 7 — settings + error narrowing ==============================

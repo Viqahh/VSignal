@@ -43,6 +43,7 @@ FIXED_NOW = datetime(2024, 3, 2, tzinfo=UTC)
 
 def _settings(**keys) -> CrossAssetSettings:
     return CrossAssetSettings(
+        _env_file=None,
         twelve_data_base_url="https://td.invalid",
         alpha_vantage_base_url="https://av.invalid",
         fmp_base_url="https://fmp.invalid",
@@ -115,7 +116,8 @@ def test_d159_02_candidate_is_not_an_accepted_mapping():
     for instrument in ("WTIUSD", "BRENTUSD", "DAX40"):
         assert PROVIDER_MAPPINGS[instrument].provider is None
         assert PROVIDER_MAPPINGS[instrument].provider_ticker is None
-    assert PROVIDER_MAPPINGS["NDX"].provider is CrossAssetProviderId.MASSIVE
+    assert PROVIDER_MAPPINGS["NDX"].provider is None
+    assert PROVIDER_MAPPINGS["US100"].provider is CrossAssetProviderId.CTRADER
 
 
 def test_d159_03_no_etf_or_future_substitute_anywhere():
@@ -673,10 +675,14 @@ def test_d159_38_verified_capabilities_record_only_live_evidence():
 
     assert set(VERIFIED_CAPABILITIES) == set(CANONICAL_INSTRUMENTS)
     verified = {k: v for k, v in VERIFIED_CAPABILITIES.items() if v}
+    # NDX is absent and US100 present: the live Nasdaq-100 product moved to
+    # the separately identified FP Markets cTrader instrument, and NDX was not
+    # left behind as an alias for it.
     assert set(verified) == {
         "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
-            "WTIUSD", "BRENTUSD", "SPX", "NDX", "DJI",
+            "WTIUSD", "BRENTUSD", "SPX", "US100", "DJI",
     }
+    assert verified_capabilities_for("NDX") == ()
 
     # A candidate registry entry is NOT evidence.
     for instrument in TWELVE_DATA_CANDIDATES:

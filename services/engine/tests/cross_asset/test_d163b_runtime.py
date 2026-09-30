@@ -9,6 +9,8 @@ from app.api.cross_asset_analysis_service import (
     CrossAssetAnalysisService,
     resolve_runtime_capability,
 )
+from app.cross_asset.capability import verified_capabilities_for
+from app.cross_asset.domain import CANONICAL_INSTRUMENTS
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.cross_asset.quotes import DailyOhlcBar, ReferenceSeriesPoint
 from app.cross_asset.runtime import (
@@ -167,24 +169,45 @@ def test_freshness_budgets_are_frozen() -> None:
     assert MINIMUM_OBSERVATIONS == 60
 
 
-def test_massive_capabilities_are_daily_only() -> None:
-    """Silver and Nasdaq resolve to Massive at D1 and to nothing intraday.
+def test_massive_is_now_only_the_gold_daily_route() -> None:
+    """Massive's one surviving cell, and nothing else.
 
-    The live recovery audit found Massive publishes a UTC day only once
-    that day is complete, so no intraday cell can carry a current-session
-    bar. Resolution must fail here rather than downstream at freshness --
-    an unresolvable cell spends no provider request at all.
+    Its intraday feed publishes a UTC day only once that day is complete,
+    so it never carries a current-session bar. XAUUSD D1 stayed because a
+    completed previous-session daily bar is what a daily bar is; Silver
+    moved to cTrader entirely, and the Nasdaq-100 route left with NDX.
     """
-    for instrument in ("XAGUSD", "NDX"):
-        daily = resolve_runtime_capability(instrument=instrument, timeframe="D1")
-        assert daily.provider == "MASSIVE"
-        assert daily.evidence.verified_in == "D163F.1"
-        for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4"):
-            with pytest.raises(CapabilityUnavailable):
-                resolve_runtime_capability(instrument=instrument, timeframe=timeframe)
     gold_daily = resolve_runtime_capability(instrument="XAUUSD", timeframe="D1")
     assert gold_daily.provider == "MASSIVE"
     assert gold_daily.evidence.verified_in == "D163F.1"
+
+    massive_cells = {
+        (instrument, evidence.timeframe)
+        for instrument in CANONICAL_INSTRUMENTS
+        for evidence in verified_capabilities_for(instrument)
+        if evidence.provider == "MASSIVE"
+    }
+    assert massive_cells == {("XAUUSD", "D1")}
+
+
+def test_ndx_has_no_live_capability_and_is_not_aliased_to_us100() -> None:
+    """The official cash index fails closed at every cell.
+
+    US100 is a different instrument -- FP Markets' own Nasdaq-100 CFD,
+    with its own price, spread and session calendar. Resolving NDX to it
+    would be precisely the substitution this package refuses, so NDX
+    resolves to nothing rather than quietly to US100's feed.
+    """
+    for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
+        with pytest.raises(CapabilityUnavailable):
+            resolve_runtime_capability(instrument="NDX", timeframe=timeframe)
+        assert (
+            resolve_runtime_capability(
+                instrument="US100", timeframe=timeframe
+            ).provider
+            == "CTRADER"
+        )
+    assert verified_capabilities_for("NDX") == ()
 
 
 def test_d163f_exact_multi_timeframe_capabilities_come_from_pass_evidence() -> None:

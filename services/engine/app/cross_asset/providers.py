@@ -60,6 +60,7 @@ class CrossAssetProviderId(StrEnum):
     ALPHA_VANTAGE = "ALPHA_VANTAGE"
     FMP = "FMP"
     MASSIVE = "MASSIVE"
+    CTRADER = "CTRADER"
 
 
 class CrossAssetDataStatus(StrEnum):
@@ -128,6 +129,21 @@ _UNVERIFIED_INDEX = ProviderMapping(
     ),
 )
 
+_UNVERIFIED_NDX = ProviderMapping(
+    provider=None,
+    provider_ticker=None,
+    note=(
+        "The official Nasdaq 100 cash index has no accepted live provider. "
+        "Massive served genuine NDX daily bars, but the live recovery audit "
+        "found no fresh intraday route for it, and the live Nasdaq-100 "
+        "product is now the separately identified FP Markets cTrader "
+        "instrument US100. US100 is NOT an alias for NDX: it is a different "
+        "instrument with its own price, spread and session calendar, so this "
+        "mapping stays unresolved rather than pointing at it. A tracking ETF "
+        "and an index future remain unacceptable substitutes."
+    ),
+)
+
 #: Frozen canonical instrument -> vendor mapping.
 #:
 #: Twelve Data's spot FX and spot-metal tickers are the standard
@@ -153,15 +169,16 @@ PROVIDER_MAPPINGS: Mapping[str, ProviderMapping] = MappingProxyType(
             provider=CrossAssetProviderId.TWELVE_DATA, provider_ticker="XAU/USD"
         ),
         "XAGUSD": ProviderMapping(
-            provider=CrossAssetProviderId.MASSIVE, provider_ticker="C:XAGUSD"
+            provider=CrossAssetProviderId.CTRADER, provider_ticker="XAGUSD"
         ),
         "WTIUSD": _UNVERIFIED_ENERGY,
         "BRENTUSD": _UNVERIFIED_ENERGY,
         "SPX": ProviderMapping(
             provider=CrossAssetProviderId.FMP, provider_ticker="^GSPC"
         ),
-        "NDX": ProviderMapping(
-            provider=CrossAssetProviderId.MASSIVE, provider_ticker="I:NDX"
+        "NDX": _UNVERIFIED_NDX,
+        "US100": ProviderMapping(
+            provider=CrossAssetProviderId.CTRADER, provider_ticker="US100"
         ),
         "DJI": ProviderMapping(
             provider=CrossAssetProviderId.FMP, provider_ticker="^DJI"

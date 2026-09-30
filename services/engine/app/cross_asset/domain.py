@@ -158,7 +158,20 @@ CANONICAL_INSTRUMENTS: Mapping[str, InstrumentSpec] = MappingProxyType(
             # be exactly the substitution this package refuses to make.
             _spec("SPX", "S&P 500", AssetClass.INDEX,
                   quote_currency=None, denominated_in="USD", **_SPOT_FX),
-            _spec("NDX", "Nasdaq 100", AssetClass.INDEX,
+            # Two distinct Nasdaq-100 products, deliberately both listed and
+            # deliberately not aliased to each other.
+            #
+            # `NDX` is the official cash index. `US100` is FP Markets' own
+            # cash-index CFD served over cTrader. They track the same
+            # underlying basket but they are not the same instrument: the
+            # broker product has its own spread, its own session calendar and
+            # its own price, so presenting one as the other would be the
+            # substitution this package exists to refuse. `US100` is the live
+            # product because it is the one with verified fresh OHLC; `NDX`
+            # keeps its identity and simply has no accepted live provider.
+            _spec("NDX", "Nasdaq 100 (NDX cash index)", AssetClass.INDEX,
+                  quote_currency=None, denominated_in="USD", **_SPOT_FX),
+            _spec("US100", "Nasdaq 100 (US100)", AssetClass.INDEX,
                   quote_currency=None, denominated_in="USD", **_SPOT_FX),
             _spec("DJI", "Dow Jones Industrial Average", AssetClass.INDEX,
                   quote_currency=None, denominated_in="USD", **_SPOT_FX),

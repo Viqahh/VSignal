@@ -16,7 +16,10 @@ import {
   crossAssetCatalogSchema,
   type CrossAssetCatalog,
 } from "../../lib/contracts/crossAssets";
-import { CROSS_ASSET_CALIBRATION_NOTICE } from "../../lib/product/crossAssetCopy";
+import {
+  CROSS_ASSET_CALIBRATION_NOTICE,
+  crossAssetProviderLabel,
+} from "../../lib/product/crossAssetCopy";
 import { SUPPORTED_SYMBOLS } from "../../lib/product/constants";
 import { compatibleTimeframes, crossAssetOption } from "../../lib/product/markets";
 
@@ -130,7 +133,22 @@ const CATALOG: CrossAssetCatalog = {
     entry("BRENTUSD", "Brent Crude Oil", "ENERGY", "PROVIDER_NOT_AVAILABLE", null,
       [evidence("BRENTUSD", "DAILY_REFERENCE", null)]),
     entry("SPX", "S&P 500", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
-    entry("NDX", "Nasdaq 100", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    entry("NDX", "Nasdaq 100 (NDX cash index)", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
+    entry(
+      "US100",
+      "Nasdaq 100 (US100)",
+      "INDEX",
+      "PROVIDER_CONFIGURED",
+      "CTRADER",
+      TIMEFRAMES.map((timeframe) =>
+        evidence(
+          "US100",
+          timeframe === "D1" ? "D1_CANDLES" : "INTRADAY_CANDLES",
+          timeframe,
+          "CTRADER",
+        ),
+      ),
+    ),
     entry("DJI", "Dow Jones Industrial Average", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
     entry("DAX40", "DAX 40", "INDEX", "PROVIDER_NOT_AVAILABLE", null),
   ],
@@ -155,20 +173,74 @@ async function renderLoaded() {
 }
 
 describe("D156 supervisor market universe", () => {
-  it("exposes every exact Massive PASS timeframe and no extra option", () => {
+  it("exposes every exact PASS timeframe and no extra option", () => {
     const capabilities = TIMEFRAMES.map((timeframe) =>
       evidence(
-        "NDX",
+        "US100",
         timeframe === "D1" ? "D1_CANDLES" : "INTRADAY_CANDLES",
         timeframe,
-        "MASSIVE",
+        "CTRADER",
       ),
     );
     const option = crossAssetOption(
-      entry("NDX", "Nasdaq 100", "INDEX", "PROVIDER_CONFIGURED", "MASSIVE", capabilities),
+      entry(
+        "US100",
+        "Nasdaq 100 (US100)",
+        "INDEX",
+        "PROVIDER_CONFIGURED",
+        "CTRADER",
+        capabilities,
+      ),
     );
 
     expect(compatibleTimeframes(option)).toEqual(TIMEFRAMES);
+  });
+
+  it("keeps US100 and NDX as separate market identities", async () => {
+    await renderLoaded();
+    const labels = await marketOptionLabels();
+
+    // Both are listed, and neither borrows the other's evidence.
+    expect(labels).toContain("Nasdaq 100 (US100)");
+    expect(labels).toContain("Nasdaq 100 (NDX cash index)");
+
+    const us100 = crossAssetOption(
+      entry(
+        "US100",
+        "Nasdaq 100 (US100)",
+        "INDEX",
+        "PROVIDER_CONFIGURED",
+        "CTRADER",
+        TIMEFRAMES.map((timeframe) =>
+          evidence(
+            "US100",
+            timeframe === "D1" ? "D1_CANDLES" : "INTRADAY_CANDLES",
+            timeframe,
+            "CTRADER",
+          ),
+        ),
+      ),
+    );
+    const ndx = crossAssetOption(
+      entry("NDX", "Nasdaq 100 (NDX cash index)", "INDEX", "PROVIDER_NOT_AVAILABLE", null, []),
+    );
+
+    expect(us100.analyzable).toBe(true);
+    expect(compatibleTimeframes(us100)).toEqual(TIMEFRAMES);
+    // The official index offers nothing, rather than quietly offering
+    // the broker product's feed under its name.
+    expect(ndx.analyzable).toBe(false);
+    expect(ndx.provider).toBeNull();
+    expect(compatibleTimeframes(ndx)).toEqual([]);
+  });
+
+  it("names the broker behind a provider id", () => {
+    // "CTRADER" alone would leave the supervisor guessing whose price
+    // they are reading, which is the whole point of the US100 identity.
+    expect(crossAssetProviderLabel("CTRADER")).toBe("FP Markets cTrader");
+    expect(crossAssetProviderLabel("TWELVE_DATA")).toBe("Twelve Data");
+    expect(crossAssetProviderLabel(null)).toBe("Not assigned");
+    expect(crossAssetProviderLabel("SOMETHING_NEW")).toBe("SOMETHING_NEW");
   });
 
   it("shows all five market groups", async () => {
@@ -190,11 +262,14 @@ describe("D156 supervisor market universe", () => {
       "EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD",
       "Gold (XAU/USD)", "Silver (XAG/USD)",
       "WTI Crude Oil", "Brent Crude Oil",
-      "S&P 500", "Nasdaq 100", "Dow Jones Industrial Average", "DAX 40",
+      "S&P 500", "Dow Jones Industrial Average", "DAX 40",
+      // Two Nasdaq-100 identities, listed separately and named apart: the
+      // official cash index and FP Markets' own CFD.
+      "Nasdaq 100 (NDX cash index)", "Nasdaq 100 (US100)",
     ]) {
       expect(labels).toContain(expected);
     }
-    expect(labels).toHaveLength(16);
+    expect(labels).toHaveLength(17);
   });
 
   it("never labels a cross-asset market 'coming soon'", async () => {
