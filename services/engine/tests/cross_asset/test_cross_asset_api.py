@@ -15,7 +15,7 @@ REQUIRED_SUPERVISOR_MARKETS = {
     "FOREX": {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD"},
     "METAL": {"XAUUSD", "XAGUSD"},
     "ENERGY": {"WTIUSD", "BRENTUSD"},
-    "INDEX": {"SPX", "NDX", "DJI", "DAX40"},
+    "INDEX": {"SPX", "NDX", "US100", "DJI", "DAX40"},
 }
 
 
@@ -32,7 +32,7 @@ def test_d156_11_catalog_contains_all_requested_supervisor_markets(client: TestC
     assert response.status_code == 200
     body = response.json()
 
-    assert body["count"] == 12
+    assert body["count"] == 13
     assert body["supported_timeframes"] == ["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
 
     by_class: dict[str, set[str]] = {}

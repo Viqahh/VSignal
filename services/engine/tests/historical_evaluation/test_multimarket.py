@@ -99,6 +99,8 @@ def test_reference_only_energy_and_unavailable_dax_stay_unsupported() -> None:
 
 def test_frozen_universe_contains_no_proxy_identity() -> None:
     assert set(HISTORICAL_UNIVERSE) == {
+        # Live-only product; explicitly historically unsupported.
+        "US100",
         "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT",
         "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
         "XAUUSD", "XAGUSD", "WTIUSD", "BRENTUSD",

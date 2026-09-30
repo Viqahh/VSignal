@@ -79,6 +79,8 @@ def _credential_present(
         return settings.has_fmp_credential()
     if provider_name == "MASSIVE":
         return settings.has_massive_credential()
+    if provider_name == "CTRADER":
+        return settings.has_ctrader_credentials()
     return False
 
 

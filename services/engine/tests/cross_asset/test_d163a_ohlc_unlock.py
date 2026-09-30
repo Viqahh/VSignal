@@ -28,8 +28,12 @@ def test_d163a_01_only_live_verified_indices_are_promoted():
     assert PROVIDER_MAPPINGS["DJI"].provider is CrossAssetProviderId.FMP
     assert PROVIDER_MAPPINGS["DJI"].provider_ticker == "^DJI"
 
-    assert PROVIDER_MAPPINGS["NDX"].provider is CrossAssetProviderId.MASSIVE
-    assert PROVIDER_MAPPINGS["NDX"].provider_ticker == "I:NDX"
+    # NDX has no live provider: the live Nasdaq-100 product is the separately
+    # identified FP Markets cTrader instrument US100, never an NDX alias.
+    assert PROVIDER_MAPPINGS["NDX"].provider is None
+    assert PROVIDER_MAPPINGS["NDX"].provider_ticker is None
+    assert PROVIDER_MAPPINGS["US100"].provider is CrossAssetProviderId.CTRADER
+    assert PROVIDER_MAPPINGS["US100"].provider_ticker == "US100"
     assert PROVIDER_MAPPINGS["DAX40"].provider is None
     assert PROVIDER_MAPPINGS["DAX40"].provider_ticker is None
 
@@ -51,6 +55,7 @@ def test_d163a_02_new_passes_are_exact_evidence():
 
 def test_d163a_03_catalog_recognizes_fmp_credential_presence():
     settings = CrossAssetSettings(
+        _env_file=None,
         fmp_api_key=SecretStr("configured"), massive_api_key=None
     )
     by_instrument = {
@@ -63,7 +68,9 @@ def test_d163a_03_catalog_recognizes_fmp_credential_presence():
             by_instrument[instrument].data_status
             is CrossAssetDataStatus.PROVIDER_CONFIGURED
         )
-    assert by_instrument["NDX"].provider == "MASSIVE"
+    # NDX retains no live provider; US100 is its own product on cTrader.
+    assert by_instrument["NDX"].provider is None
+    assert by_instrument["US100"].provider == "CTRADER"
     assert by_instrument["NDX"].data_status is CrossAssetDataStatus.PROVIDER_NOT_AVAILABLE
     assert by_instrument["DAX40"].provider is None
     assert by_instrument["DAX40"].data_status is CrossAssetDataStatus.PROVIDER_NOT_AVAILABLE

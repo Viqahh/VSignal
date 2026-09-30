@@ -547,3 +547,309 @@ per evidence-backed cell and never merges feeds. Spend remained **$0**. No ETF,
 future, CFD, proxy, lower-timeframe aggregation or fabricated candle was used.
 D163F.1 and D163E remain `IMPLEMENTED / REVIEW_PENDING` pending external review
 and the separate final Figma integration/UAT.
+
+> **Superseded for XAGUSD and NDX.** The matrix above records what D163F.1
+> observed, which was provider capability. Section 16 records the live
+> freshness audit that followed, which removed the twelve Massive intraday
+> cells for those two instruments. Read §16 for the current runtime mapping.
+
+## 16. Live market-data recovery — XAGUSD + NDX
+
+Production Analysis on Silver and Nasdaq 100 failed closed with
+`CROSS_ASSET_STALE_DATA` ("The latest market data is too old for analysis") at
+M1/M5/M15/M30. That fail-closed behaviour was correct. The defect was upstream
+of it: **D163F.1 recorded provider capability as if it were live capability.**
+Its 15 PASS rows meant "Massive returned 120 genuine OHLC bars", which it did.
+They did not mean "Massive returned bars from the current session", which it
+does not.
+
+### 16.1 Controlled live freshness audit
+
+One read-only pass, one request per cell, no retry loops. Every cell was
+evaluated against the **unchanged** `runtime._validate_freshness`, at
+`2026-09-30T06:23Z–06:26Z`:
+
+| Instrument | Timeframe | Latest closed observation | Age | Existing freshness rule |
+|---|---|---|---:|---|
+| XAGUSD | M1 | `2026-09-29T23:59:00Z` | 6h23m | **STALE** |
+| XAGUSD | M5 | `2026-09-29T23:55:00Z` | 6h23m | **STALE** |
+| XAGUSD | M15 | `2026-09-29T23:45:00Z` | 6h23m | **STALE** |
+| XAGUSD | M30 | `2026-09-29T23:30:00Z` | 6h23m | **STALE** |
+| XAGUSD | H1 | `2026-09-29T23:00:00Z` | 6h23m | PASS (clock-dependent) |
+| XAGUSD | H4 | `2026-09-29T20:00:00Z` | 6h24m | PASS (clock-dependent) |
+| XAGUSD | D1 | `2026-09-29` | 1 day | **PASS** |
+| NDX | M1 | `2026-09-29T20:00:00Z` | 10h23m | **STALE** |
+| NDX | M5 | `2026-09-29T20:00:00Z` | 10h19m | **STALE** |
+| NDX | M15 | `2026-09-29T20:00:00Z` | 10h10m | **STALE** |
+| NDX | M30 | `2026-09-29T20:00:00Z` | 9h55m | **STALE** |
+| NDX | H1 | `2026-09-29T20:00:00Z` | 9h25m | PASS (clock-dependent) |
+| NDX | H4 | `2026-09-29T17:00:00Z` | 9h25m | PASS (clock-dependent) |
+| NDX | D1 | `2026-09-29` | 1 day | **PASS** |
+
+Every cell returned 120 valid bars. **None returned a bar from the current UTC
+day.** The same pattern appears in the D163F.1 run itself: probed on
+2026-09-24, its newest XAGUSD M1 bar was `2026-09-23T23:59:00Z`. Two
+independent days, same rule — Massive publishes a UTC day only once that day is
+complete.
+
+The H1/H4 passes are therefore **not** evidence of live capability. On this
+feed the age of the newest bar equals hours-elapsed-since-00:00 UTC, so an
+intraday cell passes or fails purely according to the hour a request arrives:
+H1 (12h budget) passes only before 12:00 UTC, and no intraday cell is ever
+looking at the current session. The audit happened to run at 06:2x UTC.
+
+`D1` is different and is kept: a completed previous-session daily bar is what a
+daily bar *is*, it audited at one day old against the unchanged five-session
+budget, and it is the same Massive daily route `XAUUSD` already runs on.
+
+### 16.2 Candidate recovery routes
+
+| Instrument | Candidate | Requests | Outcome |
+|---|---|---:|---|
+| XAGUSD | Twelve Data `XAG/USD` M15 | 1 | HTTP 404 — not served. Not retried. |
+| XAGUSD | Twelve Data `XAU/USD` M15 (control) | 1 | PASS, latest `2026-09-30T06:00:00Z`, age 11m |
+| NDX | FMP `^NDX` D1 | 1 | `ENTITLEMENT_UNAVAILABLE` (HTTP 402) |
+
+The Gold control probe matters: it proves the Twelve Data credential, transport
+and parser were all healthy at that moment and that the feed is genuinely
+real-time. The Silver 404 is therefore a provider-side refusal of `XAG/USD`,
+not a VSignal fault — and not a rate limit to wait out.
+
+FMP still refuses `^NDX` outright, and FMP intraday charts are a paid
+capability (§15). No FMP intraday adapter was written to re-confirm a denial
+already established at the cheaper D1 endpoint. **No substitute was considered
+at any point: `QQQ` is not `NDX`, an NQ future is not `NDX`, and a silver
+future or ETF is not spot `XAGUSD`.**
+
+### 16.3 Resulting runtime mapping
+
+| Instrument | M1 | M5 | M15 | M30 | H1 | H4 | D1 | Other |
+|---|---|---|---|---|---|---|---|---|
+| XAGUSD | — | — | — | — | — | — | Massive `C:XAGUSD` | Alpha `DAILY_REFERENCE` preserved |
+| NDX | — | — | — | — | — | — | Massive `I:NDX` | — |
+
+Dashes are honestly unavailable cells that fail closed, not synthesized data.
+No H1→H4 or M1→M15 aggregation was introduced. EURUSD/GBPUSD/USDJPY/AUDUSD and
+XAUUSD intraday (Twelve Data), XAUUSD D1 (Massive), and SPX/DJI D1 (FMP) are
+untouched.
+
+**This is partial recovery, not full recovery.** Silver and Nasdaq 100 intraday
+Analysis has no genuinely fresh zero-cost provider under the current
+entitlements. Saying so is preferable to advertising a feed that is a day
+behind as live.
+
+### 16.4 Where the fix landed
+
+Only `capability.VERIFIED_CAPABILITIES` changed. Every consumer already derives
+from it, so all four surfaces narrowed together with no per-surface edit:
+
+* **Analysis / Signal AI** — `resolve_runtime_capability` no longer resolves
+  those cells, so the request is refused during resolution and **spends no
+  provider call at all**. Previously it resolved, spent a request, and then
+  failed at freshness.
+* **Scanner** — `eligible_scanner_universe` is evidence-derived, so XAGUSD and
+  NDX leave the intraday scans and stay in the D1 scan.
+* **Chart Review** — `chart_review_service` filters on the same OHLC evidence.
+* **Web** — `compatibleTimeframes` / `capabilityLabel` read the catalog, so the
+  selectors offer D1 only and the label reads "Verified daily OHLC".
+
+`massive.MassiveCrossAssetProvider._require_evidence` already gated fetches on
+evidence, so the intraday fetch path closed itself.
+
+### 16.5 Freshness thresholds and provider load
+
+No threshold moved. `INTRADAY_ACTIVE_MAX_AGE`, `INTRADAY_CLOSED_SESSION_MAX_AGE`,
+`D1_MAX_SESSION_AGE_DAYS`, `DAILY_REFERENCE_MAX_AGE_DAYS` and
+`MINIMUM_OBSERVATIONS` are unchanged and are now pinned literally by
+`test_freshness_budgets_are_frozen`, so relaxing one is an explicit reviewable
+edit rather than a quiet accommodation.
+
+Twelve Data load is unchanged: Silver was **not** adopted onto it, so live
+Twelve Data runtime capacity is still shared by EURUSD, GBPUSD, USDJPY, AUDUSD
+and XAUUSD only, one request per analysis per timeframe. Had Silver been
+adopted it would have become a sixth consumer of the same free-tier
+minute/daily budget. A10B3C historical acquisition is finished and no longer
+consumes quota. The free tiers remain an operational limit and are **not**
+claimed to be production-scale capacity.
+
+Total live requests in this task: **Massive 16, Twelve Data 2, FMP 1, Alpha
+Vantage 0, Tiingo 0.** One Massive rate limit was hit (free tier ~5 requests
+per window); the remaining cells were paced across windows rather than
+retry-looped, and no 429 was retried in place. Spend remained **$0**.
+
+## 17. cTrader live recovery — XAGUSD + US100
+
+Section 16 ended with Silver and Nasdaq 100 narrowed to D1 and no fresh
+intraday route under the zero-cost providers. FP Markets' cTrader demo
+account supplies one.
+
+This section is **not** zero-cost in the same sense as §§1–16: it uses a
+broker demo account the operator holds, not a free public API tier. Spend
+is still `$0`, but the dependency is a brokerage relationship rather than
+a free plan, which is a different kind of operational risk and is recorded
+as such.
+
+### 17.1 Authentication and demo safety
+
+The Open API refuses every message until the *application* authenticates,
+so an access token alone reaches nothing. The order is fixed:
+`ProtoOAApplicationAuthReq` (client id + secret) →
+`ProtoOAGetAccountListByAccessTokenReq` → `ProtoOAAccountAuthReq`. Only
+then can a trendbar be requested.
+
+Account discovery returned **1 account: 1 demo, 0 live**, broker
+`fpmarketsstl`, `isLive=false`. Selection rules, all enforced in code:
+
+* an account is eligible only when `isLive` is explicitly `false` -- a
+  missing field is treated as live, because an unknown environment must
+  never be assumed to be the safe one;
+* more than one authorized demo account raises rather than picking one;
+* the host can only be the demo proxy, because `ctrader_environment` is a
+  one-value `Literal` and `ctrader_host` asserts on it.
+
+The JSON protocol (`wss://demo.ctraderapi.com:5036`) was chosen over the
+protobuf protocol (5035) deliberately: it needs no generated stubs and no
+protobuf runtime, so the transport is a dict and `json.dumps`.
+
+The adapter's entire vocabulary is five read-only payload types --
+`2100`, `2102`, `2114`, `2137`, `2149`. No order, position or amend
+payload type appears anywhere in the module, which
+`test_no_trading_payload_type_exists_in_the_adapter` asserts against the
+source rather than against one code path.
+
+### 17.2 Symbol resolution
+
+Resolved from the authorized account's own catalogue (1002 symbols, not
+dumped), requiring the exact broker spelling:
+
+| VSignal identity | Broker symbol | Symbol ID | Description | Enabled |
+|---|---|---:|---|---|
+| XAGUSD | `XAGUSD` | 42 | Silver vs US Dollar | yes |
+| US100 | `US100` | 213 | US Tech 100 Index Cash | yes |
+
+Near-miss spellings in the same catalogue (`NAS100`, `EURUSD`) are
+ignored: the candidate registry is closed, and a symbol resolving to more
+than one catalogue entry fails closed.
+
+### 17.3 Controlled freshness probe
+
+All 14 cells, one request each, no retry loops, evaluated against the
+**unchanged** `runtime._validate_freshness` at `2026-09-30T18:02Z–18:06Z`:
+
+| Instrument | Timeframe | Samples | Latest closed | Age | Verdict |
+|---|---|---:|---|---:|---|
+| XAGUSD | M1 | 299 | `2026-09-30T18:02:00Z` | 22s | **PASS** |
+| XAGUSD | M5 | 299 | `2026-09-30T17:55:00Z` | 3m | **PASS** |
+| XAGUSD | M15 | 299 | `2026-09-30T17:45:00Z` | 3m | **PASS** |
+| XAGUSD | M30 | 299 | `2026-09-30T17:30:00Z` | 3m | **PASS** |
+| XAGUSD | H1 | 299 | `2026-09-30T17:00:00Z` | 3m | **PASS** |
+| XAGUSD | H4 | 299 | `2026-09-30T13:00:00Z` | 1h 3m | **PASS** |
+| XAGUSD | D1 | 299 | `2026-09-29` session | 1 day | **PASS** |
+| US100 | M1 | 299 | `2026-09-30T18:02:00Z` | 22s | **PASS** |
+| US100 | M5 | 299 | `2026-09-30T17:55:00Z` | 3m | **PASS** |
+| US100 | M15 | 299 | `2026-09-30T17:45:00Z` | 3m | **PASS** |
+| US100 | M30 | 299 | `2026-09-30T17:30:00Z` | 3m | **PASS** |
+| US100 | H1 | 299 | `2026-09-30T17:00:00Z` | 3m | **PASS** |
+| US100 | H4 | 299 | `2026-09-30T13:00:00Z` | 1h 3m | **PASS** |
+| US100 | D1 | 299 | `2026-09-29` session | 1 day | **PASS** |
+
+Each cell was validated for resolved-symbol identity, returned period,
+genuine reconstructed OHLC, finite positive prices, `high >= low`,
+open/close inside range, ascending unique timestamps, closed bars only,
+and at least the 60-observation minimum. **No cell was inferred from
+another** -- 14 probes for 14 cells. This is the distinction §16 turned
+on: unlike the Massive feed, every response here carries the current
+session.
+
+### 17.4 Two things the vendor format gets wrong if taken literally
+
+**Prices are not fields.** A trendbar carries `low` plus three unsigned
+deltas in 1/100000 units, so `open = (low + deltaOpen) / 100000`. A bar
+is reconstructed, and a negative delta fails closed because it would put
+open or close outside `[low, high]`.
+
+**The daily bar is not named by its open date.** FP Markets opens its
+daily bar at 21:00 UTC, so the bar opening 28 Sep 21:00 UTC runs to
+29 Sep 21:00 UTC and *is* the **29 September** session. Keying it by its
+open date would label every daily bar a day early. `session_date` is
+therefore derived from the close instant, which also stays correct across
+the European DST shift to a 22:00 open without a hardcoded offset.
+
+**Volume is a tick count.** cTrader reports ticks, not consolidated
+exchange volume. Both instruments are `NO_EXCHANGE_VOLUME`, so `volume`
+is dropped rather than relabelled, and `CrossAssetCandle` would reject a
+populated volume for them anyway.
+
+### 17.5 NDX → US100 product identity migration
+
+**US100 is not NDX and is not an alias for it.** They track the same
+basket, but FP Markets' CFD has its own price, spread and session
+calendar. Presenting one as the other is the substitution this package
+exists to refuse -- the same rule that forbids `QQQ`, `NQ` and any ETF
+proxy.
+
+The migration is therefore an identity change, not a ticker swap:
+
+* `US100` is a new canonical instrument, `INDEX`, displayed as
+  "Nasdaq 100 (US100)", mapped to cTrader with all seven cells verified;
+* `NDX` keeps its canonical identity, is displayed as
+  "Nasdaq 100 (NDX cash index)", and has **no live evidence and no
+  provider mapping**. Its `PROVIDER_MAPPINGS` note states explicitly that
+  US100 is a different instrument and is not offered in its place;
+* nothing resolves `NDX` to US100's feed. `CTRADER_CANDIDATES` contains no
+  `NDX` key, and `resolve_runtime_capability` raises for every NDX cell.
+
+NDX's retired Massive D1 evidence was **genuine** -- the official index,
+one day old, inside the unchanged budget. It was retired because a
+D1-only official index sitting beside a fully fresh broker product is a
+confusing half-capability, not because it was false. Reinstating it means
+re-recording that evidence explicitly, and both products would then be
+listed side by side.
+
+`NDX` stays in the History symbol CHECK constraint. History is
+append-only, and rows saved while NDX had verified capability are real
+history; narrowing the constraint under them would fail the migration and
+falsify the past if it succeeded. Migration `0005_us100_history_symbol`
+therefore only *adds* `US100`.
+
+### 17.6 Resulting routing
+
+| Instrument | M1 | M5 | M15 | M30 | H1 | H4 | D1 | Other |
+|---|---|---|---|---|---|---|---|---|
+| XAGUSD | cTrader | cTrader | cTrader | cTrader | cTrader | cTrader | cTrader | Alpha `DAILY_REFERENCE` preserved |
+| US100 | cTrader | cTrader | cTrader | cTrader | cTrader | cTrader | cTrader | — |
+| NDX | — | — | — | — | — | — | — | no live provider |
+
+Unchanged: EURUSD/GBPUSD/USDJPY/AUDUSD and XAUUSD intraday (Twelve Data),
+XAUUSD D1 (Massive -- now Massive's only remaining cell), SPX/DJI D1
+(FMP), WTIUSD/BRENTUSD daily reference (Alpha Vantage), DAX40
+unavailable.
+
+Only `VERIFIED_CAPABILITIES` and the provider mapping changed, so
+Analysis, Signal AI, Scanner, Chart Review and the web selectors all
+followed from the one boundary. Silver is back in every Scanner timeframe
+and Chart Review interval; US100 joins them; NDX is in none.
+
+### 17.7 Provider load and the remaining operational limit
+
+Twelve Data load is **unchanged** -- Silver moved to cTrader, not to
+Twelve Data, so its free-tier capacity is still shared by the four FX
+pairs and XAUUSD only. Massive is now used for exactly one cell
+(XAUUSD D1). One analysis spends one cTrader trendbar request; the
+session (four setup messages) is established per adapter instance and
+reused across fetches on it.
+
+**The open operational limit is token lifetime.** cTrader access tokens
+expire. `CTRADER_REFRESH_TOKEN` is read from configuration but **no
+refresh exchange is implemented**: when the token expires, application
+auth still succeeds and account discovery fails, which surfaces as
+`CrossAssetEntitlementUnavailable` and fails closed. That is honest
+behaviour, not a working integration -- Silver and US100 go unavailable
+until the token is replaced. Implementing the refresh exchange is the
+exact remaining requirement for unattended production operation.
+
+Live requests in this task: **cTrader 18 + 14 through the committed
+adapter, all other providers 0.** No credential, token, account
+identifier, raw payload, URL or price was recorded. Spend `$0`; no live
+trading account was used or authorized, and no order, position or trading
+endpoint was called.

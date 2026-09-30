@@ -1,4 +1,7 @@
-import type { CrossAssetCatalog } from "../../lib/contracts/crossAssets";
+import {
+  CAPABILITY_PROVIDERS,
+  type CrossAssetCatalog,
+} from "../../lib/contracts/crossAssets";
 
 const TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
 
@@ -6,7 +9,7 @@ function capability(
   instrument: string,
   dataKind: "INTRADAY_CANDLES" | "D1_CANDLES" | "DAILY_REFERENCE",
   timeframe: string | null,
-  provider: "TWELVE_DATA" | "ALPHA_VANTAGE" | "FMP" | "MASSIVE",
+  provider: (typeof CAPABILITY_PROVIDERS)[number],
   verifiedIn = "D163A1",
 ) {
   return {
@@ -46,7 +49,7 @@ function entry(
 }
 
 export const CROSS_ASSET_CATALOG_FIXTURE: CrossAssetCatalog = {
-  count: 12,
+  count: 13,
   supported_timeframes: TIMEFRAMES,
   instruments: [
     ...[
@@ -76,7 +79,22 @@ export const CROSS_ASSET_CATALOG_FIXTURE: CrossAssetCatalog = {
     entry("SPX", "S&P 500", "INDEX", "FMP", [
       capability("SPX", "D1_CANDLES", "D1", "FMP"),
     ]),
-    entry("NDX", "Nasdaq 100", "INDEX", null, []),
+    // The official cash index: canonical, visible, and with no live
+    // provider. It is deliberately NOT an alias for US100.
+    entry("NDX", "Nasdaq 100 (NDX cash index)", "INDEX", null, []),
+    // FP Markets' own Nasdaq-100 CFD over cTrader -- a separate identity
+    // with genuinely fresh OHLC across all seven canonical timeframes.
+    entry("US100", "Nasdaq 100 (US100)", "INDEX", "CTRADER", [
+      ...TIMEFRAMES.map((timeframe) =>
+        capability(
+          "US100",
+          timeframe === "D1" ? "D1_CANDLES" : "INTRADAY_CANDLES",
+          timeframe,
+          "CTRADER",
+          "CTRADER_LIVE_RECOVERY",
+        ),
+      ),
+    ]),
     entry("DJI", "Dow Jones Industrial Average", "INDEX", "FMP", [
       capability("DJI", "D1_CANDLES", "D1", "FMP"),
     ]),

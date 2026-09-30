@@ -9,6 +9,7 @@ from typing import Protocol
 
 from app.cross_asset.alpha_vantage import AlphaVantageCrossAssetProvider
 from app.cross_asset.capability import DataKind, verified_capabilities_for
+from app.cross_asset.ctrader import CtraderCrossAssetProvider
 from app.cross_asset.domain import validate_instrument
 from app.cross_asset.errors import CrossAssetError
 from app.cross_asset.fmp import FmpIndexProvider
@@ -66,6 +67,15 @@ class LiveCrossAssetMarketDataGateway:
                 return provider.fetch_index_daily(instrument=instrument, limit=limit)
         if capability.provider == "MASSIVE" and capability.timeframe is not None:
             with MassiveCrossAssetProvider() as provider:
+                if capability.timeframe == "D1":
+                    return provider.fetch_daily(instrument=instrument, limit=limit)
+                return provider.fetch_candles(
+                    instrument=instrument,
+                    timeframe=capability.timeframe,
+                    limit=limit,
+                )
+        if capability.provider == "CTRADER" and capability.timeframe is not None:
+            with CtraderCrossAssetProvider() as provider:
                 if capability.timeframe == "D1":
                     return provider.fetch_daily(instrument=instrument, limit=limit)
                 return provider.fetch_candles(

@@ -193,6 +193,16 @@ HISTORICAL_UNIVERSE: Mapping[str, HistoricalInstrumentContract] = MappingProxyTy
             "DAX40", HistoricalAssetClass.INDEX,
             "No accepted canonical OHLC capability exists.",
         ),
+        # US100 is a *live* product only. Its fresh OHLC comes from one
+        # broker's cTrader feed, which is a broker-specific price series
+        # rather than an exchange-published index history, and no historical
+        # window for it has been acquired, verified or sealed. Declaring it
+        # unsupported keeps the universe complete without inventing
+        # historical eligibility: `historical-dataset-v0.2` gains no cell.
+        "US100": _unsupported(
+            "US100", HistoricalAssetClass.INDEX,
+            "Live broker-feed product only; no acquired historical series.",
+        ),
     }
 )
 

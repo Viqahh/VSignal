@@ -64,6 +64,7 @@ class Recorder:
 
 def _settings(**keys) -> CrossAssetSettings:
     return CrossAssetSettings(
+        _env_file=None,
         twelve_data_base_url="https://td.invalid",
         alpha_vantage_base_url="https://av.invalid",
         fmp_base_url="https://fmp.invalid",
@@ -402,7 +403,7 @@ def test_d160_19_catalog_serializes_evidence_truthfully():
     for name, entry in by_instrument.items():
         if name not in (
             "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
-            "WTIUSD", "BRENTUSD", "SPX", "NDX", "DJI",
+            "WTIUSD", "BRENTUSD", "SPX", "US100", "DJI",
         ):
             assert entry.verified_capabilities == ()
 
@@ -411,8 +412,14 @@ def test_d160_20_evidence_is_never_derived_from_the_probe_plan():
     """A planned probe is an intention, not an observation."""
     planned = {p.instrument for p in PROBE_PLAN}
     verified = {k for k, v in VERIFIED_CAPABILITIES.items() if v}
-    assert verified < planned            # strictly fewer, never equal
+    # Being planned never confers evidence: planned instruments remain
+    # unverified. The two sets are otherwise independent -- US100's evidence
+    # comes from the separate cTrader run, so it is verified without this
+    # zero-cost plan ever naming it. A subset relation would wrongly imply
+    # the plan is the only route to evidence.
+    assert planned - verified
+    assert "US100" not in planned
     assert verified == {
         "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
-        "WTIUSD", "BRENTUSD", "SPX", "NDX", "DJI",
+        "WTIUSD", "BRENTUSD", "SPX", "US100", "DJI",
     }

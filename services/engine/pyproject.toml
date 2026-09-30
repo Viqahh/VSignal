@@ -13,6 +13,12 @@ dependencies = [
     "psycopg[binary]>=3.2,<4.0",
     "alembic>=1.13,<2.0",
     "google-genai==2.23.0",
+    # cTrader Open API uses the JSON protocol over a WebSocket, so the
+    # transport needs no protobuf runtime or generated stubs. Both of these
+    # already arrive transitively (uvicorn[standard], httpx); they are named
+    # here because app code now imports them directly.
+    "websockets>=13,<17",
+    "certifi>=2024.2",
 ]
 
 [project.optional-dependencies]

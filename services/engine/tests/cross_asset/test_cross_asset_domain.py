@@ -45,12 +45,15 @@ EXPECTED_UNIVERSE = {
     "FOREX": ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD"),
     "METAL": ("XAUUSD", "XAGUSD"),
     "ENERGY": ("WTIUSD", "BRENTUSD"),
-    "INDEX": ("SPX", "NDX", "DJI", "DAX40"),
+    # US100 sits beside NDX, never in place of it: the FP Markets cTrader
+    # CFD and the official cash index are separate identities.
+    "INDEX": ("SPX", "NDX", "US100", "DJI", "DAX40"),
 }
 
 
 def _settings(key: str | None) -> CrossAssetSettings:
     return CrossAssetSettings(
+        _env_file=None,
         twelve_data_base_url="https://provider.invalid",
         twelve_data_api_key=SecretStr(key) if key is not None else None,
         fmp_api_key=None,
@@ -83,7 +86,7 @@ def _provider(
 def test_d156_01_every_canonical_instrument_resolves_exactly_once():
     expected = tuple(i for group in EXPECTED_UNIVERSE.values() for i in group)
     assert tuple(CANONICAL_INSTRUMENTS) == expected
-    assert len(set(CANONICAL_INSTRUMENTS)) == len(expected) == 12
+    assert len(set(CANONICAL_INSTRUMENTS)) == len(expected) == 13
     for instrument in expected:
         assert validate_instrument(instrument) == instrument
         assert validate_instrument(instrument.lower()) == instrument
@@ -140,12 +143,16 @@ def test_d156_03_provider_ticker_is_not_canonical_identity():
         "USDJPY": "USD/JPY",
         "AUDUSD": "AUD/USD",
         "XAUUSD": "XAU/USD",
-        "XAGUSD": "C:XAGUSD",
+        "XAGUSD": "XAGUSD",
     }
-    # the vendor spelling differs from the identity, and is never accepted
-    # as an input identity
+    # A vendor spelling that *differs* from the identity is never accepted as
+    # an input identity. FP Markets happens to spell Silver exactly as VSignal
+    # does, which is a coincidence rather than a shared namespace: VSignal
+    # still owns the identity and the adapter still resolves the spelling
+    # through its own closed candidate registry.
     for canonical, ticker in mapped.items():
-        assert ticker != canonical
+        if ticker == canonical:
+            continue
         with pytest.raises(UnsupportedInstrument):
             validate_instrument(ticker)
 
@@ -169,7 +176,10 @@ def test_d156_03c_no_etf_is_used_as_an_index_proxy():
         note = PROVIDER_MAPPINGS[index].note or ""
         if index == "DAX40":
             assert "ETF is explicitly NOT an acceptable substitute" in note
-    assert PROVIDER_MAPPINGS["NDX"].provider_ticker == "I:NDX"
+    # NDX has no live provider, so it offers no ticker to substitute -- and
+    # US100 is deliberately not offered as one.
+    assert PROVIDER_MAPPINGS["NDX"].provider_ticker is None
+    assert PROVIDER_MAPPINGS["US100"].provider_ticker == "US100"
 
 
 # -- 4. all asset classes represented ---------------------------------------

@@ -202,7 +202,7 @@ function catalogEntry(
 }
 
 const PRODUCTION_MATRIX = {
-  count: 12,
+  count: 13,
   supported_timeframes: [...SEVEN],
   instruments: [
     ...(["EURUSD", "GBPUSD", "USDJPY", "AUDUSD"] as const).map((instrument) =>
@@ -218,8 +218,8 @@ const PRODUCTION_MATRIX = {
       ...ohlcSeven("XAUUSD", "TWELVE_DATA").slice(0, 6),
       evidence("XAUUSD", "D1", "MASSIVE", "D1_CANDLES"),
     ]),
-    catalogEntry("XAGUSD", "Silver (XAG/USD)", "METAL", "MASSIVE", [
-      ...ohlcSeven("XAGUSD", "MASSIVE"),
+    catalogEntry("XAGUSD", "Silver (XAG/USD)", "METAL", "CTRADER", [
+      ...ohlcSeven("XAGUSD", "CTRADER"),
       evidence("XAGUSD", null, "ALPHA_VANTAGE", "DAILY_REFERENCE"),
     ]),
     ...(
@@ -235,7 +235,16 @@ const PRODUCTION_MATRIX = {
     catalogEntry("SPX", "S&P 500", "INDEX", "FMP", [
       evidence("SPX", "D1", "FMP", "D1_CANDLES"),
     ]),
-    catalogEntry("NDX", "Nasdaq 100", "INDEX", "MASSIVE", ohlcSeven("NDX", "MASSIVE")),
+    // The official cash index: canonical and visible, with no live provider.
+    catalogEntry("NDX", "Nasdaq 100 (NDX cash index)", "INDEX", null, []),
+    // FP Markets' own Nasdaq-100 CFD -- a separate identity, not an alias.
+    catalogEntry(
+      "US100",
+      "Nasdaq 100 (US100)",
+      "INDEX",
+      "CTRADER",
+      ohlcSeven("US100", "CTRADER"),
+    ),
     catalogEntry("DJI", "Dow Jones Industrial Average", "INDEX", "FMP", [
       evidence("DJI", "D1", "FMP", "D1_CANDLES"),
     ]),
@@ -263,10 +272,12 @@ test.describe("capability-aware market controls", () => {
       ["CROSS_ASSET:USDJPY", [...SEVEN]],
       ["CROSS_ASSET:AUDUSD", [...SEVEN]],
       ["CROSS_ASSET:XAUUSD", [...SEVEN]],
-      // Silver reached 7/7 OHLC in D163F.1 while keeping its earlier
-      // daily-reference evidence, so both are genuinely offered.
+      // Silver carries fresh cTrader OHLC across all seven cells and keeps
+      // its independent daily reference series alongside them.
       ["CROSS_ASSET:XAGUSD", [...SEVEN, "Daily reference"]],
-      ["CROSS_ASSET:NDX", [...SEVEN]],
+      // US100 is the live Nasdaq-100 product; NDX offers nothing and is
+      // asserted separately below, since selecting it yields no interval.
+      ["CROSS_ASSET:US100", [...SEVEN]],
       // D1-only cash indices: no intraday claim is offered.
       ["CROSS_ASSET:SPX", ["D1"]],
       ["CROSS_ASSET:DJI", ["D1"]],
@@ -300,6 +311,31 @@ test.describe("capability-aware market controls", () => {
     for (const forbidden of ["BUY", "SELL", "Win Rate", "win rate", "Akurasi"]) {
       expect(notice).not.toContain(forbidden);
     }
+  });
+
+  test("the official NDX index offers nothing rather than US100's feed", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await stubCatalog(page);
+    await page.goto("/signal-ai");
+
+    // Both Nasdaq-100 identities are listed, named apart.
+    await selectMarket(page, "CROSS_ASSET:US100");
+    expect(await timeframeLabels(page)).toEqual([...SEVEN]);
+
+    // The official cash index is analyzable through nothing: US100's fresh
+    // feed is never offered under NDX's name. Asserted the same way DAX40's
+    // emptiness is asserted above, rather than on the timeframe control,
+    // whose rendering with zero options is not what this test is about.
+    await selectMarket(page, "CROSS_ASSET:NDX");
+    await expect(
+      page.getByRole("button", { name: /Run Signal Analysis/ }),
+    ).toBeDisabled();
+    await expect(page.getByTestId("cross-asset-notice")).toBeVisible();
+    expect(await page.getByTestId("cross-asset-notice").innerText()).toContain(
+      "No verified capability",
+    );
   });
 });
 

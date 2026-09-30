@@ -74,6 +74,28 @@ export function crossAssetProviderStatusDetail(
  * daily benchmark is one value per date, not a bar. And an intraday label
  * names the probed timeframe, because one M15 response verifies M15 only.
  */
+/**
+ * Human-readable source for a provider id.
+ *
+ * `CTRADER` is spelled out because the identity matters: US100 is FP
+ * Markets' own Nasdaq-100 CFD over cTrader, not the official NDX cash
+ * index, and a bare "CTRADER" would leave the supervisor guessing whose
+ * price they are reading. An unknown id falls through unchanged rather
+ * than being hidden.
+ */
+export const CROSS_ASSET_PROVIDER_LABEL: Record<string, string> = {
+  TWELVE_DATA: "Twelve Data",
+  ALPHA_VANTAGE: "Alpha Vantage",
+  FMP: "Financial Modeling Prep",
+  MASSIVE: "Massive",
+  CTRADER: "FP Markets cTrader",
+};
+
+export function crossAssetProviderLabel(provider: string | null): string {
+  if (provider === null) return "Not assigned";
+  return CROSS_ASSET_PROVIDER_LABEL[provider] ?? provider;
+}
+
 export const CROSS_ASSET_CAPABILITY_LABEL = {
   /** Only the probed timeframe is claimed -- "M15" means M15, not intraday. */
   INTRADAY_CANDLES: (timeframe: string | null) =>

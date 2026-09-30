@@ -3,6 +3,7 @@
 import type { CrossAssetAnalysis } from "../../lib/contracts/crossAssetAnalysis";
 import { formatDecimalOrDash } from "../../lib/format/decimal";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
+import { crossAssetProviderLabel } from "../../lib/product/crossAssetCopy";
 import { STRATEGY_FAMILY_LABEL, TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
 import { Notice } from "../ui/Notice";
 import { DefinitionRow, Metric, Stat } from "../ui/Stat";
@@ -288,7 +289,10 @@ export function CrossAssetResultView({
           {mode === "advanced" ? "Analysis Details" : "Data & Analysis Details"}
         </h2>
         <div className="vs-defs">
-          <DefinitionRow label="Data Provider" value={analysis.provider} />
+          <DefinitionRow
+            label="Data Provider"
+            value={crossAssetProviderLabel(analysis.provider)}
+          />
           <DefinitionRow label="Data Type" value={dataLabel} />
           <DefinitionRow label="Generated At" value={formatUtcTimestamp(analysis.generated_at)} />
           <DefinitionRow label="Feature Version" value={analysis.feature_version} />

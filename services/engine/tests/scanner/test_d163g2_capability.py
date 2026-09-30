@@ -2,6 +2,9 @@
 
 from app.scanner import CANONICAL_SCANNER_UNIVERSE, eligible_scanner_universe
 
+#: Cross-assets with accepted intraday OHLC evidence. Silver and US100 are
+#: here on cTrader evidence; NDX is in no scan at all, because the official
+#: cash index has no live provider and is not an alias for US100.
 INTRADAY_CROSS = (
     "EURUSD",
     "GBPUSD",
@@ -9,7 +12,7 @@ INTRADAY_CROSS = (
     "AUDUSD",
     "XAUUSD",
     "XAGUSD",
-    "NDX",
+    "US100",
 )
 
 
@@ -23,9 +26,11 @@ def test_all_seven_scanner_timeframes_have_an_evidence_driven_universe():
         *CANONICAL_SCANNER_UNIVERSE,
         *INTRADAY_CROSS[:-1],
         "SPX",
-        "NDX",
+        "US100",
         "DJI",
     )
+    for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
+        assert "NDX" not in eligible_scanner_universe(timeframe)
 
 
 def test_reference_only_unavailable_and_proxy_symbols_never_enter_scanner():

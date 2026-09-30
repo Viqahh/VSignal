@@ -107,8 +107,11 @@ def test_historical_exclusion_cannot_mutate_live_runtime_capability() -> None:
             ("AUDUSD", "H4"),
             ("XAUUSD", "H4"),
             ("XAUUSD", "D1"),
+            # Silver is live on cTrader across all seven cells; NDX has no
+            # live provider at all. Neither state comes from a historical
+            # exclusion. The replay assertions below are unchanged.
             ("XAGUSD", "H1"),
-            ("NDX", "H1"),
+            ("US100", "H1"),
         )
     }
     replay = {(key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS}

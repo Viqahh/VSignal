@@ -83,7 +83,8 @@ export const VALUE_TO_LABEL: Record<string, string> = {
   "CROSS_ASSET:WTIUSD": "WTI Crude Oil",
   "CROSS_ASSET:BRENTUSD": "Brent Crude Oil",
   "CROSS_ASSET:SPX": "S&P 500",
-  "CROSS_ASSET:NDX": "Nasdaq 100",
+  "CROSS_ASSET:NDX": "Nasdaq 100 (NDX cash index)",
+  "CROSS_ASSET:US100": "Nasdaq 100 (US100)",
   "CROSS_ASSET:DJI": "Dow Jones Industrial Average",
   "CROSS_ASSET:DAX40": "DAX 40",
 };

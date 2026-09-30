@@ -54,6 +54,7 @@ def _av(body):
     rec = Recorder(body)
     provider = AlphaVantageCrossAssetProvider(
         CrossAssetSettings(
+        _env_file=None,
             alpha_vantage_base_url="https://av.invalid",
             alpha_vantage_api_key=SecretStr("k"),
         ),
@@ -202,7 +203,7 @@ class SpotOnlyAv:
 
 def test_d161_10_preflight_tolerates_a_timestampless_spot_quote():
     report = run_free_preflight(
-        settings=CrossAssetSettings(alpha_vantage_api_key=SecretStr("k")),
+        settings=CrossAssetSettings(_env_file=None, alpha_vantage_api_key=SecretStr("k")),
         alpha_vantage_factory=SpotOnlyAv,
     )
     spots = [r for r in report if r.data_kind is DataKind.SPOT_QUOTE]
@@ -215,7 +216,7 @@ def test_d161_10_preflight_tolerates_a_timestampless_spot_quote():
 
 def test_d161_11_operator_output_never_carries_a_price():
     report = run_free_preflight(
-        settings=CrossAssetSettings(alpha_vantage_api_key=SecretStr("k")),
+        settings=CrossAssetSettings(_env_file=None, alpha_vantage_api_key=SecretStr("k")),
         alpha_vantage_factory=SpotOnlyAv,
     )
     for result in report:
@@ -229,7 +230,7 @@ def test_d161_11_operator_output_never_carries_a_price():
 
 def test_d161_12_capability_result_carries_a_structured_timeframe():
     assert "timeframe" in CapabilityResult.model_fields
-    report = run_free_preflight(settings=CrossAssetSettings())  # no credentials
+    report = run_free_preflight(settings=CrossAssetSettings(_env_file=None))  # no credentials
     by_key = {(r.provider, r.instrument, r.data_kind): r for r in report}
     for probe in PROBE_PLAN:
         result = by_key[(probe.provider, probe.instrument, probe.data_kind)]
@@ -247,6 +248,7 @@ def test_d161_13_evidence_rejects_a_non_canonical_instrument_or_provider():
         with pytest.raises(ValidationError):
             CapabilityEvidence(provider=bad, instrument="WTIUSD", **base)
     assert KNOWN_PROVIDER_IDS == {
+        "CTRADER",
         "TWELVE_DATA",
         "ALPHA_VANTAGE",
         "FMP",

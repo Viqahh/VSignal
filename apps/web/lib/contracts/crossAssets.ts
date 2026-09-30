@@ -24,6 +24,7 @@ export const CROSS_ASSET_INSTRUMENTS = [
   "BRENTUSD",
   "SPX",
   "NDX",
+  "US100",
   "DJI",
   "DAX40",
 ] as const;
@@ -44,6 +45,7 @@ export const CROSS_ASSET_CLASS_BY_INSTRUMENT: Record<
   BRENTUSD: "ENERGY",
   SPX: "INDEX",
   NDX: "INDEX",
+  US100: "INDEX",
   DJI: "INDEX",
   DAX40: "INDEX",
 };
@@ -62,6 +64,7 @@ export const CAPABILITY_PROVIDERS = [
   "ALPHA_VANTAGE",
   "FMP",
   "MASSIVE",
+  "CTRADER",
 ] as const;
 
 /** The seven canonical timeframes minus D1, which has its own data kind. */
