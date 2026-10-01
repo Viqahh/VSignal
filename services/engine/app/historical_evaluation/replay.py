@@ -98,6 +98,12 @@ __all__ = [
 
 REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.1"
 
+#: What a shard's content identity carries beyond its reproducibility
+#: inputs: the results of actually streaming it.
+_STREAMED_FIELDS = frozenset(
+    {"decision_count", "first_decision_key", "last_decision_key", "decisions_hash"}
+)
+
 #: The accepted entry policy, restated rather than imported. Phase 7 names
 #: the same policy in its own config, but A10 must not depend on Phase 7
 #: internals -- a boundary ``test_a10_never_depends_on_phase7_internals``
@@ -154,6 +160,12 @@ class ReplayDatasetIdentity:
     #: ``"INSTRUMENT/TIMEFRAME" -> series_hash`` from the verified manifest.
     #: Empty for a fixture, which makes no production claim.
     series_hashes: Mapping[str, str] = field(default_factory=dict)
+    #: The root this identity was verified against. **Operational context,
+    #: never dataset identity** -- it is excluded from every canonical hash
+    #: so no absolute path can leak into a checkpoint digest. It exists so
+    #: a once-per-run verification covers every shard of that run without
+    #: re-verifying all 31 series per shard.
+    verified_root: Path | None = None
     origin: object = None
 
     def __post_init__(self) -> None:
@@ -164,6 +176,8 @@ class ReplayDatasetIdentity:
                 "sealed_dataset_identity(); a composite hash is not evidence "
                 "on its own"
             )
+        if production and self.verified_root is None:
+            raise ReplayError("a production identity must record its verified root")
         if production and not _SHA256.match(self.composite_hash):
             raise ReplayError(
                 "the production dataset version requires a verified composite hash"
@@ -171,6 +185,8 @@ class ReplayDatasetIdentity:
         if not production:
             if self.origin is _SEALED_ORIGIN:
                 raise ReplayError("a fixture identity cannot claim sealed origin")
+            if self.verified_root is not None:
+                raise ReplayError("a fixture identity has no verified root")
             if not self.dataset_version.startswith(_FIXTURE_VERSION_PREFIX):
                 raise ReplayError(
                     "a non-production replay identity must declare itself a fixture"
@@ -215,6 +231,7 @@ def sealed_dataset_identity(root: Path) -> ReplayDatasetIdentity:
         composite_hash=composite_hash,
         session_policy_version=SESSION_POLICY_VERSION,
         series_hashes=hashes,
+        verified_root=root.resolve(),
         origin=_SEALED_ORIGIN,
     )
 
@@ -331,21 +348,23 @@ class ReplayShardResult:
     #: Running sha256 over the canonical decision stream, in order.
     decisions_hash: str
 
+    def reproducibility_inputs(self) -> dict[str, object]:
+        """What a rerun would have to match to produce the same decisions.
+
+        Everything the replay *consumed*, and none of what it produced --
+        which is exactly the comparison resume needs, because the outputs
+        are unknown until the stream has run. The verified root is
+        deliberately absent: it is operational context, not dataset
+        identity, so no absolute path ever enters a canonical hash.
+        """
+        return _reproducibility_inputs(
+            self.shard, self.identity, self.selection, self.series_hash
+        )
+
     def content_identity(self) -> dict[str, object]:
         """Everything needed to reproduce this shard, and nothing else."""
         return {
-            "shard_id": self.shard.canonical_id(),
-            "dataset_version": self.identity.dataset_version,
-            "composite_hash": self.identity.composite_hash,
-            "series_hash": self.series_hash,
-            "session_policy_version": self.identity.session_policy_version,
-            "replay_contract_version": REPLAY_CONTRACT_VERSION,
-            "entry_policy": ENTRY_POLICY,
-            "analysis_version": ANALYSIS_VERSION,
-            "feature_version": FEATURE_VERSION,
-            "risk_version": RISK_VERSION,
-            "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
-            "selection": self.selection.identity(),
+            **self.reproducibility_inputs(),
             "decision_count": self.decision_count,
             "first_decision_key": self.first_decision_key,
             "last_decision_key": self.last_decision_key,
@@ -361,6 +380,29 @@ class ReplayShardResult:
             "content_identity": self.content_identity(),
             "checkpoint_digest": self.checkpoint_digest(),
         }
+
+
+def _reproducibility_inputs(
+    shard: ReplayShard,
+    identity: ReplayDatasetIdentity,
+    selection: ReplaySelection,
+    series_hash: str,
+) -> dict[str, object]:
+    """Built without a result, so resume can compare before streaming."""
+    return {
+        "shard_id": shard.canonical_id(),
+        "dataset_version": identity.dataset_version,
+        "composite_hash": identity.composite_hash,
+        "series_hash": series_hash,
+        "session_policy_version": identity.session_policy_version,
+        "replay_contract_version": REPLAY_CONTRACT_VERSION,
+        "entry_policy": ENTRY_POLICY,
+        "analysis_version": ANALYSIS_VERSION,
+        "feature_version": FEATURE_VERSION,
+        "risk_version": RISK_VERSION,
+        "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
+        "selection": selection.identity(),
+    }
 
 
 def _sha256_json(payload: dict[str, object]) -> str:
@@ -609,6 +651,15 @@ def _bind_series(
     replayed against another: the series hash read here must equal the
     manifest entry recorded when the identity was created.
     """
+    if identity.is_production and root.resolve() != identity.verified_root:
+        # Two datasets can share one series byte for byte while their other
+        # series, and so their composite identity, differ. A matching series
+        # hash is therefore not enough: the identity is only valid for the
+        # root whose manifest was verified when it was created.
+        raise ReplayError(
+            "this production identity was verified against a different dataset "
+            "root; re-verify with sealed_dataset_identity() for this root"
+        )
     summary = verify_cross_asset_series(root, key)
     expected = identity.series_hash_for(key)
     if identity.is_production:
@@ -654,6 +705,13 @@ def replay_year_shard(
         year=year,
     )
 
+    if checkpoint_root is not None:
+        resumed = _resume(
+            checkpoint_root, shard, identity, selection, series_hash
+        )
+        if resumed is not None:
+            return resumed
+
     digest = hashlib.sha256(f"{REPLAY_CONTRACT_VERSION}\n".encode())
     count = 0
     first_key: str | None = None
@@ -696,14 +754,15 @@ def replay_year_shard(
     return result
 
 
-def completed_shard_digest(
+def _load_completed_content(
     checkpoint_root: Path, shard: ReplayShard
-) -> str | None:
-    """The sealed digest for an exactly-matching completed shard, else None.
+) -> dict[str, object] | None:
+    """The stored content identity of an exactly-matching completed shard.
 
-    Resume skips a shard only on an exact match: a checkpoint that is
-    absent, not ``COMPLETE``, or whose recorded digest disagrees with its
-    own content identity is treated as absent and the shard is replayed.
+    Anything absent, unparseable, not ``COMPLETE``, filed under another
+    shard id, or whose recorded digest disagrees with its own content is
+    treated as absent -- so an interrupted or edited checkpoint can never
+    read as complete.
     """
     path = shard_checkpoint_path(checkpoint_root, shard)
     try:
@@ -720,4 +779,53 @@ def completed_shard_digest(
         return None
     if _sha256_json(content) != digest:
         return None
-    return digest
+    return content
+
+
+def _resume(
+    checkpoint_root: Path,
+    shard: ReplayShard,
+    identity: ReplayDatasetIdentity,
+    selection: ReplaySelection,
+    series_hash: str,
+) -> ReplayShardResult | None:
+    """Reuse a completed shard, or ``None`` to replay it.
+
+    The shard key alone is not enough: two selections share one key, so
+    every reproducibility input must match before the stored decisions can
+    be trusted. On a match the result is reconstructed from the checkpoint
+    and **Stage A is never called**.
+    """
+    content = _load_completed_content(checkpoint_root, shard)
+    if content is None:
+        return None
+    expected = _reproducibility_inputs(shard, identity, selection, series_hash)
+    # Exactly the inputs plus the streamed outputs -- an unexpected or
+    # absent field means this checkpoint was not written by this contract.
+    if set(content) != set(expected) | _STREAMED_FIELDS:
+        return None
+    # Every reproducibility input must match. The shard key alone cannot
+    # gate this: two selections share one key.
+    if {key: content[key] for key in expected} != expected:
+        return None
+    try:
+        return ReplayShardResult(
+            shard=shard,
+            identity=identity,
+            selection=selection,
+            series_hash=series_hash,
+            decision_count=int(content["decision_count"]),
+            first_decision_key=str(content["first_decision_key"]),
+            last_decision_key=str(content["last_decision_key"]),
+            decisions_hash=str(content["decisions_hash"]),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def completed_shard_digest(
+    checkpoint_root: Path, shard: ReplayShard
+) -> str | None:
+    """The sealed digest for an exactly-matching completed shard, else None."""
+    content = _load_completed_content(checkpoint_root, shard)
+    return None if content is None else _sha256_json(content)

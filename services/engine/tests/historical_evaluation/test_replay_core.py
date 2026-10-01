@@ -330,7 +330,7 @@ def test_identity_binds_the_session_policy_version() -> None:
         )
 
 
-def _production_identity(monkeypatch, series: list[dict]):
+def _production_identity(monkeypatch, root: Path, series: list[dict]):
     """A genuine production identity, with the manifest verifier stubbed.
 
     The existing composite verification is already covered by the dataset
@@ -348,7 +348,7 @@ def _production_identity(monkeypatch, series: list[dict]):
             "series": series,
         },
     )
-    return sealed_dataset_identity(Path("/unused"))
+    return sealed_dataset_identity(root)
 
 
 def _series_entry(root: Path, key: CrossAssetSeriesKey) -> dict:
@@ -366,7 +366,7 @@ def test_a_verified_identity_replays_its_own_root(monkeypatch, tmp_path: Path) -
     """Genuine verified manifest plus matching series succeeds."""
     _persist(tmp_path, _EURUSD_D1, _fx_daily())
     identity = _production_identity(
-        monkeypatch, [_series_entry(tmp_path, _EURUSD_D1)]
+        monkeypatch, tmp_path, [_series_entry(tmp_path, _EURUSD_D1)]
     )
     assert identity.is_production
 
@@ -388,8 +388,10 @@ def test_a_verified_identity_cannot_replay_a_different_root(
     altered[0] = _bar(_EURUSD_D1, bars[0].key, close="100.5")
     _persist(second, _EURUSD_D1, altered)
 
-    identity = _production_identity(monkeypatch, [_series_entry(first, _EURUSD_D1)])
-    with pytest.raises(ReplayError, match="different dataset"):
+    identity = _production_identity(
+        monkeypatch, first, [_series_entry(first, _EURUSD_D1)]
+    )
+    with pytest.raises(ReplayError, match="different dataset root"):
         replay_year_shard(
             second, _EURUSD_D1, identity=identity, selection=_SELECTION, year=_YEAR
         )
@@ -401,6 +403,7 @@ def test_a_production_identity_rejects_a_cell_it_does_not_cover(
     _persist(tmp_path, _EURUSD_D1, _fx_daily())
     identity = _production_identity(
         monkeypatch,
+        tmp_path,
         [{"instrument": "GBPUSD", "timeframe": "D1", "series_hash": "c" * 64}],
     )
     with pytest.raises(ReplayError, match="not covered by the verified manifest"):
@@ -511,6 +514,248 @@ def test_completed_shard_is_sealed_and_resume_verifiable(tmp_path: Path) -> None
     assert first.decisions_hash == second.decisions_hash
     # The sealed checkpoint on disk is the one resume reads.
     assert completed_shard_digest(checkpoints, first.shard) == first.checkpoint_digest()
+
+
+def _count_stage_a(monkeypatch) -> list[int]:
+    """Count Stage-A calls, so 'resumed' means 'did not recompute'."""
+    from app.historical_evaluation import replay as module
+
+    calls: list[int] = []
+    original = module.stage_a
+
+    def spy(key, selection, window, decision_at):  # noqa: ANN001, ANN202
+        calls.append(1)
+        return original(key, selection, window, decision_at)
+
+    monkeypatch.setattr(module, "stage_a", spy)
+    return calls
+
+
+def test_an_exact_completed_shard_resumes_without_replaying(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Second identical call runs zero Stage-A decisions."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    checkpoints = tmp_path / "checkpoints"
+    kwargs = {
+        "identity": _IDENTITY,
+        "selection": _SELECTION,
+        "year": _YEAR,
+        "checkpoint_root": checkpoints,
+    }
+
+    calls = _count_stage_a(monkeypatch)
+    first = replay_year_shard(tmp_path, _EURUSD_D1, **kwargs)
+    executed = len(calls)
+    assert executed > 0
+
+    calls.clear()
+    second = replay_year_shard(tmp_path, _EURUSD_D1, **kwargs)
+    assert calls == []
+    assert second.checkpoint_digest() == first.checkpoint_digest()
+    assert second.content_identity() == first.content_identity()
+    assert second.decisions_hash == first.decisions_hash
+    assert second.decision_count == first.decision_count
+
+
+def test_a_changed_selection_does_not_resume(monkeypatch, tmp_path: Path) -> None:
+    """Two selections share the frozen shard key, so the key alone cannot gate."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    checkpoints = tmp_path / "checkpoints"
+    first = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
+
+    other = ReplaySelection(
+        style=_SELECTION.style, requested_strategy=StrategyFamily.TREND_FOLLOWING
+    )
+    calls = _count_stage_a(monkeypatch)
+    second = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=other,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
+    assert calls, "a different selection must be replayed, not resumed"
+    assert second.shard.canonical_id() == first.shard.canonical_id()
+    assert second.checkpoint_digest() != first.checkpoint_digest()
+    # The checkpoint was atomically replaced by the one just computed.
+    assert completed_shard_digest(checkpoints, second.shard) == (
+        second.checkpoint_digest()
+    )
+
+
+def test_a_changed_series_hash_does_not_resume(monkeypatch, tmp_path: Path) -> None:
+    """Same shard key and selection, different sealed bytes."""
+    bars = _fx_daily()
+    first_root, second_root = tmp_path / "a", tmp_path / "b"
+    _persist(first_root, _EURUSD_D1, bars)
+    altered = list(bars)
+    altered[0] = _bar(_EURUSD_D1, bars[0].key, close="100.5")
+    _persist(second_root, _EURUSD_D1, altered)
+
+    # One shared checkpoint store, two different sealed series.
+    checkpoints = tmp_path / "checkpoints"
+    kwargs = {
+        "identity": _IDENTITY,
+        "selection": _SELECTION,
+        "year": _YEAR,
+        "checkpoint_root": checkpoints,
+    }
+    first = replay_year_shard(first_root, _EURUSD_D1, **kwargs)
+
+    calls = _count_stage_a(monkeypatch)
+    second = replay_year_shard(second_root, _EURUSD_D1, **kwargs)
+    assert calls, "different sealed bytes must be replayed, not resumed"
+    assert second.series_hash != first.series_hash
+    assert second.checkpoint_digest() != first.checkpoint_digest()
+
+
+def test_a_tampered_checkpoint_does_not_resume(monkeypatch, tmp_path: Path) -> None:
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    checkpoints = tmp_path / "checkpoints"
+    kwargs = {
+        "identity": _IDENTITY,
+        "selection": _SELECTION,
+        "year": _YEAR,
+        "checkpoint_root": checkpoints,
+    }
+    first = replay_year_shard(tmp_path, _EURUSD_D1, **kwargs)
+    path = shard_checkpoint_path(checkpoints, first.shard)
+
+    stored = json.loads(path.read_text())
+    stored["status"] = "IN_PROGRESS"
+    path.write_text(json.dumps(stored))
+
+    calls = _count_stage_a(monkeypatch)
+    second = replay_year_shard(tmp_path, _EURUSD_D1, **kwargs)
+    assert calls, "an incomplete checkpoint must be replayed, not resumed"
+    assert second.checkpoint_digest() == first.checkpoint_digest()
+
+
+def test_a_forged_decision_count_does_not_resume(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A self-consistent but wrong checkpoint is still not trusted blindly.
+
+    Editing the count *and* recomputing the digest produces a file that
+    passes the digest check, so resume additionally requires the
+    reconstruction to reproduce the stored content exactly -- which it
+    cannot if the reproducibility inputs no longer agree.
+    """
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    checkpoints = tmp_path / "checkpoints"
+    kwargs = {
+        "identity": _IDENTITY,
+        "selection": _SELECTION,
+        "year": _YEAR,
+        "checkpoint_root": checkpoints,
+    }
+    first = replay_year_shard(tmp_path, _EURUSD_D1, **kwargs)
+    path = shard_checkpoint_path(checkpoints, first.shard)
+
+    stored = json.loads(path.read_text())
+    stored["content_identity"]["series_hash"] = "d" * 64
+    stored["checkpoint_digest"] = _forged_digest(stored["content_identity"])
+    path.write_text(json.dumps(stored))
+
+    calls = _count_stage_a(monkeypatch)
+    second = replay_year_shard(tmp_path, _EURUSD_D1, **kwargs)
+    assert calls, "mismatched reproducibility inputs must force a replay"
+    assert second.checkpoint_digest() == first.checkpoint_digest()
+
+
+def _forged_digest(content: dict) -> str:
+    import hashlib
+
+    return hashlib.sha256(
+        json.dumps(content, separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+
+
+def test_a_checkpoint_with_unexpected_fields_does_not_resume(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A checkpoint not written by this contract is not trusted."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    checkpoints = tmp_path / "checkpoints"
+    kwargs = {
+        "identity": _IDENTITY,
+        "selection": _SELECTION,
+        "year": _YEAR,
+        "checkpoint_root": checkpoints,
+    }
+    first = replay_year_shard(tmp_path, _EURUSD_D1, **kwargs)
+    path = shard_checkpoint_path(checkpoints, first.shard)
+
+    stored = json.loads(path.read_text())
+    stored["content_identity"]["win_rate"] = "0.55"
+    stored["checkpoint_digest"] = _forged_digest(stored["content_identity"])
+    path.write_text(json.dumps(stored))
+
+    calls = _count_stage_a(monkeypatch)
+    second = replay_year_shard(tmp_path, _EURUSD_D1, **kwargs)
+    assert calls, "an unrecognized checkpoint field must force a replay"
+    assert second.checkpoint_digest() == first.checkpoint_digest()
+    assert "win_rate" not in json.dumps(second.content_identity())
+
+
+def test_an_identity_from_a_root_with_identical_series_is_still_rejected(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The decisive case: same selected series, different dataset.
+
+    Root A and root B hold byte-identical EURUSD/D1, so the series-hash
+    check passes. Their *other* series differ, so their composite identity
+    differs -- and an identity verified against A must not be accepted for
+    B. Root binding is what catches this; a matching series hash cannot.
+    """
+    first, second = tmp_path / "a", tmp_path / "b"
+    bars = _fx_daily()
+    _persist(first, _EURUSD_D1, bars)
+    _persist(second, _EURUSD_D1, bars)
+    # Same selected series, byte for byte.
+    entry = _series_entry(first, _EURUSD_D1)
+    assert entry == _series_entry(second, _EURUSD_D1)
+
+    identity = _production_identity(
+        monkeypatch,
+        first,
+        [entry, {"instrument": "GBPUSD", "timeframe": "D1", "series_hash": "e" * 64}],
+    )
+    # Valid for the root it was verified against.
+    replay_year_shard(
+        first, _EURUSD_D1, identity=identity, selection=_SELECTION, year=_YEAR
+    )
+    # Not valid for another, even though the selected series matches.
+    with pytest.raises(ReplayError, match="different dataset root"):
+        replay_year_shard(
+            second, _EURUSD_D1, identity=identity, selection=_SELECTION, year=_YEAR
+        )
+
+
+def test_the_verified_root_never_enters_a_canonical_hash(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Root binding is operational; dataset identity must stay path-free."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    identity = _production_identity(
+        monkeypatch, tmp_path, [_series_entry(tmp_path, _EURUSD_D1)]
+    )
+    result = replay_year_shard(
+        tmp_path, _EURUSD_D1, identity=identity, selection=_SELECTION, year=_YEAR
+    )
+    serialized = json.dumps(result.content_identity())
+    assert str(tmp_path) not in serialized
+    assert "verified_root" not in serialized
+    assert identity.verified_root == tmp_path.resolve()
 
 
 def test_an_incomplete_or_tampered_checkpoint_is_not_resumable(

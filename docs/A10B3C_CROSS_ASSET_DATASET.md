@@ -215,12 +215,17 @@ a spy test asserts every Stage-A call receives exactly 60 observations.
 **Unforgeable sealed identity** — a 64-hex string is not evidence, so a
 production `ReplayDatasetIdentity` is constructible *only* by
 `sealed_dataset_identity`, which verifies the existing composite manifest
-for one specific root and carries that manifest's per-series hashes.
-`replay_year_shard` then checks the series it actually read against the
-recorded entry, so an identity verified against dataset A fails closed
-against dataset B, and a cell absent from the manifest is refused. Anything
-non-production must declare itself a `historical-replay-fixture/...` and
-cannot borrow sealed origin.
+for one specific root and carries that manifest's per-series hashes **and
+that root**. Two checks follow, and they catch different things: the
+per-series hash catches altered selected bytes, while the root binding
+catches a dataset whose *other* series differ — two roots can hold one
+series byte for byte while their composite identity differs, so a matching
+series hash alone is not enough. The root is operational context and is
+excluded from every canonical hash, so no absolute path enters a checkpoint
+digest, and one verification covers every shard of that run without
+re-verifying all 31 series per shard. Anything non-production must declare
+itself a `historical-replay-fixture/...` and cannot borrow sealed origin or
+a verified root.
 
 **Bound selection** — the Stage-A selection is explicit, not a hidden
 timeframe→style freeze. `ReplaySelection` is validated through the accepted
@@ -237,14 +242,23 @@ selection, and the analysis, feature, risk, replay-contract, entry-policy,
 session-policy and dataset-component versions, plus the decision range,
 count and a running `decisions_hash`; `checkpoint_digest()` is its sha256.
 
-**Bounded end to end** — decisions are streamed and folded into that running
+**Bounded end to end** — decisions are streamed and folded into a running
 digest, so **`ReplayShardResult` holds no decisions** and a production year
 is never materialized. A completed shard is sealed atomically through the
-dataset module's own `write_json_atomic`, after the stream completes:
-an interrupted or failed shard leaves no checkpoint at all. `resume` reuses
-a shard only on an exact match — absent, non-`COMPLETE`, wrong shard id, or
-a content identity disagreeing with its recorded digest all read as absent
-and the shard is replayed. No database.
+dataset module's own `write_json_atomic`, after the stream completes: an
+interrupted or failed shard leaves no checkpoint at all. No database.
+
+**Resume actually skips** — with `checkpoint_root`, a completed shard is
+reused *before* streaming and Stage A is never called. The frozen shard key
+is not sufficient to gate this, because two selections share one key, so
+resume requires the stored checkpoint to carry exactly this contract's field
+set and to match every reproducibility input: shard key, dataset version and
+composite identity, selected series hash, selection, entry policy, and the
+session/component/replay/analysis/feature/risk versions. The result is
+reconstructed from the validated checkpoint rather than through a second
+result type. Anything else — absent, non-`COMPLETE`, wrong shard id, digest
+disagreeing with its own content, an unrecognized field, or any differing
+input — is replayed and the checkpoint atomically replaced.
 
 **Immutable Stage-A state** — `frozen=True` protects the attribute, not the
 mapping behind it, so `CrossAssetSignalDecision.features` is a
@@ -272,9 +286,11 @@ imports no adapter, HTTP client or LLM client, asserted against its source.
 Zero live requests.
 
 **Tiny fixture proof** — `tests/historical_evaluation/test_replay_core.py`,
-38 tests on tmp-path fixtures. Efficacy confirmed by deliberate breakage:
+46 tests on tmp-path fixtures. Efficacy confirmed by deliberate breakage:
 trusting a caller-supplied production identity, dropping the series-hash
-binding, sealing a checkpoint before the stream completes, dropping
+binding, dropping the root binding, putting the root into a canonical hash,
+never resuming, resuming on the shard key alone, accepting an unrecognized
+checkpoint field, sealing a checkpoint before the stream completes, dropping
 selection from the content identity, accepting a tampered checkpoint,
 entering at `C_k.close`, unbounding the window and dropping the year from
 the shard id each fail these tests.
