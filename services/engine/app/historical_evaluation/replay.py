@@ -21,8 +21,14 @@ eligible bar is absent, the accepted protocol keeps the candidate as an
 opportunity and marks it ``REFERENCE_ENTRY_UNAVAILABLE``: Stage A's result
 is preserved, Stage B is not called, no substitute price is invented, and a
 later observed bar is never promoted into the missing reference's place.
-The replay continues. Session closures are a different thing entirely and
-are still skipped to the first genuine next-session open.
+The replay continues.
+
+**A gap also ends a feature-history segment.** The same discontinuity makes
+the bar after it the first observation of a new contiguous segment, so the
+rolling history is cleared and no opportunity exists again until a fresh
+``_ROLLING_HISTORY`` has been observed -- a warm-up window may never span a
+gap. Session closures are a different thing entirely: they are still
+skipped to the first genuine next-session open and never reset anything.
 
 **Bounded memory.** The series is streamed: only ``_ROLLING_HISTORY`` bars
 are retained, with one bar of lookahead. No whole-series materialization
@@ -675,21 +681,19 @@ def _replay_decision(
     selection: ReplaySelection,
     window: Sequence[CrossAssetCandle | DailyOhlcBar],
     decision_candle: CrossAssetDatasetBar,
-    next_bar: CrossAssetDatasetBar | None,
+    reference: tuple[CrossAssetDatasetBar, int] | None,
 ) -> ReplayDecision:
     """Stage A for ``C_k``, then Stage B **only if a reference exists**.
 
-    ``next_bar`` is ``None`` when no bar follows ``C_k`` at all -- the final
-    candidate of a series. Both that and an expected-but-absent reference
-    reach the same accepted state, so they share one path: Stage A's result
-    is preserved intact, Stage B's risk policy is **not called**, and no
-    reference or geometry is recorded.
+    ``reference`` is the resolved ``(bar, closures_skipped)`` pair, or
+    ``None`` when there is no ``NEXT_BAR_OPEN`` -- either because the
+    required next eligible bar is absent, or because no bar follows ``C_k``
+    at all. Both reach the same accepted state, so they share one path:
+    Stage A's result is preserved intact, Stage B's risk policy is **not
+    called**, and no reference or geometry is recorded.
     """
     decision_at = _decision_instant(key, decision_candle.key)
     decided = stage_a(key, selection, window, decision_at)
-    skipped = (
-        None if next_bar is None else _entry_reference(key, decision_candle.key, next_bar)
-    )
     stage_a_fields = {
         "decision_key": _canonical_key(decision_candle.key),
         "decision_at": decision_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
@@ -699,7 +703,7 @@ def _replay_decision(
         "strategy_used": decided.strategy_used.value,
         "market_state": decided.market_state.value,
     }
-    if skipped is None:
+    if reference is None:
         return ReplayDecision(
             **stage_a_fields,
             reference_status=REFERENCE_ENTRY_UNAVAILABLE,
@@ -712,7 +716,7 @@ def _replay_decision(
             resolved_direction=None,
             resolved_signal_strength=None,
         )
-    assert next_bar is not None
+    next_bar, skipped = reference
     resolved, strength, levels = stage_b(key, decided, next_bar.open)
     return ReplayDecision(
         **stage_a_fields,
@@ -742,10 +746,21 @@ def iter_shard_decisions(
     caller decides whether to keep any decision; ``replay_year_shard``
     does not.
 
-    Every full-window in-year candle yields exactly one record, including
-    the final one and any whose entry reference is missing -- the accepted
-    protocol keeps those as candidate opportunities rather than dropping
-    them, so a consumer's opportunity count cannot silently lose them.
+    Every full-window in-year candle of a contiguous segment yields exactly
+    one record, including the final one and any whose entry reference is
+    missing -- the accepted protocol keeps those as candidate opportunities
+    rather than dropping them, so a consumer's opportunity count cannot
+    silently lose them.
+
+    A gap ends the segment (A10A design §6.3). The rolling history is
+    cleared, so no Stage-A window is ever built across a discontinuity and
+    no opportunity exists again until a fresh contiguous
+    ``_ROLLING_HISTORY`` has been observed. Those re-warming candles are
+    **not** records: they are warm-up exclusions, upstream of candidate
+    creation, and must not be confused with
+    ``REFERENCE_ENTRY_UNAVAILABLE`` -- which belongs only to a genuine
+    candidate whose Stage-B reference is missing. Session closures are not
+    discontinuities and never reset anything.
     """
     window: deque[CrossAssetCandle | DailyOhlcBar] = deque(maxlen=_ROLLING_HISTORY)
     pending: CrossAssetDatasetBar | None = None
@@ -758,13 +773,26 @@ def iter_shard_decisions(
             # Append C_k *before* deciding: Stage A's window must end at the
             # decision bar, and `bar` is lookahead that never enters it.
             window.append(_observation(key, pending))
+            skipped = _entry_reference(key, pending.key, bar)
             if decidable(pending):
-                yield _replay_decision(key, selection, tuple(window), pending, bar)
+                yield _replay_decision(
+                    key,
+                    selection,
+                    tuple(window),
+                    pending,
+                    None if skipped is None else (bar, skipped),
+                )
+            if skipped is None:
+                # The segment boundary. Detected from the bar pair rather
+                # than from the decision, because a gap during warm-up must
+                # reset the history too -- otherwise the next window would
+                # quietly concatenate across it.
+                window.clear()
         pending = bar
 
     if pending is not None:
-        # The series' final candle. Stage A can run -- its window is
-        # complete -- but no bar follows, so there is no NEXT_BAR_OPEN.
+        # The series' final candle. Stage A can run if its window is
+        # complete, but no bar follows, so there is no NEXT_BAR_OPEN.
         window.append(_observation(key, pending))
         if decidable(pending):
             yield _replay_decision(key, selection, tuple(window), pending, None)
