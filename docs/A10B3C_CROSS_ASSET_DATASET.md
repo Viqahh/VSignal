@@ -539,3 +539,130 @@ decide which contract moves.**
 No replay result, aggregate, win rate, Signal Coverage, TP-vs-SL figure or
 report was produced for the production dataset. Sealed bytes, manifests and
 hashes are unchanged; zero provider requests were made.
+
+### A10B5 resumed on the corrected A10B4 v0.2 contract
+
+Rebased onto `b3378a7d66e5eeb8bb7c159af147cbd0dfa0b40d` (PR #14). The
+corrected A10B4 semantics won every conflict; only the public seam
+extraction was reapplied (`REPLAY_WINDOW_BARS`, `replay_observation`,
+`replay_decision_instant`, `bind_series`, `reproducibility_inputs`,
+`STREAMED_SHARD_FIELDS`, the extracted `fold_shard_result`, and the new
+`is_segment_boundary`). Shard abort on a missing reference, cross-gap
+feature windows, dropped terminal candidates and replay contract v0.1 are
+all gone, and all 66 A10B4 tests pass unchanged.
+
+**Classification reads A10B4's explicit state.** The accepted order is
+applied exactly: Stage-A `NO_TRADE` first, then
+`REFERENCE_ENTRY_UNAVAILABLE` from `reference_status`, then
+`OUTCOME_ELIGIBLE`, then `RISK_REJECTED`. Eligibility is never inferred
+from a null geometry, and `classify` now returns the bucket alone, so the
+`HistoricalObservation` is built in exactly one place. The B5 special case
+that re-ran Stage A for the terminal candle is deleted -- A10B4 emits it --
+and B5 recomputes Stage A nowhere.
+
+**Warm-up is per contiguous segment.** The first segment's warm-up is
+`warmup_excluded`; after a genuine gap the re-warm is `warmup_excluded_gap`,
+which is now a real non-zero count. The boundary comes from A10B4's own
+`is_segment_boundary`, so the accounting cannot disagree with the replay
+about what a gap is, and a session closure never starts a segment.
+`total_evaluation_slots = warmup_excluded + warmup_excluded_gap +
+total_candidate_opportunities` is asserted, and since A10B4 emits exactly
+one record per candidate the identity is a genuine check rather than a
+definition.
+
+**A recorded gap no longer blocks the run.** The previous pass rejected an
+entire cell for it; that gate is gone. A gap now has its three separate
+accepted consequences and nothing more: the feature history resets, the
+Stage-B reference is `REFERENCE_ENTRY_UNAVAILABLE`, and Stage-C evidence
+**truncates at the gap** so an unresolved horizon becomes
+`INSUFFICIENT_DATA`. A barrier authoritatively resolved before the gap stays
+resolved, because the accepted scan returns at the first touch. Missing
+evidence is never read as "no touch", never as a closure, and never as
+permission to use a later bar. `unresolvable_entry_references` survives only
+as preflight diagnostics.
+
+**Sealed observation shards are the source of truth.**
+`observations.py` writes canonical NDJSON -- one sorted JSON object per row,
+streamed, folded into a running sha256, nothing retained. The rows are
+published first and the header last, so the header is the completion marker
+and a partial shard has none. The header binds the dataset/composite
+identity, source series hash, A10B4 shard and selection identity, replay
+contract v0.2, the analysis/feature/risk/outcome/evaluation versions, the
+session and target policies, the observation count and the content hash --
+and no absolute path. Reading back re-walks the rows and recomputes both
+hash and count, so a truncated, appended or edited file is rejected even
+with an intact header. An aggregate unit now binds its observation shard's
+digest, so an aggregate whose authoritative rows are gone is replayed rather
+than trusted. The aggregate is folded from the *same* `Observation` objects,
+and a test re-aggregates the sealed rows to the identical totals and
+breakdowns, including an arbitrary UTC sub-window recovered by filtering
+`analysis_reference_time` with no signal logic re-run.
+
+**Selection universe from the existing authority.** `accepted_selections`
+enumerates by *asking* `validate_compatibility`, so there is no second
+compatibility table and runtime capability is never widened. That is 10
+selections per sealed cell (2 accepted styles x 5 accepted OHLC families;
+`NEWS` is structurally absent from cross-asset OHLC), 310 selections over
+the 31 cells, and **930 execution units** over 2022-2024. Order is
+`instrument, timeframe, trading_style, requested_strategy, year`, sorted by
+value rather than by enum declaration or set iteration. `AUTO` keeps
+`requested = AUTO` with the concrete executed family in
+`selected_strategy`, which is never `AUTO`.
+
+**Checkpoints cannot collide.** The frozen A10B4 shard key still carries no
+selection, so checkpoint, aggregate-unit and observation storage are
+namespaced by a digest of the selection identity. Two selections over one
+shard both complete, both resume their own, and neither overwrites the
+other. The frozen shard key was not widened to solve a storage problem.
+
+**Run identity** binds the aggregation/replay/evaluation/outcome/session/
+component/analysis/feature/risk versions, the composite hash, the accepted
+crypto v0.1 hash reference, the evaluation window, the declared selection
+universe and unit count, and per unit its A10B4 content identity, unit
+digest and observation-shard digest. A changed selection, source series,
+observation shard or policy version changes it; no machine path enters it.
+
+**Metrics unchanged and still separated.** Only Signal Coverage,
+`primary_vs_sl`, Resolution Rate, Expired Rate and Ambiguous Rate, each with
+its sample size and `null` on a zero denominator. `target_policy` remains a
+first-class breakdown dimension, so cross-asset `PRIMARY` cannot be averaged
+with crypto TP1/TP2/TP3 when that population exists.
+
+**Tests** -- 73 focused A10B5 tests plus 66 A10B4; 1,011 across
+historical-evaluation and cross-asset. Efficacy confirmed by deliberate
+breakage: counting a cross-gap re-warm as first-segment warm-up, inferring a
+missing reference from null geometry, collapsing the selection namespace,
+bridging a gap in Stage-C evidence, skipping the observation-shard hash
+check, reusing a unit without its observation shard, and dropping
+`target_policy` from the breakdowns each fail these tests.
+
+#### Not implemented in this pass
+
+Two parts of the accepted universe are **not** covered, and are reported
+rather than approximated:
+
+- **Crypto v0.1 (28 cells) has no replay seam.** A10B4 built the cross-asset
+  Stage-A/Stage-B seam and that is what A10B5 consumes. The accepted crypto
+  composition `build_analysis_snapshot_v3` is genuinely reusable for this --
+  its `reference_quote` reaches only `_resolve_risk`, so passing the next
+  bar's open gives Stage A on the prefix and Stage B on `NEXT_BAR_OPEN` with
+  no formula touched, and `reference_quote=None` already yields the accepted
+  `UNAVAILABLE_NO_REFERENCE_ENTRY` state. Building it is nonetheless a
+  B4-equivalent seam for a second asset family, with its own causal
+  guarantees to freeze and review, and `risk-v0.3`'s TP1/TP2/TP3 needs
+  per-level counters the single-target cross-asset aggregate does not have.
+  The preflight verifies the crypto dataset hash and records
+  `crypto_replay_seam=NOT_IMPLEMENTED` so a cross-asset-only run can never
+  read as the full universe.
+- **Production lower-timeframe evidence.** Stage C's `lower_series` channel
+  is the accepted resolver's own and is exercised by a fixture test, but the
+  production path still supplies none: doing it without re-scanning an M1
+  file per observation needs a monotonic bounded cursor over a second sealed
+  series, which is not yet written. Until then an irreducibly ambiguous base
+  candle is reported `AMBIGUOUS`. That enters neither side of TP-vs-SL, so it
+  reduces resolution and never biases direction. The preflight reports which
+  base families have sealed finer series available.
+
+A10B4 remains `DONE / ACCEPTED` with corrective contract v0.2. A10B5 is
+**not** self-accepted, A10B6 has not started, and **A10 remains
+`ACTIVE / NOT COMPLETE`**.

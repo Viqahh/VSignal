@@ -81,6 +81,26 @@ def fx_daily(
     ]
 
 
+def segmented_daily(*lengths: int) -> tuple[list[CrossAssetDatasetBar], list[date]]:
+    """Consecutive FX D1 dates, split into contiguous segments.
+
+    One expected calendar date is simply absent between each segment --
+    which for these four D1 series is a genuine gap, not a closure. Returns
+    the persisted bars and the missing dates.
+    """
+    bars: list[CrossAssetDatasetBar] = []
+    missing: list[date] = []
+    current = date(2022, 1, 3)
+    for index, length in enumerate(lengths):
+        for _ in range(length):
+            bars.append(bar(EURUSD_D1, current, close=str(100 + len(bars))))
+            current += timedelta(days=1)
+        if index + 1 < len(lengths):
+            missing.append(current)
+            current += timedelta(days=1)
+    return bars, missing
+
+
 def fx_hourly(
     count: int = TINY_COUNT, *, start: datetime = datetime(2022, 1, 3, tzinfo=UTC)
 ) -> list[CrossAssetDatasetBar]:

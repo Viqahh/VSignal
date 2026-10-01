@@ -17,13 +17,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.historical_evaluation.cross_asset_dataset import (  # noqa: E402
+    iter_cross_asset_series,
+)
+from app.historical_evaluation.dataset import (  # noqa: E402
+    DATASET_SYMBOLS,
+    DATASET_TIMEFRAMES,
+)
 from app.historical_evaluation.full_replay import (  # noqa: E402
     FullReplayError,
     preflight_full_replay,
     run_full_replay,
     verify_full_replay_report,
 )
-from app.historical_evaluation.replay import ReplayShard  # noqa: E402
+from app.historical_evaluation.multimarket import (  # noqa: E402
+    ACCEPTED_CRYPTO_DATASET_HASH,
+)
+from app.historical_evaluation.outcomes import (  # noqa: E402
+    LOWER_TIMEFRAME_PREFERENCE,
+)
+from app.historical_evaluation.persistence import (  # noqa: E402
+    verify_persisted_dataset,
+)
+from app.historical_evaluation.replay import ReplaySelection, ReplayShard  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -40,11 +56,50 @@ def _print(label: str, value: object) -> None:
     print(f"{label}={value}", flush=True)
 
 
-def _preflight(root: Path) -> None:
+def _preflight(root: Path, *, crypto_root: Path | None = None) -> None:
+    """Deterministic, sanitized preflight. Identities, counts, hashes only."""
     plan = preflight_full_replay(root)
     print("A10B5 PREFLIGHT", flush=True)
     for label, value in sorted(plan.summary().items()):
         _print(label, value)
+
+    # Accepted crypto v0.1 is part of the accepted universe. B5 has no
+    # accepted replay seam for it yet, so the preflight verifies the dataset
+    # and says so explicitly rather than quietly reporting a cross-asset-only
+    # run as the full universe.
+    _print("crypto_cells_accepted", len(DATASET_SYMBOLS) * len(DATASET_TIMEFRAMES))
+    if crypto_root is None:
+        _print("crypto_dataset", "ROOT_NOT_SUPPLIED")
+    else:
+        manifest = verify_persisted_dataset(crypto_root)
+        _print("crypto_dataset_hash", manifest.dataset_hash)
+        _print(
+            "crypto_dataset_hash_matches_accepted",
+            manifest.dataset_hash == ACCEPTED_CRYPTO_DATASET_HASH,
+        )
+    _print("crypto_replay_seam", "NOT_IMPLEMENTED")
+
+    # Which base families can be given genuine finer-timeframe evidence from
+    # sealed data alone, and which structurally cannot.
+    for key in plan.cells():
+        finer = [
+            candidate
+            for candidate in LOWER_TIMEFRAME_PREFERENCE[key.timeframe]
+            if (key.instrument, candidate)
+            in {(item.instrument, item.timeframe) for item in plan.cells()}
+        ]
+        if finer:
+            _print(f"lower_evidence_sealed[{key.instrument}/{key.timeframe}]", ",".join(finer))
+
+    for cell, years in sorted(plan.gap_diagnostics.items()):
+        _print(f"recorded_gaps[{cell}]", dict(sorted(years.items())))
+
+    # Projected Stage-A work: every execution unit streams its cell once.
+    projected = 0
+    for key in plan.cells():
+        observed = sum(1 for _ in iter_cross_asset_series(root, key))
+        projected += observed * len(plan.selections()[f"{key.instrument}/{key.timeframe}"])
+    _print("projected_stage_a_decisions", projected)
 
 
 def _run(args: argparse.Namespace) -> None:
@@ -54,9 +109,10 @@ def _run(args: argparse.Namespace) -> None:
     for label, value in sorted(plan.summary().items()):
         _print(label, value)
 
-    def progress(shard: ReplayShard, reused: bool) -> None:
+    def progress(shard: ReplayShard, selection: ReplaySelection, reused: bool) -> None:
         print(
-            f"shard={shard.instrument}/{shard.timeframe}/{shard.year} "
+            f"unit={shard.instrument}/{shard.timeframe}/{shard.year}"
+            f"/{selection.style.value}/{selection.requested_strategy.value} "
             f"{'REUSED' if reused else 'REPLAYED'}",
             flush=True,
         )
@@ -66,11 +122,15 @@ def _run(args: argparse.Namespace) -> None:
         checkpoint_root=Path(args.checkpoints).expanduser().resolve(),
         report_path=Path(args.report).expanduser().resolve(),
         preflight=plan,
-        shard_limit=args.shard_limit,
+        observation_root=(
+            Path(args.observations).expanduser().resolve() if args.observations else None
+        ),
+        unit_limit=args.unit_limit,
         progress=progress,
     )
-    _print("shards_completed", len(run.units))
-    _print("shards_reused", run.resumed_shards)
+    _print("units_completed", len(run.units))
+    _print("units_reused", run.resumed_shards)
+    _print("observations", run.core["observation_count"])
     _print("run_identity", run.run_identity)
     _print("report_hash", run.report_hash)
     _print("report_path", run.report_path)
@@ -86,11 +146,16 @@ def main() -> int:
     parser.add_argument("--root")
     parser.add_argument("--checkpoints")
     parser.add_argument("--report")
-    parser.add_argument("--shard-limit", type=int)
+    parser.add_argument("--crypto-root")
+    parser.add_argument("--observations")
+    parser.add_argument("--unit-limit", type=int)
     args = parser.parse_args()
     try:
         if args.command == "preflight":
-            _preflight(resolve_root(args.root))
+            _preflight(
+                resolve_root(args.root),
+                crypto_root=resolve_root(args.crypto_root) if args.crypto_root else None,
+            )
         elif args.command == "verify":
             core = verify_full_replay_report(Path(args.report).expanduser().resolve())
             _print("run_identity", core["run_identity"])

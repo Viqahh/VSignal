@@ -45,16 +45,29 @@ from app.historical_evaluation.full_replay import (
     REPLAY_YEARS,
     FullReplayError,
     FullReplayPreflight,
+    accepted_selections,
     aggregate_unit_path,
+    observation_shard_directory,
     preflight_full_replay,
     replay_shard_unit,
     run_full_replay,
+    selection_namespace,
+    selection_root,
     unresolvable_entry_references,
     verify_full_replay_report,
 )
+from app.historical_evaluation.observations import (
+    iter_sealed_observations,
+    observation_data_path,
+    observation_header_path,
+    read_sealed_shard,
+)
 from app.historical_evaluation.replay import (
+    REFERENCE_AVAILABLE,
+    REFERENCE_ENTRY_UNAVAILABLE,
     REPLAY_WINDOW_BARS,
     ReplayDecision,
+    ReplaySelection,
     default_selection,
     fixture_dataset_identity,
     replay_year_shard,
@@ -63,10 +76,23 @@ from app.historical_evaluation.replay import (
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
 
-from .replay_helpers import EURUSD_D1, EURUSD_H1, bar, fx_daily, persist
+from .replay_helpers import (
+    EURUSD_D1,
+    EURUSD_H1,
+    SPX_D1,
+    bar,
+    fx_daily,
+    index_daily,
+    persist,
+    segmented_daily,
+)
 
 _IDENTITY = fixture_dataset_identity("a10b5-core")
 _SELECTION = default_selection(EURUSD_D1)
+#: A second accepted selection over the same cell, for the collision proofs.
+_OTHER_SELECTION = ReplaySelection(
+    style=TradingStyle.POSITION, requested_strategy=StrategyFamily.TREND_FOLLOWING
+)
 _YEAR = 2022
 
 #: Long enough that the warm-up window closes and several decisions follow,
@@ -84,10 +110,15 @@ def _root(tmp_path: Path, *, start: date = _TERMINAL_START, count: int = _COUNT)
     return root
 
 
-def _plan(key: CrossAssetSeriesKey = EURUSD_D1, year: int = _YEAR) -> FullReplayPreflight:
-    selection = default_selection(key)
+def _plan(
+    key: CrossAssetSeriesKey = EURUSD_D1,
+    year: int = _YEAR,
+    *,
+    selection: ReplaySelection | None = None,
+) -> FullReplayPreflight:
+    chosen = selection or default_selection(key)
     return FullReplayPreflight(
-        identity=_IDENTITY, shards=((key, year),), selections={key: selection}
+        identity=_IDENTITY, executions=((key, chosen, year),), years=(year,)
     )
 
 
@@ -96,6 +127,7 @@ def _run(tmp_path: Path, root: Path, *, plan: FullReplayPreflight | None = None,
         root,
         checkpoint_root=tmp_path / "checkpoints",
         report_path=tmp_path / "report.json",
+        observation_root=tmp_path / "observations",
         preflight=plan or _plan(),
         **kwargs,
     )
@@ -108,6 +140,33 @@ def _run(tmp_path: Path, root: Path, *, plan: FullReplayPreflight | None = None,
 # what Stage A decided rather than what Stage C resolved.
 
 
+def _observation(
+    *,
+    decision_class: DecisionClass,
+    direction: str = "BUY",
+    target_state: TargetState | None = None,
+    instrument: str = "EURUSD",
+    key: str = "2022-10-01",
+) -> Observation:
+    eligible = decision_class is DecisionClass.OUTCOME_ELIGIBLE
+    return Observation(
+        observation_id=f"{instrument}-{key}-{decision_class.value}",
+        asset_class="FOREX",
+        instrument=instrument,
+        timeframe="D1",
+        trading_style="SWING",
+        requested_strategy="AUTO",
+        selected_strategy="TREND_FOLLOWING",
+        year=2022,
+        analysis_candle_key=key,
+        analysis_reference_time=f"{key}T00:00:00.000000Z",
+        decision_class=decision_class,
+        direction=direction,
+        outcome_ineligible_reason=None if eligible else decision_class.value,
+        target_state=target_state,
+    )
+
+
 def _decision(
     *, side: str = "BUY", entry: str = "100", stop: str = "95", target: str = "110"
 ) -> ReplayDecision:
@@ -118,6 +177,7 @@ def _decision(
         signal_strength=50,
         strategy_used="TREND_FOLLOWING",
         market_state="TRENDING",
+        reference_status=REFERENCE_AVAILABLE,
         entry_reference_key="2022-10-02",
         entry_reference_open=entry,
         sessions_skipped=0,
@@ -255,7 +315,7 @@ def test_b5_does_not_alter_stage_a_or_stage_b(tmp_path: Path) -> None:
     accepted = replay_year_shard(
         root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
-    result, _ = replay_shard_unit(
+    result, _, _ = replay_shard_unit(
         root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
     assert result.content_identity() == accepted.content_identity()
@@ -287,8 +347,8 @@ def test_future_bars_move_stage_c_but_never_stage_a_or_stage_b(tmp_path: Path) -
             root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
         )
 
-    calm, calm_aggregate = build("calm", "130")
-    spike, spike_aggregate = build("spike", "400")
+    calm, calm_aggregate, _ = build("calm", "130")
+    spike, spike_aggregate, _ = build("spike", "400")
 
     # Every Stage-A/Stage-B result is identical. The series hashes differ,
     # because the bytes genuinely differ -- that is dataset identity, not a
@@ -312,7 +372,7 @@ def test_future_bars_move_stage_c_but_never_stage_a_or_stage_b(tmp_path: Path) -
 
 
 def test_exact_global_counts_and_every_accepted_class(tmp_path: Path) -> None:
-    _, aggregate = replay_shard_unit(
+    _, aggregate, _ = replay_shard_unit(
         _root(tmp_path), EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
     slots = aggregate.slots
@@ -330,7 +390,7 @@ def test_exact_global_counts_and_every_accepted_class(tmp_path: Path) -> None:
 
 
 def test_grouped_counts_reconcile_back_to_global_totals(tmp_path: Path) -> None:
-    _, aggregate = replay_shard_unit(
+    _, aggregate, _ = replay_shard_unit(
         _root(tmp_path), EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
     for dimension in BREAKDOWN_DIMENSIONS:
@@ -343,7 +403,7 @@ def test_grouped_counts_reconcile_back_to_global_totals(tmp_path: Path) -> None:
 
 
 def test_only_observed_groups_exist(tmp_path: Path) -> None:
-    _, aggregate = replay_shard_unit(
+    _, aggregate, _ = replay_shard_unit(
         _root(tmp_path), EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
     assert set(aggregate.breakdowns["instrument"]) == {"EURUSD"}
@@ -392,16 +452,8 @@ def test_only_frozen_metrics_are_produced() -> None:
 
 def test_an_ineligible_observation_contributes_no_target_state() -> None:
     with pytest.raises(AggregationError):
-        Observation(
-            asset_class="FOREX",
-            instrument="EURUSD",
-            timeframe="D1",
-            trading_style="SWING",
-            requested_strategy="AUTO",
-            selected_strategy="TREND_FOLLOWING",
-            year=2022,
+        _observation(
             decision_class=DecisionClass.RISK_REJECTED,
-            direction="BUY",
             target_state=TargetState.TP_HIT,
         )
 
@@ -418,10 +470,7 @@ def test_strategy_no_trade_is_never_reported_as_risk_rejected() -> None:
         }
     )
     assert not is_outcome_eligible(flat)
-    observation = classify(
-        EURUSD_D1, flat, selection=_SELECTION, year=_YEAR, target_state=None
-    )
-    assert observation.decision_class is DecisionClass.STRATEGY_NO_TRADE
+    assert classify(flat) is DecisionClass.STRATEGY_NO_TRADE
 
 
 def test_unusable_geometry_is_risk_rejected_not_reference_unavailable() -> None:
@@ -434,25 +483,30 @@ def test_unusable_geometry_is_risk_rejected_not_reference_unavailable() -> None:
             "take_profit": None,
         }
     )
-    observation = classify(
-        EURUSD_D1, declined, selection=_SELECTION, year=_YEAR, target_state=None
+    assert classify(declined) is DecisionClass.RISK_REJECTED
+    # And a missing reference is a different state, not this one.
+    stranded = ReplayDecision(
+        **{
+            **_decision().__dict__,
+            "reference_status": REFERENCE_ENTRY_UNAVAILABLE,
+            "entry_reference_key": None,
+            "entry_reference_open": None,
+            "sessions_skipped": None,
+            "entry": None,
+            "stop_loss": None,
+            "take_profit": None,
+            "resolved_direction": None,
+            "resolved_signal_strength": None,
+        }
     )
-    assert observation.decision_class is DecisionClass.RISK_REJECTED
+    assert classify(stranded) is DecisionClass.REFERENCE_ENTRY_UNAVAILABLE
 
 
 def test_reconciliation_fails_closed_on_a_doctored_aggregate() -> None:
     aggregate = fold(
         [
-            Observation(
-                asset_class="FOREX",
-                instrument="EURUSD",
-                timeframe="D1",
-                trading_style="SWING",
-                requested_strategy="AUTO",
-                selected_strategy="TREND_FOLLOWING",
-                year=2022,
+            _observation(
                 decision_class=DecisionClass.OUTCOME_ELIGIBLE,
-                direction="BUY",
                 target_state=TargetState.TP_HIT,
             )
         ]
@@ -465,7 +519,7 @@ def test_reconciliation_fails_closed_on_a_doctored_aggregate() -> None:
 
 def test_an_unclassified_observation_cannot_be_silently_dropped(tmp_path: Path) -> None:
     """A candidate that reaches no bucket breaks the tier join, loudly."""
-    _, aggregate = replay_shard_unit(
+    _, aggregate, _ = replay_shard_unit(
         _root(tmp_path), EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
     aggregate.slots["total_candidate_opportunities"] += 1
@@ -492,7 +546,7 @@ def test_shard_execution_order_does_not_change_the_aggregate(tmp_path: Path) -> 
     persist(root, EURUSD_D1, fx_daily(REPLAY_WINDOW_BARS + 40, start=date(2022, 10, 1)))
     units = []
     for year in (2022, 2023):
-        _, aggregate = replay_shard_unit(
+        _, aggregate, _ = replay_shard_unit(
             root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=year
         )
         units.append(aggregate)
@@ -524,16 +578,7 @@ def test_the_same_source_identities_give_the_same_report_hash(tmp_path: Path) ->
 def test_a_changed_selection_changes_the_run_identity(tmp_path: Path) -> None:
     root = _root(tmp_path)
     base = _run(tmp_path, root)
-    other = FullReplayPreflight(
-        identity=_IDENTITY,
-        shards=((EURUSD_D1, _YEAR),),
-        selections={
-            EURUSD_D1: type(_SELECTION)(
-                style=TradingStyle.POSITION,
-                requested_strategy=StrategyFamily.TREND_FOLLOWING,
-            )
-        },
-    )
+    other = _plan(selection=_OTHER_SELECTION)
     changed = run_full_replay(
         root,
         checkpoint_root=tmp_path / "cp2",
@@ -563,7 +608,7 @@ def test_a_changed_source_shard_changes_the_run_identity(tmp_path: Path) -> None
 
 def test_a_doctored_breakdown_group_fails_reconciliation(tmp_path: Path) -> None:
     """A group total that no longer sums to the global total must raise."""
-    _, aggregate = replay_shard_unit(
+    _, aggregate, _ = replay_shard_unit(
         _root(tmp_path), EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
     require_reconciled(aggregate)
@@ -598,10 +643,18 @@ def test_the_run_identity_is_the_hash_of_its_own_recorded_inputs(
         ).hexdigest()
         == run.run_identity
     )
-    shard = recorded["shards"][0]
-    assert set(shard) == {"shard_id", "source", "unit_digest"}
-    assert shard["unit_digest"] == run.units[0].digest()
-    assert shard["source"] == dict(run.units[0].source)
+    unit = recorded["units"][0]
+    assert set(unit) == {
+        "unit_id",
+        "selection",
+        "source",
+        "unit_digest",
+        "observation_digest",
+    }
+    assert unit["unit_id"] == run.units[0].unit_id
+    assert unit["unit_digest"] == run.units[0].digest()
+    assert unit["source"] == dict(run.units[0].source)
+    assert unit["observation_digest"] == run.units[0].observation_digest
 
 
 # -- resume and integrity --------------------------------------------------
@@ -638,7 +691,7 @@ def test_an_aggregate_unit_without_its_sealed_shard_is_not_trusted(
     root = _root(tmp_path)
     first = _run(tmp_path, root)
     shard = first.units[0].shard
-    shard_checkpoint_path(tmp_path / "checkpoints", shard).unlink()
+    shard_checkpoint_path(selection_root(tmp_path / "checkpoints", _SELECTION), shard).unlink()
     again = _run(tmp_path, root)
     assert again.resumed_shards == 0
     assert again.report_hash == first.report_hash
@@ -647,7 +700,9 @@ def test_an_aggregate_unit_without_its_sealed_shard_is_not_trusted(
 def test_a_tampered_shard_checkpoint_fails_closed(tmp_path: Path) -> None:
     root = _root(tmp_path)
     first = _run(tmp_path, root)
-    path = shard_checkpoint_path(tmp_path / "checkpoints", first.units[0].shard)
+    path = shard_checkpoint_path(
+        selection_root(tmp_path / "checkpoints", _SELECTION), first.units[0].shard
+    )
     stored = json.loads(path.read_text())
     stored["content_identity"]["decision_count"] += 1
     path.write_text(json.dumps(stored))
@@ -661,7 +716,7 @@ def test_a_tampered_shard_checkpoint_fails_closed(tmp_path: Path) -> None:
 def test_a_tampered_aggregate_unit_is_not_accepted(tmp_path: Path) -> None:
     root = _root(tmp_path)
     first = _run(tmp_path, root)
-    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard)
+    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard, _SELECTION)
     stored = json.loads(path.read_text())
     stored["content"]["aggregate"]["totals"]["tp_hit"] += 5
     path.write_text(json.dumps(stored))
@@ -673,7 +728,7 @@ def test_a_tampered_aggregate_unit_is_not_accepted(tmp_path: Path) -> None:
 def test_an_incomplete_aggregate_unit_is_not_accepted(tmp_path: Path) -> None:
     root = _root(tmp_path)
     first = _run(tmp_path, root)
-    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard)
+    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard, _SELECTION)
     stored = json.loads(path.read_text())
     del stored["content"]["source_checkpoint_digest"]
     path.write_text(json.dumps(stored))
@@ -691,7 +746,7 @@ def test_an_unrecognized_field_disqualifies_an_aggregate_unit(tmp_path: Path) ->
     root = _root(tmp_path)
     first = _run(tmp_path, root)
     assert _run(tmp_path, root).resumed_shards == 1
-    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard)
+    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard, _SELECTION)
     stored = json.loads(path.read_text())
     stored["content"]["note"] = "hand edited"
     # The digest is recomputed, so the unit is internally self-consistent:
@@ -709,7 +764,7 @@ def test_a_phantom_direction_group_fails_reconciliation(tmp_path: Path) -> None:
     It cannot be compared to the candidate total, so it needs its own check
     -- and that check has to bite.
     """
-    _, aggregate = replay_shard_unit(
+    _, aggregate, _ = replay_shard_unit(
         _root(tmp_path), EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
     require_reconciled(aggregate)
@@ -731,16 +786,7 @@ def test_a_phantom_direction_group_fails_reconciliation(tmp_path: Path) -> None:
 def test_an_aggregate_unit_from_another_selection_is_not_reused(tmp_path: Path) -> None:
     root = _root(tmp_path)
     _run(tmp_path, root)
-    other = FullReplayPreflight(
-        identity=_IDENTITY,
-        shards=((EURUSD_D1, _YEAR),),
-        selections={
-            EURUSD_D1: type(_SELECTION)(
-                style=TradingStyle.POSITION,
-                requested_strategy=StrategyFamily.TREND_FOLLOWING,
-            )
-        },
-    )
+    other = _plan(selection=_OTHER_SELECTION)
     assert (
         run_full_replay(
             root,
@@ -794,7 +840,7 @@ def test_a_report_that_did_not_reconcile_is_refused(tmp_path: Path) -> None:
 def test_aggregation_retains_no_decision_or_observation_history(
     tmp_path: Path,
 ) -> None:
-    _, aggregate = replay_shard_unit(
+    _, aggregate, _ = replay_shard_unit(
         _root(tmp_path), EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
     )
     # The whole aggregate is name-keyed integers. Anything else here would be
@@ -883,11 +929,17 @@ def test_the_plan_covers_exactly_the_sealed_universe_and_window() -> None:
     assert len(CROSS_ASSET_SERIES_KEYS) == 31
     plan = FullReplayPreflight(
         identity=_IDENTITY,
-        shards=tuple((key, year) for key in CROSS_ASSET_SERIES_KEYS for year in REPLAY_YEARS),
-        selections={key: default_selection(key) for key in CROSS_ASSET_SERIES_KEYS},
+        executions=tuple(
+            (key, selection, year)
+            for key in CROSS_ASSET_SERIES_KEYS
+            for selection in accepted_selections(key)
+            for year in REPLAY_YEARS
+        ),
+        years=REPLAY_YEARS,
     )
-    assert len(plan.shards) == 93
     assert len(plan.cells()) == 31
+    # 31 cells x 10 accepted selections x 3 years.
+    assert len(plan.executions) == 31 * 10 * 3
 
 
 def test_an_unresolvable_entry_reference_is_found_before_the_replay_starts(
@@ -941,15 +993,18 @@ def test_the_report_references_shards_by_hash_rather_than_by_decision(
     tmp_path: Path,
 ) -> None:
     core = _run(tmp_path, _root(tmp_path)).core
-    shards = core["source_shards"]
+    shards = core["source_units"]
     assert len(shards) == 1
     assert set(shards[0]) == {
-        "shard_id",
+        "unit_id",
+        "selection",
         "series_hash",
         "decision_count",
         "decisions_hash",
         "checkpoint_digest",
         "unit_digest",
+        "observation_digest",
+        "observation_count",
     }
     # Per-decision records would blow this up by orders of magnitude; a
     # shard contributes one reference, not its decisions.
@@ -966,3 +1021,412 @@ def test_breakdowns_declare_what_they_reconcile_to(tmp_path: Path) -> None:
         )
         for group in groups.values():
             assert group["reconciles_to"] == expected
+
+
+# -- segment-aware population accounting -----------------------------------
+
+
+def _segmented_root(tmp_path: Path, *lengths: int) -> tuple[Path, list]:
+    root = tmp_path / "segmented"
+    bars, missing = segmented_daily(*lengths)
+    persist(root, EURUSD_D1, bars)
+    return root, missing
+
+
+def test_the_first_segment_warm_up_is_not_gap_warm_up(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    _, aggregate, _ = replay_shard_unit(
+        root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+    )
+    assert aggregate.slots["warmup_excluded"] == REPLAY_WINDOW_BARS - 1
+    assert aggregate.slots["warmup_excluded_gap"] == 0
+
+
+def test_a_post_gap_rewarm_is_counted_as_warmup_excluded_gap(tmp_path: Path) -> None:
+    """The accepted bucket for an opportunity whose window would span a gap."""
+    segment = REPLAY_WINDOW_BARS + 5
+    root, _ = _segmented_root(tmp_path, REPLAY_WINDOW_BARS, segment)
+    _, aggregate, _ = replay_shard_unit(
+        root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+    )
+    slots = aggregate.slots
+    assert slots["warmup_excluded"] == REPLAY_WINDOW_BARS - 1
+    assert slots["warmup_excluded_gap"] == REPLAY_WINDOW_BARS - 1
+    assert slots["total_candidate_opportunities"] == 1 + (
+        segment - REPLAY_WINDOW_BARS + 1
+    )
+    assert slots["total_evaluation_slots"] == REPLAY_WINDOW_BARS + segment
+
+
+def test_two_gaps_reconcile(tmp_path: Path) -> None:
+    segment = REPLAY_WINDOW_BARS + 1
+    root, missing = _segmented_root(
+        tmp_path, REPLAY_WINDOW_BARS, segment, segment
+    )
+    assert len(missing) == 2
+    _, aggregate, _ = replay_shard_unit(
+        root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+    )
+    slots = aggregate.slots
+    assert slots["warmup_excluded"] == REPLAY_WINDOW_BARS - 1
+    assert slots["warmup_excluded_gap"] == 2 * (REPLAY_WINDOW_BARS - 1)
+    assert slots["total_candidate_opportunities"] == 1 + 2 + 2
+    assert all(reconcile(aggregate).values())
+
+
+def test_equation_one_holds_exactly_for_every_segmentation(tmp_path: Path) -> None:
+    for index, lengths in enumerate(
+        (
+            (REPLAY_WINDOW_BARS + 10,),
+            (REPLAY_WINDOW_BARS, REPLAY_WINDOW_BARS + 5),
+            (REPLAY_WINDOW_BARS // 2, REPLAY_WINDOW_BARS + 5),
+            (REPLAY_WINDOW_BARS, REPLAY_WINDOW_BARS + 1, REPLAY_WINDOW_BARS + 1),
+        )
+    ):
+        root = tmp_path / f"case{index}"
+        bars, _ = segmented_daily(*lengths)
+        persist(root, EURUSD_D1, bars)
+        _, aggregate, _ = replay_shard_unit(
+            root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+        )
+        slots = aggregate.slots
+        assert slots["total_evaluation_slots"] == (
+            slots["warmup_excluded"]
+            + slots["warmup_excluded_gap"]
+            + slots["total_candidate_opportunities"]
+        ), lengths
+        assert all(reconcile(aggregate).values()), lengths
+
+
+def test_a_market_closure_adds_no_gap_warm_up(tmp_path: Path) -> None:
+    """The index calendar's weekends are closures, so one segment only."""
+    root = tmp_path / "index"
+    bars = index_daily(REPLAY_WINDOW_BARS + 10)
+    persist(root, SPX_D1, bars)
+    selection = default_selection(SPX_D1)
+    _, aggregate, _ = replay_shard_unit(
+        root, SPX_D1, identity=_IDENTITY, selection=selection, year=_YEAR
+    )
+    assert aggregate.slots["warmup_excluded_gap"] == 0
+    assert aggregate.slots["warmup_excluded"] == REPLAY_WINDOW_BARS - 1
+    assert aggregate.slots["total_candidate_opportunities"] == len(bars) - (
+        REPLAY_WINDOW_BARS - 1
+    )
+
+
+def test_a_recorded_gap_no_longer_blocks_the_run(tmp_path: Path) -> None:
+    """Gaps are diagnostics now, not a veto on the whole universe."""
+    root, _ = _segmented_root(tmp_path, REPLAY_WINDOW_BARS, REPLAY_WINDOW_BARS + 5)
+    blocked = unresolvable_entry_references(root, years=(_YEAR,), cells=(EURUSD_D1,))
+    assert blocked == {"EURUSD/D1": {_YEAR: 1}}
+    run = _run(tmp_path, root)
+    assert run.aggregate.totals["reference_entry_unavailable"] >= 1
+    assert all(run.reconciliation.values())
+
+
+# -- Stage C and gaps -------------------------------------------------------
+
+
+def test_a_barrier_resolved_before_a_gap_stays_resolved() -> None:
+    """The accepted scan returns at the first touch, so the gap is irrelevant."""
+    series = _daily_series([("100", "112", "99", "111")])
+    outcome = stage_c(EURUSD_D1, _decision(), series=series, expires_at=_expiry(5))
+    assert outcome.state is TargetState.TP_HIT
+
+
+def test_an_unresolved_horizon_crossing_a_gap_is_insufficient_data(
+    tmp_path: Path,
+) -> None:
+    """Missing evidence is never read as "no barrier touch"."""
+    series = _daily_series([("100", "104", "99", "103"), ("103", "105", "101", "104")])
+    outcome = stage_c(EURUSD_D1, _decision(), series=series, expires_at=_expiry(5))
+    assert outcome.state is TargetState.INSUFFICIENT_DATA
+
+
+def test_stage_c_evidence_never_bridges_a_gap(tmp_path: Path, monkeypatch) -> None:
+    """Truncation happens in the shard path, not only in a hand-built series."""
+    import app.historical_evaluation.full_replay as module
+
+    spans: list[tuple[str, str]] = []
+    original = module.stage_c
+
+    def spy(key, decision, *, series, **kwargs):
+        spans.append((str(series[0].open_time.date()), str(series[-1].close_time.date())))
+        return original(key, decision, series=series, **kwargs)
+
+    monkeypatch.setattr(module, "stage_c", spy)
+    root, missing = _segmented_root(
+        tmp_path, REPLAY_WINDOW_BARS + 8, REPLAY_WINDOW_BARS + 8
+    )
+    replay_shard_unit(
+        root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+    )
+    for first, last in spans:
+        # No evidence window may start before the gap and end after it.
+        assert not (first < missing[0].isoformat() < last)
+
+
+# -- sealed observation shards ---------------------------------------------
+
+
+def _shard_dir(tmp_path: Path, selection: ReplaySelection = _SELECTION) -> Path:
+    return observation_shard_directory(tmp_path / "observations", selection, EURUSD_D1)
+
+
+def test_the_observation_shard_is_sealed_deterministically(tmp_path: Path) -> None:
+    hashes = set()
+    for label in ("a", "b"):
+        root = tmp_path / label
+        persist(root, EURUSD_D1, fx_daily(_COUNT, start=_TERMINAL_START))
+        run = run_full_replay(
+            root,
+            checkpoint_root=tmp_path / f"cp-{label}",
+            report_path=tmp_path / f"report-{label}.json",
+            observation_root=tmp_path / f"obs-{label}",
+            preflight=_plan(),
+        )
+        sealed = read_sealed_shard(
+            observation_shard_directory(
+                tmp_path / f"obs-{label}", _SELECTION, EURUSD_D1
+            ),
+            _YEAR,
+        )
+        assert sealed is not None
+        assert sealed.observation_count == run.aggregate.totals[
+            "total_candidate_opportunities"
+        ]
+        hashes.add(sealed.content_hash)
+    assert len(hashes) == 1
+
+
+def test_aggregation_from_the_sealed_rows_reproduces_the_report_totals(
+    tmp_path: Path,
+) -> None:
+    """The stream is the source of truth, not a by-product of the aggregate."""
+    run = _run(tmp_path, _root(tmp_path))
+    sealed = read_sealed_shard(_shard_dir(tmp_path), _YEAR)
+    assert sealed is not None
+    rebuilt = fold(iter_sealed_observations(sealed))
+    assert rebuilt.totals == run.aggregate.totals
+    assert rebuilt.breakdowns == run.aggregate.breakdowns
+
+
+def test_an_arbitrary_utc_sub_window_is_recoverable_from_the_rows(
+    tmp_path: Path,
+) -> None:
+    """No signal, strategy or risk logic is re-run to re-aggregate a window."""
+    run = _run(tmp_path, _root(tmp_path))
+    sealed = read_sealed_shard(_shard_dir(tmp_path), _YEAR)
+    assert sealed is not None
+    rows = list(iter_sealed_observations(sealed))
+    assert rows
+    cut = sorted(row.analysis_reference_time for row in rows)[len(rows) // 2]
+    window = fold(row for row in rows if row.analysis_reference_time >= cut)
+    assert 0 < window.totals["total_candidate_opportunities"] < len(rows)
+    assert all(reconcile(window).values())
+    # And the two halves sum back to the whole.
+    other = fold(row for row in rows if row.analysis_reference_time < cut)
+    assert (
+        window.totals["total_candidate_opportunities"]
+        + other.totals["total_candidate_opportunities"]
+        == run.aggregate.totals["total_candidate_opportunities"]
+    )
+
+
+def test_every_row_carries_the_accepted_observation_fields(tmp_path: Path) -> None:
+    _run(tmp_path, _root(tmp_path))
+    sealed = read_sealed_shard(_shard_dir(tmp_path), _YEAR)
+    assert sealed is not None
+    rows = list(iter_sealed_observations(sealed))
+    assert rows
+    identifiers = {row.observation_id for row in rows}
+    assert len(identifiers) == len(rows)
+    for row in rows:
+        assert row.evidence_class == "HISTORICAL_SIMULATED"
+        assert row.analysis_status == "AVAILABLE"
+        assert row.target_policy == CROSS_ASSET_TARGET_POLICY
+        assert row.selected_strategy != "AUTO"
+        assert row.analysis_candle_key and row.analysis_reference_time
+        assert row.outcome_eligible == (row.outcome_ineligible_reason is None)
+        if row.outcome_eligible:
+            assert row.entry_time and row.expires_at
+        else:
+            assert row.target_state is None
+    # Versions and provenance live once in the sealed header, not per row.
+    for name in ("composite_hash", "series_hash", "replay_contract_version",
+                 "outcome_policy_version", "target_policy", "selection"):
+        assert name in sealed.identity
+
+
+def test_an_incomplete_observation_shard_is_not_accepted(tmp_path: Path) -> None:
+    """The header lands last, so data without a header reads as absent."""
+    _run(tmp_path, _root(tmp_path))
+    directory = _shard_dir(tmp_path)
+    observation_header_path(directory, _YEAR).unlink()
+    assert read_sealed_shard(directory, _YEAR) is None
+
+
+def test_a_tampered_observation_shard_is_not_accepted(tmp_path: Path) -> None:
+    _run(tmp_path, _root(tmp_path))
+    directory = _shard_dir(tmp_path)
+    data = observation_data_path(directory, _YEAR)
+    rows = data.read_text().splitlines()
+    data.write_text("\n".join(rows[:-1]) + "\n")
+    assert read_sealed_shard(directory, _YEAR) is None
+
+    # An edited row keeps the count but breaks the content hash.
+    rows[0] = rows[0].replace('"BUY"', '"SELL"')
+    data.write_text("\n".join(rows) + "\n")
+    assert read_sealed_shard(directory, _YEAR) is None
+
+
+def test_a_unit_whose_observation_shard_vanished_is_replayed(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    first = _run(tmp_path, root)
+    assert _run(tmp_path, root).resumed_shards == 1
+    observation_header_path(_shard_dir(tmp_path), _YEAR).unlink()
+    again = _run(tmp_path, root)
+    assert again.resumed_shards == 0
+    assert again.report_hash == first.report_hash
+
+
+# -- selection universe and checkpoint isolation ---------------------------
+
+
+def test_the_accepted_selection_universe_is_enumerated_not_hardcoded() -> None:
+    for key in CROSS_ASSET_SERIES_KEYS:
+        selections = accepted_selections(key)
+        assert selections
+        # Every one is accepted by the existing authority, and nothing is
+        # widened: an incompatible combination is simply absent.
+        for selection in selections:
+            selection.validate_for(key)
+        assert len({(s.style, s.requested_strategy) for s in selections}) == len(
+            selections
+        )
+        assert all(
+            s.requested_strategy is not StrategyFamily.NEWS for s in selections
+        ), "NEWS is not an accepted cross-asset OHLC family"
+    # Deterministic order, independent of enum declaration or set iteration.
+    ordered = accepted_selections(EURUSD_D1)
+    assert list(ordered) == sorted(
+        ordered, key=lambda s: (s.style.value, s.requested_strategy.value)
+    )
+
+
+def test_two_selections_over_one_shard_do_not_collide(tmp_path: Path) -> None:
+    """The frozen A10B4 shard key carries no selection, so storage must."""
+    root = _root(tmp_path)
+    checkpoints = tmp_path / "checkpoints"
+    observations = tmp_path / "observations"
+    runs = {}
+    for name, selection in (("a", _SELECTION), ("b", _OTHER_SELECTION)):
+        runs[name] = run_full_replay(
+            root,
+            checkpoint_root=checkpoints,
+            report_path=tmp_path / f"report-{name}.json",
+            observation_root=observations,
+            preflight=_plan(selection=selection),
+        )
+        assert runs[name].resumed_shards == 0
+
+    assert selection_namespace(_SELECTION) != selection_namespace(_OTHER_SELECTION)
+    # Both units survived: neither overwrote the other.
+    for selection in (_SELECTION, _OTHER_SELECTION):
+        assert read_sealed_shard(
+            observation_shard_directory(observations, selection, EURUSD_D1), _YEAR
+        ) is not None
+    # And each resumes its own.
+    for name, selection in (("a", _SELECTION), ("b", _OTHER_SELECTION)):
+        again = run_full_replay(
+            root,
+            checkpoint_root=checkpoints,
+            report_path=tmp_path / f"report-{name}.json",
+            observation_root=observations,
+            preflight=_plan(selection=selection),
+        )
+        assert again.resumed_shards == 1
+        assert again.report_hash == runs[name].report_hash
+
+
+def test_a_changed_selection_universe_changes_the_run_identity(
+    tmp_path: Path,
+) -> None:
+    root = _root(tmp_path)
+    one = _run(tmp_path, root)
+    both = run_full_replay(
+        root,
+        checkpoint_root=tmp_path / "cp-both",
+        report_path=tmp_path / "report-both.json",
+        observation_root=tmp_path / "obs-both",
+        preflight=FullReplayPreflight(
+            identity=_IDENTITY,
+            executions=(
+                (EURUSD_D1, _SELECTION, _YEAR),
+                (EURUSD_D1, _OTHER_SELECTION, _YEAR),
+            ),
+            years=(_YEAR,),
+        ),
+    )
+    assert both.run_identity != one.run_identity
+    assert both.core["execution_units_declared"] == 2
+
+
+def test_reversed_execution_order_gives_the_same_canonical_report(
+    tmp_path: Path,
+) -> None:
+    root = _root(tmp_path)
+    forward = (
+        (EURUSD_D1, _SELECTION, _YEAR),
+        (EURUSD_D1, _OTHER_SELECTION, _YEAR),
+    )
+    hashes = set()
+    for label, executions in (("fwd", forward), ("rev", tuple(reversed(forward)))):
+        run = run_full_replay(
+            root,
+            checkpoint_root=tmp_path / f"cp-{label}",
+            report_path=tmp_path / f"report-{label}.json",
+            observation_root=tmp_path / f"obs-{label}",
+            preflight=FullReplayPreflight(
+                identity=_IDENTITY, executions=executions, years=(_YEAR,)
+            ),
+        )
+        hashes.add((run.run_identity, run.report_hash))
+    assert len(hashes) == 1
+
+
+def test_b5_never_reruns_stage_a_for_the_terminal_candidate(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A10B4 emits it now, so B5 has no special case left to call Stage A."""
+    import app.historical_evaluation.full_replay as module
+
+    assert not hasattr(module, "_classify_unreferenced_candidate")
+    assert "stage_a" not in dir(module)
+    root = _root(tmp_path)
+    _, aggregate, _ = replay_shard_unit(
+        root, EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+    )
+    # The terminal candidate is present, and it came from A10B4.
+    assert aggregate.totals["reference_entry_unavailable"] == 1
+
+
+def test_target_policy_populations_stay_separable(tmp_path: Path) -> None:
+    """Crypto TP1/TP2/TP3 and cross-asset PRIMARY must never merge.
+
+    Keeping `target_policy` a first-class breakdown dimension is what makes
+    that structural rather than a convention: a consumer can always read the
+    cross-asset population on its own, and a future crypto population
+    appears as its own group instead of being averaged in.
+    """
+    assert "target_policy" in BREAKDOWN_DIMENSIONS
+    core = _run(tmp_path, _root(tmp_path)).core
+    groups = core["breakdowns"]["target_policy"]
+    assert set(groups) == {CROSS_ASSET_TARGET_POLICY}
+    only = groups[CROSS_ASSET_TARGET_POLICY]
+    assert only["counts"] == core["counts"]
+    # The rate that must never be collapsed across policies is reported per
+    # group, with its own sample size.
+    assert only["metrics"]["primary_vs_sl"]["sample_size"] == (
+        core["counts"]["tp_hit"] + core["counts"]["sl_hit"]
+    )

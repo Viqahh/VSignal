@@ -26,7 +26,7 @@ inspected. An aggregate that cannot reconcile raises.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from decimal import ROUND_HALF_EVEN, Decimal
 from enum import StrEnum
@@ -35,10 +35,10 @@ from app.backtest.canonical import canonical_decimal
 from app.signals.models import Direction
 
 from .cross_asset_dataset import CrossAssetDatasetBar, CrossAssetSeriesKey
-from .domain import HistoricalTargetOutcome, TargetState
+from .domain import EvidenceClass, HistoricalTargetOutcome, TargetState
 from .errors import HistoricalEvaluationError
 from .outcomes import OutcomeCandle, resolve_target_historical
-from .replay import ReplayDecision, ReplaySelection, replay_decision_instant
+from .replay import ReplayDecision, replay_decision_instant
 
 __all__ = [
     "AGGREGATION_CONTRACT_VERSION",
@@ -307,26 +307,55 @@ def stage_c(
 
 @dataclass(frozen=True)
 class Observation:
-    """One classified candidate opportunity. Deliberately not retained.
+    """One ``HistoricalObservation`` (design §14.1): the source record.
 
-    This is the classification of a `HistoricalObservation` (design §14.1),
-    folded into counters immediately. A10B5 emits no per-observation stream.
+    Aggregates are derived **from** these, never the other way round. The
+    stream is written to a sealed shard as it is produced and folded into
+    counters in the same pass, so the deterministic per-observation evidence
+    survives the run and an arbitrary UTC sub-window can be re-aggregated
+    later by filtering it -- without re-running any signal logic.
+
+    Versions, dataset provenance and session/target policy are **not**
+    repeated per row: they are identical for every observation of a shard
+    and are bound once in that shard's sealed header, which is also what
+    the content hash covers.
     """
 
+    #: Deterministic opportunity identity: the shard's execution unit plus
+    #: this candle. Never a counter, never a clock.
+    observation_id: str
     asset_class: str
     instrument: str
     timeframe: str
     trading_style: str
     requested_strategy: str
+    #: The concrete family Stage A executed. Never ``AUTO``.
     selected_strategy: str
     year: int
+    #: ``T_k`` -- the analysis candle's own key.
+    analysis_candle_key: str
+    #: ``C_k`` -- the instant it closed, which is when the decision is taken.
+    analysis_reference_time: str
     decision_class: DecisionClass
     #: Stage-A direction. ``NO_TRADE`` for a non-directional decision.
     direction: str
+    #: Stage B's ``NEXT_BAR_OPEN`` reference, absent when there was none.
+    entry_time: str | None = None
+    expires_at: str | None = None
+    #: A10B4 raises rather than emitting a record when analysis fails, so an
+    #: emitted observation is always ``AVAILABLE``. Recorded, not assumed.
+    analysis_status: str = "AVAILABLE"
+    #: The exact accepted ineligibility code, or ``None`` when eligible.
+    outcome_ineligible_reason: str | None = None
+    #: The accepted risk reason, when the underlying policy provides one.
+    #: ``cross_asset_risk_levels`` returns no reason code, so this stays
+    #: ``None`` for cross-assets rather than inventing one.
+    risk_reason_code: str | None = None
     #: Present only for ``OUTCOME_ELIGIBLE`` -- an ineligible observation
     #: contributes no target state at all (§10.3.2).
     target_state: TargetState | None = None
     target_policy: str = CROSS_ASSET_TARGET_POLICY
+    evidence_class: str = EvidenceClass.HISTORICAL_SIMULATED.value
 
     def __post_init__(self) -> None:
         eligible = self.decision_class is DecisionClass.OUTCOME_ELIGIBLE
@@ -338,61 +367,90 @@ class Observation:
             raise AggregationError(
                 "an outcome-ineligible observation must contribute no target state"
             )
+        if eligible != (self.outcome_ineligible_reason is None):
+            raise AggregationError(
+                "exactly an ineligible observation carries an ineligibility reason"
+            )
+        if self.evidence_class != EvidenceClass.HISTORICAL_SIMULATED.value:
+            raise AggregationError("A10 produces HISTORICAL_SIMULATED evidence only")
+
+    @property
+    def outcome_eligible(self) -> bool:
+        return self.decision_class is DecisionClass.OUTCOME_ELIGIBLE
 
     def group(self, dimension: str) -> str:
         return str(self.year) if dimension == "year" else str(getattr(self, dimension))
+
+    def payload(self) -> dict[str, object]:
+        """Canonical row. Enum values become their accepted strings."""
+        return {
+            name: (
+                value.value
+                if isinstance(value, StrEnum)
+                else (None if value is None else value)
+            )
+            for name, value in (
+                (field.name, getattr(self, field.name)) for field in fields(self)
+            )
+        }
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, object]) -> Observation:
+        names = {field.name for field in fields(cls)}
+        if set(payload) != names:
+            raise AggregationError("observation row field set does not match")
+        values = dict(payload)
+        values["decision_class"] = DecisionClass(values["decision_class"])
+        state = values["target_state"]
+        values["target_state"] = None if state is None else TargetState(state)
+        return cls(**values)  # type: ignore[arg-type]
 
 
 def is_outcome_eligible(decision: ReplayDecision) -> bool:
     """Whether Stage B left a complete, actionable geometry.
 
     The single place this question is answered, so the shard loop and
-    ``classify`` cannot disagree about which decisions Stage C must resolve.
+    ``classify`` cannot disagree about which decisions Stage C resolves.
+
+    An available reference is required first. A10B4 states that explicitly,
+    so eligibility is never inferred from null geometry: no reference means
+    Stage B never ran, which is ``REFERENCE_ENTRY_UNAVAILABLE`` and not a
+    risk evaluation that declined.
     """
     return (
-        decision.direction != Direction.NO_TRADE.value
+        decision.has_reference
+        and decision.direction != Direction.NO_TRADE.value
         and decision.resolved_direction != Direction.NO_TRADE.value
         and None not in (decision.entry, decision.stop_loss, decision.take_profit)
     )
 
 
-def classify(
-    key: CrossAssetSeriesKey,
-    decision: ReplayDecision,
-    *,
-    selection: ReplaySelection,
-    year: int,
-    target_state: TargetState | None,
-) -> Observation:
-    """Classify one emitted A10B4 decision into exactly one bucket.
+def classify(decision: ReplayDecision) -> DecisionClass:
+    """Place one emitted A10B4 decision in exactly one accepted bucket.
 
-    A10B4 produces a decision only when validation, features, strategy and
-    the ``NEXT_BAR_OPEN`` reference all succeeded -- it raises otherwise --
-    so an emitted decision is always analysis-available with a reference. A
-    directional Stage-A decision whose Stage-B geometry is unusable is
-    ``RISK_REJECTED``: risk was evaluated successfully and declined, which
-    the accepted contract is explicit must not be called "risk unavailable"
-    (§10.3.1 correction 2). Stage-A ``NO_TRADE`` stays ``STRATEGY_NO_TRADE``
-    and is never folded into ``RISK_REJECTED``.
+    The accepted order (design §10.3.1), applied exactly:
+
+    1. Stage-A ``NO_TRADE`` is ``STRATEGY_NO_TRADE``. Checked first, and
+       never folded into a later bucket.
+    2. A directional decision whose ``NEXT_BAR_OPEN`` does not exist is
+       ``REFERENCE_ENTRY_UNAVAILABLE`` -- read from A10B4's explicit
+       ``reference_status``, never inferred from a null geometry.
+    3. A directional decision with a reference and complete geometry is
+       ``OUTCOME_ELIGIBLE``.
+    4. Otherwise risk was evaluated successfully and declined:
+       ``RISK_REJECTED``. The accepted contract is explicit that this must
+       not be called "risk unavailable" (§10.3.1 correction 2).
+
+    A10B4 raises rather than emitting a record when validation, features or
+    strategy fail, so an emitted decision is always analysis-available.
     """
     if decision.direction == Direction.NO_TRADE.value:
-        decision_class = DecisionClass.STRATEGY_NO_TRADE
-    elif is_outcome_eligible(decision):
-        decision_class = DecisionClass.OUTCOME_ELIGIBLE
-    else:
-        decision_class = DecisionClass.RISK_REJECTED
-    return Observation(
-        asset_class=key.asset_class.value,
-        instrument=key.instrument,
-        timeframe=key.timeframe,
-        trading_style=selection.style.value,
-        requested_strategy=selection.requested_strategy.value,
-        selected_strategy=decision.strategy_used,
-        year=year,
-        decision_class=decision_class,
-        direction=decision.direction,
-        target_state=target_state,
-    )
+        return DecisionClass.STRATEGY_NO_TRADE
+    if not decision.has_reference:
+        return DecisionClass.REFERENCE_ENTRY_UNAVAILABLE
+    if is_outcome_eligible(decision):
+        return DecisionClass.OUTCOME_ELIGIBLE
+    return DecisionClass.RISK_REJECTED
 
 
 def _bump(counts: Counts, observation: Observation) -> None:

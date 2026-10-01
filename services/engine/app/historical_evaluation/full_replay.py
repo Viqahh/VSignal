@@ -28,10 +28,19 @@ import hashlib
 import json
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from app.cross_asset.runtime import (
+    ANALYSIS_VERSION,
+    FEATURE_VERSION,
+    RISK_VERSION,
+    IncompatibleAnalysisInput,
+)
+from app.multi_strategy.domain import StrategyFamily
+from app.trading_modes.domain import TradingStyle
 from app.trading_modes.risk import STYLE_HORIZON_SECONDS
 
 from .aggregation import (
@@ -57,7 +66,6 @@ from .cross_asset_dataset import (
     FROZEN_WINDOW_START,
     CrossAssetDatasetBar,
     CrossAssetSeriesKey,
-    is_expected_session_key,
     iter_cross_asset_series,
     write_json_atomic,
 )
@@ -65,8 +73,18 @@ from .domain import (
     HISTORICAL_EVALUATION_VERSION,
     HISTORICAL_OUTCOME_POLICY_VERSION,
     EvidenceClass,
+    TargetState,
 )
-from .multimarket import HistoricalEligibility, historical_contract_for
+from .multimarket import (
+    ACCEPTED_CRYPTO_DATASET_HASH,
+    HistoricalEligibility,
+    historical_contract_for,
+)
+from .observations import (
+    ObservationShardWriter,
+    SealedObservationShard,
+    read_sealed_shard,
+)
 from .outcomes import OutcomeCandle
 from .replay import (
     ENTRY_POLICY,
@@ -81,15 +99,13 @@ from .replay import (
     ReplayShardResult,
     bind_series,
     completed_shard_digest,
-    default_selection,
     fold_shard_result,
+    is_segment_boundary,
     iter_shard_decisions,
     replay_decision_instant,
-    replay_observation,
     reproducibility_inputs,
     sealed_dataset_identity,
     shard_checkpoint_path,
-    stage_a,
 )
 
 __all__ = [
@@ -98,8 +114,13 @@ __all__ = [
     "FullReplayRun",
     "ShardUnit",
     "aggregate_unit_path",
+    "selection_namespace",
+    "selection_root",
+    "accepted_selections",
     "preflight_full_replay",
     "unresolvable_entry_references",
+    "observation_shard_directory",
+    "observation_identity",
     "replay_shard_unit",
     "run_full_replay",
     "verify_full_replay_report",
@@ -159,25 +180,83 @@ def _sha256_json(payload: object) -> str:
 # --------------------------------------------------------------------------- #
 
 
+def accepted_selections(key: CrossAssetSeriesKey) -> tuple[ReplaySelection, ...]:
+    """Every selection the accepted cross-asset contract allows for ``key``.
+
+    Enumerated by *asking* ``validate_compatibility`` rather than by
+    carrying a second compatibility table: an incompatible style or family
+    simply raises and is skipped, so runtime capability is never widened and
+    the two can never drift apart. Sorted by value, so the order does not
+    depend on enum declaration order or on any set iteration.
+    """
+    accepted: list[ReplaySelection] = []
+    for style in sorted(TradingStyle, key=lambda item: item.value):
+        for strategy in sorted(StrategyFamily, key=lambda item: item.value):
+            candidate = ReplaySelection(style=style, requested_strategy=strategy)
+            try:
+                candidate.validate_for(key)
+            except IncompatibleAnalysisInput:
+                continue
+            accepted.append(candidate)
+    if not accepted:
+        raise FullReplayError(f"{key.instrument}/{key.timeframe} accepts no selection")
+    return tuple(accepted)
+
+
 @dataclass(frozen=True)
 class FullReplayPreflight:
-    """The verified dataset identity and the exact eligible shard set."""
+    """The verified dataset identity and the exact eligible execution plan.
+
+    One *execution unit* is ``(cell, selection, UTC year)``. The frozen
+    A10B4 shard key carries no selection, so many units share one shard key
+    -- which is why storage is namespaced by selection identity.
+    """
 
     identity: ReplayDatasetIdentity
-    shards: tuple[tuple[CrossAssetSeriesKey, int], ...]
-    selections: Mapping[CrossAssetSeriesKey, ReplaySelection]
+    executions: tuple[tuple[CrossAssetSeriesKey, ReplaySelection, int], ...]
+    years: tuple[int, ...]
+    gap_diagnostics: Mapping[str, Mapping[int, int]] = field(default_factory=dict)
 
     def cells(self) -> tuple[CrossAssetSeriesKey, ...]:
-        return tuple(dict.fromkeys(key for key, _ in self.shards))
+        return tuple(dict.fromkeys(key for key, _, _ in self.executions))
+
+    def selections(self) -> Mapping[str, tuple[ReplaySelection, ...]]:
+        """The declared selection universe, in canonical order.
+
+        Sorted rather than left in execution order, so planning the same
+        units in a different sequence records the same universe -- and
+        therefore the same run identity and report hash.
+        """
+        out: dict[str, set[ReplaySelection]] = {}
+        for key, selection, _ in self.executions:
+            out.setdefault(f"{key.instrument}/{key.timeframe}", set()).add(selection)
+        return {
+            cell: tuple(
+                sorted(
+                    values,
+                    key=lambda item: (
+                        item.style.value,
+                        item.requested_strategy.value,
+                    ),
+                )
+            )
+            for cell, values in out.items()
+        }
 
     def summary(self) -> dict[str, object]:
+        per_cell = self.selections()
         return {
             "dataset_version": self.identity.dataset_version,
             "composite_hash": self.identity.composite_hash,
             "session_policy_version": self.identity.session_policy_version,
-            "cells": len(self.cells()),
-            "years": list(REPLAY_YEARS),
-            "shards": len(self.shards),
+            "cross_asset_cells": len(self.cells()),
+            "years": list(self.years),
+            "selection_fan_out": sum(len(values) for values in per_cell.values()),
+            "execution_units": len(self.executions),
+            "cells_with_recorded_gaps": len(self.gap_diagnostics),
+            "recorded_gap_candidates": sum(
+                sum(years.values()) for years in self.gap_diagnostics.values()
+            ),
         }
 
 
@@ -185,7 +264,10 @@ def preflight_full_replay(
     root: Path,
     *,
     years: Sequence[int] = REPLAY_YEARS,
-    selection_for: Callable[[CrossAssetSeriesKey], ReplaySelection] = default_selection,
+    selections_for: Callable[
+        [CrossAssetSeriesKey], tuple[ReplaySelection, ...]
+    ] = accepted_selections,
+    gap_diagnostics: bool = True,
 ) -> FullReplayPreflight:
     """Verify the sealed dataset and the eligible universe, or fail closed.
 
@@ -197,8 +279,13 @@ def preflight_full_replay(
     say the same thing before a single candle is replayed.
 
     The manifest is verified **once**: re-deriving the cell set through a
-    second verification would rehash every one of the sealed series again
-    for an answer this identity already carries.
+    second verification would rehash every sealed series again for an answer
+    this identity already carries.
+
+    Recorded gaps are **reported, never a blocker**. They have three
+    separate accepted consequences -- segment reset, an unavailable Stage-B
+    reference, and truncated Stage-C evidence -- each handled in the replay.
+    Blocking on them would be A10B5 narrowing the universe.
     """
     identity = sealed_dataset_identity(root)
     expected = {f"{key.instrument}/{key.timeframe}" for key in CROSS_ASSET_SERIES_KEYS}
@@ -218,35 +305,28 @@ def preflight_full_replay(
                 f"{key.instrument} eligibility is bound to a different dataset hash"
             )
 
-    unresolvable = unresolvable_entry_references(root, years=years)
-    if unresolvable:
-        listed = ", ".join(
-            f"{cell}:{sorted(affected)}" for cell, affected in sorted(unresolvable.items())
-        )
-        # The identity gate has already passed at this point, so it is named
-        # here: a reviewer reading only this message must be able to tell
-        # that the dataset verified and the *replay* gate is what refused.
-        raise FullReplayError(
-            f"identity verified ({identity.dataset_version} "
-            f"{identity.composite_hash}, {len(identity.series_hashes)} cells), "
-            "but the sealed series contain bars the frozen session policy "
-            "expects and does not hold, so the accepted A10B4 NEXT_BAR_OPEN "
-            "rule cannot resolve every entry reference and the production "
-            f"replay must not start: {listed}"
-        )
-
     ordered_years = tuple(sorted(set(years)))
     if not ordered_years or not set(ordered_years) <= set(REPLAY_YEARS):
         raise FullReplayError("years must be a non-empty subset of the frozen window")
 
-    selections = {key: selection_for(key) for key in CROSS_ASSET_SERIES_KEYS}
-    for key, selection in selections.items():
-        selection.validate_for(key)
-    shards = tuple(
-        (key, year) for key in CROSS_ASSET_SERIES_KEYS for year in ordered_years
+    # Deterministic order: instrument, timeframe, trading style, requested
+    # strategy, year. CROSS_ASSET_SERIES_KEYS is already sorted by the first
+    # two, and `accepted_selections` by the next two.
+    executions = tuple(
+        (key, selection, year)
+        for key in CROSS_ASSET_SERIES_KEYS
+        for selection in selections_for(key)
+        for year in ordered_years
     )
     return FullReplayPreflight(
-        identity=identity, shards=shards, selections=selections
+        identity=identity,
+        executions=executions,
+        years=ordered_years,
+        gap_diagnostics=(
+            unresolvable_entry_references(root, years=ordered_years)
+            if gap_diagnostics
+            else {}
+        ),
     )
 
 
@@ -256,18 +336,22 @@ def unresolvable_entry_references(
     years: Sequence[int] = REPLAY_YEARS,
     cells: Sequence[CrossAssetSeriesKey] = CROSS_ASSET_SERIES_KEYS,
 ) -> dict[str, dict[int, int]]:
-    """Cells whose entry references A10B4 cannot resolve, per year.
+    """Recorded-gap diagnostics: candidates with no ``NEXT_BAR_OPEN``, per year.
 
-    A10B4 walks the canonical grid forward from ``C_k`` and fails closed on a
-    key the frozen session policy *expects* but the sealed series does not
-    hold -- it is missing data, never a closure, and nothing is synthesized.
-    That makes it a pre-run property of the bytes, so it is measured here at
-    decode speed rather than discovered hours into a replay. The predicate is
-    ``is_expected_session_key``: the same one the dataset used to record its
-    gaps and A10B4 uses to skip closures, so the three cannot disagree.
+    A genuine recorded gap is **not** a blocker. It has three separate
+    accepted consequences, each handled in the replay: the feature history
+    resets (``warmup_excluded_gap``), the Stage-B reference is
+    ``REFERENCE_ENTRY_UNAVAILABLE``, and Stage-C evidence truncates so an
+    unresolved horizon becomes ``INSUFFICIENT_DATA``. This exists only so a
+    preflight can *report* their shape before a long run, which is why it is
+    measured at decode speed with no Stage A.
 
-    Returns ``{"INSTRUMENT/TIMEFRAME": {year: unresolvable_decisions}}`` --
-    empty when every planned shard is replayable. Provider-free.
+    The question "is this a gap?" is answered by A10B4's own
+    ``is_segment_boundary`` -- the same predicate the replay uses -- so a
+    diagnostic can never disagree with the run it describes.
+
+    Returns ``{"INSTRUMENT/TIMEFRAME": {year: candidates_without_reference}}``.
+    Provider-free.
     """
     wanted = set(years)
     blocked: dict[str, dict[int, int]] = {}
@@ -275,29 +359,143 @@ def unresolvable_entry_references(
         previous: date | datetime | None = None
         affected: dict[int, int] = {}
         for bar in iter_cross_asset_series(root, key):
-            if previous is not None and previous.year in wanted:
-                candidate = _next_grid_key(key, previous)
-                while candidate < bar.key:
-                    if is_expected_session_key(key, candidate):
-                        affected[previous.year] = affected.get(previous.year, 0) + 1
-                        break
-                    candidate = _next_grid_key(key, candidate)
+            if (
+                previous is not None
+                and previous.year in wanted
+                and is_segment_boundary(key, previous, bar)
+            ):
+                affected[previous.year] = affected.get(previous.year, 0) + 1
             previous = bar.key
         if affected:
             blocked[f"{key.instrument}/{key.timeframe}"] = affected
     return blocked
 
 
-def _next_grid_key(
-    key: CrossAssetSeriesKey, current: date | datetime
-) -> date | datetime:
-    """The next canonical key, on the same grid A10B4 walks."""
-    return current + (timedelta(days=1) if key.timeframe == "D1" else key.interval)
-
-
 # --------------------------------------------------------------------------- #
 # One shard: stream once, decide, resolve, aggregate
 # --------------------------------------------------------------------------- #
+
+
+@contextmanager
+def _observation_writer(
+    observation_root: Path | None,
+    selection: ReplaySelection,
+    key: CrossAssetSeriesKey,
+    year: int,
+    unit: Mapping[str, object],
+) -> Iterator[ObservationShardWriter | None]:
+    """The shard's writer, or ``None`` when no observation root was given.
+
+    One ``with`` either way, so the streaming pass has a single shape and
+    cannot forget to seal on one branch.
+    """
+    if observation_root is None:
+        yield None
+        return
+    with ObservationShardWriter(
+        observation_shard_directory(observation_root, selection, key),
+        year,
+        identity=unit,
+    ) as writer:
+        yield writer
+
+
+def observation_shard_directory(
+    observation_root: Path, selection: ReplaySelection, key: CrossAssetSeriesKey
+) -> Path:
+    """Namespaced by selection, for the same reason checkpoints are."""
+    return (
+        observation_root
+        / "selection"
+        / selection_namespace(selection)
+        / key.instrument
+        / key.timeframe
+    )
+
+
+def observation_identity(
+    identity: ReplayDatasetIdentity,
+    shard: ReplayShard,
+    selection: ReplaySelection,
+    series_hash: str,
+) -> dict[str, object]:
+    """What a sealed observation shard binds. No absolute path, by design.
+
+    Everything here is identical for every row of the shard, which is why it
+    lives in the header once rather than on each observation.
+    """
+    return {
+        "shard_id": shard.canonical_id(),
+        "selection": selection.identity(),
+        "selection_namespace": selection_namespace(selection),
+        "dataset_version": identity.dataset_version,
+        "composite_hash": identity.composite_hash,
+        "series_hash": series_hash,
+        "session_policy_version": identity.session_policy_version,
+        "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
+        "replay_contract_version": REPLAY_CONTRACT_VERSION,
+        "entry_policy": ENTRY_POLICY,
+        "analysis_version": ANALYSIS_VERSION,
+        "feature_version": FEATURE_VERSION,
+        "risk_version": RISK_VERSION,
+        "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
+        "historical_evaluation_version": HISTORICAL_EVALUATION_VERSION,
+        "target_policy": CROSS_ASSET_TARGET_POLICY,
+        "evidence_class": EvidenceClass.HISTORICAL_SIMULATED.value,
+    }
+
+
+def _observation_id(unit: Mapping[str, object], decision_key: str) -> str:
+    """Deterministic: the execution unit plus this candle. Never a counter."""
+    return _sha256_json({"unit": dict(unit), "decision_key": decision_key})[:32]
+
+
+def _observe(
+    key: CrossAssetSeriesKey,
+    decision: ReplayDecision,
+    *,
+    selection: ReplaySelection,
+    year: int,
+    unit: Mapping[str, object],
+    horizon: timedelta,
+    target_state: TargetState | None,
+) -> Observation:
+    """Build the full `HistoricalObservation` for one A10B4 decision.
+
+    `classify` owns the accepted bucket order and nothing else; this is the
+    only place a `HistoricalObservation` is built. It adds the temporal and
+    provenance fields the artifact contract requires, and nothing it cannot
+    source honestly -- `cross_asset_risk_levels` publishes no reason code,
+    so `risk_reason_code` stays absent rather than invented.
+    """
+    decision_class = classify(decision)
+    reference_time = datetime.strptime(
+        decision.decision_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+    ).replace(tzinfo=UTC)
+    eligible = decision_class is DecisionClass.OUTCOME_ELIGIBLE
+    return Observation(
+        observation_id=_observation_id(unit, decision.decision_key),
+        asset_class=key.asset_class.value,
+        instrument=key.instrument,
+        timeframe=key.timeframe,
+        trading_style=selection.style.value,
+        requested_strategy=selection.requested_strategy.value,
+        selected_strategy=decision.strategy_used,
+        year=year,
+        analysis_candle_key=decision.decision_key,
+        analysis_reference_time=decision.decision_at,
+        decision_class=decision_class,
+        direction=decision.direction,
+        entry_time=decision.entry_reference_key,
+        expires_at=(
+            None
+            if not decision.has_reference
+            else (reference_time + horizon).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        ),
+        outcome_ineligible_reason=None if eligible else decision_class.value,
+        risk_reason_code=None,
+        target_state=target_state,
+    )
 
 
 @dataclass(frozen=True)
@@ -324,13 +522,19 @@ def replay_shard_unit(
     year: int,
     series_hash: str | None = None,
     lower_series_for: LowerSeriesFor | None = None,
-) -> tuple[ReplayShardResult, ShardAggregate]:
+    observation_root: Path | None = None,
+) -> tuple[ReplayShardResult, ShardAggregate, SealedObservationShard | None]:
     """Replay one sealed cell-year and aggregate it in one streaming pass.
 
     Stage A and Stage B come from ``iter_shard_decisions`` untouched; the
     sealed shard digest comes from ``fold_shard_result`` untouched. The only
     thing added is Stage C, which reads a bounded trail of bars **after** the
     entry reference and nothing else.
+
+    With ``observation_root`` the observation stream is written to a sealed
+    shard as it is produced, and the aggregate is folded from the very same
+    `Observation` objects -- one canonical fold, so re-aggregating the sealed
+    rows later reproduces these counters exactly.
     """
     selection.validate_for(key)
     resolved_hash = series_hash or bind_series(root, key, identity)
@@ -347,13 +551,51 @@ def replay_shard_unit(
     horizon_bars = -(-int(horizon.total_seconds()) // int(key.interval.total_seconds()))
     capacity = max(horizon_bars + _TRAIL_MARGIN, REPLAY_WINDOW_BARS)
 
+    unit = observation_identity(identity, shard, selection, resolved_hash)
     aggregate = ShardAggregate()
     trail: list[CrossAssetDatasetBar] = []
     pending: deque[_Pending] = deque()
     state = {"streamed": 0, "trail_start": 0, "decisions": 0}
 
+    def emit(decision: ReplayDecision, target_state: TargetState | None) -> None:
+        """The single fold: one observation, written and counted once.
+
+        Rows reach the sealed shard in resolution order -- an eligible
+        decision is recorded once its horizon is observed -- which is
+        deterministic for a given input. Re-aggregating the sealed rows
+        therefore reproduces these counters exactly, and any UTC sub-window
+        can be recovered by filtering `analysis_reference_time`.
+        """
+        observation = _observe(
+            key,
+            decision,
+            selection=selection,
+            year=year,
+            unit=unit,
+            horizon=horizon,
+            target_state=target_state,
+        )
+        if writer is not None:
+            writer.write(observation)
+        aggregate.add(observation)
+
     def tap() -> Iterator[CrossAssetDatasetBar]:
+        """Stream the series once, counting the pre-opportunity tier.
+
+        Warm-up is **per contiguous segment**, not per series (A10A §6.3).
+        The boundary comes from A10B4's own ``is_segment_boundary``, so this
+        cannot disagree with the replay about what a gap is -- and a session
+        closure is not one, so it never starts a segment.
+        """
+        previous: CrossAssetDatasetBar | None = None
+        segment = 0
+        observed_in_segment = 0
         for bar in iter_cross_asset_series(root, key):
+            if previous is not None and is_segment_boundary(key, previous.key, bar):
+                segment += 1
+                observed_in_segment = 0
+            observed_in_segment += 1
+            previous = bar
             trail.append(bar)
             state["streamed"] += 1
             if len(trail) > 2 * capacity:
@@ -361,11 +603,14 @@ def replay_shard_unit(
                 state["trail_start"] = state["streamed"] - len(trail)
             if bar.key.year == year:
                 aggregate.slots["total_evaluation_slots"] += 1
-                # A bar earlier than the Nth in its series can never be a
-                # decision bar, which is A10B4's own window rule rather than
-                # a second copy of its loop.
-                if state["streamed"] < REPLAY_WINDOW_BARS:
-                    aggregate.slots["warmup_excluded"] += 1
+                # A candle earlier than the Nth of its segment can never be
+                # a decision bar -- A10B4's own window rule, not a second
+                # copy of its loop. Which warm-up bucket it falls in depends
+                # only on whether a gap preceded the segment.
+                if observed_in_segment < REPLAY_WINDOW_BARS:
+                    aggregate.slots[
+                        "warmup_excluded" if segment == 0 else "warmup_excluded_gap"
+                    ] += 1
             yield bar
             # Draining here rather than in the decision loop is load-bearing.
             # A10B4 streams the whole series but yields decisions only for the
@@ -386,11 +631,20 @@ def replay_shard_unit(
                 f"{key.instrument}/{key.timeframe}: the entry reference left the "
                 "bounded trail before its horizon could be resolved"
             )
+        # Stage C's evidence stops at the first genuine gap. A missing
+        # interval is not "no barrier touch", not a closure unless the
+        # session policy says so, and never permission to jump to the later
+        # bar -- so the truncated horizon is simply not fully observed, and
+        # the accepted resolver reports INSUFFICIENT_DATA on its own terms.
+        # A barrier authoritatively resolved before the gap still resolves,
+        # because the accepted scan returns at the first touch.
         end = offset
         while end < len(trail):
             bar = trail[end]
             end += 1
             if replay_decision_instant(key, bar.key) > item.expires_at:
+                break
+            if end < len(trail) and is_segment_boundary(key, bar.key, trail[end]):
                 break
         series = [outcome_bar(key, trail[index]) for index in range(offset, end)]
         outcome = stage_c(
@@ -402,15 +656,7 @@ def replay_shard_unit(
                 None if lower_series_for is None else lower_series_for(key, item.decision)
             ),
         )
-        aggregate.add(
-            classify(
-                key,
-                item.decision,
-                selection=selection,
-                year=year,
-                target_state=outcome.state,
-            )
-        )
+        emit(item.decision, outcome.state)
 
     def drain(*, final: bool) -> None:
         while pending:
@@ -423,113 +669,40 @@ def replay_shard_unit(
             key, tap(), selection=selection, year=year
         ):
             state["decisions"] += 1
-            # The generator has just produced the lookahead bar, so the
-            # entry reference is the newest bar and C_k the one before it.
-            entry_index = state["streamed"] - 1
-            decision_bar = trail[entry_index - 1 - state["trail_start"]]
-            expires_at = replay_decision_instant(key, decision_bar.key) + horizon
             if is_outcome_eligible(decision):
+                # An eligible decision has a reference, so the generator has
+                # just produced the lookahead bar: it is the newest bar and
+                # C_k is the one before it. A record *without* a reference --
+                # a gap, or the series' final candle -- has no lookahead bar
+                # at all, which is why this arithmetic sits on this branch.
+                entry_index = state["streamed"] - 1
+                expires_at = replay_decision_instant(key, trail[-2].key) + horizon
                 pending.append(_Pending(decision, entry_index, expires_at))
             else:
-                # Ineligible: classified now and never given a target state.
-                aggregate.add(
-                    classify(
-                        key,
-                        decision,
-                        selection=selection,
-                        year=year,
-                        target_state=None,
-                    )
-                )
+                # Ineligible: recorded now, and never given a target state.
+                emit(decision, None)
             yield decision
         drain(final=True)
-        _classify_unreferenced_candidate(
-            key, selection, year, trail, aggregate, state
-        )
 
-    result = fold_shard_result(
-        shard,
-        identity,
-        selection,
-        resolved_hash,
-        classified(),
-        label=f"{key.instrument}/{key.timeframe}",
-    )
-    aggregate.slots["total_candidate_opportunities"] = _candidate_count(aggregate)
+    sealed: SealedObservationShard | None = None
+    with _observation_writer(observation_root, selection, key, year, unit) as writer:
+        result = fold_shard_result(
+            shard,
+            identity,
+            selection,
+            resolved_hash,
+            classified(),
+            label=f"{key.instrument}/{key.timeframe}",
+        )
+        if writer is not None:
+            sealed = writer.seal()
+    # Equation (1). A10B4 emits exactly one record per candidate -- including
+    # the terminal one and every unavailable reference -- so the candidate
+    # total is the record count, and the identity is a genuine check rather
+    # than a definition.
+    aggregate.slots["total_candidate_opportunities"] = state["decisions"]
     require_reconciled(aggregate)
-    return result, aggregate
-
-
-def _candidate_count(aggregate: ShardAggregate) -> int:
-    """Equation (1) rearranged: slots minus the pre-opportunity tier."""
-    return (
-        aggregate.slots["total_evaluation_slots"]
-        - aggregate.slots["warmup_excluded"]
-        - aggregate.slots["warmup_excluded_gap"]
-    )
-
-
-def _classify_unreferenced_candidate(
-    key: CrossAssetSeriesKey,
-    selection: ReplaySelection,
-    year: int,
-    trail: list[CrossAssetDatasetBar],
-    aggregate: ShardAggregate,
-    state: Mapping[str, int],
-) -> None:
-    """Classify the one candidate A10B4 cannot decide: the series' last bar.
-
-    A10B4 skips a full-window in-year bar only when no bar follows it, which
-    happens exactly once and only in the shard holding the end of the
-    series. Stage A *can* run there -- the window is complete -- but Stage B
-    has no ``NEXT_BAR_OPEN``, which is the accepted
-    ``REFERENCE_ENTRY_UNAVAILABLE`` bucket (§10.3.1 step 1). Dropping it
-    would understate the Signal Coverage denominator, so it is decided
-    through A10B4's own public Stage-A seam rather than guessed.
-    """
-    unreferenced = _candidate_count(aggregate) - state["decisions"]
-    if unreferenced == 0:
-        return
-    if unreferenced != 1 or not trail or trail[-1].key.year != year:
-        raise FullReplayError(
-            f"{key.instrument}/{key.timeframe} {year}: {unreferenced} candidate "
-            "opportunities are unaccounted for; the decision tier would not reconcile"
-        )
-    window = tuple(
-        replay_observation(key, bar) for bar in trail[-REPLAY_WINDOW_BARS:]
-    )
-    if len(window) != REPLAY_WINDOW_BARS:
-        raise FullReplayError("the terminal candidate has no complete Stage-A window")
-    decided = stage_a(
-        key, selection, window, replay_decision_instant(key, trail[-1].key)
-    )
-    aggregate.add(
-        _terminal_observation(key, selection, year, decided.direction.value)
-    )
-
-
-def _terminal_observation(
-    key: CrossAssetSeriesKey, selection: ReplaySelection, year: int, direction: str
-) -> Observation:
-    no_trade = direction == "NO_TRADE"
-    return Observation(
-        asset_class=key.asset_class.value,
-        instrument=key.instrument,
-        timeframe=key.timeframe,
-        trading_style=selection.style.value,
-        requested_strategy=selection.requested_strategy.value,
-        # Stage A ran and selected a family; only the Stage-B reference is
-        # missing, so the selection is reported rather than blanked.
-        selected_strategy=selection.requested_strategy.value,
-        year=year,
-        decision_class=(
-            DecisionClass.STRATEGY_NO_TRADE
-            if no_trade
-            else DecisionClass.REFERENCE_ENTRY_UNAVAILABLE
-        ),
-        direction=direction,
-        target_state=None,
-    )
+    return result, aggregate, sealed
 
 
 # --------------------------------------------------------------------------- #
@@ -542,9 +715,20 @@ class ShardUnit:
     """A sealed per-shard aggregate, bound to the A10B4 shard it came from."""
 
     shard: ReplayShard
+    selection: ReplaySelection
     source: Mapping[str, object]
     source_checkpoint_digest: str
     aggregate: ShardAggregate
+    #: The sealed observation shard this aggregate was folded from, when the
+    #: run persisted one. Bound here so resume cannot reuse an aggregate
+    #: whose authoritative rows are missing or no longer match.
+    observation_digest: str | None = None
+    observation_count: int | None = None
+
+    @property
+    def unit_id(self) -> str:
+        """Shard key plus selection -- the actual execution unit."""
+        return f"{self.shard.canonical_id()}#{selection_namespace(self.selection)}"
 
     def payload(self) -> dict[str, object]:
         content = self.content()
@@ -557,8 +741,12 @@ class ShardUnit:
     def content(self) -> dict[str, object]:
         return {
             "aggregation_contract_version": AGGREGATION_CONTRACT_VERSION,
+            "unit_id": self.unit_id,
+            "selection": self.selection.identity(),
             "source": dict(self.source),
             "source_checkpoint_digest": self.source_checkpoint_digest,
+            "observation_digest": self.observation_digest,
+            "observation_count": self.observation_count,
             "aggregate": self.aggregate.payload(),
         }
 
@@ -566,10 +754,30 @@ class ShardUnit:
         return _sha256_json(self.content())
 
 
-def aggregate_unit_path(checkpoint_root: Path, shard: ReplayShard) -> Path:
-    """One file per shard, beside A10B4's own checkpoint for that shard."""
+def selection_namespace(selection: ReplaySelection) -> str:
+    """A deterministic directory name for one selection.
+
+    The frozen A10B4 shard key is ``(dataset_hash, instrument, timeframe,
+    year)`` and deliberately carries no selection, but A10B5 evaluates many
+    selections over one shard. Storage is therefore namespaced by a digest
+    of the selection identity, so one selection can never overwrite
+    another's checkpoint -- and the frozen shard key is not widened to
+    solve a storage-layout problem. Hashed rather than concatenated so the
+    path stays bounded whatever a future selection carries.
+    """
+    return _sha256_json(selection.identity())[:16]
+
+
+def selection_root(checkpoint_root: Path, selection: ReplaySelection) -> Path:
+    return checkpoint_root / "selection" / selection_namespace(selection)
+
+
+def aggregate_unit_path(
+    checkpoint_root: Path, shard: ReplayShard, selection: ReplaySelection
+) -> Path:
+    """One file per (shard, selection), beside that selection's A10B4 seal."""
     return (
-        checkpoint_root
+        selection_root(checkpoint_root, selection)
         / shard.instrument
         / shard.timeframe
         / f"{shard.year}.aggregate.json"
@@ -582,6 +790,8 @@ def _load_unit(
     identity: ReplayDatasetIdentity,
     selection: ReplaySelection,
     series_hash: str,
+    *,
+    observation_root: Path | None = None,
 ) -> ShardUnit | None:
     """Reuse a unit only when it is provably this shard's, else ``None``.
 
@@ -591,7 +801,7 @@ def _load_unit(
     current reproducibility input (a different selection or dataset reusing
     the same shard key).
     """
-    path = aggregate_unit_path(checkpoint_root, shard)
+    path = aggregate_unit_path(checkpoint_root, shard, selection)
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -603,8 +813,12 @@ def _load_unit(
     content = stored.get("content")
     if not isinstance(content, dict) or set(content) != {
         "aggregation_contract_version",
+        "unit_id",
+        "selection",
         "source",
         "source_checkpoint_digest",
+        "observation_digest",
+        "observation_count",
         "aggregate",
     }:
         return None
@@ -613,7 +827,7 @@ def _load_unit(
     if content["aggregation_contract_version"] != AGGREGATION_CONTRACT_VERSION:
         return None
 
-    sealed = completed_shard_digest(checkpoint_root, shard)
+    sealed = completed_shard_digest(selection_root(checkpoint_root, selection), shard)
     if sealed is None or sealed != content["source_checkpoint_digest"]:
         return None
 
@@ -625,16 +839,66 @@ def _load_unit(
         return None
     if {name: source[name] for name in expected} != expected:
         return None
+    if content["unit_id"] != f"{shard.canonical_id()}#{selection_namespace(selection)}":
+        return None
+    if content["selection"] != selection.identity():
+        return None
     try:
         aggregate = ShardAggregate.from_payload(content["aggregate"])
     except (AggregationError, KeyError, TypeError):
         return None
+
+    # The authoritative rows must still be there and still verify. An
+    # aggregate whose observation shard is missing, truncated or edited is
+    # not evidence of anything, so it is replayed.
+    if observation_root is not None:
+        sealed = read_sealed_shard(
+            observation_shard_directory(observation_root, selection, _cell_of(shard)),
+            shard.year,
+            expected_identity=reproducibility_observation_unit(
+                identity, shard, selection, series_hash
+            ),
+        )
+        if sealed is None:
+            return None
+        if sealed.digest() != content["observation_digest"]:
+            return None
+        if sealed.observation_count != content["observation_count"]:
+            return None
+    elif content["observation_digest"] is not None:
+        return None
+
     return ShardUnit(
         shard=shard,
+        selection=selection,
         source=dict(source),
         source_checkpoint_digest=str(content["source_checkpoint_digest"]),
         aggregate=aggregate,
+        observation_digest=(
+            None
+            if content["observation_digest"] is None
+            else str(content["observation_digest"])
+        ),
+        observation_count=(
+            None
+            if content["observation_count"] is None
+            else int(content["observation_count"])
+        ),
     )
+
+
+def _cell_of(shard: ReplayShard) -> CrossAssetSeriesKey:
+    return CrossAssetSeriesKey(shard.instrument, shard.timeframe)
+
+
+def reproducibility_observation_unit(
+    identity: ReplayDatasetIdentity,
+    shard: ReplayShard,
+    selection: ReplaySelection,
+    series_hash: str,
+) -> dict[str, object]:
+    """The observation-shard identity, rebuilt without running anything."""
+    return observation_identity(identity, shard, selection, series_hash)
 
 
 # --------------------------------------------------------------------------- #
@@ -655,39 +919,51 @@ class FullReplayRun:
 
 
 def _run_identity(
-    identity: ReplayDatasetIdentity, units: Sequence[ShardUnit]
+    plan: FullReplayPreflight, units: Sequence[ShardUnit]
 ) -> dict[str, object]:
     """Everything a rerun would have to match, and no absolute path.
 
-    The per-shard checkpoint and unit digests are in here, so a changed
-    source shard, version, or selection produces a different run identity
-    without this function having to know which input moved.
+    Each unit contributes its A10B4 content identity, its selection, the
+    digest over the whole aggregate unit and the digest of the sealed
+    observation shard it was folded from -- so a changed source series,
+    selection, policy version or observation shard all produce a different
+    run identity without this function having to know which input moved.
+    The declared selection universe is bound too, so narrowing the fan-out
+    is visible in the identity rather than silent.
     """
+    identity = plan.identity
     return {
         "aggregation_contract_version": AGGREGATION_CONTRACT_VERSION,
         "replay_contract_version": REPLAY_CONTRACT_VERSION,
         "historical_evaluation_version": HISTORICAL_EVALUATION_VERSION,
         "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
         "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
+        "analysis_version": ANALYSIS_VERSION,
+        "feature_version": FEATURE_VERSION,
+        "risk_version": RISK_VERSION,
         "dataset_version": identity.dataset_version,
         "composite_hash": identity.composite_hash,
+        "crypto_dataset_hash": ACCEPTED_CRYPTO_DATASET_HASH,
         "session_policy_version": identity.session_policy_version,
         "entry_policy": ENTRY_POLICY,
         "target_policy": CROSS_ASSET_TARGET_POLICY,
         "evaluation_window_start": FROZEN_WINDOW_START.isoformat(),
         "evaluation_window_end": FROZEN_WINDOW_END.isoformat(),
-        "shards": [
+        "years": list(plan.years),
+        "declared_execution_units": len(plan.executions),
+        "selection_universe": {
+            cell: [item.identity() for item in values]
+            for cell, values in sorted(plan.selections().items())
+        },
+        "units": [
             {
-                "shard_id": unit.shard.canonical_id(),
-                # The A10B4 content identity, plus a digest over the unit as a
-                # whole -- which covers the aggregate numbers, so a different
-                # aggregate over the same source is a different run. The
-                # source checkpoint digest is deliberately absent: it is the
-                # sha256 of `source`, which is already here.
+                "unit_id": unit.unit_id,
+                "selection": unit.selection.identity(),
                 "source": dict(unit.source),
                 "unit_digest": unit.digest(),
+                "observation_digest": unit.observation_digest,
             }
-            for unit in sorted(units, key=lambda item: item.shard.canonical_id())
+            for unit in sorted(units, key=lambda item: item.unit_id)
         ],
     }
 
@@ -697,20 +973,21 @@ def run_full_replay(
     *,
     checkpoint_root: Path,
     report_path: Path,
+    observation_root: Path | None = None,
     preflight: FullReplayPreflight | None = None,
-    shard_limit: int | None = None,
+    unit_limit: int | None = None,
     lower_series_for: LowerSeriesFor | None = None,
-    progress: Callable[[ReplayShard, bool], None] | None = None,
+    progress: Callable[[ReplayShard, ReplaySelection, bool], None] | None = None,
 ) -> FullReplayRun:
     """Replay and aggregate the eligible universe, then seal one report.
 
-    ``shard_limit`` bounds a rehearsal to the first N shards of the
-    deterministic plan; the report records the exact shard set either way,
-    so a partial plan can never be mistaken for the full universe.
+    ``unit_limit`` bounds a rehearsal to the first N execution units of the
+    deterministic plan; the report records the exact unit set either way, so
+    a partial plan can never be mistaken for the full universe.
     """
     plan = preflight or preflight_full_replay(root)
-    shards = plan.shards if shard_limit is None else plan.shards[:shard_limit]
-    if not shards:
+    executions = plan.executions if unit_limit is None else plan.executions[:unit_limit]
+    if not executions:
         raise FullReplayError("the replay plan is empty")
 
     units: list[ShardUnit] = []
@@ -718,8 +995,7 @@ def run_full_replay(
     resumed = 0
     series_hashes: dict[CrossAssetSeriesKey, str] = {}
 
-    for key, year in shards:
-        selection = plan.selections[key]
+    for key, selection, year in executions:
         if key not in series_hashes:
             series_hashes[key] = bind_series(root, key, plan.identity)
         series_hash = series_hashes[key]
@@ -729,12 +1005,19 @@ def run_full_replay(
             timeframe=key.timeframe,
             year=year,
         )
-        unit = _load_unit(checkpoint_root, shard, plan.identity, selection, series_hash)
+        unit = _load_unit(
+            checkpoint_root,
+            shard,
+            plan.identity,
+            selection,
+            series_hash,
+            observation_root=observation_root,
+        )
         reused = unit is not None
         if reused:
             resumed += 1
         else:
-            result, aggregate = replay_shard_unit(
+            result, aggregate, sealed = replay_shard_unit(
                 root,
                 key,
                 identity=plan.identity,
@@ -742,24 +1025,33 @@ def run_full_replay(
                 year=year,
                 series_hash=series_hash,
                 lower_series_for=lower_series_for,
+                observation_root=observation_root,
             )
             write_json_atomic(
-                shard_checkpoint_path(checkpoint_root, shard), result.as_checkpoint()
+                shard_checkpoint_path(
+                    selection_root(checkpoint_root, selection), shard
+                ),
+                result.as_checkpoint(),
             )
             unit = ShardUnit(
                 shard=shard,
+                selection=selection,
                 source=result.content_identity(),
                 source_checkpoint_digest=result.checkpoint_digest(),
                 aggregate=aggregate,
+                observation_digest=None if sealed is None else sealed.digest(),
+                observation_count=None if sealed is None else sealed.observation_count,
             )
-            write_json_atomic(aggregate_unit_path(checkpoint_root, shard), unit.payload())
+            write_json_atomic(
+                aggregate_unit_path(checkpoint_root, shard, selection), unit.payload()
+            )
         units.append(unit)
         total.merge(unit.aggregate)
         if progress is not None:
-            progress(shard, reused)
+            progress(shard, selection, reused)
 
     reconciliation = require_reconciled(total)
-    identity_payload = _run_identity(plan.identity, units)
+    identity_payload = _run_identity(plan, units)
     run_identity = _sha256_json(identity_payload)
     core = _report_core(plan, units, total, reconciliation, identity_payload, run_identity)
     report_hash = _sha256_json(core)
@@ -789,9 +1081,11 @@ def _report_core(
 ) -> dict[str, object]:
     """Compact and deterministic: identities, counts, metrics, breakdowns.
 
-    Per-decision records are deliberately absent. Each source shard is
-    referenced by identity and hash, and its evidence stays in its own
-    sealed unit beside the A10B4 checkpoint.
+    Per-decision records are deliberately absent from the *report*: the
+    authoritative observation stream lives in its own sealed shards, and
+    each execution unit is referenced here by identity and hash. The
+    aggregate was folded from those same rows, so re-aggregating them
+    reproduces these totals exactly.
     """
     return {
         "evidence_class": EvidenceClass.HISTORICAL_SIMULATED.value,
@@ -810,23 +1104,34 @@ def _report_core(
         "evaluation_window_end": FROZEN_WINDOW_END.isoformat(),
         "run_identity": run_identity,
         "run_identity_inputs": dict(identity_payload),
-        "selection": {
-            f"{key.instrument}/{key.timeframe}": selection.identity()
-            for key, selection in sorted(
-                plan.selections.items(), key=lambda item: str(item[0])
-            )
+        "years": list(plan.years),
+        "selection_universe": {
+            cell: [item.identity() for item in values]
+            for cell, values in sorted(plan.selections().items())
         },
-        "source_shards": [
+        "execution_units_declared": len(plan.executions),
+        "execution_units_completed": len(units),
+        "recorded_gap_diagnostics": {
+            cell: dict(sorted(years.items()))
+            for cell, years in sorted(plan.gap_diagnostics.items())
+        },
+        "source_units": [
             {
-                "shard_id": unit.shard.canonical_id(),
+                "unit_id": unit.unit_id,
+                "selection": unit.selection.identity(),
                 "series_hash": unit.source["series_hash"],
                 "decision_count": unit.source["decision_count"],
                 "decisions_hash": unit.source["decisions_hash"],
                 "checkpoint_digest": unit.source_checkpoint_digest,
                 "unit_digest": unit.digest(),
+                "observation_digest": unit.observation_digest,
+                "observation_count": unit.observation_count,
             }
-            for unit in sorted(units, key=lambda item: item.shard.canonical_id())
+            for unit in sorted(units, key=lambda item: item.unit_id)
         ],
+        "observation_count": sum(
+            unit.observation_count or 0 for unit in units
+        ),
         "slot_counts": dict(total.slots),
         "counts": dict(total.totals),
         "metrics": report_metrics_payload(total.totals),

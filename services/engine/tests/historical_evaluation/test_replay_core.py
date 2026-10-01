@@ -62,6 +62,7 @@ from .replay_helpers import (
     fx_hourly,
     index_daily,
     persist,
+    segmented_daily,
 )
 
 _IDENTITY = fixture_dataset_identity("a10b4-core")
@@ -955,24 +956,7 @@ def test_a_missing_expected_reference_is_reported_not_aborted(
     assert not stranded[0].has_reference
 
 
-def _segmented_daily(*lengths: int) -> tuple[list, list[date]]:
-    """Consecutive FX D1 dates, split into contiguous segments.
-
-    One expected calendar date is simply absent between each segment --
-    which for these four D1 series is a genuine gap, not a closure. Returns
-    the persisted bars and the missing dates.
-    """
-    bars: list = []
-    missing: list[date] = []
-    current = date(2022, 1, 3)
-    for index, length in enumerate(lengths):
-        for _ in range(length):
-            bars.append(_bar(_EURUSD_D1, current, close=str(100 + len(bars))))
-            current += timedelta(days=1)
-        if index + 1 < len(lengths):
-            missing.append(current)
-            current += timedelta(days=1)
-    return bars, missing
+_segmented_daily = segmented_daily
 
 
 def _window_keys(window) -> list:
