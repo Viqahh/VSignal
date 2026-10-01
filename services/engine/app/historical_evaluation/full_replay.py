@@ -32,6 +32,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 
 from app.cross_asset.runtime import (
     ANALYSIS_VERSION,
@@ -148,6 +149,10 @@ __all__ = [
     "selection_root",
     "CROSS_ASSET_FAMILY",
     "CRYPTO_ROOT_BLOCKER",
+    "CRYPTO_VERIFICATION_BLOCKER",
+    "LOWER_EVIDENCE_ORIGIN_BLOCKER",
+    "VerifiedCryptoDataset",
+    "verified_crypto_dataset",
     "LOWER_EVIDENCE_AUDIT_BLOCKER",
     "LOWER_EVIDENCE_BLOCKER",
     "PlannedUnit",
@@ -193,6 +198,15 @@ LOWER_EVIDENCE_AUDIT_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_SERIES_UNOPENABLE"
 #: root -- so a run could be pointed at a different root carrying the same
 #: metadata. Mirrors A10B4's ``verified_root`` discipline for cross-assets.
 CRYPTO_ROOT_BLOCKER = "PRODUCTION_CRYPTO_ROOT_NOT_VERIFIED"
+
+#: Crypto verification exists, but for a different dataset than this plan
+#: declares -- a hash, a summary set or a root that the verification does
+#: not actually cover.
+CRYPTO_VERIFICATION_BLOCKER = "PRODUCTION_CRYPTO_VERIFICATION_DOES_NOT_COVER_PLAN"
+
+#: The lower-evidence provider was not minted by ``production_lower_evidence``,
+#: so its readers, roots and audit are caller claims rather than evidence.
+LOWER_EVIDENCE_ORIGIN_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_PROVIDER_NOT_PRODUCTION"
 
 _LIMITATIONS: tuple[str, ...] = (
     "Both replay seams exist: the accepted A10B4 cross-asset seam over "
@@ -285,6 +299,74 @@ def accepted_selections(key: CrossAssetSeriesKey) -> tuple[ReplaySelection, ...]
 
 CROSS_ASSET_FAMILY = "CROSS_ASSET"
 
+#: Module-private, exactly like A10B4's sealed-origin sentinel. A caller
+#: outside this module cannot name it, so it cannot forge the claim below.
+_CRYPTO_VERIFIED = object()
+
+
+@dataclass(frozen=True)
+class VerifiedCryptoDataset:
+    """Evidence that a crypto root was really verified, not a claim that it was.
+
+    The same discipline as ``ReplayDatasetIdentity``: an accepted 64-hex
+    string, a plausible summary set and a path are things anyone can type, so
+    they are not evidence. This object exists only if
+    ``verified_crypto_dataset()`` actually ran the accepted
+    ``verify_persisted_dataset`` pass over real bytes, and it carries what
+    that pass established.
+
+    ``verified_root`` is **operational context, never dataset identity** -- it
+    is excluded from every canonical hash, exactly like A10B4's
+    ``verified_root``, and exists so one verification covers every crypto unit
+    of a run instead of being repeated 2,016 times. No per-series crypto hash
+    is invented: the accepted persistence contract publishes none, so the
+    per-series summary is the authoritative series identity.
+    """
+
+    dataset_hash: str
+    series_summaries: Mapping[str, DatasetSeriesSummary]
+    verified_root: Path
+    origin: object = None
+
+    def __post_init__(self) -> None:
+        if self.origin is not _CRYPTO_VERIFIED:
+            raise FullReplayError(
+                "a verified crypto dataset can only come from "
+                "verified_crypto_dataset(); a hash, a summary set and a path "
+                "are not evidence that anything was verified"
+            )
+        object.__setattr__(
+            self, "series_summaries", MappingProxyType(dict(self.series_summaries))
+        )
+
+    def covers(
+        self, dataset_hash: str | None, summaries: Mapping[str, DatasetSeriesSummary]
+    ) -> bool:
+        """Whether this verification is of exactly what a plan declares."""
+        return self.dataset_hash == dataset_hash and dict(
+            self.series_summaries
+        ) == dict(summaries)
+
+
+def verified_crypto_dataset(root: Path) -> VerifiedCryptoDataset:
+    """Run the accepted crypto verification for ``root`` and bind the result.
+
+    Provider-free, and the only route to a ``VerifiedCryptoDataset``. The
+    accepted-hash and 28-cell assertions stay in ``preflight_full_universe``,
+    which is the gate for the *production* universe; this is the gate for
+    "these bytes were genuinely hashed".
+    """
+    manifest = verify_persisted_dataset(root)
+    return VerifiedCryptoDataset(
+        dataset_hash=manifest.dataset_hash,
+        series_summaries={
+            f"{summary.symbol}/{summary.timeframe}": summary
+            for summary in manifest.series_summaries
+        },
+        verified_root=root.resolve(),
+        origin=_CRYPTO_VERIFIED,
+    )
+
 
 @dataclass(frozen=True)
 class PlannedUnit:
@@ -347,13 +429,16 @@ class FullReplayPreflight:
     #: run. ``None`` means this plan was never audited, which is itself a
     #: blocker -- never a silent "no finer evidence needed".
     lower_evidence: LowerEvidenceAudit | None = None
-    #: The crypto root this plan's authoritative verification was performed
-    #: against. **Operational context, never dataset identity** -- excluded
-    #: from ``plan_identity``, the run identity, the report and every source
-    #: identity, exactly like A10B4's ``verified_root``. It exists so the
-    #: once-per-run 8.3M-candle verification covers every crypto unit of
-    #: that run without being repeated per unit.
-    verified_crypto_root: Path | None = None
+    #: The sealed evidence that this plan's crypto dataset was really
+    #: verified, including the operational root it was verified against.
+    #: Mintable only by ``verified_crypto_dataset()``, so neither a direct
+    #: construction nor a ``dataclasses.replace()`` can fabricate it.
+    verified_crypto: VerifiedCryptoDataset | None = None
+
+    @property
+    def verified_crypto_root(self) -> Path | None:
+        """Operational context only. Never serialized into any identity."""
+        return None if self.verified_crypto is None else self.verified_crypto.verified_root
 
     def cells(self) -> tuple[CrossAssetSeriesKey, ...]:
         return tuple(dict.fromkeys(key for key, _, _ in self.executions))
@@ -505,8 +590,15 @@ class FullReplayPreflight:
             out.append(LOWER_EVIDENCE_BLOCKER)
         elif not self.lower_evidence.passes:
             out.append(LOWER_EVIDENCE_AUDIT_BLOCKER)
-        if self.crypto_executions and self.verified_crypto_root is None:
-            out.append(CRYPTO_ROOT_BLOCKER)
+        if self.crypto_executions:
+            verified = self.verified_crypto
+            if verified is None:
+                out.append(CRYPTO_ROOT_BLOCKER)
+            elif not verified.covers(self.crypto_dataset_hash, self.crypto_summaries):
+                # A real verification of a *different* dataset is not this
+                # plan's evidence -- which is what stops `replace()` pointing
+                # a verified plan at another hash or summary set.
+                out.append(CRYPTO_VERIFICATION_BLOCKER)
         return tuple(out)
 
     def summary(self) -> dict[str, object]:
@@ -678,16 +770,13 @@ def preflight_full_universe(
     plan = preflight_full_replay(
         cross_asset_root, years=years, gap_diagnostics=gap_diagnostics
     )
-    manifest = verify_persisted_dataset(crypto_root)
-    if manifest.dataset_hash != ACCEPTED_CRYPTO_DATASET_HASH:
+    verified = verified_crypto_dataset(crypto_root)
+    if verified.dataset_hash != ACCEPTED_CRYPTO_DATASET_HASH:
         raise FullReplayError(
             "the supplied crypto root does not verify to the accepted "
             "historical-dataset-v0.1 hash"
         )
-    summaries = {
-        f"{summary.symbol}/{summary.timeframe}": summary
-        for summary in manifest.series_summaries
-    }
+    summaries = dict(verified.series_summaries)
     expected = {f"{key.symbol}/{key.timeframe}" for key in CRYPTO_CELLS}
     if set(summaries) != expected:
         raise FullReplayError(
@@ -714,11 +803,11 @@ def preflight_full_universe(
     )
     return replace(
         plan,
-        crypto_dataset_hash=manifest.dataset_hash,
+        crypto_dataset_hash=verified.dataset_hash,
         crypto_executions=crypto_executions,
         crypto_summaries=summaries,
         lower_evidence=audit,
-        verified_crypto_root=crypto_root.resolve(),
+        verified_crypto=verified,
     )
 
 
@@ -1533,9 +1622,9 @@ def _bind_operational_sources(
     run costs nothing:
 
     * the crypto root -- the authoritative 8.3M-candle verification happened
-      once in preflight, so the run must be the root it covered. Two
-      datasets can carry identical-looking metadata, which is exactly why a
-      matching hash is not enough;
+      once in preflight and is *sealed* evidence, so the run must be handed
+      the root it covered. Two datasets can carry identical-looking
+      metadata, which is exactly why a matching hash is not enough;
     * the supplied lower-evidence audit -- the plan became production-ready
       from *its* audit, so the provider handed to the run has to be that
       same audit;
@@ -1555,15 +1644,30 @@ def _bind_operational_sources(
         return plan.lower_evidence
     if plan.lower_evidence is not None:
         plan.lower_evidence.require_matches(provider.audit)
+    if provider.is_production:
+        # A production provider carries both readers by construction; if one
+        # is absent it is not the provider it claims to be.
+        missing = sorted(
+            {CROSS_ASSET_FAMILY, CRYPTO_ASSET_FAMILY} - set(provider.roots)
+        )
+        if missing:
+            raise FullReplayError(
+                f"the production lower-evidence provider has no root for {missing}"
+            )
     for family, expected in (
         (CROSS_ASSET_FAMILY, plan.identity.verified_root),
         (CRYPTO_ASSET_FAMILY, plan.verified_crypto_root),
     ):
+        if expected is None:
+            continue
         supplied = provider.roots.get(family)
-        if expected is not None and supplied is not None and supplied != expected:
+        # An absent root is a failure, not a pass: a reader whose source is
+        # unknown cannot be the one the preflight verified.
+        if supplied != expected:
             raise FullReplayError(
-                f"the {family} lower-evidence reader was built over a "
-                "different root than this plan was verified against"
+                f"the {family} lower-evidence reader was built over "
+                f"{'no root' if supplied is None else 'a different root'} than "
+                "this plan was verified against"
             )
     return provider.audit
 
@@ -1887,13 +1991,17 @@ def run_full_replay(
         and plan.is_full_universe
         and plan.production_run_ready
         and observation_root is not None
-        # Not merely "a provider was passed": the plan became ready from its
-        # own audit, and `_bind_operational_sources` has proven this provider
-        # carries that same audit.
+        # Not merely "a provider was passed", and not merely non-None
+        # fields: the plan's crypto verification is sealed evidence, the
+        # provider was minted by `production_lower_evidence`, and
+        # `_bind_operational_sources` has already proven that provider
+        # carries the plan's own audit and reads the verified roots.
         and lower_evidence is not None
+        and lower_evidence.is_production
         and plan.lower_evidence is not None
         and audit is not None
         and audit.passes
+        and (not plan.crypto_executions or plan.verified_crypto is not None)
     )
     if (
         unit_limit is None
@@ -1906,7 +2014,9 @@ def run_full_replay(
             "could not be sealed as a production result; pass an explicit "
             f"unit_limit for a rehearsal. blockers={list(plan.blockers())} "
             f"observations={observation_root is not None} "
-            f"lower_evidence={lower_evidence is not None}"
+            f"lower_evidence={lower_evidence is not None} "
+            f"production_provider="
+            f"{lower_evidence is not None and lower_evidence.is_production}"
         )
     if any(unit.is_crypto for unit in executions) and crypto_root is None:
         raise FullReplayError(

@@ -1152,3 +1152,102 @@ alternate crypto execution root accepted (1), operator verify without evidence
 roots (3), stale pre-run limitation reintroduced (1), provider root binding
 removed (1), crypto-root blocker dropped from readiness (2), report digest
 taken from the plan instead of the provider (1).
+
+### Sealed provenance (production-integrity correction)
+
+`verified_crypto_root` and the provider's `openers`/`roots` were public
+dataclass fields, so "set only by the real two-root preflight" was a comment
+rather than a mechanism: a caller could construct or `dataclasses.replace()` a
+plan carrying the accepted hash and an arbitrary root. Both are now sealed the
+way A10B4 seals its production dataset identity.
+
+**`VerifiedCryptoDataset`.** A frozen object binding the verified crypto
+dataset hash, the verified per-series summaries and the resolved operational
+root, constructible only by `verified_crypto_dataset()` — which actually runs
+the accepted `verify_persisted_dataset` pass. A direct construction raises, so
+an accepted 64-hex string, a plausible summary set and a path are no longer
+evidence of anything. The accepted-hash and 28-cell assertions stay in
+`preflight_full_universe`. No crypto per-series hash is invented; the accepted
+persistence contract publishes none.
+
+Production readiness requires the sealed object **and** that it covers what
+the plan declares: `covers()` compares the verified hash and summaries against
+`crypto_dataset_hash` and `crypto_summaries`, so `replace()`-ing a verified
+plan onto another hash or summary set reports
+`PRODUCTION_CRYPTO_VERIFICATION_DOES_NOT_COVER_PLAN` instead of staying ready.
+`verified_crypto_root` is now a property of the sealed object, excluded from
+`plan_identity`, the run identity, the report and every source identity.
+
+**Production lower-evidence provider origin.** `LowerEvidenceProvider` gained
+a private origin minted only by `production_lower_evidence()`, which binds the
+cross-asset root, the crypto root, the audit produced from *those* readers and
+the cursor version. A caller can copy a real audit next to readers that read
+something else; `is_production` is what distinguishes them, and only a
+production-origin provider may contribute to `COMPLETE`. Fixture providers
+remain fully usable for bounded rehearsals.
+
+The optional-root comparison is fixed: when an expected production root exists,
+a supplied root of `None` is now a failure rather than a skipped check, and a
+production provider missing either family's root is rejected outright.
+
+**`complete_possible`** now requires all of: the full universe and production
+window, sealed crypto verification that covers this plan, a production-origin
+provider, provider audit exactly equal to the plan audit, both operational
+roots exactly as verified, and the observation stream.
+
+**Canonical identities unchanged** — these are provenance changes only:
+`plan_identity = 79638473…e08087e`,
+`declared_units_digest = c89be0b14960c2f100d35cebc7f046f048cd7d0374c2e53239532f74109b53d0`,
+lower availability digest `d369009a…c607ac5a`. All three are asserted by
+regression-lock tests, so the 40-minute dataset preflight was not repeated.
+
+**Tests** — 63 lower-evidence (7 new provenance proofs), 8 operator-CLI; 842
+across historical-evaluation; full engine suite **3,648 passed / 151 skipped**.
+Five deliberate breaks, all caught: provider production-origin requirement
+removed (1), crypto origin sentinel not enforced (2), verification-covers-plan
+check dropped (1), missing production root ignored (1), provider origin always
+granted (12).
+
+### Operational capacity rehearsal (not a performance result)
+
+Measured before authorizing 272,554,584 projected Stage-A decisions. No
+outcome rate, coverage figure or TP-vs-SL number was produced or kept; these
+are byte and wall-clock measurements only. No repo code was changed to run
+them — the sample drove the existing low-level APIs from a scratch script with
+temporary roots outside the repository.
+
+**Storage before.** Volume `/dev/disk3s5` (`/System/Volumes/Data`, holding
+`/Users/viqahhh/VSignal-data`): 751.1 GB free (699.5 GiB) of 926 GiB.
+Datasets: `historical-dataset-v0.1` 3.0 GiB, the v0.2 cross-asset composite
+1.4 GiB. No checkpoint or observation root existed yet.
+
+**Units sampled** — four, over the real verified roots, the real production
+lower-evidence provider (availability digest `d369009a…`,
+`is_production = True`), the real observation writer and the real aggregation
+fold, one per family at H1 and one intraday pair:
+
+| unit | lower supplied | candidates | rows | NDJSON bytes | bytes/row | seconds |
+| --- | --- | --- | --- | --- | --- | --- |
+| CROSS_ASSET EURUSD/H1 2022 | M1,M5,M15,M30 | 3,099 | 3,099 | 2,203,552 | 711.05 | 10.7 |
+| CROSS_ASSET EURUSD/M15 2022 | M1,M5 | 21,295 | 21,295 | 15,161,773 | 711.99 | 27.3 |
+| CRYPTO BTCUSDT/H1 2022 (TP1/TP2/TP3) | M1,M5,M15,M30 | 8,621 | 8,621 | 5,972,162 | 692.75 | 43.4 |
+| CRYPTO BTCUSDT/M15 2022 (TP1/TP2/TP3) | M1,M5 | 34,901 | 34,901 | 24,247,970 | 694.76 | 124.8 |
+
+Peak RSS stayed at 99 MB across all four — the bounded cursor holds one
+request window, not a series. Per-unit seals are ~9–10 KB and A10B4
+checkpoints ~1 KB.
+
+**Projected output (operational estimate, not a canonical metric).** Worst
+observed 711.99 bytes per observation row × the 272,554,584 upper bound =
+194.1 GB (180.7 GiB) of NDJSON. With a conservative ×1.30 safety factor and
+~72 MB of headers, unit seals and checkpoints: **≈252 GB (235 GiB)**. Against
+751.1 GB free that leaves **≈499 GB (464 GiB) of headroom**, with the volume
+still 66% free. **Storage is sufficient; the capacity gate passes.** The
+observation format and compression were deliberately left unchanged.
+
+**Estimated runtime (approximate).** 3.57–5.04 ms per candidate observed, so
+272,554,584 decisions is roughly **271–381 hours, i.e. 11–16 days in a single
+process**. Resume is per execution unit, so the job is interruptible and
+restartable, and the 2,946 units are independent — but this is an operational
+planning figure, not a measured total, and it is the main cost to weigh before
+authorization.

@@ -80,6 +80,11 @@ __all__ = [
 #: this version names the *supplier*, not the semantics.
 LOWER_EVIDENCE_CURSOR_VERSION = "a10b5-lower-evidence-cursor-v0.1"
 
+#: Module-private, exactly like the sealed-origin sentinels elsewhere in A10.
+#: A caller outside this module cannot name it, so a hand-built provider
+#: cannot claim production provenance for its readers, roots and audit.
+_PRODUCTION_ORIGIN = object()
+
 
 class LowerEvidenceError(HistoricalEvaluationError):
     """A lower-evidence source could not be opened."""
@@ -445,6 +450,15 @@ class LowerEvidenceProvider:
     #: so a run can prove its evidence comes from the same physical roots
     #: the preflight verified.
     roots: Mapping[str, Path] = field(default_factory=dict)
+    #: Set only by ``production_lower_evidence``. A provider's ``openers``,
+    #: ``roots`` and ``audit`` are otherwise caller claims: anyone can copy a
+    #: real audit next to readers that read something else. Only a
+    #: production-origin provider may contribute to a COMPLETE result.
+    origin: object = None
+
+    @property
+    def is_production(self) -> bool:
+        return self.origin is _PRODUCTION_ORIGIN
 
     def availability(
         self, family: str, instrument: str, base_timeframe: str
@@ -548,4 +562,5 @@ def production_lower_evidence(
             cross_asset_family: cross_asset_root.resolve(),
             crypto_family: crypto_root.resolve(),
         },
+        origin=_PRODUCTION_ORIGIN,
     )
