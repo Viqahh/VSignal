@@ -18,6 +18,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.historical_evaluation.cross_asset_dataset import (  # noqa: E402
+    CROSS_ASSET_REPLAY_KEYS,
+    CROSS_ASSET_SERIES_KEYS,
     iter_cross_asset_series,
 )
 from app.historical_evaluation.crypto_replay import (  # noqa: E402
@@ -166,6 +168,12 @@ def _run(args: argparse.Namespace) -> None:
             crypto_root,
             cross_asset_family=CROSS_ASSET_FAMILY,
             crypto_family=CRYPTO_ASSET_FAMILY,
+            cross_asset_cells=[
+                (key.instrument, key.timeframe) for key in CROSS_ASSET_REPLAY_KEYS
+            ],
+            cross_asset_sources=[
+                (key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS
+            ],
             crypto_cells=[(key.symbol, key.timeframe) for key in CRYPTO_CELLS],
         ),
         progress=progress,

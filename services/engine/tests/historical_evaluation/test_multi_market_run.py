@@ -21,7 +21,7 @@ from app.historical_evaluation.aggregation import (
     CRYPTO_TARGET_LEVELS,
     CRYPTO_TARGET_POLICY,
 )
-from app.historical_evaluation.cross_asset_dataset import CROSS_ASSET_SERIES_KEYS
+from app.historical_evaluation.cross_asset_dataset import CROSS_ASSET_REPLAY_KEYS
 from app.historical_evaluation.crypto_replay import (
     CRYPTO_ASSET_FAMILY,
     CRYPTO_CELLS,
@@ -193,7 +193,7 @@ def _full_plan(*, drop_crypto_cell: bool = False) -> FullReplayPreflight:
         identity=_IDENTITY,
         executions=tuple(
             (key, selection, year)
-            for key in CROSS_ASSET_SERIES_KEYS
+            for key in CROSS_ASSET_REPLAY_KEYS
             for selection in accepted_selections(key)
             for year in REPLAY_YEARS
         ),
@@ -212,12 +212,19 @@ def test_the_accepted_full_universe_validates(tmp_path: Path) -> None:
     plan = _full_plan()
     assert plan.is_structurally_full
     assert plan.is_production_window
-    assert len(plan.canonical_units()) == 2946
-    assert len(plan.executions) == 930
+    assert len(plan.canonical_units()) == 2886
+    assert len(plan.executions) == 870
     assert len(plan.crypto_executions) == 2016
     summary = plan.summary()
-    assert summary["total_units"] == 2946
-    assert summary["cross_asset_units"] == 930
+    assert summary["total_units"] == 2886
+    assert summary["cross_asset_units"] == 870
+    # The distinction the rebaseline exists for.
+    assert summary["sealed_cross_asset_cells"] == 31
+    assert summary["replay_eligible_cross_asset_cells"] == 29
+    assert summary["sealed_but_replay_ineligible"] == {
+        "XAUUSD/H1": "REPLAY_SESSION_CONTINUITY_UNVERIFIED",
+        "XAUUSD/M30": "REPLAY_SESSION_CONTINUITY_UNVERIFIED",
+    }
     assert summary["crypto_units"] == 2016
     # Still not runnable: a hand-built plan carries no lower-evidence audit,
     # no measured replayability and no verified operational crypto root --
@@ -235,7 +242,7 @@ def test_dropping_one_crypto_cell_fails_full_plan_validation() -> None:
     assert not plan.is_structurally_full
     assert "CRYPTO_CELLS_INCOMPLETE" in plan.structural_shortfalls()
     # The count is derived from the declared list, so it shrinks honestly.
-    assert len(plan.canonical_units()) == 2946 - 24 * len(REPLAY_YEARS)
+    assert len(plan.canonical_units()) == 2886 - 24 * len(REPLAY_YEARS)
 
 
 def test_a_subset_year_plan_is_structurally_full_but_not_production() -> None:
@@ -243,7 +250,7 @@ def test_a_subset_year_plan_is_structurally_full_but_not_production() -> None:
         identity=_IDENTITY,
         executions=tuple(
             (key, selection, 2022)
-            for key in CROSS_ASSET_SERIES_KEYS
+            for key in CROSS_ASSET_REPLAY_KEYS
             for selection in accepted_selections(key)
         ),
         years=(2022,),

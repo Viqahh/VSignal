@@ -1389,3 +1389,107 @@ persisted-verification suites all pass **unchanged**. Full engine suite once:
 aggregate unit, no sealed observation shard and no report — only the operator
 log. Nothing was deleted. The old empty roots are safe to reuse: the new
 replay-contract version would invalidate any stale seal, and there are none.
+
+### Production replay universe rebaselined: 31 sealed cells, 29 replay cells
+
+External review declined to assert the observed XAUUSD 22:00–23:00 UTC absence
+as a scheduled market closure. Twelve Data's published Commodity Aggregate
+contract currently describes XAU/USD as 24/7, and regularity alone is not
+evidence that overrides `a10-cross-asset-session-policy-v0.2`'s conservatism.
+XAUUSD M30 and H1 are therefore **rebaselined out of the production causal
+replay universe** while remaining valid sealed historical evidence — the same
+principle as the earlier H4 downgrade.
+
+**Sealed evidence vs replay eligibility.** The 31-cell sealed registry was
+doing two jobs. They are now separate, with one authority each:
+
+- `SEALED_CROSS_ASSET_CELLS` / `CROSS_ASSET_SERIES_KEYS` — **31 cells**, the
+  storage and verification authority. Unchanged.
+- `REPLAY_ELIGIBLE_CROSS_ASSET_CELLS` / `CROSS_ASSET_REPLAY_KEYS` — **29
+  cells**, the production replay base universe, *derived* from the sealed
+  registry minus the explicit downgrades so the two cannot drift. Planning and
+  preflight consume this; B5 never slices the sealed tuple by hand, and a test
+  asserts it does not.
+
+`HistoricalInstrumentContract` gained `replay_eligible_timeframes` and
+`replay_ineligible` (validated: a downgrade needs a reason, a reason needs a
+downgrade, and a replay timeframe must be sealed evidence first).
+`historical_replay_disposition(instrument, timeframe)` is the single question
+planning asks.
+
+**XAUUSD M30/H1 disposition — `SEALED / REPLAY_INELIGIBLE / REPLAY_SESSION_CONTINUITY_UNVERIFIED`.**
+Historical OHLC bytes exist and remain sealed, readable, hashable and
+verifiable. Live capability is unaffected. The historical provider contract
+does not establish whether the systematic absent interval is a market closure
+or missing evidence, so under the conservative causal replay contract the
+60-observation window cannot span it. The series are **not** corrupt, the data
+is **not** invalid, and **no** settlement break is claimed. XAUUSD remains
+historically eligible on M1/M5/M15.
+
+Verified on the real sealed root, after the rebaseline:
+
+```
+XAUUSD/M30  candles=35253  gaps=9819  series_hash=54fa7c423ae4b57c…
+XAUUSD/H1   candles=17644  gaps=4892  series_hash=3616bf88b80df361…
+```
+
+**Lower evidence is deliberately wider than the replay base universe.**
+`FamilySource` now separates `cells` (base cells an audit reports for) from
+`sources` (every sealed series that may be *supplied* as lower evidence).
+Production passes the 29 replay cells as bases and all 31 sealed cells as
+sources, so a series that cannot be a base is not struck off the evidence pool.
+The outcome resolver remains the authority on exact coverage and gaps. In
+practice no eligible XAUUSD base requests M30 or H1 (M15's accepted candidates
+are M1 and M5), and FX D1 keeps every sealed finer candidate
+(`M1,M5,M15,M30,H1`) — the downgrade is local to XAUUSD.
+
+**B4 v0.3 is preserved** in full: `a10b4-multi-market-replay-core-v0.3`, absent
+weekend = closure, observed weekend bar retained, absent weekday = replay gap.
+All four FX D1 cells remain replayable on the real root (1–2 segments, longest
+782–803 bars, 0 replay gaps, 201–283 possible decisions per year).
+
+**Rebaselined universe, mechanically verified:**
+
+| | cells | selections | units |
+| --- | --- | --- | --- |
+| cross-asset (replay) | 29 | 290 | 870 |
+| crypto | 28 | 672 | 2,016 |
+| **total** | **57** | **962** | **2,886** |
+
+Sealed cross-asset evidence remains 31 cells.
+
+**Replayability: 87 of 87 declared cross-asset cell-years capable**, 29 cells ×
+3 years, `not_replayable=[]`. XAUUSD M30/H1 appear in the preflight summary as
+`sealed_but_replay_ineligible` with their reason rather than as missing units.
+
+**New identities** (the pre-rebaseline locks are superseded, not preserved):
+
+| | value |
+| --- | --- |
+| `plan_identity` | `4778230ca14c24f080d1dc5f0b1873e63814b4997397e905eda417dfdf20a88d` |
+| `declared_units_digest` | `688bd11b129f80e35b41e4ed3b038f9b15f8300b4d2b4f14d3212fb02e043013` |
+| lower-evidence availability digest | `46fa6ad886827f92919ef7f0d2e9108033f0147989b1dda7ad59076db12d0e09` (57 base rows, was 59) |
+| composite hash | `c08bee77…9817562c` **unchanged** |
+| crypto dataset hash | `ff6c2b59…706df7` **unchanged** |
+| session policy | `a10-cross-asset-session-policy-v0.2` **unchanged** |
+| replay contract | `a10b4-multi-market-replay-core-v0.3` |
+
+Superseded: `plan_identity 79638473…e08087e` and `declared_units_digest
+c89be0b1…109b53d0`. A report quoting the old digest is refused by
+`_require_complete`, so no output claiming the 2,946-unit universe can resume
+as or verify against the new 2,886-unit run. The previous production attempt
+completed zero units, so nothing migrates.
+
+**Projected Stage-A workload:** 272,025,614 decisions (cross-asset 71,809,550 +
+crypto 200,216,064), down from 272,554,584.
+
+**Tests** — 22 new eligibility/universe proofs; 886 across
+historical-evaluation; the 52 cross-asset dataset tests, 13 multimarket tests
+and 9 session tests pass unchanged. Full engine suite once: **3,692 passed /
+151 skipped**. The only change under `cross_asset_dataset.py` is the derived
+`CROSS_ASSET_REPLAY_KEYS` tuple plus prose; `sessions.py`, `dataset.py` and
+`persistence.py` are untouched.
+
+**Production roots** still hold no aggregate unit, no sealed observation shard
+and no report — only the earlier operator log. Nothing deleted, and the changed
+declared-unit digest means nothing there could be mistaken for the new plan.

@@ -71,6 +71,7 @@ from .aggregation import (
 )
 from .cross_asset_dataset import (
     CROSS_ASSET_COMPONENT_VERSION,
+    CROSS_ASSET_REPLAY_KEYS,
     CROSS_ASSET_SERIES_KEYS,
     FROZEN_WINDOW_END,
     FROZEN_WINDOW_START,
@@ -106,8 +107,10 @@ from .lower_evidence import (
 )
 from .multimarket import (
     ACCEPTED_CRYPTO_DATASET_HASH,
+    REPLAY_INELIGIBLE_CROSS_ASSET_CELLS,
     HistoricalEligibility,
     historical_contract_for,
+    historical_replay_disposition,
 )
 from .observations import (
     ObservationShardWriter,
@@ -543,7 +546,7 @@ class FullReplayPreflight:
         cross = self.selections()
         expected_cross = {
             f"{key.instrument}/{key.timeframe}": accepted_selections(key)
-            for key in CROSS_ASSET_SERIES_KEYS
+            for key in CROSS_ASSET_REPLAY_KEYS
         }
         if set(cross) != set(expected_cross):
             problems.append("CROSS_ASSET_CELLS_INCOMPLETE")
@@ -565,8 +568,7 @@ class FullReplayPreflight:
                 problems.append("CRYPTO_SELECTIONS_INCOMPLETE")
 
         expected_units = (
-            len(CROSS_ASSET_SERIES_KEYS)
-            * len(accepted_selections(CROSS_ASSET_SERIES_KEYS[0]))
+            sum(len(accepted_selections(key)) for key in CROSS_ASSET_REPLAY_KEYS)
             + len(CRYPTO_CELLS) * len(CRYPTO_SELECTIONS)
         ) * len(self.years)
         if not problems and len(units) != expected_units:
@@ -679,6 +681,17 @@ class FullReplayPreflight:
             "total_units": len(self.canonical_units()),
             "years": list(self.years),
             "cells_with_recorded_gaps": len(self.gap_diagnostics),
+            "sealed_cross_asset_cells": len(CROSS_ASSET_SERIES_KEYS),
+            "replay_eligible_cross_asset_cells": len(CROSS_ASSET_REPLAY_KEYS),
+            # Named, not silently absent: a reviewer must be able to see why
+            # 29 cells are planned over 31 sealed series.
+            "sealed_but_replay_ineligible": {
+                f"{instrument}/{timeframe}": reason
+                for instrument, downgrades in sorted(
+                    REPLAY_INELIGIBLE_CROSS_ASSET_CELLS.items()
+                )
+                for timeframe, reason in sorted(downgrades.items())
+            },
             "cross_asset_cell_years_not_replayable": list(self.not_replayable()),
             "replayability_measured": self.replayability is not None,
             "recorded_gap_candidates": sum(
@@ -769,7 +782,14 @@ def preflight_full_replay(
             raise FullReplayError(f"{key.instrument} is not historically eligible")
         if key.timeframe not in contract.eligible_timeframes:
             raise FullReplayError(
-                f"{key.instrument}/{key.timeframe} is not an eligible timeframe"
+                f"{key.instrument}/{key.timeframe} is not sealed evidence"
+            )
+    # And the replay universe must be exactly the eligibility registry's
+    # answer -- never an ad-hoc slice taken somewhere in B5.
+    for key in CROSS_ASSET_REPLAY_KEYS:
+        if historical_replay_disposition(key.instrument, key.timeframe) is not None:
+            raise FullReplayError(
+                f"{key.instrument}/{key.timeframe} is sealed but not replay-eligible"
             )
         if contract.historical_dataset_hash != identity.composite_hash:
             raise FullReplayError(
@@ -783,9 +803,12 @@ def preflight_full_replay(
     # Deterministic order: instrument, timeframe, trading style, requested
     # strategy, year. CROSS_ASSET_SERIES_KEYS is already sorted by the first
     # two, and `accepted_selections` by the next two.
+    # Planning enumerates the **replay-eligible** cells. Verification above
+    # covered all 31 sealed series; a sealed series the causal replay
+    # contract cannot warm up is still evidence, just not a base cell.
     executions = tuple(
         (key, selection, year)
-        for key in CROSS_ASSET_SERIES_KEYS
+        for key in CROSS_ASSET_REPLAY_KEYS
         for selection in selections_for(key)
         for year in ordered_years
     )
@@ -863,6 +886,15 @@ def preflight_full_universe(
             crypto_root,
             cross_asset_family=CROSS_ASSET_FAMILY,
             crypto_family=CRYPTO_ASSET_FAMILY,
+            # Base cells are the replay universe; the sealed *sources* stay
+            # the full storage universe, so a cell that cannot be a replay
+            # base is not thereby struck off as lower evidence.
+            cross_asset_cells=[
+                (key.instrument, key.timeframe) for key in CROSS_ASSET_REPLAY_KEYS
+            ],
+            cross_asset_sources=[
+                (key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS
+            ],
             crypto_cells=[(key.symbol, key.timeframe) for key in CRYPTO_CELLS],
         ).audit
         if lower_evidence
@@ -919,7 +951,7 @@ def cross_asset_replay_capability(
     root: Path,
     *,
     years: Sequence[int] = REPLAY_YEARS,
-    cells: Sequence[CrossAssetSeriesKey] = CROSS_ASSET_SERIES_KEYS,
+    cells: Sequence[CrossAssetSeriesKey] = CROSS_ASSET_REPLAY_KEYS,
 ) -> dict[str, dict[int, CellReplayability]]:
     """Per declared cell-year: is a replay decision structurally possible?
 

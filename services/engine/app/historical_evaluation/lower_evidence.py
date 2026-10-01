@@ -486,10 +486,24 @@ class LowerEvidenceProvider:
 
 @dataclass(frozen=True)
 class FamilySource:
-    """One asset family's reader and its declared sealed cells."""
+    """One asset family's reader, its base cells and its sealed sources.
+
+    The two are deliberately separate. ``cells`` are the **base** cells an
+    audit reports availability for -- the production replay universe.
+    ``sources`` are every sealed series that may legitimately be *supplied*
+    as lower evidence, which is the wider storage universe: a series that
+    cannot be a replay base cell is still real sealed OHLC, and removing it
+    from the evidence pool would narrow the accepted outcome policy for no
+    reason. Empty ``sources`` means "the base cells are also the sources".
+    """
 
     opener: SeriesOpener
     cells: tuple[tuple[str, str], ...]
+    sources: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def sealed(self) -> tuple[tuple[str, str], ...]:
+        return self.sources or self.cells
 
 
 def audit_lower_evidence(
@@ -506,12 +520,12 @@ def audit_lower_evidence(
     unopenable: list[str] = []
     for family, source in sorted(families.items()):
         sealed_by_instrument: dict[str, set[str]] = {}
-        for instrument, timeframe in source.cells:
+        for instrument, timeframe in source.sealed:
             sealed_by_instrument.setdefault(instrument, set()).add(timeframe)
         probed: set[tuple[str, str]] = set()
         for instrument, timeframe in sorted(set(source.cells)):
             available = sealed_lower_timeframes(
-                timeframe, sealed_by_instrument[instrument]
+                timeframe, sealed_by_instrument.get(instrument, set())
             )
             cells[f"{family}/{instrument}/{timeframe}"] = LowerEvidenceAvailability(
                 accepted=tuple(LOWER_TIMEFRAME_PREFERENCE[timeframe]),
@@ -535,7 +549,9 @@ def production_lower_evidence(
     cross_asset_family: str,
     crypto_family: str,
     cross_asset_cells: Sequence[tuple[str, str]] | None = None,
+    cross_asset_sources: Sequence[tuple[str, str]] | None = None,
     crypto_cells: Sequence[tuple[str, str]],
+    crypto_sources: Sequence[tuple[str, str]] | None = None,
 ) -> LowerEvidenceProvider:
     """The real production provider over the two verified sealed roots.
 
@@ -544,16 +560,23 @@ def production_lower_evidence(
     family labels are passed in rather than imported, so this module stays
     below both replay seams in the import graph.
     """
+    sealed_cross = tuple(
+        (key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS
+    )
     declared_cross = (
-        tuple((key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS)
-        if cross_asset_cells is None
-        else tuple(cross_asset_cells)
+        sealed_cross if cross_asset_cells is None else tuple(cross_asset_cells)
     )
     families = {
         cross_asset_family: FamilySource(
-            cross_asset_opener(cross_asset_root), declared_cross
+            cross_asset_opener(cross_asset_root),
+            declared_cross,
+            sealed_cross if cross_asset_sources is None else tuple(cross_asset_sources),
         ),
-        crypto_family: FamilySource(crypto_opener(crypto_root), tuple(crypto_cells)),
+        crypto_family: FamilySource(
+            crypto_opener(crypto_root),
+            tuple(crypto_cells),
+            () if crypto_sources is None else tuple(crypto_sources),
+        ),
     }
     return LowerEvidenceProvider(
         audit=audit_lower_evidence(families),

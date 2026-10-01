@@ -27,6 +27,7 @@ from .errors import PersistedDatasetError
 from .multimarket import (
     ACCEPTED_CRYPTO_DATASET_HASH,
     PROPOSED_MULTI_MARKET_DATASET_VERSION,
+    REPLAY_ELIGIBLE_CROSS_ASSET_CELLS,
     SEALED_CROSS_ASSET_CELLS,
     HistoricalAssetClass,
 )
@@ -40,6 +41,7 @@ from .sessions import (
 __all__ = [
     "A10B3B_EVIDENCE_VERSION",
     "CROSS_ASSET_COMPONENT_VERSION",
+    "CROSS_ASSET_REPLAY_KEYS",
     "CROSS_ASSET_SERIES_KEYS",
     "SESSION_POLICY_VERSION",
     "CrossAssetDatasetBar",
@@ -123,6 +125,19 @@ CROSS_ASSET_SERIES_KEYS = tuple(
     )
 )
 assert len(CROSS_ASSET_SERIES_KEYS) == 31
+
+#: The production historical-**replay** base cells: 29. Same keys, same
+#: order, a narrower set. ``CROSS_ASSET_SERIES_KEYS`` stays the storage and
+#: verification authority over all 31 sealed series -- a replay downgrade
+#: must never make a sealed series unreadable or unverifiable. Derived from
+#: the one eligibility registry in ``multimarket``; B5 never slices this
+#: tuple by hand.
+CROSS_ASSET_REPLAY_KEYS = tuple(
+    key
+    for key in CROSS_ASSET_SERIES_KEYS
+    if key.timeframe in REPLAY_ELIGIBLE_CROSS_ASSET_CELLS[key.instrument]
+)
+assert len(CROSS_ASSET_REPLAY_KEYS) == 29
 _EXCLUDED_H4_SERIES = tuple((instrument, "H4") for instrument in (*_FX, "XAUUSD"))
 _TWELVE_DATA_EXCHANGE_TIMEZONES: Mapping[str, str] = MappingProxyType(
     {instrument: "Australia/Sydney" for instrument in (*_FX, "XAUUSD")}

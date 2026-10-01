@@ -21,6 +21,7 @@ import pytest
 
 from app.historical_evaluation.aggregation import ShardAggregate
 from app.historical_evaluation.cross_asset_dataset import (
+    CROSS_ASSET_REPLAY_KEYS,
     CROSS_ASSET_SERIES_KEYS,
     CrossAssetSeriesKey,
 )
@@ -830,6 +831,10 @@ def _fixture_provider(cross: Path, crypto: Path) -> LowerEvidenceProvider:
         cross_asset_family=CROSS_ASSET_FAMILY,
         crypto_family=CRYPTO_ASSET_FAMILY,
         cross_asset_cells=_FIXTURE_CROSS_CELLS,
+        # The fixture root holds only these two series, so they are both the
+        # base cells and the sealed sources. Production passes all 31 sealed
+        # series as sources and only the 29 replay-eligible ones as bases.
+        cross_asset_sources=_FIXTURE_CROSS_CELLS,
         crypto_cells=_FIXTURE_CRYPTO_CELLS,
     )
 
@@ -851,7 +856,7 @@ def _replayable_everywhere() -> dict[str, dict[int, CellReplayability]]:
     )
     return {
         f"{key.instrument}/{key.timeframe}": dict.fromkeys(REPLAY_YEARS, capable)
-        for key in CROSS_ASSET_SERIES_KEYS
+        for key in CROSS_ASSET_REPLAY_KEYS
     }
 
 
@@ -1138,7 +1143,9 @@ def test_the_report_says_how_many_units_actually_had_finer_evidence(
 
 def _audit_over(cells: tuple[tuple[str, str], ...], **extra) -> LowerEvidenceAudit:
     families = {
-        CROSS_ASSET_FAMILY: FamilySource(lambda i, t: iter(()), cells),
+        CROSS_ASSET_FAMILY: FamilySource(
+            lambda i, t: iter(()), cells, _SEALED_CROSS_SOURCES
+        ),
         CRYPTO_ASSET_FAMILY: FamilySource(
             lambda i, t: iter(()),
             tuple((key.symbol, key.timeframe) for key in CRYPTO_CELLS),
@@ -1148,7 +1155,12 @@ def _audit_over(cells: tuple[tuple[str, str], ...], **extra) -> LowerEvidenceAud
     return audit_lower_evidence(families)
 
 
-_CROSS_CELLS = tuple((key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS)
+#: Base cells are the 29 replay-eligible ones; the sealed *sources* stay all
+#: 31, so XAUUSD M30/H1 are still available as lower evidence.
+_CROSS_CELLS = tuple((key.instrument, key.timeframe) for key in CROSS_ASSET_REPLAY_KEYS)
+_SEALED_CROSS_SOURCES = tuple(
+    (key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS
+)
 
 
 def _ready(tmp_path: Path) -> tuple[FullReplayPreflight, LowerEvidenceProvider]:
@@ -1454,11 +1466,24 @@ _VERIFIED_CROSS_HASH = (
 _VERIFIED_CRYPTO_HASH = (
     "ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7"
 )
+#: The REBASELINED production plan: 29 replay-eligible cross cells over the
+#: same 31 sealed series. The pre-rebaseline locks
+#: (79638473...e08087e / c89be0b1...109b53d0 / d369009a...c607ac5a) are
+#: superseded and must not be preserved.
 _VERIFIED_PLAN_IDENTITY = (
-    "79638473fc88f8f3eb3a8add47cb4968d102cfa786b9f0b761ffffc28e08087e"
+    "4778230ca14c24f080d1dc5f0b1873e63814b4997397e905eda417dfdf20a88d"
+)
+_VERIFIED_DECLARED_UNITS_DIGEST = (
+    "688bd11b129f80e35b41e4ed3b038f9b15f8300b4d2b4f14d3212fb02e043013"
 )
 _VERIFIED_AVAILABILITY_DIGEST = (
-    "d369009abda492b5d51a27ee8a47e4e39ada30027639cdc29e98e3a6c607ac5a"
+    "46fa6ad886827f92919ef7f0d2e9108033f0147989b1dda7ad59076db12d0e09"
+)
+_SUPERSEDED_PLAN_IDENTITY = (
+    "79638473fc88f8f3eb3a8add47cb4968d102cfa786b9f0b761ffffc28e08087e"
+)
+_SUPERSEDED_DECLARED_UNITS_DIGEST = (
+    "c89be0b14960c2f100d35cebc7f046f048cd7d0374c2e53239532f74109b53d0"
 )
 
 
@@ -1483,7 +1508,7 @@ def _production_shaped_plan() -> FullReplayPreflight:
         ),
         executions=tuple(
             (key, selection, year)
-            for key in CROSS_ASSET_SERIES_KEYS
+            for key in CROSS_ASSET_REPLAY_KEYS
             for selection in accepted_selections(key)
             for year in REPLAY_YEARS
         ),
@@ -1498,19 +1523,43 @@ def _production_shaped_plan() -> FullReplayPreflight:
     )
 
 
-def test_the_verified_plan_identity_has_not_moved() -> None:
+def test_the_rebaselined_plan_identity_is_locked() -> None:
     plan = _production_shaped_plan()
-    assert len(plan.executions) == 930
+    assert len(plan.executions) == 870
     assert len(plan.crypto_executions) == 2016
-    assert len(plan.canonical_units()) == 2946
+    assert len(plan.canonical_units()) == 2886
     assert plan.is_structurally_full and plan.is_production_window
     assert plan.plan_identity() == _VERIFIED_PLAN_IDENTITY
+    assert plan.declared_units_digest() == _VERIFIED_DECLARED_UNITS_DIGEST
 
 
-def test_the_verified_lower_availability_digest_has_not_moved() -> None:
+def test_the_superseded_plan_cannot_be_mistaken_for_the_new_one() -> None:
+    """An output claiming the old 2,946-unit universe must not resume."""
+    plan = _production_shaped_plan()
+    assert plan.plan_identity() != _SUPERSEDED_PLAN_IDENTITY
+    assert plan.declared_units_digest() != _SUPERSEDED_DECLARED_UNITS_DIGEST
+    # And a COMPLETE report quoting the old digest is refused outright.
+    from app.historical_evaluation.full_replay import _require_complete
+
+    with pytest.raises(FullReplayError, match="not the declared ones"):
+        _require_complete(
+            {
+                "execution_units_declared": 0,
+                "execution_units_completed": 0,
+                "source_units": [],
+                "declared_units_digest": _SUPERSEDED_DECLARED_UNITS_DIGEST,
+            }
+        )
+
+
+def test_the_rebaselined_lower_availability_digest_is_locked() -> None:
     audit = _audit_over(_CROSS_CELLS)
-    assert len(audit.cells) == 59
+    # 29 replay-eligible cross cells + 28 crypto cells, not 59.
+    assert len(audit.cells) == 57
     assert audit.digest() == _VERIFIED_AVAILABILITY_DIGEST
+    assert audit.digest() != (
+        "d369009abda492b5d51a27ee8a47e4e39ada30027639cdc29e98e3a6c607ac5a"
+    )
 
 
 # -- sealed provenance: a claim is not evidence ----------------------------
