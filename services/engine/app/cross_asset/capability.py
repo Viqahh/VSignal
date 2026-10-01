@@ -316,10 +316,6 @@ class EvidenceScope(StrEnum):
 
     #: Observed in a controlled zero-cost operator preflight run.
     CONTROLLED_PREFLIGHT = "CONTROLLED_PREFLIGHT"
-    #: Read from a sealed, provider-free historical dataset series. Offline
-    #: replay provenance only: it is never a live-capability claim, and no
-    #: record in ``VERIFIED_CAPABILITIES`` carries it.
-    SEALED_HISTORICAL_DATASET = "SEALED_HISTORICAL_DATASET"
 
 
 class CapabilityEvidence(BaseModel):

@@ -22,6 +22,7 @@ from app.historical_evaluation.multimarket import (
     ACCEPTED_CRYPTO_DATASET_HASH,
     HISTORICAL_UNIVERSE,
     PROPOSED_MULTI_MARKET_DATASET_VERSION,
+    SEALED_COMPOSITE_DATASET_HASH,
     HistoricalAssetClass,
     HistoricalEligibility,
     historical_contract_for,
@@ -57,34 +58,62 @@ def test_crypto_remains_exactly_eligible_on_the_accepted_dataset() -> None:
 
 
 @pytest.mark.parametrize("symbol", ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD"))
-def test_forex_is_partial_not_historically_eligible(symbol: str) -> None:
+def test_forex_is_sealed_eligible_after_b3c(symbol: str) -> None:
+    """B3A called these PARTIAL; B3C sealed them. One source, one answer."""
     contract = historical_contract_for(symbol.lower())
     assert contract.asset_class is HistoricalAssetClass.FOREX
-    assert contract.eligibility is HistoricalEligibility.PARTIAL
-    assert contract.eligible_timeframes == ()
-    assert contract.runtime_verified_timeframes == ALL_TIMEFRAMES
+    assert contract.eligibility is HistoricalEligibility.ELIGIBLE
+    assert contract.eligible_timeframes == ("M1", "M5", "M15", "M30", "H1", "D1")
+    assert contract.historical_dataset_version == "historical-dataset-v0.2"
+    assert contract.historical_dataset_hash == SEALED_COMPOSITE_DATASET_HASH
     assert contract.session_family is SessionFamily.OTC_WEEKDAY
+    # H4 stayed out of the seal and must not reappear as eligible.
+    assert "H4" not in contract.eligible_timeframes
 
 
-@pytest.mark.parametrize("symbol", ("XAUUSD", "XAGUSD"))
-def test_metals_are_partial_not_historically_eligible(symbol: str) -> None:
-    contract = historical_contract_for(symbol)
-    assert contract.asset_class is HistoricalAssetClass.METAL
-    assert contract.eligibility is HistoricalEligibility.PARTIAL
-    assert contract.eligible_timeframes == ()
-    assert contract.runtime_verified_timeframes == ALL_TIMEFRAMES
-    assert contract.session_family is SessionFamily.OTC_WEEKDAY
+def test_gold_is_sealed_intraday_only_and_silver_is_unsupported() -> None:
+    """Live capability is not historical eligibility.
+
+    XAGUSD has fresh live OHLC at all seven timeframes and no sealed
+    historical series, so it is UNSUPPORTED here. XAUUSD is sealed intraday
+    only -- its D1 cell was never acquired.
+    """
+    gold = historical_contract_for("XAUUSD")
+    assert gold.eligibility is HistoricalEligibility.ELIGIBLE
+    assert gold.eligible_timeframes == ("M1", "M5", "M15", "M30", "H1")
+    assert "D1" not in gold.eligible_timeframes
+
+    silver = historical_contract_for("XAGUSD")
+    assert silver.eligibility is HistoricalEligibility.UNSUPPORTED
+    assert silver.eligible_timeframes == ()
 
 
-def test_cash_indices_are_partial_at_only_the_verified_runtime_cells() -> None:
-    assert HISTORICAL_UNIVERSE["NDX"].runtime_verified_timeframes == ALL_TIMEFRAMES
-    assert HISTORICAL_UNIVERSE["SPX"].runtime_verified_timeframes == ("D1",)
-    assert HISTORICAL_UNIVERSE["DJI"].runtime_verified_timeframes == ("D1",)
-    for symbol in ("NDX", "SPX", "DJI"):
+def test_cash_indices_are_sealed_at_d1_only() -> None:
+    for symbol in ("SPX", "DJI"):
         contract = HISTORICAL_UNIVERSE[symbol]
-        assert contract.eligibility is HistoricalEligibility.PARTIAL
-        assert contract.eligible_timeframes == ()
+        assert contract.eligibility is HistoricalEligibility.ELIGIBLE
+        assert contract.eligible_timeframes == ("D1",)
         assert contract.session_family is SessionFamily.CASH_INDEX_EXCHANGE
+    # The live Nasdaq-100 product is US100; neither has a sealed series.
+    for symbol in ("NDX", "US100"):
+        contract = HISTORICAL_UNIVERSE[symbol]
+        assert contract.eligibility is HistoricalEligibility.UNSUPPORTED
+        assert contract.eligible_timeframes == ()
+
+
+def test_the_universe_and_the_sealed_registry_cannot_disagree() -> None:
+    """The exact invariant the review asked for: one authoritative answer."""
+    from app.historical_evaluation.cross_asset_dataset import CROSS_ASSET_SERIES_KEYS
+
+    sealed = {(key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS}
+    universe = {
+        (instrument, timeframe)
+        for instrument, contract in HISTORICAL_UNIVERSE.items()
+        if instrument not in DATASET_SYMBOLS
+        for timeframe in contract.eligible_timeframes
+    }
+    assert universe == sealed
+    assert len(sealed) == 31
 
 
 def test_reference_only_energy_and_unavailable_dax_stay_unsupported() -> None:

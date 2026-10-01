@@ -27,6 +27,7 @@ from .errors import PersistedDatasetError
 from .multimarket import (
     ACCEPTED_CRYPTO_DATASET_HASH,
     PROPOSED_MULTI_MARKET_DATASET_VERSION,
+    SEALED_CROSS_ASSET_CELLS,
     HistoricalAssetClass,
 )
 from .sessions import (
@@ -70,16 +71,9 @@ A10B3B_EVIDENCE_VERSION = "A10B3B"
 STORAGE_FORMAT_VERSION = 1
 _PREVIOUS_SESSION_POLICY_VERSION = "a10-cross-asset-session-policy-v0.1"
 
-_INTRADAY_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1")
 _FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD")
-_INCLUDED: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {
-        **{instrument: (*_INTRADAY_TIMEFRAMES, "D1") for instrument in _FX},
-        "XAUUSD": _INTRADAY_TIMEFRAMES,
-        "SPX": ("D1",),
-        "DJI": ("D1",),
-    }
-)
+#: The sealed subset, owned by `multimarket` so eligibility has one source.
+_INCLUDED = SEALED_CROSS_ASSET_CELLS
 _PROVIDER = {
     **{instrument: CrossAssetProviderId.TWELVE_DATA for instrument in (*_FX, "XAUUSD")},
     "SPX": CrossAssetProviderId.FMP,

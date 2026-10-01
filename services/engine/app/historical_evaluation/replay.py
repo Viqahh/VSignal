@@ -1,87 +1,109 @@
 """A10B4 offline deterministic replay core for sealed cross-asset series.
 
-Reads a sealed local series and replays the **accepted** deterministic
-analysis over it. Nothing here scores, aggregates or judges: Stage A asks
-the existing analyzer for a decision at each closed bar, Stage B resolves
-where that decision's entry reference lies, and both are returned as
-evidence. No win rate, expectancy or performance figure is computed
-anywhere in this module, and none exists.
+Decisions only. Nothing here scores, aggregates or judges: no win rate,
+expectancy, Sharpe or PnL figure is computed anywhere in this module, and
+none exists. A10B5 has not started.
 
-Three properties are load-bearing.
+Four properties are load-bearing.
 
-**Provider-free.** The only input is a sealed local series read through
-``iter_cross_asset_series``. This module imports no adapter, no HTTP
-client and no LLM client, so a replay cannot reach a provider even by
-mistake.
+**Stage A and Stage B are causally separate.** Risk levels are derived
+from an entry price, and under ``NEXT_BAR_OPEN`` that price is unknown
+until the next bar opens. Stage A therefore stops at direction and
+strength (``cross_asset_signal_decision``, the accepted pre-risk half),
+and Stage B applies the accepted ``cross_asset_risk_levels`` to the
+reference bar's open. Neither half is reimplemented here.
 
-**No lookahead.** Stage A at ``C_k`` is handed exactly the bars up to and
-including ``C_k``, so a later bar cannot reach it. That is what makes
-prefix invariance a property of the seam rather than a hope about the
-analyzer.
+**No lookahead.** Stage A sees a rolling window ending at ``C_k``. Stage B
+sees exactly one bar ahead, and only its open.
 
-**Eligibility is not re-declared.** ``CrossAssetSeriesKey`` already
-refuses anything outside the sealed A10B3C subset, so an ineligible cell
-fails at construction. Live runtime capability is a different question
-and is deliberately not consulted: XAGUSD, NDX, US100, oil, DAX40 and the
-excluded H4 cells have no sealed historical series and therefore cannot
-be replayed, whatever their live status.
+**Bounded memory.** The series is streamed: only ``_ROLLING_HISTORY`` bars
+are retained, with one bar of lookahead. No whole-series materialization
+and no growing prefix copies.
+
+**Identity is sealed evidence, not a label.** A production replay binds
+the verified v0.2 composite manifest hash; a fixture declares itself a
+fixture and cannot claim the production dataset version.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+import re
+from collections import deque
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from app.backtest.canonical import canonical_decimal
-from app.cross_asset.capability import CapabilityEvidence, DataKind, EvidenceScope
+from app.cross_asset.capability import CapabilityEvidence, DataKind
+from app.cross_asset.domain import CANONICAL_INSTRUMENTS
 from app.cross_asset.providers import CrossAssetCandle
 from app.cross_asset.quotes import DailyOhlcBar
 from app.cross_asset.runtime import (
+    ANALYSIS_VERSION,
+    FEATURE_VERSION,
     MINIMUM_OBSERVATIONS,
-    CrossAssetAnalysis,
+    RISK_VERSION,
+    CrossAssetSignalDecision,
     DataShape,
     RuntimeCapability,
-    analyze_cross_asset,
+    cross_asset_risk_levels,
+    cross_asset_signal_decision,
 )
 from app.multi_strategy.domain import StrategyFamily
+from app.signals.models import Direction
 from app.trading_modes.domain import TradingStyle
 
 from .cross_asset_dataset import (
     CROSS_ASSET_COMPONENT_VERSION,
+    SESSION_POLICY_VERSION,
     CrossAssetDatasetBar,
     CrossAssetSeriesKey,
     is_expected_session_key,
     iter_cross_asset_series,
+    verify_composite_manifest,
     verify_cross_asset_series,
 )
 from .errors import HistoricalEvaluationError
-from .multimarket import PROPOSED_MULTI_MARKET_DATASET_VERSION
+from .multimarket import (
+    ACCEPTED_CRYPTO_DATASET_HASH,
+    PROPOSED_MULTI_MARKET_DATASET_VERSION,
+)
 
 __all__ = [
     "ENTRY_POLICY",
     "REPLAY_CONTRACT_VERSION",
-    "ReplayCheckpoint",
+    "ReplayDatasetIdentity",
     "ReplayDecision",
-    "ReplayResult",
-    "replay_series",
-    "stage_a_at",
+    "ReplayError",
+    "ReplayShard",
+    "ReplayShardResult",
+    "fixture_dataset_identity",
+    "replay_year_shard",
+    "sealed_dataset_identity",
+    "stage_a",
+    "stage_b",
 ]
 
 REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.1"
 
 #: The accepted entry policy, restated rather than imported. Phase 7 names
 #: the same policy in its own config, but A10 must not depend on Phase 7
-#: internals -- an accepted boundary that `test_a10_never_depends_on_phase7
-#: _internals` enforces -- so the name is owned here and the semantics are
-#: implemented by `_entry_reference` below.
+#: internals -- a boundary ``test_a10_never_depends_on_phase7_internals``
+#: enforces -- so the name is owned here and the semantics live in
+#: ``_entry_reference``.
 ENTRY_POLICY = "NEXT_BAR_OPEN"
 
-#: Stage A is asked for an automatic decision, exactly as the quick surface
-#: does. Style follows the accepted timeframe/style compatibility rules.
+#: Bars retained while streaming. The analysis policy requires at least
+#: ``MINIMUM_OBSERVATIONS`` and its deepest lookback is ``ma50``, so this
+#: window yields features identical to the full prefix while staying O(1)
+#: in series length. ``test_bounded_window_matches_the_full_prefix`` proves
+#: that equality rather than assuming it.
+_ROLLING_HISTORY = MINIMUM_OBSERVATIONS
+
 _STYLE_BY_TIMEFRAME = {
     "M1": TradingStyle.SCALPING,
     "M5": TradingStyle.SCALPING,
@@ -91,6 +113,9 @@ _STYLE_BY_TIMEFRAME = {
     "D1": TradingStyle.SWING,
 }
 
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_FIXTURE_VERSION_PREFIX = "historical-replay-fixture/"
+
 
 class ReplayError(HistoricalEvaluationError):
     """A replay refused to continue rather than guess."""
@@ -99,83 +124,143 @@ class ReplayError(HistoricalEvaluationError):
 
 
 @dataclass(frozen=True)
-class ReplayDecision:
-    """One Stage-A decision plus its Stage-B entry reference."""
+class ReplayDatasetIdentity:
+    """Which sealed bytes a replay is entitled to claim.
 
-    #: The bar the decision was made on, canonically serialized.
-    decision_key: str
-    #: Decision instant: the moment ``C_k`` closed. Never inside the bar.
-    decision_at: str
-    direction: str
-    signal_strength: int
-    strategy_used: str
-    #: ``NEXT_BAR_OPEN``: the key of the next genuine observed bar.
-    entry_reference_key: str
-    #: That bar's real open. Never ``C_k.close``.
-    entry_reference_open: str
-    #: Asserted closures skipped to reach it, for auditability.
-    sessions_skipped: int
-
-
-@dataclass(frozen=True)
-class ReplayCheckpoint:
-    """Deterministic identity for one replayed range.
-
-    The minimum B5 needs to resume without re-deriving anything: what was
-    replayed, from which sealed bytes, under which contract. The digest
-    binds every field, so a different dataset, contract or range cannot
-    collide with this one.
+    The production version is reachable only with a real 64-hex composite
+    hash, which only manifest verification produces. Anything else must
+    declare itself a fixture, so arbitrary COMPLETE bytes cannot be
+    labelled ``historical-dataset-v0.2``.
     """
 
     dataset_version: str
-    dataset_component_version: str
-    series_hash: str
-    replay_contract_version: str
-    entry_policy: str
-    instrument: str
-    timeframe: str
-    first_decision_key: str
-    last_decision_key: str
-    decision_count: int
+    composite_hash: str
+    session_policy_version: str
 
-    def identity(self) -> dict[str, object]:
-        return {
-            "dataset_version": self.dataset_version,
-            "dataset_component_version": self.dataset_component_version,
-            "series_hash": self.series_hash,
-            "replay_contract_version": self.replay_contract_version,
-            "entry_policy": self.entry_policy,
-            "instrument": self.instrument,
-            "timeframe": self.timeframe,
-            "first_decision_key": self.first_decision_key,
-            "last_decision_key": self.last_decision_key,
-            "decision_count": self.decision_count,
-        }
+    def __post_init__(self) -> None:
+        production = self.dataset_version == PROPOSED_MULTI_MARKET_DATASET_VERSION
+        if production and not _SHA256.match(self.composite_hash):
+            raise ReplayError(
+                "the production dataset version requires a verified composite hash"
+            )
+        if not production and not self.dataset_version.startswith(
+            _FIXTURE_VERSION_PREFIX
+        ):
+            raise ReplayError(
+                "a non-production replay identity must declare itself a fixture"
+            )
+        if self.session_policy_version != SESSION_POLICY_VERSION:
+            raise ReplayError("session policy version does not match the dataset")
 
-    def digest(self) -> str:
-        canonical = json.dumps(
-            self.identity(), separators=(",", ":"), sort_keys=True
-        )
-        return hashlib.sha256(canonical.encode()).hexdigest()
+
+def sealed_dataset_identity(root: Path) -> ReplayDatasetIdentity:
+    """Verify the v0.2 composite manifest and bind its hash. Provider-free."""
+    manifest = verify_composite_manifest(
+        root, crypto_dataset_hash=ACCEPTED_CRYPTO_DATASET_HASH
+    )
+    composite_hash = manifest.get("composite_hash")
+    if not isinstance(composite_hash, str):
+        raise ReplayError("verified manifest carries no composite hash")
+    return ReplayDatasetIdentity(
+        dataset_version=PROPOSED_MULTI_MARKET_DATASET_VERSION,
+        composite_hash=composite_hash,
+        session_policy_version=SESSION_POLICY_VERSION,
+    )
+
+
+def fixture_dataset_identity(label: str) -> ReplayDatasetIdentity:
+    """A deliberately non-production identity for tiny fixtures."""
+    if not label.strip():
+        raise ReplayError("a fixture identity needs a label")
+    return ReplayDatasetIdentity(
+        dataset_version=f"{_FIXTURE_VERSION_PREFIX}{label.strip()}",
+        composite_hash=f"fixture:{label.strip()}",
+        session_policy_version=SESSION_POLICY_VERSION,
+    )
 
 
 @dataclass(frozen=True)
-class ReplayResult:
-    checkpoint: ReplayCheckpoint
+class ReplayShard:
+    """The frozen B4 shard identity: one cell, one UTC calendar year."""
+
+    composite_hash: str
+    instrument: str
+    timeframe: str
+    year: int
+
+    def canonical_id(self) -> str:
+        return f"{self.composite_hash}/{self.instrument}/{self.timeframe}/{self.year}"
+
+
+@dataclass(frozen=True)
+class ReplayDecision:
+    """One Stage-A decision and the Stage-B levels built on its reference."""
+
+    decision_key: str
+    #: The moment ``C_k`` closed. Never inside the bar.
+    decision_at: str
+    #: Stage A, before any risk geometry exists.
+    direction: str
+    signal_strength: int
+    strategy_used: str
+    market_state: str
+    #: Stage B: the next genuine observed bar and its real open.
+    entry_reference_key: str
+    entry_reference_open: str
+    sessions_skipped: int
+    #: Risk geometry from the reference open, never from ``C_k.close``.
+    entry: str | None
+    stop_loss: str | None
+    take_profit: str | None
+    #: Stage A's direction after Stage B's geometry check, which may demote
+    #: a directional signal exactly as the live analyzer does.
+    resolved_direction: str
+    resolved_signal_strength: int
+
+
+@dataclass(frozen=True)
+class ReplayShardResult:
+    shard: ReplayShard
+    identity: ReplayDatasetIdentity
+    series_hash: str
     decisions: tuple[ReplayDecision, ...]
+
+    def content_identity(self) -> dict[str, object]:
+        """Everything needed to reproduce this shard, and nothing else."""
+        return {
+            "shard_id": self.shard.canonical_id(),
+            "dataset_version": self.identity.dataset_version,
+            "composite_hash": self.identity.composite_hash,
+            "series_hash": self.series_hash,
+            "session_policy_version": self.identity.session_policy_version,
+            "replay_contract_version": REPLAY_CONTRACT_VERSION,
+            "entry_policy": ENTRY_POLICY,
+            "analysis_version": ANALYSIS_VERSION,
+            "feature_version": FEATURE_VERSION,
+            "risk_version": RISK_VERSION,
+            "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
+            "decision_count": len(self.decisions),
+            "first_decision_key": self.decisions[0].decision_key,
+            "last_decision_key": self.decisions[-1].decision_key,
+        }
+
+    def checkpoint_digest(self) -> str:
+        return _sha256_json(self.content_identity())
 
     def canonical_payload(self) -> dict[str, object]:
         return {
-            "checkpoint": self.checkpoint.identity(),
-            "checkpoint_digest": self.checkpoint.digest(),
+            "checkpoint": self.content_identity(),
+            "checkpoint_digest": self.checkpoint_digest(),
             "decisions": [decision.__dict__ for decision in self.decisions],
         }
 
     def result_hash(self) -> str:
-        canonical = json.dumps(
-            self.canonical_payload(), separators=(",", ":"), sort_keys=True
-        )
-        return hashlib.sha256(canonical.encode()).hexdigest()
+        return _sha256_json(self.canonical_payload())
+
+
+def _sha256_json(payload: dict[str, object]) -> str:
+    canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _canonical_key(value: date | datetime) -> str:
@@ -184,28 +269,31 @@ def _canonical_key(value: date | datetime) -> str:
     return value.isoformat()
 
 
-def _evidence(key: CrossAssetSeriesKey) -> CapabilityEvidence:
-    """Provenance naming the sealed dataset, never a live preflight."""
-    return CapabilityEvidence(
-        provider=key.provider.value,
-        instrument=key.instrument,
-        data_kind=(
-            DataKind.D1_CANDLES
-            if key.timeframe == "D1"
-            else DataKind.INTRADAY_CANDLES
-        ),
-        timeframe=key.timeframe,
-        scope=EvidenceScope.SEALED_HISTORICAL_DATASET,
-        verified_in="A10B3C",
-    )
-
-
 def _capability(key: CrossAssetSeriesKey) -> RuntimeCapability:
+    """Describes the sealed series, not a live capability.
+
+    It exists only to satisfy the analyzer's own identity validation.
+    ``CrossAssetSignalDecision`` has no ``capability_provenance`` field, so
+    this object never reaches a replay output or a serialized API response
+    -- which is why replay needs no new ``EvidenceScope`` member. Dataset
+    provenance is carried by ``ReplayShardResult.content_identity``
+    instead.
+    """
     return RuntimeCapability(
         data_shape=DataShape.OHLC,
         timeframe=key.timeframe,
         provider=key.provider.value,
-        evidence=_evidence(key),
+        evidence=CapabilityEvidence(
+            provider=key.provider.value,
+            instrument=key.instrument,
+            data_kind=(
+                DataKind.D1_CANDLES
+                if key.timeframe == "D1"
+                else DataKind.INTRADAY_CANDLES
+            ),
+            timeframe=key.timeframe,
+            verified_in="A10B3C",
+        ),
     )
 
 
@@ -246,8 +334,8 @@ def _decision_instant(key: CrossAssetSeriesKey, bar_key: date | datetime) -> dat
 
     A decision is taken at a bar's close, never during it. For D1 the
     session date carries no genuine instant, so the end of that UTC date is
-    used as the decision boundary -- it is a replay clock, and no invented
-    instant is ever written back into a bar.
+    the decision boundary -- a replay clock only; no invented instant is
+    ever written back into a bar.
     """
     if key.timeframe == "D1":
         assert isinstance(bar_key, date)
@@ -271,21 +359,16 @@ def _next_expected_key(
 def _entry_reference(
     key: CrossAssetSeriesKey,
     decision_key: date | datetime,
-    next_bar: CrossAssetDatasetBar | None,
-) -> tuple[CrossAssetDatasetBar, int]:
-    """Accepted ``NEXT_BAR_OPEN``: the next genuine observed bar.
+    next_bar: CrossAssetDatasetBar,
+) -> int:
+    """Validate ``NEXT_BAR_OPEN`` and count the closures skipped to reach it.
 
     Walks the canonical grid forward from ``C_k``. An absent key is skipped
     only where the frozen session policy asserts a closure -- the same
     predicate the dataset used to record its gaps. An absent key the policy
-    *expected* is a missing required reference bar and fails closed rather
-    than being skipped or synthesized.
+    *expected* is missing data and fails closed rather than being skipped
+    or synthesized.
     """
-    if next_bar is None:
-        raise ReplayError(
-            f"{key.instrument}/{key.timeframe}: no observed bar after "
-            f"{_canonical_key(decision_key)}; the entry reference is unavailable"
-        )
     skipped = 0
     candidate = _next_expected_key(key, decision_key)
     while candidate != next_bar.key:
@@ -298,118 +381,134 @@ def _entry_reference(
             raise ReplayError(
                 f"{key.instrument}/{key.timeframe}: expected bar "
                 f"{_canonical_key(candidate)} is missing, so the entry "
-                "reference after "
-                f"{_canonical_key(decision_key)} cannot be resolved"
+                f"reference after {_canonical_key(decision_key)} cannot be resolved"
             )
         skipped += 1
         candidate = _next_expected_key(key, candidate)
-    return next_bar, skipped
+    return skipped
 
 
-def _stage_a(
+def stage_a(
     key: CrossAssetSeriesKey,
-    capability: RuntimeCapability,
-    observations: Sequence[CrossAssetCandle | DailyOhlcBar],
+    window: Sequence[CrossAssetCandle | DailyOhlcBar],
     decision_at: datetime,
-) -> CrossAssetAnalysis:
-    """The accepted analyzer, unchanged, at the historical decision instant.
+) -> CrossAssetSignalDecision:
+    """The accepted pre-risk half, unchanged, at the historical instant.
 
-    Nothing about indicators, signal scoring, risk levels or thresholds is
-    reimplemented here. ``generated_at`` is ``C_k``'s close, so the sealed
-    bar is current *as of the decision* and the accepted freshness rule
-    passes on its own terms -- no threshold is relaxed for replay.
+    ``generated_at`` is ``C_k``'s close, so the sealed bar is current as of
+    the decision and the accepted freshness rule passes on its own terms --
+    no threshold is relaxed for replay. No risk geometry is produced.
     """
-    return analyze_cross_asset(
+    return cross_asset_signal_decision(
         instrument=key.instrument,
-        capability=capability,
+        capability=_capability(key),
         style=_STYLE_BY_TIMEFRAME[key.timeframe],
         requested_strategy=StrategyFamily.AUTO,
-        observations=observations,
+        observations=window,
         generated_at=decision_at,
     )
 
 
-def replay_series(
+def stage_b(
+    key: CrossAssetSeriesKey,
+    decision: CrossAssetSignalDecision,
+    reference_open: Decimal,
+) -> tuple[Direction, int, tuple[Decimal | None, Decimal | None, Decimal | None]]:
+    """The accepted risk policy applied to the ``NEXT_BAR_OPEN`` entry.
+
+    ``cross_asset_risk_levels`` is the live formula, called with the
+    reference bar's open in place of the latest close. The demotion rule is
+    the live one: unusable geometry means ``NO_TRADE``.
+    """
+    levels = cross_asset_risk_levels(
+        direction=decision.direction,
+        entry=reference_open,
+        features=decision.features,
+        asset_class=CANONICAL_INSTRUMENTS[key.instrument].asset_class,
+        data_shape=DataShape.OHLC,
+    )
+    resolved = decision.direction
+    strength = decision.signal_strength
+    if resolved is not Direction.NO_TRADE and levels[0] is None:
+        resolved = Direction.NO_TRADE
+        strength = 0
+    return resolved, strength, levels
+
+
+def _replay_decisions(
+    key: CrossAssetSeriesKey, bars: Iterable[CrossAssetDatasetBar], *, year: int
+) -> Iterator[ReplayDecision]:
+    """Stream the series, emitting one decision per in-year closed bar.
+
+    Exactly ``_ROLLING_HISTORY`` observations are retained and one bar of
+    lookahead is held, so memory is independent of series length.
+    """
+    window: deque[CrossAssetCandle | DailyOhlcBar] = deque(maxlen=_ROLLING_HISTORY)
+    pending: CrossAssetDatasetBar | None = None
+
+    for bar in bars:
+        if pending is not None:
+            # Append C_k *before* deciding: Stage A's window must end at the
+            # decision bar, and `bar` is lookahead that never enters it.
+            window.append(_observation(key, pending))
+            if len(window) == _ROLLING_HISTORY and pending.key.year == year:
+                decision_at = _decision_instant(key, pending.key)
+                decided = stage_a(key, tuple(window), decision_at)
+                skipped = _entry_reference(key, pending.key, bar)
+                resolved, strength, levels = stage_b(key, decided, bar.open)
+                yield ReplayDecision(
+                    decision_key=_canonical_key(pending.key),
+                    decision_at=decision_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                    direction=decided.direction.value,
+                    signal_strength=decided.signal_strength,
+                    strategy_used=decided.strategy_used.value,
+                    market_state=decided.market_state.value,
+                    entry_reference_key=_canonical_key(bar.key),
+                    entry_reference_open=canonical_decimal(bar.open),
+                    sessions_skipped=skipped,
+                    entry=_optional_decimal(levels[0]),
+                    stop_loss=_optional_decimal(levels[1]),
+                    take_profit=_optional_decimal(levels[2]),
+                    resolved_direction=resolved.value,
+                    resolved_signal_strength=strength,
+                )
+        pending = bar
+
+
+def _optional_decimal(value: Decimal | None) -> str | None:
+    return None if value is None else canonical_decimal(value)
+
+
+def replay_year_shard(
     root: Path,
     key: CrossAssetSeriesKey,
     *,
-    max_decisions: int | None = None,
-) -> ReplayResult:
-    """Replay one sealed series offline and return its decisions.
+    identity: ReplayDatasetIdentity,
+    year: int,
+) -> ReplayShardResult:
+    """Replay one sealed cell for one UTC calendar year, offline.
 
-    ``key`` construction already rejects any cell outside the sealed
+    ``key`` construction already rejects every cell outside the sealed
     A10B3C subset, so ineligible instruments and the excluded H4 cells
-    cannot reach this function.
+    cannot reach this function. A production ``identity`` can only come
+    from ``sealed_dataset_identity``.
     """
     summary = verify_cross_asset_series(root, key)
-    capability = _capability(key)
-    bars = tuple(iter_cross_asset_series(root, key))
-    if len(bars) < MINIMUM_OBSERVATIONS + 1:
-        raise ReplayError(
-            f"{key.instrument}/{key.timeframe}: replay needs at least "
-            f"{MINIMUM_OBSERVATIONS + 1} sealed bars; found {len(bars)}"
-        )
-
-    observations = [_observation(key, bar) for bar in bars]
-    decisions: list[ReplayDecision] = []
-    # A decision needs `MINIMUM_OBSERVATIONS` history behind it and one
-    # genuine observed bar ahead of it to carry the entry reference.
-    for index in range(MINIMUM_OBSERVATIONS - 1, len(bars) - 1):
-        decision_bar = bars[index]
-        decision_at = _decision_instant(key, decision_bar.key)
-        # Exactly the bars up to C_k. A later bar is not in scope, so it
-        # cannot influence the decision.
-        analysis = _stage_a(
-            key, capability, observations[: index + 1], decision_at
-        )
-        reference, skipped = _entry_reference(
-            key, decision_bar.key, bars[index + 1]
-        )
-        decisions.append(
-            ReplayDecision(
-                decision_key=_canonical_key(decision_bar.key),
-                decision_at=decision_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                direction=analysis.direction.value,
-                signal_strength=analysis.signal_strength,
-                strategy_used=analysis.strategy_used.value,
-                entry_reference_key=_canonical_key(reference.key),
-                entry_reference_open=canonical_decimal(reference.open),
-                sessions_skipped=skipped,
-            )
-        )
-        if max_decisions is not None and len(decisions) >= max_decisions:
-            break
-
+    decisions = tuple(
+        _replay_decisions(key, iter_cross_asset_series(root, key), year=year)
+    )
     if not decisions:
-        raise ReplayError(f"{key.instrument}/{key.timeframe}: no replayable decision")
-    return ReplayResult(
-        checkpoint=ReplayCheckpoint(
-            dataset_version=PROPOSED_MULTI_MARKET_DATASET_VERSION,
-            dataset_component_version=CROSS_ASSET_COMPONENT_VERSION,
-            series_hash=summary.series_hash,
-            replay_contract_version=REPLAY_CONTRACT_VERSION,
-            entry_policy=ENTRY_POLICY,
+        raise ReplayError(
+            f"{key.instrument}/{key.timeframe}: no replayable decision in {year}"
+        )
+    return ReplayShardResult(
+        shard=ReplayShard(
+            composite_hash=identity.composite_hash,
             instrument=key.instrument,
             timeframe=key.timeframe,
-            first_decision_key=decisions[0].decision_key,
-            last_decision_key=decisions[-1].decision_key,
-            decision_count=len(decisions),
+            year=year,
         ),
-        decisions=tuple(decisions),
-    )
-
-
-def stage_a_at(
-    root: Path, key: CrossAssetSeriesKey, *, decision_index: int
-) -> CrossAssetAnalysis:
-    """Stage A for one bar, for parity and prefix-invariance proofs."""
-    bars = tuple(iter_cross_asset_series(root, key))
-    if not 0 <= decision_index < len(bars):
-        raise ReplayError("decision_index is outside the sealed series")
-    observations = [_observation(key, bar) for bar in bars[: decision_index + 1]]
-    return _stage_a(
-        key,
-        _capability(key),
-        observations,
-        _decision_instant(key, bars[decision_index].key),
+        identity=identity,
+        series_hash=summary.series_hash,
+        decisions=decisions,
     )

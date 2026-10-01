@@ -15,7 +15,10 @@ from .sessions import SessionFamily
 
 __all__ = [
     "ACCEPTED_CRYPTO_DATASET_HASH",
+    "CROSS_ASSET_PROVIDER_IDENTITY",
     "PROPOSED_MULTI_MARKET_DATASET_VERSION",
+    "SEALED_COMPOSITE_DATASET_HASH",
+    "SEALED_CROSS_ASSET_CELLS",
     "HistoricalAssetClass",
     "HistoricalEligibility",
     "HistoricalInstrumentContract",
@@ -27,8 +30,12 @@ __all__ = [
 ACCEPTED_CRYPTO_DATASET_HASH = (
     "ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7"
 )
-# Identity only. No v0.2 manifest, hash, series, or dataset exists yet.
 PROPOSED_MULTI_MARKET_DATASET_VERSION = "historical-dataset-v0.2"
+#: The A10B3C composite hash. Sealed evidence, recorded once.
+SEALED_COMPOSITE_DATASET_HASH = (
+    "c08bee77d211b750f915cfe833af66f97cf641f0ac7ebc6012f04f2c9817562c"
+)
+CROSS_ASSET_PROVIDER_IDENTITY = "Twelve Data + Financial Modeling Prep"
 
 
 class HistoricalAssetClass(StrEnum):
@@ -96,9 +103,52 @@ class HistoricalInstrumentContract:
 
 _ALL_TIMEFRAMES = DATASET_TIMEFRAMES
 _NO_TIMEFRAMES: tuple[str, ...] = ()
-_PARTIAL_REASON = (
-    "Runtime OHLC exists, but historical range, pagination, session coverage, "
-    "and dataset sealing are unproven."
+
+#: The exact A10B3C sealed cross-asset subset -- 31 cells. This module owns
+#: it because eligibility is a universe question; ``cross_asset_dataset``
+#: consumes it for storage and key validation. One table, two readers: a
+#: second copy is how `HISTORICAL_UNIVERSE` came to disagree with the sealed
+#: registry in the first place.
+_SEALED_INTRADAY = ("M1", "M5", "M15", "M30", "H1")
+_SEALED_FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD")
+SEALED_CROSS_ASSET_CELLS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        **{instrument: (*_SEALED_INTRADAY, "D1") for instrument in _SEALED_FX},
+        "XAUUSD": _SEALED_INTRADAY,
+        "SPX": ("D1",),
+        "DJI": ("D1",),
+    }
+)
+assert sum(len(values) for values in SEALED_CROSS_ASSET_CELLS.values()) == 31
+
+_SEALED_SESSION_FAMILY = {
+    **{instrument: SessionFamily.OTC_WEEKDAY for instrument in (*_SEALED_FX, "XAUUSD")},
+    "SPX": SessionFamily.CASH_INDEX_EXCHANGE,
+    "DJI": SessionFamily.CASH_INDEX_EXCHANGE,
+}
+_CANONICAL_ASSET_CLASS = {
+    instrument: HistoricalAssetClass(spec.asset_class.value)
+    for instrument, spec in CANONICAL_INSTRUMENTS.items()
+}
+_SEALED_ASSET_CLASS = {
+    **{instrument: HistoricalAssetClass.FOREX for instrument in _SEALED_FX},
+    "XAUUSD": HistoricalAssetClass.METAL,
+    "SPX": HistoricalAssetClass.INDEX,
+    "DJI": HistoricalAssetClass.INDEX,
+}
+
+#: Canonical instruments with no sealed historical series. Live runtime
+#: capability is irrelevant here: XAGUSD and US100 have fresh OHLC at every
+#: live timeframe and no acquired, verified, sealed historical window.
+_NO_SEALED_SERIES: Mapping[str, str] = MappingProxyType(
+    {
+        "XAGUSD": "No acquired historical series; live OHLC is not historical evidence.",
+        "NDX": "No acquired historical series; the live product is US100.",
+        "US100": "Live broker-feed product only; no acquired historical series.",
+        "WTIUSD": "DAILY_REFERENCE is not genuine historical OHLC.",
+        "BRENTUSD": "DAILY_REFERENCE is not genuine historical OHLC.",
+        "DAX40": "No accepted canonical OHLC capability exists.",
+    }
 )
 
 
@@ -116,26 +166,25 @@ def _crypto(instrument: str) -> HistoricalInstrumentContract:
     )
 
 
-def _partial(
-    instrument: str,
-    asset_class: HistoricalAssetClass,
-    timeframes: tuple[str, ...],
-    session_family: SessionFamily,
+def _sealed_cross_asset(
+    instrument: str, timeframes: tuple[str, ...]
 ) -> HistoricalInstrumentContract:
+    """A cell sealed by A10B3C: eligible, with its sealed evidence bound."""
     return HistoricalInstrumentContract(
         instrument=instrument,
-        asset_class=asset_class,
-        eligibility=HistoricalEligibility.PARTIAL,
-        eligible_timeframes=_NO_TIMEFRAMES,
-        runtime_verified_timeframes=timeframes,
-        session_family=session_family,
-        reason=_PARTIAL_REASON,
+        asset_class=_SEALED_ASSET_CLASS[instrument],
+        eligibility=HistoricalEligibility.ELIGIBLE,
+        eligible_timeframes=timeframes,
+        runtime_verified_timeframes=_NO_TIMEFRAMES,
+        session_family=_SEALED_SESSION_FAMILY[instrument],
+        historical_provider_identity=CROSS_ASSET_PROVIDER_IDENTITY,
+        historical_dataset_version=PROPOSED_MULTI_MARKET_DATASET_VERSION,
+        historical_dataset_hash=SEALED_COMPOSITE_DATASET_HASH,
     )
 
 
-def _unsupported(
-    instrument: str, asset_class: HistoricalAssetClass, reason: str
-) -> HistoricalInstrumentContract:
+def _unsupported(instrument: str, reason: str) -> HistoricalInstrumentContract:
+    asset_class = _CANONICAL_ASSET_CLASS[instrument]
     return HistoricalInstrumentContract(
         instrument=instrument,
         asset_class=asset_class,
@@ -155,54 +204,13 @@ HISTORICAL_UNIVERSE: Mapping[str, HistoricalInstrumentContract] = MappingProxyTy
     {
         **{instrument: _crypto(instrument) for instrument in DATASET_SYMBOLS},
         **{
-            instrument: _partial(
-                instrument,
-                HistoricalAssetClass.FOREX,
-                _ALL_TIMEFRAMES,
-                SessionFamily.OTC_WEEKDAY,
-            )
-            for instrument in ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD")
+            instrument: _sealed_cross_asset(instrument, timeframes)
+            for instrument, timeframes in SEALED_CROSS_ASSET_CELLS.items()
         },
-        "XAUUSD": _partial(
-            "XAUUSD", HistoricalAssetClass.METAL, _ALL_TIMEFRAMES, SessionFamily.OTC_WEEKDAY
-        ),
-        "XAGUSD": _partial(
-            "XAGUSD", HistoricalAssetClass.METAL, _ALL_TIMEFRAMES, SessionFamily.OTC_WEEKDAY
-        ),
-        "NDX": _partial(
-            "NDX", HistoricalAssetClass.INDEX, _ALL_TIMEFRAMES,
-            SessionFamily.CASH_INDEX_EXCHANGE,
-        ),
-        "SPX": _partial(
-            "SPX", HistoricalAssetClass.INDEX, ("D1",),
-            SessionFamily.CASH_INDEX_EXCHANGE,
-        ),
-        "DJI": _partial(
-            "DJI", HistoricalAssetClass.INDEX, ("D1",),
-            SessionFamily.CASH_INDEX_EXCHANGE,
-        ),
-        "WTIUSD": _unsupported(
-            "WTIUSD", HistoricalAssetClass.ENERGY,
-            "DAILY_REFERENCE is not genuine historical OHLC.",
-        ),
-        "BRENTUSD": _unsupported(
-            "BRENTUSD", HistoricalAssetClass.ENERGY,
-            "DAILY_REFERENCE is not genuine historical OHLC.",
-        ),
-        "DAX40": _unsupported(
-            "DAX40", HistoricalAssetClass.INDEX,
-            "No accepted canonical OHLC capability exists.",
-        ),
-        # US100 is a *live* product only. Its fresh OHLC comes from one
-        # broker's cTrader feed, which is a broker-specific price series
-        # rather than an exchange-published index history, and no historical
-        # window for it has been acquired, verified or sealed. Declaring it
-        # unsupported keeps the universe complete without inventing
-        # historical eligibility: `historical-dataset-v0.2` gains no cell.
-        "US100": _unsupported(
-            "US100", HistoricalAssetClass.INDEX,
-            "Live broker-feed product only; no acquired historical series.",
-        ),
+        **{
+            instrument: _unsupported(instrument, reason)
+            for instrument, reason in _NO_SEALED_SERIES.items()
+        },
     }
 )
 
