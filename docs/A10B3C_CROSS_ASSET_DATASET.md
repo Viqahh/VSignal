@@ -297,3 +297,245 @@ the shard id each fail these tests.
 
 Sealed dataset bytes, manifests, hashes and replay eligibility are
 unchanged. A10 remains `ACTIVE / NOT COMPLETE`.
+
+
+## A10B5 full replay + aggregation
+
+**Status: IMPLEMENTED / REVIEW PENDING.** A10B4 is `DONE / ACCEPTED`
+(PR #13, merge commit `b2d555df2e60b47a236e4b8988882541913ecbe8`). A10 remains
+`ACTIVE / NOT COMPLETE` pending A10B6 review and acceptance. A10B5 is **not**
+self-accepted.
+
+`AGGREGATION_CONTRACT_VERSION = "a10b5-full-replay-aggregation-v0.1"`.
+
+**What B5 owns.** Stage-C future-only outcome resolution, streaming
+aggregation, exact reconciliation, deterministic run identity, aggregate
+resume and the machine-readable report core. It owns no signal, strategy,
+risk, calibration or eligibility logic, and it tunes nothing.
+
+**Public seam** — `app.historical_evaluation.aggregation`:
+`stage_c(key, decision, *, series, expires_at, lower_series=None)`,
+`outcome_bar(key, bar)`, `classify(...)`, `is_outcome_eligible(decision)`,
+`ShardAggregate`, `metrics_for(counts)`, `reconcile` /
+`require_reconciled`. `app.historical_evaluation.full_replay`:
+`preflight_full_replay(root)`, `replay_shard_unit(...)`,
+`run_full_replay(root, *, checkpoint_root, report_path, ...)`,
+`aggregate_unit_path(...)`, `verify_full_replay_report(path)`.
+Operator entry point: `scripts/replay_a10b5_full.py`.
+
+**A10B4 is consumed, not bypassed.** The accepted seams were made public
+rather than copied: `REPLAY_WINDOW_BARS`, `replay_observation`,
+`replay_decision_instant`, `bind_series`, `reproducibility_inputs`,
+`STREAMED_SHARD_FIELDS` and the extracted `fold_shard_result`, which is the
+*same* fold `replay_year_shard` uses — so the sealed shard digest is
+identical whether B4 or B5 streams it
+(`test_b5_does_not_alter_stage_a_or_stage_b`). Behaviour is unchanged and all
+46 A10B4 tests still pass.
+
+**Stage C is the only future-reading phase.** It delegates to the accepted
+`resolve_target_historical` under `historical-outcome-policy-v0.2`: TP/SL
+ordering, gap capping, expiry, first-class `AMBIGUOUS` and
+`INSUFFICIENT_DATA` are not reimplemented. `expires_at` is the accepted rule
+`analysis_candle.close_time + STYLE_HORIZON_SECONDS[style]`, and the bar
+clock is A10B4's own `replay_decision_instant`, so Stage A and Stage C
+cannot disagree about when a bar ended. Rewriting every bar after the entry
+reference changes outcomes and leaves `decisions_hash`, the decision count
+and the decision range identical
+(`test_future_bars_move_stage_c_but_never_stage_a_or_stage_b`).
+
+**One streaming pass, bounded memory.** A shard's bars are pulled once. A
+tap feeds A10B4's decision loop and keeps a trail of
+`max(horizon_bars + 4, REPLAY_WINDOW_BARS)` recent bars; an eligible
+decision waits in a small queue until a bar past its `expires_at` proves the
+horizon was fully observed, then resolves from a slice of that trail. Stage
+A's expensive work is therefore never done twice, no series is materialized,
+and `test_stage_c_only_ever_sees_a_bounded_horizon` asserts the per-decision
+evidence stays within the horizon. The aggregate is name-keyed integers and
+nothing else, so no decision or observation list can hide in it.
+
+**No volume is invented.** The accepted resolver's input was widened from
+the crypto `Candle` model to an `OutcomeCandle` protocol of exactly the
+fields barrier resolution reads. Cross-asset bars genuinely have no volume
+and come from Twelve Data / FMP, so constructing a `Candle` for them would
+have had to assert `provider="BINANCE"`, `market="CRYPTO"` and a volume that
+does not exist. Resolution semantics are unchanged and the 82 accepted
+outcome/parity tests still pass.
+
+**One genuine target.** Cross-asset risk defines a single target, so the
+report declares `target_policy = CROSS_ASSET_PRIMARY_TARGET` with
+`target_levels = ["PRIMARY"]`. No TP2/TP3 exists and none is fabricated.
+Crypto's accepted TP1/TP2/TP3 semantics are untouched and the two
+populations are never merged into one number.
+
+**NEWS.** `HISTORICAL_NEWS_UNSUPPORTED` is structurally unreachable here:
+`NEWS` is not in the accepted cross-asset OHLC strategy set, so
+`ReplaySelection.validate_for` rejects it before any candle is read. No news
+reconstruction was invented.
+
+**Every accepted class is populated, and the terminal candidate is not
+dropped.** A10B4 skips exactly one full-window in-year bar — the last bar of
+the series, which has no `NEXT_BAR_OPEN`. Discarding it would silently
+understate the Signal Coverage denominator, so B5 runs A10B4's own public
+`stage_a` on that bar and files it under the accepted
+`REFERENCE_ENTRY_UNAVAILABLE` (or `STRATEGY_NO_TRADE` if Stage A declined).
+Any other unaccounted candidate fails closed rather than being absorbed.
+`RISK_REJECTED` means risk was evaluated successfully and declined, and
+Stage-A `NO_TRADE` is never folded into it.
+
+**Exact reconciliation, globally and per group.** The frozen equations
+(design §10.5 (1)-(7)) are asserted for the global totals *and* for every
+breakdown group, plus the tier join, the BUY/SELL partition, the news
+nesting, each full dimension's sum back to the global totals, and the
+direction table's sum back to `strategy_directional`. `require_reconciled`
+raises; nothing in B5 reports a number that did not pass. Breakdown groups
+are created only for observed data, so no empty Cartesian product is built,
+and each group records which total it reconciles to.
+
+**Only frozen metrics.** `signal_coverage`,
+`primary_vs_sl = tp_hits / (tp_hits + sl_hits)`, `resolution_rate`,
+`expired_rate` and `ambiguous_rate`. Each is `Decimal | None` quantized to a
+fixed exponent (so the report hash is reproducible) and structurally paired
+with its numerator, denominator and sample size. A zero denominator is
+`null` — never `0`, never `100%`. No Sharpe, PnL, expectancy, profit factor
+or annualized return is computed anywhere, and no global "VSignal accuracy"
+number exists.
+
+**Run identity and sealing.** A run identity is the sha256 of the recorded
+reproducibility inputs: the aggregation/replay/evaluation/outcome/session/
+component versions, entry and target policy, dataset version and composite
+hash, evaluation window, and per shard the A10B4 content identity plus a
+digest over the whole unit. No absolute path enters it, and the report
+records those inputs so the identity can be re-derived from the report
+itself. Each shard's aggregate is sealed atomically as a unit beside its
+A10B4 checkpoint, and the report is sealed atomically over its own content
+hash — an interruption leaves no valid-looking aggregate or report.
+
+**Resume is at the aggregate unit.** A unit is reused only when its own
+digest holds, its bound A10B4 checkpoint digest still matches the sealed
+shard, its field set is exactly this contract's, and every current
+reproducibility input matches. A reused shard runs no Stage A at all. A
+missing, truncated, non-`COMPLETE`, tampered, extra-field or
+different-selection unit is replayed instead of trusted.
+
+**Scope and stated limitations.** The replay covers the sealed cross-asset
+v0.2 subset. The accepted crypto v0.1 dataset has no accepted A10B4 replay
+seam and is not replayed here. Stage C's finer-timeframe evidence channel is
+the accepted resolver's own and is exercised by a test, but the production
+run supplies none, so an irreducibly ambiguous base candle is reported
+`AMBIGUOUS` rather than resolved — `AMBIGUOUS` enters neither side of
+TP-vs-SL, so this reduces resolution and never biases direction. No
+per-observation stream is emitted, so the finest retained aggregation window
+is a shard's UTC calendar year. Every limitation is carried in the report.
+
+**Tests** — `tests/historical_evaluation/test_full_replay.py`, 50 tests on
+tmp-path fixtures, plus the A10B4 and A10B3C fixtures now sharing one
+builder (`tests/historical_evaluation/replay_helpers.py`). Efficacy
+confirmed by deliberate breakage: dropping the terminal
+reference-unavailable candidate, returning `0` for a zero denominator,
+resuming without the sealed shard digest, resuming on the shard key alone,
+reading Stage C evidence from before the entry reference, collapsing
+`NO_TRADE` into `RISK_REJECTED`, skipping the report hash check, disabling
+the breakdown sum-to-global or sum-to-directional equations, dropping the
+unit digest from the run identity, swallowing the finer-timeframe channel,
+attaching a target state to an ineligible observation, and accepting an
+extra field in a self-consistent unit each fail these tests.
+
+**Zero provider, network or LLM calls.** Asserted against both module
+sources, as is the absence of any protected research or holdout reference.
+Sealed dataset bytes, manifests, hashes and replay eligibility are unchanged.
+
+### A10B5 production preflight: the full replay is BLOCKED
+
+The identity gate **passes** against the local sealed root. Provider-free
+verification of all 31 series returned the sealed composite hash
+`c08bee77d211b750f915cfe833af66f97cf641f0ac7ebc6012f04f2c9817562c`,
+`historical-dataset-v0.2`, session policy
+`a10-cross-asset-session-policy-v0.2`, 31 cells, 93 planned shards,
+years `[2022, 2023, 2024]`. Zero provider requests.
+
+The replay gate **fails closed**, and the production replay was therefore
+**not executed**. Accepted A10B4 walks the canonical grid forward from `C_k`
+to find the `NEXT_BAR_OPEN` reference: it skips a key the frozen session
+policy asserts is a closure, and **fails closed on a key the policy
+expects** — that is missing data, never a closure, and nothing may be
+synthesized. The sealed v0.2 series contain such keys.
+
+A provider-free pass over all 7,233,852 sealed candles — matching the
+A10B3C figure exactly, which confirms the whole dataset was read — found
+**29 of the 31 cells, and so 87 of the 93 shards, hold at least one
+expected-but-absent bar**. Only `SPX/D1` and `DJI/D1` are clean. Decisions
+whose entry reference cannot be resolved, by cell and UTC year:
+
+| Cell | 2022 | 2023 | 2024 |
+| --- | ---: | ---: | ---: |
+| EURUSD/M1 | 1,988 | 1,712 | 2,776 |
+| EURUSD/M5 | 131 | 125 | 274 |
+| EURUSD/M15 | 74 | 73 | 111 |
+| EURUSD/M30 | 65 | 61 | 74 |
+| EURUSD/H1 | 58 | 55 | 62 |
+| EURUSD/D1 | 52 | 52 | 52 |
+| GBPUSD/M1 | 2,063 | 1,637 | 804 |
+| GBPUSD/M5 | 184 | 227 | 79 |
+| GBPUSD/M15 | 89 | 98 | 57 |
+| GBPUSD/M30 | 70 | 71 | 55 |
+| GBPUSD/H1 | 60 | 59 | 53 |
+| GBPUSD/D1 | 52 | 52 | 52 |
+| USDJPY/M1 | 1,752 | 991 | 537 |
+| USDJPY/M5 | 158 | 138 | 77 |
+| USDJPY/M15 | 81 | 80 | 58 |
+| USDJPY/M30 | 64 | 64 | 57 |
+| USDJPY/H1 | 56 | 56 | 54 |
+| USDJPY/D1 | 52 | 52 | 52 |
+| AUDUSD/M1 | 1,643 | 1,136 | 764 |
+| AUDUSD/M5 | 129 | 193 | 99 |
+| AUDUSD/M15 | 73 | 87 | 61 |
+| AUDUSD/M30 | 63 | 65 | 57 |
+| AUDUSD/H1 | 59 | 59 | 54 |
+| AUDUSD/D1 | 52 | 52 | 52 |
+| XAUUSD/M1 | 321 | 354 | 338 |
+| XAUUSD/M5 | 269 | 335 | 260 |
+| XAUUSD/M15 | 261 | 283 | 259 |
+| XAUUSD/M30 | 258 | 270 | 259 |
+| XAUUSD/H1 | 258 | 262 | 259 |
+| SPX/D1 | 0 | 0 | 0 |
+| DJI/D1 | 0 | 0 | 0 |
+
+Two distinct causes, and the second is a policy interaction rather than a
+data defect:
+
+1. **Intraday gaps.** Genuine provider gaps and the A10B3C OHLC-relation
+   quarantine (1,904 EURUSD rows) leave keys the intraday session policy
+   expects. A10B4 refuses to step over them.
+2. **FX `D1` weekends.** The A10B3C final correction made the verifier
+   expect **every calendar date** for the four Twelve Data Forex `D1`
+   series, because genuine exchange-local date labels can include weekends.
+   Under that policy a weekend with no label is an *expected* absence, so
+   every Friday decision's entry reference is unresolvable. The flat 52 per
+   year per FX `D1` cell is exactly the weekend count — structural, not
+   sampling.
+
+A10B4 was accepted on gap-free fixtures (`fx_daily` emits consecutive
+calendar dates), which is why this never surfaced before real sealed bytes
+were replayed.
+
+**A10B5 did not resolve it, by design.** Each available route is owned
+elsewhere, and the frozen contracts disagree about which is correct:
+
+- treating a verifier-recorded gap as a closure **loosens the accepted
+  A10B4 fail-closed rule**;
+- classifying such a decision `REFERENCE_ENTRY_UNAVAILABLE` instead of
+  aborting the shard is arguably what design §10.3.1 step 1 already
+  specifies, but it changes A10B4's emitted decision set and therefore every
+  sealed shard digest;
+- excluding the affected cells **changes historical eligibility**;
+- reacquiring the missing bars is a provider action.
+
+All four are outside A10B5's scope, so `preflight_full_replay` now measures
+this provider-free and refuses to start, naming every affected cell and
+year. Discovering it mid-run would waste the replay; narrowing the universe
+to dodge it would be A10B5 quietly redefining eligibility. **A10B6 must
+decide which contract moves.**
+
+No replay result, aggregate, win rate, Signal Coverage, TP-vs-SL figure or
+report was produced for the production dataset. Sealed bytes, manifests and
+hashes are unchanged; zero provider requests were made.

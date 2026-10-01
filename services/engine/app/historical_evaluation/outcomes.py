@@ -39,8 +39,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from types import MappingProxyType
+from typing import Protocol
 
-from app.market_data.models import Candle
 from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
 
 from .domain import HistoricalResolution, HistoricalTargetOutcome, TargetState
@@ -55,8 +55,44 @@ from .errors import (
 __all__ = [
     "LOWER_TIMEFRAME_PREFERENCE",
     "SUPPORTED_BASE_TIMEFRAMES",
+    "OutcomeCandle",
     "resolve_target_historical",
 ]
+
+#: The three intentional divergences above are unchanged by A10B5. The only
+#: A10B5 change to this module is the input *type*, below.
+
+
+class OutcomeCandle(Protocol):
+    """Exactly the fields barrier resolution reads.
+
+    The accepted crypto ``app.market_data.models.Candle`` satisfies it
+    unchanged. It is a protocol rather than that model because A10B5 also
+    resolves sealed cross-asset bars, which come from Twelve Data / FMP and
+    carry no volume: constructing a ``Candle`` for them would have to assert
+    ``provider="BINANCE"``, ``market="CRYPTO"`` and a volume that does not
+    exist. Nothing about the resolution semantics changes -- this is the
+    input boundary widening to the fields that were always the only ones
+    read.
+    """
+
+    @property
+    def symbol(self) -> str: ...
+    @property
+    def timeframe(self) -> str: ...
+    @property
+    def open_time(self) -> datetime: ...
+    @property
+    def close_time(self) -> datetime: ...
+    @property
+    def open(self) -> Decimal: ...
+    @property
+    def high(self) -> Decimal: ...
+    @property
+    def low(self) -> Decimal: ...
+    @property
+    def close(self) -> Decimal: ...
+
 
 #: Finest-first lower-timeframe evidence preference, owned by
 #: ``historical-outcome-policy-v0.2``. Finest-first is load-bearing: the
@@ -106,7 +142,7 @@ def _require_utc(value: datetime, name: str) -> None:
         )
 
 
-def _require_utc_series(candles: Sequence[Candle], label: str) -> None:
+def _require_utc_series(candles: Sequence[OutcomeCandle], label: str) -> None:
     """Validate every candle timestamp once, at the pure input boundary.
 
     The canonical `Candle` model does not mechanically guarantee UTC, so
@@ -160,9 +196,9 @@ def _scan(
     side: str,
     stop: Decimal,
     target: Decimal,
-    candles: Sequence[Candle],
+    candles: Sequence[OutcomeCandle],
     on_ambiguous: str,
-) -> _Hit | Candle | None:
+) -> _Hit | OutcomeCandle | None:
     """Scan chronologically, open first.
 
     A gap is observable at the open and is timestamped at ``open_time``; an
@@ -223,7 +259,7 @@ def _scan(
 # --------------------------------------------------------------------------- #
 
 
-def _validate_series_metadata(lower_tf: str, candles: Sequence[Candle]) -> None:
+def _validate_series_metadata(lower_tf: str, candles: Sequence[OutcomeCandle]) -> None:
     """Metadata contradictions are an input-contract error, not evidence
     insufficiency: a series keyed ``M5`` must actually contain ``M5``
     candles of one symbol."""
@@ -239,7 +275,7 @@ def _validate_series_metadata(lower_tf: str, candles: Sequence[Candle]) -> None:
         )
 
 
-def _is_contiguous(candles: Sequence[Candle], interval: timedelta) -> bool:
+def _is_contiguous(candles: Sequence[OutcomeCandle], interval: timedelta) -> bool:
     """Canonical spacing, no gaps, no overlap, and one consistent
     close-time convention across the slice."""
     if not candles:
@@ -254,8 +290,8 @@ def _is_contiguous(candles: Sequence[Candle], interval: timedelta) -> bool:
 
 
 def _covering_slice(
-    base: Candle, lower: Sequence[Candle], *, ratio: int, interval: timedelta
-) -> list[Candle] | None:
+    base: OutcomeCandle, lower: Sequence[OutcomeCandle], *, ratio: int, interval: timedelta
+) -> list[OutcomeCandle] | None:
     """Mode A: the lower candles that fully and consistently reconstruct
     ``base``, or ``None``.
 
@@ -283,10 +319,10 @@ def _covering_slice(
 
 
 def _ordered_candidates(
-    base_timeframe: str, lower_series: Mapping[str, Sequence[Candle]]
-) -> list[tuple[str, Sequence[Candle]]]:
+    base_timeframe: str, lower_series: Mapping[str, Sequence[OutcomeCandle]]
+) -> list[tuple[str, Sequence[OutcomeCandle]]]:
     """Finest-first, restricted to accepted candidates that were supplied."""
-    candidates: list[tuple[str, Sequence[Candle]]] = []
+    candidates: list[tuple[str, Sequence[OutcomeCandle]]] = []
     for lower_tf in LOWER_TIMEFRAME_PREFERENCE[base_timeframe]:
         series = lower_series.get(lower_tf)
         if not series:
@@ -307,9 +343,9 @@ def _resolve_ambiguous(
     side: str,
     stop: Decimal,
     target: Decimal,
-    ambiguous: Candle,
+    ambiguous: OutcomeCandle,
     base_timeframe: str,
-    candidates: Sequence[tuple[str, Sequence[Candle]]],
+    candidates: Sequence[tuple[str, Sequence[OutcomeCandle]]],
 ) -> HistoricalTargetOutcome:
     base_seconds = TIMEFRAME_SECONDS_V2[base_timeframe]
     for lower_tf, lower in candidates:
@@ -356,12 +392,12 @@ def _resolve_ambiguous(
 
 def _exact_partial_slice(
     *,
-    lower: Sequence[Candle],
+    lower: Sequence[OutcomeCandle],
     entry_time: datetime,
     expires_at: datetime,
     interval: timedelta,
     symbol: str,
-) -> list[Candle] | None:
+) -> list[OutcomeCandle] | None:
     """The lower candles that exactly tile ``[entry_time, expires_at]``.
 
     A candle is evidence iff ``open_time >= entry_time`` **and**
@@ -408,7 +444,7 @@ def _resolve_partial_horizon(
     entry_time: datetime,
     expires_at: datetime,
     symbol: str,
-    candidates: Sequence[tuple[str, Sequence[Candle]]],
+    candidates: Sequence[tuple[str, Sequence[OutcomeCandle]]],
 ) -> HistoricalTargetOutcome:
     """Mode B: expiry falls before the first complete base candle closes.
 
@@ -464,11 +500,11 @@ def resolve_target_historical(
     side: str,
     stop: Decimal,
     target: Decimal,
-    series: Sequence[Candle],
+    series: Sequence[OutcomeCandle],
     entry_index: int,
     expires_at: datetime,
     base_timeframe: str,
-    lower_series: Mapping[str, Sequence[Candle]] | None = None,
+    lower_series: Mapping[str, Sequence[OutcomeCandle]] | None = None,
 ) -> HistoricalTargetOutcome:
     """Resolve one target under ``historical-outcome-policy-v0.2``.
 
@@ -522,8 +558,10 @@ def resolve_target_historical(
         return HistoricalTargetOutcome(
             hit.state, hit.exit_reference, hit.occurred_at, hit.resolution, None
         )
-    if isinstance(hit, Candle):
-        # Mode A: one complete base candle spans both barriers.
+    if hit is not None:
+        # Mode A: one complete base candle spans both barriers. `_scan`
+        # returns only `_Hit`, that escalated candle, or None, so the two
+        # checks above already discriminate it.
         return _resolve_ambiguous(
             side=side,
             stop=stop,

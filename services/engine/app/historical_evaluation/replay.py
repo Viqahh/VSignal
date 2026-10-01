@@ -26,11 +26,11 @@ The replay continues.
 **A gap also ends a feature-history segment.** The same discontinuity makes
 the bar after it the first observation of a new contiguous segment, so the
 rolling history is cleared and no opportunity exists again until a fresh
-``_ROLLING_HISTORY`` has been observed -- a warm-up window may never span a
+``REPLAY_WINDOW_BARS`` has been observed -- a warm-up window may never span a
 gap. Session closures are a different thing entirely: they are still
 skipped to the first genuine next-session open and never reset anything.
 
-**Bounded memory.** The series is streamed: only ``_ROLLING_HISTORY`` bars
+**Bounded memory.** The series is streamed: only ``REPLAY_WINDOW_BARS`` bars
 are retained, with one bar of lookahead. No whole-series materialization
 and no growing prefix copies.
 
@@ -95,17 +95,25 @@ __all__ = [
     "REFERENCE_AVAILABLE",
     "REFERENCE_ENTRY_UNAVAILABLE",
     "REPLAY_CONTRACT_VERSION",
+    "REPLAY_WINDOW_BARS",
+    "STREAMED_SHARD_FIELDS",
     "ReplayDatasetIdentity",
     "ReplayDecision",
     "ReplayError",
     "ReplaySelection",
     "ReplayShard",
     "ReplayShardResult",
+    "bind_series",
     "completed_shard_digest",
     "default_selection",
     "fixture_dataset_identity",
+    "fold_shard_result",
+    "is_segment_boundary",
     "iter_shard_decisions",
+    "replay_decision_instant",
+    "replay_observation",
     "replay_year_shard",
+    "reproducibility_inputs",
     "sealed_dataset_identity",
     "shard_checkpoint_path",
     "stage_a",
@@ -116,7 +124,7 @@ REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.2"
 
 #: What a shard's content identity carries beyond its reproducibility
 #: inputs: the results of actually streaming it.
-_STREAMED_FIELDS = frozenset(
+STREAMED_SHARD_FIELDS = frozenset(
     {"decision_count", "first_decision_key", "last_decision_key", "decisions_hash"}
 )
 
@@ -140,7 +148,7 @@ ENTRY_POLICY = "NEXT_BAR_OPEN"
 #: window yields features identical to the full prefix while staying O(1)
 #: in series length. ``test_bounded_window_matches_the_full_prefix`` proves
 #: that equality rather than assuming it.
-_ROLLING_HISTORY = MINIMUM_OBSERVATIONS
+REPLAY_WINDOW_BARS = MINIMUM_OBSERVATIONS
 
 _DEFAULT_STYLE_BY_TIMEFRAME = {
     "M1": TradingStyle.SCALPING,
@@ -441,7 +449,7 @@ class ReplayShardResult:
         deliberately absent: it is operational context, not dataset
         identity, so no absolute path ever enters a canonical hash.
         """
-        return _reproducibility_inputs(
+        return reproducibility_inputs(
             self.shard, self.identity, self.selection, self.series_hash
         )
 
@@ -466,7 +474,7 @@ class ReplayShardResult:
         }
 
 
-def _reproducibility_inputs(
+def reproducibility_inputs(
     shard: ReplayShard,
     identity: ReplayDatasetIdentity,
     selection: ReplaySelection,
@@ -527,7 +535,7 @@ def _capability(key: CrossAssetSeriesKey) -> RuntimeCapability:
     )
 
 
-def _observation(
+def replay_observation(
     key: CrossAssetSeriesKey, bar: CrossAssetDatasetBar
 ) -> CrossAssetCandle | DailyOhlcBar:
     """Sealed dataset bar -> the DTO the accepted analyzer already accepts."""
@@ -559,7 +567,7 @@ def _observation(
     )
 
 
-def _decision_instant(key: CrossAssetSeriesKey, bar_key: date | datetime) -> datetime:
+def replay_decision_instant(key: CrossAssetSeriesKey, bar_key: date | datetime) -> datetime:
     """When ``C_k`` closed.
 
     A decision is taken at a bar's close, never during it. For D1 the
@@ -584,6 +592,22 @@ def _next_expected_key(
         return current + timedelta(days=1)
     assert isinstance(current, datetime)
     return current + key.interval
+
+
+def is_segment_boundary(
+    key: CrossAssetSeriesKey,
+    decision_key: date | datetime,
+    next_bar: CrossAssetDatasetBar,
+) -> bool:
+    """Whether a genuine gap separates ``decision_key`` from ``next_bar``.
+
+    The one authority on that question. A10B5 needs it to tell an initial
+    warm-up from a post-gap re-warm (``warmup_excluded_gap``), and it must
+    not re-derive the session/gap rule -- two copies are how a replay and
+    its accounting come to disagree about what a gap is. A session closure
+    is **not** a boundary.
+    """
+    return _entry_reference(key, decision_key, next_bar) is None
 
 
 def _entry_reference(
@@ -692,7 +716,7 @@ def _replay_decision(
     Stage A's result is preserved intact, Stage B's risk policy is **not
     called**, and no reference or geometry is recorded.
     """
-    decision_at = _decision_instant(key, decision_candle.key)
+    decision_at = replay_decision_instant(key, decision_candle.key)
     decided = stage_a(key, selection, window, decision_at)
     stage_a_fields = {
         "decision_key": _canonical_key(decision_candle.key),
@@ -741,7 +765,7 @@ def iter_shard_decisions(
 ) -> Iterator[ReplayDecision]:
     """Stream one decision per full-window in-year closed bar.
 
-    Exactly ``_ROLLING_HISTORY`` observations are retained and one bar of
+    Exactly ``REPLAY_WINDOW_BARS`` observations are retained and one bar of
     lookahead is held, so memory is independent of series length. The
     caller decides whether to keep any decision; ``replay_year_shard``
     does not.
@@ -755,24 +779,24 @@ def iter_shard_decisions(
     A gap ends the segment (A10A design §6.3). The rolling history is
     cleared, so no Stage-A window is ever built across a discontinuity and
     no opportunity exists again until a fresh contiguous
-    ``_ROLLING_HISTORY`` has been observed. Those re-warming candles are
+    ``REPLAY_WINDOW_BARS`` has been observed. Those re-warming candles are
     **not** records: they are warm-up exclusions, upstream of candidate
     creation, and must not be confused with
     ``REFERENCE_ENTRY_UNAVAILABLE`` -- which belongs only to a genuine
     candidate whose Stage-B reference is missing. Session closures are not
     discontinuities and never reset anything.
     """
-    window: deque[CrossAssetCandle | DailyOhlcBar] = deque(maxlen=_ROLLING_HISTORY)
+    window: deque[CrossAssetCandle | DailyOhlcBar] = deque(maxlen=REPLAY_WINDOW_BARS)
     pending: CrossAssetDatasetBar | None = None
 
     def decidable(candle: CrossAssetDatasetBar) -> bool:
-        return len(window) == _ROLLING_HISTORY and candle.key.year == year
+        return len(window) == REPLAY_WINDOW_BARS and candle.key.year == year
 
     for bar in bars:
         if pending is not None:
             # Append C_k *before* deciding: Stage A's window must end at the
             # decision bar, and `bar` is lookahead that never enters it.
-            window.append(_observation(key, pending))
+            window.append(replay_observation(key, pending))
             skipped = _entry_reference(key, pending.key, bar)
             if decidable(pending):
                 yield _replay_decision(
@@ -793,9 +817,56 @@ def iter_shard_decisions(
     if pending is not None:
         # The series' final candle. Stage A can run if its window is
         # complete, but no bar follows, so there is no NEXT_BAR_OPEN.
-        window.append(_observation(key, pending))
+        window.append(replay_observation(key, pending))
         if decidable(pending):
             yield _replay_decision(key, selection, tuple(window), pending, None)
+
+
+def fold_shard_result(
+    shard: ReplayShard,
+    identity: ReplayDatasetIdentity,
+    selection: ReplaySelection,
+    series_hash: str,
+    decisions: Iterable[ReplayDecision],
+    *,
+    label: str,
+) -> ReplayShardResult:
+    """Fold a decision stream into the frozen shard digest and counts.
+
+    The sealed shard identity is defined by this fold, so A10B5 -- which
+    needs the decisions themselves for Stage C and for its observation
+    stream -- consumes the same function rather than recomputing the digest
+    its own way. Nothing is retained: the stream passes through a running
+    sha256.
+    """
+    digest = hashlib.sha256(f"{REPLAY_CONTRACT_VERSION}\n".encode())
+    count = 0
+    first_key: str | None = None
+    last_key: str | None = None
+    for decision in decisions:
+        digest.update(
+            json.dumps(
+                decision.__dict__, separators=(",", ":"), sort_keys=True
+            ).encode()
+        )
+        digest.update(b"\n")
+        count += 1
+        first_key = first_key or decision.decision_key
+        last_key = decision.decision_key
+
+    if count == 0 or first_key is None or last_key is None:
+        raise ReplayError(f"{label}: no replayable decision in {shard.year}")
+
+    return ReplayShardResult(
+        shard=shard,
+        identity=identity,
+        selection=selection,
+        series_hash=series_hash,
+        decision_count=count,
+        first_decision_key=first_key,
+        last_decision_key=last_key,
+        decisions_hash=digest.hexdigest(),
+    )
 
 
 def shard_checkpoint_path(checkpoint_root: Path, shard: ReplayShard) -> Path:
@@ -808,7 +879,7 @@ def shard_checkpoint_path(checkpoint_root: Path, shard: ReplayShard) -> Path:
     )
 
 
-def _bind_series(
+def bind_series(
     root: Path, key: CrossAssetSeriesKey, identity: ReplayDatasetIdentity
 ) -> str:
     """Verify the series and prove it is the one the identity covers.
@@ -863,7 +934,7 @@ def replay_year_shard(
     never read as complete.
     """
     selection.validate_for(key)
-    series_hash = _bind_series(root, key, identity)
+    series_hash = bind_series(root, key, identity)
     shard = ReplayShard(
         composite_hash=identity.composite_hash,
         instrument=key.instrument,
@@ -878,40 +949,18 @@ def replay_year_shard(
         if resumed is not None:
             return resumed
 
-    digest = hashlib.sha256(f"{REPLAY_CONTRACT_VERSION}\n".encode())
-    count = 0
-    first_key: str | None = None
-    last_key: str | None = None
-    for decision in iter_shard_decisions(
-        key,
-        iter_cross_asset_series(root, key),
-        selection=selection,
-        year=year,
-    ):
-        digest.update(
-            json.dumps(
-                decision.__dict__, separators=(",", ":"), sort_keys=True
-            ).encode()
-        )
-        digest.update(b"\n")
-        count += 1
-        first_key = first_key or decision.decision_key
-        last_key = decision.decision_key
-
-    if count == 0 or first_key is None or last_key is None:
-        raise ReplayError(
-            f"{key.instrument}/{key.timeframe}: no replayable decision in {year}"
-        )
-
-    result = ReplayShardResult(
-        shard=shard,
-        identity=identity,
-        selection=selection,
-        series_hash=series_hash,
-        decision_count=count,
-        first_decision_key=first_key,
-        last_decision_key=last_key,
-        decisions_hash=digest.hexdigest(),
+    result = fold_shard_result(
+        shard,
+        identity,
+        selection,
+        series_hash,
+        iter_shard_decisions(
+            key,
+            iter_cross_asset_series(root, key),
+            selection=selection,
+            year=year,
+        ),
+        label=f"{key.instrument}/{key.timeframe}",
     )
     if checkpoint_root is not None:
         write_json_atomic(
@@ -965,10 +1014,10 @@ def _resume(
     content = _load_completed_content(checkpoint_root, shard)
     if content is None:
         return None
-    expected = _reproducibility_inputs(shard, identity, selection, series_hash)
+    expected = reproducibility_inputs(shard, identity, selection, series_hash)
     # Exactly the inputs plus the streamed outputs -- an unexpected or
     # absent field means this checkpoint was not written by this contract.
-    if set(content) != set(expected) | _STREAMED_FIELDS:
+    if set(content) != set(expected) | STREAMED_SHARD_FIELDS:
         return None
     # Every reproducibility input must match. The shard key alone cannot
     # gate this: two selections share one key.
