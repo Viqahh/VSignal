@@ -15,7 +15,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated
 
-from pydantic import BaseModel, Field, PlainSerializer, model_validator
+from pydantic import BaseModel, Field, PlainSerializer, field_validator, model_validator
 
 from app.explanations.models import ProviderExplanationOutput
 from app.multi_strategy.domain import StrategyFamily, validate_strategy_family
@@ -489,7 +489,7 @@ def _direction(score: int) -> Direction:
     return Direction.NO_TRADE
 
 
-def _risk_levels(
+def cross_asset_risk_levels(
     *,
     direction: Direction,
     entry: Decimal,
@@ -590,7 +590,45 @@ def _validate_freshness(
         raise StaleCrossAssetData("latest daily market data is too old for analysis")
 
 
-def analyze_cross_asset(
+class CrossAssetSignalDecision(BaseModel):
+    """Stage A: everything decided before any risk geometry exists.
+
+    The split is causal, not cosmetic. Risk levels are derived from an
+    *entry price*, and under `NEXT_BAR_OPEN` that price is not known until
+    the next bar opens -- so a decision that already contains levels has
+    silently used the decision bar's own close as its entry. Keeping the
+    two halves apart lets historical replay apply the accepted risk policy
+    to the reference entry it is actually entitled to, while the live path
+    composes both halves exactly as before.
+    """
+
+    model_config = {"frozen": True}
+
+    direction: Direction
+    signal_strength: int
+    strategy_requested: StrategyFamily
+    strategy_used: StrategyFamily
+    style: TradingStyle
+    market_state: MarketState
+    indicators: tuple[IndicatorEvidence, ...]
+    features: Mapping[str, DecimalStr]
+    latest_observation: str
+    data_semantics: str
+
+    @field_validator("features", mode="after")
+    @classmethod
+    def _freeze_features(cls, value: Mapping[str, Decimal]) -> Mapping[str, Decimal]:
+        """`frozen=True` protects the attribute, not the mapping behind it.
+
+        Stage A is an immutable decision snapshot: Stage B reads these
+        features to build risk geometry, so a caller mutating the dict
+        after the fact would silently change the geometry attributed to a
+        past decision.
+        """
+        return MappingProxyType(dict(value))
+
+
+def cross_asset_signal_decision(
     *,
     instrument: str,
     capability: RuntimeCapability,
@@ -598,7 +636,12 @@ def analyze_cross_asset(
     requested_strategy: StrategyFamily | str,
     observations: Sequence[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint],
     generated_at: datetime,
-) -> CrossAssetAnalysis:
+) -> CrossAssetSignalDecision:
+    """Validate, build features, select the strategy, and decide direction.
+
+    This is the whole of ``analyze_cross_asset`` up to but excluding risk
+    geometry, extracted verbatim so the two callers cannot diverge.
+    """
     canonical_style, canonical_strategy = validate_compatibility(
         capability=capability, style=style, strategy=requested_strategy
     )
@@ -729,7 +772,44 @@ def analyze_cross_asset(
     )
     direction = _direction(score)
     signal_strength = min(100, abs(score) * 100 // 6)
-    entry, stop, target = _risk_levels(
+    return CrossAssetSignalDecision(
+        direction=direction,
+        signal_strength=signal_strength,
+        strategy_requested=canonical_strategy,
+        strategy_used=used_strategy,
+        style=canonical_style,
+        market_state=_market_state(features),
+        indicators=evidence,
+        features=features,
+        latest_observation=latest_observation,
+        data_semantics=semantics,
+    )
+
+
+
+def analyze_cross_asset(
+    *,
+    instrument: str,
+    capability: RuntimeCapability,
+    style: TradingStyle | str,
+    requested_strategy: StrategyFamily | str,
+    observations: Sequence[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint],
+    generated_at: datetime,
+) -> CrossAssetAnalysis:
+    decision = cross_asset_signal_decision(
+        instrument=instrument,
+        capability=capability,
+        style=style,
+        requested_strategy=requested_strategy,
+        observations=observations,
+        generated_at=generated_at,
+    )
+    spec = CANONICAL_INSTRUMENTS[instrument]
+    features = decision.features
+    evidence = decision.indicators
+    direction = decision.direction
+    signal_strength = decision.signal_strength
+    entry, stop, target = cross_asset_risk_levels(
         direction=direction,
         entry=features["price"],
         features=features,
@@ -747,23 +827,23 @@ def analyze_cross_asset(
         data_shape=capability.data_shape,
         direction=direction,
         signal_strength=signal_strength,
-        strategy_requested=canonical_strategy,
-        strategy_used=used_strategy,
-        style=canonical_style,
-        market_state=_market_state(features),
+        strategy_requested=decision.strategy_requested,
+        strategy_used=decision.strategy_used,
+        style=decision.style,
+        market_state=decision.market_state,
         indicators=evidence,
         entry=entry,
         stop_loss=stop,
         take_profit=target,
         generated_at=generated_at.astimezone(UTC),
-        latest_observation=latest_observation,
+        latest_observation=decision.latest_observation,
         provider=capability.provider,
-        data_semantics=semantics,
+        data_semantics=decision.data_semantics,
         capability_provenance=capability.evidence,
         explanation=_fallback_explanation(
             direction=direction,
-            strategy=used_strategy,
-            state=_market_state(features),
+            strategy=decision.strategy_used,
+            state=decision.market_state,
             data_shape=capability.data_shape,
             evidence=evidence,
         ),

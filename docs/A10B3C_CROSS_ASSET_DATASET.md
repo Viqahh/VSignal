@@ -163,3 +163,137 @@ A10B3A and A10B3B remain `DONE / MERGED`. A10B3C is
 `IMPLEMENTED / DATASET SEALED / REVIEW PENDING`; A10 remains
 `ACTIVE / NOT COMPLETE`.
 Protected research and holdout artifacts remain untouched.
+
+
+## A10B4 multi-market replay core
+
+Offline deterministic replay over the sealed series. Decisions only: **no
+win rate, expectancy, Sharpe, PnL or any performance aggregate is computed,
+and none exists.** A10B5 has not started.
+
+**Public seam** — `app.historical_evaluation.replay`:
+`replay_year_shard(root, key, *, identity, selection, year, checkpoint_root=None)`,
+the streaming `iter_shard_decisions(...)`, the Stage A/B pair
+`stage_a(key, selection, window, decision_at)` /
+`stage_b(key, decision, reference_open)`, the identity constructors
+`sealed_dataset_identity(root)` / `fixture_dataset_identity(label)`,
+`ReplaySelection` / `default_selection(key)`, and the resume probe
+`completed_shard_digest(checkpoint_root, shard)`.
+`REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.1"`.
+
+**Stage A / Stage B causal split.** Risk levels derive from an entry price,
+and under `NEXT_BAR_OPEN` that price is unknown until the next bar opens —
+so a Stage-A result containing levels has silently used `C_k.close`.
+`analyze_cross_asset` was therefore split, behaviour-identical, into
+`cross_asset_signal_decision` (validation, features, AUTO selection,
+direction, strength) and `cross_asset_risk_levels` (the unchanged risk
+formula). The live path composes both exactly as before; replay applies the
+risk half to the reference bar's open. No indicator, threshold, AUTO rule or
+risk formula is duplicated. `test_live_analyzer_behaviour_is_unchanged`
+reproduces the live analysis field for field from the two halves.
+
+**Causality proofs** — changing only `k+1.open` moves Stage-B geometry and
+leaves Stage A identical; changing `k+1`'s high/low/close *and* every later
+bar changes neither stage. Stage A has no `entry`/`stop_loss`/`take_profit`
+field, so it cannot carry geometry at all.
+
+**Stage B `NEXT_BAR_OPEN`** — the policy name is owned by A10 rather than
+imported from Phase 7, whose internals A10 must not depend on. The entry
+reference is the next genuine observed bar's real open. The forward walk
+uses `is_expected_session_key`, the same predicate the dataset used to
+record its gaps, so the two cannot disagree about an absence: an asserted
+closure is skipped and counted, an *expected* absent bar fails closed.
+Nothing is synthesized. Stage C and outcome policy are untouched.
+
+**Bounded memory** — the series is streamed with a 60-bar rolling window
+and one bar of lookahead. No whole-series materialization, no growing prefix
+copies, memory independent of series length.
+`test_bounded_window_matches_the_full_prefix` proves the window returns
+identical features to the full prefix (the deepest lookback is `ma50`), and
+a spy test asserts every Stage-A call receives exactly 60 observations.
+
+**Unforgeable sealed identity** — a 64-hex string is not evidence, so a
+production `ReplayDatasetIdentity` is constructible *only* by
+`sealed_dataset_identity`, which verifies the existing composite manifest
+for one specific root and carries that manifest's per-series hashes **and
+that root**. Two checks follow, and they catch different things: the
+per-series hash catches altered selected bytes, while the root binding
+catches a dataset whose *other* series differ — two roots can hold one
+series byte for byte while their composite identity differs, so a matching
+series hash alone is not enough. The root is operational context and is
+excluded from every canonical hash, so no absolute path enters a checkpoint
+digest, and one verification covers every shard of that run without
+re-verifying all 31 series per shard. Anything non-production must declare
+itself a `historical-replay-fixture/...` and cannot borrow sealed origin or
+a verified root.
+
+**Bound selection** — the Stage-A selection is explicit, not a hidden
+timeframe→style freeze. `ReplaySelection` is validated through the accepted
+`validate_compatibility` and bound into the content identity, so two shards
+with the same key but different styles or requested strategies have
+different digests. `default_selection(key)` is a convenience whose result is
+recorded like any other. Per-decision AUTO resolution is in each decision
+and so in the streamed decisions hash.
+
+**Shard / checkpoint identity** — the frozen key stays
+`(composite_hash, instrument, timeframe, UTC calendar year)`.
+`content_identity()` binds the dataset version, composite hash, series hash,
+selection, and the analysis, feature, risk, replay-contract, entry-policy,
+session-policy and dataset-component versions, plus the decision range,
+count and a running `decisions_hash`; `checkpoint_digest()` is its sha256.
+
+**Bounded end to end** — decisions are streamed and folded into a running
+digest, so **`ReplayShardResult` holds no decisions** and a production year
+is never materialized. A completed shard is sealed atomically through the
+dataset module's own `write_json_atomic`, after the stream completes: an
+interrupted or failed shard leaves no checkpoint at all. No database.
+
+**Resume actually skips** — with `checkpoint_root`, a completed shard is
+reused *before* streaming and Stage A is never called. The frozen shard key
+is not sufficient to gate this, because two selections share one key, so
+resume requires the stored checkpoint to carry exactly this contract's field
+set and to match every reproducibility input: shard key, dataset version and
+composite identity, selected series hash, selection, entry policy, and the
+session/component/replay/analysis/feature/risk versions. The result is
+reconstructed from the validated checkpoint rather than through a second
+result type. Anything else — absent, non-`COMPLETE`, wrong shard id, digest
+disagreeing with its own content, an unrecognized field, or any differing
+input — is replayed and the checkpoint atomically replaced.
+
+**Immutable Stage-A state** — `frozen=True` protects the attribute, not the
+mapping behind it, so `CrossAssetSignalDecision.features` is a
+`mappingproxy`. Stage B reads those features to build geometry, so a caller
+mutating the dict after the fact would silently change the geometry
+attributed to a past decision.
+
+**No new live contract** — the `EvidenceScope.SEALED_HISTORICAL_DATASET`
+member added in the first B4 pass was **reverted**. `CrossAssetSignalDecision`
+has no `capability_provenance` field, so nothing from the capability object
+reaches a replay output or a serialized API response; dataset provenance is
+carried by `content_identity()` instead. `EvidenceScope` is back to its
+single accepted value.
+
+**Eligibility has one source** — `multimarket.SEALED_CROSS_ASSET_CELLS` owns
+the 31-cell table and `cross_asset_dataset` consumes it, so
+`HISTORICAL_UNIVERSE` and `CROSS_ASSET_SERIES_KEYS` cannot disagree
+(`test_the_universe_and_the_sealed_registry_cannot_disagree`). The B3A-era
+`PARTIAL` state is gone: sealed cells are `ELIGIBLE` with their composite
+hash bound, and XAGUSD, NDX, US100, oil and DAX40 are `UNSUPPORTED` —
+having fresh live OHLC is not historical evidence.
+
+**Provider-free** — the only input is a sealed local series. The module
+imports no adapter, HTTP client or LLM client, asserted against its source.
+Zero live requests.
+
+**Tiny fixture proof** — `tests/historical_evaluation/test_replay_core.py`,
+46 tests on tmp-path fixtures. Efficacy confirmed by deliberate breakage:
+trusting a caller-supplied production identity, dropping the series-hash
+binding, dropping the root binding, putting the root into a canonical hash,
+never resuming, resuming on the shard key alone, accepting an unrecognized
+checkpoint field, sealing a checkpoint before the stream completes, dropping
+selection from the content identity, accepting a tampered checkpoint,
+entering at `C_k.close`, unbounding the window and dropping the year from
+the shard id each fail these tests.
+
+Sealed dataset bytes, manifests, hashes and replay eligibility are
+unchanged. A10 remains `ACTIVE / NOT COMPLETE`.

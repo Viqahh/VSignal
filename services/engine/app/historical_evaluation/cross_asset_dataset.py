@@ -27,6 +27,7 @@ from .errors import PersistedDatasetError
 from .multimarket import (
     ACCEPTED_CRYPTO_DATASET_HASH,
     PROPOSED_MULTI_MARKET_DATASET_VERSION,
+    SEALED_CROSS_ASSET_CELLS,
     HistoricalAssetClass,
 )
 from .sessions import (
@@ -52,6 +53,7 @@ __all__ = [
     "encode_cross_asset_bar",
     "historical_replay_cells",
     "init_cross_asset_snapshot",
+    "is_expected_session_key",
     "iter_cross_asset_series",
     "prepare_cross_asset_resume",
     "read_cross_asset_state",
@@ -60,6 +62,7 @@ __all__ = [
     "twelve_data_exchange_timezone",
     "verify_composite_manifest",
     "verify_cross_asset_series",
+    "write_json_atomic",
     "write_cross_asset_state",
 ]
 
@@ -69,16 +72,9 @@ A10B3B_EVIDENCE_VERSION = "A10B3B"
 STORAGE_FORMAT_VERSION = 1
 _PREVIOUS_SESSION_POLICY_VERSION = "a10-cross-asset-session-policy-v0.1"
 
-_INTRADAY_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1")
 _FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD")
-_INCLUDED: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {
-        **{instrument: (*_INTRADAY_TIMEFRAMES, "D1") for instrument in _FX},
-        "XAUUSD": _INTRADAY_TIMEFRAMES,
-        "SPX": ("D1",),
-        "DJI": ("D1",),
-    }
-)
+#: The sealed subset, owned by `multimarket` so eligibility has one source.
+_INCLUDED = SEALED_CROSS_ASSET_CELLS
 _PROVIDER = {
     **{instrument: CrossAssetProviderId.TWELVE_DATA for instrument in (*_FX, "XAUUSD")},
     "SPX": CrossAssetProviderId.FMP,
@@ -290,8 +286,15 @@ class CrossAssetSeriesSummary:
     series_hash: str
 
 
-def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
-    """Yield exact expected keys under the frozen session policy.
+def is_expected_session_key(
+    series: CrossAssetSeriesKey, candidate: date | datetime
+) -> bool:
+    """Whether the frozen session policy expects a bar at this exact key.
+
+    The single source for "should a bar exist here?". A replay walking
+    forward for its entry reference must ask the same question the dataset
+    asked when it recorded gaps, or the two would disagree about whether an
+    absence is a closure or missing data.
 
     OTC intraday is deliberately conservative: Saturday is the only asserted
     weekly closure. Sunday rollover and weekday provider closures are not
@@ -300,18 +303,36 @@ def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
     become gaps. Index D1 uses the frozen NYSE calendar; early-close dates
     remain expected sessions because a D1 bar still exists.
     """
+    if series.timeframe == "D1":
+        if not isinstance(candidate, date) or isinstance(candidate, datetime):
+            raise TypeError("D1 session keys must be dates")
+        if series.asset_class is not HistoricalAssetClass.INDEX:
+            return True
+        return (
+            historical_session_expectation(
+                family=SessionFamily.CASH_INDEX_EXCHANGE, timeframe="D1", key=candidate
+            )
+            is SessionExpectation.EXPECTED_BAR
+        )
+    if not isinstance(candidate, datetime):
+        raise TypeError("intraday session keys must be UTC datetimes")
+    return _is_intraday_grid_key(series, candidate) and (
+        historical_session_expectation(
+            family=SessionFamily.OTC_WEEKDAY,
+            timeframe=series.timeframe,
+            key=candidate,
+        )
+        is SessionExpectation.EXPECTED_BAR
+    )
+
+
+def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
+    """Yield every expected key in the frozen window, in order."""
     if key.timeframe == "D1":
         current = FROZEN_WINDOW_START.date()
         end = FROZEN_WINDOW_END.date()
         while current < end:
-            if key.asset_class is not HistoricalAssetClass.INDEX or (
-                historical_session_expectation(
-                    family=SessionFamily.CASH_INDEX_EXCHANGE,
-                    timeframe="D1",
-                    key=current,
-                )
-                is SessionExpectation.EXPECTED_BAR
-            ):
+            if is_expected_session_key(key, current):
                 yield current
             current += timedelta(days=1)
         return
@@ -319,11 +340,7 @@ def _expected_keys(key: CrossAssetSeriesKey) -> Iterator[date | datetime]:
     current_dt = FROZEN_WINDOW_START
     step = timedelta(hours=1) if key.timeframe == "H4" else key.interval
     while current_dt < FROZEN_WINDOW_END:
-        if _is_intraday_grid_key(key, current_dt) and historical_session_expectation(
-            family=SessionFamily.OTC_WEEKDAY,
-            timeframe=key.timeframe,
-            key=current_dt,
-        ) is SessionExpectation.EXPECTED_BAR:
+        if is_expected_session_key(key, current_dt):
             yield current_dt
         current_dt += step
 
@@ -387,7 +404,7 @@ def _fsync_dir(path: Path) -> None:
         os.close(descriptor)
 
 
-def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     with temporary.open("w", encoding="utf-8") as handle:
@@ -403,7 +420,7 @@ def _state_payload(state: CrossAssetSeriesState) -> dict[str, object]:
 
 
 def write_cross_asset_state(paths: CrossAssetSeriesPaths, state: CrossAssetSeriesState) -> None:
-    _write_json_atomic(paths.state, _state_payload(state))
+    write_json_atomic(paths.state, _state_payload(state))
 
 
 def read_cross_asset_state(
@@ -526,20 +543,20 @@ def init_cross_asset_snapshot(root: Path) -> None:
             ),
         }
         if existing == legacy:
-            _write_json_atomic(path, payload)
+            write_json_atomic(path, payload)
             return
         previous_policy = {
             **payload,
             "session_policy": _PREVIOUS_SESSION_POLICY_VERSION,
         }
         if existing == previous_policy:
-            _write_json_atomic(path, payload)
+            write_json_atomic(path, payload)
             return
         if existing != payload:
             raise PersistedDatasetError("cross-asset snapshot contradicts the frozen contract")
         return
     root.mkdir(parents=True, exist_ok=True)
-    _write_json_atomic(path, payload)
+    write_json_atomic(path, payload)
 
 
 def iter_cross_asset_series(
@@ -667,7 +684,7 @@ def seal_composite_manifest(root: Path, *, crypto_dataset_hash: str) -> dict[str
     summaries = tuple(verify_cross_asset_series(root, key) for key in CROSS_ASSET_SERIES_KEYS)
     payload = _composite_payload(summaries)
     manifest = {**payload, "composite_hash": _composite_hash(payload)}
-    _write_json_atomic(root / "manifest.json", manifest)
+    write_json_atomic(root / "manifest.json", manifest)
     return manifest
 
 
