@@ -1251,3 +1251,141 @@ process**. Resume is per execution unit, so the job is interruptible and
 restartable, and the 2,946 units are independent — but this is an operational
 planning figure, not a measured total, and it is the main cost to weigh before
 authorization.
+
+### A10B4 v0.3 — the production-discovered D1 continuity correction
+
+The authorized production replay stopped on its **first** unit with
+`AUDUSD/D1: no replayable decision in 2022`, after 47 minutes of (successful)
+dataset verification. This is a **replay-contract defect**, not B3C dataset
+corruption: no sealed byte, manifest, hash or session-policy version is wrong.
+
+**Code-level root cause.** `replay._entry_reference()` — and therefore
+`is_segment_boundary()`, which delegates to it — decided whether an absent key
+was a closure or missing data by calling
+`cross_asset_dataset.is_expected_session_key()`. That is the **dataset
+completeness** predicate, and for Twelve Data FX D1 it is deliberately
+calendar-day conservative: genuine Saturday-labelled D1 bars really do occur,
+so every absent calendar date is recorded as a completeness gap. Used as a
+*replay continuity* predicate it made every absent FX D1 weekend a replay gap,
+which reset the 60-bar feature window every five or six bars. All four FX D1
+cells were therefore split into 157 segments with a longest segment of 5–6
+bars and could never warm up — 120 of 2,946 declared units structurally unable
+to produce one candidate.
+
+**The two questions, now distinct.**
+
+- *Dataset completeness* — "could this provider's labelling contract have put a
+  bar on this key?" For Twelve Data FX D1: every calendar date. Owned by
+  `cross_asset_dataset.is_expected_session_key`, unchanged, and still the
+  predicate the sealed gap metadata was recorded with. Sealed gap metadata is
+  not renamed retroactively.
+- *Replay continuity* — "does absence here represent missing market evidence
+  that must break causal feature continuity and withhold `NEXT_BAR_OPEN`?" For
+  FX D1: an absent weekend is a closure, an absent weekday is a gap. Owned by
+  the new `replay.is_replay_expected_key`.
+
+**Design.** `is_replay_expected_key(key, candidate)` returns the accepted
+generic OTC D1 answer —
+`historical_session_expectation(family=SessionFamily.OTC_WEEKDAY, timeframe="D1", key=...)`
+— for non-index D1, and defers to the dataset predicate everywhere else. No
+second weekend table. Index D1 keeps the frozen NYSE calendar and every
+intraday timeframe keeps the accepted predicate, both verified identical by
+test. `replay_continuity()` is the public form of the one authority, and
+`is_segment_boundary()` is `replay_continuity(...) is None`, so Stage-B
+reference walking and feature segmentation cannot disagree.
+
+**The observed-weekend rule is load-bearing.** This governs an *absent* key
+only. A genuine weekend-labelled bar present in the sealed series is real
+observed evidence: Friday → observed Saturday skips nothing and the Saturday
+is the `NEXT_BAR_OPEN`; Friday → Monday skips two closures; Monday → Wednesday
+with Tuesday absent is a genuine gap, so the pre-gap candidate is
+`REFERENCE_ENTRY_UNAVAILABLE`, the segment resets, and nothing is bridged to
+Wednesday.
+
+**Version.** `REPLAY_CONTRACT_VERSION` → `a10b4-multi-market-replay-core-v0.3`.
+Unchanged: the cross-asset dataset version, `historical-cross-asset-component-v0.1`,
+`a10-cross-asset-session-policy-v0.2`, both dataset hashes,
+`historical-evaluation-v0.3` and `historical-outcome-policy-v0.2`. The version
+binding invalidates old B4 and B5 checkpoints mechanically; no production unit
+had completed, so there is nothing to migrate.
+
+**Structural replayability gate.** `cross_asset_replay_capability()` measures,
+per declared cell-year, observed bars, replay-contiguous segments, longest
+segment, replay gaps, skipped closures and possible decisions — using A10B4's
+own continuity authority and window rule, at decode speed, with no Stage A (a
+test forbids `stage_a` while it runs). It folds into the preflight's existing
+single diagnostic pass, so the recorded gap shape and the replayability verdict
+describe the same traversal. A declared cell-year that can never decide is the
+blocker `DECLARED_CELL_YEAR_HAS_NO_POSSIBLE_REPLAY_DECISION`; an unmeasured
+plan is `PRODUCTION_REPLAYABILITY_NOT_MEASURED`. Production can never again
+spend 47 minutes to discover this at unit 1.
+
+**FX D1 on the real sealed root, after the correction:**
+
+| cell | year | bars | segments | longest | replay gaps | closures skipped | possible decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| AUDUSD/D1 | 2022/23/24 | 260 / 260 / 283 | 1 | 803 | 0 / 0 / 0 | 104 / 104 / 83 | 201 / 260 / 283 |
+| EURUSD/D1 | 2022/23/24 | 260 / 260 / 262 | 1 | 782 | 0 / 0 / 0 | 104 / 104 / 104 | 201 / 260 / 262 |
+| GBPUSD/D1 | 2022/23/24 | 260 / 260 / 262 | 1 | 782 | 0 / 0 / 0 | 104 / 104 / 104 | 201 / 260 / 262 |
+| USDJPY/D1 | 2022/23/24 | 260 / 260 / 282 | 2 | 520 | 0 / 1 / 0 | 104 / 102 / 83 | 201 / 260 / 223 |
+
+All four warm up; 2022's lower count is the genuine initial 59-observation
+warm-up. USDJPY/D1 has one real absent weekday in 2023, correctly still a gap.
+**Genuine Saturday bars are retained:** AUDUSD/D1 and USDJPY/D1 each carry 21
+observed Saturday-labelled bars (2024-02-10 … 2024-12-28), counted in their
+2024 totals of 283 and 282; EURUSD/D1 and GBPUSD/D1 have none.
+
+### Second structural blocker, surfaced by the new gate
+
+The gate then found **6 further cell-years that still cannot warm up**, in a
+different family:
+
+| cell | years | bars/yr | segments | longest segment | replay gaps/yr | possible decisions |
+| --- | --- | --- | --- | --- | --- | --- |
+| XAUUSD/H1 | 2022–2024 | 5,893 / 5,841 / 5,910 | 780 | **23** | 258 / 262 / 259 | **0** |
+| XAUUSD/M30 | 2022–2024 | 11,779 / 11,662 / 11,812 | 788 | **46** | 258 / 270 / 259 | **0** |
+
+Cause: XAUUSD's **daily settlement break**. The last bar of a trading day is
+21:00 (H1) or 21:30 (M30) UTC and the next is 23:00 UTC — exactly one absent
+H1 key or two absent M30 keys, recurring 597 times across the window:
+
+```
+2022-01-03T21:00Z -> 2022-01-03T23:00Z   (1 absent H1 key)
+2022-01-04T21:00Z -> 2022-01-04T23:00Z   (1 absent H1 key)
+2022-01-07T21:00Z -> 2022-01-09T23:00Z   (49 absent H1 keys, the weekend)
+```
+
+The accepted OTC intraday session policy asserts **only Saturday** as a
+closure and deliberately refuses to guess Sunday rollover or any weekday
+provider closure, so each daily break reads as missing evidence. That chops
+XAUUSD into one-trading-day segments: 23 bars at H1 and 46 at M30, both under
+the 60-bar window. XAUUSD/M15 (longest 92), /M5 (276) and /M1 (1,380) recover
+within a day and remain replayable.
+
+This is the same *class* of defect, but fixing it means asserting the XAUUSD
+22:00–23:00 UTC daily closure window — exactly what
+`a10-cross-asset-session-policy-v0.2` declines to assert without a verified
+calendar (the same conservatism behind the `H4_PROVIDER_GRID_UNVERIFIED`
+exclusion). That is a session-policy decision, not a replay-layer one, so this
+is reported rather than worked around. The warm-up was not weakened, the
+universe was not narrowed, and no cell was skipped.
+
+**Replayability over all 31 cross-asset cells × 3 years: 87 of 93 capable.**
+The 6 incapable cell-years are the XAUUSD H1 and M30 rows above — 60 of 2,946
+declared units.
+
+**Identities unchanged** (recomputed on this HEAD): `plan_identity`
+`79638473…e08087e`, `declared_units_digest` `c89be0b1…109b53d0`,
+lower-evidence availability `d369009a…c607ac5a`, both dataset hashes, 31 + 28 =
+59 cells, 982 combinations, 2,946 units. Only the replay/checkpoint identity
+moved, through `a10b4-multi-market-replay-core-v0.3`.
+
+**Tests** — 21 new D1 continuity and gate tests; 863 across
+historical-evaluation; cross-asset dataset (52), session (9), hashing and
+persisted-verification suites all pass **unchanged**. Full engine suite once:
+**3,669 passed / 151 skipped**.
+
+**Production roots** `/Users/viqahhh/VSignal-data/a10b5-production/` hold no
+aggregate unit, no sealed observation shard and no report — only the operator
+log. Nothing was deleted. The old empty roots are safe to reuse: the new
+replay-contract version would invalidate any stale seal, and there are none.

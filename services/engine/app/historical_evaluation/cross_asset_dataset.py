@@ -289,19 +289,23 @@ class CrossAssetSeriesSummary:
 def is_expected_session_key(
     series: CrossAssetSeriesKey, candidate: date | datetime
 ) -> bool:
-    """Whether the frozen session policy expects a bar at this exact key.
+    """Dataset **completeness**: could this provider have labelled a bar here?
 
-    The single source for "should a bar exist here?". A replay walking
-    forward for its entry reference must ask the same question the dataset
-    asked when it recorded gaps, or the two would disagree about whether an
-    absence is a closure or missing data.
+    The single source for the B3C evidence question, and the predicate the
+    sealed gap metadata was recorded with. It is deliberately *not* the
+    replay-continuity question -- "does absence here break causal feature
+    continuity and withhold NEXT_BAR_OPEN?" -- which A10B4 owns in
+    ``replay.is_replay_expected_key``. The two answers differ for Twelve
+    Data FX D1 and must not be conflated; this function and its results are
+    unchanged by that distinction.
 
     OTC intraday is deliberately conservative: Saturday is the only asserted
     weekly closure. Sunday rollover and weekday provider closures are not
     guessed; absent keys there become gaps. Twelve Data FX D1 uses genuine
-    exchange-local date labels and expects every calendar date; absent dates
-    become gaps. Index D1 uses the frozen NYSE calendar; early-close dates
-    remain expected sessions because a D1 bar still exists.
+    exchange-local date labels and genuine Saturday labels do occur, so it
+    expects every calendar date and absent dates become completeness gaps.
+    Index D1 uses the frozen NYSE calendar; early-close dates remain
+    expected sessions because a D1 bar still exists.
     """
     if series.timeframe == "D1":
         if not isinstance(candidate, date) or isinstance(candidate, datetime):

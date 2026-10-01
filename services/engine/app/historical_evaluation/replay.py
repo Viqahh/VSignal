@@ -88,12 +88,20 @@ from .errors import HistoricalEvaluationError
 from .multimarket import (
     ACCEPTED_CRYPTO_DATASET_HASH,
     PROPOSED_MULTI_MARKET_DATASET_VERSION,
+    HistoricalAssetClass,
+)
+from .sessions import (
+    SessionExpectation,
+    SessionFamily,
+    historical_session_expectation,
 )
 
 __all__ = [
     "ENTRY_POLICY",
     "REFERENCE_AVAILABLE",
     "REFERENCE_ENTRY_UNAVAILABLE",
+    "is_replay_expected_key",
+    "replay_continuity",
     "REPLAY_CONTRACT_VERSION",
     "REPLAY_WINDOW_BARS",
     "STREAMED_SHARD_FIELDS",
@@ -120,7 +128,7 @@ __all__ = [
     "stage_b",
 ]
 
-REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.2"
+REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.3"
 
 #: What a shard's content identity carries beyond its reproducibility
 #: inputs: the results of actually streaming it.
@@ -594,6 +602,63 @@ def _next_expected_key(
     return current + key.interval
 
 
+def is_replay_expected_key(
+    key: CrossAssetSeriesKey, candidate: date | datetime
+) -> bool:
+    """Whether an **absent** ``candidate`` breaks replay continuity.
+
+    This is a different question from
+    ``cross_asset_dataset.is_expected_session_key``, and conflating the two
+    is the defect this version corrects.
+
+    *Dataset completeness* asks: could this provider's labelling contract
+    have produced a bar on this key? For Twelve Data FX D1 the answer is
+    calendar-day conservative, because genuine D1 labels do occur on
+    Saturdays -- so every absent calendar date is recorded as a completeness
+    gap. That is the right answer for provider evidence, and the B3C
+    contract, its session-policy version and its hashes are unchanged by
+    this module.
+
+    *Replay continuity* asks: does absence here represent missing market
+    evidence that must break causal feature continuity and withhold
+    ``NEXT_BAR_OPEN``? For FX D1 an absent weekend is a market closure, not
+    missing evidence. Treating it as a gap reset the 60-bar feature window
+    every five or six bars, so those cells could never warm up and produced
+    no candidate at all -- discovered on the first unit of the authorized
+    production run.
+
+    The weekend answer is taken from the accepted generic OTC D1 session
+    authority rather than a second weekend table. Every other family --
+    index D1 on the frozen NYSE calendar, and all intraday -- keeps the
+    accepted dataset predicate exactly.
+
+    Note this governs an **absent** key only. A genuine weekend-labelled bar
+    that is actually present in the sealed series is real observed evidence
+    and is used as-is; nothing here rejects it.
+    """
+    if key.timeframe == "D1" and key.asset_class is not HistoricalAssetClass.INDEX:
+        return (
+            historical_session_expectation(
+                family=SessionFamily.OTC_WEEKDAY, timeframe="D1", key=candidate
+            )
+            is SessionExpectation.EXPECTED_BAR
+        )
+    return is_expected_session_key(key, candidate)
+
+
+def replay_continuity(
+    key: CrossAssetSeriesKey,
+    decision_key: date | datetime,
+    next_bar: CrossAssetDatasetBar,
+) -> int | None:
+    """Closures skipped between two observed bars, or ``None`` at a gap.
+
+    The public form of the one continuity authority, so a diagnostic can
+    measure exactly what the replay does without a second copy of the rule.
+    """
+    return _entry_reference(key, decision_key, next_bar)
+
+
 def is_segment_boundary(
     key: CrossAssetSeriesKey,
     decision_key: date | datetime,
@@ -603,11 +668,12 @@ def is_segment_boundary(
 
     The one authority on that question. A10B5 needs it to tell an initial
     warm-up from a post-gap re-warm (``warmup_excluded_gap``), and it must
-    not re-derive the session/gap rule -- two copies are how a replay and
+    not re-derive the continuity rule -- two copies are how a replay and
     its accounting come to disagree about what a gap is. A session closure
-    is **not** a boundary.
+    is **not** a boundary, which for FX D1 now means an absent weekend is
+    not one either.
     """
-    return _entry_reference(key, decision_key, next_bar) is None
+    return replay_continuity(key, decision_key, next_bar) is None
 
 
 def _entry_reference(
@@ -618,9 +684,10 @@ def _entry_reference(
     """Resolve ``NEXT_BAR_OPEN``, or report that it does not exist.
 
     Walks the canonical grid forward from ``C_k``. An absent key is skipped
-    only where the frozen session policy asserts a closure -- the same
-    predicate the dataset used to record its gaps -- and the closures
-    skipped are counted.
+    only where ``is_replay_expected_key`` says the market was closed, and
+    the closures skipped are counted. That predicate is deliberately **not**
+    the dataset completeness predicate: see its docstring for why the two
+    questions differ for Twelve Data FX D1.
 
     An absent key the policy *expected* is missing data. The accepted
     protocol is explicit about what happens then: the required reference
@@ -641,7 +708,7 @@ def _entry_reference(
                 f"{key.instrument}/{key.timeframe}: next observed bar "
                 f"{_canonical_key(next_bar.key)} is off the canonical grid"
             )
-        if is_expected_session_key(key, candidate):
+        if is_replay_expected_key(key, candidate):
             return None
         skipped += 1
         candidate = _next_expected_key(key, candidate)

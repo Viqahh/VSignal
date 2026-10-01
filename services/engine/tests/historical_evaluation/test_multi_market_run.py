@@ -37,6 +37,7 @@ from app.historical_evaluation.full_replay import (
     LOWER_EVIDENCE_BLOCKER,
     REHEARSAL_STATUS,
     REPLAY_YEARS,
+    REPLAYABILITY_BLOCKER,
     FullReplayError,
     FullReplayPreflight,
     PlannedUnit,
@@ -218,10 +219,14 @@ def test_the_accepted_full_universe_validates(tmp_path: Path) -> None:
     assert summary["total_units"] == 2946
     assert summary["cross_asset_units"] == 930
     assert summary["crypto_units"] == 2016
-    # Still not runnable: a hand-built plan carries neither the
-    # lower-evidence audit nor a verified operational crypto root, and both
-    # are set only by the real two-root preflight.
-    assert plan.blockers() == (LOWER_EVIDENCE_BLOCKER, CRYPTO_ROOT_BLOCKER)
+    # Still not runnable: a hand-built plan carries no lower-evidence audit,
+    # no measured replayability and no verified operational crypto root --
+    # all three are established only by the real two-root preflight.
+    assert plan.blockers() == (
+        LOWER_EVIDENCE_BLOCKER,
+        REPLAYABILITY_BLOCKER,
+        CRYPTO_ROOT_BLOCKER,
+    )
     assert plan.production_run_ready is False
 
 

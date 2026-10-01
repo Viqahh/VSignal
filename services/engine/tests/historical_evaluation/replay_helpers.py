@@ -82,11 +82,16 @@ def fx_daily(
 
 
 def segmented_daily(*lengths: int) -> tuple[list[CrossAssetDatasetBar], list[date]]:
-    """Consecutive FX D1 dates, split into contiguous segments.
+    """Consecutive FX D1 dates, split by genuine replay gaps.
 
-    One expected calendar date is simply absent between each segment --
-    which for these four D1 series is a genuine gap, not a closure. Returns
-    the persisted bars and the missing dates.
+    A genuine FX D1 replay gap is an absent **weekday**: under replay
+    continuity v0.3 an absent weekend is a market closure, not missing
+    evidence, so a boundary that happens to land on a Saturday would not
+    split anything. The weekend dates at a boundary are therefore emitted as
+    the real bars they are, and the omitted date is the next weekday -- so
+    the fixture means the same thing wherever the arithmetic lands it.
+
+    Returns the persisted bars and the missing weekday dates.
     """
     bars: list[CrossAssetDatasetBar] = []
     missing: list[date] = []
@@ -96,6 +101,9 @@ def segmented_daily(*lengths: int) -> tuple[list[CrossAssetDatasetBar], list[dat
             bars.append(bar(EURUSD_D1, current, close=str(100 + len(bars))))
             current += timedelta(days=1)
         if index + 1 < len(lengths):
+            while current.weekday() >= 5:
+                bars.append(bar(EURUSD_D1, current, close=str(100 + len(bars))))
+                current += timedelta(days=1)
             missing.append(current)
             current += timedelta(days=1)
     return bars, missing

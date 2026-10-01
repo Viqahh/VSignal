@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -45,6 +45,7 @@ from app.historical_evaluation.full_replay import (
     LOWER_EVIDENCE_AUDIT_BLOCKER,
     LOWER_EVIDENCE_BLOCKER,
     REPLAY_YEARS,
+    CellReplayability,
     FullReplayError,
     FullReplayPreflight,
     VerifiedCryptoDataset,
@@ -796,6 +797,7 @@ def test_the_lower_source_bytes_are_bound_by_the_dataset_identity() -> None:
 #: come from actually hashing bytes, so the fixtures hash bytes: the crypto
 #: root is the accepted 28-series minimal dataset the A10B2A verification
 #: tests already build, and the cross root the two sealed EURUSD cells.
+_SENTINEL = object()
 _FIXTURE_CROSS_CELLS = (("EURUSD", "H1"), ("EURUSD", "M1"))
 _FIXTURE_CRYPTO_CELLS = tuple(
     (key.symbol, key.timeframe) for key in CRYPTO_CELLS
@@ -832,12 +834,34 @@ def _fixture_provider(cross: Path, crypto: Path) -> LowerEvidenceProvider:
     )
 
 
+def _replayable_everywhere() -> dict[str, dict[int, CellReplayability]]:
+    """A measured-replayability stand-in for a hand-built full plan.
+
+    Structural, like the plan it accompanies: every declared cell-year is
+    recorded as able to produce decisions. The real values come from
+    ``cross_asset_replay_capability`` over the sealed root.
+    """
+    capable = CellReplayability(
+        observed_bars=260,
+        segments=1,
+        longest_segment=260,
+        replay_gaps=0,
+        skipped_closures=104,
+        possible_decisions=201,
+    )
+    return {
+        f"{key.instrument}/{key.timeframe}": dict.fromkeys(REPLAY_YEARS, capable)
+        for key in CROSS_ASSET_SERIES_KEYS
+    }
+
+
 def _full_plan(
     *,
     audited: bool,
     passes: bool = True,
     verified: object | None = None,
     audit: LowerEvidenceAudit | None = None,
+    replayability: object | None = _SENTINEL,
 ) -> FullReplayPreflight:
     """The declared production universe, with provenance supplied explicitly.
 
@@ -845,11 +869,18 @@ def _full_plan(
     but the *provenance* is never faked: ``verified`` is a real
     ``VerifiedCryptoDataset`` and ``audit`` a real production audit.
     """
-    from dataclasses import replace
-
     from .test_multi_market_run import _full_plan as build
 
     plan = build()
+    if replayability is not None:
+        plan = replace(
+            plan,
+            replayability=(
+                _replayable_everywhere()
+                if replayability is _SENTINEL
+                else replayability
+            ),
+        )
     if verified is not None:
         plan = replace(
             plan,

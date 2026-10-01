@@ -131,6 +131,7 @@ from .replay import (
     fold_shard_result,
     is_segment_boundary,
     iter_shard_decisions,
+    replay_continuity,
     replay_decision_instant,
     reproducibility_inputs,
     sealed_dataset_identity,
@@ -149,6 +150,10 @@ __all__ = [
     "selection_root",
     "CROSS_ASSET_FAMILY",
     "CRYPTO_ROOT_BLOCKER",
+    "NOT_REPLAYABLE_BLOCKER",
+    "REPLAYABILITY_BLOCKER",
+    "CellReplayability",
+    "cross_asset_replay_capability",
     "CRYPTO_VERIFICATION_BLOCKER",
     "LOWER_EVIDENCE_ORIGIN_BLOCKER",
     "VerifiedCryptoDataset",
@@ -207,6 +212,14 @@ CRYPTO_VERIFICATION_BLOCKER = "PRODUCTION_CRYPTO_VERIFICATION_DOES_NOT_COVER_PLA
 #: The lower-evidence provider was not minted by ``production_lower_evidence``,
 #: so its readers, roots and audit are caller claims rather than evidence.
 LOWER_EVIDENCE_ORIGIN_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_PROVIDER_NOT_PRODUCTION"
+
+#: A declared cross-asset cell-year whose replay-contiguous segments are all
+#: shorter than the accepted warm-up window, so it can never produce a single
+#: candidate. A structural impossibility, not a performance observation.
+NOT_REPLAYABLE_BLOCKER = "DECLARED_CELL_YEAR_HAS_NO_POSSIBLE_REPLAY_DECISION"
+
+#: Replayability was never measured for this plan, so it cannot be asserted.
+REPLAYABILITY_BLOCKER = "PRODUCTION_REPLAYABILITY_NOT_MEASURED"
 
 _LIMITATIONS: tuple[str, ...] = (
     "Both replay seams exist: the accepted A10B4 cross-asset seam over "
@@ -429,6 +442,10 @@ class FullReplayPreflight:
     #: run. ``None`` means this plan was never audited, which is itself a
     #: blocker -- never a silent "no finer evidence needed".
     lower_evidence: LowerEvidenceAudit | None = None
+    #: Per declared cross-asset cell-year, whether a replay decision is
+    #: structurally possible at all. ``None`` means it was never measured,
+    #: which is itself a blocker -- never a silent "assume it is fine".
+    replayability: Mapping[str, Mapping[int, CellReplayability]] | None = None
     #: The sealed evidence that this plan's crypto dataset was really
     #: verified, including the operational root it was verified against.
     #: Mintable only by ``verified_crypto_dataset()``, so neither a direct
@@ -590,6 +607,11 @@ class FullReplayPreflight:
             out.append(LOWER_EVIDENCE_BLOCKER)
         elif not self.lower_evidence.passes:
             out.append(LOWER_EVIDENCE_AUDIT_BLOCKER)
+        if self.executions:
+            if self.replayability is None:
+                out.append(REPLAYABILITY_BLOCKER)
+            elif self.not_replayable():
+                out.append(NOT_REPLAYABLE_BLOCKER)
         if self.crypto_executions:
             verified = self.verified_crypto
             if verified is None:
@@ -600,6 +622,32 @@ class FullReplayPreflight:
                 # a verified plan at another hash or summary set.
                 out.append(CRYPTO_VERIFICATION_BLOCKER)
         return tuple(out)
+
+    def not_replayable(self) -> tuple[str, ...]:
+        """Declared cross-asset cell-years that can never produce a decision.
+
+        Only *declared* units are judged: a cell-year nobody asked for is
+        not a blocker, and a measurement for a year outside the plan is not
+        evidence about this plan.
+        """
+        measured = self.replayability or {}
+        out: list[str] = []
+        for key, _, year in self.executions:
+            cell = f"{key.instrument}/{key.timeframe}"
+            capability = measured.get(cell, {}).get(year)
+            label = f"{cell}/{year}"
+            if (capability is None or not capability.candidate_capable) and (
+                label not in out
+            ):
+                out.append(label)
+        return tuple(out)
+
+    def replayability_payload(self) -> dict[str, object]:
+        measured = self.replayability or {}
+        return {
+            cell: {str(year): value.payload() for year, value in sorted(years.items())}
+            for cell, years in sorted(measured.items())
+        }
 
     def summary(self) -> dict[str, object]:
         cross_selections = sum(len(values) for values in self.selections().values())
@@ -631,6 +679,8 @@ class FullReplayPreflight:
             "total_units": len(self.canonical_units()),
             "years": list(self.years),
             "cells_with_recorded_gaps": len(self.gap_diagnostics),
+            "cross_asset_cell_years_not_replayable": list(self.not_replayable()),
+            "replayability_measured": self.replayability is not None,
             "recorded_gap_candidates": sum(
                 sum(years.values()) for years in self.gap_diagnostics.values()
             ),
@@ -739,15 +789,32 @@ def preflight_full_replay(
         for selection in selections_for(key)
         for year in ordered_years
     )
+    # One streaming pass answers both diagnostic questions, so the recorded
+    # replay-gap shape and the structural replayability verdict can never
+    # describe different traversals.
+    capability = (
+        cross_asset_replay_capability(root, years=ordered_years)
+        if gap_diagnostics
+        else None
+    )
     return FullReplayPreflight(
         identity=identity,
         executions=executions,
         years=ordered_years,
         gap_diagnostics=(
-            unresolvable_entry_references(root, years=ordered_years)
-            if gap_diagnostics
-            else {}
+            {}
+            if capability is None
+            else {
+                cell: {
+                    year: value.replay_gaps
+                    for year, value in sorted(years.items())
+                    if value.replay_gaps
+                }
+                for cell, years in sorted(capability.items())
+                if any(value.replay_gaps for value in years.values())
+            }
         ),
+        replayability=capability,
     )
 
 
@@ -809,6 +876,108 @@ def preflight_full_universe(
         lower_evidence=audit,
         verified_crypto=verified,
     )
+
+
+@dataclass(frozen=True)
+class CellReplayability:
+    """Can one declared cell-year produce a decision at all? Structural only.
+
+    Measured with A10B4's **own** continuity authority and its own window
+    rule, at decode speed, with no Stage A -- so it can never disagree with
+    the run it describes, and a 47-minute production launch can never again
+    reach unit 1 before discovering that a declared cell-year is impossible.
+    """
+
+    observed_bars: int
+    segments: int
+    longest_segment: int
+    #: Absent keys replay continuity says were genuine missing evidence.
+    replay_gaps: int
+    #: Absent keys replay continuity says were market closures.
+    skipped_closures: int
+    #: Bars that are the Nth or later observation of their contiguous
+    #: segment, i.e. bars A10B4 would actually decide on.
+    possible_decisions: int
+
+    @property
+    def candidate_capable(self) -> bool:
+        return self.possible_decisions > 0
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "observed_bars": self.observed_bars,
+            "replay_segments": self.segments,
+            "longest_replay_segment": self.longest_segment,
+            "replay_gaps": self.replay_gaps,
+            "skipped_closures": self.skipped_closures,
+            "possible_decisions": self.possible_decisions,
+            "candidate_capable": self.candidate_capable,
+        }
+
+
+def cross_asset_replay_capability(
+    root: Path,
+    *,
+    years: Sequence[int] = REPLAY_YEARS,
+    cells: Sequence[CrossAssetSeriesKey] = CROSS_ASSET_SERIES_KEYS,
+) -> dict[str, dict[int, CellReplayability]]:
+    """Per declared cell-year: is a replay decision structurally possible?
+
+    One streaming pass per cell, bar counts only. Warm-up is per contiguous
+    replay segment (A10A §6.3), so a bar can be decided on only once its
+    segment has accumulated ``REPLAY_WINDOW_BARS`` observations -- the same
+    arithmetic the replay and A10B5's slot accounting use.
+
+    Provider-free. Returns ``{"INSTRUMENT/TIMEFRAME": {year: ...}}``.
+    """
+    wanted = set(years)
+    out: dict[str, dict[int, CellReplayability]] = {}
+    for key in cells:
+        previous: CrossAssetDatasetBar | None = None
+        observed_in_segment = 0
+        longest = 0
+        segments = 1
+        per_year: dict[int, dict[str, int]] = {
+            year: {
+                "observed_bars": 0,
+                "replay_gaps": 0,
+                "skipped_closures": 0,
+                "possible_decisions": 0,
+            }
+            for year in sorted(wanted)
+        }
+        for bar in iter_cross_asset_series(root, key):
+            if previous is not None:
+                closures = replay_continuity(key, previous.key, bar)
+                bucket = per_year.get(previous.key.year)
+                if closures is None:
+                    longest = max(longest, observed_in_segment)
+                    observed_in_segment = 0
+                    segments += 1
+                    if bucket is not None:
+                        bucket["replay_gaps"] += 1
+                elif bucket is not None:
+                    bucket["skipped_closures"] += closures
+            observed_in_segment += 1
+            previous = bar
+            bucket = per_year.get(bar.key.year)
+            if bucket is not None:
+                bucket["observed_bars"] += 1
+                if observed_in_segment >= REPLAY_WINDOW_BARS:
+                    bucket["possible_decisions"] += 1
+        longest = max(longest, observed_in_segment)
+        out[f"{key.instrument}/{key.timeframe}"] = {
+            year: CellReplayability(
+                observed_bars=values["observed_bars"],
+                segments=segments,
+                longest_segment=longest,
+                replay_gaps=values["replay_gaps"],
+                skipped_closures=values["skipped_closures"],
+                possible_decisions=values["possible_decisions"],
+            )
+            for year, values in per_year.items()
+        }
+    return out
 
 
 def unresolvable_entry_references(
