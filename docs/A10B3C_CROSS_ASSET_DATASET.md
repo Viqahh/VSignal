@@ -666,3 +666,90 @@ rather than approximated:
 A10B4 remains `DONE / ACCEPTED` with corrective contract v0.2. A10B5 is
 **not** self-accepted, A10B6 has not started, and **A10 remains
 `ACTIVE / NOT COMPLETE`**.
+
+### A10B5 contract corrections — `ACTIVE / IMPLEMENTATION`
+
+Not review-ready. This pass made the B5 *contract* right so the remaining
+work is additive rather than a reshape.
+
+**Multi-market identity.** `MULTI_MARKET_EVALUATION_VERSION =
+"historical-evaluation-v0.3"`, used by observation-shard identity, run
+identity and the report core. The accepted crypto-only
+`HISTORICAL_EVALUATION_VERSION = "historical-evaluation-v0.2"` in `domain.py`
+is neither renamed nor overwritten, and `historical-outcome-policy-v0.2` is
+unchanged — no resolver semantics moved.
+
+**Accepted opportunity identity.** `opportunity_id` is the full, untruncated
+SHA-256 over the canonical newline payload
+`historical-opportunity-v0.1 / dataset_hash / symbol / timeframe /
+trading_style / requested_strategy_family /
+analysis_candle_open_time(timespec=seconds)`. It names a *logical
+opportunity*: nothing the evaluation produced enters it — not the selected
+family, not a version, not a result — so re-running under a new risk version
+cannot mint a new opportunity. The previous execution-unit digest, truncated
+to 32 characters, is gone.
+
+**Genuine multi-target artifact.** `Observation.target_states` is
+`level -> TargetState` for that observation's own policy:
+`{"PRIMARY": …}` for cross-assets, `{"TP1": …, "TP2": …, "TP3": …}` for
+crypto under `risk-v0.3`. One observation remains one candidate opportunity —
+three target outcomes never become three candidates — and an ineligible
+observation carries none. `__post_init__` requires *exactly* the policy's
+levels, so a fabricated cross-asset TP2 and a crypto `PRIMARY` alias are both
+unconstructible.
+
+**Target counters are their own tier.** Candidate counts increment once per
+observation; target counts are keyed `policy/level` and each population
+reconciles to **its own** policy's `outcome_eligible`, with a global check
+that the per-policy eligible counts sum to the global one. `tp_vs_sl` and the
+resolution/expired/ambiguous rates exist only per population, so cross-asset
+`PRIMARY` and crypto `TP1`/`TP2`/`TP3` cannot be averaged into one win rate.
+Signal Coverage stays candidate-based. Groups remain sparse.
+
+**Accepted observation ordering.** Rows were in resolution order, which is
+deterministic but not the accepted canonical evaluation order. Decisions now
+enter a FIFO in decision order and are flushed only from the **head** once
+the head is resolved; Stage C still resolves out of order internally. Memory
+stays bounded because an item resolves within its horizon.
+
+**`COMPLETE` means complete.** A bounded run seals as `REHEARSAL`, which the
+verifier refuses. A complete run requires an observation root — the
+observation stream is the accepted source of truth, so an aggregate with no
+rows behind it is not a production result. `verify_full_replay_report` now
+checks the report hash, reconciliation, `completed == declared`, a
+duplicate-free source-unit set, and an observation digest and count per unit;
+given the operational roots it also re-verifies each referenced observation
+shard's hash and count, the aggregate-unit digest and the A10B4 checkpoint
+digest. Paths stay operational and never enter canonical identity.
+
+**Operator CLI fails closed.** `preflight` verifies the supplied crypto root
+with the accepted `verify_persisted_dataset` and **errors** on a hash
+mismatch instead of printing `matches=False` and continuing. The full-replay
+command requires both dataset roots, a checkpoint root, an observation root
+and a report path, and currently refuses with the exact blocker; `rehearse`
+is the explicitly labelled bounded path.
+
+**Deliberate breakage** confirmed all seven of: an opportunity ID that
+includes the selected strategy, a resolution-order flush, triple-counted
+crypto targets, an optional observation root, a rehearsal sealed as
+`COMPLETE`, duplicate source units accepted, and target populations
+reconciled against the global eligible count.
+
+#### Remaining before external review
+
+- **Crypto replay seam** (§5–§8, §11): 28 cells x 4 styles x 6 requested
+  families, with crypto gap/segment warm-up on
+  `required_closed_history_bars(timeframe)`, the historical `ReferenceQuote`
+  built from the next required bar's open under an explicit historical source
+  label, manual-`NEWS` `HISTORICAL_NEWS_UNSUPPORTED`, the accepted AUTO
+  news-unavailable degradation, and the exact `risk_reasons` mapping.
+  `build_analysis_snapshot_v3` is confirmed reusable: `reference_quote`
+  reaches only `_resolve_risk`, so Stage A sees the prefix and Stage B the
+  `NEXT_BAR_OPEN` with no formula duplicated, and `reference_quote=None`
+  already yields the accepted `UNAVAILABLE_NO_REFERENCE_ENTRY`.
+- **Production lower-timeframe evidence** (§9): the monotonic bounded cursor
+  over a second sealed series, for both populations.
+- The full two-population universe/selection preflight that follows from both.
+
+A10B5 is `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10 remains
+`ACTIVE / NOT COMPLETE`.

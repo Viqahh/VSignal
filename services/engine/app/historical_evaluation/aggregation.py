@@ -25,13 +25,16 @@ inspected. An aggregate that cannot reconcile raises.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from decimal import ROUND_HALF_EVEN, Decimal
 from enum import StrEnum
+from types import MappingProxyType
 
 from app.backtest.canonical import canonical_decimal
+from app.multi_strategy.risk import RISK_VERSION_V3
 from app.signals.models import Direction
 
 from .cross_asset_dataset import CrossAssetDatasetBar, CrossAssetSeriesKey
@@ -55,6 +58,12 @@ __all__ = [
     "Rate",
     "ShardAggregate",
     "add_counts",
+    "CRYPTO_TARGET_LEVELS",
+    "CRYPTO_TARGET_POLICY",
+    "MULTI_MARKET_EVALUATION_VERSION",
+    "OPPORTUNITY_IDENTITY_VERSION",
+    "TARGET_FIELDS",
+    "TARGET_LEVELS_BY_POLICY",
     "breakdown_payload",
     "classify",
     "counts_from_payload",
@@ -62,20 +71,92 @@ __all__ = [
     "is_outcome_eligible",
     "metrics_for",
     "new_counts",
+    "opportunity_id",
     "outcome_bar",
     "reconcile",
     "report_metrics_payload",
     "require_reconciled",
     "stage_c",
+    "target_key",
+    "target_metrics_for",
+    "target_payload",
 ]
 
 AGGREGATION_CONTRACT_VERSION = "a10b5-full-replay-aggregation-v0.1"
+
+#: The multi-market evaluation identity the accepted rebaseline requires.
+#: ``historical-evaluation-v0.2`` in ``domain.py`` is crypto-only in its
+#: universe, session, risk provenance and target shape, and is **not**
+#: renamed or overwritten -- it stays the legacy identity for the accepted
+#: crypto-only artifacts. Everything A10B5 seals carries v0.3.
+MULTI_MARKET_EVALUATION_VERSION = "historical-evaluation-v0.3"
+
+#: The accepted opportunity-identity payload version. The identity names a
+#: *logical opportunity*: which candle, of which series, under which
+#: requested selection. Nothing about what the evaluation produced may enter
+#: it -- not the selected family, not a version, not a result -- or the same
+#: opportunity would mint a new identity whenever anything downstream moved.
+OPPORTUNITY_IDENTITY_VERSION = "historical-opportunity-v0.1"
+
+
+def opportunity_id(
+    *,
+    dataset_hash: str,
+    symbol: str,
+    timeframe: str,
+    trading_style: str,
+    requested_strategy_family: str,
+    analysis_candle_open_time: datetime,
+) -> str:
+    """The accepted full SHA-256 opportunity identity.
+
+    Canonical newline-separated payload, in the accepted field order, never
+    truncated. ``timespec="seconds"`` is part of the contract.
+    """
+    payload = "\n".join(
+        (
+            OPPORTUNITY_IDENTITY_VERSION,
+            dataset_hash,
+            symbol,
+            timeframe,
+            trading_style,
+            requested_strategy_family,
+            analysis_candle_open_time.isoformat(timespec="seconds"),
+        )
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 #: Cross-asset risk defines one genuine target, so there is one target level
 #: and no TP2/TP3 exists to report. Accepted crypto `risk-v0.3` keeps its own
 #: three levels; the two populations are never merged (rebaseline §7, §9).
 CROSS_ASSET_TARGET_POLICY = "CROSS_ASSET_PRIMARY_TARGET"
 PRIMARY_TARGET_LEVEL = "PRIMARY"
+
+#: The accepted crypto target policy is `risk-v0.3` itself, which defines
+#: three genuine levels. Named from the accepted constant rather than a new
+#: string, so the report cannot drift from the policy it measures.
+CRYPTO_TARGET_POLICY = RISK_VERSION_V3
+CRYPTO_TARGET_LEVELS: tuple[str, ...] = ("TP1", "TP2", "TP3")
+
+TARGET_LEVELS_BY_POLICY: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        CROSS_ASSET_TARGET_POLICY: (PRIMARY_TARGET_LEVEL,),
+        CRYPTO_TARGET_POLICY: CRYPTO_TARGET_LEVELS,
+    }
+)
+
+#: One target population's own counters. Separate from the decision tier
+#: because a crypto candidate carries three target outcomes and must still
+#: count as exactly **one** candidate opportunity.
+TARGET_FIELDS: tuple[str, ...] = (
+    "tp_hit",
+    "sl_hit",
+    "expired",
+    "ambiguous",
+    "insufficient_data",
+    # Expected 0 in a closed historical window, reported rather than assumed.
+    "open",
+)
 
 #: Rate precision. Decimal division depends on the active context, so every
 #: rate is quantized before serialization -- otherwise two runs could differ
@@ -113,13 +194,6 @@ DECISION_FIELDS: tuple[str, ...] = (
     "reference_entry_unavailable",
     "risk_rejected",
     "outcome_eligible",
-    "tp_hit",
-    "sl_hit",
-    "expired",
-    "ambiguous",
-    "insufficient_data",
-    # Expected 0 in a closed historical window, reported rather than assumed.
-    "open",
 )
 
 
@@ -171,21 +245,15 @@ _DIRECTIONAL_RECONCILED_FIELDS: tuple[str, ...] = (
     "reference_entry_unavailable",
     "risk_rejected",
     "outcome_eligible",
-    "tp_hit",
-    "sl_hit",
-    "expired",
-    "ambiguous",
-    "insufficient_data",
-    "open",
 )
 
 _TARGET_STATE_FIELD = {
-    TargetState.TP_HIT: "tp_hit",
-    TargetState.SL_HIT: "sl_hit",
-    TargetState.EXPIRED: "expired",
-    TargetState.AMBIGUOUS: "ambiguous",
-    TargetState.INSUFFICIENT_DATA: "insufficient_data",
-    TargetState.OPEN: "open",
+    TargetState.TP_HIT.value: "tp_hit",
+    TargetState.SL_HIT.value: "sl_hit",
+    TargetState.EXPIRED.value: "expired",
+    TargetState.AMBIGUOUS.value: "ambiguous",
+    TargetState.INSUFFICIENT_DATA.value: "insufficient_data",
+    TargetState.OPEN.value: "open",
 }
 
 _CLASS_FIELD = {
@@ -200,6 +268,11 @@ _CLASS_FIELD = {
 
 def new_counts(names: Sequence[str] = DECISION_FIELDS) -> Counts:
     return dict.fromkeys(names, 0)
+
+
+def target_key(policy: str, level: str) -> str:
+    """``"policy/level"`` -- the only place that spelling is decided."""
+    return f"{policy}/{level}"
 
 
 def add_counts(into: Counts, other: Counts) -> None:
@@ -351,22 +424,36 @@ class Observation:
     #: ``cross_asset_risk_levels`` returns no reason code, so this stays
     #: ``None`` for cross-assets rather than inventing one.
     risk_reason_code: str | None = None
-    #: Present only for ``OUTCOME_ELIGIBLE`` -- an ineligible observation
-    #: contributes no target state at all (§10.3.2).
-    target_state: TargetState | None = None
+    #: ``level -> TargetState`` for **this** observation's target policy.
+    #: Exactly ``{"PRIMARY": ...}`` for a cross-asset opportunity and
+    #: ``{"TP1": ..., "TP2": ..., "TP3": ...}`` for a crypto one. Empty for
+    #: an outcome-ineligible observation, which contributes no target state
+    #: at all (§10.3.2). One observation is still one candidate opportunity:
+    #: three target outcomes never become three candidates.
+    target_states: Mapping[str, str] = field(default_factory=dict)
     target_policy: str = CROSS_ASSET_TARGET_POLICY
     evidence_class: str = EvidenceClass.HISTORICAL_SIMULATED.value
 
     def __post_init__(self) -> None:
         eligible = self.decision_class is DecisionClass.OUTCOME_ELIGIBLE
-        if eligible and self.target_state is None:
-            raise AggregationError(
-                "an outcome-eligible observation needs a target state"
-            )
-        if not eligible and self.target_state is not None:
+        expected = TARGET_LEVELS_BY_POLICY.get(self.target_policy)
+        if expected is None:
+            raise AggregationError(f"unknown target policy {self.target_policy!r}")
+        if eligible:
+            # Exactly the policy's levels: no fabricated TP2/TP3 for a
+            # cross-asset opportunity, and no PRIMARY alias for a crypto one.
+            if set(self.target_states) != set(expected):
+                raise AggregationError(
+                    f"{self.target_policy} requires exactly {expected}"
+                )
+            for level, state in self.target_states.items():
+                if state not in {item.value for item in TargetState}:
+                    raise AggregationError(f"{level} carries an unknown target state")
+        elif self.target_states:
             raise AggregationError(
                 "an outcome-ineligible observation must contribute no target state"
             )
+        object.__setattr__(self, "target_states", MappingProxyType(dict(self.target_states)))
         if eligible != (self.outcome_ineligible_reason is None):
             raise AggregationError(
                 "exactly an ineligible observation carries an ineligibility reason"
@@ -387,10 +474,10 @@ class Observation:
             name: (
                 value.value
                 if isinstance(value, StrEnum)
-                else (None if value is None else value)
+                else (dict(sorted(value.items())) if isinstance(value, Mapping) else value)
             )
             for name, value in (
-                (field.name, getattr(self, field.name)) for field in fields(self)
+                (item.name, getattr(self, item.name)) for item in fields(self)
             )
         }
 
@@ -401,8 +488,10 @@ class Observation:
             raise AggregationError("observation row field set does not match")
         values = dict(payload)
         values["decision_class"] = DecisionClass(values["decision_class"])
-        state = values["target_state"]
-        values["target_state"] = None if state is None else TargetState(state)
+        states = values["target_states"]
+        if not isinstance(states, Mapping):
+            raise AggregationError("target_states row field is malformed")
+        values["target_states"] = {str(k): str(v) for k, v in states.items()}
         return cls(**values)  # type: ignore[arg-type]
 
 
@@ -479,8 +568,7 @@ def _bump(counts: Counts, observation: Observation) -> None:
         raise AggregationError(
             "a directional classification requires a BUY or SELL Stage-A direction"
         )
-    if observation.target_state is not None:
-        counts[_TARGET_STATE_FIELD[observation.target_state]] += 1
+
 
 
 @dataclass
@@ -490,6 +578,12 @@ class ShardAggregate:
     slots: Counts = field(default_factory=lambda: new_counts(SLOT_FIELDS))
     totals: Counts = field(default_factory=new_counts)
     breakdowns: dict[str, dict[str, Counts]] = field(default_factory=dict)
+    #: ``"policy/level" -> target counters``. A separate tier, so a crypto
+    #: candidate's three target outcomes cannot inflate the candidate count.
+    targets: dict[str, Counts] = field(default_factory=dict)
+    #: ``policy -> outcome_eligible``. Each target population reconciles to
+    #: *its own* policy's eligible count, never to the global one.
+    eligible_by_policy: Counts = field(default_factory=dict)
 
     def add(self, observation: Observation) -> None:
         self.totals["total_candidate_opportunities"] += 1
@@ -501,6 +595,16 @@ class ShardAggregate:
         if observation.direction in (Direction.BUY.value, Direction.SELL.value):
             for dimension in DIRECTIONAL_BREAKDOWN_DIMENSIONS:
                 _bump(self._group(dimension, observation.group(dimension)), observation)
+        if observation.outcome_eligible:
+            policy = observation.target_policy
+            self.eligible_by_policy[policy] = (
+                self.eligible_by_policy.get(policy, 0) + 1
+            )
+            for level, state in observation.target_states.items():
+                counters = self.targets.setdefault(
+                    target_key(policy, level), new_counts(TARGET_FIELDS)
+                )
+                counters[_TARGET_STATE_FIELD[state]] += 1
 
     def _group(self, dimension: str, name: str) -> Counts:
         return self.breakdowns.setdefault(dimension, {}).setdefault(name, new_counts())
@@ -511,11 +615,21 @@ class ShardAggregate:
         for dimension, groups in other.breakdowns.items():
             for name, counts in groups.items():
                 add_counts(self._group(dimension, name), counts)
+        for name, counts in other.targets.items():
+            add_counts(
+                self.targets.setdefault(name, new_counts(TARGET_FIELDS)), counts
+            )
+        for policy, value in other.eligible_by_policy.items():
+            self.eligible_by_policy[policy] = (
+                self.eligible_by_policy.get(policy, 0) + value
+            )
 
     def payload(self) -> dict[str, object]:
         return {
             "slots": dict(self.slots),
             "totals": dict(self.totals),
+            "targets": {name: dict(counts) for name, counts in sorted(self.targets.items())},
+            "eligible_by_policy": dict(sorted(self.eligible_by_policy.items())),
             "breakdowns": {
                 dimension: {
                     name: dict(counts) for name, counts in sorted(groups.items())
@@ -526,7 +640,13 @@ class ShardAggregate:
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, object]) -> ShardAggregate:
-        if set(payload) != {"slots", "totals", "breakdowns"}:
+        if set(payload) != {
+            "slots",
+            "totals",
+            "targets",
+            "eligible_by_policy",
+            "breakdowns",
+        }:
             raise AggregationError("aggregate payload field set does not match")
         raw = payload["breakdowns"]
         if not isinstance(raw, Mapping):
@@ -539,10 +659,21 @@ class ShardAggregate:
                 str(name): counts_from_payload(DECISION_FIELDS, counts)
                 for name, counts in sorted(groups.items())
             }
+        raw_targets = payload["targets"]
+        raw_eligible = payload["eligible_by_policy"]
+        if not isinstance(raw_targets, Mapping) or not isinstance(raw_eligible, Mapping):
+            raise AggregationError("aggregate target payload is malformed")
         return cls(
             slots=counts_from_payload(SLOT_FIELDS, payload["slots"]),
             totals=counts_from_payload(DECISION_FIELDS, payload["totals"]),
             breakdowns=breakdowns,
+            targets={
+                str(name): counts_from_payload(TARGET_FIELDS, counts)
+                for name, counts in sorted(raw_targets.items())
+            },
+            eligible_by_policy={
+                str(policy): int(value) for policy, value in sorted(raw_eligible.items())
+            },
         )
 
 
@@ -604,18 +735,32 @@ def _rate(numerator: int, denominator: int) -> Rate:
 
 
 def metrics_for(counts: Counts) -> dict[str, Rate]:
-    """Only the metrics A10 has frozen.
+    """Candidate-level metrics. Signal Coverage is candidate-based, always.
 
-    No Sharpe, PnL, expectancy, profit factor or annualized return is
-    computed anywhere, and no global "VSignal accuracy" number exists.
+    No target rate lives here: a crypto candidate carries three target
+    outcomes, so a win rate on the candidate tier would have no single
+    meaning. Target rates are per target population.
+    """
+    return {
+        "signal_coverage": _rate(
+            counts["outcome_eligible"], counts["total_candidate_opportunities"]
+        )
+    }
+
+
+def target_metrics_for(counts: Counts) -> dict[str, Rate]:
+    """One target population's frozen rates.
+
+    ``tp_vs_sl`` is reported here and **only** here, so cross-asset
+    ``PRIMARY`` and crypto ``TP1``/``TP2``/``TP3`` can never be averaged
+    into a single number. No Sharpe, PnL, expectancy, profit factor or
+    annualized return is computed anywhere, and no global "VSignal accuracy"
+    number exists.
     """
     resolved = counts["tp_hit"] + counts["sl_hit"]
     settled = resolved + counts["expired"] + counts["ambiguous"]
     return {
-        "signal_coverage": _rate(
-            counts["outcome_eligible"], counts["total_candidate_opportunities"]
-        ),
-        "primary_vs_sl": _rate(counts["tp_hit"], resolved),
+        "tp_vs_sl": _rate(counts["tp_hit"], resolved),
         "resolution_rate": _rate(resolved, settled),
         "expired_rate": _rate(counts["expired"], settled),
         "ambiguous_rate": _rate(counts["ambiguous"], settled),
@@ -624,6 +769,25 @@ def metrics_for(counts: Counts) -> dict[str, Rate]:
 
 def report_metrics_payload(counts: Counts) -> dict[str, object]:
     return {name: rate.payload() for name, rate in sorted(metrics_for(counts).items())}
+
+
+def target_payload(aggregate: ShardAggregate) -> dict[str, object]:
+    """Every observed target population, with its own counts and rates."""
+    return {
+        name: {
+            "target_policy": name.split("/", 1)[0],
+            "target_level": name.split("/", 1)[1],
+            "counts": dict(counts),
+            "metrics": {
+                metric: rate.payload()
+                for metric, rate in sorted(target_metrics_for(counts).items())
+            },
+            "reconciles_to": (
+                f"outcome_eligible[{name.split('/', 1)[0]}]"
+            ),
+        }
+        for name, counts in sorted(aggregate.targets.items())
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -649,13 +813,6 @@ def _decision_equations(counts: Counts) -> dict[str, bool]:
         + counts["outcome_eligible"],
         "closing_identity": counts["total_candidate_opportunities"]
         == counts["outcome_eligible"] + ineligible,
-        "target_population": counts["tp_hit"]
-        + counts["sl_hit"]
-        + counts["expired"]
-        + counts["ambiguous"]
-        + counts["insufficient_data"]
-        + counts["open"]
-        == counts["outcome_eligible"],
         "direction_partition": counts["strategy_directional"]
         == counts["buy"] + counts["sell"],
         "news_subset": counts["historical_news_unsupported"]
@@ -698,6 +855,27 @@ def reconcile(aggregate: ShardAggregate) -> dict[str, bool]:
         results[f"{dimension}.sums_to_directional"] = all(
             summed[name] == totals[name] for name in _DIRECTIONAL_RECONCILED_FIELDS
         )
+
+    # Equation (7), once per target population and against **its own**
+    # policy's eligible count. Collapsing policies here is exactly the
+    # comparison the accepted contract forbids.
+    results["eligible_by_policy_sums_to_global"] = (
+        sum(aggregate.eligible_by_policy.values()) == totals["outcome_eligible"]
+    )
+    for policy, levels in TARGET_LEVELS_BY_POLICY.items():
+        eligible = aggregate.eligible_by_policy.get(policy, 0)
+        for level in levels:
+            counts = aggregate.targets.get(target_key(policy, level))
+            if counts is None:
+                # Sparse by design: a population with no observations has no
+                # group. It must then have no eligible candidates either.
+                results[f"target[{target_key(policy, level)}].absent_is_empty"] = (
+                    eligible == 0
+                )
+                continue
+            results[f"target[{target_key(policy, level)}].population"] = (
+                sum(counts[name] for name in TARGET_FIELDS) == eligible
+            )
     return results
 
 

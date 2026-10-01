@@ -19,9 +19,13 @@ from app.historical_evaluation.aggregation import (
     AGGREGATION_CONTRACT_VERSION,
     BREAKDOWN_DIMENSIONS,
     CROSS_ASSET_TARGET_POLICY,
+    CRYPTO_TARGET_LEVELS,
+    CRYPTO_TARGET_POLICY,
     DECISION_FIELDS,
     DIRECTIONAL_BREAKDOWN_DIMENSIONS,
+    MULTI_MARKET_EVALUATION_VERSION,
     PRIMARY_TARGET_LEVEL,
+    TARGET_FIELDS,
     AggregationError,
     DecisionClass,
     Observation,
@@ -31,17 +35,26 @@ from app.historical_evaluation.aggregation import (
     is_outcome_eligible,
     metrics_for,
     new_counts,
+    opportunity_id,
     outcome_bar,
     reconcile,
+    report_metrics_payload,
     require_reconciled,
     stage_c,
+    target_key,
+    target_metrics_for,
+    target_payload,
 )
 from app.historical_evaluation.cross_asset_dataset import (
     CROSS_ASSET_SERIES_KEYS,
     CrossAssetSeriesKey,
 )
-from app.historical_evaluation.domain import TargetState
+from app.historical_evaluation.domain import (
+    HISTORICAL_EVALUATION_VERSION,
+    TargetState,
+)
 from app.historical_evaluation.full_replay import (
+    REHEARSAL_STATUS,
     REPLAY_YEARS,
     FullReplayError,
     FullReplayPreflight,
@@ -140,6 +153,10 @@ def _run(tmp_path: Path, root: Path, *, plan: FullReplayPreflight | None = None,
 # what Stage A decided rather than what Stage C resolved.
 
 
+#: The cross-asset target population's key in the aggregate's target tier.
+_PRIMARY = target_key(CROSS_ASSET_TARGET_POLICY, PRIMARY_TARGET_LEVEL)
+
+
 def _observation(
     *,
     decision_class: DecisionClass,
@@ -147,8 +164,15 @@ def _observation(
     target_state: TargetState | None = None,
     instrument: str = "EURUSD",
     key: str = "2022-10-01",
+    target_policy: str = CROSS_ASSET_TARGET_POLICY,
+    target_states: dict[str, str] | None = None,
 ) -> Observation:
     eligible = decision_class is DecisionClass.OUTCOME_ELIGIBLE
+    states = target_states
+    if states is None:
+        states = (
+            {} if target_state is None else {PRIMARY_TARGET_LEVEL: target_state.value}
+        )
     return Observation(
         observation_id=f"{instrument}-{key}-{decision_class.value}",
         asset_class="FOREX",
@@ -163,7 +187,8 @@ def _observation(
         decision_class=decision_class,
         direction=direction,
         outcome_ineligible_reason=None if eligible else decision_class.value,
-        target_state=target_state,
+        target_states=states,
+        target_policy=target_policy,
     )
 
 
@@ -358,14 +383,16 @@ def test_future_bars_move_stage_c_but_never_stage_a_or_stage_b(tmp_path: Path) -
     assert calm.first_decision_key == spike.first_decision_key
     assert calm.last_decision_key == spike.last_decision_key
     assert calm.series_hash != spike.series_hash
-    assert calm_aggregate.totals != spike_aggregate.totals
-    # Only the terminal outcome classes may differ.
+    # The decision tier is identical: only Stage C moved.
+    assert calm_aggregate.totals == spike_aggregate.totals
+    assert calm_aggregate.targets != spike_aggregate.targets
     differing = {
         name
-        for name in DECISION_FIELDS
-        if calm_aggregate.totals[name] != spike_aggregate.totals[name]
+        for name in TARGET_FIELDS
+        if calm_aggregate.targets[_PRIMARY][name]
+        != spike_aggregate.targets[_PRIMARY][name]
     }
-    assert differing <= {"tp_hit", "sl_hit", "expired", "ambiguous", "insufficient_data"}
+    assert differing and differing <= set(TARGET_FIELDS)
 
 
 # -- aggregation -----------------------------------------------------------
@@ -413,19 +440,22 @@ def test_only_observed_groups_exist(tmp_path: Path) -> None:
 
 
 def test_a_zero_denominator_is_null_and_never_a_number() -> None:
-    rates = metrics_for(new_counts())
-    for name, rate in rates.items():
-        assert rate.value is None, name
-        assert rate.denominator == 0
-    payload = rates["primary_vs_sl"].payload()
+    for rates in (
+        metrics_for(new_counts()),
+        target_metrics_for(new_counts(TARGET_FIELDS)),
+    ):
+        for name, rate in rates.items():
+            assert rate.value is None, name
+            assert rate.denominator == 0
+    payload = target_metrics_for(new_counts(TARGET_FIELDS))["tp_vs_sl"].payload()
     assert payload["value"] is None
     assert payload["sample_size"] == 0
 
 
 def test_tp_vs_sl_always_carries_its_sample_size() -> None:
-    counts = new_counts()
-    counts.update(tp_hit=3, sl_hit=1, outcome_eligible=4, total_candidate_opportunities=10)
-    rate = metrics_for(counts)["primary_vs_sl"]
+    counts = new_counts(TARGET_FIELDS)
+    counts.update(tp_hit=3, sl_hit=1)
+    rate = target_metrics_for(counts)["tp_vs_sl"]
     assert rate.value == Decimal("0.75")
     assert rate.sample_size == 4
     assert rate.payload()["sample_size"] == 4
@@ -441,9 +471,12 @@ def test_signal_coverage_uses_the_candidate_denominator() -> None:
 
 
 def test_only_frozen_metrics_are_produced() -> None:
-    assert set(metrics_for(new_counts())) == {
-        "signal_coverage",
-        "primary_vs_sl",
+    # Signal Coverage is candidate-based and lives on the candidate tier.
+    assert set(metrics_for(new_counts())) == {"signal_coverage"}
+    # Every target rate lives per target population, so two policies can
+    # never be averaged into one win rate.
+    assert set(target_metrics_for(new_counts(TARGET_FIELDS))) == {
+        "tp_vs_sl",
         "resolution_rate",
         "expired_rate",
         "ambiguous_rate",
@@ -512,7 +545,7 @@ def test_reconciliation_fails_closed_on_a_doctored_aggregate() -> None:
         ]
     )
     require_reconciled(aggregate)
-    aggregate.totals["tp_hit"] += 1
+    aggregate.targets[_PRIMARY]["tp_hit"] += 1
     with pytest.raises(AggregationError):
         require_reconciled(aggregate)
 
@@ -569,6 +602,7 @@ def test_the_same_source_identities_give_the_same_report_hash(tmp_path: Path) ->
             root,
             checkpoint_root=tmp_path / f"cp-{label}",
             report_path=tmp_path / f"report-{label}.json",
+            observation_root=tmp_path / f"obs-{label}",
             preflight=_plan(),
         )
         hashes.add(run.report_hash)
@@ -583,6 +617,7 @@ def test_a_changed_selection_changes_the_run_identity(tmp_path: Path) -> None:
         root,
         checkpoint_root=tmp_path / "cp2",
         report_path=tmp_path / "report2.json",
+        observation_root=tmp_path / "obs2",
         preflight=other,
     )
     assert changed.run_identity != base.run_identity
@@ -601,6 +636,7 @@ def test_a_changed_source_shard_changes_the_run_identity(tmp_path: Path) -> None
         altered_root,
         checkpoint_root=tmp_path / "cp3",
         report_path=tmp_path / "report3.json",
+        observation_root=tmp_path / "obs3",
         preflight=_plan(),
     )
     assert altered.run_identity != base.run_identity
@@ -718,11 +754,14 @@ def test_a_tampered_aggregate_unit_is_not_accepted(tmp_path: Path) -> None:
     first = _run(tmp_path, root)
     path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard, _SELECTION)
     stored = json.loads(path.read_text())
-    stored["content"]["aggregate"]["totals"]["tp_hit"] += 5
+    stored["content"]["aggregate"]["targets"][_PRIMARY]["tp_hit"] += 5
     path.write_text(json.dumps(stored))
     again = _run(tmp_path, root)
     assert again.resumed_shards == 0
-    assert again.aggregate.totals["tp_hit"] == first.aggregate.totals["tp_hit"]
+    assert (
+        again.aggregate.targets[_PRIMARY]["tp_hit"]
+        == first.aggregate.targets[_PRIMARY]["tp_hit"]
+    )
 
 
 def test_an_incomplete_aggregate_unit_is_not_accepted(tmp_path: Path) -> None:
@@ -775,7 +814,6 @@ def test_a_phantom_direction_group_fails_reconciliation(tmp_path: Path) -> None:
         strategy_directional=1,
         sell=1,
         outcome_eligible=1,
-        tp_hit=1,
     )
     aggregate.breakdowns["direction"]["SELL"] = phantom
     with pytest.raises(AggregationError) as raised:
@@ -792,6 +830,7 @@ def test_an_aggregate_unit_from_another_selection_is_not_reused(tmp_path: Path) 
             root,
             checkpoint_root=tmp_path / "checkpoints",
             report_path=tmp_path / "report.json",
+            observation_root=tmp_path / "observations",
             preflight=other,
         ).resumed_shards
         == 0
@@ -810,7 +849,7 @@ def test_a_tampered_report_is_not_accepted(tmp_path: Path) -> None:
     verify_full_replay_report(run.report_path)
 
     stored = json.loads(run.report_path.read_text())
-    stored["core"]["counts"]["tp_hit"] += 1
+    stored["core"]["counts"]["outcome_eligible"] += 1
     run.report_path.write_text(json.dumps(stored))
     with pytest.raises(FullReplayError):
         verify_full_replay_report(run.report_path)
@@ -1250,8 +1289,9 @@ def test_every_row_carries_the_accepted_observation_fields(tmp_path: Path) -> No
         assert row.outcome_eligible == (row.outcome_ineligible_reason is None)
         if row.outcome_eligible:
             assert row.entry_time and row.expires_at
+            assert set(row.target_states) == {PRIMARY_TARGET_LEVEL}
         else:
-            assert row.target_state is None
+            assert not row.target_states
     # Versions and provenance live once in the sealed header, not per row.
     for name in ("composite_hash", "series_hash", "replay_contract_version",
                  "outcome_policy_version", "target_policy", "selection"):
@@ -1423,10 +1463,402 @@ def test_target_policy_populations_stay_separable(tmp_path: Path) -> None:
     core = _run(tmp_path, _root(tmp_path)).core
     groups = core["breakdowns"]["target_policy"]
     assert set(groups) == {CROSS_ASSET_TARGET_POLICY}
-    only = groups[CROSS_ASSET_TARGET_POLICY]
-    assert only["counts"] == core["counts"]
-    # The rate that must never be collapsed across policies is reported per
-    # group, with its own sample size.
-    assert only["metrics"]["primary_vs_sl"]["sample_size"] == (
-        core["counts"]["tp_hit"] + core["counts"]["sl_hit"]
+    assert groups[CROSS_ASSET_TARGET_POLICY]["counts"] == core["counts"]
+    # The rate that must never be collapsed across policies is reported only
+    # per target population, with its own sample size.
+    assert set(core["targets"]) == {_PRIMARY}
+    population = core["targets"][_PRIMARY]
+    assert population["target_policy"] == CROSS_ASSET_TARGET_POLICY
+    assert population["target_level"] == PRIMARY_TARGET_LEVEL
+    assert "tp_vs_sl" not in core["metrics"]
+    assert population["metrics"]["tp_vs_sl"]["sample_size"] == (
+        population["counts"]["tp_hit"] + population["counts"]["sl_hit"]
     )
+    assert core["outcome_eligible_by_target_policy"] == {
+        CROSS_ASSET_TARGET_POLICY: core["counts"]["outcome_eligible"]
+    }
+
+
+# -- v0.3 multi-market identity --------------------------------------------
+
+
+def test_the_legacy_crypto_only_evaluation_version_is_untouched() -> None:
+    """v0.2 stays the accepted crypto-only identity; v0.3 is B5's."""
+    assert HISTORICAL_EVALUATION_VERSION == "historical-evaluation-v0.2"
+    assert MULTI_MARKET_EVALUATION_VERSION == "historical-evaluation-v0.3"
+    assert MULTI_MARKET_EVALUATION_VERSION != HISTORICAL_EVALUATION_VERSION
+
+
+def test_b5_artifacts_carry_the_multi_market_version(tmp_path: Path) -> None:
+    run = _run(tmp_path, _root(tmp_path))
+    assert run.core["multi_market_evaluation_version"] == MULTI_MARKET_EVALUATION_VERSION
+    assert (
+        run.core["run_identity_inputs"]["multi_market_evaluation_version"]
+        == MULTI_MARKET_EVALUATION_VERSION
+    )
+    sealed = read_sealed_shard(_shard_dir(tmp_path), _YEAR)
+    assert sealed is not None
+    assert sealed.identity["multi_market_evaluation_version"] == (
+        MULTI_MARKET_EVALUATION_VERSION
+    )
+    # The accepted outcome policy is unchanged: no resolver semantics moved.
+    assert sealed.identity["outcome_policy_version"] == "historical-outcome-policy-v0.2"
+
+
+# -- accepted opportunity identity -----------------------------------------
+
+
+_OPPORTUNITY = {
+    "dataset_hash": "c08bee77",
+    "symbol": "EURUSD",
+    "timeframe": "D1",
+    "trading_style": "SWING",
+    "requested_strategy_family": "AUTO",
+    "analysis_candle_open_time": datetime(2022, 10, 1, tzinfo=UTC),
+}
+
+
+def test_the_opportunity_identity_is_the_accepted_canonical_sha256() -> None:
+    expected = hashlib.sha256(
+        "\n".join(
+            (
+                "historical-opportunity-v0.1",
+                "c08bee77",
+                "EURUSD",
+                "D1",
+                "SWING",
+                "AUTO",
+                "2022-10-01T00:00:00+00:00",
+            )
+        ).encode()
+    ).hexdigest()
+    assert opportunity_id(**_OPPORTUNITY) == expected
+    assert len(opportunity_id(**_OPPORTUNITY)) == 64
+
+
+def test_the_opportunity_identity_ignores_what_the_evaluation_produced(
+    tmp_path: Path,
+) -> None:
+    """Same logical opportunity, whatever the result or versions were.
+
+    If the selected family or a version entered the identity, re-running
+    under a new risk version would mint a brand-new opportunity and the
+    stream could never be compared across runs.
+    """
+    run = _run(tmp_path, _root(tmp_path))
+    sealed = read_sealed_shard(_shard_dir(tmp_path), _YEAR)
+    assert sealed is not None
+    rows = list(iter_sealed_observations(sealed))
+    assert rows
+    for row in rows:
+        assert row.observation_id == opportunity_id(
+            dataset_hash=str(run.core["composite_hash"]),
+            symbol=row.instrument,
+            timeframe=row.timeframe,
+            trading_style=row.trading_style,
+            requested_strategy_family=row.requested_strategy,
+            analysis_candle_open_time=datetime.strptime(
+                row.analysis_reference_time, "%Y-%m-%dT%H:%M:%S.%fZ"
+            ).replace(tzinfo=UTC)
+            - EURUSD_D1.interval,
+        )
+    # Rows differ in selected strategy / outcome, yet none of that is in the ID.
+    assert len({row.observation_id for row in rows}) == len(rows)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("requested_strategy_family", "BREAKOUT"),
+        ("trading_style", "POSITION"),
+        ("timeframe", "H1"),
+        ("symbol", "GBPUSD"),
+        ("dataset_hash", "deadbeef"),
+        ("analysis_candle_open_time", datetime(2022, 10, 2, tzinfo=UTC)),
+    ],
+)
+def test_each_identity_field_changes_the_opportunity_id(field, value) -> None:
+    assert opportunity_id(**{**_OPPORTUNITY, field: value}) != opportunity_id(
+        **_OPPORTUNITY
+    )
+
+
+# -- accepted observation ordering -----------------------------------------
+
+
+def test_rows_follow_decision_time_not_resolution_time(tmp_path: Path) -> None:
+    """An earlier long-horizon candidate still serializes before later ones.
+
+    Stage C resolves out of order by nature -- a five-day horizon finishes
+    after later candidates do -- so the queue must flush from the head.
+    """
+    _run(tmp_path, _root(tmp_path))
+    sealed = read_sealed_shard(_shard_dir(tmp_path), _YEAR)
+    assert sealed is not None
+    rows = list(iter_sealed_observations(sealed))
+    assert len(rows) > 2
+    keys = [row.analysis_candle_key for row in rows]
+    assert keys == sorted(keys)
+    # And the mix is genuinely out of resolution order: the last row is the
+    # terminal candidate, which resolved first (it never pends at all).
+    assert not rows[-1].outcome_eligible
+
+
+def test_the_observation_bytes_repeat_exactly(tmp_path: Path) -> None:
+    payloads = set()
+    for label in ("a", "b"):
+        root = tmp_path / label
+        persist(root, EURUSD_D1, fx_daily(_COUNT, start=_TERMINAL_START))
+        run_full_replay(
+            root,
+            checkpoint_root=tmp_path / f"cp-{label}",
+            report_path=tmp_path / f"report-{label}.json",
+            observation_root=tmp_path / f"obs-{label}",
+            preflight=_plan(),
+        )
+        payloads.add(
+            observation_data_path(
+                observation_shard_directory(
+                    tmp_path / f"obs-{label}", _SELECTION, EURUSD_D1
+                ),
+                _YEAR,
+            ).read_bytes()
+        )
+    assert len(payloads) == 1
+
+
+# -- report safety ---------------------------------------------------------
+
+
+def test_a_rehearsal_cannot_verify_as_a_complete_report(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    plan = FullReplayPreflight(
+        identity=_IDENTITY,
+        executions=(
+            (EURUSD_D1, _SELECTION, _YEAR),
+            (EURUSD_D1, _OTHER_SELECTION, _YEAR),
+        ),
+        years=(_YEAR,),
+    )
+    run = run_full_replay(
+        root,
+        checkpoint_root=tmp_path / "cp",
+        report_path=tmp_path / "rehearsal.json",
+        observation_root=tmp_path / "obs",
+        preflight=plan,
+        unit_limit=1,
+    )
+    assert run.status == REHEARSAL_STATUS
+    assert run.core["execution_units_completed"] == 1
+    assert run.core["execution_units_declared"] == 2
+    with pytest.raises(FullReplayError, match="REHEARSAL"):
+        verify_full_replay_report(run.report_path)
+
+
+def test_a_complete_run_requires_an_observation_root(tmp_path: Path) -> None:
+    with pytest.raises(FullReplayError, match="observation stream"):
+        run_full_replay(
+            _root(tmp_path),
+            checkpoint_root=tmp_path / "cp",
+            report_path=tmp_path / "report.json",
+            preflight=_plan(),
+        )
+
+
+def test_a_complete_report_requires_completed_equals_declared(
+    tmp_path: Path,
+) -> None:
+    run = _run(tmp_path, _root(tmp_path))
+    verify_full_replay_report(run.report_path)
+    stored = json.loads(run.report_path.read_text())
+    stored["core"]["execution_units_declared"] += 1
+    stored["report_hash"] = hashlib.sha256(
+        json.dumps(stored["core"], separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+    run.report_path.write_text(json.dumps(stored))
+    with pytest.raises(FullReplayError, match="every declared execution unit"):
+        verify_full_replay_report(run.report_path)
+
+
+def test_a_duplicated_source_unit_is_rejected(tmp_path: Path) -> None:
+    run = _run(tmp_path, _root(tmp_path))
+    stored = json.loads(run.report_path.read_text())
+    stored["core"]["source_units"].append(dict(stored["core"]["source_units"][0]))
+    stored["core"]["execution_units_declared"] = 2
+    stored["core"]["execution_units_completed"] = 2
+    stored["report_hash"] = hashlib.sha256(
+        json.dumps(stored["core"], separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+    run.report_path.write_text(json.dumps(stored))
+    with pytest.raises(FullReplayError, match="more than once"):
+        verify_full_replay_report(run.report_path)
+
+
+def test_a_complete_report_cannot_lack_observation_evidence(tmp_path: Path) -> None:
+    run = _run(tmp_path, _root(tmp_path))
+    stored = json.loads(run.report_path.read_text())
+    stored["core"]["source_units"][0]["observation_digest"] = None
+    stored["report_hash"] = hashlib.sha256(
+        json.dumps(stored["core"], separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+    run.report_path.write_text(json.dumps(stored))
+    with pytest.raises(FullReplayError, match="no sealed observation shard"):
+        verify_full_replay_report(run.report_path)
+
+
+def test_operator_verification_fails_when_the_source_rows_are_gone(
+    tmp_path: Path,
+) -> None:
+    """A report whose authoritative rows were deleted is not evidence."""
+    run = _run(tmp_path, _root(tmp_path))
+    observations = tmp_path / "observations"
+    checkpoints = tmp_path / "checkpoints"
+    verify_full_replay_report(
+        run.report_path, observation_root=observations, checkpoint_root=checkpoints
+    )
+
+    observation_header_path(_shard_dir(tmp_path), _YEAR).unlink()
+    with pytest.raises(FullReplayError, match="observation shard is missing"):
+        verify_full_replay_report(
+            run.report_path, observation_root=observations, checkpoint_root=checkpoints
+        )
+
+
+def test_operator_verification_fails_on_a_tampered_source_checkpoint(
+    tmp_path: Path,
+) -> None:
+    run = _run(tmp_path, _root(tmp_path))
+    path = shard_checkpoint_path(
+        selection_root(tmp_path / "checkpoints", _SELECTION), run.units[0].shard
+    )
+    stored = json.loads(path.read_text())
+    stored["content_identity"]["decision_count"] += 1
+    stored["checkpoint_digest"] = hashlib.sha256(
+        json.dumps(
+            stored["content_identity"], separators=(",", ":"), sort_keys=True
+        ).encode()
+    ).hexdigest()
+    path.write_text(json.dumps(stored))
+    with pytest.raises(FullReplayError, match="source checkpoint"):
+        verify_full_replay_report(
+            run.report_path, checkpoint_root=tmp_path / "checkpoints"
+        )
+
+
+def test_an_earlier_pending_candidate_serializes_before_a_later_resolved_one(
+    tmp_path: Path,
+) -> None:
+    """The case that exposes a resolution-order flush.
+
+    The first segment runs a few candles past warm-up and then hits a gap,
+    so its last candidate is ineligible and resolves the instant it arrives
+    -- while the three eligible candidates just before it are still waiting
+    for their five-day horizons. Flushing anything but the queue head would
+    emit that later row first.
+    """
+    root, missing = _segmented_root(
+        tmp_path, REPLAY_WINDOW_BARS + 3, REPLAY_WINDOW_BARS + 8
+    )
+    run_full_replay(
+        root,
+        checkpoint_root=tmp_path / "cp",
+        report_path=tmp_path / "report.json",
+        observation_root=tmp_path / "obs",
+        preflight=_plan(),
+    )
+    sealed = read_sealed_shard(
+        observation_shard_directory(tmp_path / "obs", _SELECTION, EURUSD_D1), _YEAR
+    )
+    assert sealed is not None
+    rows = list(iter_sealed_observations(sealed))
+    keys = [row.analysis_candle_key for row in rows]
+    assert keys == sorted(keys)
+    # Genuinely out of resolution order: the last row resolved first.
+    assert not rows[-1].outcome_eligible
+    # The pre-gap unavailable candidate resolved immediately, yet it sits
+    # after the three eligible candidates that were queued before it.
+    pre_gap = (missing[0] - timedelta(days=1)).isoformat()
+    index = keys.index(pre_gap)
+    assert index >= 3
+    assert not rows[index].outcome_eligible
+    assert all(row.outcome_eligible for row in rows[index - 3 : index])
+
+
+def test_one_crypto_candidate_is_one_candidate_with_three_target_outcomes() -> None:
+    """Three target levels must never become three candidate opportunities."""
+    observation = _observation(
+        decision_class=DecisionClass.OUTCOME_ELIGIBLE,
+        target_policy=CRYPTO_TARGET_POLICY,
+        target_states={
+            "TP1": TargetState.TP_HIT.value,
+            "TP2": TargetState.SL_HIT.value,
+            "TP3": TargetState.EXPIRED.value,
+        },
+    )
+    aggregate = fold([observation])
+    assert aggregate.totals["total_candidate_opportunities"] == 1
+    assert aggregate.totals["outcome_eligible"] == 1
+    assert aggregate.eligible_by_policy == {CRYPTO_TARGET_POLICY: 1}
+    assert set(aggregate.targets) == {
+        target_key(CRYPTO_TARGET_POLICY, level) for level in CRYPTO_TARGET_LEVELS
+    }
+    assert aggregate.targets[target_key(CRYPTO_TARGET_POLICY, "TP1")]["tp_hit"] == 1
+    assert aggregate.targets[target_key(CRYPTO_TARGET_POLICY, "TP2")]["sl_hit"] == 1
+    assert aggregate.targets[target_key(CRYPTO_TARGET_POLICY, "TP3")]["expired"] == 1
+    # Each level reconciles to its own policy's eligible count.
+    assert all(reconcile(aggregate).values())
+    # And the cross-asset population is simply absent, not zero-filled.
+    assert target_key(CROSS_ASSET_TARGET_POLICY, PRIMARY_TARGET_LEVEL) not in (
+        aggregate.targets
+    )
+
+
+def test_a_cross_asset_candidate_cannot_claim_crypto_levels() -> None:
+    with pytest.raises(AggregationError, match="requires exactly"):
+        _observation(
+            decision_class=DecisionClass.OUTCOME_ELIGIBLE,
+            target_states={"TP1": TargetState.TP_HIT.value},
+        )
+    with pytest.raises(AggregationError, match="requires exactly"):
+        _observation(
+            decision_class=DecisionClass.OUTCOME_ELIGIBLE,
+            target_policy=CRYPTO_TARGET_POLICY,
+            target_states={PRIMARY_TARGET_LEVEL: TargetState.TP_HIT.value},
+        )
+
+
+def test_two_target_policies_never_share_a_rate() -> None:
+    """A mixed population keeps each policy's win rate separate."""
+    aggregate = fold(
+        [
+            _observation(
+                decision_class=DecisionClass.OUTCOME_ELIGIBLE,
+                key="2022-10-01",
+                target_state=TargetState.TP_HIT,
+            ),
+            _observation(
+                decision_class=DecisionClass.OUTCOME_ELIGIBLE,
+                key="2022-10-02",
+                instrument="BTCUSDT",
+                target_policy=CRYPTO_TARGET_POLICY,
+                target_states={
+                    "TP1": TargetState.SL_HIT.value,
+                    "TP2": TargetState.SL_HIT.value,
+                    "TP3": TargetState.SL_HIT.value,
+                },
+            ),
+        ]
+    )
+    assert aggregate.totals["total_candidate_opportunities"] == 2
+    assert aggregate.eligible_by_policy == {
+        CROSS_ASSET_TARGET_POLICY: 1,
+        CRYPTO_TARGET_POLICY: 1,
+    }
+    populations = target_payload(aggregate)
+    cross = populations[target_key(CROSS_ASSET_TARGET_POLICY, PRIMARY_TARGET_LEVEL)]
+    crypto = populations[target_key(CRYPTO_TARGET_POLICY, "TP1")]
+    assert cross["metrics"]["tp_vs_sl"]["value"] == "1"
+    assert crypto["metrics"]["tp_vs_sl"]["value"] == "0"
+    # No combined rate exists anywhere.
+    assert "tp_vs_sl" not in report_metrics_payload(aggregate.totals)
+    assert all(reconcile(aggregate).values())

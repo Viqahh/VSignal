@@ -46,6 +46,8 @@ from app.trading_modes.risk import STYLE_HORIZON_SECONDS
 from .aggregation import (
     AGGREGATION_CONTRACT_VERSION,
     CROSS_ASSET_TARGET_POLICY,
+    MULTI_MARKET_EVALUATION_VERSION,
+    OPPORTUNITY_IDENTITY_VERSION,
     PRIMARY_TARGET_LEVEL,
     AggregationError,
     DecisionClass,
@@ -54,10 +56,12 @@ from .aggregation import (
     breakdown_payload,
     classify,
     is_outcome_eligible,
+    opportunity_id,
     outcome_bar,
     report_metrics_payload,
     require_reconciled,
     stage_c,
+    target_payload,
 )
 from .cross_asset_dataset import (
     CROSS_ASSET_COMPONENT_VERSION,
@@ -70,10 +74,8 @@ from .cross_asset_dataset import (
     write_json_atomic,
 )
 from .domain import (
-    HISTORICAL_EVALUATION_VERSION,
     HISTORICAL_OUTCOME_POLICY_VERSION,
     EvidenceClass,
-    TargetState,
 )
 from .multimarket import (
     ACCEPTED_CRYPTO_DATASET_HASH,
@@ -109,6 +111,8 @@ from .replay import (
 )
 
 __all__ = [
+    "COMPLETE_STATUS",
+    "REHEARSAL_STATUS",
     "REPLAY_YEARS",
     "FullReplayPreflight",
     "FullReplayRun",
@@ -136,10 +140,16 @@ REPLAY_YEARS: tuple[int, ...] = tuple(
 #: (one bar past ``expires_at`` shows the horizon was fully observed).
 _TRAIL_MARGIN = 4
 
+#: A report is one of exactly these. A rehearsal is sealed honestly rather
+#: than withheld, and the verifier refuses it as a production result.
+COMPLETE_STATUS = "COMPLETE"
+REHEARSAL_STATUS = "REHEARSAL"
+
 _LIMITATIONS: tuple[str, ...] = (
     "Scope is the sealed cross-asset historical-dataset-v0.2 subset. The "
-    "accepted crypto v0.1 dataset has no accepted A10B4 replay seam, so it "
-    "is not replayed here and the two populations are never merged.",
+    "accepted crypto v0.1 dataset has no replay seam yet, so it is not "
+    "replayed here; the artifact and aggregate already carry per-policy "
+    "target populations, so the two are never merged when it lands.",
     "Cross-asset risk defines one genuine target. There is no TP2/TP3 and "
     "none is fabricated; results are not comparable with crypto TP1/TP2/TP3.",
     "NEWS is structurally excluded from accepted cross-asset OHLC "
@@ -150,8 +160,14 @@ _LIMITATIONS: tuple[str, ...] = (
     "run supplies none, so an irreducibly ambiguous base candle is reported "
     "AMBIGUOUS rather than resolved. AMBIGUOUS enters neither side of "
     "TP-vs-SL, so this reduces resolution, never direction.",
-    "No per-observation stream is emitted. The finest retained aggregation "
-    "window is the UTC calendar year of a sealed shard.",
+    "The deterministic per-observation stream is sealed per execution unit "
+    "and is the source of truth; this report is derived from it, and any UTC "
+    "sub-window can be re-aggregated by filtering it without re-running any "
+    "signal logic. The report itself carries no per-decision record.",
+    "The crypto replay seam is not implemented, so a COMPLETE report over "
+    "the whole accepted universe is not yet possible. A bounded run is "
+    "sealed as REHEARSAL and the verifier refuses it as a production "
+    "result.",
     "This run measures the frozen feature/strategy/risk policy. No "
     "parameter was tuned, and no win rate, PnL, Sharpe, expectancy or "
     "global VSignal accuracy figure is produced.",
@@ -439,15 +455,12 @@ def observation_identity(
         "feature_version": FEATURE_VERSION,
         "risk_version": RISK_VERSION,
         "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
-        "historical_evaluation_version": HISTORICAL_EVALUATION_VERSION,
+        # The multi-market identity, not the crypto-only legacy constant.
+        "multi_market_evaluation_version": MULTI_MARKET_EVALUATION_VERSION,
+        "opportunity_identity_version": OPPORTUNITY_IDENTITY_VERSION,
         "target_policy": CROSS_ASSET_TARGET_POLICY,
         "evidence_class": EvidenceClass.HISTORICAL_SIMULATED.value,
     }
-
-
-def _observation_id(unit: Mapping[str, object], decision_key: str) -> str:
-    """Deterministic: the execution unit plus this candle. Never a counter."""
-    return _sha256_json({"unit": dict(unit), "decision_key": decision_key})[:32]
 
 
 def _observe(
@@ -458,7 +471,7 @@ def _observe(
     year: int,
     unit: Mapping[str, object],
     horizon: timedelta,
-    target_state: TargetState | None,
+    target_states: Mapping[str, str],
 ) -> Observation:
     """Build the full `HistoricalObservation` for one A10B4 decision.
 
@@ -472,9 +485,19 @@ def _observe(
     reference_time = datetime.strptime(
         decision.decision_at, "%Y-%m-%dT%H:%M:%S.%fZ"
     ).replace(tzinfo=UTC)
+    # The analysis candle's own open instant: C_k closed one interval after
+    # it opened, which is the accepted identity's temporal field.
+    open_time = reference_time - key.interval
     eligible = decision_class is DecisionClass.OUTCOME_ELIGIBLE
     return Observation(
-        observation_id=_observation_id(unit, decision.decision_key),
+        observation_id=opportunity_id(
+            dataset_hash=str(unit["composite_hash"]),
+            symbol=key.instrument,
+            timeframe=key.timeframe,
+            trading_style=selection.style.value,
+            requested_strategy_family=selection.requested_strategy.value,
+            analysis_candle_open_time=open_time,
+        ),
         asset_class=key.asset_class.value,
         instrument=key.instrument,
         timeframe=key.timeframe,
@@ -494,17 +517,28 @@ def _observe(
         ),
         outcome_ineligible_reason=None if eligible else decision_class.value,
         risk_reason_code=None,
-        target_state=target_state,
+        target_states=dict(target_states),
+        target_policy=CROSS_ASSET_TARGET_POLICY,
     )
 
 
-@dataclass(frozen=True)
-class _Pending:
-    """One outcome-eligible decision awaiting enough future bars."""
+@dataclass
+class _Queued:
+    """One decision awaiting serialization, in decision order.
+
+    Stage C resolves eligible items as evidence arrives, which is not
+    decision order -- a long-horizon candidate resolves after later, shorter
+    ones. The accepted canonical evaluation order is by analysis candle, so
+    items are flushed only from the **head** once the head is resolved.
+    Memory stays bounded: an item is resolvable within its horizon, so the
+    queue never holds more than one horizon's worth.
+    """
 
     decision: ReplayDecision
     entry_index: int
-    expires_at: datetime
+    expires_at: datetime | None
+    resolved: bool
+    target_states: dict[str, str] = field(default_factory=dict)
 
 
 LowerSeriesFor = Callable[
@@ -554,30 +588,33 @@ def replay_shard_unit(
     unit = observation_identity(identity, shard, selection, resolved_hash)
     aggregate = ShardAggregate()
     trail: list[CrossAssetDatasetBar] = []
-    pending: deque[_Pending] = deque()
+    queue: deque[_Queued] = deque()
     state = {"streamed": 0, "trail_start": 0, "decisions": 0}
 
-    def emit(decision: ReplayDecision, target_state: TargetState | None) -> None:
+    def emit(item: _Queued) -> None:
         """The single fold: one observation, written and counted once.
 
-        Rows reach the sealed shard in resolution order -- an eligible
-        decision is recorded once its horizon is observed -- which is
-        deterministic for a given input. Re-aggregating the sealed rows
-        therefore reproduces these counters exactly, and any UTC sub-window
-        can be recovered by filtering `analysis_reference_time`.
+        Called only from the queue head, so rows reach the sealed shard in
+        analysis-decision order. Re-aggregating the sealed rows reproduces
+        these counters exactly, and any UTC sub-window can be recovered by
+        filtering `analysis_reference_time`.
         """
         observation = _observe(
             key,
-            decision,
+            item.decision,
             selection=selection,
             year=year,
             unit=unit,
             horizon=horizon,
-            target_state=target_state,
+            target_states=item.target_states,
         )
         if writer is not None:
             writer.write(observation)
         aggregate.add(observation)
+
+    def flush() -> None:
+        while queue and queue[0].resolved:
+            emit(queue.popleft())
 
     def tap() -> Iterator[CrossAssetDatasetBar]:
         """Stream the series once, counting the pre-opportunity tier.
@@ -615,16 +652,16 @@ def replay_shard_unit(
             # Draining here rather than in the decision loop is load-bearing.
             # A10B4 streams the whole series but yields decisions only for the
             # shard's year, so past the year end there are no yields left to
-            # hang work on -- and a pending entry reference would scroll out of
+            # hang work on -- and a queued entry reference would scroll out of
             # the bounded trail before its horizon was covered.
             drain(final=False)
-            if bar.key.year > year and not pending:
+            if bar.key.year > year and not queue:
                 # Nothing after this can produce a decision (the year is past)
-                # or an outcome (nothing is pending), so the remaining years of
+                # or an outcome (the queue is empty), so the remaining years of
                 # the series are not read at all.
                 return
 
-    def resolve(item: _Pending) -> None:
+    def resolve(item: _Queued) -> None:
         offset = item.entry_index - state["trail_start"]
         if offset < 0:
             raise FullReplayError(
@@ -656,13 +693,20 @@ def replay_shard_unit(
                 None if lower_series_for is None else lower_series_for(key, item.decision)
             ),
         )
-        emit(item.decision, outcome.state)
+        item.target_states = {PRIMARY_TARGET_LEVEL: outcome.state.value}
+        item.resolved = True
 
     def drain(*, final: bool) -> None:
-        while pending:
-            if not final and replay_decision_instant(key, trail[-1].key) <= pending[0].expires_at:
-                return
-            resolve(pending.popleft())
+        """Resolve whatever now has evidence, then flush in decision order."""
+        for item in queue:
+            if item.resolved:
+                continue
+            if not final and replay_decision_instant(key, trail[-1].key) <= (
+                item.expires_at or trail[-1].key
+            ):
+                break
+            resolve(item)
+        flush()
 
     def classified() -> Iterator[ReplayDecision]:
         for decision in iter_shard_decisions(
@@ -675,12 +719,19 @@ def replay_shard_unit(
                 # C_k is the one before it. A record *without* a reference --
                 # a gap, or the series' final candle -- has no lookahead bar
                 # at all, which is why this arithmetic sits on this branch.
-                entry_index = state["streamed"] - 1
-                expires_at = replay_decision_instant(key, trail[-2].key) + horizon
-                pending.append(_Pending(decision, entry_index, expires_at))
+                queue.append(
+                    _Queued(
+                        decision,
+                        state["streamed"] - 1,
+                        replay_decision_instant(key, trail[-2].key) + horizon,
+                        resolved=False,
+                    )
+                )
             else:
-                # Ineligible: recorded now, and never given a target state.
-                emit(decision, None)
+                # Ineligible: resolved on arrival, with no target state. It
+                # still queues, so it cannot overtake an earlier candidate
+                # whose horizon is still open.
+                queue.append(_Queued(decision, -1, None, resolved=True))
             yield decision
         drain(final=True)
 
@@ -908,6 +959,7 @@ def reproducibility_observation_unit(
 
 @dataclass(frozen=True)
 class FullReplayRun:
+    status: str
     run_identity: str
     report_hash: str
     report_path: Path
@@ -935,7 +987,8 @@ def _run_identity(
     return {
         "aggregation_contract_version": AGGREGATION_CONTRACT_VERSION,
         "replay_contract_version": REPLAY_CONTRACT_VERSION,
-        "historical_evaluation_version": HISTORICAL_EVALUATION_VERSION,
+        "multi_market_evaluation_version": MULTI_MARKET_EVALUATION_VERSION,
+        "opportunity_identity_version": OPPORTUNITY_IDENTITY_VERSION,
         "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
         "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
         "analysis_version": ANALYSIS_VERSION,
@@ -981,14 +1034,28 @@ def run_full_replay(
 ) -> FullReplayRun:
     """Replay and aggregate the eligible universe, then seal one report.
 
-    ``unit_limit`` bounds a rehearsal to the first N execution units of the
-    deterministic plan; the report records the exact unit set either way, so
-    a partial plan can never be mistaken for the full universe.
+    ``unit_limit`` bounds a **rehearsal** to the first N execution units of
+    the deterministic plan. A rehearsal is sealed with status ``REHEARSAL``,
+    which ``verify_full_replay_report`` refuses as a complete report -- a
+    partial run can never be mistaken for the full universe, whatever its
+    numbers look like.
+
+    A ``COMPLETE`` report additionally requires an observation root: the
+    deterministic observation stream is the accepted source of truth, so an
+    aggregate with no authoritative rows behind it is not a production
+    result.
     """
     plan = preflight or preflight_full_replay(root)
+    rehearsal = unit_limit is not None and unit_limit < len(plan.executions)
     executions = plan.executions if unit_limit is None else plan.executions[:unit_limit]
     if not executions:
         raise FullReplayError("the replay plan is empty")
+    if not rehearsal and observation_root is None:
+        raise FullReplayError(
+            "a complete run must persist its observation stream; pass "
+            "observation_root, or bound the run with unit_limit to seal a "
+            "rehearsal instead"
+        )
 
     units: list[ShardUnit] = []
     total = ShardAggregate()
@@ -1054,12 +1121,17 @@ def run_full_replay(
     identity_payload = _run_identity(plan, units)
     run_identity = _sha256_json(identity_payload)
     core = _report_core(plan, units, total, reconciliation, identity_payload, run_identity)
+    status = REHEARSAL_STATUS if rehearsal else COMPLETE_STATUS
+    if status == COMPLETE_STATUS:
+        # Assert the invariant rather than trusting the loop above.
+        _require_complete(core)
     report_hash = _sha256_json(core)
     write_json_atomic(
         report_path,
-        {"status": "COMPLETE", "core": core, "report_hash": report_hash},
+        {"status": status, "core": core, "report_hash": report_hash},
     )
     return FullReplayRun(
+        status=status,
         run_identity=run_identity,
         report_hash=report_hash,
         report_path=report_path,
@@ -1091,7 +1163,8 @@ def _report_core(
         "evidence_class": EvidenceClass.HISTORICAL_SIMULATED.value,
         "aggregation_contract_version": AGGREGATION_CONTRACT_VERSION,
         "replay_contract_version": REPLAY_CONTRACT_VERSION,
-        "historical_evaluation_version": HISTORICAL_EVALUATION_VERSION,
+        "multi_market_evaluation_version": MULTI_MARKET_EVALUATION_VERSION,
+        "opportunity_identity_version": OPPORTUNITY_IDENTITY_VERSION,
         "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
         "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
         "dataset_version": plan.identity.dataset_version,
@@ -1135,6 +1208,10 @@ def _report_core(
         "slot_counts": dict(total.slots),
         "counts": dict(total.totals),
         "metrics": report_metrics_payload(total.totals),
+        "outcome_eligible_by_target_policy": dict(
+            sorted(total.eligible_by_policy.items())
+        ),
+        "targets": target_payload(total),
         "breakdowns": breakdown_payload(total),
         "reconciliation": {
             "equations": dict(sorted(reconciliation.items())),
@@ -1145,11 +1222,54 @@ def _report_core(
     }
 
 
-def verify_full_replay_report(path: Path) -> Mapping[str, object]:
+def _require_complete(core: Mapping[str, object]) -> None:
+    """Every structural condition a ``COMPLETE`` report must satisfy.
+
+    Checked when sealing *and* when verifying, from the report's own
+    content, so the two can never disagree about what complete means.
+    """
+    declared = core.get("execution_units_declared")
+    completed = core.get("execution_units_completed")
+    if declared != completed:
+        raise FullReplayError(
+            f"a complete report requires every declared execution unit: "
+            f"{completed} of {declared}"
+        )
+    units = core.get("source_units")
+    if not isinstance(units, list) or len(units) != declared:
+        raise FullReplayError("source unit list does not match the declared count")
+    identifiers = [unit.get("unit_id") for unit in units if isinstance(unit, dict)]
+    if len(identifiers) != len(units):
+        raise FullReplayError("a source unit entry is malformed")
+    if len(set(identifiers)) != len(identifiers):
+        raise FullReplayError("a source execution unit appears more than once")
+    for unit in units:
+        assert isinstance(unit, dict)
+        if unit.get("observation_digest") is None or unit.get("observation_count") is None:
+            raise FullReplayError(
+                f"{unit.get('unit_id')} has no sealed observation shard, so the "
+                "report has no authoritative source rows"
+            )
+    if not core.get("reconciliation", {}).get("all_hold"):  # type: ignore[union-attr]
+        raise FullReplayError("a complete report must reconcile")
+
+
+def verify_full_replay_report(
+    path: Path,
+    *,
+    observation_root: Path | None = None,
+    checkpoint_root: Path | None = None,
+) -> Mapping[str, object]:
     """Return the core of a complete, self-consistent report, or fail closed.
 
-    An absent, truncated, non-``COMPLETE`` or edited report is refused -- an
-    interrupted run must never read as a finished one.
+    The self-hash alone is not enough: a report that hashes correctly can
+    still describe a partial run, double-count a unit, or point at
+    observation rows that no longer exist. Structural completeness is
+    therefore checked from the content, and with the operational roots the
+    referenced evidence is re-verified too -- observation shard hash and
+    count, aggregate-unit digest and A10B4 checkpoint digest, each against
+    the identity the report recorded. Paths stay operational and never enter
+    canonical identity.
     """
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
@@ -1161,11 +1281,96 @@ def verify_full_replay_report(path: Path) -> Mapping[str, object]:
         "report_hash",
     }:
         raise FullReplayError("full replay report has an unexpected shape")
-    if stored["status"] != "COMPLETE":
-        raise FullReplayError("full replay report is not COMPLETE")
+    if stored["status"] != COMPLETE_STATUS:
+        raise FullReplayError(
+            f"full replay report is {stored['status']}, not {COMPLETE_STATUS}"
+        )
     core = stored["core"]
     if not isinstance(core, dict) or _sha256_json(core) != stored["report_hash"]:
         raise FullReplayError("full replay report hash does not match its content")
-    if not core.get("reconciliation", {}).get("all_hold"):
-        raise FullReplayError("full replay report did not reconcile")
+    _require_complete(core)
+    if observation_root is not None or checkpoint_root is not None:
+        _verify_recorded_evidence(core, observation_root, checkpoint_root)
     return core
+
+
+def _verify_recorded_evidence(
+    core: Mapping[str, object],
+    observation_root: Path | None,
+    checkpoint_root: Path | None,
+) -> None:
+    """Re-verify the rows and seals the report points at, on disk."""
+    units = core["source_units"]
+    assert isinstance(units, list)
+    for entry in units:
+        shard, selection = _unit_locator(entry)
+        if observation_root is not None:
+            sealed = read_sealed_shard(
+                observation_shard_directory(observation_root, selection, _cell_of(shard)),
+                shard.year,
+            )
+            if sealed is None:
+                raise FullReplayError(
+                    f"{entry['unit_id']}: its sealed observation shard is missing "
+                    "or no longer verifies"
+                )
+            if sealed.digest() != entry["observation_digest"]:
+                raise FullReplayError(
+                    f"{entry['unit_id']}: observation shard digest does not match "
+                    "the report"
+                )
+            if sealed.observation_count != entry["observation_count"]:
+                raise FullReplayError(
+                    f"{entry['unit_id']}: observation count does not match the report"
+                )
+        if checkpoint_root is not None:
+            digest = completed_shard_digest(
+                selection_root(checkpoint_root, selection), shard
+            )
+            if digest != entry["checkpoint_digest"]:
+                raise FullReplayError(
+                    f"{entry['unit_id']}: the A10B4 source checkpoint is missing or "
+                    "does not match the report"
+                )
+            unit = _stored_unit_digest(checkpoint_root, shard, selection)
+            if unit != entry["unit_digest"]:
+                raise FullReplayError(
+                    f"{entry['unit_id']}: the aggregate unit digest does not match "
+                    "the report"
+                )
+
+
+def _unit_locator(entry: Mapping[str, object]) -> tuple[ReplayShard, ReplaySelection]:
+    """Rebuild a shard key and selection from what the report recorded."""
+    composite, instrument, timeframe, year = str(entry["unit_id"]).split("#")[0].split("/")
+    selection = entry["selection"]
+    assert isinstance(selection, Mapping)
+    return (
+        ReplayShard(
+            composite_hash=composite,
+            instrument=instrument,
+            timeframe=timeframe,
+            year=int(year),
+        ),
+        ReplaySelection(
+            style=TradingStyle(selection["style"]),
+            requested_strategy=StrategyFamily(selection["requested_strategy"]),
+        ),
+    )
+
+
+def _stored_unit_digest(
+    checkpoint_root: Path, shard: ReplayShard, selection: ReplaySelection
+) -> str | None:
+    try:
+        stored = json.loads(
+            aggregate_unit_path(checkpoint_root, shard, selection).read_text(
+                encoding="utf-8"
+            )
+        )
+    except (OSError, ValueError):
+        return None
+    if not isinstance(stored, dict) or stored.get("status") != COMPLETE_STATUS:
+        return None
+    digest = stored.get("unit_digest")
+    return digest if isinstance(digest, str) else None

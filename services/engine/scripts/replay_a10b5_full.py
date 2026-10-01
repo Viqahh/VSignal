@@ -40,6 +40,8 @@ from app.historical_evaluation.persistence import (  # noqa: E402
     verify_persisted_dataset,
 )
 from app.historical_evaluation.replay import ReplaySelection, ReplayShard  # noqa: E402
+from app.multi_strategy.domain import StrategyFamily  # noqa: E402
+from app.trading_modes.domain import TradingStyle  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -68,16 +70,26 @@ def _preflight(root: Path, *, crypto_root: Path | None = None) -> None:
     # and says so explicitly rather than quietly reporting a cross-asset-only
     # run as the full universe.
     _print("crypto_cells_accepted", len(DATASET_SYMBOLS) * len(DATASET_TIMEFRAMES))
+    _print(
+        "crypto_selections_accepted",
+        len(list(TradingStyle)) * len(list(StrategyFamily)),
+    )
+    # Verify the supplied root with the accepted verifier, never by
+    # comparing a constant: a mismatch is an error, not a flag to carry on.
     if crypto_root is None:
-        _print("crypto_dataset", "ROOT_NOT_SUPPLIED")
-    else:
-        manifest = verify_persisted_dataset(crypto_root)
-        _print("crypto_dataset_hash", manifest.dataset_hash)
-        _print(
-            "crypto_dataset_hash_matches_accepted",
-            manifest.dataset_hash == ACCEPTED_CRYPTO_DATASET_HASH,
+        raise FullReplayError(
+            "the accepted universe includes crypto v0.1; supply --crypto-root"
         )
+    manifest = verify_persisted_dataset(crypto_root)
+    _print("crypto_dataset_hash", manifest.dataset_hash)
+    if manifest.dataset_hash != ACCEPTED_CRYPTO_DATASET_HASH:
+        raise FullReplayError(
+            "the supplied crypto root does not verify to the accepted v0.1 hash"
+        )
+    _print("crypto_dataset_verified", True)
     _print("crypto_replay_seam", "NOT_IMPLEMENTED")
+    _print("blocker", "CRYPTO_REPLAY_SEAM_NOT_IMPLEMENTED")
+    _print("blocker", "PRODUCTION_LOWER_TIMEFRAME_EVIDENCE_NOT_WIRED")
 
     # Which base families can be given genuine finer-timeframe evidence from
     # sealed data alone, and which structurally cannot.
@@ -103,9 +115,31 @@ def _preflight(root: Path, *, crypto_root: Path | None = None) -> None:
 
 
 def _run(args: argparse.Namespace) -> None:
+    """A run called FULL REPLAY must be given everything a full run needs."""
+    for name in ("root", "crypto_root", "checkpoints", "observations", "report"):
+        if not getattr(args, name, None):
+            raise FullReplayError(f"a full replay requires --{name.replace('_', '-')}")
+    resolve_root(args.root)
+    # Verified here too, so `run` can never execute a cross-asset-only plan
+    # and call it the full universe.
+    if verify_persisted_dataset(resolve_root(args.crypto_root)).dataset_hash != (
+        ACCEPTED_CRYPTO_DATASET_HASH
+    ):
+        raise FullReplayError(
+            "the supplied crypto root does not verify to the accepted v0.1 hash"
+        )
+    raise FullReplayError(
+        "the crypto replay seam is not implemented, so a complete A10B5 "
+        "production run is not yet possible; use `rehearse` for a bounded "
+        "cross-asset rehearsal, which seals a REHEARSAL report"
+    )
+
+
+def _rehearse(args: argparse.Namespace) -> None:
+    """An explicitly bounded, explicitly labelled cross-asset rehearsal."""
     root = resolve_root(args.root)
     plan = preflight_full_replay(root)
-    print("A10B5 FULL REPLAY", flush=True)
+    print("A10B5 REHEARSAL (NOT a full production run)", flush=True)
     for label, value in sorted(plan.summary().items()):
         _print(label, value)
 
@@ -125,9 +159,10 @@ def _run(args: argparse.Namespace) -> None:
         observation_root=(
             Path(args.observations).expanduser().resolve() if args.observations else None
         ),
-        unit_limit=args.unit_limit,
+        unit_limit=args.unit_limit or 1,
         progress=progress,
     )
+    _print("status", run.status)
     _print("units_completed", len(run.units))
     _print("units_reused", run.resumed_shards)
     _print("observations", run.core["observation_count"])
@@ -136,13 +171,14 @@ def _run(args: argparse.Namespace) -> None:
     _print("report_path", run.report_path)
     _print("reconciliation_equations", len(run.reconciliation))
     _print("reconciliation_all_hold", all(run.reconciliation.values()))
-    verify_full_replay_report(run.report_path)
-    _print("report_verified", True)
+    _print("report_is_a_complete_production_report", run.status == "COMPLETE")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("preflight", "run", "verify"))
+    parser.add_argument(
+        "command", choices=("preflight", "run", "rehearse", "verify")
+    )
     parser.add_argument("--root")
     parser.add_argument("--checkpoints")
     parser.add_argument("--report")
@@ -157,9 +193,23 @@ def main() -> int:
                 crypto_root=resolve_root(args.crypto_root) if args.crypto_root else None,
             )
         elif args.command == "verify":
-            core = verify_full_replay_report(Path(args.report).expanduser().resolve())
+            core = verify_full_replay_report(
+                Path(args.report).expanduser().resolve(),
+                observation_root=(
+                    Path(args.observations).expanduser().resolve()
+                    if args.observations
+                    else None
+                ),
+                checkpoint_root=(
+                    Path(args.checkpoints).expanduser().resolve()
+                    if args.checkpoints
+                    else None
+                ),
+            )
             _print("run_identity", core["run_identity"])
             _print("reconciliation_all_hold", core["reconciliation"]["all_hold"])
+        elif args.command == "rehearse":
+            _rehearse(args)
         else:
             _run(args)
     except Exception as exc:  # sanitized operator surface
