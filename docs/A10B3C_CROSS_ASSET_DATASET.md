@@ -1493,3 +1493,41 @@ and 9 session tests pass unchanged. Full engine suite once: **3,692 passed /
 **Production roots** still hold no aggregate unit, no sealed observation shard
 and no report — only the earlier operator log. Nothing deleted, and the changed
 declared-unit digest means nothing there could be mistaken for the new plan.
+
+### Preflight contract-binding correction
+
+A stale loop variable. `preflight_full_replay` bound `contract` per key while
+iterating the 31 sealed cells, then — in the *following* loop over the 29
+replay keys — read `contract.historical_dataset_hash` without re-binding it.
+That check therefore ran 29 times against whichever contract the previous loop
+left behind (`XAUUSD`, the last sealed instrument), so 30 of 31 instruments'
+dataset bindings were never actually checked, and a drift would have been
+attributed to the wrong instrument. The plan stayed green only because every
+accepted cross-asset contract happens to name the same composite hash.
+
+**Corrected flow.** The dataset-hash assertion moved into the sealed-evidence
+loop, where it belongs, and each key now asks for its own contract in both
+loops:
+
+- *31 sealed cells* — per key, independently: eligibility is `ELIGIBLE`, the
+  timeframe is sealed evidence, and `historical_dataset_hash` equals the
+  verified `composite_hash`.
+- *29 replay keys* — per key, independently: the timeframe is in that
+  contract's `replay_timeframes`, and its replay disposition is `None`.
+
+**Regression proof.** A controlled universe gives exactly one instrument a
+mismatching historical dataset hash, parametrized over `AUDUSD`, `EURUSD`,
+`SPX` and `XAUUSD`, and requires the preflight to fail naming *that*
+instrument. A companion test asserts the fixture instruments are genuinely not
+the last sealed key, so the proof only passes when the gate is per-key.
+Restoring the stale form fails all four parametrizations (the drift is
+reported against `AUDUSD` whatever drifted); making the replay loop reuse one
+contract fails two more.
+
+Nothing else moved: 31 sealed cells, 29 replay cells, XAUUSD M30/H1 still
+`SEALED / REPLAY_INELIGIBLE / REPLAY_SESSION_CONTINUITY_UNVERIFIED`, 87
+production replay cell-years, 2,886 units, and all three canonical locks
+unchanged (`plan_identity 4778230c…df20a88d`, `declared_units_digest
+688bd11b…2e043013`, availability `46fa6ad8…b12d0e09`). Stale "2,946" wording in
+two touched docstrings and one operator comment was corrected; no identity
+logic was changed for prose.

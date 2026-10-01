@@ -35,6 +35,7 @@ from app.historical_evaluation.full_replay import (
     FullReplayPreflight,
     accepted_selections,
     cross_asset_replay_capability,
+    preflight_full_replay,
 )
 from app.historical_evaluation.lower_evidence import (
     FamilySource,
@@ -428,3 +429,120 @@ def test_fx_d1_remains_replayable_under_the_rebaselined_universe(
     )["AUDUSD/D1"][2022]
     assert capability.replay_gaps == 0
     assert capability.candidate_capable
+
+
+# -- each key is judged on its own contract --------------------------------
+
+
+def _one_instrument_drifted(instrument: str):
+    """A universe where exactly one instrument's contract names another hash.
+
+    The point of the fixture: ``instrument`` is deliberately **not** the last
+    sealed key, so a check that reuses a ``contract`` left over from an
+    earlier loop would judge the wrong instrument and pass.
+    """
+    from dataclasses import replace
+
+    from app.historical_evaluation.multimarket import HISTORICAL_UNIVERSE
+
+    drifted = replace(
+        HISTORICAL_UNIVERSE[instrument],
+        historical_dataset_hash="f" * 64,
+    )
+    return {**HISTORICAL_UNIVERSE, instrument: drifted}
+
+
+def test_the_last_sealed_key_is_not_the_drift_fixture_instrument() -> None:
+    """Guards the guard: the fixture only bites if these really differ."""
+    assert CROSS_ASSET_SERIES_KEYS[-1].instrument == "XAUUSD"
+    assert "AUDUSD" != CROSS_ASSET_SERIES_KEYS[-1].instrument
+
+
+@pytest.mark.parametrize("instrument", ["AUDUSD", "EURUSD", "SPX", "XAUUSD"])
+def test_a_single_drifted_contract_hash_is_detected(
+    monkeypatch, tmp_path: Path, instrument: str
+) -> None:
+    """Thirty contracts agreeing must not excuse the thirty-first.
+
+    Fails if the dataset-hash gate reads a ``contract`` bound by another
+    iteration -- that version only ever checks one instrument, so a drift in
+    any other is invisible to it.
+    """
+    import app.historical_evaluation.full_replay as module
+
+    universe = _one_instrument_drifted(instrument)
+    monkeypatch.setattr(
+        module, "historical_contract_for", lambda name: universe[name.strip().upper()]
+    )
+    monkeypatch.setattr(
+        module, "sealed_dataset_identity", lambda root: _sealed_identity_stub()
+    )
+    with pytest.raises(
+        module.FullReplayError, match=f"{instrument} eligibility is bound"
+    ):
+        preflight_full_replay(tmp_path, gap_diagnostics=False)
+
+
+def _sealed_identity_stub():
+    """A dataset identity carrying the real composite hash and series map.
+
+    Fixture-versioned, so it makes no production claim and needs no root --
+    this test is about the contract gate, not about verification.
+    """
+    from app.historical_evaluation.replay import ReplayDatasetIdentity
+
+    return ReplayDatasetIdentity(
+        dataset_version="historical-replay-fixture/contract-binding",
+        composite_hash=SEALED_COMPOSITE_DATASET_HASH,
+        session_policy_version=SESSION_POLICY_VERSION,
+        series_hashes={
+            f"{key.instrument}/{key.timeframe}": "0" * 64
+            for key in CROSS_ASSET_SERIES_KEYS
+        },
+    )
+
+
+def test_a_replay_key_outside_its_own_replay_timeframes_is_rejected(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The replay loop also asks each key's own contract."""
+    import app.historical_evaluation.full_replay as module
+
+    monkeypatch.setattr(
+        module, "sealed_dataset_identity", lambda root: _sealed_identity_stub()
+    )
+    monkeypatch.setattr(
+        module,
+        "CROSS_ASSET_REPLAY_KEYS",
+        (*CROSS_ASSET_REPLAY_KEYS, CrossAssetSeriesKey("XAUUSD", "H1")),
+    )
+    with pytest.raises(module.FullReplayError, match="XAUUSD/H1"):
+        preflight_full_replay(tmp_path, gap_diagnostics=False)
+
+
+def test_the_corrected_gates_still_accept_the_real_universe(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Both loops pass over the genuine registry, and the plan is the 29-cell one."""
+    import app.historical_evaluation.full_replay as module
+
+    monkeypatch.setattr(
+        module, "sealed_dataset_identity", lambda root: _sealed_identity_stub()
+    )
+    plan = preflight_full_replay(tmp_path, gap_diagnostics=False)
+    assert len(CROSS_ASSET_SERIES_KEYS) == 31
+    assert len(CROSS_ASSET_REPLAY_KEYS) == 29
+    assert len(plan.cells()) == 29
+    assert {(key.instrument, key.timeframe) for key in plan.cells()} & set(
+        _DOWNGRADED
+    ) == set()
+    for instrument, timeframe in _DOWNGRADED:
+        assert timeframe in SEALED_CROSS_ASSET_CELLS[instrument]
+        assert (
+            historical_replay_disposition(instrument, timeframe)
+            == REPLAY_SESSION_CONTINUITY_UNVERIFIED
+        )
+    assert len(plan.executions) == 870
+    assert sum(len(v) for v in plan.selections().values()) == 290
+    # 29 cells x 3 years is the production replay cell-year set.
+    assert len(plan.cells()) * len(REPLAY_YEARS) == 87

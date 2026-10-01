@@ -717,7 +717,7 @@ class FullReplayPreflight:
     def declared_units_digest(self) -> str:
         """A digest over the exact declared unit-ID set, canonically ordered.
 
-        Binding the set rather than listing it: 2,946 identities would add
+        Binding the set rather than listing it: 2,886 identities would add
         hundreds of kilobytes to every report, and a digest over the sorted
         set compares just as exactly. A missing, extra or substituted unit
         changes it.
@@ -776,24 +776,36 @@ def preflight_full_replay(
     if set(identity.series_hashes) != expected:
         raise FullReplayError("verified manifest cells are not the sealed subset")
 
+    # Sealed evidence: every one of the 31 cells is judged on its **own**
+    # contract. The dataset-hash binding belongs here, with the other two
+    # sealed-evidence assertions, and is asserted per instrument -- a single
+    # instrument whose contract drifted to another dataset must be caught
+    # even though the other thirty agree.
     for key in CROSS_ASSET_SERIES_KEYS:
-        contract = historical_contract_for(key.instrument)
-        if contract.eligibility is not HistoricalEligibility.ELIGIBLE:
+        sealed = historical_contract_for(key.instrument)
+        if sealed.eligibility is not HistoricalEligibility.ELIGIBLE:
             raise FullReplayError(f"{key.instrument} is not historically eligible")
-        if key.timeframe not in contract.eligible_timeframes:
+        if key.timeframe not in sealed.eligible_timeframes:
             raise FullReplayError(
                 f"{key.instrument}/{key.timeframe} is not sealed evidence"
             )
-    # And the replay universe must be exactly the eligibility registry's
-    # answer -- never an ad-hoc slice taken somewhere in B5.
+        if sealed.historical_dataset_hash != identity.composite_hash:
+            raise FullReplayError(
+                f"{key.instrument} eligibility is bound to a different dataset hash"
+            )
+
+    # Replay eligibility: the declared base universe must be exactly the
+    # eligibility registry's answer -- never an ad-hoc slice taken somewhere
+    # in B5. Each key asks its own contract, for the same reason.
     for key in CROSS_ASSET_REPLAY_KEYS:
+        eligible = historical_contract_for(key.instrument)
+        if key.timeframe not in eligible.replay_timeframes:
+            raise FullReplayError(
+                f"{key.instrument}/{key.timeframe} is not a replay base cell"
+            )
         if historical_replay_disposition(key.instrument, key.timeframe) is not None:
             raise FullReplayError(
                 f"{key.instrument}/{key.timeframe} is sealed but not replay-eligible"
-            )
-        if contract.historical_dataset_hash != identity.composite_hash:
-            raise FullReplayError(
-                f"{key.instrument} eligibility is bound to a different dataset hash"
             )
 
     ordered_years = tuple(sorted(set(years)))
@@ -2168,7 +2180,7 @@ def run_full_replay(
     production-ready. ``crypto_root`` must be the root the preflight
     verified. Both checks happen before the execution loop.
 
-    **Resource safety.** The full production plan is 2,946 units and
+    **Resource safety.** The full production plan is 2,886 units and
     hundreds of millions of Stage-A decisions. Running it unbounded while it
     could not be sealed as a production result would spend hours proving
     nothing, so that combination raises *before* the execution loop. A

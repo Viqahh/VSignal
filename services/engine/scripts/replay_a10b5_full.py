@@ -136,8 +136,8 @@ def _run(args: argparse.Namespace) -> None:
             "this plan cannot be sealed as a production result, so the full "
             f"replay will not start: {list(plan.blockers())}"
         )
-    # A ready plan is 2,946 units and hundreds of millions of Stage-A
-    # decisions. The operator says so explicitly, every time.
+    # A ready plan is thousands of units and hundreds of millions of
+    # Stage-A decisions. The operator says so explicitly, every time.
     if not args.confirm_production_run:
         raise FullReplayError(
             "this plan is production-ready; pass --confirm-production-run to "
