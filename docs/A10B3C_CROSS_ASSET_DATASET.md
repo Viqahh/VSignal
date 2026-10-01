@@ -753,3 +753,115 @@ reconciled against the global eligible count.
 
 A10B5 is `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10 remains
 `ACTIVE / NOT COMPLETE`.
+
+### A10B5 crypto replay seam
+
+`app/historical_evaluation/crypto_replay.py`. Composition only: features,
+strategy, the `AUTO` router and `risk-v0.3` all come from the accepted
+`build_analysis_snapshot_v3`, and outcomes from
+`historical-outcome-policy-v0.2`. No second feature calculator, strategy
+evaluator, router or risk engine exists.
+
+**No Stage-A extraction was needed.** The accepted composition reads
+`reference_quote` in `_resolve_risk` alone — features, strategy selection and
+`AUTO` routing never receive it. One `build_analysis_snapshot_v3` call with
+the next candle's open therefore yields Stage A over the prefix ending at
+`C_k` *and* Stage B from `NEXT_BAR_OPEN`, so the expensive half runs once and
+no A9 redesign was required. `test_crypto_stage_a_ignores_the_reference_quote`
+proves the independence rather than assuming it, and a parity test checks the
+seam field-for-field against a direct accepted call.
+
+**Causality.** Appending future candles cannot change Stage A. Rewriting
+`k+1`'s high, low, close and volume while holding its open changes neither
+Stage A nor the risk geometry; changing its **open** moves the geometry and
+leaves Stage A identical. A missing required `k+1` yields
+`REFERENCE_ENTRY_UNAVAILABLE` with Stage A preserved, no actionable risk and
+no substitution of a later candle. The series' terminal candidate is retained
+under the same rule.
+
+**Reference quote.** Built only in Stage B, only from a sealed candle's real
+open, with source `HISTORICAL_NEXT_BAR_OPEN` and `as_of` that candle's own
+open instant. It is never labelled as a live, current or provider-fetched
+quote, and no provider is involved anywhere in the module.
+
+**Dynamic warm-up.** The history window is the accepted
+`required_closed_history_bars(timeframe)` — **1441** at M1, **289** at M5,
+**140** at M15/M30/H1/H4/D1 — never the cross-asset 60. A genuine absent
+on-grid candle ends the segment: the pre-gap candidate has no reference, the
+history clears *after* that candidate is decided so it is never dropped, and
+the next candidate exists only after a fresh contiguous window, counted as
+`warmup_excluded_gap`. Stage-C evidence truncates at the gap, so an
+unresolved horizon is `INSUFFICIENT_DATA` while a barrier resolved before it
+stays resolved. Nothing is filled, interpolated or bridged.
+
+**NEWS.** One deterministic context, built not fetched:
+`NewsFetchResult(status=UNAVAILABLE, events=(), degradation_reason=
+"HISTORICAL_NEWS_UNSUPPORTED")`. Manual `NEWS` is still a candidate
+opportunity with `analysis_status=UNAVAILABLE`, selected strategy `NEWS`,
+`HISTORICAL_NEWS_UNSUPPORTED`, and no direction, risk or targets — it is
+never a `NO_TRADE`. `AUTO` feeds that context to the **accepted router
+unchanged**, so the accepted degradation applies and the selected family is
+always concrete, with `auto-router-v0.1` recorded as provenance. Zero news
+calls, asserted against the module source.
+
+**Classification** is read from explicit accepted statuses, never inferred
+from nulls: manual `NEWS` → `HISTORICAL_NEWS_UNSUPPORTED` nested under
+analysis-unavailable; Stage-A `NO_TRADE` → `STRATEGY_NO_TRADE`; directional
+with no reference → `REFERENCE_ENTRY_UNAVAILABLE`; risk evaluated and
+non-actionable → `RISK_REJECTED` with the exact `risk_reasons` preserved
+(`STOP_TOO_WIDE` is the one a narrow fixture produces); complete geometry →
+`OUTCOME_ELIGIBLE`.
+
+**Stage C resolves TP1, TP2 and TP3 independently** against the same entry,
+stop and expiry, under the accepted resolver. One observation carries
+`target_policy = risk-v0.3` and exactly those three levels. The candidate
+count increments **once**; three outcomes are never three candidates, and no
+synthetic crypto `PRIMARY` exists.
+
+**Provenance.** A sealed crypto shard binds the accepted crypto v0.1 dataset
+version and verified hash, the authoritative per-series summary (the accepted
+persistence contract publishes no per-series hash, so none is invented), the
+history window size, selection identity, multi-market v0.3, `features-v0.2`,
+`risk-v0.3`, the router version when `AUTO`, `historical-outcome-policy-v0.2`
+and the target policy. No composite cross-asset claim and no filesystem path.
+
+**Execution unit.** `CryptoExecutionUnit(dataset_hash, symbol, timeframe,
+year, selection)` — family-neutral, and deliberately **not** the cross-asset
+`ReplayShard`, whose key asserts the v0.2 composite hash. The selection is
+part of the identity, so two selections over one cell-year never collide in
+storage or resume.
+
+**Target dimensions.** Target populations are now sliced by asset class,
+instrument, timeframe, trading style, requested strategy, selected strategy,
+direction and UTC year, with each subgroup reconciling to **its own** group's
+eligible count for **its own** policy. Groups are observed-only. A consumer
+can read `crypto / BTCUSDT / H1 / SCALPING / AUTO / BUY / TP1` and the same
+population at TP2 and TP3, with cross-asset `PRIMARY` entirely separate — and
+no global TP-vs-SL exists anywhere.
+
+**Universe.** Crypto: 4 symbols x 7 timeframes = **28 cells**, every cell
+taking all 4 styles x 6 requested families = **24 selections** (A8 keeps the
+dimensions independent, so there is deliberately no compatibility matrix) =
+**672 selections**, **2,016 execution units** over 2022–2024. With the
+existing cross-asset 31 / 310 / 930 that is **59 cells, 982
+cell-selection combinations, 2,946 execution units**. `preflight_full_universe`
+verifies both roots with their own accepted verifiers and refuses a full plan
+if either fails; `plan_identity()` is order-independent.
+
+**Tests** — 26 new crypto tests, 96 cross-asset B5, 66 B4, 746 across
+historical-evaluation. Deliberate breakage confirmed all eight of: a fixed
+60-bar window, letting `k+1`'s close reach Stage A, bridging a missing `k+1`,
+treating manual `NEWS` as `NO_TRADE`, dropping the `AUTO` degradation
+provenance, counting TP1/TP2/TP3 as three candidates, colliding two requested
+strategies in the resume identity, and omitting one crypto cell from
+planning.
+
+**Remaining blocker: the production lower-timeframe evidence cursor.** Stage
+C's `lower_series` channel is wired and injectable for both populations and is
+exercised by tests, but the monotonic bounded cursor over a second sealed
+series is deferred to the next slice, so `production_run_ready` is `false` and
+the preflight reports
+`PRODUCTION_LOWER_EVIDENCE_CURSOR_NOT_IMPLEMENTED`.
+
+A10B5 remains `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10
+remains `ACTIVE / NOT COMPLETE`.

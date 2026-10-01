@@ -29,7 +29,7 @@ import json
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -61,6 +61,7 @@ from .aggregation import (
     report_metrics_payload,
     require_reconciled,
     stage_c,
+    target_breakdown_payload,
     target_payload,
 )
 from .cross_asset_dataset import (
@@ -73,7 +74,15 @@ from .cross_asset_dataset import (
     iter_cross_asset_series,
     write_json_atomic,
 )
+from .crypto_replay import (
+    CRYPTO_CELLS,
+    CRYPTO_SELECTIONS,
+    CryptoExecutionUnit,
+    crypto_selections,
+)
+from .dataset import DatasetSeriesKey, DatasetSeriesSummary
 from .domain import (
+    HISTORICAL_DATASET_VERSION,
     HISTORICAL_OUTCOME_POLICY_VERSION,
     EvidenceClass,
 )
@@ -88,6 +97,7 @@ from .observations import (
     read_sealed_shard,
 )
 from .outcomes import OutcomeCandle
+from .persistence import verify_persisted_dataset
 from .replay import (
     ENTRY_POLICY,
     REPLAY_CONTRACT_VERSION,
@@ -122,6 +132,7 @@ __all__ = [
     "selection_root",
     "accepted_selections",
     "preflight_full_replay",
+    "preflight_full_universe",
     "unresolvable_entry_references",
     "observation_shard_directory",
     "observation_identity",
@@ -232,6 +243,12 @@ class FullReplayPreflight:
     executions: tuple[tuple[CrossAssetSeriesKey, ReplaySelection, int], ...]
     years: tuple[int, ...]
     gap_diagnostics: Mapping[str, Mapping[int, int]] = field(default_factory=dict)
+    #: The verified crypto v0.1 identity, when a full-universe plan was
+    #: built. The two populations live in separate physical roots and are
+    #: deliberately not pretended to share one.
+    crypto_dataset_hash: str | None = None
+    crypto_executions: tuple[tuple[DatasetSeriesKey, ReplaySelection, int], ...] = ()
+    crypto_summaries: Mapping[str, DatasetSeriesSummary] = field(default_factory=dict)
 
     def cells(self) -> tuple[CrossAssetSeriesKey, ...]:
         return tuple(dict.fromkeys(key for key, _, _ in self.executions))
@@ -259,21 +276,92 @@ class FullReplayPreflight:
             for cell, values in out.items()
         }
 
+    @property
+    def is_full_universe(self) -> bool:
+        return self.crypto_dataset_hash is not None
+
+    @property
+    def production_run_ready(self) -> bool:
+        """False until the production lower-evidence cursor exists.
+
+        A plan can be complete and still not be runnable: Stage C's
+        finer-timeframe evidence is an accepted part of
+        ``historical-outcome-policy-v0.2`` and the production path does not
+        supply it yet, so a run would systematically under-resolve ambiguity.
+        """
+        return False
+
+    def blockers(self) -> tuple[str, ...]:
+        out: list[str] = ["PRODUCTION_LOWER_EVIDENCE_CURSOR_NOT_IMPLEMENTED"]
+        if not self.is_full_universe:
+            out.append("CRYPTO_DATASET_NOT_VERIFIED")
+        return tuple(out)
+
     def summary(self) -> dict[str, object]:
-        per_cell = self.selections()
+        cross_selections = sum(len(values) for values in self.selections().values())
+        crypto_cells = len({key for key, _, _ in self.crypto_executions})
+        crypto_selections_total = crypto_cells * len(CRYPTO_SELECTIONS)
         return {
             "dataset_version": self.identity.dataset_version,
             "composite_hash": self.identity.composite_hash,
             "session_policy_version": self.identity.session_policy_version,
+            "crypto_dataset_version": (
+                None if self.crypto_dataset_hash is None else HISTORICAL_DATASET_VERSION
+            ),
+            "crypto_dataset_hash": self.crypto_dataset_hash,
             "cross_asset_cells": len(self.cells()),
+            "crypto_cells": crypto_cells,
+            "total_cells": len(self.cells()) + crypto_cells,
+            "cross_asset_selections": cross_selections,
+            "crypto_selections": crypto_selections_total,
+            "total_selections": cross_selections + crypto_selections_total,
+            "cross_asset_units": len(self.executions),
+            "crypto_units": len(self.crypto_executions),
+            "total_units": len(self.executions) + len(self.crypto_executions),
             "years": list(self.years),
-            "selection_fan_out": sum(len(values) for values in per_cell.values()),
-            "execution_units": len(self.executions),
             "cells_with_recorded_gaps": len(self.gap_diagnostics),
             "recorded_gap_candidates": sum(
                 sum(years.values()) for years in self.gap_diagnostics.values()
             ),
+            "crypto_recorded_segments": sum(
+                summary.segment_count for summary in self.crypto_summaries.values()
+            ),
+            "crypto_candles": sum(
+                summary.candle_count for summary in self.crypto_summaries.values()
+            ),
+            "production_run_ready": self.production_run_ready,
+            "blockers": list(self.blockers()),
         }
+
+    def plan_identity(self) -> str:
+        """A canonical digest of the declared plan, order-independent.
+
+        Enumerating the sources in a different sequence must give the same
+        plan, so the units are sorted by their canonical ids rather than
+        left in discovery order.
+        """
+        return _sha256_json(
+            {
+                "years": list(self.years),
+                "composite_hash": self.identity.composite_hash,
+                "crypto_dataset_hash": self.crypto_dataset_hash,
+                "cross_asset_units": sorted(
+                    f"{key.instrument}/{key.timeframe}/{year}"
+                    f"#{selection_namespace(selection)}"
+                    for key, selection, year in self.executions
+                ),
+                "crypto_units": sorted(
+                    CryptoExecutionUnit(
+                        dataset_hash=self.crypto_dataset_hash or "",
+                        symbol=key.symbol,
+                        timeframe=key.timeframe,
+                        year=year,
+                        selection=selection,
+                    ).canonical_id()
+                    for key, selection, year in self.crypto_executions
+                ),
+            }
+        )
 
 
 def preflight_full_replay(
@@ -343,6 +431,55 @@ def preflight_full_replay(
             if gap_diagnostics
             else {}
         ),
+    )
+
+
+def preflight_full_universe(
+    cross_asset_root: Path,
+    crypto_root: Path,
+    *,
+    years: Sequence[int] = REPLAY_YEARS,
+    gap_diagnostics: bool = True,
+) -> FullReplayPreflight:
+    """Verify **both** accepted roots, then build the full-universe plan.
+
+    The two populations live in separate physical roots and are verified by
+    their own accepted verifiers -- the composite manifest for cross-assets,
+    ``verify_persisted_dataset`` for crypto. A hash that does not match the
+    accepted evidence is an error, never a flag to carry on with, and a full
+    plan is impossible if either side fails. Provider-free.
+    """
+    plan = preflight_full_replay(
+        cross_asset_root, years=years, gap_diagnostics=gap_diagnostics
+    )
+    manifest = verify_persisted_dataset(crypto_root)
+    if manifest.dataset_hash != ACCEPTED_CRYPTO_DATASET_HASH:
+        raise FullReplayError(
+            "the supplied crypto root does not verify to the accepted "
+            "historical-dataset-v0.1 hash"
+        )
+    summaries = {
+        f"{summary.symbol}/{summary.timeframe}": summary
+        for summary in manifest.series_summaries
+    }
+    expected = {f"{key.symbol}/{key.timeframe}" for key in CRYPTO_CELLS}
+    if set(summaries) != expected:
+        raise FullReplayError(
+            "the verified crypto manifest does not cover the accepted 28 cells"
+        )
+    # Deterministic order: family, symbol, timeframe, style, requested
+    # strategy, year. CRYPTO_CELLS and CRYPTO_SELECTIONS are already sorted.
+    crypto_executions = tuple(
+        (key, selection, year)
+        for key in CRYPTO_CELLS
+        for selection in crypto_selections(key)
+        for year in plan.years
+    )
+    return replace(
+        plan,
+        crypto_dataset_hash=manifest.dataset_hash,
+        crypto_executions=crypto_executions,
+        crypto_summaries=summaries,
     )
 
 
@@ -1212,6 +1349,7 @@ def _report_core(
             sorted(total.eligible_by_policy.items())
         ),
         "targets": target_payload(total),
+        "target_breakdowns": target_breakdown_payload(total),
         "breakdowns": breakdown_payload(total),
         "reconciliation": {
             "equations": dict(sorted(reconciliation.items())),

@@ -20,13 +20,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.historical_evaluation.cross_asset_dataset import (  # noqa: E402
     iter_cross_asset_series,
 )
-from app.historical_evaluation.dataset import (  # noqa: E402
-    DATASET_SYMBOLS,
-    DATASET_TIMEFRAMES,
+from app.historical_evaluation.crypto_replay import (  # noqa: E402
+    CRYPTO_SELECTIONS,
 )
 from app.historical_evaluation.full_replay import (  # noqa: E402
     FullReplayError,
     preflight_full_replay,
+    preflight_full_universe,
     run_full_replay,
     verify_full_replay_report,
 )
@@ -40,8 +40,6 @@ from app.historical_evaluation.persistence import (  # noqa: E402
     verify_persisted_dataset,
 )
 from app.historical_evaluation.replay import ReplaySelection, ReplayShard  # noqa: E402
-from app.multi_strategy.domain import StrategyFamily  # noqa: E402
-from app.trading_modes.domain import TradingStyle  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -58,60 +56,61 @@ def _print(label: str, value: object) -> None:
     print(f"{label}={value}", flush=True)
 
 
-def _preflight(root: Path, *, crypto_root: Path | None = None) -> None:
-    """Deterministic, sanitized preflight. Identities, counts, hashes only."""
-    plan = preflight_full_replay(root)
+def _preflight(root: Path, *, crypto_root: Path) -> None:
+    """Deterministic, sanitized preflight over BOTH accepted roots.
+
+    Identities, counts and hashes only -- never a price, a decision or a
+    path that could enter canonical identity.
+    """
+    plan = preflight_full_universe(root, crypto_root)
     print("A10B5 PREFLIGHT", flush=True)
     for label, value in sorted(plan.summary().items()):
         _print(label, value)
+    _print("plan_identity", plan.plan_identity())
 
-    # Accepted crypto v0.1 is part of the accepted universe. B5 has no
-    # accepted replay seam for it yet, so the preflight verifies the dataset
-    # and says so explicitly rather than quietly reporting a cross-asset-only
-    # run as the full universe.
-    _print("crypto_cells_accepted", len(DATASET_SYMBOLS) * len(DATASET_TIMEFRAMES))
-    _print(
-        "crypto_selections_accepted",
-        len(list(TradingStyle)) * len(list(StrategyFamily)),
-    )
-    # Verify the supplied root with the accepted verifier, never by
-    # comparing a constant: a mismatch is an error, not a flag to carry on.
-    if crypto_root is None:
-        raise FullReplayError(
-            "the accepted universe includes crypto v0.1; supply --crypto-root"
-        )
-    manifest = verify_persisted_dataset(crypto_root)
-    _print("crypto_dataset_hash", manifest.dataset_hash)
-    if manifest.dataset_hash != ACCEPTED_CRYPTO_DATASET_HASH:
-        raise FullReplayError(
-            "the supplied crypto root does not verify to the accepted v0.1 hash"
-        )
-    _print("crypto_dataset_verified", True)
-    _print("crypto_replay_seam", "NOT_IMPLEMENTED")
-    _print("blocker", "CRYPTO_REPLAY_SEAM_NOT_IMPLEMENTED")
-    _print("blocker", "PRODUCTION_LOWER_TIMEFRAME_EVIDENCE_NOT_WIRED")
-
-    # Which base families can be given genuine finer-timeframe evidence from
-    # sealed data alone, and which structurally cannot.
+    # Which base families can be offered genuine finer-timeframe evidence
+    # from sealed data alone, once the production cursor exists.
     for key in plan.cells():
-        finer = [
+        available = [
             candidate
             for candidate in LOWER_TIMEFRAME_PREFERENCE[key.timeframe]
             if (key.instrument, candidate)
             in {(item.instrument, item.timeframe) for item in plan.cells()}
         ]
-        if finer:
-            _print(f"lower_evidence_sealed[{key.instrument}/{key.timeframe}]", ",".join(finer))
+        if available:
+            _print(
+                f"lower_evidence_sealed[{key.instrument}/{key.timeframe}]",
+                ",".join(available),
+            )
+    for symbol in sorted({key.symbol for key, _, _ in plan.crypto_executions}):
+        _print(f"lower_evidence_sealed[{symbol}]", "M1,M5,M15,M30,H1,H4")
 
     for cell, years in sorted(plan.gap_diagnostics.items()):
         _print(f"recorded_gaps[{cell}]", dict(sorted(years.items())))
 
-    # Projected Stage-A work: every execution unit streams its cell once.
-    projected = 0
+    # Projected Stage-A work: each execution unit streams its cell once.
+    # Cheap -- bar counts only, no analysis.
+    cross_bars = {}
     for key in plan.cells():
-        observed = sum(1 for _ in iter_cross_asset_series(root, key))
-        projected += observed * len(plan.selections()[f"{key.instrument}/{key.timeframe}"])
-    _print("projected_stage_a_decisions", projected)
+        cross_bars[key] = sum(1 for _ in iter_cross_asset_series(root, key))
+    cross_projected = sum(
+        cross_bars[key]
+        * len(plan.selections()[f"{key.instrument}/{key.timeframe}"])
+        for key in plan.cells()
+    )
+    crypto_projected = sum(
+        summary.candle_count * len(CRYPTO_SELECTIONS)
+        for summary in plan.crypto_summaries.values()
+    )
+    _print("projected_stage_a_cross_asset", cross_projected)
+    _print("projected_stage_a_crypto", crypto_projected)
+    _print("projected_stage_a_total", cross_projected + crypto_projected)
+    # One observation per candidate; candidates are slots minus warm-up, and
+    # warm-up is per cell-selection, so this is an upper bound.
+    _print("projected_observation_rows_upper_bound", cross_projected + crypto_projected)
+    _print("projected_output_bytes", "UNKNOWN")
+    for blocker in plan.blockers():
+        _print("blocker", blocker)
 
 
 def _run(args: argparse.Namespace) -> None:
@@ -188,9 +187,12 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command == "preflight":
+            if not args.crypto_root:
+                raise FullReplayError(
+                    "the accepted universe includes crypto v0.1; supply --crypto-root"
+                )
             _preflight(
-                resolve_root(args.root),
-                crypto_root=resolve_root(args.crypto_root) if args.crypto_root else None,
+                resolve_root(args.root), crypto_root=resolve_root(args.crypto_root)
             )
         elif args.command == "verify":
             core = verify_full_replay_report(

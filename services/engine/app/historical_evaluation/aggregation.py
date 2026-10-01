@@ -62,6 +62,7 @@ __all__ = [
     "CRYPTO_TARGET_POLICY",
     "MULTI_MARKET_EVALUATION_VERSION",
     "OPPORTUNITY_IDENTITY_VERSION",
+    "TARGET_BREAKDOWN_DIMENSIONS",
     "TARGET_FIELDS",
     "TARGET_LEVELS_BY_POLICY",
     "breakdown_payload",
@@ -78,6 +79,7 @@ __all__ = [
     "require_reconciled",
     "stage_c",
     "target_key",
+    "target_breakdown_payload",
     "target_metrics_for",
     "target_payload",
 ]
@@ -174,9 +176,10 @@ Counts = dict[str, int]
 SLOT_FIELDS: tuple[str, ...] = (
     "total_evaluation_slots",
     "warmup_excluded",
-    # A10B4's rolling window holds the last N *observed* bars and is never
-    # reset by an absence, so no opportunity is excluded for a gap-related
-    # warm-up reason. Reported as the frozen equation's own term.
+    # A genuine expected gap ends the contiguous segment and the history
+    # re-warms, so this is a real count: every opportunity whose window
+    # would have spanned the gap lands here. A session closure is not a gap
+    # and never breaks the segment.
     "warmup_excluded_gap",
     "total_candidate_opportunities",
 )
@@ -228,6 +231,21 @@ BREAKDOWN_DIMENSIONS: tuple[str, ...] = (
     "requested_strategy",
     "selected_strategy",
     "target_policy",
+    "year",
+)
+
+#: The dimensions a *target* population may be sliced by. Direction is
+#: included because an eligible observation is always directional, so it
+#: partitions the target tier cleanly; the pre-opportunity dimensions are
+#: not, because a target only exists for an eligible candidate.
+TARGET_BREAKDOWN_DIMENSIONS: tuple[str, ...] = (
+    "asset_class",
+    "instrument",
+    "timeframe",
+    "trading_style",
+    "requested_strategy",
+    "selected_strategy",
+    "direction",
     "year",
 )
 
@@ -584,6 +602,16 @@ class ShardAggregate:
     #: ``policy -> outcome_eligible``. Each target population reconciles to
     #: *its own* policy's eligible count, never to the global one.
     eligible_by_policy: Counts = field(default_factory=dict)
+    #: ``dimension -> group -> "policy/level" -> target counters``. The same
+    #: target tier, sliced by the accepted report dimensions, so a consumer
+    #: can read "crypto / BTCUSDT / H1 / SWING / AUTO / BUY / TP1" without
+    #: the candidate count being duplicated anywhere.
+    target_breakdowns: dict[str, dict[str, dict[str, Counts]]] = field(
+        default_factory=dict
+    )
+    #: ``dimension -> group -> policy -> outcome_eligible``, which is what
+    #: each target subgroup reconciles against.
+    eligible_breakdowns: dict[str, dict[str, Counts]] = field(default_factory=dict)
 
     def add(self, observation: Observation) -> None:
         self.totals["total_candidate_opportunities"] += 1
@@ -597,14 +625,26 @@ class ShardAggregate:
                 _bump(self._group(dimension, observation.group(dimension)), observation)
         if observation.outcome_eligible:
             policy = observation.target_policy
-            self.eligible_by_policy[policy] = (
-                self.eligible_by_policy.get(policy, 0) + 1
-            )
+            self.eligible_by_policy[policy] = self.eligible_by_policy.get(policy, 0) + 1
             for level, state in observation.target_states.items():
                 counters = self.targets.setdefault(
                     target_key(policy, level), new_counts(TARGET_FIELDS)
                 )
                 counters[_TARGET_STATE_FIELD[state]] += 1
+            for dimension in TARGET_BREAKDOWN_DIMENSIONS:
+                group = observation.group(dimension)
+                eligible = self.eligible_breakdowns.setdefault(
+                    dimension, {}
+                ).setdefault(group, {})
+                eligible[policy] = eligible.get(policy, 0) + 1
+                slice_ = self.target_breakdowns.setdefault(dimension, {}).setdefault(
+                    group, {}
+                )
+                for level, state in observation.target_states.items():
+                    counters = slice_.setdefault(
+                        target_key(policy, level), new_counts(TARGET_FIELDS)
+                    )
+                    counters[_TARGET_STATE_FIELD[state]] += 1
 
     def _group(self, dimension: str, name: str) -> Counts:
         return self.breakdowns.setdefault(dimension, {}).setdefault(name, new_counts())
@@ -623,13 +663,47 @@ class ShardAggregate:
             self.eligible_by_policy[policy] = (
                 self.eligible_by_policy.get(policy, 0) + value
             )
+        for dimension, groups in other.target_breakdowns.items():
+            for group, slice_ in groups.items():
+                mine = self.target_breakdowns.setdefault(dimension, {}).setdefault(
+                    group, {}
+                )
+                for name, counts in slice_.items():
+                    add_counts(
+                        mine.setdefault(name, new_counts(TARGET_FIELDS)), counts
+                    )
+        for dimension, groups in other.eligible_breakdowns.items():
+            for group, policies in groups.items():
+                mine_eligible = self.eligible_breakdowns.setdefault(
+                    dimension, {}
+                ).setdefault(group, {})
+                for policy, value in policies.items():
+                    mine_eligible[policy] = mine_eligible.get(policy, 0) + value
 
     def payload(self) -> dict[str, object]:
         return {
             "slots": dict(self.slots),
             "totals": dict(self.totals),
-            "targets": {name: dict(counts) for name, counts in sorted(self.targets.items())},
+            "targets": {
+                name: dict(counts) for name, counts in sorted(self.targets.items())
+            },
             "eligible_by_policy": dict(sorted(self.eligible_by_policy.items())),
+            "target_breakdowns": {
+                dimension: {
+                    group: {
+                        name: dict(counts) for name, counts in sorted(slice_.items())
+                    }
+                    for group, slice_ in sorted(groups.items())
+                }
+                for dimension, groups in sorted(self.target_breakdowns.items())
+            },
+            "eligible_breakdowns": {
+                dimension: {
+                    group: dict(sorted(policies.items()))
+                    for group, policies in sorted(groups.items())
+                }
+                for dimension, groups in sorted(self.eligible_breakdowns.items())
+            },
             "breakdowns": {
                 dimension: {
                     name: dict(counts) for name, counts in sorted(groups.items())
@@ -645,6 +719,8 @@ class ShardAggregate:
             "totals",
             "targets",
             "eligible_by_policy",
+            "target_breakdowns",
+            "eligible_breakdowns",
             "breakdowns",
         }:
             raise AggregationError("aggregate payload field set does not match")
@@ -672,8 +748,13 @@ class ShardAggregate:
                 for name, counts in sorted(raw_targets.items())
             },
             eligible_by_policy={
-                str(policy): int(value) for policy, value in sorted(raw_eligible.items())
+                str(policy): int(value)
+                for policy, value in sorted(raw_eligible.items())
             },
+            target_breakdowns=_target_breakdowns_from(payload["target_breakdowns"]),
+            eligible_breakdowns=_eligible_breakdowns_from(
+                payload["eligible_breakdowns"]
+            ),
         )
 
 
@@ -771,6 +852,37 @@ def report_metrics_payload(counts: Counts) -> dict[str, object]:
     return {name: rate.payload() for name, rate in sorted(metrics_for(counts).items())}
 
 
+def target_breakdown_payload(
+    aggregate: ShardAggregate,
+) -> dict[str, dict[str, dict[str, object]]]:
+    """Observed target subgroups only -- no empty Cartesian product."""
+    return {
+        dimension: {
+            group: {
+                name: {
+                    "target_policy": name.split("/", 1)[0],
+                    "target_level": name.split("/", 1)[1],
+                    "counts": dict(counts),
+                    "metrics": {
+                        metric: rate.payload()
+                        for metric, rate in sorted(
+                            target_metrics_for(counts).items()
+                        )
+                    },
+                    "outcome_eligible": aggregate.eligible_breakdowns.get(
+                        dimension, {}
+                    )
+                    .get(group, {})
+                    .get(name.split("/", 1)[0], 0),
+                }
+                for name, counts in sorted(slice_.items())
+            }
+            for group, slice_ in sorted(groups.items())
+        }
+        for dimension, groups in sorted(aggregate.target_breakdowns.items())
+    }
+
+
 def target_payload(aggregate: ShardAggregate) -> dict[str, object]:
     """Every observed target population, with its own counts and rates."""
     return {
@@ -818,6 +930,39 @@ def _decision_equations(counts: Counts) -> dict[str, bool]:
         "news_subset": counts["historical_news_unsupported"]
         <= counts["analysis_unavailable"],
     }
+
+
+def _target_breakdowns_from(payload: object) -> dict[str, dict[str, dict[str, Counts]]]:
+    if not isinstance(payload, Mapping):
+        raise AggregationError("target breakdown payload is malformed")
+    out: dict[str, dict[str, dict[str, Counts]]] = {}
+    for dimension, groups in payload.items():
+        if not isinstance(groups, Mapping):
+            raise AggregationError("target breakdown payload is malformed")
+        out[str(dimension)] = {}
+        for group, slice_ in groups.items():
+            if not isinstance(slice_, Mapping):
+                raise AggregationError("target breakdown payload is malformed")
+            out[str(dimension)][str(group)] = {
+                str(name): counts_from_payload(TARGET_FIELDS, counts)
+                for name, counts in sorted(slice_.items())
+            }
+    return out
+
+
+def _eligible_breakdowns_from(payload: object) -> dict[str, dict[str, Counts]]:
+    if not isinstance(payload, Mapping):
+        raise AggregationError("eligible breakdown payload is malformed")
+    out: dict[str, dict[str, Counts]] = {}
+    for dimension, groups in payload.items():
+        if not isinstance(groups, Mapping):
+            raise AggregationError("eligible breakdown payload is malformed")
+        out[str(dimension)] = {
+            str(group): {str(policy): int(value) for policy, value in sorted(policies.items())}
+            for group, policies in sorted(groups.items())
+            if isinstance(policies, Mapping)
+        }
+    return out
 
 
 def reconcile(aggregate: ShardAggregate) -> dict[str, bool]:
@@ -876,6 +1021,28 @@ def reconcile(aggregate: ShardAggregate) -> dict[str, bool]:
             results[f"target[{target_key(policy, level)}].population"] = (
                 sum(counts[name] for name in TARGET_FIELDS) == eligible
             )
+
+    # Every target subgroup reconciles to the matching eligible target
+    # population -- its own group's count for its own policy, never the
+    # global candidate count.
+    for dimension, groups in aggregate.target_breakdowns.items():
+        for group, slice_ in groups.items():
+            eligible_here = aggregate.eligible_breakdowns.get(dimension, {}).get(
+                group, {}
+            )
+            for name, counts in slice_.items():
+                policy = name.split("/", 1)[0]
+                results[f"{dimension}[{group}].target[{name}]"] = (
+                    sum(counts[field] for field in TARGET_FIELDS)
+                    == eligible_here.get(policy, 0)
+                )
+        summed: Counts = {}
+        for groups_eligible in aggregate.eligible_breakdowns.get(dimension, {}).values():
+            for policy, value in groups_eligible.items():
+                summed[policy] = summed.get(policy, 0) + value
+        results[f"{dimension}.eligible_sums_to_policy"] = (
+            summed == {k: v for k, v in aggregate.eligible_by_policy.items() if v}
+        )
     return results
 
 
