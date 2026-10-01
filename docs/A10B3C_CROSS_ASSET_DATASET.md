@@ -172,10 +172,13 @@ win rate, expectancy, Sharpe, PnL or any performance aggregate is computed,
 and none exists.** A10B5 has not started.
 
 **Public seam** — `app.historical_evaluation.replay`:
-`replay_year_shard(root, key, *, identity, year)`, the Stage A/B pair
-`stage_a(key, window, decision_at)` / `stage_b(key, decision, reference_open)`,
-and the identity constructors `sealed_dataset_identity(root)` /
-`fixture_dataset_identity(label)`.
+`replay_year_shard(root, key, *, identity, selection, year, checkpoint_root=None)`,
+the streaming `iter_shard_decisions(...)`, the Stage A/B pair
+`stage_a(key, selection, window, decision_at)` /
+`stage_b(key, decision, reference_open)`, the identity constructors
+`sealed_dataset_identity(root)` / `fixture_dataset_identity(label)`,
+`ReplaySelection` / `default_selection(key)`, and the resume probe
+`completed_shard_digest(checkpoint_root, shard)`.
 `REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.1"`.
 
 **Stage A / Stage B causal split.** Risk levels derive from an entry price,
@@ -209,22 +212,45 @@ copies, memory independent of series length.
 identical features to the full prefix (the deepest lookback is `ma50`), and
 a spy test asserts every Stage-A call receives exactly 60 observations.
 
-**Sealed dataset identity** — `ReplayDatasetIdentity` binds dataset version,
-composite hash, series hash and session-policy version.
-`sealed_dataset_identity` verifies the existing v0.2 composite manifest and
-binds its hash; the production version is reachable only with a real 64-hex
-hash, and anything else must declare itself a
-`historical-replay-fixture/...`. Arbitrary COMPLETE fixture bytes cannot be
-labelled `historical-dataset-v0.2`.
+**Unforgeable sealed identity** — a 64-hex string is not evidence, so a
+production `ReplayDatasetIdentity` is constructible *only* by
+`sealed_dataset_identity`, which verifies the existing composite manifest
+for one specific root and carries that manifest's per-series hashes.
+`replay_year_shard` then checks the series it actually read against the
+recorded entry, so an identity verified against dataset A fails closed
+against dataset B, and a cell absent from the manifest is refused. Anything
+non-production must declare itself a `historical-replay-fixture/...` and
+cannot borrow sealed origin.
 
-**Shard / checkpoint identity** — the frozen design:
+**Bound selection** — the Stage-A selection is explicit, not a hidden
+timeframe→style freeze. `ReplaySelection` is validated through the accepted
+`validate_compatibility` and bound into the content identity, so two shards
+with the same key but different styles or requested strategies have
+different digests. `default_selection(key)` is a convenience whose result is
+recorded like any other. Per-decision AUTO resolution is in each decision
+and so in the streamed decisions hash.
+
+**Shard / checkpoint identity** — the frozen key stays
 `(composite_hash, instrument, timeframe, UTC calendar year)`.
-`content_identity()` additionally binds the analysis, feature, risk,
-replay-contract, entry-policy, session-policy and dataset-component versions,
-plus the decision range and count; `checkpoint_digest()` is its sha256. A
-completed shard is resume-verifiable — rerunning reproduces the digest and
-result hash exactly — and a different year, dataset or byte yields a
-different identity. No database, no production-sized shard generation.
+`content_identity()` binds the dataset version, composite hash, series hash,
+selection, and the analysis, feature, risk, replay-contract, entry-policy,
+session-policy and dataset-component versions, plus the decision range,
+count and a running `decisions_hash`; `checkpoint_digest()` is its sha256.
+
+**Bounded end to end** — decisions are streamed and folded into that running
+digest, so **`ReplayShardResult` holds no decisions** and a production year
+is never materialized. A completed shard is sealed atomically through the
+dataset module's own `write_json_atomic`, after the stream completes:
+an interrupted or failed shard leaves no checkpoint at all. `resume` reuses
+a shard only on an exact match — absent, non-`COMPLETE`, wrong shard id, or
+a content identity disagreeing with its recorded digest all read as absent
+and the shard is replayed. No database.
+
+**Immutable Stage-A state** — `frozen=True` protects the attribute, not the
+mapping behind it, so `CrossAssetSignalDecision.features` is a
+`mappingproxy`. Stage B reads those features to build geometry, so a caller
+mutating the dict after the fact would silently change the geometry
+attributed to a past decision.
 
 **No new live contract** — the `EvidenceScope.SEALED_HISTORICAL_DATASET`
 member added in the first B4 pass was **reverted**. `CrossAssetSignalDecision`
@@ -246,9 +272,12 @@ imports no adapter, HTTP client or LLM client, asserted against its source.
 Zero live requests.
 
 **Tiny fixture proof** — `tests/historical_evaluation/test_replay_core.py`,
-29 tests on tmp-path fixtures. Efficacy confirmed by deliberate breakage:
-entering at `C_k.close`, unbounding the window, letting a fixture claim
-v0.2, and dropping the year from the shard id each fail these tests.
+38 tests on tmp-path fixtures. Efficacy confirmed by deliberate breakage:
+trusting a caller-supplied production identity, dropping the series-hash
+binding, sealing a checkpoint before the stream completes, dropping
+selection from the content identity, accepting a tampered checkpoint,
+entering at `C_k.close`, unbounding the window and dropping the year from
+the shard id each fail these tests.
 
 Sealed dataset bytes, manifests, hashes and replay eligibility are
 unchanged. A10 remains `ACTIVE / NOT COMPLETE`.

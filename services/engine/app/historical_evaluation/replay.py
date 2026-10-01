@@ -31,11 +31,12 @@ import hashlib
 import json
 import re
 from collections import deque
-from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import MappingProxyType
 
 from app.backtest.canonical import canonical_decimal
 from app.cross_asset.capability import CapabilityEvidence, DataKind
@@ -52,6 +53,7 @@ from app.cross_asset.runtime import (
     RuntimeCapability,
     cross_asset_risk_levels,
     cross_asset_signal_decision,
+    validate_compatibility,
 )
 from app.multi_strategy.domain import StrategyFamily
 from app.signals.models import Direction
@@ -66,6 +68,7 @@ from .cross_asset_dataset import (
     iter_cross_asset_series,
     verify_composite_manifest,
     verify_cross_asset_series,
+    write_json_atomic,
 )
 from .errors import HistoricalEvaluationError
 from .multimarket import (
@@ -79,11 +82,16 @@ __all__ = [
     "ReplayDatasetIdentity",
     "ReplayDecision",
     "ReplayError",
+    "ReplaySelection",
     "ReplayShard",
     "ReplayShardResult",
+    "completed_shard_digest",
+    "default_selection",
     "fixture_dataset_identity",
+    "iter_shard_decisions",
     "replay_year_shard",
     "sealed_dataset_identity",
+    "shard_checkpoint_path",
     "stage_a",
     "stage_b",
 ]
@@ -104,7 +112,7 @@ ENTRY_POLICY = "NEXT_BAR_OPEN"
 #: that equality rather than assuming it.
 _ROLLING_HISTORY = MINIMUM_OBSERVATIONS
 
-_STYLE_BY_TIMEFRAME = {
+_DEFAULT_STYLE_BY_TIMEFRAME = {
     "M1": TradingStyle.SCALPING,
     "M5": TradingStyle.SCALPING,
     "M15": TradingStyle.DAY_TRADE,
@@ -123,48 +131,91 @@ class ReplayError(HistoricalEvaluationError):
     code = "HISTORICAL_REPLAY_ERROR"
 
 
+#: Only ``sealed_dataset_identity`` holds this, so a production identity
+#: cannot be built from caller-supplied strings.
+_SEALED_ORIGIN = object()
+
+
 @dataclass(frozen=True)
 class ReplayDatasetIdentity:
     """Which sealed bytes a replay is entitled to claim.
 
-    The production version is reachable only with a real 64-hex composite
-    hash, which only manifest verification produces. Anything else must
-    declare itself a fixture, so arbitrary COMPLETE bytes cannot be
-    labelled ``historical-dataset-v0.2``.
+    A 64-hex string is not evidence -- anyone can type one. A production
+    identity is therefore constructible only by ``sealed_dataset_identity``,
+    which verifies the composite manifest for a specific root, and it
+    carries that manifest's per-series hashes. ``replay_year_shard`` then
+    checks the series it actually read against the recorded entry, so an
+    identity verified against one root cannot be reused against another.
     """
 
     dataset_version: str
     composite_hash: str
     session_policy_version: str
+    #: ``"INSTRUMENT/TIMEFRAME" -> series_hash`` from the verified manifest.
+    #: Empty for a fixture, which makes no production claim.
+    series_hashes: Mapping[str, str] = field(default_factory=dict)
+    origin: object = None
 
     def __post_init__(self) -> None:
         production = self.dataset_version == PROPOSED_MULTI_MARKET_DATASET_VERSION
+        if production and self.origin is not _SEALED_ORIGIN:
+            raise ReplayError(
+                "a production replay identity can only come from "
+                "sealed_dataset_identity(); a composite hash is not evidence "
+                "on its own"
+            )
         if production and not _SHA256.match(self.composite_hash):
             raise ReplayError(
                 "the production dataset version requires a verified composite hash"
             )
-        if not production and not self.dataset_version.startswith(
-            _FIXTURE_VERSION_PREFIX
-        ):
-            raise ReplayError(
-                "a non-production replay identity must declare itself a fixture"
-            )
+        if not production:
+            if self.origin is _SEALED_ORIGIN:
+                raise ReplayError("a fixture identity cannot claim sealed origin")
+            if not self.dataset_version.startswith(_FIXTURE_VERSION_PREFIX):
+                raise ReplayError(
+                    "a non-production replay identity must declare itself a fixture"
+                )
         if self.session_policy_version != SESSION_POLICY_VERSION:
             raise ReplayError("session policy version does not match the dataset")
+        object.__setattr__(
+            self, "series_hashes", MappingProxyType(dict(self.series_hashes))
+        )
+
+    @property
+    def is_production(self) -> bool:
+        return self.dataset_version == PROPOSED_MULTI_MARKET_DATASET_VERSION
+
+    def series_hash_for(self, key: CrossAssetSeriesKey) -> str | None:
+        return self.series_hashes.get(f"{key.instrument}/{key.timeframe}")
 
 
 def sealed_dataset_identity(root: Path) -> ReplayDatasetIdentity:
-    """Verify the v0.2 composite manifest and bind its hash. Provider-free."""
+    """Verify the v0.2 composite manifest for ``root`` and bind it.
+
+    Provider-free, and the only route to a production identity. The
+    manifest's own per-series hashes are carried so a later replay can
+    prove it read the same bytes this verification covered.
+    """
     manifest = verify_composite_manifest(
         root, crypto_dataset_hash=ACCEPTED_CRYPTO_DATASET_HASH
     )
     composite_hash = manifest.get("composite_hash")
     if not isinstance(composite_hash, str):
         raise ReplayError("verified manifest carries no composite hash")
+    series = manifest.get("series")
+    if not isinstance(series, list):
+        raise ReplayError("verified manifest carries no series list")
+    hashes = {
+        f"{entry['instrument']}/{entry['timeframe']}": entry["series_hash"]
+        for entry in series
+        if isinstance(entry, dict)
+    }
     return ReplayDatasetIdentity(
         dataset_version=PROPOSED_MULTI_MARKET_DATASET_VERSION,
         composite_hash=composite_hash,
         session_policy_version=SESSION_POLICY_VERSION,
+        series_hashes=hashes,
+        origin=_SEALED_ORIGIN,
     )
 
 
@@ -177,6 +228,48 @@ def fixture_dataset_identity(label: str) -> ReplayDatasetIdentity:
         composite_hash=f"fixture:{label.strip()}",
         session_policy_version=SESSION_POLICY_VERSION,
     )
+
+
+@dataclass(frozen=True)
+class ReplaySelection:
+    """The Stage-A selection inputs, recorded rather than assumed.
+
+    Freezing a timeframe-to-style mapping inside the replay core would
+    make results irreproducible from their own identity: two shards with
+    the same key could have been produced under different styles. The
+    selection is therefore explicit, validated through the accepted
+    cross-asset compatibility rules, and bound into the content identity.
+    """
+
+    style: TradingStyle
+    requested_strategy: StrategyFamily
+
+    def validate_for(self, key: CrossAssetSeriesKey) -> None:
+        validate_compatibility(
+            capability=_capability(key),
+            style=self.style,
+            strategy=self.requested_strategy,
+        )
+
+    def identity(self) -> dict[str, str]:
+        return {
+            "style": self.style.value,
+            "requested_strategy": self.requested_strategy.value,
+        }
+
+
+def default_selection(key: CrossAssetSeriesKey) -> ReplaySelection:
+    """A compatible default for ``key``, chosen by the accepted rules.
+
+    A convenience, not a hidden policy: whatever it returns is recorded in
+    the shard identity like any other selection.
+    """
+    selection = ReplaySelection(
+        style=_DEFAULT_STYLE_BY_TIMEFRAME[key.timeframe],
+        requested_strategy=StrategyFamily.AUTO,
+    )
+    selection.validate_for(key)
+    return selection
 
 
 @dataclass(frozen=True)
@@ -220,10 +313,23 @@ class ReplayDecision:
 
 @dataclass(frozen=True)
 class ReplayShardResult:
+    """A sealed shard's identity and digests. **Holds no decisions.**
+
+    Retaining a production year's decisions is the thing this exists to
+    avoid, so the stream is folded into a running digest and a count. The
+    decisions themselves are available from ``iter_shard_decisions`` to a
+    caller that wants them, which in B4 is only a test.
+    """
+
     shard: ReplayShard
     identity: ReplayDatasetIdentity
+    selection: ReplaySelection
     series_hash: str
-    decisions: tuple[ReplayDecision, ...]
+    decision_count: int
+    first_decision_key: str
+    last_decision_key: str
+    #: Running sha256 over the canonical decision stream, in order.
+    decisions_hash: str
 
     def content_identity(self) -> dict[str, object]:
         """Everything needed to reproduce this shard, and nothing else."""
@@ -239,23 +345,22 @@ class ReplayShardResult:
             "feature_version": FEATURE_VERSION,
             "risk_version": RISK_VERSION,
             "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
-            "decision_count": len(self.decisions),
-            "first_decision_key": self.decisions[0].decision_key,
-            "last_decision_key": self.decisions[-1].decision_key,
+            "selection": self.selection.identity(),
+            "decision_count": self.decision_count,
+            "first_decision_key": self.first_decision_key,
+            "last_decision_key": self.last_decision_key,
+            "decisions_hash": self.decisions_hash,
         }
 
     def checkpoint_digest(self) -> str:
         return _sha256_json(self.content_identity())
 
-    def canonical_payload(self) -> dict[str, object]:
+    def as_checkpoint(self) -> dict[str, object]:
         return {
-            "checkpoint": self.content_identity(),
+            "status": "COMPLETE",
+            "content_identity": self.content_identity(),
             "checkpoint_digest": self.checkpoint_digest(),
-            "decisions": [decision.__dict__ for decision in self.decisions],
         }
-
-    def result_hash(self) -> str:
-        return _sha256_json(self.canonical_payload())
 
 
 def _sha256_json(payload: dict[str, object]) -> str:
@@ -276,8 +381,7 @@ def _capability(key: CrossAssetSeriesKey) -> RuntimeCapability:
     ``CrossAssetSignalDecision`` has no ``capability_provenance`` field, so
     this object never reaches a replay output or a serialized API response
     -- which is why replay needs no new ``EvidenceScope`` member. Dataset
-    provenance is carried by ``ReplayShardResult.content_identity``
-    instead.
+    provenance is carried by ``ReplayShardResult.content_identity``.
     """
     return RuntimeCapability(
         data_shape=DataShape.OHLC,
@@ -390,6 +494,7 @@ def _entry_reference(
 
 def stage_a(
     key: CrossAssetSeriesKey,
+    selection: ReplaySelection,
     window: Sequence[CrossAssetCandle | DailyOhlcBar],
     decision_at: datetime,
 ) -> CrossAssetSignalDecision:
@@ -402,8 +507,8 @@ def stage_a(
     return cross_asset_signal_decision(
         instrument=key.instrument,
         capability=_capability(key),
-        style=_STYLE_BY_TIMEFRAME[key.timeframe],
-        requested_strategy=StrategyFamily.AUTO,
+        style=selection.style,
+        requested_strategy=selection.requested_strategy,
         observations=window,
         generated_at=decision_at,
     )
@@ -435,13 +540,23 @@ def stage_b(
     return resolved, strength, levels
 
 
-def _replay_decisions(
-    key: CrossAssetSeriesKey, bars: Iterable[CrossAssetDatasetBar], *, year: int
+def _optional_decimal(value: Decimal | None) -> str | None:
+    return None if value is None else canonical_decimal(value)
+
+
+def iter_shard_decisions(
+    key: CrossAssetSeriesKey,
+    bars: Iterable[CrossAssetDatasetBar],
+    *,
+    selection: ReplaySelection,
+    year: int,
 ) -> Iterator[ReplayDecision]:
-    """Stream the series, emitting one decision per in-year closed bar.
+    """Stream one decision per in-year closed bar.
 
     Exactly ``_ROLLING_HISTORY`` observations are retained and one bar of
-    lookahead is held, so memory is independent of series length.
+    lookahead is held, so memory is independent of series length. The
+    caller decides whether to keep any decision; ``replay_year_shard``
+    does not.
     """
     window: deque[CrossAssetCandle | DailyOhlcBar] = deque(maxlen=_ROLLING_HISTORY)
     pending: CrossAssetDatasetBar | None = None
@@ -453,7 +568,7 @@ def _replay_decisions(
             window.append(_observation(key, pending))
             if len(window) == _ROLLING_HISTORY and pending.key.year == year:
                 decision_at = _decision_instant(key, pending.key)
-                decided = stage_a(key, tuple(window), decision_at)
+                decided = stage_a(key, selection, tuple(window), decision_at)
                 skipped = _entry_reference(key, pending.key, bar)
                 resolved, strength, levels = stage_b(key, decided, bar.open)
                 yield ReplayDecision(
@@ -475,8 +590,39 @@ def _replay_decisions(
         pending = bar
 
 
-def _optional_decimal(value: Decimal | None) -> str | None:
-    return None if value is None else canonical_decimal(value)
+def shard_checkpoint_path(checkpoint_root: Path, shard: ReplayShard) -> Path:
+    """One file per shard, named by the frozen shard key."""
+    return (
+        checkpoint_root
+        / shard.instrument
+        / shard.timeframe
+        / f"{shard.year}.checkpoint.json"
+    )
+
+
+def _bind_series(
+    root: Path, key: CrossAssetSeriesKey, identity: ReplayDatasetIdentity
+) -> str:
+    """Verify the series and prove it is the one the identity covers.
+
+    This is what stops an identity verified against one root from being
+    replayed against another: the series hash read here must equal the
+    manifest entry recorded when the identity was created.
+    """
+    summary = verify_cross_asset_series(root, key)
+    expected = identity.series_hash_for(key)
+    if identity.is_production:
+        if expected is None:
+            raise ReplayError(
+                f"{key.instrument}/{key.timeframe} is not covered by the "
+                "verified manifest this identity came from"
+            )
+        if expected != summary.series_hash:
+            raise ReplayError(
+                f"{key.instrument}/{key.timeframe}: series hash does not match "
+                "the verified manifest; this identity belongs to a different dataset"
+            )
+    return summary.series_hash
 
 
 def replay_year_shard(
@@ -484,31 +630,94 @@ def replay_year_shard(
     key: CrossAssetSeriesKey,
     *,
     identity: ReplayDatasetIdentity,
+    selection: ReplaySelection,
     year: int,
+    checkpoint_root: Path | None = None,
 ) -> ReplayShardResult:
     """Replay one sealed cell for one UTC calendar year, offline.
 
-    ``key`` construction already rejects every cell outside the sealed
-    A10B3C subset, so ineligible instruments and the excluded H4 cells
-    cannot reach this function. A production ``identity`` can only come
-    from ``sealed_dataset_identity``.
+    Streams the decisions and folds them into a running digest, so a
+    production year is never materialized. ``key`` construction already
+    rejects every cell outside the sealed A10B3C subset.
+
+    With ``checkpoint_root`` the completed shard is sealed atomically, and
+    an existing exact checkpoint is verified and reused instead of
+    recomputed. An interruption leaves no checkpoint, so partial work can
+    never read as complete.
     """
-    summary = verify_cross_asset_series(root, key)
-    decisions = tuple(
-        _replay_decisions(key, iter_cross_asset_series(root, key), year=year)
+    selection.validate_for(key)
+    series_hash = _bind_series(root, key, identity)
+    shard = ReplayShard(
+        composite_hash=identity.composite_hash,
+        instrument=key.instrument,
+        timeframe=key.timeframe,
+        year=year,
     )
-    if not decisions:
+
+    digest = hashlib.sha256(f"{REPLAY_CONTRACT_VERSION}\n".encode())
+    count = 0
+    first_key: str | None = None
+    last_key: str | None = None
+    for decision in iter_shard_decisions(
+        key,
+        iter_cross_asset_series(root, key),
+        selection=selection,
+        year=year,
+    ):
+        digest.update(
+            json.dumps(
+                decision.__dict__, separators=(",", ":"), sort_keys=True
+            ).encode()
+        )
+        digest.update(b"\n")
+        count += 1
+        first_key = first_key or decision.decision_key
+        last_key = decision.decision_key
+
+    if count == 0 or first_key is None or last_key is None:
         raise ReplayError(
             f"{key.instrument}/{key.timeframe}: no replayable decision in {year}"
         )
-    return ReplayShardResult(
-        shard=ReplayShard(
-            composite_hash=identity.composite_hash,
-            instrument=key.instrument,
-            timeframe=key.timeframe,
-            year=year,
-        ),
+
+    result = ReplayShardResult(
+        shard=shard,
         identity=identity,
-        series_hash=summary.series_hash,
-        decisions=decisions,
+        selection=selection,
+        series_hash=series_hash,
+        decision_count=count,
+        first_decision_key=first_key,
+        last_decision_key=last_key,
+        decisions_hash=digest.hexdigest(),
     )
+    if checkpoint_root is not None:
+        write_json_atomic(
+            shard_checkpoint_path(checkpoint_root, shard), result.as_checkpoint()
+        )
+    return result
+
+
+def completed_shard_digest(
+    checkpoint_root: Path, shard: ReplayShard
+) -> str | None:
+    """The sealed digest for an exactly-matching completed shard, else None.
+
+    Resume skips a shard only on an exact match: a checkpoint that is
+    absent, not ``COMPLETE``, or whose recorded digest disagrees with its
+    own content identity is treated as absent and the shard is replayed.
+    """
+    path = shard_checkpoint_path(checkpoint_root, shard)
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(stored, dict) or stored.get("status") != "COMPLETE":
+        return None
+    content = stored.get("content_identity")
+    digest = stored.get("checkpoint_digest")
+    if not isinstance(content, dict) or not isinstance(digest, str):
+        return None
+    if content.get("shard_id") != shard.canonical_id():
+        return None
+    if _sha256_json(content) != digest:
+        return None
+    return digest

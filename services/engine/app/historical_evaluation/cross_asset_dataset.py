@@ -62,6 +62,7 @@ __all__ = [
     "twelve_data_exchange_timezone",
     "verify_composite_manifest",
     "verify_cross_asset_series",
+    "write_json_atomic",
     "write_cross_asset_state",
 ]
 
@@ -403,7 +404,7 @@ def _fsync_dir(path: Path) -> None:
         os.close(descriptor)
 
 
-def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     with temporary.open("w", encoding="utf-8") as handle:
@@ -419,7 +420,7 @@ def _state_payload(state: CrossAssetSeriesState) -> dict[str, object]:
 
 
 def write_cross_asset_state(paths: CrossAssetSeriesPaths, state: CrossAssetSeriesState) -> None:
-    _write_json_atomic(paths.state, _state_payload(state))
+    write_json_atomic(paths.state, _state_payload(state))
 
 
 def read_cross_asset_state(
@@ -542,20 +543,20 @@ def init_cross_asset_snapshot(root: Path) -> None:
             ),
         }
         if existing == legacy:
-            _write_json_atomic(path, payload)
+            write_json_atomic(path, payload)
             return
         previous_policy = {
             **payload,
             "session_policy": _PREVIOUS_SESSION_POLICY_VERSION,
         }
         if existing == previous_policy:
-            _write_json_atomic(path, payload)
+            write_json_atomic(path, payload)
             return
         if existing != payload:
             raise PersistedDatasetError("cross-asset snapshot contradicts the frozen contract")
         return
     root.mkdir(parents=True, exist_ok=True)
-    _write_json_atomic(path, payload)
+    write_json_atomic(path, payload)
 
 
 def iter_cross_asset_series(
@@ -683,7 +684,7 @@ def seal_composite_manifest(root: Path, *, crypto_dataset_hash: str) -> dict[str
     summaries = tuple(verify_cross_asset_series(root, key) for key in CROSS_ASSET_SERIES_KEYS)
     payload = _composite_payload(summaries)
     manifest = {**payload, "composite_hash": _composite_hash(payload)}
-    _write_json_atomic(root / "manifest.json", manifest)
+    write_json_atomic(root / "manifest.json", manifest)
     return manifest
 
 

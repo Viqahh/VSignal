@@ -7,6 +7,7 @@ performance figure is computed -- A10B5 has not started.
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -29,25 +30,37 @@ from app.historical_evaluation.cross_asset_dataset import (
 )
 from app.historical_evaluation.errors import PersistedDatasetError
 from app.historical_evaluation.replay import (
+    _SEALED_ORIGIN,
     ENTRY_POLICY,
     REPLAY_CONTRACT_VERSION,
     ReplayDatasetIdentity,
     ReplayError,
+    ReplaySelection,
+    ReplayShard,
     _capability,
     _decision_instant,
     _observation,
+    completed_shard_digest,
+    default_selection,
     fixture_dataset_identity,
+    iter_shard_decisions,
     replay_year_shard,
     sealed_dataset_identity,
+    shard_checkpoint_path,
     stage_a,
     stage_b,
 )
+from app.multi_strategy.domain import StrategyFamily
+from app.trading_modes.domain import TradingStyle
 
 _EURUSD_D1 = CrossAssetSeriesKey("EURUSD", "D1")
 _SPX_D1 = CrossAssetSeriesKey("SPX", "D1")
 _EURUSD_H1 = CrossAssetSeriesKey("EURUSD", "H1")
 
 _IDENTITY = fixture_dataset_identity("a10b4-core")
+_SELECTION = default_selection(_EURUSD_D1)
+_H1_SELECTION = default_selection(_EURUSD_H1)
+_SPX_SELECTION = default_selection(_SPX_D1)
 #: One decision needs 60 bars of history and one bar ahead of it.
 _TINY_COUNT = MINIMUM_OBSERVATIONS + 5
 _YEAR = 2022
@@ -127,8 +140,28 @@ def _rolling_window(
     return tuple(held)
 
 
+def _selection_for(key: CrossAssetSeriesKey) -> ReplaySelection:
+    return default_selection(key)
+
+
+def _decisions(
+    root: Path, key: CrossAssetSeriesKey, year: int = _YEAR
+) -> list:
+    """Materialize the stream. Test-only: the shard path never does this."""
+    from app.historical_evaluation.cross_asset_dataset import iter_cross_asset_series
+
+    return list(
+        iter_shard_decisions(
+            key,
+            iter_cross_asset_series(root, key),
+            selection=_selection_for(key),
+            year=year,
+        )
+    )
+
+
 def _first(root: Path, key: CrossAssetSeriesKey, year: int = _YEAR):
-    return replay_year_shard(root, key, identity=_IDENTITY, year=year).decisions[0]
+    return _decisions(root, key, year)[0]
 
 
 # -- Stage-A / Stage-B causal split ---------------------------------------
@@ -153,7 +186,7 @@ def test_live_analyzer_behaviour_is_unchanged() -> None:
         observations=observations,
         generated_at=decision_at,
     )
-    decided = stage_a(_EURUSD_D1, observations, decision_at)
+    decided = stage_a(_EURUSD_D1, _SELECTION, observations, decision_at)
 
     assert decided.strategy_used == live.strategy_used
     assert decided.strategy_requested == live.strategy_requested
@@ -179,6 +212,7 @@ def test_stage_a_carries_no_risk_geometry() -> None:
     bars = _fx_daily()
     decided = stage_a(
         _EURUSD_D1,
+        _SELECTION,
         [_observation(_EURUSD_D1, bar) for bar in bars[:MINIMUM_OBSERVATIONS]],
         _decision_instant(_EURUSD_D1, bars[MINIMUM_OBSERVATIONS - 1].key),
     )
@@ -254,12 +288,27 @@ def test_stage_b_entry_is_the_reference_open_not_c_k_close(tmp_path: Path) -> No
 # -- sealed dataset identity ----------------------------------------------
 
 
-def test_fixture_bytes_cannot_claim_the_production_dataset_version() -> None:
-    with pytest.raises(ReplayError, match="verified composite hash"):
+def test_a_production_identity_cannot_be_forged() -> None:
+    """A 64-hex string is not evidence; anyone can type one."""
+    with pytest.raises(ReplayError, match="can only come from"):
+        ReplayDatasetIdentity(
+            dataset_version="historical-dataset-v0.2",
+            composite_hash="a" * 64,
+            session_policy_version=_IDENTITY.session_policy_version,
+        )
+    # Nor is a non-hash string, and nor can a fixture borrow sealed origin.
+    with pytest.raises(ReplayError):
         ReplayDatasetIdentity(
             dataset_version="historical-dataset-v0.2",
             composite_hash="fixture:not-a-hash",
             session_policy_version=_IDENTITY.session_policy_version,
+        )
+    with pytest.raises(ReplayError, match="cannot claim sealed origin"):
+        ReplayDatasetIdentity(
+            dataset_version="historical-replay-fixture/x",
+            composite_hash="fixture:x",
+            session_policy_version=_IDENTITY.session_policy_version,
+            origin=_SEALED_ORIGIN,
         )
 
 
@@ -278,6 +327,85 @@ def test_identity_binds_the_session_policy_version() -> None:
             dataset_version="historical-replay-fixture/x",
             composite_hash="fixture:x",
             session_policy_version="a10-cross-asset-session-policy-v0.1",
+        )
+
+
+def _production_identity(monkeypatch, series: list[dict]):
+    """A genuine production identity, with the manifest verifier stubbed.
+
+    The existing composite verification is already covered by the dataset
+    suite and walks all 31 series, so stubbing it keeps these tests about
+    the *binding* -- which is the new code -- rather than re-testing the
+    verifier.
+    """
+    from app.historical_evaluation import replay as module
+
+    monkeypatch.setattr(
+        module,
+        "verify_composite_manifest",
+        lambda root, *, crypto_dataset_hash: {
+            "composite_hash": "b" * 64,
+            "series": series,
+        },
+    )
+    return sealed_dataset_identity(Path("/unused"))
+
+
+def _series_entry(root: Path, key: CrossAssetSeriesKey) -> dict:
+    from app.historical_evaluation.cross_asset_dataset import verify_cross_asset_series
+
+    summary = verify_cross_asset_series(root, key)
+    return {
+        "instrument": key.instrument,
+        "timeframe": key.timeframe,
+        "series_hash": summary.series_hash,
+    }
+
+
+def test_a_verified_identity_replays_its_own_root(monkeypatch, tmp_path: Path) -> None:
+    """Genuine verified manifest plus matching series succeeds."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    identity = _production_identity(
+        monkeypatch, [_series_entry(tmp_path, _EURUSD_D1)]
+    )
+    assert identity.is_production
+
+    result = replay_year_shard(
+        tmp_path, _EURUSD_D1, identity=identity, selection=_SELECTION, year=_YEAR
+    )
+    assert result.identity.dataset_version == "historical-dataset-v0.2"
+    assert result.series_hash == identity.series_hash_for(_EURUSD_D1)
+
+
+def test_a_verified_identity_cannot_replay_a_different_root(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """An identity verified against dataset A is useless against dataset B."""
+    first, second = tmp_path / "a", tmp_path / "b"
+    bars = _fx_daily()
+    _persist(first, _EURUSD_D1, bars)
+    altered = list(bars)
+    altered[0] = _bar(_EURUSD_D1, bars[0].key, close="100.5")
+    _persist(second, _EURUSD_D1, altered)
+
+    identity = _production_identity(monkeypatch, [_series_entry(first, _EURUSD_D1)])
+    with pytest.raises(ReplayError, match="different dataset"):
+        replay_year_shard(
+            second, _EURUSD_D1, identity=identity, selection=_SELECTION, year=_YEAR
+        )
+
+
+def test_a_production_identity_rejects_a_cell_it_does_not_cover(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    identity = _production_identity(
+        monkeypatch,
+        [{"instrument": "GBPUSD", "timeframe": "D1", "series_hash": "c" * 64}],
+    )
+    with pytest.raises(ReplayError, match="not covered by the verified manifest"):
+        replay_year_shard(
+            tmp_path, _EURUSD_D1, identity=identity, selection=_SELECTION, year=_YEAR
         )
 
 
@@ -305,8 +433,8 @@ def test_bounded_window_matches_the_full_prefix() -> None:
     bounded = _rolling_window(bars, _EURUSD_D1, index)
 
     assert len(bounded) == MINIMUM_OBSERVATIONS < len(full)
-    assert stage_a(_EURUSD_D1, full, decision_at) == stage_a(
-        _EURUSD_D1, bounded, decision_at
+    assert stage_a(_EURUSD_D1, _SELECTION, full, decision_at) == stage_a(
+        _EURUSD_D1, _SELECTION, bounded, decision_at
     )
 
 
@@ -317,13 +445,19 @@ def test_replay_holds_a_bounded_window_whatever_the_length(tmp_path: Path) -> No
     seen: list[int] = []
     original = module.stage_a
 
-    def spy(key, window, decision_at):  # noqa: ANN001, ANN202
+    def spy(key, selection, window, decision_at):  # noqa: ANN001, ANN202
         seen.append(len(window))
-        return original(key, window, decision_at)
+        return original(key, selection, window, decision_at)
 
     module.stage_a = spy
     try:
-        replay_year_shard(tmp_path, _EURUSD_D1, identity=_IDENTITY, year=_YEAR)
+        replay_year_shard(
+            tmp_path,
+            _EURUSD_D1,
+            identity=_IDENTITY,
+            selection=_SELECTION,
+            year=_YEAR,
+        )
     finally:
         module.stage_a = original
 
@@ -336,7 +470,9 @@ def test_replay_holds_a_bounded_window_whatever_the_length(tmp_path: Path) -> No
 
 def test_shard_identity_is_dataset_cell_and_year(tmp_path: Path) -> None:
     _persist(tmp_path, _EURUSD_D1, _fx_daily())
-    result = replay_year_shard(tmp_path, _EURUSD_D1, identity=_IDENTITY, year=_YEAR)
+    result = replay_year_shard(
+        tmp_path, _EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+    )
 
     assert result.shard.canonical_id() == (
         f"{_IDENTITY.composite_hash}/EURUSD/D1/{_YEAR}"
@@ -350,14 +486,156 @@ def test_shard_identity_is_dataset_cell_and_year(tmp_path: Path) -> None:
     assert len(str(identity["series_hash"])) == 64
 
 
-def test_completed_shard_is_resume_verifiable(tmp_path: Path) -> None:
+def test_completed_shard_is_sealed_and_resume_verifiable(tmp_path: Path) -> None:
     _persist(tmp_path, _EURUSD_D1, _fx_daily())
-    first = replay_year_shard(tmp_path, _EURUSD_D1, identity=_IDENTITY, year=_YEAR)
-    second = replay_year_shard(tmp_path, _EURUSD_D1, identity=_IDENTITY, year=_YEAR)
+    checkpoints = tmp_path / "checkpoints"
+    first = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
+    second = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
 
     assert first.checkpoint_digest() == second.checkpoint_digest()
-    assert first.result_hash() == second.result_hash()
-    assert first.canonical_payload() == second.canonical_payload()
+    assert first.content_identity() == second.content_identity()
+    assert first.decisions_hash == second.decisions_hash
+    # The sealed checkpoint on disk is the one resume reads.
+    assert completed_shard_digest(checkpoints, first.shard) == first.checkpoint_digest()
+
+
+def test_an_incomplete_or_tampered_checkpoint_is_not_resumable(
+    tmp_path: Path,
+) -> None:
+    """Interruption must not leave something that reads as complete."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    checkpoints = tmp_path / "checkpoints"
+    result = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
+    path = shard_checkpoint_path(checkpoints, result.shard)
+
+    # Absent.
+    missing = ReplayShard(_IDENTITY.composite_hash, "EURUSD", "D1", 2023)
+    assert completed_shard_digest(checkpoints, missing) is None
+
+    # Present but not COMPLETE -- the shape a partial write would leave.
+    stored = json.loads(path.read_text())
+    path.write_text(json.dumps({**stored, "status": "IN_PROGRESS"}))
+    assert completed_shard_digest(checkpoints, result.shard) is None
+
+    # Content edited without recomputing the digest.
+    tampered = json.loads(json.dumps(stored))
+    tampered["content_identity"]["decision_count"] += 1
+    path.write_text(json.dumps(tampered))
+    assert completed_shard_digest(checkpoints, result.shard) is None
+
+    # Truncated / unparseable.
+    path.write_text("{not json")
+    assert completed_shard_digest(checkpoints, result.shard) is None
+
+
+def test_no_checkpoint_is_written_when_the_shard_fails(tmp_path: Path) -> None:
+    bars = _fx_daily()
+    del bars[MINIMUM_OBSERVATIONS]
+    _persist(tmp_path, _EURUSD_D1, bars)
+    checkpoints = tmp_path / "checkpoints"
+    with pytest.raises(ReplayError):
+        replay_year_shard(
+            tmp_path,
+            _EURUSD_D1,
+            identity=_IDENTITY,
+            selection=_SELECTION,
+            year=_YEAR,
+            checkpoint_root=checkpoints,
+        )
+    assert not list(checkpoints.rglob("*.json"))
+
+
+def test_the_shard_result_retains_no_decisions(tmp_path: Path) -> None:
+    """A production year must not be held in memory."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    result = replay_year_shard(
+        tmp_path, _EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+    )
+    assert not hasattr(result, "decisions")
+    assert result.decision_count > 0
+    assert len(result.decisions_hash) == 64
+
+
+def test_selection_is_bound_into_the_content_identity(tmp_path: Path) -> None:
+    """Two shards with the same key but different selections differ."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    default = replay_year_shard(
+        tmp_path, _EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+    )
+    explicit = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=ReplaySelection(
+            style=_SELECTION.style, requested_strategy=StrategyFamily.TREND_FOLLOWING
+        ),
+        year=_YEAR,
+    )
+
+    assert default.shard.canonical_id() == explicit.shard.canonical_id()
+    assert default.content_identity()["selection"] != (
+        explicit.content_identity()["selection"]
+    )
+    assert default.checkpoint_digest() != explicit.checkpoint_digest()
+
+
+def test_an_incompatible_selection_fails_closed(tmp_path: Path) -> None:
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    with pytest.raises(Exception, match="unavailable|incompatible"):
+        replay_year_shard(
+            tmp_path,
+            _EURUSD_D1,
+            identity=_IDENTITY,
+            selection=ReplaySelection(
+                style=TradingStyle.SCALPING, requested_strategy=StrategyFamily.AUTO
+            ),
+            year=_YEAR,
+        )
+
+
+def test_stage_a_feature_state_is_immutable(tmp_path: Path) -> None:
+    """Stage A is a snapshot: mutating it must not reach Stage B.
+
+    `frozen=True` protects the attribute, not the mapping behind it, so the
+    features mapping is deliberately a `mappingproxy`.
+    """
+    bars = _fx_daily()
+    index = MINIMUM_OBSERVATIONS - 1
+    decided = stage_a(
+        _EURUSD_D1,
+        _SELECTION,
+        [_observation(_EURUSD_D1, bar) for bar in bars[: index + 1]],
+        _decision_instant(_EURUSD_D1, bars[index].key),
+    )
+    before = stage_b(_EURUSD_D1, decided, Decimal("200"))
+
+    with pytest.raises(TypeError):
+        decided.features["atr14"] = Decimal("999")  # type: ignore[index]
+    with pytest.raises(TypeError):
+        del decided.features["price"]  # type: ignore[attr-defined]
+
+    assert stage_b(_EURUSD_D1, decided, Decimal("200")) == before
 
 
 def test_a_different_year_or_different_bytes_is_a_different_shard(
@@ -366,21 +644,25 @@ def test_a_different_year_or_different_bytes_is_a_different_shard(
     bars = _fx_daily(400)
     _persist(tmp_path / "base", _EURUSD_D1, bars)
     first = replay_year_shard(
-        tmp_path / "base", _EURUSD_D1, identity=_IDENTITY, year=2022
+        tmp_path / "base", _EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=2022
     )
     second = replay_year_shard(
-        tmp_path / "base", _EURUSD_D1, identity=_IDENTITY, year=2023
+        tmp_path / "base", _EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=2023
     )
 
-    assert {d.decision_key[:4] for d in first.decisions} == {"2022"}
-    assert {d.decision_key[:4] for d in second.decisions} == {"2023"}
+    assert {d.decision_key[:4] for d in _decisions(tmp_path / "base", _EURUSD_D1, 2022)} == {"2022"}
+    assert {d.decision_key[:4] for d in _decisions(tmp_path / "base", _EURUSD_D1, 2023)} == {"2023"}
     assert first.checkpoint_digest() != second.checkpoint_digest()
 
     altered = list(bars)
     altered[0] = _bar(_EURUSD_D1, bars[0].key, close="100.5")
     _persist(tmp_path / "altered", _EURUSD_D1, altered)
     changed = replay_year_shard(
-        tmp_path / "altered", _EURUSD_D1, identity=_IDENTITY, year=2022
+        tmp_path / "altered",
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=2022,
     )
     assert changed.series_hash != first.series_hash
     assert changed.checkpoint_digest() != first.checkpoint_digest()
@@ -389,7 +671,7 @@ def test_a_different_year_or_different_bytes_is_a_different_shard(
 def test_an_empty_year_fails_closed(tmp_path: Path) -> None:
     _persist(tmp_path, _EURUSD_D1, _fx_daily())
     with pytest.raises(ReplayError, match="no replayable decision"):
-        replay_year_shard(tmp_path, _EURUSD_D1, identity=_IDENTITY, year=2024)
+        replay_year_shard(tmp_path, _EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=2024)
 
 
 # -- eligibility ----------------------------------------------------------
@@ -434,9 +716,7 @@ def test_replay_declares_no_eligibility_of_its_own() -> None:
 def test_asserted_closures_are_skipped_not_treated_as_gaps(tmp_path: Path) -> None:
     """The index calendar's weekends are genuine closures, not missing data."""
     _persist(tmp_path, _SPX_D1, _index_daily())
-    result = replay_year_shard(tmp_path, _SPX_D1, identity=_IDENTITY, year=_YEAR)
-
-    spanning = [d for d in result.decisions if d.sessions_skipped > 0]
+    spanning = [d for d in _decisions(tmp_path, _SPX_D1) if d.sessions_skipped > 0]
     assert spanning
     for decision in spanning:
         assert date.fromisoformat(decision.decision_key).weekday() == 4
@@ -449,7 +729,13 @@ def test_a_missing_expected_reference_bar_fails_closed(tmp_path: Path) -> None:
     del bars[MINIMUM_OBSERVATIONS]
     _persist(tmp_path, _EURUSD_D1, bars)
     with pytest.raises(ReplayError, match="is missing"):
-        replay_year_shard(tmp_path, _EURUSD_D1, identity=_IDENTITY, year=_YEAR)
+        replay_year_shard(
+            tmp_path,
+            _EURUSD_D1,
+            identity=_IDENTITY,
+            selection=_SELECTION,
+            year=_YEAR,
+        )
 
 
 def test_intraday_decision_instant_is_the_reference_open(tmp_path: Path) -> None:

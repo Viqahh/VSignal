@@ -15,7 +15,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated
 
-from pydantic import BaseModel, Field, PlainSerializer, model_validator
+from pydantic import BaseModel, Field, PlainSerializer, field_validator, model_validator
 
 from app.explanations.models import ProviderExplanationOutput
 from app.multi_strategy.domain import StrategyFamily, validate_strategy_family
@@ -614,6 +614,18 @@ class CrossAssetSignalDecision(BaseModel):
     features: Mapping[str, DecimalStr]
     latest_observation: str
     data_semantics: str
+
+    @field_validator("features", mode="after")
+    @classmethod
+    def _freeze_features(cls, value: Mapping[str, Decimal]) -> Mapping[str, Decimal]:
+        """`frozen=True` protects the attribute, not the mapping behind it.
+
+        Stage A is an immutable decision snapshot: Stage B reads these
+        features to build risk geometry, so a caller mutating the dict
+        after the fact would silently change the geometry attributed to a
+        past decision.
+        """
+        return MappingProxyType(dict(value))
 
 
 def cross_asset_signal_decision(
