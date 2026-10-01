@@ -1,0 +1,1022 @@
+"""A10B5 production lower-timeframe evidence cursor.
+
+Three things are under test and nothing else: that the cursor supplies
+*genuine* sealed candles for one decision's window, that it does so with one
+monotonic bounded scan per series, and that every semantic judgement stays
+with the accepted resolver. The resolver itself is tested in
+``test_outcomes.py`` and is not re-tested here -- what is proved here is
+that supplying evidence through the cursor reaches the accepted answers.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from app.historical_evaluation.aggregation import ShardAggregate
+from app.historical_evaluation.cross_asset_dataset import (
+    CROSS_ASSET_SERIES_KEYS,
+    CrossAssetSeriesKey,
+)
+from app.historical_evaluation.crypto_replay import (
+    CRYPTO_ASSET_FAMILY,
+    CRYPTO_CELLS,
+    CryptoExecutionUnit,
+    crypto_observation_directory,
+    replay_crypto_unit,
+)
+from app.historical_evaluation.dataset import DatasetSeriesKey
+from app.historical_evaluation.domain import (
+    HISTORICAL_OUTCOME_POLICY_VERSION,
+    HistoricalResolution,
+    TargetState,
+)
+from app.historical_evaluation.errors import PersistedDatasetError
+from app.historical_evaluation.full_replay import (
+    CROSS_ASSET_FAMILY,
+    LOWER_EVIDENCE_AUDIT_BLOCKER,
+    LOWER_EVIDENCE_BLOCKER,
+    FullReplayError,
+    FullReplayPreflight,
+    aggregate_unit_path,
+    observation_shard_directory,
+    replay_shard_unit,
+    run_full_replay,
+)
+from app.historical_evaluation.lower_evidence import (
+    LOWER_EVIDENCE_CURSOR_VERSION,
+    FamilySource,
+    LowerEvidenceAudit,
+    LowerEvidenceCursor,
+    LowerEvidenceError,
+    LowerEvidenceProvider,
+    audit_lower_evidence,
+    cross_asset_opener,
+    crypto_opener,
+    sealed_lower_timeframes,
+    unit_lower_evidence,
+)
+from app.historical_evaluation.observations import (
+    iter_sealed_observations,
+    read_sealed_shard,
+)
+from app.historical_evaluation.outcomes import (
+    LOWER_TIMEFRAME_PREFERENCE,
+    resolve_target_historical,
+)
+from app.historical_evaluation.replay import (
+    ReplaySelection,
+    fixture_dataset_identity,
+)
+from app.multi_strategy.domain import StrategyFamily
+from app.trading_modes.domain import TIMEFRAME_SECONDS_V2, TradingStyle
+
+from .crypto_replay_helpers import persist as persist_crypto
+from .crypto_replay_helpers import summary_for, volatile
+from .replay_helpers import EURUSD_H1, bar, fx_hourly, persist
+
+_IDENTITY = fixture_dataset_identity("a10b5-lower-evidence")
+_YEAR = 2022
+_SELECTION = ReplaySelection(
+    style=TradingStyle.SWING, requested_strategy=StrategyFamily.AUTO
+)
+_H1_START = datetime(2022, 1, 3, tzinfo=UTC)
+
+
+# -- synthetic candles for the resolver proofs -----------------------------
+
+
+@dataclass(frozen=True)
+class Bar:
+    """The resolver's input protocol and nothing more."""
+
+    symbol: str
+    timeframe: str
+    open_time: datetime
+    close_time: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+
+
+def _bar(
+    timeframe: str,
+    open_time: datetime,
+    *,
+    open_: str = "100",
+    high: str = "100",
+    low: str = "100",
+    close: str = "100",
+    symbol: str = "EURUSD",
+) -> Bar:
+    return Bar(
+        symbol=symbol,
+        timeframe=timeframe,
+        open_time=open_time,
+        close_time=open_time + timedelta(seconds=TIMEFRAME_SECONDS_V2[timeframe]),
+        open=Decimal(open_),
+        high=Decimal(high),
+        low=Decimal(low),
+        close=Decimal(close),
+    )
+
+
+def _tiling(timeframe: str, start: datetime, count: int, **marks: tuple[str, str]) -> (
+    list[Bar]
+):
+    """``count`` flat candles tiling forwards, with marked extremes.
+
+    ``marks`` maps a stringified index to ``(high, low)``, which is how an
+    exact reconstruction of a both-barrier base candle is built without
+    disturbing its open or its close.
+    """
+    step = timedelta(seconds=TIMEFRAME_SECONDS_V2[timeframe])
+    out = []
+    for index in range(count):
+        high, low = marks.get(f"i{index}", ("100", "100"))
+        out.append(_bar(timeframe, start + index * step, high=high, low=low))
+    return out
+
+
+class _Opener:
+    """An instrumented opener: counts opens and candles actually read."""
+
+    def __init__(self, series: dict[tuple[str, str], list[Bar]]) -> None:
+        self.series = series
+        self.opens: list[tuple[str, str]] = []
+        self.reads: dict[tuple[str, str], int] = {}
+
+    def __call__(self, instrument: str, timeframe: str) -> Iterator[Bar]:
+        self.opens.append((instrument, timeframe))
+
+        def stream() -> Iterator[Bar]:
+            for candle in self.series[(instrument, timeframe)]:
+                self.reads[(instrument, timeframe)] = (
+                    self.reads.get((instrument, timeframe), 0) + 1
+                )
+                yield candle
+
+        return stream()
+
+
+def _counted(opener):
+    """Wrap a *real* reader so the same mechanics can be proved on it."""
+    stats = {"opens": 0, "reads": 0}
+
+    def wrapped(instrument: str, timeframe: str):
+        stats["opens"] += 1
+
+        def stream():
+            for candle in opener(instrument, timeframe):
+                stats["reads"] += 1
+                yield candle
+
+        return stream()
+
+    return wrapped, stats
+
+
+# -- availability ----------------------------------------------------------
+
+
+def test_the_policy_order_is_filtered_never_reordered() -> None:
+    assert sealed_lower_timeframes("H1", {"M5", "M1", "M30"}) == ("M1", "M5", "M30")
+    assert sealed_lower_timeframes("M1", {"M1", "M5"}) == ()
+
+
+def _cross_audit() -> LowerEvidenceAudit:
+    """The real 31-cell universe, audited with an always-openable reader."""
+    cells = tuple((key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS)
+    return audit_lower_evidence(
+        {CROSS_ASSET_FAMILY: FamilySource(lambda i, t: iter(()), cells)}
+    )
+
+
+def test_cross_asset_lower_availability_is_exactly_the_sealed_subset() -> None:
+    audit = _cross_audit()
+    fx = audit.availability_for(CROSS_ASSET_FAMILY, "EURUSD", "D1")
+    # H4 is accepted by policy but deliberately excluded from the dataset.
+    assert fx.accepted == ("M1", "M5", "M15", "M30", "H1", "H4")
+    assert fx.sealed == ("M1", "M5", "M15", "M30", "H1")
+    assert fx.unsealed == ("H4",)
+    assert audit.availability_for(CROSS_ASSET_FAMILY, "EURUSD", "H1").sealed == (
+        "M1",
+        "M5",
+        "M15",
+        "M30",
+    )
+    # XAUUSD has no sealed D1, so H1 is its coarsest base.
+    assert audit.availability_for(CROSS_ASSET_FAMILY, "XAUUSD", "H1").sealed == (
+        "M1",
+        "M5",
+        "M15",
+        "M30",
+    )
+
+
+def test_no_lower_timeframe_by_policy_is_not_the_same_as_not_sealed() -> None:
+    audit = _cross_audit()
+    base_m1 = audit.availability_for(CROSS_ASSET_FAMILY, "EURUSD", "M1")
+    assert base_m1.accepted == () and base_m1.sealed == () and base_m1.unsealed == ()
+    for index in ("SPX", "DJI"):
+        cell = audit.availability_for(CROSS_ASSET_FAMILY, index, "D1")
+        assert cell.accepted  # the policy would accept finer evidence
+        assert cell.sealed == ()  # the sealed universe provides none
+        assert cell.unsealed == cell.accepted
+    assert audit.passes  # neither case is a blocker
+
+
+def test_crypto_lower_availability_covers_all_seven_timeframes() -> None:
+    cells = tuple((key.symbol, key.timeframe) for key in CRYPTO_CELLS)
+    audit = audit_lower_evidence(
+        {CRYPTO_ASSET_FAMILY: FamilySource(lambda i, t: iter(()), cells)}
+    )
+    assert audit.availability_for(CRYPTO_ASSET_FAMILY, "BTCUSDT", "D1").sealed == (
+        "M1",
+        "M5",
+        "M15",
+        "M30",
+        "H1",
+        "H4",
+    )
+    assert audit.availability_for(CRYPTO_ASSET_FAMILY, "BTCUSDT", "H4").sealed == (
+        "M1",
+        "M5",
+        "M15",
+        "M30",
+        "H1",
+    )
+    assert audit.availability_for(CRYPTO_ASSET_FAMILY, "SOLUSDT", "M1").sealed == ()
+    assert audit.passes
+    assert len(audit.cells) == 28
+
+
+def test_an_unopenable_sealed_lower_series_fails_the_audit() -> None:
+    def broken(instrument: str, timeframe: str):
+        if timeframe == "M5":
+            raise OSError("unreadable")
+        return iter(())
+
+    audit = audit_lower_evidence(
+        {
+            CROSS_ASSET_FAMILY: FamilySource(
+                broken, (("EURUSD", "M1"), ("EURUSD", "M5"), ("EURUSD", "M15"))
+            )
+        }
+    )
+    assert not audit.passes
+    assert audit.unopenable == (f"{CROSS_ASSET_FAMILY}/EURUSD/M5",)
+
+
+def test_the_availability_digest_binds_the_map_not_the_paths(tmp_path: Path) -> None:
+    first = _cross_audit()
+    second = _cross_audit()
+    assert first.digest() == second.digest()
+    narrowed = audit_lower_evidence(
+        {
+            CROSS_ASSET_FAMILY: FamilySource(
+                lambda i, t: iter(()), (("EURUSD", "M1"), ("EURUSD", "M5"))
+            )
+        }
+    )
+    assert narrowed.digest() != first.digest()
+    assert str(tmp_path) not in json.dumps(first.summary())
+
+
+def test_the_binding_names_the_policy_rather_than_copying_the_map() -> None:
+    binding = unit_lower_evidence("H1", None)
+    assert binding["lower_evidence_cursor_version"] is None
+    assert binding["preference_policy_version"] == HISTORICAL_OUTCOME_POLICY_VERSION
+    assert binding["accepted_lower_timeframes"] == ["M1", "M5", "M15", "M30"]
+    assert binding["supplied_lower_timeframes"] == []
+    cursor = LowerEvidenceCursor(_Opener({}), "EURUSD", "H1", ("M1", "M5"))
+    bound = unit_lower_evidence("H1", cursor)
+    assert bound["lower_evidence_cursor_version"] == LOWER_EVIDENCE_CURSOR_VERSION
+    assert bound["supplied_lower_timeframes"] == ["M1", "M5"]
+
+
+# -- cursor mechanics ------------------------------------------------------
+
+
+def _long_m1(count: int) -> list[Bar]:
+    return _tiling("M1", _H1_START, count)
+
+
+def test_one_monotonic_scan_per_series_for_the_whole_execution_unit() -> None:
+    opener = _Opener(
+        {
+            ("EURUSD", "M1"): _long_m1(700),
+            ("EURUSD", "M5"): _tiling("M5", _H1_START, 140),
+        }
+    )
+    cursor = LowerEvidenceCursor(opener, "EURUSD", "H1", ("M1", "M5"))
+    # Ten chronological decisions, each with a one-hour horizon.
+    for index in range(10):
+        entry = _H1_START + timedelta(hours=index)
+        evidence = cursor(entry, entry + timedelta(hours=1))
+        assert evidence is not None
+        assert len(evidence["M1"]) == 60
+        assert len(evidence["M5"]) == 12
+    assert opener.opens == [("EURUSD", "M1"), ("EURUSD", "M5")]
+    # Every candle was read exactly once: no restart, no re-read.
+    assert opener.reads[("EURUSD", "M1")] == 601
+    assert opener.reads[("EURUSD", "M5")] == 121
+
+
+def test_the_retained_buffer_is_bounded_by_the_request_window() -> None:
+    opener = _Opener({("EURUSD", "M1"): _long_m1(5000)})
+    cursor = LowerEvidenceCursor(opener, "EURUSD", "H1", ("M1",))
+    for index in range(60):
+        entry = _H1_START + timedelta(hours=index)
+        cursor(entry, entry + timedelta(hours=1))
+        # One hour of M1 plus the single lookahead candle, whatever the
+        # series length -- no full series, and no M1 year, is retained.
+        assert cursor.buffered <= 61
+    assert opener.reads[("EURUSD", "M1")] < 5000
+
+
+def test_stale_candles_are_evicted_rather_than_accumulated() -> None:
+    opener = _Opener({("EURUSD", "M1"): _long_m1(600)})
+    cursor = LowerEvidenceCursor(opener, "EURUSD", "H1", ("M1",))
+    cursor(_H1_START, _H1_START + timedelta(hours=1))
+    assert cursor.buffered == 61
+    far = _H1_START + timedelta(hours=9)
+    window = cursor(far, far + timedelta(minutes=10))
+    assert window is not None
+    assert all(candle.open_time >= far for candle in window["M1"])
+    assert cursor.buffered <= 11
+
+
+def test_the_window_is_exactly_the_requested_interval() -> None:
+    opener = _Opener({("EURUSD", "M1"): _long_m1(600)})
+    cursor = LowerEvidenceCursor(opener, "EURUSD", "H1", ("M1",))
+    start = _H1_START + timedelta(hours=2)
+    window = cursor(start, start + timedelta(minutes=30))
+    assert window is not None
+    assert [candle.open_time for candle in window["M1"]] == [
+        start + timedelta(minutes=offset) for offset in range(30)
+    ]
+
+
+def test_a_gap_in_the_lower_series_stays_a_gap() -> None:
+    """No fill, no interpolation, no invented session bar."""
+    candles = _long_m1(600)
+    holed = candles[:20] + candles[25:]
+    opener = _Opener({("EURUSD", "M1"): holed})
+    cursor = LowerEvidenceCursor(opener, "EURUSD", "H1", ("M1",))
+    window = cursor(_H1_START, _H1_START + timedelta(hours=1))
+    assert window is not None
+    assert len(window["M1"]) == 55
+    stamps = [candle.open_time for candle in window["M1"]]
+    assert _H1_START + timedelta(minutes=20) not in stamps
+
+
+def test_a_cell_with_no_sealed_lower_series_supplies_nothing() -> None:
+    cursor = LowerEvidenceCursor(_Opener({}), "SPX", "D1", ())
+    assert cursor.supplied == ()
+    assert cursor(_H1_START, _H1_START + timedelta(days=1)) is None
+
+
+def test_a_miswired_cursor_is_an_error_not_a_lost_resolution() -> None:
+    cursor = LowerEvidenceCursor(_Opener({}), "EURUSD", "H1", ())
+    cursor.require_for("EURUSD", "H1")
+    with pytest.raises(LowerEvidenceError, match="was given to"):
+        cursor.require_for("GBPUSD", "H1")
+
+
+# -- the same mechanics on both real readers -------------------------------
+
+
+def test_the_real_cross_asset_reader_opens_once_and_stays_bounded(
+    tmp_path: Path,
+) -> None:
+    key = CrossAssetSeriesKey("EURUSD", "M1")
+    persist(
+        tmp_path,
+        key,
+        [
+            bar(key, _H1_START + timedelta(minutes=index), close=str(100 + index % 5))
+            for index in range(600)
+        ],
+    )
+    opener, stats = _counted(cross_asset_opener(tmp_path))
+    cursor = LowerEvidenceCursor(opener, "EURUSD", "H1", ("M1",))
+    for index in range(8):
+        entry = _H1_START + timedelta(hours=index)
+        window = cursor(entry, entry + timedelta(hours=1))
+        assert window is not None and len(window["M1"]) == 60
+        assert cursor.buffered <= 61
+    assert stats["opens"] == 1
+    assert stats["reads"] == 481
+
+
+def test_the_real_crypto_reader_opens_once_and_stays_bounded(tmp_path: Path) -> None:
+    key = DatasetSeriesKey("BTCUSDT", "M1")
+    persist_crypto(tmp_path, key, volatile(600, timeframe="M1"))
+    opener, stats = _counted(crypto_opener(tmp_path))
+    cursor = LowerEvidenceCursor(opener, "BTCUSDT", "H1", ("M1",))
+    start = datetime.fromisoformat("2022-01-01T00:00:00+00:00")
+    for index in range(8):
+        entry = start + timedelta(hours=index)
+        window = cursor(entry, entry + timedelta(hours=1))
+        assert window is not None and len(window["M1"]) == 60
+        assert cursor.buffered <= 61
+    assert stats["opens"] == 1
+    assert stats["reads"] == 481
+
+
+# -- outcome proofs: the resolver decides, the cursor only supplies --------
+
+
+_BASE_OPEN = datetime(2022, 3, 1, tzinfo=UTC)
+
+
+def _ambiguous_base() -> list[Bar]:
+    """One H1 candle that spans both barriers, plus a later one."""
+    return [
+        _bar("H1", _BASE_OPEN, open_="100", high="101.5", low="98.5", close="100"),
+        _bar("H1", _BASE_OPEN + timedelta(hours=1)),
+    ]
+
+
+def _resolve(cursor: LowerEvidenceCursor | None, series: list[Bar], expires: datetime):
+    return resolve_target_historical(
+        side="BUY",
+        stop=Decimal("99"),
+        target=Decimal("101"),
+        series=series,
+        entry_index=0,
+        expires_at=expires,
+        base_timeframe="H1",
+        lower_series=None if cursor is None else cursor(series[0].open_time, expires),
+    )
+
+
+def _exact_m1() -> list[Bar]:
+    """60 M1 candles that exactly reconstruct the ambiguous H1 candle."""
+    return _tiling("M1", _BASE_OPEN, 60, i10=("101.5", "100"), i20=("100", "98.5"))
+
+
+def _exact_m5() -> list[Bar]:
+    return _tiling("M5", _BASE_OPEN, 12, i2=("101.5", "100"), i5=("100", "98.5"))
+
+
+def test_finest_first_m1_resolves_an_ambiguous_base_candle() -> None:
+    cursor = LowerEvidenceCursor(
+        _Opener({("EURUSD", "M1"): _exact_m1(), ("EURUSD", "M5"): _exact_m5()}),
+        "EURUSD",
+        "H1",
+        ("M1", "M5"),
+    )
+    outcome = _resolve(cursor, _ambiguous_base(), _BASE_OPEN + timedelta(hours=2))
+    assert outcome.state is TargetState.TP_HIT
+    assert outcome.resolution is HistoricalResolution.LOWER_TIMEFRAME_TARGET
+    assert outcome.evidence_timeframe == "M1"
+
+
+def test_an_unusable_m1_candidate_falls_back_to_an_exact_m5() -> None:
+    incomplete = _exact_m1()
+    del incomplete[30]  # a real hole: no longer an exact reconstruction
+    cursor = LowerEvidenceCursor(
+        _Opener({("EURUSD", "M1"): incomplete, ("EURUSD", "M5"): _exact_m5()}),
+        "EURUSD",
+        "H1",
+        ("M1", "M5"),
+    )
+    outcome = _resolve(cursor, _ambiguous_base(), _BASE_OPEN + timedelta(hours=2))
+    assert outcome.state is TargetState.TP_HIT
+    assert outcome.evidence_timeframe == "M5"
+
+
+def test_nothing_is_fabricated_when_no_candidate_exactly_covers() -> None:
+    short_m1 = _exact_m1()[:50]
+    short_m5 = _exact_m5()[:9]
+    cursor = LowerEvidenceCursor(
+        _Opener({("EURUSD", "M1"): short_m1, ("EURUSD", "M5"): short_m5}),
+        "EURUSD",
+        "H1",
+        ("M1", "M5"),
+    )
+    outcome = _resolve(cursor, _ambiguous_base(), _BASE_OPEN + timedelta(hours=2))
+    assert outcome.state is TargetState.AMBIGUOUS
+    assert outcome.resolution is HistoricalResolution.AMBIGUOUS_UNRESOLVED
+    assert outcome.evidence_timeframe is None
+    # And identical to the answer with no cursor at all: supplying evidence
+    # the resolver rejects never changes the outcome.
+    assert outcome == _resolve(None, _ambiguous_base(), _BASE_OPEN + timedelta(hours=2))
+
+
+def test_a_lower_series_gap_makes_reconstruction_fail_naturally() -> None:
+    holed = [candle for candle in _exact_m1() if candle.open_time.minute != 42]
+    cursor = LowerEvidenceCursor(
+        _Opener({("EURUSD", "M1"): holed}), "EURUSD", "H1", ("M1",)
+    )
+    outcome = _resolve(cursor, _ambiguous_base(), _BASE_OPEN + timedelta(hours=2))
+    assert outcome.state is TargetState.AMBIGUOUS
+
+
+def test_partial_horizon_resolves_from_exact_lower_coverage() -> None:
+    expires = _BASE_OPEN + timedelta(minutes=30)
+    lower = _tiling("M1", _BASE_OPEN, 30, i10=("101.5", "100"))
+    cursor = LowerEvidenceCursor(
+        _Opener({("EURUSD", "M1"): lower}), "EURUSD", "H1", ("M1",)
+    )
+    outcome = _resolve(cursor, _ambiguous_base(), expires)
+    assert outcome.state is TargetState.TP_HIT
+    assert outcome.resolution is HistoricalResolution.PARTIAL_HORIZON_TARGET
+    assert outcome.evidence_timeframe == "M1"
+
+
+def test_partial_horizon_without_exact_coverage_is_insufficient_data() -> None:
+    expires = _BASE_OPEN + timedelta(minutes=30)
+    cursor = LowerEvidenceCursor(
+        _Opener({("EURUSD", "M1"): _tiling("M1", _BASE_OPEN, 29)}),
+        "EURUSD",
+        "H1",
+        ("M1",),
+    )
+    outcome = _resolve(cursor, _ambiguous_base(), expires)
+    assert outcome.state is TargetState.INSUFFICIENT_DATA
+    assert outcome.resolution is HistoricalResolution.INSUFFICIENT_DATA
+
+
+def test_a_base_m1_cell_resolves_with_no_lower_evidence_at_all() -> None:
+    cursor = LowerEvidenceCursor(_Opener({}), "EURUSD", "M1", ())
+    series = [
+        _bar("M1", _BASE_OPEN, open_="100", high="101.5", low="100", close="101"),
+        _bar("M1", _BASE_OPEN + timedelta(minutes=1)),
+    ]
+    outcome = resolve_target_historical(
+        side="BUY",
+        stop=Decimal("99"),
+        target=Decimal("101"),
+        series=series,
+        entry_index=0,
+        expires_at=_BASE_OPEN + timedelta(minutes=2),
+        base_timeframe="M1",
+        lower_series=cursor(_BASE_OPEN, _BASE_OPEN + timedelta(minutes=2)),
+    )
+    assert outcome.state is TargetState.TP_HIT
+    assert outcome.resolution is HistoricalResolution.TARGET_INTRABAR
+
+
+# -- Stage C only ----------------------------------------------------------
+
+
+def _cross_root(tmp_path: Path) -> Path:
+    root = tmp_path / "cross"
+    if not root.exists():
+        persist(root, EURUSD_H1, fx_hourly(70, start=_H1_START))
+        key = CrossAssetSeriesKey("EURUSD", "M1")
+        persist(
+            root,
+            key,
+            [
+                bar(key, _H1_START + timedelta(minutes=index), close=str(100 + index % 5))
+                for index in range(70 * 60)
+            ],
+        )
+    return root
+
+
+def _cross_cursor(root: Path) -> LowerEvidenceCursor:
+    return LowerEvidenceCursor(cross_asset_opener(root), "EURUSD", "H1", ("M1",))
+
+
+def test_a_cursor_cannot_move_a_cross_asset_decision(tmp_path: Path) -> None:
+    """Features, strategy, direction, strength, entry, stop and targets are
+    all fixed before Stage C reads a single lower candle."""
+    root = _cross_root(tmp_path)
+    rows = {}
+    for label, cursor in (("off", None), ("on", _cross_cursor(root))):
+        _, _, sealed = replay_shard_unit(
+            root,
+            EURUSD_H1,
+            identity=_IDENTITY,
+            selection=_SELECTION,
+            year=_YEAR,
+            lower_evidence=cursor,
+            observation_root=tmp_path / f"obs-{label}",
+        )
+        assert sealed is not None
+        rows[label] = list(iter_sealed_observations(sealed))
+    assert len(rows["off"]) == len(rows["on"]) > 0
+    for before, after in zip(rows["off"], rows["on"], strict=True):
+        # Everything except the Stage-C target states must be identical.
+        assert before.payload() | {"target_states": {}} == after.payload() | {
+            "target_states": {}
+        }
+
+
+def test_a_cursor_cannot_move_a_crypto_decision(tmp_path: Path) -> None:
+    key = DatasetSeriesKey("BTCUSDT", "H1")
+    candles = volatile(220)
+    persist_crypto(tmp_path / "crypto", key, candles)
+    persist_crypto(
+        tmp_path / "crypto",
+        DatasetSeriesKey("BTCUSDT", "M1"),
+        volatile(600, timeframe="M1"),
+    )
+    unit = CryptoExecutionUnit(
+        dataset_hash="f" * 64,
+        symbol="BTCUSDT",
+        timeframe="H1",
+        year=_YEAR,
+        selection=ReplaySelection(
+            style=TradingStyle.SCALPING, requested_strategy=StrategyFamily.AUTO
+        ),
+    )
+    summary = summary_for(key, candles)
+    rows = {}
+    for label, cursor in (
+        ("off", None),
+        (
+            "on",
+            LowerEvidenceCursor(
+                crypto_opener(tmp_path / "crypto"), "BTCUSDT", "H1", ("M1",)
+            ),
+        ),
+    ):
+        aggregate, sealed = replay_crypto_unit(
+            tmp_path / "crypto",
+            unit,
+            summary=summary,
+            observation_root=tmp_path / f"cobs-{label}",
+            lower_evidence=cursor,
+        )
+        assert isinstance(aggregate, ShardAggregate)
+        assert sealed is not None
+        rows[label] = list(iter_sealed_observations(sealed))
+    for before, after in zip(rows["off"], rows["on"], strict=True):
+        assert before.payload() | {"target_states": {}} == after.payload() | {
+            "target_states": {}
+        }
+
+
+# -- resume invalidation ---------------------------------------------------
+
+
+def _plan() -> FullReplayPreflight:
+    return FullReplayPreflight(
+        identity=_IDENTITY,
+        executions=((EURUSD_H1, _SELECTION, _YEAR),),
+        years=(_YEAR,),
+    )
+
+
+def _provider(root: Path) -> LowerEvidenceProvider:
+    audit = audit_lower_evidence(
+        {
+            CROSS_ASSET_FAMILY: FamilySource(
+                cross_asset_opener(root), (("EURUSD", "H1"), ("EURUSD", "M1"))
+            )
+        }
+    )
+    return LowerEvidenceProvider(
+        audit=audit, openers={CROSS_ASSET_FAMILY: cross_asset_opener(root)}
+    )
+
+
+def _run(tmp_path: Path, root: Path, *, label: str, lower: bool):
+    return run_full_replay(
+        root,
+        checkpoint_root=tmp_path / "cp",
+        report_path=tmp_path / f"report-{label}.json",
+        observation_root=tmp_path / "obs",
+        preflight=_plan(),
+        lower_evidence=_provider(root) if lower else None,
+    )
+
+
+def test_a_unit_sealed_without_lower_evidence_does_not_resume_with_it(
+    tmp_path: Path,
+) -> None:
+    root = _cross_root(tmp_path)
+    first = _run(tmp_path, root, label="none", lower=False)
+    assert first.resumed_shards == 0
+    second = _run(tmp_path, root, label="cursor", lower=True)
+    assert second.resumed_shards == 0  # replayed, never reused as equivalent
+    assert second.units[0].source["lower_evidence"][
+        "lower_evidence_cursor_version"
+    ] == LOWER_EVIDENCE_CURSOR_VERSION
+
+
+def test_the_exact_cursor_version_and_source_resumes(tmp_path: Path) -> None:
+    root = _cross_root(tmp_path)
+    _run(tmp_path, root, label="a", lower=True)
+    again = _run(tmp_path, root, label="b", lower=True)
+    assert again.resumed_shards == 1
+
+
+def test_a_changed_cursor_version_replays(tmp_path: Path) -> None:
+    root = _cross_root(tmp_path)
+    run = _run(tmp_path, root, label="a", lower=True)
+    path = aggregate_unit_path(
+        tmp_path / "cp",
+        _shard_of(run),
+        _SELECTION,
+    )
+    stored = json.loads(path.read_text())
+    stored["content"]["source"]["lower_evidence"][
+        "lower_evidence_cursor_version"
+    ] = "a10b5-lower-evidence-cursor-v9.9"
+    path.write_text(json.dumps(stored))
+    again = _run(tmp_path, root, label="b", lower=True)
+    assert again.resumed_shards == 0
+
+
+def test_a_changed_supplied_lower_set_replays(tmp_path: Path) -> None:
+    root = _cross_root(tmp_path)
+    run = _run(tmp_path, root, label="a", lower=True)
+    path = aggregate_unit_path(tmp_path / "cp", _shard_of(run), _SELECTION)
+    stored = json.loads(path.read_text())
+    stored["content"]["source"]["lower_evidence"]["supplied_lower_timeframes"] = []
+    path.write_text(json.dumps(stored))
+    assert _run(tmp_path, root, label="b", lower=True).resumed_shards == 0
+
+
+def _shard_of(run):
+    from app.historical_evaluation.replay import ReplayShard
+
+    unit = run.units[0].unit
+    return ReplayShard(
+        composite_hash=unit.dataset_identity,
+        instrument=unit.instrument,
+        timeframe=unit.timeframe,
+        year=unit.year,
+    )
+
+
+def test_the_lower_source_bytes_are_bound_by_the_dataset_identity() -> None:
+    """No separate mutable cache identity: the accepted dataset hashes
+    already cover every lower candle byte."""
+    audit = _cross_audit()
+    sealed_cells = {f"{key.instrument}/{key.timeframe}" for key in CROSS_ASSET_SERIES_KEYS}
+    for cell, availability in audit.cells.items():
+        instrument = cell.split("/")[1]
+        for lower in availability.sealed:
+            assert f"{instrument}/{lower}" in sealed_cells
+    # Crypto: every offered lower series is one the accepted dataset -- and
+    # therefore the verified dataset hash -- already covers.
+    crypto_cells = {f"{key.symbol}/{key.timeframe}" for key in CRYPTO_CELLS}
+    crypto = audit_lower_evidence(
+        {
+            CRYPTO_ASSET_FAMILY: FamilySource(
+                lambda i, t: iter(()),
+                tuple((key.symbol, key.timeframe) for key in CRYPTO_CELLS),
+            )
+        }
+    )
+    for cell, availability in crypto.cells.items():
+        symbol = cell.split("/")[1]
+        for lower in availability.sealed:
+            assert f"{symbol}/{lower}" in crypto_cells
+
+
+# -- production readiness and resource safety ------------------------------
+
+
+def _full_plan(*, audited: bool, passes: bool = True) -> FullReplayPreflight:
+    from .test_multi_market_run import _full_plan as build
+
+    plan = build()
+    if not audited:
+        return plan
+    audit = audit_lower_evidence(
+        {
+            CROSS_ASSET_FAMILY: FamilySource(
+                (lambda i, t: iter(())) if passes else _raises,
+                tuple((key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS),
+            ),
+            CRYPTO_ASSET_FAMILY: FamilySource(
+                lambda i, t: iter(()),
+                tuple((key.symbol, key.timeframe) for key in CRYPTO_CELLS),
+            ),
+        }
+    )
+    from dataclasses import replace
+
+    return replace(plan, lower_evidence=audit)
+
+
+def _raises(instrument: str, timeframe: str):
+    raise OSError("unreadable")
+
+
+def test_readiness_is_derived_and_true_only_when_everything_holds() -> None:
+    unaudited = _full_plan(audited=False)
+    assert unaudited.blockers() == (LOWER_EVIDENCE_BLOCKER,)
+    assert unaudited.production_run_ready is False
+
+    failing = _full_plan(audited=True, passes=False)
+    assert LOWER_EVIDENCE_AUDIT_BLOCKER in failing.blockers()
+    assert failing.production_run_ready is False
+
+    ready = _full_plan(audited=True)
+    assert ready.blockers() == ()
+    assert ready.production_run_ready is True
+    assert ready.summary()["lower_evidence_audit_passes"] is True
+    assert ready.summary()["lower_evidence_availability_digest"]
+
+
+def test_readiness_does_not_require_finer_data_for_every_cell() -> None:
+    ready = _full_plan(audited=True)
+    assert ready.production_run_ready
+    audit = ready.lower_evidence
+    assert audit is not None
+    assert audit.availability_for(CROSS_ASSET_FAMILY, "SPX", "D1").sealed == ()
+    assert audit.availability_for(CRYPTO_ASSET_FAMILY, "BTCUSDT", "M1").accepted == ()
+
+
+def test_the_full_production_plan_refuses_to_run_unbounded_when_not_ready(
+    tmp_path: Path,
+) -> None:
+    """The guard that stops an accidental 272M-decision rehearsal."""
+    with pytest.raises(FullReplayError, match="unbounded"):
+        run_full_replay(
+            _cross_root(tmp_path),
+            checkpoint_root=tmp_path / "cp",
+            report_path=tmp_path / "report.json",
+            observation_root=tmp_path / "obs",
+            preflight=_full_plan(audited=False),
+        )
+
+
+def test_a_bounded_rehearsal_of_the_full_plan_is_still_allowed(
+    tmp_path: Path,
+) -> None:
+    # The guard is about `unit_limit is None`, so a bounded rehearsal must
+    # get past it and into execution. The fixture root holds EURUSD only, so
+    # reaching the first declared cell's reader *is* the proof.
+    with pytest.raises(PersistedDatasetError, match="AUDUSD/D1"):
+        run_full_replay(
+            _cross_root(tmp_path),
+            checkpoint_root=tmp_path / "cp",
+            report_path=tmp_path / "report.json",
+            observation_root=tmp_path / "obs",
+            preflight=_full_plan(audited=False),
+            unit_limit=1,
+        )
+
+
+def test_the_report_and_run_identity_carry_lower_evidence_provenance(
+    tmp_path: Path,
+) -> None:
+    root = _cross_root(tmp_path)
+    run = _run(tmp_path, root, label="prov", lower=True)
+    evidence = run.core["lower_evidence"]
+    assert evidence["lower_evidence_cursor_version"] == LOWER_EVIDENCE_CURSOR_VERSION
+    assert evidence["preference_policy_version"] == HISTORICAL_OUTCOME_POLICY_VERSION
+    # No root path anywhere in the identity.
+    assert str(root) not in json.dumps(run.core["run_identity_inputs"])
+    inputs = run.core["run_identity_inputs"]["lower_evidence"]
+    assert inputs["lower_evidence_cursor_version"] == LOWER_EVIDENCE_CURSOR_VERSION
+    bare = _run(tmp_path / "bare", root, label="bare", lower=False)
+    assert bare.run_identity != run.run_identity
+
+
+def test_a_report_without_the_production_cursor_cannot_verify_as_complete(
+    tmp_path: Path,
+) -> None:
+    from app.historical_evaluation.full_replay import _require_complete
+
+    with pytest.raises(FullReplayError, match="audited lower-evidence"):
+        _require_complete(
+            {
+                "execution_units_declared": 0,
+                "execution_units_completed": 0,
+                "source_units": [],
+                "declared_units_digest": _digest_of_empty(),
+                "execution_units_declared_by_family": {},
+                "execution_units_completed_by_family": {},
+                "structurally_full_universe": True,
+                "production_evaluation_window": True,
+                "production_run_ready": True,
+                "lower_evidence": {"audited": False},
+            }
+        )
+
+
+def _digest_of_empty() -> str:
+    import hashlib
+
+    return hashlib.sha256(b"[]").hexdigest()
+
+
+def test_the_outcome_policy_version_is_untouched() -> None:
+    """The cursor names the supplier, never the semantics."""
+    assert HISTORICAL_OUTCOME_POLICY_VERSION == "historical-outcome-policy-v0.2"
+    assert LOWER_EVIDENCE_CURSOR_VERSION == "a10b5-lower-evidence-cursor-v0.1"
+    assert LOWER_TIMEFRAME_PREFERENCE["M1"] == ()
+    assert date(2022, 1, 1).year == _YEAR  # the frozen window's first year
+
+
+# -- the sealed observation shard identity binds the channel too -----------
+
+
+def test_the_cross_asset_shard_identity_binds_the_lower_evidence_channel(
+    tmp_path: Path,
+) -> None:
+    """Not only the unit seal: the authoritative rows carry it as well, so a
+    shard produced with no finer evidence can never read as one that had it."""
+    root = _cross_root(tmp_path)
+    sealed = {}
+    for label, cursor in (("off", None), ("on", _cross_cursor(root))):
+        _, _, shard = replay_shard_unit(
+            root,
+            EURUSD_H1,
+            identity=_IDENTITY,
+            selection=_SELECTION,
+            year=_YEAR,
+            lower_evidence=cursor,
+            observation_root=tmp_path / f"ident-{label}",
+        )
+        assert shard is not None
+        sealed[label] = shard
+    assert sealed["off"].identity["lower_evidence"][
+        "lower_evidence_cursor_version"
+    ] is None
+    assert (
+        sealed["on"].identity["lower_evidence"]["lower_evidence_cursor_version"]
+        == LOWER_EVIDENCE_CURSOR_VERSION
+    )
+    assert sealed["off"].digest() != sealed["on"].digest()
+    # And the cursor-sealed shard does not read back under the bare identity.
+    assert (
+        read_sealed_shard(
+            observation_shard_directory(
+                tmp_path / "ident-on", _SELECTION, EURUSD_H1
+            ),
+            _YEAR,
+            expected_identity=sealed["off"].identity,
+        )
+        is None
+    )
+
+
+def test_the_crypto_shard_identity_binds_the_lower_evidence_channel(
+    tmp_path: Path,
+) -> None:
+    key = DatasetSeriesKey("BTCUSDT", "H1")
+    candles = volatile(220)
+    root = tmp_path / "crypto"
+    persist_crypto(root, key, candles)
+    persist_crypto(root, DatasetSeriesKey("BTCUSDT", "M1"), volatile(600, timeframe="M1"))
+    unit = CryptoExecutionUnit(
+        dataset_hash="f" * 64,
+        symbol="BTCUSDT",
+        timeframe="H1",
+        year=_YEAR,
+        selection=ReplaySelection(
+            style=TradingStyle.SCALPING, requested_strategy=StrategyFamily.AUTO
+        ),
+    )
+    summary = summary_for(key, candles)
+    sealed = {}
+    for label, cursor in (
+        ("off", None),
+        ("on", LowerEvidenceCursor(crypto_opener(root), "BTCUSDT", "H1", ("M1",))),
+    ):
+        _, shard = replay_crypto_unit(
+            root,
+            unit,
+            summary=summary,
+            observation_root=tmp_path / f"cident-{label}",
+            lower_evidence=cursor,
+        )
+        assert shard is not None
+        sealed[label] = shard
+    assert sealed["off"].identity["lower_evidence"][
+        "lower_evidence_cursor_version"
+    ] is None
+    assert (
+        sealed["on"].identity["lower_evidence"]["lower_evidence_cursor_version"]
+        == LOWER_EVIDENCE_CURSOR_VERSION
+    )
+    assert sealed["off"].digest() != sealed["on"].digest()
+    assert (
+        read_sealed_shard(
+            crypto_observation_directory(tmp_path / "cident-on", unit),
+            _YEAR,
+            expected_identity=sealed["off"].identity,
+        )
+        is None
+    )
+
+
+def test_the_report_says_how_many_units_actually_had_finer_evidence(
+    tmp_path: Path,
+) -> None:
+    root = _cross_root(tmp_path)
+    bare = _run(tmp_path / "bare", root, label="bare", lower=False)
+    assert bare.core["lower_evidence"]["units_with_lower_evidence"] == 0
+    assert bare.core["lower_evidence"]["audited"] is False
+    with_cursor = _run(tmp_path / "with", root, label="with", lower=True)
+    assert with_cursor.core["lower_evidence"]["units_with_lower_evidence"] == 1

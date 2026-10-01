@@ -21,25 +21,28 @@ from app.historical_evaluation.cross_asset_dataset import (  # noqa: E402
     iter_cross_asset_series,
 )
 from app.historical_evaluation.crypto_replay import (  # noqa: E402
+    CRYPTO_ASSET_FAMILY,
+    CRYPTO_CELLS,
     CRYPTO_SELECTIONS,
 )
 from app.historical_evaluation.full_replay import (  # noqa: E402
+    CROSS_ASSET_FAMILY,
     FullReplayError,
+    PlannedUnit,
     preflight_full_replay,
     preflight_full_universe,
     run_full_replay,
     verify_full_replay_report,
 )
+from app.historical_evaluation.lower_evidence import (  # noqa: E402
+    production_lower_evidence,
+)
 from app.historical_evaluation.multimarket import (  # noqa: E402
     ACCEPTED_CRYPTO_DATASET_HASH,
-)
-from app.historical_evaluation.outcomes import (  # noqa: E402
-    LOWER_TIMEFRAME_PREFERENCE,
 )
 from app.historical_evaluation.persistence import (  # noqa: E402
     verify_persisted_dataset,
 )
-from app.historical_evaluation.replay import ReplaySelection, ReplayShard  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -68,22 +71,25 @@ def _preflight(root: Path, *, crypto_root: Path) -> None:
         _print(label, value)
     _print("plan_identity", plan.plan_identity())
 
-    # Which base families can be offered genuine finer-timeframe evidence
-    # from sealed data alone, once the production cursor exists.
-    for key in plan.cells():
-        available = [
-            candidate
-            for candidate in LOWER_TIMEFRAME_PREFERENCE[key.timeframe]
-            if (key.instrument, candidate)
-            in {(item.instrument, item.timeframe) for item in plan.cells()}
-        ]
-        if available:
+    # The deterministic lower-evidence availability audit, as recorded --
+    # never a second, hand-rolled derivation of the same thing.
+    audit = plan.lower_evidence
+    if audit is not None:
+        for cell, availability in sorted(audit.cells.items()):
             _print(
-                f"lower_evidence_sealed[{key.instrument}/{key.timeframe}]",
-                ",".join(available),
+                f"lower_evidence[{cell}]",
+                "accepted=" + (",".join(availability.accepted) or "-")
+                + " sealed=" + (",".join(availability.sealed) or "-"),
             )
-    for symbol in sorted({key.symbol for key, _, _ in plan.crypto_executions}):
-        _print(f"lower_evidence_sealed[{symbol}]", "M1,M5,M15,M30,H1,H4")
+        for family in (CROSS_ASSET_FAMILY, CRYPTO_ASSET_FAMILY):
+            payload = audit.family_payload(family)
+            for label in (
+                "cells",
+                "cells_with_sealed_lower_evidence",
+                "cells_with_no_lower_timeframe_by_policy",
+                "cells_with_unsealed_accepted_lower",
+            ):
+                _print(f"lower_evidence_{family}_{label}", payload[label])
 
     for cell, years in sorted(plan.gap_diagnostics.items()):
         _print(f"recorded_gaps[{cell}]", dict(sorted(years.items())))
@@ -129,15 +135,56 @@ def _run(args: argparse.Namespace) -> None:
         )
     # Refuse *before* any Stage A work: a plan that cannot be sealed as a
     # production result must not spend hours proving it.
-    plan = preflight_full_universe(root, resolve_root(args.crypto_root))
+    crypto_root = resolve_root(args.crypto_root)
+    plan = preflight_full_universe(root, crypto_root)
     if not plan.production_run_ready:
         raise FullReplayError(
             "this plan cannot be sealed as a production result, so the full "
             f"replay will not start: {list(plan.blockers())}"
         )
-    raise FullReplayError(  # pragma: no cover - unreachable while blocked
-        "production run path is gated on preflight readiness"
+    # A ready plan is 2,946 units and hundreds of millions of Stage-A
+    # decisions. The operator says so explicitly, every time.
+    if not args.confirm_production_run:
+        raise FullReplayError(
+            "this plan is production-ready; pass --confirm-production-run to "
+            f"start {plan.summary()['total_units']} execution units"
+        )
+    print("A10B5 FULL PRODUCTION REPLAY", flush=True)
+    for label, value in sorted(plan.summary().items()):
+        _print(label, value)
+
+    def progress(unit: PlannedUnit, reused: bool) -> None:
+        print(
+            f"unit={unit.asset_family}/{unit.instrument}/{unit.timeframe}"
+            f"/{unit.year}/{unit.selection.style.value}"
+            f"/{unit.selection.requested_strategy.value} "
+            f"{'REUSED' if reused else 'REPLAYED'}",
+            flush=True,
+        )
+
+    run = run_full_replay(
+        root,
+        checkpoint_root=Path(args.checkpoints).expanduser().resolve(),
+        report_path=Path(args.report).expanduser().resolve(),
+        observation_root=Path(args.observations).expanduser().resolve(),
+        crypto_root=crypto_root,
+        preflight=plan,
+        lower_evidence=production_lower_evidence(
+            root,
+            crypto_root,
+            cross_asset_family=CROSS_ASSET_FAMILY,
+            crypto_family=CRYPTO_ASSET_FAMILY,
+            crypto_cells=[(key.symbol, key.timeframe) for key in CRYPTO_CELLS],
+        ),
+        progress=progress,
     )
+    _print("status", run.status)
+    _print("units_completed", len(run.units))
+    _print("units_reused", run.resumed_shards)
+    _print("observations", run.core["observation_count"])
+    _print("run_identity", run.run_identity)
+    _print("report_hash", run.report_hash)
+    _print("reconciliation_all_hold", all(run.reconciliation.values()))
 
 
 def _rehearse(args: argparse.Namespace) -> None:
@@ -148,10 +195,11 @@ def _rehearse(args: argparse.Namespace) -> None:
     for label, value in sorted(plan.summary().items()):
         _print(label, value)
 
-    def progress(shard: ReplayShard, selection: ReplaySelection, reused: bool) -> None:
+    def progress(unit: PlannedUnit, reused: bool) -> None:
         print(
-            f"unit={shard.instrument}/{shard.timeframe}/{shard.year}"
-            f"/{selection.style.value}/{selection.requested_strategy.value} "
+            f"unit={unit.instrument}/{unit.timeframe}/{unit.year}"
+            f"/{unit.selection.style.value}"
+            f"/{unit.selection.requested_strategy.value} "
             f"{'REUSED' if reused else 'REPLAYED'}",
             flush=True,
         )
@@ -190,6 +238,7 @@ def main() -> int:
     parser.add_argument("--crypto-root")
     parser.add_argument("--observations")
     parser.add_argument("--unit-limit", type=int)
+    parser.add_argument("--confirm-production-run", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "preflight":

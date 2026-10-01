@@ -35,7 +35,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -81,6 +81,10 @@ from .domain import (
     EvidenceClass,
 )
 from .errors import HistoricalEvaluationError
+from .lower_evidence import (
+    LowerEvidenceCursor,
+    unit_lower_evidence,
+)
 from .observations import ObservationShardWriter, SealedObservationShard
 from .outcomes import OutcomeCandle, resolve_target_historical
 from .persistence import iter_persisted_series
@@ -197,7 +201,9 @@ def _sha256_json(payload: object) -> str:
 
 
 def crypto_observation_identity(
-    unit: CryptoExecutionUnit, summary: DatasetSeriesSummary
+    unit: CryptoExecutionUnit,
+    summary: DatasetSeriesSummary,
+    lower_evidence: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """What a sealed crypto observation shard binds.
 
@@ -230,6 +236,14 @@ def crypto_observation_identity(
             "segment_count": summary.segment_count,
         },
         "history_window_bars": crypto_window_bars(unit.timeframe),
+        # Lower evidence can change a Stage-C outcome, so it is part of the
+        # shard's identity: a shard sealed with no production cursor can
+        # never be mistaken for one sealed with it.
+        "lower_evidence": dict(
+            unit_lower_evidence(unit.timeframe, None)
+            if lower_evidence is None
+            else lower_evidence
+        ),
         "multi_market_evaluation_version": MULTI_MARKET_EVALUATION_VERSION,
         "opportunity_identity_version": OPPORTUNITY_IDENTITY_VERSION,
         "feature_version": FEATURE_VERSION_V2,
@@ -400,11 +414,6 @@ def crypto_stage_ab(
 # --------------------------------------------------------------------------- #
 
 
-LowerSeriesFor = Callable[
-    [DatasetSeriesKey, CryptoDecision], Mapping[str, Sequence[OutcomeCandle]] | None
-]
-
-
 def crypto_stage_c(
     decision: CryptoDecision,
     *,
@@ -536,7 +545,7 @@ def replay_crypto_unit(
     *,
     summary: DatasetSeriesSummary,
     observation_root: Path | None = None,
-    lower_series_for: LowerSeriesFor | None = None,
+    lower_evidence: LowerEvidenceCursor | None = None,
 ) -> tuple[ShardAggregate, SealedObservationShard | None]:
     """Replay one crypto cell-year under one selection, in one streaming pass.
 
@@ -546,9 +555,13 @@ def replay_crypto_unit(
     the very same observations.
     """
     key = unit.series_key()
+    if lower_evidence is not None:
+        lower_evidence.require_for(unit.symbol, unit.timeframe)
     window_bars = crypto_window_bars(unit.timeframe)
     interval = timedelta(seconds=TIMEFRAME_SECONDS_V2[unit.timeframe])
-    identity = crypto_observation_identity(unit, summary)
+    identity = crypto_observation_identity(
+        unit, summary, unit_lower_evidence(unit.timeframe, lower_evidence)
+    )
 
     aggregate = ShardAggregate()
     window: deque[Candle] = deque(maxlen=window_bars)
@@ -590,13 +603,18 @@ def replay_crypto_unit(
             evidence = _outcome_slice(
                 trail, offset, item.decision.expires_at, interval
             )
+            # Stage C, and only Stage C, reads finer evidence. Every field
+            # of `item.decision` was fixed before this line.
+            assert item.decision.entry_time is not None
             item.target_states = crypto_stage_c(
                 item.decision,
                 series=evidence,
                 lower_series=(
                     None
-                    if lower_series_for is None
-                    else lower_series_for(key, item.decision)
+                    if lower_evidence is None
+                    else lower_evidence(
+                        item.decision.entry_time, item.decision.expires_at
+                    )
                 ),
             )
             item.resolved = True

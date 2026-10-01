@@ -963,3 +963,126 @@ projected Stage-A work **272,554,584** decisions (cross 72,338,520 + crypto
 Remaining blocker: the production lower-timeframe evidence cursor only.
 A10B5 is `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10 remains
 `ACTIVE / NOT COMPLETE`.
+
+## A10B5 — production lower-timeframe evidence cursor
+
+The accepted resolver `historical-outcome-policy-v0.2` already owned every
+semantic question about finer-timeframe evidence: finest-first preference,
+full-base-candle ambiguity escalation, exact OHLC reconstruction, exact
+temporal coverage, partial-horizon Mode B, fallback from an unusable finer
+candidate to an accepted coarser one, `AMBIGUOUS` and `INSUFFICIENT_DATA`.
+None of it moved. `LOWER_TIMEFRAME_PREFERENCE` is not duplicated, and the
+outcome policy is **not** bumped — the cursor names the *supplier*, not the
+semantics.
+
+**What the cursor does.** `lower_evidence.py` supplies genuine sealed lower
+candles for one decision's `[entry_time, expires_at]` window and makes no
+judgement about them. Nothing is filled, interpolated, forward-filled or
+trimmed to force a reconstruction, so a real gap stays visible as a gap and
+the outcome degrades on the resolver's own terms. Version
+`a10b5-lower-evidence-cursor-v0.1`.
+
+**One monotonic scan per lower series per execution unit.** Requests inside
+a unit are chronological, so each lower series is opened once and read
+forwards; a later decision continues the same scan and never seeks back.
+Candles starting before the current request's entry are evicted, and reading
+stops at the first candle closing past the horizon — so the retained buffer
+is bounded by the request window, never by the series. No full series and no
+M1 year is ever materialized. Proved with an instrumented iterator on *both*
+readers: one open, every candle read exactly once, buffer ≤ one window plus
+one lookahead candle.
+
+**One interface, two readers.** `SeriesOpener` is a single callable:
+`cross_asset_opener` streams sealed cross-asset bars through the accepted
+`outcome_bar` converter (so a lower bar lands on the same bar clock Stage A
+and Stage C already agree on), and `crypto_opener` streams
+`iter_persisted_series`, whose `Candle` already *is* the resolver's input
+protocol. No framework, no second dataset model, no provider call.
+
+**Stage C only.** A cursor is reachable from outcome resolution alone, and a
+mis-wired cursor raises rather than quietly feeding another cell's candles.
+Replaying the same unit with and without a cursor produces byte-identical
+observations apart from `target_states`.
+
+**Availability is recorded, not assumed.** The preflight audits every
+accepted base cell, separating *no lower timeframe exists by policy* from
+*policy accepts finer evidence but that series is not sealed*. Neither is a
+blocker; the only failure is a sealed series the cursor cannot open.
+
+| family | cells | with sealed lower evidence | none by policy | accepted but unsealed |
+| --- | --- | --- | --- | --- |
+| CROSS_ASSET | 31 | 24 | 5 (the M1 bases) | 6 (SPX/D1, DJI/D1, and the four FX D1 cells' H4) |
+| CRYPTO | 28 | 24 | 4 (the M1 bases) | 0 |
+
+`EURUSD/D1` is offered `M1,M5,M15,M30,H1` (H4 is accepted by policy but
+deliberately excluded from the dataset); `XAUUSD/H1` is offered
+`M1,M5,M15,M30`; `SPX/D1` and `DJI/D1` are offered none; every crypto `D1`
+cell is offered all six. No unsupported instrument or timeframe was promoted.
+
+**Resume invalidation.** The lower-evidence block — cursor version,
+preference-policy version, accepted and supplied lower timeframes — is bound
+into the sealed observation-shard identity *and* the aggregate-unit source,
+for both families. A unit sealed before the production cursor existed has no
+such block and cannot resume as equivalent; the exact cursor version plus the
+exact source resumes with no Stage A; a changed cursor version or a changed
+supplied set replays. Lower candle *bytes* need no separate cache identity:
+the v0.2 composite hash and the v0.1 dataset hash already cover every lower
+series the cursor can offer.
+
+**Production readiness is derived.** `production_run_ready` is
+`not blockers()`: the whole accepted universe, the production window, both
+dataset identities verified, and a lower-evidence audit that genuinely opened
+every sealed finer series. It does **not** require finer data for every base
+cell. A plan built without the audit reports
+`PRODUCTION_LOWER_EVIDENCE_NOT_AUDITED`; an audit that found an unopenable
+sealed series reports `PRODUCTION_LOWER_EVIDENCE_SERIES_UNOPENABLE`.
+
+**Resource safety.** The full production plan with `unit_limit is None` that
+could not be sealed as a production result now raises *before* the execution
+loop, so an accidental 272-million-decision rehearsal is impossible; a
+not-yet-ready rehearsal must name an explicit bound. The operator `run`
+command additionally requires `--confirm-production-run`.
+
+**Exact counts.** Preflight selection counts are derived from the declared
+selection sets, never `cells x constant`, so a short plan reports the short
+number.
+
+**Final two-root production preflight** (this HEAD, both real sealed roots
+re-verified):
+
+- crypto `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`
+  = accepted `historical-dataset-v0.1`, 8,342,336 candles, 48 segments
+- cross-asset `c08bee77d211b750f915cfe833af66f97cf641f0ac7ebc6012f04f2c9817562c`
+  = accepted `historical-dataset-v0.2`, session policy
+  `a10-cross-asset-session-policy-v0.2`
+- **59 cells / 982 cell-selection combinations / 2,946 execution units**
+  (cross 31/310/930, crypto 28/672/2,016), years 2022–2024
+- `plan_identity = 79638473fc88f8f3eb3a8add47cb4968d102cfa786b9f0b761ffffc28e08087e`
+  (the earlier `bf94a06e…` is stale: the canonical plan identity changed in
+  `103c5823`)
+- lower evidence: `a10b5-lower-evidence-cursor-v0.1`, 59 audited cells,
+  `lower_evidence_unopenable=[]`, availability digest
+  `d369009abda492b5d51a27ee8a47e4e39ada30027639cdc29e98e3a6c607ac5a`
+- projected Stage-A work **272,554,584** decisions (cross 72,338,520 +
+  crypto 200,216,064); observation rows upper bound 272,554,584; output bytes
+  `UNKNOWN`
+- `structurally_full_universe=True`, `production_evaluation_window=True`,
+  **`production_run_ready=True`, `blockers=[]`**
+
+**Tests** — 40 focused lower-evidence tests, 28 crypto, 121 across B5
+integration and cross-asset B5, 66 B4, 82 resolver/parity; 810 across
+historical-evaluation; 751 across trading-modes, multi-strategy and
+cross-asset. Full engine suite once: **3,616 passed / 151 skipped**.
+Deliberate breakage confirmed all nine of: reopening the scan per request,
+removing eviction, appending a synthetic candle, hardcoding readiness,
+dropping the unit source binding, removing the resource guard, dropping the
+lower-evidence block from the crypto shard identity, dropping it from the
+cross-asset shard identity, and having the cursor pre-decide by withholding
+its finest candidate.
+
+A10B5 is `IMPLEMENTATION COMPLETE / PRODUCTION READY / REPLAY NOT RUN /
+REVIEW PENDING`. **The 2,946-unit production replay has not been run and no
+historical performance result, win rate, Signal Coverage or TP-vs-SL figure
+exists.** Zero provider requests; sealed bytes, manifests, session policy,
+eligibility and the outcome policy are unchanged. A10B6 has not started and
+A10 remains `ACTIVE / NOT COMPLETE`.

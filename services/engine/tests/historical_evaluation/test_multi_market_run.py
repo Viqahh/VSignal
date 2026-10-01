@@ -44,6 +44,9 @@ from app.historical_evaluation.full_replay import (
     run_full_replay,
     verify_full_replay_report,
 )
+from app.historical_evaluation.lower_evidence import (
+    LOWER_EVIDENCE_CURSOR_VERSION,
+)
 from app.historical_evaluation.observations import (
     observation_header_path,
     read_sealed_shard,
@@ -283,6 +286,27 @@ def _promote(report: Path, **overrides) -> None:
         production_run_ready=True,
         blockers=[],
     )
+    # Lower evidence is part of what COMPLETE means, so a hand-promoted
+    # report must claim it too -- on the units as well as in the core.
+    core["lower_evidence"] = {
+        **core.get("lower_evidence", {}),
+        "lower_evidence_cursor_version": LOWER_EVIDENCE_CURSOR_VERSION,
+        "audited": True,
+        "unopenable": [],
+    }
+    core["source_units"] = [
+        {
+            **unit,
+            "source": {
+                **unit["source"],
+                "lower_evidence": {
+                    **unit["source"].get("lower_evidence", {}),
+                    "lower_evidence_cursor_version": LOWER_EVIDENCE_CURSOR_VERSION,
+                },
+            },
+        }
+        for unit in core["source_units"]
+    ]
     core.update(overrides)
     stored["core"] = core
     stored["status"] = "COMPLETE"

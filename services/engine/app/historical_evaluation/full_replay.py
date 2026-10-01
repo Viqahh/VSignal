@@ -95,6 +95,14 @@ from .domain import (
     HISTORICAL_OUTCOME_POLICY_VERSION,
     EvidenceClass,
 )
+from .lower_evidence import (
+    LOWER_EVIDENCE_CURSOR_VERSION,
+    LowerEvidenceAudit,
+    LowerEvidenceCursor,
+    LowerEvidenceProvider,
+    production_lower_evidence,
+    unit_lower_evidence,
+)
 from .multimarket import (
     ACCEPTED_CRYPTO_DATASET_HASH,
     HistoricalEligibility,
@@ -105,7 +113,6 @@ from .observations import (
     SealedObservationShard,
     read_sealed_shard,
 )
-from .outcomes import OutcomeCandle
 from .persistence import verify_persisted_dataset
 from .replay import (
     ENTRY_POLICY,
@@ -140,6 +147,7 @@ __all__ = [
     "selection_namespace",
     "selection_root",
     "CROSS_ASSET_FAMILY",
+    "LOWER_EVIDENCE_AUDIT_BLOCKER",
     "LOWER_EVIDENCE_BLOCKER",
     "PlannedUnit",
     "accepted_selections",
@@ -169,9 +177,16 @@ COMPLETE_STATUS = "COMPLETE"
 REHEARSAL_STATUS = "REHEARSAL"
 
 #: Stage C's finer-timeframe evidence is part of the accepted outcome
-#: policy and the production path does not supply it yet, so no run may be
-#: sealed as a production result. This is the one blocker this slice leaves.
-LOWER_EVIDENCE_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_CURSOR_NOT_IMPLEMENTED"
+#: policy, so a plan that has not been audited for it cannot be sealed as a
+#: production result. The production cursor exists; this says only that
+#: *this* plan was built without running the availability audit (a
+#: cross-asset-only preflight, or a hand-constructed plan).
+LOWER_EVIDENCE_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_NOT_AUDITED"
+
+#: The audit ran and found a lower series that the sealed universe claims to
+#: provide but the cursor could not open. A cell with no finer data at all
+#: is *not* this -- that is recorded availability, not a blocker.
+LOWER_EVIDENCE_AUDIT_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_SERIES_UNOPENABLE"
 
 _LIMITATIONS: tuple[str, ...] = (
     "Both replay seams exist: the accepted A10B4 cross-asset seam over "
@@ -185,14 +200,21 @@ _LIMITATIONS: tuple[str, ...] = (
     "strategies. For crypto, manual NEWS is a candidate opportunity marked "
     "HISTORICAL_NEWS_UNSUPPORTED and AUTO degrades through the accepted "
     "router; no historical news is fetched or reconstructed.",
-    "The production lower-timeframe evidence cursor is NOT implemented. "
-    "Stage C's finer-timeframe channel is the accepted resolver's own and is "
-    "exercised by tests, but no run supplies it, so an irreducibly ambiguous "
-    "candle is reported AMBIGUOUS rather than resolved. AMBIGUOUS enters "
-    "neither side of TP-vs-SL, so this reduces resolution, never direction.",
-    "Because of that, no run can be sealed as a production result: a "
-    "bounded or not-yet-ready run seals as REHEARSAL and the verifier "
-    "refuses it. No full production historical result exists.",
+    "Stage C's finer-timeframe evidence comes from the production "
+    f"{LOWER_EVIDENCE_CURSOR_VERSION} cursor, which supplies genuine sealed "
+    "lower candles only. Every semantic judgement -- finest-first, exact "
+    "reconstruction, exact coverage, fallback, AMBIGUOUS, INSUFFICIENT_DATA "
+    "-- stays with historical-outcome-policy-v0.2, which is unchanged. A "
+    "real gap stays a gap: nothing is filled or interpolated.",
+    "Finer evidence does not exist everywhere. Base M1 has no lower "
+    "timeframe by policy, and SPX/D1, DJI/D1 and the deliberately excluded "
+    "forex/XAU H4 have none sealed. Those cells resolve on base evidence "
+    "alone, so an irreducibly ambiguous candle there is reported AMBIGUOUS "
+    "-- which enters neither side of TP-vs-SL, reducing resolution, never "
+    "direction.",
+    "A bounded or not-yet-ready run seals as REHEARSAL and the verifier "
+    "refuses it as a production result. No full production historical "
+    "result exists: the production replay has not been run.",
     "The deterministic per-observation stream is sealed per execution unit "
     "and is the source of truth; this report is derived from it, and any UTC "
     "sub-window can be re-aggregated by filtering it without re-running any "
@@ -311,6 +333,10 @@ class FullReplayPreflight:
     crypto_dataset_hash: str | None = None
     crypto_executions: tuple[tuple[DatasetSeriesKey, ReplaySelection, int], ...] = ()
     crypto_summaries: Mapping[str, DatasetSeriesSummary] = field(default_factory=dict)
+    #: The deterministic lower-evidence availability audit, when one was
+    #: run. ``None`` means this plan was never audited, which is itself a
+    #: blocker -- never a silent "no finer evidence needed".
+    lower_evidence: LowerEvidenceAudit | None = None
 
     def cells(self) -> tuple[CrossAssetSeriesKey, ...]:
         return tuple(dict.fromkeys(key for key, _, _ in self.executions))
@@ -443,25 +469,36 @@ class FullReplayPreflight:
 
     @property
     def production_run_ready(self) -> bool:
-        """False until the production lower-evidence cursor exists.
+        """Mechanically derived -- never a constant, in either direction.
 
-        A plan can be complete and still not be runnable: Stage C's
-        finer-timeframe evidence is an accepted part of
-        ``historical-outcome-policy-v0.2`` and the production path does not
-        supply it yet, so a run would systematically under-resolve ambiguity.
+        Every condition is something this plan actually established: the
+        whole accepted universe, the production window, both dataset
+        identities verified, and a lower-evidence audit that genuinely
+        opened every sealed finer series. It does **not** require every
+        base cell to have finer data; most legitimately do not.
         """
-        return False
+        return not self.blockers()
 
     def blockers(self) -> tuple[str, ...]:
-        out = [LOWER_EVIDENCE_BLOCKER, *self.structural_shortfalls()]
+        """Exactly what stops this plan being sealed as a production result."""
+        out = list(self.structural_shortfalls())
         if not self.is_production_window:
             out.append("NOT_THE_PRODUCTION_EVALUATION_WINDOW")
+        if self.lower_evidence is None:
+            out.append(LOWER_EVIDENCE_BLOCKER)
+        elif not self.lower_evidence.passes:
+            out.append(LOWER_EVIDENCE_AUDIT_BLOCKER)
         return tuple(out)
 
     def summary(self) -> dict[str, object]:
         cross_selections = sum(len(values) for values in self.selections().values())
-        crypto_cells = len({key for key, _, _ in self.crypto_executions})
-        crypto_selections_total = crypto_cells * len(CRYPTO_SELECTIONS)
+        crypto_by_cell = self.crypto_selections_by_cell()
+        crypto_cells = len(crypto_by_cell)
+        # Derived from the declared selection sets, never cells x constant:
+        # a short plan must report the short number.
+        crypto_selections_total = sum(
+            len(values) for values in crypto_by_cell.values()
+        )
         return {
             "dataset_version": self.identity.dataset_version,
             "composite_hash": self.identity.composite_hash,
@@ -496,6 +533,11 @@ class FullReplayPreflight:
             "production_evaluation_window": self.is_production_window,
             "production_run_ready": self.production_run_ready,
             "blockers": list(self.blockers()),
+            **(
+                {"lower_evidence_audited": False}
+                if self.lower_evidence is None
+                else self.lower_evidence.summary()
+            ),
         }
 
     def declared_units_digest(self) -> str:
@@ -604,6 +646,7 @@ def preflight_full_universe(
     *,
     years: Sequence[int] = REPLAY_YEARS,
     gap_diagnostics: bool = True,
+    lower_evidence: bool = True,
 ) -> FullReplayPreflight:
     """Verify **both** accepted roots, then build the full-universe plan.
 
@@ -639,11 +682,23 @@ def preflight_full_universe(
         for selection in crypto_selections(key)
         for year in plan.years
     )
+    audit = (
+        production_lower_evidence(
+            cross_asset_root,
+            crypto_root,
+            cross_asset_family=CROSS_ASSET_FAMILY,
+            crypto_family=CRYPTO_ASSET_FAMILY,
+            crypto_cells=[(key.symbol, key.timeframe) for key in CRYPTO_CELLS],
+        ).audit
+        if lower_evidence
+        else None
+    )
     return replace(
         plan,
         crypto_dataset_hash=manifest.dataset_hash,
         crypto_executions=crypto_executions,
         crypto_summaries=summaries,
+        lower_evidence=audit,
     )
 
 
@@ -735,6 +790,7 @@ def observation_identity(
     shard: ReplayShard,
     selection: ReplaySelection,
     series_hash: str,
+    lower_evidence: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """What a sealed observation shard binds. No absolute path, by design.
 
@@ -756,6 +812,14 @@ def observation_identity(
         "feature_version": FEATURE_VERSION,
         "risk_version": RISK_VERSION,
         "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
+        # Lower evidence can change a Stage-C outcome, so it is part of the
+        # shard's identity: a shard sealed with no production cursor can
+        # never be mistaken for one sealed with it.
+        "lower_evidence": dict(
+            unit_lower_evidence(shard.timeframe, None)
+            if lower_evidence is None
+            else lower_evidence
+        ),
         # The multi-market identity, not the crypto-only legacy constant.
         "multi_market_evaluation_version": MULTI_MARKET_EVALUATION_VERSION,
         "opportunity_identity_version": OPPORTUNITY_IDENTITY_VERSION,
@@ -842,12 +906,6 @@ class _Queued:
     target_states: dict[str, str] = field(default_factory=dict)
 
 
-LowerSeriesFor = Callable[
-    [CrossAssetSeriesKey, ReplayDecision],
-    Mapping[str, Sequence[OutcomeCandle]] | None,
-]
-
-
 def replay_shard_unit(
     root: Path,
     key: CrossAssetSeriesKey,
@@ -856,7 +914,7 @@ def replay_shard_unit(
     selection: ReplaySelection,
     year: int,
     series_hash: str | None = None,
-    lower_series_for: LowerSeriesFor | None = None,
+    lower_evidence: LowerEvidenceCursor | None = None,
     observation_root: Path | None = None,
 ) -> tuple[ReplayShardResult, ShardAggregate, SealedObservationShard | None]:
     """Replay one sealed cell-year and aggregate it in one streaming pass.
@@ -872,6 +930,8 @@ def replay_shard_unit(
     rows later reproduces these counters exactly.
     """
     selection.validate_for(key)
+    if lower_evidence is not None:
+        lower_evidence.require_for(key.instrument, key.timeframe)
     resolved_hash = series_hash or bind_series(root, key, identity)
     shard = ReplayShard(
         composite_hash=identity.composite_hash,
@@ -886,7 +946,13 @@ def replay_shard_unit(
     horizon_bars = -(-int(horizon.total_seconds()) // int(key.interval.total_seconds()))
     capacity = max(horizon_bars + _TRAIL_MARGIN, REPLAY_WINDOW_BARS)
 
-    unit = observation_identity(identity, shard, selection, resolved_hash)
+    unit = observation_identity(
+        identity,
+        shard,
+        selection,
+        resolved_hash,
+        unit_lower_evidence(key.timeframe, lower_evidence),
+    )
     aggregate = ShardAggregate()
     trail: list[CrossAssetDatasetBar] = []
     queue: deque[_Queued] = deque()
@@ -985,13 +1051,18 @@ def replay_shard_unit(
             if end < len(trail) and is_segment_boundary(key, bar.key, trail[end]):
                 break
         series = [outcome_bar(key, trail[index]) for index in range(offset, end)]
+        # Stage C, and only Stage C, reads finer evidence. The whole of
+        # `item.decision` -- features, strategy, direction, strength, entry,
+        # stop and targets -- was fixed long before this line.
         outcome = stage_c(
             key,
             item.decision,
             series=series,
             expires_at=item.expires_at,
             lower_series=(
-                None if lower_series_for is None else lower_series_for(key, item.decision)
+                None
+                if lower_evidence is None or not series
+                else lower_evidence(series[0].open_time, item.expires_at)
             ),
         )
         item.target_states = {PRIMARY_TARGET_LEVEL: outcome.state.value}
@@ -1181,6 +1252,7 @@ def _load_unit(
     identity: ReplayDatasetIdentity,
     selection: ReplaySelection,
     series_hash: str,
+    lower_evidence: Mapping[str, object],
     *,
     observation_root: Path | None = None,
 ) -> SourceUnit | None:
@@ -1222,9 +1294,16 @@ def _load_unit(
     expected = reproducibility_inputs(shard, identity, selection, series_hash)
     if not isinstance(source, Mapping):
         return None
-    if set(source) != set(expected) | STREAMED_SHARD_FIELDS | {"checkpoint_digest"}:
+    if set(source) != set(expected) | STREAMED_SHARD_FIELDS | {
+        "checkpoint_digest",
+        "lower_evidence",
+    }:
         return None
     if {name: source[name] for name in expected} != expected:
+        return None
+    # A unit sealed with different lower evidence -- a different cursor
+    # version, or none at all -- is not this unit's result.
+    if source["lower_evidence"] != dict(lower_evidence):
         return None
     if source["checkpoint_digest"] != completed_shard_digest(
         selection_root(checkpoint_root, selection), shard
@@ -1251,7 +1330,7 @@ def _load_unit(
             observation_shard_directory(observation_root, selection, _cell_of(shard)),
             shard.year,
             expected_identity=reproducibility_observation_unit(
-                identity, shard, selection, series_hash
+                identity, shard, selection, series_hash, lower_evidence
             ),
         )
         if sealed is None:
@@ -1302,9 +1381,12 @@ def reproducibility_observation_unit(
     shard: ReplayShard,
     selection: ReplaySelection,
     series_hash: str,
+    lower_evidence: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The observation-shard identity, rebuilt without running anything."""
-    return observation_identity(identity, shard, selection, series_hash)
+    return observation_identity(
+        identity, shard, selection, series_hash, lower_evidence
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -1326,7 +1408,9 @@ class FullReplayRun:
 
 
 def _run_identity(
-    plan: FullReplayPreflight, units: Sequence[SourceUnit]
+    plan: FullReplayPreflight,
+    units: Sequence[SourceUnit],
+    provider: LowerEvidenceProvider | None = None,
 ) -> dict[str, object]:
     """Everything a rerun would have to match, and no absolute path.
 
@@ -1345,6 +1429,20 @@ def _run_identity(
         "multi_market_evaluation_version": MULTI_MARKET_EVALUATION_VERSION,
         "opportunity_identity_version": OPPORTUNITY_IDENTITY_VERSION,
         "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
+        # Lower-evidence provenance: the cursor version actually configured,
+        # the policy that owns the preference map (never a second copy of
+        # it), and a digest of the availability the audit recorded.
+        "lower_evidence": {
+            "lower_evidence_cursor_version": (
+                None if provider is None else LOWER_EVIDENCE_CURSOR_VERSION
+            ),
+            "preference_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
+            "availability_digest": (
+                None
+                if plan.lower_evidence is None
+                else plan.lower_evidence.digest()
+            ),
+        },
         "evaluation_window_start": FROZEN_WINDOW_START.isoformat(),
         "evaluation_window_end": FROZEN_WINDOW_END.isoformat(),
         "years": list(plan.years),
@@ -1404,6 +1502,21 @@ def _run_identity(
     return payload
 
 
+def _cursor_for(
+    provider: LowerEvidenceProvider | None, planned: PlannedUnit
+) -> LowerEvidenceCursor | None:
+    """One fresh cursor per execution unit.
+
+    A cursor's monotonic scan is only valid for the chronological requests
+    of the unit it was built for, so it is never shared across units.
+    """
+    if provider is None:
+        return None
+    return provider.cursor(
+        planned.asset_family, planned.instrument, planned.timeframe
+    )
+
+
 def _run_cross_asset_unit(
     root: Path,
     planned: PlannedUnit,
@@ -1413,7 +1526,7 @@ def _run_cross_asset_unit(
     series_hash: str,
     checkpoint_root: Path,
     observation_root: Path | None,
-    lower_series_for: LowerSeriesFor | None,
+    lower_evidence: LowerEvidenceCursor | None,
 ) -> tuple[SourceUnit, bool]:
     """The accepted A10B4 + A10B5 cross-asset path, unchanged."""
     shard = ReplayShard(
@@ -1422,12 +1535,14 @@ def _run_cross_asset_unit(
         timeframe=key.timeframe,
         year=planned.year,
     )
+    binding = unit_lower_evidence(key.timeframe, lower_evidence)
     existing = _load_unit(
         checkpoint_root,
         shard,
         plan.identity,
         planned.selection,
         series_hash,
+        binding,
         observation_root=observation_root,
     )
     if existing is not None:
@@ -1440,7 +1555,7 @@ def _run_cross_asset_unit(
         selection=planned.selection,
         year=planned.year,
         series_hash=series_hash,
-        lower_series_for=lower_series_for,
+        lower_evidence=lower_evidence,
         observation_root=observation_root,
     )
     write_json_atomic(
@@ -1453,6 +1568,7 @@ def _run_cross_asset_unit(
         source={
             **result.content_identity(),
             "checkpoint_digest": result.checkpoint_digest(),
+            "lower_evidence": binding,
         },
         observation_digest=None if sealed is None else sealed.digest(),
         observation_count=None if sealed is None else sealed.observation_count,
@@ -1474,7 +1590,9 @@ def _crypto_unit_for(planned: PlannedUnit) -> CryptoExecutionUnit:
 
 
 def _crypto_source(
-    unit: CryptoExecutionUnit, summary: DatasetSeriesSummary
+    unit: CryptoExecutionUnit,
+    summary: DatasetSeriesSummary,
+    lower_evidence: Mapping[str, object],
 ) -> dict[str, object]:
     """Crypto's own provenance. No faked series hash, no faked B4 fields.
 
@@ -1489,6 +1607,7 @@ def _crypto_source(
             "series_identity"
         ],
         "history_window_bars": crypto_window_bars(unit.timeframe),
+        "lower_evidence": dict(lower_evidence),
     }
 
 
@@ -1499,6 +1618,7 @@ def _run_crypto_unit(
     plan: FullReplayPreflight,
     checkpoint_root: Path,
     observation_root: Path | None,
+    lower_evidence: LowerEvidenceCursor | None,
 ) -> tuple[SourceUnit, bool]:
     """Orchestrate the already-implemented crypto seam. Never reinterpret it.
 
@@ -1511,7 +1631,9 @@ def _run_crypto_unit(
     summary = plan.crypto_summaries.get(cell)
     if summary is None:
         raise FullReplayError(f"{cell} has no verified crypto series summary")
-    source = _crypto_source(unit, summary)
+    source = _crypto_source(
+        unit, summary, unit_lower_evidence(planned.timeframe, lower_evidence)
+    )
 
     existing = _load_crypto_unit(
         checkpoint_root, unit, planned, source, observation_root=observation_root
@@ -1524,6 +1646,7 @@ def _run_crypto_unit(
         unit,
         summary=summary,
         observation_root=observation_root,
+        lower_evidence=lower_evidence,
     )
     completed = SourceUnit(
         unit=planned,
@@ -1591,7 +1714,9 @@ def _load_crypto_unit(
             crypto_observation_directory(observation_root, unit),
             unit.year,
             expected_identity=crypto_observation_identity(
-                unit, _summary_from(content["source"])
+                unit,
+                _summary_from(content["source"]),
+                content["source"].get("lower_evidence"),
             ),
         )
         if sealed is None:
@@ -1654,7 +1779,7 @@ def run_full_replay(
     crypto_root: Path | None = None,
     preflight: FullReplayPreflight | None = None,
     unit_limit: int | None = None,
-    lower_series_for: LowerSeriesFor | None = None,
+    lower_evidence: LowerEvidenceProvider | None = None,
     progress: Callable[[PlannedUnit, bool], None] | None = None,
 ) -> FullReplayRun:
     """Replay and aggregate the eligible universe, then seal one report.
@@ -1665,10 +1790,16 @@ def run_full_replay(
     partial run can never be mistaken for the full universe, whatever its
     numbers look like.
 
-    A ``COMPLETE`` report additionally requires an observation root: the
-    deterministic observation stream is the accepted source of truth, so an
-    aggregate with no authoritative rows behind it is not a production
-    result.
+    A ``COMPLETE`` report additionally requires an observation root and a
+    configured lower-evidence provider: the deterministic observation stream
+    is the accepted source of truth, and Stage C's accepted finer-timeframe
+    channel must actually be supplied.
+
+    **Resource safety.** The full production plan is 2,946 units and
+    hundreds of millions of Stage-A decisions. Running it unbounded while it
+    could not be sealed as a production result would spend hours proving
+    nothing, so that combination raises *before* the execution loop. A
+    not-yet-ready rehearsal must name an explicit ``unit_limit``.
     """
     plan = preflight or preflight_full_replay(root)
     declared = plan.canonical_units()
@@ -1688,7 +1819,21 @@ def run_full_replay(
         and plan.is_full_universe
         and plan.production_run_ready
         and observation_root is not None
+        and lower_evidence is not None
     )
+    if (
+        unit_limit is None
+        and plan.is_full_universe
+        and len(declared) > 1
+        and not complete_possible
+    ):
+        raise FullReplayError(
+            "refusing to run the whole production plan unbounded when it "
+            "could not be sealed as a production result; pass an explicit "
+            f"unit_limit for a rehearsal. blockers={list(plan.blockers())} "
+            f"observations={observation_root is not None} "
+            f"lower_evidence={lower_evidence is not None}"
+        )
     if any(unit.is_crypto for unit in executions) and crypto_root is None:
         raise FullReplayError(
             "the plan declares crypto execution units; pass crypto_root"
@@ -1708,6 +1853,7 @@ def run_full_replay(
                 plan=plan,
                 checkpoint_root=checkpoint_root,
                 observation_root=observation_root,
+                lower_evidence=_cursor_for(lower_evidence, planned),
             )
         else:
             key = CrossAssetSeriesKey(planned.instrument, planned.timeframe)
@@ -1721,7 +1867,7 @@ def run_full_replay(
                 series_hash=series_hashes[key],
                 checkpoint_root=checkpoint_root,
                 observation_root=observation_root,
-                lower_series_for=lower_series_for,
+                lower_evidence=_cursor_for(lower_evidence, planned),
             )
         resumed += int(reused)
         units.append(unit)
@@ -1730,9 +1876,11 @@ def run_full_replay(
             progress(planned, reused)
 
     reconciliation = require_reconciled(total)
-    identity_payload = _run_identity(plan, units)
+    identity_payload = _run_identity(plan, units, lower_evidence)
     run_identity = _sha256_json(identity_payload)
-    core = _report_core(plan, units, total, reconciliation, identity_payload, run_identity)
+    core = _report_core(
+        plan, units, total, reconciliation, identity_payload, run_identity
+    )
     status = COMPLETE_STATUS if complete_possible else REHEARSAL_STATUS
     if status == COMPLETE_STATUS:
         # Assert the invariant rather than trusting the loop above.
@@ -1816,6 +1964,41 @@ def _report_core(
         "production_evaluation_window": plan.is_production_window,
         "production_run_ready": plan.production_run_ready,
         "blockers": list(plan.blockers()),
+        "lower_evidence": {
+            "lower_evidence_cursor_version": LOWER_EVIDENCE_CURSOR_VERSION,
+            "preference_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
+            "audited": plan.lower_evidence is not None,
+            # How many completed units were actually *supplied* finer
+            # evidence. The version above names the channel this build
+            # implements; this says whether it was used.
+            "units_with_lower_evidence": sum(
+                1
+                for unit in units
+                if isinstance(unit.source.get("lower_evidence"), Mapping)
+                and unit.source["lower_evidence"].get(  # type: ignore[union-attr]
+                    "lower_evidence_cursor_version"
+                )
+                == LOWER_EVIDENCE_CURSOR_VERSION
+            ),
+            "availability_digest": (
+                None
+                if plan.lower_evidence is None
+                else plan.lower_evidence.digest()
+            ),
+            "unopenable": (
+                []
+                if plan.lower_evidence is None
+                else list(plan.lower_evidence.unopenable)
+            ),
+            "by_family": (
+                {}
+                if plan.lower_evidence is None
+                else {
+                    family: plan.lower_evidence.family_payload(family)
+                    for family in (CROSS_ASSET_FAMILY, CRYPTO_ASSET_FAMILY)
+                }
+            ),
+        },
         "execution_units_declared": len(plan.canonical_units()),
         "execution_units_declared_by_family": {
             CROSS_ASSET_FAMILY: len(plan.executions),
@@ -1906,12 +2089,38 @@ def _require_complete(core: Mapping[str, object]) -> None:
             f"a complete report requires a production-ready run: "
             f"{core.get('blockers')}"
         )
+    # The production lower-evidence channel must have been audited *and*
+    # actually configured. A report that under-resolved ambiguity because no
+    # finer evidence was supplied is not a production result.
+    evidence = core.get("lower_evidence")
+    if not isinstance(evidence, dict) or not evidence.get("audited"):
+        raise FullReplayError(
+            "a complete report requires an audited lower-evidence channel"
+        )
+    if evidence.get("lower_evidence_cursor_version") != LOWER_EVIDENCE_CURSOR_VERSION:
+        raise FullReplayError(
+            "a complete report requires the accepted lower-evidence cursor "
+            f"{LOWER_EVIDENCE_CURSOR_VERSION}"
+        )
+    if evidence.get("unopenable"):
+        raise FullReplayError(
+            f"a sealed lower series could not be opened: {evidence['unopenable']}"
+        )
     for unit in units:
         assert isinstance(unit, dict)
         if unit.get("observation_digest") is None or unit.get("observation_count") is None:
             raise FullReplayError(
                 f"{unit.get('unit_id')} has no sealed observation shard, so the "
                 "report has no authoritative source rows"
+            )
+        source = unit.get("source")
+        bound = source.get("lower_evidence") if isinstance(source, dict) else None
+        if not isinstance(bound, dict) or bound.get(
+            "lower_evidence_cursor_version"
+        ) != LOWER_EVIDENCE_CURSOR_VERSION:
+            raise FullReplayError(
+                f"{unit.get('unit_id')} was replayed without the production "
+                "lower-evidence cursor"
             )
     if not core.get("reconciliation", {}).get("all_hold"):  # type: ignore[union-attr]
         raise FullReplayError("a complete report must reconcile")
