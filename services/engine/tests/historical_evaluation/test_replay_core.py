@@ -7,6 +7,7 @@ performance figure is computed -- A10B5 has not started.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import deque
 from datetime import UTC, date, datetime, timedelta
@@ -32,8 +33,11 @@ from app.historical_evaluation.errors import PersistedDatasetError
 from app.historical_evaluation.replay import (
     _SEALED_ORIGIN,
     ENTRY_POLICY,
+    REFERENCE_AVAILABLE,
+    REFERENCE_ENTRY_UNAVAILABLE,
     REPLAY_CONTRACT_VERSION,
     ReplayDatasetIdentity,
+    ReplayDecision,
     ReplayError,
     ReplaySelection,
     ReplayShard,
@@ -795,9 +799,9 @@ def test_an_incomplete_or_tampered_checkpoint_is_not_resumable(
 
 
 def test_no_checkpoint_is_written_when_the_shard_fails(tmp_path: Path) -> None:
-    bars = _fx_daily()
-    del bars[MINIMUM_OBSERVATIONS]
-    _persist(tmp_path, _EURUSD_D1, bars)
+    """A dataset gap is no longer a shard failure, so this uses one that is:
+    a year the series cannot produce a single decision for."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
     checkpoints = tmp_path / "checkpoints"
     with pytest.raises(ReplayError):
         replay_year_shard(
@@ -805,7 +809,7 @@ def test_no_checkpoint_is_written_when_the_shard_fails(tmp_path: Path) -> None:
             _EURUSD_D1,
             identity=_IDENTITY,
             selection=_SELECTION,
-            year=_YEAR,
+            year=2024,
             checkpoint_root=checkpoints,
         )
     assert not list(checkpoints.rglob("*.json"))
@@ -961,7 +965,11 @@ def test_replay_declares_no_eligibility_of_its_own() -> None:
 def test_asserted_closures_are_skipped_not_treated_as_gaps(tmp_path: Path) -> None:
     """The index calendar's weekends are genuine closures, not missing data."""
     _persist(tmp_path, _SPX_D1, _index_daily())
-    spanning = [d for d in _decisions(tmp_path, _SPX_D1) if d.sessions_skipped > 0]
+    spanning = [
+        d
+        for d in _decisions(tmp_path, _SPX_D1)
+        if d.has_reference and d.sessions_skipped > 0
+    ]
     assert spanning
     for decision in spanning:
         assert date.fromisoformat(decision.decision_key).weekday() == 4
@@ -969,18 +977,538 @@ def test_asserted_closures_are_skipped_not_treated_as_gaps(tmp_path: Path) -> No
         assert decision.sessions_skipped >= 2
 
 
-def test_a_missing_expected_reference_bar_fails_closed(tmp_path: Path) -> None:
+# -- accepted REFERENCE_ENTRY_UNAVAILABLE protocol -------------------------
+#
+# A10A design §10.3.1 step 1, repeated by the multi-market rebaseline §8: a
+# missing NEXT_BAR_OPEN makes the candidate REFERENCE_ENTRY_UNAVAILABLE. It
+# stays a candidate opportunity, no substitute price is invented, and a later
+# observed bar is never promoted into the missing reference's place. The
+# earlier implementation aborted the shard instead.
+
+
+def _gapped_daily() -> tuple[list, date]:
+    """FX D1 with one expected calendar date absent, and the C_k it orphans."""
     bars = _fx_daily()
+    missing = bars[MINIMUM_OBSERVATIONS].key
     del bars[MINIMUM_OBSERVATIONS]
+    assert is_expected_session_key(_EURUSD_D1, missing)
+    return bars, missing
+
+
+def test_a_missing_expected_reference_is_reported_not_aborted(
+    tmp_path: Path,
+) -> None:
+    bars, missing = _gapped_daily()
     _persist(tmp_path, _EURUSD_D1, bars)
-    with pytest.raises(ReplayError, match="is missing"):
-        replay_year_shard(
-            tmp_path,
-            _EURUSD_D1,
-            identity=_IDENTITY,
-            selection=_SELECTION,
-            year=_YEAR,
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+    orphaned = missing - timedelta(days=1)
+
+    stranded = [d for d in decisions if d.decision_key == orphaned.isoformat()]
+    assert len(stranded) == 1
+    assert stranded[0].reference_status == REFERENCE_ENTRY_UNAVAILABLE
+    assert not stranded[0].has_reference
+
+
+def _segmented_daily(*lengths: int) -> tuple[list, list[date]]:
+    """Consecutive FX D1 dates, split into contiguous segments.
+
+    One expected calendar date is simply absent between each segment --
+    which for these four D1 series is a genuine gap, not a closure. Returns
+    the persisted bars and the missing dates.
+    """
+    bars: list = []
+    missing: list[date] = []
+    current = date(2022, 1, 3)
+    for index, length in enumerate(lengths):
+        for _ in range(length):
+            bars.append(_bar(_EURUSD_D1, current, close=str(100 + len(bars))))
+            current += timedelta(days=1)
+        if index + 1 < len(lengths):
+            missing.append(current)
+            current += timedelta(days=1)
+    return bars, missing
+
+
+def _window_keys(window) -> list:
+    return [
+        observation.session_date
+        if hasattr(observation, "session_date")
+        else observation.open_time
+        for observation in window
+    ]
+
+
+def _emitted_windows(monkeypatch) -> list[tuple]:
+    """Capture every window Stage A is actually handed."""
+    import app.historical_evaluation.replay as module
+
+    captured: list[tuple] = []
+    original = module.stage_a
+
+    def spy(key, selection, window, decision_at):
+        captured.append(tuple(_window_keys(window)))
+        return original(key, selection, window, decision_at)
+
+    monkeypatch.setattr(module, "stage_a", spy)
+    return captured
+
+
+def test_a_later_open_is_never_substituted_for_a_missing_reference(
+    tmp_path: Path,
+) -> None:
+    """The bar after the gap is not promoted, and is not a candidate either.
+
+    It is the first observation of a *new* contiguous segment (A10A §6.3),
+    so it is warm-up, upstream of candidate creation -- never a record, and
+    never `REFERENCE_ENTRY_UNAVAILABLE`, which belongs only to a genuine
+    candidate whose Stage-B reference is missing.
+    """
+    bars, missing = _segmented_daily(MINIMUM_OBSERVATIONS, MINIMUM_OBSERVATIONS + 5)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+    orphaned = (missing[0] - timedelta(days=1)).isoformat()
+    after_gap = (missing[0] + timedelta(days=1)).isoformat()
+
+    stranded = next(d for d in decisions if d.decision_key == orphaned)
+    assert stranded.reference_status == REFERENCE_ENTRY_UNAVAILABLE
+    assert stranded.entry_reference_key is None
+    assert stranded.entry_reference_open is None
+    assert stranded.sessions_skipped is None
+    # Nothing anywhere reaches across the gap for a reference.
+    assert all(d.entry_reference_key != after_gap for d in decisions)
+    # And the first post-gap candle is not itself a decision.
+    assert all(d.decision_key != after_gap for d in decisions)
+
+
+def test_the_first_post_gap_candle_is_warm_up_not_a_decision(
+    tmp_path: Path,
+) -> None:
+    bars, missing = _segmented_daily(MINIMUM_OBSERVATIONS, MINIMUM_OBSERVATIONS + 5)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    keys = {d.decision_key for d in _decisions(tmp_path, _EURUSD_D1)}
+    rewarming = [
+        missing[0] + timedelta(days=offset)
+        for offset in range(1, MINIMUM_OBSERVATIONS)
+    ]
+    assert not keys & {day.isoformat() for day in rewarming}
+
+
+def test_no_emitted_stage_a_window_spans_a_gap(tmp_path: Path, monkeypatch) -> None:
+    bars, missing = _segmented_daily(MINIMUM_OBSERVATIONS, MINIMUM_OBSERVATIONS + 5)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    windows = _emitted_windows(monkeypatch)
+    _decisions(tmp_path, _EURUSD_D1)
+    assert windows
+    for window in windows:
+        assert len(window) == MINIMUM_OBSERVATIONS
+        before = [day for day in window if day < missing[0]]
+        after = [day for day in window if day > missing[0]]
+        assert not (before and after), "a window concatenated across the gap"
+        # Each window is itself contiguous within its segment.
+        assert window == tuple(
+            window[0] + timedelta(days=offset) for offset in range(len(window))
         )
+
+
+def test_decisions_resume_only_after_a_fresh_contiguous_window(
+    tmp_path: Path,
+) -> None:
+    """Exactly REPLAY_WINDOW_BARS fresh observations, not one fewer."""
+    segment = MINIMUM_OBSERVATIONS + 5
+    bars, missing = _segmented_daily(MINIMUM_OBSERVATIONS, segment)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+
+    first_new = missing[0] + timedelta(days=MINIMUM_OBSERVATIONS)
+    resumed = [d for d in decisions if d.decision_key > missing[0].isoformat()]
+    assert resumed[0].decision_key == first_new.isoformat()
+    # A segment of length L yields L - REPLAY_WINDOW_BARS + 1 candidates.
+    assert len(resumed) == segment - MINIMUM_OBSERVATIONS + 1
+    assert len(decisions) == 1 + len(resumed)
+
+
+def test_a_gap_during_warm_up_also_resets_the_rolling_history(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The boundary is a property of the bars, not of the decision.
+
+    Here the first segment never becomes decidable, so no record marks the
+    gap. If the reset were driven by the emitted decision instead of by the
+    bar pair, the warm-up would concatenate across the discontinuity and the
+    first candidate would appear a whole segment early, on a window that
+    spans it.
+    """
+    short = MINIMUM_OBSERVATIONS // 2
+    segment = MINIMUM_OBSERVATIONS + 5
+    bars, missing = _segmented_daily(short, segment)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    windows = _emitted_windows(monkeypatch)
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+
+    # Nothing from the first segment is a candidate, and nothing marks it.
+    assert all(d.decision_key > missing[0].isoformat() for d in decisions)
+    assert len(decisions) == segment - MINIMUM_OBSERVATIONS + 1
+    assert decisions[0].decision_key == (
+        missing[0] + timedelta(days=MINIMUM_OBSERVATIONS)
+    ).isoformat()
+    for window in windows:
+        assert all(day > missing[0] for day in window)
+
+
+def test_a_legitimate_closure_does_not_reset_the_rolling_history(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A Friday->Monday weekend is one segment under the bound session policy."""
+    bars = _index_daily(MINIMUM_OBSERVATIONS + 10)
+    _persist(tmp_path, _SPX_D1, bars)
+    windows = _emitted_windows(monkeypatch)
+    decisions = _decisions(tmp_path, _SPX_D1)
+
+    # No re-warming happened: every full-window candle is still a candidate.
+    assert len(decisions) == len(bars) - MINIMUM_OBSERVATIONS + 1
+    # And windows genuinely span weekends rather than stopping at them.
+    spanning = [
+        window
+        for window in windows
+        if any(
+            (later - earlier).days > 1
+            for earlier, later in zip(window, window[1:], strict=False)
+        )
+    ]
+    assert spanning, "the index calendar's closures should sit inside windows"
+
+
+def test_a_second_gap_resets_the_history_again(tmp_path: Path, monkeypatch) -> None:
+    segment = MINIMUM_OBSERVATIONS + 1
+    bars, missing = _segmented_daily(MINIMUM_OBSERVATIONS, segment, segment)
+    assert len(missing) == 2
+    _persist(tmp_path, _EURUSD_D1, bars)
+    windows = _emitted_windows(monkeypatch)
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+
+    for day in missing:
+        for window in windows:
+            assert not (
+                [item for item in window if item < day]
+                and [item for item in window if item > day]
+            )
+    # One candidate from the first segment, two from each of the others.
+    assert len(decisions) == 1 + 2 + 2
+
+
+def test_the_terminal_candidate_still_works_after_a_rewarmed_segment(
+    tmp_path: Path,
+) -> None:
+    bars, missing = _segmented_daily(MINIMUM_OBSERVATIONS, MINIMUM_OBSERVATIONS + 5)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+
+    assert decisions[-1].decision_key == bars[-1].key.isoformat()
+    assert decisions[-1].reference_status == REFERENCE_ENTRY_UNAVAILABLE
+    assert decisions[-1].strategy_used != StrategyFamily.AUTO.value
+    # The pre-gap candidate and the terminal one are the only two without a
+    # reference, and they reach that state for different genuine reasons.
+    assert [d.decision_key for d in decisions if not d.has_reference] == [
+        (missing[0] - timedelta(days=1)).isoformat(),
+        bars[-1].key.isoformat(),
+    ]
+
+
+def test_a_rewarmed_segment_keeps_a_concrete_auto_result(tmp_path: Path) -> None:
+    assert _SELECTION.requested_strategy is StrategyFamily.AUTO
+    bars, _ = _segmented_daily(MINIMUM_OBSERVATIONS, MINIMUM_OBSERVATIONS + 5)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    concrete = {family.value for family in StrategyFamily} - {
+        StrategyFamily.AUTO.value
+    }
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+    assert decisions
+    for decision in decisions:
+        assert decision.strategy_used in concrete
+
+
+def test_the_segmented_decision_stream_is_deterministic(tmp_path: Path) -> None:
+    bars, _ = _segmented_daily(MINIMUM_OBSERVATIONS, MINIMUM_OBSERVATIONS + 5)
+    digests = set()
+    streams = []
+    for label in ("a", "b"):
+        root = tmp_path / label
+        _persist(root, _EURUSD_D1, bars)
+        digests.add(
+            replay_year_shard(
+                root, _EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+            ).decisions_hash
+        )
+        streams.append([d.decision_key for d in _decisions(root, _EURUSD_D1)])
+    assert len(digests) == 1
+    assert streams[0] == streams[1]
+
+
+def test_an_exact_v02_checkpoint_resumes_a_segmented_shard(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bars, _ = _segmented_daily(MINIMUM_OBSERVATIONS, MINIMUM_OBSERVATIONS + 5)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    checkpoints = tmp_path / "checkpoints"
+    first = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
+    assert (
+        json.loads(shard_checkpoint_path(checkpoints, first.shard).read_text())[
+            "content_identity"
+        ]["replay_contract_version"]
+        == REPLAY_CONTRACT_VERSION
+    )
+    windows = _emitted_windows(monkeypatch)
+    again = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
+    assert not windows, "an exact checkpoint must resume without running Stage A"
+    assert again.checkpoint_digest() == first.checkpoint_digest()
+
+
+def test_an_unavailable_reference_carries_no_entry_stop_or_target(
+    tmp_path: Path,
+) -> None:
+    bars, _ = _gapped_daily()
+    _persist(tmp_path, _EURUSD_D1, bars)
+    for decision in _decisions(tmp_path, _EURUSD_D1):
+        if decision.has_reference:
+            continue
+        assert decision.entry is None
+        assert decision.stop_loss is None
+        assert decision.take_profit is None
+        assert decision.resolved_direction is None
+        assert decision.resolved_signal_strength is None
+
+
+def test_an_unavailable_reference_never_calls_stage_b(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Stage B needs an entry price. With none, it must not be reached."""
+    import app.historical_evaluation.replay as module
+
+    seen: list[str] = []
+    original = module.stage_b
+
+    def spy(key, decision, reference_open):
+        seen.append(canonical_decimal(reference_open))
+        return original(key, decision, reference_open)
+
+    monkeypatch.setattr(module, "stage_b", spy)
+    # A segmented fixture, so the shard genuinely contains both kinds of
+    # record -- otherwise "Stage B was not called" would be trivially true.
+    bars, _ = _segmented_daily(MINIMUM_OBSERVATIONS, MINIMUM_OBSERVATIONS + 5)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+    with_reference = [d for d in decisions if d.has_reference]
+    without = [d for d in decisions if not d.has_reference]
+    assert with_reference and without
+    assert len(seen) == len(with_reference)
+
+
+def test_an_unavailable_reference_preserves_the_stage_a_result(
+    tmp_path: Path,
+) -> None:
+    """The immutable Stage-A snapshot survives a missing Stage-B reference."""
+    gapped, missing = _gapped_daily()
+    _persist(tmp_path / "gapped", _EURUSD_D1, gapped)
+    _persist(tmp_path / "whole", _EURUSD_D1, _fx_daily())
+    orphaned = (missing - timedelta(days=1)).isoformat()
+
+    stranded = next(
+        d for d in _decisions(tmp_path / "gapped", _EURUSD_D1)
+        if d.decision_key == orphaned
+    )
+    intact = next(
+        d for d in _decisions(tmp_path / "whole", _EURUSD_D1)
+        if d.decision_key == orphaned
+    )
+    # Same window, same Stage A -- only Stage B differs.
+    assert stranded.direction == intact.direction
+    assert stranded.signal_strength == intact.signal_strength
+    assert stranded.strategy_used == intact.strategy_used
+    assert stranded.market_state == intact.market_state
+    assert stranded.decision_at == intact.decision_at
+    assert intact.has_reference and not stranded.has_reference
+
+
+def test_an_unavailable_reference_keeps_a_concrete_auto_result(
+    tmp_path: Path,
+) -> None:
+    """AUTO must never survive into the record as `AUTO`."""
+    assert _SELECTION.requested_strategy is StrategyFamily.AUTO
+    bars, _ = _gapped_daily()
+    _persist(tmp_path, _EURUSD_D1, bars)
+    unavailable = [d for d in _decisions(tmp_path, _EURUSD_D1) if not d.has_reference]
+    assert unavailable
+    concrete = {family.value for family in StrategyFamily} - {
+        StrategyFamily.AUTO.value
+    }
+    for decision in unavailable:
+        assert decision.strategy_used in concrete
+
+
+def test_the_final_full_window_candle_is_reference_entry_unavailable(
+    tmp_path: Path,
+) -> None:
+    """No bar follows it, so it has no NEXT_BAR_OPEN -- and is still counted."""
+    bars = _fx_daily()
+    _persist(tmp_path, _EURUSD_D1, bars)
+    decisions = _decisions(tmp_path, _EURUSD_D1)
+    assert decisions[-1].decision_key == bars[-1].key.isoformat()
+    assert decisions[-1].reference_status == REFERENCE_ENTRY_UNAVAILABLE
+    assert decisions[-1].strategy_used != StrategyFamily.AUTO.value
+    # Every full-window in-year candle yields exactly one record.
+    assert len(decisions) == len(bars) - MINIMUM_OBSERVATIONS + 1
+    assert [d.reference_status for d in decisions[:-1]] == [
+        REFERENCE_AVAILABLE
+    ] * (len(decisions) - 1)
+
+
+def test_a_terminal_candidate_outside_the_shard_year_is_not_emitted(
+    tmp_path: Path,
+) -> None:
+    """Only the series' own final candle gets the terminal treatment."""
+    bars = _fx_daily(MINIMUM_OBSERVATIONS + 40)
+    _persist(tmp_path, _EURUSD_D1, bars)
+    in_year = [d for d in _decisions(tmp_path, _EURUSD_D1) if d.decision_key < "2023"]
+    assert in_year
+    assert all(d.has_reference for d in in_year[:-1])
+
+
+def test_the_two_reference_states_cannot_be_constructed_inconsistently() -> None:
+    """The record shape enforces the distinction, not just the call site.
+
+    Without this the guard is unreachable defence: a future caller could
+    hand back an `unavailable` record carrying geometry, which is exactly
+    the confusion with `RISK_REJECTED` that the state exists to prevent.
+    """
+    stage_a_only = {
+        "decision_key": "2022-03-03",
+        "decision_at": "2022-03-04T00:00:00.000000Z",
+        "direction": "BUY",
+        "signal_strength": 50,
+        "strategy_used": "TREND_FOLLOWING",
+        "market_state": "TRENDING",
+    }
+    unavailable = {
+        "entry_reference_key": None,
+        "entry_reference_open": None,
+        "sessions_skipped": None,
+        "entry": None,
+        "stop_loss": None,
+        "take_profit": None,
+        "resolved_direction": None,
+        "resolved_signal_strength": None,
+    }
+    # The honest shapes construct.
+    ReplayDecision(
+        **stage_a_only,
+        reference_status=REFERENCE_ENTRY_UNAVAILABLE,
+        **unavailable,
+    )
+
+    for field, value in (
+        ("entry", "100"),
+        ("stop_loss", "95"),
+        ("take_profit", "110"),
+        ("entry_reference_key", "2022-03-05"),
+        ("entry_reference_open", "100"),
+        ("sessions_skipped", 0),
+        ("resolved_direction", "NO_TRADE"),
+        ("resolved_signal_strength", 0),
+    ):
+        with pytest.raises(ReplayError, match="unavailable entry reference"):
+            ReplayDecision(
+                **stage_a_only,
+                reference_status=REFERENCE_ENTRY_UNAVAILABLE,
+                **{**unavailable, field: value},
+            )
+
+    with pytest.raises(ReplayError, match="available reference requires"):
+        ReplayDecision(
+            **stage_a_only, reference_status=REFERENCE_AVAILABLE, **unavailable
+        )
+
+    with pytest.raises(ReplayError, match="unknown reference status"):
+        ReplayDecision(
+            **stage_a_only, reference_status="SOMETHING_ELSE", **unavailable
+        )
+
+
+def test_the_corrected_shard_digest_is_deterministic(tmp_path: Path) -> None:
+    bars, _ = _gapped_daily()
+    digests = set()
+    for label in ("a", "b"):
+        root = tmp_path / label
+        _persist(root, _EURUSD_D1, bars)
+        digests.add(
+            replay_year_shard(
+                root, _EURUSD_D1, identity=_IDENTITY, selection=_SELECTION, year=_YEAR
+            ).decisions_hash
+        )
+    assert len(digests) == 1
+
+
+def test_an_old_contract_checkpoint_cannot_resume(tmp_path: Path, monkeypatch) -> None:
+    """The corrected output is a new contract, so old seals must not be reused."""
+    _persist(tmp_path, _EURUSD_D1, _fx_daily())
+    checkpoints = tmp_path / "checkpoints"
+    result = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
+    path = shard_checkpoint_path(checkpoints, result.shard)
+    stored = json.loads(path.read_text())
+    stored["content_identity"]["replay_contract_version"] = (
+        "a10b4-multi-market-replay-core-v0.1"
+    )
+    # Self-consistent, so only the version comparison can reject it.
+    stored["checkpoint_digest"] = hashlib.sha256(
+        json.dumps(
+            stored["content_identity"], separators=(",", ":"), sort_keys=True
+        ).encode()
+    ).hexdigest()
+    path.write_text(json.dumps(stored))
+
+    import app.historical_evaluation.replay as module
+
+    calls: list[int] = []
+    original = module.stage_a
+    monkeypatch.setattr(
+        module,
+        "stage_a",
+        lambda *args, **kwargs: (calls.append(1), original(*args, **kwargs))[1],
+    )
+    replayed = replay_year_shard(
+        tmp_path,
+        _EURUSD_D1,
+        identity=_IDENTITY,
+        selection=_SELECTION,
+        year=_YEAR,
+        checkpoint_root=checkpoints,
+    )
+    assert calls, "an old-contract checkpoint must be replayed, not resumed"
+    assert replayed.checkpoint_digest() == result.checkpoint_digest()
+    assert (
+        json.loads(path.read_text())["content_identity"]["replay_contract_version"]
+        == REPLAY_CONTRACT_VERSION
+    )
 
 
 def test_intraday_decision_instant_is_the_reference_open(tmp_path: Path) -> None:

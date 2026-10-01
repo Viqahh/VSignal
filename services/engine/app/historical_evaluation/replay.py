@@ -16,6 +16,20 @@ reference bar's open. Neither half is reimplemented here.
 **No lookahead.** Stage A sees a rolling window ending at ``C_k``. Stage B
 sees exactly one bar ahead, and only its open.
 
+**A missing reference is a state, not a failure.** When the required next
+eligible bar is absent, the accepted protocol keeps the candidate as an
+opportunity and marks it ``REFERENCE_ENTRY_UNAVAILABLE``: Stage A's result
+is preserved, Stage B is not called, no substitute price is invented, and a
+later observed bar is never promoted into the missing reference's place.
+The replay continues.
+
+**A gap also ends a feature-history segment.** The same discontinuity makes
+the bar after it the first observation of a new contiguous segment, so the
+rolling history is cleared and no opportunity exists again until a fresh
+``_ROLLING_HISTORY`` has been observed -- a warm-up window may never span a
+gap. Session closures are a different thing entirely: they are still
+skipped to the first genuine next-session open and never reset anything.
+
 **Bounded memory.** The series is streamed: only ``_ROLLING_HISTORY`` bars
 are retained, with one bar of lookahead. No whole-series materialization
 and no growing prefix copies.
@@ -78,6 +92,8 @@ from .multimarket import (
 
 __all__ = [
     "ENTRY_POLICY",
+    "REFERENCE_AVAILABLE",
+    "REFERENCE_ENTRY_UNAVAILABLE",
     "REPLAY_CONTRACT_VERSION",
     "ReplayDatasetIdentity",
     "ReplayDecision",
@@ -96,13 +112,21 @@ __all__ = [
     "stage_b",
 ]
 
-REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.1"
+REPLAY_CONTRACT_VERSION = "a10b4-multi-market-replay-core-v0.2"
 
 #: What a shard's content identity carries beyond its reproducibility
 #: inputs: the results of actually streaming it.
 _STREAMED_FIELDS = frozenset(
     {"decision_count", "first_decision_key", "last_decision_key", "decisions_hash"}
 )
+
+#: The two accepted Stage-B reference states (A10A design §10.3.1 step 1,
+#: repeated by the multi-market rebaseline §8). A missing reference is its
+#: own state: it is **not** ``RISK_REJECTED``, which means risk was
+#: evaluated successfully and declined. Keeping them apart is the point of
+#: this field -- a null geometry alone cannot tell them apart.
+REFERENCE_AVAILABLE = "REFERENCE_AVAILABLE"
+REFERENCE_ENTRY_UNAVAILABLE = "REFERENCE_ENTRY_UNAVAILABLE"
 
 #: The accepted entry policy, restated rather than imported. Phase 7 names
 #: the same policy in its own config, but A10 must not depend on Phase 7
@@ -304,28 +328,88 @@ class ReplayShard:
 
 @dataclass(frozen=True)
 class ReplayDecision:
-    """One Stage-A decision and the Stage-B levels built on its reference."""
+    """One Stage-A decision, and the Stage-B result **if one exists**.
+
+    Stage A always exists for a full-window in-year candle. Stage B does
+    not: under ``NEXT_BAR_OPEN`` there is no entry price when the required
+    next eligible bar is absent, and the accepted protocol says that
+    candidate is ``REFERENCE_ENTRY_UNAVAILABLE`` -- it stays a candidate
+    opportunity, no substitute price is invented, and a later observed bar
+    is never promoted into the missing reference's place.
+
+    Every Stage-B field is therefore optional, and ``reference_status``
+    says which of the two accepted shapes this record is.
+    ``__post_init__`` enforces the shapes, so a record that claims a
+    reference without one -- or carries geometry without a reference --
+    cannot be constructed.
+    """
 
     decision_key: str
     #: The moment ``C_k`` closed. Never inside the bar.
     decision_at: str
-    #: Stage A, before any risk geometry exists.
+    #: Stage A, before any risk geometry exists. Always present, and
+    #: ``strategy_used`` is always the concrete family -- never ``AUTO``,
+    #: because Stage A has already routed.
     direction: str
     signal_strength: int
     strategy_used: str
     market_state: str
-    #: Stage B: the next genuine observed bar and its real open.
-    entry_reference_key: str
-    entry_reference_open: str
-    sessions_skipped: int
+    #: Which accepted Stage-B state this is.
+    reference_status: str
+    #: Stage B: the next genuine observed bar and its real open. ``None``
+    #: exactly when the reference was unavailable.
+    entry_reference_key: str | None
+    entry_reference_open: str | None
+    sessions_skipped: int | None
     #: Risk geometry from the reference open, never from ``C_k.close``.
     entry: str | None
     stop_loss: str | None
     take_profit: str | None
     #: Stage A's direction after Stage B's geometry check, which may demote
-    #: a directional signal exactly as the live analyzer does.
-    resolved_direction: str
-    resolved_signal_strength: int
+    #: a directional signal exactly as the live analyzer does. ``None`` when
+    #: Stage B never ran, so no caller can mistake an unavailable reference
+    #: for a risk evaluation that returned ``NO_TRADE``.
+    resolved_direction: str | None
+    resolved_signal_strength: int | None
+
+    #: Present exactly when the reference was available.
+    _WITH_REFERENCE = (
+        "entry_reference_key",
+        "entry_reference_open",
+        "sessions_skipped",
+        "resolved_direction",
+        "resolved_signal_strength",
+    )
+    #: Absent whenever the reference was unavailable: the above, plus the
+    #: geometry Stage B would have built from it.
+    _WITHOUT_REFERENCE = (*_WITH_REFERENCE, "entry", "stop_loss", "take_profit")
+
+    def __post_init__(self) -> None:
+        if self.reference_status == REFERENCE_AVAILABLE:
+            missing = [
+                name for name in self._WITH_REFERENCE if getattr(self, name) is None
+            ]
+            if missing:
+                raise ReplayError(
+                    f"an available reference requires {', '.join(missing)}"
+                )
+        elif self.reference_status == REFERENCE_ENTRY_UNAVAILABLE:
+            present = [
+                name
+                for name in self._WITHOUT_REFERENCE
+                if getattr(self, name) is not None
+            ]
+            if present:
+                raise ReplayError(
+                    "an unavailable entry reference cannot carry "
+                    f"{', '.join(present)}"
+                )
+        else:
+            raise ReplayError(f"unknown reference status {self.reference_status!r}")
+
+    @property
+    def has_reference(self) -> bool:
+        return self.reference_status == REFERENCE_AVAILABLE
 
 
 @dataclass(frozen=True)
@@ -506,14 +590,24 @@ def _entry_reference(
     key: CrossAssetSeriesKey,
     decision_key: date | datetime,
     next_bar: CrossAssetDatasetBar,
-) -> int:
-    """Validate ``NEXT_BAR_OPEN`` and count the closures skipped to reach it.
+) -> int | None:
+    """Resolve ``NEXT_BAR_OPEN``, or report that it does not exist.
 
     Walks the canonical grid forward from ``C_k``. An absent key is skipped
     only where the frozen session policy asserts a closure -- the same
-    predicate the dataset used to record its gaps. An absent key the policy
-    *expected* is missing data and fails closed rather than being skipped
-    or synthesized.
+    predicate the dataset used to record its gaps -- and the closures
+    skipped are counted.
+
+    An absent key the policy *expected* is missing data. The accepted
+    protocol is explicit about what happens then: the required reference
+    does not exist, so this returns ``None`` and the candidate becomes
+    ``REFERENCE_ENTRY_UNAVAILABLE``. ``next_bar`` is a **later** bar and
+    must never be promoted into the missing reference's place, so it is not
+    used at all on that path. Nothing is synthesized, and the shard is not
+    aborted -- the gap is a genuine recorded gap, not corruption.
+
+    A next observed bar that is off the canonical grid altogether *is*
+    corruption, and still fails closed.
     """
     skipped = 0
     candidate = _next_expected_key(key, decision_key)
@@ -524,11 +618,7 @@ def _entry_reference(
                 f"{_canonical_key(next_bar.key)} is off the canonical grid"
             )
         if is_expected_session_key(key, candidate):
-            raise ReplayError(
-                f"{key.instrument}/{key.timeframe}: expected bar "
-                f"{_canonical_key(candidate)} is missing, so the entry "
-                f"reference after {_canonical_key(decision_key)} cannot be resolved"
-            )
+            return None
         skipped += 1
         candidate = _next_expected_key(key, candidate)
     return skipped
@@ -586,6 +676,62 @@ def _optional_decimal(value: Decimal | None) -> str | None:
     return None if value is None else canonical_decimal(value)
 
 
+def _replay_decision(
+    key: CrossAssetSeriesKey,
+    selection: ReplaySelection,
+    window: Sequence[CrossAssetCandle | DailyOhlcBar],
+    decision_candle: CrossAssetDatasetBar,
+    reference: tuple[CrossAssetDatasetBar, int] | None,
+) -> ReplayDecision:
+    """Stage A for ``C_k``, then Stage B **only if a reference exists**.
+
+    ``reference`` is the resolved ``(bar, closures_skipped)`` pair, or
+    ``None`` when there is no ``NEXT_BAR_OPEN`` -- either because the
+    required next eligible bar is absent, or because no bar follows ``C_k``
+    at all. Both reach the same accepted state, so they share one path:
+    Stage A's result is preserved intact, Stage B's risk policy is **not
+    called**, and no reference or geometry is recorded.
+    """
+    decision_at = _decision_instant(key, decision_candle.key)
+    decided = stage_a(key, selection, window, decision_at)
+    stage_a_fields = {
+        "decision_key": _canonical_key(decision_candle.key),
+        "decision_at": decision_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "direction": decided.direction.value,
+        "signal_strength": decided.signal_strength,
+        # Already the concrete family: Stage A resolved AUTO before this.
+        "strategy_used": decided.strategy_used.value,
+        "market_state": decided.market_state.value,
+    }
+    if reference is None:
+        return ReplayDecision(
+            **stage_a_fields,
+            reference_status=REFERENCE_ENTRY_UNAVAILABLE,
+            entry_reference_key=None,
+            entry_reference_open=None,
+            sessions_skipped=None,
+            entry=None,
+            stop_loss=None,
+            take_profit=None,
+            resolved_direction=None,
+            resolved_signal_strength=None,
+        )
+    next_bar, skipped = reference
+    resolved, strength, levels = stage_b(key, decided, next_bar.open)
+    return ReplayDecision(
+        **stage_a_fields,
+        reference_status=REFERENCE_AVAILABLE,
+        entry_reference_key=_canonical_key(next_bar.key),
+        entry_reference_open=canonical_decimal(next_bar.open),
+        sessions_skipped=skipped,
+        entry=_optional_decimal(levels[0]),
+        stop_loss=_optional_decimal(levels[1]),
+        take_profit=_optional_decimal(levels[2]),
+        resolved_direction=resolved.value,
+        resolved_signal_strength=strength,
+    )
+
+
 def iter_shard_decisions(
     key: CrossAssetSeriesKey,
     bars: Iterable[CrossAssetDatasetBar],
@@ -593,43 +739,63 @@ def iter_shard_decisions(
     selection: ReplaySelection,
     year: int,
 ) -> Iterator[ReplayDecision]:
-    """Stream one decision per in-year closed bar.
+    """Stream one decision per full-window in-year closed bar.
 
     Exactly ``_ROLLING_HISTORY`` observations are retained and one bar of
     lookahead is held, so memory is independent of series length. The
     caller decides whether to keep any decision; ``replay_year_shard``
     does not.
+
+    Every full-window in-year candle of a contiguous segment yields exactly
+    one record, including the final one and any whose entry reference is
+    missing -- the accepted protocol keeps those as candidate opportunities
+    rather than dropping them, so a consumer's opportunity count cannot
+    silently lose them.
+
+    A gap ends the segment (A10A design §6.3). The rolling history is
+    cleared, so no Stage-A window is ever built across a discontinuity and
+    no opportunity exists again until a fresh contiguous
+    ``_ROLLING_HISTORY`` has been observed. Those re-warming candles are
+    **not** records: they are warm-up exclusions, upstream of candidate
+    creation, and must not be confused with
+    ``REFERENCE_ENTRY_UNAVAILABLE`` -- which belongs only to a genuine
+    candidate whose Stage-B reference is missing. Session closures are not
+    discontinuities and never reset anything.
     """
     window: deque[CrossAssetCandle | DailyOhlcBar] = deque(maxlen=_ROLLING_HISTORY)
     pending: CrossAssetDatasetBar | None = None
+
+    def decidable(candle: CrossAssetDatasetBar) -> bool:
+        return len(window) == _ROLLING_HISTORY and candle.key.year == year
 
     for bar in bars:
         if pending is not None:
             # Append C_k *before* deciding: Stage A's window must end at the
             # decision bar, and `bar` is lookahead that never enters it.
             window.append(_observation(key, pending))
-            if len(window) == _ROLLING_HISTORY and pending.key.year == year:
-                decision_at = _decision_instant(key, pending.key)
-                decided = stage_a(key, selection, tuple(window), decision_at)
-                skipped = _entry_reference(key, pending.key, bar)
-                resolved, strength, levels = stage_b(key, decided, bar.open)
-                yield ReplayDecision(
-                    decision_key=_canonical_key(pending.key),
-                    decision_at=decision_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                    direction=decided.direction.value,
-                    signal_strength=decided.signal_strength,
-                    strategy_used=decided.strategy_used.value,
-                    market_state=decided.market_state.value,
-                    entry_reference_key=_canonical_key(bar.key),
-                    entry_reference_open=canonical_decimal(bar.open),
-                    sessions_skipped=skipped,
-                    entry=_optional_decimal(levels[0]),
-                    stop_loss=_optional_decimal(levels[1]),
-                    take_profit=_optional_decimal(levels[2]),
-                    resolved_direction=resolved.value,
-                    resolved_signal_strength=strength,
+            skipped = _entry_reference(key, pending.key, bar)
+            if decidable(pending):
+                yield _replay_decision(
+                    key,
+                    selection,
+                    tuple(window),
+                    pending,
+                    None if skipped is None else (bar, skipped),
                 )
+            if skipped is None:
+                # The segment boundary. Detected from the bar pair rather
+                # than from the decision, because a gap during warm-up must
+                # reset the history too -- otherwise the next window would
+                # quietly concatenate across it.
+                window.clear()
         pending = bar
+
+    if pending is not None:
+        # The series' final candle. Stage A can run if its window is
+        # complete, but no bar follows, so there is no NEXT_BAR_OPEN.
+        window.append(_observation(key, pending))
+        if decidable(pending):
+            yield _replay_decision(key, selection, tuple(window), pending, None)
 
 
 def shard_checkpoint_path(checkpoint_root: Path, shard: ReplayShard) -> Path:
