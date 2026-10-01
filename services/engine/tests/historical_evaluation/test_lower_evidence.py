@@ -40,10 +40,13 @@ from app.historical_evaluation.domain import (
 from app.historical_evaluation.errors import PersistedDatasetError
 from app.historical_evaluation.full_replay import (
     CROSS_ASSET_FAMILY,
+    CRYPTO_ROOT_BLOCKER,
     LOWER_EVIDENCE_AUDIT_BLOCKER,
     LOWER_EVIDENCE_BLOCKER,
+    REPLAY_YEARS,
     FullReplayError,
     FullReplayPreflight,
+    accepted_selections,
     aggregate_unit_path,
     observation_shard_directory,
     replay_shard_unit,
@@ -53,6 +56,7 @@ from app.historical_evaluation.lower_evidence import (
     LOWER_EVIDENCE_CURSOR_VERSION,
     FamilySource,
     LowerEvidenceAudit,
+    LowerEvidenceAvailability,
     LowerEvidenceCursor,
     LowerEvidenceError,
     LowerEvidenceProvider,
@@ -783,10 +787,17 @@ def test_the_lower_source_bytes_are_bound_by_the_dataset_identity() -> None:
 # -- production readiness and resource safety ------------------------------
 
 
-def _full_plan(*, audited: bool, passes: bool = True) -> FullReplayPreflight:
+def _full_plan(
+    *, audited: bool, passes: bool = True, crypto_root: Path | None = None
+) -> FullReplayPreflight:
+    from dataclasses import replace
+
     from .test_multi_market_run import _full_plan as build
 
     plan = build()
+    # The verified crypto root is operational context the real two-root
+    # preflight records; a readiness fixture has to stand in for it.
+    plan = replace(plan, verified_crypto_root=crypto_root or Path("/verified/crypto"))
     if not audited:
         return plan
     audit = audit_lower_evidence(
@@ -801,8 +812,6 @@ def _full_plan(*, audited: bool, passes: bool = True) -> FullReplayPreflight:
             ),
         }
     )
-    from dataclasses import replace
-
     return replace(plan, lower_evidence=audit)
 
 
@@ -1020,3 +1029,339 @@ def test_the_report_says_how_many_units_actually_had_finer_evidence(
     assert bare.core["lower_evidence"]["audited"] is False
     with_cursor = _run(tmp_path / "with", root, label="with", lower=True)
     assert with_cursor.core["lower_evidence"]["units_with_lower_evidence"] == 1
+
+
+# -- the provider must be the audited one ----------------------------------
+
+
+def _audit_over(cells: tuple[tuple[str, str], ...], **extra) -> LowerEvidenceAudit:
+    families = {
+        CROSS_ASSET_FAMILY: FamilySource(lambda i, t: iter(()), cells),
+        CRYPTO_ASSET_FAMILY: FamilySource(
+            lambda i, t: iter(()),
+            tuple((key.symbol, key.timeframe) for key in CRYPTO_CELLS),
+        ),
+    }
+    families.update(extra)
+    return audit_lower_evidence(families)
+
+
+_CROSS_CELLS = tuple((key.instrument, key.timeframe) for key in CROSS_ASSET_SERIES_KEYS)
+
+
+def _ready(crypto_root: Path) -> FullReplayPreflight:
+    from dataclasses import replace
+
+    from .test_multi_market_run import _full_plan as build
+
+    return replace(
+        build(),
+        lower_evidence=_audit_over(_CROSS_CELLS),
+        verified_crypto_root=crypto_root.resolve(),
+    )
+
+
+def _bound_provider(audit: LowerEvidenceAudit, **roots: Path) -> LowerEvidenceProvider:
+    return LowerEvidenceProvider(
+        audit=audit,
+        openers={
+            CROSS_ASSET_FAMILY: lambda i, t: iter(()),
+            CRYPTO_ASSET_FAMILY: lambda i, t: iter(()),
+        },
+        roots={family: path.resolve() for family, path in roots.items()},
+    )
+
+
+def _attempt(tmp_path: Path, plan: FullReplayPreflight, provider, crypto_root: Path):
+    """Start a full-plan run and report what stopped it, before Stage A.
+
+    A bound, ready plan gets all the way into the execution loop, where the
+    tiny fixture root has no AUDUSD/D1 -- so reaching the reader *is* the
+    proof the operational gates passed.
+    """
+    return run_full_replay(
+        _cross_root(tmp_path),
+        checkpoint_root=tmp_path / "cp",
+        report_path=tmp_path / "report.json",
+        observation_root=tmp_path / "obs",
+        crypto_root=crypto_root,
+        preflight=plan,
+        lower_evidence=provider,
+    )
+
+
+def test_the_exact_audited_provider_passes_the_binding(tmp_path: Path) -> None:
+    crypto = tmp_path / "crypto"
+    crypto.mkdir()
+    plan = _ready(crypto)
+    assert plan.production_run_ready
+    provider = _bound_provider(_audit_over(_CROSS_CELLS))
+    # Past every operational gate and into execution.
+    with pytest.raises(PersistedDatasetError, match="AUDUSD/D1"):
+        _attempt(tmp_path, plan, provider, crypto)
+
+
+def test_a_provider_missing_one_supplied_lower_timeframe_fails_before_stage_a(
+    tmp_path: Path,
+) -> None:
+    crypto = tmp_path / "crypto"
+    crypto.mkdir()
+    audit = _audit_over(_CROSS_CELLS)
+    cell = f"{CROSS_ASSET_FAMILY}/EURUSD/H1"
+    full = audit.cells[cell]
+    assert full.sealed == ("M1", "M5", "M15", "M30")
+    # Same 59 cells, same cursor version -- one finer series short.
+    narrowed = LowerEvidenceAudit(
+        cells={
+            **audit.cells,
+            cell: LowerEvidenceAvailability(
+                accepted=full.accepted, sealed=full.sealed[1:]
+            ),
+        },
+        unopenable=(),
+    )
+    with pytest.raises(LowerEvidenceError, match="availability for"):
+        _attempt(tmp_path, _ready(crypto), _bound_provider(narrowed), crypto)
+
+
+def test_a_provider_with_an_extra_availability_entry_fails_before_stage_a(
+    tmp_path: Path,
+) -> None:
+    crypto = tmp_path / "crypto"
+    crypto.mkdir()
+    extra = _audit_over(
+        _CROSS_CELLS,
+        EXTRA=FamilySource(lambda i, t: iter(()), (("EURUSD", "H1"),)),
+    )
+    with pytest.raises(LowerEvidenceError, match="different cells"):
+        _attempt(tmp_path, _ready(crypto), _bound_provider(extra), crypto)
+
+
+def test_the_same_cursor_version_with_a_different_digest_still_fails(
+    tmp_path: Path,
+) -> None:
+    """Availability equal cell by cell is not enough: the digest decides."""
+    crypto = tmp_path / "crypto"
+    crypto.mkdir()
+    audit = _audit_over(_CROSS_CELLS)
+    tampered = LowerEvidenceAudit(
+        cells=dict(audit.cells), unopenable=("CROSS_ASSET/EURUSD/M5",)
+    )
+    assert tampered.cursor_version == audit.cursor_version
+    assert tampered.digest() == audit.digest()  # unopenable is not hashed
+    with pytest.raises(LowerEvidenceError, match="does not pass"):
+        _attempt(tmp_path, _ready(crypto), _bound_provider(tampered), crypto)
+    shifted = LowerEvidenceAudit(
+        cells={
+            cell: (
+                LowerEvidenceAvailability(accepted=value.accepted, sealed=())
+                if cell == "CROSS_ASSET/EURUSD/M5"
+                else value
+            )
+            for cell, value in audit.cells.items()
+        },
+        unopenable=(),
+    )
+    assert shifted.digest() != audit.digest()
+    with pytest.raises(LowerEvidenceError, match="availability for"):
+        _attempt(tmp_path, _ready(crypto), _bound_provider(shifted), crypto)
+
+
+def test_a_provider_built_over_another_root_fails_before_stage_a(
+    tmp_path: Path,
+) -> None:
+    crypto = tmp_path / "crypto"
+    crypto.mkdir()
+    other = tmp_path / "other-crypto"
+    other.mkdir()
+    provider = _bound_provider(_audit_over(_CROSS_CELLS), CRYPTO=other)
+    with pytest.raises(FullReplayError, match="different root"):
+        _attempt(tmp_path, _ready(crypto), provider, crypto)
+
+
+def test_an_unaudited_plan_can_never_seal_complete_even_with_a_provider(
+    tmp_path: Path,
+) -> None:
+    root = _cross_root(tmp_path)
+    run = run_full_replay(
+        root,
+        checkpoint_root=tmp_path / "cp",
+        report_path=tmp_path / "report.json",
+        observation_root=tmp_path / "obs",
+        preflight=_plan(),
+        lower_evidence=_provider(root),
+    )
+    assert run.status == "REHEARSAL"
+    assert LOWER_EVIDENCE_BLOCKER in run.core["blockers"]
+
+
+def test_a_bounded_rehearsal_remains_available(tmp_path: Path) -> None:
+    """Hardening the production binding must not take the rehearsal away."""
+    root = _cross_root(tmp_path)
+    run = run_full_replay(
+        root,
+        checkpoint_root=tmp_path / "cp",
+        report_path=tmp_path / "report.json",
+        observation_root=tmp_path / "obs",
+        preflight=_plan(),
+        unit_limit=1,
+    )
+    assert run.status == "REHEARSAL"
+    assert len(run.units) == 1
+
+
+def test_the_report_digest_describes_the_provider_that_actually_ran(
+    tmp_path: Path,
+) -> None:
+    root = _cross_root(tmp_path)
+    provider = _provider(root)
+    run = _run(tmp_path, root, label="digest", lower=True)
+    assert (
+        run.core["lower_evidence"]["availability_digest"]
+        == provider.audit.digest()
+    )
+    assert (
+        run.core["run_identity_inputs"]["lower_evidence"]["availability_digest"]
+        == provider.audit.digest()
+    )
+
+
+# -- the verified crypto root ----------------------------------------------
+
+
+def test_readiness_requires_a_verified_crypto_root() -> None:
+    from dataclasses import replace
+
+    from .test_multi_market_run import _full_plan as build
+
+    plan = replace(build(), lower_evidence=_audit_over(_CROSS_CELLS))
+    assert plan.verified_crypto_root is None
+    assert CRYPTO_ROOT_BLOCKER in plan.blockers()
+    assert plan.production_run_ready is False
+
+
+def test_another_crypto_root_with_the_same_metadata_fails_before_stage_a(
+    tmp_path: Path,
+) -> None:
+    crypto = tmp_path / "crypto"
+    crypto.mkdir()
+    impostor = tmp_path / "impostor"
+    impostor.mkdir()
+    with pytest.raises(FullReplayError, match="verified against"):
+        _attempt(
+            tmp_path,
+            _ready(crypto),
+            _bound_provider(_audit_over(_CROSS_CELLS)),
+            impostor,
+        )
+
+
+def test_the_verified_crypto_root_is_never_canonical_identity(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    crypto = tmp_path / "crypto-secret-path"
+    crypto.mkdir()
+    plan = _ready(crypto)
+    bare = replace(plan, verified_crypto_root=None)
+    # An operational root cannot move a canonical identity.
+    assert plan.plan_identity() == bare.plan_identity()
+    assert plan.declared_units_digest() == bare.declared_units_digest()
+    assert "crypto-secret-path" not in json.dumps(plan.summary())
+    assert "crypto-secret-path" not in json.dumps(
+        {unit.canonical_id(): 1 for unit in plan.canonical_units()}
+    )
+    run = _run(tmp_path, _cross_root(tmp_path), label="noroot", lower=True)
+    assert str(tmp_path) not in json.dumps(run.core)
+
+
+# -- the permanent report contract stays timeless --------------------------
+
+
+def test_the_limitations_make_no_pre_run_status_claim() -> None:
+    """A status assertion about whether the replay has happened would be
+    false inside the very report that proves it did."""
+    from app.historical_evaluation.full_replay import _LIMITATIONS
+
+    text = " ".join(_LIMITATIONS).lower()
+    for stale in (
+        "has not been run",
+        "no full production historical result exists",
+        "is not implemented",
+    ):
+        assert stale not in text
+    assert "rehearsal report is never production evidence" in text
+    assert "complete report over the full verified universe" in text
+
+
+# -- the verified production plan is locked --------------------------------
+
+#: The two accepted dataset identities, as the real two-root preflight
+#: verified them. Quoted here so the canonical plan identity and the
+#: lower-evidence availability digest become *regression locks*: an
+#: operational hardening pass must not move either, and a change that does
+#: is a deliberate decision, not a surprise found after a 40-minute run.
+_VERIFIED_CROSS_HASH = (
+    "c08bee77d211b750f915cfe833af66f97cf641f0ac7ebc6012f04f2c9817562c"
+)
+_VERIFIED_CRYPTO_HASH = (
+    "ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7"
+)
+_VERIFIED_PLAN_IDENTITY = (
+    "79638473fc88f8f3eb3a8add47cb4968d102cfa786b9f0b761ffffc28e08087e"
+)
+_VERIFIED_AVAILABILITY_DIGEST = (
+    "d369009abda492b5d51a27ee8a47e4e39ada30027639cdc29e98e3a6c607ac5a"
+)
+
+
+def _production_shaped_plan() -> FullReplayPreflight:
+    """The declared production plan, built offline from the verified hashes.
+
+    `plan_identity` reads the composite *hash*, never the dataset version,
+    so a fixture-versioned identity carrying the real hash reproduces the
+    real plan's identity exactly -- without reading 7.2M candles.
+    """
+    from app.historical_evaluation.crypto_replay import crypto_selections
+    from app.historical_evaluation.replay import (
+        SESSION_POLICY_VERSION,
+        ReplayDatasetIdentity,
+    )
+
+    return FullReplayPreflight(
+        identity=ReplayDatasetIdentity(
+            dataset_version="historical-replay-fixture/plan-identity-lock",
+            composite_hash=_VERIFIED_CROSS_HASH,
+            session_policy_version=SESSION_POLICY_VERSION,
+        ),
+        executions=tuple(
+            (key, selection, year)
+            for key in CROSS_ASSET_SERIES_KEYS
+            for selection in accepted_selections(key)
+            for year in REPLAY_YEARS
+        ),
+        years=REPLAY_YEARS,
+        crypto_dataset_hash=_VERIFIED_CRYPTO_HASH,
+        crypto_executions=tuple(
+            (key, selection, year)
+            for key in CRYPTO_CELLS
+            for selection in crypto_selections(key)
+            for year in REPLAY_YEARS
+        ),
+    )
+
+
+def test_the_verified_plan_identity_has_not_moved() -> None:
+    plan = _production_shaped_plan()
+    assert len(plan.executions) == 930
+    assert len(plan.crypto_executions) == 2016
+    assert len(plan.canonical_units()) == 2946
+    assert plan.is_structurally_full and plan.is_production_window
+    assert plan.plan_identity() == _VERIFIED_PLAN_IDENTITY
+
+
+def test_the_verified_lower_availability_digest_has_not_moved() -> None:
+    audit = _audit_over(_CROSS_CELLS)
+    assert len(audit.cells) == 59
+    assert audit.digest() == _VERIFIED_AVAILABILITY_DIGEST

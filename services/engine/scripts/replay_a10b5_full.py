@@ -37,12 +37,6 @@ from app.historical_evaluation.full_replay import (  # noqa: E402
 from app.historical_evaluation.lower_evidence import (  # noqa: E402
     production_lower_evidence,
 )
-from app.historical_evaluation.multimarket import (  # noqa: E402
-    ACCEPTED_CRYPTO_DATASET_HASH,
-)
-from app.historical_evaluation.persistence import (  # noqa: E402
-    verify_persisted_dataset,
-)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -125,17 +119,15 @@ def _run(args: argparse.Namespace) -> None:
         if not getattr(args, name, None):
             raise FullReplayError(f"a full replay requires --{name.replace('_', '-')}")
     root = resolve_root(args.root)
-    # Verified here too, so `run` can never execute a cross-asset-only plan
-    # and call it the full universe.
-    if verify_persisted_dataset(resolve_root(args.crypto_root)).dataset_hash != (
-        ACCEPTED_CRYPTO_DATASET_HASH
-    ):
-        raise FullReplayError(
-            "the supplied crypto root does not verify to the accepted v0.1 hash"
-        )
+    crypto_root = resolve_root(args.crypto_root)
+    # `preflight_full_universe` is the single authoritative verification
+    # gate: it verifies the composite manifest and the whole 8.3M-candle
+    # crypto dataset, refuses a full plan if either fails, and binds the
+    # verified crypto root the run is then checked against. Verifying here
+    # as well would mean a second full pass before an already-long job.
+    #
     # Refuse *before* any Stage A work: a plan that cannot be sealed as a
     # production result must not spend hours proving it.
-    crypto_root = resolve_root(args.crypto_root)
     plan = preflight_full_universe(root, crypto_root)
     if not plan.production_run_ready:
         raise FullReplayError(
@@ -250,21 +242,25 @@ def main() -> int:
                 resolve_root(args.root), crypto_root=resolve_root(args.crypto_root)
             )
         elif args.command == "verify":
+            # Production verification re-checks the evidence on disk, so it
+            # needs the evidence. Without these roots it would only confirm
+            # that a report hashes to itself, which proves nothing about the
+            # observation rows, the A10B4 checkpoints or the unit seals.
+            for name in ("report", "observations", "checkpoints"):
+                if not getattr(args, name, None):
+                    raise FullReplayError(
+                        f"production verification requires --{name}"
+                    )
             core = verify_full_replay_report(
                 Path(args.report).expanduser().resolve(),
-                observation_root=(
-                    Path(args.observations).expanduser().resolve()
-                    if args.observations
-                    else None
-                ),
-                checkpoint_root=(
-                    Path(args.checkpoints).expanduser().resolve()
-                    if args.checkpoints
-                    else None
-                ),
+                observation_root=Path(args.observations).expanduser().resolve(),
+                checkpoint_root=Path(args.checkpoints).expanduser().resolve(),
             )
             _print("run_identity", core["run_identity"])
+            _print("report_hash_verified", True)
+            _print("execution_units", core["execution_units_completed"])
             _print("reconciliation_all_hold", core["reconciliation"]["all_hold"])
+            _print("evidence_verified", "OBSERVATIONS+CHECKPOINTS+UNIT_SEALS")
         elif args.command == "rehearse":
             _rehearse(args)
         else:

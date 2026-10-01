@@ -37,7 +37,7 @@ import hashlib
 import json
 from collections import deque
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -238,6 +238,47 @@ class LowerEvidenceAudit:
             }
         )
 
+    def require_matches(self, other: LowerEvidenceAudit) -> None:
+        """Both audits must describe the same channel, or neither is usable.
+
+        A plan becomes production-ready from *its* audit, so the provider the
+        run is actually handed has to be that same audit: same cursor
+        version, same availability for every audited cell, and therefore the
+        same digest. Compared field by field as well as by digest, so the
+        error says which cell disagreed instead of only that a hash moved.
+        """
+        if self.cursor_version != other.cursor_version:
+            raise LowerEvidenceError(
+                f"lower-evidence cursor version {other.cursor_version!r} does "
+                f"not match the audited {self.cursor_version!r}"
+            )
+        if set(self.cells) != set(other.cells):
+            differing = sorted(set(self.cells) ^ set(other.cells))
+            raise LowerEvidenceError(
+                f"lower-evidence availability covers different cells: {differing}"
+            )
+        for cell, availability in sorted(self.cells.items()):
+            if other.cells[cell] != availability:
+                raise LowerEvidenceError(
+                    f"lower-evidence availability for {cell} does not match "
+                    "the audited plan"
+                )
+        if not other.passes:
+            raise LowerEvidenceError(
+                f"the supplied lower-evidence audit does not pass: "
+                f"{list(other.unopenable)}"
+            )
+        if self.digest() != other.digest():
+            raise LowerEvidenceError(
+                "the supplied lower-evidence audit digest does not match the "
+                "audited plan"
+            )
+
+    @property
+    def cursor_version(self) -> str:
+        """Named on the audit so a mismatch is reportable, not only hashed."""
+        return LOWER_EVIDENCE_CURSOR_VERSION
+
     def summary(self) -> dict[str, object]:
         return {
             "lower_evidence_audited": True,
@@ -399,6 +440,11 @@ class LowerEvidenceProvider:
 
     audit: LowerEvidenceAudit
     openers: Mapping[str, SeriesOpener]
+    #: The roots each family's reader was built over. **Operational context,
+    #: never identity** -- it is never serialized anywhere, and exists only
+    #: so a run can prove its evidence comes from the same physical roots
+    #: the preflight verified.
+    roots: Mapping[str, Path] = field(default_factory=dict)
 
     def availability(
         self, family: str, instrument: str, base_timeframe: str
@@ -498,4 +544,8 @@ def production_lower_evidence(
     return LowerEvidenceProvider(
         audit=audit_lower_evidence(families),
         openers={family: source.opener for family, source in families.items()},
+        roots={
+            cross_asset_family: cross_asset_root.resolve(),
+            crypto_family: crypto_root.resolve(),
+        },
     )

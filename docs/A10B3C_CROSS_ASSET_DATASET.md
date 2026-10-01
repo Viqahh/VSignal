@@ -1086,3 +1086,69 @@ historical performance result, win rate, Signal Coverage or TP-vs-SL figure
 exists.** Zero provider requests; sealed bytes, manifests, session policy,
 eligibility and the outcome policy are unchanged. A10B6 has not started and
 A10 remains `ACTIVE / NOT COMPLETE`.
+
+### Operational binding hardening (pre-authorization)
+
+Five operational gaps closed before authorizing the production replay. No
+cursor semantics, resolver, dataset, session policy, feature/strategy/risk,
+opportunity identity, unit universe or plan ordering changed.
+
+**The provider must be the audited one.** A plan becomes production-ready
+from *its* `lower_evidence` audit, but the run previously only checked that
+*some* provider had been passed, while the report quoted the plan's digest and
+the per-unit cursors came from the provider. `_bind_operational_sources` now
+requires, before the execution loop, that the supplied provider's audit is
+that same audit: same cursor version, same availability for every audited
+cell, the audit passes, and the digests match. The run identity and report
+then record the digest of the audit **actually used**, after equality is
+proven. A plan with no audit still makes `COMPLETE` impossible.
+
+**The verified crypto root is bound operationally.** Cross-assets already had
+`ReplayDatasetIdentity.verified_root`; crypto now has
+`FullReplayPreflight.verified_crypto_root`, set only by the real two-root
+`preflight_full_universe` and excluded from `plan_identity`, the run identity,
+the report and every source identity — exactly like its cross-asset
+counterpart. Production readiness requires it
+(`PRODUCTION_CRYPTO_ROOT_NOT_VERIFIED`), and a run must be handed that exact
+root: two datasets can carry identical-looking metadata, so a matching hash is
+not enough. The lower-evidence provider's own source roots are checked the
+same way. No crypto per-series hash was invented, and the 8.3M-candle
+verification is not repeated per unit.
+
+**Operator `verify` fails closed.** The production command now requires
+`--report`, `--observations` and `--checkpoints`, so it can never silently
+degrade to confirming that a report hashes to itself. With all three it
+re-checks the report hash, reconciliation, the exact unit set, every
+observation shard's digest and count, the A10B4 checkpoints, and the
+cross-asset and crypto aggregate seals. The library function keeps its
+optional roots for fixture tests.
+
+**No pre-run status claim in the permanent contract.** The limitation
+"the production replay has not been run" was true when written and would be
+false inside the very report that proved otherwise. It is replaced with
+timeless wording: a REHEARSAL report is never production evidence, and
+production evidence is a COMPLETE report over the full verified universe and
+production window with the production cursor and a sealed observation shard
+behind every unit. A test asserts the stale phrasings cannot return.
+
+**One authoritative crypto verification.** The operator `run` command verified
+the crypto dataset and then called `preflight_full_universe`, which verified
+all 8,342,336 candles again. The redundant first pass is gone;
+`preflight_full_universe` remains the single verification gate, with hash
+checking unchanged.
+
+**Plan identity and lower availability are now regression locks.** Both are
+recomputed offline from the verified hashes and asserted against the values
+the real preflight produced — `plan_identity` =
+`79638473fc88f8f3eb3a8add47cb4968d102cfa786b9f0b761ffffc28e08087e`,
+availability digest =
+`d369009abda492b5d51a27ee8a47e4e39ada30027639cdc29e98e3a6c607ac5a`. Neither
+moved in this pass, so the 40-minute two-root preflight was not repeated.
+
+**Tests** — 54 lower-evidence (14 new), 8 new operator-CLI; 833 across
+historical-evaluation; full engine suite **3,639 passed / 151 skipped**.
+Seven deliberate breaks, all caught: provider audit mismatch unchecked (3),
+alternate crypto execution root accepted (1), operator verify without evidence
+roots (3), stale pre-run limitation reintroduced (1), provider root binding
+removed (1), crypto-root blocker dropped from readiness (2), report digest
+taken from the plan instead of the provider (1).

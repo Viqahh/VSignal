@@ -147,6 +147,7 @@ __all__ = [
     "selection_namespace",
     "selection_root",
     "CROSS_ASSET_FAMILY",
+    "CRYPTO_ROOT_BLOCKER",
     "LOWER_EVIDENCE_AUDIT_BLOCKER",
     "LOWER_EVIDENCE_BLOCKER",
     "PlannedUnit",
@@ -188,6 +189,11 @@ LOWER_EVIDENCE_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_NOT_AUDITED"
 #: is *not* this -- that is recorded availability, not a blocker.
 LOWER_EVIDENCE_AUDIT_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_SERIES_UNOPENABLE"
 
+#: The crypto dataset was verified, but not against a recorded operational
+#: root -- so a run could be pointed at a different root carrying the same
+#: metadata. Mirrors A10B4's ``verified_root`` discipline for cross-assets.
+CRYPTO_ROOT_BLOCKER = "PRODUCTION_CRYPTO_ROOT_NOT_VERIFIED"
+
 _LIMITATIONS: tuple[str, ...] = (
     "Both replay seams exist: the accepted A10B4 cross-asset seam over "
     "historical-dataset-v0.2, and the A10B5 crypto seam over the accepted "
@@ -212,9 +218,13 @@ _LIMITATIONS: tuple[str, ...] = (
     "alone, so an irreducibly ambiguous candle there is reported AMBIGUOUS "
     "-- which enters neither side of TP-vs-SL, reducing resolution, never "
     "direction.",
-    "A bounded or not-yet-ready run seals as REHEARSAL and the verifier "
-    "refuses it as a production result. No full production historical "
-    "result exists: the production replay has not been run.",
+    # Deliberately timeless: a status assertion about whether the run has "
+    # happened yet would be false inside the very report that proves it did.
+    "A REHEARSAL report is never production evidence, and the verifier "
+    "refuses one. Production evidence is a COMPLETE report over the full "
+    "verified universe and the production evaluation window, with the "
+    "production lower-evidence cursor and a sealed observation shard behind "
+    "every one of its execution units.",
     "The deterministic per-observation stream is sealed per execution unit "
     "and is the source of truth; this report is derived from it, and any UTC "
     "sub-window can be re-aggregated by filtering it without re-running any "
@@ -337,6 +347,13 @@ class FullReplayPreflight:
     #: run. ``None`` means this plan was never audited, which is itself a
     #: blocker -- never a silent "no finer evidence needed".
     lower_evidence: LowerEvidenceAudit | None = None
+    #: The crypto root this plan's authoritative verification was performed
+    #: against. **Operational context, never dataset identity** -- excluded
+    #: from ``plan_identity``, the run identity, the report and every source
+    #: identity, exactly like A10B4's ``verified_root``. It exists so the
+    #: once-per-run 8.3M-candle verification covers every crypto unit of
+    #: that run without being repeated per unit.
+    verified_crypto_root: Path | None = None
 
     def cells(self) -> tuple[CrossAssetSeriesKey, ...]:
         return tuple(dict.fromkeys(key for key, _, _ in self.executions))
@@ -488,6 +505,8 @@ class FullReplayPreflight:
             out.append(LOWER_EVIDENCE_BLOCKER)
         elif not self.lower_evidence.passes:
             out.append(LOWER_EVIDENCE_AUDIT_BLOCKER)
+        if self.crypto_executions and self.verified_crypto_root is None:
+            out.append(CRYPTO_ROOT_BLOCKER)
         return tuple(out)
 
     def summary(self) -> dict[str, object]:
@@ -699,6 +718,7 @@ def preflight_full_universe(
         crypto_executions=crypto_executions,
         crypto_summaries=summaries,
         lower_evidence=audit,
+        verified_crypto_root=crypto_root.resolve(),
     )
 
 
@@ -1411,6 +1431,7 @@ def _run_identity(
     plan: FullReplayPreflight,
     units: Sequence[SourceUnit],
     provider: LowerEvidenceProvider | None = None,
+    audit: LowerEvidenceAudit | None = None,
 ) -> dict[str, object]:
     """Everything a rerun would have to match, and no absolute path.
 
@@ -1431,17 +1452,15 @@ def _run_identity(
         "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
         # Lower-evidence provenance: the cursor version actually configured,
         # the policy that owns the preference map (never a second copy of
-        # it), and a digest of the availability the audit recorded.
+        # it), and the availability digest of the audit the run actually
+        # used -- which `_bind_operational_sources` has already proven equal
+        # to the plan's, so this describes the provider, not a claim.
         "lower_evidence": {
             "lower_evidence_cursor_version": (
                 None if provider is None else LOWER_EVIDENCE_CURSOR_VERSION
             ),
             "preference_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
-            "availability_digest": (
-                None
-                if plan.lower_evidence is None
-                else plan.lower_evidence.digest()
-            ),
+            "availability_digest": None if audit is None else audit.digest(),
         },
         "evaluation_window_start": FROZEN_WINDOW_START.isoformat(),
         "evaluation_window_end": FROZEN_WINDOW_END.isoformat(),
@@ -1500,6 +1519,53 @@ def _run_identity(
             },
         }
     return payload
+
+
+def _bind_operational_sources(
+    plan: FullReplayPreflight,
+    *,
+    crypto_root: Path | None,
+    provider: LowerEvidenceProvider | None,
+) -> LowerEvidenceAudit | None:
+    """Prove the run's evidence comes from what the preflight verified.
+
+    Three bindings, all checked *before* the execution loop so a mis-pointed
+    run costs nothing:
+
+    * the crypto root -- the authoritative 8.3M-candle verification happened
+      once in preflight, so the run must be the root it covered. Two
+      datasets can carry identical-looking metadata, which is exactly why a
+      matching hash is not enough;
+    * the supplied lower-evidence audit -- the plan became production-ready
+      from *its* audit, so the provider handed to the run has to be that
+      same audit;
+    * the provider's own source roots -- the readers must be reading the
+      verified roots, not two others that merely audit the same.
+
+    Returns the audit the run actually used, which is now provably the
+    plan's. Roots are compared operationally and never enter any identity.
+    """
+    if plan.verified_crypto_root is not None and crypto_root is not None:
+        if crypto_root.resolve() != plan.verified_crypto_root:
+            raise FullReplayError(
+                "the supplied crypto root is not the one this plan was "
+                "verified against; re-run preflight_full_universe() for it"
+            )
+    if provider is None:
+        return plan.lower_evidence
+    if plan.lower_evidence is not None:
+        plan.lower_evidence.require_matches(provider.audit)
+    for family, expected in (
+        (CROSS_ASSET_FAMILY, plan.identity.verified_root),
+        (CRYPTO_ASSET_FAMILY, plan.verified_crypto_root),
+    ):
+        supplied = provider.roots.get(family)
+        if expected is not None and supplied is not None and supplied != expected:
+            raise FullReplayError(
+                f"the {family} lower-evidence reader was built over a "
+                "different root than this plan was verified against"
+            )
+    return provider.audit
 
 
 def _cursor_for(
@@ -1790,10 +1856,12 @@ def run_full_replay(
     partial run can never be mistaken for the full universe, whatever its
     numbers look like.
 
-    A ``COMPLETE`` report additionally requires an observation root and a
-    configured lower-evidence provider: the deterministic observation stream
+    A ``COMPLETE`` report additionally requires an observation root and the
+    **audited** lower-evidence provider: the deterministic observation stream
     is the accepted source of truth, and Stage C's accepted finer-timeframe
-    channel must actually be supplied.
+    channel must actually be supplied by the same audit that made this plan
+    production-ready. ``crypto_root`` must be the root the preflight
+    verified. Both checks happen before the execution loop.
 
     **Resource safety.** The full production plan is 2,946 units and
     hundreds of millions of Stage-A decisions. Running it unbounded while it
@@ -1807,19 +1875,25 @@ def run_full_replay(
     if not executions:
         raise FullReplayError("the replay plan is empty")
 
+    audit = _bind_operational_sources(
+        plan, crypto_root=crypto_root, provider=lower_evidence
+    )
     # A production COMPLETE needs every declared unit of both families, the
-    # production window, the whole accepted universe, the observation
-    # stream, and a production path that can actually supply Stage C's
-    # accepted lower-timeframe evidence. While the cursor is missing, the
-    # last condition is false by construction, so no run can be sealed as a
-    # production result -- which is exactly what stops 2,946 units being
-    # launched by accident.
+    # production window, the whole accepted universe, both verified
+    # operational roots, the observation stream, and the audited
+    # lower-evidence provider this plan became ready from.
     complete_possible = (
         len(executions) == len(declared)
         and plan.is_full_universe
         and plan.production_run_ready
         and observation_root is not None
+        # Not merely "a provider was passed": the plan became ready from its
+        # own audit, and `_bind_operational_sources` has proven this provider
+        # carries that same audit.
         and lower_evidence is not None
+        and plan.lower_evidence is not None
+        and audit is not None
+        and audit.passes
     )
     if (
         unit_limit is None
@@ -1876,10 +1950,10 @@ def run_full_replay(
             progress(planned, reused)
 
     reconciliation = require_reconciled(total)
-    identity_payload = _run_identity(plan, units, lower_evidence)
+    identity_payload = _run_identity(plan, units, lower_evidence, audit)
     run_identity = _sha256_json(identity_payload)
     core = _report_core(
-        plan, units, total, reconciliation, identity_payload, run_identity
+        plan, units, total, reconciliation, identity_payload, run_identity, audit
     )
     status = COMPLETE_STATUS if complete_possible else REHEARSAL_STATUS
     if status == COMPLETE_STATUS:
@@ -1910,6 +1984,7 @@ def _report_core(
     reconciliation: Mapping[str, bool],
     identity_payload: Mapping[str, object],
     run_identity: str,
+    audit: LowerEvidenceAudit | None = None,
 ) -> dict[str, object]:
     """Compact and deterministic: identities, counts, metrics, breakdowns.
 
@@ -1980,21 +2055,13 @@ def _report_core(
                 )
                 == LOWER_EVIDENCE_CURSOR_VERSION
             ),
-            "availability_digest": (
-                None
-                if plan.lower_evidence is None
-                else plan.lower_evidence.digest()
-            ),
-            "unopenable": (
-                []
-                if plan.lower_evidence is None
-                else list(plan.lower_evidence.unopenable)
-            ),
+            "availability_digest": None if audit is None else audit.digest(),
+            "unopenable": [] if audit is None else list(audit.unopenable),
             "by_family": (
                 {}
-                if plan.lower_evidence is None
+                if audit is None
                 else {
-                    family: plan.lower_evidence.family_payload(family)
+                    family: audit.family_payload(family)
                     for family in (CROSS_ASSET_FAMILY, CRYPTO_ASSET_FAMILY)
                 }
             ),
