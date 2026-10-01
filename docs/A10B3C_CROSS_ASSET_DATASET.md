@@ -865,3 +865,101 @@ the preflight reports
 
 A10B5 remains `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10
 remains `ACTIVE / NOT COMPLETE`.
+
+### A10B5 multi-market run integration
+
+Closes the P1 finding: `preflight_full_universe` declared 2,946 units while
+`run_full_replay` executed only `plan.executions`, so a plan containing
+crypto could still produce a cross-asset-only report that looked complete.
+
+**One canonical plan.** `PlannedUnit(asset_family, dataset_identity,
+instrument, timeframe, year, selection)` is the family-neutral identity the
+runner, report and verifier all speak. It carries *its own* family's dataset
+identity, so a crypto unit never asserts the v0.2 composite hash.
+`canonical_units()` derives both families from the declared execution lists
+and sorts by family → instrument → timeframe → style → requested strategy →
+year, never by insertion order; reversing enumeration gives an identical
+`plan_identity()`.
+
+**Full-universe validation is structural, not a constant.**
+`structural_shortfalls()` compares the *declared* sets against the accepted
+ones cell by cell and selection by selection: 31 cross-asset cells with their
+compatibility-derived selections, 28 crypto cells with all 24 selections
+each, no duplicate unit. Counts come from the declared list, then are checked
+against the expected total. `is_structurally_full` and
+`is_production_window` are separate, so a subset-year fixture plan can be
+structurally complete while production `COMPLETE` still requires all of
+`REPLAY_YEARS`.
+
+**Both families execute.** The runner dispatches by family: cross-asset keeps
+the accepted A10B4 + A10B5 path unchanged, crypto calls the already-implemented
+`replay_crypto_unit` with the authoritative verified series summary. The
+common runner orchestrates and reinterprets nothing — Stage A/B semantics,
+dynamic warm-up, NEWS behaviour, TP1/TP2/TP3 resolution and opportunity
+identity are untouched.
+
+**Crypto resume.** Crypto has no A10B4 lineage, so no checkpoint is invented
+for it. Its own aggregate-unit seal binds the canonical unit identity, the
+verified dataset identity, the authoritative series summary, the selection,
+the B5/multi-market versions, the observation shard digest and count, the
+aggregate payload and a content digest. An exact completed unit whose sealed
+observation shard still verifies resumes without running Stage A; a changed
+dataset identity, cell, year, selection, version or observation byte does
+not, and an incomplete or tampered seal is replayed.
+
+**Family-neutral source units.** `SourceUnit` replaces `ShardUnit`: common
+fields are `asset_family`, `unit_id`, selection, observation digest and
+count, and the unit digest, with family-specific provenance nested under
+`source` — the A10B4 content identity and checkpoint digest for cross-assets,
+the crypto dataset hash, series summary and window size for crypto. No faked
+cross-asset field appears on a crypto unit, and no crypto series hash is
+invented. The verifier dispatches on `asset_family`, so a crypto unit never
+reaches the cross-asset locator that assumes an A10B4 shard key.
+
+**Run identity binds what actually ran.** Per-family version blocks appear
+only when that family executed, so the accepted crypto hash and `risk-v0.3`
+can no longer show up in the identity of a run that replayed no crypto unit.
+Each unit contributes its canonical identity, unit digest, observation digest
+and family-specific source identity.
+
+**Report.** The singular `target_policy` / `target_levels` are gone;
+`target_policies` names each family's accepted policy
+(`CROSS_ASSET_PRIMARY_TARGET` / `PRIMARY`, `risk-v0.3` / `TP1,TP2,TP3`) while
+`targets` and `target_breakdowns` stay authoritative, and no global target
+rate exists. `selection_universe` has `cross_asset` and `crypto` branches.
+`execution_units_declared` is both families, reported per family, and bound
+by a `declared_units_digest` over the exact sorted unit-ID set — a digest
+rather than 2,946 inline identities, which compares just as exactly without
+adding hundreds of kilobytes.
+
+**`COMPLETE` means complete.** `_require_complete` now rejects a count
+mismatch, a per-family mismatch, a duplicate unit, a *substituted* unit (the
+digest catches equal counts with wrong identities), a non-full universe, a
+non-production window, and a run that is not production-ready. Selection
+storage namespaces use the full SHA-256 rather than 16 hex characters, since
+a collision would overwrite another selection's seal.
+
+**Safety.** `production_run_ready` is still `false`
+(`PRODUCTION_LOWER_EVIDENCE_CURSOR_NOT_IMPLEMENTED`), so every run seals as
+`REHEARSAL` and the verifier refuses it; the operator `run` command now
+refuses **before any Stage A work**. Multi-market integration is exercised as
+a deterministic rehearsal over tiny fixtures. Nothing can accidentally launch
+2,946 units.
+
+**Tests** — 24 new integration tests, 26 crypto, 97 cross-asset B5, 66 B4;
+771 across historical-evaluation. Deliberate breakage confirmed all five of:
+ignoring `crypto_executions` (19 failures), a cross-only declared count, a
+crypto version block with no crypto source unit, sending crypto through the
+cross-asset locator, and a truncated selection namespace.
+
+**Verified two-root production preflight** (completed):
+crypto `ff6c2b59…706df7` = accepted v0.1 over 8,342,336 candles in 48
+segments; cross-asset composite `c08bee77…9817562c`; **59 cells / 982
+cell-selection combinations / 2,946 execution units** over 2022–2024;
+`plan_identity = bf94a06e4d5b3ae3b04acb60f691a46dbe852751cd7ab43aa237d5fc7876c564`;
+projected Stage-A work **272,554,584** decisions (cross 72,338,520 + crypto
+200,216,064); output bytes `UNKNOWN`; `production_run_ready=false`.
+
+Remaining blocker: the production lower-timeframe evidence cursor only.
+A10B5 is `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10 remains
+`ACTIVE / NOT COMPLETE`.

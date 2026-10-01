@@ -118,7 +118,7 @@ def _run(args: argparse.Namespace) -> None:
     for name in ("root", "crypto_root", "checkpoints", "observations", "report"):
         if not getattr(args, name, None):
             raise FullReplayError(f"a full replay requires --{name.replace('_', '-')}")
-    resolve_root(args.root)
+    root = resolve_root(args.root)
     # Verified here too, so `run` can never execute a cross-asset-only plan
     # and call it the full universe.
     if verify_persisted_dataset(resolve_root(args.crypto_root)).dataset_hash != (
@@ -127,10 +127,16 @@ def _run(args: argparse.Namespace) -> None:
         raise FullReplayError(
             "the supplied crypto root does not verify to the accepted v0.1 hash"
         )
-    raise FullReplayError(
-        "the crypto replay seam is not implemented, so a complete A10B5 "
-        "production run is not yet possible; use `rehearse` for a bounded "
-        "cross-asset rehearsal, which seals a REHEARSAL report"
+    # Refuse *before* any Stage A work: a plan that cannot be sealed as a
+    # production result must not spend hours proving it.
+    plan = preflight_full_universe(root, resolve_root(args.crypto_root))
+    if not plan.production_run_ready:
+        raise FullReplayError(
+            "this plan cannot be sealed as a production result, so the full "
+            f"replay will not start: {list(plan.blockers())}"
+        )
+    raise FullReplayError(  # pragma: no cover - unreachable while blocked
+        "production run path is gated on preflight readiness"
     )
 
 

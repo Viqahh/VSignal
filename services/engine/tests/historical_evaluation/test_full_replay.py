@@ -54,6 +54,7 @@ from app.historical_evaluation.domain import (
     TargetState,
 )
 from app.historical_evaluation.full_replay import (
+    LOWER_EVIDENCE_BLOCKER,
     REHEARSAL_STATUS,
     REPLAY_YEARS,
     FullReplayError,
@@ -81,6 +82,7 @@ from app.historical_evaluation.replay import (
     REPLAY_WINDOW_BARS,
     ReplayDecision,
     ReplaySelection,
+    ReplayShard,
     default_selection,
     fixture_dataset_identity,
     replay_year_shard,
@@ -133,6 +135,40 @@ def _plan(
     return FullReplayPreflight(
         identity=_IDENTITY, executions=((key, chosen, year),), years=(year,)
     )
+
+
+def _shard_of(run) -> ReplayShard:
+    from app.historical_evaluation.replay import ReplayShard
+
+    return ReplayShard(
+        composite_hash=run.units[0].unit.dataset_identity,
+        instrument=run.units[0].unit.instrument,
+        timeframe=run.units[0].unit.timeframe,
+        year=run.units[0].unit.year,
+    )
+
+
+def _promote(report: Path, **overrides) -> None:
+    """Rewrite a sealed rehearsal into a structurally COMPLETE report.
+
+    The runner cannot seal COMPLETE while the production lower-evidence
+    cursor is missing -- that is the point of the safety gate -- so the
+    verifier's COMPLETE path is exercised against a hand-promoted report.
+    This tests the verifier, never the runner.
+    """
+    stored = json.loads(report.read_text())
+    core = dict(stored["core"])
+    core["structurally_full_universe"] = True
+    core["production_evaluation_window"] = True
+    core["production_run_ready"] = True
+    core["blockers"] = []
+    core.update(overrides)
+    stored["core"] = core
+    stored["status"] = "COMPLETE"
+    stored["report_hash"] = hashlib.sha256(
+        json.dumps(core, separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+    report.write_text(json.dumps(stored))
 
 
 def _run(tmp_path: Path, root: Path, *, plan: FullReplayPreflight | None = None, **kwargs):
@@ -327,8 +363,15 @@ def test_cross_assets_carry_exactly_one_genuine_target(tmp_path: Path) -> None:
         for name in ("take_profit_2", "take_profit_3", "tp2", "tp3")
     )
     run = _run(tmp_path, _root(tmp_path))
-    assert run.core["target_levels"] == [PRIMARY_TARGET_LEVEL]
-    assert run.core["target_policy"] == CROSS_ASSET_TARGET_POLICY
+    policies = run.core["target_policies"]
+    assert policies["CROSS_ASSET"] == {
+        "target_policy": CROSS_ASSET_TARGET_POLICY,
+        "target_levels": [PRIMARY_TARGET_LEVEL],
+    }
+    assert policies["CRYPTO"]["target_levels"] == list(CRYPTO_TARGET_LEVELS)
+    # No singular global target policy survives in a multi-market report.
+    assert "target_policy" not in run.core
+    assert "target_levels" not in run.core
 
 
 # -- causality -------------------------------------------------------------
@@ -681,15 +724,20 @@ def test_the_run_identity_is_the_hash_of_its_own_recorded_inputs(
     )
     unit = recorded["units"][0]
     assert set(unit) == {
+        "asset_family",
         "unit_id",
         "selection",
         "source",
         "unit_digest",
         "observation_digest",
     }
+    assert unit["asset_family"] == "CROSS_ASSET"
     assert unit["unit_id"] == run.units[0].unit_id
     assert unit["unit_digest"] == run.units[0].digest()
     assert unit["source"] == dict(run.units[0].source)
+    # A cross-asset-only run binds no crypto version block.
+    assert "crypto" not in recorded
+    assert "cross_asset" in recorded
     assert unit["observation_digest"] == run.units[0].observation_digest
 
 
@@ -726,7 +774,7 @@ def test_an_aggregate_unit_without_its_sealed_shard_is_not_trusted(
 ) -> None:
     root = _root(tmp_path)
     first = _run(tmp_path, root)
-    shard = first.units[0].shard
+    shard = _shard_of(first)
     shard_checkpoint_path(selection_root(tmp_path / "checkpoints", _SELECTION), shard).unlink()
     again = _run(tmp_path, root)
     assert again.resumed_shards == 0
@@ -737,7 +785,7 @@ def test_a_tampered_shard_checkpoint_fails_closed(tmp_path: Path) -> None:
     root = _root(tmp_path)
     first = _run(tmp_path, root)
     path = shard_checkpoint_path(
-        selection_root(tmp_path / "checkpoints", _SELECTION), first.units[0].shard
+        selection_root(tmp_path / "checkpoints", _SELECTION), _shard_of(first)
     )
     stored = json.loads(path.read_text())
     stored["content_identity"]["decision_count"] += 1
@@ -752,7 +800,7 @@ def test_a_tampered_shard_checkpoint_fails_closed(tmp_path: Path) -> None:
 def test_a_tampered_aggregate_unit_is_not_accepted(tmp_path: Path) -> None:
     root = _root(tmp_path)
     first = _run(tmp_path, root)
-    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard, _SELECTION)
+    path = aggregate_unit_path(tmp_path / "checkpoints", _shard_of(first), _SELECTION)
     stored = json.loads(path.read_text())
     stored["content"]["aggregate"]["targets"][_PRIMARY]["tp_hit"] += 5
     path.write_text(json.dumps(stored))
@@ -767,9 +815,9 @@ def test_a_tampered_aggregate_unit_is_not_accepted(tmp_path: Path) -> None:
 def test_an_incomplete_aggregate_unit_is_not_accepted(tmp_path: Path) -> None:
     root = _root(tmp_path)
     first = _run(tmp_path, root)
-    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard, _SELECTION)
+    path = aggregate_unit_path(tmp_path / "checkpoints", _shard_of(first), _SELECTION)
     stored = json.loads(path.read_text())
-    del stored["content"]["source_checkpoint_digest"]
+    del stored["content"]["source"]
     path.write_text(json.dumps(stored))
     assert _run(tmp_path, root).resumed_shards == 0
 
@@ -785,7 +833,7 @@ def test_an_unrecognized_field_disqualifies_an_aggregate_unit(tmp_path: Path) ->
     root = _root(tmp_path)
     first = _run(tmp_path, root)
     assert _run(tmp_path, root).resumed_shards == 1
-    path = aggregate_unit_path(tmp_path / "checkpoints", first.units[0].shard, _SELECTION)
+    path = aggregate_unit_path(tmp_path / "checkpoints", _shard_of(first), _SELECTION)
     stored = json.loads(path.read_text())
     stored["content"]["note"] = "hand edited"
     # The digest is recomputed, so the unit is internally self-consistent:
@@ -846,6 +894,7 @@ def test_an_interrupted_run_leaves_no_valid_report(tmp_path: Path) -> None:
 
 def test_a_tampered_report_is_not_accepted(tmp_path: Path) -> None:
     run = _run(tmp_path, _root(tmp_path))
+    _promote(run.report_path)
     verify_full_replay_report(run.report_path)
 
     stored = json.loads(run.report_path.read_text())
@@ -854,6 +903,7 @@ def test_a_tampered_report_is_not_accepted(tmp_path: Path) -> None:
     with pytest.raises(FullReplayError):
         verify_full_replay_report(run.report_path)
 
+    _promote(run.report_path)
     stored = json.loads(run.report_path.read_text())
     stored["status"] = "PARTIAL"
     run.report_path.write_text(json.dumps(stored))
@@ -1035,16 +1085,18 @@ def test_the_report_references_shards_by_hash_rather_than_by_decision(
     shards = core["source_units"]
     assert len(shards) == 1
     assert set(shards[0]) == {
+        "asset_family",
         "unit_id",
         "selection",
-        "series_hash",
-        "decision_count",
-        "decisions_hash",
-        "checkpoint_digest",
-        "unit_digest",
         "observation_digest",
         "observation_count",
+        "unit_digest",
+        "source",
     }
+    # Family-specific provenance is nested, not flattened into common fields.
+    assert {"series_hash", "decisions_hash", "checkpoint_digest"} <= set(
+        shards[0]["source"]
+    )
     # Per-decision records would blow this up by orders of magnitude; a
     # shard contributes one reference, not its decisions.
     assert len(json.dumps(core)) < 100_000
@@ -1630,6 +1682,18 @@ def test_the_observation_bytes_repeat_exactly(tmp_path: Path) -> None:
 # -- report safety ---------------------------------------------------------
 
 
+def test_no_run_can_seal_complete_while_the_lower_cursor_is_missing(
+    tmp_path: Path,
+) -> None:
+    """The safety gate that stops 2,946 units being launched by accident."""
+    run = _run(tmp_path, _root(tmp_path))
+    assert run.status == REHEARSAL_STATUS
+    assert LOWER_EVIDENCE_BLOCKER in run.core["blockers"]
+    assert run.core["production_run_ready"] is False
+    with pytest.raises(FullReplayError, match="REHEARSAL"):
+        verify_full_replay_report(run.report_path)
+
+
 def test_a_rehearsal_cannot_verify_as_a_complete_report(tmp_path: Path) -> None:
     root = _root(tmp_path)
     plan = FullReplayPreflight(
@@ -1655,27 +1719,33 @@ def test_a_rehearsal_cannot_verify_as_a_complete_report(tmp_path: Path) -> None:
         verify_full_replay_report(run.report_path)
 
 
-def test_a_complete_run_requires_an_observation_root(tmp_path: Path) -> None:
-    with pytest.raises(FullReplayError, match="observation stream"):
-        run_full_replay(
-            _root(tmp_path),
-            checkpoint_root=tmp_path / "cp",
-            report_path=tmp_path / "report.json",
-            preflight=_plan(),
-        )
+def test_a_run_without_an_observation_root_can_never_be_complete(
+    tmp_path: Path,
+) -> None:
+    """It still runs -- as a rehearsal -- but can never seal COMPLETE."""
+    run = run_full_replay(
+        _root(tmp_path),
+        checkpoint_root=tmp_path / "cp",
+        report_path=tmp_path / "report.json",
+        preflight=_plan(),
+    )
+    assert run.status == REHEARSAL_STATUS
+    assert all(unit.observation_digest is None for unit in run.units)
+    with pytest.raises(FullReplayError):
+        verify_full_replay_report(run.report_path)
 
 
 def test_a_complete_report_requires_completed_equals_declared(
     tmp_path: Path,
 ) -> None:
     run = _run(tmp_path, _root(tmp_path))
+    _promote(run.report_path)
     verify_full_replay_report(run.report_path)
     stored = json.loads(run.report_path.read_text())
-    stored["core"]["execution_units_declared"] += 1
-    stored["report_hash"] = hashlib.sha256(
-        json.dumps(stored["core"], separators=(",", ":"), sort_keys=True).encode()
-    ).hexdigest()
-    run.report_path.write_text(json.dumps(stored))
+    _promote(
+        run.report_path,
+        execution_units_declared=stored["core"]["execution_units_declared"] + 1,
+    )
     with pytest.raises(FullReplayError, match="every declared execution unit"):
         verify_full_replay_report(run.report_path)
 
@@ -1683,13 +1753,13 @@ def test_a_complete_report_requires_completed_equals_declared(
 def test_a_duplicated_source_unit_is_rejected(tmp_path: Path) -> None:
     run = _run(tmp_path, _root(tmp_path))
     stored = json.loads(run.report_path.read_text())
-    stored["core"]["source_units"].append(dict(stored["core"]["source_units"][0]))
-    stored["core"]["execution_units_declared"] = 2
-    stored["core"]["execution_units_completed"] = 2
-    stored["report_hash"] = hashlib.sha256(
-        json.dumps(stored["core"], separators=(",", ":"), sort_keys=True).encode()
-    ).hexdigest()
-    run.report_path.write_text(json.dumps(stored))
+    units = [*stored["core"]["source_units"], dict(stored["core"]["source_units"][0])]
+    _promote(
+        run.report_path,
+        source_units=units,
+        execution_units_declared=2,
+        execution_units_completed=2,
+    )
     with pytest.raises(FullReplayError, match="more than once"):
         verify_full_replay_report(run.report_path)
 
@@ -1697,11 +1767,8 @@ def test_a_duplicated_source_unit_is_rejected(tmp_path: Path) -> None:
 def test_a_complete_report_cannot_lack_observation_evidence(tmp_path: Path) -> None:
     run = _run(tmp_path, _root(tmp_path))
     stored = json.loads(run.report_path.read_text())
-    stored["core"]["source_units"][0]["observation_digest"] = None
-    stored["report_hash"] = hashlib.sha256(
-        json.dumps(stored["core"], separators=(",", ":"), sort_keys=True).encode()
-    ).hexdigest()
-    run.report_path.write_text(json.dumps(stored))
+    units = [dict(stored["core"]["source_units"][0], observation_digest=None)]
+    _promote(run.report_path, source_units=units)
     with pytest.raises(FullReplayError, match="no sealed observation shard"):
         verify_full_replay_report(run.report_path)
 
@@ -1711,6 +1778,7 @@ def test_operator_verification_fails_when_the_source_rows_are_gone(
 ) -> None:
     """A report whose authoritative rows were deleted is not evidence."""
     run = _run(tmp_path, _root(tmp_path))
+    _promote(run.report_path)
     observations = tmp_path / "observations"
     checkpoints = tmp_path / "checkpoints"
     verify_full_replay_report(
@@ -1728,8 +1796,9 @@ def test_operator_verification_fails_on_a_tampered_source_checkpoint(
     tmp_path: Path,
 ) -> None:
     run = _run(tmp_path, _root(tmp_path))
+    _promote(run.report_path)
     path = shard_checkpoint_path(
-        selection_root(tmp_path / "checkpoints", _SELECTION), run.units[0].shard
+        selection_root(tmp_path / "checkpoints", _SELECTION), _shard_of(run)
     )
     stored = json.loads(path.read_text())
     stored["content_identity"]["decision_count"] += 1

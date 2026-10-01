@@ -182,7 +182,9 @@ class CryptoExecutionUnit:
         )
 
     def selection_namespace(self) -> str:
-        return _sha256_json(self.selection.identity())[:16]
+        """Full digest, never truncated: a collision would overwrite another
+        selection's seal, and no accepted contract requires a short form."""
+        return _sha256_json(self.selection.identity())
 
     def series_key(self) -> DatasetSeriesKey:
         return DatasetSeriesKey(self.symbol, self.timeframe)

@@ -39,13 +39,17 @@ from app.cross_asset.runtime import (
     RISK_VERSION,
     IncompatibleAnalysisInput,
 )
-from app.multi_strategy.domain import StrategyFamily
+from app.multi_strategy.domain import AUTO_ROUTER_VERSION, STRATEGY_VERSIONS, StrategyFamily
+from app.multi_strategy.risk import RISK_VERSION_V3
 from app.trading_modes.domain import TradingStyle
+from app.trading_modes.features import FEATURE_VERSION_V2
 from app.trading_modes.risk import STYLE_HORIZON_SECONDS
 
 from .aggregation import (
     AGGREGATION_CONTRACT_VERSION,
     CROSS_ASSET_TARGET_POLICY,
+    CRYPTO_TARGET_LEVELS,
+    CRYPTO_TARGET_POLICY,
     MULTI_MARKET_EVALUATION_VERSION,
     OPPORTUNITY_IDENTITY_VERSION,
     PRIMARY_TARGET_LEVEL,
@@ -75,10 +79,15 @@ from .cross_asset_dataset import (
     write_json_atomic,
 )
 from .crypto_replay import (
+    CRYPTO_ASSET_FAMILY,
     CRYPTO_CELLS,
     CRYPTO_SELECTIONS,
     CryptoExecutionUnit,
+    crypto_observation_directory,
+    crypto_observation_identity,
     crypto_selections,
+    crypto_window_bars,
+    replay_crypto_unit,
 )
 from .dataset import DatasetSeriesKey, DatasetSeriesSummary
 from .domain import (
@@ -126,10 +135,13 @@ __all__ = [
     "REPLAY_YEARS",
     "FullReplayPreflight",
     "FullReplayRun",
-    "ShardUnit",
+    "SourceUnit",
     "aggregate_unit_path",
     "selection_namespace",
     "selection_root",
+    "CROSS_ASSET_FAMILY",
+    "LOWER_EVIDENCE_BLOCKER",
+    "PlannedUnit",
     "accepted_selections",
     "preflight_full_replay",
     "preflight_full_universe",
@@ -156,37 +168,46 @@ _TRAIL_MARGIN = 4
 COMPLETE_STATUS = "COMPLETE"
 REHEARSAL_STATUS = "REHEARSAL"
 
+#: Stage C's finer-timeframe evidence is part of the accepted outcome
+#: policy and the production path does not supply it yet, so no run may be
+#: sealed as a production result. This is the one blocker this slice leaves.
+LOWER_EVIDENCE_BLOCKER = "PRODUCTION_LOWER_EVIDENCE_CURSOR_NOT_IMPLEMENTED"
+
 _LIMITATIONS: tuple[str, ...] = (
-    "Scope is the sealed cross-asset historical-dataset-v0.2 subset. The "
-    "accepted crypto v0.1 dataset has no replay seam yet, so it is not "
-    "replayed here; the artifact and aggregate already carry per-policy "
-    "target populations, so the two are never merged when it lands.",
-    "Cross-asset risk defines one genuine target. There is no TP2/TP3 and "
-    "none is fabricated; results are not comparable with crypto TP1/TP2/TP3.",
+    "Both replay seams exist: the accepted A10B4 cross-asset seam over "
+    "historical-dataset-v0.2, and the A10B5 crypto seam over the accepted "
+    "historical-dataset-v0.1. Their target populations are kept separate and "
+    "are never merged into one rate.",
+    "Cross-asset risk defines one genuine target (PRIMARY) and crypto "
+    "risk-v0.3 defines TP1/TP2/TP3. No TP2/TP3 is fabricated for a "
+    "cross-asset opportunity and no PRIMARY is aliased for a crypto one.",
     "NEWS is structurally excluded from accepted cross-asset OHLC "
-    "strategies, so HISTORICAL_NEWS_UNSUPPORTED cannot arise and no "
-    "historical news reconstruction exists.",
-    "Stage C resolves against the base series. Finer-timeframe evidence is "
-    "the accepted resolver's own channel and is exercised by tests, but this "
-    "run supplies none, so an irreducibly ambiguous base candle is reported "
-    "AMBIGUOUS rather than resolved. AMBIGUOUS enters neither side of "
-    "TP-vs-SL, so this reduces resolution, never direction.",
+    "strategies. For crypto, manual NEWS is a candidate opportunity marked "
+    "HISTORICAL_NEWS_UNSUPPORTED and AUTO degrades through the accepted "
+    "router; no historical news is fetched or reconstructed.",
+    "The production lower-timeframe evidence cursor is NOT implemented. "
+    "Stage C's finer-timeframe channel is the accepted resolver's own and is "
+    "exercised by tests, but no run supplies it, so an irreducibly ambiguous "
+    "candle is reported AMBIGUOUS rather than resolved. AMBIGUOUS enters "
+    "neither side of TP-vs-SL, so this reduces resolution, never direction.",
+    "Because of that, no run can be sealed as a production result: a "
+    "bounded or not-yet-ready run seals as REHEARSAL and the verifier "
+    "refuses it. No full production historical result exists.",
     "The deterministic per-observation stream is sealed per execution unit "
     "and is the source of truth; this report is derived from it, and any UTC "
     "sub-window can be re-aggregated by filtering it without re-running any "
     "signal logic. The report itself carries no per-decision record.",
-    "The crypto replay seam is not implemented, so a COMPLETE report over "
-    "the whole accepted universe is not yet possible. A bounded run is "
-    "sealed as REHEARSAL and the verifier refuses it as a production "
-    "result.",
-    "This run measures the frozen feature/strategy/risk policy. No "
-    "parameter was tuned, and no win rate, PnL, Sharpe, expectancy or "
-    "global VSignal accuracy figure is produced.",
+    "This measures the frozen feature/strategy/risk policy. No parameter was "
+    "tuned, and no win rate, PnL, Sharpe, expectancy or global VSignal "
+    "accuracy figure is produced.",
 )
 
 _NEWS_DISPOSITION = (
-    "HISTORICAL_NEWS_UNSUPPORTED -- NEWS is not an accepted cross-asset OHLC "
-    "strategy family, so no cross-asset candidate can request or select it."
+    "HISTORICAL_NEWS_UNSUPPORTED -- no historical news is fetched or "
+    "reconstructed. NEWS is not an accepted cross-asset OHLC strategy family, "
+    "so no cross-asset candidate can request or select it; a crypto manual "
+    "NEWS request is a candidate opportunity with analysis unavailable, and "
+    "AUTO degrades through the accepted router to a concrete family."
 )
 
 
@@ -228,6 +249,47 @@ def accepted_selections(key: CrossAssetSeriesKey) -> tuple[ReplaySelection, ...]
     if not accepted:
         raise FullReplayError(f"{key.instrument}/{key.timeframe} accepts no selection")
     return tuple(accepted)
+
+
+CROSS_ASSET_FAMILY = "CROSS_ASSET"
+
+
+@dataclass(frozen=True)
+class PlannedUnit:
+    """One canonical execution unit, in either family.
+
+    The family-neutral identity the runner, the report and the verifier all
+    speak. It carries the dataset identity of *its own* family, so a crypto
+    unit never asserts the cross-asset composite hash and vice versa.
+    """
+
+    asset_family: str
+    dataset_identity: str
+    instrument: str
+    timeframe: str
+    year: int
+    selection: ReplaySelection
+
+    def canonical_id(self) -> str:
+        return (
+            f"{self.asset_family}/{self.dataset_identity}/{self.instrument}"
+            f"/{self.timeframe}/{self.year}#{selection_namespace(self.selection)}"
+        )
+
+    def sort_key(self) -> tuple[str, str, str, str, str, int]:
+        """The accepted canonical order, never tuple insertion order."""
+        return (
+            self.asset_family,
+            self.instrument,
+            self.timeframe,
+            self.selection.style.value,
+            self.selection.requested_strategy.value,
+            self.year,
+        )
+
+    @property
+    def is_crypto(self) -> bool:
+        return self.asset_family == CRYPTO_ASSET_FAMILY
 
 
 @dataclass(frozen=True)
@@ -276,9 +338,108 @@ class FullReplayPreflight:
             for cell, values in out.items()
         }
 
+    def canonical_units(self) -> tuple[PlannedUnit, ...]:
+        """Both families as one canonically ordered plan.
+
+        Derived from the declared execution lists, so the counts a report
+        quotes can never come from a constant while the list is short.
+        """
+        units = [
+            PlannedUnit(
+                asset_family=CROSS_ASSET_FAMILY,
+                dataset_identity=self.identity.composite_hash,
+                instrument=key.instrument,
+                timeframe=key.timeframe,
+                year=year,
+                selection=selection,
+            )
+            for key, selection, year in self.executions
+        ]
+        units.extend(
+            PlannedUnit(
+                asset_family=CRYPTO_ASSET_FAMILY,
+                dataset_identity=self.crypto_dataset_hash or "",
+                instrument=key.symbol,
+                timeframe=key.timeframe,
+                year=year,
+                selection=selection,
+            )
+            for key, selection, year in self.crypto_executions
+        )
+        return tuple(sorted(units, key=PlannedUnit.sort_key))
+
+    def crypto_selections_by_cell(self) -> Mapping[str, tuple[ReplaySelection, ...]]:
+        out: dict[str, set[ReplaySelection]] = {}
+        for key, selection, _ in self.crypto_executions:
+            out.setdefault(f"{key.symbol}/{key.timeframe}", set()).add(selection)
+        return {
+            cell: tuple(
+                sorted(
+                    values,
+                    key=lambda item: (item.style.value, item.requested_strategy.value),
+                )
+            )
+            for cell, values in out.items()
+        }
+
+    def structural_shortfalls(self) -> tuple[str, ...]:
+        """Why this plan is not the accepted full universe, if it is not.
+
+        Mechanical: the *declared* sets are compared against the accepted
+        ones, cell by cell and selection by selection. A missing or
+        duplicated unit is a shortfall, not a rounding difference.
+        """
+        problems: list[str] = []
+        units = self.canonical_units()
+        identifiers = [unit.canonical_id() for unit in units]
+        if len(set(identifiers)) != len(identifiers):
+            problems.append("DUPLICATE_EXECUTION_UNIT")
+
+        cross = self.selections()
+        expected_cross = {
+            f"{key.instrument}/{key.timeframe}": accepted_selections(key)
+            for key in CROSS_ASSET_SERIES_KEYS
+        }
+        if set(cross) != set(expected_cross):
+            problems.append("CROSS_ASSET_CELLS_INCOMPLETE")
+        elif any(set(cross[cell]) != set(values) for cell, values in expected_cross.items()):
+            problems.append("CROSS_ASSET_SELECTIONS_INCOMPLETE")
+
+        if self.crypto_dataset_hash is None:
+            problems.append("CRYPTO_DATASET_NOT_VERIFIED")
+        else:
+            crypto = self.crypto_selections_by_cell()
+            expected_crypto = {
+                f"{key.symbol}/{key.timeframe}" for key in CRYPTO_CELLS
+            }
+            if set(crypto) != expected_crypto:
+                problems.append("CRYPTO_CELLS_INCOMPLETE")
+            elif any(
+                set(values) != set(CRYPTO_SELECTIONS) for values in crypto.values()
+            ):
+                problems.append("CRYPTO_SELECTIONS_INCOMPLETE")
+
+        expected_units = (
+            len(CROSS_ASSET_SERIES_KEYS)
+            * len(accepted_selections(CROSS_ASSET_SERIES_KEYS[0]))
+            + len(CRYPTO_CELLS) * len(CRYPTO_SELECTIONS)
+        ) * len(self.years)
+        if not problems and len(units) != expected_units:
+            problems.append("EXECUTION_UNIT_COUNT_MISMATCH")
+        return tuple(problems)
+
+    @property
+    def is_structurally_full(self) -> bool:
+        """Every accepted cell and selection is declared, for these years."""
+        return not self.structural_shortfalls()
+
+    @property
+    def is_production_window(self) -> bool:
+        return tuple(self.years) == REPLAY_YEARS
+
     @property
     def is_full_universe(self) -> bool:
-        return self.crypto_dataset_hash is not None
+        return self.is_structurally_full and self.is_production_window
 
     @property
     def production_run_ready(self) -> bool:
@@ -292,9 +453,9 @@ class FullReplayPreflight:
         return False
 
     def blockers(self) -> tuple[str, ...]:
-        out: list[str] = ["PRODUCTION_LOWER_EVIDENCE_CURSOR_NOT_IMPLEMENTED"]
-        if not self.is_full_universe:
-            out.append("CRYPTO_DATASET_NOT_VERIFIED")
+        out = [LOWER_EVIDENCE_BLOCKER, *self.structural_shortfalls()]
+        if not self.is_production_window:
+            out.append("NOT_THE_PRODUCTION_EVALUATION_WINDOW")
         return tuple(out)
 
     def summary(self) -> dict[str, object]:
@@ -315,9 +476,11 @@ class FullReplayPreflight:
             "cross_asset_selections": cross_selections,
             "crypto_selections": crypto_selections_total,
             "total_selections": cross_selections + crypto_selections_total,
+            # Derived from the declared execution lists, never from the
+            # accepted constants, so a short plan cannot quote a full count.
             "cross_asset_units": len(self.executions),
             "crypto_units": len(self.crypto_executions),
-            "total_units": len(self.executions) + len(self.crypto_executions),
+            "total_units": len(self.canonical_units()),
             "years": list(self.years),
             "cells_with_recorded_gaps": len(self.gap_diagnostics),
             "recorded_gap_candidates": sum(
@@ -329,37 +492,38 @@ class FullReplayPreflight:
             "crypto_candles": sum(
                 summary.candle_count for summary in self.crypto_summaries.values()
             ),
+            "structurally_full_universe": self.is_structurally_full,
+            "production_evaluation_window": self.is_production_window,
             "production_run_ready": self.production_run_ready,
             "blockers": list(self.blockers()),
         }
+
+    def declared_units_digest(self) -> str:
+        """A digest over the exact declared unit-ID set, canonically ordered.
+
+        Binding the set rather than listing it: 2,946 identities would add
+        hundreds of kilobytes to every report, and a digest over the sorted
+        set compares just as exactly. A missing, extra or substituted unit
+        changes it.
+        """
+        return _sha256_json(
+            [unit.canonical_id() for unit in self.canonical_units()]
+        )
 
     def plan_identity(self) -> str:
         """A canonical digest of the declared plan, order-independent.
 
         Enumerating the sources in a different sequence must give the same
-        plan, so the units are sorted by their canonical ids rather than
-        left in discovery order.
+        plan, so units are canonically sorted rather than left in discovery
+        order.
         """
         return _sha256_json(
             {
                 "years": list(self.years),
                 "composite_hash": self.identity.composite_hash,
                 "crypto_dataset_hash": self.crypto_dataset_hash,
-                "cross_asset_units": sorted(
-                    f"{key.instrument}/{key.timeframe}/{year}"
-                    f"#{selection_namespace(selection)}"
-                    for key, selection, year in self.executions
-                ),
-                "crypto_units": sorted(
-                    CryptoExecutionUnit(
-                        dataset_hash=self.crypto_dataset_hash or "",
-                        symbol=key.symbol,
-                        timeframe=key.timeframe,
-                        year=year,
-                        selection=selection,
-                    ).canonical_id()
-                    for key, selection, year in self.crypto_executions
-                ),
+                "declared_units_digest": self.declared_units_digest(),
+                "declared_unit_count": len(self.canonical_units()),
             }
         )
 
@@ -899,29 +1063,37 @@ def replay_shard_unit(
 
 
 @dataclass(frozen=True)
-class ShardUnit:
-    """A sealed per-shard aggregate, bound to the A10B4 shard it came from."""
+class SourceUnit:
+    """One completed execution unit, in either family.
 
-    shard: ReplayShard
-    selection: ReplaySelection
-    source: Mapping[str, object]
-    source_checkpoint_digest: str
+    The common fields are the ones the report, the run identity and the
+    verifier all need; everything family-specific lives nested under
+    ``source``, so a crypto unit never carries a faked cross-asset field
+    (there is no crypto series hash to invent) and a cross-asset unit never
+    carries a faked crypto one.
+    """
+
+    unit: PlannedUnit
     aggregate: ShardAggregate
-    #: The sealed observation shard this aggregate was folded from, when the
-    #: run persisted one. Bound here so resume cannot reuse an aggregate
-    #: whose authoritative rows are missing or no longer match.
+    #: Family-specific provenance. Cross-asset: the A10B4 content identity
+    #: plus its checkpoint digest. Crypto: the verified dataset hash, the
+    #: authoritative series summary, and the crypto unit seal.
+    source: Mapping[str, object]
     observation_digest: str | None = None
     observation_count: int | None = None
 
     @property
     def unit_id(self) -> str:
-        """Shard key plus selection -- the actual execution unit."""
-        return f"{self.shard.canonical_id()}#{selection_namespace(self.selection)}"
+        return self.unit.canonical_id()
+
+    @property
+    def asset_family(self) -> str:
+        return self.unit.asset_family
 
     def payload(self) -> dict[str, object]:
         content = self.content()
         return {
-            "status": "COMPLETE",
+            "status": COMPLETE_STATUS,
             "content": content,
             "unit_digest": _sha256_json(content),
         }
@@ -929,10 +1101,10 @@ class ShardUnit:
     def content(self) -> dict[str, object]:
         return {
             "aggregation_contract_version": AGGREGATION_CONTRACT_VERSION,
+            "asset_family": self.asset_family,
             "unit_id": self.unit_id,
-            "selection": self.selection.identity(),
+            "selection": self.unit.selection.identity(),
             "source": dict(self.source),
-            "source_checkpoint_digest": self.source_checkpoint_digest,
             "observation_digest": self.observation_digest,
             "observation_count": self.observation_count,
             "aggregate": self.aggregate.payload(),
@@ -940,6 +1112,17 @@ class ShardUnit:
 
     def digest(self) -> str:
         return _sha256_json(self.content())
+
+    def report_entry(self) -> dict[str, object]:
+        return {
+            "asset_family": self.asset_family,
+            "unit_id": self.unit_id,
+            "selection": self.unit.selection.identity(),
+            "observation_digest": self.observation_digest,
+            "observation_count": self.observation_count,
+            "unit_digest": self.digest(),
+            "source": dict(self.source),
+        }
 
 
 def selection_namespace(selection: ReplaySelection) -> str:
@@ -951,9 +1134,11 @@ def selection_namespace(selection: ReplaySelection) -> str:
     of the selection identity, so one selection can never overwrite
     another's checkpoint -- and the frozen shard key is not widened to
     solve a storage-layout problem. Hashed rather than concatenated so the
-    path stays bounded whatever a future selection carries.
+    path stays bounded whatever a future selection carries, and **not
+    truncated**: a storage collision would silently overwrite another
+    selection's seal, and no accepted contract requires a short form here.
     """
-    return _sha256_json(selection.identity())[:16]
+    return _sha256_json(selection.identity())
 
 
 def selection_root(checkpoint_root: Path, selection: ReplaySelection) -> Path:
@@ -972,6 +1157,24 @@ def aggregate_unit_path(
     )
 
 
+def crypto_unit_path(checkpoint_root: Path, unit: CryptoExecutionUnit) -> Path:
+    """The crypto unit seal. Deliberately *not* a B4 checkpoint.
+
+    Crypto has no A10B4 lineage, so none is invented: its own sealed
+    observation shard plus this aggregate-unit seal are the whole evidence
+    chain.
+    """
+    return (
+        checkpoint_root
+        / CRYPTO_ASSET_FAMILY.lower()
+        / "selection"
+        / unit.selection_namespace()
+        / unit.symbol
+        / unit.timeframe
+        / f"{unit.year}.aggregate.json"
+    )
+
+
 def _load_unit(
     checkpoint_root: Path,
     shard: ReplayShard,
@@ -980,7 +1183,7 @@ def _load_unit(
     series_hash: str,
     *,
     observation_root: Path | None = None,
-) -> ShardUnit | None:
+) -> SourceUnit | None:
     """Reuse a unit only when it is provably this shard's, else ``None``.
 
     Three gates, each biting on something different: the unit's own digest
@@ -1001,10 +1204,10 @@ def _load_unit(
     content = stored.get("content")
     if not isinstance(content, dict) or set(content) != {
         "aggregation_contract_version",
+        "asset_family",
         "unit_id",
         "selection",
         "source",
-        "source_checkpoint_digest",
         "observation_digest",
         "observation_count",
         "aggregate",
@@ -1015,19 +1218,23 @@ def _load_unit(
     if content["aggregation_contract_version"] != AGGREGATION_CONTRACT_VERSION:
         return None
 
-    sealed = completed_shard_digest(selection_root(checkpoint_root, selection), shard)
-    if sealed is None or sealed != content["source_checkpoint_digest"]:
-        return None
-
     source = content["source"]
     expected = reproducibility_inputs(shard, identity, selection, series_hash)
     if not isinstance(source, Mapping):
         return None
-    if set(source) != set(expected) | STREAMED_SHARD_FIELDS:
+    if set(source) != set(expected) | STREAMED_SHARD_FIELDS | {"checkpoint_digest"}:
         return None
     if {name: source[name] for name in expected} != expected:
         return None
-    if content["unit_id"] != f"{shard.canonical_id()}#{selection_namespace(selection)}":
+    if source["checkpoint_digest"] != completed_shard_digest(
+        selection_root(checkpoint_root, selection), shard
+    ):
+        return None
+    if content["unit_id"] != _cross_planned_unit(
+        identity, shard, selection
+    ).canonical_id():
+        return None
+    if content.get("asset_family") != CROSS_ASSET_FAMILY:
         return None
     if content["selection"] != selection.identity():
         return None
@@ -1056,12 +1263,10 @@ def _load_unit(
     elif content["observation_digest"] is not None:
         return None
 
-    return ShardUnit(
-        shard=shard,
-        selection=selection,
-        source=dict(source),
-        source_checkpoint_digest=str(content["source_checkpoint_digest"]),
+    return SourceUnit(
+        unit=_cross_planned_unit(identity, shard, selection),
         aggregate=aggregate,
+        source=dict(source),
         observation_digest=(
             None
             if content["observation_digest"] is None
@@ -1072,6 +1277,19 @@ def _load_unit(
             if content["observation_count"] is None
             else int(content["observation_count"])
         ),
+    )
+
+
+def _cross_planned_unit(
+    identity: ReplayDatasetIdentity, shard: ReplayShard, selection: ReplaySelection
+) -> PlannedUnit:
+    return PlannedUnit(
+        asset_family=CROSS_ASSET_FAMILY,
+        dataset_identity=identity.composite_hash,
+        instrument=shard.instrument,
+        timeframe=shard.timeframe,
+        year=shard.year,
+        selection=selection,
     )
 
 
@@ -1100,7 +1318,7 @@ class FullReplayRun:
     run_identity: str
     report_hash: str
     report_path: Path
-    units: tuple[ShardUnit, ...]
+    units: tuple[SourceUnit, ...]
     aggregate: ShardAggregate
     reconciliation: Mapping[str, bool]
     resumed_shards: int
@@ -1108,47 +1326,36 @@ class FullReplayRun:
 
 
 def _run_identity(
-    plan: FullReplayPreflight, units: Sequence[ShardUnit]
+    plan: FullReplayPreflight, units: Sequence[SourceUnit]
 ) -> dict[str, object]:
     """Everything a rerun would have to match, and no absolute path.
 
-    Each unit contributes its A10B4 content identity, its selection, the
-    digest over the whole aggregate unit and the digest of the sealed
-    observation shard it was folded from -- so a changed source series,
-    selection, policy version or observation shard all produce a different
-    run identity without this function having to know which input moved.
-    The declared selection universe is bound too, so narrowing the fan-out
-    is visible in the identity rather than silent.
+    Per-family version blocks appear **only when that family actually
+    executed**: the accepted crypto hash and `risk-v0.3` can no longer
+    show up in the identity of a run that replayed no crypto unit. Each
+    completed unit contributes its canonical identity, its unit digest,
+    its observation-shard digest and its family-specific source identity,
+    so a changed source row, selection, policy version or observation shard
+    all produce a different run identity.
     """
     identity = plan.identity
-    return {
+    families = {unit.asset_family for unit in units}
+    payload: dict[str, object] = {
         "aggregation_contract_version": AGGREGATION_CONTRACT_VERSION,
-        "replay_contract_version": REPLAY_CONTRACT_VERSION,
         "multi_market_evaluation_version": MULTI_MARKET_EVALUATION_VERSION,
         "opportunity_identity_version": OPPORTUNITY_IDENTITY_VERSION,
         "outcome_policy_version": HISTORICAL_OUTCOME_POLICY_VERSION,
-        "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
-        "analysis_version": ANALYSIS_VERSION,
-        "feature_version": FEATURE_VERSION,
-        "risk_version": RISK_VERSION,
-        "dataset_version": identity.dataset_version,
-        "composite_hash": identity.composite_hash,
-        "crypto_dataset_hash": ACCEPTED_CRYPTO_DATASET_HASH,
-        "session_policy_version": identity.session_policy_version,
-        "entry_policy": ENTRY_POLICY,
-        "target_policy": CROSS_ASSET_TARGET_POLICY,
         "evaluation_window_start": FROZEN_WINDOW_START.isoformat(),
         "evaluation_window_end": FROZEN_WINDOW_END.isoformat(),
         "years": list(plan.years),
-        "declared_execution_units": len(plan.executions),
-        "selection_universe": {
-            cell: [item.identity() for item in values]
-            for cell, values in sorted(plan.selections().items())
-        },
+        "declared_unit_count": len(plan.canonical_units()),
+        "declared_units_digest": plan.declared_units_digest(),
+        "executed_families": sorted(families),
         "units": [
             {
+                "asset_family": unit.asset_family,
                 "unit_id": unit.unit_id,
-                "selection": unit.selection.identity(),
+                "selection": unit.unit.selection.identity(),
                 "source": dict(unit.source),
                 "unit_digest": unit.digest(),
                 "observation_digest": unit.observation_digest,
@@ -1156,6 +1363,286 @@ def _run_identity(
             for unit in sorted(units, key=lambda item: item.unit_id)
         ],
     }
+    if CROSS_ASSET_FAMILY in families:
+        payload["cross_asset"] = {
+            "dataset_version": identity.dataset_version,
+            "composite_hash": identity.composite_hash,
+            "session_policy_version": identity.session_policy_version,
+            "dataset_component_version": CROSS_ASSET_COMPONENT_VERSION,
+            "replay_contract_version": REPLAY_CONTRACT_VERSION,
+            "entry_policy": ENTRY_POLICY,
+            "analysis_version": ANALYSIS_VERSION,
+            "feature_version": FEATURE_VERSION,
+            "risk_version": RISK_VERSION,
+            "target_policy": CROSS_ASSET_TARGET_POLICY,
+            "selection_universe": {
+                cell: [item.identity() for item in values]
+                for cell, values in sorted(plan.selections().items())
+            },
+        }
+    if CRYPTO_ASSET_FAMILY in families:
+        payload["crypto"] = {
+            "dataset_version": HISTORICAL_DATASET_VERSION,
+            # The *verified* hash from this run's root, not the accepted
+            # constant quoted as metadata.
+            "dataset_hash": plan.crypto_dataset_hash,
+            "feature_version": FEATURE_VERSION_V2,
+            "strategy_versions": {
+                family.value: version
+                for family, version in sorted(
+                    STRATEGY_VERSIONS.items(), key=lambda item: item[0].value
+                )
+            },
+            "router_version": AUTO_ROUTER_VERSION,
+            "risk_version": RISK_VERSION_V3,
+            "target_policy": CRYPTO_TARGET_POLICY,
+            "selection_universe": {
+                cell: [item.identity() for item in values]
+                for cell, values in sorted(plan.crypto_selections_by_cell().items())
+            },
+        }
+    return payload
+
+
+def _run_cross_asset_unit(
+    root: Path,
+    planned: PlannedUnit,
+    *,
+    key: CrossAssetSeriesKey,
+    plan: FullReplayPreflight,
+    series_hash: str,
+    checkpoint_root: Path,
+    observation_root: Path | None,
+    lower_series_for: LowerSeriesFor | None,
+) -> tuple[SourceUnit, bool]:
+    """The accepted A10B4 + A10B5 cross-asset path, unchanged."""
+    shard = ReplayShard(
+        composite_hash=plan.identity.composite_hash,
+        instrument=key.instrument,
+        timeframe=key.timeframe,
+        year=planned.year,
+    )
+    existing = _load_unit(
+        checkpoint_root,
+        shard,
+        plan.identity,
+        planned.selection,
+        series_hash,
+        observation_root=observation_root,
+    )
+    if existing is not None:
+        return existing, True
+
+    result, aggregate, sealed = replay_shard_unit(
+        root,
+        key,
+        identity=plan.identity,
+        selection=planned.selection,
+        year=planned.year,
+        series_hash=series_hash,
+        lower_series_for=lower_series_for,
+        observation_root=observation_root,
+    )
+    write_json_atomic(
+        shard_checkpoint_path(selection_root(checkpoint_root, planned.selection), shard),
+        result.as_checkpoint(),
+    )
+    unit = SourceUnit(
+        unit=planned,
+        aggregate=aggregate,
+        source={
+            **result.content_identity(),
+            "checkpoint_digest": result.checkpoint_digest(),
+        },
+        observation_digest=None if sealed is None else sealed.digest(),
+        observation_count=None if sealed is None else sealed.observation_count,
+    )
+    write_json_atomic(
+        aggregate_unit_path(checkpoint_root, shard, planned.selection), unit.payload()
+    )
+    return unit, False
+
+
+def _crypto_unit_for(planned: PlannedUnit) -> CryptoExecutionUnit:
+    return CryptoExecutionUnit(
+        dataset_hash=planned.dataset_identity,
+        symbol=planned.instrument,
+        timeframe=planned.timeframe,
+        year=planned.year,
+        selection=planned.selection,
+    )
+
+
+def _crypto_source(
+    unit: CryptoExecutionUnit, summary: DatasetSeriesSummary
+) -> dict[str, object]:
+    """Crypto's own provenance. No faked series hash, no faked B4 fields.
+
+    The accepted crypto persistence contract publishes a dataset hash and a
+    per-series summary and no per-series hash, so the summary *is* the
+    authoritative series identity.
+    """
+    return {
+        "dataset_version": HISTORICAL_DATASET_VERSION,
+        "dataset_hash": unit.dataset_hash,
+        "series_identity": crypto_observation_identity(unit, summary)[
+            "series_identity"
+        ],
+        "history_window_bars": crypto_window_bars(unit.timeframe),
+    }
+
+
+def _run_crypto_unit(
+    crypto_root: Path,
+    planned: PlannedUnit,
+    *,
+    plan: FullReplayPreflight,
+    checkpoint_root: Path,
+    observation_root: Path | None,
+) -> tuple[SourceUnit, bool]:
+    """Orchestrate the already-implemented crypto seam. Never reinterpret it.
+
+    Crypto has no A10B4 lineage, so no checkpoint is invented for it: its
+    sealed observation shard plus this aggregate-unit seal are the whole
+    evidence chain, and resume requires both to still verify.
+    """
+    unit = _crypto_unit_for(planned)
+    cell = f"{planned.instrument}/{planned.timeframe}"
+    summary = plan.crypto_summaries.get(cell)
+    if summary is None:
+        raise FullReplayError(f"{cell} has no verified crypto series summary")
+    source = _crypto_source(unit, summary)
+
+    existing = _load_crypto_unit(
+        checkpoint_root, unit, planned, source, observation_root=observation_root
+    )
+    if existing is not None:
+        return existing, True
+
+    aggregate, sealed = replay_crypto_unit(
+        crypto_root,
+        unit,
+        summary=summary,
+        observation_root=observation_root,
+    )
+    completed = SourceUnit(
+        unit=planned,
+        aggregate=aggregate,
+        source=source,
+        observation_digest=None if sealed is None else sealed.digest(),
+        observation_count=None if sealed is None else sealed.observation_count,
+    )
+    write_json_atomic(crypto_unit_path(checkpoint_root, unit), completed.payload())
+    return completed, False
+
+
+def _load_crypto_unit(
+    checkpoint_root: Path,
+    unit: CryptoExecutionUnit,
+    planned: PlannedUnit,
+    source: Mapping[str, object],
+    *,
+    observation_root: Path | None,
+) -> SourceUnit | None:
+    """Reuse a crypto unit only when it is provably this one, else ``None``.
+
+    Four gates, each biting on something different: the seal's own digest,
+    the exact unit identity, the family-specific source identity (dataset
+    hash, series summary, window size), and the sealed observation shard it
+    was folded from.
+    """
+    try:
+        stored = json.loads(
+            crypto_unit_path(checkpoint_root, unit).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    if not isinstance(stored, dict) or stored.get("status") != COMPLETE_STATUS:
+        return None
+    if set(stored) != {"status", "content", "unit_digest"}:
+        return None
+    content = stored["content"]
+    if not isinstance(content, dict) or set(content) != {
+        "aggregation_contract_version",
+        "asset_family",
+        "unit_id",
+        "selection",
+        "source",
+        "observation_digest",
+        "observation_count",
+        "aggregate",
+    }:
+        return None
+    if _sha256_json(content) != stored.get("unit_digest"):
+        return None
+    if content["aggregation_contract_version"] != AGGREGATION_CONTRACT_VERSION:
+        return None
+    if content["asset_family"] != CRYPTO_ASSET_FAMILY:
+        return None
+    if content["unit_id"] != planned.canonical_id():
+        return None
+    if content["selection"] != planned.selection.identity():
+        return None
+    if content["source"] != dict(source):
+        return None
+
+    if observation_root is not None:
+        sealed = read_sealed_shard(
+            crypto_observation_directory(observation_root, unit),
+            unit.year,
+            expected_identity=crypto_observation_identity(
+                unit, _summary_from(content["source"])
+            ),
+        )
+        if sealed is None:
+            return None
+        if sealed.digest() != content["observation_digest"]:
+            return None
+        if sealed.observation_count != content["observation_count"]:
+            return None
+    elif content["observation_digest"] is not None:
+        return None
+
+    try:
+        aggregate = ShardAggregate.from_payload(content["aggregate"])
+    except (AggregationError, KeyError, TypeError):
+        return None
+    return SourceUnit(
+        unit=planned,
+        aggregate=aggregate,
+        source=dict(content["source"]),
+        observation_digest=(
+            None
+            if content["observation_digest"] is None
+            else str(content["observation_digest"])
+        ),
+        observation_count=(
+            None
+            if content["observation_count"] is None
+            else int(content["observation_count"])
+        ),
+    )
+
+
+def _summary_from(source: Mapping[str, object]) -> DatasetSeriesSummary:
+    identity = source["series_identity"]
+    assert isinstance(identity, Mapping)
+    return DatasetSeriesSummary(
+        symbol=str(identity["symbol"]),
+        timeframe=str(identity["timeframe"]),
+        candle_count=int(identity["candle_count"]),
+        first_open_time=(
+            None
+            if identity["first_open_time"] is None
+            else datetime.fromisoformat(str(identity["first_open_time"]))
+        ),
+        last_open_time=(
+            None
+            if identity["last_open_time"] is None
+            else datetime.fromisoformat(str(identity["last_open_time"]))
+        ),
+        segment_count=int(identity["segment_count"]),
+    )
 
 
 def run_full_replay(
@@ -1164,10 +1651,11 @@ def run_full_replay(
     checkpoint_root: Path,
     report_path: Path,
     observation_root: Path | None = None,
+    crypto_root: Path | None = None,
     preflight: FullReplayPreflight | None = None,
     unit_limit: int | None = None,
     lower_series_for: LowerSeriesFor | None = None,
-    progress: Callable[[ReplayShard, ReplaySelection, bool], None] | None = None,
+    progress: Callable[[PlannedUnit, bool], None] | None = None,
 ) -> FullReplayRun:
     """Replay and aggregate the eligible universe, then seal one report.
 
@@ -1183,82 +1671,69 @@ def run_full_replay(
     result.
     """
     plan = preflight or preflight_full_replay(root)
-    rehearsal = unit_limit is not None and unit_limit < len(plan.executions)
-    executions = plan.executions if unit_limit is None else plan.executions[:unit_limit]
+    declared = plan.canonical_units()
+    executions = declared if unit_limit is None else declared[:unit_limit]
     if not executions:
         raise FullReplayError("the replay plan is empty")
-    if not rehearsal and observation_root is None:
+
+    # A production COMPLETE needs every declared unit of both families, the
+    # production window, the whole accepted universe, the observation
+    # stream, and a production path that can actually supply Stage C's
+    # accepted lower-timeframe evidence. While the cursor is missing, the
+    # last condition is false by construction, so no run can be sealed as a
+    # production result -- which is exactly what stops 2,946 units being
+    # launched by accident.
+    complete_possible = (
+        len(executions) == len(declared)
+        and plan.is_full_universe
+        and plan.production_run_ready
+        and observation_root is not None
+    )
+    if any(unit.is_crypto for unit in executions) and crypto_root is None:
         raise FullReplayError(
-            "a complete run must persist its observation stream; pass "
-            "observation_root, or bound the run with unit_limit to seal a "
-            "rehearsal instead"
+            "the plan declares crypto execution units; pass crypto_root"
         )
 
-    units: list[ShardUnit] = []
+    units: list[SourceUnit] = []
     total = ShardAggregate()
     resumed = 0
     series_hashes: dict[CrossAssetSeriesKey, str] = {}
 
-    for key, selection, year in executions:
-        if key not in series_hashes:
-            series_hashes[key] = bind_series(root, key, plan.identity)
-        series_hash = series_hashes[key]
-        shard = ReplayShard(
-            composite_hash=plan.identity.composite_hash,
-            instrument=key.instrument,
-            timeframe=key.timeframe,
-            year=year,
-        )
-        unit = _load_unit(
-            checkpoint_root,
-            shard,
-            plan.identity,
-            selection,
-            series_hash,
-            observation_root=observation_root,
-        )
-        reused = unit is not None
-        if reused:
-            resumed += 1
-        else:
-            result, aggregate, sealed = replay_shard_unit(
-                root,
-                key,
-                identity=plan.identity,
-                selection=selection,
-                year=year,
-                series_hash=series_hash,
-                lower_series_for=lower_series_for,
+    for planned in executions:
+        if planned.is_crypto:
+            assert crypto_root is not None
+            unit, reused = _run_crypto_unit(
+                crypto_root,
+                planned,
+                plan=plan,
+                checkpoint_root=checkpoint_root,
                 observation_root=observation_root,
             )
-            write_json_atomic(
-                shard_checkpoint_path(
-                    selection_root(checkpoint_root, selection), shard
-                ),
-                result.as_checkpoint(),
+        else:
+            key = CrossAssetSeriesKey(planned.instrument, planned.timeframe)
+            if key not in series_hashes:
+                series_hashes[key] = bind_series(root, key, plan.identity)
+            unit, reused = _run_cross_asset_unit(
+                root,
+                planned,
+                key=key,
+                plan=plan,
+                series_hash=series_hashes[key],
+                checkpoint_root=checkpoint_root,
+                observation_root=observation_root,
+                lower_series_for=lower_series_for,
             )
-            unit = ShardUnit(
-                shard=shard,
-                selection=selection,
-                source=result.content_identity(),
-                source_checkpoint_digest=result.checkpoint_digest(),
-                aggregate=aggregate,
-                observation_digest=None if sealed is None else sealed.digest(),
-                observation_count=None if sealed is None else sealed.observation_count,
-            )
-            write_json_atomic(
-                aggregate_unit_path(checkpoint_root, shard, selection), unit.payload()
-            )
+        resumed += int(reused)
         units.append(unit)
         total.merge(unit.aggregate)
         if progress is not None:
-            progress(shard, selection, reused)
+            progress(planned, reused)
 
     reconciliation = require_reconciled(total)
     identity_payload = _run_identity(plan, units)
     run_identity = _sha256_json(identity_payload)
     core = _report_core(plan, units, total, reconciliation, identity_payload, run_identity)
-    status = REHEARSAL_STATUS if rehearsal else COMPLETE_STATUS
+    status = COMPLETE_STATUS if complete_possible else REHEARSAL_STATUS
     if status == COMPLETE_STATUS:
         # Assert the invariant rather than trusting the loop above.
         _require_complete(core)
@@ -1282,7 +1757,7 @@ def run_full_replay(
 
 def _report_core(
     plan: FullReplayPreflight,
-    units: Sequence[ShardUnit],
+    units: Sequence[SourceUnit],
     total: ShardAggregate,
     reconciliation: Mapping[str, bool],
     identity_payload: Mapping[str, object],
@@ -1308,35 +1783,59 @@ def _report_core(
         "composite_hash": plan.identity.composite_hash,
         "session_policy_version": plan.identity.session_policy_version,
         "entry_policy": ENTRY_POLICY,
-        "target_policy": CROSS_ASSET_TARGET_POLICY,
-        "target_levels": [PRIMARY_TARGET_LEVEL],
+        # A multi-market report has no single target policy. Each family's
+        # accepted policy is named explicitly; the authoritative results
+        # stay in `targets` and `target_breakdowns`, and no global target
+        # rate exists anywhere.
+        "target_policies": {
+            CROSS_ASSET_FAMILY: {
+                "target_policy": CROSS_ASSET_TARGET_POLICY,
+                "target_levels": [PRIMARY_TARGET_LEVEL],
+            },
+            CRYPTO_ASSET_FAMILY: {
+                "target_policy": CRYPTO_TARGET_POLICY,
+                "target_levels": list(CRYPTO_TARGET_LEVELS),
+            },
+        },
         "evaluation_window_start": FROZEN_WINDOW_START.isoformat(),
         "evaluation_window_end": FROZEN_WINDOW_END.isoformat(),
         "run_identity": run_identity,
         "run_identity_inputs": dict(identity_payload),
         "years": list(plan.years),
         "selection_universe": {
-            cell: [item.identity() for item in values]
-            for cell, values in sorted(plan.selections().items())
+            "cross_asset": {
+                cell: [item.identity() for item in values]
+                for cell, values in sorted(plan.selections().items())
+            },
+            "crypto": {
+                cell: [item.identity() for item in values]
+                for cell, values in sorted(plan.crypto_selections_by_cell().items())
+            },
         },
-        "execution_units_declared": len(plan.executions),
+        "structurally_full_universe": plan.is_structurally_full,
+        "production_evaluation_window": plan.is_production_window,
+        "production_run_ready": plan.production_run_ready,
+        "blockers": list(plan.blockers()),
+        "execution_units_declared": len(plan.canonical_units()),
+        "execution_units_declared_by_family": {
+            CROSS_ASSET_FAMILY: len(plan.executions),
+            CRYPTO_ASSET_FAMILY: len(plan.crypto_executions),
+        },
+        "declared_units_digest": plan.declared_units_digest(),
         "execution_units_completed": len(units),
+        "execution_units_completed_by_family": {
+            family: sum(1 for unit in units if unit.asset_family == family)
+            for family in (CROSS_ASSET_FAMILY, CRYPTO_ASSET_FAMILY)
+        },
+        "completed_units_digest": _sha256_json(
+            sorted(unit.unit_id for unit in units)
+        ),
         "recorded_gap_diagnostics": {
             cell: dict(sorted(years.items()))
             for cell, years in sorted(plan.gap_diagnostics.items())
         },
         "source_units": [
-            {
-                "unit_id": unit.unit_id,
-                "selection": unit.selection.identity(),
-                "series_hash": unit.source["series_hash"],
-                "decision_count": unit.source["decision_count"],
-                "decisions_hash": unit.source["decisions_hash"],
-                "checkpoint_digest": unit.source_checkpoint_digest,
-                "unit_digest": unit.digest(),
-                "observation_digest": unit.observation_digest,
-                "observation_count": unit.observation_count,
-            }
+            unit.report_entry()
             for unit in sorted(units, key=lambda item: item.unit_id)
         ],
         "observation_count": sum(
@@ -1381,6 +1880,32 @@ def _require_complete(core: Mapping[str, object]) -> None:
         raise FullReplayError("a source unit entry is malformed")
     if len(set(identifiers)) != len(identifiers):
         raise FullReplayError("a source execution unit appears more than once")
+    # Counts matching is not enough: the completed identities must be the
+    # declared ones. The digest binds the exact sorted set, so a
+    # substituted unit is caught even when the total is right.
+    if _sha256_json(sorted(identifiers)) != core.get("declared_units_digest"):
+        raise FullReplayError(
+            "the completed execution units are not the declared ones"
+        )
+    by_family = core.get("execution_units_declared_by_family")
+    done_by_family = core.get("execution_units_completed_by_family")
+    if by_family != done_by_family:
+        raise FullReplayError(
+            f"a complete report requires every family: {done_by_family} of {by_family}"
+        )
+    if not core.get("structurally_full_universe"):
+        raise FullReplayError(
+            "a complete report requires the whole accepted universe"
+        )
+    if not core.get("production_evaluation_window"):
+        raise FullReplayError(
+            "a complete report requires the production evaluation window"
+        )
+    if not core.get("production_run_ready"):
+        raise FullReplayError(
+            f"a complete report requires a production-ready run: "
+            f"{core.get('blockers')}"
+        )
     for unit in units:
         assert isinstance(unit, dict)
         if unit.get("observation_digest") is None or unit.get("observation_count") is None:
@@ -1437,50 +1962,140 @@ def _verify_recorded_evidence(
     observation_root: Path | None,
     checkpoint_root: Path | None,
 ) -> None:
-    """Re-verify the rows and seals the report points at, on disk."""
+    """Re-verify the rows and seals the report points at, on disk.
+
+    Dispatched by ``asset_family``: a crypto unit is never sent through the
+    cross-asset locator, which assumes an A10B4 shard key that crypto does
+    not have.
+    """
     units = core["source_units"]
     assert isinstance(units, list)
     for entry in units:
-        shard, selection = _unit_locator(entry)
-        if observation_root is not None:
-            sealed = read_sealed_shard(
-                observation_shard_directory(observation_root, selection, _cell_of(shard)),
-                shard.year,
+        if entry.get("asset_family") == CRYPTO_ASSET_FAMILY:
+            _verify_crypto_evidence(entry, observation_root, checkpoint_root)
+        else:
+            _verify_cross_asset_evidence(entry, observation_root, checkpoint_root)
+
+
+def _verify_cross_asset_evidence(
+    entry: Mapping[str, object],
+    observation_root: Path | None,
+    checkpoint_root: Path | None,
+) -> None:
+    shard, selection = _unit_locator(entry)
+    source = entry["source"]
+    assert isinstance(source, Mapping)
+    if observation_root is not None:
+        sealed = read_sealed_shard(
+            observation_shard_directory(observation_root, selection, _cell_of(shard)),
+            shard.year,
+        )
+        _require_observation(entry, sealed)
+    if checkpoint_root is not None:
+        digest = completed_shard_digest(
+            selection_root(checkpoint_root, selection), shard
+        )
+        if digest != source.get("checkpoint_digest"):
+            raise FullReplayError(
+                f"{entry['unit_id']}: the A10B4 source checkpoint is missing or "
+                "does not match the report"
             )
-            if sealed is None:
-                raise FullReplayError(
-                    f"{entry['unit_id']}: its sealed observation shard is missing "
-                    "or no longer verifies"
-                )
-            if sealed.digest() != entry["observation_digest"]:
-                raise FullReplayError(
-                    f"{entry['unit_id']}: observation shard digest does not match "
-                    "the report"
-                )
-            if sealed.observation_count != entry["observation_count"]:
-                raise FullReplayError(
-                    f"{entry['unit_id']}: observation count does not match the report"
-                )
-        if checkpoint_root is not None:
-            digest = completed_shard_digest(
-                selection_root(checkpoint_root, selection), shard
+        if _stored_unit_digest(checkpoint_root, shard, selection) != entry[
+            "unit_digest"
+        ]:
+            raise FullReplayError(
+                f"{entry['unit_id']}: the aggregate unit digest does not match "
+                "the report"
             )
-            if digest != entry["checkpoint_digest"]:
-                raise FullReplayError(
-                    f"{entry['unit_id']}: the A10B4 source checkpoint is missing or "
-                    "does not match the report"
-                )
-            unit = _stored_unit_digest(checkpoint_root, shard, selection)
-            if unit != entry["unit_digest"]:
-                raise FullReplayError(
-                    f"{entry['unit_id']}: the aggregate unit digest does not match "
-                    "the report"
-                )
+
+
+def _verify_crypto_evidence(
+    entry: Mapping[str, object],
+    observation_root: Path | None,
+    checkpoint_root: Path | None,
+) -> None:
+    unit = _crypto_locator(entry)
+    if observation_root is not None:
+        sealed = read_sealed_shard(
+            crypto_observation_directory(observation_root, unit), unit.year
+        )
+        _require_observation(entry, sealed)
+    if checkpoint_root is not None:
+        try:
+            stored = json.loads(
+                crypto_unit_path(checkpoint_root, unit).read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError) as exc:
+            raise FullReplayError(
+                f"{entry['unit_id']}: its crypto unit seal is missing or unreadable"
+            ) from exc
+        if not isinstance(stored, dict) or stored.get("status") != COMPLETE_STATUS:
+            raise FullReplayError(f"{entry['unit_id']}: its crypto seal is not COMPLETE")
+        content = stored.get("content")
+        if not isinstance(content, dict) or _sha256_json(content) != stored.get(
+            "unit_digest"
+        ):
+            raise FullReplayError(
+                f"{entry['unit_id']}: the crypto unit seal does not match its content"
+            )
+        if stored["unit_digest"] != entry["unit_digest"]:
+            raise FullReplayError(
+                f"{entry['unit_id']}: the crypto unit digest does not match the report"
+            )
+        if content.get("unit_id") != entry["unit_id"]:
+            raise FullReplayError(
+                f"{entry['unit_id']}: the crypto seal belongs to another unit"
+            )
+
+
+def _require_observation(
+    entry: Mapping[str, object], sealed: SealedObservationShard | None
+) -> None:
+    if sealed is None:
+        raise FullReplayError(
+            f"{entry['unit_id']}: its sealed observation shard is missing or no "
+            "longer verifies"
+        )
+    if sealed.digest() != entry["observation_digest"]:
+        raise FullReplayError(
+            f"{entry['unit_id']}: observation shard digest does not match the report"
+        )
+    if sealed.observation_count != entry["observation_count"]:
+        raise FullReplayError(
+            f"{entry['unit_id']}: observation count does not match the report"
+        )
+
+
+def _crypto_locator(entry: Mapping[str, object]) -> CryptoExecutionUnit:
+    """Rebuild a crypto unit from what the report recorded."""
+    family, dataset_hash, symbol, timeframe, year = (
+        str(entry["unit_id"]).split("#")[0].split("/")
+    )
+    assert family == CRYPTO_ASSET_FAMILY
+    selection = entry["selection"]
+    assert isinstance(selection, Mapping)
+    return CryptoExecutionUnit(
+        dataset_hash=dataset_hash,
+        symbol=symbol,
+        timeframe=timeframe,
+        year=int(year),
+        selection=ReplaySelection(
+            style=TradingStyle(selection["style"]),
+            requested_strategy=StrategyFamily(selection["requested_strategy"]),
+        ),
+    )
 
 
 def _unit_locator(entry: Mapping[str, object]) -> tuple[ReplayShard, ReplaySelection]:
-    """Rebuild a shard key and selection from what the report recorded."""
-    composite, instrument, timeframe, year = str(entry["unit_id"]).split("#")[0].split("/")
+    """Rebuild a cross-asset shard key and selection from the report.
+
+    Cross-asset only: a crypto unit has no A10B4 shard key, so the verifier
+    dispatches by family before ever reaching this.
+    """
+    family, composite, instrument, timeframe, year = (
+        str(entry["unit_id"]).split("#")[0].split("/")
+    )
+    assert family == CROSS_ASSET_FAMILY
     selection = entry["selection"]
     assert isinstance(selection, Mapping)
     return (
