@@ -1612,12 +1612,33 @@ reporting v0.4 over units produced under v0.3. Correctness over reuse; the cost
 is roughly nine hours of a multi-day job. Nothing was deleted: the 1,087 sealed
 units, their shards and both operator logs are retained for review.
 
-**Tests** — 13 new regression tests reproducing the production shape (full
-contiguous window, latest row unready for the proven reason, a candidate
-immediately before a genuine gap with no substitute reference, a whole
-zero-volume run, post-gap re-warm, exact reconciliation, ordinary ready
-candidates unchanged, and an empty unit still refusing). 906 across
-historical-evaluation; full engine suite once: **3,712 passed / 151 skipped**.
-Four deliberate breaks all caught: removing the catch (7 failures),
+**Manual NEWS keeps precedence.** External review found that the generic
+catch regressed the already-accepted manual historical NEWS disposition: a
+NEWS request over a zero-volume candle was being reported as a generic unready
+row. The accepted NEWS answer does not depend on features at all — a
+historical NEWS request is unsupported whatever the feature engine would have
+said — so inside the same catch a requested `NEWS` family yields
+`selected_strategy = NEWS`, `unavailable_reason = HISTORICAL_NEWS_UNSUPPORTED`
+and `DecisionClass.HISTORICAL_NEWS_UNSUPPORTED`, while everything downstream of
+Stage A stays absent and the `NEXT_BAR_OPEN` fact is reported exactly as the
+generic path does. Every other requested family — AUTO included — keeps the
+generic `HISTORICAL_FEATURE_ROW_NOT_READY` disposition with no selected family.
+AUTO is not routed and no technical strategy is evaluated on this path, so
+`router_version` stays `None` either way. This correction stays inside the
+not-yet-accepted `historical-evaluation-v0.4` contract: no v0.4 replay has been
+launched or sealed, so there is nothing to invalidate and no v0.5.
+
+**Tests** — 19 regression tests reproducing the production shapes: full
+contiguous window with an unready latest row, the manual-NEWS intersection
+(replays, reconciles, counts once under the NEWS disposition, stays in the
+candidate denominator, sealed rows carry `NEWS`), AUTO and a manual technical
+family on the identical shape still generic, ordinary manual NEWS on ready rows
+unchanged, a candidate immediately before a genuine gap with no substitute
+reference, a whole zero-volume run, post-gap re-warm, exact reconciliation,
+ordinary ready candidates unchanged, and an empty unit still refusing. 912
+across historical-evaluation; full engine suite once: **3,718 passed / 151
+skipped**. Seven deliberate breaks all caught: removing the catch (7 failures),
 fabricating the requested family as selected (2), reclassifying the candidate
-as warm-up (4), and leaving the version at v0.3 (2).
+as warm-up (4), leaving the version at v0.3 (2), dropping the NEWS precedence
+branch (3), giving the NEWS branch a router version it never ran (2), and
+applying the NEWS disposition to every family (6).

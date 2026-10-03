@@ -34,6 +34,7 @@ from app.features.models import READINESS_FIELDS
 from app.historical_evaluation.aggregation import DecisionClass
 from app.historical_evaluation.crypto_replay import (
     HISTORICAL_FEATURE_ROW_NOT_READY,
+    HISTORICAL_NEWS_UNSUPPORTED,
     NO_STRATEGY_SELECTED,
     CryptoExecutionUnit,
     crypto_observation_directory,
@@ -336,3 +337,148 @@ def test_the_evaluation_version_moved_so_old_units_cannot_resume() -> None:
         MULTI_MARKET_EVALUATION_VERSION
     )
     assert "v0.3" not in identity["multi_market_evaluation_version"]
+
+
+# -- manual NEWS keeps precedence over the unready-row disposition ---------
+
+_MANUAL_NEWS = ReplaySelection(
+    style=TradingStyle.SCALPING, requested_strategy=StrategyFamily.NEWS
+)
+_MANUAL_TECHNICAL = ReplaySelection(
+    style=TradingStyle.SCALPING, requested_strategy=StrategyFamily.TREND_FOLLOWING
+)
+
+
+def test_manual_news_on_an_unready_row_stays_news_unsupported() -> None:
+    """The accepted NEWS disposition does not depend on features at all.
+
+    A historical NEWS request is unsupported whatever the feature engine
+    would have said, and that answer was accepted long before this error was
+    caught here. Reporting it as a generic unready row would regress it and
+    lose the one honest fact about the candidate -- that NEWS was the family
+    under evaluation.
+    """
+    candles = _zeroed(volatile(_W + 2), _W - 2)
+    decision = crypto_stage_ab(
+        candles[:_W], selection=_MANUAL_NEWS, next_candle=candles[_W]
+    )
+    assert decision.analysis_status == StrategyAnalysisStatus.UNAVAILABLE.value
+    assert decision.unavailable_reason == HISTORICAL_NEWS_UNSUPPORTED
+    assert decision.selected_strategy is StrategyFamily.NEWS
+    assert decision.decision_class is DecisionClass.HISTORICAL_NEWS_UNSUPPORTED
+    # Still nothing downstream of Stage A, and no router ran.
+    assert decision.router_version is None
+    assert decision.direction is None
+    assert decision.signal_strength is None
+    assert decision.entry is None and decision.stop is None
+    assert decision.targets == ()
+    assert decision.expires_at is None
+    assert decision.risk_reasons == ()
+    assert decision.is_actionable is False
+    # The NEXT_BAR_OPEN fact is reported exactly as the generic path does.
+    assert decision.has_reference is True
+    assert decision.entry_time == candles[_W].open_time
+
+
+def test_manual_news_on_an_unready_row_with_no_next_candle() -> None:
+    candles = _zeroed(volatile(_W + 2), _W - 2)
+    decision = crypto_stage_ab(
+        candles[:_W], selection=_MANUAL_NEWS, next_candle=None
+    )
+    assert decision.decision_class is DecisionClass.HISTORICAL_NEWS_UNSUPPORTED
+    assert decision.selected_strategy is StrategyFamily.NEWS
+    assert decision.has_reference is False
+    assert decision.entry_time is None
+
+
+def test_auto_on_the_same_shape_is_still_generic_unavailable() -> None:
+    candles = _zeroed(volatile(_W + 2), _W - 2)
+    decision = crypto_stage_ab(
+        candles[:_W], selection=_SELECTION, next_candle=candles[_W]
+    )
+    assert _SELECTION.requested_strategy is StrategyFamily.AUTO
+    assert decision.unavailable_reason == HISTORICAL_FEATURE_ROW_NOT_READY
+    assert decision.selected_strategy is None
+    assert decision.decision_class is DecisionClass.ANALYSIS_UNAVAILABLE
+
+
+def test_a_manual_technical_family_on_the_same_shape_fabricates_nothing() -> None:
+    candles = _zeroed(volatile(_W + 2), _W - 2)
+    decision = crypto_stage_ab(
+        candles[:_W], selection=_MANUAL_TECHNICAL, next_candle=candles[_W]
+    )
+    assert decision.unavailable_reason == HISTORICAL_FEATURE_ROW_NOT_READY
+    # The requested family is recorded, but nothing claims it was selected.
+    assert decision.requested_strategy is StrategyFamily.TREND_FOLLOWING
+    assert decision.selected_strategy is None
+    assert decision.decision_class is DecisionClass.ANALYSIS_UNAVAILABLE
+
+
+def _news_unit() -> CryptoExecutionUnit:
+    return _unit(selection=_MANUAL_NEWS)
+
+
+def test_the_news_intersection_replays_and_reconciles(tmp_path: Path) -> None:
+    """The real production intersection: NEWS over zero-volume candles.
+
+    Every requested family runs over the same candles, so this combination
+    genuinely exists in the production universe.
+    """
+    candles = _zeroed(volatile(_W + 8), _W + 1)
+    persist(tmp_path, _KEY, candles)
+    aggregate, sealed = replay_crypto_unit(
+        tmp_path,
+        _news_unit(),
+        summary=summary_for(_KEY, candles),
+        observation_root=tmp_path / "obs-news",
+    )
+    assert sealed is not None
+    totals = aggregate.totals
+    # Every NEWS candidate is unsupported, and the unready one is too --
+    # counted once, under the NEWS disposition.
+    assert totals["historical_news_unsupported"] >= 1
+    assert totals["analysis_unavailable"] == totals["historical_news_unsupported"]
+    assert totals["strategy_no_trade"] == 0
+    assert totals["outcome_eligible"] == 0
+    # The candidate stays in the denominator.
+    assert (
+        totals["analysis_unavailable"] + totals["analysis_available"]
+        == aggregate.slots["total_candidate_opportunities"]
+    )
+    assert (
+        totals["strategy_no_trade"] + totals["strategy_directional"]
+        == totals["analysis_available"]
+    )
+
+    rows = list(iter_sealed_observations(sealed))
+    assert rows
+    for row in rows:
+        assert row.decision_class is DecisionClass.HISTORICAL_NEWS_UNSUPPORTED
+        assert row.selected_strategy == StrategyFamily.NEWS.value
+        assert row.selected_strategy != NO_STRATEGY_SELECTED
+        assert row.requested_strategy == StrategyFamily.NEWS.value
+        assert row.analysis_status == StrategyAnalysisStatus.UNAVAILABLE.value
+        assert row.direction == Direction.NO_TRADE.value
+        assert row.target_states == {}
+        assert row.expires_at is None
+
+
+def test_ordinary_manual_news_on_ready_rows_is_unchanged(tmp_path: Path) -> None:
+    """The accepted disposition with no zero-volume candle anywhere."""
+    candles = volatile(_W + 8)
+    persist(tmp_path, _KEY, candles)
+    aggregate, sealed = replay_crypto_unit(
+        tmp_path,
+        _news_unit(),
+        summary=summary_for(_KEY, candles),
+        observation_root=tmp_path / "obs-ready-news",
+    )
+    assert sealed is not None
+    assert aggregate.totals["historical_news_unsupported"] == 9
+    assert aggregate.totals["analysis_unavailable"] == 9
+    assert aggregate.totals["strategy_no_trade"] == 0
+    rows = list(iter_sealed_observations(sealed))
+    assert len(rows) == 9
+    for row in rows:
+        assert row.selected_strategy == StrategyFamily.NEWS.value
+        assert row.decision_class is DecisionClass.HISTORICAL_NEWS_UNSUPPORTED

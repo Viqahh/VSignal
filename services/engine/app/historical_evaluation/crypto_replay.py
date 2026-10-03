@@ -127,8 +127,9 @@ HISTORICAL_NEWS_UNSUPPORTED = "HISTORICAL_NEWS_UNSUPPORTED"
 #: observed values -- not because evidence is missing.
 #:
 #: The production case: Binance really did return zero-volume (no-trade)
-#: M1 candles, 72 consecutive from 2023-03-24T11:28:00Z on every crypto
-#: symbol. ``volume_change_series`` is ``volume_t / volume_(t-1) - 1`` and
+#: M1 candles from 2023-03-24T11:28:00Z -- 72 consecutive on BTCUSDT,
+#: ETHUSDT and BNBUSDT, and 267 on SOLUSDT.
+#: ``volume_change_series`` is ``volume_t / volume_(t-1) - 1`` and
 #: documents ``None`` when the previous volume is 0, so every decision row
 #: inside such a run has no ``volume_change_1``. That is the accepted
 #: formula answering honestly, so the candidate is ANALYSIS_UNAVAILABLE --
@@ -401,14 +402,29 @@ def crypto_stage_ab(
         # it is recorded as ANALYSIS_UNAVAILABLE and the replay continues.
         # Nothing downstream of Stage A ran, so nothing downstream is
         # claimed: no selected family, no direction, no risk, no target.
+        #
+        # Manual historical NEWS keeps **precedence**. Its accepted
+        # disposition does not depend on features at all: the request is
+        # unsupported historically whatever the feature engine would have
+        # said, and that answer was already accepted before this error was
+        # ever caught here. Reporting it as a generic unready row would
+        # regress it, and would also lose the one honest fact about it --
+        # that NEWS was the family under evaluation.
+        news = selection.requested_strategy is StrategyFamily.NEWS
         return CryptoDecision(
             analysis_candle=analysis_candle,
             requested_strategy=selection.requested_strategy,
-            selected_strategy=None,
+            selected_strategy=StrategyFamily.NEWS if news else None,
             analysis_status=StrategyAnalysisStatus.UNAVAILABLE.value,
-            unavailable_reason=HISTORICAL_FEATURE_ROW_NOT_READY,
+            unavailable_reason=(
+                HISTORICAL_NEWS_UNSUPPORTED
+                if news
+                else HISTORICAL_FEATURE_ROW_NOT_READY
+            ),
             direction=None,
             signal_strength=None,
+            # AUTO is never routed here and no technical family is
+            # evaluated, so there is no router version to record either way.
             router_version=None,
             # Whether the next on-grid candle existed is a separate
             # question from whether Stage A ran, and is recorded honestly.

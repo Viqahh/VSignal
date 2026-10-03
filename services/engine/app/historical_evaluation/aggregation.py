@@ -90,7 +90,7 @@ AGGREGATION_CONTRACT_VERSION = "a10b5-full-replay-aggregation-v0.1"
 #: ``historical-evaluation-v0.2`` in ``domain.py`` is crypto-only in its
 #: universe, session, risk provenance and target shape, and is **not**
 #: renamed or overwritten -- it stays the legacy identity for the accepted
-#: crypto-only artifacts. Everything A10B5 seals carries v0.3.
+#: crypto-only artifacts. Everything A10B5 seals carries v0.4.
 MULTI_MARKET_EVALUATION_VERSION = "historical-evaluation-v0.4"
 
 #: The accepted opportunity-identity payload version. The identity names a
