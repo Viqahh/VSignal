@@ -42,6 +42,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+from app.analysis.errors import InsufficientFeatureHistoryError
 from app.analysis.models import ReferenceQuote
 from app.market_data.models import Candle
 from app.multi_strategy.analysis import (
@@ -95,8 +96,10 @@ __all__ = [
     "CRYPTO_CELLS",
     "CRYPTO_SELECTIONS",
     "HISTORICAL_NEWS_UNAVAILABLE",
+    "HISTORICAL_FEATURE_ROW_NOT_READY",
     "HISTORICAL_NEWS_UNSUPPORTED",
     "HISTORICAL_NEXT_BAR_OPEN",
+    "NO_STRATEGY_SELECTED",
     "CryptoExecutionUnit",
     "CryptoReplayError",
     "crypto_observation_identity",
@@ -116,6 +119,30 @@ HISTORICAL_NEXT_BAR_OPEN = "HISTORICAL_NEXT_BAR_OPEN"
 #: The accepted A10 §17 disposition: historical news is unsupported, and no
 #: news is reconstructed or fetched.
 HISTORICAL_NEWS_UNSUPPORTED = "HISTORICAL_NEWS_UNSUPPORTED"
+
+#: Stage A could not produce a deterministic analysis from genuine sealed
+#: inputs. The accepted feature engine reports the latest ``FeatureRow``
+#: unready even though the full contiguous history window was supplied,
+#: because one of its readiness fields is genuinely undefined for the
+#: observed values -- not because evidence is missing.
+#:
+#: The production case: Binance really did return zero-volume (no-trade)
+#: M1 candles, 72 consecutive from 2023-03-24T11:28:00Z on every crypto
+#: symbol. ``volume_change_series`` is ``volume_t / volume_(t-1) - 1`` and
+#: documents ``None`` when the previous volume is 0, so every decision row
+#: inside such a run has no ``volume_change_1``. That is the accepted
+#: formula answering honestly, so the candidate is ANALYSIS_UNAVAILABLE --
+#: it is a real candidate whose analysis could not be computed, which is
+#: exactly what that bucket is for. The candle is not a gap, nothing is
+#: filled, and no formula is changed to manufacture a value.
+HISTORICAL_FEATURE_ROW_NOT_READY = "HISTORICAL_FEATURE_ROW_NOT_READY"
+
+#: Recorded in an observation's ``selected_strategy`` when Stage A never
+#: ran, so no concrete family was ever selected. Deliberately **not** a
+#: ``StrategyFamily`` member and absent from ``STRATEGY_VERSIONS``, so it
+#: can never be mistaken for a family that evaluated something -- and far
+#: better than claiming AUTO "selected" anything.
+NO_STRATEGY_SELECTED = "NONE_SELECTED"
 
 #: The one deterministic news context a historical replay may use. It is an
 #: *availability* result, not a decision, and it is built here rather than
@@ -292,7 +319,8 @@ class CryptoDecision:
 
     analysis_candle: Candle
     requested_strategy: StrategyFamily
-    selected_strategy: StrategyFamily
+    #: ``None`` when Stage A never ran, so nothing was selected.
+    selected_strategy: StrategyFamily | None
     analysis_status: str
     unavailable_reason: str | None
     direction: Direction | None
@@ -356,14 +384,42 @@ def crypto_stage_ab(
     """
     analysis_candle = window[-1]
     quote = None if next_candle is None else historical_reference_quote(next_candle)
-    result = build_analysis_snapshot_v3(
-        window,
-        trading_style=selection.style,
-        requested_strategy_family=selection.requested_strategy,
-        reference_time=analysis_candle.close_time,
-        reference_quote=quote,
-        news_fetch_result=HISTORICAL_NEWS_UNAVAILABLE,
-    )
+    try:
+        result = build_analysis_snapshot_v3(
+            window,
+            trading_style=selection.style,
+            requested_strategy_family=selection.requested_strategy,
+            reference_time=analysis_candle.close_time,
+            reference_quote=quote,
+            news_fetch_result=HISTORICAL_NEWS_UNAVAILABLE,
+        )
+    except InsufficientFeatureHistoryError:
+        # The window was full and contiguous -- A10's own warm-up rule
+        # already passed -- but a readiness field is genuinely undefined for
+        # the observed values. That is a candidate whose analysis could not
+        # be computed, not missing evidence and not a warm-up exclusion, so
+        # it is recorded as ANALYSIS_UNAVAILABLE and the replay continues.
+        # Nothing downstream of Stage A ran, so nothing downstream is
+        # claimed: no selected family, no direction, no risk, no target.
+        return CryptoDecision(
+            analysis_candle=analysis_candle,
+            requested_strategy=selection.requested_strategy,
+            selected_strategy=None,
+            analysis_status=StrategyAnalysisStatus.UNAVAILABLE.value,
+            unavailable_reason=HISTORICAL_FEATURE_ROW_NOT_READY,
+            direction=None,
+            signal_strength=None,
+            router_version=None,
+            # Whether the next on-grid candle existed is a separate
+            # question from whether Stage A ran, and is recorded honestly.
+            has_reference=next_candle is not None,
+            entry_time=None if next_candle is None else next_candle.open_time,
+            entry=None,
+            stop=None,
+            targets=(),
+            expires_at=None,
+            risk_reasons=(),
+        )
     analysis = result.analysis
     strategy = analysis.strategy_analysis
     risk = result.risk_decision
@@ -491,7 +547,11 @@ def _observe(
         timeframe=unit.timeframe,
         trading_style=unit.selection.style.value,
         requested_strategy=unit.selection.requested_strategy.value,
-        selected_strategy=decision.selected_strategy.value,
+        selected_strategy=(
+            NO_STRATEGY_SELECTED
+            if decision.selected_strategy is None
+            else decision.selected_strategy.value
+        ),
         year=unit.year,
         analysis_candle_key=candle.open_time.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         analysis_reference_time=candle.close_time.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),

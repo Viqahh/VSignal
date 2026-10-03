@@ -91,7 +91,7 @@ AGGREGATION_CONTRACT_VERSION = "a10b5-full-replay-aggregation-v0.1"
 #: universe, session, risk provenance and target shape, and is **not**
 #: renamed or overwritten -- it stays the legacy identity for the accepted
 #: crypto-only artifacts. Everything A10B5 seals carries v0.3.
-MULTI_MARKET_EVALUATION_VERSION = "historical-evaluation-v0.3"
+MULTI_MARKET_EVALUATION_VERSION = "historical-evaluation-v0.4"
 
 #: The accepted opportunity-identity payload version. The identity names a
 #: *logical opportunity*: which candle, of which series, under which
@@ -420,7 +420,9 @@ class Observation:
     timeframe: str
     trading_style: str
     requested_strategy: str
-    #: The concrete family Stage A executed. Never ``AUTO``.
+    #: The concrete family Stage A executed. Never ``AUTO``, and
+    #: ``NO_STRATEGY_SELECTED`` when Stage A could not run at all -- which
+    #: is not a family and is absent from ``STRATEGY_VERSIONS``.
     selected_strategy: str
     year: int
     #: ``T_k`` -- the analysis candle's own key.
@@ -433,8 +435,10 @@ class Observation:
     #: Stage B's ``NEXT_BAR_OPEN`` reference, absent when there was none.
     entry_time: str | None = None
     expires_at: str | None = None
-    #: A10B4 raises rather than emitting a record when analysis fails, so an
-    #: emitted observation is always ``AVAILABLE``. Recorded, not assumed.
+    #: The accepted Stage-A status. A10B4's cross-asset path raises rather
+    #: than emitting a record when analysis fails, so its rows are always
+    #: ``AVAILABLE``; the crypto path records ``UNAVAILABLE`` for a genuine
+    #: candidate whose analysis could not be computed. Recorded, not assumed.
     analysis_status: str = "AVAILABLE"
     #: The exact accepted ineligibility code, or ``None`` when eligible.
     outcome_ineligible_reason: str | None = None

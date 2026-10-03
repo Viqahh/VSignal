@@ -1555,13 +1555,18 @@ def test_target_policy_populations_stay_separable(tmp_path: Path) -> None:
     }
 
 
-# -- v0.3 multi-market identity --------------------------------------------
+# -- multi-market identity -------------------------------------------------
 
 
 def test_the_legacy_crypto_only_evaluation_version_is_untouched() -> None:
-    """v0.2 stays the accepted crypto-only identity; v0.3 is B5's."""
+    """v0.2 stays the accepted crypto-only identity, whatever B5's moves to.
+
+    v0.4 is B5's current multi-market identity: v0.3 recorded crypto Stage-A
+    failure by aborting the shard, and v0.4 records it as a genuine
+    ANALYSIS_UNAVAILABLE candidate instead.
+    """
     assert HISTORICAL_EVALUATION_VERSION == "historical-evaluation-v0.2"
-    assert MULTI_MARKET_EVALUATION_VERSION == "historical-evaluation-v0.3"
+    assert MULTI_MARKET_EVALUATION_VERSION == "historical-evaluation-v0.4"
     assert MULTI_MARKET_EVALUATION_VERSION != HISTORICAL_EVALUATION_VERSION
 
 

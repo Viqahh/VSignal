@@ -1531,3 +1531,93 @@ unchanged (`plan_identity 4778230c…df20a88d`, `declared_units_digest
 688bd11b…2e043013`, availability `46fa6ad8…b12d0e09`). Stale "2,946" wording in
 two touched docstrings and one operator comment was corrected; no identity
 logic was changed for prose.
+
+### Production-discovered crypto Stage-A disposition (evaluation v0.4)
+
+The authorized production run stopped **1,087 units in** (870 cross-asset =
+all of them, plus 217 crypto) on
+
+```
+BLOCKED: InsufficientFeatureHistoryError: latest FeatureRow is not ready for
+deterministic analysis (insufficient warm-up history at 2023-03-24T11:29:00+00:00)
+```
+
+The failing unit is **#1088 `CRYPTO/BNBUSDT/M1/2023/DAY_TRADE/AUTO`**, proven
+from the canonical plan order (#1087 `.../M1/2022/DAY_TRADE/AUTO` was the last
+sealed).
+
+**Root cause — measured on the sealed dataset, not inferred.** The window
+ending 2023-03-24T11:29:00Z is **1,441 contiguous M1 bars spanning exactly
+1,441 minutes**; the next on-grid candle 11:30 **is** observed, so
+`NEXT_BAR_OPEN` was available and there is **no gap at 11:29**. The single
+absent readiness field is **`volume_change_1`**. Binance genuinely returned
+zero-volume (no-trade) candles — **72 consecutive from 2023-03-24T11:28:00Z**
+on BTCUSDT, ETHUSDT and BNBUSDT (267 on SOLUSDT), out of 1,578,160 M1 candles
+each. `volume_change_series` is `volume_t / volume_(t-1) - 1` and is documented
+to return `None` when the previous volume is 0, so every decision row whose
+predecessor sits inside such a run has no `volume_change_1`.
+
+This is **distinct from** the documented ~12:40–14:00 UTC Binance gap of the
+same day: that one is absent candles, this one is present candles with no
+trades. Both belong to the same incident; only the second one caused this stop.
+
+**Contract disposition: `ANALYSIS_UNAVAILABLE`** — an already-defined accepted
+state, no new state invented.
+
+- Not *warm-up excluded*: A10's own warm-up rule already passed (full
+  contiguous 1,441-bar window), and counting it as warm-up would shrink the
+  candidate denominator and inflate Signal Coverage.
+- Not a *fatal integrity error*: the inputs are valid sealed exchange data, a
+  no-trade minute is a real market condition, and `None` is the accepted
+  formula's intended answer. Aborting 2,886 units over a legitimately undefined
+  ratio was the bug.
+- The accepted accounting already carries it:
+  `total_candidate_opportunities = analysis_unavailable + analysis_available`,
+  and `analysis_available = strategy_no_trade + strategy_directional`.
+
+**Fix** (80 lines in `crypto_replay.py`, 12 in `aggregation.py`).
+`crypto_stage_ab` catches `InsufficientFeatureHistoryError` only, and returns a
+`CryptoDecision` with `analysis_status = UNAVAILABLE` and
+`unavailable_reason = HISTORICAL_FEATURE_ROW_NOT_READY`. Nothing downstream of
+Stage A ran, so nothing downstream is claimed: `selected_strategy = None`, no
+router version, no direction, no signal strength, no entry, stop, target or
+expiry. Whether the next on-grid candle existed is recorded honestly and
+separately. `CryptoDecision.selected_strategy` becomes `StrategyFamily | None`,
+and the observation records `NO_STRATEGY_SELECTED = "NONE_SELECTED"` — which is
+deliberately **not** a `StrategyFamily` member and absent from
+`STRATEGY_VERSIONS`, so it can never be mistaken for a family that evaluated
+something, and never claims AUTO "selected" anything. No feature formula, no
+`required_closed_history_bars`, no dataset content, no cross-asset B4 semantic
+and no validation was changed; no candle was synthesized and no gap filled.
+
+**Version: `MULTI_MARKET_EVALUATION_VERSION` → `historical-evaluation-v0.4`.**
+v0.3 recorded crypto Stage-A failure by aborting the shard; v0.4 records it as
+a candidate. That is a genuinely different evaluation contract, so the version
+moves and resume invalidation follows mechanically. Unchanged:
+`a10b4-multi-market-replay-core-v0.3`, `historical-outcome-policy-v0.2`, the
+accepted crypto-only legacy `historical-evaluation-v0.2`,
+`historical-opportunity-v0.1`, both dataset hashes and the session policy.
+
+**Canonical locks unchanged:** `plan_identity 4778230c…df20a88d`,
+`declared_units_digest 688bd11b…2e043013`, availability digest
+`46fa6ad8…b12d0e09`, 2,886 units. None of them binds the evaluation version.
+
+**Resume impact: all 1,087 sealed units are invalidated and must be replayed.**
+The observation-shard identity binds `multi_market_evaluation_version` for both
+families, so the 870 cross-asset units go too even though the cross-asset path
+is untouched. Their *outputs* would be byte-identical — a unit that completed
+under v0.3 by definition never met an unready row — but a production report
+must be sealed under one evaluation contract, and reusing them would mean
+reporting v0.4 over units produced under v0.3. Correctness over reuse; the cost
+is roughly nine hours of a multi-day job. Nothing was deleted: the 1,087 sealed
+units, their shards and both operator logs are retained for review.
+
+**Tests** — 13 new regression tests reproducing the production shape (full
+contiguous window, latest row unready for the proven reason, a candidate
+immediately before a genuine gap with no substitute reference, a whole
+zero-volume run, post-gap re-warm, exact reconciliation, ordinary ready
+candidates unchanged, and an empty unit still refusing). 906 across
+historical-evaluation; full engine suite once: **3,712 passed / 151 skipped**.
+Four deliberate breaks all caught: removing the catch (7 failures),
+fabricating the requested family as selected (2), reclassifying the candidate
+as warm-up (4), and leaving the version at v0.3 (2).
