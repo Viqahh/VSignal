@@ -459,11 +459,26 @@ def test_a_worker_failure_seals_no_report_and_leaves_resumable_units(
             workers=4,
         )
     assert not (out / "report.json").exists(), "no COMPLETE report may be written"
-    # Nothing partial is readable: a shard has no header until it is sealed.
+
+    # Nothing partial is readable as COMPLETE. That is the guarantee, and it
+    # does not depend on temp-file hygiene: the header lands last and is the
+    # completion marker, so an interrupted shard has none.
     for header in (out / "observations").glob("**/*.observations.json"):
         year = int(header.name.split(".")[0])
         assert read_sealed_shard(header.parent, year) is not None
-    assert not list(out.glob("**/*.tmp"))
+
+    # A sibling worker killed mid-stream by the pool teardown *can* leave its
+    # temporary data file behind -- `__exit__` never runs under SIGTERM, and
+    # no handler could survive SIGKILL or power loss either. So the contract
+    # is deliberately not "no temporary ever survives"; it is that such a
+    # file is never readable as a unit and is harmlessly superseded. Prove
+    # exactly that for whatever was left.
+    for orphan in out.glob("**/*.observations.ndjson.tmp"):
+        year = int(orphan.name.split(".")[0])
+        assert not (orphan.parent / f"{year}.observations.json").exists(), (
+            "a sealed header must never accompany an abandoned temporary"
+        )
+        assert read_sealed_shard(orphan.parent, year) is None
 
     # And the run resumes: the units that did seal are reused.
     finished = run_full_replay(
@@ -477,6 +492,9 @@ def test_a_worker_failure_seals_no_report_and_leaves_resumable_units(
     )
     assert finished.resumed_shards > 0
     assert len(finished.units) == 8
+    # Every abandoned temporary was superseded by a real seal, not merged
+    # into one: the completed run reproduces the clean serial baseline.
+    assert not list(out.glob("**/*.observations.ndjson.tmp"))
     baseline = _run(
         tmp_path, "baseline", workers=1, series=series, cross=cross, crypto=crypto
     )
