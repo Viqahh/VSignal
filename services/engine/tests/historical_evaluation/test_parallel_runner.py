@@ -460,25 +460,16 @@ def test_a_worker_failure_seals_no_report_and_leaves_resumable_units(
         )
     assert not (out / "report.json").exists(), "no COMPLETE report may be written"
 
-    # Nothing partial is readable as COMPLETE. That is the guarantee, and it
-    # does not depend on temp-file hygiene: the header lands last and is the
-    # completion marker, so an interrupted shard has none.
-    for header in (out / "observations").glob("**/*.observations.json"):
+    # Contract A: the parent survived and owns the pool, so it finished the
+    # cleanup the terminated workers could not. **Zero** replay-owned
+    # temporaries may remain once control is back here.
+    assert not list(out.glob("**/*.tmp")), "the parent must clean up after a managed failure"
+
+    # And every shard that did seal still re-verifies.
+    sealed = list((out / "observations").glob("**/*.observations.json"))
+    for header in sealed:
         year = int(header.name.split(".")[0])
         assert read_sealed_shard(header.parent, year) is not None
-
-    # A sibling worker killed mid-stream by the pool teardown *can* leave its
-    # temporary data file behind -- `__exit__` never runs under SIGTERM, and
-    # no handler could survive SIGKILL or power loss either. So the contract
-    # is deliberately not "no temporary ever survives"; it is that such a
-    # file is never readable as a unit and is harmlessly superseded. Prove
-    # exactly that for whatever was left.
-    for orphan in out.glob("**/*.observations.ndjson.tmp"):
-        year = int(orphan.name.split(".")[0])
-        assert not (orphan.parent / f"{year}.observations.json").exists(), (
-            "a sealed header must never accompany an abandoned temporary"
-        )
-        assert read_sealed_shard(orphan.parent, year) is None
 
     # And the run resumes: the units that did seal are reused.
     finished = run_full_replay(
@@ -492,9 +483,7 @@ def test_a_worker_failure_seals_no_report_and_leaves_resumable_units(
     )
     assert finished.resumed_shards > 0
     assert len(finished.units) == 8
-    # Every abandoned temporary was superseded by a real seal, not merged
-    # into one: the completed run reproduces the clean serial baseline.
-    assert not list(out.glob("**/*.observations.ndjson.tmp"))
+    assert not list(out.glob("**/*.tmp"))
     baseline = _run(
         tmp_path, "baseline", workers=1, series=series, cross=cross, crypto=crypto
     )
@@ -525,3 +514,336 @@ def test_the_operator_cli_defaults_to_one_worker_and_caps_the_rest() -> None:
     source = (Path(__file__).resolve().parents[2] / "scripts" / "replay_a10b5_full.py").read_text()
     assert '"--workers", type=int, default=1' in source
     assert "choices=range(1, MAX_WORKERS + 1)" in source
+
+
+# -- contract A: managed worker failure, parent-side cleanup ---------------
+
+
+def _broken_plan(series: dict):
+    """A plan whose BTCUSDT/M1 units have no verified summary, so their
+    worker raises inside `_run_crypto_unit` while the parent survives."""
+    plan = _plan(series)
+    return replace(
+        plan, crypto_summaries={"BTCUSDT/H1": plan.crypto_summaries["BTCUSDT/H1"]}
+    )
+
+
+@pytest.mark.parametrize("attempt", range(10))
+def test_managed_worker_failure_leaves_zero_temporaries(
+    tmp_path: Path, attempt: int
+) -> None:
+    """Repeated because this is a race: the pool terminates siblings that may
+    be mid-write, and the parent must still come back to a clean tree."""
+    cross, crypto, series = _roots(tmp_path)
+    out = tmp_path / f"fail{attempt}"
+    with pytest.raises(FullReplayError, match="no verified crypto series summary"):
+        run_full_replay(
+            cross,
+            checkpoint_root=out / "checkpoints",
+            report_path=out / "report.json",
+            observation_root=out / "observations",
+            crypto_root=crypto,
+            preflight=_broken_plan(series),
+            workers=4,
+        )
+    assert not (out / "report.json").exists()
+    assert not list(out.glob("**/*.tmp")), sorted(
+        str(p.relative_to(out)) for p in out.glob("**/*.tmp")
+    )
+    for header in (out / "observations").glob("**/*.observations.json"):
+        year = int(header.name.split(".")[0])
+        assert read_sealed_shard(header.parent, year) is not None
+
+
+def test_cleanup_runs_only_after_every_worker_is_joined(monkeypatch) -> None:
+    """Cleaning before the join would race a live writer, so the order is
+    asserted rather than assumed."""
+    from app.historical_evaluation import full_replay as module
+
+    order: list[str] = []
+
+    class _Pool:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def imap_unordered(self, *args, **kwargs):
+            raise RuntimeError("worker exploded")
+
+        def terminate(self):
+            order.append("terminate")
+
+        def join(self):
+            order.append("join")
+
+        def close(self):  # pragma: no cover - not reached on this path
+            order.append("close")
+
+    class _Context:
+        def Pool(self, *args, **kwargs):  # noqa: N802 - mirrors the real API
+            return _Pool()
+
+    monkeypatch.setattr(module.multiprocessing, "get_context", lambda name: _Context())
+    monkeypatch.setattr(
+        module,
+        "_remove_abandoned_temporaries",
+        lambda *a, **k: order.append("cleanup") or 0,
+    )
+    runner = module._UnitRunner(
+        root=Path("/x"),
+        crypto_root=None,
+        plan=FullReplayPreflight(identity=_IDENTITY, executions=(), years=(_YEAR,)),
+        checkpoint_root=Path("/x"),
+        observation_root=None,
+        lower_evidence=None,
+    )
+    with pytest.raises(RuntimeError, match="worker exploded"):
+        module._execute_units(
+            runner, [_plan_unit()], workers=4, progress=None
+        )
+    assert order == ["terminate", "join", "cleanup"]
+
+
+def test_cleanup_only_ever_names_derived_temporary_paths(tmp_path: Path) -> None:
+    """No glob, no directory removal: only `.tmp` siblings of declared units."""
+    from app.historical_evaluation import full_replay as module
+
+    cross, crypto, series = _roots(tmp_path)
+    units = _plan(series).canonical_units()
+    for planned in units:
+        paths = module._unit_temporaries(
+            planned,
+            checkpoint_root=tmp_path / "cp",
+            observation_root=tmp_path / "obs",
+        )
+        assert paths
+        for path in paths:
+            assert path.name.endswith(".tmp"), path
+            assert not path.name.endswith(".json") , path
+    # Crypto units have no A10B4 checkpoint, cross-asset ones do.
+    crypto_paths = module._unit_temporaries(
+        next(u for u in units if u.is_crypto),
+        checkpoint_root=tmp_path / "cp",
+        observation_root=tmp_path / "obs",
+    )
+    cross_paths = module._unit_temporaries(
+        next(u for u in units if not u.is_crypto),
+        checkpoint_root=tmp_path / "cp",
+        observation_root=tmp_path / "obs",
+    )
+    assert len(crypto_paths) == 3  # unit seal + header + ndjson
+    assert len(cross_paths) == 4  # aggregate + B4 checkpoint + header + ndjson
+    assert any(p.name.endswith(".observations.ndjson.tmp") for p in crypto_paths)
+    assert any(p.name.endswith(".observations.ndjson.tmp") for p in cross_paths)
+
+
+def test_cleanup_never_deletes_a_sealed_artifact(tmp_path: Path) -> None:
+    """A valid run's artifacts survive a cleanup pass over the same units."""
+    from app.historical_evaluation import full_replay as module
+
+    cross, crypto, series = _roots(tmp_path)
+    run = _run(tmp_path, "keep", workers=4, series=series, cross=cross, crypto=crypto)
+    out = tmp_path / "keep"
+    before = {
+        path: path.read_bytes()
+        for path in sorted(out.glob("**/*"))
+        if path.is_file()
+    }
+    assert before
+    assert len(run.units) == 8
+    removed = module._remove_abandoned_temporaries(
+        _plan(series).canonical_units(),
+        checkpoint_root=out / "checkpoints",
+        observation_root=out / "observations",
+    )
+    assert removed == 0, "there was nothing stale to remove"
+    after = {
+        path: path.read_bytes()
+        for path in sorted(out.glob("**/*"))
+        if path.is_file()
+    }
+    assert after == before
+
+
+# -- contract B: a stale temporary found after a whole-process crash ------
+
+
+def test_a_stale_orphan_from_a_crash_is_unreadable_and_superseded(
+    tmp_path: Path,
+) -> None:
+    """Separate contract: nothing could have cleaned up after power loss, so
+    a pre-existing temporary must be inert and safely superseded."""
+    cross, crypto, series = _roots(tmp_path)
+    out = tmp_path / "crash"
+    plan = _plan(series)
+    # A valid partial run first, so there are real seals beside the orphan.
+    partial = replace(
+        plan,
+        executions=plan.executions[:2],
+        crypto_executions=plan.crypto_executions[:1],
+    )
+    run_full_replay(
+        cross,
+        checkpoint_root=out / "checkpoints",
+        report_path=out / "partial.json",
+        observation_root=out / "observations",
+        crypto_root=crypto,
+        preflight=partial,
+        workers=4,
+    )
+    sealed_before = {
+        path: path.read_bytes()
+        for path in sorted(out.glob("**/*"))
+        if path.is_file()
+    }
+
+    # Now forge the crash artifact: a half-written NDJSON temporary for a
+    # unit that never sealed, with no completion header beside it.
+    missing = next(
+        unit for unit in plan.canonical_units()
+        if unit.is_crypto and unit.timeframe == "M1"
+    )
+    unit = CryptoExecutionUnit(
+        dataset_hash=missing.dataset_identity,
+        symbol=missing.instrument,
+        timeframe=missing.timeframe,
+        year=missing.year,
+        selection=missing.selection,
+    )
+    directory = crypto_observation_directory(out / "observations", unit)
+    directory.mkdir(parents=True, exist_ok=True)
+    orphan = directory / f"{missing.year}.observations.ndjson.tmp"
+    orphan.write_text('{"truncated": true}\n' * 3, encoding="utf-8")
+    assert orphan.exists()
+    # Unreadable as a unit: the header is the completion marker and absent.
+    assert not (directory / f"{missing.year}.observations.json").exists()
+    assert read_sealed_shard(directory, missing.year) is None
+
+    finished = run_full_replay(
+        cross,
+        checkpoint_root=out / "checkpoints",
+        report_path=out / "report.json",
+        observation_root=out / "observations",
+        crypto_root=crypto,
+        preflight=plan,
+        workers=4,
+    )
+    # Superseded, not appended to, and no orphan survives completion.
+    assert not orphan.exists()
+    assert not list(out.glob("**/*.tmp"))
+    shard = read_sealed_shard(directory, missing.year)
+    assert shard is not None
+    assert len(list(iter_sealed_observations(shard))) == shard.observation_count
+
+    # The seals that existed beside it are byte-identical.
+    for path, payload in sealed_before.items():
+        if path.name.endswith("partial.json"):
+            continue
+        assert path.read_bytes() == payload, path
+
+    baseline = _run(
+        tmp_path, "crashbase", workers=1, series=series, cross=cross, crypto=crypto
+    )
+    assert finished.report_hash == baseline.report_hash
+
+
+def test_a_successful_parallel_run_leaves_zero_temporaries(tmp_path: Path) -> None:
+    cross, crypto, series = _roots(tmp_path)
+    _run(tmp_path, "clean4", workers=4, series=series, cross=cross, crypto=crypto)
+    assert not list((tmp_path / "clean4").glob("**/*.tmp"))
+
+
+def test_a_serial_run_is_unchanged_and_leaves_zero_temporaries(
+    tmp_path: Path,
+) -> None:
+    """workers=1 never creates a pool, so nothing about it moved."""
+    cross, crypto, series = _roots(tmp_path)
+    run = _run(tmp_path, "clean1", workers=1, series=series, cross=cross, crypto=crypto)
+    assert not list((tmp_path / "clean1").glob("**/*.tmp"))
+    assert len(run.units) == 8
+
+
+def test_the_cleanup_removes_a_present_temporary_and_nothing_else(
+    tmp_path: Path,
+) -> None:
+    """Deterministic unit proof of the mechanism, not a timing hope."""
+    from app.historical_evaluation import full_replay as module
+
+    cross, crypto, series = _roots(tmp_path)
+    out = tmp_path / "mech"
+    units = _plan(series).canonical_units()
+    planted = []
+    for planned in units:
+        for path in module._unit_temporaries(
+            planned,
+            checkpoint_root=out / "checkpoints",
+            observation_root=out / "observations",
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("partial", encoding="utf-8")
+            planted.append(path)
+    # A sealed-looking neighbour beside each temporary, to prove it survives.
+    bystanders = []
+    for path in planted:
+        final = path.with_name(path.name[: -len(".tmp")])
+        final.write_text("sealed", encoding="utf-8")
+        bystanders.append(final)
+
+    removed = module._remove_abandoned_temporaries(
+        units,
+        checkpoint_root=out / "checkpoints",
+        observation_root=out / "observations",
+    )
+    assert removed == len(planted) > 0
+    assert not any(path.exists() for path in planted)
+    assert all(path.read_text() == "sealed" for path in bystanders)
+    # Idempotent: a second pass finds nothing and still removes nothing else.
+    assert (
+        module._remove_abandoned_temporaries(
+            units,
+            checkpoint_root=out / "checkpoints",
+            observation_root=out / "observations",
+        )
+        == 0
+    )
+    assert all(path.read_text() == "sealed" for path in bystanders)
+
+
+def test_a_managed_failure_removes_a_pre_existing_temporary(
+    tmp_path: Path,
+) -> None:
+    """Deterministic integration proof: plant a temporary for a unit the
+    broken plan will fail on, then require the parent to have removed it."""
+    from app.historical_evaluation import full_replay as module
+
+    cross, crypto, series = _roots(tmp_path)
+    out = tmp_path / "managed"
+    broken = _broken_plan(series)
+    target = next(
+        unit for unit in broken.canonical_units()
+        if unit.is_crypto and unit.timeframe == "M1"
+    )
+    temporaries = module._unit_temporaries(
+        target,
+        checkpoint_root=out / "checkpoints",
+        observation_root=out / "observations",
+    )
+    for path in temporaries:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("partial", encoding="utf-8")
+    assert all(path.exists() for path in temporaries)
+
+    with pytest.raises(FullReplayError, match="no verified crypto series summary"):
+        run_full_replay(
+            cross,
+            checkpoint_root=out / "checkpoints",
+            report_path=out / "report.json",
+            observation_root=out / "observations",
+            crypto_root=crypto,
+            preflight=broken,
+            workers=4,
+        )
+    assert not any(path.exists() for path in temporaries), (
+        "the parent must remove replay-owned temporaries after a managed failure"
+    )
+    assert not list(out.glob("**/*.tmp"))
+    assert not (out / "report.json").exists()

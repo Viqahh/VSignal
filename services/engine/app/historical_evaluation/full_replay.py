@@ -116,6 +116,8 @@ from .multimarket import (
 from .observations import (
     ObservationShardWriter,
     SealedObservationShard,
+    observation_data_path,
+    observation_header_path,
     read_sealed_shard,
 )
 from .persistence import verify_persisted_dataset
@@ -1977,6 +1979,93 @@ def _worker_run(task: tuple[int, PlannedUnit]) -> tuple[int, SourceUnit, bool]:
     return index, unit, reused
 
 
+def _unit_temporaries(
+    planned: PlannedUnit,
+    *,
+    checkpoint_root: Path,
+    observation_root: Path | None,
+) -> list[Path]:
+    """Every temporary path the replay itself can create for one unit.
+
+    Derived from the declared unit, never discovered by globbing a tree: the
+    cleanup below deletes only paths this function names, so it can never
+    reach a file the replay does not own. Each entry is the exact sibling
+    the corresponding writer uses -- ``ObservationShardWriter``'s NDJSON
+    temporary, and ``write_json_atomic``'s ``<name>.tmp`` for the
+    observation header, the A10B4 checkpoint and the aggregate-unit seal.
+    """
+    paths: list[Path] = []
+    if planned.is_crypto:
+        unit = _crypto_unit_for(planned)
+        paths.append(crypto_unit_path(checkpoint_root, unit))
+        if observation_root is not None:
+            directory = crypto_observation_directory(observation_root, unit)
+            paths.append(observation_header_path(directory, planned.year))
+            paths.append(
+                observation_data_path(directory, planned.year).with_name(
+                    f"{planned.year}.observations.ndjson"
+                )
+            )
+    else:
+        key = CrossAssetSeriesKey(planned.instrument, planned.timeframe)
+        shard = ReplayShard(
+            composite_hash=planned.dataset_identity,
+            instrument=planned.instrument,
+            timeframe=planned.timeframe,
+            year=planned.year,
+        )
+        selection = planned.selection
+        paths.append(aggregate_unit_path(checkpoint_root, shard, selection))
+        paths.append(
+            shard_checkpoint_path(selection_root(checkpoint_root, selection), shard)
+        )
+        if observation_root is not None:
+            directory = observation_shard_directory(observation_root, selection, key)
+            paths.append(observation_header_path(directory, planned.year))
+            paths.append(observation_data_path(directory, planned.year))
+    return [path.with_name(path.name + ".tmp") for path in paths]
+
+
+def _remove_abandoned_temporaries(
+    executions: Sequence[PlannedUnit],
+    *,
+    checkpoint_root: Path,
+    observation_root: Path | None,
+) -> int:
+    """Delete the replay's own leftover temporaries. Parent-side, post-join.
+
+    A worker killed by the pool teardown cannot run its own ``__exit__``, so
+    its partially written temporary survives. The parent is still alive and
+    owns the pool, so the parent is the cleanup authority -- but only once
+    every worker is provably gone, or it would be racing a live writer.
+
+    Deletes **only** the exact ``.tmp`` paths ``_unit_temporaries`` derives
+    from the declared units. No glob, no directory removal, and never a
+    sealed artifact: a final file is a different path and is never named
+    here. A temporary whose final sibling already exists is still only a
+    stale temporary, so removing it is safe.
+    """
+    removed = 0
+    for planned in executions:
+        for path in _unit_temporaries(
+            planned,
+            checkpoint_root=checkpoint_root,
+            observation_root=observation_root,
+        ):
+            assert path.name.endswith(".tmp"), path
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                # Report nothing and keep going: a temporary we cannot
+                # remove is still unreadable as a unit, and failing here
+                # would mask the original error being re-raised.
+                continue
+            removed += 1
+    return removed
+
+
 def _execute_units(
     runner: _UnitRunner,
     executions: Sequence[PlannedUnit],
@@ -2021,15 +2110,34 @@ def _execute_units(
     # the replay path holds a native thread, so inheriting the address space
     # is safe here.
     context = multiprocessing.get_context("fork")
-    with context.Pool(
+    pool = context.Pool(
         processes=workers, initializer=_worker_init, initargs=(runner,)
-    ) as pool:
+    )
+    try:
         for index, unit, reused in pool.imap_unordered(
             _worker_run, tasks, chunksize=1
         ):
             ordered[index] = (unit, reused)
             if progress is not None:
                 progress(executions[index], reused)
+    except BaseException:
+        # A managed failure -- a worker exception, or a KeyboardInterrupt in
+        # the parent. The parent survives and owns the pool, so it finishes
+        # the job the dying workers could not: terminate, **join** so every
+        # worker is provably gone, and only then remove the replay's own
+        # leftover temporaries. Cleaning before the join would race a live
+        # writer. Sealed artifacts are untouched and the original error is
+        # re-raised, so the caller never reaches report construction.
+        pool.terminate()
+        pool.join()
+        _remove_abandoned_temporaries(
+            executions,
+            checkpoint_root=runner.checkpoint_root,
+            observation_root=runner.observation_root,
+        )
+        raise
+    pool.close()
+    pool.join()
     missing = [index for index, value in enumerate(ordered) if value is None]
     if missing:
         raise FullReplayError(
