@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -152,6 +153,7 @@ __all__ = [
     "selection_namespace",
     "selection_root",
     "CROSS_ASSET_FAMILY",
+    "MAX_WORKERS",
     "CRYPTO_ROOT_BLOCKER",
     "NOT_REPLAYABLE_BLOCKER",
     "REPLAYABILITY_BLOCKER",
@@ -180,6 +182,13 @@ __all__ = [
 REPLAY_YEARS: tuple[int, ...] = tuple(
     range(FROZEN_WINDOW_START.year, FROZEN_WINDOW_END.year)
 )
+
+#: The most worker processes ``run_full_replay`` will accept. Execution
+#: acceleration is bounded on purpose: each worker streams its own series and
+#: writes its own shards, so beyond a handful the run becomes disk-bound and
+#: the memory footprint multiplies for nothing. Never ``os.cpu_count()`` --
+#: an unattended multi-day job must not size itself to the machine.
+MAX_WORKERS = 8
 
 #: Extra bars kept beyond the horizon so a decision's coverage can be proven
 #: (one bar past ``expires_at`` shows the horizon was fully observed).
@@ -1900,6 +1909,136 @@ def _cursor_for(
     )
 
 
+@dataclass
+class _UnitRunner:
+    """Executes one ``PlannedUnit``. **Process-local, never shared.**
+
+    This is the serial loop's body, lifted out verbatim so there is exactly
+    one dispatch, one set of seal calls and one identity path whether the
+    run uses one process or four. It owns the only mutable state the loop
+    had -- the verified series-hash cache -- and it builds every
+    lower-evidence cursor itself, so a worker process touches no cursor,
+    file handle, feature state or cache belonging to another process. A
+    cursor's monotonic scan is created inside the process that consumes it.
+    """
+
+    root: Path
+    crypto_root: Path | None
+    plan: FullReplayPreflight
+    checkpoint_root: Path
+    observation_root: Path | None
+    lower_evidence: LowerEvidenceProvider | None
+    series_hashes: dict[CrossAssetSeriesKey, str] = field(default_factory=dict)
+
+    def run(self, planned: PlannedUnit) -> tuple[SourceUnit, bool]:
+        if planned.is_crypto:
+            assert self.crypto_root is not None
+            return _run_crypto_unit(
+                self.crypto_root,
+                planned,
+                plan=self.plan,
+                checkpoint_root=self.checkpoint_root,
+                observation_root=self.observation_root,
+                lower_evidence=_cursor_for(self.lower_evidence, planned),
+            )
+        key = CrossAssetSeriesKey(planned.instrument, planned.timeframe)
+        if key not in self.series_hashes:
+            self.series_hashes[key] = bind_series(self.root, key, self.plan.identity)
+        return _run_cross_asset_unit(
+            self.root,
+            planned,
+            key=key,
+            plan=self.plan,
+            series_hash=self.series_hashes[key],
+            checkpoint_root=self.checkpoint_root,
+            observation_root=self.observation_root,
+            lower_evidence=_cursor_for(self.lower_evidence, planned),
+        )
+
+
+#: Set once per worker process by ``_worker_init``. A module global because
+#: that is what a pool worker can reach; it is written exactly once, before
+#: any task runs, and never mutated afterwards.
+_WORKER: _UnitRunner | None = None
+
+
+def _worker_init(runner: _UnitRunner) -> None:
+    global _WORKER
+    _WORKER = runner
+    # A fresh cache per process: the parent's entries describe verifications
+    # this process did not perform.
+    _WORKER.series_hashes = {}
+
+
+def _worker_run(task: tuple[int, PlannedUnit]) -> tuple[int, SourceUnit, bool]:
+    index, planned = task
+    assert _WORKER is not None, "worker was not initialized"
+    unit, reused = _WORKER.run(planned)
+    return index, unit, reused
+
+
+def _execute_units(
+    runner: _UnitRunner,
+    executions: Sequence[PlannedUnit],
+    *,
+    workers: int,
+    progress: Callable[[PlannedUnit, bool], None] | None,
+) -> list[tuple[SourceUnit, bool]]:
+    """Run every declared unit, serially or across processes.
+
+    **No writer race.** Each unit is one task handed to exactly one worker,
+    so exactly one process ever executes or seals a given ``PlannedUnit``.
+    Unit paths are namespaced by family, selection digest, instrument,
+    timeframe and year, and both seal paths are atomic writes to a
+    per-target temporary, so two workers sealing different units in the same
+    directory cannot collide either.
+
+    **Scheduling cannot move a result.** Results come back tagged with their
+    plan index and are reassembled in canonical plan order, so the parent
+    merges and reports in exactly the sequence the serial loop would -- and
+    the parent alone writes the report.
+
+    **Fail closed.** A worker exception propagates here, the pool is torn
+    down, and the caller never reaches the report. Units already sealed stay
+    valid and resumable; nothing partial is readable as COMPLETE, because a
+    shard has no header until it is sealed.
+    """
+    tasks = list(enumerate(executions))
+    if workers == 1:
+        results: list[tuple[SourceUnit, bool]] = []
+        for _, planned in tasks:
+            unit, reused = runner.run(planned)
+            results.append((unit, reused))
+            if progress is not None:
+                progress(planned, reused)
+        return results
+
+    ordered: list[tuple[SourceUnit, bool] | None] = [None] * len(tasks)
+    # ``fork`` so a worker inherits the verified plan and the audited
+    # provider as they are. Their construction guards are deliberately
+    # unforgeable, which also makes them unpicklable, and re-deriving them
+    # per worker would repeat the whole two-root verification. Nothing in
+    # the replay path holds a native thread, so inheriting the address space
+    # is safe here.
+    context = multiprocessing.get_context("fork")
+    with context.Pool(
+        processes=workers, initializer=_worker_init, initargs=(runner,)
+    ) as pool:
+        for index, unit, reused in pool.imap_unordered(
+            _worker_run, tasks, chunksize=1
+        ):
+            ordered[index] = (unit, reused)
+            if progress is not None:
+                progress(executions[index], reused)
+    missing = [index for index, value in enumerate(ordered) if value is None]
+    if missing:
+        raise FullReplayError(
+            f"{len(missing)} execution unit(s) produced no result: "
+            f"{[executions[index].canonical_id() for index in missing[:3]]}"
+        )
+    return [value for value in ordered if value is not None]
+
+
 def _run_cross_asset_unit(
     root: Path,
     planned: PlannedUnit,
@@ -2163,6 +2302,7 @@ def run_full_replay(
     preflight: FullReplayPreflight | None = None,
     unit_limit: int | None = None,
     lower_evidence: LowerEvidenceProvider | None = None,
+    workers: int = 1,
     progress: Callable[[PlannedUnit, bool], None] | None = None,
 ) -> FullReplayRun:
     """Replay and aggregate the eligible universe, then seal one report.
@@ -2185,7 +2325,19 @@ def run_full_replay(
     could not be sealed as a production result would spend hours proving
     nothing, so that combination raises *before* the execution loop. A
     not-yet-ready rehearsal must name an explicit ``unit_limit``.
+
+    ``workers`` runs independent execution units in that many **processes**.
+    It is execution acceleration only: the unit set, every evaluation
+    contract and every artifact are untouched, and the default of 1 keeps
+    the serial path exactly as it was. Scheduling is deliberately outside
+    the evaluation identity -- results are reassembled in canonical plan
+    order, so the report hash and run identity do not depend on how the work
+    was spread.
     """
+    if not 1 <= workers <= MAX_WORKERS:
+        raise FullReplayError(
+            f"workers must be between 1 and {MAX_WORKERS}, got {workers}"
+        )
     plan = preflight or preflight_full_replay(root)
     declared = plan.canonical_units()
     executions = declared if unit_limit is None else declared[:unit_limit]
@@ -2236,41 +2388,29 @@ def run_full_replay(
             "the plan declares crypto execution units; pass crypto_root"
         )
 
+    completed = _execute_units(
+        _UnitRunner(
+            root=root,
+            crypto_root=crypto_root,
+            plan=plan,
+            checkpoint_root=checkpoint_root,
+            observation_root=observation_root,
+            lower_evidence=lower_evidence,
+        ),
+        executions,
+        workers=workers,
+        progress=progress,
+    )
+
+    # Reassembled in canonical plan order, so the merge sequence is the one
+    # the serial loop performs whatever order the work finished in.
     units: list[SourceUnit] = []
     total = ShardAggregate()
     resumed = 0
-    series_hashes: dict[CrossAssetSeriesKey, str] = {}
-
-    for planned in executions:
-        if planned.is_crypto:
-            assert crypto_root is not None
-            unit, reused = _run_crypto_unit(
-                crypto_root,
-                planned,
-                plan=plan,
-                checkpoint_root=checkpoint_root,
-                observation_root=observation_root,
-                lower_evidence=_cursor_for(lower_evidence, planned),
-            )
-        else:
-            key = CrossAssetSeriesKey(planned.instrument, planned.timeframe)
-            if key not in series_hashes:
-                series_hashes[key] = bind_series(root, key, plan.identity)
-            unit, reused = _run_cross_asset_unit(
-                root,
-                planned,
-                key=key,
-                plan=plan,
-                series_hash=series_hashes[key],
-                checkpoint_root=checkpoint_root,
-                observation_root=observation_root,
-                lower_evidence=_cursor_for(lower_evidence, planned),
-            )
+    for unit, reused in completed:
         resumed += int(reused)
         units.append(unit)
         total.merge(unit.aggregate)
-        if progress is not None:
-            progress(planned, reused)
 
     reconciliation = require_reconciled(total)
     identity_payload = _run_identity(plan, units, lower_evidence, audit)
