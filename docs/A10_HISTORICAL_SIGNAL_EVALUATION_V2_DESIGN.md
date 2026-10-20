@@ -777,12 +777,12 @@ This supersedes D130 §9.6 and D130 §21.7 in full.
 
 ## 10. Metrics, denominators and coverage
 
-### 10.1 TP-vs-SL Win Rate
+### 10.1 TP-vs-SL
 
 The accepted A7 semantic is preserved **exactly**:
 
 ```
-TP-vs-SL Win Rate = tp_hits / (tp_hits + sl_hits)
+TP-vs-SL = tp_hits / (tp_hits + sl_hits)
 ```
 
 Reported separately per target level: **TP1-vs-SL**, **TP2-vs-SL**,

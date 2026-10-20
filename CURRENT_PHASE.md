@@ -6,6 +6,8 @@ a read-only audit — historical-simulated evidence quality and claim
 discipline only, never profitability or forward-observed performance. A11
 and A12 have not started.
 
+**A11A — Forward Signal Lifecycle & Outcome Tracking = `DESIGN ACTIVE / REVIEW_PENDING`.** Documentation and contract only — no runtime code, migration, job, API or UI, and no provider request. A11 owns immutable forward-signal identity, the forward lifecycle, target-level forward outcome tracking and a versioned forward outcome policy; **A12 (analytics + Performance UI) and A13 (production hardening) remain `LOCKED / FUTURE` and are not unlocked by this slice.** The design is derived from the accepted runtime: exactly two surfaces produce a forward-trackable plan — `decision-support-analysis-v0.3` with `risk-v0.3` (TP1/TP2/TP3, `expires_at`) and `cross-asset-analysis-v0.1` with `cross-asset-risk-v0.1` (**exactly one** target, named `PRIMARY`, and **no expiry field**, which is open question OQ-1). The scanner is informational by contract and is never tracked, and History/Journal is owner-scoped and opt-in, so A11 needs a sibling append-only model rather than an extension of the accepted A5 contract. `FORWARD_OBSERVED` is defined in A11's own package so `historical_evaluation` can never emit it, forward identity carries no `dataset_hash`, and **no historical record may ever be relabeled `FORWARD_OBSERVED`** — there is no backfill path. A11 records raw forward facts only and computes no rate; the A10B6 claim boundary and `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §13.1 are preserved. **A11 implementation has not started.** See `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md`.
+
 *Status convention: paragraphs below are per-slice records written at their
 own pass, so one closing an earlier slice may still read "A10 remains
 `ACTIVE / NOT COMPLETE`". That was true when written; the authoritative
@@ -1146,7 +1148,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   evidence classes; future immutable forward-signal identity (semantic
   only, no schema/migration); target-level (`TP1`/`TP2`/`TP3`) outcome
   states (`OPEN`/`TP_HIT`/`SL_HIT`/`EXPIRED`/`AMBIGUOUS`/
-  `INSUFFICIENT_DATA`); the explicitly-named `TP-vs-SL Win Rate` metric
+  `INSUFFICIENT_DATA`); the explicitly-named `TP-vs-SL` metric
   family, every rate paired with a mandatory sample size and never
   dividing by zero; the confidence-terminology boundary; research
   isolation (R2C/Phase 12B/2025/2026 all untouched); the versioning rule
@@ -1384,7 +1386,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   FUTURE.** Owns immutable forward-signal identity and target-level
   outcome tracking.
 - **A12 (Performance Analytics + Product UI) — LOCKED / FUTURE.** Owns
-  the `TP-vs-SL Win Rate` analytics API and the in-app Performance page.
+  the `TP-vs-SL` analytics API and the in-app Performance page.
 - **A13 (Production Hardening & Operational Runtime, carries the
   complete original pre-D106 "A7 — Production Hardening" scope intact,
   was Phase 17) — LOCKED / FUTURE**, pending A7–A12. Per D75, must:

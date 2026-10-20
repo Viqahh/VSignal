@@ -21,8 +21,10 @@ review accepted the sealed A10B5 production evidence on a read-only audit.
 This accepts **historical-simulated evidence quality and claim discipline
 only** — not profitability, not live or forward-observed performance, and
 not any global "VSignal accuracy" number, none of which exists or is
-derivable. A11 (forward-observed tracking) and A12 (Performance UI) have
-not started, and no product surface displays A10B5 metrics.
+derivable. A12 (Performance UI) has not started and no product surface
+displays A10B5 metrics.
+
+**A11A — Forward Signal Lifecycle & Outcome Tracking = `DESIGN ACTIVE / REVIEW_PENDING`.** Documentation and contract only — no runtime code, migration, job, API or UI, and no provider request. A11 owns immutable forward-signal identity, the forward lifecycle, target-level forward outcome tracking and a versioned forward outcome policy; **A12 (analytics + Performance UI) and A13 (production hardening) remain `LOCKED / FUTURE` and are not unlocked by this slice.** The design is derived from the accepted runtime: exactly two surfaces produce a forward-trackable plan — `decision-support-analysis-v0.3` with `risk-v0.3` (TP1/TP2/TP3, `expires_at`) and `cross-asset-analysis-v0.1` with `cross-asset-risk-v0.1` (**exactly one** target, named `PRIMARY`, and **no expiry field**, which is open question OQ-1). The scanner is informational by contract and is never tracked, and History/Journal is owner-scoped and opt-in, so A11 needs a sibling append-only model rather than an extension of the accepted A5 contract. `FORWARD_OBSERVED` is defined in A11's own package so `historical_evaluation` can never emit it, forward identity carries no `dataset_hash`, and **no historical record may ever be relabeled `FORWARD_OBSERVED`** — there is no backfill path. A11 records raw forward facts only and computes no rate; the A10B6 claim boundary and `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §13.1 are preserved. **A11 implementation has not started.** See `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md`.
 
 *Status convention in this file: paragraphs below are per-slice records
 written at their own pass, so a paragraph closing an earlier slice may
