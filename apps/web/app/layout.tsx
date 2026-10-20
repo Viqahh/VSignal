@@ -1,24 +1,48 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { AppShell } from "../components/app-shell/AppShell";
 
 /**
- * Self-hosted by Next at build time rather than fetched at runtime. The
- * Figma export pulls both families from a third-party font CDN with a CSS
- * `@import`, which adds a render-blocking cross-origin request to every
- * page load; `next/font` inlines them into the build instead.
+ * Self-hosted from `app/fonts/` rather than fetched at runtime *or* pulled
+ * through `next/font/google` at build time. The Figma export pulls both
+ * families from a third-party font CDN with a CSS `@import`, which adds a
+ * render-blocking cross-origin request to every page load. `next/font/google`
+ * removed that, but resolved the font files through a Turbopack-internal
+ * import map that intermittently failed to parse the query it had itself
+ * generated, so the production build could fail on commits that never
+ * touched this app. `next/font/local` reads the bytes from the repository,
+ * so the build touches no network at all.
+ *
+ * These are the same static instances Google Fonts served for these exact
+ * weights, so typography is unchanged -- see `app/fonts/README.md` for
+ * upstream versions, licenses and why the Inter variable file is
+ * deliberately not used.
  */
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+const inter = localFont({
+  src: [
+    { path: "./fonts/Inter-Regular.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/Inter-Medium.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/Inter-SemiBold.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/Inter-Bold.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-inter",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
+const jetbrainsMono = localFont({
+  src: [
+    {
+      path: "./fonts/JetBrainsMono-Regular.woff2",
+      weight: "400",
+      style: "normal",
+    },
+    {
+      path: "./fonts/JetBrainsMono-Medium.woff2",
+      weight: "500",
+      style: "normal",
+    },
+  ],
   variable: "--font-jetbrains-mono",
   display: "swap",
 });
