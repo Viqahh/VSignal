@@ -157,8 +157,9 @@ class GeminiChartVisionProvider:
     ) -> ChartVisionProviderResponse:
         content = build_gemini_chart_content(request, payload)
         # Sanitized for Gemini's documented structured-output subset —
-        # never the raw ChartReading.model_json_schema() (which contains
-        # provider-unsupported keywords like const/default/pattern).
+        # never the raw ChartReading.model_json_schema() (which carries
+        # one or more keywords in the configured unsupported set; exactly
+        # which ones is Pydantic's representation detail).
         # ChartReading itself is unmodified; ChartReviewService's own
         # ChartReading.model_validate() remains the final authoritative
         # validator of whatever Gemini actually returns.

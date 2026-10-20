@@ -309,7 +309,11 @@ had been downloaded and no real production dataset hash existed. **D151
 has since materialized the production dataset** (28/28 series, 8,342,336
 candles, hash
 `ff6c2b59af56f795953eeaf245a0f93dcdf8a6734e8fc9354163a2cb11706df7`), so
-that part is no longer current. What this slice never claimed, and what
-still does not exist, is historical replay output: replay has not run, and
-no win rate, Signal Coverage, profitability, forward-observed evidence or
-global "VSignal accuracy" number exists.
+that part is no longer current. What this slice never claimed is historical
+replay output. A10B5 has since produced it -- the production replay is
+`COMPLETE / ACCEPTED` over 2,886 / 2,886 execution units, so historical
+TP-vs-SL, Resolution and Signal Coverage figures now exist per target
+policy (see `docs/A10B5_PRODUCTION_RESULTS.md`). What still does not exist,
+and is not derivable from that evidence, is any win rate, PnL, Sharpe,
+expectancy, profit factor, profitability, forward-observed evidence or
+global "VSignal accuracy" number.
