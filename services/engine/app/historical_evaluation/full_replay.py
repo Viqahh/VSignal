@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -115,6 +116,8 @@ from .multimarket import (
 from .observations import (
     ObservationShardWriter,
     SealedObservationShard,
+    observation_data_path,
+    observation_header_path,
     read_sealed_shard,
 )
 from .persistence import verify_persisted_dataset
@@ -152,6 +155,7 @@ __all__ = [
     "selection_namespace",
     "selection_root",
     "CROSS_ASSET_FAMILY",
+    "MAX_WORKERS",
     "CRYPTO_ROOT_BLOCKER",
     "NOT_REPLAYABLE_BLOCKER",
     "REPLAYABILITY_BLOCKER",
@@ -180,6 +184,13 @@ __all__ = [
 REPLAY_YEARS: tuple[int, ...] = tuple(
     range(FROZEN_WINDOW_START.year, FROZEN_WINDOW_END.year)
 )
+
+#: The most worker processes ``run_full_replay`` will accept. Execution
+#: acceleration is bounded on purpose: each worker streams its own series and
+#: writes its own shards, so beyond a handful the run becomes disk-bound and
+#: the memory footprint multiplies for nothing. Never ``os.cpu_count()`` --
+#: an unattended multi-day job must not size itself to the machine.
+MAX_WORKERS = 8
 
 #: Extra bars kept beyond the horizon so a decision's coverage can be proven
 #: (one bar past ``expires_at`` shows the horizon was fully observed).
@@ -1900,6 +1911,242 @@ def _cursor_for(
     )
 
 
+@dataclass
+class _UnitRunner:
+    """Executes one ``PlannedUnit``. **Process-local, never shared.**
+
+    This is the serial loop's body, lifted out verbatim so there is exactly
+    one dispatch, one set of seal calls and one identity path whether the
+    run uses one process or four. It owns the only mutable state the loop
+    had -- the verified series-hash cache -- and it builds every
+    lower-evidence cursor itself, so a worker process touches no cursor,
+    file handle, feature state or cache belonging to another process. A
+    cursor's monotonic scan is created inside the process that consumes it.
+    """
+
+    root: Path
+    crypto_root: Path | None
+    plan: FullReplayPreflight
+    checkpoint_root: Path
+    observation_root: Path | None
+    lower_evidence: LowerEvidenceProvider | None
+    series_hashes: dict[CrossAssetSeriesKey, str] = field(default_factory=dict)
+
+    def run(self, planned: PlannedUnit) -> tuple[SourceUnit, bool]:
+        if planned.is_crypto:
+            assert self.crypto_root is not None
+            return _run_crypto_unit(
+                self.crypto_root,
+                planned,
+                plan=self.plan,
+                checkpoint_root=self.checkpoint_root,
+                observation_root=self.observation_root,
+                lower_evidence=_cursor_for(self.lower_evidence, planned),
+            )
+        key = CrossAssetSeriesKey(planned.instrument, planned.timeframe)
+        if key not in self.series_hashes:
+            self.series_hashes[key] = bind_series(self.root, key, self.plan.identity)
+        return _run_cross_asset_unit(
+            self.root,
+            planned,
+            key=key,
+            plan=self.plan,
+            series_hash=self.series_hashes[key],
+            checkpoint_root=self.checkpoint_root,
+            observation_root=self.observation_root,
+            lower_evidence=_cursor_for(self.lower_evidence, planned),
+        )
+
+
+#: Set once per worker process by ``_worker_init``. A module global because
+#: that is what a pool worker can reach; it is written exactly once, before
+#: any task runs, and never mutated afterwards.
+_WORKER: _UnitRunner | None = None
+
+
+def _worker_init(runner: _UnitRunner) -> None:
+    global _WORKER
+    _WORKER = runner
+    # A fresh cache per process: the parent's entries describe verifications
+    # this process did not perform.
+    _WORKER.series_hashes = {}
+
+
+def _worker_run(task: tuple[int, PlannedUnit]) -> tuple[int, SourceUnit, bool]:
+    index, planned = task
+    assert _WORKER is not None, "worker was not initialized"
+    unit, reused = _WORKER.run(planned)
+    return index, unit, reused
+
+
+def _unit_temporaries(
+    planned: PlannedUnit,
+    *,
+    checkpoint_root: Path,
+    observation_root: Path | None,
+) -> list[Path]:
+    """Every temporary path the replay itself can create for one unit.
+
+    Derived from the declared unit, never discovered by globbing a tree: the
+    cleanup below deletes only paths this function names, so it can never
+    reach a file the replay does not own. Each entry is the exact sibling
+    the corresponding writer uses -- ``ObservationShardWriter``'s NDJSON
+    temporary, and ``write_json_atomic``'s ``<name>.tmp`` for the
+    observation header, the A10B4 checkpoint and the aggregate-unit seal.
+    """
+    paths: list[Path] = []
+    if planned.is_crypto:
+        unit = _crypto_unit_for(planned)
+        paths.append(crypto_unit_path(checkpoint_root, unit))
+        if observation_root is not None:
+            directory = crypto_observation_directory(observation_root, unit)
+            paths.append(observation_header_path(directory, planned.year))
+            paths.append(
+                observation_data_path(directory, planned.year).with_name(
+                    f"{planned.year}.observations.ndjson"
+                )
+            )
+    else:
+        key = CrossAssetSeriesKey(planned.instrument, planned.timeframe)
+        shard = ReplayShard(
+            composite_hash=planned.dataset_identity,
+            instrument=planned.instrument,
+            timeframe=planned.timeframe,
+            year=planned.year,
+        )
+        selection = planned.selection
+        paths.append(aggregate_unit_path(checkpoint_root, shard, selection))
+        paths.append(
+            shard_checkpoint_path(selection_root(checkpoint_root, selection), shard)
+        )
+        if observation_root is not None:
+            directory = observation_shard_directory(observation_root, selection, key)
+            paths.append(observation_header_path(directory, planned.year))
+            paths.append(observation_data_path(directory, planned.year))
+    return [path.with_name(path.name + ".tmp") for path in paths]
+
+
+def _remove_abandoned_temporaries(
+    executions: Sequence[PlannedUnit],
+    *,
+    checkpoint_root: Path,
+    observation_root: Path | None,
+) -> int:
+    """Delete the replay's own leftover temporaries. Parent-side, post-join.
+
+    A worker killed by the pool teardown cannot run its own ``__exit__``, so
+    its partially written temporary survives. The parent is still alive and
+    owns the pool, so the parent is the cleanup authority -- but only once
+    every worker is provably gone, or it would be racing a live writer.
+
+    Deletes **only** the exact ``.tmp`` paths ``_unit_temporaries`` derives
+    from the declared units. No glob, no directory removal, and never a
+    sealed artifact: a final file is a different path and is never named
+    here. A temporary whose final sibling already exists is still only a
+    stale temporary, so removing it is safe.
+    """
+    removed = 0
+    for planned in executions:
+        for path in _unit_temporaries(
+            planned,
+            checkpoint_root=checkpoint_root,
+            observation_root=observation_root,
+        ):
+            assert path.name.endswith(".tmp"), path
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                # Report nothing and keep going: a temporary we cannot
+                # remove is still unreadable as a unit, and failing here
+                # would mask the original error being re-raised.
+                continue
+            removed += 1
+    return removed
+
+
+def _execute_units(
+    runner: _UnitRunner,
+    executions: Sequence[PlannedUnit],
+    *,
+    workers: int,
+    progress: Callable[[PlannedUnit, bool], None] | None,
+) -> list[tuple[SourceUnit, bool]]:
+    """Run every declared unit, serially or across processes.
+
+    **No writer race.** Each unit is one task handed to exactly one worker,
+    so exactly one process ever executes or seals a given ``PlannedUnit``.
+    Unit paths are namespaced by family, selection digest, instrument,
+    timeframe and year, and both seal paths are atomic writes to a
+    per-target temporary, so two workers sealing different units in the same
+    directory cannot collide either.
+
+    **Scheduling cannot move a result.** Results come back tagged with their
+    plan index and are reassembled in canonical plan order, so the parent
+    merges and reports in exactly the sequence the serial loop would -- and
+    the parent alone writes the report.
+
+    **Fail closed.** A worker exception propagates here, the pool is torn
+    down, and the caller never reaches the report. Units already sealed stay
+    valid and resumable; nothing partial is readable as COMPLETE, because a
+    shard has no header until it is sealed.
+    """
+    tasks = list(enumerate(executions))
+    if workers == 1:
+        results: list[tuple[SourceUnit, bool]] = []
+        for _, planned in tasks:
+            unit, reused = runner.run(planned)
+            results.append((unit, reused))
+            if progress is not None:
+                progress(planned, reused)
+        return results
+
+    ordered: list[tuple[SourceUnit, bool] | None] = [None] * len(tasks)
+    # ``fork`` so a worker inherits the verified plan and the audited
+    # provider as they are. Their construction guards are deliberately
+    # unforgeable, which also makes them unpicklable, and re-deriving them
+    # per worker would repeat the whole two-root verification. Nothing in
+    # the replay path holds a native thread, so inheriting the address space
+    # is safe here.
+    context = multiprocessing.get_context("fork")
+    pool = context.Pool(
+        processes=workers, initializer=_worker_init, initargs=(runner,)
+    )
+    try:
+        for index, unit, reused in pool.imap_unordered(
+            _worker_run, tasks, chunksize=1
+        ):
+            ordered[index] = (unit, reused)
+            if progress is not None:
+                progress(executions[index], reused)
+    except BaseException:
+        # A managed failure -- a worker exception, or a KeyboardInterrupt in
+        # the parent. The parent survives and owns the pool, so it finishes
+        # the job the dying workers could not: terminate, **join** so every
+        # worker is provably gone, and only then remove the replay's own
+        # leftover temporaries. Cleaning before the join would race a live
+        # writer. Sealed artifacts are untouched and the original error is
+        # re-raised, so the caller never reaches report construction.
+        pool.terminate()
+        pool.join()
+        _remove_abandoned_temporaries(
+            executions,
+            checkpoint_root=runner.checkpoint_root,
+            observation_root=runner.observation_root,
+        )
+        raise
+    pool.close()
+    pool.join()
+    missing = [index for index, value in enumerate(ordered) if value is None]
+    if missing:
+        raise FullReplayError(
+            f"{len(missing)} execution unit(s) produced no result: "
+            f"{[executions[index].canonical_id() for index in missing[:3]]}"
+        )
+    return [value for value in ordered if value is not None]
+
+
 def _run_cross_asset_unit(
     root: Path,
     planned: PlannedUnit,
@@ -2163,6 +2410,7 @@ def run_full_replay(
     preflight: FullReplayPreflight | None = None,
     unit_limit: int | None = None,
     lower_evidence: LowerEvidenceProvider | None = None,
+    workers: int = 1,
     progress: Callable[[PlannedUnit, bool], None] | None = None,
 ) -> FullReplayRun:
     """Replay and aggregate the eligible universe, then seal one report.
@@ -2185,7 +2433,19 @@ def run_full_replay(
     could not be sealed as a production result would spend hours proving
     nothing, so that combination raises *before* the execution loop. A
     not-yet-ready rehearsal must name an explicit ``unit_limit``.
+
+    ``workers`` runs independent execution units in that many **processes**.
+    It is execution acceleration only: the unit set, every evaluation
+    contract and every artifact are untouched, and the default of 1 keeps
+    the serial path exactly as it was. Scheduling is deliberately outside
+    the evaluation identity -- results are reassembled in canonical plan
+    order, so the report hash and run identity do not depend on how the work
+    was spread.
     """
+    if not 1 <= workers <= MAX_WORKERS:
+        raise FullReplayError(
+            f"workers must be between 1 and {MAX_WORKERS}, got {workers}"
+        )
     plan = preflight or preflight_full_replay(root)
     declared = plan.canonical_units()
     executions = declared if unit_limit is None else declared[:unit_limit]
@@ -2236,41 +2496,29 @@ def run_full_replay(
             "the plan declares crypto execution units; pass crypto_root"
         )
 
+    completed = _execute_units(
+        _UnitRunner(
+            root=root,
+            crypto_root=crypto_root,
+            plan=plan,
+            checkpoint_root=checkpoint_root,
+            observation_root=observation_root,
+            lower_evidence=lower_evidence,
+        ),
+        executions,
+        workers=workers,
+        progress=progress,
+    )
+
+    # Reassembled in canonical plan order, so the merge sequence is the one
+    # the serial loop performs whatever order the work finished in.
     units: list[SourceUnit] = []
     total = ShardAggregate()
     resumed = 0
-    series_hashes: dict[CrossAssetSeriesKey, str] = {}
-
-    for planned in executions:
-        if planned.is_crypto:
-            assert crypto_root is not None
-            unit, reused = _run_crypto_unit(
-                crypto_root,
-                planned,
-                plan=plan,
-                checkpoint_root=checkpoint_root,
-                observation_root=observation_root,
-                lower_evidence=_cursor_for(lower_evidence, planned),
-            )
-        else:
-            key = CrossAssetSeriesKey(planned.instrument, planned.timeframe)
-            if key not in series_hashes:
-                series_hashes[key] = bind_series(root, key, plan.identity)
-            unit, reused = _run_cross_asset_unit(
-                root,
-                planned,
-                key=key,
-                plan=plan,
-                series_hash=series_hashes[key],
-                checkpoint_root=checkpoint_root,
-                observation_root=observation_root,
-                lower_evidence=_cursor_for(lower_evidence, planned),
-            )
+    for unit, reused in completed:
         resumed += int(reused)
         units.append(unit)
         total.merge(unit.aggregate)
-        if progress is not None:
-            progress(planned, reused)
 
     reconciliation = require_reconciled(total)
     identity_payload = _run_identity(plan, units, lower_evidence, audit)
@@ -2401,7 +2649,7 @@ def _report_core(
             for family in (CROSS_ASSET_FAMILY, CRYPTO_ASSET_FAMILY)
         },
         "completed_units_digest": _sha256_json(
-            sorted(unit.unit_id for unit in units)
+            [unit.unit_id for unit in _canonically_ordered(units)]
         ),
         "recorded_gap_diagnostics": {
             cell: dict(sorted(years.items()))
@@ -2409,7 +2657,7 @@ def _report_core(
         },
         "source_units": [
             unit.report_entry()
-            for unit in sorted(units, key=lambda item: item.unit_id)
+            for unit in _canonically_ordered(units)
         ],
         "observation_count": sum(
             unit.observation_count or 0 for unit in units
@@ -2430,6 +2678,20 @@ def _report_core(
         "news_historical_support_disposition": _NEWS_DISPOSITION,
         "limitations": list(_LIMITATIONS),
     }
+
+
+def _canonically_ordered(units: Sequence[SourceUnit]) -> list[SourceUnit]:
+    """Completed units in the accepted *declared* order.
+
+    ``declared_units_digest`` hashes the plan in ``PlannedUnit.sort_key()``
+    order, which places the selection before the year. A lexicographic sort
+    of ``canonical_id`` cannot reproduce it: the ID carries the year as a
+    path segment and the selection only as a trailing hash, so sorting the
+    string orders year before selection. Both orderings cover the same
+    identities and give different digests, which is why completed units are
+    ordered by the same key the plan declared -- never by their ID string.
+    """
+    return sorted(units, key=lambda unit: unit.unit.sort_key())
 
 
 def _require_complete(core: Mapping[str, object]) -> None:
@@ -2454,9 +2716,13 @@ def _require_complete(core: Mapping[str, object]) -> None:
     if len(set(identifiers)) != len(identifiers):
         raise FullReplayError("a source execution unit appears more than once")
     # Counts matching is not enough: the completed identities must be the
-    # declared ones. The digest binds the exact sorted set, so a
-    # substituted unit is caught even when the total is right.
-    if _sha256_json(sorted(identifiers)) != core.get("declared_units_digest"):
+    # declared ones. ``source_units`` is sealed in the declared canonical
+    # order, so the identifiers are hashed exactly as listed -- re-sorting
+    # them here would compare a lexicographic order against a canonical
+    # digest and reject a genuinely complete run. Hashing them in place
+    # binds the exact set *and* that order, so a missing, extra,
+    # substituted or reordered unit is still caught.
+    if _sha256_json(identifiers) != core.get("declared_units_digest"):
         raise FullReplayError(
             "the completed execution units are not the declared ones"
         )

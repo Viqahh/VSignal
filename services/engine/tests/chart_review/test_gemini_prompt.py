@@ -191,15 +191,23 @@ def test_sanitized_schema_contains_no_unsupported_gemini_keywords():
 
 
 def test_raw_chart_reading_schema_still_contains_unsupported_keywords():
-    """Proves ChartReading itself is unmodified: the RAW schema still
-    contains const/default/pattern (from ImageObservation Literal fields
-    and Decimal validation) -- the sanitizer is doing real, necessary work,
-    not sanitizing an already-clean schema."""
+    """Proves ChartReading itself is unmodified and the sanitizer is doing
+    real, necessary work -- not sanitizing an already-clean schema.
+
+    The contract is that the raw schema carries *some* keyword Gemini
+    rejects, not that Pydantic emits a particular set of them. Which
+    keywords appear is Pydantic's representation detail and it legitimately
+    changes: 2.13 emitted ``pattern`` for the ``Decimal`` field and 2.14
+    does not. ``const`` (from the ``ImageObservation`` Literal fields) and
+    ``default`` are stable across both, so they stay asserted by name;
+    requiring ``pattern`` would encode an upstream implementation detail as
+    a VSignal contract.
+    """
     raw_keys = set(_walk_schema_keys(ChartReading.model_json_schema()))
-    assert raw_keys & _UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS
+    present_unsupported = raw_keys & _UNSUPPORTED_GEMINI_SCHEMA_KEYWORDS
+    assert present_unsupported
     assert "const" in raw_keys
     assert "default" in raw_keys
-    assert "pattern" in raw_keys
 
 
 def test_sanitized_schema_preserves_structural_keywords():

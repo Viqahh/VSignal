@@ -29,6 +29,7 @@ from app.historical_evaluation.crypto_replay import (  # noqa: E402
 )
 from app.historical_evaluation.full_replay import (  # noqa: E402
     CROSS_ASSET_FAMILY,
+    MAX_WORKERS,
     FullReplayError,
     PlannedUnit,
     preflight_full_replay,
@@ -156,6 +157,7 @@ def _run(args: argparse.Namespace) -> None:
             flush=True,
         )
 
+    _print("workers", args.workers)
     run = run_full_replay(
         root,
         checkpoint_root=Path(args.checkpoints).expanduser().resolve(),
@@ -163,6 +165,7 @@ def _run(args: argparse.Namespace) -> None:
         observation_root=Path(args.observations).expanduser().resolve(),
         crypto_root=crypto_root,
         preflight=plan,
+        workers=args.workers,
         lower_evidence=production_lower_evidence(
             root,
             crypto_root,
@@ -213,6 +216,7 @@ def _rehearse(args: argparse.Namespace) -> None:
             Path(args.observations).expanduser().resolve() if args.observations else None
         ),
         unit_limit=args.unit_limit or 1,
+        workers=args.workers,
         progress=progress,
     )
     _print("status", run.status)
@@ -239,6 +243,12 @@ def main() -> int:
     parser.add_argument("--observations")
     parser.add_argument("--unit-limit", type=int)
     parser.add_argument("--confirm-production-run", action="store_true")
+    # Execution acceleration only. Default 1 keeps the serial path, and the
+    # cap is deliberate: an unattended multi-day job must not size itself to
+    # the machine.
+    parser.add_argument(
+        "--workers", type=int, default=1, choices=range(1, MAX_WORKERS + 1)
+    )
     args = parser.parse_args()
     try:
         if args.command == "preflight":
