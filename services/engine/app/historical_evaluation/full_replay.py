@@ -2649,7 +2649,7 @@ def _report_core(
             for family in (CROSS_ASSET_FAMILY, CRYPTO_ASSET_FAMILY)
         },
         "completed_units_digest": _sha256_json(
-            sorted(unit.unit_id for unit in units)
+            [unit.unit_id for unit in _canonically_ordered(units)]
         ),
         "recorded_gap_diagnostics": {
             cell: dict(sorted(years.items()))
@@ -2657,7 +2657,7 @@ def _report_core(
         },
         "source_units": [
             unit.report_entry()
-            for unit in sorted(units, key=lambda item: item.unit_id)
+            for unit in _canonically_ordered(units)
         ],
         "observation_count": sum(
             unit.observation_count or 0 for unit in units
@@ -2678,6 +2678,20 @@ def _report_core(
         "news_historical_support_disposition": _NEWS_DISPOSITION,
         "limitations": list(_LIMITATIONS),
     }
+
+
+def _canonically_ordered(units: Sequence[SourceUnit]) -> list[SourceUnit]:
+    """Completed units in the accepted *declared* order.
+
+    ``declared_units_digest`` hashes the plan in ``PlannedUnit.sort_key()``
+    order, which places the selection before the year. A lexicographic sort
+    of ``canonical_id`` cannot reproduce it: the ID carries the year as a
+    path segment and the selection only as a trailing hash, so sorting the
+    string orders year before selection. Both orderings cover the same
+    identities and give different digests, which is why completed units are
+    ordered by the same key the plan declared -- never by their ID string.
+    """
+    return sorted(units, key=lambda unit: unit.unit.sort_key())
 
 
 def _require_complete(core: Mapping[str, object]) -> None:
@@ -2702,9 +2716,13 @@ def _require_complete(core: Mapping[str, object]) -> None:
     if len(set(identifiers)) != len(identifiers):
         raise FullReplayError("a source execution unit appears more than once")
     # Counts matching is not enough: the completed identities must be the
-    # declared ones. The digest binds the exact sorted set, so a
-    # substituted unit is caught even when the total is right.
-    if _sha256_json(sorted(identifiers)) != core.get("declared_units_digest"):
+    # declared ones. ``source_units`` is sealed in the declared canonical
+    # order, so the identifiers are hashed exactly as listed -- re-sorting
+    # them here would compare a lexicographic order against a canonical
+    # digest and reject a genuinely complete run. Hashing them in place
+    # binds the exact set *and* that order, so a missing, extra,
+    # substituted or reordered unit is still caught.
+    if _sha256_json(identifiers) != core.get("declared_units_digest"):
         raise FullReplayError(
             "the completed execution units are not the declared ones"
         )
