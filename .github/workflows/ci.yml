@@ -64,6 +64,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip
-      - run: pip install -e ".[dev,ml]"
+      # The ML extra declares ranges, so numpy/scikit-learn/xgboost would
+      # otherwise float to whatever is newest. Phase 12R and R2B verify the
+      # installed versions against the exact ones their experiments used and
+      # fail closed when they diverge, so CI installs under the same
+      # constraints file that records them rather than letting a new upstream
+      # release break a reproducibility gate.
+      - run: pip install -e ".[dev,ml]" -c research/constraints-ml-v0.1.txt
       - run: ruff check .
       - run: pytest -q

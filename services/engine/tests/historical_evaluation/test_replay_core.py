@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import deque
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,12 +22,7 @@ from app.historical_evaluation.cross_asset_dataset import (
     CROSS_ASSET_SERIES_KEYS,
     CrossAssetDatasetBar,
     CrossAssetSeriesKey,
-    CrossAssetSeriesState,
-    append_cross_asset_page,
-    complete_cross_asset_series,
     is_expected_session_key,
-    series_paths,
-    write_cross_asset_state,
 )
 from app.historical_evaluation.errors import PersistedDatasetError
 from app.historical_evaluation.replay import (
@@ -42,12 +37,12 @@ from app.historical_evaluation.replay import (
     ReplaySelection,
     ReplayShard,
     _capability,
-    _decision_instant,
-    _observation,
     completed_shard_digest,
     default_selection,
     fixture_dataset_identity,
     iter_shard_decisions,
+    replay_decision_instant,
+    replay_observation,
     replay_year_shard,
     sealed_dataset_identity,
     shard_checkpoint_path,
@@ -57,81 +52,33 @@ from app.historical_evaluation.replay import (
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
 
-_EURUSD_D1 = CrossAssetSeriesKey("EURUSD", "D1")
-_SPX_D1 = CrossAssetSeriesKey("SPX", "D1")
-_EURUSD_H1 = CrossAssetSeriesKey("EURUSD", "H1")
+from .replay_helpers import (
+    EURUSD_D1,
+    EURUSD_H1,
+    SPX_D1,
+    TINY_COUNT,
+    bar,
+    fx_daily,
+    fx_hourly,
+    index_daily,
+    persist,
+    segmented_daily,
+)
 
 _IDENTITY = fixture_dataset_identity("a10b4-core")
+_EURUSD_D1 = EURUSD_D1
+_SPX_D1 = SPX_D1
+_EURUSD_H1 = EURUSD_H1
 _SELECTION = default_selection(_EURUSD_D1)
 _H1_SELECTION = default_selection(_EURUSD_H1)
 _SPX_SELECTION = default_selection(_SPX_D1)
-#: One decision needs 60 bars of history and one bar ahead of it.
-_TINY_COUNT = MINIMUM_OBSERVATIONS + 5
+_TINY_COUNT = TINY_COUNT
 _YEAR = 2022
-
-
-def _bar(
-    key: CrossAssetSeriesKey,
-    observation: date | datetime,
-    *,
-    close: str = "101",
-    open_: str | None = None,
-) -> CrossAssetDatasetBar:
-    """One coherent bar around ``close``, so a drifting level stays valid."""
-    level = Decimal(close)
-    opening = Decimal(open_) if open_ is not None else level - Decimal("1")
-    return CrossAssetDatasetBar(
-        provider=key.provider,
-        instrument=key.instrument,
-        asset_class=key.asset_class,
-        timeframe=key.timeframe,
-        key=observation,
-        open=opening,
-        high=max(opening, level) + Decimal("1"),
-        low=min(opening, level) - Decimal("1"),
-        close=level,
-        volume=None,
-    )
-
-
-def _persist(
-    root: Path, key: CrossAssetSeriesKey, bars: list[CrossAssetDatasetBar]
-) -> None:
-    paths = series_paths(root, key)
-    state = CrossAssetSeriesState(
-        key.instrument, key.timeframe, "IN_PROGRESS", "COMPLETE", 0, 0, 0, None
-    )
-    write_cross_asset_state(paths, state)
-    state = append_cross_asset_page(paths, bars, state, next_window_start="COMPLETE")
-    complete_cross_asset_series(paths, state)
-
-
-def _fx_daily(count: int = _TINY_COUNT) -> list[CrossAssetDatasetBar]:
-    """Consecutive calendar dates: FX D1 expects every date in the window."""
-    start = date(2022, 1, 3)
-    return [
-        _bar(_EURUSD_D1, start + timedelta(days=index), close=str(100 + index))
-        for index in range(count)
-    ]
-
-
-def _fx_hourly(count: int = _TINY_COUNT) -> list[CrossAssetDatasetBar]:
-    start = datetime(2022, 1, 3, tzinfo=UTC)
-    return [
-        _bar(_EURUSD_H1, start + timedelta(hours=index), close=str(100 + index))
-        for index in range(count)
-    ]
-
-
-def _index_daily(count: int = _TINY_COUNT) -> list[CrossAssetDatasetBar]:
-    """Sessions from the dataset's own frozen calendar, not a second list."""
-    current = date(2022, 1, 3)
-    bars: list[CrossAssetDatasetBar] = []
-    while len(bars) < count:
-        if is_expected_session_key(_SPX_D1, current):
-            bars.append(_bar(_SPX_D1, current, close=str(4000 + len(bars))))
-        current += timedelta(days=1)
-    return bars
+_bar = bar
+_persist = persist
+_fx_daily = fx_daily
+_fx_hourly = fx_hourly
+_index_daily = index_daily
 
 
 def _rolling_window(
@@ -139,8 +86,8 @@ def _rolling_window(
 ) -> tuple:
     """The exact rolling window the streaming replay holds at ``index``."""
     held: deque = deque(maxlen=MINIMUM_OBSERVATIONS)
-    for bar in bars[: index + 1]:
-        held.append(_observation(key, bar))
+    for item in bars[: index + 1]:
+        held.append(replay_observation(key, item))
     return tuple(held)
 
 
@@ -179,8 +126,8 @@ def test_live_analyzer_behaviour_is_unchanged() -> None:
     """
     bars = _fx_daily()
     index = MINIMUM_OBSERVATIONS - 1
-    observations = [_observation(_EURUSD_D1, bar) for bar in bars[: index + 1]]
-    decision_at = _decision_instant(_EURUSD_D1, bars[index].key)
+    observations = [replay_observation(_EURUSD_D1, bar) for bar in bars[: index + 1]]
+    decision_at = replay_decision_instant(_EURUSD_D1, bars[index].key)
 
     live = analyze_cross_asset(
         instrument="EURUSD",
@@ -217,8 +164,8 @@ def test_stage_a_carries_no_risk_geometry() -> None:
     decided = stage_a(
         _EURUSD_D1,
         _SELECTION,
-        [_observation(_EURUSD_D1, bar) for bar in bars[:MINIMUM_OBSERVATIONS]],
-        _decision_instant(_EURUSD_D1, bars[MINIMUM_OBSERVATIONS - 1].key),
+        [replay_observation(_EURUSD_D1, bar) for bar in bars[:MINIMUM_OBSERVATIONS]],
+        replay_decision_instant(_EURUSD_D1, bars[MINIMUM_OBSERVATIONS - 1].key),
     )
     for field in ("entry", "stop_loss", "take_profit"):
         assert not hasattr(decided, field)
@@ -435,8 +382,8 @@ def test_bounded_window_matches_the_full_prefix() -> None:
     """
     bars = _fx_daily(_TINY_COUNT + 40)
     index = len(bars) - 2
-    decision_at = _decision_instant(_EURUSD_D1, bars[index].key)
-    full = [_observation(_EURUSD_D1, bar) for bar in bars[: index + 1]]
+    decision_at = replay_decision_instant(_EURUSD_D1, bars[index].key)
+    full = [replay_observation(_EURUSD_D1, bar) for bar in bars[: index + 1]]
     bounded = _rolling_window(bars, _EURUSD_D1, index)
 
     assert len(bounded) == MINIMUM_OBSERVATIONS < len(full)
@@ -874,8 +821,8 @@ def test_stage_a_feature_state_is_immutable(tmp_path: Path) -> None:
     decided = stage_a(
         _EURUSD_D1,
         _SELECTION,
-        [_observation(_EURUSD_D1, bar) for bar in bars[: index + 1]],
-        _decision_instant(_EURUSD_D1, bars[index].key),
+        [replay_observation(_EURUSD_D1, bar) for bar in bars[: index + 1]],
+        replay_decision_instant(_EURUSD_D1, bars[index].key),
     )
     before = stage_b(_EURUSD_D1, decided, Decimal("200"))
 
@@ -1009,24 +956,7 @@ def test_a_missing_expected_reference_is_reported_not_aborted(
     assert not stranded[0].has_reference
 
 
-def _segmented_daily(*lengths: int) -> tuple[list, list[date]]:
-    """Consecutive FX D1 dates, split into contiguous segments.
-
-    One expected calendar date is simply absent between each segment --
-    which for these four D1 series is a genuine gap, not a closure. Returns
-    the persisted bars and the missing dates.
-    """
-    bars: list = []
-    missing: list[date] = []
-    current = date(2022, 1, 3)
-    for index, length in enumerate(lengths):
-        for _ in range(length):
-            bars.append(_bar(_EURUSD_D1, current, close=str(100 + len(bars))))
-            current += timedelta(days=1)
-        if index + 1 < len(lengths):
-            missing.append(current)
-            current += timedelta(days=1)
-    return bars, missing
+_segmented_daily = segmented_daily
 
 
 def _window_keys(window) -> list:
