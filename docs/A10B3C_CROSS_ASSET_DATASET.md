@@ -169,7 +169,9 @@ Protected research and holdout artifacts remain untouched.
 
 Offline deterministic replay over the sealed series. Decisions only: **no
 win rate, expectancy, Sharpe, PnL or any performance aggregate is computed,
-and none exists.** A10B5 has not started.
+and none exists.** A10B4 itself produces no outcome; Stage C, aggregation and
+the sealed report belong to A10B5, which is now `COMPLETE / ACCEPTED` -- see
+`docs/A10B5_PRODUCTION_RESULTS.md`.
 
 **Public seam** — `app.historical_evaluation.replay`:
 `replay_year_shard(root, key, *, identity, selection, year, checkpoint_root=None)`,
@@ -301,10 +303,13 @@ unchanged. A10 remains `ACTIVE / NOT COMPLETE`.
 
 ## A10B5 full replay + aggregation
 
-**Status: IMPLEMENTED / REVIEW PENDING.** A10B4 is `DONE / ACCEPTED`
-(PR #13, merge commit `b2d555df2e60b47a236e4b8988882541913ecbe8`). A10 remains
-`ACTIVE / NOT COMPLETE` pending A10B6 review and acceptance. A10B5 is **not**
-self-accepted.
+**Status: `COMPLETE / ACCEPTED`.** A10B4 is `DONE / ACCEPTED` (PR #13, merge
+commit `b2d555df2e60b47a236e4b8988882541913ecbe8`). The authorized production
+replay completed 2,886 / 2,886 declared execution units and sealed a `COMPLETE`
+report that `verify_full_replay_report` re-verified against the observation
+shards, A10B4 checkpoints and aggregate-unit seals; the full closure record and
+the extracted per-policy metrics are in `docs/A10B5_PRODUCTION_RESULTS.md`. A10
+remains `ACTIVE / NOT COMPLETE` pending A10B6 review and acceptance.
 
 `AGGREGATION_CONTRACT_VERSION = "a10b5-full-replay-aggregation-v0.1"`.
 
@@ -663,9 +668,9 @@ rather than approximated:
   reduces resolution and never biases direction. The preflight reports which
   base families have sealed finer series available.
 
-A10B4 remains `DONE / ACCEPTED` with corrective contract v0.2. A10B5 is
-**not** self-accepted, A10B6 has not started, and **A10 remains
-`ACTIVE / NOT COMPLETE`**.
+At this pass A10B4 remained `DONE / ACCEPTED` with corrective contract
+v0.2, A10B5 was **not** self-accepted, A10B6 had not started, and **A10
+was `ACTIVE / NOT COMPLETE`**.
 
 ### A10B5 contract corrections — `ACTIVE / IMPLEMENTATION`
 
@@ -751,8 +756,8 @@ reconciled against the global eligible count.
   over a second sealed series, for both populations.
 - The full two-population universe/selection preflight that follows from both.
 
-A10B5 is `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10 remains
-`ACTIVE / NOT COMPLETE`.
+At this pass A10B5 was `ACTIVE / IMPLEMENTATION`, A10B6 had not started,
+and A10 was `ACTIVE / NOT COMPLETE`.
 
 ### A10B5 crypto replay seam
 
@@ -863,8 +868,8 @@ series is deferred to the next slice, so `production_run_ready` is `false` and
 the preflight reports
 `PRODUCTION_LOWER_EVIDENCE_CURSOR_NOT_IMPLEMENTED`.
 
-A10B5 remains `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10
-remains `ACTIVE / NOT COMPLETE`.
+At this pass A10B5 was `ACTIVE / IMPLEMENTATION`, A10B6 had not started,
+and A10 was `ACTIVE / NOT COMPLETE`.
 
 ### A10B5 multi-market run integration
 
@@ -960,9 +965,9 @@ cell-selection combinations / 2,946 execution units** over 2022–2024;
 projected Stage-A work **272,554,584** decisions (cross 72,338,520 + crypto
 200,216,064); output bytes `UNKNOWN`; `production_run_ready=false`.
 
-Remaining blocker: the production lower-timeframe evidence cursor only.
-A10B5 is `ACTIVE / IMPLEMENTATION`, A10B6 has not started, and A10 remains
-`ACTIVE / NOT COMPLETE`.
+Remaining blocker at this pass: the production lower-timeframe evidence
+cursor only. A10B5 was `ACTIVE / IMPLEMENTATION`, A10B6 had not started,
+and A10 was `ACTIVE / NOT COMPLETE`.
 
 ## A10B5 — production lower-timeframe evidence cursor
 
@@ -1080,12 +1085,12 @@ lower-evidence block from the crypto shard identity, dropping it from the
 cross-asset shard identity, and having the cursor pre-decide by withholding
 its finest candidate.
 
-A10B5 is `IMPLEMENTATION COMPLETE / PRODUCTION READY / REPLAY NOT RUN /
-REVIEW PENDING`. **The 2,946-unit production replay has not been run and no
-historical performance result, win rate, Signal Coverage or TP-vs-SL figure
-exists.** Zero provider requests; sealed bytes, manifests, session policy,
-eligibility and the outcome policy are unchanged. A10B6 has not started and
-A10 remains `ACTIVE / NOT COMPLETE`.
+At this pass A10B5 was `IMPLEMENTATION COMPLETE / PRODUCTION READY /
+REPLAY NOT RUN / REVIEW PENDING`: **the then-planned 2,946-unit production
+replay had not been run and no historical performance result, Signal
+Coverage or TP-vs-SL figure existed yet.** Zero provider requests; sealed
+bytes, manifests, session policy, eligibility and the outcome policy were
+unchanged. A10B6 had not started and A10 was `ACTIVE / NOT COMPLETE`.
 
 ### Operational binding hardening (pre-authorization)
 
@@ -1642,3 +1647,55 @@ fabricating the requested family as selected (2), reclassifying the candidate
 as warm-up (4), leaving the version at v0.3 (2), dropping the NEWS precedence
 branch (3), giving the NEWS branch a router version it never ran (2), and
 applying the NEWS disposition to every family (6).
+
+### A10B5 closure — production replay COMPLETE / ACCEPTED
+
+The authorized production replay completed **2,886 of 2,886** declared
+execution units (CROSS_ASSET 870, CRYPTO 2,016) over 2022-2024 and sealed a
+`COMPLETE` report. `run_identity =
+39241ffb95606686e0c6207f1f4a49806913ba549bde2d5abc45f0c03dd65eaf`,
+`report_hash =
+bcb7d477dd09154f94e097efc4c7cdbd0039560771fd01cec5722504a0ea8973`,
+263,533,606 sealed observation rows, reconciliation **PASS** (412 of 412
+equations), and `verify_full_replay_report` **PASS** against the observation
+shards, A10B4 checkpoints and aggregate-unit seals on disk. Finalization was
+a **resume, not a replay**: **2,886 reused / 0 replayed / 0 blocked / 0
+tracebacks.** Finalization SHA `832dacc530ac67a9189b1709ce804102dbb08b1f`,
+CI run `39355802507` SUCCESS on `engine` and `web`.
+
+**The finalization-ordering defect.** The last gate refused a genuinely
+complete run. `_require_complete` hashed the completed unit IDs with
+`sorted(identifiers)` and compared that digest to `declared_units_digest`,
+which hashes the plan in `PlannedUnit.sort_key()` order -- selection before
+year. `canonical_id` is
+`family/dataset/instrument/timeframe/year#<selection_namespace>` and
+`selection_namespace` is a full SHA-256, so style and strategy are not
+recoverable from the string and a lexicographic sort orders year before
+selection. The same 2,886 identities therefore yielded two different
+digests. Proven read-only before any edit: the canonically ordered digest
+equalled the accepted
+`688bd11b129f80e35b41e4ed3b038f9b15f8300b4d2b4f14d3212fb02e043013`, the
+lexicographic one gave
+`c8ba854de82d7c628394b06734f06452aaa8679ed8e92f6866d1d701b1bb7d2c`, the
+completed and declared **sets were identical**, and 0 seals were missing.
+
+The accepted correction orders completed units by the same key the plan
+declared (`_canonically_ordered`) and hashes the identifiers exactly as the
+report lists them, so the gate binds the declared set **and** that order --
+strictly stronger than the previous set-only check, with the count,
+duplicate, family-count, observation-shard and reconciliation checks
+unchanged. `declared_units_digest` and `plan_identity` were deliberately
+**not** redefined: doing so would mutate the accepted identity of a
+completed multi-day run. No unit, observation, selection, dataset or source
+identity moved, and no evaluation, replay or outcome version was bumped. The
+earlier tests declared a single year or a single selection, where the two
+orderings coincide; the regression now declares several of each and also
+covers reordered, substituted, missing and duplicated units.
+
+Per-policy metrics are recorded in `docs/A10B5_PRODUCTION_RESULTS.md`. Crypto
+`risk-v0.3` TP1/TP2/TP3 and cross-asset `CROSS_ASSET_PRIMARY_TARGET` PRIMARY
+are reported separately and never merged, and **no PnL, Sharpe, expectancy,
+profit factor, win rate or global "VSignal accuracy" number exists or is
+derivable from this evidence.** A10B6 has not started, so **A10 remains
+`ACTIVE / NOT COMPLETE`**; R2C and Phase 12B stay LOCKED, 2025 model
+performance is unconsumed and the 2026 external holdout is untouched.

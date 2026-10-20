@@ -13170,3 +13170,79 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `2026 EXTERNAL HOLDOUT = UNTOUCHED`. Cross-Asset Foundation remains
   `DONE / ACCEPTED` (D158); historical replay remains
   `PAUSED / STILL UNLOCKED`; `A10 = ACTIVE / NOT COMPLETE`.
+
+### D162 — A10B5 full replay + aggregation: production closure
+
+- **Decision:** record **`A10B5 = COMPLETE / ACCEPTED`**. The authorized
+  production replay completed **2,886 / 2,886** declared execution units
+  (CROSS_ASSET 870, CRYPTO 2,016) over 2022-2024 and sealed a `COMPLETE`
+  report, which `verify_full_replay_report` re-verified against the sealed
+  observation shards, A10B4 checkpoints and aggregate-unit seals on disk.
+  This entry and the docs it names are **documentation only** — no sealed
+  production artifact, dataset, evaluation/replay/outcome version or
+  executable file was changed to produce them.
+- **Production evidence:**
+  - root `/Users/viqahhh/VSignal-data/a10b5-production-v04`, report
+    `report.json`;
+  - `run_identity =
+    39241ffb95606686e0c6207f1f4a49806913ba549bde2d5abc45f0c03dd65eaf`;
+  - `report_hash =
+    bcb7d477dd09154f94e097efc4c7cdbd0039560771fd01cec5722504a0ea8973`;
+  - `declared_units_digest =
+    688bd11b129f80e35b41e4ed3b038f9b15f8300b4d2b4f14d3212fb02e043013`
+    and `plan_identity =
+    4778230ca14c24f080d1dc5f0b1873e63814b4997397e905eda417dfdf20a88d`,
+    both **frozen and unchanged** across the correction below;
+  - 263,533,606 sealed observation rows; reconciliation **PASS** (412 of
+    412 equations); evidence verification **PASS**
+    (`OBSERVATIONS+CHECKPOINTS+UNIT_SEALS`);
+  - finalization was a **resume, not a replay**: **2,886 reused / 0
+    replayed / 0 blocked / 0 tracebacks**, preserving every unit sealed
+    during the multi-day run;
+  - finalization SHA `832dacc530ac67a9189b1709ce804102dbb08b1f`; CI run
+    `39355802507` **SUCCESS** on `engine` and `web`.
+- **Finalization-ordering defect and its accepted correction.** The final
+  `COMPLETE` gate refused a genuinely complete run.
+  `_require_complete` hashed the completed unit IDs with
+  `sorted(identifiers)` and compared that to `declared_units_digest`,
+  which hashes the plan in `PlannedUnit.sort_key()` order — selection
+  before year. `canonical_id` carries the year as a path segment and the
+  selection only as a trailing SHA-256, so a lexicographic sort of the ID
+  string orders year before selection and the same 2,886 identities
+  produced two different digests. Proven read-only before any edit: the
+  canonically ordered digest equalled the accepted `688bd11b…043013`, the
+  lexicographic one gave `c8ba854de82d7c628394b06734f06452aaa8679ed8e92f6866d1d701b1bb7d2c`,
+  the completed and declared **sets were identical**, and 0 seals were
+  missing. The correction orders completed units by the same key the plan
+  declared and hashes the identifiers exactly as the report lists them,
+  binding the declared set **and** that order — strictly stronger than
+  the previous set-only check, with the count, duplicate, family-count,
+  observation-shard and reconciliation checks unchanged.
+  `declared_units_digest` and `plan_identity` were deliberately **not**
+  redefined, since that would mutate the accepted identity of a completed
+  multi-day run. A regression covering several years *and* several
+  selections (where the orderings genuinely diverge), plus reordered,
+  substituted, missing and duplicated units, now guards it; the earlier
+  tests declared a single year or selection, where the orderings coincide.
+- **Unrelated CI fix in the same push.** CI installed the engine `ml`
+  extra without `-c research/constraints-ml-v0.1.txt`, so numpy resolved
+  freely; numpy 2.5.4 was published after the last green run and tripped
+  the Phase 12R / R2B pinned-version protocols (11 failures, none in
+  `historical_evaluation`). CI now installs under that existing
+  constraints file. **No pinned version was changed and no reproducibility
+  gate was relaxed.**
+- **Claim boundaries:** historical TP-vs-SL, Resolution, Expired,
+  Ambiguous, Insufficient-Data and Signal Coverage figures now exist and
+  are recorded in `docs/A10B5_PRODUCTION_RESULTS.md`, **strictly per
+  target policy** — crypto `risk-v0.3` TP1/TP2/TP3 and cross-asset
+  `CROSS_ASSET_PRIMARY_TARGET` PRIMARY are never merged into one rate.
+  TP-vs-SL is denominated on *resolved* outcomes and is **not** a win
+  rate. **No PnL, Sharpe, expectancy, profit factor, win rate or global
+  "VSignal accuracy" number exists or is derivable from this evidence.**
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Still open:** A10B6 (external review + acceptance) has not started, so
+  `A10 = ACTIVE / NOT COMPLETE`. PR #15 and PR #16 remain open and
+  unmerged.
