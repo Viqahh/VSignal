@@ -298,7 +298,8 @@ entering at `C_k.close`, unbounding the window and dropping the year from
 the shard id each fail these tests.
 
 Sealed dataset bytes, manifests, hashes and replay eligibility are
-unchanged. A10 remains `ACTIVE / NOT COMPLETE`.
+unchanged. A10 was `ACTIVE / NOT COMPLETE` at this pass; it is now
+`COMPLETE / ACCEPTED` (D167).
 
 
 ## A10B5 full replay + aggregation
@@ -308,8 +309,10 @@ commit `b2d555df2e60b47a236e4b8988882541913ecbe8`). The authorized production
 replay completed 2,886 / 2,886 declared execution units and sealed a `COMPLETE`
 report that `verify_full_replay_report` re-verified against the observation
 shards, A10B4 checkpoints and aggregate-unit seals; the full closure record and
-the extracted per-policy metrics are in `docs/A10B5_PRODUCTION_RESULTS.md`. A10
-remains `ACTIVE / NOT COMPLETE` pending A10B6 review and acceptance.
+the extracted per-policy metrics are in `docs/A10B5_PRODUCTION_RESULTS.md`. The
+external A10B6 review accepted that evidence, so **A10B6 = `COMPLETE /
+ACCEPTED`** and **A10 = `COMPLETE / ACCEPTED`** (D167) -- see
+`docs/A10B6_EXTERNAL_REVIEW_PACKET.md`.
 
 `AGGREGATION_CONTRACT_VERSION = "a10b5-full-replay-aggregation-v0.1"`.
 
@@ -1696,6 +1699,10 @@ Per-policy metrics are recorded in `docs/A10B5_PRODUCTION_RESULTS.md`. Crypto
 `risk-v0.3` TP1/TP2/TP3 and cross-asset `CROSS_ASSET_PRIMARY_TARGET` PRIMARY
 are reported separately and never merged, and **no PnL, Sharpe, expectancy,
 profit factor, win rate or global "VSignal accuracy" number exists or is
-derivable from this evidence.** A10B6 has not started, so **A10 remains
-`ACTIVE / NOT COMPLETE`**; R2C and Phase 12B stay LOCKED, 2025 model
-performance is unconsumed and the 2026 external holdout is untouched.
+derivable from this evidence.** The external A10B6 review then accepted
+this evidence on a read-only audit, so **A10B6 = `COMPLETE / ACCEPTED`** and
+**A10 = `COMPLETE / ACCEPTED`** (D167) -- historical-simulated evidence
+quality and claim discipline only, never profitability or forward-observed
+performance. R2C and Phase 12B stay LOCKED, 2025 model performance is
+unconsumed and the 2026 external holdout is untouched. See
+`docs/A10B6_EXTERNAL_REVIEW_PACKET.md`.

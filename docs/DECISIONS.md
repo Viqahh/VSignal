@@ -13171,7 +13171,13 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `DONE / ACCEPTED` (D158); historical replay remains
   `PAUSED / STILL UNLOCKED`; `A10 = ACTIVE / NOT COMPLETE`.
 
-### D162 — A10B5 full replay + aggregation: production closure
+### D166 — A10B5 full replay + aggregation: production closure
+
+> Numbering note: first logged as `D162`, which was already taken by the
+> Zero-Cost Cross-Asset Data Capability closure. `D162`-`D165` were all in
+> use (`D163A`-`D163G.2`, `D164` Gemini reliability, `D165` Signal AI
+> parity), so this entry is `D166`. The decision log had not been updated
+> since `D161`, which is how the collision arose.
 
 - **Decision:** record **`A10B5 = COMPLETE / ACCEPTED`**. The authorized
   production replay completed **2,886 / 2,886** declared execution units
@@ -13246,3 +13252,79 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
 - **Still open:** A10B6 (external review + acceptance) has not started, so
   `A10 = ACTIVE / NOT COMPLETE`. PR #15 and PR #16 remain open and
   unmerged.
+
+### D167 — A10B6 external review + A10 acceptance
+
+- **Decision:** **`A10B6 = COMPLETE / ACCEPTED`** and, with it,
+  **`A10 (Historical Signal Evaluation v2) = COMPLETE / ACCEPTED`**. The
+  external review of the A10B6 evidence packet returned **`PASS WITH
+  DOCUMENTATION FIX`** and accepted the sealed A10B5 evidence itself:
+  reconciliation PASS, reproducibility PASS, metric recomputation PASS,
+  claim-boundary architecture PASS, **no production rerun** and no
+  evidence, runtime or version change required. **Documentation only — no
+  source, runtime, dataset, sealed artifact, version or threshold changed.**
+- **Read-only audit evidence** (`docs/A10B6_EXTERNAL_REVIEW_PACKET.md`):
+  2,886 declared / 2,886 completed / 2,886 unique unit identities; family
+  counts recounted from `source_units` as CROSS_ASSET 870 and CRYPTO 2,016;
+  declared and completed digests equal and reproduced by hashing the IDs in
+  listed order; every unit carrying a sealed observation shard; per-unit
+  observation counts summing to the reported 263,533,606; **412 of 412**
+  reconciliation equations holding; all four target populations reconciling
+  to their own policy's eligible count; **541 published metrics recomputed
+  from their own counts with 0 discrepancies**; and
+  `verify_full_replay_report` re-run to `OBSERVATIONS+CHECKPOINTS+UNIT_SEALS`.
+- **Documentation fixes applied** (the `PASS WITH DOCUMENTATION FIX`
+  condition):
+  - `docs/A10B5_PRODUCTION_RESULTS.md` — the `direction` breakdown now
+    states that the dimension is populated over `strategy_directional`
+    rather than candidate opportunities, so `candidates = 0` and
+    `no-trade = 0` are structurally correct and Signal Coverage is
+    undefined there; purely additive, **no metric value changed**.
+  - `docs/A10B6_EXTERNAL_REVIEW_PACKET.md` — the claim that resolution
+    "degrades monotonically" at coarser timeframes was inaccurate across
+    both populations and is corrected: crypto `risk-v0.3/TP1` is monotonic,
+    but cross-asset PRIMARY falls to 77.34% at M15 and **rises** to 92.39%
+    at M30. "All four identity-bearing contract versions" contradicted the
+    six it listed and now reads "Every identity-bearing contract version".
+    Table values unchanged.
+  - `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` **§13.1** — new: freezes the
+    A10B5 historical-simulated evidence boundary. Allowed are Signal
+    Coverage, TP-vs-SL, Resolution Rate, sample size and supporting
+    expiry/ambiguity/insufficient-data context. Required are the
+    `HISTORICAL_SIMULATED` label, the 2022-2024 window, an explicit target
+    population, crypto TP1/TP2/TP3 and cross-asset PRIMARY kept separate,
+    and TP-vs-SL always accompanied by Resolution Rate and sample size.
+    Forbidden are a global "VSignal Accuracy", win rate, profitability,
+    predictive accuracy, future-performance claims, PnL/Sharpe/expectancy/
+    profit factor derived from A10B5, and presenting candidate-weighted
+    global figures as representative of each timeframe. **No product UI or
+    API was implemented.**
+- **Open questions decided by the review:** multiple producing SHAs are
+  acceptable for this run (identity/version contracts unchanged,
+  serial/parallel equivalence proven, all 2,886 units re-verified and
+  reused at finalization), with the SHA lineage to be recorded explicitly
+  for future runs and a single-SHA run preferable but **not** an acceptance
+  invariant; the transitive `httpx`/provider import is a **non-blocking
+  P2** hardening, not fixed in A10B6, since provider-free means no provider
+  or network call occurs during replay; the `< 10,000` resolved-outcome
+  threshold stays a conservative **display warning**, explicitly not a
+  claim of statistical significance; and XAUUSD M30/H1 remain `SEALED /
+  REPLAY_INELIGIBLE / REPLAY_SESSION_CONTINUITY_UNVERIFIED` with no
+  session-policy change.
+- **Claim boundaries.** This acceptance covers historical-simulated
+  evidence quality and claim discipline **only**. It is **not** acceptance
+  of profitability, live or forward-observed performance, autonomous
+  trading, or any global "VSignal accuracy" number — none of which exists
+  or is derivable from this evidence. TP-vs-SL is denominated on *resolved*
+  outcomes and is not a win rate. Global rates are candidate-weighted and
+  ~76% M1, so they are not per-timeframe expectations.
+- **Gates:** `git diff --check` clean; consistency search passed; branch CI
+  run `39455908274` **green on both `engine` and `web`** for the
+  documentation-correction commit before this acceptance was recorded.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No 2025/2026 artifact was opened.
+- **Still open:** PR #15, #16 and #17 remain open and unmerged. A11
+  (forward-observed tracking) and A12 (Performance UI) are not started, and
+  no product surface displays A10B5 metrics.

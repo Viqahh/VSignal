@@ -596,5 +596,10 @@ byte-identical to a fresh extraction from the sealed report.
   `Phase 12B = LOCKED`, `2025 MODEL PERFORMANCE = UNCONSUMED`,
   `2026 EXTERNAL HOLDOUT = UNTOUCHED`. No 2025/2026 artifact was opened.
 - **No PR merged.** PR #15, #16 and #17 all remain open and unmerged.
-- **Not self-accepted.** A10B6 is not marked accepted and A10 is not marked
-  complete. A10 remains `ACTIVE / NOT COMPLETE`.
+- **Not self-accepted.** This packet was prepared as evidence, never as an
+  acceptance. The verdict was issued by the **external** A10B6 review, which
+  accepted the evidence and set `A10B6 = COMPLETE / ACCEPTED` and
+  `A10 = COMPLETE / ACCEPTED` (D167) after the documentation fixes in §9
+  and the branch CI gate. That acceptance covers historical-simulated
+  evidence quality and claim discipline only — never profitability,
+  forward-observed performance, or any global "VSignal accuracy" number.
