@@ -9,13 +9,18 @@ runtime contract, version, threshold or protected research/holdout artifact
 was modified, and the production replay was not rerun. The only file added
 by this slice is this packet.
 
-**Proposed external verdict: `PASS WITH DOCUMENTATION FIX`.**
+**External verdict: `PASS WITH DOCUMENTATION FIX`.** The sealed evidence
+itself is accepted — reconciliation PASS, reproducibility PASS, metric
+recomputation PASS, claim-boundary architecture PASS, with no production
+rerun and no evidence, runtime or version change required.
 
-One documentation hazard was found (§5.7). It is a wording/presentation
-defect in an accepted docs artifact outside this packet's scope, so the
-exact minimal diff is **proposed below and deliberately not applied**,
-pending external approval. No source, runtime or evidence change is
-required or proposed.
+One documentation hazard was found (§5.7), a wording/presentation defect in
+an accepted docs artifact. Its exact minimal diff was approved and **has
+been applied** (§9), together with two accuracy corrections to this packet
+itself (the non-monotonic resolution claim in §5.3 and a version count in
+§4) and the A10B5 evidence boundary added to
+`docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §13.1. The open questions in §8 were
+all decided by the review. No source, runtime or evidence change was made.
 
 ---
 
@@ -215,7 +220,7 @@ identity (`historical-evaluation-v0.4`) across three source SHAs:
 | `1210692` | parallel runner (`workers=4`) after the authorized switch |
 | `832dacc` | finalization, with the ordering fix and the CI constraints fix |
 
-All four identity-bearing contract versions —
+Every identity-bearing contract version —
 `AGGREGATION_CONTRACT_VERSION`, `MULTI_MARKET_EVALUATION_VERSION`,
 `OPPORTUNITY_IDENTITY_VERSION`, `REPLAY_CONTRACT_VERSION`,
 `LOWER_EVIDENCE_CURSOR_VERSION`, `OBSERVATION_SHARD_VERSION` — were
@@ -296,7 +301,7 @@ rate as representative of H1, H4 or D1 behaviour would be badly misled. The
 global numbers are candidate-weighted, which is correct for the contract
 but must never be presented as a per-timeframe expectation.
 
-### 5.3 Resolution degrades and expiry rises monotonically with coarser timeframes
+### 5.3 Resolution generally declines and expiry rises at coarser timeframes
 
 | timeframe | PRIMARY resolution / expiry | TP1 resolution / expiry | TP1 resolved n |
 | --- | --- | --- | --- |
@@ -307,6 +312,18 @@ but must never be presented as a per-timeframe expectation.
 | H1 | 84.73% / 15.08% | 62.09% / 37.91% | 201,512 |
 | H4 | — (no cross-asset H4 by policy) | 44.76% / 55.24% | 33,730 |
 | D1 | 47.28% / 52.59% | 23.74% / 76.26% | **2,418 ⚠** |
+
+**The trend is directional, not monotonic, and only crypto TP1 is
+monotonic.** Crypto `risk-v0.3/TP1` does decline at every step
+(M1 -> M5 -> M15 -> M30 -> H1 -> H4 -> D1: 99.63% -> 93.87% -> 81.49% ->
+72.36% -> 62.09% -> 44.76% -> 23.74%). Cross-asset
+`CROSS_ASSET_PRIMARY_TARGET/PRIMARY` is **not** monotonic: resolution falls
+to 77.34% at M15 and then **rises** to 92.39% at M30 before declining
+again. Any statement that resolution degrades monotonically with coarser
+timeframes would be wrong for cross-asset PRIMARY, so the accurate claim is
+that resolution generally declines and expiry generally rises at coarser
+timeframes, especially for crypto TP1, while cross-asset PRIMARY is
+non-monotonic.
 
 At H4 and D1, **more than half** of eligible opportunities never resolve
 within their horizon. A TP-vs-SL figure at those timeframes describes a
@@ -488,7 +505,9 @@ under the contract above, and never as a marketing accuracy claim.
 1. **Global rates are candidate-weighted and ~76% M1** (§5.2). They are not
    per-timeframe expectations.
 2. **H4 and D1 leave the majority of eligible opportunities unresolved**
-   (§5.3) — 55% and 76% expiry at TP1.
+   (§5.3) — 55% and 76% expiry at TP1. Resolution *generally* declines at
+   coarser timeframes and is monotonic only for crypto TP1; cross-asset
+   PRIMARY is non-monotonic (77.34% at M15, 92.39% at M30).
 3. **Seven subgroups rest on fewer than 10,000 resolved outcomes** (§5.5).
 4. **Crypto Signal Coverage is a funnel, not quality** (§5.6), and its
    `analysis_unavailable` is 99.97% NEWS-by-design.
@@ -504,37 +523,43 @@ under the contract above, and never as a marketing accuracy claim.
 
 ---
 
-## 8. Unresolved questions for external review
+## 8. Open questions — resolved by external review
 
-1. **Is a single-SHA production run required** for future acceptances, or is
-   an unchanged evaluation contract across SHAs plus full re-verification at
-   finalization sufficient (Caveat R1)?
-2. **Should the pure warm-up helper be moved** out of a provider-importing
-   module to make replay provider-free by structure rather than by
-   discipline (Caveat R2)?
-3. **Is the `< 10,000` resolved-denominator threshold** the right
-   low-sample boundary, or should it be derived per subgroup (e.g. a
-   confidence-interval width)?
-4. **The deferred XAUUSD M30/H1 question** carried forward from A10B5
-   remains open: accept `SEALED / REPLAY_INELIGIBLE /
-   REPLAY_SESSION_CONTINUITY_UNVERIFIED` permanently, or move the session
-   policy? This is a session-policy decision, not a replay-layer one, and
-   is explicitly out of scope here.
-5. **Does external review want the §5.7 documentation fix applied** before
-   or after acceptance?
+All five questions raised in this packet were answered by the external
+A10B6 review. Recorded here as decisions, not proposals.
 
----
+1. **R1 — multiple producing SHAs: ACCEPTABLE for this run.** The
+   evaluation identity and version contracts remained unchanged,
+   serial/parallel artifact equivalence was proven, and finalization
+   re-verified and reused all 2,886 units with 0 replayed. For future
+   production runs the producing SHA lineage must be recorded explicitly; a
+   single-SHA run is operationally preferable but is **not** an acceptance
+   invariant when sealed identities and final re-verification hold.
+2. **R2 — provider import isolation: NON-BLOCKING P2 hardening.**
+   Provider-free means no provider or network call occurs during replay,
+   which holds. The transitive `httpx` / provider import is undesirable
+   architecture but does not invalidate this evidence, and is **not** to be
+   fixed inside A10B6.
+3. **Low-sample threshold: keep `< 10,000` resolved** as a conservative
+   **display warning** threshold, explicitly **not** a claim of statistical
+   significance. A future confidence-interval-based threshold may replace
+   it under a separate contract.
+4. **XAUUSD M30/H1: unchanged.** They remain `SEALED / REPLAY_INELIGIBLE /
+   REPLAY_SESSION_CONTINUITY_UNVERIFIED`. No session-policy change in
+   A10B6.
+5. **Finding D1: apply now.** The documentation fix was applied as part of
+   this correction pass — see §9.
 
-## 9. Proposed documentation fix — **not applied**
+## 9. Documentation fix — **applied under external approval**
 
-One docs-only change is required. It touches
-`docs/A10B5_PRODUCTION_RESULTS.md`, an accepted closure artifact outside
-this packet's scope, so it is **proposed and withheld pending external
-approval**. No source, runtime, evidence or version change is involved.
+One docs-only change was required and has now been applied to
+`docs/A10B5_PRODUCTION_RESULTS.md` following external approval. **No metric
+value changed**, and no source, runtime, evidence or version change was
+involved.
 
 **Finding D1 — the `direction` breakdown table can mislead (§5.7).**
 
-Exact minimal diff, inserted immediately before the
+Applied diff, inserted immediately before the
 `## Breakdown — direction` table:
 
 ```diff

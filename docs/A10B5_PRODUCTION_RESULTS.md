@@ -88,6 +88,16 @@ no sealed artifact was modified to produce this document.
 
 ## Breakdown — direction
 
+> The `direction` dimension is populated over **directional decisions**
+> (`reconciles_to: strategy_directional`), not over candidate
+> opportunities: a direction exists only once Stage A has produced a
+> directional decision. `candidates = 0` and `no-trade = 0` are therefore
+> structurally correct rather than missing data, and Signal Coverage is
+> **undefined** for this dimension (`n/a (0/0)`) because it has no
+> candidate denominator. BUY + SELL directional decisions sum to
+> 106,833,158, which is the global `strategy_directional`, and BUY + SELL
+> eligible sum to 53,024,882, the global `outcome_eligible`.
+
 | key | candidates | eligible | Signal Coverage | no-trade | risk rejected | analysis unavail. | ref-entry unavail. |
 |---|---|---|---|---|---|---|---|
 | BUY | 0 | 26,215,668 | n/a (0/0) | 0 | 27,643,958 | 0 | 30,572 |

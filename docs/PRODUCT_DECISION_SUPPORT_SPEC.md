@@ -524,3 +524,58 @@ R2B. These numbers belong exclusively to research/audit documentation
 view may reference them for transparency to the team, but no marketing copy,
 onboarding text, or end-user-facing product surface may cite a failed or
 inconclusive research result as evidence of product quality.
+
+### 13.1 A10B5 historical-simulated evidence boundary
+
+A10B5 produced the first real historical evaluation of the frozen
+feature/strategy/risk policy over `[2022-01-01Z, 2025-01-01Z)`. Its
+`evidence_class` is `HISTORICAL_SIMULATED`. These figures are a **new
+category** that the prohibition above does not cover, so their boundary is
+frozen here. Nothing in this section authorizes any UI or API work; it
+constrains what may ever be surfaced.
+
+**Allowed** — and only these:
+
+- **Signal Coverage** — `outcome_eligible / total_candidate_opportunities`
+- **TP-vs-SL** — `tp_hit / (tp_hit + sl_hit)`
+- **Resolution Rate** — `(tp_hit + sl_hit) / settled`
+- **sample size** — the resolved denominator, shown as a number
+- supporting **expiry**, **ambiguity** and **insufficient-data** context
+
+**Required whenever any of the above is shown:**
+
+- the **`HISTORICAL_SIMULATED` label**, on every surface without exception;
+- the **2022-2024 window**, stated explicitly;
+- the **target population named explicitly** — never a default aggregate;
+- **crypto `risk-v0.3` TP1 / TP2 / TP3 kept separate** from each other;
+- **cross-asset `CROSS_ASSET_PRIMARY_TARGET` PRIMARY kept separate** from
+  the crypto levels;
+- **TP-vs-SL always accompanied by its Resolution Rate and sample size** —
+  TP-vs-SL alone is never a permitted display.
+
+**Forbidden:**
+
+- a global **"VSignal Accuracy"** number, or any cross-population average;
+- **win rate** — TP-vs-SL is denominated on *resolved* outcomes and is not
+  a win rate;
+- any **profitability** claim;
+- **predictive accuracy** or any **future-performance** claim;
+- **PnL, Sharpe, expectancy or profit factor** derived from A10B5 evidence;
+- presenting **candidate-weighted global figures as representative of each
+  timeframe** — the global population is ~76% M1, and M1 also has the
+  highest resolution rate, so a global rate is substantially an M1 rate.
+
+Display warnings are required where the evidence is thin or weakly
+resolved: a **low-sample warning** below 10,000 resolved outcomes (a
+conservative display threshold, **not** a claim of statistical
+significance), an **insufficient-resolution warning** below a 90%
+Resolution Rate, a **by-design note** on any NEWS slice (0 eligible by
+contract, not a failure), and a **funnel note** wherever crypto Signal
+Coverage appears, since coverage measures how many candidates reached an
+evaluable outcome and says nothing about whether those outcomes were good.
+
+The `direction` dimension must **not** display Signal Coverage: it is
+populated over directional decisions, so it has no candidate denominator.
+
+Full evidence and the per-subgroup caveats: `docs/A10B5_PRODUCTION_RESULTS.md`
+and `docs/A10B6_EXTERNAL_REVIEW_PACKET.md`.
