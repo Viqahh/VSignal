@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from app.forward_tracking import (
     AnchorKind,
     ForwardEventType,
+    ForwardSurface,
     ForwardTargetState,
     ForwardTrackingError,
     canonical_decimal,
@@ -130,6 +131,10 @@ def test_a_date_anchor_must_have_both_bar_times_null() -> None:
     import datetime as dt
 
     ok = f.opportunity(
+        surface=ForwardSurface.CROSS_ASSET,
+        analysis_contract_version="cross-asset-analysis-v0.1",
+        asset_family="FOREX",
+        instrument="EURUSD",
         anchor_kind=AnchorKind.OBSERVED_DATE,
         anchor=dt.date(2026, 10, 21),
         timeframe=None,
@@ -139,6 +144,10 @@ def test_a_date_anchor_must_have_both_bar_times_null() -> None:
     assert ok.analysis_bar_close_time is None
     with pytest.raises(ValidationError):
         f.opportunity(
+            surface=ForwardSurface.CROSS_ASSET,
+            analysis_contract_version="cross-asset-analysis-v0.1",
+            asset_family="FOREX",
+            instrument="EURUSD",
             anchor_kind=AnchorKind.OBSERVED_DATE,
             anchor=dt.date(2026, 10, 21),
             timeframe=None,

@@ -50,6 +50,37 @@ _EVENT_TYPE = (
     "'EXPIRED','STATE_CHANGED')"
 )
 
+#: Frozen A11A §1.4, as SQL (P1-20..P1-24). Mirrors
+#: `app/forward_tracking/schema.py`; a migration test keeps the two equal.
+_CRYPTO_TF = "('M1','M5','M15','M30','H1','H4','D1')"
+_CROSS_INTRADAY_TF = "('M1','M5','M15','M30','H1','H4')"
+_CROSS_FAMILY = "('FOREX','METAL','ENERGY','INDEX')"
+_TRACKED_SURFACE_MATRIX = (
+    "(surface = 'CRYPTO_V3' AND analysis_contract_version = "
+    "'decision-support-analysis-v0.3' AND asset_family = 'CRYPTO' "
+    f"AND timeframe IN {_CRYPTO_TF} "
+    "AND target_geometry ~ '^1=[^;]+;2=[^;]+;3=[^;]+$') OR "
+    "(surface = 'CROSS_ASSET' AND analysis_contract_version = "
+    f"'cross-asset-analysis-v0.1' AND asset_family IN {_CROSS_FAMILY} "
+    f"AND timeframe IN {_CROSS_INTRADAY_TF} "
+    "AND target_geometry ~ '^PRIMARY=[^;]+$')"
+)
+_SURFACE_ANCHOR_MATRIX = (
+    "(surface = 'CRYPTO_V3' AND data_shape = 'OHLC' AND timeframe IN "
+    f"{_CRYPTO_TF} AND anchor_kind = 'BAR_OPEN_UTC') OR "
+    "(surface = 'CROSS_ASSET' AND data_shape = 'OHLC' AND timeframe IN "
+    f"{_CROSS_INTRADAY_TF} AND anchor_kind = 'BAR_OPEN_UTC') OR "
+    "(surface = 'CROSS_ASSET' AND data_shape = 'OHLC' AND timeframe = 'D1' "
+    "AND anchor_kind = 'SESSION_DATE') OR "
+    "(surface = 'CROSS_ASSET' AND data_shape = 'DAILY_REFERENCE' "
+    "AND timeframe IS NULL AND anchor_kind = 'OBSERVED_DATE')"
+)
+_TERMINAL_TARGET_STATE = (
+    "('TP_HIT','SL_HIT','EXPIRED','AMBIGUOUS','INSUFFICIENT_DATA')"
+)
+_SIGNAL_IDENTITY_VERSION = "forward-signal-v0.1"
+_OPPORTUNITY_IDENTITY_VERSION = "forward-opportunity-v0.1"
+
 
 #: Append-only protection, following the accepted pattern in
 #: `0003_a5_history_journal.py`. These three tables are the audit and
@@ -122,7 +153,6 @@ def upgrade() -> None:
         sa.Column("capability_provenance_json", sa.Text(), nullable=True),
         sa.Column("payload_json", sa.Text(), nullable=False),
         sa.Column("payload_digest", sa.String(64), nullable=False),
-        sa.Column("timeframe_seconds", sa.Integer(), nullable=False),
         sa.Column("idempotency_key", sa.Uuid(), nullable=False),
         sa.UniqueConstraint(
             "tracking_slot_key", name="uq_forward_signals_tracking_slot_key"
@@ -145,7 +175,12 @@ def upgrade() -> None:
             name="ck_forward_signals_admissible_after_seal",
         ),
         sa.CheckConstraint(
-            "timeframe_seconds > 0", name="ck_forward_signals_timeframe_seconds_positive"
+            _TRACKED_SURFACE_MATRIX,
+            name="ck_forward_signals_tracked_surface_matrix",
+        ),
+        sa.CheckConstraint(
+            f"forward_identity_version = '{_SIGNAL_IDENTITY_VERSION}'",
+            name="ck_forward_signals_identity_version",
         ),
         sa.CheckConstraint(
             f"forward_signal_id ~ {_HEX64}",
@@ -223,6 +258,24 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "direction IS NULL OR direction IN ('BUY','SELL','NO_TRADE')",
             name="ck_forward_decision_opportunities_direction",
+        ),
+        sa.CheckConstraint(
+            "forward_opportunity_identity_version = "
+            f"'{_OPPORTUNITY_IDENTITY_VERSION}'",
+            name="ck_forward_decision_opportunities_identity_version",
+        ),
+        sa.CheckConstraint(
+            _SURFACE_ANCHOR_MATRIX,
+            name="ck_forward_decision_opportunities_surface_anchor_matrix",
+        ),
+        sa.CheckConstraint(
+            "disposition <> 'SURFACE_NOT_TRACKABLE' "
+            "OR anchor_kind <> 'BAR_OPEN_UTC'",
+            name="ck_forward_decision_opportunities_not_trackable_disposition",
+        ),
+        sa.CheckConstraint(
+            "disposition <> 'TRACKED_SIGNAL' OR anchor_kind = 'BAR_OPEN_UTC'",
+            name="ck_forward_decision_opportunities_tracked_requires_bar_anchor",
         ),
         sa.ForeignKeyConstraint(
             ["forward_signal_id"],
@@ -328,6 +381,26 @@ def upgrade() -> None:
             "requested_window_start IS NULL OR requested_window_end IS NULL "
             "OR requested_window_start <= requested_window_end",
             name="ck_forward_outcome_events_requested_window_ordered",
+        ),
+        sa.CheckConstraint(
+            "event_type <> 'TARGET_RESOLVED' OR (target_level IS NOT NULL "
+            f"AND target_state IS NOT NULL AND target_state IN {_TERMINAL_TARGET_STATE})",
+            name="ck_forward_outcome_events_target_resolved_complete",
+        ),
+        sa.CheckConstraint(
+            "event_type <> 'STATE_CHANGED' OR lifecycle_state IS NOT NULL",
+            name="ck_forward_outcome_events_state_changed_requires_state",
+        ),
+        sa.CheckConstraint(
+            "event_type NOT IN ('GAP_RECORDED','EVIDENCE_UNAVAILABLE',"
+            "'SESSION_UNVERIFIED') OR evidence_market_key IS NOT NULL",
+            name="ck_forward_outcome_events_market_key_required",
+        ),
+        sa.CheckConstraint(
+            "event_type <> 'EVIDENCE_CONFLICT' OR ("
+            "evidence_market_key IS NOT NULL "
+            "AND canonical_evidence_digest IS NOT NULL)",
+            name="ck_forward_outcome_events_conflict_requires_evidence",
         ),
         sa.ForeignKeyConstraint(
             ["forward_signal_id"],

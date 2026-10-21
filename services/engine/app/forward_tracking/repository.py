@@ -17,7 +17,8 @@ from typing import Any
 from sqlalchemy import Connection, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from .domain import ForwardTrackingError
+from .domain import ForwardTrackingError, OpportunityDisposition
+from .identity import tracking_slot_key
 from .models import (
     ForwardDecisionOpportunity,
     ForwardOutcomeEvent,
@@ -48,6 +49,76 @@ def _values(record: Any) -> dict[str, Any]:
     return data
 
 
+
+#: The immutable facts an opportunity and its tracked signal describe about
+#: the *same* decision. A plain FK proves only that the referenced signal
+#: exists, so a BTC opportunity pointing at a valid ETH signal satisfied it
+#: (P1-22) -- and that link is what A12 will later read to attribute an
+#: outcome back to the decision population.
+_SHARED_WITH_SIGNAL = (
+    "surface",
+    "analysis_contract_version",
+    "asset_family",
+    "instrument",
+    "timeframe",
+    "data_shape",
+    "trading_style",
+    "requested_strategy_family",
+    "selected_strategy_family",
+    "direction",
+    "analysis_bar_open_time",
+    "analysis_bar_close_time",
+    "feature_version",
+    "strategy_version",
+    "router_version",
+    "risk_version",
+)
+
+
+def _require_matching_signal(
+    conn: Connection, record: ForwardDecisionOpportunity
+) -> None:
+    """Fail closed unless the referenced signal is *this* decision's.
+
+    Checked against the stored row rather than the caller's claim, and
+    before the insert, so a mismatched link is never durable. The slot key
+    comparison is the decisive one -- it is the signal's own notion of which
+    decision slot it sealed -- and the field-by-field check is kept because
+    it names *which* fact disagreed instead of only that a digest differed.
+    """
+    signal = find_signal(conn, forward_signal_id=record.forward_signal_id or "")
+    if signal is None:
+        raise ForwardTrackingError(
+            f"no sealed signal {record.forward_signal_id} for this opportunity"
+        )
+    values = _values(record)
+    disagreed = [
+        field
+        for field in _SHARED_WITH_SIGNAL
+        if values[field] != signal[field]
+    ]
+    if disagreed:
+        raise ForwardTrackingError(
+            f"opportunity {record.forward_opportunity_id} references signal "
+            f"{record.forward_signal_id}, which describes a different "
+            f"decision: {disagreed}"
+        )
+    assert record.analysis_bar_open_time is not None  # BAR_OPEN_UTC anchor
+    expected_slot = tracking_slot_key(
+        asset_family=record.asset_family,
+        instrument=record.instrument,
+        timeframe=record.timeframe or "",
+        trading_style=record.trading_style,
+        requested_strategy_family=record.requested_strategy_family,
+        analysis_bar_open_time=record.analysis_bar_open_time,
+    )
+    if signal["tracking_slot_key"] != expected_slot:
+        raise ForwardTrackingError(
+            f"signal {record.forward_signal_id} sealed a different decision "
+            "slot than this opportunity"
+        )
+
+
 def record_opportunity(
     conn: Connection, record: ForwardDecisionOpportunity
 ) -> dict[str, Any]:
@@ -56,7 +127,12 @@ def record_opportunity(
     `ON CONFLICT DO NOTHING` on the identity primary key: a retry over the
     same preimage is a no-op, so the population counts unique decision slots
     rather than requests.
+
+    A `TRACKED_SIGNAL` row is additionally proved to reference *its own*
+    signal (P1-22), not merely an existing one.
     """
+    if record.disposition is OpportunityDisposition.TRACKED_SIGNAL:
+        _require_matching_signal(conn, record)
     values = _values(record)
     stmt = (
         pg_insert(forward_decision_opportunities)

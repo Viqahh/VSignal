@@ -17,6 +17,7 @@ from app.forward_tracking import (
     AnchorKind,
     ForwardDecisionOpportunity,
     ForwardEventType,
+    ForwardLifecycleState,
     ForwardOutcomeEvent,
     ForwardSignal,
     ForwardSurface,
@@ -31,7 +32,6 @@ from app.forward_tracking import (
 OPEN = datetime(2026, 10, 21, 10, 0, tzinfo=UTC)
 CLOSE = OPEN + timedelta(minutes=5)
 SEAL = CLOSE + timedelta(minutes=1)
-M5 = 300
 
 _PLAN = dict(
     asset_family="CRYPTO",
@@ -59,7 +59,6 @@ def signal(**over) -> ForwardSignal:
     plan = {**_PLAN, **{k: v for k, v in over.items() if k in _PLAN}}
     targets = over.get("targets", TARGETS)
     sealed_at = over.get("sealed_at", SEAL)
-    seconds = over.get("timeframe_seconds", M5)
     derived = dict(
         forward_signal_id=forward_signal_id(**plan, targets=targets),
         tracking_slot_key=tracking_slot_key(
@@ -71,15 +70,14 @@ def signal(**over) -> ForwardSignal:
             analysis_bar_open_time=plan["analysis_bar_open_time"],
         ),
         forward_identity_version="forward-signal-v0.1",
-        surface=ForwardSurface.CRYPTO_V3,
+        surface=over.get("surface", ForwardSurface.CRYPTO_V3),
         target_geometry=target_geometry(targets),
         target_levels_json=json.dumps([[lvl, str(p)] for lvl, p in targets]),
-        timeframe_seconds=seconds,
         sealed_at=sealed_at,
         first_admissible_market_key=first_admissible_market_key(
             sealed_at=sealed_at,
             analysis_bar_close_time=plan["analysis_bar_close_time"],
-            timeframe_seconds=seconds,
+            timeframe=plan["timeframe"],
         ),
         expires_at=sealed_at + timedelta(hours=12),
         data_shape="OHLC",
@@ -93,6 +91,26 @@ def signal(**over) -> ForwardSignal:
         idempotency_key=uuid4(),
     )
     return ForwardSignal(**{**plan, **derived, **over})
+
+
+#: A cross-asset plan: one PRIMARY target, intraday OHLC, and the
+#: cross-asset analysis contract -- the other half of the frozen §1.4
+#: matrix, so a surface rule can be tested on both sides.
+CROSS_PLAN = dict(
+    surface=ForwardSurface.CROSS_ASSET,
+    analysis_contract_version="cross-asset-analysis-v0.1",
+    asset_family="FOREX",
+    instrument="EURUSD",
+    strategy_version="NONE",
+    router_version="NONE",
+    risk_version="cross-asset-risk-v0.1",
+    target_policy_version="cross-asset-risk-v0.1",
+    targets=(("PRIMARY", Decimal("105")),),
+)
+
+
+def cross_signal(**over) -> ForwardSignal:
+    return signal(**{**CROSS_PLAN, **over})
 
 
 def opportunity(**over) -> ForwardDecisionOpportunity:
@@ -147,6 +165,7 @@ def event(signal_id: str, **over) -> ForwardOutcomeEvent:
         forward_signal_id=signal_id,
         sequence=1,
         event_type=ForwardEventType.STATE_CHANGED,
+        lifecycle_state=ForwardLifecycleState.ACTIVE,
         idempotency_key="1" * 64,
     )
     return ForwardOutcomeEvent(**{**base, **over})

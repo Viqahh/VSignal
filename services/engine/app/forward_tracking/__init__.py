@@ -16,11 +16,14 @@ A11C's; ingestion is A11D's; analytics are A12's.
 from .domain import (
     ABSENT_VERSION,
     CROSS_ASSET_TARGET_LEVEL,
+    CROSS_ASSET_TRACKED_TIMEFRAMES,
     CRYPTO_TARGET_LEVELS,
+    CRYPTO_V3_TRACKED_TIMEFRAMES,
     FORWARD_OPPORTUNITY_IDENTITY_VERSION,
     FORWARD_OUTCOME_POLICY_VERSION,
     FORWARD_SESSION_POLICY_VERSION,
     FORWARD_SIGNAL_IDENTITY_VERSION,
+    TRACKED_SURFACE_MATRIX,
     AnchorKind,
     ForwardEventType,
     ForwardEvidenceClass,
@@ -39,6 +42,7 @@ from .identity import (
     forward_opportunity_id,
     forward_signal_id,
     target_geometry,
+    timeframe_seconds,
     tracking_slot_key,
 )
 from .models import (
@@ -50,11 +54,14 @@ from .models import (
 __all__ = [
     "ABSENT_VERSION",
     "CROSS_ASSET_TARGET_LEVEL",
+    "CROSS_ASSET_TRACKED_TIMEFRAMES",
     "CRYPTO_TARGET_LEVELS",
+    "CRYPTO_V3_TRACKED_TIMEFRAMES",
     "FORWARD_OPPORTUNITY_IDENTITY_VERSION",
     "FORWARD_OUTCOME_POLICY_VERSION",
     "FORWARD_SESSION_POLICY_VERSION",
     "FORWARD_SIGNAL_IDENTITY_VERSION",
+    "TRACKED_SURFACE_MATRIX",
     "AnchorKind",
     "ForwardDecisionOpportunity",
     "ForwardEventType",
@@ -74,5 +81,6 @@ __all__ = [
     "forward_opportunity_id",
     "forward_signal_id",
     "target_geometry",
+    "timeframe_seconds",
     "tracking_slot_key",
 ]

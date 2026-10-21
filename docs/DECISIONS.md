@@ -13605,3 +13605,109 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   router, risk, feature formulas and cross-asset runtime semantics are
   untouched. No A10 rerun, **zero provider requests**, no protected research
   access.
+
+### D171 — A11B final implementation-consistency hardening (P1-20..P1-24)
+
+- **Decision:** close the five remaining persistence/identity invariants
+  from the second external review of A11B. **A11B stays
+  `IMPLEMENTATION COMPLETE / REVIEW_PENDING` and is not self-accepted.**
+  P1-13..P1-19 were verified closed and are untouched. No scope was added:
+  still identity and persistence only, on the same branch and PR #19.
+- **P1-20 — the bar duration was caller-controlled.** D170 added a
+  `timeframe_seconds` field so the model could recompute the causal key, but
+  accepted it independently of `timeframe`. `timeframe="M5"` with
+  `timeframe_seconds=600` was internally consistent to the model and
+  semantically wrong: with analysis close 10:10 and seal 10:11 it derived
+  10:20 where canonical M5 admits 10:15. Worse, the duration is **not**
+  hashed into `forward_signal_id`, so one signal identity could carry two
+  different causal-key derivations — which breaks retry determinism and
+  P1-9 causality — and A11A §7.1 never declared such a column. The
+  parameter, the model field and the column are all **removed**;
+  `first_admissible_market_key()` now takes `timeframe` and derives the
+  duration through a new `timeframe_seconds()` helper reading
+  `TIMEFRAME_SECONDS_V2` — the same accepted v2/v3 mapping
+  `app.cross_asset.domain.interval_seconds` reads, so there is no second
+  source of truth for bar length. Importing `app.trading_modes.domain`
+  reaches no provider adapter and therefore no HTTP client, unlike
+  `app.cross_asset.runtime`, so the Caveat R2 boundary is preserved and the
+  constant was reused rather than redeclared. A regression proves the
+  600-second reading is unrequestable at every layer, and the migrated table
+  has no such column.
+- **P1-21 — the frozen tracked-surface matrix was not enforced.**
+  `ForwardSignal` checked only `direction` and `data_shape`, so a
+  `CROSS_ASSET` signal on date-keyed `D1`, a cross-asset plan carrying
+  crypto's `1/2/3`, a crypto plan carrying `PRIMARY`, and a surface paired
+  with the other surface's analysis contract or asset family were all
+  constructible — each forbidden by A11A §1.4, and each would force a
+  resolver to invent a verdict the surface cannot support. Added
+  `TRACKED_SURFACE_MATRIX` (§1.4 transcribed, **not** a new matrix) and
+  `require_tracked_surface()`, enforced in the model, plus a DB CHECK
+  `ck_forward_signals_tracked_surface_matrix`. The canonical
+  `target_geometry` ordering from P1-19A is what makes the level set
+  checkable in SQL as a pattern.
+- **P1-22 — an opportunity's signal link could be semantically wrong.** The
+  FK proved the referenced signal existed, not that it was **this
+  decision's**: a BTC opportunity pointing at a valid ETH signal satisfied
+  it, which would corrupt the durable relationship A12 later reads to
+  attribute an outcome back to the decision population. Two fixes. First,
+  `surface_anchor_rule()` freezes the surface-anchor matrix — crypto and
+  intraday cross-asset OHLC are `BAR_OPEN_UTC`, date-keyed `D1` is
+  `SESSION_DATE`, `DAILY_REFERENCE` is `OBSERVED_DATE`, and the latter two
+  are never trackable — so `SURFACE_NOT_TRACKABLE` can no longer be emitted
+  for a trackable cell and `TRACKED_SIGNAL` requires a `BAR_OPEN_UTC`
+  trackable one. Second, `record_opportunity()` now fetches the referenced
+  signal and **fails closed** unless all sixteen shared immutable facts
+  agree and the signal's `tracking_slot_key` equals the opportunity's
+  decision slot. Checked against the stored row, before the insert, so a
+  mismatched link is never durable. Validating only the anchor *rendering*
+  previously left the **choice** of anchor to the caller.
+- **P1-23 — source-of-truth events could still be semantically empty.**
+  P1-18 hardened the two richest payloads and left the rest: a
+  `TARGET_RESOLVED` with no level and no state, a `STATE_CHANGED` with no
+  state, a `GAP_RECORDED`/`EVIDENCE_UNAVAILABLE`/`SESSION_UNVERIFIED` with
+  no market key, an `EVIDENCE_CONFLICT` with no digest. None can reproduce
+  the event-only rebuild invariant — a replay would have to guess which
+  target resolved or where the gap was. Each now requires its minimum
+  payload at model **and** DB level, and `TARGET_RESOLVED` must carry a
+  **terminal** state: `OPEN` is a live state, so resolving to it would
+  record a resolution that did not happen. The SQL `IS NOT NULL` in that
+  CHECK is load-bearing — `x IN (...)` evaluates to NULL rather than FALSE
+  for a NULL `x`, and a CHECK passes on NULL. `WAITING` remains ephemeral
+  and unpersisted; no resolver, transition engine or lower-timeframe logic
+  was added, and gap certification stays A11C's.
+- **P1-24 — a version stamp could contradict its digest.**
+  `forward_signal_id()` always hashes under `forward-signal-v0.1` and
+  `forward_opportunity_id()` under `forward-opportunity-v0.1`, but the rows
+  accepted an arbitrary stamp — a record whose digest was produced by one
+  algorithm while its metadata claimed another, so a later reader deciding
+  how to verify it would choose the wrong rule. Exact equality is now
+  enforced at model and DB level. **Neither version was bumped.**
+- **Tests:** 242 focused forward-tracking tests (up from 169), including a
+  new `test_final_hardening.py` and the matching real-Postgres proofs in
+  `test_persistence.py`. Full engine suite **4,154 passed, 0 skipped** with
+  a disposable Postgres attached. `ruff check .` clean, `git diff --check`
+  clean. The migration upgrades, downgrades and re-upgrades cleanly; all six
+  append-only triggers and three functions disappear on downgrade and are
+  restored, and the accepted History/Journal tables are preserved
+  throughout.
+- **Three existing tests were adapted rather than relaxed.** Two enumerated
+  the frozen disposition and event vocabularies with empty rows, and one
+  built a `DAILY_REFERENCE` opportunity on the crypto surface. All three now
+  record those cases where they actually occur, with the payload a replay
+  needs. The vocabularies are unchanged; only dishonest rows are gone.
+  `ForwardTrackingError` also became a `ValueError` subclass, so a refusal
+  raised by an identity helper inside a model validator is collected as a
+  validation error instead of escaping the constructor as an unrelated type.
+- **Scope unchanged:** exact decimal canonicalisation, append-only triggers,
+  the local `ForwardTargetState` with its test-only A10 parity pin, the
+  provider-free import boundary, the locally declared analysis contract
+  versions with their parity tests, the gapless sequence lock, the
+  three-table architecture and the absence of `forward_signal_state` all
+  stand. The standalone A10B6 Caveat R2 refactor was **not** performed here;
+  it remains recommended before A12 and is not an A11B prerequisite. No
+  resolver, lifecycle engine, session policy, provider call, acquisition,
+  ingestion, API, BFF, UI, metric, scheduler, A10 replay or protected
+  research access was added. **A11 = ACTIVE / NOT COMPLETE;
+  A11C/A11D/A11E = NOT STARTED; A12/A13 = LOCKED / FUTURE.** Zero provider
+  requests; the A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.

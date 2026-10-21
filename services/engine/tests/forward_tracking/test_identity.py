@@ -363,14 +363,13 @@ def test_only_the_two_observed_surfaces_exist() -> None:
 
 # -- causal cut -----------------------------------------------------------
 
-_M5 = 300
 
 
 def test_seal_exactly_on_a_bar_boundary_admits_that_boundary() -> None:
     key = first_admissible_market_key(
         sealed_at=datetime(2026, 10, 21, 10, 5, tzinfo=UTC),
         analysis_bar_close_time=datetime(2026, 10, 21, 10, 0, tzinfo=UTC),
-        timeframe_seconds=_M5,
+        timeframe="M5",
     )
     assert key == datetime(2026, 10, 21, 10, 5, tzinfo=UTC)
 
@@ -385,7 +384,7 @@ def test_seal_mid_bar_rejects_the_straddling_bar() -> None:
     key = first_admissible_market_key(
         sealed_at=datetime(2026, 10, 21, 10, 2, tzinfo=UTC),
         analysis_bar_close_time=datetime(2026, 10, 21, 10, 0, tzinfo=UTC),
-        timeframe_seconds=_M5,
+        timeframe="M5",
     )
     assert key == datetime(2026, 10, 21, 10, 5, tzinfo=UTC)
     assert key > datetime(2026, 10, 21, 10, 0, tzinfo=UTC)
@@ -395,7 +394,7 @@ def test_seal_just_after_a_boundary_moves_to_the_next_bar() -> None:
     key = first_admissible_market_key(
         sealed_at=datetime(2026, 10, 21, 10, 5, 0, 1000, tzinfo=UTC),
         analysis_bar_close_time=datetime(2026, 10, 21, 10, 0, tzinfo=UTC),
-        timeframe_seconds=_M5,
+        timeframe="M5",
     )
     assert key == datetime(2026, 10, 21, 10, 10, tzinfo=UTC)
 
@@ -404,7 +403,7 @@ def test_the_cut_is_the_later_of_seal_and_analysis_bar_close() -> None:
     key = first_admissible_market_key(
         sealed_at=datetime(2026, 10, 21, 9, 0, tzinfo=UTC),
         analysis_bar_close_time=datetime(2026, 10, 21, 10, 0, tzinfo=UTC),
-        timeframe_seconds=_M5,
+        timeframe="M5",
     )
     assert key == datetime(2026, 10, 21, 10, 0, tzinfo=UTC)
 

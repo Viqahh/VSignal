@@ -22,15 +22,21 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import NamedTuple
+
+from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
 
 from .domain import (
     ABSENT_VERSION,
     CROSS_ASSET_ANALYSIS_CONTRACT_VERSION,
     CROSS_ASSET_TARGET_LEVEL,
+    CROSS_ASSET_TRACKED_TIMEFRAMES,
     CRYPTO_TARGET_LEVELS,
     CRYPTO_V3_ANALYSIS_CONTRACT_VERSION,
+    CRYPTO_V3_TRACKED_TIMEFRAMES,
     FORWARD_OPPORTUNITY_IDENTITY_VERSION,
     FORWARD_SIGNAL_IDENTITY_VERSION,
+    TRACKED_SURFACE_MATRIX,
     AnchorKind,
     ForwardEvidenceClass,
     ForwardSurface,
@@ -38,6 +44,32 @@ from .domain import (
 )
 
 _FORWARD = ForwardEvidenceClass.FORWARD_OBSERVED.value
+
+
+def timeframe_seconds(timeframe: str) -> int:
+    """Canonical bar duration for an accepted timeframe (P1-20).
+
+    Reused from the accepted v2/v3 contract -- the same mapping
+    `app.cross_asset.domain.interval_seconds` reads -- rather than
+    redeclared, so no second source of truth for bar length can drift.
+    Unlike the analysis contract versions, `app.trading_modes.domain`
+    reaches no provider adapter and therefore no HTTP client, so importing
+    it keeps the slice provider-free; a boundary test proves that.
+
+    A caller-supplied duration is deliberately **not** accepted anywhere.
+    `timeframe="M5"` with `timeframe_seconds=600` was internally consistent
+    to the model and semantically wrong: it moved the causal cut from 10:15
+    to 10:20 while leaving `forward_signal_id` -- which does not hash the
+    duration -- unchanged, so one signal identity could have two different
+    causal-key derivations and a retry was no longer deterministic.
+    """
+    try:
+        return TIMEFRAME_SECONDS_V2[timeframe]
+    except KeyError:
+        raise ForwardTrackingError(
+            f"timeframe {timeframe!r} is not an accepted canonical timeframe: "
+            f"{sorted(TIMEFRAME_SECONDS_V2)}"
+        ) from None
 
 
 def canonical_decimal(value: Decimal) -> str:
@@ -307,7 +339,7 @@ def first_admissible_market_key(
     *,
     sealed_at: datetime,
     analysis_bar_close_time: datetime,
-    timeframe_seconds: int,
+    timeframe: str,
 ) -> datetime:
     """The only live admissibility threshold (A11A §3.2).
 
@@ -319,17 +351,123 @@ def first_admissible_market_key(
     ``first_admissible_close_time`` threshold does not exist here: any
     close-time rule admits exactly that straddling bar.
 
+    The bar duration is derived from the accepted canonical `timeframe`
+    (P1-20), never from a caller-supplied integer, so no caller can make
+    `M5` behave as a 600-second bar.
+
     A11B provides the derivation and stores the result. Evaluating outcome
     bars against it is A11C's.
     """
-    if timeframe_seconds <= 0:
-        raise ForwardTrackingError("timeframe_seconds must be positive")
+    seconds = timeframe_seconds(timeframe)
     _utc_seconds(sealed_at, "sealed_at")
     _utc_seconds(analysis_bar_close_time, "analysis_bar_close_time")
     causal_cut = max(sealed_at, analysis_bar_close_time)
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
     elapsed = (causal_cut - epoch).total_seconds()
-    bars, remainder = divmod(elapsed, timeframe_seconds)
+    bars, remainder = divmod(elapsed, seconds)
     if remainder > 0:
         bars += 1
-    return epoch.fromtimestamp(bars * timeframe_seconds, tz=UTC)
+    return epoch.fromtimestamp(bars * seconds, tz=UTC)
+
+
+class SurfaceAnchorRule(NamedTuple):
+    """The one accepted anchor for an observed surface cell, and whether
+    that cell is forward-outcome-trackable at all (A11A §1.4 / §6.4)."""
+
+    anchor_kind: AnchorKind
+    trackable: bool
+
+
+def surface_anchor_rule(
+    *, surface: ForwardSurface, data_shape: str | None, timeframe: str | None
+) -> SurfaceAnchorRule:
+    """The frozen surface-anchor matrix, as a trust boundary (P1-22).
+
+    Validating only that `anchor_value` rendered correctly left the *choice*
+    of anchor to the caller, so a crypto opportunity could be keyed by
+    `OBSERVED_DATE` -- discarding the exact bar instant the runtime
+    published -- while still passing every check. A surface has exactly one
+    honest anchor:
+
+    * crypto v3 and intraday cross-asset OHLC publish an exact UTC bar open
+      and are keyed by it;
+    * date-keyed cross-asset `D1` keeps its session date, and
+      `DAILY_REFERENCE` its observed date, because converting either to
+      midnight UTC would invent an observation instant.
+
+    The latter two are **never** trackable, which is also why
+    `SURFACE_NOT_TRACKABLE` may not be emitted for the first two.
+    """
+    if surface is ForwardSurface.CRYPTO_V3:
+        if timeframe not in CRYPTO_V3_TRACKED_TIMEFRAMES:
+            raise ForwardTrackingError(
+                f"crypto v3 timeframe {timeframe!r} is not accepted: "
+                f"{list(CRYPTO_V3_TRACKED_TIMEFRAMES)}"
+            )
+        if data_shape != "OHLC":
+            raise ForwardTrackingError("crypto v3 publishes OHLC candles only")
+        return SurfaceAnchorRule(AnchorKind.BAR_OPEN_UTC, True)
+    if data_shape == "DAILY_REFERENCE":
+        if timeframe is not None:
+            raise ForwardTrackingError(
+                "a DAILY_REFERENCE surface genuinely has no timeframe"
+            )
+        return SurfaceAnchorRule(AnchorKind.OBSERVED_DATE, False)
+    if data_shape != "OHLC":
+        raise ForwardTrackingError(
+            f"cross-asset data_shape {data_shape!r} is not an observed surface"
+        )
+    if timeframe == "D1":
+        return SurfaceAnchorRule(AnchorKind.SESSION_DATE, False)
+    if timeframe not in CROSS_ASSET_TRACKED_TIMEFRAMES:
+        raise ForwardTrackingError(
+            f"cross-asset timeframe {timeframe!r} is not accepted: "
+            f"{[*CROSS_ASSET_TRACKED_TIMEFRAMES, 'D1']}"
+        )
+    return SurfaceAnchorRule(AnchorKind.BAR_OPEN_UTC, True)
+
+
+def require_tracked_surface(
+    *,
+    surface: ForwardSurface,
+    analysis_contract_version: str,
+    asset_family: str,
+    instrument: str,
+    timeframe: str,
+    data_shape: str,
+    target_levels: Sequence[str],
+) -> None:
+    """Hold a sealed plan to the frozen A11A §1.4 matrix (P1-21).
+
+    Checking only `direction` and `data_shape` left forbidden combinations
+    constructible: a `CROSS_ASSET` signal on date-keyed `D1`, a cross-asset
+    plan carrying crypto's `1/2/3`, a crypto plan carrying `PRIMARY`, or a
+    surface paired with the other surface's analysis contract. A resolver
+    handed any of those would have to invent a verdict the surface cannot
+    support, so they are refused here rather than at outcome time.
+    """
+    rules = TRACKED_SURFACE_MATRIX[surface]
+    if analysis_contract_version != rules.analysis_contract_version:
+        raise ForwardTrackingError(
+            f"{surface.value} must carry {rules.analysis_contract_version!r}, "
+            f"not {analysis_contract_version!r}"
+        )
+    if asset_family not in rules.asset_families:
+        raise ForwardTrackingError(
+            f"{surface.value} asset_family {asset_family!r} is not one of "
+            f"{list(rules.asset_families)}"
+        )
+    if data_shape != "OHLC":
+        raise ForwardTrackingError("only OHLC surfaces are trackable in A11 v0.1")
+    if timeframe not in rules.timeframes:
+        raise ForwardTrackingError(
+            f"{surface.value} timeframe {timeframe!r} is not trackable: "
+            f"{list(rules.timeframes)}"
+        )
+    if tuple(target_levels) != rules.target_levels:
+        raise ForwardTrackingError(
+            f"{surface.value} must declare targets {list(rules.target_levels)}, "
+            f"not {list(target_levels)}"
+        )
+    if not instrument:
+        raise ForwardTrackingError("a tracked signal must name its instrument")

@@ -15,6 +15,9 @@ from uuid import UUID
 from pydantic import BaseModel, model_validator
 
 from .domain import (
+    FORWARD_OPPORTUNITY_IDENTITY_VERSION,
+    FORWARD_SIGNAL_IDENTITY_VERSION,
+    TERMINAL_TARGET_STATES,
     AnchorKind,
     ForwardEventType,
     ForwardEvidenceClass,
@@ -27,12 +30,15 @@ from .identity import (
     anchor_value as canonical_anchor_value,
 )
 from .identity import (
-    first_admissible_market_key as derive_first_admissible_market_key,
-)
-from .identity import (
+    canonical_target_levels,
     forward_opportunity_id,
     forward_signal_id,
+    require_tracked_surface,
+    surface_anchor_rule,
     tracking_slot_key,
+)
+from .identity import (
+    first_admissible_market_key as derive_first_admissible_market_key,
 )
 from .identity import (
     target_geometry as canonical_target_geometry,
@@ -87,10 +93,47 @@ class ForwardDecisionOpportunity(BaseModel):
             "generated_at",
         ):
             _require_utc(getattr(self, name), name)
+        if (
+            self.forward_opportunity_identity_version
+            != FORWARD_OPPORTUNITY_IDENTITY_VERSION
+        ):
+            # P1-24: same reasoning as the signal stamp -- a digest and a
+            # version claim that disagree cannot both be true.
+            raise ValueError(
+                "forward_opportunity_identity_version must be "
+                f"{FORWARD_OPPORTUNITY_IDENTITY_VERSION!r}, not "
+                f"{self.forward_opportunity_identity_version!r}"
+            )
         tracked = self.disposition is OpportunityDisposition.TRACKED_SIGNAL
         if tracked != (self.forward_signal_id is not None):
             raise ValueError(
                 "forward_signal_id is set exactly when disposition is TRACKED_SIGNAL"
+            )
+        # -- P1-22: the anchor is the surface's, not the caller's ---------
+        rule = surface_anchor_rule(
+            surface=self.surface,
+            data_shape=self.data_shape,
+            timeframe=self.timeframe,
+        )
+        if self.anchor_kind is not rule.anchor_kind:
+            raise ValueError(
+                f"this surface must be anchored by {rule.anchor_kind.value}, "
+                f"not {self.anchor_kind.value}"
+            )
+        if rule.trackable:
+            if self.disposition is OpportunityDisposition.SURFACE_NOT_TRACKABLE:
+                # That disposition exists for date-keyed D1 and
+                # DAILY_REFERENCE only. Using it on a trackable cell would
+                # silently remove a real decision from the coverage
+                # denominator A12 later reads.
+                raise ValueError(
+                    "SURFACE_NOT_TRACKABLE is only for date-keyed cross-asset "
+                    "D1 and DAILY_REFERENCE"
+                )
+        elif tracked:
+            raise ValueError(
+                "a non-trackable surface cannot carry a TRACKED_SIGNAL "
+                "disposition"
             )
         if self.anchor_kind is AnchorKind.BAR_OPEN_UTC:
             if self.analysis_bar_open_time is None:
@@ -169,7 +212,6 @@ class ForwardSignal(BaseModel):
     stop: Decimal
     target_geometry: str
     target_levels_json: str
-    timeframe_seconds: int
     sealed_at: datetime
     first_admissible_market_key: datetime
     expires_at: datetime
@@ -199,8 +241,16 @@ class ForwardSignal(BaseModel):
             _require_utc(getattr(self, name), name)
         if self.direction not in {"BUY", "SELL"}:
             raise ValueError("a tracked signal must be BUY or SELL")
-        if self.data_shape != "OHLC":
-            raise ValueError("only OHLC surfaces are trackable in A11 v0.1")
+        # -- P1-24: the stamp must name the algorithm that produced the
+        # digest. A row claiming `forward-signal-v0.2` while its id was
+        # hashed under v0.1 is self-contradictory evidence, and a later
+        # reader deciding how to verify it would choose the wrong rule.
+        if self.forward_identity_version != FORWARD_SIGNAL_IDENTITY_VERSION:
+            raise ValueError(
+                "forward_identity_version must be "
+                f"{FORWARD_SIGNAL_IDENTITY_VERSION!r}, the version this digest "
+                f"was produced under, not {self.forward_identity_version!r}"
+            )
         if self.expires_at <= self.sealed_at:
             # The PLAN_ALREADY_EXPIRED disposition exists for this case; such
             # a plan is recorded as an opportunity, never as a tracked signal.
@@ -214,7 +264,7 @@ class ForwardSignal(BaseModel):
         expected_key = derive_first_admissible_market_key(
             sealed_at=self.sealed_at,
             analysis_bar_close_time=self.analysis_bar_close_time,
-            timeframe_seconds=self.timeframe_seconds,
+            timeframe=self.timeframe,
         )
         if self.first_admissible_market_key != expected_key:
             raise ValueError(
@@ -231,6 +281,16 @@ class ForwardSignal(BaseModel):
             for level, price in json.loads(self.target_levels_json)
         ]
         expected_geometry = canonical_target_geometry(targets)
+        # -- P1-21: hold the plan to the frozen A11A §1.4 matrix ----------
+        require_tracked_surface(
+            surface=self.surface,
+            analysis_contract_version=self.analysis_contract_version,
+            asset_family=self.asset_family,
+            instrument=self.instrument,
+            timeframe=self.timeframe,
+            data_shape=self.data_shape,
+            target_levels=[level for level, _ in canonical_target_levels(targets)],
+        )
         if self.target_geometry != expected_geometry:
             raise ValueError(
                 "target_geometry must be the canonical rendering of "
@@ -378,4 +438,44 @@ class ForwardOutcomeEvent(BaseModel):
             assert self.requested_window_end is not None
             if self.requested_window_start > self.requested_window_end:
                 raise ValueError("requested_window_start must not exceed its end")
+        # -- P1-23: every other rebuild-carrying event too ----------------
+        # P1-18 hardened the two richest payloads and left the rest able to
+        # be semantically empty: a TARGET_RESOLVED with no level and no
+        # state, a STATE_CHANGED with no state, a GAP_RECORDED with no
+        # market key. Such a row is storable but cannot reproduce the
+        # event-only rebuild invariant the contract promises -- a replay
+        # would have to guess which target resolved, or where the gap was.
+        #
+        # `WAITING` is deliberately absent: it remains ephemeral and
+        # unpersisted. Transition semantics and gap certification stay
+        # A11C's; this only requires the fields a faithful replay needs.
+        required_by_event: dict[ForwardEventType, tuple[str, ...]] = {
+            ForwardEventType.TARGET_RESOLVED: ("target_level", "target_state"),
+            ForwardEventType.STATE_CHANGED: ("lifecycle_state",),
+            ForwardEventType.GAP_RECORDED: ("evidence_market_key",),
+            ForwardEventType.EVIDENCE_UNAVAILABLE: ("evidence_market_key",),
+            ForwardEventType.SESSION_UNVERIFIED: ("evidence_market_key",),
+            ForwardEventType.EVIDENCE_CONFLICT: (
+                "evidence_market_key",
+                "canonical_evidence_digest",
+            ),
+        }
+        required = required_by_event.get(self.event_type)
+        if required is not None:
+            missing = [f for f in required if getattr(self, f) is None]
+            if missing:
+                raise ValueError(
+                    f"{self.event_type.value} requires {list(required)}: "
+                    f"missing {missing}"
+                )
+        if (
+            self.event_type is ForwardEventType.TARGET_RESOLVED
+            and self.target_state not in TERMINAL_TARGET_STATES
+        ):
+            # OPEN is a live state, so a resolution event carrying it would
+            # record a resolution that did not happen.
+            raise ValueError(
+                "TARGET_RESOLVED must carry a terminal target_state, not "
+                f"{self.target_state.value if self.target_state else None}"
+            )
         return self

@@ -11,7 +11,10 @@ semantics behind them belong to A11C.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
+from types import MappingProxyType
+from typing import NamedTuple
 
 #: Frozen A11A identities.
 FORWARD_SIGNAL_IDENTITY_VERSION = "forward-signal-v0.1"
@@ -154,5 +157,73 @@ CROSS_ASSET_TARGET_LEVEL = "PRIMARY"
 CRYPTO_TARGET_LEVELS = ("1", "2", "3")
 
 
-class ForwardTrackingError(Exception):
-    """A11B contract violation."""
+class ForwardTrackingError(ValueError):
+    """A11B contract violation.
+
+    A `ValueError` on purpose. The identity helpers are also the trust
+    boundary the models validate through, so when one of them refuses a row
+    pydantic must be able to collect it as a validation error rather than
+    letting it escape the model constructor as an unrelated exception type.
+    """
+
+
+#: The frozen A11A §1.4 trackable-surface matrix, enforced as a trust
+#: boundary rather than left to the caller (P1-21).
+#:
+#: Without this a `CROSS_ASSET` signal on date-keyed `D1`, a cross-asset plan
+#: carrying crypto's TP1/TP2/TP3, or a crypto plan carrying the cross-asset
+#: `PRIMARY` level were all constructible -- each forbidden by the accepted
+#: contract, and each would make a resolver invent a verdict the surface
+#: cannot support. This is not a new compatibility matrix: it is §1.4
+#: transcribed.
+CRYPTO_ASSET_FAMILY = "CRYPTO"
+
+#: Crypto v3 accepts all seven canonical timeframes; cross-asset tracking is
+#: exactly `CROSS_ASSET_TIMEFRAMES` minus `D1`, which the runtime keys by
+#: **date** and which §1.4 therefore excludes from tracking entirely.
+CRYPTO_V3_TRACKED_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
+CROSS_ASSET_TRACKED_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4")
+
+#: `AssetClass` without `CRYPTO`, which remains the accepted
+#: `app.market_data.symbols` universe and is not re-modelled cross-asset.
+CROSS_ASSET_ASSET_FAMILIES = ("FOREX", "METAL", "ENERGY", "INDEX")
+
+
+class TrackedSurfaceRules(NamedTuple):
+    """What one tracked surface is permitted to be."""
+
+    analysis_contract_version: str
+    asset_families: tuple[str, ...]
+    timeframes: tuple[str, ...]
+    target_levels: tuple[str, ...]
+
+
+TRACKED_SURFACE_MATRIX: Mapping[ForwardSurface, TrackedSurfaceRules] = (
+    MappingProxyType(
+        {
+            ForwardSurface.CRYPTO_V3: TrackedSurfaceRules(
+                CRYPTO_V3_ANALYSIS_CONTRACT_VERSION,
+                (CRYPTO_ASSET_FAMILY,),
+                CRYPTO_V3_TRACKED_TIMEFRAMES,
+                CRYPTO_TARGET_LEVELS,
+            ),
+            ForwardSurface.CROSS_ASSET: TrackedSurfaceRules(
+                CROSS_ASSET_ANALYSIS_CONTRACT_VERSION,
+                CROSS_ASSET_ASSET_FAMILIES,
+                CROSS_ASSET_TRACKED_TIMEFRAMES,
+                (CROSS_ASSET_TARGET_LEVEL,),
+            ),
+        }
+    )
+)
+
+#: The per-target states that genuinely end a target's life. `OPEN` is a
+#: live state, so a `TARGET_RESOLVED` event carrying it would claim a
+#: resolution that did not happen (P1-23).
+TERMINAL_TARGET_STATES = (
+    ForwardTargetState.TP_HIT,
+    ForwardTargetState.SL_HIT,
+    ForwardTargetState.EXPIRED,
+    ForwardTargetState.AMBIGUOUS,
+    ForwardTargetState.INSUFFICIENT_DATA,
+)

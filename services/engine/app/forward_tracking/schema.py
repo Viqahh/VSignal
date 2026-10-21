@@ -45,6 +45,14 @@ from sqlalchemy import (
     func,
 )
 
+from .domain import (
+    CROSS_ASSET_ANALYSIS_CONTRACT_VERSION,
+    CRYPTO_ASSET_FAMILY,
+    CRYPTO_V3_ANALYSIS_CONTRACT_VERSION,
+    FORWARD_OPPORTUNITY_IDENTITY_VERSION,
+    FORWARD_SIGNAL_IDENTITY_VERSION,
+)
+
 NAMING_CONVENTION = {
     "ix": "ix_%(table_name)s_%(column_0_N_name)s",
     "uq": "uq_%(table_name)s_%(column_0_N_name)s",
@@ -78,6 +86,49 @@ _EVENT_TYPE_SQL = (
     "'TARGET_RESOLVED','STOP_HIT','GAP_RECORDED','EVIDENCE_UNAVAILABLE',"
     "'SESSION_UNVERIFIED','ACQUISITION_COVERAGE','LATE_EVIDENCE_IGNORED',"
     "'EXPIRED','STATE_CHANGED')"
+)
+
+#: Frozen A11A §1.4, as SQL. The canonical `target_geometry` ordering makes
+#: the level set checkable with a pattern: crypto is always `1=..;2=..;3=..`
+#: and cross-asset always a single `PRIMARY=..`.
+_CRYPTO_TF_SQL = "('M1','M5','M15','M30','H1','H4','D1')"
+_CROSS_INTRADAY_TF_SQL = "('M1','M5','M15','M30','H1','H4')"
+_CROSS_FAMILY_SQL = "('FOREX','METAL','ENERGY','INDEX')"
+_CRYPTO_GEOMETRY_SQL = "'^1=[^;]+;2=[^;]+;3=[^;]+$'"
+_CROSS_GEOMETRY_SQL = "'^PRIMARY=[^;]+$'"
+
+#: P1-21: a `CROSS_ASSET` signal on date-keyed `D1`, a cross-asset plan
+#: carrying crypto's 1/2/3, a crypto plan carrying `PRIMARY`, or a surface
+#: paired with the other surface's analysis contract were all storable.
+_TRACKED_SURFACE_MATRIX_SQL = (
+    "(surface = 'CRYPTO_V3' AND analysis_contract_version = "
+    f"'{CRYPTO_V3_ANALYSIS_CONTRACT_VERSION}' AND asset_family = "
+    f"'{CRYPTO_ASSET_FAMILY}' AND timeframe IN {_CRYPTO_TF_SQL} "
+    f"AND target_geometry ~ {_CRYPTO_GEOMETRY_SQL}) OR "
+    "(surface = 'CROSS_ASSET' AND analysis_contract_version = "
+    f"'{CROSS_ASSET_ANALYSIS_CONTRACT_VERSION}' AND asset_family IN "
+    f"{_CROSS_FAMILY_SQL} AND timeframe IN {_CROSS_INTRADAY_TF_SQL} "
+    f"AND target_geometry ~ {_CROSS_GEOMETRY_SQL})"
+)
+
+#: P1-22: one honest anchor per observed surface cell. Date-keyed cells keep
+#: their date -- no midnight UTC is manufactured -- and are never trackable,
+#: which is also why `anchor_kind = 'BAR_OPEN_UTC'` *is* trackability here.
+_SURFACE_ANCHOR_MATRIX_SQL = (
+    "(surface = 'CRYPTO_V3' AND data_shape = 'OHLC' AND timeframe IN "
+    f"{_CRYPTO_TF_SQL} AND anchor_kind = 'BAR_OPEN_UTC') OR "
+    "(surface = 'CROSS_ASSET' AND data_shape = 'OHLC' AND timeframe IN "
+    f"{_CROSS_INTRADAY_TF_SQL} AND anchor_kind = 'BAR_OPEN_UTC') OR "
+    "(surface = 'CROSS_ASSET' AND data_shape = 'OHLC' AND timeframe = 'D1' "
+    "AND anchor_kind = 'SESSION_DATE') OR "
+    "(surface = 'CROSS_ASSET' AND data_shape = 'DAILY_REFERENCE' "
+    "AND timeframe IS NULL AND anchor_kind = 'OBSERVED_DATE')"
+)
+
+#: P1-23: the remaining rebuild-carrying events. `WAITING` is not here --
+#: it stays ephemeral and unpersisted.
+_TERMINAL_TARGET_STATE_SQL = (
+    "('TP_HIT','SL_HIT','EXPIRED','AMBIGUOUS','INSUFFICIENT_DATA')"
 )
 
 #: One row per unique accepted decision slot -- never one per HTTP retry.
@@ -130,6 +181,23 @@ forward_decision_opportunities = Table(
     CheckConstraint(
         "direction IS NULL OR direction IN ('BUY','SELL','NO_TRADE')",
         name="direction",
+    ),
+    # P1-24: the stamp must name the algorithm that produced the digest.
+    CheckConstraint(
+        "forward_opportunity_identity_version = "
+        f"'{FORWARD_OPPORTUNITY_IDENTITY_VERSION}'",
+        name="identity_version",
+    ),
+    CheckConstraint(_SURFACE_ANCHOR_MATRIX_SQL, name="surface_anchor_matrix"),
+    # A date-keyed cell is the only non-trackable one, and the only place
+    # SURFACE_NOT_TRACKABLE belongs.
+    CheckConstraint(
+        "disposition <> 'SURFACE_NOT_TRACKABLE' OR anchor_kind <> 'BAR_OPEN_UTC'",
+        name="not_trackable_disposition",
+    ),
+    CheckConstraint(
+        "disposition <> 'TRACKED_SIGNAL' OR anchor_kind = 'BAR_OPEN_UTC'",
+        name="tracked_requires_bar_anchor",
     ),
     ForeignKeyConstraint(
         ["forward_signal_id"],
@@ -195,7 +263,6 @@ forward_signals = Table(
     CheckConstraint(f"direction IN {_DIRECTION_SQL}", name="direction"),
     CheckConstraint("data_shape = 'OHLC'", name="data_shape"),
     CheckConstraint("expires_at > sealed_at", name="expiry_after_seal"),
-    Column("timeframe_seconds", Integer, nullable=False),
     CheckConstraint(
         "first_admissible_market_key >= analysis_bar_close_time",
         name="admissible_after_analysis_bar",
@@ -207,7 +274,14 @@ forward_signals = Table(
         "first_admissible_market_key >= sealed_at",
         name="admissible_after_seal",
     ),
-    CheckConstraint("timeframe_seconds > 0", name="timeframe_seconds_positive"),
+    # P1-20: no `timeframe_seconds` column exists -- and must not. The bar
+    # duration is derived from the canonical `timeframe`, so a stored 600
+    # against an `M5` plan is unrepresentable rather than merely rejected.
+    CheckConstraint(_TRACKED_SURFACE_MATRIX_SQL, name="tracked_surface_matrix"),
+    CheckConstraint(
+        f"forward_identity_version = '{FORWARD_SIGNAL_IDENTITY_VERSION}'",
+        name="identity_version",
+    ),
     CheckConstraint(f"forward_signal_id ~ {_HEX64}", name="forward_signal_id_hex"),
     CheckConstraint(f"tracking_slot_key ~ {_HEX64}", name="tracking_slot_key_hex"),
     CheckConstraint(f"payload_digest ~ {_HEX64}", name="payload_digest_hex"),
@@ -302,6 +376,29 @@ forward_outcome_events = Table(
         "requested_window_start IS NULL OR requested_window_end IS NULL "
         "OR requested_window_start <= requested_window_end",
         name="requested_window_ordered",
+    ),
+    # P1-23: a row that cannot say which target resolved, which state was
+    # entered, or where the gap was cannot reproduce the event-only rebuild
+    # invariant. OPEN is excluded: it is a live state, so resolving to it
+    # would record a resolution that did not happen.
+    CheckConstraint(
+        "event_type <> 'TARGET_RESOLVED' OR (target_level IS NOT NULL "
+        f"AND target_state IS NOT NULL AND target_state IN {_TERMINAL_TARGET_STATE_SQL})",
+        name="target_resolved_complete",
+    ),
+    CheckConstraint(
+        "event_type <> 'STATE_CHANGED' OR lifecycle_state IS NOT NULL",
+        name="state_changed_requires_state",
+    ),
+    CheckConstraint(
+        "event_type NOT IN ('GAP_RECORDED','EVIDENCE_UNAVAILABLE',"
+        "'SESSION_UNVERIFIED') OR evidence_market_key IS NOT NULL",
+        name="market_key_required",
+    ),
+    CheckConstraint(
+        "event_type <> 'EVIDENCE_CONFLICT' OR (evidence_market_key IS NOT NULL "
+        "AND canonical_evidence_digest IS NOT NULL)",
+        name="conflict_requires_evidence",
     ),
     ForeignKeyConstraint(
         ["forward_signal_id"],
