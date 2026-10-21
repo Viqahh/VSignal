@@ -3,11 +3,13 @@
 **Status: `A11A = DESIGN ACTIVE / REVIEW_PENDING`.** Documentation and
 contract only.
 
-**Revision 2 — external-review corrections applied, awaiting re-review.**
-The first external review returned **CHANGES REQUIRED** with four P1
-findings and decisions on OQ-1..OQ-5. All are applied here. This revision is
-**not** self-accepted and remains `REVIEW_PENDING` until external
-re-review. The corrections are summarised in §15. No runtime code, migration, job, API or UI is implemented by
+**Revision 3 — external re-review corrections applied, awaiting
+acceptance.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
+and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly
+applied and returned **P1-5..P1-8** plus a frozen decimal canonicalisation
+and a three-store persistence model (§16). All are applied here. This
+revision is **not** self-accepted and remains `REVIEW_PENDING` until
+external acceptance. No runtime code, migration, job, API or UI is implemented by
 this slice, and none may be until A11A is externally accepted.
 
 **A10 remains `COMPLETE / ACCEPTED` (D167) and frozen.** Nothing here reruns
@@ -75,8 +77,11 @@ entry, stop and at least one target. Only these are trackable.
   (`app/explanations/`) — narrative over an already-sealed artifact.
 - **Market overview / candles** routes — raw observation.
 - `Direction.NO_TRADE` analyses on either surface — a decision not to act
-  has no barrier to resolve. Recorded as a decision opportunity for A12
-  coverage, never as a tracked signal.
+  has no barrier to resolve. **Durably recorded in
+  `forward_decision_opportunities` with disposition `NO_TRADE`** (§7.0),
+  never as a tracked signal. The same store records unavailable analyses,
+  non-trackable surfaces and `PLAN_ALREADY_EXPIRED`, so the forward decision
+  population is reconstructible without outcome data.
 - **Legacy v1/v2 analysis** (`decision-support-analysis-v0.1`/`v0.2`,
   `risk-v0.1`/`v0.2`) remain routed but are superseded by v3. A11 tracks
   **v3 and cross-asset only**; adding a legacy surface later is a versioned
@@ -234,6 +239,31 @@ one identity. They now cannot.
 Both timestamps are **exact aware-UTC instants**. Because date-keyed
 surfaces are excluded from tracking (§1.4), no identity ever needs a
 manufactured midnight.
+
+### 2.1 Canonical decimal format for identity (frozen)
+
+`entry`, `stop` and every target price enter the identity preimage through
+**one** deterministic numeric canonicalisation. Scale-equivalent `Decimal`
+values must serialise identically, so `Decimal("1")`, `Decimal("1.0")` and
+`Decimal("1.00")` all produce the same representation and therefore the same
+identity.
+
+Rules:
+
+- **no exponent** — plain positional notation, never `1E+2`;
+- **strip insignificant trailing zeros**;
+- **strip a trailing decimal point**;
+- **preserve the exact numeric value** — never round, never re-scale to a
+  fixed precision;
+- **reject non-finite values** (`NaN`, `Infinity`) rather than encode them.
+
+**`str(Decimal)` must not be relied on.** Its output depends on the scale of
+whichever model constructed the value, so the same price arriving from two
+code paths could otherwise mint two identities for one plan. The
+canonicalisation is explicit and owned by A11B.
+
+A11B must test scale-equivalent decimals (`1` / `1.0` / `1.00`), values
+needing exponent suppression, and rejection of non-finite input.
 
 ### 2.1a Per-surface canonical version adapter
 
@@ -628,33 +658,111 @@ Per unresolved signal the resolver keeps:
 - `open_gap_at` — `None`, or the market key whose expected bar is missing.
 
 ```
-ingest(candle):
-    key = canonical market key           # aware-UTC bar open time
-    if key <= first_admissible_close_time:
+# -- clocks are distinct: market_key orders, close_time admits (P1-5) ------
+market_key = bar.open_time              # ORDERING ONLY, never admissibility
+
+ingest(bar):
+    if bar.close_time <= first_admissible_close_time:
         -> INADMISSIBLE, no event, no state change
-    if key already stored:
-        identical normalized OHLC   -> idempotent duplicate, no-op
-        conflicting normalized OHLC -> EVIDENCE_CONFLICT, fail closed;
-                                       never silently choose one
-    store EVIDENCE_EVALUATED        # `sequence` = arrival order, audit only
+    if market_key already stored:
+        identical canonical evidence digest -> idempotent duplicate, no-op
+        differing canonical evidence digest -> EVIDENCE_CONFLICT, fail closed;
+                                               never silently choose one
+    emit EVIDENCE_INGESTED(market_key, frozen evidence payload)
+    #      `sequence` = arrival order, audit only -- NOT evaluation
     resolve_in_market_order()
 
 resolve_in_market_order():
     while open_gap_at is None:
         k = expected_next_market_key
         if bar(k) present:
-            evaluate barriers for bar(k)          # market order, in sequence
+            evaluate barriers for bar(k)        # chronological, in market order
+            emit EVIDENCE_EVALUATED(k)          # only now is it "evaluated"
             emit TARGET_RESOLVED / STOP_HIT as applicable
             last_resolved_market_key = k; advance k
             continue
+        # -- absence alone is NOT a gap (P1-7) ----------------------------
+        if expected_close_time(k) > reference_time:
+            -> WAITING / NOT_DUE: no event, no gap, no failure. Simply wait.
+            break
         match forward_session_expectation(k):
-            EXPECTED_MARKET_CLOSURE   -> advance k, no gap        # not evidence
-            EXPECTED_BAR              -> emit GAP_RECORDED(k)
-                                         open_gap_at = k; BLOCK
+            EXPECTED_MARKET_CLOSURE   -> advance k, no gap     # not evidence
             UNVERIFIED_SESSION_POLICY -> emit SESSION_UNVERIFIED(k)
-                                         open_gap_at = k; BLOCK   # fail closed
+                                         open_gap_at = k; BLOCK  # fail closed,
+                                         #                        not a gap
+            EXPECTED_BAR:
+                if coverage_watermark > k:       # successful evidence proves
+                    emit GAP_RECORDED(k)         # the key was genuinely skipped
+                    open_gap_at = k; BLOCK       # -> CERTIFIED_GAP
+                else:
+                    emit EVIDENCE_UNAVAILABLE(k) # provider has not proven
+                    open_gap_at = k; BLOCK       # coverage past k -- blocking
+                    #                              uncertainty, NOT a gap
         break
 ```
+
+### 6.5a Admissibility uses close time, never the market key (P1-5)
+
+**Revision-2 defect.** The previous pseudocode compared `key` — a bar
+**open** time — against `first_admissible_close_time`, a **close**-time
+cutoff. That mixes two clocks and wrongly rejects valid evidence. The
+review's counterexample is exact: an analysis bar closes 10:00, the signal
+seals at 10:02, and the next M5 bar opens 10:00 and closes 10:05. That bar
+closes after T0, so it is genuine forward evidence, yet comparing its 10:00
+open key against 10:02 rejected it.
+
+**Frozen:**
+
+```
+market_key                  = bar.open_time          # ordering only
+admissible                  iff bar.close_time > first_admissible_close_time
+first_admissible_close_time = max(sealed_at, analysis_bar_close_time)
+```
+
+**An open time is never compared against a close-time cutoff.** The two
+clocks serve different purposes and are kept apart by construction.
+
+### 6.5b Absence is not a gap — three distinct states (P1-7)
+
+**Revision-2 defect.** The previous loop classified a missing expected key
+as a gap immediately. That is too strong: a bar can be absent because its
+close has not happened yet, because acquisition has not run, because the
+provider is temporarily unavailable, or because no successful response has
+yet proven the key was skipped. Treating any of those as a gap would let an
+operational problem masquerade as market evidence.
+
+| State | Meaning | Event | Blocks? |
+| --- | --- | --- | --- |
+| **`WAITING / NOT_DUE`** | the key's expected close is still in the future | **none** | n/a — simply wait |
+| **`EVIDENCE_UNAVAILABLE`** | due, expected, but no successful evidence proves coverage past it | `EVIDENCE_UNAVAILABLE` | **yes**, as uncertainty |
+| **`CERTIFIED_GAP`** | due, expected, **and** successful evidence proves coverage beyond it | `GAP_RECORDED` | **yes**, as a gap |
+
+A missing key becomes `GAP_RECORDED` **only** when all three hold:
+
+1. its expected close time is already past the resolver's authoritative
+   reference time; **and**
+2. `forward-session-policy-v0.1` says `EXPECTED_BAR`; **and**
+3. successfully acquired evidence proves coverage beyond that market key —
+   a later canonical bar is present, or an explicit successful
+   **coverage watermark** records how far the provider response reached.
+
+**Provider failure or unavailability never certifies a gap.** Before a key
+is due there is no gap event, no failure event, and no state change.
+`UNVERIFIED_SESSION_POLICY` remains fail-closed *uncertainty*, never a
+market gap.
+
+### 6.5c Terminal disposition at expiry
+
+| At `expires_at` | Terminal state |
+| --- | --- |
+| all levels resolved | `RESOLVED` |
+| unresolved target **+** certified gap | `INSUFFICIENT_DATA` |
+| unresolved target **+** unresolved provider or session uncertainty that prevents an honest verdict | `INSUFFICIENT_DATA` |
+| **genuinely complete evidence** with no resolution | `EXPIRED` |
+
+`EXPIRED` therefore asserts something strong and specific: the evidence was
+complete and the plan simply did not resolve. It is never a fallback for
+missing data.
 
 **While `open_gap_at` is set, no later bar may terminally resolve any still
 unresolved target.** Later bars are still ingested and stored — the evidence
@@ -663,12 +771,6 @@ unresolved earlier gap. When the missing bar arrives it is filled,
 `open_gap_at` clears, and resolution continues chronologically from that
 point. Targets already resolved *before* the gap stay resolved; they were
 decided on complete earlier evidence.
-
-| At `expires_at` | Terminal state |
-| --- | --- |
-| all levels resolved | `RESOLVED` |
-| some unresolved, no blocking gap or session uncertainty | `EXPIRED` |
-| some unresolved **and** a blocking gap or `UNVERIFIED_SESSION_POLICY` persists | `INSUFFICIENT_DATA` |
 
 - **After a terminal state** → recorded as `LATE_EVIDENCE_IGNORED` for
   audit. It never reopens a terminal state — now safe, because a terminal
@@ -690,8 +792,67 @@ Every evidence event records `provider`, `data_semantics`,
 
 ## 7. Persistence contract
 
-Smallest durable model: **two tables, plus one optional derived cache.** No
-migration is written in A11A.
+Minimum source-of-truth model: **three logical stores**, plus one deferred
+derived cache. No migration is written in A11A.
+
+1. **`forward_decision_opportunities`** — the forward decision population
+   (§7.0, P1-6)
+2. **`forward_signals`** — immutable sealed plans (§7.1)
+3. **`forward_outcome_events`** — append-only evidence and lifecycle (§7.2)
+
+**The earlier "two tables" claim was wrong**, not merely minimal. Without a
+durable opportunity population there is nowhere to persist `NO_TRADE`,
+unavailable analyses, non-trackable surfaces or `PLAN_ALREADY_EXPIRED`, so
+A12 could never reconstruct a trustworthy forward Signal Coverage
+denominator — and the design simultaneously claimed `NO_TRADE` *was*
+"recorded as a decision opportunity for A12 coverage". That was a contract
+contradiction; minimalism does not justify making the denominator
+irreproducible.
+
+### 7.0 `forward_decision_opportunities` — the decision population (P1-6)
+
+**One row per unique accepted decision slot, never one row per HTTP
+retry.** Keyed by its own slot identity so retries, refreshes and concurrent
+duplicate requests cannot inflate the population — the same idempotency
+discipline as §2.2, applied to the denominator rather than the numerator.
+
+No existing accepted durable model satisfies this. History/Journal was
+already shown unsuitable (§1.5): it is owner-scoped and opt-in, so its
+population is biased by definition — precisely the defect that would corrupt
+a coverage denominator. Nothing else persists a decision that produced no
+artifact.
+
+| Column | Notes |
+| --- | --- |
+| `forward_opportunity_id` `String(64)` | **PK** — the slot identity digest |
+| `evidence_class` | `CHECK (evidence_class = 'FORWARD_OBSERVED')` |
+| `surface`, `analysis_contract_version` | which runtime produced it |
+| `asset_family`, `instrument`, `timeframe`, `data_shape` | |
+| `trading_style`, `requested_strategy_family` | always known |
+| `selected_strategy_family` nullable | null when the analysis was unavailable |
+| `direction` nullable | null for unavailable; `NO_TRADE` recorded as itself |
+| `analysis_bar_open_time`, `analysis_bar_close_time` `_TS` | exact aware UTC; nullable **only** for a date-keyed non-trackable surface, where no exact instant exists and none is manufactured (P1-2) |
+| `disposition` | frozen vocabulary below |
+| `feature_version`, `strategy_version`, `router_version`, `risk_version` | literal `NONE` where genuinely absent (§2.1a) |
+| `generated_at`, `recorded_at` `_TS` | |
+| `forward_signal_id` nullable **FK** → `forward_signals` | set **only** when a trackable signal was successfully sealed |
+| `idempotency_key` | reused History pattern |
+
+**Frozen disposition vocabulary — every case is an observed runtime case,
+none invented:**
+
+| Disposition | Runtime case |
+| --- | --- |
+| `TRACKED_SIGNAL` | actionable on an accepted surface, sealed; `forward_signal_id` set |
+| `NO_TRADE` | `Direction.NO_TRADE` — a genuine decision not to act |
+| `ANALYSIS_UNAVAILABLE` | `StrategyAnalysisStatus.UNAVAILABLE`, or risk `UNAVAILABLE_NO_REFERENCE_ENTRY` / `UNAVAILABLE_STRATEGY` |
+| `SURFACE_NOT_TRACKABLE` | actionable but excluded by §1.4 — `DAILY_REFERENCE`, date-keyed `D1`, legacy v1/v2 |
+| `PLAN_ALREADY_EXPIRED` | `expires_at <= sealed_at` at seal time (§5.3, OQ-1) |
+
+**A11 still computes no metric.** These are raw facts only. A12 owns every
+numerator and denominator semantic, including whether
+`SURFACE_NOT_TRACKABLE` belongs in a coverage denominator at all — a
+question A11 must not pre-decide.
 
 ### 7.1 `forward_signals` — immutable
 
@@ -728,7 +889,7 @@ migration is written in A11A.
 | `forward_signal_id` | **FK** → `forward_signals`, `ON DELETE RESTRICT` |
 | `sequence` `Integer` | **UNIQUE** `(forward_signal_id, sequence)`, gapless per signal |
 | `target_level` `String` nullable | null for signal-scoped events |
-| `event_type` | `EVIDENCE_EVALUATED`, `TARGET_RESOLVED`, `STOP_HIT`, `GAP_RECORDED`, `EVIDENCE_UNAVAILABLE`, `LATE_EVIDENCE_IGNORED`, `EXPIRED`, `STATE_CHANGED` |
+| `event_type` | frozen vocabulary, §7.2a |
 | `target_state` nullable | reused `TargetState` member |
 | `lifecycle_state` nullable | reused §4.1 state |
 | `evidence_candle_open_time`, `evidence_candle_close_time` `_TS` nullable | |
@@ -736,6 +897,56 @@ migration is written in A11A.
 | `recorded_at` `_TS` | server clock |
 | `idempotency_key` `String(64)` | **UNIQUE** `(forward_signal_id, idempotency_key)` |
 | `detail_json` | bounded audit payload |
+
+### 7.2a Frozen event vocabulary and sealed evidence payload (P1-8)
+
+**Revision-2 defect.** The corrected resolver emits `SESSION_UNVERIFIED` and
+`EVIDENCE_CONFLICT`, neither of which existed in the event vocabulary, and
+the design claimed the lifecycle could be rebuilt "with no provider access"
+while persisting no actual OHLC. Both claims were unsupported by the stored
+shape. Fixed here.
+
+| `event_type` | Emitted when |
+| --- | --- |
+| `EVIDENCE_INGESTED` | an admissible bar is **admitted and stored** (arrival) |
+| `EVIDENCE_EVALUATED` | that bar is **actually processed in chronological resolver order** |
+| `EVIDENCE_CONFLICT` | a differing canonical digest arrives for an already-stored market key — fail closed |
+| `TARGET_RESOLVED` | a level reaches a terminal `TargetState` |
+| `STOP_HIT` | the shared stop is hit; terminates all unresolved levels |
+| `GAP_RECORDED` | a **certified** gap (all three §6.5b conditions) |
+| `EVIDENCE_UNAVAILABLE` | due and expected, but coverage past the key is unproven |
+| `SESSION_UNVERIFIED` | `UNVERIFIED_SESSION_POLICY` at a due key — fail-closed uncertainty |
+| `LATE_EVIDENCE_IGNORED` | evidence arriving after a terminal state, audit only |
+| `EXPIRED` | `expires_at` reached |
+| `STATE_CHANGED` | a lifecycle transition (§4.2) |
+
+**`EVIDENCE_INGESTED` and `EVIDENCE_EVALUATED` are deliberately distinct.**
+A bar that arrives while an earlier gap is blocking progression is
+*ingested*, **not** evaluated. Calling it evaluated would assert the
+resolver had processed it in market order when it had not — exactly the
+arrival-vs-market-order confusion P1-3 removed.
+
+**Frozen evidence payload.** Because the stream must reproduce and audit the
+same lifecycle **without any external data**, every admitted OHLC item
+durably persists, in the sealed event payload:
+
+| Field | Purpose |
+| --- | --- |
+| `market_key` (= bar `open_time`) | ordering |
+| `close_time` | admissibility (§6.5a) |
+| `open`, `high`, `low`, `close` | the exact barrier inputs |
+| `provider`, `data_semantics`, `provider_as_of` | provenance |
+| `canonical_evidence_digest` | duplicate vs conflict detection |
+
+**The resolver never re-fetches a provider during rebuild.** Without the
+stored OHLC, "rebuildable from events" and "first-touch is auditable" would
+both have been false. The `canonical_evidence_digest` is what makes an
+identical duplicate a no-op and a differing one a fail-closed conflict.
+
+A **coverage watermark** is recorded per successful acquisition — how far
+the provider response actually reached — because §6.5b condition 3 cannot be
+evaluated from bar presence alone when the tail of a window is simply
+absent.
 
 ### 7.3 `forward_signal_state` — DEFERRED (OQ-4)
 
@@ -780,8 +991,14 @@ a journal entry to a forward signal; that is an A12 concern.
 
 ## 8. Metric boundary
 
-A11 records **raw forward facts only**: sealed plans, evidence events,
-per-level `TargetState`, lifecycle states, timestamps, gaps and provenance.
+A11 records **raw forward facts only**: the decision population (§7.0),
+sealed plans, evidence events, per-level `TargetState`, lifecycle states,
+timestamps, certified gaps, uncertainty and provenance.
+
+The decision population exists so that A12 can reconstruct a forward
+coverage denominator **from durable facts rather than inference**. A11
+records dispositions; it does not decide which of them belong in any
+denominator.
 
 **A11 computes and displays no rate.** No TP-vs-SL, no Signal Coverage, no
 Resolution Rate, no global accuracy, no win rate, no PnL, Sharpe,
@@ -879,16 +1096,24 @@ providers.
 
 - **Responsibility:** new `app/forward_tracking/` package with
   `FORWARD_SIGNAL_IDENTITY_VERSION`, `forward_signal_id()`,
-  `tracking_slot_key()`, `ForwardSignal`/`ForwardOutcomeEvent` models, the
-  `FORWARD_OBSERVED` evidence class, the schema and one additive migration.
-  Pure and offline.
+  `tracking_slot_key()`, `forward_opportunity_id()`, the canonical decimal
+  format (§2.1), the per-surface version adapter (§2.1a), the
+  `ForwardDecisionOpportunity` / `ForwardSignal` / `ForwardOutcomeEvent`
+  models, the `FORWARD_OBSERVED` evidence class, the frozen disposition and
+  event vocabularies, the **three**-store schema (§7.0-§7.2) and one
+  additive migration. Pure and offline.
 - **No-go:** no resolver, **no provider logic and no session logic**, no
   API, no ingestion; no change to `historical_evaluation`, History/Journal,
   or any accepted analysis path. **`forward_signal_state` is not created**
   (OQ-4).
 - **Gate:** identity determinism and collision tests (retry → same id;
-  changed geometry → different id; slot uniqueness refuses a second seal);
-  a test that no historical identity can produce a forward digest; migration
+  changed geometry → different id; **changed target *price* → different
+  id**; slot uniqueness refuses a second seal); **scale-equivalent decimals
+  `1` / `1.0` / `1.00` produce one identity, exponent forms are suppressed,
+  and non-finite values are rejected** (§2.1); the version adapter emits
+  literal `NONE` for the cross-asset fields that do not exist; **retries of
+  one decision slot produce exactly one opportunity row** (§7.0); a test
+  that no historical identity can produce a forward digest; migration
   applies and rolls back cleanly.
 - **Files:** `app/forward_tracking/{__init__,domain,identity,models,schema,
   repository}.py`, `alembic/versions/0006_a11b_forward_tracking.py`,
@@ -907,9 +1132,19 @@ providers.
 - **Gate:** fixture-driven tests for every transition and every terminal
   state, **including `PARTIALLY_RESOLVED → INSUFFICIENT_DATA`** (P1-4);
   **the P1-3 counterexample as a regression — SL at 10:05 and TP at 10:06
-  with 10:06 arriving first must resolve SL**; a test that a gap blocks
-  progression and that filling it resumes chronologically; a test that
-  conflicting OHLC for one market key fails closed; a test that a provider
+  with 10:06 arriving first must resolve SL**; **the P1-5 counterexample —
+  an analysis bar closing 10:00, sealed 10:02, and an M5 bar opening 10:00
+  and closing 10:05 must be ADMITTED, proving an open time is never compared
+  against a close-time cutoff**; **the P1-7 three-state distinction — a key
+  whose close is still future emits nothing, a due key without proven
+  coverage emits `EVIDENCE_UNAVAILABLE`, and only a due key with coverage
+  proven beyond it emits `GAP_RECORDED`, with provider failure never
+  certifying a gap**; a test that a gap blocks progression and that filling
+  it resumes chronologically; a test that conflicting OHLC for one market
+  key fails closed; **a rebuild test proving the lifecycle reproduces from
+  the event stream alone with no provider access, which requires the frozen
+  evidence payload (§7.2a)**; **a test that a bar arriving while a gap
+  blocks progression is `EVIDENCE_INGESTED` and NOT `EVIDENCE_EVALUATED`**; a test that a provider
   outage cannot produce a loss; a test that late evidence never reopens a
   terminal state; cache-equals-replay if
   §7.3 is built; an import-graph test asserting the resolver reruns no
@@ -1032,6 +1267,29 @@ vs market-order conflation would have produced silently wrong TP-vs-SL
 outcomes, and the revision-1 identity preimage listed `strategy_version` and
 `router_version` unconditionally, which would have forced invented values
 for cross-asset — exactly the fabrication this design is meant to prevent.
+
+---
+
+## 16. Revision 3 — corrections applied
+
+The re-review accepted P1-1..P1-4 as correctly applied and returned four
+further findings. All are applied here; none required a runtime, migration,
+provider, A10-evidence or protected-research change.
+
+| Finding | Correction |
+| --- | --- |
+| **P1-5** admissibility compared the wrong clock | **My bug.** The pseudocode compared a bar **open** key against a **close**-time cutoff, wrongly rejecting a bar that opens before T0 but closes after it. Frozen: `market_key = bar.open_time` for ordering **only**; admissibility is `bar.close_time > first_admissible_close_time`. The counterexample is now a required A11C regression. §6.5a. |
+| **P1-6** no durable decision population | **Contract contradiction I introduced.** The design said `NO_TRADE` was "recorded as a decision opportunity for A12 coverage" while providing no store for it, so A12 could not have reconstructed a trustworthy denominator. Added `forward_decision_opportunities`, one row per unique accepted slot, with a frozen disposition vocabulary drawn only from observed runtime cases. §7.0, §1.2, §8. |
+| **P1-7** absence treated as a gap | **Over-strong.** A bar can be absent because it is not due, acquisition has not run, or the provider failed — none of which is market evidence. Split into `WAITING / NOT_DUE`, `EVIDENCE_UNAVAILABLE` and `CERTIFIED_GAP`, with `GAP_RECORDED` requiring all three conditions including a successful **coverage watermark**. Provider failure never certifies a gap. `EXPIRED` now asserts genuinely complete evidence. §6.5b, §6.5c. |
+| **P1-8** events could not rebuild what they claimed | **Unsupported claim.** `SESSION_UNVERIFIED` and `EVIDENCE_CONFLICT` were emitted but absent from the vocabulary, and "rebuildable with no provider access" was false without stored OHLC. Vocabulary aligned; the exact normalized evidence (`market_key`, `close_time`, OHLC, provider, semantics, `provider_as_of`, `canonical_evidence_digest`) is now durably frozen; `EVIDENCE_INGESTED` and `EVIDENCE_EVALUATED` are separated so a gap-blocked bar is never called evaluated. §7.2a. |
+| **Decimal canonicalisation** | One frozen format for `entry`, `stop` and target prices: no exponent, stripped trailing zeros and point, exact value preserved, non-finite rejected. `str(Decimal)` is explicitly not relied on, since scale would otherwise mint two identities for one plan. §2.1. |
+| **Persistence shape** | Now **three** logical source-of-truth stores. The prior "two tables" minimalism was wrong where it made the A12 denominator irreproducible. `forward_signal_state` remains deferred (OQ-4). §7. |
+
+**Three of these four were my own defects rather than refinements:** the
+clock mix-up in P1-5 would have silently discarded the first bar of valid
+evidence on many signals, P1-6 left a stated contract unimplementable, and
+P1-8 claimed an audit and rebuild guarantee the stored shape could not
+honour.
 
 **A11A remains `DESIGN ACTIVE / REVIEW_PENDING`. Not self-accepted. A11B has
 not started.**
