@@ -310,7 +310,7 @@ historical v0.2 ambiguity policy if one is needed.
 "Accuracy" alone is too ambiguous to be a metric name. The future
 product freezes these explicit metric names:
 
-**Primary supervisor metric — `TP-vs-SL Win Rate`:**
+**Primary supervisor metric — `TP-vs-SL`:**
 
 ```
 tp_hits / (tp_hits + sl_hits)
@@ -338,12 +338,12 @@ If a denominator is zero, the future product must display/return
 **This does not reinterpret the existing `backtest-v0.1.win_rate`**
 field (`services/engine/app/backtest/models.py`); that field's meaning
 is untouched. The new product metric uses an explicit new name
-(`TP-vs-SL Win Rate`) so the two are never confused.
+(`TP-vs-SL`) so the two are never confused.
 
 ### Performance population and coverage (D107)
 
-`TP-vs-SL Win Rate` alone does not say how *selective* the system was —
-a high win rate over a tiny, cherry-picked population is misleading.
+`TP-vs-SL` alone does not say how *selective* the system was —
+a high rate over a tiny, cherry-picked population is misleading.
 A7 hardens the contract with an explicit population/coverage
 requirement:
 
@@ -360,7 +360,7 @@ requirement:
 
 To prevent a high win rate from hiding extremely low signal coverage,
 the future product freezes (at minimum) these population concepts,
-which A12 must expose alongside every `TP-vs-SL Win Rate`:
+which A12 must expose alongside every `TP-vs-SL`:
 
 ```
 Analysis / Decision Opportunity Count
@@ -372,7 +372,7 @@ Signal Coverage
 
 `Signal Coverage` is the proportion of decision opportunities that
 actually produced an actionable, outcome-eligible signal — it is
-reported *alongside*, never merged into, `TP-vs-SL Win Rate`.
+reported *alongside*, never merged into, `TP-vs-SL`.
 
 `HISTORICAL_SIMULATED` and `FORWARD_OBSERVED` are not forced onto one
 universal denominator: their opportunity populations may genuinely
@@ -380,7 +380,7 @@ differ (e.g. a historical evaluation sweeping a fixed candle set vs. a
 forward stream of user-triggered analyses), and **A10**/**A11** each
 define their own evidence-class-specific exact population protocol. A7
 only freezes the requirement that **A12** must expose enough of the
-counts above, per evidence class, that a `TP-vs-SL Win Rate` can never
+counts above, per evidence class, that a `TP-vs-SL` can never
 be read without also seeing how selective the system was to produce
 that sample. This does not alter `backtest-v0.1`.
 
@@ -390,7 +390,7 @@ Every displayed rate must include, or be directly paired with, its
 sample size. Example:
 
 ```
-TP-vs-SL Win Rate: 64.8%
+TP-vs-SL: 64.8%
 Resolved sample: n=216
 ```
 
@@ -643,13 +643,13 @@ production-hardening infrastructure.
 
 ### A12 — Performance Analytics + Product UI
 
-**Owns:** the analytics API/aggregation; `TP-vs-SL Win Rate`; the
+**Owns:** the analytics API/aggregation; `TP-vs-SL`; the
 required breakdowns; mandatory sample sizes; historical-vs-forward
 separation; Analyze-page selection enhancements; the Performance page;
 recent-outcome presentation; exposing the population/coverage counts
 (§6.9) — Analysis/Decision Opportunity Count, Actionable Signal Count,
 `NO_TRADE` Count, Unavailable/Unevaluable Count, and Signal Coverage —
-alongside every `TP-vs-SL Win Rate` so it is never read without
+alongside every `TP-vs-SL` so it is never read without
 knowing how selective the system was; presenting `FORWARD_OBSERVED`
 results labeled as forward-observed **signal outcome** performance,
 never as executed/realized trading performance (§6.6).

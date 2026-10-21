@@ -21,8 +21,11 @@ review accepted the sealed A10B5 production evidence on a read-only audit.
 This accepts **historical-simulated evidence quality and claim discipline
 only** — not profitability, not live or forward-observed performance, and
 not any global "VSignal accuracy" number, none of which exists or is
-derivable. A11 (forward-observed tracking) and A12 (Performance UI) have
-not started, and no product surface displays A10B5 metrics.
+derivable. **A11A design is `COMPLETE / ACCEPTED` (D168); A11 implementation
+(A11B onward) and A12 have not started**, and no product surface displays
+A10B5 metrics.
+
+**A11A — Forward Signal Lifecycle & Outcome Tracking = `COMPLETE / ACCEPTED` (D168).** External review returned **CORE CONTRACT = PASS** on the revision-4 design and accepted it after one documentation-consistency pass. A **design and contract acceptance only** — no runtime code, migration, job, API, UI or provider request exists, and none is authorized by it. The contract is frozen across twelve findings: the causal cut (`first_admissible_market_key`, whole bars only, no straddling bar and no slicing), two identity preimages (`forward-signal-v0.1` binding real target prices, `forward-opportunity-v0.1` with source-native `BAR_OPEN_UTC` / `SESSION_DATE` / `OBSERVED_DATE` anchors so no date is ever converted to midnight), one canonical decimal format, a six-state lifecycle with no invented `CANCELLED`/`INVALID`, market-time-ordered resolution with certified-gap blocking, `forward-session-policy-v0.1` (A11 never reuses A10's 2022-2024-frozen calendars), `forward-outcome-policy-v0.1` resolving on the signal's own timeframe only with same-bar conflicts reported `AMBIGUOUS`, and three durable stores so A12 can reconstruct a forward coverage denominator from facts rather than inference. **A11B = `NOT STARTED / NEXT`**; **A11 = `ACTIVE / NOT COMPLETE`**; **A12 and A13 remain `LOCKED / FUTURE`**. A11 records raw forward facts and computes no rate, preserving the A10B6 claim boundary and `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §13.1. See `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md`.
 
 *Status convention in this file: paragraphs below are per-slice records
 written at their own pass, so a paragraph closing an earlier slice may

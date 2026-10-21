@@ -3,8 +3,11 @@
 **A10 — Historical Signal Evaluation v2 = `COMPLETE / ACCEPTED` (D167).**
 The external A10B6 review accepted the sealed A10B5 production evidence on
 a read-only audit — historical-simulated evidence quality and claim
-discipline only, never profitability or forward-observed performance. A11
-and A12 have not started.
+discipline only, never profitability or forward-observed performance. **A11A design is
+`COMPLETE / ACCEPTED` (D168); A11 implementation (A11B onward) and A12 have
+not started.**
+
+**A11A — Forward Signal Lifecycle & Outcome Tracking = `COMPLETE / ACCEPTED` (D168).** External review returned **CORE CONTRACT = PASS** on the revision-4 design and accepted it after one documentation-consistency pass. A **design and contract acceptance only** — no runtime code, migration, job, API, UI or provider request exists, and none is authorized by it. The contract is frozen across twelve findings: the causal cut (`first_admissible_market_key`, whole bars only, no straddling bar and no slicing), two identity preimages (`forward-signal-v0.1` binding real target prices, `forward-opportunity-v0.1` with source-native `BAR_OPEN_UTC` / `SESSION_DATE` / `OBSERVED_DATE` anchors so no date is ever converted to midnight), one canonical decimal format, a six-state lifecycle with no invented `CANCELLED`/`INVALID`, market-time-ordered resolution with certified-gap blocking, `forward-session-policy-v0.1` (A11 never reuses A10's 2022-2024-frozen calendars), `forward-outcome-policy-v0.1` resolving on the signal's own timeframe only with same-bar conflicts reported `AMBIGUOUS`, and three durable stores so A12 can reconstruct a forward coverage denominator from facts rather than inference. **A11B = `NOT STARTED / NEXT`**; **A11 = `ACTIVE / NOT COMPLETE`**; **A12 and A13 remain `LOCKED / FUTURE`**. A11 records raw forward facts and computes no rate, preserving the A10B6 claim boundary and `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §13.1. See `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md`.
 
 *Status convention: paragraphs below are per-slice records written at their
 own pass, so one closing an earlier slice may still read "A10 remains
@@ -1146,7 +1149,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   evidence classes; future immutable forward-signal identity (semantic
   only, no schema/migration); target-level (`TP1`/`TP2`/`TP3`) outcome
   states (`OPEN`/`TP_HIT`/`SL_HIT`/`EXPIRED`/`AMBIGUOUS`/
-  `INSUFFICIENT_DATA`); the explicitly-named `TP-vs-SL Win Rate` metric
+  `INSUFFICIENT_DATA`); the explicitly-named `TP-vs-SL` metric
   family, every rate paired with a mandatory sample size and never
   dividing by zero; the confidence-terminology boundary; research
   isolation (R2C/Phase 12B/2025/2026 all untouched); the versioning rule
@@ -1384,7 +1387,7 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   FUTURE.** Owns immutable forward-signal identity and target-level
   outcome tracking.
 - **A12 (Performance Analytics + Product UI) — LOCKED / FUTURE.** Owns
-  the `TP-vs-SL Win Rate` analytics API and the in-app Performance page.
+  the `TP-vs-SL` analytics API and the in-app Performance page.
 - **A13 (Production Hardening & Operational Runtime, carries the
   complete original pre-D106 "A7 — Production Hardening" scope intact,
   was Phase 17) — LOCKED / FUTURE**, pending A7–A12. Per D75, must:
