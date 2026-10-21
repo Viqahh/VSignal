@@ -13415,3 +13415,376 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   authorization. The A10B6 Caveat R2 provider-import isolation remains a
   standalone P2, recommended before A12 and explicitly not an A11B
   prerequisite.
+
+### D169 — A11B forward identity + persistence core
+
+- **Decision:** **`A11B = IMPLEMENTATION COMPLETE / REVIEW_PENDING`**. The
+  pure, offline identity and persistence core of the accepted A11A contract
+  (D168). **Not self-accepted.** `A11A` stays `COMPLETE / ACCEPTED`,
+  `A11` stays `ACTIVE / NOT COMPLETE`, `A11C`/`A11D`/`A11E` have not
+  started, and `A12`/`A13` remain `LOCKED / FUTURE`.
+- **Starting state:** `main` at
+  `5b3c4465ab26e5685305dcc888575667fa1c7539` (PR #18's merge commit), CI run
+  `39592479679` green, clean tree. Branch
+  `a11b-forward-identity-persistence` cut from that exact commit; the merged
+  A11A branch was not reused.
+- **New package** `services/engine/app/forward_tracking/` —
+  `domain.py`, `identity.py`, `models.py`, `schema.py`, `repository.py`,
+  `__init__.py`. Nothing outside it changed.
+- **Implemented:**
+  - `FORWARD_OBSERVED` as A11's own evidence class.
+    `historical_evaluation.EvidenceClass` is **untouched** and still has
+    `HISTORICAL_SIMULATED` as its only member, asserted by test.
+  - `forward_signal_id()` and `tracking_slot_key()` in the frozen field
+    order. Identity binds the **actual target prices**, not just the level
+    labels, so two plans over one slot differing only in target cannot
+    collide. `generated_at`/`sealed_at` are not parameters at all, which is
+    how retry idempotency is guaranteed rather than merely intended.
+  - `canonical_decimal()`: no exponent, no insignificant trailing zeros, no
+    trailing point, no rounding, non-finite rejected.
+    `Decimal("1")`/`("1.0")`/`("1.00")` all serialise to `1`.
+    `str(Decimal)` is deliberately not relied on, since it carries the
+    constructing scale.
+  - Per-surface version adapter: crypto uses its real runtime versions;
+    cross-asset emits the literal `NONE` for `strategy_version` and
+    `router_version`, which `app/cross_asset/runtime.py` genuinely does not
+    expose (asserted by scanning the module).
+  - `forward_opportunity_id()` with the three frozen anchor kinds. A
+    `SESSION_DATE`/`OBSERVED_DATE` anchor stays an ISO date and a datetime
+    is **refused**, so no midnight instant is ever fabricated.
+  - `first_admissible_market_key()` from
+    `causal_cut = max(sealed_at, analysis_bar_close_time)` — the **only**
+    live admissibility threshold. The deprecated
+    `first_admissible_close_time` is absent, asserted by test.
+  - Frozen disposition vocabulary (`TRACKED_SIGNAL`, `NO_TRADE`,
+    `ANALYSIS_UNAVAILABLE`, `SURFACE_NOT_TRACKABLE`,
+    `PLAN_ALREADY_EXPIRED`) and the twelve-member event vocabulary. Legacy
+    v1/v2 is absent from both, because A11 v0.1 never observes it.
+  - **Three** source-of-truth stores with one additive migration
+    `0006_a11b_forward_tracking` (revises `0005_us100_history_symbol`).
+    `forward_signals` is directional-only, `OHLC`-only, `FORWARD_OBSERVED`
+    only, `tracking_slot_key` UNIQUE, `expires_at > sealed_at`, and carries
+    **no `dataset_hash`** column — its absence is the structural
+    discriminator from historical identity.
+    `forward_decision_opportunities` enforces that
+    `disposition = 'TRACKED_SIGNAL'` holds exactly when
+    `forward_signal_id` is set. `forward_outcome_events` is append-only with
+    `UNIQUE(forward_signal_id, sequence)` and
+    `UNIQUE(forward_signal_id, idempotency_key)`, and a CHECK that only
+    `ACQUISITION_COVERAGE` may carry a `coverage_watermark` so a failed
+    acquisition can never certify a gap.
+  - `forward_signal_state` is **not** created (OQ-4).
+- **Provider-free by structure, and one real defect found in doing so.**
+  The first draft imported `app.cross_asset.runtime` to reuse a version
+  string, which transitively pulled in the provider adapters and `httpx` —
+  recreating the A10B6 Caveat R2 defect in brand-new code. The two analysis
+  contract versions are therefore declared in `domain.py` with that
+  rationale recorded, and a test pins them to the runtime values so they
+  cannot drift silently while production code stays provider-free. A
+  clean-subprocess boundary test proves the package reaches no HTTP client
+  and no `historical_evaluation` module.
+- **Scope held:** no resolver, lifecycle engine, session policy, provider
+  call, acquisition job, runtime ingestion, API route, BFF, UI, metric,
+  Signal Coverage, TP-vs-SL, Resolution Rate, state cache, A12 or A13 work,
+  lower-timeframe disambiguation, or historical replay change. Asserted by a
+  per-module scan that strips docstrings and comments, so prose explaining
+  an absence cannot trip it and cannot excuse one either.
+- **Tests:** 105 focused (identity 47, models 15, boundaries 14, persistence
+  24, migration 5). Full engine suite **4,017 passed, 0 skipped** with a
+  disposable Postgres attached — the 151 DB tests that normally skip were
+  exercised. `ruff check .` clean, `git diff --check` clean. Migration
+  upgrade **and** downgrade verified, with a round-trip proving only the
+  three forward tables move and the accepted A5 History/Journal tables
+  survive.
+- **Two implementation bugs fixed during the slice**, both mine: a
+  constraint name of 67 characters exceeded Postgres's 63-character
+  identifier limit and broke the migration, and the first boundary tests
+  scanned raw file text so they flagged the prose *explaining* why `httpx`
+  is avoided. The first was renamed; the second now scans code with
+  docstrings and comments stripped rather than weakening the assertion.
+- **Untouched:** `historical_evaluation`, History/Journal semantics,
+  strategy, router, risk, feature formulas, cross-asset runtime semantics,
+  and all A10 sealed evidence. No A10 rerun and **zero provider requests**.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+
+### D170 — A11B external-review hardening (P1-13..P1-19)
+
+- **Decision:** close all seven findings from the external review of D169.
+  **A11B stays `IMPLEMENTATION COMPLETE / REVIEW_PENDING` and is not
+  self-accepted.** No scope was added: still identity and persistence only,
+  on the same branch and the same PR #19.
+- **P1-13 — decimal canonicalisation could round.** `canonical_decimal()`
+  used `Decimal.normalize()`, which applies the active `decimal` context.
+  Verified empirically: a 34-significant-digit price was silently rounded to
+  28, violating "preserve exact numeric value -- never round". Rewritten to
+  render the original object with positional `f` and strip only
+  insignificant fractional zeros; `normalize()`, `quantize()` and unary plus
+  are now absent, asserted by a source check. The global context was **not**
+  raised, since that would be a workaround. Regressions cover 34- and
+  50-digit values and prove identity stability at context precisions 9, 28
+  and 50.
+- **P1-14 — the stored causal key could violate P1-9.** The model and DB
+  required only `>= analysis_bar_close_time`, so analysis close 10:00 with
+  seal 10:06 and key 10:05 was storable -- admitting a bar whose interval
+  began before the signal existed. Now `ForwardSignal` carries
+  `timeframe_seconds` and **recomputes** the key, accepting only the exact
+  derivation rather than any later timestamp, and the DB adds
+  `first_admissible_market_key >= sealed_at` as defence in depth.
+- **P1-15 — the trust boundary was bypassable.** `repository.py` took
+  `dict[str, Any]`, so callers could store a well-shaped but unrelated
+  64-hex id, a slot key unrelated to the decision slot, a geometry
+  inconsistent with its level list, or an anchor value inconsistent with its
+  bar open. Writes now take **validated models**, and the models recompute
+  `forward_signal_id`, `tracking_slot_key`, `target_geometry`,
+  `first_admissible_market_key`, `forward_opportunity_id` and the canonical
+  `anchor_value` from the row's own fields. A caller-supplied digest is
+  never trusted. Date anchors must have **both** bar timestamps NULL, so no
+  midnight is manufactured. Negative tests cover each wrong-but-well-shaped
+  id.
+- **P1-16 — the source-of-truth tables were not append-only.** Direct
+  `UPDATE`/`DELETE` was permitted on all three. Migration-owned functions
+  and triggers now protect each table, following the accepted pattern in
+  `0003_a5_history_journal.py`, with short identifiers well inside
+  Postgres's 63-character limit. `TRUNCATE` remains available for test
+  cleanup. Real-Postgres tests prove `UPDATE` and `DELETE` fail on all
+  three, and a downgrade test proves all 6 triggers and 3 functions are
+  removed cleanly and restored on re-upgrade.
+- **P1-17 — the target-state vocabulary was unenforced.** `target_state`
+  was a free `str` with no CHECK, so `WIN` or `CANCELLED` could enter the
+  stream and corrupt A11C rebuild and later A12 aggregates. Added a local
+  `ForwardTargetState` with exactly the six accepted values plus a DB CHECK.
+  It is **declared, not imported**, so production forward code stays free of
+  `historical_evaluation`; a **test-only** parity assertion pins it to
+  `historical_evaluation.domain.TargetState`.
+- **P1-18 — the frozen payload was optional.** `EVIDENCE_INGESTED` could be
+  stored with no market key, OHLC, digest or provider, and
+  `ACQUISITION_COVERAGE` with a NULL watermark -- rows that could not
+  support the event-only rebuild invariant the contract promises. Both now
+  require their full payload at model **and** DB level, with
+  `requested_window_start <= requested_window_end`.
+  `acquisition_request_id` stays optional per A11A's "when available", and
+  `EVIDENCE_EVALUATED` only has to **reference** an already-admitted market
+  key rather than duplicate the OHLC -- the smallest contract sufficient for
+  rebuild.
+- **P1-19A — target order was not canonical.** `target_geometry()`
+  preserved caller order, so `2=110;1=105;3=115` and `1=105;2=110;3=115`
+  minted different ids for one semantic geometry. Added
+  `canonical_target_levels()`, which reorders to the frozen per-family order
+  (crypto `1,2,3`; cross-asset `PRIMARY`) and refuses an unknown, duplicated
+  or partial level set. Canonicalising was chosen over failing closed
+  because it preserves retry idempotency. A permutation regression proves
+  one geometry gives one identity.
+- **P1-19B — the event sequence was not gapless.** `append_event()`
+  accepted any positive integer, so `sequence=3` could be a signal's first
+  event. The signal row is now locked `SELECT ... FOR UPDATE`, serialising
+  writers per signal; inside the lock the next sequence is either allocated
+  or the supplied one is checked to equal it exactly. The idempotency check
+  runs **before** the sequence rule, so replaying an existing event stays a
+  no-op rather than being refused for proposing a used number. Real-Postgres
+  tests cover first-event-3 refused, 1-then-3 refused, 1-then-2 accepted,
+  and two concurrency cases proving writers can neither duplicate nor skip a
+  number.
+- **Tests:** 169 focused (identity 47, hardening 57, persistence 29,
+  boundaries 14, models 14, migration 6, concurrency 2). Full engine suite
+  **4,081 passed, 0 skipped** with a disposable Postgres attached.
+  `ruff check .` clean, `git diff --check` clean. Migration upgrades and
+  downgrades cleanly with the accepted History/Journal tables preserved.
+- **Seven existing tests were rewritten rather than relaxed.** After P1-15
+  they built records from hand-written dictionaries that validation now
+  correctly refuses; they were moved onto shared factories that construct
+  valid records so each negative test perturbs exactly one field. That the
+  old tests broke is the hardening working.
+- **Scope unchanged:** the provider-import decision stands (two locally
+  declared contract versions plus the parity test); the standalone A10B6
+  Caveat R2 refactor was **not** performed here. No resolver, lifecycle
+  logic, session logic, acquisition, ingestion, API, UI, metrics or
+  scheduler. `historical_evaluation`, History/Journal semantics, strategy,
+  router, risk, feature formulas and cross-asset runtime semantics are
+  untouched. No A10 rerun, **zero provider requests**, no protected research
+  access.
+
+### D171 — A11B final implementation-consistency hardening (P1-20..P1-24)
+
+- **Decision:** close the five remaining persistence/identity invariants
+  from the second external review of A11B. **A11B stays
+  `IMPLEMENTATION COMPLETE / REVIEW_PENDING` and is not self-accepted.**
+  P1-13..P1-19 were verified closed and are untouched. No scope was added:
+  still identity and persistence only, on the same branch and PR #19.
+- **P1-20 — the bar duration was caller-controlled.** D170 added a
+  `timeframe_seconds` field so the model could recompute the causal key, but
+  accepted it independently of `timeframe`. `timeframe="M5"` with
+  `timeframe_seconds=600` was internally consistent to the model and
+  semantically wrong: with analysis close 10:10 and seal 10:11 it derived
+  10:20 where canonical M5 admits 10:15. Worse, the duration is **not**
+  hashed into `forward_signal_id`, so one signal identity could carry two
+  different causal-key derivations — which breaks retry determinism and
+  P1-9 causality — and A11A §7.1 never declared such a column. The
+  parameter, the model field and the column are all **removed**;
+  `first_admissible_market_key()` now takes `timeframe` and derives the
+  duration through a new `timeframe_seconds()` helper reading
+  `TIMEFRAME_SECONDS_V2` — the same accepted v2/v3 mapping
+  `app.cross_asset.domain.interval_seconds` reads, so there is no second
+  source of truth for bar length. Importing `app.trading_modes.domain`
+  reaches no provider adapter and therefore no HTTP client, unlike
+  `app.cross_asset.runtime`, so the Caveat R2 boundary is preserved and the
+  constant was reused rather than redeclared. A regression proves the
+  600-second reading is unrequestable at every layer, and the migrated table
+  has no such column.
+- **P1-21 — the frozen tracked-surface matrix was not enforced.**
+  `ForwardSignal` checked only `direction` and `data_shape`, so a
+  `CROSS_ASSET` signal on date-keyed `D1`, a cross-asset plan carrying
+  crypto's `1/2/3`, a crypto plan carrying `PRIMARY`, and a surface paired
+  with the other surface's analysis contract or asset family were all
+  constructible — each forbidden by A11A §1.4, and each would force a
+  resolver to invent a verdict the surface cannot support. Added
+  `TRACKED_SURFACE_MATRIX` (§1.4 transcribed, **not** a new matrix) and
+  `require_tracked_surface()`, enforced in the model, plus a DB CHECK
+  `ck_forward_signals_tracked_surface_matrix`. The canonical
+  `target_geometry` ordering from P1-19A is what makes the level set
+  checkable in SQL as a pattern.
+- **P1-22 — an opportunity's signal link could be semantically wrong.** The
+  FK proved the referenced signal existed, not that it was **this
+  decision's**: a BTC opportunity pointing at a valid ETH signal satisfied
+  it, which would corrupt the durable relationship A12 later reads to
+  attribute an outcome back to the decision population. Two fixes. First,
+  `surface_anchor_rule()` freezes the surface-anchor matrix — crypto and
+  intraday cross-asset OHLC are `BAR_OPEN_UTC`, date-keyed `D1` is
+  `SESSION_DATE`, `DAILY_REFERENCE` is `OBSERVED_DATE`, and the latter two
+  are never trackable — so `SURFACE_NOT_TRACKABLE` can no longer be emitted
+  for a trackable cell and `TRACKED_SIGNAL` requires a `BAR_OPEN_UTC`
+  trackable one. Second, `record_opportunity()` now fetches the referenced
+  signal and **fails closed** unless all sixteen shared immutable facts
+  agree and the signal's `tracking_slot_key` equals the opportunity's
+  decision slot. Checked against the stored row, before the insert, so a
+  mismatched link is never durable. Validating only the anchor *rendering*
+  previously left the **choice** of anchor to the caller.
+- **P1-23 — source-of-truth events could still be semantically empty.**
+  P1-18 hardened the two richest payloads and left the rest: a
+  `TARGET_RESOLVED` with no level and no state, a `STATE_CHANGED` with no
+  state, a `GAP_RECORDED`/`EVIDENCE_UNAVAILABLE`/`SESSION_UNVERIFIED` with
+  no market key, an `EVIDENCE_CONFLICT` with no digest. None can reproduce
+  the event-only rebuild invariant — a replay would have to guess which
+  target resolved or where the gap was. Each now requires its minimum
+  payload at model **and** DB level, and `TARGET_RESOLVED` must carry a
+  **terminal** state: `OPEN` is a live state, so resolving to it would
+  record a resolution that did not happen. The SQL `IS NOT NULL` in that
+  CHECK is load-bearing — `x IN (...)` evaluates to NULL rather than FALSE
+  for a NULL `x`, and a CHECK passes on NULL. `WAITING` remains ephemeral
+  and unpersisted; no resolver, transition engine or lower-timeframe logic
+  was added, and gap certification stays A11C's.
+- **P1-24 — a version stamp could contradict its digest.**
+  `forward_signal_id()` always hashes under `forward-signal-v0.1` and
+  `forward_opportunity_id()` under `forward-opportunity-v0.1`, but the rows
+  accepted an arbitrary stamp — a record whose digest was produced by one
+  algorithm while its metadata claimed another, so a later reader deciding
+  how to verify it would choose the wrong rule. Exact equality is now
+  enforced at model and DB level. **Neither version was bumped.**
+- **Tests:** 242 focused forward-tracking tests (up from 169), including a
+  new `test_final_hardening.py` and the matching real-Postgres proofs in
+  `test_persistence.py`. Full engine suite **4,154 passed, 0 skipped** with
+  a disposable Postgres attached. `ruff check .` clean, `git diff --check`
+  clean. The migration upgrades, downgrades and re-upgrades cleanly; all six
+  append-only triggers and three functions disappear on downgrade and are
+  restored, and the accepted History/Journal tables are preserved
+  throughout.
+- **Three existing tests were adapted rather than relaxed.** Two enumerated
+  the frozen disposition and event vocabularies with empty rows, and one
+  built a `DAILY_REFERENCE` opportunity on the crypto surface. All three now
+  record those cases where they actually occur, with the payload a replay
+  needs. The vocabularies are unchanged; only dishonest rows are gone.
+  `ForwardTrackingError` also became a `ValueError` subclass, so a refusal
+  raised by an identity helper inside a model validator is collected as a
+  validation error instead of escaping the constructor as an unrelated type.
+- **Scope unchanged:** exact decimal canonicalisation, append-only triggers,
+  the local `ForwardTargetState` with its test-only A10 parity pin, the
+  provider-free import boundary, the locally declared analysis contract
+  versions with their parity tests, the gapless sequence lock, the
+  three-table architecture and the absence of `forward_signal_state` all
+  stand. The standalone A10B6 Caveat R2 refactor was **not** performed here;
+  it remains recommended before A12 and is not an A11B prerequisite. No
+  resolver, lifecycle engine, session policy, provider call, acquisition,
+  ingestion, API, BFF, UI, metric, scheduler, A10 replay or protected
+  research access was added. **A11 = ACTIVE / NOT COMPLETE;
+  A11C/A11D/A11E = NOT STARTED; A12/A13 = LOCKED / FUTURE.** Zero provider
+  requests; the A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+
+### D172 — A11B external acceptance: forward identity + persistence core
+
+- **Decision:** record the external acceptance of A11B against the exact
+  reviewed implementation. **A11B = `COMPLETE / ACCEPTED`.** The verdict was
+  **PASS WITH DOCUMENTATION FIX**, `P0 = 0 / P1 = 0 / P2 = 1`, with
+  P1-13..P1-24 verified closed and no remaining runtime, identity,
+  persistence, migration or concurrency finding. This decision changes
+  **documentation and status only** — no executable, test or migration file
+  was touched.
+- **Accepted implementation head:**
+  `00df9e9b1a3f9e52756b1fd1ebebc234164aa738` (base
+  `5b3c4465ab26e5685305dcc888575667fa1c7539`).
+- **Acceptance gate:** CI run **39627738317**, completed / success —
+  `engine` success (**4,154 passed, 32 warnings, 0 skipped**), `web`
+  success, Vercel engine and web both success.
+- **What this acceptance covers.** Identity and persistence only: the
+  `FORWARD_OBSERVED` ownership boundary; the `forward-signal-v0.1` and
+  `forward-opportunity-v0.1` identities; exact context-independent decimal
+  canonicalisation; canonical target geometry; source-native opportunity
+  anchors; the frozen trackable-surface matrix; the canonical
+  timeframe-derived causal cut; the per-surface version adapter; the three
+  source-of-truth stores; immutable/append-only database protection; the
+  validated identity trust boundary; tracked opportunity-to-signal
+  integrity; the frozen `TargetState` and event vocabularies; the durable
+  evidence and acquisition-coverage payloads; gapless event sequencing under
+  concurrency; migration upgrade/downgrade/re-upgrade integrity; and the
+  provider-free, historical-free production import boundary.
+- **What this acceptance does NOT cover.** Outcome resolver correctness,
+  lifecycle transition semantics, session policy implementation, provider
+  acquisition, runtime ingestion, controlled live forward evidence,
+  analytics, Signal Coverage, TP-vs-SL, Resolution Rate, UI, scheduler or
+  production operations, profitability, and live predictive accuracy. Those
+  remain later slices, and nothing here authorizes them.
+- **P2 — canonical status documentation was stale.** The implementation was
+  ready for acceptance while the status surfaces still carried pre-A11B
+  claims. Corrected:
+  - `docs/ROADMAP.md` — the A11 row said "Not yet implemented.", credited
+    A11B with only 105 focused tests, and asserted "No runtime code,
+    migration, job, API, UI or provider request exists for A11." All three
+    were false after D169/D170/D171. The row now records
+    `app/forward_tracking/`, migration `0006_a11b_forward_tracking`, the
+    three stores, 242 focused tests and the 4,154-passed suite, and keeps
+    the genuinely absent items explicit: no resolver, lifecycle transition
+    engine, forward session implementation, acquisition or provider
+    execution, runtime ingestion, API, UI, analytics/metrics or scheduler. A
+    second ROADMAP bullet still called A11 `LOCKED / FUTURE`; it is now
+    `ACTIVE / NOT COMPLETE` with the per-slice status.
+  - `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md` — the status header said
+    `A11B = NOT STARTED / NEXT`. Only the **status pointer** was updated;
+    the frozen contract body is unchanged, with an added note that its
+    "not implemented" statements describe the design-freeze moment rather
+    than today.
+  - `CURRENT_PHASE.md` and `README.md` — the A11A paragraph's "no runtime
+    code, migration, job, API, UI or provider request exists" and
+    "**A11B = `NOT STARTED / NEXT`**" read as present-day claims; both are
+    now explicitly what was true **at D168**, with the current status stated
+    alongside. The headline summary said A11B was "complete and under
+    review". A ledger bullet still called A11 `LOCKED / FUTURE`. A malformed
+    `D171**` bold span from the D171 edit was repaired.
+  - The clearly-marked historical D129-D132 account's "A11–A14 remain
+    LOCKED / FUTURE" was **preserved**: it is explicitly labelled as the
+    lineage as it stood at each decision point.
+- **Review lineage preserved:** D168 design acceptance, D169 implementation,
+  D170 hardening P1-13..P1-19, D171 final hardening P1-20..P1-24, D172 this
+  external acceptance.
+- **Resulting status.** A10 = `COMPLETE / ACCEPTED` (D167). A11A =
+  `COMPLETE / ACCEPTED` (D168). A11B = `COMPLETE / ACCEPTED` (D172). A11C =
+  `NOT STARTED / NEXT`. A11D and A11E = `NOT STARTED`. A11 = `ACTIVE / NOT
+  COMPLETE` — **not** marked complete. A12 and A13 remain `LOCKED /
+  FUTURE` — **not** unlocked. A11C implementation was not started in this
+  commit, and PR #19 remains open and unmerged pending merge authorization.
+- **Zero executable diff:** `git diff` against the accepted head over
+  `services/engine/app`, `services/engine/scripts`, `services/engine/tests`,
+  `services/engine/research`, `services/engine/alembic` and `apps/web` is
+  empty. Zero provider requests. The A10 sealed report remains byte-identical
+  at `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
