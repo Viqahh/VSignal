@@ -1,0 +1,74 @@
+"""A11 forward signal lifecycle and outcome tracking.
+
+Produces `FORWARD_OBSERVED` evidence only. Never `HISTORICAL_SIMULATED`, and
+no historical record may ever be relabeled into this package -- there is no
+conversion path in either direction.
+
+A11B (this slice) is the **pure, offline identity and persistence core**: it
+owns the frozen vocabularies, both identity digests, the canonical decimal
+format, the causal-cut derivation and the three source-of-truth stores.
+
+It deliberately contains **no** resolver, lifecycle engine, session policy,
+provider call, acquisition job, API route or metric. Outcome resolution is
+A11C's; ingestion is A11D's; analytics are A12's.
+"""
+
+from .domain import (
+    ABSENT_VERSION,
+    CROSS_ASSET_TARGET_LEVEL,
+    CRYPTO_TARGET_LEVELS,
+    FORWARD_OPPORTUNITY_IDENTITY_VERSION,
+    FORWARD_OUTCOME_POLICY_VERSION,
+    FORWARD_SESSION_POLICY_VERSION,
+    FORWARD_SIGNAL_IDENTITY_VERSION,
+    AnchorKind,
+    ForwardEventType,
+    ForwardEvidenceClass,
+    ForwardLifecycleState,
+    ForwardSurface,
+    ForwardTrackingError,
+    OpportunityDisposition,
+)
+from .identity import (
+    canonical_decimal,
+    cross_asset_versions,
+    crypto_versions,
+    first_admissible_market_key,
+    forward_opportunity_id,
+    forward_signal_id,
+    target_geometry,
+    tracking_slot_key,
+)
+from .models import (
+    ForwardDecisionOpportunity,
+    ForwardOutcomeEvent,
+    ForwardSignal,
+)
+
+__all__ = [
+    "ABSENT_VERSION",
+    "CROSS_ASSET_TARGET_LEVEL",
+    "CRYPTO_TARGET_LEVELS",
+    "FORWARD_OPPORTUNITY_IDENTITY_VERSION",
+    "FORWARD_OUTCOME_POLICY_VERSION",
+    "FORWARD_SESSION_POLICY_VERSION",
+    "FORWARD_SIGNAL_IDENTITY_VERSION",
+    "AnchorKind",
+    "ForwardDecisionOpportunity",
+    "ForwardEventType",
+    "ForwardEvidenceClass",
+    "ForwardLifecycleState",
+    "ForwardOutcomeEvent",
+    "ForwardSignal",
+    "ForwardSurface",
+    "ForwardTrackingError",
+    "OpportunityDisposition",
+    "canonical_decimal",
+    "cross_asset_versions",
+    "crypto_versions",
+    "first_admissible_market_key",
+    "forward_opportunity_id",
+    "forward_signal_id",
+    "target_geometry",
+    "tracking_slot_key",
+]

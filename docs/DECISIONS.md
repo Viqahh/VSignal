@@ -13415,3 +13415,97 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   authorization. The A10B6 Caveat R2 provider-import isolation remains a
   standalone P2, recommended before A12 and explicitly not an A11B
   prerequisite.
+
+### D169 — A11B forward identity + persistence core
+
+- **Decision:** **`A11B = IMPLEMENTATION COMPLETE / REVIEW_PENDING`**. The
+  pure, offline identity and persistence core of the accepted A11A contract
+  (D168). **Not self-accepted.** `A11A` stays `COMPLETE / ACCEPTED`,
+  `A11` stays `ACTIVE / NOT COMPLETE`, `A11C`/`A11D`/`A11E` have not
+  started, and `A12`/`A13` remain `LOCKED / FUTURE`.
+- **Starting state:** `main` at
+  `5b3c4465ab26e5685305dcc888575667fa1c7539` (PR #18's merge commit), CI run
+  `39592479679` green, clean tree. Branch
+  `a11b-forward-identity-persistence` cut from that exact commit; the merged
+  A11A branch was not reused.
+- **New package** `services/engine/app/forward_tracking/` —
+  `domain.py`, `identity.py`, `models.py`, `schema.py`, `repository.py`,
+  `__init__.py`. Nothing outside it changed.
+- **Implemented:**
+  - `FORWARD_OBSERVED` as A11's own evidence class.
+    `historical_evaluation.EvidenceClass` is **untouched** and still has
+    `HISTORICAL_SIMULATED` as its only member, asserted by test.
+  - `forward_signal_id()` and `tracking_slot_key()` in the frozen field
+    order. Identity binds the **actual target prices**, not just the level
+    labels, so two plans over one slot differing only in target cannot
+    collide. `generated_at`/`sealed_at` are not parameters at all, which is
+    how retry idempotency is guaranteed rather than merely intended.
+  - `canonical_decimal()`: no exponent, no insignificant trailing zeros, no
+    trailing point, no rounding, non-finite rejected.
+    `Decimal("1")`/`("1.0")`/`("1.00")` all serialise to `1`.
+    `str(Decimal)` is deliberately not relied on, since it carries the
+    constructing scale.
+  - Per-surface version adapter: crypto uses its real runtime versions;
+    cross-asset emits the literal `NONE` for `strategy_version` and
+    `router_version`, which `app/cross_asset/runtime.py` genuinely does not
+    expose (asserted by scanning the module).
+  - `forward_opportunity_id()` with the three frozen anchor kinds. A
+    `SESSION_DATE`/`OBSERVED_DATE` anchor stays an ISO date and a datetime
+    is **refused**, so no midnight instant is ever fabricated.
+  - `first_admissible_market_key()` from
+    `causal_cut = max(sealed_at, analysis_bar_close_time)` — the **only**
+    live admissibility threshold. The deprecated
+    `first_admissible_close_time` is absent, asserted by test.
+  - Frozen disposition vocabulary (`TRACKED_SIGNAL`, `NO_TRADE`,
+    `ANALYSIS_UNAVAILABLE`, `SURFACE_NOT_TRACKABLE`,
+    `PLAN_ALREADY_EXPIRED`) and the twelve-member event vocabulary. Legacy
+    v1/v2 is absent from both, because A11 v0.1 never observes it.
+  - **Three** source-of-truth stores with one additive migration
+    `0006_a11b_forward_tracking` (revises `0005_us100_history_symbol`).
+    `forward_signals` is directional-only, `OHLC`-only, `FORWARD_OBSERVED`
+    only, `tracking_slot_key` UNIQUE, `expires_at > sealed_at`, and carries
+    **no `dataset_hash`** column — its absence is the structural
+    discriminator from historical identity.
+    `forward_decision_opportunities` enforces that
+    `disposition = 'TRACKED_SIGNAL'` holds exactly when
+    `forward_signal_id` is set. `forward_outcome_events` is append-only with
+    `UNIQUE(forward_signal_id, sequence)` and
+    `UNIQUE(forward_signal_id, idempotency_key)`, and a CHECK that only
+    `ACQUISITION_COVERAGE` may carry a `coverage_watermark` so a failed
+    acquisition can never certify a gap.
+  - `forward_signal_state` is **not** created (OQ-4).
+- **Provider-free by structure, and one real defect found in doing so.**
+  The first draft imported `app.cross_asset.runtime` to reuse a version
+  string, which transitively pulled in the provider adapters and `httpx` —
+  recreating the A10B6 Caveat R2 defect in brand-new code. The two analysis
+  contract versions are therefore declared in `domain.py` with that
+  rationale recorded, and a test pins them to the runtime values so they
+  cannot drift silently while production code stays provider-free. A
+  clean-subprocess boundary test proves the package reaches no HTTP client
+  and no `historical_evaluation` module.
+- **Scope held:** no resolver, lifecycle engine, session policy, provider
+  call, acquisition job, runtime ingestion, API route, BFF, UI, metric,
+  Signal Coverage, TP-vs-SL, Resolution Rate, state cache, A12 or A13 work,
+  lower-timeframe disambiguation, or historical replay change. Asserted by a
+  per-module scan that strips docstrings and comments, so prose explaining
+  an absence cannot trip it and cannot excuse one either.
+- **Tests:** 105 focused (identity 47, models 15, boundaries 14, persistence
+  24, migration 5). Full engine suite **4,017 passed, 0 skipped** with a
+  disposable Postgres attached — the 151 DB tests that normally skip were
+  exercised. `ruff check .` clean, `git diff --check` clean. Migration
+  upgrade **and** downgrade verified, with a round-trip proving only the
+  three forward tables move and the accepted A5 History/Journal tables
+  survive.
+- **Two implementation bugs fixed during the slice**, both mine: a
+  constraint name of 67 characters exceeded Postgres's 63-character
+  identifier limit and broke the migration, and the first boundary tests
+  scanned raw file text so they flagged the prose *explaining* why `httpx`
+  is avoided. The first was renamed; the second now scans code with
+  docstrings and comments stripped rather than weakening the assertion.
+- **Untouched:** `historical_evaluation`, History/Journal semantics,
+  strategy, router, risk, feature formulas, cross-asset runtime semantics,
+  and all A10 sealed evidence. No A10 rerun and **zero provider requests**.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
