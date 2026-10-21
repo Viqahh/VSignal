@@ -13788,3 +13788,114 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `services/engine/research`, `services/engine/alembic` and `apps/web` is
   empty. Zero provider requests. The A10 sealed report remains byte-identical
   at `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+
+### D173 — A11C pure resolver + lifecycle + forward session semantics
+
+- **Decision:** implement the accepted A11C slice —
+  `forward-outcome-policy-v0.1`, the frozen lifecycle graph and
+  `forward-session-policy-v0.1` — as pure functions over the A11B
+  foundation. **A11C = `IMPLEMENTATION COMPLETE / REVIEW_PENDING`, not
+  self-accepted.** A11A (D168) and A11B (D172) are unchanged; **no
+  migration and no schema change was required**, which is itself part of the
+  proof that the three-store architecture was right.
+- **Files:** `app/forward_tracking/{resolver,lifecycle,policy}.py`, the new
+  provider-neutral `app/market_sessions.py`, and six test modules.
+- **`forward-session-policy-v0.1` (§6.4a, OQ-2).** A11 does **not** reuse
+  `historical_session_expectation()` as the forward authority: it is backed
+  by `_NYSE_HOLIDAYS_2022_2024`, calendars frozen to the A10 window, and a
+  2022-2024 calendar cannot define a 2026 session. The forward policy knows
+  only universal weekend closures and whatever `VerifiedCalendarState` is
+  explicitly supplied; everything else is `UNVERIFIED_SESSION_POLICY`, which
+  **fails closed** — it blocks progression like a gap but is never a gap,
+  and never a closure. Crypto stays 24/7.
+  **OQ-2's narrow extraction was taken, as a pure move.** `SessionFamily`,
+  `SessionExpectation`, `VerifiedCalendarState` and `classify_session_time()`
+  moved verbatim to `app.market_sessions`; `historical_evaluation.sessions`
+  re-exports them and keeps its own wrapper, its frozen calendars and
+  `a10-cross-asset-session-policy-v0.2` untouched. All 955 A10 tests stay
+  green, and a boundary test asserts the objects are **identical**, not
+  copies free to drift. The extraction was needed because forward production
+  code may not import `historical_evaluation`, and re-declaring the
+  classifier would have left two copies of subtle logic.
+- **Causal admissibility (P1-9).** `first_admissible_market_key` is the only
+  threshold; `first_admissible_close_time` does not exist. A bar is
+  admissible iff `open_time >= first_admissible_market_key`, it is closed,
+  and `close_time <= reference_time` — open-vs-open for the cut,
+  close-vs-reference for closedness, never mixed, and never sliced.
+  Regressions: sealed 10:02 rejects the straddling 10:00-10:05 M5 bar;
+  sealed exactly 10:05:00 admits 10:05-10:10; sealed 10:05:00.001 makes
+  10:10 the first admissible open; and a pre-cut bar carrying **both**
+  barriers leaves every target `OPEN`.
+- **Market-time order, never arrival order (P1-3).** Evaluation walks the
+  exact UTC bar clock; `sequence` is arrival order for audit only. The frozen
+  counterexample is a regression: SL at market key 10:05 and TP at 10:10
+  with the TP bar handed to the resolver **first** still resolves `SL_HIT`,
+  and feeding the same two bars in either order gives an identical snapshot.
+- **Base timeframe only (P1-11).** One admissible own-timeframe bar holding
+  both barriers resolves `AMBIGUOUS`. No finer timeframe is fetched or
+  inferred, and a boundary test asserts the resolver's code contains no
+  lower-timeframe path at all. `historical-outcome-policy-v0.2` is **not**
+  modified; its sealed corpus genuinely supported finest-first
+  disambiguation and forward has no such corpus.
+- **Three-way absence (P1-7).** `WAITING / NOT_DUE` emits nothing and is
+  **recomputed** from the supplied `reference_time` — proven by rebuilding
+  one event stream under two clocks and getting two different answers.
+  `EVIDENCE_UNAVAILABLE` blocks as uncertainty. `GAP_RECORDED` requires a
+  coverage watermark proving coverage **beyond** the key; a watermark merely
+  reaching the key does not certify it, and a failed acquisition carries no
+  watermark, so a provider outage can never become a market gap or a loss.
+- **Gap blocking and resumption.** A later bar past an unresolved key is
+  `EVIDENCE_INGESTED` and **not** `EVIDENCE_EVALUATED`; when the missing key
+  fills, the gap clears and evaluation resumes chronologically, and an
+  earlier barrier still wins. Duplicate evidence for one key is idempotent —
+  including a rescaled restatement, because the canonical decimal rendering
+  is reused — while a differing digest raises `EVIDENCE_CONFLICT` and fails
+  closed. Neither copy is chosen, averaged or overwritten.
+- **Expiry vs insufficient data (§6.5c).** A wall clock past `expires_at`
+  can never produce `EXPIRED`: that requires no open gap **and** progression
+  past every key whose bar closes within the horizon. Otherwise the answer
+  is `INSUFFICIENT_DATA`, including after a certified gap. The
+  `PARTIALLY_RESOLVED → INSUFFICIENT_DATA` edge (P1-4) is exercised: TP1
+  stays `TP_HIT` while TP2/TP3 become `INSUFFICIENT_DATA`.
+- **Event-only rebuild.** `rebuild()` reproduces target states, the lifecycle
+  state, first-touch ordering, `EVIDENCE_UNAVAILABLE`, certified gaps,
+  `SESSION_UNVERIFIED` and the expected-next pointer from the stream alone,
+  with no provider and no candle source. Expected market closures are
+  re-derived from the provider-neutral policy, since a closure records no
+  event. `forward_signal_state` is still **not** created — OQ-4 stays
+  deferred, and the rebuild is what makes that safe.
+- **Three defects were found by the tests and fixed, not papered over.**
+  (1) The resolver transitioned `SEALED → RESOLVED`, which the frozen graph
+  does not contain; it now routes through `ACTIVE` and records **both** real
+  transitions. (2) A filled gap never cleared, so a resolvable signal
+  stalled forever. (3) `derive_lifecycle_state` counted the expiry fallback
+  as a resolution, reporting `RESOLVED` for a plan whose evidence had simply
+  run out — now only `TP_HIT`/`SL_HIT`/`AMBIGUOUS` count as decided.
+- **One implementation decision worth review.** §4.4 freezes the event
+  idempotency key as a digest of `(forward_signal_id, target_level,
+  event_type, evidence_candle_close_time)`. That tuple cannot distinguish
+  the two legitimate `STATE_CHANGED` rows one bar produces when the first
+  admissible bar both activates and resolves a signal, so `STATE_CHANGED`
+  additionally keys on the lifecycle state entered — a value already on the
+  row. Evidence events keep the frozen tuple exactly. The alternative was to
+  hide one genuine transition. Row ids are `uuid5` of the key rather than
+  random, so a retry regenerates byte-identical events (asserted).
+- **Tests:** 343 focused forward-tracking tests (up from 242) — resolver 21,
+  gaps/sessions 24, lifecycle 30, rebuild 13, A11C persistence 4, plus the
+  A11B set and six new boundary proofs. Full engine suite **4,255 passed, 0
+  skipped** with a disposable Postgres attached. `ruff check .` clean,
+  `git diff --check` clean. The A11B boundary test's forbidden-token list
+  dropped `def resolve`, which A11C now legitimately owns, and gained
+  `lower_evidence`/`finer_timeframe`/`def fetch`/`def acquire`.
+- **Scope:** no provider or network call, no acquisition, no runtime
+  ingestion, no route, scheduler, worker, API, BFF, UI, metric, Signal
+  Coverage, TP-vs-SL, Resolution Rate, PnL or profitability. No strategy,
+  risk, feature, router or analysis semantics changed; no historical replay
+  behaviour changed; no A10 rerun; no protected 2025 research or 2026
+  holdout access. The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+- **Status:** A11A = `COMPLETE / ACCEPTED` (D168); A11B = `COMPLETE /
+  ACCEPTED` (D172); **A11C = `IMPLEMENTATION COMPLETE / REVIEW_PENDING`**;
+  A11D stays `NOT STARTED` and is **not** authorized until A11C is
+  externally accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`;
+  A12 and A13 remain `LOCKED / FUTURE`.

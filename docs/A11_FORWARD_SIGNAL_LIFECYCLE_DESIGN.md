@@ -6,14 +6,17 @@ review returned **CORE CONTRACT = PASS** and accepted revision 5.
 **A11B = `COMPLETE / ACCEPTED`** (D169 implementation, D170 hardening
 P1-13..P1-19, D171 final hardening P1-20..P1-24, D172 external acceptance) —
 the identity and persistence core built from this contract. **A11C =
-`NOT STARTED / NEXT`. A11 = `ACTIVE / NOT COMPLETE`. A12 and A13 remain
-`LOCKED / FUTURE`.**
+`IMPLEMENTATION COMPLETE / REVIEW_PENDING`** (D173) — the pure resolver,
+lifecycle graph and `forward-session-policy-v0.1` implemented from §4, §5,
+§6.4a and §6.5, with no migration required and **not self-accepted**.
+**A11D is not authorized until A11C is externally accepted. A11 = `ACTIVE /
+NOT COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
 
 **This document is the frozen A11A contract as accepted at D168 and is not
 rewritten by later implementation.** Statements below about what "is not
 implemented" describe the design-freeze moment, not today; the current
 implementation status is the pointer above, and the per-slice record is in
-`docs/DECISIONS.md` D168-D172.
+`docs/DECISIONS.md` D168-D173.
 
 **Revision 5 — accepted.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly
