@@ -13328,3 +13328,90 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
 - **Still open:** PR #15, #16 and #17 remain open and unmerged. A11
   (forward-observed tracking) and A12 (Performance UI) are not started, and
   no product surface displays A10B5 metrics.
+
+### D168 — A11A forward signal lifecycle design freeze: acceptance
+
+- **Decision:** **`A11A = COMPLETE / ACCEPTED`**. External review returned
+  **CORE CONTRACT = PASS** on the revision-4 design and accepted it after one
+  documentation-consistency pass. This is a **design and contract acceptance
+  only** — documentation only, with **no runtime code, migration, job, API,
+  UI or provider request** in existence, and it does **not** authorize
+  implementation to begin. **`A11B = NOT STARTED / NEXT`**,
+  **`A11 = ACTIVE / NOT COMPLETE`**, **`A12` and `A13` remain
+  `LOCKED / FUTURE`**.
+- **Gates:** `git diff --check` clean; documentation consistency search
+  passed; branch CI run `39585343604` **green on both `engine` and `web`**
+  for head `4c6d6963d12e7f251e948a65573410816ccb6761` before acceptance was
+  recorded. `A10 = COMPLETE / ACCEPTED` (D167) untouched throughout — the
+  sealed `report.json` digest is unchanged.
+- **What the contract freezes** (`docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md`):
+  - **Trackable surfaces**, derived from the runtime rather than assumed:
+    actionable crypto `decision-support-analysis-v0.3`/`risk-v0.3`
+    (TP1/TP2/TP3) and actionable `cross-asset-analysis-v0.1` **intraday OHLC
+    only** (a single target named `PRIMARY`). Scanner is informational by
+    contract; `DAILY_REFERENCE`, date-keyed `D1`, legacy v1/v2, chart
+    review, explanations and `NO_TRADE` are all out of v0.1.
+  - **Causality:** `causal_cut = max(sealed_at, analysis_bar_close_time)`
+    and `first_admissible_market_key` as the **only** admissibility
+    threshold; whole bars only, so a bar straddling T0 is rejected and
+    pre-seal price action can never decide a forward outcome. No partial
+    bars, no slicing.
+  - **Identity:** `forward-signal-v0.1` binding real target **prices**, and
+    `forward-opportunity-v0.1` with source-native `BAR_OPEN_UTC` /
+    `SESSION_DATE` / `OBSERVED_DATE` anchors so **no date is converted to
+    midnight**; one canonical decimal format so scale-equivalent prices
+    cannot mint two identities; a per-surface version adapter using literal
+    `NONE` where the runtime genuinely exposes no field.
+  - **Lifecycle:** six states, with `CANCELLED`/`INVALID` deliberately
+    **not** defined because no runtime case exists. Resolution follows
+    **market-time order**, never arrival order; absence is split into
+    `WAITING / NOT_DUE`, `EVIDENCE_UNAVAILABLE` and `CERTIFIED_GAP`, so a
+    provider outage can never become a negative trading outcome.
+  - **Session policy:** A11's own `forward-session-policy-v0.1`. A10's
+    `historical_session_expectation()` is **not** the forward authority, as
+    it is backed by calendars frozen to 2022-2024 and cannot define a 2026
+    session; A10 retains its exact accepted wrapper, version and behaviour.
+  - **Outcome policy:** `forward-outcome-policy-v0.1` resolves on the
+    tracked signal's **own timeframe only**; a base bar containing both TP
+    and SL with indeterminable order is `AMBIGUOUS`, with no extra provider
+    request and no inferred order. This deliberately differs from
+    `historical-outcome-policy-v0.2`, whose sealed corpus could do
+    finest-first disambiguation.
+  - **Persistence:** three durable stores —
+    `forward_decision_opportunities`, `forward_signals`,
+    `forward_outcome_events` — so A12 can reconstruct a forward coverage
+    denominator from facts rather than inference. `forward_signal_state`
+    deferred. Event-only rebuild with no provider access reproduces every
+    persisted `TargetState`, lifecycle state, first-touch ordering,
+    `EVIDENCE_UNAVAILABLE`, `CERTIFIED_GAP`, `SESSION_UNVERIFIED` and the
+    `ACQUISITION_COVERAGE` behind each `GAP_RECORDED`; `WAITING / NOT_DUE`
+    is ephemeral and deliberately unpersisted.
+  - **Separation:** `FORWARD_OBSERVED` lives in A11's own package so
+    `historical_evaluation` can never emit it; forward identity carries no
+    `dataset_hash`; separate tables and policy versions. **No historical
+    record may ever be relabeled, and no combined aggregate is permitted.**
+- **Review lineage:** five revisions. Revision 1 design; revision 2
+  P1-1..P1-4 plus OQ-1..OQ-5 decisions; revision 3 P1-5..P1-8 plus decimal
+  canonicalisation and the three-store model; revision 4 P1-9..P1-12,
+  including an authoritative reversal of the earlier P1-5 regression;
+  revision 5 documentation consistency. Four of the twelve findings were
+  genuine defects in the design as authored — P1-3 (arrival order could
+  define first-touch), P1-6 (a stated coverage contract with no store
+  behind it), P1-9 (a bar straddling T0 was admissible, the most serious of
+  the four) and the revision-3 rebuild overclaim. Each is recorded in the
+  design's own revision log rather than quietly fixed.
+- **Claim boundaries:** A11 records raw forward facts and **computes no
+  rate**. No TP-vs-SL, Signal Coverage, Resolution Rate, win rate,
+  profitability, PnL, Sharpe, expectancy or global accuracy figure is
+  produced by A11, and the A10B6 boundary plus
+  `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §13.1 are preserved. A12 owns all
+  numerator/denominator semantics and must extend §13.1 to
+  `FORWARD_OBSERVED` before displaying anything.
+- **Protected research:** `R2C = LOCKED / DO NOT RUN`;
+  `Phase 12B = LOCKED / DO NOT RUN`;
+  `2025 MODEL PERFORMANCE = UNCONSUMED`;
+  `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+- **Still open:** PR #18 remains open and unmerged, awaiting merge
+  authorization. The A10B6 Caveat R2 provider-import isolation remains a
+  standalone P2, recommended before A12 and explicitly not an A11B
+  prerequisite.

@@ -1,10 +1,12 @@
 # A11 — Forward Signal Lifecycle & Outcome Tracking (A11A design freeze)
 
-**Status: `A11A = DESIGN ACTIVE / REVIEW_PENDING`.** Documentation and
-contract only.
+**Status: `A11A = COMPLETE / ACCEPTED` (D168).** Documentation and contract
+only — a **design acceptance**, never authorization to implement. External
+review returned **CORE CONTRACT = PASS** and accepted revision 5.
+**A11B = `NOT STARTED / NEXT`. A11 = `ACTIVE / NOT COMPLETE`. A12 and A13
+remain `LOCKED / FUTURE`.**
 
-**Revision 4 — final external correction pass applied, awaiting
-acceptance.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
+**Revision 5 — accepted.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly
 applied and returned **P1-5..P1-8** plus a frozen decimal canonicalisation
 and a three-store persistence model (§16). Final review accepted those and
