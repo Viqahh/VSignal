@@ -158,11 +158,19 @@ def test_tracking_slot_is_stable_across_different_geometry() -> None:
 
 
 def test_target_geometry_is_canonical_and_rejects_duplicates() -> None:
-    assert target_geometry((("1", Decimal("1.50")), ("2", Decimal("2")))) == "1=1.5;2=2"
+    assert (
+        target_geometry(
+            (("1", Decimal("1.50")), ("2", Decimal("2")), ("3", Decimal("3")))
+        )
+        == "1=1.5;2=2;3=3"
+    )
     with pytest.raises(ForwardTrackingError):
         target_geometry((("1", Decimal("1")), ("1", Decimal("2"))))
     with pytest.raises(ForwardTrackingError):
         target_geometry(())
+    # A partial crypto set is not an accepted family shape (P1-19A).
+    with pytest.raises(ForwardTrackingError):
+        target_geometry((("1", Decimal("1")), ("2", Decimal("2"))))
 
 
 def test_a_tracked_signal_must_be_directional() -> None:

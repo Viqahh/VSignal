@@ -13509,3 +13509,99 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `Phase 12B = LOCKED / DO NOT RUN`;
   `2025 MODEL PERFORMANCE = UNCONSUMED`;
   `2026 EXTERNAL HOLDOUT = UNTOUCHED`.
+
+### D170 — A11B external-review hardening (P1-13..P1-19)
+
+- **Decision:** close all seven findings from the external review of D169.
+  **A11B stays `IMPLEMENTATION COMPLETE / REVIEW_PENDING` and is not
+  self-accepted.** No scope was added: still identity and persistence only,
+  on the same branch and the same PR #19.
+- **P1-13 — decimal canonicalisation could round.** `canonical_decimal()`
+  used `Decimal.normalize()`, which applies the active `decimal` context.
+  Verified empirically: a 34-significant-digit price was silently rounded to
+  28, violating "preserve exact numeric value -- never round". Rewritten to
+  render the original object with positional `f` and strip only
+  insignificant fractional zeros; `normalize()`, `quantize()` and unary plus
+  are now absent, asserted by a source check. The global context was **not**
+  raised, since that would be a workaround. Regressions cover 34- and
+  50-digit values and prove identity stability at context precisions 9, 28
+  and 50.
+- **P1-14 — the stored causal key could violate P1-9.** The model and DB
+  required only `>= analysis_bar_close_time`, so analysis close 10:00 with
+  seal 10:06 and key 10:05 was storable -- admitting a bar whose interval
+  began before the signal existed. Now `ForwardSignal` carries
+  `timeframe_seconds` and **recomputes** the key, accepting only the exact
+  derivation rather than any later timestamp, and the DB adds
+  `first_admissible_market_key >= sealed_at` as defence in depth.
+- **P1-15 — the trust boundary was bypassable.** `repository.py` took
+  `dict[str, Any]`, so callers could store a well-shaped but unrelated
+  64-hex id, a slot key unrelated to the decision slot, a geometry
+  inconsistent with its level list, or an anchor value inconsistent with its
+  bar open. Writes now take **validated models**, and the models recompute
+  `forward_signal_id`, `tracking_slot_key`, `target_geometry`,
+  `first_admissible_market_key`, `forward_opportunity_id` and the canonical
+  `anchor_value` from the row's own fields. A caller-supplied digest is
+  never trusted. Date anchors must have **both** bar timestamps NULL, so no
+  midnight is manufactured. Negative tests cover each wrong-but-well-shaped
+  id.
+- **P1-16 — the source-of-truth tables were not append-only.** Direct
+  `UPDATE`/`DELETE` was permitted on all three. Migration-owned functions
+  and triggers now protect each table, following the accepted pattern in
+  `0003_a5_history_journal.py`, with short identifiers well inside
+  Postgres's 63-character limit. `TRUNCATE` remains available for test
+  cleanup. Real-Postgres tests prove `UPDATE` and `DELETE` fail on all
+  three, and a downgrade test proves all 6 triggers and 3 functions are
+  removed cleanly and restored on re-upgrade.
+- **P1-17 — the target-state vocabulary was unenforced.** `target_state`
+  was a free `str` with no CHECK, so `WIN` or `CANCELLED` could enter the
+  stream and corrupt A11C rebuild and later A12 aggregates. Added a local
+  `ForwardTargetState` with exactly the six accepted values plus a DB CHECK.
+  It is **declared, not imported**, so production forward code stays free of
+  `historical_evaluation`; a **test-only** parity assertion pins it to
+  `historical_evaluation.domain.TargetState`.
+- **P1-18 — the frozen payload was optional.** `EVIDENCE_INGESTED` could be
+  stored with no market key, OHLC, digest or provider, and
+  `ACQUISITION_COVERAGE` with a NULL watermark -- rows that could not
+  support the event-only rebuild invariant the contract promises. Both now
+  require their full payload at model **and** DB level, with
+  `requested_window_start <= requested_window_end`.
+  `acquisition_request_id` stays optional per A11A's "when available", and
+  `EVIDENCE_EVALUATED` only has to **reference** an already-admitted market
+  key rather than duplicate the OHLC -- the smallest contract sufficient for
+  rebuild.
+- **P1-19A — target order was not canonical.** `target_geometry()`
+  preserved caller order, so `2=110;1=105;3=115` and `1=105;2=110;3=115`
+  minted different ids for one semantic geometry. Added
+  `canonical_target_levels()`, which reorders to the frozen per-family order
+  (crypto `1,2,3`; cross-asset `PRIMARY`) and refuses an unknown, duplicated
+  or partial level set. Canonicalising was chosen over failing closed
+  because it preserves retry idempotency. A permutation regression proves
+  one geometry gives one identity.
+- **P1-19B — the event sequence was not gapless.** `append_event()`
+  accepted any positive integer, so `sequence=3` could be a signal's first
+  event. The signal row is now locked `SELECT ... FOR UPDATE`, serialising
+  writers per signal; inside the lock the next sequence is either allocated
+  or the supplied one is checked to equal it exactly. The idempotency check
+  runs **before** the sequence rule, so replaying an existing event stays a
+  no-op rather than being refused for proposing a used number. Real-Postgres
+  tests cover first-event-3 refused, 1-then-3 refused, 1-then-2 accepted,
+  and two concurrency cases proving writers can neither duplicate nor skip a
+  number.
+- **Tests:** 169 focused (identity 47, hardening 57, persistence 29,
+  boundaries 14, models 14, migration 6, concurrency 2). Full engine suite
+  **4,081 passed, 0 skipped** with a disposable Postgres attached.
+  `ruff check .` clean, `git diff --check` clean. Migration upgrades and
+  downgrades cleanly with the accepted History/Journal tables preserved.
+- **Seven existing tests were rewritten rather than relaxed.** After P1-15
+  they built records from hand-written dictionaries that validation now
+  correctly refuses; they were moved onto shared factories that construct
+  valid records so each negative test perturbs exactly one field. That the
+  old tests broke is the hardening working.
+- **Scope unchanged:** the provider-import decision stands (two locally
+  declared contract versions plus the parity test); the standalone A10B6
+  Caveat R2 refactor was **not** performed here. No resolver, lifecycle
+  logic, session logic, acquisition, ingestion, API, UI, metrics or
+  scheduler. `historical_evaluation`, History/Journal semantics, strategy,
+  router, risk, feature formulas and cross-asset runtime semantics are
+  untouched. No A10 rerun, **zero provider requests**, no protected research
+  access.

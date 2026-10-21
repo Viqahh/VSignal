@@ -70,6 +70,9 @@ _LIFECYCLE_SQL = (
     "('SEALED','ACTIVE','PARTIALLY_RESOLVED','RESOLVED','EXPIRED',"
     "'INSUFFICIENT_DATA')"
 )
+_TARGET_STATE_SQL = (
+    "('OPEN','TP_HIT','SL_HIT','EXPIRED','AMBIGUOUS','INSUFFICIENT_DATA')"
+)
 _EVENT_TYPE_SQL = (
     "('EVIDENCE_INGESTED','EVIDENCE_EVALUATED','EVIDENCE_CONFLICT',"
     "'TARGET_RESOLVED','STOP_HIT','GAP_RECORDED','EVIDENCE_UNAVAILABLE',"
@@ -192,10 +195,19 @@ forward_signals = Table(
     CheckConstraint(f"direction IN {_DIRECTION_SQL}", name="direction"),
     CheckConstraint("data_shape = 'OHLC'", name="data_shape"),
     CheckConstraint("expires_at > sealed_at", name="expiry_after_seal"),
+    Column("timeframe_seconds", Integer, nullable=False),
     CheckConstraint(
         "first_admissible_market_key >= analysis_bar_close_time",
         name="admissible_after_analysis_bar",
     ),
+    # P1-14: without this a key could precede the seal -- analysis close
+    # 10:00, sealed 10:06, key 10:05 -- admitting a bar whose interval began
+    # before the signal existed.
+    CheckConstraint(
+        "first_admissible_market_key >= sealed_at",
+        name="admissible_after_seal",
+    ),
+    CheckConstraint("timeframe_seconds > 0", name="timeframe_seconds_positive"),
     CheckConstraint(f"forward_signal_id ~ {_HEX64}", name="forward_signal_id_hex"),
     CheckConstraint(f"tracking_slot_key ~ {_HEX64}", name="tracking_slot_key_hex"),
     CheckConstraint(f"payload_digest ~ {_HEX64}", name="payload_digest_hex"),
@@ -255,6 +267,41 @@ forward_outcome_events = Table(
     CheckConstraint(
         "coverage_watermark IS NULL OR event_type = 'ACQUISITION_COVERAGE'",
         name="watermark_only_on_coverage",
+    ),
+    # P1-17: an arbitrary state such as 'WIN' would corrupt A11C rebuild and
+    # any later A12 aggregate.
+    CheckConstraint(
+        f"target_state IS NULL OR target_state IN {_TARGET_STATE_SQL}",
+        name="target_state",
+    ),
+    # P1-18: a row that cannot support the event-only rebuild invariant must
+    # not be storable. EVIDENCE_EVALUATED only references an already-admitted
+    # market key -- the smallest sufficient contract.
+    CheckConstraint(
+        "event_type <> 'EVIDENCE_INGESTED' OR ("
+        "evidence_market_key IS NOT NULL AND evidence_close_time IS NOT NULL "
+        "AND evidence_open IS NOT NULL AND evidence_high IS NOT NULL "
+        "AND evidence_low IS NOT NULL AND evidence_close IS NOT NULL "
+        "AND canonical_evidence_digest IS NOT NULL AND provider IS NOT NULL "
+        "AND data_semantics IS NOT NULL AND provider_as_of IS NOT NULL)",
+        name="ingested_payload_complete",
+    ),
+    CheckConstraint(
+        "event_type <> 'EVIDENCE_EVALUATED' OR evidence_market_key IS NOT NULL",
+        name="evaluated_references_market_key",
+    ),
+    CheckConstraint(
+        "event_type <> 'ACQUISITION_COVERAGE' OR ("
+        "requested_timeframe IS NOT NULL AND requested_window_start IS NOT NULL "
+        "AND requested_window_end IS NOT NULL AND coverage_watermark IS NOT NULL "
+        "AND provider IS NOT NULL AND provider_as_of IS NOT NULL "
+        "AND data_semantics IS NOT NULL)",
+        name="coverage_payload_complete",
+    ),
+    CheckConstraint(
+        "requested_window_start IS NULL OR requested_window_end IS NULL "
+        "OR requested_window_start <= requested_window_end",
+        name="requested_window_ordered",
     ),
     ForeignKeyConstraint(
         ["forward_signal_id"],

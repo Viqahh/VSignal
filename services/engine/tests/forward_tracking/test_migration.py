@@ -75,3 +75,40 @@ def test_the_accepted_history_tables_survive_a_downgrade(
 
 def test_forward_signal_state_is_never_created(_migrated_database) -> None:
     assert "forward_signal_state" not in _tables()
+
+
+def test_the_append_only_triggers_and_functions_are_removed_on_downgrade(
+    _alembic_config, _migrated_database
+) -> None:
+    """P1-16: a downgrade must not leave orphan triggers or functions behind."""
+    from sqlalchemy import text
+
+    from alembic import command
+    from app.persistence.db import get_engine
+
+    def _counts() -> tuple[int, int]:
+        with get_engine().connect() as conn:
+            triggers = conn.execute(
+                text(
+                    "select count(*) from information_schema.triggers "
+                    "where trigger_name like 'trg_fwd_%_append_only'"
+                )
+            ).scalar()
+            functions = conn.execute(
+                text(
+                    "select count(*) from pg_proc "
+                    "where proname like 'vsignal_fwd_%_no_change'"
+                )
+            ).scalar()
+        return int(triggers or 0), int(functions or 0)
+
+    triggers, functions = _counts()
+    # One row per trigger event (UPDATE, DELETE) per table.
+    assert triggers == 6 and functions == 3
+
+    command.downgrade(_alembic_config, "0005_us100_history_symbol")
+    try:
+        assert _counts() == (0, 0)
+    finally:
+        command.upgrade(_alembic_config, "head")
+    assert _counts() == (triggers, functions)

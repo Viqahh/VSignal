@@ -42,12 +42,45 @@ _LIFECYCLE = (
     "('SEALED','ACTIVE','PARTIALLY_RESOLVED','RESOLVED','EXPIRED',"
     "'INSUFFICIENT_DATA')"
 )
+_TARGET_STATE = "('OPEN','TP_HIT','SL_HIT','EXPIRED','AMBIGUOUS','INSUFFICIENT_DATA')"
 _EVENT_TYPE = (
     "('EVIDENCE_INGESTED','EVIDENCE_EVALUATED','EVIDENCE_CONFLICT',"
     "'TARGET_RESOLVED','STOP_HIT','GAP_RECORDED','EVIDENCE_UNAVAILABLE',"
     "'SESSION_UNVERIFIED','ACQUISITION_COVERAGE','LATE_EVIDENCE_IGNORED',"
     "'EXPIRED','STATE_CHANGED')"
 )
+
+
+#: Append-only protection, following the accepted pattern in
+#: `0003_a5_history_journal.py`. These three tables are the audit and
+#: rebuild source of truth: a direct UPDATE or DELETE would silently rewrite
+#: evidence that A11C must be able to replay and A12 must be able to trust.
+#: Function names are kept well inside Postgres's 63-character identifier
+#: limit. TRUNCATE is deliberately still permitted so test cleanup works.
+_APPEND_ONLY_TABLES = (
+    ("forward_decision_opportunities", "fwd_opportunities"),
+    ("forward_signals", "fwd_signals"),
+    ("forward_outcome_events", "fwd_events"),
+)
+
+
+def _append_only_function(table: str, short: str) -> str:
+    return f"""
+CREATE FUNCTION vsignal_{short}_no_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION '{table} is append-only: % is not permitted', TG_OP;
+END;
+$$;
+"""
+
+
+def _append_only_trigger(table: str, short: str) -> str:
+    return f"""
+CREATE TRIGGER trg_{short}_append_only
+BEFORE UPDATE OR DELETE ON {table}
+FOR EACH ROW EXECUTE FUNCTION vsignal_{short}_no_change();
+"""
 
 
 def upgrade() -> None:
@@ -89,6 +122,7 @@ def upgrade() -> None:
         sa.Column("capability_provenance_json", sa.Text(), nullable=True),
         sa.Column("payload_json", sa.Text(), nullable=False),
         sa.Column("payload_digest", sa.String(64), nullable=False),
+        sa.Column("timeframe_seconds", sa.Integer(), nullable=False),
         sa.Column("idempotency_key", sa.Uuid(), nullable=False),
         sa.UniqueConstraint(
             "tracking_slot_key", name="uq_forward_signals_tracking_slot_key"
@@ -105,6 +139,13 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "first_admissible_market_key >= analysis_bar_close_time",
             name="ck_forward_signals_admissible_after_analysis_bar",
+        ),
+        sa.CheckConstraint(
+            "first_admissible_market_key >= sealed_at",
+            name="ck_forward_signals_admissible_after_seal",
+        ),
+        sa.CheckConstraint(
+            "timeframe_seconds > 0", name="ck_forward_signals_timeframe_seconds_positive"
         ),
         sa.CheckConstraint(
             f"forward_signal_id ~ {_HEX64}",
@@ -258,6 +299,36 @@ def upgrade() -> None:
             "coverage_watermark IS NULL OR event_type = 'ACQUISITION_COVERAGE'",
             name="ck_forward_outcome_events_watermark_only_on_coverage",
         ),
+        sa.CheckConstraint(
+            f"target_state IS NULL OR target_state IN {_TARGET_STATE}",
+            name="ck_forward_outcome_events_target_state",
+        ),
+        sa.CheckConstraint(
+            "event_type <> 'EVIDENCE_INGESTED' OR ("
+            "evidence_market_key IS NOT NULL AND evidence_close_time IS NOT NULL "
+            "AND evidence_open IS NOT NULL AND evidence_high IS NOT NULL "
+            "AND evidence_low IS NOT NULL AND evidence_close IS NOT NULL "
+            "AND canonical_evidence_digest IS NOT NULL AND provider IS NOT NULL "
+            "AND data_semantics IS NOT NULL AND provider_as_of IS NOT NULL)",
+            name="ck_forward_outcome_events_ingested_payload_complete",
+        ),
+        sa.CheckConstraint(
+            "event_type <> 'EVIDENCE_EVALUATED' OR evidence_market_key IS NOT NULL",
+            name="ck_forward_outcome_events_evaluated_references_market_key",
+        ),
+        sa.CheckConstraint(
+            "event_type <> 'ACQUISITION_COVERAGE' OR ("
+            "requested_timeframe IS NOT NULL AND requested_window_start IS NOT NULL "
+            "AND requested_window_end IS NOT NULL AND coverage_watermark IS NOT NULL "
+            "AND provider IS NOT NULL AND provider_as_of IS NOT NULL "
+            "AND data_semantics IS NOT NULL)",
+            name="ck_forward_outcome_events_coverage_payload_complete",
+        ),
+        sa.CheckConstraint(
+            "requested_window_start IS NULL OR requested_window_end IS NULL "
+            "OR requested_window_start <= requested_window_end",
+            name="ck_forward_outcome_events_requested_window_ordered",
+        ),
         sa.ForeignKeyConstraint(
             ["forward_signal_id"],
             ["forward_signals.forward_signal_id"],
@@ -271,8 +342,15 @@ def upgrade() -> None:
         ["forward_signal_id", "sequence"],
     )
 
+    for table, short in _APPEND_ONLY_TABLES:
+        op.execute(_append_only_function(table, short))
+        op.execute(_append_only_trigger(table, short))
+
 
 def downgrade() -> None:
+    for table, short in _APPEND_ONLY_TABLES:
+        op.execute(f"DROP TRIGGER IF EXISTS trg_{short}_append_only ON {table}")
+        op.execute(f"DROP FUNCTION IF EXISTS vsignal_{short}_no_change()")
     op.drop_table("forward_outcome_events")
     op.drop_table("forward_decision_opportunities")
     op.drop_table("forward_signals")

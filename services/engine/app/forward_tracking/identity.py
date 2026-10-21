@@ -26,6 +26,8 @@ from decimal import Decimal
 from .domain import (
     ABSENT_VERSION,
     CROSS_ASSET_ANALYSIS_CONTRACT_VERSION,
+    CROSS_ASSET_TARGET_LEVEL,
+    CRYPTO_TARGET_LEVELS,
     CRYPTO_V3_ANALYSIS_CONTRACT_VERSION,
     FORWARD_OPPORTUNITY_IDENTITY_VERSION,
     FORWARD_SIGNAL_IDENTITY_VERSION,
@@ -39,13 +41,21 @@ _FORWARD = ForwardEvidenceClass.FORWARD_OBSERVED.value
 
 
 def canonical_decimal(value: Decimal) -> str:
-    """One deterministic representation for an identity-bearing price.
+    """One deterministic, **context-independent** representation.
 
-    Scale-equivalent values must serialise identically, so `Decimal("1")`,
+    Scale-equivalent values serialise identically, so `Decimal("1")`,
     `Decimal("1.0")` and `Decimal("1.00")` all give `"1"` and therefore one
-    identity. `str(Decimal)` is **not** used: its output carries whichever
-    scale the constructing model happened to produce, so the same price
-    arriving from two code paths would otherwise mint two identities.
+    identity. `str(Decimal)` is not used: its output carries whichever scale
+    the constructing model produced, so one price arriving from two code
+    paths would otherwise mint two identities.
+
+    **No context-sensitive operation is used.** `normalize()`, `quantize()`
+    and unary plus all apply the active `decimal` context and will silently
+    round a value whose significant digits exceed its precision -- with the
+    default precision of 28, a 34-digit price lost six digits. Rendering the
+    original object with positional `f` and stripping only insignificant
+    fractional zeros is exact at any precision, and raising the global
+    context would be a workaround rather than a fix.
 
     No exponent, no insignificant trailing zeros, no trailing point, no
     rounding. Non-finite values are rejected rather than encoded.
@@ -54,16 +64,12 @@ def canonical_decimal(value: Decimal) -> str:
         raise ForwardTrackingError("an identity price must be a Decimal")
     if not value.is_finite():
         raise ForwardTrackingError("an identity price must be finite")
-    # `normalize()` strips insignificant zeros but can produce an exponent
-    # (Decimal("100").normalize() -> 1E+2), so the exponent is expanded back
-    # out. `quantize` is deliberately not used anywhere: it would round.
-    normalized = value.normalize()
-    if normalized == 0:
+    if value == 0:
         # -0, 0.00 and 0E-8 all collapse to one canonical zero.
         return "0"
-    # `:f` renders positional notation, expanding the exponent `normalize()`
-    # may have introduced (Decimal("100").normalize() -> 1E+2).
-    text = f"{normalized:f}"
+    # `:f` renders the *original* object positionally: no context, no
+    # rounding, exponents expanded.
+    text = f"{value:f}"
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text
@@ -77,19 +83,45 @@ def _utc_seconds(value: datetime, field: str) -> str:
     return value.isoformat(timespec="seconds")
 
 
-def target_geometry(levels: Sequence[tuple[str, Decimal]]) -> str:
-    """Canonical `level=price` pairs in stable level order.
+def canonical_target_levels(
+    levels: Sequence[tuple[str, Decimal]],
+) -> tuple[tuple[str, Decimal], ...]:
+    """Reorder one plan's targets into the frozen canonical order.
 
-    Binding the prices and not merely the labels is what stops two
-    materially different plans over one slot -- same entry and stop,
-    different targets -- from colliding on a single identity.
+    Caller order must not affect identity: `2=110;1=105;3=115` and
+    `1=105;2=110;3=115` are the same geometry and must mint the same signal
+    id, or a retry that happened to enumerate targets differently would
+    look like a different plan. Canonicalising is preferred over failing
+    closed precisely because it preserves retry idempotency.
+
+    The level set must be exactly one accepted family shape: crypto
+    `("1","2","3")` or cross-asset `("PRIMARY",)`. An unknown or duplicated
+    level is refused rather than silently ordered.
     """
     if not levels:
         raise ForwardTrackingError("a tracked plan must declare at least one target")
     seen = [level for level, _ in levels]
     if len(set(seen)) != len(seen):
-        raise ForwardTrackingError("duplicate target level")
-    return ";".join(f"{level}={canonical_decimal(price)}" for level, price in levels)
+        raise ForwardTrackingError(f"duplicate target level in {seen}")
+    by_level = dict(levels)
+    for accepted in (CRYPTO_TARGET_LEVELS, (CROSS_ASSET_TARGET_LEVEL,)):
+        if set(seen) == set(accepted):
+            return tuple((level, by_level[level]) for level in accepted)
+    raise ForwardTrackingError(
+        f"target levels {sorted(seen)} are not an accepted family shape: "
+        f"{list(CRYPTO_TARGET_LEVELS)} or [{CROSS_ASSET_TARGET_LEVEL!r}]"
+    )
+
+
+def target_geometry(levels: Sequence[tuple[str, Decimal]]) -> str:
+    """Canonical `level=price` pairs in the frozen level order.
+
+    Binding the prices and not merely the labels is what stops two
+    materially different plans over one slot -- same entry and stop,
+    different targets -- from colliding on a single identity.
+    """
+    ordered = canonical_target_levels(levels)
+    return ";".join(f"{level}={canonical_decimal(price)}" for level, price in ordered)
 
 
 def _digest(parts: Sequence[str]) -> str:

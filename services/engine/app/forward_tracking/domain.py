@@ -103,6 +103,27 @@ class ForwardLifecycleState(StrEnum):
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
 
 
+class ForwardTargetState(StrEnum):
+    """The six accepted per-target outcome states.
+
+    Declared locally with exactly the accepted values rather than imported,
+    because production forward-tracking code must not import
+    `historical_evaluation`. A test-only parity assertion pins these to
+    `historical_evaluation.domain.TargetState`, so the two vocabularies
+    cannot drift while the package stays free of that dependency.
+
+    `OPEN` is reachable here: A10 evaluated a closed window and never
+    produced it, but a forward signal is genuinely open until resolved.
+    """
+
+    OPEN = "OPEN"
+    TP_HIT = "TP_HIT"
+    SL_HIT = "SL_HIT"
+    EXPIRED = "EXPIRED"
+    AMBIGUOUS = "AMBIGUOUS"
+    INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+
+
 class ForwardEventType(StrEnum):
     """The frozen A11A event vocabulary.
 
