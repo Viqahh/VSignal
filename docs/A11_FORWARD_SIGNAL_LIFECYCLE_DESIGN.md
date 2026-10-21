@@ -3,13 +3,14 @@
 **Status: `A11A = DESIGN ACTIVE / REVIEW_PENDING`.** Documentation and
 contract only.
 
-**Revision 3 — external re-review corrections applied, awaiting
+**Revision 4 — final external correction pass applied, awaiting
 acceptance.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly
 applied and returned **P1-5..P1-8** plus a frozen decimal canonicalisation
-and a three-store persistence model (§16). All are applied here. This
-revision is **not** self-accepted and remains `REVIEW_PENDING` until
-external acceptance. No runtime code, migration, job, API or UI is implemented by
+and a three-store persistence model (§16). Final review accepted those and
+returned **P1-9..P1-12** (§17), including an authoritative reversal of the
+earlier P1-5 regression. All are applied here. This revision is **not**
+self-accepted and remains `REVIEW_PENDING` until external acceptance. No runtime code, migration, job, API or UI is implemented by
 this slice, and none may be until A11A is externally accepted.
 
 **A10 remains `COMPLETE / ACCEPTED` (D167) and frozen.** Nothing here reruns
@@ -345,30 +346,66 @@ analysis_bar_open_time
   version, not a silent reinterpretation.
 - **Tn — admissible outcome evidence.** Defined in §3.2.
 
-### 3.2 The admissibility rule
+### 3.2 The admissibility rule — whole bars at or after the causal cut (P1-9)
 
-A closed candle is admissible as outcome evidence for a forward signal iff:
+**A bar that straddles T0 is not causally admissible.** Its OHLC aggregates
+market activity from both before and after the signal existed, so a high or
+low touch inside it cannot be attributed to `FORWARD_OBSERVED` evidence
+without finer evidence identifying *when* the touch occurred.
+
+The concrete danger: an M5 bar spanning 10:00-10:05 on a signal sealed at
+10:02 might contain an SL touch at 10:01 — **before the signal existed** —
+and a TP touch at 10:04. Admitting the whole bar would let a pre-seal price
+excursion decide a forward outcome.
+
+**Frozen for `forward-outcome-policy-v0.1`:**
 
 ```
-candle.close_time > first_admissible_close_time
+causal_cut = max(sealed_at, analysis_bar_close_time)
+
+first_admissible_market_key =
+    first canonical bar-open key >= causal_cut
+
+admissible(bar) iff
+    bar.open_time  >= first_admissible_market_key
+    AND bar.close_time <= authoritative_reference_time
+    AND bar is closed
 ```
 
-where `first_admissible_close_time` is computed **once, at seal time**, and
-stored on the immutable row as:
+`first_admissible_market_key` is computed **once at seal time** and stored
+on the immutable row, so the threshold can never drift.
 
-```
-first_admissible_close_time = max(sealed_at, analysis_bar_close_time)
-```
+**A whole OHLC bar is admissible only if its market interval starts at or
+after the causal cut.** Partial-bar OHLC is never used and a base bar is
+never sliced — there is no honest way to split an aggregate into pre- and
+post-T0 halves.
 
-where `analysis_bar_close_time` is the exact aware-UTC instant defined per
-surface (crypto: `Candle.close_time`; cross-asset intraday:
-`latest_observation_open_time + interval_seconds(timeframe)`, §5.3). Because
-date-keyed surfaces are excluded from tracking, **no timestamp is ever
-manufactured to satisfy this rule** (P1-2).
+**Worked boundary cases** (M5 bars, each a required A11C regression):
 
-In practice `sealed_at` always dominates, because the analysis consumed the
-latest *closed* bar before T0. Freezing the value at seal time rather than
-recomputing it is what makes the rule non-negotiable later.
+| Seal time | Candidate bar | Verdict |
+| --- | --- | --- |
+| 10:02 | `10:00-10:05` | **REJECTED** — straddles T0 |
+| 10:02 | `10:05-10:10` | first potentially admissible bar |
+| exactly `10:05:00` | `10:05-10:10` | **ADMISSIBLE** — interval starts exactly at the cut |
+| `10:05:00.001` | `10:05-10:10` | **REJECTED**; first admissible open is `10:10` |
+
+**No pre-seal high or low can influence a forward result.** That is the
+invariant these four cases exist to protect.
+
+If a future policy wants tick or lower-timeframe evidence starting strictly
+after T0, that requires a separately versioned policy (§5.4), not a
+reinterpretation of this one.
+
+**Provenance of this correction.** The straddle defect originated in
+revision 1 of this design, whose rule was
+`close_time > first_admissible_close_time` — which admits a straddling bar.
+P1-5 corrected a *different* bug (comparing a bar **open** key against a
+**close**-time cutoff in the resolver pseudocode) and in doing so made the
+straddle explicit by requiring the 10:00-10:05 bar to be admitted. P1-9 is
+the authoritative correction and **supersedes that earlier P1-5
+regression**: the bar must be **rejected**, not admitted. The admissibility
+comparison remains open-vs-open and close-vs-reference-time, so the two
+clocks are still never mixed.
 
 ### 3.3 Prohibitions, each mapped to a mechanism
 
@@ -536,18 +573,51 @@ A11A without touching the accepted cross-asset slice.
 
 Crypto is unaffected: it uses `RiskDecisionV3.expires_at` directly.
 
-### 5.4 Reused from `historical-outcome-policy-v0.2` vs necessarily different
+### 5.4 Same-bar ambiguity: base timeframe only (P1-11)
+
+**`forward-outcome-policy-v0.1` uses the tracked signal's own timeframe and
+nothing else.**
+
+```
+if one admissible base-timeframe bar contains both the TP and the SL for an
+unresolved target, and market order cannot be determined from that bar:
+    target_state = AMBIGUOUS
+```
+
+**No extra provider request. No finer timeframe inspected. No order
+inferred.**
+
+**Why this had to change.** Revision 3 claimed reuse of
+"finest-first use of finer evidence to disambiguate before declaring
+`AMBIGUOUS`". That claim was **unimplementable** in A11 v0.1, which defines
+no lower-timeframe acquisition contract, identity binding, persistence
+distinction, coverage policy, cross-provider equivalence rule or request
+budget. Claiming a capability the design does not provide is worse than
+declaring the limitation, so the claim is withdrawn rather than left
+aspirational.
+
+**This deliberately differs from `historical-outcome-policy-v0.2`**, whose
+sealed dataset and `a10b5-lower-evidence-cursor-v0.1` machinery genuinely
+could perform finest-first disambiguation over bytes already verified and
+hashed. Forward has no such sealed corpus, and reaching for live finer
+evidence mid-resolution would introduce an unbudgeted provider dependency
+into a resolver that must stay pure.
+
+**A future `forward-outcome-policy-v0.2`** may add live lower-timeframe
+disambiguation, but only after separately freezing: source/provider,
+timeframe preference, causal cut for the finer series, evidence identity,
+storage, gap handling and request budget. Until then `AMBIGUOUS` is the
+honest answer, and it biases neither side of TP-vs-SL.
+
+### 5.5 Reused from `historical-outcome-policy-v0.2` vs necessarily different
 
 **Reused unchanged** (and `historical-outcome-policy-v0.2` is **not**
 bumped, because A11 does not alter it):
 
 - the `TargetState` vocabulary verbatim;
 - barrier comparison semantics;
-- **ambiguous same-bar handling** — when one candle contains both the target
-  and the stop and finer evidence cannot separate them, the level is
-  `AMBIGUOUS`, which enters **neither side** of TP-vs-SL;
-- finest-first use of finer evidence to disambiguate before declaring
-  `AMBIGUOUS`;
+- **`AMBIGUOUS` as a first-class state** that enters **neither side** of
+  TP-vs-SL;
 - `INSUFFICIENT_DATA` for evidence that cannot support a verdict.
 
 **Necessarily different because this is `FORWARD_OBSERVED`:**
@@ -560,6 +630,8 @@ bumped, because A11 does not alter it):
 | Provider provenance is per-event | Historical had one sealed dataset identity; forward may fail over mid-life, so provider is stamped per evidence event. |
 | Expiry is wall-clock, not window-relative | Historical expiry fell inside a closed window; forward expiry arrives in real time. |
 | Entry is sealed at T0, not `NEXT_BAR_OPEN` | §3.1. |
+| **Base timeframe only — no finest-first disambiguation** | §5.4 (P1-11). |
+| **Whole bars at or after the causal cut**, never a straddling bar | §3.2 (P1-9). Historical replay resolved entry at `NEXT_BAR_OPEN` inside a sealed series, so no straddle existed. |
 
 ---
 
@@ -662,8 +734,10 @@ Per unresolved signal the resolver keeps:
 market_key = bar.open_time              # ORDERING ONLY, never admissibility
 
 ingest(bar):
-    if bar.close_time <= first_admissible_close_time:
-        -> INADMISSIBLE, no event, no state change
+    if bar.open_time < first_admissible_market_key:      # P1-9 causal cut
+        -> INADMISSIBLE (straddles or predates T0), no event, no state change
+    if not bar.is_closed or bar.close_time > authoritative_reference_time:
+        -> NOT YET EVIDENCE, no event, no state change
     if market_key already stored:
         identical canonical evidence digest -> idempotent duplicate, no-op
         differing canonical evidence digest -> EVIDENCE_CONFLICT, fail closed;
@@ -701,26 +775,34 @@ resolve_in_market_order():
         break
 ```
 
-### 6.5a Admissibility uses close time, never the market key (P1-5)
+### 6.5a Admissibility is open-vs-cut, never a mixed clock (P1-5, P1-9)
 
-**Revision-2 defect.** The previous pseudocode compared `key` — a bar
-**open** time — against `first_admissible_close_time`, a **close**-time
-cutoff. That mixes two clocks and wrongly rejects valid evidence. The
-review's counterexample is exact: an analysis bar closes 10:00, the signal
-seals at 10:02, and the next M5 bar opens 10:00 and closes 10:05. That bar
-closes after T0, so it is genuine forward evidence, yet comparing its 10:00
-open key against 10:02 rejected it.
+**Two separate defects were fixed here, in order.**
+
+**P1-5 (clock mixing).** The revision-2 pseudocode compared a bar **open**
+key against `first_admissible_close_time`, a **close**-time cutoff. Mixing
+those clocks is simply wrong.
+
+**P1-9 (causal straddle).** The deeper flaw, present since revision 1: any
+rule of the form `close_time > cut` admits a bar whose interval *began*
+before the cut, so pre-seal activity could decide a forward outcome (§3.2).
 
 **Frozen:**
 
 ```
-market_key                  = bar.open_time          # ordering only
-admissible                  iff bar.close_time > first_admissible_close_time
-first_admissible_close_time = max(sealed_at, analysis_bar_close_time)
+market_key                  = bar.open_time              # ordering
+causal_cut                  = max(sealed_at, analysis_bar_close_time)
+first_admissible_market_key = first canonical bar-open key >= causal_cut
+
+admissible(bar) iff bar.open_time >= first_admissible_market_key
+                 AND bar.close_time <= authoritative_reference_time
+                 AND bar is closed
 ```
 
-**An open time is never compared against a close-time cutoff.** The two
-clocks serve different purposes and are kept apart by construction.
+The comparison is **open-vs-open** for the causal cut and
+**close-vs-reference-time** for closedness. A bar open time is never
+compared against a close-time cutoff, and a bar is never admitted on the
+strength of its close time alone.
 
 ### 6.5b Absence is not a gap — three distinct states (P1-7)
 
@@ -811,6 +893,15 @@ irreproducible.
 
 ### 7.0 `forward_decision_opportunities` — the decision population (P1-6)
 
+**Scope frozen for A11 v0.1 (P1-10):** the population covers **only the
+runtime surfaces A11D actually observes** — crypto v3 and the current
+cross-asset analysis surface. **Legacy v1/v2 are out of A11 v0.1 entirely**
+and are therefore *not* persisted as `SURFACE_NOT_TRACKABLE` opportunities.
+Revision 3 was contradictory here: §7 listed legacy v1/v2 under
+`SURFACE_NOT_TRACKABLE` while A11D explicitly did not integrate them, so
+that disposition could never have been emitted for them. A disposition the
+runtime cannot emit must not appear in a frozen vocabulary.
+
 **One row per unique accepted decision slot, never one row per HTTP
 retry.** Keyed by its own slot identity so retries, refreshes and concurrent
 duplicate requests cannot inflate the population — the same idempotency
@@ -822,9 +913,49 @@ population is biased by definition — precisely the defect that would corrupt
 a coverage denominator. Nothing else persists a decision that produced no
 artifact.
 
+#### 7.0a Frozen opportunity identity (P1-10)
+
+`FORWARD_OPPORTUNITY_IDENTITY_VERSION = "forward-opportunity-v0.1"`
+
+Full SHA-256, newline-joined, same canonical style as §2, using a
+**source-native decision anchor** rather than a manufactured timestamp:
+
+```
+FORWARD_OPPORTUNITY_IDENTITY_VERSION
+FORWARD_OBSERVED
+surface
+analysis_contract_version
+asset_family
+instrument
+timeframe            # or "NONE"
+data_shape           # or "NONE"
+trading_style
+requested_strategy_family
+anchor_kind
+anchor_value
+```
+
+| Surface | `anchor_kind` | `anchor_value` |
+| --- | --- | --- |
+| trackable datetime-bar (crypto v3, cross-asset intraday OHLC) | `BAR_OPEN_UTC` | exact aware-UTC analysis bar open time, `isoformat(timespec="seconds")` |
+| cross-asset date-keyed `D1` | `SESSION_DATE` | the exact ISO date the runtime supplied |
+| cross-asset `DAILY_REFERENCE` | `OBSERVED_DATE` | the exact ISO date the runtime supplied |
+
+**A date anchor is never converted to midnight UTC.** The anchor carries its
+own kind, so a date-keyed decision is identified by the date the runtime
+actually published — which is why `analysis_bar_open_time` can stay NULL for
+those rows without the identity becoming ambiguous. This is the mechanism
+that resolves the revision-3 gap: `forward_opportunity_id` was described as
+"the slot identity digest" with no frozen preimage, which was
+unimplementable for exactly the date-keyed case.
+
+**Retries and concurrent duplicates over the identical preimage produce
+exactly one row**, enforced by the primary key.
+
 | Column | Notes |
 | --- | --- |
-| `forward_opportunity_id` `String(64)` | **PK** — the slot identity digest |
+| `forward_opportunity_id` `String(64)` | **PK** — digest of §7.0a |
+| `forward_opportunity_identity_version`, `anchor_kind`, `anchor_value` | recorded alongside the digest |
 | `evidence_class` | `CHECK (evidence_class = 'FORWARD_OBSERVED')` |
 | `surface`, `analysis_contract_version` | which runtime produced it |
 | `asset_family`, `instrument`, `timeframe`, `data_shape` | |
@@ -846,7 +977,7 @@ none invented:**
 | `TRACKED_SIGNAL` | actionable on an accepted surface, sealed; `forward_signal_id` set |
 | `NO_TRADE` | `Direction.NO_TRADE` — a genuine decision not to act |
 | `ANALYSIS_UNAVAILABLE` | `StrategyAnalysisStatus.UNAVAILABLE`, or risk `UNAVAILABLE_NO_REFERENCE_ENTRY` / `UNAVAILABLE_STRATEGY` |
-| `SURFACE_NOT_TRACKABLE` | actionable but excluded by §1.4 — `DAILY_REFERENCE`, date-keyed `D1`, legacy v1/v2 |
+| `SURFACE_NOT_TRACKABLE` | actionable on an **observed** surface but excluded by §1.4 — i.e. cross-asset `DAILY_REFERENCE` and date-keyed `D1` only |
 | `PLAN_ALREADY_EXPIRED` | `expires_at <= sealed_at` at seal time (§5.3, OQ-1) |
 
 **A11 still computes no metric.** These are raw facts only. A12 owns every
@@ -916,6 +1047,7 @@ shape. Fixed here.
 | `GAP_RECORDED` | a **certified** gap (all three §6.5b conditions) |
 | `EVIDENCE_UNAVAILABLE` | due and expected, but coverage past the key is unproven |
 | `SESSION_UNVERIFIED` | `UNVERIFIED_SESSION_POLICY` at a due key — fail-closed uncertainty |
+| `ACQUISITION_COVERAGE` | a **successful** acquisition, recording how far coverage was proven (§7.2b) |
 | `LATE_EVIDENCE_IGNORED` | evidence arriving after a terminal state, audit only |
 | `EXPIRED` | `expires_at` reached |
 | `STATE_CHANGED` | a lifecycle transition (§4.2) |
@@ -943,10 +1075,54 @@ stored OHLC, "rebuildable from events" and "first-touch is auditable" would
 both have been false. The `canonical_evidence_digest` is what makes an
 identical duplicate a no-op and a differing one a fail-closed conflict.
 
-A **coverage watermark** is recorded per successful acquisition — how far
-the provider response actually reached — because §6.5b condition 3 cannot be
-evaluated from bar presence alone when the tail of a window is simply
-absent.
+**Frozen rebuild invariant.** Replaying `forward_signals` +
+`forward_outcome_events` in `sequence` order, **with no provider access**,
+must reproduce exactly:
+
+- every per-level `TargetState` and the lifecycle state;
+- the first-touch ordering that produced them;
+- and the three-way distinction between **`WAITING`**,
+  **`EVIDENCE_UNAVAILABLE`** and **`CERTIFIED_GAP`** at every market key.
+
+The third requires both the frozen evidence payload (§7.2a) and
+`ACQUISITION_COVERAGE` (§7.2b); neither alone is sufficient.
+
+The coverage watermark is itself a durable event, not an in-memory value —
+see §7.2b.
+
+### 7.2b `ACQUISITION_COVERAGE` — the watermark is durable evidence (P1-12)
+
+**Revision-3 gap.** Revision 3 correctly required a successful coverage
+watermark before certifying a gap, but said only that one "is recorded per
+successful acquisition" without defining persistence. That broke the stated
+invariant: an event-only rebuild could not know **why** a past missing key
+had been certified as a gap, so it could not reproduce
+`CERTIFIED_GAP` versus `EVIDENCE_UNAVAILABLE`.
+
+**`ACQUISITION_COVERAGE` is a frozen source-of-truth event.** Minimum
+durable fields:
+
+| Field | Purpose |
+| --- | --- |
+| `forward_signal_id` | which signal's evidence this acquisition served |
+| `provider` | which provider answered |
+| `acquisition_request_id` (when available) | ties the event to one request |
+| `requested_timeframe` | the series requested |
+| `requested_window_start`, `requested_window_end` | the bounded request scope |
+| `coverage_watermark` | the **latest successfully covered market key** |
+| `provider_as_of` | provider's own timestamp |
+| `data_semantics` | provider semantics stamp |
+| `recorded_at` | server clock |
+| `idempotency_key` | one row per acquisition |
+
+**Only a successful acquisition may emit `ACQUISITION_COVERAGE`.** Provider,
+network, auth or rate-limit failure emits `EVIDENCE_UNAVAILABLE` as
+operational uncertainty and **must never advance the watermark**. That
+separation is what stops an outage from manufacturing a gap.
+
+**`GAP_RECORDED` must reference, or be reproducibly justified by, a prior
+`ACQUISITION_COVERAGE` whose `coverage_watermark` lies beyond the missing
+market key.** A gap with no such event behind it is not certifiable.
 
 ### 7.3 `forward_signal_state` — DEFERRED (OQ-4)
 
@@ -1096,8 +1272,9 @@ providers.
 
 - **Responsibility:** new `app/forward_tracking/` package with
   `FORWARD_SIGNAL_IDENTITY_VERSION`, `forward_signal_id()`,
-  `tracking_slot_key()`, `forward_opportunity_id()`, the canonical decimal
-  format (§2.1), the per-surface version adapter (§2.1a), the
+  `tracking_slot_key()`, `forward_opportunity_id()` with its frozen anchor
+  kinds (§7.0a), `first_admissible_market_key` derivation (§3.2), the
+  canonical decimal format (§2.1), the per-surface version adapter (§2.1a), the
   `ForwardDecisionOpportunity` / `ForwardSignal` / `ForwardOutcomeEvent`
   models, the `FORWARD_OBSERVED` evidence class, the frozen disposition and
   event vocabularies, the **three**-store schema (§7.0-§7.2) and one
@@ -1132,10 +1309,11 @@ providers.
 - **Gate:** fixture-driven tests for every transition and every terminal
   state, **including `PARTIALLY_RESOLVED → INSUFFICIENT_DATA`** (P1-4);
   **the P1-3 counterexample as a regression — SL at 10:05 and TP at 10:06
-  with 10:06 arriving first must resolve SL**; **the P1-5 counterexample —
-  an analysis bar closing 10:00, sealed 10:02, and an M5 bar opening 10:00
-  and closing 10:05 must be ADMITTED, proving an open time is never compared
-  against a close-time cutoff**; **the P1-7 three-state distinction — a key
+  with 10:06 arriving first must resolve SL**; **the P1-9 causal-cut boundary set, which SUPERSEDES the earlier P1-5
+  regression — sealed 10:02 with an M5 bar 10:00-10:05 must be REJECTED as
+  straddling T0; sealed exactly 10:05:00 admits 10:05-10:10; sealed
+  10:05:00.001 makes 10:10 the first admissible open; and no pre-seal high
+  or low may influence a forward result**; **the P1-7 three-state distinction — a key
   whose close is still future emits nothing, a due key without proven
   coverage emits `EVIDENCE_UNAVAILABLE`, and only a due key with coverage
   proven beyond it emits `GAP_RECORDED`, with provider failure never
@@ -1144,7 +1322,13 @@ providers.
   key fails closed; **a rebuild test proving the lifecycle reproduces from
   the event stream alone with no provider access, which requires the frozen
   evidence payload (§7.2a)**; **a test that a bar arriving while a gap
-  blocks progression is `EVIDENCE_INGESTED` and NOT `EVIDENCE_EVALUATED`**; a test that a provider
+  blocks progression is `EVIDENCE_INGESTED` and NOT `EVIDENCE_EVALUATED`**;
+  **one base bar containing both TP and SL resolves `AMBIGUOUS` with NO
+  lower-timeframe fetch and no extra provider request** (§5.4, P1-11); **an
+  event-only rebuild reproduces `WAITING` vs `EVIDENCE_UNAVAILABLE` vs
+  `CERTIFIED_GAP` at every market key with no provider access, which
+  requires `ACQUISITION_COVERAGE`** (§7.2b, P1-12); **a failed acquisition
+  never advances the coverage watermark**; a test that a provider
   outage cannot produce a loss; a test that late evidence never reopens a
   terminal state; cache-equals-replay if
   §7.3 is built; an import-graph test asserting the resolver reruns no
@@ -1290,6 +1474,29 @@ clock mix-up in P1-5 would have silently discarded the first bar of valid
 evidence on many signals, P1-6 left a stated contract unimplementable, and
 P1-8 claimed an audit and rebuild guarantee the stored shape could not
 honour.
+
+---
+
+## 17. Revision 4 — final correction pass
+
+Final review accepted P1-5..P1-8 as correctly applied and returned four
+contract-level findings. All are applied; none required a runtime,
+migration, provider, A10-evidence or protected-research change.
+
+| Finding | Correction |
+| --- | --- |
+| **P1-9** a bar straddling T0 is not causally admissible | **My defect, present since revision 1.** Any `close_time > cut` rule admits a bar whose interval began before the cut, so a pre-seal SL touch could decide a forward outcome. Frozen: `causal_cut = max(sealed_at, analysis_bar_close_time)`, `first_admissible_market_key` = first canonical bar-open key at or after it, and `bar.open_time >= first_admissible_market_key`. No partial bars, no slicing. **This authoritatively supersedes the earlier P1-5 regression**, which required admitting the 10:00-10:05 bar; it must now be rejected. Four boundary cases are required A11C regressions. §3.2, §6.5a. |
+| **P1-10** opportunity identity was undefined | `forward-opportunity-v0.1` preimage frozen with a **source-native anchor** — `BAR_OPEN_UTC`, `SESSION_DATE` or `OBSERVED_DATE` — so a date-keyed decision is identified by the date the runtime published and **no date is converted to midnight**. Also resolved a scope contradiction: revision 3 listed legacy v1/v2 under `SURFACE_NOT_TRACKABLE` while A11D did not observe them, so that disposition was unemittable for them. **Legacy v1/v2 are out of A11 v0.1 entirely** and are not persisted. §7.0, §7.0a. |
+| **P1-11** finer-timeframe disambiguation was claimed but not designed | The revision-3 reuse claim was **unimplementable**: A11 v0.1 defines no lower-timeframe acquisition, identity, persistence, coverage, equivalence or budget. Withdrawn rather than left aspirational. `forward-outcome-policy-v0.1` uses the signal's **own timeframe only**; a base bar containing both TP and SL with indeterminable order resolves **`AMBIGUOUS`**, with no extra request and no inference. Moved from "reused" to "necessarily different", with a future `forward-outcome-policy-v0.2` path. §5.4, §5.5. |
+| **P1-12** the coverage watermark was not durable | Added the frozen `ACQUISITION_COVERAGE` event with provider, request identity, timeframe, bounded window, `coverage_watermark`, `provider_as_of`, semantics, `recorded_at` and idempotency key. **Only a successful acquisition may emit it**; failure emits `EVIDENCE_UNAVAILABLE` and never advances the watermark. `GAP_RECORDED` must be justified by a prior `ACQUISITION_COVERAGE` beyond the missing key. The rebuild invariant is now explicit: an event-only replay must reproduce `WAITING` vs `EVIDENCE_UNAVAILABLE` vs `CERTIFIED_GAP` at every key. §7.2a, §7.2b. |
+
+**P1-9 is the most serious defect found in this design.** It was mine from
+revision 1, it survived two review rounds, and P1-5 made it visible by
+requiring exactly the wrong behaviour. Had it shipped, forward TP-vs-SL
+could have been decided by price action that occurred before the signal
+existed — silently, and in a way no later audit of the stored evidence would
+have flagged, because the straddling bar is genuinely part of the market
+record.
 
 **A11A remains `DESIGN ACTIVE / REVIEW_PENDING`. Not self-accepted. A11B has
 not started.**
