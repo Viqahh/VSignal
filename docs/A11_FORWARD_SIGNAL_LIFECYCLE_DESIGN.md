@@ -399,6 +399,8 @@ reinterpretation of this one.
 **Provenance of this correction.** The straddle defect originated in
 revision 1 of this design, whose rule was
 `close_time > first_admissible_close_time` — which admits a straddling bar.
+That threshold no longer exists in the frozen contract; it is named here only
+to identify the defect.
 P1-5 corrected a *different* bug (comparing a bar **open** key against a
 **close**-time cutoff in the resolver pseudocode) and in doing so made the
 straddle explicit by requiring the 10:00-10:05 bar to be admitted. P1-9 is
@@ -411,7 +413,7 @@ clocks are still never mixed.
 
 | Prohibited | Mechanism |
 | --- | --- |
-| Backfilling with candles already known at T0 | `close_time > first_admissible_close_time`, a stored column. A candle that closed before T0 — even one the analysis did not use — is inadmissible. |
+| Backfilling with evidence already known at T0 | `bar.open_time >= first_admissible_market_key`, a stored column (§3.2). A bar whose interval began before the causal cut is inadmissible **even if it closes after T0** — that is the straddle rule, and it also excludes any wholly earlier bar. |
 | Retroactively changing entry/stop/target | The plan is immutable and inside `forward_signal_id`. There is no UPDATE path. |
 | Regenerating strategy state during outcome evaluation | The resolver takes the **sealed plan plus candles**. It must not import or call `build_analysis_snapshot_v3`, `evaluate_risk_v3`, the router, or any feature/strategy module. Enforceable as a test, exactly as A10 enforced "B5 never reruns Stage A". |
 | Evidence available before the tracking record existed | Same stored-threshold rule. |
@@ -433,7 +435,7 @@ are timezone-aware UTC, rejected otherwise — the same boundary
 
 | State | Meaning | Terminal |
 | --- | --- | --- |
-| `SEALED` | Row committed; `first_admissible_close_time` not yet passed. | no |
+| `SEALED` | Row committed; **no admissible forward bar has yet been evaluated**. | no |
 | `ACTIVE` | At least one admissible candle has been evaluated; no barrier hit. | no |
 | `PARTIALLY_RESOLVED` | ≥1 but not all target levels resolved, and the stop has not been hit. **Multi-target families only.** | no |
 | `RESOLVED` | Every target level reached a terminal `TargetState`, or the stop was hit. | **yes** |
@@ -780,8 +782,9 @@ resolve_in_market_order():
 **Two separate defects were fixed here, in order.**
 
 **P1-5 (clock mixing).** The revision-2 pseudocode compared a bar **open**
-key against `first_admissible_close_time`, a **close**-time cutoff. Mixing
-those clocks is simply wrong.
+key against a close-time cutoff. Mixing those clocks is simply wrong. **That
+intermediate rule is itself superseded by P1-9** and is retained here only
+as the record of how the contract evolved.
 
 **P1-9 (causal straddle).** The deeper flaw, present since revision 1: any
 rule of the form `close_time > cut` admits a bar whose interval *began*
@@ -1002,7 +1005,7 @@ question A11 must not pre-decide.
 | `entry`, `stop` `Numeric` | |
 | `target_levels_json` | the sealed level set and prices |
 | `sealed_at` `_TS` | T0 |
-| `first_admissible_close_time` `_TS` | §3.2, frozen at seal |
+| `first_admissible_market_key` `_TS` | §3.2 — the first canonical bar-open key at or after `causal_cut`, frozen at seal. **The only live admissibility threshold.** |
 | `expires_at` `_TS` | from `risk-v0.3`, or derived per §5.3 |
 | `risk_version`, `strategy_version`, `feature_version`, `router_version` | |
 | `entry_source`, `entry_as_of` | |
@@ -1079,13 +1082,29 @@ identical duplicate a no-op and a differing one a fail-closed conflict.
 `forward_outcome_events` in `sequence` order, **with no provider access**,
 must reproduce exactly:
 
-- every per-level `TargetState` and the lifecycle state;
+- every persisted per-level `TargetState`;
+- the lifecycle state;
 - the first-touch ordering that produced them;
-- and the three-way distinction between **`WAITING`**,
-  **`EVIDENCE_UNAVAILABLE`** and **`CERTIFIED_GAP`** at every market key.
+- every `EVIDENCE_UNAVAILABLE`;
+- every `CERTIFIED_GAP`;
+- every `SESSION_UNVERIFIED`;
+- and the `ACQUISITION_COVERAGE` evidence that justified each
+  `GAP_RECORDED`.
 
-The third requires both the frozen evidence payload (§7.2a) and
-`ACQUISITION_COVERAGE` (§7.2b); neither alone is sufficient.
+Reproducing a certified gap requires both the frozen evidence payload
+(§7.2a) and `ACQUISITION_COVERAGE` (§7.2b); neither alone is sufficient.
+
+**`WAITING / NOT_DUE` is explicitly NOT part of this invariant.** It emits
+no event by design (§6.5b), so it is an **ephemeral resolver result**,
+derived at evaluation time from `expected_close_time(k)` versus the
+`reference_time` supplied to that evaluation. Given a `reference_time` the
+pure resolver derives `WAITING` again, but **the event stream does not claim
+to preserve every historical moment at which a caller previously waited**,
+and no `WAITING` event is added merely to satisfy a tidier invariant —
+persisting every not-yet-due poll would bloat the log with non-evidence.
+
+Earlier revisions overclaimed this; the invariant above is the accurate
+one.
 
 The coverage watermark is itself a durable event, not an in-memory value —
 see §7.2b.
@@ -1325,9 +1344,13 @@ providers.
   blocks progression is `EVIDENCE_INGESTED` and NOT `EVIDENCE_EVALUATED`**;
   **one base bar containing both TP and SL resolves `AMBIGUOUS` with NO
   lower-timeframe fetch and no extra provider request** (§5.4, P1-11); **an
-  event-only rebuild reproduces `WAITING` vs `EVIDENCE_UNAVAILABLE` vs
-  `CERTIFIED_GAP` at every market key with no provider access, which
-  requires `ACQUISITION_COVERAGE`** (§7.2b, P1-12); **a failed acquisition
+  event-only rebuild with no provider access reproduces every persisted
+  `TargetState`, the lifecycle state, first-touch ordering,
+  `EVIDENCE_UNAVAILABLE`, `CERTIFIED_GAP`, `SESSION_UNVERIFIED` and the
+  `ACQUISITION_COVERAGE` justifying each `GAP_RECORDED`** (§7.2b, P1-12);
+  **and separately that `WAITING / NOT_DUE` is re-derived from a supplied
+  `reference_time` rather than replayed from the log, since it is
+  deliberately unpersisted**; **a failed acquisition
   never advances the coverage watermark**; a test that a provider
   outage cannot produce a loss; a test that late evidence never reopens a
   terminal state; cache-equals-replay if
@@ -1462,7 +1485,7 @@ provider, A10-evidence or protected-research change.
 
 | Finding | Correction |
 | --- | --- |
-| **P1-5** admissibility compared the wrong clock | **My bug.** The pseudocode compared a bar **open** key against a **close**-time cutoff, wrongly rejecting a bar that opens before T0 but closes after it. Frozen: `market_key = bar.open_time` for ordering **only**; admissibility is `bar.close_time > first_admissible_close_time`. The counterexample is now a required A11C regression. §6.5a. |
+| **P1-5** admissibility compared the wrong clock | **My bug.** The pseudocode compared a bar **open** key against a **close**-time cutoff, wrongly rejecting a bar that opens before T0 but closes after it. Its fix — `bar.close_time > first_admissible_close_time` — was **later superseded by P1-9** (§17), which showed that *any* close-time threshold admits a straddling bar. **`first_admissible_close_time` is not part of the frozen contract**; the live threshold is `first_admissible_market_key` (§3.2), and the P1-5 regression was replaced by the P1-9 boundary set. Retained as historical record. §6.5a. |
 | **P1-6** no durable decision population | **Contract contradiction I introduced.** The design said `NO_TRADE` was "recorded as a decision opportunity for A12 coverage" while providing no store for it, so A12 could not have reconstructed a trustworthy denominator. Added `forward_decision_opportunities`, one row per unique accepted slot, with a frozen disposition vocabulary drawn only from observed runtime cases. §7.0, §1.2, §8. |
 | **P1-7** absence treated as a gap | **Over-strong.** A bar can be absent because it is not due, acquisition has not run, or the provider failed — none of which is market evidence. Split into `WAITING / NOT_DUE`, `EVIDENCE_UNAVAILABLE` and `CERTIFIED_GAP`, with `GAP_RECORDED` requiring all three conditions including a successful **coverage watermark**. Provider failure never certifies a gap. `EXPIRED` now asserts genuinely complete evidence. §6.5b, §6.5c. |
 | **P1-8** events could not rebuild what they claimed | **Unsupported claim.** `SESSION_UNVERIFIED` and `EVIDENCE_CONFLICT` were emitted but absent from the vocabulary, and "rebuildable with no provider access" was false without stored OHLC. Vocabulary aligned; the exact normalized evidence (`market_key`, `close_time`, OHLC, provider, semantics, `provider_as_of`, `canonical_evidence_digest`) is now durably frozen; `EVIDENCE_INGESTED` and `EVIDENCE_EVALUATED` are separated so a gap-blocked bar is never called evaluated. §7.2a. |
@@ -1488,7 +1511,7 @@ migration, provider, A10-evidence or protected-research change.
 | **P1-9** a bar straddling T0 is not causally admissible | **My defect, present since revision 1.** Any `close_time > cut` rule admits a bar whose interval began before the cut, so a pre-seal SL touch could decide a forward outcome. Frozen: `causal_cut = max(sealed_at, analysis_bar_close_time)`, `first_admissible_market_key` = first canonical bar-open key at or after it, and `bar.open_time >= first_admissible_market_key`. No partial bars, no slicing. **This authoritatively supersedes the earlier P1-5 regression**, which required admitting the 10:00-10:05 bar; it must now be rejected. Four boundary cases are required A11C regressions. §3.2, §6.5a. |
 | **P1-10** opportunity identity was undefined | `forward-opportunity-v0.1` preimage frozen with a **source-native anchor** — `BAR_OPEN_UTC`, `SESSION_DATE` or `OBSERVED_DATE` — so a date-keyed decision is identified by the date the runtime published and **no date is converted to midnight**. Also resolved a scope contradiction: revision 3 listed legacy v1/v2 under `SURFACE_NOT_TRACKABLE` while A11D did not observe them, so that disposition was unemittable for them. **Legacy v1/v2 are out of A11 v0.1 entirely** and are not persisted. §7.0, §7.0a. |
 | **P1-11** finer-timeframe disambiguation was claimed but not designed | The revision-3 reuse claim was **unimplementable**: A11 v0.1 defines no lower-timeframe acquisition, identity, persistence, coverage, equivalence or budget. Withdrawn rather than left aspirational. `forward-outcome-policy-v0.1` uses the signal's **own timeframe only**; a base bar containing both TP and SL with indeterminable order resolves **`AMBIGUOUS`**, with no extra request and no inference. Moved from "reused" to "necessarily different", with a future `forward-outcome-policy-v0.2` path. §5.4, §5.5. |
-| **P1-12** the coverage watermark was not durable | Added the frozen `ACQUISITION_COVERAGE` event with provider, request identity, timeframe, bounded window, `coverage_watermark`, `provider_as_of`, semantics, `recorded_at` and idempotency key. **Only a successful acquisition may emit it**; failure emits `EVIDENCE_UNAVAILABLE` and never advances the watermark. `GAP_RECORDED` must be justified by a prior `ACQUISITION_COVERAGE` beyond the missing key. The rebuild invariant is now explicit: an event-only replay must reproduce `WAITING` vs `EVIDENCE_UNAVAILABLE` vs `CERTIFIED_GAP` at every key. §7.2a, §7.2b. |
+| **P1-12** the coverage watermark was not durable | Added the frozen `ACQUISITION_COVERAGE` event with provider, request identity, timeframe, bounded window, `coverage_watermark`, `provider_as_of`, semantics, `recorded_at` and idempotency key. **Only a successful acquisition may emit it**; failure emits `EVIDENCE_UNAVAILABLE` and never advances the watermark. `GAP_RECORDED` must be justified by a prior `ACQUISITION_COVERAGE` beyond the missing key. The rebuild invariant is now explicit (and was itself corrected in §18: `WAITING / NOT_DUE` is ephemeral and deliberately unpersisted). §7.2a, §7.2b. |
 
 **P1-9 is the most serious defect found in this design.** It was mine from
 revision 1, it survived two review rounds, and P1-5 made it visible by
@@ -1498,5 +1521,19 @@ existed — silently, and in a way no later audit of the stored evidence would
 have flagged, because the straddling bar is genuinely part of the market
 record.
 
-**A11A remains `DESIGN ACTIVE / REVIEW_PENDING`. Not self-accepted. A11B has
-not started.**
+---
+
+## 18. Revision 5 — documentation consistency pass
+
+Final review returned **CORE CONTRACT = PASS**, accepting P1-9..P1-12 with
+no architectural or semantic change requested. Acceptance was gated on one
+documentation consistency pass, because superseded revision-3 statements
+still contradicted the frozen revision-4 contract.
+
+| Stale statement | Correction |
+| --- | --- |
+| `first_admissible_close_time` still presented as the active contract in the §3.3 prohibition mapping, the lifecycle `SEALED` row, the `forward_signals` schema and the P1-5 revision entry | **`first_admissible_market_key` is now the only live admissibility threshold.** The schema column is renamed; `SEALED` now means "row committed; no admissible forward bar has yet been evaluated" rather than referencing a deprecated threshold; the prohibition mapping cites the open-vs-cut rule; and the P1-5 entry is preserved as historical record **explicitly marked superseded by P1-9**. |
+| Event-only rebuild claimed to reproduce `WAITING` vs `EVIDENCE_UNAVAILABLE` vs `CERTIFIED_GAP` at every market key | **My overclaim.** `WAITING / NOT_DUE` emits no event by design, so historical waiting moments are not in the durable log. The invariant now lists only what is persisted — `TargetState`, lifecycle state, first-touch ordering, `EVIDENCE_UNAVAILABLE`, `CERTIFIED_GAP`, `SESSION_UNVERIFIED` and the `ACQUISITION_COVERAGE` behind each `GAP_RECORDED` — and states that `WAITING` is an ephemeral result re-derived from a supplied `reference_time`. **No `WAITING` event was added** to rescue the old wording. |
+| `CURRENT_PHASE.md` and `README.md` still called cross-asset expiry "open question OQ-1", and said A11 had not started | OQ-1 is **resolved** (§5.3); the status surfaces now state the frozen expiry formula and that A11A design is active while A11 implementation (A11B+) and A12 have not started. |
+
+No revision-4 semantics changed in this pass.
