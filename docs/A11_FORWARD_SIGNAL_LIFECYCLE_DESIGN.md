@@ -1,7 +1,13 @@
 # A11 — Forward Signal Lifecycle & Outcome Tracking (A11A design freeze)
 
 **Status: `A11A = DESIGN ACTIVE / REVIEW_PENDING`.** Documentation and
-contract only. No runtime code, migration, job, API or UI is implemented by
+contract only.
+
+**Revision 2 — external-review corrections applied, awaiting re-review.**
+The first external review returned **CHANGES REQUIRED** with four P1
+findings and decisions on OQ-1..OQ-5. All are applied here. This revision is
+**not** self-accepted and remains `REVIEW_PENDING` until external
+re-review. The corrections are summarised in §15. No runtime code, migration, job, API or UI is implemented by
 this slice, and none may be until A11A is externally accepted.
 
 **A10 remains `COMPLETE / ACCEPTED` (D167) and frozen.** Nothing here reruns
@@ -49,9 +55,11 @@ entry, stop and at least one target. Only these are trackable.
   `cross_asset_risk_levels()`, `CrossAssetSignalDecision`
   (`cross-asset-risk-v0.1`, `cross-asset-features-v0.1`).
 - Route `POST /api/v1/cross-assets/analysis`.
-- Trackable **only** when `direction` is not `NO_TRADE`; the model's own
-  validator then guarantees `entry`, `stop_loss` and `take_profit` are all
-  present and correctly ordered.
+- Actionable when `direction` is not `NO_TRADE`; the model's own validator
+  then guarantees `entry`, `stop_loss` and `take_profit` are present and
+  correctly ordered. **Actionable is necessary but NOT sufficient for
+  tracking** — see the trackable-surface matrix in §1.4, which excludes
+  `DAILY_REFERENCE` and date-keyed `D1` (P1-1, P1-2).
 - Carries `instrument`, `asset_class`, `timeframe | None`, `data_shape`,
   `style`, `strategy_requested`, `strategy_used`, `generated_at`,
   `latest_observation`, `provider`, `data_semantics`,
@@ -85,10 +93,58 @@ Neither artifact is self-sufficient, and the gap matters:
   `app/analysis/models.py:128`) and are restated inside `RiskDecisionV3`.
   **`RiskDecisionV3` + `MarketOverview` together are sufficient.**
 - `CrossAssetAnalysis` is self-sufficient for identity *except* that it has
-  **no expiry** (§5.3).
+  **no expiry** (§5.3) and that `latest_observation` is a **string** whose
+  shape varies by surface (§1.4).
+- **Cross-asset exposes no `strategy_version` and no `router_version`.**
+  Verified: zero occurrences of either in `app/cross_asset/runtime.py`. Its
+  only version fields are `contract_version`, `feature_version` and
+  `risk_version`. Any identity contract must therefore use a **literal
+  `NONE`** for the two absent fields rather than invent values (§2).
 - Neither carries a server-minted signal id today. A11 must mint one.
 
-### 1.4 Does History/Journal already store enough?
+### 1.4 Trackable-surface matrix — frozen for A11 v0.1 (OQ-5, P1-1, P1-2)
+
+| Surface | `data_shape` | timeframe | **Tracked v0.1** | Target levels | Expiry source |
+| --- | --- | --- | --- | --- | --- |
+| crypto `decision-support-analysis-v0.3` / `risk-v0.3`, actionable | — | any accepted | **YES** | TP1, TP2, TP3 | `RiskDecisionV3.expires_at` |
+| cross-asset `cross-asset-analysis-v0.1`, actionable, **intraday OHLC** | `OHLC` | `M1 M5 M15 M30 H1 H4` | **YES** | `PRIMARY` | derived (§5.3, OQ-1) |
+| cross-asset, actionable, **D1 OHLC** (date-keyed) | `OHLC` | `D1` | **NO** | — | — |
+| cross-asset, actionable, **`DAILY_REFERENCE`** | `DAILY_REFERENCE` | none | **NO** | — | — |
+| any `Direction.NO_TRADE` | — | — | **NO** | — | — |
+| legacy v1 / v2 analysis | — | — | **NO** | — | — |
+| scanner `daily-scanner-v0.2` | — | — | **NO** | — | — |
+| chart review · AI explanation | — | — | **NO** | — | — |
+
+The intraday set is exactly `CROSS_ASSET_TIMEFRAMES` minus `D1`, verified
+against `TIMEFRAME_SECONDS_V2`: `M1 60`, `M5 300`, `M15 900`, `M30 1800`,
+`H1 3600`, `H4 14400` — each an exact UTC bar clock — versus `D1 86400`,
+which the runtime keys by **date**.
+
+**Why `DAILY_REFERENCE` is excluded (P1-1).** It carries **one published
+value per date, not OHLC**. It cannot honestly establish `high >= target`,
+`low <= stop`, same-bar TP/SL ambiguity, or first-touch order. Resolving
+such a plan through the OHLC barrier resolver would manufacture a verdict
+the evidence cannot support. **No reference-point approximation is
+invented.**
+
+**Why date-keyed `D1` is excluded (P1-2).** The runtime is explicit:
+`latest_observation` "intentionally remains a string: intraday OHLC has an
+ISO datetime while D1 OHLC/reference data has an ISO date. Converting the
+latter to midnight would invent an observation instant." A11 **must not
+manufacture midnight UTC** to satisfy a shared schema. So:
+
+- **crypto** retains its exact `Candle` open/close datetimes;
+- **cross-asset tracked v0.1** cells are intraday OHLC with an exact UTC bar
+  open time;
+- **date-keyed `D1` and `DAILY_REFERENCE`** require a future, separately
+  reviewed session-clock and causal-cut contract before they can be tracked.
+
+**These exclusions are not a judgement on those surfaces.** D1 OHLC and
+`DAILY_REFERENCE` remain valid, accepted runtime analysis surfaces. They are
+simply not forward-outcome-trackable under `forward-outcome-policy-v0.1`. A
+later separately reviewed policy may add them.
+
+### 1.5 Does History/Journal already store enough?
 
 **No. A11 needs a sibling append-only model.** From
 `app/history/schema.py` and `app/history/models.py`:
@@ -108,7 +164,7 @@ Neither artifact is self-sufficient, and the gap matters:
 and the `alembic/versions/` conventions. `app/snapshot_signing.py` is the
 precedent for sealing an artifact by digest.
 
-### 1.5 Reusable accepted concepts — the design is already anticipated
+### 1.6 Reusable accepted concepts — the design is already anticipated
 
 - `app/historical_evaluation/domain.py` — `EvidenceClass` has exactly one
   member, `HISTORICAL_SIMULATED`, with the comment that
@@ -141,23 +197,64 @@ design uses two digests over the same canonical style as `opportunity_id()`.
 ```
 FORWARD_SIGNAL_IDENTITY_VERSION
 FORWARD_OBSERVED                  # evidence class, literal
-asset_family                      # CRYPTO | FOREX | METAL | INDEX | ENERGY
+asset_family                      # CRYPTO | FOREX | METAL | INDEX
 instrument
-timeframe                         # or "NONE" for DAILY_REFERENCE shape
+timeframe                         # always a real intraday timeframe (§1.4)
 trading_style
 requested_strategy_family
 selected_strategy_family
 direction                         # BUY | SELL only
-analysis_candle_open_time         # isoformat(timespec="seconds")
+analysis_bar_open_time            # aware UTC, isoformat(timespec="seconds")
+analysis_bar_close_time           # aware UTC, isoformat(timespec="seconds")
 entry
 stop
 target_policy_version
-target_levels                     # comma-joined, e.g. "1,2,3" or "PRIMARY"
-risk_version
-strategy_version
+target_geometry                   # see below -- levels AND prices
+analysis_contract_version
 feature_version
-router_version                    # or "NONE" for a manual request
+strategy_version                  # or literal "NONE"
+router_version                    # or literal "NONE"
+risk_version
 ```
+
+**`target_geometry` binds the actual immutable prices, not just the labels**
+(identity hardening). Canonical form: `level=price` pairs joined by `;` in
+stable level order, with the price rendered by the accepted decimal
+canonicalisation:
+
+```
+crypto        1=<price>;2=<price>;3=<price>
+cross-asset   PRIMARY=<price>
+```
+
+Binding only the labels would have let two materially different plans over
+the same slot — same entry and stop, different target prices — collide on
+one identity. They now cannot.
+
+Both timestamps are **exact aware-UTC instants**. Because date-keyed
+surfaces are excluded from tracking (§1.4), no identity ever needs a
+manufactured midnight.
+
+### 2.1a Per-surface canonical version adapter
+
+The two surfaces do not expose identical version fields, so the adapter is
+explicit rather than assumed. **A field the runtime does not expose is the
+literal string `NONE`; nothing is invented.**
+
+| Identity field | Crypto v3 | Cross-asset |
+| --- | --- | --- |
+| `analysis_contract_version` | `decision-support-analysis-v0.3` | `cross-asset-analysis-v0.1` |
+| `feature_version` | `AnalysisVersionsV3.feature_version` | `cross-asset-features-v0.1` |
+| `strategy_version` | `AnalysisVersionsV3.strategy_version` | **`NONE`** — not exposed by the runtime |
+| `router_version` | `auto-router-v0.1` for an AUTO request, else **`NONE`** | **`NONE`** — not exposed by the runtime |
+| `risk_version` | `risk-v0.3` | `cross-asset-risk-v0.1` |
+| `requested_strategy_family` | `requested_strategy_family` | `strategy_requested` |
+| `selected_strategy_family` | `selected_strategy_family` | `strategy_used` |
+
+Verified against `app/cross_asset/runtime.py`: it declares only
+`contract_version`, `feature_version` and `risk_version`, with **zero**
+occurrences of `strategy_version` or `router_version`. The adapter must
+never claim `CrossAssetAnalysis` carries a field it does not.
 
 **`tracking_slot_key`** — full SHA-256 over the **decision slot only**:
 
@@ -169,7 +266,7 @@ instrument
 timeframe
 trading_style
 requested_strategy_family
-analysis_candle_open_time
+analysis_bar_open_time
 ```
 
 ### 2.2 How each requirement is met
@@ -193,8 +290,8 @@ analysis_candle_open_time
   `provider`, `capability_provenance`** — recorded in the sealed payload for
   audit, excluded from identity so a provider failover or a narrative change
   cannot mint a new signal for the same plan.
-- **`market_data_as_of`** — observation metadata, not the decision anchor;
-  `analysis_candle_open_time` is the anchor.
+- **`market_data_as_of` / `latest_observation`** — observation metadata, not
+  the decision anchor; `analysis_bar_open_time` is the anchor.
 
 ---
 
@@ -230,11 +327,17 @@ where `first_admissible_close_time` is computed **once, at seal time**, and
 stored on the immutable row as:
 
 ```
-first_admissible_close_time = max(sealed_at, analysis_candle.close_time)
+first_admissible_close_time = max(sealed_at, analysis_bar_close_time)
 ```
 
+where `analysis_bar_close_time` is the exact aware-UTC instant defined per
+surface (crypto: `Candle.close_time`; cross-asset intraday:
+`latest_observation_open_time + interval_seconds(timeframe)`, §5.3). Because
+date-keyed surfaces are excluded from tracking, **no timestamp is ever
+manufactured to satisfy this rule** (P1-2).
+
 In practice `sealed_at` always dominates, because the analysis consumed the
-latest *closed* candle before T0. Freezing the value at seal time rather than
+latest *closed* bar before T0. Freezing the value at seal time rather than
 recomputing it is what makes the rule non-negotiable later.
 
 ### 3.3 Prohibitions, each mapped to a mechanism
@@ -282,12 +385,21 @@ place to hide inconvenient outcomes.
 ```
 SEALED ──► ACTIVE ──► RESOLVED
                  ├──► PARTIALLY_RESOLVED ──► RESOLVED
-                 │                      └──► EXPIRED
+                 │                      ├──► EXPIRED
+                 │                      └──► INSUFFICIENT_DATA   # P1-4
                  ├──► EXPIRED
                  └──► INSUFFICIENT_DATA
 SEALED ──► EXPIRED               (expiry passed with no admissible evidence)
 SEALED ──► INSUFFICIENT_DATA     (ditto, with recorded gaps)
 ```
+
+**`PARTIALLY_RESOLVED → INSUFFICIENT_DATA` (P1-4)** is required, not
+cosmetic: TP1 can resolve honestly on complete evidence and then a genuine
+gap can prevent any honest TP2/TP3 verdict through expiry. Without this
+transition the signal would have to be forced into `EXPIRED`, asserting
+that TP2/TP3 genuinely failed to resolve when in truth the evidence was
+missing. The resolved TP1 is retained; only the unresolved levels carry
+`INSUFFICIENT_DATA`.
 
 No transition leaves a terminal state. No transition returns to `SEALED`.
 `PARTIALLY_RESOLVED` is unreachable for single-target families (§5.3) and
@@ -332,7 +444,7 @@ truth; this report is derived from it".
 | Family / risk version | Target levels | Source |
 | --- | --- | --- |
 | Crypto, `risk-v0.3` | **TP1, TP2, TP3** (`Target.level` 1/2/3, with `rr`) | `app/multi_strategy/risk.py::_targets()` builds exactly three from `config.tp1_r/tp2_r/tp3_r` |
-| Cross-asset, `cross-asset-risk-v0.1` | **exactly ONE** | `cross_asset_risk_levels()` returns `(entry, stop_loss, take_profit)`; `CrossAssetAnalysis` has a single scalar `take_profit` field |
+| Cross-asset, `cross-asset-risk-v0.1` (**intraday OHLC only**, §1.4) | **exactly ONE** | `cross_asset_risk_levels()` returns `(entry, stop_loss, take_profit)`; `CrossAssetAnalysis` has a single scalar `take_profit` field |
 
 **The single cross-asset level is named `PRIMARY`**, reusing the accepted
 A10 cross-asset label rather than inventing one, and deliberately **not**
@@ -344,7 +456,8 @@ review confirmed.
 
 - **Target identity:** `(forward_signal_id, target_level)`, where
   `target_level ∈ {"1","2","3"}` for crypto and `{"PRIMARY"}` for
-  cross-asset.
+  cross-asset. **`PRIMARY` is confirmed (OQ-3): never aliased to `TP1`, and
+  no TP2/TP3 is fabricated.**
 - **Barrier interpretation:** a long target is hit when `high >= target`, a
   long stop when `low <= stop`; inverted for short. Reused verbatim from
   `historical-outcome-policy-v0.2`.
@@ -355,26 +468,43 @@ review confirmed.
   one plan. Each level resolves independently, exactly as A10B5 resolved
   `TP1/TP2/TP3 independently into one observation`.
 
-### 5.3 The cross-asset expiry gap — an open design decision
+### 5.3 Cross-asset forward expiry — APPROVED semantics (OQ-1)
 
-**`CrossAssetAnalysis` has no `expires_at` and no horizon field**, whereas
-`RiskDecisionV3` carries both `holding_horizon_seconds` and `expires_at` from
-`STYLE_HORIZON_SECONDS`. Forward tracking cannot resolve `EXPIRED` without a
-horizon.
+`CrossAssetAnalysis` declares **no `expires_at` and no horizon field**,
+whereas `RiskDecisionV3` carries both `holding_horizon_seconds` and
+`expires_at`. Forward tracking cannot resolve `EXPIRED` without a horizon.
 
-**Recommendation:** derive the cross-asset forward horizon from the accepted
-`STYLE_HORIZON_SECONDS` mapping (`app/trading_modes/risk.py:52`) keyed by
-`CrossAssetAnalysis.style`, which the artifact already carries, and store the
-resulting `expires_at` on the forward row. This reuses an accepted constant
-rather than inventing a second horizon policy, and it changes **no runtime
-behaviour** — the horizon is applied by A11 at seal time, not by
-`cross-asset-risk-v0.1`.
+**Approved and frozen for A11 v0.1, intraday cross-asset OHLC only:**
 
-This needs explicit external approval, because it attaches a horizon to an
-artifact that does not currently declare one. The alternative — tracking
-cross-asset signals with no expiry, so they can only ever reach `RESOLVED`
-or stay `ACTIVE` forever — is worse and would silently skew A12 coverage.
-**Flagged as open question OQ-1 (§14).**
+```
+analysis_bar_close_time = latest_observation_open_time
+                          + interval_seconds(timeframe)
+
+expires_at              = analysis_bar_close_time
+                          + STYLE_HORIZON_SECONDS[style]
+```
+
+Both inputs are already accepted runtime constants:
+`interval_seconds()` (`app/cross_asset/domain.py:210`, backed by
+`TIMEFRAME_SECONDS_V2`) and `STYLE_HORIZON_SECONDS`
+(`app/trading_modes/risk.py:52`), keyed by the artifact's own `style`.
+
+**Expiry is derived from the analysis bar, never from `sealed_at`.** Anchoring
+on `sealed_at` would let an ingestion delay silently extend a plan's life,
+making the horizon a function of server latency rather than of the market.
+
+**Seal-time guard.** Require `expires_at > sealed_at`. Otherwise **do not
+create a forward tracked signal**: record and return the explicit
+non-tracked disposition **`PLAN_ALREADY_EXPIRED`**. A plan whose horizon has
+already elapsed before it could be sealed has no forward evidence window; it
+must be visibly not-tracked rather than tracked and instantly expired.
+
+**`cross-asset-risk-v0.1` is not modified.** The horizon is applied by A11
+at seal time, reusing accepted constants; no runtime behaviour, response
+contract or version changes. This is why the derivation can be frozen in
+A11A without touching the accepted cross-asset slice.
+
+Crypto is unaffected: it uses `RiskDecisionV3.expires_at` directly.
 
 ### 5.4 Reused from `historical-outcome-policy-v0.2` vs necessarily different
 
@@ -430,33 +560,125 @@ Volume is never fabricated — cash indices remain `NO_EXCHANGE_VOLUME`.
 - A missing expected candle is a **gap**: recorded, never interpolated,
   never forward-filled, never bridged. Identical to the A10 rule that "a
   real gap stays a gap".
-- **Cross-asset session closure** uses the accepted session authority
-  (`a10-cross-asset-session-policy-v0.2`, `app/historical_evaluation/
-  sessions.py` concepts) to distinguish a scheduled closure from a genuine
-  gap. **The policy must be consumed from a provider-neutral location**;
-  if that requires lifting the session predicates out of
-  `historical_evaluation`, that is an A11 implementation prerequisite and
-  must be a pure move with no semantic change. **OQ-2 (§14).**
+- **Cross-asset session closure** is governed by A11's own
+  **`forward-session-policy-v0.1`** (§6.4a), never by the historical
+  authority.
 - The conservative A10 disposition is preserved: regularity alone never
   establishes a closure. XAUUSD M30/H1 remain
   `REPLAY_SESSION_CONTINUITY_UNVERIFIED` for *historical* purposes; forward
   tracking of those cells is governed by live capability, which is a
   separate authority, and the two must not be conflated.
 
-### 6.5 Late, out-of-order and duplicate evidence
+### 6.4a `forward-session-policy-v0.1` (OQ-2)
 
-Append-only storage makes this tractable:
+**A11 must NOT reuse `historical_session_expectation()` as the forward
+authority.** Verified reason, not a stylistic preference: that function is
+backed by `_NYSE_HOLIDAYS_2022_2024` and `NYSE_EARLY_CLOSES_2022_2024`,
+frozen literal calendars whose own comment says they are "frozen to the A10
+evaluation window". **A 2022-2024 calendar cannot define a 2026 forward
+session.** Using it forward would either silently mis-classify or quietly
+imply calendar knowledge A11 does not have.
 
-- **Duplicate** candle → the event idempotency key already exists; no-op.
-- **Late/out-of-order** → admitted provided it satisfies
-  `close_time > first_admissible_close_time` and the signal is not yet
-  terminal. `sequence` records arrival order while the candle key records
-  market order, so the audit trail distinguishes them.
-- **After a terminal state** → recorded as a `LATE_EVIDENCE_IGNORED` event
-  for audit. **It never reopens a terminal state.**
+**A11 defines its own versioned policy: `forward-session-policy-v0.1`.**
+
+Rules:
+
+- a **universal known closure** may be classified (e.g. the OTC weekend
+  closure the accepted session families already encode);
+- an **explicit verified current calendar**, when supplied, may classify
+  `OPEN` / `CLOSED` via the accepted `VerifiedCalendarState`;
+- **unknown holiday, rollover or provider-session semantics** classify as
+  **`UNVERIFIED_SESSION_POLICY`**;
+- **never guess a closure from regularity** — the same discipline that kept
+  XAUUSD M30/H1 out of the A10 replay universe;
+- **never silently classify `UNKNOWN` as a gap**, and never as a closure.
+
+**Unresolved session uncertainty fails closed:** it blocks progression like
+a gap (§6.5) and may contribute to `INSUFFICIENT_DATA` at expiry. It is
+never resolved by assumption in either direction.
+
+**Permitted reuse is a narrow provider-neutral extraction, not a wholesale
+move.** A11 implementation may later extract only the generic primitives —
+`SessionFamily`, `SessionExpectation`, `VerifiedCalendarState` and the
+generic weekend/session classification — into a provider-neutral module.
+**Historical A10 must retain its exact accepted wrapper, version and
+behaviour**, including its frozen calendars; the extraction must be a pure
+move with no semantic change, proven by the existing A10 session tests
+staying green. `a10-cross-asset-session-policy-v0.2` is **not** bumped.
+
+### 6.5 Market-time ordering and gap blocking (P1-3)
+
+**Revision-1 defect.** The first revision admitted late evidence while a
+signal was non-terminal *and* declared terminal states irreversible. That
+combination is unsafe and the review's counterexample is exact: the 10:05
+candle hits SL, the 10:06 candle hits TP, and 10:06 arrives first. If 10:06
+resolved TP and terminalised the signal, the later 10:05 candle could never
+correct it — the signal would record a win that the market did not give.
+Arrival order would have silently defined first-touch.
+
+**Frozen rule: outcome resolution follows market-time order, never arrival
+order. A terminal state must never need retroactive correction.**
+
+Per unresolved signal the resolver keeps:
+
+- `last_resolved_market_key` — the newest bar fully evaluated in market
+  order;
+- `expected_next_market_key` — derived from the timeframe's exact UTC bar
+  clock and the forward session policy (§6.4a);
+- `open_gap_at` — `None`, or the market key whose expected bar is missing.
+
+```
+ingest(candle):
+    key = canonical market key           # aware-UTC bar open time
+    if key <= first_admissible_close_time:
+        -> INADMISSIBLE, no event, no state change
+    if key already stored:
+        identical normalized OHLC   -> idempotent duplicate, no-op
+        conflicting normalized OHLC -> EVIDENCE_CONFLICT, fail closed;
+                                       never silently choose one
+    store EVIDENCE_EVALUATED        # `sequence` = arrival order, audit only
+    resolve_in_market_order()
+
+resolve_in_market_order():
+    while open_gap_at is None:
+        k = expected_next_market_key
+        if bar(k) present:
+            evaluate barriers for bar(k)          # market order, in sequence
+            emit TARGET_RESOLVED / STOP_HIT as applicable
+            last_resolved_market_key = k; advance k
+            continue
+        match forward_session_expectation(k):
+            EXPECTED_MARKET_CLOSURE   -> advance k, no gap        # not evidence
+            EXPECTED_BAR              -> emit GAP_RECORDED(k)
+                                         open_gap_at = k; BLOCK
+            UNVERIFIED_SESSION_POLICY -> emit SESSION_UNVERIFIED(k)
+                                         open_gap_at = k; BLOCK   # fail closed
+        break
+```
+
+**While `open_gap_at` is set, no later bar may terminally resolve any still
+unresolved target.** Later bars are still ingested and stored — the evidence
+is not discarded — they simply cannot produce a resolution past an
+unresolved earlier gap. When the missing bar arrives it is filled,
+`open_gap_at` clears, and resolution continues chronologically from that
+point. Targets already resolved *before* the gap stay resolved; they were
+decided on complete earlier evidence.
+
+| At `expires_at` | Terminal state |
+| --- | --- |
+| all levels resolved | `RESOLVED` |
+| some unresolved, no blocking gap or session uncertainty | `EXPIRED` |
+| some unresolved **and** a blocking gap or `UNVERIFIED_SESSION_POLICY` persists | `INSUFFICIENT_DATA` |
+
+- **After a terminal state** → recorded as `LATE_EVIDENCE_IGNORED` for
+  audit. It never reopens a terminal state — now safe, because a terminal
+  state can only have been reached on gap-free market-ordered evidence.
+- **Arrival order** lives in `sequence` for audit and **must never define
+  TP-vs-SL first-touch ordering.** That separation is the whole point.
 - **Provider failover** → allowed; the new provider is stamped on subsequent
-  events. A single signal's evidence may legitimately carry mixed
-  provenance, and A12 must be able to see that.
+  events. One signal's evidence may legitimately carry mixed provenance, and
+  A12 must be able to see that. Failover does **not** license accepting a
+  conflicting bar for an already-stored market key.
 
 ### 6.6 Provenance stamping
 
@@ -479,10 +701,12 @@ migration is written in A11A.
 | `tracking_slot_key` `String(64)` | **UNIQUE** — one tracked signal per decision slot |
 | `evidence_class` `String` | `CHECK (evidence_class = 'FORWARD_OBSERVED')` |
 | `forward_identity_version`, `target_policy_version` | version stamps |
-| `asset_family`, `instrument`, `timeframe` (nullable), `data_shape` | |
+| `asset_family`, `instrument`, `timeframe`, `data_shape` | `timeframe` is **NOT NULL** and `CHECK (data_shape = 'OHLC')` — only intraday OHLC and crypto are trackable in v0.1 (§1.4) |
 | `trading_style`, `requested_strategy_family`, `selected_strategy_family` | |
 | `direction` | `CHECK (direction IN ('BUY','SELL'))` |
-| `analysis_candle_open_time`, `analysis_candle_close_time` `_TS` | |
+| `analysis_bar_open_time`, `analysis_bar_close_time` `_TS` | exact aware UTC; never a manufactured midnight (P1-2) |
+| `analysis_contract_version` | part of identity (§2.1a) |
+| `target_geometry` | canonical `level=price` pairs, part of identity (§2) |
 | `entry`, `stop` `Numeric` | |
 | `target_levels_json` | the sealed level set and prices |
 | `sealed_at` `_TS` | T0 |
@@ -513,9 +737,13 @@ migration is written in A11A.
 | `idempotency_key` `String(64)` | **UNIQUE** `(forward_signal_id, idempotency_key)` |
 | `detail_json` | bounded audit payload |
 
-### 7.3 `forward_signal_state` — optional derived cache
+### 7.3 `forward_signal_state` — DEFERRED (OQ-4)
 
-Only if query performance demands it. `forward_signal_id` PK,
+**Decision: do not create this table in A11B.** `forward_signals` plus the
+append-only `forward_outcome_events` are the source of truth. A materialized
+cache may be added later **only if A12 demonstrates an actual query or
+performance requirement**. The shape below is recorded for that future
+decision, not built now. `forward_signal_id` PK,
 `lifecycle_state`, per-level states, `last_sequence`, `updated_at`.
 **Fully rebuildable by replaying events in `sequence` order**, with a
 rebuild routine and a test proving cache equals replay. If A12's queries are
@@ -654,8 +882,10 @@ providers.
   `tracking_slot_key()`, `ForwardSignal`/`ForwardOutcomeEvent` models, the
   `FORWARD_OBSERVED` evidence class, the schema and one additive migration.
   Pure and offline.
-- **No-go:** no resolver, no provider, no API, no ingestion; no change to
-  `historical_evaluation`, History/Journal, or any accepted analysis path.
+- **No-go:** no resolver, **no provider logic and no session logic**, no
+  API, no ingestion; no change to `historical_evaluation`, History/Journal,
+  or any accepted analysis path. **`forward_signal_state` is not created**
+  (OQ-4).
 - **Gate:** identity determinism and collision tests (retry → same id;
   changed geometry → different id; slot uniqueness refuses a second seal);
   a test that no historical identity can produce a forward digest; migration
@@ -664,33 +894,43 @@ providers.
   repository}.py`, `alembic/versions/0006_a11b_forward_tracking.py`,
   `tests/forward_tracking/`.
 
-### A11C — forward resolver + lifecycle
+### A11C — pure resolver + lifecycle + forward session semantics
 
 - **Responsibility:** the pure resolver mapping (sealed plan + ordered
-  closed candles) → outcome events and lifecycle transitions, including
-  barrier evaluation, ambiguity, gaps, expiry, idempotency and event
-  replay/rebuild.
+  closed bars) → outcome events and lifecycle transitions, including barrier
+  evaluation, ambiguity, expiry, idempotency and event replay/rebuild.
+  **A11C owns the chronological, gap-safe resolution contract (§6.5) and
+  `forward-session-policy-v0.1` (§6.4a).**
 - **No-go:** no provider calls, no DB writes outside the repository seam, no
   strategy/risk/feature/router import, no `historical_evaluation` import, no
   metric computation.
 - **Gate:** fixture-driven tests for every transition and every terminal
-  state; a test that a provider outage cannot produce a loss; a test that
-  late evidence never reopens a terminal state; cache-equals-replay if
+  state, **including `PARTIALLY_RESOLVED → INSUFFICIENT_DATA`** (P1-4);
+  **the P1-3 counterexample as a regression — SL at 10:05 and TP at 10:06
+  with 10:06 arriving first must resolve SL**; a test that a gap blocks
+  progression and that filling it resumes chronologically; a test that
+  conflicting OHLC for one market key fails closed; a test that a provider
+  outage cannot produce a loss; a test that late evidence never reopens a
+  terminal state; cache-equals-replay if
   §7.3 is built; an import-graph test asserting the resolver reruns no
   Stage A.
 - **Files:** `app/forward_tracking/{resolver,lifecycle,policy}.py`, tests.
 
 ### A11D — runtime ingestion
 
-- **Responsibility:** seal a forward signal when the v3 and cross-asset
-  surfaces produce an actionable directional plan, and feed admissible
-  closed candles to the resolver through the accepted capability registry.
+- **Responsibility:** seal a forward signal when an **A11 v0.1 accepted
+  surface** (§1.4) produces an actionable directional plan, and feed
+  admissible closed bars to the resolver through the accepted capability
+  registry. **Only the accepted surfaces are integrated** — no
+  `DAILY_REFERENCE`, no date-keyed `D1`, no legacy v1/v2, no scanner.
 - **No-go:** no new provider, no unverified capability cell promoted, no
   freshness threshold relaxed, no change to analysis/risk semantics or
   response contracts, no analytics or UI, no A12 endpoint.
 - **Gate:** ingestion is idempotent under retry and concurrent duplicate
-  requests; `NO_TRADE` and `UNAVAILABLE` analyses are never sealed as
-  signals; scanner output is never sealed; sealing failure must not fail the
+  requests; `NO_TRADE` and `UNAVAILABLE` analyses are never sealed;
+  scanner, `DAILY_REFERENCE` and date-keyed `D1` are never sealed;
+  `expires_at <= sealed_at` yields `PLAN_ALREADY_EXPIRED` and no tracked
+  row; sealing failure must not fail the
   user-facing analysis response; full engine suite green.
 - **Files:** `app/forward_tracking/ingestion.py`, a thin seam in the two
   analysis routes, tests.
@@ -702,7 +942,8 @@ providers.
   closed candles, with an explicit request budget; then the acceptance
   packet.
 - **No-go:** no unbounded polling job (that is A13), no production
-  scheduler, no metric publication, no UI, no autonomous trading — the
+  scheduler, **and A11E is the only slice authorized to use controlled live
+  provider evidence**, no metric publication, no UI, no autonomous trading — the
   environment remains analysis-only with no trading endpoints.
 - **Gate:** every sealed signal reconstructible from events; zero
   unexplained provider spend; claim boundary intact; external review PASS.
@@ -736,23 +977,61 @@ records of what was written at the time.
 
 ---
 
-## 14. Open questions for external review
+## 14. External review decisions (OQ-1..OQ-5) — recorded
 
-- **OQ-1 — cross-asset forward expiry.** `CrossAssetAnalysis` declares no
-  horizon. Recommendation: derive `expires_at` from the accepted
-  `STYLE_HORIZON_SECONDS` keyed by the artifact's own `style`, applied by
-  A11 at seal time with no change to `cross-asset-risk-v0.1`. Approve, or
-  specify an alternative? Tracking without an expiry is not viable (§5.3).
-- **OQ-2 — provider-neutral session predicates.** Forward cross-asset gap
-  handling needs the accepted session authority from a provider-neutral
-  location. Approve a pure move as an A11B/A11C prerequisite, or require
-  A11 to carry its own copy (not recommended — a second copy of session
-  semantics is exactly the parallel-semantics failure this design avoids)?
-- **OQ-3 — single-target naming.** The cross-asset level is named
-  `PRIMARY` to reuse the accepted A10 label. Confirm, rather than `TP1`,
-  which would falsely imply a TP2/TP3 exists.
-- **OQ-4 — derived state cache.** Build `forward_signal_state` in A11B, or
-  defer until A12 demonstrates a query need? Recommendation: defer.
-- **OQ-5 — tracked surfaces.** Confirm A11 tracks only
-  `decision-support-analysis-v0.3` and `cross-asset-analysis-v0.1`, and that
-  legacy v1/v2 surfaces are explicitly out of scope.
+All five open questions were decided by the first external A10B6-style
+review of A11A. They are **decisions**, not proposals.
+
+- **OQ-1 — cross-asset expiry: APPROVED with precise semantics.** Reuse the
+  accepted `STYLE_HORIZON_SECONDS[style]`. For intraday cross-asset OHLC
+  only: `analysis_bar_close_time = latest_observation_open_time +
+  interval_seconds(timeframe)` and `expires_at = analysis_bar_close_time +
+  STYLE_HORIZON_SECONDS[style]`. **Never derive expiry from `sealed_at`.**
+  At seal time require `expires_at > sealed_at`, otherwise do not track and
+  record `PLAN_ALREADY_EXPIRED`. `cross-asset-risk-v0.1` unmodified. (§5.3)
+- **OQ-2 — session policy: APPROVED as a provider-neutral extraction, not a
+  wholesale move.** `historical_session_expectation()` must **not** be the
+  forward authority — it carries frozen 2022-2024 NYSE calendars and cannot
+  define 2026 sessions. A11 defines `forward-session-policy-v0.1`; only the
+  generic primitives may later be extracted, with A10 retaining its exact
+  accepted wrapper, version and behaviour. (§6.4a)
+- **OQ-3 — cross-asset target name: CONFIRMED `PRIMARY`.** Never aliased to
+  `TP1`; no TP2/TP3 fabricated. (§5.1, §5.2)
+- **OQ-4 — derived state cache: DEFER.** Not created in A11B; events remain
+  the source of truth. (§7.3)
+- **OQ-5 — tracked surfaces: MODIFIED and FROZEN for A11 v0.1.** Track
+  actionable crypto v3/`risk-v0.3`, and actionable cross-asset **only** when
+  `data_shape = OHLC` and the timeframe is intraday with an exact UTC bar
+  clock. Excluded: legacy v1/v2, scanner, chart review, AI explanation,
+  `NO_TRADE`, cross-asset `DAILY_REFERENCE`, cross-asset date-keyed `D1`.
+  The excluded cross-asset surfaces remain valid runtime analysis surfaces;
+  they are simply not forward-outcome-trackable under
+  `forward-outcome-policy-v0.1`, and a later separately reviewed policy may
+  add them. (§1.4)
+
+---
+
+## 15. Revision 2 — corrections applied
+
+The first external review returned **CHANGES REQUIRED**. Every finding is
+applied here; none required a runtime, migration, provider, A10-evidence or
+protected-research change.
+
+| Finding | Correction |
+| --- | --- |
+| **P1-1** `DAILY_REFERENCE` cannot use OHLC barrier semantics | Excluded from tracking in §1.4. It carries one published value per date, so it cannot establish `high >= target`, `low <= stop`, same-bar ambiguity or first-touch order. **No reference-point approximation invented.** Inventory, tracked-surface contract, persistence discussion and slice plan all updated. |
+| **P1-2** date-keyed cross-asset evidence | Date-keyed `D1` and `DAILY_REFERENCE` excluded; **no midnight UTC is manufactured.** Crypto keeps exact `Candle` datetimes; tracked cross-asset cells are intraday OHLC with an exact UTC bar clock; date-keyed surfaces need a future separately reviewed session-clock/causal-cut contract. §1.4, §2, §3. |
+| **P1-3** out-of-order evidence could corrupt first-touch | **Genuine defect in revision 1.** Resolution now follows **market-time order**, with `last_resolved_market_key`, `expected_next_market_key`, gap blocking, chronological gap fill, and arrival order demoted to audit-only. A terminal state can no longer need retroactive correction. Duplicate/conflicting evidence rules added. §6.5. |
+| **P1-4** lifecycle transition gap | Added `PARTIALLY_RESOLVED → INSUFFICIENT_DATA`, with the reason it is required rather than cosmetic. §4.2. A11C transition tests must cover it. |
+| **Identity hardening** | `target_geometry` now binds actual target **prices** per level, not just labels; `analysis_contract_version` added; a per-surface canonical version adapter added, with literal `NONE` for the `strategy_version`/`router_version` fields cross-asset genuinely does not expose. §2, §2.1a. |
+| **OQ-1..OQ-5** | Recorded as decisions in §14 and applied throughout. |
+| **R2 P2** | Decision unchanged: standalone P2, not an A11B prerequisite; may be combined with the §6.4a session-core extraction in one small standalone cleanup, but not mixed into A11B semantics. §10. |
+
+**Two of these were my own errors, not merely refinements.** P1-3's arrival
+vs market-order conflation would have produced silently wrong TP-vs-SL
+outcomes, and the revision-1 identity preimage listed `strategy_version` and
+`router_version` unconditionally, which would have forced invented values
+for cross-asset — exactly the fabrication this design is meant to prevent.
+
+**A11A remains `DESIGN ACTIVE / REVIEW_PENDING`. Not self-accepted. A11B has
+not started.**
