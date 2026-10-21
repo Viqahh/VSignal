@@ -13711,3 +13711,80 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   A11C/A11D/A11E = NOT STARTED; A12/A13 = LOCKED / FUTURE.** Zero provider
   requests; the A10 sealed report remains byte-identical at
   `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+
+### D172 — A11B external acceptance: forward identity + persistence core
+
+- **Decision:** record the external acceptance of A11B against the exact
+  reviewed implementation. **A11B = `COMPLETE / ACCEPTED`.** The verdict was
+  **PASS WITH DOCUMENTATION FIX**, `P0 = 0 / P1 = 0 / P2 = 1`, with
+  P1-13..P1-24 verified closed and no remaining runtime, identity,
+  persistence, migration or concurrency finding. This decision changes
+  **documentation and status only** — no executable, test or migration file
+  was touched.
+- **Accepted implementation head:**
+  `00df9e9b1a3f9e52756b1fd1ebebc234164aa738` (base
+  `5b3c4465ab26e5685305dcc888575667fa1c7539`).
+- **Acceptance gate:** CI run **39627738317**, completed / success —
+  `engine` success (**4,154 passed, 32 warnings, 0 skipped**), `web`
+  success, Vercel engine and web both success.
+- **What this acceptance covers.** Identity and persistence only: the
+  `FORWARD_OBSERVED` ownership boundary; the `forward-signal-v0.1` and
+  `forward-opportunity-v0.1` identities; exact context-independent decimal
+  canonicalisation; canonical target geometry; source-native opportunity
+  anchors; the frozen trackable-surface matrix; the canonical
+  timeframe-derived causal cut; the per-surface version adapter; the three
+  source-of-truth stores; immutable/append-only database protection; the
+  validated identity trust boundary; tracked opportunity-to-signal
+  integrity; the frozen `TargetState` and event vocabularies; the durable
+  evidence and acquisition-coverage payloads; gapless event sequencing under
+  concurrency; migration upgrade/downgrade/re-upgrade integrity; and the
+  provider-free, historical-free production import boundary.
+- **What this acceptance does NOT cover.** Outcome resolver correctness,
+  lifecycle transition semantics, session policy implementation, provider
+  acquisition, runtime ingestion, controlled live forward evidence,
+  analytics, Signal Coverage, TP-vs-SL, Resolution Rate, UI, scheduler or
+  production operations, profitability, and live predictive accuracy. Those
+  remain later slices, and nothing here authorizes them.
+- **P2 — canonical status documentation was stale.** The implementation was
+  ready for acceptance while the status surfaces still carried pre-A11B
+  claims. Corrected:
+  - `docs/ROADMAP.md` — the A11 row said "Not yet implemented.", credited
+    A11B with only 105 focused tests, and asserted "No runtime code,
+    migration, job, API, UI or provider request exists for A11." All three
+    were false after D169/D170/D171. The row now records
+    `app/forward_tracking/`, migration `0006_a11b_forward_tracking`, the
+    three stores, 242 focused tests and the 4,154-passed suite, and keeps
+    the genuinely absent items explicit: no resolver, lifecycle transition
+    engine, forward session implementation, acquisition or provider
+    execution, runtime ingestion, API, UI, analytics/metrics or scheduler. A
+    second ROADMAP bullet still called A11 `LOCKED / FUTURE`; it is now
+    `ACTIVE / NOT COMPLETE` with the per-slice status.
+  - `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md` — the status header said
+    `A11B = NOT STARTED / NEXT`. Only the **status pointer** was updated;
+    the frozen contract body is unchanged, with an added note that its
+    "not implemented" statements describe the design-freeze moment rather
+    than today.
+  - `CURRENT_PHASE.md` and `README.md` — the A11A paragraph's "no runtime
+    code, migration, job, API, UI or provider request exists" and
+    "**A11B = `NOT STARTED / NEXT`**" read as present-day claims; both are
+    now explicitly what was true **at D168**, with the current status stated
+    alongside. The headline summary said A11B was "complete and under
+    review". A ledger bullet still called A11 `LOCKED / FUTURE`. A malformed
+    `D171**` bold span from the D171 edit was repaired.
+  - The clearly-marked historical D129-D132 account's "A11–A14 remain
+    LOCKED / FUTURE" was **preserved**: it is explicitly labelled as the
+    lineage as it stood at each decision point.
+- **Review lineage preserved:** D168 design acceptance, D169 implementation,
+  D170 hardening P1-13..P1-19, D171 final hardening P1-20..P1-24, D172 this
+  external acceptance.
+- **Resulting status.** A10 = `COMPLETE / ACCEPTED` (D167). A11A =
+  `COMPLETE / ACCEPTED` (D168). A11B = `COMPLETE / ACCEPTED` (D172). A11C =
+  `NOT STARTED / NEXT`. A11D and A11E = `NOT STARTED`. A11 = `ACTIVE / NOT
+  COMPLETE` — **not** marked complete. A12 and A13 remain `LOCKED /
+  FUTURE` — **not** unlocked. A11C implementation was not started in this
+  commit, and PR #19 remains open and unmerged pending merge authorization.
+- **Zero executable diff:** `git diff` against the accepted head over
+  `services/engine/app`, `services/engine/scripts`, `services/engine/tests`,
+  `services/engine/research`, `services/engine/alembic` and `apps/web` is
+  empty. Zero provider requests. The A10 sealed report remains byte-identical
+  at `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
