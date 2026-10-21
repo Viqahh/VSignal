@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 from app.forward_tracking import (
     ForwardEvidenceBar,
@@ -75,3 +76,70 @@ def sl(market_key: datetime) -> ForwardEvidenceBar:
 def both(market_key: datetime) -> ForwardEvidenceBar:
     """Contains target 1 and the stop in one own-timeframe bar."""
     return bar(market_key, high="106", low="94", open="100", close="100")
+
+
+def coverage(
+    signal,
+    *,
+    window_start,
+    watermark,
+    timeframe: str | None = None,
+    sequence: int = 1,
+):
+    """A durable, complete `ACQUISITION_COVERAGE` event (A11A §7.2b).
+
+    Only a *successful* acquisition may emit one, so every provider stamp is
+    present. A certified gap may rest on nothing weaker than this.
+    """
+    from app.forward_tracking import ForwardEventType, ForwardOutcomeEvent
+
+    return ForwardOutcomeEvent(
+        id=uuid4(),
+        forward_signal_id=signal.forward_signal_id,
+        sequence=sequence,
+        event_type=ForwardEventType.ACQUISITION_COVERAGE,
+        requested_timeframe=timeframe or signal.timeframe,
+        requested_window_start=window_start,
+        requested_window_end=watermark,
+        coverage_watermark=watermark,
+        provider="BINANCE",
+        provider_as_of=watermark,
+        data_semantics="OHLC",
+        idempotency_key=f"{sequence:064d}",
+    )
+
+
+def grid_aligned_signal(**over):
+    """A plan whose `expires_at` falls exactly on its own M5 bar grid.
+
+    The default factory expiry is `sealed_at + 12h` = 22:06, which lands
+    *inside* the 22:05-22:10 bar; under P1-30 such a plan can never be
+    `EXPIRED`, so a grid-aligned horizon is needed to exercise that path.
+    """
+    from . import _factories as fac
+
+    return fac.signal(expires_at=FIRST_ADMISSIBLE + 6 * M5, **over)
+
+
+def ingested_at(signal, market_key):
+    """A complete, durable `EVIDENCE_INGESTED` event for one bar."""
+    from app.forward_tracking import ForwardEventType, ForwardOutcomeEvent
+
+    evidence = bar(market_key)
+    return ForwardOutcomeEvent(
+        id=uuid4(),
+        forward_signal_id=signal.forward_signal_id,
+        sequence=1,
+        event_type=ForwardEventType.EVIDENCE_INGESTED,
+        evidence_market_key=evidence.market_key,
+        evidence_close_time=evidence.close_time,
+        evidence_open=evidence.open,
+        evidence_high=evidence.high,
+        evidence_low=evidence.low,
+        evidence_close=evidence.close,
+        canonical_evidence_digest=evidence.canonical_digest,
+        provider=evidence.provider,
+        data_semantics=evidence.data_semantics,
+        provider_as_of=evidence.provider_as_of,
+        idempotency_key="e" * 64,
+    )

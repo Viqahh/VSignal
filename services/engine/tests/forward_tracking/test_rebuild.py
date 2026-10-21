@@ -30,20 +30,39 @@ K2 = K0 + 2 * a.M5
 DUE = K0 + timedelta(minutes=6)
 
 
-def _roundtrip(bars, *, reference_time, signal=None, **over):
+def _roundtrip(bars, *, reference_time, signal=None, covers=None, **over):
     signal = signal or f.signal()
+    prior = list(over.pop("prior_events", ()))
+    if covers is not None:
+        prior.append(a.coverage(signal, window_start=covers[0], watermark=covers[1]))
     result = resolve(
         signal,
         bars,
         reference_time=reference_time,
         session_family=CRYPTO,
+        prior_events=prior,
         **over,
     )
+    # The stream a caller would hold: what was already durable plus the
+    # delta this call produced.
+    stream = [*prior, *result.events]
     replayed = rebuild(
         signal,
-        result.events,
+        stream,
         reference_time=reference_time,
         session_family=CRYPTO,
+    )
+    # At the clock the stream was produced under, a replay must derive
+    # nothing new: that is what "the event stream is sufficient" means.
+    assert (
+        resolve(
+            signal,
+            (),
+            reference_time=reference_time,
+            session_family=CRYPTO,
+            prior_events=stream,
+        ).events
+        == ()
     )
     return result, replayed
 
@@ -107,10 +126,13 @@ def test_a_certified_gap_and_its_coverage_survive_replay() -> None:
     of the same stream, so the relationship is auditable without re-asking
     a provider how far it reached.
     """
-    result, replayed = _roundtrip([], reference_time=DUE, coverage_watermark=K1)
+    result, replayed = _roundtrip([], reference_time=DUE, covers=(K0, K1))
     _compare(result.snapshot, replayed)
     assert replayed.certified_gap_keys == (K0,)
     assert replayed.evidence_unavailable_keys == ()
+    # The ACQUISITION_COVERAGE that justified it is itself in the stream, so
+    # the justification is auditable without re-asking a provider.
+    assert replayed.coverage_watermarks == (K1,)
 
 
 def test_session_unverified_survives_replay() -> None:
@@ -135,12 +157,8 @@ def test_session_unverified_survives_replay() -> None:
 
 
 def test_an_expired_plan_rebuilds_exactly() -> None:
-    signal = f.signal()
-    keys = []
-    k = signal.first_admissible_market_key
-    while k < signal.expires_at:
-        keys.append(k)
-        k += a.M5
+    signal = a.grid_aligned_signal()
+    keys = [K0 + i * a.M5 for i in range(6)]
     result, replayed = _roundtrip(
         [a.quiet(key) for key in keys],
         signal=signal,

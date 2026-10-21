@@ -5,13 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import pytest
-
 from app.forward_tracking import (
     ForwardEventType,
     ForwardLifecycleState,
     ForwardTargetState,
-    ForwardTrackingError,
     SessionFamily,
     first_admissible_market_key,
     resolve,
@@ -155,7 +152,7 @@ def test_a_later_bar_is_ingested_but_not_evaluated_past_an_unresolved_key() -> N
     signal = f.signal()
     k0 = a.FIRST_ADMISSIBLE
     k2 = k0 + 2 * a.M5
-    result = _resolve([a.quiet(k2)], signal=signal, coverage_watermark=None)
+    result = _resolve([a.quiet(k2)], signal=signal)
     assert k2 in result.snapshot.ingested_market_keys
     assert k2 not in result.snapshot.evaluated_market_keys
     assert result.snapshot.open_gap_at == k0
@@ -265,10 +262,46 @@ def test_a_rescaled_duplicate_is_still_the_same_evidence() -> None:
     assert result.snapshot.ingested_market_keys == (k,)
 
 
-def test_conflicting_evidence_for_one_market_key_fails_closed() -> None:
+def test_conflicting_evidence_fails_closed_without_losing_the_event() -> None:
+    """P1-28: "fail closed" must not mean "lose the event".
+
+    Raising discarded a frozen source-of-truth event before the caller
+    could persist it, so an event-only rebuild could never reproduce the
+    blocked condition.
+    """
     k = a.FIRST_ADMISSIBLE
-    with pytest.raises(ForwardTrackingError, match="conflicting evidence"):
-        _resolve([a.quiet(k), a.bar(k, high="500")])
+    result = _resolve([a.quiet(k), a.bar(k, high="500")])
+    assert ForwardEventType.EVIDENCE_CONFLICT in _types(result)
+    assert result.snapshot.conflict_keys == (k,)
+    # Neither copy is evaluated, chosen, averaged or overwritten.
+    assert result.snapshot.evaluated_market_keys == ()
+    assert result.snapshot.open_gap_at == k
+    assert all(
+        state is ForwardTargetState.OPEN
+        for state in result.snapshot.target_states.values()
+    )
+
+
+def test_a_conflict_at_expiry_is_insufficient_data_never_expired() -> None:
+    signal = a.grid_aligned_signal()
+    k = a.FIRST_ADMISSIBLE
+    result = _resolve(
+        [a.quiet(k), a.bar(k, high="500")],
+        signal=signal,
+        reference_time=signal.expires_at + timedelta(minutes=1),
+    )
+    assert result.snapshot.lifecycle_state is ForwardLifecycleState.INSUFFICIENT_DATA
+    assert ForwardEventType.EXPIRED in _types(result)
+    assert set(result.snapshot.target_states.values()) == {
+        ForwardTargetState.INSUFFICIENT_DATA
+    }
+
+
+def test_an_identical_restatement_is_still_not_a_conflict() -> None:
+    k = a.FIRST_ADMISSIBLE
+    result = _resolve([a.quiet(k), a.quiet(k)])
+    assert result.snapshot.conflict_keys == ()
+    assert ForwardEventType.EVIDENCE_CONFLICT not in _types(result)
 
 
 # -- terminal states ------------------------------------------------------

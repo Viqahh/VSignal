@@ -39,6 +39,7 @@ __all__ = [
     "VerifiedCalendarState",
     "expected_close_time",
     "forward_session_expectation",
+    "on_canonical_grid",
     "next_market_key",
 ]
 
@@ -112,7 +113,26 @@ def forward_session_expectation(
     cells.
     """
     _require_utc(market_key, "market_key")
-    if timeframe == "D1" and family is not SessionFamily.CRYPTO_24_7:
+    if family is SessionFamily.CRYPTO_24_7:
+        # P1-25: crypto is trackable on **every** accepted timeframe
+        # including D1, and its D1 key is a real aware-UTC bar open on the
+        # exact 86400s clock -- Binance publishes a daily candle, not a
+        # session date. The generic classifier keys D1 by `date`, which is
+        # right for cross-asset (P1-2: no midnight may be invented for a
+        # date-keyed surface) and wrong here, so crypto is classified
+        # against its own grid instead of being routed through the
+        # date-keyed validation. The cross-asset rule is untouched.
+        if verified_calendar_state is not None:
+            raise ForwardTrackingError(
+                "crypto 24/7 classification does not accept a calendar override"
+            )
+        interval = timeframe_seconds(timeframe)
+        if (market_key - _EPOCH).total_seconds() % interval:
+            raise ForwardTrackingError(
+                f"{market_key.isoformat()} is off the {timeframe} UTC grid"
+            )
+        return SessionExpectation.EXPECTED_BAR
+    if timeframe == "D1":
         # Cross-asset D1 is date-keyed and not forward-trackable (§1.4); it
         # has no intraday key to classify, and inventing midnight here is
         # exactly what the contract forbids.
@@ -127,13 +147,19 @@ def forward_session_expectation(
     )
 
 
+def on_canonical_grid(instant: datetime, timeframe: str) -> bool:
+    """Whether `instant` is an exact canonical bar-open key (P1-29/P1-30)."""
+    _require_utc(instant, "instant")
+    return not (instant - _EPOCH).total_seconds() % timeframe_seconds(timeframe)
+
+
 def classify_absence(
     *,
     family: SessionFamily,
     timeframe: str,
     market_key: datetime,
     reference_time: datetime,
-    coverage_watermark: datetime | None,
+    certifies_gap: bool,
     verified_calendar_state: VerifiedCalendarState | None = None,
 ) -> AbsenceDisposition:
     """The frozen three-way distinction for one missing market key.
@@ -144,11 +170,12 @@ def classify_absence(
     a bar was expected does coverage decide between *proven skipped* and
     *not proven at all*.
 
-    A key is a `CERTIFIED_GAP` only when durable acquisition evidence proves
-    coverage **beyond** it. `coverage_watermark > market_key` is the proof;
-    absence of that proof is `EVIDENCE_UNAVAILABLE`, which blocks as
-    uncertainty rather than certifying anything. A provider outage therefore
-    can never become a market gap.
+    A key is a `CERTIFIED_GAP` only when `certifies_gap` is true, which the
+    resolver computes from **durable `ACQUISITION_COVERAGE` events** and
+    never from a bare in-memory instant (P1-26). Absence of that proof is
+    `EVIDENCE_UNAVAILABLE`, which blocks as uncertainty rather than
+    certifying anything. A provider outage therefore can never become a
+    market gap.
     """
     _require_utc(reference_time, "reference_time")
     if expected_close_time(market_key, timeframe) > reference_time:
@@ -163,8 +190,6 @@ def classify_absence(
         return AbsenceDisposition.EXPECTED_MARKET_CLOSURE
     if expectation is SessionExpectation.UNVERIFIED_SESSION_POLICY:
         return AbsenceDisposition.SESSION_UNVERIFIED
-    if coverage_watermark is not None:
-        _require_utc(coverage_watermark, "coverage_watermark")
-        if coverage_watermark > market_key:
-            return AbsenceDisposition.CERTIFIED_GAP
+    if certifies_gap:
+        return AbsenceDisposition.CERTIFIED_GAP
     return AbsenceDisposition.EVIDENCE_UNAVAILABLE

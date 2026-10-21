@@ -505,6 +505,45 @@ truth; this report is derived from it".
   the ordered candle sequence, so re-running from the last recorded
   `sequence` reproduces identical events. Nothing is written until the
   evidence candle is validated.
+#### 4.4a Idempotency key — `STATE_CHANGED` correction (P2, A11C)
+
+**The §4.4 four-tuple is insufficient for lifecycle transitions.** Found
+during A11C implementation, before A11C acceptance, and corrected here
+rather than left as a silent deviation.
+
+The frozen tuple is `(forward_signal_id, target_level, event_type,
+evidence_candle_close_time)`. A lifecycle transition has no `target_level`,
+so for two `STATE_CHANGED` rows caused by the **same** candle the tuple
+collapses to one key. That case is not hypothetical: the first admissible
+bar makes a signal `ACTIVE`, and if the same bar hits a barrier it then
+becomes `PARTIALLY_RESOLVED` or `RESOLVED`. §4.2 routes every live signal
+through `ACTIVE`, so both transitions genuinely occurred.
+
+**Frozen correction:**
+
+| Event class | Idempotency preimage |
+| --- | --- |
+| evidence and outcome events (`EVIDENCE_*`, `TARGET_RESOLVED`, `STOP_HIT`, `GAP_RECORDED`, `SESSION_UNVERIFIED`, `ACQUISITION_COVERAGE`, `LATE_EVIDENCE_IGNORED`, `EXPIRED`) | the frozen four-tuple, **unchanged** |
+| `STATE_CHANGED` | the four-tuple **plus the lifecycle state entered** |
+
+The discriminator is `lifecycle_state`, already a column on the row, so
+nothing new is stored. For a signal-level event with no candle, the
+reference instant is the plan's own sealed `expires_at` — a real instant of
+the plan, never an invented candle.
+
+**No hidden transition may be dropped.** Collapsing `SEALED → ACTIVE` into
+`ACTIVE → RESOLVED` would erase a transition that happened, which is
+exactly the kind of convenient silence the append-only model exists to
+prevent. Re-processing the same candle remains a no-op, which is what §4.4
+is for.
+
+**No version is bumped.** `forward-signal-v0.1`,
+`forward-outcome-policy-v0.1` and `forward-session-policy-v0.1` are
+unchanged: this is a pre-acceptance contract correction, the same discipline
+under which revisions 2–5 corrected A11A across P1-1..P1-12 without bumping
+any identity, and no persisted value or digest preimage outside
+`STATE_CHANGED` changes.
+
 - **A transient provider outage must never become a negative outcome.**
   Three mechanisms: (1) absence of evidence produces **no event at all** —
   silence is not a resolution; (2) `INSUFFICIENT_DATA` is reachable **only**
@@ -1157,6 +1196,24 @@ separation is what stops an outage from manufacturing a gap.
 `ACQUISITION_COVERAGE` whose `coverage_watermark` lies beyond the missing
 market key.** A gap with no such event behind it is not certifiable.
 
+**Open ambiguity — the request-window convention is NOT frozen (A11C,
+P1-26).** This table calls `requested_window_start` / `requested_window_end`
+"the bounded request scope" and nothing more. It does not say whether
+`requested_window_end` is an inclusive canonical market key, an exclusive
+upper bound, or a bar **close** time; A11B's only constraint is
+`requested_window_start <= requested_window_end`. The three readings
+disagree about exactly one key at the boundary, so a gap-certification rule
+built on the end bound would depend on an unreviewed choice.
+
+**A11C therefore does not use `requested_window_end` at all.** A coverage
+event licenses certifying a missing key `k` when
+`requested_window_start <= k` — unambiguous under every reading — **and**
+`coverage_watermark > k`, which §7.2b *does* define as "the latest
+successfully covered market key". This is strictly conservative: it can
+refuse to certify a gap the end bound might have justified, and it can never
+certify one the watermark does not. **The convention must be frozen by
+external review before any rule consults the end bound.**
+
 ### 7.3 `forward_signal_state` — DEFERRED (OQ-4)
 
 **Decision: do not create this table in A11B.** `forward_signals` plus the
@@ -1551,3 +1608,19 @@ still contradicted the frozen revision-4 contract.
 | `CURRENT_PHASE.md` and `README.md` still called cross-asset expiry "open question OQ-1", and said A11 had not started | OQ-1 is **resolved** (§5.3); the status surfaces now state the frozen expiry formula and that A11A design is active while A11 implementation (A11B+) and A12 have not started. |
 
 No revision-4 semantics changed in this pass.
+
+## 19. Revision 6 — A11C implementation corrections
+
+Found while implementing A11C, before A11C acceptance, and recorded here so
+the contract and the implementation do not disagree. No identity or policy
+version is bumped (see §4.4a).
+
+| Finding | Correction |
+| --- | --- |
+| **P1-25** crypto `D1` is trackable (§1.4) but the generic session classifier keys `D1` by `date` | `forward-session-policy-v0.1` classifies crypto against its own canonical UTC bar grid for **every** accepted crypto timeframe, `D1` included. The P1-2 rule is untouched: cross-asset `D1`/`DAILY_REFERENCE` remain date-keyed and non-trackable, and no midnight is invented for them. |
+| **P1-26** a certified gap could rest on an in-memory instant | Gap certification consumes **durable `ACQUISITION_COVERAGE` events** only, validated for signal, event type, `requested_timeframe`, window start and watermark. The request-window convention is documented as an open ambiguity in §7.2b rather than invented. |
+| **P1-27** the resolver could not continue a persisted lifecycle | `resolve()` takes `prior_events` and rehydrates the already-ingested bars from their frozen payloads, the coverage facts, the audit history and the next `sequence`, returning **delta events only**. A blocker whose key has since arrived clears itself, so a durable stream can no longer stay blocked forever. `rebuild()` is the same function with no new bars. |
+| **P1-28** `EVIDENCE_CONFLICT` was emitted and then lost to an exception | The conflict is returned for the caller to persist. Neither copy is evaluated, chosen, averaged or overwritten; the key blocks progression; and an unresolved conflict at expiry is `INSUFFICIENT_DATA`, never `EXPIRED`. |
+| **P1-29** the evidence trust boundary was incomplete | Exact UTC (not merely aware) for every instant; `close_time == market_key + interval(signal.timeframe)`; `market_key` on the canonical grid; finite OHLC; and the canonical digest **derived** from the frozen payload rather than trusted, so two different payloads can no longer share a caller-authored digest. |
+| **P1-30** a partial own-timeframe horizon could be falsely `EXPIRED` | `EXPIRED` now requires `expires_at` to land exactly on the signal's own canonical bar grid, with every owed key behind the pointer and nothing blocking. If expiry falls strictly inside an own-timeframe bar — crypto `SCALPING` (3h horizon) on `H4` is an accepted runtime case — that interval is unobservable under v0.1, which forbids slicing, finer timeframes and tick reconstruction, so the verdict is `INSUFFICIENT_DATA`. |
+| **P2** `STATE_CHANGED` idempotency | Reconciled in §4.4a. |

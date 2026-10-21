@@ -30,12 +30,19 @@ K2 = K0 + 2 * a.M5
 DUE = K0 + timedelta(minutes=6)  # past K0's close, before K1's
 
 
-def _resolve(bars, *, reference_time, signal=None, family=CRYPTO, **over):
+def _resolve(bars, *, reference_time, signal=None, family=CRYPTO, covers=None, **over):
+    """`covers` is a (window_start, watermark) pair turned into a **durable**
+    `ACQUISITION_COVERAGE` event -- the only thing that may certify a gap."""
+    signal = signal or f.signal()
+    prior = list(over.pop("prior_events", ()))
+    if covers is not None:
+        prior.append(a.coverage(signal, window_start=covers[0], watermark=covers[1]))
     return resolve(
-        signal or f.signal(),
+        signal,
         bars,
         reference_time=reference_time,
         session_family=family,
+        prior_events=prior,
         **over,
     )
 
@@ -54,7 +61,7 @@ def test_a_key_whose_bar_has_not_closed_is_merely_waiting() -> None:
             timeframe="M5",
             market_key=K0,
             reference_time=K0,
-            coverage_watermark=None,
+            certifies_gap=False,
         )
         is AbsenceDisposition.WAITING_NOT_DUE
     )
@@ -71,7 +78,7 @@ def test_a_due_key_with_no_proven_coverage_is_evidence_unavailable() -> None:
             timeframe="M5",
             market_key=K0,
             reference_time=DUE,
-            coverage_watermark=None,
+            certifies_gap=False,
         )
         is AbsenceDisposition.EVIDENCE_UNAVAILABLE
     )
@@ -88,11 +95,11 @@ def test_only_coverage_proven_beyond_the_key_certifies_a_gap() -> None:
             timeframe="M5",
             market_key=K0,
             reference_time=DUE,
-            coverage_watermark=K1,
+            certifies_gap=True,
         )
         is AbsenceDisposition.CERTIFIED_GAP
     )
-    result = _resolve([], reference_time=DUE, coverage_watermark=K1)
+    result = _resolve([], reference_time=DUE, covers=(K0, K1))
     assert _types(result) == [ForwardEventType.GAP_RECORDED]
     assert result.snapshot.certified_gap_keys == (K0,)
 
@@ -105,7 +112,7 @@ def test_coverage_only_up_to_the_key_does_not_certify_it() -> None:
             timeframe="M5",
             market_key=K0,
             reference_time=DUE,
-            coverage_watermark=K0,
+            certifies_gap=False,
         )
         is AbsenceDisposition.EVIDENCE_UNAVAILABLE
     )
@@ -113,7 +120,7 @@ def test_coverage_only_up_to_the_key_does_not_certify_it() -> None:
 
 def test_a_provider_failure_can_never_certify_a_gap() -> None:
     """No watermark is the signature of a failed acquisition (P1-12)."""
-    result = _resolve([], reference_time=DUE, coverage_watermark=None)
+    result = _resolve([], reference_time=DUE, covers=None)
     assert ForwardEventType.GAP_RECORDED not in _types(result)
     assert ForwardEventType.EVIDENCE_UNAVAILABLE in _types(result)
     assert result.snapshot.lifecycle_state is ForwardLifecycleState.SEALED
@@ -123,7 +130,7 @@ def test_a_provider_failure_can_never_certify_a_gap() -> None:
 
 
 def test_a_gap_blocks_later_evaluation_but_keeps_the_evidence() -> None:
-    result = _resolve([a.tp_all(K1)], reference_time=K1 + a.M5, coverage_watermark=K1)
+    result = _resolve([a.tp_all(K1)], reference_time=K1 + a.M5, covers=(K0, K1))
     assert result.snapshot.certified_gap_keys == (K0,)
     assert result.snapshot.open_gap_at == K0
     assert K1 in result.snapshot.ingested_market_keys
@@ -137,7 +144,7 @@ def test_a_gap_blocks_later_evaluation_but_keeps_the_evidence() -> None:
 def test_filling_the_missing_key_resumes_chronological_evaluation() -> None:
     """The later bar arrives first; K0 then fills and both evaluate in order."""
     result = _resolve(
-        [a.tp1(K1), a.quiet(K0)], reference_time=K1 + a.M5, coverage_watermark=K1
+        [a.tp1(K1), a.quiet(K0)], reference_time=K1 + a.M5, covers=(K0, K1)
     )
     assert result.snapshot.open_gap_at is None
     assert result.snapshot.evaluated_market_keys == (K0, K1)
@@ -148,7 +155,7 @@ def test_filling_the_missing_key_resumes_chronological_evaluation() -> None:
 def test_an_earlier_barrier_still_wins_once_the_gap_fills() -> None:
     """The gap-fill path must not let the later bar decide first touch."""
     result = _resolve(
-        [a.tp_all(K1), a.sl(K0)], reference_time=K1 + a.M5, coverage_watermark=K1
+        [a.tp_all(K1), a.sl(K0)], reference_time=K1 + a.M5, covers=(K0, K1)
     )
     assert result.snapshot.evaluated_market_keys == (K0,)
     assert set(result.snapshot.target_states.values()) == {ForwardTargetState.SL_HIT}
@@ -227,7 +234,7 @@ def test_an_unverified_session_blocks_as_uncertainty_not_as_a_gap() -> None:
         signal=signal,
         family=SessionFamily.OTC_WEEKDAY,
         reference_time=k + timedelta(minutes=6),
-        coverage_watermark=k + a.M5,
+        covers=(k, k + a.M5),
     )
     # Coverage *would* have certified a gap; an unverified session must not
     # let it, because the key may not have been a trading bar at all.
@@ -307,13 +314,12 @@ def _past_expiry(signal):
     return signal.expires_at + timedelta(minutes=1)
 
 
-def test_complete_evidence_through_the_horizon_with_no_hit_is_expired() -> None:
-    signal = f.signal()
-    keys = []
-    k = signal.first_admissible_market_key
-    while k < signal.expires_at:
-        keys.append(k)
-        k += a.M5
+def test_complete_evidence_through_a_grid_aligned_horizon_is_expired() -> None:
+    """P1-30: `expires_at` lands exactly on an M5 boundary and every owed
+    bar closed, so the horizon is genuinely covered."""
+    signal = a.grid_aligned_signal()
+    assert signal.expires_at == K0 + 6 * a.M5
+    keys = [K0 + i * a.M5 for i in range(6)]
     result = _resolve(
         [a.quiet(key) for key in keys],
         signal=signal,
@@ -340,7 +346,7 @@ def test_a_certified_gap_at_expiry_is_also_insufficient_data() -> None:
         [],
         signal=signal,
         reference_time=_past_expiry(signal),
-        coverage_watermark=signal.expires_at,
+        covers=(K0, signal.expires_at),
     )
     assert result.snapshot.certified_gap_keys == (K0,)
     assert result.snapshot.lifecycle_state is ForwardLifecycleState.INSUFFICIENT_DATA
@@ -368,7 +374,7 @@ def test_a_partially_resolved_plan_can_reach_insufficient_data(  # P1-4
         [a.tp1(K0)],
         signal=signal,
         reference_time=_past_expiry(signal),
-        coverage_watermark=None,
+        covers=None,
     )
     states = result.snapshot.target_states
     assert states["1"] is ForwardTargetState.TP_HIT
