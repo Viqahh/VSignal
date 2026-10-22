@@ -205,7 +205,9 @@ precedent for sealing an artifact by digest.
 
 ## 2. Forward signal identity
 
-`FORWARD_SIGNAL_IDENTITY_VERSION = "forward-signal-v0.1"` (proposed).
+`FORWARD_SIGNAL_IDENTITY_VERSION = "forward-signal-v0.1"`.
+**Implemented and externally accepted in A11B** (D172); not bumped by
+any later pass.
 
 ### 2.1 Two keys, not one
 
@@ -567,7 +569,9 @@ any identity, and no persisted value or digest preimage outside
 
 ## 5. Target policy
 
-`FORWARD_OUTCOME_POLICY_VERSION = "forward-outcome-policy-v0.1"` (proposed).
+`FORWARD_OUTCOME_POLICY_VERSION = "forward-outcome-policy-v0.1"`.
+**Implemented in A11C and under acceptance review** (D173/D174/D175/D176);
+not yet externally accepted, and not bumped by any of those passes.
 
 ### 5.1 Target levels genuinely present in the runtime
 
@@ -1710,3 +1714,16 @@ representation.
 | **P1-34** evidence restored from `EVIDENCE_INGESTED` skipped the signal-specific own-timeframe check | `_require_own_timeframe` now runs on every reconstructed bar, and two stored rows for one key with different canonical digests fail closed instead of one silently winning. |
 | **P1-35** the request-window convention was unfrozen, and ignoring the end bound was not in fact conservative | Frozen as inclusive first/last canonical keys (§7.2b), with internal consistency required and certification bounded by the declared scope. |
 | **conflict provenance** `EVIDENCE_CONFLICT` repeated the stored digest | It now carries the **incoming** digest; the stored one remains on that key's `EVIDENCE_INGESTED` row, so the stream shows exactly what differed. |
+
+## 21. Revision 8 — A11C acceptance hardening
+
+Found by external acceptance review of A11C, before acceptance. No identity
+or policy version is bumped: `target_state` was deliberately **not** added
+to any idempotency preimage, because payload validation is separate from
+identity (see below).
+
+| Finding | Correction |
+| --- | --- |
+| **P1-36** replay matched an event's idempotency key but never its payload, so a persisted `TARGET_RESOLVED(TP_HIT)` over `SL_HIT` evidence was accepted and then overwritten, and a persisted verdict the evidence never produces could be silently ignored | Persisted events are indexed by key; every field the resolver derives is compared against the stored row and a disagreement fails closed. A completed replay must also consume every persisted `EVIDENCE_EVALUATED`, `TARGET_RESOLVED`, `STOP_HIT`, `STATE_CHANGED` and `EXPIRED`. The absence events (`GAP_RECORDED`, `EVIDENCE_UNAVAILABLE`, `SESSION_UNVERIFIED`) are excluded because P1-27 makes a later arrival legitimately supersede them. |
+| **P1-37** a `GAP_RECORDED` could be justified by an `ACQUISITION_COVERAGE` at a **later** sequence | §7.2b's "prior" is enforced: the qualifying coverage must have a lower sequence. `EVIDENCE_CONFLICT` likewise requires a lower-sequence `EVIDENCE_INGESTED` for the same key with a different canonical digest. |
+| **P1-38** the sealed `instrument` was never proved to belong to its `asset_family`, so `SPX` + `FOREX` was constructible and would derive the wrong session family | The canonical instrument→asset-class relation is enforced at the model trust boundary and at session derivation. It is declared locally with a test-only parity pin to `CANONICAL_INSTRUMENTS`, because importing `app.cross_asset.domain` executes `app/cross_asset/__init__.py` and pulls in `app.cross_asset.providers` — httpx-free today, but one import from the adapters (A10B6 Caveat R2). |

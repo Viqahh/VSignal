@@ -29,6 +29,7 @@ from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
 from .domain import (
     ABSENT_VERSION,
     CROSS_ASSET_ANALYSIS_CONTRACT_VERSION,
+    CROSS_ASSET_INSTRUMENT_FAMILIES,
     CROSS_ASSET_TARGET_LEVEL,
     CROSS_ASSET_TRACKED_TIMEFRAMES,
     CRYPTO_TARGET_LEVELS,
@@ -471,3 +472,17 @@ def require_tracked_surface(
         )
     if not instrument:
         raise ForwardTrackingError("a tracked signal must name its instrument")
+    if surface is ForwardSurface.CROSS_ASSET:
+        # P1-38: the instrument must actually belong to the declared asset
+        # class. An immutable sealed plan pairing SPX with FOREX is
+        # semantically impossible, and it would derive the wrong session
+        # family -- so it must not be constructible at all.
+        actual = CROSS_ASSET_INSTRUMENT_FAMILIES.get(instrument)
+        if actual is None:
+            raise ForwardTrackingError(
+                f"{instrument!r} is not a canonical cross-asset instrument"
+            )
+        if actual != asset_family:
+            raise ForwardTrackingError(
+                f"{instrument} is a {actual} instrument, not {asset_family}"
+            )

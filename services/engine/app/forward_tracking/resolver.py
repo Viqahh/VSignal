@@ -315,6 +315,74 @@ def _idempotency_key(
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
+#: Sentinel for a key this call emitted rather than read from the stream;
+#: it must never be payload-compared against a later re-derivation.
+_NOT_STORED: ForwardOutcomeEvent = None  # type: ignore[assignment]
+
+#: Verdict events a replay must actually consume. Leaving one unread would
+#: let a persisted verdict be silently ignored -- the second half of P1-36.
+#:
+#: `GAP_RECORDED`, `EVIDENCE_UNAVAILABLE` and `SESSION_UNVERIFIED` are
+#: deliberately **excluded**. They record what was true of a key *at the
+#: time of observation*, and P1-27 establishes that a later arrival
+#: legitimately supersedes them: a key reported unavailable on Monday and
+#: filled on Tuesday leaves a true Monday row that Tuesday's evidence does
+#: not re-derive. Requiring their consumption would make correct audit
+#: history look contradictory. A verdict about evidence is different -- the
+#: same frozen OHLC always implies the same barrier outcome -- so those
+#: must still line up exactly.
+#:
+#: `EVIDENCE_INGESTED`, `ACQUISITION_COVERAGE` and `EVIDENCE_CONFLICT` are
+#: consumed by `_restore`/`_admit_coverage`, and `LATE_EVIDENCE_IGNORED` is
+#: pure audit.
+_MUST_BE_CONSUMED = frozenset(
+    {
+        ForwardEventType.EVIDENCE_EVALUATED,
+        ForwardEventType.TARGET_RESOLVED,
+        ForwardEventType.STOP_HIT,
+        ForwardEventType.STATE_CHANGED,
+        ForwardEventType.EXPIRED,
+    }
+)
+
+
+def _verify_persisted(
+    stored: ForwardOutcomeEvent | None,
+    payload: Mapping[str, object],
+    *,
+    target_level: str | None,
+) -> None:
+    """Hold a persisted row to the payload the evidence re-derives (P1-36).
+
+    The frozen §4.4/§4.4a preimage binds *identity*, never the semantic
+    payload, so a matching idempotency key proves only that the event
+    exists. A row saying `TARGET_RESOLVED(TP_HIT)` over frozen OHLC that
+    implies `SL_HIT` shares its key with the correct event, and simply
+    applying the re-derivation would quietly contradict the source of
+    truth while claiming to reproduce it.
+
+    The fix is to validate payload separately from identity rather than to
+    widen the preimage, which would hide the contradiction instead of
+    surfacing it. Incidental fields -- the row UUID, `sequence`,
+    `recorded_at` -- are never compared; only what the resolver itself
+    derived.
+    """
+    if stored is None:
+        return  # emitted by this call, not read from the stream
+    if target_level is not None and stored.target_level != target_level:
+        raise ForwardTrackingError(
+            f"persisted {stored.event_type.value} names target "
+            f"{stored.target_level!r}, not {target_level!r}"
+        )
+    for name, derived in payload.items():
+        actual = getattr(stored, name)
+        if actual != derived:
+            raise ForwardTrackingError(
+                f"persisted {stored.event_type.value} disagrees with its own "
+                f"evidence on {name}: stored {actual!r}, derived {derived!r}"
+            )
+
+
 class _StreamExhausted(Exception):
     """A replay needed an event the persisted stream does not contain.
 
@@ -341,7 +409,13 @@ class _Builder:
 
     signal: ForwardSignal
     sequence: int
-    seen: set[str] = field(default_factory=set)
+    #: Persisted events indexed by idempotency key (P1-36). A set was not
+    #: enough: the frozen preimage binds identity, not payload, so a row
+    #: claiming `TARGET_RESOLVED(TP_HIT)` and a re-derivation saying
+    #: `SL_HIT` share a key. Matching the key proves the event exists;
+    #: it does not prove the stream and the evidence agree.
+    persisted: dict[str, ForwardOutcomeEvent] = field(default_factory=dict)
+    consumed: set[str] = field(default_factory=set)
     events: list[ForwardOutcomeEvent] = field(default_factory=list)
     #: Replay mode (P1-33): a rebuild may only re-apply what is already
     #: durable. An event the stream does not contain halts the walk via
@@ -365,11 +439,15 @@ class _Builder:
             reference_close_time=reference_close_time,
             discriminator=discriminator,
         )
-        if key in self.seen:
+        stored = self.persisted.get(key)
+        if stored is not None:
+            _verify_persisted(stored, payload, target_level=target_level)
+            self.consumed.add(key)
             return
         if self.replay_only:
             raise _StreamExhausted(event_type)
-        self.seen.add(key)
+        self.persisted[key] = _NOT_STORED
+        self.consumed.add(key)
         self.events.append(
             ForwardOutcomeEvent(
                 id=UUID(hex=uuid5(_EVENT_NAMESPACE, key).hex),
@@ -454,9 +532,67 @@ def _initial_progress(signal: ForwardSignal) -> _Progress:
     )
 
 
+def _validate_stream_causality(
+    signal: ForwardSignal, events: Sequence[ForwardOutcomeEvent]
+) -> None:
+    """Every justified event must have its proof **earlier** in the stream.
+
+    §7.2b freezes that `GAP_RECORDED` is justified by a **prior**
+    `ACQUISITION_COVERAGE`. Admitting coverage by scanning the whole
+    collection first made that ordering invisible, so
+
+        seq 1: GAP_RECORDED(K0)
+        seq 2: ACQUISITION_COVERAGE(watermark > K0)
+
+    replayed as though the gap had been proven -- backwards causality in an
+    append-only audit stream, where a later acquisition retroactively
+    licensed an earlier certification.
+
+    `EVIDENCE_CONFLICT` carries the same relationship: it means "a differing
+    canonical digest arrived for an already-stored key", so it is
+    impossible without a lower-sequence `EVIDENCE_INGESTED` for that key
+    carrying a *different* digest.
+
+    Pure sequence arithmetic over the persisted rows. No provider access and
+    no schema change.
+    """
+    ordered = sorted(events, key=lambda e: e.sequence)
+    for event in ordered:
+        if event.event_type is ForwardEventType.GAP_RECORDED:
+            key = event.evidence_market_key
+            assert key is not None
+            earlier = _admit_coverage(
+                signal, (e for e in ordered if e.sequence < event.sequence)
+            )
+            if not any(c.certifies(key) for c in earlier):
+                raise ForwardTrackingError(
+                    f"GAP_RECORDED at sequence {event.sequence} for "
+                    f"{key.isoformat()} has no prior qualifying "
+                    "ACQUISITION_COVERAGE; a later acquisition can never "
+                    "retroactively certify an earlier gap"
+                )
+        elif event.event_type is ForwardEventType.EVIDENCE_CONFLICT:
+            key = event.evidence_market_key
+            assert key is not None
+            if not any(
+                e.sequence < event.sequence
+                and e.event_type is ForwardEventType.EVIDENCE_INGESTED
+                and e.evidence_market_key == key
+                and e.canonical_evidence_digest
+                != event.canonical_evidence_digest
+                for e in ordered
+            ):
+                raise ForwardTrackingError(
+                    f"EVIDENCE_CONFLICT at sequence {event.sequence} for "
+                    f"{key.isoformat()} has no prior EVIDENCE_INGESTED with a "
+                    "different canonical digest, so no evidence can have "
+                    "conflicted"
+                )
+
+
 def _restore(
     signal: ForwardSignal, prior_events: Sequence[ForwardOutcomeEvent]
-) -> tuple[_Progress, set[str], int]:
+) -> tuple[_Progress, dict[str, ForwardOutcomeEvent], int]:
     """Rehydrate everything a continuation needs from the persisted stream.
 
     The frozen `EVIDENCE_INGESTED` payload is what makes this possible: a
@@ -473,14 +609,15 @@ def _restore(
     audit key lists *are* restored, because a past
     `EVIDENCE_UNAVAILABLE` really happened even once the key arrives.
     """
+    _validate_stream_causality(signal, prior_events)
     progress = _initial_progress(signal)
     progress.coverage = _admit_coverage(signal, prior_events)
-    seen: set[str] = set()
+    persisted: dict[str, ForwardOutcomeEvent] = {}
     highest = 0
     for event in sorted(prior_events, key=lambda e: e.sequence):
         if event.forward_signal_id != signal.forward_signal_id:
             raise ForwardTrackingError("event stream belongs to another signal")
-        seen.add(event.idempotency_key)
+        persisted[event.idempotency_key] = event
         highest = max(highest, event.sequence)
         key = event.evidence_market_key
         kind = event.event_type
@@ -532,7 +669,7 @@ def _restore(
         elif kind is ForwardEventType.EVIDENCE_CONFLICT:
             assert key is not None
             progress.conflicts.append(key)
-    return progress, seen, highest + 1
+    return progress, persisted, highest + 1
 
 
 def _required(value, field_name: str):
@@ -870,8 +1007,10 @@ def resolve(
     # produce different verdicts.
     session_family = session_family_for_signal(signal)
     calendar = dict(verified_calendar or {})
-    progress, seen, next_sequence = _restore(signal, prior_events)
-    builder = _Builder(signal=signal, sequence=next_sequence, seen=seen)
+    progress, persisted, next_sequence = _restore(signal, prior_events)
+    builder = _Builder(
+        signal=signal, sequence=next_sequence, persisted=persisted
+    )
 
     for bar in new_bars:
         _require_own_timeframe(signal, bar)
@@ -1007,9 +1146,12 @@ def rebuild(
     session_family = session_family_for_signal(signal)
     calendar = dict(verified_calendar or {})
     _require_utc(reference_time, "reference_time")
-    progress, seen, next_sequence = _restore(signal, events)
+    progress, persisted, next_sequence = _restore(signal, events)
     builder = _Builder(
-        signal=signal, sequence=next_sequence, seen=seen, replay_only=True
+        signal=signal,
+        sequence=next_sequence,
+        persisted=persisted,
+        replay_only=True,
     )
     try:
         _advance_in_market_order(
@@ -1026,6 +1168,20 @@ def rebuild(
         # honest answer; nothing beyond it is asserted.
         pass
     assert builder.events == []  # replay mode emits nothing by construction
+    unconsumed = [
+        event
+        for key, event in persisted.items()
+        if key not in builder.consumed and event.event_type in _MUST_BE_CONSUMED
+    ]
+    if unconsumed:
+        # A persisted verdict the evidence never produces. Returning the
+        # re-derived state instead would silently discard a row the stream
+        # calls authoritative -- the other half of P1-36.
+        raise ForwardTrackingError(
+            "the persisted stream contains state-carrying events its own "
+            "evidence does not produce: "
+            f"{sorted((e.sequence, e.event_type.value) for e in unconsumed)}"
+        )
     return _snapshot(progress)
 
 

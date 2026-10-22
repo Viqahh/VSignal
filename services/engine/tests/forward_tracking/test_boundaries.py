@@ -327,3 +327,4 @@ def test_the_forward_session_mapping_covers_every_tracked_surface() -> None:
     for family in CROSS_ASSET_ASSET_FAMILIES:
         signal = fac.cross_signal(asset_family=family)
         assert session_family_for_signal(signal) in SessionFamily
+        assert signal.instrument == fac.CROSS_INSTRUMENTS[family]

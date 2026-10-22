@@ -31,6 +31,7 @@ from app.market_sessions import (
 )
 
 from .domain import (
+    CROSS_ASSET_INSTRUMENT_FAMILIES,
     CRYPTO_ASSET_FAMILY,
     FORWARD_SESSION_POLICY_VERSION,
     ForwardSurface,
@@ -239,10 +240,21 @@ def session_family_for_signal(signal) -> SessionFamily:
                 f"asset_family {signal.asset_family!r}"
             )
         return SessionFamily.CRYPTO_24_7
+    # P1-38: `asset_family` is not taken on trust here either -- the
+    # instrument has to belong to it, or the derived family is wrong.
+    actual = CROSS_ASSET_INSTRUMENT_FAMILIES.get(signal.instrument)
+    if actual is None:
+        raise ForwardTrackingError(
+            f"{signal.instrument!r} is not a canonical cross-asset instrument"
+        )
+    if actual != signal.asset_family:
+        raise ForwardTrackingError(
+            f"{signal.instrument} is a {actual} instrument, not "
+            f"{signal.asset_family}"
+        )
     try:
-        return _SESSION_FAMILY_BY_FAMILY[signal.asset_family]
+        return _SESSION_FAMILY_BY_FAMILY[actual]
     except KeyError:
         raise ForwardTrackingError(
-            f"no frozen session family for {signal.surface.value} / "
-            f"{signal.asset_family!r}"
+            f"no frozen session family for {signal.surface.value} / {actual!r}"
         ) from None

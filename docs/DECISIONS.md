@@ -14153,3 +14153,119 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
   accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
   `LOCKED / FUTURE`.
+
+### D176 — A11C acceptance hardening (P1-36..P1-38 + stale docs)
+
+- **Decision:** close the three remaining invariants and the documentation
+  issue from the external acceptance review of D175. **A11C stays
+  `IMPLEMENTATION COMPLETE / REVIEW_PENDING` and is not self-accepted.**
+  Same branch, same PR #20. No migration or schema change; **no identity or
+  policy version bumped** — no persisted preimage changes, and the fix for
+  P1-36 deliberately validates payload *separately* from identity.
+- **P1-36 — replay did not actually reproduce persisted target states.** In
+  replay mode `_Builder.emit()` checked only whether the re-derived event's
+  idempotency key was in a set. The frozen §4.4 preimage binds
+  `(forward_signal_id, target_level, event_type, reference instant)` and
+  **not** `target_state`, so a row saying `TARGET_RESOLVED(TP_HIT)` over
+  frozen OHLC that implies `SL_HIT` shares its key with the correct event:
+  replay saw "present", then mutated the snapshot to `SL_HIT` while
+  claiming to have reproduced the stream. The mirror case was worse — a
+  persisted `TARGET_RESOLVED(TP_HIT)` over OHLC touching nothing could be
+  silently ignored and the level returned as `OPEN`.
+  Persisted events are now **indexed by idempotency key**, and whenever the
+  resolver expects an already-persisted event the stored row is located and
+  every field the resolver itself derived is compared; a disagreement raises
+  `ForwardTrackingError`. Incidental fields — row UUID, `sequence`,
+  `recorded_at` — are never compared. Verification runs in continuation mode
+  too, since a contradictory stream is contradictory either way.
+  **`target_state` was deliberately not added to the preimage**: widening
+  identity would make the two rows different events and hide the
+  contradiction rather than surface it. A regression asserts the flipped row
+  still carries the original key.
+  The second half is an **unconsumed-verdict check**: after a replay, any
+  persisted `EVIDENCE_EVALUATED`, `TARGET_RESOLVED`, `STOP_HIT`,
+  `STATE_CHANGED` or `EXPIRED` the evidence never produced fails closed.
+  `GAP_RECORDED`, `EVIDENCE_UNAVAILABLE` and `SESSION_UNVERIFIED` are
+  **excluded on purpose**: they record what was true of a key at the time of
+  observation, and P1-27 establishes that a later arrival legitimately
+  supersedes them, so requiring their consumption would make correct audit
+  history look contradictory. That distinction was found by the P1-27
+  regressions failing against a first, over-broad version of this rule.
+- **P1-37 — proof could arrive after the event it justified.**
+  `_admit_coverage()` scanned the whole prior collection, so
+
+      seq 1: GAP_RECORDED(K0)
+      seq 2: ACQUISITION_COVERAGE(watermark > K0)
+
+  replayed as though the gap had been proven — backwards causality in an
+  append-only audit stream, with a later acquisition retroactively
+  licensing an earlier certification. §7.2b freezes the proof as **prior**.
+  `_validate_stream_causality()` now requires, for every persisted
+  `GAP_RECORDED` at sequence S, a qualifying `ACQUISITION_COVERAGE` at a
+  **lower** sequence passing every P1-35 window, timeframe and signal
+  check. The same relationship is enforced for `EVIDENCE_CONFLICT`, which
+  means "a differing canonical digest arrived for an already-stored key" and
+  is therefore impossible without a lower-sequence `EVIDENCE_INGESTED` for
+  that key carrying a **different** digest. Pure sequence arithmetic: no
+  provider access, no schema change, and the gapless repository sequence
+  behaviour is unchanged.
+- **P1-38 — the sealed instrument/asset-family relation was unproven.**
+  `ForwardSignal` checked that a cross-asset `asset_family` was one of the
+  four and that `instrument` was non-empty, but never that they matched — so
+  `instrument="SPX"` with `asset_family="FOREX"` was a constructible sealed
+  plan, and it would derive `OTC_WEEKDAY` instead of
+  `CASH_INDEX_EXCHANGE`. P1-31 removed the caller's `session_family`
+  argument, but an invalid seal put session semantics back under caller
+  control indirectly. The relation is now enforced at **both** the model
+  trust boundary (`require_tracked_surface`) and the derivation
+  (`session_family_for_signal`), so such a plan cannot be sealed at all.
+  Three A11C fixtures were pairing `METAL`/`ENERGY` with `EURUSD` and were
+  proving the wrong thing; they now use `XAUUSD`/`WTIUSD`.
+  **Reported dependency, as instructed.** `app.cross_asset.domain` cannot be
+  imported without executing `app/cross_asset/__init__.py`, which pulls in
+  `app.cross_asset.providers`. That module is the provider-neutral
+  *protocol* and reaches **no HTTP client today** — verified in a clean
+  interpreter — but it sits one import statement from the adapters
+  (`twelve_data`, `alpha_vantage`, `fmp`, `massive`, `ctrader`) that do, and
+  that is precisely the fragility A10B6 recorded as Caveat R2. Rather than
+  take that dependency, the thirteen-entry instrument→asset-class relation
+  is **declared locally** with a **test-only parity assertion** against
+  `CANONICAL_INSTRUMENTS` — the same pattern D169 accepted for the analysis
+  contract versions, for the same reason. Production forward code stays
+  provider-free by structure and the mapping cannot drift. **This is not
+  provider capability verification**, which remains A11D's.
+- **Stale documentation corrected.** `CURRENT_PHASE.md` and `README.md` still
+  carried `A11C is NOT STARTED / NEXT` as a current-facing claim inside the
+  A11A paragraph. `docs/ROADMAP.md` still presented A11C as D173 with 343
+  focused tests and a 4,255 suite. Both now state the current implementation
+  state and name the full review lineage D173/D174/D175/D176, which is
+  preserved rather than erased.
+  `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md` no longer calls
+  `forward-outcome-policy-v0.1` "(proposed)": it is implemented and under
+  acceptance review, **not** marked accepted. The same stale "(proposed)" on
+  `forward-signal-v0.1` was corrected to record its A11B acceptance (D172).
+- **Tests:** 446 focused forward-tracking tests (up from 415), including a
+  new `test_a11c_acceptance_hardening.py` (31). A10 historical suite **955
+  passed** — the OQ-2 extraction and A10's wrapper, calendars and version
+  remain untouched. Full engine suite **4,358 passed, 0 skipped** with a
+  disposable Postgres attached. `ruff check .` clean, `git diff --check`
+  clean.
+- **Accepted work preserved:** P1-25 crypto D1, P1-26 durable coverage,
+  P1-27 incremental continuation, P1-28 durable conflict, P1-29 the
+  UTC/digest/grid trust boundary, P1-30 the partial-horizon rule, P1-31 the
+  derived session family, P1-32 the expiry upper causal boundary, P1-33 the
+  rebuild/continuation separation, P1-34 restored-evidence validation,
+  P1-35 the normalized inclusive coverage window, the incoming conflict
+  digest, the §4.4a `STATE_CHANGED` correction, market-time ordering,
+  own-timeframe ambiguity, target independence,
+  `PARTIALLY_RESOLVED → INSUFFICIENT_DATA`, and the OQ-2 provider-neutral
+  extraction.
+- **Scope:** no provider call, acquisition, runtime analysis hook, route,
+  scheduler, worker, API, BFF, UI, metric, A11D, A11E, A12, A13, A10 replay
+  or protected research access. The A10 sealed report remains byte-identical
+  at `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+- **Status unchanged:** A11A = `COMPLETE / ACCEPTED` (D168); A11B =
+  `COMPLETE / ACCEPTED` (D172); **A11C = `IMPLEMENTATION COMPLETE /
+  REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
+  accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
+  `LOCKED / FUTURE`.

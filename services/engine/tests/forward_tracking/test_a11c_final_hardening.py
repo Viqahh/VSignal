@@ -42,8 +42,12 @@ def _types(result):
 
 def test_the_family_is_derived_from_the_sealed_signal() -> None:
     assert session_family_for_signal(f.signal()) is SessionFamily.CRYPTO_24_7
-    for family in ("FOREX", "METAL", "ENERGY"):
-        signal = f.cross_signal(asset_family=family, instrument="EURUSD")
+    for family, instrument in (
+        ("FOREX", "EURUSD"),
+        ("METAL", "XAUUSD"),
+        ("ENERGY", "WTIUSD"),
+    ):
+        signal = f.cross_signal(asset_family=family, instrument=instrument)
         assert session_family_for_signal(signal) is SessionFamily.OTC_WEEKDAY
     index = f.cross_signal(asset_family="INDEX", instrument="SPX")
     assert session_family_for_signal(index) is SessionFamily.CASH_INDEX_EXCHANGE
@@ -305,16 +309,21 @@ def test_a_rebuild_never_invents_an_expiry() -> None:
     )
 
 
-def test_a_rebuild_never_invents_a_target_resolution() -> None:
-    """An evaluated bar's verdict comes from the stream, not re-derivation."""
+def test_a_stream_missing_its_own_target_resolution_fails_closed() -> None:
+    """A pruned stream is internally contradictory, not merely incomplete.
+
+    The evidence implies a resolution and the lifecycle rows assert one, so
+    dropping `TARGET_RESOLVED` leaves a stream that cannot be reproduced
+    either way. Silently returning `OPEN` would discard rows the stream
+    calls authoritative.
+    """
     signal = f.signal()
     live = resolve(signal, [a.tp1(K0)], reference_time=K0 + a.M5)
-    # Drop the TARGET_RESOLVED row; the ingested evidence still implies it.
     pruned = [
         e for e in live.events if e.event_type is not ForwardEventType.TARGET_RESOLVED
     ]
-    replayed = rebuild(signal, pruned, reference_time=K0 + a.M5)
-    assert replayed.target_states["1"] is ForwardTargetState.OPEN
+    with pytest.raises(ForwardTrackingError, match="does not produce"):
+        rebuild(signal, pruned, reference_time=K0 + a.M5)
 
 
 # =====================================================================

@@ -188,6 +188,41 @@ CROSS_ASSET_TRACKED_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4")
 #: `app.market_data.symbols` universe and is not re-modelled cross-asset.
 CROSS_ASSET_ASSET_FAMILIES = ("FOREX", "METAL", "ENERGY", "INDEX")
 
+#: The canonical cross-asset instrument -> asset class relation (P1-38).
+#:
+#: Checking only that `asset_family` was *one of* the four left the
+#: relationship unproven, so `instrument="SPX"` with
+#: `asset_family="FOREX"` was a constructible sealed plan -- and it would
+#: derive `OTC_WEEKDAY` instead of `CASH_INDEX_EXCHANGE`, putting session
+#: semantics back under caller control through an invalid seal.
+#:
+#: Declared here rather than imported for the same reason as the analysis
+#: contract versions above: `app.cross_asset.domain` cannot be imported
+#: without executing `app/cross_asset/__init__.py`, which pulls in
+#: `app.cross_asset.providers`. That module is the provider-neutral
+#: *protocol* and reaches no HTTP client today, but it is one import
+#: statement from the adapters that do -- exactly the fragility A10B6
+#: recorded as Caveat R2. A test-only parity assertion pins this mapping to
+#: `CANONICAL_INSTRUMENTS`, so the two cannot drift while production
+#: forward code stays provider-free by structure.
+CROSS_ASSET_INSTRUMENT_FAMILIES: Mapping[str, str] = MappingProxyType(
+    {
+        "EURUSD": "FOREX",
+        "GBPUSD": "FOREX",
+        "USDJPY": "FOREX",
+        "AUDUSD": "FOREX",
+        "XAUUSD": "METAL",
+        "XAGUSD": "METAL",
+        "WTIUSD": "ENERGY",
+        "BRENTUSD": "ENERGY",
+        "SPX": "INDEX",
+        "NDX": "INDEX",
+        "US100": "INDEX",
+        "DJI": "INDEX",
+        "DAX40": "INDEX",
+    }
+)
+
 
 class TrackedSurfaceRules(NamedTuple):
     """What one tracked surface is permitted to be."""
