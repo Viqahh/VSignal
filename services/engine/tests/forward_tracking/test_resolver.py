@@ -38,7 +38,6 @@ def _resolve(bars, *, signal=None, reference_time=None, **over):
         signal or f.signal(),
         bars,
         reference_time=reference_time,
-        session_family=CRYPTO,
         **over,
     )
 
@@ -237,7 +236,6 @@ def test_cross_asset_primary_resolves_alone_and_never_partially() -> None:
         signal,
         [hit],
         reference_time=LATER,
-        session_family=SessionFamily.OTC_WEEKDAY,
     )
     assert result.snapshot.target_states == {"PRIMARY": ForwardTargetState.TP_HIT}
     # Single-target families can never reach PARTIALLY_RESOLVED.

@@ -18,6 +18,7 @@ API route, scheduler or metric. Ingestion is A11D's; analytics are A12's.
 
 from .domain import (
     ABSENT_VERSION,
+    CROSS_ASSET_ASSET_FAMILIES,
     CROSS_ASSET_TARGET_LEVEL,
     CROSS_ASSET_TRACKED_TIMEFRAMES,
     CRYPTO_TARGET_LEVELS,
@@ -68,6 +69,8 @@ from .policy import (
     expected_close_time,
     forward_session_expectation,
     next_market_key,
+    on_canonical_grid,
+    session_family_for_signal,
 )
 from .resolver import (
     ForwardEvidenceBar,
@@ -81,6 +84,7 @@ from .resolver import (
 __all__ = [
     "ABSENT_VERSION",
     "CROSS_ASSET_TARGET_LEVEL",
+    "CROSS_ASSET_ASSET_FAMILIES",
     "CROSS_ASSET_TRACKED_TIMEFRAMES",
     "CRYPTO_TARGET_LEVELS",
     "CRYPTO_V3_TRACKED_TIMEFRAMES",
@@ -122,9 +126,11 @@ __all__ = [
     "forward_opportunity_id",
     "forward_signal_id",
     "next_market_key",
+    "on_canonical_grid",
     "rebuild",
     "require_transition",
     "resolve",
+    "session_family_for_signal",
     "target_geometry",
     "timeframe_seconds",
     "tracking_slot_key",

@@ -18,8 +18,10 @@ Pure metadata. No provider request, no network, no candle values.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from types import MappingProxyType
 
 from app.market_sessions import (
     SessionExpectation,
@@ -28,7 +30,12 @@ from app.market_sessions import (
     classify_session_time,
 )
 
-from .domain import FORWARD_SESSION_POLICY_VERSION, ForwardTrackingError
+from .domain import (
+    CRYPTO_ASSET_FAMILY,
+    FORWARD_SESSION_POLICY_VERSION,
+    ForwardSurface,
+    ForwardTrackingError,
+)
 from .identity import timeframe_seconds
 
 __all__ = [
@@ -40,6 +47,7 @@ __all__ = [
     "expected_close_time",
     "forward_session_expectation",
     "on_canonical_grid",
+    "session_family_for_signal",
     "next_market_key",
 ]
 
@@ -193,3 +201,48 @@ def classify_absence(
     if certifies_gap:
         return AbsenceDisposition.CERTIFIED_GAP
     return AbsenceDisposition.EVIDENCE_UNAVAILABLE
+
+
+#: The session family each tracked surface genuinely belongs to (P1-31).
+#:
+#: Derived from the **sealed signal**, never chosen by a caller. A crypto M5
+#: plan handed `OTC_WEEKDAY` would classify a missing Saturday bar as an
+#: expected market closure even though crypto is 24/7, which silently alters
+#: expected-next progression, gaps, session uncertainty, expiry completeness
+#: and the final lifecycle verdict -- and would let one signal and one event
+#: stream rebuild to different answers depending on the caller. Forward
+#: policy has to be deterministic, so the mapping is frozen here.
+#:
+#: Provider-neutral: a family is a market-structure fact about the surface,
+#: not a provider's opinion. A `VerifiedCalendarState` remains an explicit
+#: policy input where a weekday answer is genuinely needed.
+_SESSION_FAMILY_BY_FAMILY: Mapping[str, SessionFamily] = MappingProxyType(
+    {
+        "FOREX": SessionFamily.OTC_WEEKDAY,
+        "METAL": SessionFamily.OTC_WEEKDAY,
+        "ENERGY": SessionFamily.OTC_WEEKDAY,
+        "INDEX": SessionFamily.CASH_INDEX_EXCHANGE,
+    }
+)
+
+
+def session_family_for_signal(signal) -> SessionFamily:
+    """The one session family this sealed plan can honestly be classified in.
+
+    `signal` is a `ForwardSignal`; it is not annotated to avoid importing
+    `models`, which imports this module.
+    """
+    if signal.surface is ForwardSurface.CRYPTO_V3:
+        if signal.asset_family != CRYPTO_ASSET_FAMILY:
+            raise ForwardTrackingError(
+                f"a {ForwardSurface.CRYPTO_V3.value} signal cannot carry "
+                f"asset_family {signal.asset_family!r}"
+            )
+        return SessionFamily.CRYPTO_24_7
+    try:
+        return _SESSION_FAMILY_BY_FAMILY[signal.asset_family]
+    except KeyError:
+        raise ForwardTrackingError(
+            f"no frozen session family for {signal.surface.value} / "
+            f"{signal.asset_family!r}"
+        ) from None

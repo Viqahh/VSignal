@@ -38,7 +38,6 @@ def test_every_resolver_event_satisfies_the_a11b_stores(conn) -> None:
         signal,
         [a.tp1(K0), a.tp_all(K1)],
         reference_time=K1 + a.M5,
-        session_family=CRYPTO,
     )
     assert result.events
     for event in result.events:
@@ -55,10 +54,10 @@ def test_a_replayed_batch_is_idempotent_in_the_store(conn) -> None:
     signal = f.signal()
     repo.seal_signal(conn, signal)
     bars = [a.tp1(K0)]
-    first = resolve(signal, bars, reference_time=K0 + a.M5, session_family=CRYPTO)
+    first = resolve(signal, bars, reference_time=K0 + a.M5)
     for event in first.events:
         repo.append_event(conn, event)
-    again = resolve(signal, bars, reference_time=K0 + a.M5, session_family=CRYPTO)
+    again = resolve(signal, bars, reference_time=K0 + a.M5)
     for event in again.events:
         assert repo.append_event(conn, event) is None
     assert len(repo.list_events(conn, forward_signal_id=signal.forward_signal_id)) == (
@@ -72,8 +71,7 @@ def test_the_lifecycle_rebuilds_from_the_stored_stream(conn) -> None:
     repo.seal_signal(conn, signal)
     reference = signal.expires_at + timedelta(minutes=1)
     live = resolve(
-        signal, [a.tp1(K0)], reference_time=reference, session_family=CRYPTO
-    )
+        signal, [a.tp1(K0)], reference_time=reference)
     for event in live.events:
         repo.append_event(conn, event)
     rows = repo.list_events(conn, forward_signal_id=signal.forward_signal_id)
@@ -82,8 +80,7 @@ def test_the_lifecycle_rebuilds_from_the_stored_stream(conn) -> None:
         for row in rows
     ]
     replayed = rebuild(
-        signal, revived, reference_time=reference, session_family=CRYPTO
-    )
+        signal, revived, reference_time=reference)
     assert replayed.lifecycle_state is live.snapshot.lifecycle_state
     assert replayed.target_states == live.snapshot.target_states
     assert replayed.target_states["1"] is ForwardTargetState.TP_HIT
@@ -133,8 +130,7 @@ def test_a_persisted_gap_fill_continues_across_two_calls(conn) -> None:
     reference = K1 + a.M5
 
     first = resolve(
-        signal, [a.tp1(K1)], reference_time=reference, session_family=CRYPTO
-    )
+        signal, [a.tp1(K1)], reference_time=reference)
     for event in first.events:
         assert repo.append_event(conn, event) is not None
     assert first.snapshot.open_gap_at == K0
@@ -145,7 +141,6 @@ def test_a_persisted_gap_fill_continues_across_two_calls(conn) -> None:
         signal,
         [a.quiet(K0)],  # K1 is never re-supplied
         reference_time=reference,
-        session_family=CRYPTO,
         prior_events=prior,
     )
     for event in second.events:
@@ -162,7 +157,6 @@ def test_a_persisted_gap_fill_continues_across_two_calls(conn) -> None:
         signal,
         _stored_stream(conn, signal),
         reference_time=reference,
-        session_family=CRYPTO,
     )
     assert replayed == second.snapshot
     sequences = [
@@ -183,7 +177,6 @@ def test_a_certified_gap_rests_on_a_stored_coverage_event(conn) -> None:
         signal,
         (),
         reference_time=K0 + timedelta(minutes=6),
-        session_family=CRYPTO,
         prior_events=_stored_stream(conn, signal),
     )
     assert ForwardEventType.GAP_RECORDED in [e.event_type for e in result.events]
@@ -194,7 +187,6 @@ def test_a_certified_gap_rests_on_a_stored_coverage_event(conn) -> None:
         signal,
         _stored_stream(conn, signal),
         reference_time=K0 + timedelta(minutes=6),
-        session_family=CRYPTO,
     )
     assert replayed.certified_gap_keys == (K0,)
     assert replayed.coverage_watermarks == (K1,)
@@ -210,7 +202,6 @@ def test_an_evidence_conflict_is_durably_persisted(conn) -> None:
         signal,
         [a.quiet(K0), a.bar(K0, high="500")],
         reference_time=K0 + a.M5,
-        session_family=CRYPTO,
     )
     conflicts = [
         e for e in result.events if e.event_type is ForwardEventType.EVIDENCE_CONFLICT
@@ -230,7 +221,6 @@ def test_an_evidence_conflict_is_durably_persisted(conn) -> None:
         signal,
         _stored_stream(conn, signal),
         reference_time=K0 + a.M5,
-        session_family=CRYPTO,
     )
     assert replayed.conflict_keys == (K0,)
     assert replayed.open_gap_at == K0
@@ -244,7 +234,6 @@ def test_a_persisted_conflict_at_expiry_is_insufficient_data(conn) -> None:
         signal,
         [a.quiet(K0), a.bar(K0, high="500")],
         reference_time=K0 + a.M5,
-        session_family=CRYPTO,
     )
     for event in first.events:
         repo.append_event(conn, event)
@@ -252,7 +241,6 @@ def test_a_persisted_conflict_at_expiry_is_insufficient_data(conn) -> None:
         signal,
         (),
         reference_time=signal.expires_at + timedelta(minutes=1),
-        session_family=CRYPTO,
         prior_events=_stored_stream(conn, signal),
     )
     for event in second.events:
@@ -261,3 +249,79 @@ def test_a_persisted_conflict_at_expiry_is_insufficient_data(conn) -> None:
 
     assert second.snapshot.lifecycle_state is ForwardLifecycleState.INSUFFICIENT_DATA
     assert ForwardEventType.EXPIRED in [e.event_type for e in second.events]
+
+
+# -- P1-31..P1-35 against the real store ---------------------------------
+
+
+def test_a_persisted_conflict_row_carries_the_incoming_digest(conn) -> None:
+    """Audit provenance: the conflict row must show what differed."""
+    signal = f.signal()
+    repo.seal_signal(conn, signal)
+    stored_bar = a.quiet(K0)
+    incoming = a.bar(K0, high="500")
+    result = resolve(signal, [stored_bar, incoming], reference_time=K0 + a.M5)
+    for event in result.events:
+        repo.append_event(conn, event)
+
+    rows = repo.list_events(conn, forward_signal_id=signal.forward_signal_id)
+    ingested = [r for r in rows if r["event_type"] == "EVIDENCE_INGESTED"]
+    conflict = [r for r in rows if r["event_type"] == "EVIDENCE_CONFLICT"]
+    assert len(ingested) == 1 and len(conflict) == 1
+    assert ingested[0]["canonical_evidence_digest"] == stored_bar.canonical_digest
+    assert conflict[0]["canonical_evidence_digest"] == incoming.canonical_digest
+    assert (
+        conflict[0]["canonical_evidence_digest"]
+        != ingested[0]["canonical_evidence_digest"]
+    )
+
+
+def test_a_rebuild_of_a_stored_waiting_stream_invents_nothing(conn) -> None:
+    """P1-33 end to end, with the stream actually durable."""
+    signal = f.signal()
+    repo.seal_signal(conn, signal)
+    live = resolve(signal, [a.quiet(K0)], reference_time=K0 + a.M5)
+    for event in live.events:
+        repo.append_event(conn, event)
+
+    later = K1 + timedelta(minutes=6)
+    replayed = rebuild(signal, _stored_stream(conn, signal), reference_time=later)
+    assert replayed.evidence_unavailable_keys == ()
+    assert replayed.open_gap_at is None
+
+    delta = resolve(
+        signal,
+        (),
+        reference_time=later,
+        prior_events=_stored_stream(conn, signal),
+    )
+    assert [e.event_type for e in delta.events] == [
+        ForwardEventType.EVIDENCE_UNAVAILABLE
+    ]
+    for event in delta.events:
+        assert repo.append_event(conn, event) is not None
+    assert (
+        rebuild(
+            signal, _stored_stream(conn, signal), reference_time=later
+        ).evidence_unavailable_keys
+        == (K1,)
+    )
+
+
+def test_a_coverage_row_outside_its_window_certifies_nothing(conn) -> None:
+    """P1-35 against the store: start = end = K0, watermark K2."""
+    signal = f.signal()
+    repo.seal_signal(conn, signal)
+    inconsistent = a.coverage(signal, window_start=K0, watermark=K0 + 2 * a.M5)
+    inconsistent = inconsistent.model_copy(update={"requested_window_end": K0})
+    assert repo.append_event(conn, inconsistent) is not None
+
+    result = resolve(
+        signal,
+        (),
+        reference_time=K0 + timedelta(minutes=6),
+        prior_events=_stored_stream(conn, signal),
+    )
+    assert [e.event_type for e in result.events] == [
+        ForwardEventType.EVIDENCE_UNAVAILABLE
+    ]

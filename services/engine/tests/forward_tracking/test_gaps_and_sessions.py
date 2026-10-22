@@ -41,7 +41,6 @@ def _resolve(bars, *, reference_time, signal=None, family=CRYPTO, covers=None, *
         signal,
         bars,
         reference_time=reference_time,
-        session_family=family,
         prior_events=prior,
         **over,
     )
@@ -341,7 +340,9 @@ def test_an_uncertain_horizon_at_expiry_is_insufficient_data() -> None:
 
 
 def test_a_certified_gap_at_expiry_is_also_insufficient_data() -> None:
-    signal = f.signal()
+    # The coverage window must itself be canonical keys (P1-35), so a
+    # grid-aligned plan is used rather than the default 22:06 expiry.
+    signal = a.grid_aligned_signal()
     result = _resolve(
         [],
         signal=signal,

@@ -92,8 +92,7 @@ def test_a_crypto_d1_bar_resolves_normally() -> None:
     assert key == datetime(2026, 10, 22, tzinfo=UTC)
     hit = _d1_bar(key, high="106", close="105")
     result = resolve(
-        signal, [hit], reference_time=key + D1, session_family=CRYPTO
-    )
+        signal, [hit], reference_time=key + D1)
     assert result.snapshot.target_states["1"] is ForwardTargetState.TP_HIT
     assert result.snapshot.evaluated_market_keys == (key,)
 
@@ -101,7 +100,7 @@ def test_a_crypto_d1_bar_resolves_normally() -> None:
 def test_a_future_crypto_d1_key_is_waiting_with_no_event() -> None:
     signal = _crypto_d1_signal()
     key = signal.first_admissible_market_key
-    result = resolve(signal, (), reference_time=key, session_family=CRYPTO)
+    result = resolve(signal, (), reference_time=key)
     assert result.events == ()
     assert result.snapshot.waiting_for_market_key == key
     assert result.snapshot.open_gap_at is None
@@ -111,8 +110,7 @@ def test_a_due_crypto_d1_key_with_no_proof_is_evidence_unavailable() -> None:
     signal = _crypto_d1_signal()
     key = signal.first_admissible_market_key
     result = resolve(
-        signal, (), reference_time=key + D1 + timedelta(hours=1), session_family=CRYPTO
-    )
+        signal, (), reference_time=key + D1 + timedelta(hours=1))
     assert _types(result) == [ForwardEventType.EVIDENCE_UNAVAILABLE]
     assert result.snapshot.certified_gap_keys == ()
 
@@ -124,7 +122,6 @@ def test_durable_coverage_can_certify_a_crypto_d1_gap() -> None:
         signal,
         (),
         reference_time=key + D1 + timedelta(hours=1),
-        session_family=CRYPTO,
         prior_events=[a.coverage(signal, window_start=key, watermark=key + D1)],
     )
     assert _types(result) == [ForwardEventType.GAP_RECORDED]
@@ -160,7 +157,6 @@ def _gap_attempt(signal, prior):
         signal,
         (),
         reference_time=DUE,
-        session_family=CRYPTO,
         prior_events=prior,
     )
 
@@ -175,7 +171,6 @@ def test_a_gap_cannot_be_certified_without_any_coverage_event() -> None:
             signal,
             (),
             reference_time=DUE,
-            session_family=CRYPTO,
             coverage_watermark=K1,
         )
 
@@ -277,7 +272,6 @@ def test_two_calls_fill_a_gap_and_evaluate_in_market_order() -> None:
         signal,
         [a.tp1(K1)],
         reference_time=K1 + a.M5,
-        session_family=CRYPTO,
     )
     assert K1 in first.snapshot.ingested_market_keys
     assert first.snapshot.evaluated_market_keys == ()
@@ -288,7 +282,6 @@ def test_two_calls_fill_a_gap_and_evaluate_in_market_order() -> None:
         signal,
         [a.quiet(K0)],  # K1 is NOT supplied again
         reference_time=K1 + a.M5,
-        session_family=CRYPTO,
         prior_events=first.events,
     )
     assert second.snapshot.evaluated_market_keys == (K0, K1)
@@ -306,13 +299,11 @@ def test_two_calls_fill_a_gap_and_evaluate_in_market_order() -> None:
 def test_a_continuation_returns_delta_events_only() -> None:
     signal = f.signal()
     first = resolve(
-        signal, [a.quiet(K0)], reference_time=K0 + a.M5, session_family=CRYPTO
-    )
+        signal, [a.quiet(K0)], reference_time=K0 + a.M5)
     again = resolve(
         signal,
         [a.quiet(K0)],
         reference_time=K0 + a.M5,
-        session_family=CRYPTO,
         prior_events=first.events,
     )
     assert again.events == ()
@@ -322,19 +313,16 @@ def test_a_continuation_returns_delta_events_only() -> None:
 def test_the_combined_stream_rebuilds_to_the_live_snapshot() -> None:
     signal = f.signal()
     first = resolve(
-        signal, [a.tp1(K1)], reference_time=K1 + a.M5, session_family=CRYPTO
-    )
+        signal, [a.tp1(K1)], reference_time=K1 + a.M5)
     second = resolve(
         signal,
         [a.quiet(K0)],
         reference_time=K1 + a.M5,
-        session_family=CRYPTO,
         prior_events=first.events,
     )
     stream = [*first.events, *second.events]
     replayed = rebuild(
-        signal, stream, reference_time=K1 + a.M5, session_family=CRYPTO
-    )
+        signal, stream, reference_time=K1 + a.M5)
     assert replayed == second.snapshot
 
 
@@ -346,20 +334,17 @@ def test_a_stale_blocker_clears_on_rebuild_once_its_key_arrives() -> None:
     """
     signal = f.signal()
     first = resolve(
-        signal, [a.tp1(K1)], reference_time=K1 + a.M5, session_family=CRYPTO
-    )
+        signal, [a.tp1(K1)], reference_time=K1 + a.M5)
     second = resolve(
         signal,
         [a.quiet(K0)],
         reference_time=K1 + a.M5,
-        session_family=CRYPTO,
         prior_events=first.events,
     )
     replayed = rebuild(
         signal,
         [*first.events, *second.events],
         reference_time=K1 + a.M5,
-        session_family=CRYPTO,
     )
     assert replayed.open_gap_at is None
     assert replayed.evidence_unavailable_keys == (K0,)  # audit preserved
@@ -371,7 +356,6 @@ def test_there_is_no_caller_controlled_start_sequence() -> None:
             f.signal(),
             (),
             reference_time=K0,
-            session_family=CRYPTO,
             start_sequence=7,
         )
 
@@ -404,7 +388,6 @@ def test_a_naive_reference_time_is_rejected() -> None:
             f.signal(),
             (),
             reference_time=datetime(2026, 10, 21, 10, 10),
-            session_family=CRYPTO,
         )
 
 
@@ -423,8 +406,7 @@ def test_a_bar_of_the_wrong_duration_is_rejected() -> None:
     )
     with pytest.raises(ForwardTrackingError, match="must close at"):
         resolve(
-            f.signal(), [minute], reference_time=K0 + a.M5, session_family=CRYPTO
-        )
+            f.signal(), [minute], reference_time=K0 + a.M5)
 
 
 def test_an_off_grid_market_key_is_rejected() -> None:
@@ -434,7 +416,6 @@ def test_an_off_grid_market_key_is_rejected() -> None:
             f.signal(),
             [a.bar(off)],
             reference_time=off + a.M5,
-            session_family=CRYPTO,
         )
 
 
@@ -509,7 +490,6 @@ def test_scalping_h4_expiring_before_the_first_close_is_insufficient_data() -> N
         signal,
         (),
         reference_time=signal.expires_at + timedelta(minutes=1),
-        session_family=CRYPTO,
     )
     assert result.snapshot.lifecycle_state is ForwardLifecycleState.INSUFFICIENT_DATA
     assert set(result.snapshot.target_states.values()) == {
@@ -544,9 +524,11 @@ def test_a_complete_h4_bar_still_cannot_expire_a_mid_bar_horizon() -> None:
         signal,
         [bar],
         reference_time=close + timedelta(hours=5),
-        session_family=CRYPTO,
     )
-    assert result.snapshot.evaluated_market_keys == (close,)
+    # P1-32: the bar straddles expiry, so it is ingested and audited but
+    # never evaluated -- its hour-four activity cannot be dated.
+    assert close in result.snapshot.ingested_market_keys
+    assert result.snapshot.evaluated_market_keys == ()
     assert result.snapshot.lifecycle_state is ForwardLifecycleState.INSUFFICIENT_DATA
 
 
@@ -559,7 +541,6 @@ def test_a_d1_plan_with_a_shorter_style_horizon_is_insufficient_data() -> None:
         signal,
         (),
         reference_time=signal.expires_at + timedelta(minutes=1),
-        session_family=CRYPTO,
     )
     assert result.snapshot.lifecycle_state is ForwardLifecycleState.INSUFFICIENT_DATA
 
@@ -571,7 +552,6 @@ def test_expiry_exactly_on_a_bar_boundary_with_full_coverage_is_expired() -> Non
         signal,
         [a.quiet(k) for k in keys],
         reference_time=signal.expires_at + timedelta(minutes=1),
-        session_family=CRYPTO,
     )
     assert result.snapshot.lifecycle_state is ForwardLifecycleState.EXPIRED
 
@@ -583,6 +563,5 @@ def test_a_gap_inside_a_grid_aligned_horizon_is_still_insufficient_data() -> Non
         signal,
         [a.quiet(k) for k in keys],
         reference_time=signal.expires_at + timedelta(minutes=1),
-        session_family=CRYPTO,
     )
     assert result.snapshot.lifecycle_state is ForwardLifecycleState.INSUFFICIENT_DATA

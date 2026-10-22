@@ -54,6 +54,7 @@ from .policy import (
     expected_close_time,
     next_market_key,
     on_canonical_grid,
+    session_family_for_signal,
 )
 
 __all__ = [
@@ -63,6 +64,7 @@ __all__ = [
     "ForwardTrackingSnapshot",
     "rebuild",
     "resolve",
+    "session_family_for_signal",
 ]
 
 #: Stable namespace so a retry regenerates byte-identical event rows: the
@@ -86,46 +88,57 @@ def _require_utc(value: datetime, field: str) -> None:
 
 @dataclass(frozen=True)
 class _Coverage:
-    """One admitted durable `ACQUISITION_COVERAGE` fact (§7.2b)."""
+    """One admitted durable `ACQUISITION_COVERAGE` fact (§7.2b).
+
+    **The window is normalized VSignal facts, not raw provider HTTP
+    parameters (P1-35).** `requested_window_start` and
+    `requested_window_end` are the first and last canonical bar-open keys
+    requested, both **inclusive**; translating each provider's own
+    inclusive/exclusive API into this representation is A11D's job.
+    """
 
     requested_window_start: datetime
+    requested_window_end: datetime
     watermark: datetime
 
     def certifies(self, market_key: datetime) -> bool:
         """Whether this acquisition proves `market_key` was genuinely skipped.
 
-        Two conditions, both unambiguous: the request began at or before the
-        key, and the successfully covered watermark lies **beyond** it.
-
-        `requested_window_end` is deliberately **not** consulted. A11A §7.2b
-        names it only as "the bounded request scope" and never freezes
-        whether it is an inclusive market key, an exclusive upper bound or a
-        close time, and A11B's only constraint is
-        `requested_window_start <= requested_window_end`. Inventing a
-        convention here would make gap certification depend on an
-        unreviewed reading, so the upper side is taken from the watermark --
-        which §7.2b *does* define, as "the latest successfully covered
-        market key". The ambiguity is recorded rather than resolved.
+        The key must lie **inside the declared request scope** and the
+        watermark must reach beyond it. D174 ignored the end bound on the
+        grounds that doing so was strictly conservative; that is not true
+        for an internally inconsistent event -- `start = end = K0` with
+        `watermark = K2` would certify `K1`, a key the request never claimed
+        to cover. The window is now frozen and enforced.
         """
-        return self.requested_window_start <= market_key < self.watermark
+        return (
+            self.requested_window_start <= market_key <= self.requested_window_end
+            and market_key < self.watermark
+        )
 
 
 def _admit_coverage(
     signal: ForwardSignal, events: Iterable[ForwardOutcomeEvent]
 ) -> tuple[_Coverage, ...]:
-    """Durable coverage facts for this signal, validated (P1-26).
+    """Durable coverage facts for this signal, validated (P1-26, P1-35).
 
     A certified gap may rest only on a **successful acquisition recorded as
     an event**. Taking a bare `datetime` argument instead let a caller
     manufacture `GAP_RECORDED` with no provider, no requested series, no
-    window and nothing for an event-only rebuild to reproduce -- so a gap
-    could be certified by an in-memory value that never existed durably.
+    window and nothing for an event-only rebuild to reproduce.
 
     A coverage row for a different series proves nothing about this
     signal's keys, so `requested_timeframe` must match. The provider stamps
     are already mandatory at the A11B model and database level; they are
-    re-checked here because this function is what turns them into a
-    licence to certify absence.
+    re-checked here because this function is what turns them into a licence
+    to certify absence.
+
+    An **internally inconsistent** row is refused outright rather than
+    partially believed: the window must be ordered on the canonical grid and
+    the watermark must lie within it. A watermark past the declared end
+    describes coverage the request never claimed, so the row cannot be
+    trusted at all. No migration is needed for this -- the resolver
+    boundary fails closed.
     """
     admitted: list[_Coverage] = []
     for event in events:
@@ -135,18 +148,30 @@ def _admit_coverage(
             continue
         if event.requested_timeframe != signal.timeframe:
             continue
+        start = event.requested_window_start
+        end = event.requested_window_end
+        watermark = event.coverage_watermark
         if (
-            event.coverage_watermark is None
-            or event.requested_window_start is None
+            watermark is None
+            or start is None
+            or end is None
             or event.provider is None
             or event.provider_as_of is None
             or event.data_semantics is None
         ):
             continue
+        if not (start <= watermark <= end):
+            continue
+        if not all(
+            on_canonical_grid(value, signal.timeframe)
+            for value in (start, end, watermark)
+        ):
+            continue
         admitted.append(
             _Coverage(
-                requested_window_start=event.requested_window_start,
-                watermark=event.coverage_watermark,
+                requested_window_start=start,
+                requested_window_end=end,
+                watermark=watermark,
             )
         )
     return tuple(admitted)
@@ -290,6 +315,19 @@ def _idempotency_key(
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
+class _StreamExhausted(Exception):
+    """A replay needed an event the persisted stream does not contain.
+
+    Not an error: it marks exactly where the durable record stops. The
+    derived state up to that point is the honest answer, and `resolve()` is
+    the function that produces the missing delta.
+    """
+
+    def __init__(self, event_type: ForwardEventType) -> None:
+        super().__init__(event_type.value)
+        self.event_type = event_type
+
+
 @dataclass
 class _Builder:
     """Accumulates **delta** events, numbering `sequence` as it goes.
@@ -305,6 +343,11 @@ class _Builder:
     sequence: int
     seen: set[str] = field(default_factory=set)
     events: list[ForwardOutcomeEvent] = field(default_factory=list)
+    #: Replay mode (P1-33): a rebuild may only re-apply what is already
+    #: durable. An event the stream does not contain halts the walk via
+    #: `_StreamExhausted` instead of being invented, so a rebuild can never
+    #: claim uncertainty, a gap or an expiry that was never persisted.
+    replay_only: bool = False
 
     def emit(
         self,
@@ -324,6 +367,8 @@ class _Builder:
         )
         if key in self.seen:
             return
+        if self.replay_only:
+            raise _StreamExhausted(event_type)
         self.seen.add(key)
         self.events.append(
             ForwardOutcomeEvent(
@@ -441,7 +486,7 @@ def _restore(
         kind = event.event_type
         if kind is ForwardEventType.EVIDENCE_INGESTED:
             assert key is not None
-            progress.bars[key] = ForwardEvidenceBar(
+            restored = ForwardEvidenceBar(
                 market_key=key,
                 close_time=_required(event.evidence_close_time, "evidence_close_time"),
                 open=_required(event.evidence_open, "evidence_open"),
@@ -453,7 +498,28 @@ def _restore(
                 provider_as_of=_required(event.provider_as_of, "provider_as_of"),
                 canonical_digest=event.canonical_evidence_digest,
             )
-            progress.ingested.append(key)
+            # -- P1-34: a stored bar is not more trusted than a new one ---
+            # `ForwardEvidenceBar` cannot know the signal's timeframe, so
+            # the own-timeframe relationship was never checked on restore:
+            # an M5 signal could evaluate a persisted one-minute bar whose
+            # market key happened to be a canonical M5 key. The accepted
+            # event shape does not forbid that relationship by itself, so
+            # the same boundary runs here before the bar becomes evaluable.
+            _require_own_timeframe(signal, restored)
+            stored = progress.bars.get(key)
+            if stored is not None and stored.canonical_digest != (
+                restored.canonical_digest
+            ):
+                # Two EVIDENCE_INGESTED rows for one key with different
+                # canonical evidence. Silently keeping the later one would
+                # pick a winner the contract explicitly refuses to pick.
+                raise ForwardTrackingError(
+                    f"the stored stream holds conflicting evidence for market "
+                    f"key {key.isoformat()}: {stored.canonical_digest} vs "
+                    f"{restored.canonical_digest}"
+                )
+            progress.bars[key] = restored
+            _add(progress.ingested, key)
         elif kind is ForwardEventType.EVIDENCE_UNAVAILABLE:
             assert key is not None
             _add(progress.unavailable, key)
@@ -515,13 +581,15 @@ def _sync_lifecycle(
         path.insert(0, ForwardLifecycleState.ACTIVE)
     for state in path:
         require_transition(progress.lifecycle_state, state)
-        progress.lifecycle_state = state
+        # Emission is the gate: in replay mode an unpersisted transition
+        # halts here *before* the state is applied.
         builder.emit(
             ForwardEventType.STATE_CHANGED,
             reference_close_time=reference_close_time,
             discriminator=state.value,
             lifecycle_state=state,
         )
+        progress.lifecycle_state = state
 
 
 def _evaluate_bar(
@@ -537,7 +605,7 @@ def _evaluate_bar(
         evidence_market_key=bar.market_key,
         evidence_close_time=bar.close_time,
     )
-    _add(progress.evaluated, bar.market_key)
+    _add(progress.evaluated, bar.market_key)  # only once the emit is allowed
     progress.last_evaluated_market_key = bar.market_key
 
     specs = _targets(signal)
@@ -558,9 +626,6 @@ def _evaluate_bar(
             state = ForwardTargetState.SL_HIT
         else:
             continue
-        stop_hit = stop_hit or hit_stop
-        progress.target_states[level] = state
-        progress.target_resolution_keys[level] = bar.market_key
         builder.emit(
             ForwardEventType.TARGET_RESOLVED,
             target_level=level,
@@ -569,15 +634,18 @@ def _evaluate_bar(
             evidence_market_key=bar.market_key,
             evidence_close_time=bar.close_time,
         )
+        stop_hit = stop_hit or hit_stop
+        progress.target_states[level] = state
+        progress.target_resolution_keys[level] = bar.market_key
     if stop_hit:
         # The stop is shared: one hit terminates the plan.
-        progress.stop_hit_market_key = bar.market_key
         builder.emit(
             ForwardEventType.STOP_HIT,
             reference_close_time=bar.close_time,
             evidence_market_key=bar.market_key,
             evidence_close_time=bar.close_time,
         )
+        progress.stop_hit_market_key = bar.market_key
 
 
 def _advance_in_market_order(
@@ -612,6 +680,17 @@ def _advance_in_market_order(
             progress.open_gap_at = key
             return
         bar = progress.bars.get(key)
+        if bar is not None and bar.close_time > signal.expires_at:
+            # -- P1-32: the upper causal boundary -----------------------
+            # A bar straddling `expires_at`, or opening at or after it, mixes
+            # pre- and post-expiry activity. The accepted case is real:
+            # crypto SCALPING has a 3h horizon on a 4h H4 bar, so a TP touch
+            # inside hour four cannot be dated relative to expiry. v0.1
+            # forbids slicing, finer timeframes and tick reconstruction, so
+            # the bar simply cannot decide the outcome. It stays ingested and
+            # audited; it produces no EVIDENCE_EVALUATED, TARGET_RESOLVED or
+            # STOP_HIT. Expiry handling then classifies the horizon.
+            return
         if bar is not None:
             _evaluate_bar(progress, builder, signal, bar)
             progress.expected_next_market_key = next_market_key(key, signal.timeframe)
@@ -709,17 +788,21 @@ def _apply_expiry(
         and on_canonical_grid(signal.expires_at, signal.timeframe)
         and progress.expected_next_market_key >= signal.expires_at
     )
+    # With the upper causal boundary in place (P1-32) a plan whose expiry
+    # falls inside a bar stops with the pointer still on that bar, so
+    # `expected_next_market_key < expires_at` and `complete` is already
+    # false -- the two rules agree rather than one patching the other.
     state = (
         ForwardTargetState.EXPIRED if complete else ForwardTargetState.INSUFFICIENT_DATA
     )
     for level in unresolved:
-        progress.target_states[level] = state
         builder.emit(
             ForwardEventType.TARGET_RESOLVED,
             target_level=level,
             reference_close_time=signal.expires_at,
             target_state=state,
         )
+        progress.target_states[level] = state
     builder.emit(
         ForwardEventType.EXPIRED, reference_close_time=signal.expires_at
     )
@@ -757,7 +840,6 @@ def resolve(
     new_bars: Iterable[ForwardEvidenceBar] = (),
     *,
     reference_time: datetime,
-    session_family: SessionFamily,
     prior_events: Sequence[ForwardOutcomeEvent] = (),
     verified_calendar: Mapping[datetime, VerifiedCalendarState] | None = None,
 ) -> ForwardResolution:
@@ -771,6 +853,11 @@ def resolve(
     `resolve()` returns only the **delta** events. There is no
     caller-supplied sequence; it is derived from the stream.
 
+    The session family is **derived** from the sealed signal (P1-31), and
+    the only policy input a caller still supplies is `verified_calendar`,
+    which is a genuine external fact rather than a choice about this
+    signal's market structure.
+
     `new_bars` is in **arrival** order, which is deliberately allowed to be
     wrong: ingestion follows it, evaluation does not. Admissibility is
     open-vs-cut for the causal boundary and close-vs-reference for
@@ -778,6 +865,10 @@ def resolve(
     is rejected outright rather than sliced.
     """
     _require_utc(reference_time, "reference_time")
+    # P1-31: the session family is derived from the sealed signal, never
+    # supplied. A caller choosing it could make one signal and one stream
+    # produce different verdicts.
+    session_family = session_family_for_signal(signal)
     calendar = dict(verified_calendar or {})
     progress, seen, next_sequence = _restore(signal, prior_events)
     builder = _Builder(signal=signal, sequence=next_sequence, seen=seen)
@@ -806,7 +897,12 @@ def resolve(
                 ForwardEventType.EVIDENCE_CONFLICT,
                 reference_close_time=bar.close_time,
                 evidence_market_key=bar.market_key,
-                canonical_evidence_digest=stored.canonical_digest,
+                # The **incoming** digest: the event that says "a differing
+                # canonical digest arrived" has to show what differed. The
+                # stored digest is already on this key's EVIDENCE_INGESTED
+                # row, so repeating it would make the audit stream announce
+                # a conflict while showing only the original.
+                canonical_evidence_digest=bar.canonical_digest,
             )
             continue
         progress.bars[bar.market_key] = bar
@@ -883,37 +979,54 @@ def rebuild(
     events: Sequence[ForwardOutcomeEvent],
     *,
     reference_time: datetime,
-    session_family: SessionFamily,
     verified_calendar: Mapping[datetime, VerifiedCalendarState] | None = None,
 ) -> ForwardTrackingSnapshot:
-    """Rebuild derived state from the event stream alone.
+    """Rebuild derived state from the **persisted stream only**.
 
-    **No provider access and no candle source.** This is literally
-    `resolve()` with no new bars: the stream rehydrates the evidence, the
-    chain is re-walked, and every re-emitted event is deduplicated away, so
-    a rebuild reproducing the live snapshot is structural rather than two
-    implementations agreeing by inspection. A blocker whose key has since
-    been filled therefore clears here too.
+    **No provider access and no candle source.** Every verdict rested on
+    the frozen evidence payload, so the stream is sufficient; that is what
+    the payload requirements exist for.
 
-    `WAITING / NOT_DUE` is deliberately **not** replayed -- it emits no
-    event -- and is recomputed from the supplied `reference_time`. Expected
-    market closures are likewise recomputed, from the provider-neutral
-    session policy, since a closure is not evidence and records none.
+    **A rebuild never invents durable state (P1-33).** It re-applies what
+    the stream contains and stops at the first event the stream does not --
+    so a snapshot can never claim an `EVIDENCE_UNAVAILABLE`, `GAP_RECORDED`,
+    `SESSION_UNVERIFIED`, `TARGET_RESOLVED`, `EXPIRED` or `STATE_CHANGED`
+    that was never recorded. Previously this was `resolve()` with its delta
+    discarded, which meant advancing the clock silently fabricated exactly
+    those states: a stream ending with `K1` merely not due would, replayed
+    later, report uncertainty that no event backed.
 
-    At the clock the stream was produced under, a rebuild emits **nothing
-    new** -- every re-derived event deduplicates against the stream. It is
-    not an error for a *later* `reference_time` to produce one, because a
-    key that was merely not due can since have become overdue; that is a
-    continuation, and `resolve()` is the function that returns it.
+    Exactly two things are recomputed from the clock and the policy, because
+    neither is ever persisted: `WAITING / NOT_DUE`, which emits no event,
+    and expected market closures, which are not evidence. Everything else
+    comes from the record.
+
+    When the clock has moved past what the stream covers, `resolve()` is the
+    function that returns the missing delta for the caller to persist.
     """
-    return resolve(
-        signal,
-        (),
-        reference_time=reference_time,
-        session_family=session_family,
-        prior_events=events,
-        verified_calendar=verified_calendar,
-    ).snapshot
+    session_family = session_family_for_signal(signal)
+    calendar = dict(verified_calendar or {})
+    _require_utc(reference_time, "reference_time")
+    progress, seen, next_sequence = _restore(signal, events)
+    builder = _Builder(
+        signal=signal, sequence=next_sequence, seen=seen, replay_only=True
+    )
+    try:
+        _advance_in_market_order(
+            progress,
+            builder,
+            signal,
+            reference_time=reference_time,
+            session_family=session_family,
+            verified_calendar=calendar,
+        )
+        _apply_expiry(progress, builder, signal, reference_time=reference_time)
+    except _StreamExhausted:
+        # The durable record stops here. The state derived so far is the
+        # honest answer; nothing beyond it is asserted.
+        pass
+    assert builder.events == []  # replay mode emits nothing by construction
+    return _snapshot(progress)
 
 
 def canonical_evidence_digest(

@@ -39,7 +39,6 @@ def _roundtrip(bars, *, reference_time, signal=None, covers=None, **over):
         signal,
         bars,
         reference_time=reference_time,
-        session_family=CRYPTO,
         prior_events=prior,
         **over,
     )
@@ -50,7 +49,6 @@ def _roundtrip(bars, *, reference_time, signal=None, covers=None, **over):
         signal,
         stream,
         reference_time=reference_time,
-        session_family=CRYPTO,
     )
     # At the clock the stream was produced under, a replay must derive
     # nothing new: that is what "the event stream is sufficient" means.
@@ -59,7 +57,6 @@ def _roundtrip(bars, *, reference_time, signal=None, covers=None, **over):
             signal,
             (),
             reference_time=reference_time,
-            session_family=CRYPTO,
             prior_events=stream,
         ).events
         == ()
@@ -93,13 +90,11 @@ def test_first_touch_ordering_survives_replay() -> None:
     signal = f.signal(sealed_at=sealed)
     bars = [a.tp_all(sealed + a.M5), a.sl(sealed)]
     result = resolve(
-        signal, bars, reference_time=sealed + 2 * a.M5, session_family=CRYPTO
-    )
+        signal, bars, reference_time=sealed + 2 * a.M5)
     replayed = rebuild(
         signal,
         result.events,
         reference_time=sealed + 2 * a.M5,
-        session_family=CRYPTO,
     )
     _compare(result.snapshot, replayed)
     assert replayed.stop_hit_market_key == sealed
@@ -143,13 +138,11 @@ def test_session_unverified_survives_replay() -> None:
         signal,
         [],
         reference_time=reference,
-        session_family=SessionFamily.OTC_WEEKDAY,
     )
     replayed = rebuild(
         signal,
         result.events,
         reference_time=reference,
-        session_family=SessionFamily.OTC_WEEKDAY,
     )
     assert replayed.session_unverified_keys == (k,)
     assert replayed.open_gap_at == k
@@ -192,8 +185,7 @@ def test_an_ingested_but_unevaluated_bar_rebuilds_as_such() -> None:
 
 def test_waiting_is_never_persisted_as_an_event() -> None:
     result = resolve(
-        f.signal(), [], reference_time=K0, session_family=CRYPTO
-    )
+        f.signal(), [], reference_time=K0)
     assert result.events == ()
     assert result.snapshot.waiting_for_market_key == K0
     assert "WAITING" not in {e.value for e in ForwardEventType}
@@ -207,20 +199,17 @@ def test_waiting_is_recomputed_from_the_supplied_reference_time() -> None:
     """
     signal = f.signal()
     result = resolve(
-        signal, [a.quiet(K0)], reference_time=K0 + a.M5, session_family=CRYPTO
-    )
+        signal, [a.quiet(K0)], reference_time=K0 + a.M5)
     assert result.snapshot.waiting_for_market_key == K1
 
     early = rebuild(
-        signal, result.events, reference_time=K0 + a.M5, session_family=CRYPTO
-    )
+        signal, result.events, reference_time=K0 + a.M5)
     assert early.waiting_for_market_key == K1
 
     later = rebuild(
         signal,
         result.events,
         reference_time=K1 + timedelta(minutes=6),
-        session_family=CRYPTO,
     )
     assert later.waiting_for_market_key is None
     assert later.expected_next_market_key == K1
@@ -238,14 +227,12 @@ def test_an_expected_closure_is_recomputed_not_replayed() -> None:
         signal,
         [a.bar(k + a.M5, high="106", close="105")],
         reference_time=reference,
-        session_family=SessionFamily.OTC_WEEKDAY,
         verified_calendar=calendar,
     )
     replayed = rebuild(
         signal,
         result.events,
         reference_time=reference,
-        session_family=SessionFamily.OTC_WEEKDAY,
         verified_calendar=calendar,
     )
     _compare(result.snapshot, replayed)
@@ -256,12 +243,10 @@ def test_a_stream_from_another_signal_is_refused() -> None:
     from app.forward_tracking import ForwardTrackingError
 
     result = resolve(
-        f.signal(), [a.tp1(K0)], reference_time=K0 + a.M5, session_family=CRYPTO
-    )
+        f.signal(), [a.tp1(K0)], reference_time=K0 + a.M5)
     with pytest.raises(ForwardTrackingError, match="another signal"):
         rebuild(
             f.signal(instrument="ETHUSDT"),
             result.events,
             reference_time=K0 + a.M5,
-            session_family=CRYPTO,
         )

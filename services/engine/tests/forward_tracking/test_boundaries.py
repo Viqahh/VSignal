@@ -291,3 +291,39 @@ def test_the_resolver_computes_no_metric() -> None:
             "coverage_denominator",
         ):
             assert token not in text.lower(), (module.__name__, token)
+
+
+def test_the_session_family_is_not_a_resolver_argument() -> None:
+    """P1-31: session semantics must not be caller-controlled.
+
+    A crypto plan handed `OTC_WEEKDAY` would read a missing Saturday bar as
+    an expected closure, changing progression, gaps, expiry completeness and
+    the final verdict -- and letting one signal and one stream rebuild two
+    ways.
+    """
+    import inspect
+
+    from app.forward_tracking import rebuild, resolve
+
+    for function in (resolve, rebuild):
+        assert "session_family" not in inspect.signature(function).parameters, (
+            function.__name__
+        )
+
+
+def test_the_forward_session_mapping_covers_every_tracked_surface() -> None:
+    from app.forward_tracking import (
+        CROSS_ASSET_ASSET_FAMILIES,
+        TRACKED_SURFACE_MATRIX,
+        ForwardSurface,
+        SessionFamily,
+        session_family_for_signal,
+    )
+
+    assert set(TRACKED_SURFACE_MATRIX) == set(ForwardSurface)
+    from . import _factories as fac
+
+    assert session_family_for_signal(fac.signal()) is SessionFamily.CRYPTO_24_7
+    for family in CROSS_ASSET_ASSET_FAMILIES:
+        signal = fac.cross_signal(asset_family=family)
+        assert session_family_for_signal(signal) in SessionFamily

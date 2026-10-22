@@ -14037,3 +14037,119 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
   accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
   `LOCKED / FUTURE`.
+
+### D175 — A11C final hardening (P1-31..P1-35 + conflict provenance)
+
+- **Decision:** close the five remaining invariants and the audit-quality
+  issue from the external re-review of D174. **A11C stays `IMPLEMENTATION
+  COMPLETE / REVIEW_PENDING` and is not self-accepted.** Same branch, same
+  PR #20. No migration or schema change; **no identity or policy version
+  bumped** — no persisted digest preimage changes, and
+  `requested_window_end` gains a frozen *meaning* rather than a new
+  representation.
+- **P1-31 — session semantics were caller-controlled.** `resolve()` and
+  `rebuild()` took `session_family` without checking it against the sealed
+  signal, so a crypto M5 plan could be handed `OTC_WEEKDAY` and a missing
+  Saturday bar would be read as an expected market closure even though
+  crypto is 24/7 — silently altering expected-next progression, gap
+  classification, session uncertainty, expiry completeness and the final
+  lifecycle verdict, and letting one signal and one event stream rebuild two
+  different ways. The argument is **removed**; `session_family_for_signal()`
+  derives it from the sealed surface and asset family: `CRYPTO_V3`/`CRYPTO`
+  → `CRYPTO_24_7`; `FOREX`/`METAL`/`ENERGY` → `OTC_WEEKDAY`; `INDEX` →
+  `CASH_INDEX_EXCHANGE`. Provider-neutral; `VerifiedCalendarState` remains
+  an explicit input where a weekday answer is genuinely needed. §6.4a
+  records the mapping.
+- **P1-32 — there was no upper causal boundary.** Bars were evaluated before
+  `_apply_expiry`, so a bar with `open_time < expires_at < close_time`, or
+  one opening at or after expiry, could decide TP/SL. P1-30 had fixed the
+  terminal *classification* while leaving that path open. v0.1 forbids
+  slicing, lower-timeframe inference and tick reconstruction, so a touch
+  inside such a bar is undatable — the accepted case being crypto
+  `SCALPING`'s 3h horizon on a 4h `H4` bar. **Frozen:** a bar may be
+  evaluated only if `close_time <= signal.expires_at`, in addition to the
+  P1-9 lower cut and closedness. It may still be ingested and audited but
+  produces no `EVIDENCE_EVALUATED`, `TARGET_RESOLVED` or `STOP_HIT`. The
+  boundary is inclusive on the close side, so the last bar whose
+  `close_time == expires_at` is eligible, while a bar opening exactly at
+  `expires_at` never is. Regressions cover TP-only, SL-only and both-barrier
+  straddling bars. The P1-30 completeness rule and this one agree rather
+  than one patching the other: a plan expiring mid-bar now stops with the
+  pointer on that bar, so `complete` is already false.
+- **P1-33 — `rebuild()` invented durable state.** It was literally
+  `resolve(prior_events=events).snapshot` with the delta discarded, so
+  advancing the clock fabricated exactly the states that are supposed to be
+  persisted: a stream ending with `K1` merely not due would, replayed later,
+  report an `EVIDENCE_UNAVAILABLE` no event backed. Replay and continuation
+  are now separated. A rebuild runs in `replay_only` mode: emission is the
+  gate, every state mutation happens *after* its event is admitted, and an
+  event the stream does not contain halts the walk via a private
+  `_StreamExhausted` — so the derived state stops exactly where the durable
+  record does. Only `WAITING / NOT_DUE` and expected market closures are
+  recomputed from the clock, because neither is ever persisted. `resolve()`
+  remains the only function that advances the clock and it returns the delta
+  for the caller to persist. Proven for both uncertainty and expiry, and
+  against real Postgres.
+- **P1-34 — restored evidence skipped the trust boundary.**
+  `_require_own_timeframe` ran on `new_bars` but not on bars rebuilt from
+  `EVIDENCE_INGESTED`, and `ForwardEvidenceBar` cannot know the signal's
+  timeframe — so a stored row for an M5 signal with `close_time = key + 1
+  minute` passed construction and became evaluable on rebuild or
+  continuation. The accepted event shape does not forbid that relationship
+  by itself. The same boundary now runs on every reconstructed bar, and two
+  stored `EVIDENCE_INGESTED` rows for one market key with **different**
+  canonical digests fail closed rather than one silently overwriting the
+  other — picking a winner is exactly what the contract refuses to do.
+  Same-key same-digest stays idempotent.
+- **P1-35 — the coverage window is now frozen, and D174's reasoning was
+  wrong.** External review resolved the ambiguity D174 documented:
+  `requested_window_start` and `requested_window_end` are the **first and
+  last canonical bar-open keys requested, both inclusive** — normalized
+  VSignal facts, not raw provider HTTP parameter semantics, with A11D
+  translating each provider's own convention into this representation. A
+  coverage event is internally usable only if
+  `start <= watermark <= end` with all three on the signal's canonical grid,
+  and a missing key `k` is certified only if `start <= k <= end` and
+  `watermark > k`. **D174's claim that ignoring the end bound was "strictly
+  conservative" was false** for an internally inconsistent row:
+  `start = end = K0` with `watermark = K2` would have certified `K1`, a key
+  the request never claimed to cover. Such a row is now refused in full at
+  the resolver boundary. §7.2b is corrected. No migration: A11B's stored
+  shape is unchanged and admission fails closed.
+- **Conflict provenance.** `EVIDENCE_CONFLICT` carried
+  `stored.canonical_digest`, which the same key's `EVIDENCE_INGESTED` row
+  already holds — so the audit stream announced a conflict while showing
+  only the original. It now carries the **incoming** digest; the stored one
+  stays recoverable from the earlier row, and the conflicting copy is still
+  neither admitted nor evaluated. A Postgres regression asserts the two
+  stored digests differ.
+- **Tests:** 415 focused forward-tracking tests (up from 382), including a
+  new `test_a11c_final_hardening.py` (28), three new real-Postgres proofs
+  and two new boundary proofs. A10 historical suite **955 passed** — the
+  OQ-2 extraction and A10's wrapper, calendars and version remain
+  untouched. Full engine suite **4,327 passed, 0 skipped** with a disposable
+  Postgres attached. `ruff check .` clean, `git diff --check` clean.
+- **Two existing expectations were corrected, not relaxed.** One asserted a
+  straddling H4 bar *was* evaluated, which P1-32 now correctly forbids; one
+  built a coverage window off the canonical grid, which P1-35 now correctly
+  refuses. Both were written before the rules they violate.
+- **Accepted work preserved:** P1-25 crypto D1, P1-26 durable coverage,
+  P1-27 incremental continuation, P1-28 durable conflict blocking, P1-29 the
+  UTC/digest/grid trust boundary, P1-30 partial-horizon
+  `INSUFFICIENT_DATA`, the P1-9 lower causal cut, market-time ordering,
+  own-timeframe ambiguity, target independence, the lifecycle vocabulary,
+  `PARTIALLY_RESOLVED → INSUFFICIENT_DATA`, the OQ-2 provider-neutral
+  extraction, A10's wrapper/calendars/version, the §4.4a `STATE_CHANGED`
+  discriminator, no provider or network import, no `historical_evaluation`
+  import from production forward code, no lower-timeframe fetch, no metrics.
+  The A10B6 Caveat R2 cleanup was **not** performed here.
+- **Scope:** no provider acquisition, runtime route, scheduler, worker, API,
+  BFF, UI, metric, A12, A13, A11D, A11E, A10 replay or protected research
+  access. Zero provider requests. The A10 sealed report remains
+  byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+- **Status unchanged:** A11A = `COMPLETE / ACCEPTED` (D168); A11B =
+  `COMPLETE / ACCEPTED` (D172); **A11C = `IMPLEMENTATION COMPLETE /
+  REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
+  accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
+  `LOCKED / FUTURE`.
