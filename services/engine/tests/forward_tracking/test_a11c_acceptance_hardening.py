@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pathlib
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -361,3 +362,71 @@ def test_a_decimal_rescale_is_not_a_payload_disagreement() -> None:
 
 def test_the_frozen_utc_clock_is_unchanged_by_this_pass() -> None:
     assert a.FIRST_ADMISSIBLE == datetime(2026, 10, 21, 10, 10, tzinfo=UTC)
+
+
+# =====================================================================
+# P1-41 -- the crypto instrument must be in the accepted universe
+# =====================================================================
+
+
+@pytest.mark.parametrize(
+    "instrument", ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"]
+)
+def test_every_accepted_crypto_symbol_derives_24_7(instrument) -> None:
+    signal = f.signal(instrument=instrument)
+    assert signal.asset_family == "CRYPTO"
+    assert session_family_for_signal(signal) is SessionFamily.CRYPTO_24_7
+
+
+@pytest.mark.parametrize(
+    "instrument",
+    [
+        # The symmetric hole P1-38 closed on the cross-asset side: an index
+        # or an FX pair sealed as crypto would be granted 24/7 semantics.
+        pytest.param("SPX", id="index"),
+        pytest.param("EURUSD", id="forex"),
+        pytest.param("DOGEUSDT", id="unlisted-crypto"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_an_off_universe_crypto_instrument_cannot_be_sealed(instrument) -> None:
+    with pytest.raises(ValidationError):
+        f.signal(instrument=instrument)
+
+
+def test_the_policy_also_refuses_an_off_universe_instrument() -> None:
+    """Defence in depth: a malformed object reaching policy gets nothing.
+
+    The model constructor already refuses such a plan, so the check is
+    bypassed here to prove the second line exists independently.
+    """
+    good = f.signal()
+    forged = good.model_construct(**{**dict(good), "instrument": "SPX"})
+    with pytest.raises(ForwardTrackingError, match="not an accepted crypto symbol"):
+        session_family_for_signal(forged)
+
+
+def test_the_accepted_crypto_universe_is_reused_not_redeclared() -> None:
+    from app.market_data.symbols import SUPPORTED_SYMBOLS
+
+    assert sorted(SUPPORTED_SYMBOLS) == [
+        "BNBUSDT",
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT",
+    ]
+    # No second copy lives in the forward package.
+    for module in ("domain", "identity", "policy"):
+        source = (
+            __import__(f"app.forward_tracking.{module}", fromlist=["x"]).__file__
+        )
+        text = pathlib.Path(source).read_text()
+        assert "BTCUSDT" not in text, module
+
+
+def test_a_cross_asset_instrument_is_not_a_crypto_one() -> None:
+    """The two universes stay disjoint, so neither check can be satisfied
+    by the other's instrument."""
+    from app.market_data.symbols import SUPPORTED_SYMBOLS
+
+    assert set(SUPPORTED_SYMBOLS).isdisjoint(CROSS_ASSET_INSTRUMENT_FAMILIES)

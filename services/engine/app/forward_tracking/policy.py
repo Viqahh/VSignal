@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
 
+from app.market_data.symbols import SUPPORTED_SYMBOLS
 from app.market_sessions import (
     SessionExpectation,
     SessionFamily,
@@ -238,6 +239,14 @@ def session_family_for_signal(signal) -> SessionFamily:
             raise ForwardTrackingError(
                 f"a {ForwardSurface.CRYPTO_V3.value} signal cannot carry "
                 f"asset_family {signal.asset_family!r}"
+            )
+        # Defence in depth: the seal already refuses an off-universe
+        # instrument, and a malformed object reaching policy must not
+        # obtain 24/7 semantics either.
+        if signal.instrument not in SUPPORTED_SYMBOLS:
+            raise ForwardTrackingError(
+                f"{signal.instrument!r} is not an accepted crypto symbol: "
+                f"{sorted(SUPPORTED_SYMBOLS)}"
             )
         return SessionFamily.CRYPTO_24_7
     # P1-38: `asset_family` is not taken on trust here either -- the

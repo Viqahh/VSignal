@@ -328,3 +328,21 @@ def test_the_forward_session_mapping_covers_every_tracked_surface() -> None:
         signal = fac.cross_signal(asset_family=family)
         assert session_family_for_signal(signal) in SessionFamily
         assert signal.instrument == fac.CROSS_INSTRUMENTS[family]
+
+
+def test_the_accepted_symbol_universe_pulls_no_provider_client() -> None:
+    """Reusing `SUPPORTED_SYMBOLS` is not the Caveat R2 case.
+
+    `app.market_data.__init__` is inert and `app.market_data.symbols`
+    imports only its own errors, so no Binance client and no HTTP library
+    comes with it -- unlike `app.cross_asset.domain`, whose package
+    `__init__` pulls the provider protocol in.
+    """
+    loaded = _import_in_clean_process("import app.forward_tracking")
+    assert "app.market_data.symbols" in loaded
+    assert "app.market_data.binance" not in loaded
+    assert {
+        m
+        for m in loaded
+        if m.split(".")[0] in {"httpx", "requests", "urllib3", "aiohttp"}
+    } == set()

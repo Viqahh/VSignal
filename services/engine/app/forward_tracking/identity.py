@@ -24,6 +24,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import NamedTuple
 
+from app.market_data.symbols import SUPPORTED_SYMBOLS
 from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
 
 from .domain import (
@@ -472,6 +473,20 @@ def require_tracked_surface(
         )
     if not instrument:
         raise ForwardTrackingError("a tracked signal must name its instrument")
+    if surface is ForwardSurface.CRYPTO_V3 and instrument not in SUPPORTED_SYMBOLS:
+        # The symmetric half of P1-38. Requiring only a non-empty string
+        # left `instrument="SPX"` with `asset_family="CRYPTO"` sealable, and
+        # the session policy would then grant it 24/7 semantics -- session
+        # behaviour reachable through an invalid immutable seal.
+        #
+        # Reused from the accepted crypto universe rather than redeclared:
+        # `app.market_data.symbols` imports only its own errors and pulls no
+        # Binance client and no HTTP library, so this is materially unlike
+        # the cross-asset Caveat R2 case. A boundary test proves it.
+        raise ForwardTrackingError(
+            f"{instrument!r} is not an accepted crypto symbol: "
+            f"{sorted(SUPPORTED_SYMBOLS)}"
+        )
     if surface is ForwardSurface.CROSS_ASSET:
         # P1-38: the instrument must actually belong to the declared asset
         # class. An immutable sealed plan pairing SPX with FOREX is

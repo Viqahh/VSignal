@@ -570,7 +570,7 @@ any identity, and no persisted value or digest preimage outside
 ## 5. Target policy
 
 `FORWARD_OUTCOME_POLICY_VERSION = "forward-outcome-policy-v0.1"`.
-**Implemented in A11C and under acceptance review** (D173/D174/D175/D176/D177);
+**Implemented in A11C and under acceptance review** (D173/D174/D175/D176/D177/D178);
 not yet externally accepted, and not bumped by any of those passes.
 
 ### 5.1 Target levels genuinely present in the runtime
@@ -1738,3 +1738,9 @@ remains the lookup key.
 | --- | --- |
 | **P1-39** `_verify_persisted()` compared payload but never `event_type`, and the A11B model does not forbid `target_level`/`target_state` on another event type — so a row reading `EVIDENCE_EVALUATED` could carry the idempotency key and full target payload expected for `TARGET_RESOLVED` and be treated as the resolution, the stream asserting one event type while the snapshot acted on another | The expected `event_type` is passed in and must match the stored row before any payload is applied. `target_level` is compared exactly, **including the NULL case**, so a signal-scoped event can no longer be backed by a target-scoped row. |
 | **P1-40** the verdict-consumption invariant ran only in `rebuild()`, so a continuation could carry a contradictory `TARGET_RESOLVED` forward and keep appending to a stream its own evidence denies — and A11D uses continuation almost exclusively | Factored into `_validate_consumed_persisted_verdicts()` and run at the end of **both** `rebuild()` and `resolve()`. Only pre-existing rows are checked; keys this call emitted are already consumed. The deliberate exclusion of `GAP_RECORDED`, `EVIDENCE_UNAVAILABLE` and `SESSION_UNVERIFIED` stands, because P1-27 makes a later arrival legitimately supersede their blocking condition while the original observation remains true audit history. |
+
+## 23. Revision 10 — A11C crypto trust-boundary hardening
+
+| Finding | Correction |
+| --- | --- |
+| **P1-41** the crypto side of P1-38 was open: `surface = CRYPTO_V3` with `asset_family = CRYPTO` accepted any non-empty `instrument`, so `SPX` or `EURUSD` could be sealed as crypto and granted `CRYPTO_24_7` | `CRYPTO_V3` now requires `instrument in app.market_data.symbols.SUPPORTED_SYMBOLS` at the `ForwardSignal` trust boundary, with the same check repeated in `session_family_for_signal()` as defence in depth. Reused rather than redeclared: that module is inert of providers (no Binance client, no HTTP library), unlike `app.cross_asset.domain`, and a boundary test proves it. No identity, preimage or version change — `instrument` was already hashed into `forward_signal_id`. |

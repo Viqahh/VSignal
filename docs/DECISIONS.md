@@ -14354,3 +14354,62 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
   accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
   `LOCKED / FUTURE`.
+
+### D178 — A11C crypto trust-boundary hardening (P1-41)
+
+- **Decision:** close the symmetric crypto half of the P1-38 instrument
+  binding. **A11C stays `IMPLEMENTATION COMPLETE / REVIEW_PENDING` and is
+  not self-accepted.** Same branch, same PR #20. No migration, no schema
+  change, **no identity or preimage change and no policy-version bump** —
+  `instrument` was already part of `forward_signal_id`; this only validates
+  that its value belongs to the already-accepted universe.
+- **P1-41 — the crypto instrument was unvalidated.** P1-38 froze the
+  cross-asset `instrument ↔ asset_family` relation, but the crypto side
+  required only `asset_family == "CRYPTO"` and a non-empty `instrument`. A
+  semantically impossible sealed plan — `surface = CRYPTO_V3`,
+  `asset_family = CRYPTO`, `instrument = SPX` or `EURUSD` — was therefore
+  constructible, and `session_family_for_signal()` would grant it
+  `CRYPTO_24_7`. That is the same class of defect P1-38 closed: session
+  semantics reachable through an invalid immutable seal.
+  The `ForwardSignal` trust boundary now requires, for `CRYPTO_V3`, both
+  `asset_family == "CRYPTO"` **and** `instrument in SUPPORTED_SYMBOLS`, and
+  `session_family_for_signal()` repeats the instrument check as defence in
+  depth so a malformed object reaching policy cannot obtain 24/7 semantics
+  either. The P1-38 cross-asset validation is unchanged.
+- **Reused, not redeclared.** `app.market_data.symbols.SUPPORTED_SYMBOLS`
+  is imported directly. This is materially unlike the cross-asset Caveat R2
+  case: `app.market_data.__init__` is inert and `app.market_data.symbols`
+  imports only its own errors, so no Binance client and no HTTP library
+  comes with it. Verified in a clean interpreter — the module graph is
+  exactly `app`, `app.market_data`, `app.market_data.errors`,
+  `app.market_data.symbols`. It was in fact already in the forward
+  package's graph, since `app.trading_modes.domain` re-exports it and
+  `forward_tracking.identity` imports that module for
+  `TIMEFRAME_SECONDS_V2`, so the import adds nothing new. A boundary test
+  asserts `app.market_data.binance` is **not** loaded, that no
+  `httpx`/`requests`/`urllib3`/`aiohttp` is reachable, and that no second
+  copy of the symbol list exists anywhere in the forward package.
+- **Tests:** 475 focused forward-tracking tests (up from 463). Valid:
+  `BTCUSDT`, `ETHUSDT`, `BNBUSDT`, `SOLUSDT` each derive `CRYPTO_24_7`.
+  Invalid and unsealable: `SPX`, `EURUSD`, `DOGEUSDT` and an empty
+  instrument. The policy's independent refusal is proven by bypassing the
+  model constructor, and the two universes are asserted disjoint. A10
+  historical suite **955 passed**. Full engine suite **4,387 passed, 0
+  skipped** with a disposable Postgres attached. `ruff check .` clean,
+  `git diff --check` clean.
+- **P1-39/P1-40 behaviour untouched**, along with exact persisted
+  `event_type` verification, exact `target_level` including NULL, the shared
+  consumed-verdict validation in both `rebuild()` and `resolve()`, P1-37
+  prior-proof ordering, P1-38 cross-asset binding, the derived session
+  family, crypto `D1`, both causal bounds, durable coverage, incremental
+  continuation, conflict blocking and provenance, event-only rebuild,
+  own-timeframe-only resolution and the provider-neutral OQ-2 extraction.
+- **Scope:** no provider call, acquisition, runtime route, scheduler,
+  worker, API, BFF, UI, metric, A11D, A11E, A12, A13, A10 replay or
+  protected research access. The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+- **Status unchanged:** A11A = `COMPLETE / ACCEPTED` (D168); A11B =
+  `COMPLETE / ACCEPTED` (D172); **A11C = `IMPLEMENTATION COMPLETE /
+  REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
+  accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
+  `LOCKED / FUTURE`.
