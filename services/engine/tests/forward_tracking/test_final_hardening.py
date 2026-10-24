@@ -156,8 +156,10 @@ def test_a_surface_cannot_borrow_the_other_surfaces_contract(over) -> None:
 def test_cross_asset_cannot_claim_the_crypto_contract_or_family() -> None:
     with pytest.raises(ValidationError, match="must carry"):
         f.cross_signal(analysis_contract_version="decision-support-analysis-v0.3")
-    with pytest.raises(ValidationError, match="is not one of"):
-        f.cross_signal(asset_family="CRYPTO")
+    # P1-38 now catches this one step earlier: BTCUSDT is not a canonical
+    # cross-asset instrument at all, and EURUSD is not a CRYPTO one.
+    with pytest.raises(ValidationError, match="not a CRYPTO|is not one of"):
+        f.cross_signal(asset_family="CRYPTO", instrument="EURUSD")
 
 
 # -- P1-22: the frozen surface-anchor matrix -------------------------------

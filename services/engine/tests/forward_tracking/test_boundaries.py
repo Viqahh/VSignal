@@ -113,24 +113,29 @@ def test_forward_evidence_class_is_forward_only() -> None:
 
 
 @pytest.mark.parametrize("source", _SOURCES, ids=lambda p: p.name)
-def test_no_resolver_provider_or_metric_logic_in_this_slice(source: Path) -> None:
-    """A11B is identity and persistence only.
+def test_no_provider_ingestion_or_metric_logic_in_this_package(source: Path) -> None:
+    """A11B+A11C are identity, persistence, resolution and policy only.
 
-    Resolution, lifecycle transitions, session policy, provider calls and
-    metrics belong to A11C/A11D/A12. Catching their vocabulary here keeps
-    the slice's acceptance gate meaningful.
+    A11C legitimately owns `resolve`, so that token left this list when the
+    slice landed. Provider acquisition stays A11D's, analytics stay A12's,
+    and the historical session authority may never become the forward one --
+    those are what this still catches.
     """
     text = _code_only(source)
     forbidden = (
         "httpx",
         "requests.",
-        "def resolve",
         "tp_vs_sl",
         "signal_coverage",
         "resolution_rate",
         "win_rate",
-        "def evaluate_",
         "historical_session_expectation",
+        # A11C resolves on the signal's own timeframe only (P1-11): no
+        # finer-timeframe acquisition contract exists to reach for.
+        "lower_evidence",
+        "finer_timeframe",
+        "def fetch",
+        "def acquire",
     )
     hits = [token for token in forbidden if token in text]
     assert hits == [], f"{source.name} contains {hits}"
@@ -170,3 +175,174 @@ def test_the_accepted_history_schema_is_untouched() -> None:
         "history_entries",
         "history_note_revisions",
     }
+
+
+# -- A11C boundaries ------------------------------------------------------
+
+
+def test_the_resolver_reaches_no_provider_and_no_historical_module() -> None:
+    """A11C is pure: importing it must not pull a client or A10 in.
+
+    `forward-session-policy-v0.1` needs the generic session primitives, and
+    they live in the provider-neutral `app.market_sessions` extracted under
+    OQ-2 -- not in `app.historical_evaluation`, whose frozen 2022-2024
+    calendars may never become the forward authority.
+    """
+    loaded = _import_in_clean_process(
+        "import app.forward_tracking.resolver, app.forward_tracking.policy, "
+        "app.forward_tracking.lifecycle"
+    )
+    http = {
+        m
+        for m in loaded
+        if m.split(".")[0] in {"httpx", "requests", "urllib3", "aiohttp"}
+    }
+    assert http == set(), sorted(http)
+    historical = {m for m in loaded if m.startswith("app.historical_evaluation")}
+    assert historical == set(), sorted(historical)
+    assert "app.market_sessions" in loaded
+
+
+def test_the_resolver_reruns_no_stage_a_analysis() -> None:
+    """No strategy, risk, feature or router evaluation inside A11C."""
+    loaded = _import_in_clean_process("import app.forward_tracking")
+    forbidden = {
+        m
+        for m in loaded
+        if m.startswith(
+            (
+                "app.multi_strategy",
+                "app.analysis",
+                "app.strategies",
+                "app.news",
+                "app.ml_model",
+                "app.scanner",
+            )
+        )
+    }
+    assert forbidden == set(), sorted(forbidden)
+
+
+def test_the_forward_session_policy_is_its_own_version() -> None:
+    from app.forward_tracking import FORWARD_SESSION_POLICY_VERSION
+    from app.historical_evaluation.sessions import HISTORICAL_SESSION_POLICY_VERSION
+
+    assert FORWARD_SESSION_POLICY_VERSION == "forward-session-policy-v0.1"
+    # A10's accepted version is neither reused nor bumped.
+    assert HISTORICAL_SESSION_POLICY_VERSION == "a10-cross-asset-session-policy-v0.2"
+    assert FORWARD_SESSION_POLICY_VERSION != HISTORICAL_SESSION_POLICY_VERSION
+
+
+def test_the_session_extraction_left_a10_behaviour_identical() -> None:
+    """OQ-2 allows the extraction only as a pure move.
+
+    A10 keeps importing every primitive from its own module, and the object
+    identities prove there is exactly one implementation rather than a copy
+    free to drift.
+    """
+    from app import market_sessions
+    from app.historical_evaluation import sessions as historical
+
+    for name in (
+        "SessionFamily",
+        "SessionExpectation",
+        "VerifiedCalendarState",
+        "classify_session_time",
+    ):
+        assert getattr(historical, name) is getattr(market_sessions, name), name
+    # The frozen historical calendars did NOT move.
+    assert hasattr(historical, "NYSE_EARLY_CLOSES_2022_2024")
+    assert not hasattr(market_sessions, "NYSE_EARLY_CLOSES_2022_2024")
+    assert not hasattr(market_sessions, "historical_session_expectation")
+
+
+def test_no_lower_timeframe_path_exists_in_the_resolver() -> None:
+    """`forward-outcome-policy-v0.1` is base-timeframe only (P1-11).
+
+    `AMBIGUOUS` is the honest answer, so there must be no machinery that
+    could quietly reach for finer evidence instead.
+    """
+    from app.forward_tracking import resolver
+
+    text = _code_only(Path(resolver.__file__))
+    for token in (
+        "M1",
+        "lower",
+        "finer",
+        "interval_ms",
+        "binance",
+        "Candle",
+    ):
+        assert token not in text, token
+
+
+def test_the_resolver_computes_no_metric() -> None:
+    from app.forward_tracking import lifecycle, policy, resolver
+
+    for module in (resolver, lifecycle, policy):
+        text = _code_only(Path(module.__file__))
+        for token in (
+            "rate",
+            "accuracy",
+            "pnl",
+            "expectancy",
+            "sharpe",
+            "profit",
+            "coverage_denominator",
+        ):
+            assert token not in text.lower(), (module.__name__, token)
+
+
+def test_the_session_family_is_not_a_resolver_argument() -> None:
+    """P1-31: session semantics must not be caller-controlled.
+
+    A crypto plan handed `OTC_WEEKDAY` would read a missing Saturday bar as
+    an expected closure, changing progression, gaps, expiry completeness and
+    the final verdict -- and letting one signal and one stream rebuild two
+    ways.
+    """
+    import inspect
+
+    from app.forward_tracking import rebuild, resolve
+
+    for function in (resolve, rebuild):
+        assert "session_family" not in inspect.signature(function).parameters, (
+            function.__name__
+        )
+
+
+def test_the_forward_session_mapping_covers_every_tracked_surface() -> None:
+    from app.forward_tracking import (
+        CROSS_ASSET_ASSET_FAMILIES,
+        TRACKED_SURFACE_MATRIX,
+        ForwardSurface,
+        SessionFamily,
+        session_family_for_signal,
+    )
+
+    assert set(TRACKED_SURFACE_MATRIX) == set(ForwardSurface)
+    from . import _factories as fac
+
+    assert session_family_for_signal(fac.signal()) is SessionFamily.CRYPTO_24_7
+    for family in CROSS_ASSET_ASSET_FAMILIES:
+        signal = fac.cross_signal(asset_family=family)
+        assert session_family_for_signal(signal) in SessionFamily
+        assert signal.instrument == fac.CROSS_INSTRUMENTS[family]
+
+
+def test_the_accepted_symbol_universe_pulls_no_provider_client() -> None:
+    """Reusing `SUPPORTED_SYMBOLS` is not the Caveat R2 case.
+
+    `app.market_data.__init__` is inert and `app.market_data.symbols`
+    imports only its own errors, so no Binance client and no HTTP library
+    comes with it -- unlike `app.cross_asset.domain`, whose package
+    `__init__` pulls the provider protocol in.
+    """
+    loaded = _import_in_clean_process("import app.forward_tracking")
+    assert "app.market_data.symbols" in loaded
+    assert "app.market_data.binance" not in loaded
+    assert {
+        m
+        for m in loaded
+        if m.split(".")[0] in {"httpx", "requests", "urllib3", "aiohttp"}
+    } == set()

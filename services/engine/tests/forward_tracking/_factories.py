@@ -109,8 +109,22 @@ CROSS_PLAN = dict(
 )
 
 
+#: The canonical instrument for each cross-asset family. P1-38 makes the
+#: instrument/asset-class relation part of the sealed plan's trust
+#: boundary, so a fixture can no longer pair METAL with EURUSD.
+CROSS_INSTRUMENTS = {
+    "FOREX": "EURUSD",
+    "METAL": "XAUUSD",
+    "ENERGY": "WTIUSD",
+    "INDEX": "SPX",
+}
+
+
 def cross_signal(**over) -> ForwardSignal:
-    return signal(**{**CROSS_PLAN, **over})
+    plan = {**CROSS_PLAN, **over}
+    if "instrument" not in over and plan["asset_family"] in CROSS_INSTRUMENTS:
+        plan["instrument"] = CROSS_INSTRUMENTS[plan["asset_family"]]
+    return signal(**plan)
 
 
 def opportunity(**over) -> ForwardDecisionOpportunity:

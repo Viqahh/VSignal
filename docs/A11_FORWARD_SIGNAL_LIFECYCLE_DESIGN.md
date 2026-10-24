@@ -6,14 +6,20 @@ review returned **CORE CONTRACT = PASS** and accepted revision 5.
 **A11B = `COMPLETE / ACCEPTED`** (D169 implementation, D170 hardening
 P1-13..P1-19, D171 final hardening P1-20..P1-24, D172 external acceptance) —
 the identity and persistence core built from this contract. **A11C =
-`NOT STARTED / NEXT`. A11 = `ACTIVE / NOT COMPLETE`. A12 and A13 remain
-`LOCKED / FUTURE`.**
+`COMPLETE / ACCEPTED`** (D179; implemented in D173 and hardened through
+D174/D175/D176/D177/D178) — the pure resolver, lifecycle graph and
+`forward-session-policy-v0.1` implemented from §4, §5, §6.4a and §6.5, with
+no migration required. External review returned **PASS**, `P0=0 / P1=0 /
+P2=0`, covering the **pure/offline** semantics only: no provider
+acquisition, runtime hook, worker, API, UI or metric is accepted by it.
+**A11D = `NOT STARTED / NEXT`. A11E = `NOT STARTED`. A11 = `ACTIVE / NOT
+COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
 
 **This document is the frozen A11A contract as accepted at D168 and is not
 rewritten by later implementation.** Statements below about what "is not
 implemented" describe the design-freeze moment, not today; the current
 implementation status is the pointer above, and the per-slice record is in
-`docs/DECISIONS.md` D168-D172.
+`docs/DECISIONS.md` D168-D179.
 
 **Revision 5 — accepted.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly
@@ -202,7 +208,9 @@ precedent for sealing an artifact by digest.
 
 ## 2. Forward signal identity
 
-`FORWARD_SIGNAL_IDENTITY_VERSION = "forward-signal-v0.1"` (proposed).
+`FORWARD_SIGNAL_IDENTITY_VERSION = "forward-signal-v0.1"`.
+**Implemented and externally accepted in A11B** (D172); not bumped by
+any later pass.
 
 ### 2.1 Two keys, not one
 
@@ -487,6 +495,16 @@ that must be asserted, not merely documented.
 
 ### 4.3 Append-only events, derived state
 
+**A rebuild replays; only a continuation advances (P1-33).** A rebuild
+re-applies what the stream contains and stops at the first event it does
+not, so a snapshot can never assert an `EVIDENCE_UNAVAILABLE`,
+`GAP_RECORDED`, `SESSION_UNVERIFIED`, `TARGET_RESOLVED`, `EXPIRED` or
+`STATE_CHANGED` that was never recorded. Exactly two things are recomputed
+from the clock, because neither is ever persisted: `WAITING / NOT_DUE`,
+which emits no event, and expected market closures, which are not evidence.
+Advancing the clock is `resolve()`'s job, and the durable events it returns
+are the caller's to persist — they are never derived and then discarded.
+
 **Transitions are append-only events, never mutable snapshots.** Events are
 the source of truth and the materialized state is a cache rebuildable from
 them — the same discipline A10B5 used, where "the deterministic
@@ -502,6 +520,45 @@ truth; this report is derived from it".
   the ordered candle sequence, so re-running from the last recorded
   `sequence` reproduces identical events. Nothing is written until the
   evidence candle is validated.
+#### 4.4a Idempotency key — `STATE_CHANGED` correction (P2, A11C)
+
+**The §4.4 four-tuple is insufficient for lifecycle transitions.** Found
+during A11C implementation, before A11C acceptance, and corrected here
+rather than left as a silent deviation.
+
+The frozen tuple is `(forward_signal_id, target_level, event_type,
+evidence_candle_close_time)`. A lifecycle transition has no `target_level`,
+so for two `STATE_CHANGED` rows caused by the **same** candle the tuple
+collapses to one key. That case is not hypothetical: the first admissible
+bar makes a signal `ACTIVE`, and if the same bar hits a barrier it then
+becomes `PARTIALLY_RESOLVED` or `RESOLVED`. §4.2 routes every live signal
+through `ACTIVE`, so both transitions genuinely occurred.
+
+**Frozen correction:**
+
+| Event class | Idempotency preimage |
+| --- | --- |
+| evidence and outcome events (`EVIDENCE_*`, `TARGET_RESOLVED`, `STOP_HIT`, `GAP_RECORDED`, `SESSION_UNVERIFIED`, `ACQUISITION_COVERAGE`, `LATE_EVIDENCE_IGNORED`, `EXPIRED`) | the frozen four-tuple, **unchanged** |
+| `STATE_CHANGED` | the four-tuple **plus the lifecycle state entered** |
+
+The discriminator is `lifecycle_state`, already a column on the row, so
+nothing new is stored. For a signal-level event with no candle, the
+reference instant is the plan's own sealed `expires_at` — a real instant of
+the plan, never an invented candle.
+
+**No hidden transition may be dropped.** Collapsing `SEALED → ACTIVE` into
+`ACTIVE → RESOLVED` would erase a transition that happened, which is
+exactly the kind of convenient silence the append-only model exists to
+prevent. Re-processing the same candle remains a no-op, which is what §4.4
+is for.
+
+**No version is bumped.** `forward-signal-v0.1`,
+`forward-outcome-policy-v0.1` and `forward-session-policy-v0.1` are
+unchanged: this is a pre-acceptance contract correction, the same discipline
+under which revisions 2–5 corrected A11A across P1-1..P1-12 without bumping
+any identity, and no persisted value or digest preimage outside
+`STATE_CHANGED` changes.
+
 - **A transient provider outage must never become a negative outcome.**
   Three mechanisms: (1) absence of evidence produces **no event at all** —
   silence is not a resolution; (2) `INSUFFICIENT_DATA` is reachable **only**
@@ -515,7 +572,9 @@ truth; this report is derived from it".
 
 ## 5. Target policy
 
-`FORWARD_OUTCOME_POLICY_VERSION = "forward-outcome-policy-v0.1"` (proposed).
+`FORWARD_OUTCOME_POLICY_VERSION = "forward-outcome-policy-v0.1"`.
+**Implemented in A11C and externally accepted** (D179; D173/D174/D175/
+D176/D177/D178), and not bumped by any of those passes.
 
 ### 5.1 Target levels genuinely present in the runtime
 
@@ -712,6 +771,26 @@ Rules:
 a gap (§6.5) and may contribute to `INSUFFICIENT_DATA` at expiry. It is
 never resolved by assumption in either direction.
 
+**The session family is derived from the sealed signal, never supplied
+(P1-31).** Frozen mapping:
+
+| Surface / `asset_family` | `SessionFamily` |
+| --- | --- |
+| `CRYPTO_V3` / `CRYPTO` | `CRYPTO_24_7` |
+| `CROSS_ASSET` / `FOREX` | `OTC_WEEKDAY` |
+| `CROSS_ASSET` / `METAL` | `OTC_WEEKDAY` |
+| `CROSS_ASSET` / `ENERGY` | `OTC_WEEKDAY` |
+| `CROSS_ASSET` / `INDEX` | `CASH_INDEX_EXCHANGE` |
+
+A caller-selected family would make session semantics an input: a crypto M5
+plan handed `OTC_WEEKDAY` would read a missing Saturday bar as an expected
+closure even though crypto is 24/7, silently changing expected-next
+progression, gap classification, session uncertainty, expiry completeness
+and the final lifecycle verdict — and letting one signal and one event
+stream rebuild two different ways. The mapping is a provider-neutral fact
+about market structure; a `VerifiedCalendarState` remains an explicit policy
+input where a weekday answer is genuinely needed.
+
 **Permitted reuse is a narrow provider-neutral extraction, not a wholesale
 move.** A11 implementation may later extract only the generic primitives —
 `SessionFamily`, `SessionExpectation`, `VerifiedCalendarState` and the
@@ -817,6 +896,25 @@ The comparison is **open-vs-open** for the causal cut and
 **close-vs-reference-time** for closedness. A bar open time is never
 compared against a close-time cutoff, and a bar is never admitted on the
 strength of its close time alone.
+
+**The upper causal boundary — FROZEN (P1-32).** Admissibility bounds when
+evidence *starts*; it says nothing about expiry. A bar may be **evaluated
+for barriers** only if, in addition:
+
+```
+bar.close_time <= signal.expires_at
+```
+
+A bar straddling `expires_at`, or opening at or after it, mixes pre- and
+post-expiry activity, and v0.1 cannot date a touch inside it: slicing,
+lower-timeframe inference and tick reconstruction are all forbidden. The
+accepted runtime case is real — crypto `SCALPING` has a 3h horizon on a 4h
+`H4` bar, so a TP touch in hour four is undatable relative to a +3h expiry.
+Such a bar may still be **ingested and audited**, but it must not produce
+`EVIDENCE_EVALUATED`, `TARGET_RESOLVED` or `STOP_HIT`. Expiry handling then
+classifies the horizon (§6.5c): grid-aligned and complete → `EXPIRED`,
+otherwise `INSUFFICIENT_DATA`. The boundary is **inclusive on the close
+side**: the last bar whose `close_time == expires_at` is eligible.
 
 ### 6.5b Absence is not a gap — three distinct states (P1-7)
 
@@ -1153,6 +1251,45 @@ separation is what stops an outage from manufacturing a gap.
 **`GAP_RECORDED` must reference, or be reproducibly justified by, a prior
 `ACQUISITION_COVERAGE` whose `coverage_watermark` lies beyond the missing
 market key.** A gap with no such event behind it is not certifiable.
+
+**The request-window convention — FROZEN (P1-35).** D174 correctly found
+that this table said only "the bounded request scope" and never fixed
+whether `requested_window_end` was an inclusive key, an exclusive bound or a
+close timestamp. External review has now resolved it:
+
+```
+requested_window_start = FIRST canonical bar-open key requested, INCLUSIVE
+requested_window_end   = LAST  canonical bar-open key requested, INCLUSIVE
+```
+
+**These are normalized VSignal facts, not raw provider HTTP parameter
+semantics.** Each provider's own inclusive/exclusive API is translated into
+this provider-neutral representation by A11D; no provider's endpoint
+convention is ever stored here.
+
+A coverage event is **internally usable** only if
+
+```
+requested_window_start <= requested_window_end
+requested_window_start <= coverage_watermark <= requested_window_end
+```
+
+and all three are canonical keys of the signal's own timeframe. A missing
+key `k` is certified only if
+
+```
+requested_window_start <= k <= requested_window_end
+coverage_watermark > k
+```
+
+plus the signal, timeframe and provider-stamp checks.
+
+**D174's claim that ignoring the end bound was "strictly conservative" was
+wrong** for an internally inconsistent event: `start = end = K0` with
+`watermark = K2` would have certified `K1`, a key the request never claimed
+to cover. An inconsistent row is now refused in full at the resolver
+boundary rather than partially believed. **No migration is required** —
+A11B's stored shape is unchanged and the admission rule fails closed.
 
 ### 7.3 `forward_signal_state` — DEFERRED (OQ-4)
 
@@ -1548,3 +1685,65 @@ still contradicted the frozen revision-4 contract.
 | `CURRENT_PHASE.md` and `README.md` still called cross-asset expiry "open question OQ-1", and said A11 had not started | OQ-1 is **resolved** (§5.3); the status surfaces now state the frozen expiry formula and that A11A design is active while A11 implementation (A11B+) and A12 have not started. |
 
 No revision-4 semantics changed in this pass.
+
+## 19. Revision 6 — A11C implementation corrections
+
+Found while implementing A11C, before A11C acceptance, and recorded here so
+the contract and the implementation do not disagree. No identity or policy
+version is bumped (see §4.4a).
+
+| Finding | Correction |
+| --- | --- |
+| **P1-25** crypto `D1` is trackable (§1.4) but the generic session classifier keys `D1` by `date` | `forward-session-policy-v0.1` classifies crypto against its own canonical UTC bar grid for **every** accepted crypto timeframe, `D1` included. The P1-2 rule is untouched: cross-asset `D1`/`DAILY_REFERENCE` remain date-keyed and non-trackable, and no midnight is invented for them. |
+| **P1-26** a certified gap could rest on an in-memory instant | Gap certification consumes **durable `ACQUISITION_COVERAGE` events** only, validated for signal, event type, `requested_timeframe`, window start and watermark. The request-window convention is documented as an open ambiguity in §7.2b rather than invented. |
+| **P1-27** the resolver could not continue a persisted lifecycle | `resolve()` takes `prior_events` and rehydrates the already-ingested bars from their frozen payloads, the coverage facts, the audit history and the next `sequence`, returning **delta events only**. A blocker whose key has since arrived clears itself, so a durable stream can no longer stay blocked forever. `rebuild()` is the same function with no new bars. |
+| **P1-28** `EVIDENCE_CONFLICT` was emitted and then lost to an exception | The conflict is returned for the caller to persist. Neither copy is evaluated, chosen, averaged or overwritten; the key blocks progression; and an unresolved conflict at expiry is `INSUFFICIENT_DATA`, never `EXPIRED`. |
+| **P1-29** the evidence trust boundary was incomplete | Exact UTC (not merely aware) for every instant; `close_time == market_key + interval(signal.timeframe)`; `market_key` on the canonical grid; finite OHLC; and the canonical digest **derived** from the frozen payload rather than trusted, so two different payloads can no longer share a caller-authored digest. |
+| **P1-30** a partial own-timeframe horizon could be falsely `EXPIRED` | `EXPIRED` now requires `expires_at` to land exactly on the signal's own canonical bar grid, with every owed key behind the pointer and nothing blocking. If expiry falls strictly inside an own-timeframe bar — crypto `SCALPING` (3h horizon) on `H4` is an accepted runtime case — that interval is unobservable under v0.1, which forbids slicing, finer timeframes and tick reconstruction, so the verdict is `INSUFFICIENT_DATA`. |
+| **P2** `STATE_CHANGED` idempotency | Reconciled in §4.4a. |
+
+## 20. Revision 7 — A11C final hardening
+
+Found by external re-review of the hardened A11C, before acceptance. No
+identity or policy version is bumped: no persisted digest preimage changes,
+and `requested_window_end` acquires a frozen *meaning* rather than a new
+representation.
+
+| Finding | Correction |
+| --- | --- |
+| **P1-31** `session_family` was a caller argument, so session semantics were caller-controlled | Derived from the sealed signal by a frozen mapping (§6.4a) and removed from `resolve()` and `rebuild()` entirely. |
+| **P1-32** bars were evaluated before expiry was applied, so a bar straddling or following `expires_at` could decide TP/SL | Frozen upper causal boundary `bar.close_time <= expires_at` (§6.5a). Such a bar is ingested and audited but produces no `EVIDENCE_EVALUATED`, `TARGET_RESOLVED` or `STOP_HIT`. |
+| **P1-33** `rebuild()` was `resolve()` with the delta discarded, so advancing the clock fabricated durable state | Replay and continuation separated (§4.3). A rebuild stops at the end of the durable record; `resolve()` returns the delta for the caller to persist. |
+| **P1-34** evidence restored from `EVIDENCE_INGESTED` skipped the signal-specific own-timeframe check | `_require_own_timeframe` now runs on every reconstructed bar, and two stored rows for one key with different canonical digests fail closed instead of one silently winning. |
+| **P1-35** the request-window convention was unfrozen, and ignoring the end bound was not in fact conservative | Frozen as inclusive first/last canonical keys (§7.2b), with internal consistency required and certification bounded by the declared scope. |
+| **conflict provenance** `EVIDENCE_CONFLICT` repeated the stored digest | It now carries the **incoming** digest; the stored one remains on that key's `EVIDENCE_INGESTED` row, so the stream shows exactly what differed. |
+
+## 21. Revision 8 — A11C acceptance hardening
+
+Found by external acceptance review of A11C, before acceptance. No identity
+or policy version is bumped: `target_state` was deliberately **not** added
+to any idempotency preimage, because payload validation is separate from
+identity (see below).
+
+| Finding | Correction |
+| --- | --- |
+| **P1-36** replay matched an event's idempotency key but never its payload, so a persisted `TARGET_RESOLVED(TP_HIT)` over `SL_HIT` evidence was accepted and then overwritten, and a persisted verdict the evidence never produces could be silently ignored | Persisted events are indexed by key; every field the resolver derives is compared against the stored row and a disagreement fails closed. A completed replay must also consume every persisted `EVIDENCE_EVALUATED`, `TARGET_RESOLVED`, `STOP_HIT`, `STATE_CHANGED` and `EXPIRED`. The absence events (`GAP_RECORDED`, `EVIDENCE_UNAVAILABLE`, `SESSION_UNVERIFIED`) are excluded because P1-27 makes a later arrival legitimately supersede them. |
+| **P1-37** a `GAP_RECORDED` could be justified by an `ACQUISITION_COVERAGE` at a **later** sequence | §7.2b's "prior" is enforced: the qualifying coverage must have a lower sequence. `EVIDENCE_CONFLICT` likewise requires a lower-sequence `EVIDENCE_INGESTED` for the same key with a different canonical digest. |
+| **P1-38** the sealed `instrument` was never proved to belong to its `asset_family`, so `SPX` + `FOREX` was constructible and would derive the wrong session family | The canonical instrument→asset-class relation is enforced at the model trust boundary and at session derivation. It is declared locally with a test-only parity pin to `CANONICAL_INSTRUMENTS`, because importing `app.cross_asset.domain` executes `app/cross_asset/__init__.py` and pulls in `app.cross_asset.providers` — httpx-free today, but one import from the adapters (A10B6 Caveat R2). |
+
+## 22. Revision 9 — A11C event-stream hardening
+
+Found by external final review of A11C, before acceptance. No identity or
+policy version is bumped; the frozen §4.4/§4.4a preimage is unchanged and
+remains the lookup key.
+
+| Finding | Correction |
+| --- | --- |
+| **P1-39** `_verify_persisted()` compared payload but never `event_type`, and the A11B model does not forbid `target_level`/`target_state` on another event type — so a row reading `EVIDENCE_EVALUATED` could carry the idempotency key and full target payload expected for `TARGET_RESOLVED` and be treated as the resolution, the stream asserting one event type while the snapshot acted on another | The expected `event_type` is passed in and must match the stored row before any payload is applied. `target_level` is compared exactly, **including the NULL case**, so a signal-scoped event can no longer be backed by a target-scoped row. |
+| **P1-40** the verdict-consumption invariant ran only in `rebuild()`, so a continuation could carry a contradictory `TARGET_RESOLVED` forward and keep appending to a stream its own evidence denies — and A11D uses continuation almost exclusively | Factored into `_validate_consumed_persisted_verdicts()` and run at the end of **both** `rebuild()` and `resolve()`. Only pre-existing rows are checked; keys this call emitted are already consumed. The deliberate exclusion of `GAP_RECORDED`, `EVIDENCE_UNAVAILABLE` and `SESSION_UNVERIFIED` stands, because P1-27 makes a later arrival legitimately supersede their blocking condition while the original observation remains true audit history. |
+
+## 23. Revision 10 — A11C crypto trust-boundary hardening
+
+| Finding | Correction |
+| --- | --- |
+| **P1-41** the crypto side of P1-38 was open: `surface = CRYPTO_V3` with `asset_family = CRYPTO` accepted any non-empty `instrument`, so `SPX` or `EURUSD` could be sealed as crypto and granted `CRYPTO_24_7` | `CRYPTO_V3` now requires `instrument in app.market_data.symbols.SUPPORTED_SYMBOLS` at the `ForwardSignal` trust boundary, with the same check repeated in `session_family_for_signal()` as defence in depth. Reused rather than redeclared: that module is inert of providers (no Binance client, no HTTP library), unlike `app.cross_asset.domain`, and a boundary test proves it. No identity, preimage or version change — `instrument` was already hashed into `forward_signal_id`. |
