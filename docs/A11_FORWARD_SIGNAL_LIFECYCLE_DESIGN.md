@@ -6,17 +6,20 @@ review returned **CORE CONTRACT = PASS** and accepted revision 5.
 **A11B = `COMPLETE / ACCEPTED`** (D169 implementation, D170 hardening
 P1-13..P1-19, D171 final hardening P1-20..P1-24, D172 external acceptance) —
 the identity and persistence core built from this contract. **A11C =
-`IMPLEMENTATION COMPLETE / REVIEW_PENDING`** (D173) — the pure resolver,
-lifecycle graph and `forward-session-policy-v0.1` implemented from §4, §5,
-§6.4a and §6.5, with no migration required and **not self-accepted**.
-**A11D is not authorized until A11C is externally accepted. A11 = `ACTIVE /
-NOT COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
+`COMPLETE / ACCEPTED`** (D179; implemented in D173 and hardened through
+D174/D175/D176/D177/D178) — the pure resolver, lifecycle graph and
+`forward-session-policy-v0.1` implemented from §4, §5, §6.4a and §6.5, with
+no migration required. External review returned **PASS**, `P0=0 / P1=0 /
+P2=0`, covering the **pure/offline** semantics only: no provider
+acquisition, runtime hook, worker, API, UI or metric is accepted by it.
+**A11D = `NOT STARTED / NEXT`. A11E = `NOT STARTED`. A11 = `ACTIVE / NOT
+COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
 
 **This document is the frozen A11A contract as accepted at D168 and is not
 rewritten by later implementation.** Statements below about what "is not
 implemented" describe the design-freeze moment, not today; the current
 implementation status is the pointer above, and the per-slice record is in
-`docs/DECISIONS.md` D168-D173.
+`docs/DECISIONS.md` D168-D179.
 
 **Revision 5 — accepted.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly
@@ -570,8 +573,8 @@ any identity, and no persisted value or digest preimage outside
 ## 5. Target policy
 
 `FORWARD_OUTCOME_POLICY_VERSION = "forward-outcome-policy-v0.1"`.
-**Implemented in A11C and under acceptance review** (D173/D174/D175/D176/D177/D178);
-not yet externally accepted, and not bumped by any of those passes.
+**Implemented in A11C and externally accepted** (D179; D173/D174/D175/
+D176/D177/D178), and not bumped by any of those passes.
 
 ### 5.1 Target levels genuinely present in the runtime
 

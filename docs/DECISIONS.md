@@ -14413,3 +14413,79 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
   accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
   `LOCKED / FUTURE`.
+
+### D179 — A11C external acceptance: pure forward resolver, lifecycle and session policy
+
+- **Decision:** record the external acceptance of A11C against the exact
+  reviewed implementation. **A11C = `COMPLETE / ACCEPTED`.** Verdict
+  **PASS**, `P0 = 0 / P1 = 0 / P2 = 0`, with P1-25..P1-41 closed. This
+  decision changes **documentation and status only** — no executable, test,
+  migration or schema file was touched, and no version was bumped.
+- **Accepted implementation head:**
+  `4704258ea7ccb2b2f3bac8514d8add62002014b0` (base
+  `a4039281507e7f48161b2adcd2d4590b93ba0adf`).
+- **Acceptance gate:** CI run **40089673773**, completed / success — engine
+  success (**4,387 passed, 0 skipped**), web success (**463 unit tests, 55
+  Playwright tests**), Vercel engine and web both success.
+- **What this acceptance covers.** The pure, offline forward resolver,
+  lifecycle and session-policy semantics built on the accepted A11B
+  persistence core: `forward-outcome-policy-v0.1` and
+  `forward-session-policy-v0.1`; own-timeframe-only resolution with **no
+  lower-timeframe inference or fetch**; the exact causal lower boundary
+  through `first_admissible_market_key` and the exact upper boundary at
+  `expires_at`; whole-bar-only evaluation; same-own-timeframe TP+SL →
+  `AMBIGUOUS`; per-target crypto `1/2/3` and cross-asset `PRIMARY`
+  resolution; market-time ordering independent of arrival order; the frozen
+  six-state lifecycle graph (`SEALED`, `ACTIVE`, `PARTIALLY_RESOLVED`,
+  `RESOLVED`, `EXPIRED`, `INSUFFICIENT_DATA`) with terminal states never
+  reopening and `PARTIALLY_RESOLVED → INSUFFICIENT_DATA`;
+  `WAITING / NOT_DUE` remaining ephemeral; durable `EVIDENCE_UNAVAILABLE`
+  and `SESSION_UNVERIFIED`; certified `GAP_RECORDED` only from a prior
+  qualifying `ACQUISITION_COVERAGE`; the normalized inclusive
+  coverage-window semantics; provider-neutral session classification with
+  `CRYPTO_24_7`, `OTC_WEEKDAY` and `CASH_INDEX_EXCHANGE`; crypto `D1` UTC-bar
+  semantics with cross-asset `D1` remaining non-trackable; verified-calendar
+  fail-closed behaviour; event-only rebuild with no provider access;
+  incremental continuation from a prior event stream; frozen evidence
+  reconstruction from `EVIDENCE_INGESTED`; exact own-timeframe validation on
+  new **and** restored evidence; durable `EVIDENCE_CONFLICT` with
+  conflicting evidence never selected or averaged and incoming-digest
+  provenance; the expiry vs `INSUFFICIENT_DATA` distinction including
+  partial own-timeframe horizons; persisted event **payload** and
+  **event-type** verification with exact target-level scope including NULL;
+  prior-proof sequence ordering; the shared unconsumed-verdict validation in
+  both rebuild and continuation; the `STATE_CHANGED` lifecycle-state
+  idempotency discriminator correction; the immutable cross-asset
+  instrument ↔ asset-family and crypto instrument-universe bindings; the
+  provider-free OQ-2 generic session extraction with A10 historical session
+  behaviour unchanged; no `forward_signal_state`; and no migration or schema
+  change in A11C.
+- **What this acceptance does NOT cover.** Provider acquisition; real
+  Binance/Twelve Data/etc forward acquisition behaviour; runtime analysis
+  hooks; automatic opportunity capture; signal sealing integrated into live
+  routes; any background worker, scheduler or runtime polling; forward
+  provider availability or SLOs; live-provider session and calendar
+  correctness; a controlled forward smoke; API, BFF or UI; analytics; Signal
+  Coverage; TP-vs-SL; Resolution Rate; PnL; expectancy; Sharpe;
+  profitability; any global VSignal accuracy number; live predictive
+  accuracy; and A11D, A11E, A12 or A13. Those remain later slices, and
+  nothing here authorizes them.
+- **Review lineage preserved:** D173 A11C implementation · D174
+  P1-25..P1-30 · D175 P1-31..P1-35 · D176 P1-36..P1-38 · D177
+  P1-39..P1-40 · D178 P1-41 · **D179 external acceptance**.
+- **Resulting status.** A10 = `COMPLETE / ACCEPTED` (D167). A11A =
+  `COMPLETE / ACCEPTED` (D168). A11B = `COMPLETE / ACCEPTED` (D172). **A11C
+  = `COMPLETE / ACCEPTED` (D179).** **A11D = `NOT STARTED / NEXT`** — the
+  next authorized slice, but only once this acceptance record is committed
+  and its exact-head CI is green, and **not implemented in this commit**.
+  A11E = `NOT STARTED`. A11 = `ACTIVE / NOT COMPLETE` — **not** marked
+  complete. A12 and A13 remain `LOCKED / FUTURE` — **not** unlocked.
+- **Current implementation counts:** 475 focused forward-tracking tests;
+  full engine suite 4,387 passed, 0 skipped. D173's original 343 / 4,255
+  figures are retained only where explicitly labelled as the D173 state.
+- **Zero executable diff:** `git diff` against the accepted head over
+  `services/engine/app`, `services/engine/tests`, `services/engine/alembic`
+  and `apps/web` is empty. Zero provider requests. No A10 rerun, no
+  protected 2025 research access, no 2026 holdout access. The A10 sealed
+  report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
