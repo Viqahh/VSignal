@@ -21,9 +21,11 @@ review accepted the sealed A10B5 production evidence on a read-only audit.
 This accepts **historical-simulated evidence quality and claim discipline
 only** — not profitability, not live or forward-observed performance, and
 not any global "VSignal accuracy" number, none of which exists or is
-derivable. **A11A design is `COMPLETE / ACCEPTED` (D168) and A11B — the identity and
-persistence core — is `COMPLETE / ACCEPTED` (D172); A11C is implemented and under review
-(D173), and A11D/A11E and A12 have not started**, and no product surface displays
+derivable. **A11A design is `COMPLETE / ACCEPTED` (D168), A11B — the identity and
+persistence core — is `COMPLETE / ACCEPTED` (D172), and A11C — the pure
+resolver, lifecycle and forward session policy — is `COMPLETE / ACCEPTED`
+(D179); A11D = `NOT STARTED / NEXT`, A11E = `NOT STARTED`, A11 overall
+remains `ACTIVE / NOT COMPLETE`, and A12/A13 remain `LOCKED / FUTURE`**, and no product surface displays
 A10B5 metrics.
 
 **A11A — Forward Signal Lifecycle & Outcome Tracking = `COMPLETE / ACCEPTED` (D168).** External review returned **CORE CONTRACT = PASS** on the revision-4 design and accepted it after one documentation-consistency pass. A **design and contract acceptance only** — at D168 no runtime code, migration, job, API, UI or provider request existed for A11, and the design acceptance authorized none; the identity and persistence core that followed was authorized and accepted separately as A11B (D169/D170/D171/D172). The contract is frozen across twelve findings: the causal cut (`first_admissible_market_key`, whole bars only, no straddling bar and no slicing), two identity preimages (`forward-signal-v0.1` binding real target prices, `forward-opportunity-v0.1` with source-native `BAR_OPEN_UTC` / `SESSION_DATE` / `OBSERVED_DATE` anchors so no date is ever converted to midnight), one canonical decimal format, a six-state lifecycle with no invented `CANCELLED`/`INVALID`, market-time-ordered resolution with certified-gap blocking, `forward-session-policy-v0.1` (A11 never reuses A10's 2022-2024-frozen calendars), `forward-outcome-policy-v0.1` resolving on the signal's own timeframe only with same-bar conflicts reported `AMBIGUOUS`, and three durable stores so A12 can reconstruct a forward coverage denominator from facts rather than inference. At that point **A11B was `NOT STARTED / NEXT`**; it is now `COMPLETE / ACCEPTED` (D172), and **A11C is `COMPLETE / ACCEPTED`** (D179, implemented in D173 and hardened through D174/D175/D176/D177/D178); **A11D is `NOT STARTED / NEXT`**. **A11 = `ACTIVE / NOT COMPLETE`**; **A12 and A13 remain `LOCKED / FUTURE`**. A11 records raw forward facts and computes no rate, preserving the A10B6 claim boundary and `docs/PRODUCT_DECISION_SUPPORT_SPEC.md` §13.1. See `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md`.

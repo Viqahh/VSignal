@@ -14489,3 +14489,40 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   protected 2025 research access, no 2026 holdout access. The A10 sealed
   report remains byte-identical at
   `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+
+### D180 — A11C post-acceptance documentation consistency
+
+- **Documentation consistency only.** This decision **does not redefine,
+  reopen, qualify or extend the D179 acceptance**, which stands as recorded:
+  A11C = `COMPLETE / ACCEPTED`, verdict PASS with `P0 = 0 / P1 = 0 / P2 = 0`
+  against `4704258ea7ccb2b2f3bac8514d8add62002014b0` on CI run 40089673773.
+  No executable, test, migration or schema file was touched, and the frozen
+  design body is unchanged.
+- **Stale current-facing claim in `README.md` and `CURRENT_PHASE.md`.** The
+  opening summary still read "A11C is implemented and under review (D173),
+  and A11D/A11E and A12 have not started" — true before D179 and false
+  after it. Both now state the authoritative status: A11A =
+  `COMPLETE / ACCEPTED` (D168), A11B = `COMPLETE / ACCEPTED` (D172), A11C =
+  `COMPLETE / ACCEPTED` (D179), A11D = `NOT STARTED / NEXT`, A11E =
+  `NOT STARTED`, A11 overall `ACTIVE / NOT COMPLETE`, A12 and A13
+  `LOCKED / FUTURE`. D173 wording survives only where it is explicitly
+  described as the state **at D173**.
+- **Stale scope description in `docs/ROADMAP.md`.** The A11 scope column
+  still read "Partially implemented: the identity and persistence core
+  exists; outcome resolution, ingestion and operations do not." The first
+  clause became false at D179: A11C's pure outcome resolver, lifecycle graph
+  and forward session policy exist and are externally accepted. The column
+  now records both accepted slices — the A11B identity and persistence core
+  and the A11C pure resolver, lifecycle and forward session policy — and
+  keeps the genuinely absent list explicit: provider acquisition, runtime
+  opportunity/signal ingestion, runtime route integration, any
+  worker/scheduler/polling, the controlled forward smoke and operational
+  runtime. It states plainly that **A11 overall is not complete**.
+- **Files:** `README.md`, `CURRENT_PHASE.md`, `docs/ROADMAP.md`,
+  `docs/DECISIONS.md`.
+- **Status unchanged by this decision:** A10 = `COMPLETE / ACCEPTED` (D167);
+  A11A = `COMPLETE / ACCEPTED` (D168); A11B = `COMPLETE / ACCEPTED` (D172);
+  **A11C = `COMPLETE / ACCEPTED` (D179)**; **A11D = `NOT STARTED / NEXT`**,
+  not implemented; A11E = `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12
+  and A13 `LOCKED / FUTURE`. The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
