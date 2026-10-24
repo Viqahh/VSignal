@@ -14269,3 +14269,88 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
   accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
   `LOCKED / FUTURE`.
+
+### D177 — A11C event-stream hardening (P1-39, P1-40)
+
+- **Decision:** close the two remaining event-stream trust-boundary
+  findings from the external final review of D176. **A11C stays
+  `IMPLEMENTATION COMPLETE / REVIEW_PENDING` and is not self-accepted.**
+  Same branch, same PR #20. No migration or schema change; **no version
+  bumped** — the frozen §4.4/§4.4a preimage is unchanged and remains the
+  lookup key.
+- **P1-39 — one event type could stand in for another.** P1-36 made replay
+  verify payload as well as identity, but `_verify_persisted()` never
+  compared `event_type`, and the A11B `ForwardOutcomeEvent` model does not
+  forbid `target_level`/`target_state` from appearing on a different event
+  type. A storable row could therefore read
+  `event_type = EVIDENCE_EVALUATED` while carrying the idempotency key and
+  the whole target payload the resolver expects for `TARGET_RESOLVED`. With
+  the genuine `EVIDENCE_EVALUATED` row present under its own key, replay
+  consumed that one, derived `TARGET_RESOLVED`, found the masquerading row
+  by the expected key, matched every compared field and treated it as the
+  resolution — the append-only stream asserting one event type while the
+  derived snapshot acted on another, which breaks the frozen event
+  vocabulary.
+  The expected `event_type` is now passed into `_verify_persisted()` and
+  must match the stored row **before any payload is applied**.
+  `target_level` is compared **exactly, including the NULL case**: comparing
+  only when the expectation was non-null left the other direction open, so a
+  signal-scoped event could be backed by a target-scoped row. Regressions
+  cover the full masquerade with the genuine row still present, a
+  `STATE_CHANGED` key backed by another type, a signal-scoped row carrying a
+  target level, an evaluation row carrying one, a target row naming the
+  wrong level, and that all three mutations leave the idempotency key
+  unchanged — proving identity was not widened.
+- **P1-40 — the verdict-consumption invariant ran in only one entry
+  point.** D176 added it to `rebuild()` and D176's own note claimed
+  "verification runs in continuation mode too". **That claim was only half
+  right**: the payload verification did run in both, but the
+  unconsumed-verdict check did not, so `resolve(prior_events=...)` would
+  carry a contradictory `TARGET_RESOLVED` forward and keep appending to a
+  stream whose authoritative verdict its own evidence denies. Since A11D
+  will use continuation almost exclusively, that was the path that mattered.
+  The invariant is now `_validate_consumed_persisted_verdicts()` and runs at
+  the end of **both** `rebuild()` and `resolve()`. Only pre-existing rows
+  are checked — a key this call emitted holds the `_NOT_STORED` sentinel and
+  is already consumed, so it can never be mistaken for a stale persisted
+  row. The required set stays exactly the verdict events
+  (`EVIDENCE_EVALUATED`, `TARGET_RESOLVED`, `STOP_HIT`, `STATE_CHANGED`,
+  `EXPIRED`), asserted by a test, and the deliberate exclusion of
+  `GAP_RECORDED`, `EVIDENCE_UNAVAILABLE` and `SESSION_UNVERIFIED` stands:
+  P1-27 makes a later arrival legitimately supersede their blocking
+  condition while the original observation remains true audit history.
+  Regressions prove `rebuild()` and the continuation reject the **same**
+  contradictory `TARGET_RESOLVED`, `STATE_CHANGED`, `EVIDENCE_EVALUATED`,
+  `STOP_HIT` and `EXPIRED` streams, that all three superseded audit facts
+  still continue cleanly, and that a normal two-call continuation and a
+  fresh multi-verdict `resolve()` are untouched.
+- **Stale current-facing counts corrected.** The A11C paragraph in
+  `README.md` and `CURRENT_PHASE.md` still carried D173's 343 focused and
+  4,255 suite numbers as current status; they now state the D173 figures as
+  explicitly historical and give the current **463 focused
+  forward-tracking tests / 4,375 full suite**, with the lineage
+  D173 → D174 → D175 → D176 → D177 preserved. `docs/ROADMAP.md` and the
+  design-doc status pointer carry the same lineage.
+- **Tests:** 463 focused forward-tracking tests (up from 446), including a
+  new `test_a11c_event_stream.py` (17). A10 historical suite **955 passed**.
+  Full engine suite **4,375 passed, 0 skipped** with a disposable Postgres
+  attached. `ruff check .` clean, `git diff --check` clean.
+- **One test expectation corrected, not relaxed.** The superseded-certified-gap
+  regression asserted `open_gap_at is None` after the gap filled; with the
+  clock moved on, a *new* blocker legitimately stands at the next unproven
+  key. It now asserts the filled key was evaluated, the audit history
+  survives, and the new blocker is where it belongs.
+- **Accepted work preserved:** P1-9, P1-25..P1-38, the `STATE_CHANGED`
+  lifecycle-state discriminator, the incoming conflict digest, the
+  provider-neutral OQ-2 extraction, no lower-timeframe resolution, no
+  provider or network import, no `historical_evaluation` import from
+  production forward code, no `forward_signal_state`, no migration.
+- **Scope:** no provider call, acquisition, runtime route, scheduler,
+  worker, API, BFF, UI, metric, A11D, A11E, A12, A13, A10 replay or
+  protected research access. The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+- **Status unchanged:** A11A = `COMPLETE / ACCEPTED` (D168); A11B =
+  `COMPLETE / ACCEPTED` (D172); **A11C = `IMPLEMENTATION COMPLETE /
+  REVIEW_PENDING`**; A11D **not authorized** until A11C is externally
+  accepted; A11E `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13
+  `LOCKED / FUTURE`.

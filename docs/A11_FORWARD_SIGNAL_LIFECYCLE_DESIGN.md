@@ -570,7 +570,7 @@ any identity, and no persisted value or digest preimage outside
 ## 5. Target policy
 
 `FORWARD_OUTCOME_POLICY_VERSION = "forward-outcome-policy-v0.1"`.
-**Implemented in A11C and under acceptance review** (D173/D174/D175/D176);
+**Implemented in A11C and under acceptance review** (D173/D174/D175/D176/D177);
 not yet externally accepted, and not bumped by any of those passes.
 
 ### 5.1 Target levels genuinely present in the runtime
@@ -1727,3 +1727,14 @@ identity (see below).
 | **P1-36** replay matched an event's idempotency key but never its payload, so a persisted `TARGET_RESOLVED(TP_HIT)` over `SL_HIT` evidence was accepted and then overwritten, and a persisted verdict the evidence never produces could be silently ignored | Persisted events are indexed by key; every field the resolver derives is compared against the stored row and a disagreement fails closed. A completed replay must also consume every persisted `EVIDENCE_EVALUATED`, `TARGET_RESOLVED`, `STOP_HIT`, `STATE_CHANGED` and `EXPIRED`. The absence events (`GAP_RECORDED`, `EVIDENCE_UNAVAILABLE`, `SESSION_UNVERIFIED`) are excluded because P1-27 makes a later arrival legitimately supersede them. |
 | **P1-37** a `GAP_RECORDED` could be justified by an `ACQUISITION_COVERAGE` at a **later** sequence | §7.2b's "prior" is enforced: the qualifying coverage must have a lower sequence. `EVIDENCE_CONFLICT` likewise requires a lower-sequence `EVIDENCE_INGESTED` for the same key with a different canonical digest. |
 | **P1-38** the sealed `instrument` was never proved to belong to its `asset_family`, so `SPX` + `FOREX` was constructible and would derive the wrong session family | The canonical instrument→asset-class relation is enforced at the model trust boundary and at session derivation. It is declared locally with a test-only parity pin to `CANONICAL_INSTRUMENTS`, because importing `app.cross_asset.domain` executes `app/cross_asset/__init__.py` and pulls in `app.cross_asset.providers` — httpx-free today, but one import from the adapters (A10B6 Caveat R2). |
+
+## 22. Revision 9 — A11C event-stream hardening
+
+Found by external final review of A11C, before acceptance. No identity or
+policy version is bumped; the frozen §4.4/§4.4a preimage is unchanged and
+remains the lookup key.
+
+| Finding | Correction |
+| --- | --- |
+| **P1-39** `_verify_persisted()` compared payload but never `event_type`, and the A11B model does not forbid `target_level`/`target_state` on another event type — so a row reading `EVIDENCE_EVALUATED` could carry the idempotency key and full target payload expected for `TARGET_RESOLVED` and be treated as the resolution, the stream asserting one event type while the snapshot acted on another | The expected `event_type` is passed in and must match the stored row before any payload is applied. `target_level` is compared exactly, **including the NULL case**, so a signal-scoped event can no longer be backed by a target-scoped row. |
+| **P1-40** the verdict-consumption invariant ran only in `rebuild()`, so a continuation could carry a contradictory `TARGET_RESOLVED` forward and keep appending to a stream its own evidence denies — and A11D uses continuation almost exclusively | Factored into `_validate_consumed_persisted_verdicts()` and run at the end of **both** `rebuild()` and `resolve()`. Only pre-existing rows are checked; keys this call emitted are already consumed. The deliberate exclusion of `GAP_RECORDED`, `EVIDENCE_UNAVAILABLE` and `SESSION_UNVERIFIED` stands, because P1-27 makes a later arrival legitimately supersede their blocking condition while the original observation remains true audit history. |

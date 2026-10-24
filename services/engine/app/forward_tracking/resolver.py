@@ -346,33 +346,84 @@ _MUST_BE_CONSUMED = frozenset(
 )
 
 
+def _validate_consumed_persisted_verdicts(builder: _Builder) -> None:
+    """Every persisted verdict must be one the evidence actually produces.
+
+    Run at the end of **both** `rebuild()` and `resolve()` (P1-40). It was
+    originally only in `rebuild()`, so a continuation could carry a
+    contradictory `TARGET_RESOLVED` forward and keep appending to a stream
+    whose authoritative verdict its own evidence denies -- and A11D will
+    use continuation almost exclusively.
+
+    Only **pre-existing** rows are checked: a key this call emitted holds
+    the `_NOT_STORED` sentinel and is already consumed, so it can never be
+    mistaken for a stale persisted row.
+    """
+    unconsumed = [
+        event
+        for key, event in builder.persisted.items()
+        if event is not None
+        and key not in builder.consumed
+        and event.event_type in _MUST_BE_CONSUMED
+    ]
+    if unconsumed:
+        raise ForwardTrackingError(
+            "the persisted stream contains state-carrying events its own "
+            "evidence does not produce: "
+            f"{sorted((e.sequence, e.event_type.value) for e in unconsumed)}"
+        )
+
+
 def _verify_persisted(
     stored: ForwardOutcomeEvent | None,
     payload: Mapping[str, object],
     *,
+    event_type: ForwardEventType,
     target_level: str | None,
 ) -> None:
-    """Hold a persisted row to the payload the evidence re-derives (P1-36).
+    """Hold a persisted row to the event the evidence re-derives.
 
-    The frozen §4.4/§4.4a preimage binds *identity*, never the semantic
-    payload, so a matching idempotency key proves only that the event
-    exists. A row saying `TARGET_RESOLVED(TP_HIT)` over frozen OHLC that
-    implies `SL_HIT` shares its key with the correct event, and simply
-    applying the re-derivation would quietly contradict the source of
-    truth while claiming to reproduce it.
+    **Payload (P1-36).** The frozen §4.4/§4.4a preimage binds *identity*,
+    never the semantic payload, so a matching idempotency key proves only
+    that the event exists. A row saying `TARGET_RESOLVED(TP_HIT)` over
+    frozen OHLC that implies `SL_HIT` shares its key with the correct
+    event, and simply applying the re-derivation would quietly contradict
+    the source of truth while claiming to reproduce it. The fix validates
+    payload separately from identity rather than widening the preimage,
+    which would hide the contradiction instead of surfacing it.
 
-    The fix is to validate payload separately from identity rather than to
-    widen the preimage, which would hide the contradiction instead of
-    surfacing it. Incidental fields -- the row UUID, `sequence`,
-    `recorded_at` -- are never compared; only what the resolver itself
-    derived.
+    **Event type (P1-39).** The A11B model does not forbid `target_level`
+    or `target_state` from appearing on another event type, so a storable
+    row could read `event_type = EVIDENCE_EVALUATED` while carrying the
+    idempotency key and the whole target payload the resolver expects for
+    `TARGET_RESOLVED`. With the genuine `EVIDENCE_EVALUATED` row present
+    under its own key, replay would consume that one, derive
+    `TARGET_RESOLVED`, find the masquerading row by the expected key, match
+    every compared field and treat it as the resolution -- the append-only
+    stream asserting one event type while the derived snapshot acted on
+    another. The stored row must therefore **be** the expected event.
+
+    `target_level` is checked exactly, **including the NULL case**: a
+    signal-scoped event may not be backed by a target-scoped row. Comparing
+    only when the expectation is non-null left that direction open.
+
+    Incidental fields -- the row UUID, `sequence`, `recorded_at` -- are
+    never compared; only what the resolver itself derived. Identity is
+    still the frozen preimage: it is the lookup key.
     """
     if stored is None:
         return  # emitted by this call, not read from the stream
-    if target_level is not None and stored.target_level != target_level:
+    if stored.event_type is not event_type:
+        raise ForwardTrackingError(
+            f"the persisted row under this event's identity is a "
+            f"{stored.event_type.value}, not a {event_type.value}; one event "
+            "type may never stand in for another"
+        )
+    if stored.target_level != target_level:
+        scope = "signal-scoped" if target_level is None else f"target {target_level!r}"
         raise ForwardTrackingError(
             f"persisted {stored.event_type.value} names target "
-            f"{stored.target_level!r}, not {target_level!r}"
+            f"{stored.target_level!r}, but this event is {scope}"
         )
     for name, derived in payload.items():
         actual = getattr(stored, name)
@@ -441,7 +492,12 @@ class _Builder:
         )
         stored = self.persisted.get(key)
         if stored is not None:
-            _verify_persisted(stored, payload, target_level=target_level)
+            _verify_persisted(
+                stored,
+                payload,
+                event_type=event_type,
+                target_level=target_level,
+            )
             self.consumed.add(key)
             return
         if self.replay_only:
@@ -1088,6 +1144,7 @@ def resolve(
                 reference_close_time=progress.bars[key].close_time,
                 evidence_market_key=key,
             )
+    _validate_consumed_persisted_verdicts(builder)
     return ForwardResolution(tuple(builder.events), _snapshot(progress))
 
 
@@ -1168,20 +1225,7 @@ def rebuild(
         # honest answer; nothing beyond it is asserted.
         pass
     assert builder.events == []  # replay mode emits nothing by construction
-    unconsumed = [
-        event
-        for key, event in persisted.items()
-        if key not in builder.consumed and event.event_type in _MUST_BE_CONSUMED
-    ]
-    if unconsumed:
-        # A persisted verdict the evidence never produces. Returning the
-        # re-derived state instead would silently discard a row the stream
-        # calls authoritative -- the other half of P1-36.
-        raise ForwardTrackingError(
-            "the persisted stream contains state-carrying events its own "
-            "evidence does not produce: "
-            f"{sorted((e.sequence, e.event_type.value) for e in unconsumed)}"
-        )
+    _validate_consumed_persisted_verdicts(builder)
     return _snapshot(progress)
 
 
