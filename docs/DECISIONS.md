@@ -14660,3 +14660,136 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   `IMPLEMENTATION COMPLETE / REVIEW_PENDING`**; A11E `NOT STARTED` and
   **not authorized** until A11D is externally accepted; A11 = `ACTIVE / NOT
   COMPLETE`; A12 and A13 `LOCKED / FUTURE`.
+
+### D182 — A11D external-review hardening (P1-1..P1-4, P2-1..P2-2)
+
+- **Decision:** close the four P1 findings and both P2 findings from the
+  external review of D181. **A11D stays `IMPLEMENTATION COMPLETE /
+  REVIEW_PENDING` and is not self-accepted.** Same branch, same PR #21. No
+  migration, no schema change, no new disposition, lifecycle state or event
+  type, no new provider adapter, no identity bump. The accepted
+  A11A/A11B/A11C semantics are untouched.
+- **P1-1 — coverage described a scope the provider never proved.** D181
+  computed a desired key range and persisted it as
+  `requested_window_start`/`_end`, but the underlying calls were not
+  range-bounded. `get_analysis_history()` requests its **own** rolling
+  analysis window and accepts no caller range, so when a signal's next owed
+  key was older than that window Binance was never asked for it — yet a
+  recent bar's watermark could then certify the old key as `GAP_RECORDED`.
+  The same class of defect existed through count-capped cross-asset
+  adapters (Twelve Data's `outputsize` clamp, cTrader's fixed trendbar
+  count, Massive's own date range).
+  Two fixes. First, an **additive** `get_bounded_history()` was added to the
+  accepted `TradingModeMarketDataService`, reusing the same
+  `BinanceSpotProvider`, `parse_kline_row`, `validate_candle`,
+  `validate_sequence`, `filter_closed` and canonical timeframe mapping —
+  **no second Binance adapter**, and `get_analysis_history()` is unchanged.
+  `app/market_data/` is frozen legacy production code and was not touched.
+  Second, and more important: **the requested range is not evidence even
+  when the request was genuinely bounded.** A bounded call can still be
+  answered with less than it asked for, and nothing in the response
+  distinguishes "no bar existed at this key" from "this key was never
+  served". So the proven window is now `[oldest returned key, newest
+  returned key]` for **both** surfaces, with the watermark the newest
+  returned key, and the desired range is kept separately as audit only
+  (`desired_window_start`/`_end`) and never persisted as coverage.
+  A certified gap therefore requires a key **strictly inside the returned
+  span** — a hole between two bars the provider did return, the only shape
+  in which it has demonstrated the key was skipped. An older owed key stays
+  `EVIDENCE_UNAVAILABLE`. **Provider limitations now produce uncertainty,
+  not false market evidence.** An empty response proves nothing at all.
+  This is strictly more conservative than the review asked for, and it
+  changes no A11C P1-35 semantics.
+- **P1-2 — the write transaction read before it locked.** `_load()` issued
+  ordinary SELECTs and the signal row was only locked later inside
+  `append_event()`, so the D181 comment claiming a re-read under the lock
+  was false. Two cycles could each read the same prior stream; the second
+  would then treat its bar as new evidence instead of seeing the first's
+  persisted bar and deriving `EVIDENCE_CONFLICT` — a gapless sequence over
+  a semantically wrong stream. An additive
+  `repository.lock_signal_for_update()` now takes the **existing**
+  `forward_signals` row lock first, before the signal and the whole event
+  stream are reloaded; no second locking architecture was added, and the
+  provider call still happens outside the transaction. A structural test
+  asserts the lock precedes the read so the ordering cannot silently
+  regress.
+- **P1-3 — coverage was one row per *result*, not per acquisition.** §7.2b
+  freezes "one row per acquisition", but `_coverage_key()` bound only
+  provider, timeframe, window and watermark, so two genuinely distinct
+  successful calls returning the same bars collapsed into one row and the
+  audit fact that a second acquisition occurred was lost
+  (`acquisition_request_id` was always `None`). A server-owned
+  `acquisition_request_id` is now minted **once immediately before each real
+  provider call**, carried on `AcquisitionOutcome`, persisted on the event,
+  and is the sole basis of coverage idempotency. Reusing one outcome —
+  retrying its persistence — keeps the id and stays a no-op; a new call
+  mints a new one. No schema change: the column already existed.
+- **P1-4 — the write switch was readable from a shared `.env`.** The
+  original incident was caused by local test runs sharing a `.env` whose
+  `DATABASE_URL` pointed at production. The default-off flag reduced the
+  blast radius but `ForwardTrackingSettings` still declared
+  `env_file=".env"`, so once an operator put
+  `VSIGNAL_FORWARD_TRACKING_ENABLED=true` into that same file, unrelated
+  API suites could again perform real tracking writes. **The flag now reads
+  the process environment only** (`env_file=None`). A subprocess regression
+  runs from a directory containing a `.env` with the flag set to `true` and
+  a sentinel `DATABASE_URL`, and asserts `tracking_enabled()` is `False`;
+  explicit process-env `true` enables it and `false`/unset does not. Nothing
+  detects pytest, and permission is still never inferred from
+  `DATABASE_URL`.
+- **P2-1 — cross-asset route proofs added.** Both accepted endpoints
+  (`/deterministic` and the explanation endpoint) now have tracking-on
+  proofs over fake providers and disposable Postgres: tracking off writes
+  nothing; tracking on records exactly one opportunity and one signal; a
+  repeated call does not inflate the population; **both endpoints over one
+  decision collapse onto the same opportunity**; the `CrossAssetAnalysis`
+  body is byte-identical with tracking on and off with no `forward_*` leak;
+  a tracking failure is the sanitized `FORWARD_TRACKING_UNAVAILABLE`; and a
+  date-keyed `D1` decision records an opportunity with **no** signal.
+- **P2-2 — genuine mixed provenance proved.** The old test asserted
+  `providers == {"BINANCE"}`, which showed provenance was present rather
+  than that mixed provenance is legal. A real regression now stamps cycle
+  one with provider A and a later valid cycle with provider B over the same
+  signal: both values remain visible on one stream, two distinct market
+  keys keep two distinct `EVIDENCE_INGESTED` facts, nothing is overwritten,
+  no digest is bypassed, no spurious conflict appears, and the stream
+  replays deterministically.
+- **Three test expectations were corrected, not relaxed**, each because the
+  new truthful rule is stricter: the gap-ordering regression now uses a hole
+  **between** two returned bars (a single later bar legitimately certifies
+  nothing); the window assertions moved from the desired range to the real
+  outbound bounds; and the cross-asset route fixture now uses a current
+  analysis bar, since the route seals with the real server clock and a 2024
+  bar is honestly `PLAN_ALREADY_EXPIRED`.
+- **Tests:** 629 focused forward-tracking tests (up from 591), including a
+  new `test_hardening.py` and the cross-asset route module. Crypto v3 /
+  cross-asset / multi-strategy / trading-modes regression **984 passed**;
+  A10 historical **955 passed**; the research guards **122 passed**; full
+  engine suite **4,541 passed, 0 skipped** with a disposable Postgres
+  attached. `ruff check .` clean, `git diff --check` clean. Every provider
+  transport remains a fake: **zero live requests, zero quota consumed, and
+  no production database contacted.**
+- **Credential note.** The production Neon `DATABASE_URL`/password that was
+  exposed in terminal scrollback during D181 implementation is **not**
+  printed, logged, quoted or committed here, and no such value appears in
+  the diff. Rotation is the owner's separate action. The P1-4 fix is what
+  prevents ordinary test execution from ever becoming a production write
+  because a local `.env` carries production database configuration.
+- **Preserved:** A11B persistence and identity; A11C P1-25..P1-41; the
+  crypto close-time normalization; the five frozen dispositions; signal +
+  `TRACKED_SIGNAL` atomicity; the first-sealed-plan invariant; default-off
+  behaviour; route error sanitization; the provider call outside the
+  transaction; coverage-before-`GAP_RECORDED` ordering; own-timeframe-only
+  acquisition; same-bar ambiguity; durable conflict semantics; no
+  manufactured midnight; and cross-asset `D1`/`DAILY_REFERENCE`
+  non-trackability.
+- **Scope:** no live provider request, no A11E smoke, no scheduler, worker
+  or autonomous polling, no A12/A13, no analytics, UI or metrics, no
+  protected research or holdout access, no A10 replay. The A10 sealed
+  report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+- **Status unchanged:** A11A = `COMPLETE / ACCEPTED` (D168); A11B =
+  `COMPLETE / ACCEPTED` (D172); A11C = `COMPLETE / ACCEPTED` (D179);
+  **A11D = `IMPLEMENTATION COMPLETE / REVIEW_PENDING`**; A11E `NOT STARTED`
+  and not authorized; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13 `LOCKED /
+  FUTURE`.

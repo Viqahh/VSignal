@@ -184,6 +184,30 @@ def seal_signal(conn: Connection, record: ForwardSignal) -> dict[str, Any] | Non
     return dict(row) if row else None
 
 
+def lock_signal_for_update(conn: Connection, *, forward_signal_id: str) -> str:
+    """Take the signal row lock **before** anything is read.
+
+    `append_event()` already locks this row, but it does so at append time.
+    A writer that read the event stream earlier in the same transaction
+    would then resolve against a stale stream: two ingestion cycles could
+    each read the same prior events, and the second would treat its bar as
+    new evidence instead of seeing the first's persisted bar and deriving
+    `EVIDENCE_CONFLICT` -- a gapless sequence over a semantically wrong
+    stream.
+
+    Reuses the existing `forward_signals` row lock; there is no second
+    locking architecture.
+    """
+    locked = conn.execute(
+        select(forward_signals.c.forward_signal_id)
+        .where(forward_signals.c.forward_signal_id == forward_signal_id)
+        .with_for_update()
+    ).scalar()
+    if locked is None:
+        raise ForwardTrackingError(f"no sealed signal {forward_signal_id} to lock")
+    return str(locked)
+
+
 def find_signal(conn: Connection, *, forward_signal_id: str) -> dict[str, Any] | None:
     row = (
         conn.execute(

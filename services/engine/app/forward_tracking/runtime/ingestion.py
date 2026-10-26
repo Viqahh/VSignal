@@ -58,13 +58,19 @@ def _coverage_event(
 ) -> ForwardOutcomeEvent | None:
     """A durable coverage fact, or `None` when nothing was proven.
 
-    Only a **successful** acquisition with a real canonical watermark
-    qualifies. Timeout, rate limit, auth failure, malformed payload,
-    unavailable service and an empty response all produce `None`, so
-    coverage can never advance on a failure and the resolver ends at
-    `EVIDENCE_UNAVAILABLE` instead.
+    Only a **successful** acquisition that proves a real request scope and
+    a canonical watermark qualifies. Timeout, rate limit, auth failure,
+    malformed payload, unavailable service, an empty response and a
+    count-capped provider that could not demonstrate the older part of the
+    desired range all produce `None`, so coverage can never advance on a
+    failure and the resolver ends at `EVIDENCE_UNAVAILABLE` instead.
+
+    The window persisted here is the **proven** scope, never the desired
+    one: claiming a range the provider was not actually asked for, or did
+    not actually serve, would let a recent bar's watermark certify an old
+    key as a gap.
     """
-    if outcome.coverage_watermark is None:
+    if not outcome.proves_coverage:
         return None
     return ForwardOutcomeEvent(
         id=uuid4(),
@@ -84,19 +90,24 @@ def _coverage_event(
 
 
 def _coverage_key(signal: ForwardSignal, outcome: AcquisitionOutcome) -> str:
-    """One coverage row per acquisition result, so a replayed identical
-    acquisition stays a no-op instead of inflating the stream."""
+    """One coverage row per **acquisition**, per the frozen §7.2b wording.
+
+    Bound to the server-owned `acquisition_request_id`, minted once
+    immediately before each real provider call. Keying on the result
+    instead -- provider, window and watermark -- collapsed two genuinely
+    distinct successful acquisitions that happened to return the same bars
+    into one row, losing the audit fact that a second acquisition occurred.
+
+    Retrying the *persistence* of one outcome reuses that outcome and
+    therefore its id, so a retry stays a no-op.
+    """
     import hashlib
 
-    assert outcome.coverage_watermark is not None
+    assert outcome.acquisition_request_id is not None
     parts = (
         signal.forward_signal_id,
         ForwardEventType.ACQUISITION_COVERAGE.value,
-        outcome.provider,
-        outcome.requested_timeframe,
-        outcome.requested_window_start.isoformat(),
-        outcome.requested_window_end.isoformat(),
-        outcome.coverage_watermark.isoformat(),
+        outcome.acquisition_request_id,
     )
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
@@ -138,8 +149,14 @@ def advance_forward_signal(
     )
 
     with begin() as conn:
-        # Re-read under the write transaction: another writer may have
-        # advanced this signal while the provider call was in flight.
+        # -- lock FIRST, then read (P1-2) --------------------------------
+        # `append_event()` locks this row too, but only at append time. A
+        # writer that read the stream before taking the lock would resolve
+        # against a stale stream: two cycles could each read the same prior
+        # events, and the second would treat its bar as new evidence rather
+        # than seeing the first's persisted bar and deriving
+        # EVIDENCE_CONFLICT.
+        repo.lock_signal_for_update(conn, forward_signal_id=forward_signal_id)
         signal, events = _load(conn, forward_signal_id)
         coverage = _coverage_event(signal, outcome)
         appended = 0

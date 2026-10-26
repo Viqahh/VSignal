@@ -21,10 +21,15 @@ __all__ = ["ForwardTrackingSettings"]
 
 
 class ForwardTrackingSettings(BaseSettings):
+    #: **No `env_file`.** This flag enables durable production writes, so it
+    #: must not be readable from a shared local `.env` -- the file that
+    #: already carries `DATABASE_URL` on developer machines, sometimes
+    #: pointing at production. Reading it there would let an unrelated test
+    #: run or a stray script activate real tracking writes. The process or
+    #: deployment environment is the only source.
     model_config = SettingsConfigDict(
         env_prefix="",
-        env_file=".env",
-        env_file_encoding="utf-8",
+        env_file=None,
         extra="ignore",
     )
 

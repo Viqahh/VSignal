@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 from app.cross_asset.capability import DataKind, verified_capabilities_for
 from app.cross_asset.providers import CrossAssetCandle
@@ -55,18 +56,46 @@ class AcquisitionOutcome:
 
     provider: str
     requested_timeframe: str
-    requested_window_start: datetime
-    requested_window_end: datetime
+    #: The scope the **real outbound request** covered, or `None` when the
+    #: acquisition proves no scope at all. These are the only values that
+    #: may ever become a durable `ACQUISITION_COVERAGE` window.
+    requested_window_start: datetime | None
+    requested_window_end: datetime | None
     coverage_watermark: datetime | None
     provider_as_of: datetime
     data_semantics: str
     bars: tuple[ForwardEvidenceBar, ...]
+    #: One server-owned identity per **real provider call** (§7.2b: "one row
+    #: per acquisition"). Retrying the persistence of one result keeps it;
+    #: a new call mints a new one.
     acquisition_request_id: str | None = None
     failure: str | None = None
+    #: What A11D *wanted*, kept for audit and for the resolver's own range
+    #: arithmetic. Deliberately separate from the proven scope above: the
+    #: desired range is not evidence of anything.
+    desired_window_start: datetime | None = None
+    desired_window_end: datetime | None = None
+
+    @property
+    def proves_coverage(self) -> bool:
+        return (
+            self.coverage_watermark is not None
+            and self.requested_window_start is not None
+            and self.requested_window_end is not None
+        )
 
     def __post_init__(self) -> None:
-        if self.coverage_watermark is None:
+        if not self.proves_coverage:
+            if self.coverage_watermark is not None:
+                raise ForwardTrackingError(
+                    "a coverage watermark requires a proven request window"
+                )
             return
+        assert self.requested_window_start is not None
+        assert self.requested_window_end is not None
+        assert self.coverage_watermark is not None
+        if self.requested_window_start > self.requested_window_end:
+            raise ForwardTrackingError("a proven window must be ordered")
         if not (
             self.requested_window_start
             <= self.coverage_watermark
@@ -97,16 +126,25 @@ def _window(
 
 
 class CryptoForwardAcquisition:
-    """Accepted Binance Spot candles, reused unchanged."""
+    """Accepted Binance Spot candles, through an **exactly bounded** request.
+
+    Uses the additive `get_bounded_history()` sibling rather than
+    `get_analysis_history()`. The latter requests its own rolling analysis
+    window and accepts no caller range, so if a signal's next owed key were
+    older than that window, Binance would never be asked for it -- and
+    persisting the desired range as the requested one would have recorded a
+    request that never happened, letting a recent bar's watermark certify an
+    old key as a gap. The real outbound bounds are now the bounds claimed.
+    """
 
     provider = "BINANCE"
     data_semantics = "OHLC"
 
-    def __init__(self, fetch_history: Callable[..., Sequence[Candle]]) -> None:
-        #: The accepted `TradingModeMarketDataService.get_analysis_history`
-        #: bound method, or any equivalent server-owned callable. A11D does
+    def __init__(self, fetch_bounded: Callable[..., Sequence[Candle]]) -> None:
+        #: The accepted `TradingModeMarketDataService.get_bounded_history`
+        #: bound method, or an equivalent server-owned callable. A11D does
         #: not build a provider client of its own.
-        self._fetch_history = fetch_history
+        self._fetch_bounded = fetch_bounded
 
     def acquire(
         self, signal, *, next_market_key: datetime, reference_time: datetime
@@ -116,25 +154,34 @@ class CryptoForwardAcquisition:
             start_key=next_market_key,
             reference_time=reference_time,
         )
+        request_id = uuid4().hex
         base = dict(
             provider=self.provider,
             requested_timeframe=signal.timeframe,
-            requested_window_start=start,
-            requested_window_end=end,
             provider_as_of=reference_time,
             data_semantics=self.data_semantics,
+            acquisition_request_id=request_id,
+            desired_window_start=start,
+            desired_window_end=end,
         )
         try:
-            candles = self._fetch_history(
+            candles = self._fetch_bounded(
                 symbol=signal.instrument,
                 timeframe=signal.timeframe,
+                start_key=start,
+                end_key=end,
                 reference_time=reference_time,
             )
-        except Exception as exc:  # provider timeout/rate limit/auth/malformed
-            # No watermark, no coverage event, no gap -- operational
-            # uncertainty must never become market evidence.
+        except Exception as exc:  # timeout/rate limit/auth/malformed/down
+            # No proven scope, no watermark, no coverage event, no gap --
+            # operational uncertainty must never become market evidence.
             return AcquisitionOutcome(
-                **base, coverage_watermark=None, bars=(), failure=type(exc).__name__
+                **base,
+                requested_window_start=None,
+                requested_window_end=None,
+                coverage_watermark=None,
+                bars=(),
+                failure=type(exc).__name__,
             )
         bars = tuple(
             ForwardEvidenceBar(
@@ -162,9 +209,7 @@ class CryptoForwardAcquisition:
             and start <= candle.open_time <= end
             and candle.close_time <= reference_time
         )
-        return AcquisitionOutcome(
-            **base, coverage_watermark=_watermark(bars, start, end), bars=bars
-        )
+        return AcquisitionOutcome(**base, **_proven(bars), bars=bars)
 
 
 class CrossAssetForwardAcquisition:
@@ -203,10 +248,28 @@ class CrossAssetForwardAcquisition:
     def acquire(
         self, signal, *, next_market_key: datetime, reference_time: datetime
     ) -> AcquisitionOutcome:
+        """Count-capped providers prove only the range they returned.
+
+        The accepted cross-asset adapters are count- or lookback-bounded,
+        not range-bounded: Twelve Data clamps `outputsize`, cTrader slices a
+        fixed trendbar count, Massive uses its own date range. A11D cannot
+        prove that an older desired key was inside the served scope, so it
+        does not claim it. The proven window is exactly
+        `[oldest returned key, newest returned key]`; an owed key older than
+        that stays `EVIDENCE_UNAVAILABLE`, which is honest uncertainty
+        rather than manufactured coverage.
+        """
         start, end = _window(
             timeframe=signal.timeframe,
             start_key=next_market_key,
             reference_time=reference_time,
+        )
+        request_id = uuid4().hex
+        unproven = dict(
+            requested_window_start=None,
+            requested_window_end=None,
+            coverage_watermark=None,
+            bars=(),
         )
         try:
             capability = self._capability(signal)
@@ -216,21 +279,22 @@ class CrossAssetForwardAcquisition:
             return AcquisitionOutcome(
                 provider="NONE",
                 requested_timeframe=signal.timeframe,
-                requested_window_start=start,
-                requested_window_end=end,
-                coverage_watermark=None,
                 provider_as_of=reference_time,
                 data_semantics="OHLC",
-                bars=(),
+                acquisition_request_id=request_id,
+                desired_window_start=start,
+                desired_window_end=end,
                 failure=str(exc),
+                **unproven,
             )
         base = dict(
             provider=capability.provider,
             requested_timeframe=signal.timeframe,
-            requested_window_start=start,
-            requested_window_end=end,
             provider_as_of=reference_time,
             data_semantics="OHLC",
+            acquisition_request_id=request_id,
+            desired_window_start=start,
+            desired_window_end=end,
         )
         step = timedelta(seconds=TIMEFRAME_SECONDS_V2[signal.timeframe])
         limit = int((end - start) / step) + 1
@@ -239,9 +303,7 @@ class CrossAssetForwardAcquisition:
                 capability, instrument=signal.instrument, limit=limit
             )
         except Exception as exc:
-            return AcquisitionOutcome(
-                **base, coverage_watermark=None, bars=(), failure=type(exc).__name__
-            )
+            return AcquisitionOutcome(**base, failure=type(exc).__name__, **unproven)
         bars = tuple(
             ForwardEvidenceBar(
                 market_key=row.open_time,
@@ -262,25 +324,45 @@ class CrossAssetForwardAcquisition:
             and start <= row.open_time <= end
             and expected_close_time(row.open_time, signal.timeframe) <= reference_time
         )
-        return AcquisitionOutcome(
-            **base, coverage_watermark=_watermark(bars, start, end), bars=bars
-        )
+        return AcquisitionOutcome(**base, **_proven(bars), bars=bars)
 
 
-def _watermark(
-    bars: Sequence[ForwardEvidenceBar], start: datetime, end: datetime
-) -> datetime | None:
-    """What this response actually proves was covered.
+def _proven(
+    bars: Sequence[ForwardEvidenceBar],
+) -> dict[str, datetime | None]:
+    """The only scope a response actually proves: the span it returned.
 
-    The newest returned key, never the requested end: a provider answering
-    with less than it was asked for proves only what it returned. An empty
-    response proves nothing at all and yields no watermark, so it can never
-    certify a gap.
+    **The requested range is not evidence, even when the request was
+    genuinely bounded.** A bounded outbound call can still be answered with
+    less than it asked for -- the accepted `get_analysis_history()` serves
+    its own rolling window, Twelve Data clamps `outputsize`, cTrader slices
+    a fixed trendbar count -- and nothing in the response distinguishes
+    "there was no bar at this key" from "this key was never served". So the
+    proven window is `[oldest returned key, newest returned key]` and the
+    watermark is the newest returned key.
+
+    A certified gap therefore requires a key **strictly inside** the
+    returned span: a hole between two bars the provider did return, which
+    is the only situation in which it has genuinely demonstrated that the
+    key was skipped. A key older than the span stays
+    `EVIDENCE_UNAVAILABLE`, which is honest uncertainty rather than
+    manufactured coverage.
+
+    An empty response proves nothing at all.
     """
     if not bars:
-        return None
-    newest = max(bar.market_key for bar in bars)
-    return min(max(newest, start), end)
+        return dict(
+            requested_window_start=None,
+            requested_window_end=None,
+            coverage_watermark=None,
+        )
+    keys = [bar.market_key for bar in bars]
+    newest = max(keys)
+    return dict(
+        requested_window_start=min(keys),
+        requested_window_end=newest,
+        coverage_watermark=newest,
+    )
 
 
 def acquisition_for(signal, *, crypto, cross_asset):

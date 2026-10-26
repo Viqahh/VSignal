@@ -74,7 +74,7 @@ def _types(events):
 
 def test_a_successful_acquisition_records_valid_coverage(begin, signal) -> None:
     key = signal.first_admissible_market_key
-    fetch = fk.FakeBinanceHistory(
+    fetch = fk.FakeBoundedBinance(
         [fk.binance_candle(key, timeframe=signal.timeframe)]
     )
     result = advance_forward_signal(
@@ -110,7 +110,7 @@ def test_a_successful_acquisition_records_valid_coverage(begin, signal) -> None:
 def test_acquired_bars_become_evidence_and_resolve(begin, signal) -> None:
     key = signal.first_admissible_market_key
     # A bar that reaches target 1 (110) and no stop.
-    fetch = fk.FakeBinanceHistory(
+    fetch = fk.FakeBoundedBinance(
         [fk.binance_candle(key, timeframe=signal.timeframe, high="111", close="110")]
     )
     advance_forward_signal(
@@ -127,11 +127,49 @@ def test_acquired_bars_become_evidence_and_resolve(begin, signal) -> None:
 
 
 def test_coverage_is_sequenced_before_the_gap_it_justifies(begin, signal) -> None:
-    """P1-37 end to end: the proof must be durable and lower-sequence."""
+    """P1-37 end to end: the proof must be durable and lower-sequence.
+
+    A certified gap needs a hole **between two returned bars** -- that is
+    the only shape in which the provider has demonstrated the key was
+    genuinely skipped rather than simply never served.
+    """
     key = signal.first_admissible_market_key
-    # The provider answers with a later bar only, so `key` is skipped --
-    # and the coverage watermark proves it was genuinely skipped.
-    fetch = fk.FakeBinanceHistory(
+    fetch = fk.FakeBoundedBinance(
+        [
+            fk.binance_candle(key, timeframe=signal.timeframe),
+            # key + H1 is deliberately absent.
+            fk.binance_candle(key + 2 * H1, timeframe=signal.timeframe),
+        ]
+    )
+    advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(fetch),
+        reference_time=key + 4 * H1,
+    )
+    stored = _stream(begin, signal)
+    coverage = next(
+        e for e in stored if e.event_type is ForwardEventType.ACQUISITION_COVERAGE
+    )
+    gaps = [e for e in stored if e.event_type is ForwardEventType.GAP_RECORDED]
+    assert gaps, "the hole between two returned bars should be certified"
+    assert coverage.sequence < gaps[0].sequence
+    assert gaps[0].evidence_market_key == key + H1
+    # And the stream rebuilds, which is what P1-37 validates.
+    assert rebuild(
+        signal, stored, reference_time=key + 4 * H1
+    ).certified_gap_keys == (key + H1,)
+
+
+def test_a_later_bar_alone_cannot_certify_an_earlier_key(begin, signal) -> None:
+    """The P1-1 rule end to end.
+
+    A provider answering only with a later bar proves nothing about the
+    earlier owed key -- it may simply never have been served. That key must
+    stay uncertainty, not become a certified market gap.
+    """
+    key = signal.first_admissible_market_key
+    fetch = fk.FakeBoundedBinance(
         [fk.binance_candle(key + H1, timeframe=signal.timeframe)]
     )
     advance_forward_signal(
@@ -141,14 +179,40 @@ def test_coverage_is_sequenced_before_the_gap_it_justifies(begin, signal) -> Non
         reference_time=key + 3 * H1,
     )
     stored = _stream(begin, signal)
-    coverage = next(
-        e for e in stored if e.event_type is ForwardEventType.ACQUISITION_COVERAGE
+    assert ForwardEventType.GAP_RECORDED not in _types(stored)
+    assert ForwardEventType.EVIDENCE_UNAVAILABLE in _types(stored)
+    snapshot = rebuild(signal, stored, reference_time=key + 3 * H1)
+    assert snapshot.certified_gap_keys == ()
+    assert snapshot.evidence_unavailable_keys == (key,)
+    # The later bar is still kept as genuine evidence.
+    assert key + H1 in snapshot.ingested_market_keys
+
+
+def test_a_stale_rolling_window_cannot_certify_the_owed_key(begin, signal) -> None:
+    """The exact P1-1 crypto case, against the real stores."""
+    key = signal.first_admissible_market_key
+    now = key + 50 * H1
+    transport = fk.RollingWindowBinance(
+        [fk.binance_candle(now - 2 * H1, timeframe=signal.timeframe)],
+        window_bars=5,
+        interval=H1,
     )
-    gaps = [e for e in stored if e.event_type is ForwardEventType.GAP_RECORDED]
-    assert gaps, "the skipped key should be certified by the watermark"
-    assert coverage.sequence < gaps[0].sequence
-    # And the stream rebuilds, which is what P1-37 validates.
-    assert rebuild(signal, stored, reference_time=key + 3 * H1).certified_gap_keys == (
+    advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(transport),
+        reference_time=now,
+    )
+    stored = _stream(begin, signal)
+    coverage = [
+        e for e in stored if e.event_type is ForwardEventType.ACQUISITION_COVERAGE
+    ]
+    # Coverage exists for what was genuinely served...
+    assert len(coverage) == 1
+    assert coverage[0].requested_window_start == now - 2 * H1
+    # ...and the old owed key is not inside it, so no gap is certified.
+    assert ForwardEventType.GAP_RECORDED not in _types(stored)
+    assert rebuild(signal, stored, reference_time=now).evidence_unavailable_keys == (
         key,
     )
 
@@ -162,7 +226,7 @@ def test_a_provider_failure_records_no_coverage_and_no_gap(begin, signal) -> Non
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory(error=TimeoutError("down"))
+            fk.FakeBoundedBinance(error=TimeoutError("down"))
         ),
         reference_time=key + 2 * H1,
     )
@@ -181,7 +245,7 @@ def test_a_provider_failure_cannot_produce_a_negative_outcome(begin, signal) -> 
             forward_signal_id=signal.forward_signal_id,
             begin=begin,
             acquisition=CryptoForwardAcquisition(
-                fk.FakeBinanceHistory(error=RuntimeError("unavailable"))
+                fk.FakeBoundedBinance(error=RuntimeError("unavailable"))
             ),
             reference_time=key + 2 * H1,
         )
@@ -198,7 +262,7 @@ def test_a_provider_failure_cannot_produce_a_negative_outcome(begin, signal) -> 
 def test_an_out_of_order_response_is_evaluated_by_market_key(begin, signal) -> None:
     key = signal.first_admissible_market_key
     # The provider returns the later bar first; market order must win.
-    fetch = fk.FakeBinanceHistory(
+    fetch = fk.FakeBoundedBinance(
         [
             fk.binance_candle(key + H1, timeframe=signal.timeframe, high="111"),
             fk.binance_candle(key, timeframe=signal.timeframe, low="94", close="95"),
@@ -225,7 +289,7 @@ def test_a_gap_blocked_bar_resumes_once_the_missing_key_arrives(
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory(
+            fk.FakeBoundedBinance(
                 [fk.binance_candle(key + H1, timeframe=signal.timeframe, high="111")]
             )
         ),
@@ -241,7 +305,7 @@ def test_a_gap_blocked_bar_resumes_once_the_missing_key_arrives(
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory([fk.binance_candle(key, timeframe=signal.timeframe)])
+            fk.FakeBoundedBinance([fk.binance_candle(key, timeframe=signal.timeframe)])
         ),
         reference_time=key + 2 * H1,
     )
@@ -257,7 +321,7 @@ def test_identical_evidence_stays_idempotent(begin, signal) -> None:
         advance_forward_signal(
             forward_signal_id=signal.forward_signal_id,
             begin=begin,
-            acquisition=CryptoForwardAcquisition(fk.FakeBinanceHistory(list(bars))),
+            acquisition=CryptoForwardAcquisition(fk.FakeBoundedBinance(list(bars))),
             reference_time=key + H1,
         )
     stored = _stream(begin, signal)
@@ -279,7 +343,7 @@ def test_an_already_evaluated_key_is_never_re_requested(begin, signal) -> None:
     the runtime path at all: A11D asks only for what the stream still owes.
     """
     key = signal.first_admissible_market_key
-    fetch = fk.FakeBinanceHistory(
+    fetch = fk.FakeBoundedBinance(
         [fk.binance_candle(key, timeframe=signal.timeframe)]
     )
     advance_forward_signal(
@@ -288,7 +352,7 @@ def test_an_already_evaluated_key_is_never_re_requested(begin, signal) -> None:
         acquisition=CryptoForwardAcquisition(fetch),
         reference_time=key + 2 * H1,
     )
-    second = fk.FakeBinanceHistory([])
+    second = fk.FakeBoundedBinance([])
     advance_forward_signal(
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
@@ -314,7 +378,7 @@ def test_differing_evidence_for_an_unevaluated_key_becomes_a_conflict(
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory(
+            fk.FakeBoundedBinance(
                 [fk.binance_candle(later, timeframe=signal.timeframe)]
             )
         ),
@@ -330,7 +394,7 @@ def test_differing_evidence_for_an_unevaluated_key_becomes_a_conflict(
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory(
+            fk.FakeBoundedBinance(
                 [fk.binance_candle(later, timeframe=signal.timeframe, high="500")]
             )
         ),
@@ -363,7 +427,7 @@ def test_the_event_sequence_stays_gapless_across_cycles(begin, signal) -> None:
             forward_signal_id=signal.forward_signal_id,
             begin=begin,
             acquisition=CryptoForwardAcquisition(
-                fk.FakeBinanceHistory(
+                fk.FakeBoundedBinance(
                     [
                         fk.binance_candle(key + i * H1, timeframe=signal.timeframe)
                         for i in range(offset + 1)
@@ -384,7 +448,7 @@ def test_late_evidence_after_a_terminal_state_is_ignored(begin, signal) -> None:
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory(
+            fk.FakeBoundedBinance(
                 [fk.binance_candle(key, timeframe=signal.timeframe, low="94", close="95")]
             )
         ),
@@ -397,7 +461,7 @@ def test_late_evidence_after_a_terminal_state_is_ignored(begin, signal) -> None:
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory(
+            fk.FakeBoundedBinance(
                 [fk.binance_candle(key + H1, timeframe=signal.timeframe, high="999")]
             )
         ),
@@ -419,7 +483,7 @@ def test_a_bar_after_expiry_cannot_resolve(begin, signal) -> None:
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory(
+            fk.FakeBoundedBinance(
                 [fk.binance_candle(after, timeframe=signal.timeframe, high="999")]
             )
         ),
@@ -436,7 +500,7 @@ def test_mixed_provider_provenance_is_allowed(begin, signal) -> None:
         forward_signal_id=signal.forward_signal_id,
         begin=begin,
         acquisition=CryptoForwardAcquisition(
-            fk.FakeBinanceHistory([fk.binance_candle(key, timeframe=signal.timeframe)])
+            fk.FakeBoundedBinance([fk.binance_candle(key, timeframe=signal.timeframe)])
         ),
         reference_time=key + H1,
     )
@@ -464,6 +528,6 @@ def test_an_unknown_signal_is_refused(begin) -> None:
         advance_forward_signal(
             forward_signal_id="f" * 64,
             begin=begin,
-            acquisition=CryptoForwardAcquisition(fk.FakeBinanceHistory([])),
+            acquisition=CryptoForwardAcquisition(fk.FakeBoundedBinance([])),
             reference_time=datetime(2024, 6, 2, tzinfo=UTC),
         )
