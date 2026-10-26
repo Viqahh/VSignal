@@ -15056,3 +15056,179 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   Neon credential exposed in D181 scrollback is not printed, quoted or
   committed here and does not appear in the diff; rotation remains the
   owner's separate action.
+
+### D185 — A11D external acceptance: forward runtime capture, acquisition and ingestion
+
+- **Decision:** record the external acceptance of A11D. **A11D =
+  `COMPLETE / ACCEPTED`.** Docs-only: no executable, test, migration or
+  schema change, and the executable diff against the reviewed head is
+  **zero**. PR #21 stays open and unmerged; merge authorization is a
+  separate owner action.
+- **Reviewed implementation head:**
+  `f4c375759fee47862a092c2ff4aea1fd49ceada7`, base
+  `cdf7bb93f0d5f403fc5fa3a0f77e76d447d5e908`, branch
+  `a11d-forward-runtime-ingestion`.
+- **Acceptance gate:** CI run **40351708180 = completed / success** for
+  that exact SHA — engine **4,560 passed / 0 skipped**, web **463 unit
+  tests** and **55 Playwright tests** passed, Vercel engine and web both
+  success.
+- **Verdict:** **PASS**, `P0 = 0 / P1 = 0 / P2 = 0`. Every A11D finding
+  through D184 is closed.
+- **Implementation evidence at acceptance:** 642 focused
+  `forward_tracking` tests; 160 `tests/trading_modes` in the stated
+  acquisition selection; 990 crypto v3 / cross-asset / multi-strategy /
+  trading-modes regression; 955 A10 historical; **4,560** full engine
+  tests, **0 skipped**.
+
+**What the acceptance covers** — the runtime wiring from the
+already-accepted A11 pure and persistence core into the two A11 v0.1
+observed analysis surfaces, plus the controlled callable
+evidence-ingestion boundary:
+
+1. **Automatic decision capture** at crypto v3
+   `decision-support-analysis-v0.3` and the current
+   `cross-asset-analysis-v0.1`: server-owned capture *after* the
+   authoritative artifact exists, with no re-running of features,
+   strategy evaluation, AUTO routing or risk, no client-authored forward
+   identity, and only the five frozen opportunity dispositions. Legacy
+   crypto v1/v2 remain outside A11 v0.1.
+2. **Signal/opportunity atomicity:** one durable opportunity per frozen
+   opportunity identity; retries do not inflate the population;
+   concurrent equivalent requests stay idempotent; a `TRACKED_SIGNAL`
+   opportunity and its `ForwardSignal` commit together, so no successful
+   `TRACKED_SIGNAL` opportunity can exist without its matching signal;
+   the first sealed tracking-slot plan still wins; and no
+   `SLOT_ALREADY_SEALED` disposition was invented.
+3. **Crypto runtime capture mapping:** actionable complete plan →
+   `TRACKED_SIGNAL`; genuine `NO_TRADE` → `NO_TRADE`;
+   unavailable/incomplete strategy or risk plan →
+   `ANALYSIS_UNAVAILABLE`; already expired at seal →
+   `PLAN_ALREADY_EXPIRED`. The sealed signal is derived from the
+   already-produced runtime artifact.
+4. **Cross-asset runtime capture:** actionable intraday
+   `M1/M5/M15/M30/H1/H4` → `TRACKED_SIGNAL`; actionable `D1` OHLC and
+   `DAILY_REFERENCE` → `SURFACE_NOT_TRACKABLE`; `NO_TRADE` → `NO_TRADE`;
+   unavailable/incomplete plan → `ANALYSIS_UNAVAILABLE`; already expired
+   → `PLAN_ALREADY_EXPIRED`; and **no manufactured midnight timestamp**.
+5. **Internal route integration** on `GET /api/v3/analysis/{symbol}`,
+   `POST /api/v1/cross-assets/analysis/deterministic` and `POST
+   /api/v1/cross-assets/analysis`: public response contracts unchanged, no
+   forward identity or outcome field exposed, and a tracking failure
+   sanitized as `FORWARD_TRACKING_UNAVAILABLE` with no raw database error
+   or connection text returned.
+6. **Write-enable trust boundary:** `VSIGNAL_FORWARD_TRACKING_ENABLED` is
+   default-off, read from the **process environment only**, never
+   inferred from `DATABASE_URL`, so a shared local `.env` cannot silently
+   enable durable tracking writes. **This acceptance does not assert that
+   any deployment currently has the flag enabled.**
+7. **Callable forward ingestion:** `advance_forward_signal()` as one
+   controlled acquisition/ingestion attempt — no scheduler, no worker, no
+   autonomous polling loop. The provider call occurs outside the durable
+   write transaction. The write phase locks the existing `forward_signals`
+   row **first**, reloads the current signal and event stream under that
+   lock, appends a qualifying `ACQUISITION_COVERAGE` first, feeds the
+   current durable stream to the accepted A11C resolver, appends the
+   resolver delta atomically, and preserves gapless event sequencing.
+8. **`WAITING / NOT_DUE` (D184):** when the A11C snapshot reports
+   `waiting_for_market_key`, A11D performs zero provider calls, creates
+   zero acquisition identity, and emits zero `ACQUISITION_COVERAGE`, zero
+   `EVIDENCE_UNAVAILABLE` and zero evidence or lifecycle events, with no
+   second write transaction. `WAITING` remains ephemeral. At the exact
+   canonical bar-close instant the key becomes due and normal acquisition
+   is allowed.
+9. **Crypto acquisition:** reuses the existing Binance Spot acquisition
+   stack and adds **no second Binance provider adapter**; uses the
+   signal's own timeframe only, with no lower-timeframe inference or
+   fetch, no tick resolution, no synthetic candle, no interpolation and
+   no forward fill. The additive bounded history boundary translates the
+   provider-neutral inclusive canonical keys `[K_start, K_end]` into the
+   accepted provider convention `[start_ms, end_ms)` with `end_ms =
+   K_end + one canonical timeframe interval`, while the persisted
+   normalized facts remain `requested_window_start = K_start` and
+   `requested_window_end = K_end`, both inclusive.
+10. **Binance close-time normalization:** the provider's `open + interval
+    - 1ms` convention is normalized to the A11 evidence contract `open +
+    interval` for `ForwardEvidenceBar`, and the provider's own closedness
+    is still respected.
+11. **Crypto coverage:** for crypto only, the bounded provider request can
+    yield a durable `ACQUISITION_COVERAGE` under the frozen P1-35
+    request-window semantics. The request window is the **actual
+    normalized provider request scope** — not a desired range
+    masquerading as a request, not the oldest returned bar, not the newest
+    returned bar, and not the response span. `coverage_watermark` is the
+    latest successfully covered canonical key the response proves. An
+    empty or failed response yields no coverage. The accepted Binance
+    sequence validator remains gap-rejecting.
+12. **Cross-asset acquisition:** genuine returned bars may become
+    `EVIDENCE_INGESTED` for the exact verified instrument/timeframe
+    capability only, with no instrument or timeframe substitution, no
+    unverified capability promotion and no new provider. Because the
+    accepted count-only adapters expose no bounded canonical-key request
+    interval, **no `ACQUISITION_COVERAGE` is emitted from those
+    acquisitions**, so a returned `K0`/`K2` pair cannot itself certify a
+    missing `K1` as a market gap; unproven keys remain
+    `EVIDENCE_UNAVAILABLE`, or session-policy uncertainty as applicable.
+    This conservative behaviour is accepted for A11D v0.1.
+13. **Provider failure:** a timeout, rate limit, auth or config failure,
+    malformed response or provider unavailability advances no coverage,
+    emits no `ACQUISITION_COVERAGE`, cannot certify `GAP_RECORDED`, and
+    cannot manufacture a TP, SL or `EXPIRED` verdict through fake
+    completeness.
+14. **One row per acquisition:** each real provider call receives one
+    server-owned `acquisition_request_id`; a new call gets a new id;
+    retrying the persistence of the **same** outcome reuses its id and
+    stays idempotent. Coverage idempotency is one row per *acquisition*,
+    not one row per distinct returned result.
+15. **Concurrent ingestion:** the existing `forward_signals` row lock is
+    reused and taken **before** the stream reload in the durable phase,
+    with no second locking architecture; concurrent writers cannot both
+    resolve against a stale stream; the event sequence stays gapless;
+    differing evidence for the same owed key cannot silently become two
+    unconflicted source-of-truth facts; and the accepted
+    `EVIDENCE_CONFLICT` semantics remain authoritative.
+16. **Provider provenance:** one signal's event stream may legitimately
+    carry mixed provider provenance, and a later provider cannot
+    overwrite a different digest for an already-stored market key.
+17. **Route/API compatibility:** proven for crypto v3, the cross-asset
+    deterministic endpoint and the cross-asset explanation endpoint.
+    Tracking remains an invisible internal persistence side effect, and no
+    A12 performance surface is introduced.
+18. **Database/schema:** no new migration;
+    `0006_a11b_forward_tracking` remains the forward persistence revision;
+    no `forward_signal_state`; no new table or column.
+
+**What the acceptance explicitly does NOT cover** — and must not be
+overstated: a live provider smoke; real Binance availability in the
+current deployment; real Twelve Data, cTrader or other cross-asset
+provider availability in the current deployment; provider latency or
+SLOs; production provider quota behaviour; production entitlement
+behaviour; any scheduler; any worker; autonomous polling; automatic
+lifecycle advancement over time; deployment operational monitoring;
+circuit breakers; production caching; notification delivery; controlled
+forward-observation evidence; A11E; analytics; Signal Coverage
+calculation; TP-vs-SL analytics; Resolution Rate analytics; PnL;
+expectancy; Sharpe; profitability; any global VSignal accuracy number;
+live predictive accuracy; UI; a public performance API; A12; A13.
+
+**A11D acceptance says the runtime capture/acquisition/ingestion
+machinery is correct enough to proceed to controlled A11E validation. It
+does not say forward performance has been established.**
+
+- **Resulting status:** A10 = `COMPLETE / ACCEPTED` (D167); A11A =
+  `COMPLETE / ACCEPTED` (D168); A11B = `COMPLETE / ACCEPTED` (D172);
+  A11C = `COMPLETE / ACCEPTED` (D179); **A11D = `COMPLETE / ACCEPTED`
+  (D185)**; A11E = `NOT STARTED / NEXT`; **A11 = `ACTIVE / NOT
+  COMPLETE`**; A12 = `LOCKED / FUTURE`; A13 = `LOCKED / FUTURE`. A11
+  overall is **not** complete and A12 is **not** unlocked.
+- **Scope of this pass:** documentation only — `docs/DECISIONS.md`,
+  `CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md` and
+  `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md`. No executable, test,
+  migration or schema change; no version bump; no provider request; no
+  production database contact; no A11E smoke; no A10 replay; no protected
+  research or holdout access. The D181/D182/D183/D184 records are left
+  intact and this acceptance is recorded after them. The A10 sealed
+  evidence remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`. The
+  Neon credential exposed in D181 scrollback is not printed, inspected or
+  recorded here, and no secret value appears in this record; its rotation
+  remains an owner action if not already completed.
