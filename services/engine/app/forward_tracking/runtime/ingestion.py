@@ -58,17 +58,18 @@ def _coverage_event(
 ) -> ForwardOutcomeEvent | None:
     """A durable coverage fact, or `None` when nothing was proven.
 
-    Only a **successful** acquisition that proves a real request scope and
-    a canonical watermark qualifies. Timeout, rate limit, auth failure,
-    malformed payload, unavailable service, an empty response and a
-    count-capped provider that could not demonstrate the older part of the
-    desired range all produce `None`, so coverage can never advance on a
-    failure and the resolver ends at `EVIDENCE_UNAVAILABLE` instead.
+    Only a **successful** acquisition that knows its real request scope and
+    proves a canonical watermark qualifies. Timeout, rate limit, auth
+    failure, malformed payload, unavailable service, an empty response, and
+    every count-only adapter that cannot name the canonical key interval it
+    actually requested all produce `None`, so coverage can never advance
+    without evidence and the resolver ends at `EVIDENCE_UNAVAILABLE`
+    instead. Bars acquired alongside a `None` here are still ingested with
+    their provenance; they simply certify no absence.
 
-    The window persisted here is the **proven** scope, never the desired
-    one: claiming a range the provider was not actually asked for, or did
-    not actually serve, would let a recent bar's watermark certify an old
-    key as a gap.
+    The window persisted here is the **actual normalized provider-request
+    range**, exactly as A11A/A11C froze these fields -- never the desired
+    range, and never the observed response span.
     """
     if not outcome.proves_coverage:
         return None

@@ -15,14 +15,18 @@ from app.forward_tracking import (
     ForwardEventType,
     ForwardLifecycleState,
     ForwardTargetState,
+    VerifiedCalendarState,
     rebuild,
 )
 from app.forward_tracking import (
     repository as repo,
 )
 from app.forward_tracking.models import ForwardOutcomeEvent
-from app.forward_tracking.runtime.acquisition import CryptoForwardAcquisition
-from app.forward_tracking.runtime.capture import crypto_capture
+from app.forward_tracking.runtime.acquisition import (
+    CrossAssetForwardAcquisition,
+    CryptoForwardAcquisition,
+)
+from app.forward_tracking.runtime.capture import cross_asset_capture, crypto_capture
 from app.forward_tracking.runtime.ingestion import advance_forward_signal
 from app.forward_tracking.runtime.tracking import capture_forward_decision
 
@@ -34,6 +38,7 @@ from .test_capture import SEAL
 pytestmark = requires_db
 
 H1 = timedelta(hours=1)
+M5 = timedelta(minutes=5)
 
 
 @pytest.fixture()
@@ -47,6 +52,24 @@ def begin():
 def signal(begin):
     """A sealed, tracked crypto signal in the real stores."""
     capture = crypto_capture(art.actionable_crypto_analysis(), sealed_at=SEAL)
+    assert capture.signal is not None
+    with begin() as conn:
+        capture_forward_decision(conn, capture)
+    return capture.signal
+
+
+@pytest.fixture()
+def cross_signal(begin):
+    """A sealed, tracked cross-asset signal in the real stores."""
+    # A Monday inside the FX week: the accepted session policy treats a
+    # weekend key as not due, so a Saturday fixture would never owe one.
+    bar_open = datetime(2024, 6, 3, 10, 0, tzinfo=UTC)
+    capture = cross_asset_capture(
+        art.cross_asset_analysis(
+            timeframe="M5", latest_observation=bar_open.isoformat()
+        ),
+        sealed_at=bar_open,
+    )
     assert capture.signal is not None
     with begin() as conn:
         capture_forward_decision(conn, capture)
@@ -161,12 +184,16 @@ def test_coverage_is_sequenced_before_the_gap_it_justifies(begin, signal) -> Non
     ).certified_gap_keys == (key + H1,)
 
 
-def test_a_later_bar_alone_cannot_certify_an_earlier_key(begin, signal) -> None:
-    """The P1-1 rule end to end.
+def test_a_genuinely_bounded_request_certifies_its_own_proven_gap(
+    begin, signal
+) -> None:
+    """The restored contract, end to end on crypto.
 
-    A provider answering only with a later bar proves nothing about the
-    earlier owed key -- it may simply never have been served. That key must
-    stay uncertainty, not become a certified market gap.
+    The crypto boundary really does send `[K_start, K_end]`, so when the
+    answer contains a later bar and nothing for the owed key, the key was
+    genuinely requested and genuinely absent. That is a proven market gap,
+    and certifying it is correct -- it is the only shape A11C ever allowed
+    to certify one.
     """
     key = signal.first_admissible_market_key
     fetch = fk.FakeBoundedBinance(
@@ -179,42 +206,147 @@ def test_a_later_bar_alone_cannot_certify_an_earlier_key(begin, signal) -> None:
         reference_time=key + 3 * H1,
     )
     stored = _stream(begin, signal)
+    coverage = [
+        e for e in stored if e.event_type is ForwardEventType.ACQUISITION_COVERAGE
+    ]
+    assert len(coverage) == 1
+    # The frozen fields hold the ACTUAL requested canonical keys, both
+    # inclusive -- not the returned span, whose oldest key is `key + H1`.
+    assert coverage[0].requested_window_start == key
+    assert coverage[0].requested_window_end == key + 2 * H1
+    assert coverage[0].requested_window_start == fetch.calls[0]["start_key"]
+    assert coverage[0].requested_window_end == fetch.calls[0]["end_key"]
+    assert coverage[0].coverage_watermark == key + H1
+    snapshot = rebuild(signal, stored, reference_time=key + 3 * H1)
+    assert snapshot.certified_gap_keys == (key,)
+    assert key + H1 in snapshot.ingested_market_keys
+
+
+def test_an_answer_with_no_bar_at_all_certifies_nothing(begin, signal) -> None:
+    """A real bounded request, answered with nothing, proves no watermark.
+
+    Without a proven watermark there is no coverage event for a
+    certification to lean on, so the owed key stays uncertainty.
+    """
+    key = signal.first_admissible_market_key
+    result = advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(fk.FakeBoundedBinance([])),
+        reference_time=key + 3 * H1,
+    )
+    assert not result.coverage_recorded
+    stored = _stream(begin, signal)
+    assert ForwardEventType.ACQUISITION_COVERAGE not in _types(stored)
     assert ForwardEventType.GAP_RECORDED not in _types(stored)
     assert ForwardEventType.EVIDENCE_UNAVAILABLE in _types(stored)
     snapshot = rebuild(signal, stored, reference_time=key + 3 * H1)
     assert snapshot.certified_gap_keys == ()
     assert snapshot.evidence_unavailable_keys == (key,)
-    # The later bar is still kept as genuine evidence.
-    assert key + H1 in snapshot.ingested_market_keys
 
 
-def test_a_stale_rolling_window_cannot_certify_the_owed_key(begin, signal) -> None:
-    """The exact P1-1 crypto case, against the real stores."""
-    key = signal.first_admissible_market_key
-    now = key + 50 * H1
-    transport = fk.RollingWindowBinance(
-        [fk.binance_candle(now - 2 * H1, timeframe=signal.timeframe)],
-        window_bars=5,
-        interval=H1,
+# =====================================================================
+# cross-asset: count-only providers ingest bars but prove no scope
+# =====================================================================
+
+
+def test_cross_asset_bars_are_ingested_without_any_coverage(
+    begin, cross_signal
+) -> None:
+    """Required cross proof: evidence yes, `ACQUISITION_COVERAGE` no."""
+    key = cross_signal.first_admissible_market_key
+    gateway = fk.FakeCrossAssetGateway(
+        [fk.cross_candle(key, timeframe=cross_signal.timeframe)]
     )
-    advance_forward_signal(
-        forward_signal_id=signal.forward_signal_id,
+    result = advance_forward_signal(
+        forward_signal_id=cross_signal.forward_signal_id,
         begin=begin,
-        acquisition=CryptoForwardAcquisition(transport),
-        reference_time=now,
+        acquisition=CrossAssetForwardAcquisition(gateway),
+        reference_time=key + 3 * M5,
     )
-    stored = _stream(begin, signal)
-    coverage = [
-        e for e in stored if e.event_type is ForwardEventType.ACQUISITION_COVERAGE
-    ]
-    # Coverage exists for what was genuinely served...
-    assert len(coverage) == 1
-    assert coverage[0].requested_window_start == now - 2 * H1
-    # ...and the old owed key is not inside it, so no gap is certified.
+    assert not result.coverage_recorded
+    stored = _stream(begin, cross_signal)
+    assert ForwardEventType.ACQUISITION_COVERAGE not in _types(stored)
+    assert ForwardEventType.EVIDENCE_INGESTED in _types(stored)
+    snapshot = rebuild(cross_signal, stored, reference_time=key + 3 * M5)
+    assert key in snapshot.ingested_market_keys
+    assert snapshot.coverage_watermarks == ()
+
+
+def test_a_cross_hole_between_returned_bars_records_no_gap(
+    begin, cross_signal
+) -> None:
+    """K0 and K2 returned, K1 absent: K1 is uncertainty, not a gap.
+
+    The count-only gateway cannot prove K1 was inside a successfully
+    covered bounded request, so the returned span must not be allowed to
+    certify it.
+    """
+    k0 = cross_signal.first_admissible_market_key
+    gateway = fk.FakeCrossAssetGateway(
+        [
+            fk.cross_candle(k0, timeframe=cross_signal.timeframe),
+            fk.cross_candle(k0 + 2 * M5, timeframe=cross_signal.timeframe),
+        ]
+    )
+    # An OPEN calendar isolates the question to coverage: without one the
+    # owed key would be `SESSION_UNVERIFIED`, which is a different kind of
+    # uncertainty and would not prove anything about absence.
+    calendar = {k0 + i * M5: VerifiedCalendarState.OPEN for i in range(5)}
+    advance_forward_signal(
+        forward_signal_id=cross_signal.forward_signal_id,
+        begin=begin,
+        acquisition=CrossAssetForwardAcquisition(gateway),
+        reference_time=k0 + 4 * M5,
+        verified_calendar=calendar,
+    )
+    stored = _stream(begin, cross_signal)
     assert ForwardEventType.GAP_RECORDED not in _types(stored)
-    assert rebuild(signal, stored, reference_time=now).evidence_unavailable_keys == (
-        key,
+    assert ForwardEventType.ACQUISITION_COVERAGE not in _types(stored)
+    assert ForwardEventType.EVIDENCE_UNAVAILABLE in _types(stored)
+    snapshot = rebuild(
+        cross_signal,
+        stored,
+        reference_time=k0 + 4 * M5,
+        verified_calendar=calendar,
     )
+    assert snapshot.certified_gap_keys == ()
+    # K1 stays owed and unresolved rather than being written off.
+    assert k0 + M5 not in snapshot.ingested_market_keys
+    assert k0 + M5 in snapshot.evidence_unavailable_keys
+
+
+def test_a_capped_cross_provider_leaves_older_owed_keys_unavailable(
+    begin, cross_signal
+) -> None:
+    """The count cap produces uncertainty, never false completeness."""
+    first = cross_signal.first_admissible_market_key
+    rows = [
+        fk.cross_candle(first + i * M5, timeframe=cross_signal.timeframe)
+        for i in range(8)
+    ]
+    gateway = fk.CappedCrossAssetGateway(rows, cap=2)
+    calendar = {first + i * M5: VerifiedCalendarState.OPEN for i in range(10)}
+    advance_forward_signal(
+        forward_signal_id=cross_signal.forward_signal_id,
+        begin=begin,
+        acquisition=CrossAssetForwardAcquisition(gateway),
+        reference_time=first + 9 * M5,
+        verified_calendar=calendar,
+    )
+    stored = _stream(begin, cross_signal)
+    assert ForwardEventType.ACQUISITION_COVERAGE not in _types(stored)
+    assert ForwardEventType.GAP_RECORDED not in _types(stored)
+    snapshot = rebuild(
+        cross_signal,
+        stored,
+        reference_time=first + 9 * M5,
+        verified_calendar=calendar,
+    )
+    assert snapshot.certified_gap_keys == ()
+    # The cap served only the newest two bars; the earliest owed key is
+    # uncertainty, not a proven absence.
+    assert first in snapshot.evidence_unavailable_keys
 
 
 # -- a failed acquisition --------------------------------------------------

@@ -14700,6 +14700,20 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   not false market evidence.** An empty response proves nothing at all.
   This is strictly more conservative than the review asked for, and it
   changes no A11C P1-35 semantics.
+  **Correction, recorded at D183 — the last two sentences above were
+  wrong, and so was the fix they describe.** Writing the returned span into
+  `requested_window_start`/`_end` did not merely add conservatism: it
+  **redefined frozen A11A/A11C source-of-truth fields**, whose accepted
+  meaning is the first and last canonical bar-open keys *requested*, both
+  inclusive. It therefore did change P1-35 semantics, and the D182 claim
+  that it did not was incorrect. D183 restores the frozen meaning and
+  reaches the same conservative outcome the right way — by emitting **no**
+  `ACQUISITION_COVERAGE` when an adapter cannot prove its real request
+  scope. The D182 statement that a key strictly inside the returned span is
+  proven skipped is also withdrawn for the generic cross-asset boundary:
+  `CrossAssetCandle` plus `ensure_ascending_unique()` prove only ascending,
+  duplicate-free timestamps, never that the missing key was requested. The
+  P1-1 diagnosis itself stands; only that implementation of it was wrong.
 - **P1-2 — the write transaction read before it locked.** `_load()` issued
   ordinary SELECTs and the signal row was only locked later inside
   `append_event()`, so the D181 comment claiming a re-read under the lock
@@ -14793,3 +14807,141 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   **A11D = `IMPLEMENTATION COMPLETE / REVIEW_PENDING`**; A11E `NOT STARTED`
   and not authorized; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13 `LOCKED /
   FUTURE`.
+
+### D183 — A11D coverage-contract hardening (P1-1..P1-2, P2-1)
+
+- **Decision:** restore the frozen meaning of `requested_window_start` /
+  `requested_window_end`, fix a real production-path bound-translation bug
+  in the additive bounded Binance method, and correct the stale
+  current-facing A11D status text. **A11D stays `IMPLEMENTATION COMPLETE /
+  REVIEW_PENDING` and is not self-accepted.** Same branch
+  `a11d-forward-runtime-ingestion`, same PR #21, no new PR, not merged. No
+  migration, no schema change, no new disposition, lifecycle state or event
+  type, no new provider adapter, no identity bump, no lower timeframe. A11C
+  P1-25..P1-41 and A11C P1-35 are untouched.
+- **P1-1 — D182 redefined frozen source-of-truth fields.** The accepted
+  A11A/A11C contract is explicit: `requested_window_start` and
+  `requested_window_end` are the **first and last canonical bar-open keys
+  requested, both inclusive** — the normalized VSignal representation of
+  the *actual provider request scope*. They are not the oldest returned
+  key, not the newest returned key and not the observed response span.
+  D182 set them to `min(returned keys)` / `max(returned keys)`, which
+  silently changed what those fields mean, and the D182 record's claim that
+  this altered no P1-35 semantics was wrong; a correction note is attached
+  to D182 rather than rewriting it.
+  D183 separates four concepts and lets only the second reach those
+  fields: (1) the **desired** range, kept as `desired_window_start`/`_end`
+  for audit; (2) the **actual normalized provider-request** range; (3) the
+  **returned bars**; (4) the **coverage watermark**. The returned span may
+  decide *whether* an acquisition proves anything, but is never written
+  into a field named `requested_window_*`.
+  **Crypto** is the one surface whose accepted provider boundary genuinely
+  supports an explicit bounded range, so there the desired range *is* the
+  real request: `get_bounded_history()` sends exactly those two inclusive
+  canonical keys, they are persisted verbatim, and `coverage_watermark`
+  stays the newest key the response actually proves (`fetch_klines()` can
+  stop on a partial page and truncate the tail, so nothing beyond it is
+  claimed). A response with no bar proves no watermark, so it emits no
+  coverage and certifies no gap.
+  **Cross-asset** cannot express its request as a bounded canonical-key
+  interval at all. Every accepted candle adapter is count-only —
+  `CrossAssetMarketDataGateway.fetch(capability, instrument=, limit=)`
+  reaches `fetch_candles(instrument=, timeframe=, limit=)` on Twelve Data
+  (an `outputsize` clamp), cTrader (a fixed trendbar count) and Massive (its
+  own internal lookback) — so A11D does not invent one. The conservative
+  answer the review specified is now the implemented one: genuine returned
+  bars still become `EVIDENCE_INGESTED` with their provider provenance,
+  **no `ACQUISITION_COVERAGE` is emitted**, and every owed key the response
+  did not answer stays `EVIDENCE_UNAVAILABLE`. No cross-asset
+  `GAP_RECORDED` can be certified from such an acquisition. This becomes
+  expressible only if an accepted adapter ever exposes a real bounded
+  canonical request scope; no provider-specific assumption was added
+  without evidence already present in the accepted adapters.
+  **A returned-span hole certifies nothing on that boundary.** The D182
+  claim that a key strictly between two returned bars is proven skipped is
+  withdrawn for cross-asset: `CrossAssetCandle` plus
+  `ensure_ascending_unique()` prove only ascending, duplicate-free
+  timestamps — never that the middle key was requested, that the page was a
+  complete contiguous one, or that the hole is a market gap rather than
+  partial provider output. A regression drives K0 returned, K1 absent, K2
+  returned and asserts no coverage, no `GAP_RECORDED`, no certified gap,
+  and K1 left `EVIDENCE_UNAVAILABLE`.
+  On crypto the equivalent shape cannot even arrive: the accepted
+  `validate_sequence()` refuses a non-contiguous candle sequence at the
+  provider boundary, and that validation was **not** weakened to allow a
+  missing-middle page. A regression proves the refusal. Where a genuinely
+  bounded crypto request returns a later bar and nothing for the owed key,
+  certifying that key is correct and is the only shape A11C ever allowed to
+  certify a gap.
+- **P1-2 — a real production-path bug: the inclusive final bar was never
+  requested.** `BinanceSpotProvider.fetch_klines()` is frozen as
+  `[start_ms, end_ms)`, **end exclusive**: it paginates `while cursor <
+  end_ms` and discards every row whose `open_time >= end_ms`. D182's
+  `get_bounded_history()` documented `start_key`/`end_key` as inclusive
+  bar-open keys but passed `end_ms = end_key`, so the last wanted bar was
+  silently dropped — and when `start_key == end_key` the loop condition was
+  false immediately and the provider issued **zero requests**, returning an
+  empty history where a bar existed. The fix translates the inclusive
+  canonical range into the provider's own convention at the call site:
+  `end_ms = end_key + one canonical timeframe interval`.
+  `BinanceSpotProvider` and its `[start, end)` semantics are **not**
+  changed; the provider-neutral persisted window remains `K_start` ..
+  `K_end`, inclusive.
+  These proofs are driven against the **real** `BinanceSpotProvider` over
+  an `httpx.MockTransport` — the accepted provider-fake pattern from
+  `tests/market_data` — because a fake whose `fetch_klines()` returns
+  whatever rows a test hands it never runs the pagination or the exclusive
+  discard and so cannot catch this class of bug. New
+  `tests/trading_modes/test_bounded_history.py` proves: a single-key
+  bounded request issues **one real request** and returns K0; a three-key
+  request sends `start = K0` with exclusive end `K3` and returns K0/K1/K2;
+  K3 is excluded; a forming final bar is still excluded; a missing middle
+  key is refused rather than repaired; and `get_analysis_history()`'s own
+  outbound bound still ends exactly at `reference_time`. A separate
+  forward-tracking proof asserts the durable facts are `K0`..`K2`
+  inclusive, never `K3`. Reverting the one-interval translation fails three
+  of these, so the bug was real and is now covered.
+- **P2-1 — stale current-facing A11D status.** `CURRENT_PHASE.md` opened
+  correctly with `A11D = IMPLEMENTATION COMPLETE / REVIEW_PENDING`, but
+  three deeper current-facing paragraphs and the phase inventory still said
+  `A11D = NOT STARTED / NEXT`. Corrected, with the genuinely historical
+  statements preserved and time-qualified ("At D179, A11D was `NOT STARTED
+  / NEXT`...") rather than rewritten. Current status: A11A = `COMPLETE /
+  ACCEPTED` (D168); A11B = `COMPLETE / ACCEPTED` (D172); A11C = `COMPLETE /
+  ACCEPTED` (D179); **A11D = `IMPLEMENTATION COMPLETE / REVIEW_PENDING`**;
+  A11E = `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12 and A13 =
+  `LOCKED / FUTURE`. **A11D acceptance is not recorded.**
+- **The `RollingWindowBinance` test fake was deleted.** It modelled a
+  transport that silently serves less than a bounded request asked for,
+  which no accepted adapter now behind `get_bounded_history()` does, and
+  keeping it would have invited false confidence about a shape production
+  cannot produce. Two test expectations built on it were replaced by the
+  honest cases: the no-watermark case (certifies nothing) and the genuinely
+  bounded case (certifies its own proven gap).
+- **Preserved:** `lock_signal_for_update()` before the stream reload; the
+  provider call outside the write transaction; one `acquisition_request_id`
+  per real acquisition and the retry-idempotent coverage identity;
+  process-env-only `VSIGNAL_FORWARD_TRACKING_ENABLED` with no permission
+  inferred from `DATABASE_URL`; the route-level sanitized
+  `FORWARD_TRACKING_UNAVAILABLE`; the cross-asset endpoint route proofs;
+  genuine mixed provenance; signal/opportunity atomicity; the
+  provider-failure/no-watermark semantics; own-timeframe-only acquisition;
+  and cross-asset `D1`/`DAILY_REFERENCE` non-trackability.
+- **Tests:** 634 focused forward-tracking (up from 629, 0 skipped); 160
+  `tests/trading_modes` including the six new real-provider bounded proofs;
+  990 crypto v3 / cross-asset / multi-strategy / trading-modes; 955 A10
+  historical (`tests/historical_evaluation`); 83 research guards
+  (`tests/phase8` + `tests/test_historical_guard_scope.py`) and 140 for the
+  wider no-production-change guard selection; full engine suite **4,552
+  passed, 0 skipped** against a real disposable Postgres. `ruff check .`
+  clean, `git diff --check` clean. Every provider transport remains a fake
+  or a mock HTTP transport: **zero live provider requests, zero quota
+  consumed, and no production database contacted.**
+- **Scope:** no live provider request, no A11E smoke, no scheduler, worker
+  or polling, no A12/A13, no analytics, UI or metrics, no protected
+  research or holdout access, no A10 replay, no migration or schema change.
+  The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`. The
+  production Neon credential exposed in D181 scrollback is not printed,
+  quoted or committed here and does not appear in the diff; rotation
+  remains the owner's separate action.

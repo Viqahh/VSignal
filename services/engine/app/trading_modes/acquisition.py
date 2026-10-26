@@ -132,7 +132,10 @@ class TradingModeMarketDataService:
         mapping. No second Binance adapter exists.
 
         `start_key`/`end_key` are canonical **bar-open** keys, both
-        inclusive. The outbound request is bounded by them, so the returned
+        inclusive. The accepted provider's own contract is `[start, end)`
+        with an **exclusive** end, so the inclusive final key is translated
+        by one canonical interval below; the provider is not modified. The
+        outbound request is bounded by exactly these keys, so the returned
         set is exactly what was asked for, and nothing is padded,
         synthesized or repaired.
         """
@@ -145,14 +148,19 @@ class TradingModeMarketDataService:
             raise InvalidDateRange("end_key must not precede start_key")
 
         step_ms = interval_ms_v2(canonical_timeframe)
-        # Binance's `endTime` is inclusive of a bar whose open is <= it, so
-        # the last wanted open key is the bound; its own close lies one
-        # interval later.
+        # The accepted provider contract is `[start_ms, end_ms)` -- end
+        # **exclusive**: `fetch_klines()` paginates `while cursor < end_ms`
+        # and discards every row whose `open_time >= end_ms`. So an
+        # inclusive final open key must be translated by adding one
+        # canonical interval, or the last wanted bar is silently dropped
+        # and, when `start_key == end_key`, the provider is never called at
+        # all. `BinanceSpotProvider` and its frozen `[start, end)`
+        # semantics are not changed; the translation lives here.
         raw_rows = self._provider.fetch_klines(
             symbol=canonical_symbol,
             interval=binance_interval_v2(canonical_timeframe),
             start_ms=int(start_key.timestamp() * 1000),
-            end_ms=int(end_key.timestamp() * 1000),
+            end_ms=int(end_key.timestamp() * 1000) + step_ms,
             interval_ms=step_ms,
         )
         candles = [

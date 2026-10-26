@@ -104,30 +104,6 @@ class FakeBoundedBinance:
         ]
 
 
-class RollingWindowBinance(FakeBoundedBinance):
-    """A transport that can only serve a recent rolling window.
-
-    Models the accepted `get_analysis_history()` behaviour and every
-    count-capped adapter: a key older than `window_bars` is simply never
-    served, however it was asked for.
-    """
-
-    def __init__(self, candles=(), *, window_bars: int, interval, **kw) -> None:
-        super().__init__(candles, **kw)
-        self._window = window_bars * interval
-
-    def __call__(self, *, symbol, timeframe, start_key, end_key, reference_time):
-        served = super().__call__(
-            symbol=symbol,
-            timeframe=timeframe,
-            start_key=start_key,
-            end_key=end_key,
-            reference_time=reference_time,
-        )
-        oldest = reference_time - self._window
-        return [candle for candle in served if candle.open_time >= oldest]
-
-
 class CappedCrossAssetGateway:
     """A count-capped gateway, like Twelve Data's `outputsize` clamp or
     cTrader's fixed trendbar count: it returns only the newest `cap` rows,

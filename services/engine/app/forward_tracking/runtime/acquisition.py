@@ -48,6 +48,17 @@ class AcquisitionOutcome:
     actually proves covered. A11D normalizes each provider's own
     inclusive/exclusive semantics into exactly these three facts.
 
+    Four concepts are kept strictly apart, and only the second ever reaches
+    the frozen `requested_window_*` fields:
+
+    1. the **desired** range (`desired_window_*`) -- audit only;
+    2. the **actual normalized provider-request** range;
+    3. the **returned bars** (`bars`);
+    4. the **coverage watermark**, the latest key the response proves.
+
+    The returned span may decide *whether* an acquisition proves anything,
+    but it is never written into fields named `requested_window_*`.
+
     `coverage_watermark` is `None` whenever the response proves nothing --
     an empty or ambiguous answer, and every failure mode. A failed
     acquisition emits no `ACQUISITION_COVERAGE` and therefore can never
@@ -56,9 +67,18 @@ class AcquisitionOutcome:
 
     provider: str
     requested_timeframe: str
-    #: The scope the **real outbound request** covered, or `None` when the
-    #: acquisition proves no scope at all. These are the only values that
-    #: may ever become a durable `ACQUISITION_COVERAGE` window.
+    #: The **actual normalized provider-request scope**: the first and last
+    #: canonical bar-open keys the real outbound call asked for, both
+    #: inclusive, exactly as A11A/A11C froze these fields. They are not the
+    #: oldest/newest returned key and not the observed response span.
+    #:
+    #: `None` when the adapter cannot express or prove its real request as a
+    #: bounded canonical-key interval -- every accepted cross-asset candle
+    #: adapter is count-capped (`limit=`) with no start/end -- or when the
+    #: call failed. `None` means no `ACQUISITION_COVERAGE` is emitted at
+    #: all: genuine bars are still ingested with their provenance, and owed
+    #: keys stay `EVIDENCE_UNAVAILABLE`. Provider limitation becomes
+    #: uncertainty, never false completeness.
     requested_window_start: datetime | None
     requested_window_end: datetime | None
     coverage_watermark: datetime | None
@@ -133,8 +153,16 @@ class CryptoForwardAcquisition:
     window and accepts no caller range, so if a signal's next owed key were
     older than that window, Binance would never be asked for it -- and
     persisting the desired range as the requested one would have recorded a
-    request that never happened, letting a recent bar's watermark certify an
-    old key as a gap. The real outbound bounds are now the bounds claimed.
+    request that never happened.
+
+    Crypto is the one surface whose accepted provider boundary genuinely
+    supports an explicit bounded range, so here the desired range **is** the
+    real outbound request: `get_bounded_history()` sends exactly these two
+    inclusive canonical keys (translated into the provider's frozen
+    `[start, end)` convention at that boundary), and they are therefore the
+    honest value of the frozen `requested_window_*` fields. The watermark
+    stays the latest key the response actually proves covered, so a tail
+    the provider truncated is never claimed.
     """
 
     provider = "BINANCE"
@@ -209,7 +237,20 @@ class CryptoForwardAcquisition:
             and start <= candle.open_time <= end
             and candle.close_time <= reference_time
         )
-        return AcquisitionOutcome(**base, **_proven(bars), bars=bars)
+        # The request scope is `[start, end]` because that is what was
+        # actually sent. The watermark is the newest key the response
+        # proves: `fetch_klines()` can stop on a partial page, truncating
+        # the *tail*, and nothing beyond the newest returned key may be
+        # claimed as covered. An answer with no bars at all proves no
+        # watermark, so it emits no coverage and certifies no gap.
+        watermark = max((bar.market_key for bar in bars), default=None)
+        return AcquisitionOutcome(
+            **base,
+            requested_window_start=start if watermark is not None else None,
+            requested_window_end=end if watermark is not None else None,
+            coverage_watermark=watermark,
+            bars=bars,
+        )
 
 
 class CrossAssetForwardAcquisition:
@@ -248,16 +289,32 @@ class CrossAssetForwardAcquisition:
     def acquire(
         self, signal, *, next_market_key: datetime, reference_time: datetime
     ) -> AcquisitionOutcome:
-        """Count-capped providers prove only the range they returned.
+        """Count-only providers ingest bars but prove **no** request scope.
 
-        The accepted cross-asset adapters are count- or lookback-bounded,
-        not range-bounded: Twelve Data clamps `outputsize`, cTrader slices a
-        fixed trendbar count, Massive uses its own date range. A11D cannot
-        prove that an older desired key was inside the served scope, so it
-        does not claim it. The proven window is exactly
-        `[oldest returned key, newest returned key]`; an owed key older than
-        that stays `EVIDENCE_UNAVAILABLE`, which is honest uncertainty
-        rather than manufactured coverage.
+        Every accepted cross-asset candle adapter takes `limit=` and no
+        start/end: `CrossAssetMarketDataGateway.fetch(capability,
+        instrument=, limit=)` reaches `fetch_candles(instrument=,
+        timeframe=, limit=)` on Twelve Data (`outputsize` clamp), cTrader (a
+        fixed trendbar count), and Massive (its own internal lookback).
+        A11D therefore cannot name the canonical key interval that was
+        actually requested, so it does not invent one from the rows that
+        came back.
+
+        The consequence is deliberate and conservative: genuine returned
+        bars still become `EVIDENCE_INGESTED` with their provider
+        provenance, **no `ACQUISITION_COVERAGE` is emitted**, and every owed
+        key the response did not answer stays `EVIDENCE_UNAVAILABLE`. No
+        cross-asset `GAP_RECORDED` can be certified from such an
+        acquisition -- including the `K0`/`K2`-returned-`K1`-absent shape,
+        because `CrossAssetCandle` plus `ensure_ascending_unique()` proves
+        only ascending, duplicate-free timestamps: never that `K1` was
+        requested, nor that the page was a complete contiguous one, nor that
+        a missing middle key is a market gap rather than partial provider
+        output.
+
+        This becomes expressible only if an accepted adapter ever exposes a
+        real bounded canonical request scope. Until then: provider
+        limitation produces uncertainty, never false completeness.
         """
         start, end = _window(
             timeframe=signal.timeframe,
@@ -324,45 +381,9 @@ class CrossAssetForwardAcquisition:
             and start <= row.open_time <= end
             and expected_close_time(row.open_time, signal.timeframe) <= reference_time
         )
-        return AcquisitionOutcome(**base, **_proven(bars), bars=bars)
-
-
-def _proven(
-    bars: Sequence[ForwardEvidenceBar],
-) -> dict[str, datetime | None]:
-    """The only scope a response actually proves: the span it returned.
-
-    **The requested range is not evidence, even when the request was
-    genuinely bounded.** A bounded outbound call can still be answered with
-    less than it asked for -- the accepted `get_analysis_history()` serves
-    its own rolling window, Twelve Data clamps `outputsize`, cTrader slices
-    a fixed trendbar count -- and nothing in the response distinguishes
-    "there was no bar at this key" from "this key was never served". So the
-    proven window is `[oldest returned key, newest returned key]` and the
-    watermark is the newest returned key.
-
-    A certified gap therefore requires a key **strictly inside** the
-    returned span: a hole between two bars the provider did return, which
-    is the only situation in which it has genuinely demonstrated that the
-    key was skipped. A key older than the span stays
-    `EVIDENCE_UNAVAILABLE`, which is honest uncertainty rather than
-    manufactured coverage.
-
-    An empty response proves nothing at all.
-    """
-    if not bars:
-        return dict(
-            requested_window_start=None,
-            requested_window_end=None,
-            coverage_watermark=None,
-        )
-    keys = [bar.market_key for bar in bars]
-    newest = max(keys)
-    return dict(
-        requested_window_start=min(keys),
-        requested_window_end=newest,
-        coverage_watermark=newest,
-    )
+        # Bars yes, coverage no: `unproven` carries the null window and null
+        # watermark, and only `bars` is replaced.
+        return AcquisitionOutcome(**base, **{**unproven, "bars": bars})
 
 
 def acquisition_for(signal, *, crypto, cross_asset):

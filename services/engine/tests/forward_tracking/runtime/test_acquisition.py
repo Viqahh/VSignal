@@ -131,10 +131,12 @@ def test_the_watermark_is_the_newest_returned_key() -> None:
     outcome = CryptoForwardAcquisition(fetch).acquire(
         signal, next_market_key=key, reference_time=key + 3 * H1
     )
-    # Asked for three keys, answered with one: only that one is proven.
+    # Three keys were genuinely requested, so the frozen request window is
+    # all three; only one came back, so only that key is proven covered.
     assert outcome.desired_window_end == key + 2 * H1
     assert outcome.requested_window_start == key
-    assert outcome.requested_window_end == key
+    assert outcome.requested_window_end == key + 2 * H1
+    assert outcome.requested_window_end == outcome.desired_window_end
     assert outcome.coverage_watermark == key
 
 
@@ -146,10 +148,11 @@ def test_the_watermark_never_exceeds_the_desired_end() -> None:
     outcome = CryptoForwardAcquisition(
         fk.FakeBoundedBinance([fk.binance_candle(key, timeframe=signal.timeframe), extra])
     ).acquire(signal, next_market_key=key, reference_time=key + 2 * H1)
-    assert outcome.coverage_watermark is not None
-    assert outcome.desired_window_end is not None
-    assert outcome.coverage_watermark <= outcome.desired_window_end
-    assert outcome.coverage_watermark == outcome.requested_window_end
+    assert outcome.coverage_watermark == key
+    # The request window stays the real requested range, and the watermark
+    # cannot be dragged past it by a bar that was never asked for.
+    assert outcome.requested_window_end == outcome.desired_window_end
+    assert outcome.coverage_watermark <= outcome.requested_window_end
 
 
 def test_an_empty_response_proves_no_scope_at_all() -> None:
@@ -312,37 +315,67 @@ def test_an_off_grid_next_key_is_refused() -> None:
 # =====================================================================
 
 
-def test_a_stale_owed_key_outside_the_served_window_is_not_covered() -> None:
-    """The exact P1-1 crypto case.
+def test_the_accepted_validation_still_rejects_a_missing_middle_key() -> None:
+    """No validation is weakened in order to manufacture a `GAP_RECORDED`.
 
-    The signal's next owed key is older than what the transport can serve.
-    A recent bar still comes back, but its watermark must not certify the
-    old key -- the proven window must exclude what was never served.
+    The accepted Binance stack refuses a non-contiguous candle sequence at
+    the provider boundary, so a page with a hole in it never reaches A11D
+    as evidence at all. A gap is only ever certified from a bounded request
+    whose own scope is known -- never from a page that skipped a key.
+    """
+    from app.market_data.errors import MarketDataInvalid
+    from app.trading_modes.acquisition import TradingModeMarketDataService
+    from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
+    from tests.trading_modes.conftest import kline_row
+
+    interval_ms = TIMEFRAME_SECONDS_V2["H1"] * 1000
+    k0 = datetime(2024, 6, 1, 0, 0, tzinfo=UTC)
+
+    class _HolePunchingProvider:
+        def fetch_klines(self, **_kwargs):
+            # K0 and K2 returned, K1 absent.
+            return [
+                kline_row(int(key.timestamp() * 1000), interval_ms=interval_ms)
+                for key in (k0, k0 + 2 * H1)
+            ]
+
+    service = TradingModeMarketDataService(_HolePunchingProvider())
+    with pytest.raises(MarketDataInvalid):
+        service.get_bounded_history(
+            symbol="BTCUSDT",
+            timeframe="H1",
+            start_key=k0,
+            end_key=k0 + 2 * H1,
+            reference_time=k0 + 4 * H1,
+        )
+
+
+def test_a_response_that_proves_no_watermark_manufactures_no_gap() -> None:
+    """A bounded request answered with nothing certifies nothing.
+
+    The request scope was real, but no key was demonstrated covered, so no
+    coverage event exists for a `GAP_RECORDED` to lean on and the owed key
+    stays `EVIDENCE_UNAVAILABLE`.
     """
     signal = _crypto_signal()
-    old_key = signal.first_admissible_market_key
-    now = old_key + 50 * H1
-    recent = fk.binance_candle(now - 2 * H1, timeframe=signal.timeframe)
-    transport = fk.RollingWindowBinance(
-        [recent], window_bars=5, interval=H1
+    key = signal.first_admissible_market_key
+    outcome = CryptoForwardAcquisition(fk.FakeBoundedBinance([])).acquire(
+        signal, next_market_key=key, reference_time=key + 3 * H1
     )
-    outcome = CryptoForwardAcquisition(transport).acquire(
-        signal, next_market_key=old_key, reference_time=now
-    )
-    assert outcome.bars  # the recent bar is genuine evidence
-    assert outcome.coverage_watermark == recent.open_time
-    # The proven window is the returned span only, so the old key falls
-    # outside it and P1-35 cannot let this coverage certify it.
-    assert outcome.requested_window_start == recent.open_time
-    assert outcome.requested_window_end == recent.open_time
-    assert outcome.desired_window_start == old_key
-    assert not (
-        outcome.requested_window_start <= old_key <= outcome.requested_window_end
-    )
+    assert outcome.bars == ()
+    assert outcome.coverage_watermark is None
+    assert not outcome.proves_coverage
+    assert outcome.requested_window_start is None
+    assert outcome.requested_window_end is None
 
 
-def test_a_count_capped_cross_provider_proves_only_what_it_returned() -> None:
-    """Twelve Data's `outputsize` clamp / cTrader's fixed trendbar count."""
+def test_a_count_capped_cross_provider_proves_no_request_scope() -> None:
+    """Twelve Data's `outputsize` clamp / cTrader's fixed trendbar count.
+
+    The accepted gateway call is count-only, so the canonical key interval
+    that was actually requested is unknowable. The returned bars are still
+    genuine evidence; the acquisition simply claims no coverage.
+    """
     signal = _cross_signal("M5")
     first = signal.first_admissible_market_key
     rows = [fk.cross_candle(first + i * M5) for i in range(10)]
@@ -350,19 +383,17 @@ def test_a_count_capped_cross_provider_proves_only_what_it_returned() -> None:
     outcome = CrossAssetForwardAcquisition(gateway).acquire(
         signal, next_market_key=first, reference_time=first + 11 * M5
     )
-    assert len(outcome.bars) == 3
-    # The desired range began at the first owed key...
+    assert len(outcome.bars) == 3  # ingested as evidence
+    assert not outcome.proves_coverage
+    assert outcome.requested_window_start is None
+    assert outcome.requested_window_end is None
+    assert outcome.coverage_watermark is None
+    # The desired range is still recorded for audit; it is not evidence.
     assert outcome.desired_window_start == first
-    # ...but only the served tail is proven.
-    assert outcome.requested_window_start == first + 7 * M5
-    assert outcome.requested_window_end == first + 9 * M5
-    assert outcome.coverage_watermark == first + 9 * M5
-    assert outcome.requested_window_start > first
-    assert outcome.desired_window_start is not None
 
 
 @pytest.mark.parametrize("cap", [300, 5000])
-def test_a_long_horizon_against_a_hard_cap_claims_no_early_coverage(cap) -> None:
+def test_a_long_horizon_against_a_hard_cap_claims_no_coverage(cap) -> None:
     """cTrader's 300 trendbars and Twelve Data's 5000-row clamp."""
     signal = _cross_signal("M5")
     first = signal.first_admissible_market_key
@@ -373,9 +404,7 @@ def test_a_long_horizon_against_a_hard_cap_claims_no_early_coverage(cap) -> None
         signal, next_market_key=first, reference_time=first + (total + 1) * M5
     )
     assert len(outcome.bars) == cap
-    assert outcome.requested_window_start == first + (total - cap) * M5
-    # The earliest owed keys are simply not claimed.
-    assert outcome.requested_window_start > first
+    assert not outcome.proves_coverage
     assert outcome.desired_window_start == first
 
 
@@ -388,6 +417,27 @@ def test_a_capped_provider_returning_nothing_proves_nothing() -> None:
     )
     assert not outcome.proves_coverage
     assert outcome.bars == ()
+
+
+def test_a_cross_hole_between_two_returned_bars_certifies_nothing() -> None:
+    """K0 and K2 returned, K1 absent -- and still no coverage.
+
+    `CrossAssetCandle` plus `ensure_ascending_unique()` prove only ascending,
+    duplicate-free timestamps. They do not prove that K1 was requested, that
+    the page was a complete contiguous one, or that the hole is a market gap
+    rather than partial provider output. So the returned span must not become
+    a request window, and K1 cannot be certified.
+    """
+    signal = _cross_signal("M5")
+    first = signal.first_admissible_market_key
+    rows = [fk.cross_candle(first), fk.cross_candle(first + 2 * M5)]
+    gateway = fk.FakeCrossAssetGateway(rows)
+    outcome = CrossAssetForwardAcquisition(gateway).acquire(
+        signal, next_market_key=first, reference_time=first + 4 * M5
+    )
+    assert {bar.market_key for bar in outcome.bars} == {first, first + 2 * M5}
+    assert not outcome.proves_coverage
+    assert outcome.coverage_watermark is None
 
 
 def test_each_real_provider_call_mints_its_own_acquisition_id() -> None:
@@ -420,69 +470,44 @@ def test_a_failed_acquisition_still_carries_an_acquisition_id() -> None:
 # =====================================================================
 
 
-def test_the_bounded_method_issues_an_exactly_bounded_outbound_request() -> None:
-    """Required regression 2: the real outbound bounds are the claimed ones.
+def test_the_persisted_window_is_the_actual_bounded_request() -> None:
+    """Proof 4: the durable facts are K0..K2 inclusive, never K3.
 
-    Exercised against a fake `BinanceSpotProvider` through the accepted
-    `TradingModeMarketDataService`, so the accepted parsing, validation and
-    closed-candle filtering all run. No network call is made.
+    Driven end to end through the **real** `BinanceSpotProvider` over a mock
+    transport, so the accepted pagination, the exclusive-end discard, the
+    parsing, the validation and the closed-candle filter all run. The
+    outbound bound is one interval past the last wanted key; what A11D
+    claims as the request window is the inclusive canonical keys, not that
+    translated bound.
     """
+    import httpx
+
+    from app.market_data.binance import BinanceSpotProvider
     from app.trading_modes.acquisition import TradingModeMarketDataService
-    from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
-    from tests.trading_modes.conftest import kline_row
+    from tests.trading_modes.test_bounded_history import _BinanceLikeTransport
 
-    interval_ms = TIMEFRAME_SECONDS_V2["H1"] * 1000
-    start_key = datetime(2024, 6, 1, 0, 0, tzinfo=UTC)
-    end_key = start_key + 2 * H1
-    reference = end_key + H1
-
-    class _FakeProvider:
-        def __init__(self) -> None:
-            self.calls: list[dict] = []
-
-        def fetch_klines(self, **kwargs):
-            self.calls.append(kwargs)
-            return [
-                kline_row(
-                    int((start_key + i * H1).timestamp() * 1000),
-                    interval_ms=interval_ms,
-                )
-                for i in range(3)
-            ]
-
-    provider = _FakeProvider()
-    service = TradingModeMarketDataService(provider)
-    candles = service.get_bounded_history(
-        symbol="BTCUSDT",
-        timeframe="H1",
-        start_key=start_key,
-        end_key=end_key,
-        reference_time=reference,
-    )
-    call = provider.calls[0]
-    # The outbound request is bounded by the exact inclusive keys.
-    assert call["start_ms"] == int(start_key.timestamp() * 1000)
-    assert call["end_ms"] == int(end_key.timestamp() * 1000)
-    assert [c.open_time for c in candles] == [start_key + i * H1 for i in range(3)]
-
-    # And what A11D persists as the proven window is those same keys.
     signal = _crypto_signal()
-    bounded = fk.FakeBoundedBinance(
-        [
-            fk.binance_candle(
-                signal.first_admissible_market_key + i * H1,
-                timeframe=signal.timeframe,
-            )
-            for i in range(3)
-        ]
+    k0 = signal.first_admissible_market_key
+    keys = [k0 + i * H1 for i in range(4)]  # K0..K3
+    transport = _BinanceLikeTransport(keys)
+    client = httpx.Client(
+        transport=httpx.MockTransport(transport), base_url="http://mock.binance"
     )
-    outcome = CryptoForwardAcquisition(bounded).acquire(
-        signal,
-        next_market_key=signal.first_admissible_market_key,
-        reference_time=signal.first_admissible_market_key + 3 * H1,
+    service = TradingModeMarketDataService(
+        BinanceSpotProvider("http://mock.binance", client=client)
     )
-    assert outcome.requested_window_start == bounded.calls[0]["start_key"]
-    assert outcome.requested_window_end == bounded.calls[0]["end_key"]
+    outcome = CryptoForwardAcquisition(service.get_bounded_history).acquire(
+        signal, next_market_key=k0, reference_time=k0 + 3 * H1
+    )
+    # The real outbound bound is exclusive and one interval wider...
+    assert transport.requests[0]["start_ms"] == int(k0.timestamp() * 1000)
+    assert transport.requests[0]["end_ms"] == int((k0 + 3 * H1).timestamp() * 1000)
+    # ...while the persisted provider-neutral request scope is inclusive K0..K2.
+    assert outcome.requested_window_start == k0
+    assert outcome.requested_window_end == k0 + 2 * H1
+    assert outcome.coverage_watermark == k0 + 2 * H1
+    assert [bar.market_key for bar in outcome.bars] == keys[:3]
+    assert k0 + 3 * H1 not in [bar.market_key for bar in outcome.bars]
 
 
 def test_the_bounded_method_refuses_an_inverted_range() -> None:
