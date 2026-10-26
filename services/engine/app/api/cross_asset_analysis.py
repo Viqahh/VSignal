@@ -18,6 +18,10 @@ from app.cross_asset.runtime import (
     CrossAssetRuntimeError,
 )
 from app.explanations.provider import ExplanationProvider
+from app.forward_tracking.runtime.hook import (
+    ForwardTrackingUnavailable,
+    track_cross_asset_analysis,
+)
 from app.history.signing import sign_artifact
 from app.snapshot_signing import (
     EXPLANATION_SNAPSHOT_HEADER,
@@ -67,6 +71,31 @@ async def _deterministic_analysis(
         ) from exc
 
 
+async def _track(analysis: CrossAssetAnalysis) -> None:
+    """A11D: record the forward decision population.
+
+    Internal side effect only -- the response body and schema are
+    unchanged. Both endpoints route through `_deterministic_analysis`, so
+    tracking here covers the authoritative artifact exactly once; the
+    explanation that one endpoint adds afterwards is not part of the frozen
+    opportunity identity, so a second call over the same bar collapses onto
+    the same durable row. Fails closed rather than returning a success with
+    the decision dropped.
+    """
+    try:
+        await run_in_threadpool(track_cross_asset_analysis, analysis)
+    except Exception as exc:
+        # Sanitized at the boundary: no raw database or driver text.
+
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "code": ForwardTrackingUnavailable.code,
+                "message": ForwardTrackingUnavailable.message,
+            },
+        ) from exc
+
+
 @router.post("/deterministic", response_model=CrossAssetAnalysis)
 async def post_cross_asset_deterministic_analysis(
     request: CrossAssetAnalysisRequest,
@@ -75,6 +104,7 @@ async def post_cross_asset_deterministic_analysis(
     clock: Annotated[Callable[[], datetime], Depends(get_clock)],
 ) -> CrossAssetAnalysis:
     result = await _deterministic_analysis(request, gateway, clock)
+    await _track(result)
     token = sign_explanation_snapshot("CROSS_ASSET_ANALYSIS", result)
     if token is not None:
         response.headers[EXPLANATION_SNAPSHOT_HEADER] = token
@@ -92,6 +122,7 @@ async def post_cross_asset_analysis(
     ],
 ) -> CrossAssetAnalysis:
     result = await _deterministic_analysis(request, gateway, clock)
+    await _track(result)
 
     result = await CrossAssetExplanationService(provider_factory).explain(result)
 

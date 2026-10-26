@@ -106,3 +106,81 @@ class TradingModeMarketDataService:
         validate_sequence(candles, interval_ms=step_ms)
 
         return filter_closed(candles, fetched_at)
+
+    def get_bounded_history(
+        self,
+        *,
+        symbol: str,
+        timeframe: str,
+        start_key: datetime,
+        end_key: datetime,
+        reference_time: datetime,
+    ) -> list[Candle]:
+        """Closed candles for an **exact inclusive canonical key range**.
+
+        Additive, and deliberately a sibling of `get_analysis_history()`
+        rather than a change to it: that method requests its own rolling
+        analysis window (`reference_time - required_history`) and accepts no
+        caller range, so a caller that persists its *desired* range as the
+        range actually requested would be recording a request that never
+        happened. Forward tracking needs the real outbound bounds to be the
+        ones it later claims as durable coverage evidence.
+
+        Every primitive is the accepted one -- the same
+        `BinanceSpotProvider`, `parse_kline_row`, `validate_candle`,
+        `validate_sequence`, `filter_closed` and canonical timeframe
+        mapping. No second Binance adapter exists.
+
+        `start_key`/`end_key` are canonical **bar-open** keys, both
+        inclusive. The accepted provider's own contract is `[start, end)`
+        with an **exclusive** end, so the inclusive final key is translated
+        by one canonical interval below; the provider is not modified. The
+        outbound request is bounded by exactly these keys, so the returned
+        set is exactly what was asked for, and nothing is padded,
+        synthesized or repaired.
+        """
+        canonical_symbol = validate_symbol(symbol)
+        canonical_timeframe = validate_timeframe_v2(timeframe)
+        reference_time = _require_utc(reference_time, "reference_time")
+        start_key = _require_utc(start_key, "start_key")
+        end_key = _require_utc(end_key, "end_key")
+        if end_key < start_key:
+            raise InvalidDateRange("end_key must not precede start_key")
+
+        step_ms = interval_ms_v2(canonical_timeframe)
+        # The accepted provider contract is `[start_ms, end_ms)` -- end
+        # **exclusive**: `fetch_klines()` paginates `while cursor < end_ms`
+        # and discards every row whose `open_time >= end_ms`. So an
+        # inclusive final open key must be translated by adding one
+        # canonical interval, or the last wanted bar is silently dropped
+        # and, when `start_key == end_key`, the provider is never called at
+        # all. `BinanceSpotProvider` and its frozen `[start, end)`
+        # semantics are not changed; the translation lives here.
+        raw_rows = self._provider.fetch_klines(
+            symbol=canonical_symbol,
+            interval=binance_interval_v2(canonical_timeframe),
+            start_ms=int(start_key.timestamp() * 1000),
+            end_ms=int(end_key.timestamp() * 1000) + step_ms,
+            interval_ms=step_ms,
+        )
+        candles = [
+            parse_kline_row(
+                row,
+                symbol=canonical_symbol,
+                timeframe=canonical_timeframe,
+                fetched_at=reference_time,
+            )
+            for row in raw_rows
+        ]
+        for candle in candles:
+            validate_candle(candle)
+        validate_sequence(candles, interval_ms=step_ms)
+        # Only keys genuinely inside the requested range, and only closed
+        # ones: a provider returning more than it was asked for must not
+        # widen what the caller believes it requested.
+        inside = [
+            candle
+            for candle in candles
+            if start_key <= candle.open_time <= end_key
+        ]
+        return filter_closed(inside, reference_time)
