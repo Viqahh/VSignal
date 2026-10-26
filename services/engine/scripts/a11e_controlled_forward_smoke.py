@@ -1,0 +1,586 @@
+#!/usr/bin/env python3
+"""A11E controlled forward smoke -- bounded operator command.
+
+    python scripts/a11e_controlled_forward_smoke.py plan
+    python scripts/a11e_controlled_forward_smoke.py preflight
+    python scripts/a11e_controlled_forward_smoke.py observe  --live --budget 6
+    python scripts/a11e_controlled_forward_smoke.py advance   --live --budget 6 \
+        --signal <forward_signal_id>
+    python scripts/a11e_controlled_forward_smoke.py replay --signal <id>
+
+Every subcommand is **one explicit operator step**. There is no scheduler,
+no worker, no polling loop and no retry loop: `advance` performs at most one
+acquisition attempt and exits, so a stalled market costs nothing and an
+operator decides when to try again.
+
+`plan`, `preflight` and `replay` are offline and make **zero** outbound
+requests. `observe` and `advance` refuse to run without both `--live` and a
+positive `--budget`, so the default of any invocation is a dry run.
+
+Safety, mechanically:
+
+* the request budget is enforced inside the httpx transport
+  (`CountingTransport`), so a timeout, a 429 and each internal pagination
+  page are all charged; the ledger file carries spend **across** operator
+  invocations, which is what makes "12 for the entire run" enforceable;
+* the database target is read from `VSIGNAL_SMOKE_DATABASE_URL` and nothing
+  else. The ambient `DATABASE_URL` -- which on this machine points at
+  managed production -- is never read by this script, so production cannot
+  be reached even by misconfiguration. The smoke URL is classified by host
+  and refused unless disposable and local, **before** any request or write;
+* nothing is printed but instruments, timeframes, canonical keys,
+  dispositions, event types, sequence numbers, digests and counts. No URL,
+  no query string, no header, no credential, no raw provider payload, and
+  no price beyond what a sealed signal already records.
+
+This script seals and resolves signals through the **accepted A11D**
+`crypto_capture`, `capture_forward_decision`, `CryptoForwardAcquisition` and
+`advance_forward_signal`. It adds no provider, no capability, no timeframe
+inference and no analysis or risk logic of its own.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+REPO_ENGINE_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ENGINE_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ENGINE_ROOT))
+
+from app.api.analysis_v3_service import AnalysisV3HttpService  # noqa: E402
+from app.api.cross_asset_analysis_service import (  # noqa: E402
+    RUNTIME_HISTORY_LIMIT,
+    CrossAssetAnalysisService,
+    resolve_runtime_capability,
+)
+from app.config import settings  # noqa: E402
+from app.cross_asset.settings import cross_asset_settings  # noqa: E402
+from app.cross_asset.twelve_data import (  # noqa: E402
+    TwelveDataCrossAssetProvider,
+)
+from app.forward_tracking import repository as repo  # noqa: E402
+from app.forward_tracking.models import ForwardOutcomeEvent  # noqa: E402
+from app.forward_tracking.resolver import rebuild  # noqa: E402
+from app.forward_tracking.runtime.acquisition import (  # noqa: E402  # noqa: E402
+    CrossAssetForwardAcquisition,
+    CryptoForwardAcquisition,
+)
+from app.forward_tracking.runtime.capture import (  # noqa: E402
+    cross_asset_capture,
+    crypto_capture,
+)
+from app.forward_tracking.runtime.ingestion import (  # noqa: E402
+    advance_forward_signal,
+)
+from app.forward_tracking.runtime.smoke import (  # noqa: E402
+    MAX_SMOKE_REQUESTS,
+    BudgetExhausted,
+    CountingTransport,
+    RequestBudget,
+    classify_database_target,
+    require_disposable_database,
+)
+from app.forward_tracking.runtime.tracking import (  # noqa: E402
+    capture_forward_decision,
+)
+from app.market_data.binance import BinanceSpotProvider  # noqa: E402
+from app.multi_strategy.domain import StrategyFamily  # noqa: E402
+from app.multi_strategy.news import NewsService  # noqa: E402
+from app.persistence.db import get_engine  # noqa: E402
+from app.reference_quotes import (  # noqa: E402
+    BinanceReferenceQuoteProvider,
+    ReferenceQuoteService,
+)
+from app.trading_modes.acquisition import TradingModeMarketDataService  # noqa: E402
+from app.trading_modes.domain import TradingStyle  # noqa: E402
+
+#: The frozen observation plan. Closed on purpose: no symbol, timeframe or
+#: style may be supplied on the command line, so an operator cannot widen
+#: the smoke into an unplanned provider sweep.
+#:
+#: `M5` is the deliberate choice. `M1` needs 1,446 closed bars of analysis
+#: history, which is two Binance pages and therefore two charged requests
+#: for the same decision; `M5` needs 294, one page. `TREND_FOLLOWING` is
+#: chosen over `AUTO`/`NEWS` because a technical family needs no Alpha
+#: Vantage NEWS request, and the budget is a ceiling to stay under, not to
+#: spend.
+PLAN = {
+    "surface": "CRYPTO_V3",
+    "symbol": "BTCUSDT",
+    "timeframe": "M5",
+    "trading_style": "SCALPING",
+    "strategy_family": "TREND_FOLLOWING",
+}
+
+#: The frozen cross-asset observation plan, used only when crypto is
+#: unavailable or already complete. `EURUSD M5` is a **verified**
+#: `INTRADAY_CANDLES` capability on Twelve Data in the accepted registry; no
+#: instrument, timeframe or provider is substituted, and an unverified cell
+#: is refused by the accepted `CrossAssetForwardAcquisition` itself.
+CROSS_PLAN = {
+    "surface": "CROSS_ASSET",
+    "instrument": "EURUSD",
+    "timeframe": "M5",
+    "trading_style": "SCALPING",
+    "strategy_family": "TREND_FOLLOWING",
+}
+
+_LEDGER_DEFAULT = Path("artifacts/a11e/request_ledger.json")
+
+EXIT_OK = 0
+EXIT_REFUSED = 2
+EXIT_BUDGET = 3
+EXIT_INCOMPLETE = 4
+
+
+# =====================================================================
+# wiring
+# =====================================================================
+
+
+def _smoke_database_url() -> str:
+    url = os.environ.get("VSIGNAL_SMOKE_DATABASE_URL")
+    if not url:
+        raise SystemExit(
+            "VSIGNAL_SMOKE_DATABASE_URL is not set. The A11E smoke never "
+            "falls back to the ambient DATABASE_URL: point it at a "
+            "disposable local PostgreSQL instance explicitly."
+        )
+    return url
+
+
+def _counted_client(budget: RequestBudget, base_url: str) -> httpx.Client:
+    return httpx.Client(
+        base_url=base_url, timeout=10.0, transport=CountingTransport(budget)
+    )
+
+
+class CountedTwelveDataGateway:
+    """The accepted Twelve Data provider, with a budget-counted client.
+
+    The accepted `LiveCrossAssetMarketDataGateway` builds its providers
+    internally and takes no client, so a request through it cannot be
+    charged at the transport. This shim exists only to inject the counted
+    client into the **accepted** `TwelveDataCrossAssetProvider`, which is
+    the same injection the existing provider tests use.
+
+    It is not a new adapter and cannot become one: it serves exactly one
+    provider and refuses every other capability, so no instrument,
+    timeframe or provider substitution is reachable through it.
+    """
+
+    def __init__(self, budget: RequestBudget) -> None:
+        self._budget = budget
+
+    def fetch(self, capability, *, instrument: str, limit: int):
+        if capability.provider != "TWELVE_DATA" or capability.timeframe is None:
+            raise SystemExit(
+                f"refusing to dispatch capability provider {capability.provider!r}: "
+                "the A11E cross-asset path serves the verified Twelve Data "
+                "intraday cell only, and substitutes nothing"
+            )
+        client = _counted_client(self._budget, cross_asset_settings.twelve_data_base_url)
+        try:
+            with TwelveDataCrossAssetProvider(client=client) as provider:
+                return provider.fetch_candles(
+                    instrument=instrument,
+                    timeframe=capability.timeframe,
+                    limit=limit,
+                )
+        finally:
+            client.close()
+
+
+def _budget(args) -> RequestBudget:
+    return RequestBudget(cap=args.budget, ledger_path=Path(args.ledger))
+
+
+def _require_live(args) -> None:
+    if not args.live:
+        raise SystemExit(
+            "refusing to run without --live. This subcommand makes real "
+            "provider requests and durable writes; the default is a dry run."
+        )
+    if args.budget <= 0:
+        raise SystemExit("--budget must be a positive number of requests")
+
+
+def _event_digest(events: list[ForwardOutcomeEvent]) -> str:
+    """A stable digest of the whole stream, for the evidence packet.
+
+    Built from the fields a replay actually depends on, so a digest match
+    means the replayed stream is the stream that was persisted.
+    """
+    payload = [
+        [
+            event.sequence,
+            event.event_type.value,
+            event.target_level,
+            event.evidence_market_key.isoformat() if event.evidence_market_key else None,
+            event.lifecycle_state.value if event.lifecycle_state else None,
+            event.idempotency_key,
+        ]
+        for event in events
+    ]
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _load_events(begin, signal_id: str) -> list[ForwardOutcomeEvent]:
+    with begin() as conn:
+        return [
+            ForwardOutcomeEvent(
+                **{k: v for k, v in row.items() if k != "recorded_at"}
+            )
+            for row in repo.list_events(conn, forward_signal_id=signal_id)
+        ]
+
+
+def _load_signal(begin, signal_id: str):
+    from app.forward_tracking.models import ForwardSignal
+
+    with begin() as conn:
+        row = repo.find_signal(conn, forward_signal_id=signal_id)
+    if row is None:
+        raise SystemExit(f"no sealed signal {signal_id} in the smoke database")
+    return ForwardSignal(**{k: v for k, v in row.items() if k != "recorded_at"})
+
+
+# =====================================================================
+# subcommands
+# =====================================================================
+
+
+def run_plan(args) -> int:
+    print("A11E CONTROLLED FORWARD SMOKE — PLAN (NO REQUEST IS MADE)")
+    print(f"frozen ceiling: {MAX_SMOKE_REQUESTS} outbound requests for the whole run\n")
+    for key, value in PLAN.items():
+        print(f"  {key:<16} {value}")
+    print("\nexpected spend for one crypto observation:")
+    print("  observe : 1 klines page (M5 needs 294 closed bars) + 1 reference quote")
+    print("            0 NEWS requests — TREND_FOLLOWING is a technical family")
+    print("  advance : 1 bounded klines request per attempt, 0 when not due")
+    print("\ncross-asset: attempted only if crypto completes inside the ceiling.")
+    print("A non-actionable disposition is reported as such and is not a failure.")
+    return EXIT_OK
+
+
+def run_preflight(args) -> int:
+    """Offline. Proves isolation and readiness without spending anything."""
+    print("A11E PREFLIGHT (OFFLINE — NO REQUEST IS MADE)\n")
+    url = _smoke_database_url()
+    classification, host = classify_database_target(url)
+    print(f"  smoke database host        {host}")
+    print(f"  classification             {classification}")
+    # Classification only. The ambient target's host is part of its
+    # connection string, so it is not printed: the classification alone is
+    # what proves this run is isolated from it.
+    ambient_class, _ambient_host = classify_database_target(settings.database_url or "")
+    print(f"  ambient DATABASE_URL       {ambient_class} — NOT READ BY THIS RUN")
+    try:
+        require_disposable_database(url)
+    except Exception as exc:
+        print(f"\nREFUSED: {exc}")
+        return EXIT_REFUSED
+
+    engine = get_engine(url)
+    with engine.begin() as conn:
+        tables = conn.exec_driver_sql(
+            "select table_name from information_schema.tables "
+            "where table_schema = 'public' and table_name like 'forward%%'"
+        ).scalars().all()
+    print(f"\n  forward tables present     {sorted(tables)}")
+    if len(tables) < 3:
+        print("\nINCOMPLETE: run `alembic upgrade head` against the smoke URL first.")
+        return EXIT_INCOMPLETE
+
+    budget = RequestBudget(cap=min(args.budget, MAX_SMOKE_REQUESTS), ledger_path=Path(args.ledger))
+    print(f"  ledger                     {args.ledger}")
+    print(f"  spent / cap                {budget.spent} / {budget.cap}")
+    print("\n  credentials                presence only, values never read here:")
+    print(f"    binance base url set     {bool(settings.binance_base_url)}")
+    print("\nPREFLIGHT OK — isolation verified, nothing spent.")
+    return EXIT_OK
+
+
+def run_observe(args) -> int:
+    """Seal one forward signal from one genuine real analysis decision."""
+    _require_live(args)
+    url = _smoke_database_url()
+    host = require_disposable_database(url)
+    begin = get_engine(url).begin
+    budget = _budget(args)
+    print("A11E OBSERVE — LIVE")
+    print(f"  database host {host}   budget {budget.spent}/{budget.cap} spent\n")
+
+    if args.surface == "cross":
+        return _observe_cross(args, budget, begin)
+
+    market_client = _counted_client(budget, settings.binance_base_url)
+    quote_client = _counted_client(budget, settings.binance_base_url)
+    try:
+        service = AnalysisV3HttpService(
+            TradingModeMarketDataService(
+                BinanceSpotProvider(settings.binance_base_url, client=market_client)
+            ),
+            # The accepted degradation path: no NEWS provider is constructed,
+            # so no Alpha Vantage request is made and `strategy_analysis`
+            # degrades exactly as the accepted service already handles.
+            NewsService(provider=None),
+            ReferenceQuoteService(
+                BinanceReferenceQuoteProvider(
+                    settings.binance_base_url, client=quote_client
+                )
+            ),
+            clock=lambda: datetime.now(tz=UTC),
+        )
+        result = service.build_analysis(
+            symbol=PLAN["symbol"],
+            timeframe=PLAN["timeframe"],
+            trading_style=PLAN["trading_style"],
+            strategy_family=PLAN["strategy_family"],
+        )
+        sealed_at = datetime.now(tz=UTC)
+        capture = crypto_capture(result.analysis, sealed_at=sealed_at)
+        with begin() as conn:
+            capture_forward_decision(conn, capture)
+    except BudgetExhausted as exc:
+        print(f"BUDGET: {exc}")
+        return EXIT_BUDGET
+    finally:
+        budget.flush()
+        market_client.close()
+        quote_client.close()
+
+    return _report_capture(capture, sealed_at, budget)
+
+
+def _label(value) -> str:
+    """Render an enum or a plain string identically."""
+    return getattr(value, "value", value)
+
+
+def _report_capture(capture, sealed_at, budget) -> int:
+    opp = capture.opportunity
+    print(f"  requests spent      {budget.spent}/{budget.cap}")
+    print(f"  opportunity         {opp.forward_opportunity_id}")
+    print(f"  disposition         {_label(opp.disposition)}")
+    print(f"  analysis anchor     {_label(opp.anchor_kind)} {opp.anchor_value}")
+    print(f"  sealed at           {sealed_at.isoformat()}")
+    if capture.signal is None:
+        print("\n  NO SIGNAL SEALED — this is a genuine, recorded disposition,")
+        print("  not a failure, and must not be reported as a tracked signal.")
+        return EXIT_OK
+    signal = capture.signal
+    print(f"  signal              {signal.forward_signal_id}")
+    print(f"  instrument / tf     {signal.instrument} {signal.timeframe}")
+    print(f"  direction           {_label(signal.direction)}")
+    print(f"  first admissible    {signal.first_admissible_market_key.isoformat()}")
+    print(f"  expires at          {signal.expires_at.isoformat()}")
+    print("\n  Next: wait for that bar to close, then `advance --signal <id>`.")
+    return EXIT_OK
+
+
+def _observe_cross(args, budget: RequestBudget, begin) -> int:
+    """One genuine cross-asset decision through the accepted service."""
+    capability = resolve_runtime_capability(
+        instrument=CROSS_PLAN["instrument"], timeframe=CROSS_PLAN["timeframe"]
+    )
+    print(f"  capability          {capability.provider} "
+          f"{capability.timeframe} {_label(capability.data_shape)}")
+    try:
+        service = CrossAssetAnalysisService(
+            CountedTwelveDataGateway(budget),
+            clock=lambda: datetime.now(tz=UTC),
+        )
+        analysis = service.analyze(
+            instrument=CROSS_PLAN["instrument"],
+            timeframe=CROSS_PLAN["timeframe"],
+            style=TradingStyle(CROSS_PLAN["trading_style"]),
+            strategy=StrategyFamily(CROSS_PLAN["strategy_family"]),
+        )
+        sealed_at = datetime.now(tz=UTC)
+        capture = cross_asset_capture(analysis, sealed_at=sealed_at)
+        with begin() as conn:
+            capture_forward_decision(conn, capture)
+    except BudgetExhausted as exc:
+        print(f"BUDGET: {exc}")
+        return EXIT_BUDGET
+    finally:
+        budget.flush()
+    print(f"  history limit       {RUNTIME_HISTORY_LIMIT} bars requested")
+    return _report_capture(capture, sealed_at, budget)
+
+
+def _advance_cross(args, budget: RequestBudget, begin) -> int:
+    try:
+        result = advance_forward_signal(
+            forward_signal_id=args.signal,
+            begin=begin,
+            acquisition=CrossAssetForwardAcquisition(
+                CountedTwelveDataGateway(budget)
+            ),
+            reference_time=datetime.now(tz=UTC),
+        )
+    except BudgetExhausted as exc:
+        print(f"BUDGET: {exc}")
+        return EXIT_BUDGET
+    finally:
+        budget.flush()
+    return _report_advance(result, budget)
+
+
+def _report_advance(result, budget: RequestBudget) -> int:
+    print(f"  requests spent      {budget.spent}/{budget.cap}")
+    print(f"  provider called     {result.provider_called}")
+    print(f"  coverage recorded   {result.coverage_recorded}")
+    print(f"  events appended     {result.events_appended}")
+    snapshot = result.resolution.snapshot
+    print(f"  lifecycle           {_label(snapshot.lifecycle_state)}")
+    print(f"  next market key     {snapshot.expected_next_market_key.isoformat()}")
+    if snapshot.waiting_for_market_key is not None:
+        print(f"  waiting for         {snapshot.waiting_for_market_key.isoformat()}")
+        print("\n  NOT DUE — zero provider requests were made, by design.")
+    if result.acquisition is not None and result.acquisition.failure:
+        print(f"  provider failure    {result.acquisition.failure}")
+        print("  (uncertainty, not a market gap and not an outcome)")
+    return EXIT_OK
+
+
+def run_advance(args) -> int:
+    """One acquisition/ingestion attempt. No retry, no loop."""
+    _require_live(args)
+    if not args.signal:
+        raise SystemExit("--signal is required")
+    url = _smoke_database_url()
+    host = require_disposable_database(url)
+    begin = get_engine(url).begin
+    budget = _budget(args)
+    print("A11E ADVANCE — LIVE")
+    print(f"  database host {host}   budget {budget.spent}/{budget.cap} spent\n")
+
+    if budget.remaining <= 0:
+        print(
+            f"BUDGET: {budget.spent}/{budget.cap} already spent for this run; "
+            "no further provider request is permitted"
+        )
+        return EXIT_BUDGET
+    if args.surface == "cross":
+        return _advance_cross(args, budget, begin)
+    client = _counted_client(budget, settings.binance_base_url)
+    try:
+        market = TradingModeMarketDataService(
+            BinanceSpotProvider(settings.binance_base_url, client=client)
+        )
+        result = advance_forward_signal(
+            forward_signal_id=args.signal,
+            begin=begin,
+            acquisition=CryptoForwardAcquisition(market.get_bounded_history),
+            reference_time=datetime.now(tz=UTC),
+        )
+    except BudgetExhausted as exc:
+        print(f"BUDGET: {exc}")
+        return EXIT_BUDGET
+    finally:
+        budget.flush()
+        client.close()
+
+    return _report_advance(result, budget)
+
+
+def run_replay(args) -> int:
+    """Offline. Rebuild every observed state from the append-only events."""
+    if not args.signal:
+        raise SystemExit("--signal is required")
+    url = _smoke_database_url()
+    require_disposable_database(url)
+    begin = get_engine(url).begin
+    signal = _load_signal(begin, args.signal)
+    events = _load_events(begin, args.signal)
+    now = datetime.now(tz=UTC)
+    snapshot = rebuild(signal, events, reference_time=now)
+
+    print("A11E REPLAY (OFFLINE — NO REQUEST IS MADE)\n")
+    print(f"  signal              {signal.forward_signal_id}")
+    print(f"  identity version    {signal.forward_identity_version}")
+    print(f"  instrument / tf     {signal.instrument} {signal.timeframe}")
+    print(f"  first admissible    {signal.first_admissible_market_key.isoformat()}")
+    print(f"  expires at          {signal.expires_at.isoformat()}")
+    print(f"  events              {len(events)}")
+    sequences = [event.sequence for event in events]
+    gapless = sequences == list(range(1, len(events) + 1))
+    print(f"  gapless sequence    {gapless}  {sequences}")
+    print(f"  stream digest       {_event_digest(events)}")
+    print("\n  event stream:")
+    for event in events:
+        key = (
+            event.evidence_market_key.isoformat()
+            if event.evidence_market_key
+            else "-"
+        )
+        print(
+            f"    {event.sequence:>3}  {event.event_type.value:<22} "
+            f"{key:<26} {event.provider or '-'}"
+        )
+    print("\n  replayed state:")
+    print(f"    lifecycle         {_label(snapshot.lifecycle_state)}")
+    states = ", ".join(
+        f"{level}: {_label(state)}" for level, state in snapshot.target_states.items()
+    )
+    print(f"    target states     {states}")
+    print(f"    ingested keys     {[k.isoformat() for k in snapshot.ingested_market_keys]}")
+    print(f"    evaluated keys    {[k.isoformat() for k in snapshot.evaluated_market_keys]}")
+    print(f"    coverage marks    {[k.isoformat() for k in snapshot.coverage_watermarks]}")
+    print(f"    certified gaps    {[k.isoformat() for k in snapshot.certified_gap_keys]}")
+    print(f"    unavailable keys  {[k.isoformat() for k in snapshot.evidence_unavailable_keys]}")
+    print(f"    next market key   {snapshot.expected_next_market_key.isoformat()}")
+    providers = sorted({e.provider for e in events if e.provider})
+    print(f"    provenance        {providers}")
+    if not gapless:
+        print("\nINCOMPLETE: the event sequence is not gapless.")
+        return EXIT_INCOMPLETE
+    return EXIT_OK
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command", choices=["plan", "preflight", "observe", "advance", "replay"]
+    )
+    parser.add_argument(
+        "--live", action="store_true",
+        help="make real provider requests and durable writes (default: dry run)",
+    )
+    parser.add_argument(
+        "--budget", type=int, default=MAX_SMOKE_REQUESTS,
+        help=f"outbound request ceiling for the whole run (max {MAX_SMOKE_REQUESTS})",
+    )
+    parser.add_argument("--ledger", default=str(_LEDGER_DEFAULT))
+    parser.add_argument("--signal", default=None)
+    parser.add_argument(
+        "--surface", choices=["crypto", "cross"], default="crypto",
+        help="which frozen plan to observe; neither plan's instrument, "
+             "timeframe or style can be set from the command line",
+    )
+    args = parser.parse_args(argv)
+    handlers = {
+        "plan": run_plan,
+        "preflight": run_preflight,
+        "observe": run_observe,
+        "advance": run_advance,
+        "replay": run_replay,
+    }
+    return handlers[args.command](args)
+
+
+if __name__ == "__main__":  # pragma: no cover - operator entry point
+    raise SystemExit(main())

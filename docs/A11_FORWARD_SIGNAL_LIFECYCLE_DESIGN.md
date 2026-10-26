@@ -21,15 +21,17 @@ runtime machinery only, not a controlled live provider smoke, production
 provider reliability, availability, quotas or SLOs, autonomous polling,
 any scheduler or worker, metrics, analytics, UI, a public performance API,
 any forward-performance claim, or A12/A13 — and it asserts nothing about
-whether production forward tracking is enabled. **A11E = `NOT STARTED /
-NEXT`**, authorized by that acceptance. **A11 =
+whether production forward tracking is enabled. **A11E = `IMPLEMENTATION /
+REVIEW PENDING`** (D188) — the bounded controlled-forward-smoke operator
+and the single authorized live run, whose evidence is **incomplete**: see
+`docs/A11E_CONTROLLED_FORWARD_SMOKE.md`. Not self-accepted. **A11 =
 `ACTIVE / NOT COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
 
 **This document is the frozen A11A contract as accepted at D168 and is not
 rewritten by later implementation.** Statements below about what "is not
 implemented" describe the design-freeze moment, not today; the current
 implementation status is the pointer above, and the per-slice record is in
-`docs/DECISIONS.md` D168-D187.
+`docs/DECISIONS.md` D168-D188.
 
 **Revision 5 — accepted.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly

@@ -15451,3 +15451,169 @@ does not say forward performance has been established.**
   Neon credential exposed in D181 scrollback is not printed, inspected or
   recorded here, and no secret value appears in this record; its rotation
   remains an owner action if not already completed.
+
+### D188 — A11E controlled forward smoke: bounded operator, partial live evidence
+
+- **Decision:** implement the A11E controlled-forward-smoke operator, run
+  the single authorized bounded live smoke, and record its evidence
+  honestly. **A11E = `IMPLEMENTATION / REVIEW PENDING`, and the live run
+  is `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. A11A/A11B/A11C
+  frozen; **A11D stays `COMPLETE / ACCEPTED` (D187)**. No new provider, no
+  migration, no schema change, no scheduler, worker or polling, no UI,
+  analytics, metric or public API, no A12/A13.
+- **Entry gate:** post-merge `main` CI run **40367277320 =
+  completed/success** for exact
+  `f312c24602b06829207d2f71ed38825d84ffefca` (engine and web), the merge
+  commit of PR #21. Branch `a11e-controlled-forward-smoke`, Issue #22; no
+  duplicate branch, issue or PR.
+- **Operator:** `services/engine/scripts/a11e_controlled_forward_smoke.py`
+  with five subcommands — `plan`, `preflight` and `replay` offline and
+  making **zero** requests, `observe` and `advance` live. The safety
+  primitives are in the new `app/forward_tracking/runtime/smoke.py` so
+  they are directly testable, and a boundary test asserts **no accepted
+  `app/forward_tracking` module imports them**, so A11A–D behaviour is
+  unchanged.
+  The operator reuses the accepted A11D `crypto_capture`,
+  `cross_asset_capture`, `capture_forward_decision`,
+  `CryptoForwardAcquisition`, `CrossAssetForwardAcquisition`,
+  `advance_forward_signal` and `rebuild`. It adds no provider adapter: the
+  accepted `BinanceSpotProvider` and `TwelveDataCrossAssetProvider` are
+  given an injected counted client, the same injection their existing
+  tests use.
+- **The budget is enforced at the transport, not estimated.**
+  `CountingTransport.handle_request()` charges **before** the request is
+  sent, so a 429, a timeout and each internal Binance pagination page all
+  cost budget; counting resolved events would undercount exactly the cases
+  that burn quota. The ceiling is `MAX_SMOKE_REQUESTS = 12` for the whole
+  run and cannot be raised — a larger cap is refused at construction.
+  Spend is persisted to a ledger file, because each subcommand is its own
+  process and an in-memory counter would hand every invocation a fresh
+  ceiling.
+  **One defect was found by test and fixed:** `BudgetExhausted` was an
+  `Exception`, so the accepted acquisition's `except Exception` handler
+  absorbed it and recorded a durable `EVIDENCE_UNAVAILABLE` event claiming
+  the market could not be observed, when in truth the operator's own
+  ceiling had stopped the request. It is now a `BaseException` — like
+  `KeyboardInterrupt` — so it passes through the accepted handler, unwinds
+  the attempt and leaves no event behind. A regression asserts an empty
+  event stream after exhaustion.
+- **Database isolation.** The target is read **only** from
+  `VSIGNAL_SMOKE_DATABASE_URL`; the ambient `DATABASE_URL`, which points
+  at managed production on this machine, is never read for the run, so
+  production cannot be reached even by misconfiguration. The smoke URL is
+  classified by **host alone** against an allow-list (`localhost`,
+  `127.0.0.1`, `::1`, `*.localhost`, `*.test`) and refused otherwise —
+  allow-list, not block-list, so an unknown managed host is protected by
+  default. An empty or unparseable URL fails closed. The refusal message
+  contains neither the URL nor the password, and the production host is
+  printed nowhere: `preflight` reports its **classification** only.
+- **Redaction.** The ledger records method, host, path, outcome and
+  timestamp — no query string (where Twelve Data and Alpha Vantage keys
+  travel), no header, no body, no payload. A provider exception is
+  recorded by class name only, because its message can quote the full URL
+  and therefore the key; a regression uses a deliberately leaky message.
+- **Crypto v3 is BLOCKED: the provider is unreachable.**
+  `api.binance.com` resolves and general egress works
+  (`api.github.com` → 200), but TLS to `api.binance.com:443` fails
+  immediately with `SSL_ERROR_SYSCALL`, and the operator's own attempt
+  raised `ConnectError` in 0.23 s. This is a network-level block, not a
+  defect in the accepted stack and not a credential problem. Crypto v3
+  needs Binance for both its analysis history and its reference quote, so
+  the entire crypto surface is unobservable in this environment.
+  **No endpoint was substituted.** Binance publishes regional mirrors and
+  pointing the accepted configuration at one would probably have worked —
+  that is exactly the capability substitution A11E forbids, so crypto is
+  recorded as untested rather than quietly re-routed.
+  `demo.ctraderapi.com` is also unreachable, so the cTrader-verified
+  cross-asset cells are untested for the same reason.
+- **Cross-asset produced one genuine sealed signal.** `EURUSD M5`, a
+  **verified** `INTRADAY_CANDLES` Twelve Data cell in the accepted
+  registry (asserted by test, not assumed), with FX open on a Monday.
+  One live decision through the accepted `CrossAssetAnalysisService`
+  sealed opportunity `cc6609fd…6950510` as **`TRACKED_SIGNAL`** and signal
+  **`581375efdcccd3823743405ffc232fd55838d1bcea40bc89c03d0979ffcf8a63`**
+  (`forward-signal-v0.1`). The causal cut is observable and correct: the
+  analysis bar opens 17:35 and closes 17:40, the seal is at 17:44:31, so
+  the first admissible canonical key is the next whole bar open,
+  **17:45:00** — never the bar the decision was made on — and `expires_at`
+  is the SCALPING three-hour horizon, 20:40.
+- **The `WAITING / NOT_DUE` rule was confirmed live.** An `advance` at
+  17:45:03, with the owed bar still forming, made **zero** provider
+  requests, wrote **zero** events, left the budget untouched and reported
+  `waiting for 17:45:00`. That invocation appears nowhere in the ledger,
+  because it correctly made no request. This is the D184/D186 behaviour
+  demonstrated against a real provider rather than a fake.
+- **No real bar was ingested, and no outcome was resolved.** Two
+  `advance` attempts after the bar closed (17:51:31 and 17:52:11) each
+  made exactly one request and each got `HTTP 200`, but the responses
+  contained **no closed bar at 17:45**. The accepted resolver therefore
+  recorded `SESSION_UNVERIFIED` for that key and nothing else. Every
+  conservative property held: **no** `ACQUISITION_COVERAGE` (correct — the
+  count-only cross-asset adapters may never emit one, per D183), **no**
+  `GAP_RECORDED`, **no** fabricated bar, coverage, outcome or resolution,
+  fail-closed rather than guessing the session, and the retry appended
+  **0** events, so it was idempotent. A plausible but **unverified**
+  explanation is that the Twelve Data tier in use lags the newest one or
+  two intraday bars; confirming it would have required requests beyond the
+  ceiling, so it is recorded as an open question, not a conclusion.
+- **Replay satisfies the reconstructibility gate.** Every observed state
+  is rebuilt offline from the append-only stream with no provider access;
+  the sequence is gapless; the stream digest is
+  `ee7e65ee8f8075589df67620280d9835dc503436f22042c0dfc5e06f65f728ec`
+  (`4f53cda1…202b945` at seal, before any event). Because no bar was
+  ingested, the replay legitimately shows no ingested key, no evaluated
+  key, no coverage watermark and no provenance.
+- **Budget: 12 of 12, never exceeded, then failed closed.** One crypto
+  attempt, eight environment diagnostics and three Twelve Data requests.
+  Entries 2–9 were made with `curl` during diagnosis, before the
+  cross-asset path existed, and were appended to the ledger **by hand** so
+  it accounts for every outbound attempt to a provider host rather than
+  only the transport-charged ones; that is disclosed in the evidence
+  report rather than omitted. None carried an API key or returned market
+  data.
+- **Gates NOT met, recorded as limitations and not as passes:** crypto v3
+  live observation; a real closed bar ingested on any surface; a bar
+  evaluated against barriers; any resolved forward outcome (TP, SL,
+  `EXPIRED`, `AMBIGUOUS`); `ACQUISITION_COVERAGE` observed live;
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance observed live;
+  cTrader cells exercised; the Twelve Data lag hypothesis confirmed; and
+  the route-level hook exercised live — deliberately not run, because it
+  resolves its engine from the protected production database, and the
+  route seam is already covered by the A11D route tests.
+- **A complete A11E still needs** a second authorized run with a fresh,
+  explicitly re-authorized budget, plus either egress to
+  `api.binance.com` or a cross-asset tier that publishes the just-closed
+  intraday bar. A full observation realistically costs more than 12
+  requests: one seal, several advances spaced one bar apart, then a
+  resolution.
+- **Tests:** 32 focused A11E tests covering transport-level budget
+  accounting (including failures, exceptions and pagination), ledger
+  persistence across invocations, the frozen ceiling, dry-run zero calls,
+  the positive-budget requirement, database-target acceptance and refusal
+  including unparseable input, redaction of query strings, headers and
+  exception messages, the frozen plans' immutability from the command
+  line, the cross-asset shim's refusal of every other provider, the
+  import boundary against accepted code, and the operator's own
+  observe/advance/replay wiring against a mock HTTP transport and real
+  disposable PostgreSQL. 683 focused `forward_tracking`; 160
+  `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
+  955 A10 historical; full engine suite **4,601 passed, 0 skipped**.
+  `ruff check .` clean, `git diff --check` clean.
+- **Scope and safety:** no trade, order or position and no trading
+  endpoint; no production runtime flag, deployment or configuration
+  changed and `VSIGNAL_FORWARD_TRACKING_ENABLED` never set; no production
+  database contacted; no research dataset or holdout access; no A10
+  replay; no migration — `0006_a11b_forward_tracking` remains the forward
+  revision. The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`, and
+  the D167/D187 records are preserved. **No accuracy, profitability, PnL,
+  TP-vs-SL, Resolution Rate or Signal Coverage figure is published.** The
+  Neon credential exposed in D181 scrollback was not printed, inspected,
+  logged or committed; its rotation remains an owner action.
+- **Resulting status:** A10 = `COMPLETE / ACCEPTED` (D167); A11A =
+  `COMPLETE / ACCEPTED` (D168); A11B = `COMPLETE / ACCEPTED` (D172);
+  A11C = `COMPLETE / ACCEPTED` (D179); A11D = `COMPLETE / ACCEPTED`
+  (D187); **A11E = `IMPLEMENTATION / REVIEW PENDING` with the live smoke
+  `BLOCKED — EVIDENCE INCOMPLETE`**; **A11 = `ACTIVE / NOT COMPLETE`**;
+  A12 and A13 = `LOCKED / FUTURE`. A11E must **not** be marked complete
+  because the offline tests or CI pass.
