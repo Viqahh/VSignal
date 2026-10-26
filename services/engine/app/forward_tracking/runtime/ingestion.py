@@ -27,6 +27,7 @@ from sqlalchemy import Connection
 from .. import repository as repo
 from ..domain import ForwardEventType, ForwardTrackingError
 from ..models import ForwardOutcomeEvent, ForwardSignal
+from ..policy import expected_close_time
 from ..resolver import ForwardResolution, rebuild, resolve
 from .acquisition import AcquisitionOutcome
 
@@ -48,7 +49,19 @@ class IngestionResult:
 
     @property
     def provider_called(self) -> bool:
-        return self.acquisition is not None
+        """Whether a real outbound provider call was actually issued.
+
+        `acquisition is not None` is not the same question: a cross-asset
+        capability rejection produces an outcome -- the accepted
+        fail-closed `EVIDENCE_UNAVAILABLE` path -- without touching a
+        transport. The `acquisition_request_id` is minted only immediately
+        before a real call, so its presence is the honest test, and a call
+        that was issued and then failed still counts as one.
+        """
+        return (
+            self.acquisition is not None
+            and self.acquisition.acquisition_request_id is not None
+        )
 
 
 def _load(conn: Connection, forward_signal_id: str) -> tuple[ForwardSignal, list]:
@@ -158,18 +171,26 @@ def advance_forward_signal(
         )
         next_key = snapshot.expected_next_market_key
 
-    if snapshot.waiting_for_market_key is not None:
-        # -- WAITING / NOT_DUE: no provider call at all ------------------
-        # A11C already decided this, via `classify_absence()`: the owed
-        # key's canonical close is still in the future, so no evidence can
-        # exist for it yet. Asking anyway would contradict `WAITING /
-        # NOT_DUE`, spend provider quota before evidence could exist, add
-        # avoidable rate-limit pressure, and let an A11E poll a minute
-        # before bar close make a request that cannot advance state.
+    if expected_close_time(next_key, signal.timeframe) > now:
+        # -- the owed key is not due: no provider call at all ------------
+        # The owed key's canonical close is still in the future, so no
+        # evidence can exist for it yet. Asking anyway would contradict
+        # `WAITING / NOT_DUE`, spend provider quota before evidence could
+        # exist, add avoidable rate-limit pressure, and let an A11E poll a
+        # minute before bar close make a request that cannot advance state.
         #
-        # The rule is A11C's own -- `expected_close_time(key, timeframe) >
-        # reference_time` -- so it is read from the snapshot rather than
-        # re-derived here, and the exact close instant is due.
+        # **The condition is "not due", not "`waiting_for_market_key` is
+        # set".** They coincide for a live signal -- A11C sets that field
+        # from exactly this predicate in `classify_absence()` -- but not
+        # for a **terminal** one: the resolver stops at a terminal state
+        # before it classifies the next key, so it reports no waiting key
+        # even though `expected_next_market_key` has already advanced past
+        # the bar that resolved the signal. Re-polling a signal at the very
+        # instant it resolved then fell through to `_window()` and raised,
+        # turning a harmless duplicate poll into an error. The predicate
+        # below is the same one `classify_absence()` and `_window()` use,
+        # so there is one rule, and the exact close instant is due --
+        # which is what keeps a genuinely due late bar on the normal path.
         #
         # This is **not** a failed acquisition: no `acquisition_request_id`
         # is minted, because none was ever needed, and `failure` stays

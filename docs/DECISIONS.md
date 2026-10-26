@@ -15059,6 +15059,15 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
 
 ### D185 — A11D external acceptance: forward runtime capture, acquisition and ingestion
 
+> **Superseded in part by D186.** This record is retained as written. An
+> independent source re-review after it was committed found three
+> unresolved issues (one P1, two P2), so **the PASS recorded below is not
+> technically valid as it stands** and A11D is **not** accepted on the
+> strength of it. The findings are fixed in D186 and A11D is
+> `IMPLEMENTATION COMPLETE / ACCEPTANCE PENDING RE-REVIEW`. The scope and
+> exclusion statements below remain the intended shape of an A11D
+> acceptance; the verdict does not.
+
 - **Decision:** record the external acceptance of A11D. **A11D =
   `COMPLETE / ACCEPTED`.** Docs-only: no executable, test, migration or
   schema change, and the executable diff against the reviewed head is
@@ -15232,3 +15241,107 @@ does not say forward performance has been established.**
   Neon credential exposed in D181 scrollback is not printed, inspected or
   recorded here, and no secret value appears in this record; its rotation
   remains an owner action if not already completed.
+
+### D186 — A11D post-acceptance correction (P1-1, P2-1, P2-2)
+
+- **Decision:** an independent source re-review of the D185 acceptance
+  found three unresolved issues. They are fixed here, **D185's record is
+  retained** with a superseding note rather than rewritten, and
+  **A11D = `IMPLEMENTATION COMPLETE / ACCEPTANCE PENDING RE-REVIEW`**: the
+  D185 PASS is **not** technically valid as it stands and is not claimed
+  to be. Not self-accepted. Same branch
+  `a11d-forward-runtime-ingestion`, same PR #21, no new PR, not merged.
+  A11A/A11B/A11C stay frozen; no new provider, schema, migration,
+  scheduler, live smoke or UI, and no unrelated change.
+- **P1-1 — a terminal signal re-polled at the resolving instant raised.**
+  This is a defect **introduced by D184**. That pass short-circuited on
+  `snapshot.waiting_for_market_key`, which the resolver sets from
+  `classify_absence()`. But `_resolve_forward()` returns at a **terminal**
+  lifecycle state *before* it classifies the next key, so a resolved
+  signal reports **no** waiting key while `expected_next_market_key` has
+  already advanced past the bar that resolved it. Calling
+  `advance_forward_signal()` again at that same `reference_time` therefore
+  skipped the short-circuit, reached `_window()` with an undue K1, and
+  raised `ForwardTrackingError` — turning a harmless duplicate poll into
+  an error. Nothing was wrong: the owed key simply was not due.
+  **Fix:** the guard now tests the condition itself —
+  `expected_close_time(expected_next_market_key, timeframe) >
+  reference_time` — rather than the resolver field that expresses it. The
+  two coincide for a live signal and diverge only for a terminal one, so
+  this is one rule, the same predicate `classify_absence()` and
+  `_window()` already use, and A11C is untouched. The retry is now a
+  genuine no-op: no provider request, no `acquisition_request_id`, no
+  event, no second transaction, event count and gapless sequence
+  unchanged, lifecycle still `RESOLVED`.
+  **Legitimate due late-evidence ingestion is preserved**, and proved
+  separately: once K1 has closed it is due, the normal path runs, the
+  provider is asked, and A11C's own terminal rule — late evidence never
+  reopens a terminal state — is what ignores the bar, exactly as before.
+  Regression against **real disposable Postgres**.
+- **P2-1 — a rejection reported a provider call that never happened.**
+  `CrossAssetForwardAcquisition.acquire()` minted
+  `acquisition_request_id = uuid4().hex` *before* resolving the
+  capability, so an unverified instrument/timeframe cell — which fails
+  closed without touching any transport — still returned an outcome
+  stamped with an acquisition identity, and
+  `IngestionResult.provider_called` reported `True` while the gateway had
+  recorded **zero** calls. The id names a real outbound call; this
+  manufactured one for a request that never left the process.
+  **Fix:** the id is minted only immediately before the real
+  `gateway.fetch(...)` call, the capability-rejection outcome carries
+  `acquisition_request_id=None`, and `provider_called` reads the id rather
+  than mere presence of an outcome. **A genuine failed provider call keeps
+  its id** — a call that was issued and then timed out, was rate limited
+  or returned a malformed payload is a real acquisition, and that is
+  proved alongside the rejection case. Coverage identity is unaffected:
+  `_coverage_key()` is only reached when a watermark was proven, which a
+  rejection never does.
+  The regression also stopped hardcoding an instrument name: the
+  unverified cell is now chosen dynamically from the registry, because
+  every EURUSD intraday cell is verified and other instruments are
+  verified through cTrader or Massive, so a fixed name silently stops
+  exercising the rejection path as the registry grows. XAGUSD M5, for
+  instance, is a verified cTrader cell today.
+- **P2-2 — the A11D gate contradicted the accepted behaviour.** The A11D
+  gate in `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md` still required
+  that "sealing failure must not fail the user-facing analysis response" —
+  degrade-open — while the implemented and reviewed behaviour is
+  deliberately the opposite: a successfully computed decision must not
+  escape tracking, so a tracking failure **fails closed** as HTTP 500 with
+  the sanitized `FORWARD_TRACKING_UNAVAILABLE` and no raw database error
+  or connection text. The gate now records that, noting that the
+  compatibility property which does hold is the **byte-identical response
+  body and schema** of a successful analysis with tracking on and off,
+  proven by test. **No runtime policy changed**, and every other surface
+  already described the fail-closed behaviour correctly.
+- **D184's record is left as written.** Its diagnosis and its
+  `WAITING / NOT_DUE` requirements all stand; only the *implementation
+  predicate* was too narrow, and that correction is recorded here rather
+  than by editing D184.
+- **Tests:** 647 focused forward-tracking (up from 642, 0 skipped),
+  including the real-Postgres terminal-retry regression, the due
+  late-evidence counterpart, the capability-rejection and
+  issued-then-failed provider-call pair, and the `provider_called`
+  semantics. 160 `tests/trading_modes`; 990 crypto v3 / cross-asset /
+  multi-strategy / trading-modes; 955 A10 historical; 83 research guards;
+  full engine suite **4,565 passed, 0 skipped** against a real disposable
+  Postgres. `ruff check .` clean, `git diff --check` clean. Every provider
+  transport remains a fake or a mock HTTP transport: **zero live provider
+  requests and zero quota consumed.**
+- **Scope:** no live provider request, no A11E smoke, no scheduler, worker
+  or autonomous polling, no A12/A13, no analytics, UI or metrics, no
+  protected research or holdout access, no A10 replay, no migration or
+  schema change, no version bump. Disposable Postgres only; **no
+  production database was contacted.** The A10 sealed report remains
+  byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`. The
+  Neon credential exposed in D181 scrollback is not printed, quoted or
+  committed here and does not appear in the diff; rotation remains the
+  owner's separate action.
+- **Resulting status:** A11A = `COMPLETE / ACCEPTED` (D168); A11B =
+  `COMPLETE / ACCEPTED` (D172); A11C = `COMPLETE / ACCEPTED` (D179);
+  **A11D = `IMPLEMENTATION COMPLETE / ACCEPTANCE PENDING RE-REVIEW`**
+  (D181 implementation; D182/D183/D184 hardening; D185 acceptance recorded
+  then corrected; D186 closes the three re-review findings); **A11E =
+  `NOT STARTED`** and not authorized until A11D acceptance is re-recorded;
+  **A11 = `ACTIVE / NOT COMPLETE`**; A12 and A13 = `LOCKED / FUTURE`.

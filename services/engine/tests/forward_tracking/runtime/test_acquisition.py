@@ -43,6 +43,28 @@ def _cross_signal(timeframe="M5"):
     return signal
 
 
+def _unverified_instrument(timeframe: str = "M5") -> str:
+    """An instrument the registry has **no** intraday OHLC evidence for.
+
+    Chosen dynamically rather than hardcoded: every EURUSD intraday cell is
+    verified, and other instruments are verified through cTrader or Massive,
+    so a fixed name silently stops testing the rejection path as the
+    registry grows.
+    """
+    from app.cross_asset.capability import DataKind, verified_capabilities_for
+
+    return next(
+        instrument
+        for instrument in (
+            "XAGUSD", "NDX", "DJI", "DAX40", "BRENTUSD", "US100", "WTIUSD",
+        )
+        if not any(
+            e.data_kind is DataKind.INTRADAY_CANDLES and e.timeframe == timeframe
+            for e in verified_capabilities_for(instrument)
+        )
+    )
+
+
 # -- normalization -------------------------------------------------------
 
 
@@ -219,18 +241,8 @@ def test_an_unverified_cell_fails_closed_without_a_provider_call() -> None:
     produced by moving the signal to an instrument the registry has no
     intraday OHLC evidence for.
     """
-    from app.cross_asset.capability import DataKind, verified_capabilities_for
-
-    unverified = next(
-        instrument
-        for instrument in ("XAGUSD", "NDX", "DJI", "DAX40", "BRENTUSD", "US100")
-        if not any(
-            e.data_kind is DataKind.INTRADAY_CANDLES and e.timeframe == "M5"
-            for e in verified_capabilities_for(instrument)
-        )
-    )
     signal = _cross_signal("M5").model_copy(
-        update={"instrument": unverified}
+        update={"instrument": _unverified_instrument()}
     )
     gateway = fk.FakeCrossAssetGateway([])
     outcome = CrossAssetForwardAcquisition(gateway).acquire(
@@ -587,3 +599,86 @@ def test_a_not_due_cross_asset_key_never_reaches_the_gateway() -> None:
             reference_time=first + M5 - timedelta(milliseconds=1),
         )
     assert gateway.calls == []
+
+
+def test_a_capability_rejection_reports_no_provider_call() -> None:
+    """An unverified cell never touches a transport, so it mints no id.
+
+    The id names a real outbound call. Stamping one on a rejection that
+    never left the process reported an acquisition that did not happen,
+    while the gateway recorded zero calls.
+    """
+    signal = _cross_signal("M5").model_copy(
+        update={"instrument": _unverified_instrument()}
+    )
+    gateway = fk.FakeCrossAssetGateway([])
+    outcome = CrossAssetForwardAcquisition(gateway).acquire(
+        signal,
+        next_market_key=signal.first_admissible_market_key,
+        reference_time=signal.first_admissible_market_key + 2 * M5,
+    )
+    assert gateway.calls == []  # no transport was touched
+    assert outcome.acquisition_request_id is None
+    assert outcome.failure  # it still fails closed, with a reason
+    assert not outcome.proves_coverage
+    assert outcome.bars == ()
+
+
+def test_a_gateway_failure_after_the_call_keeps_its_acquisition_id() -> None:
+    """A call that was issued and then failed is a real acquisition."""
+    signal = _cross_signal("M5")
+    gateway = fk.FakeCrossAssetGateway(error=TimeoutError("vendor down"))
+    outcome = CrossAssetForwardAcquisition(gateway).acquire(
+        signal,
+        next_market_key=signal.first_admissible_market_key,
+        reference_time=signal.first_admissible_market_key + 3 * M5,
+    )
+    assert len(gateway.calls) == 1
+    assert outcome.acquisition_request_id
+    assert outcome.failure == "TimeoutError"
+    assert not outcome.proves_coverage
+
+
+def test_provider_called_reads_the_acquisition_id_not_mere_presence() -> None:
+    """`IngestionResult.provider_called` must mean a call was issued.
+
+    An outcome exists for a capability rejection -- that is the accepted
+    fail-closed path -- so testing `acquisition is not None` reported a
+    provider call for an acquisition that never touched a transport.
+    """
+    from app.forward_tracking.resolver import ForwardResolution, rebuild
+    from app.forward_tracking.runtime.ingestion import IngestionResult
+
+    signal = _cross_signal("M5")
+    snapshot = rebuild(
+        signal, [], reference_time=signal.first_admissible_market_key + 2 * M5
+    )
+
+    def _result(outcome):
+        return IngestionResult(
+            signal_id=signal.forward_signal_id,
+            acquisition=outcome,
+            coverage_recorded=False,
+            events_appended=0,
+            resolution=ForwardResolution(events=(), snapshot=snapshot),
+        )
+
+    rejected = CrossAssetForwardAcquisition(fk.FakeCrossAssetGateway([])).acquire(
+        signal.model_copy(update={"instrument": _unverified_instrument()}),
+        next_market_key=signal.first_admissible_market_key,
+        reference_time=signal.first_admissible_market_key + 2 * M5,
+    )
+    assert rejected.acquisition_request_id is None
+    assert not _result(rejected).provider_called
+
+    issued = CrossAssetForwardAcquisition(
+        fk.FakeCrossAssetGateway(error=TimeoutError("down"))
+    ).acquire(
+        signal,
+        next_market_key=signal.first_admissible_market_key,
+        reference_time=signal.first_admissible_market_key + 2 * M5,
+    )
+    assert issued.acquisition_request_id
+    assert _result(issued).provider_called
+    # And a not-due cycle has no acquisition at all.
+    assert not _result(None).provider_called

@@ -87,7 +87,11 @@ class AcquisitionOutcome:
     bars: tuple[ForwardEvidenceBar, ...]
     #: One server-owned identity per **real provider call** (§7.2b: "one row
     #: per acquisition"). Retrying the persistence of one result keeps it;
-    #: a new call mints a new one.
+    #: a new call mints a new one. `None` means **no outbound call was
+    #: issued** -- a cross-asset capability rejection fails closed before
+    #: any transport is touched -- so its presence is the honest test of
+    #: whether a provider was actually contacted. A call that was issued
+    #: and then failed keeps its id.
     acquisition_request_id: str | None = None
     failure: str | None = None
     #: What A11D *wanted*, kept for audit and for the resolver's own range
@@ -339,7 +343,6 @@ class CrossAssetForwardAcquisition:
             start_key=next_market_key,
             reference_time=reference_time,
         )
-        request_id = uuid4().hex
         unproven = dict(
             requested_window_start=None,
             requested_window_end=None,
@@ -350,18 +353,25 @@ class CrossAssetForwardAcquisition:
             capability = self._capability(signal)
         except ForwardTrackingError as exc:
             # Fails closed through the accepted evidence-unavailable path
-            # rather than raising out of ingestion.
+            # rather than raising out of ingestion -- and **no
+            # `acquisition_request_id` is minted**, because the rejection
+            # happens before any transport is touched. The id names a real
+            # provider call; stamping one here reported an acquisition that
+            # never left the process. A gateway failure *after* the call
+            # was issued is different and keeps its id below.
             return AcquisitionOutcome(
                 provider="NONE",
                 requested_timeframe=signal.timeframe,
                 provider_as_of=reference_time,
                 data_semantics="OHLC",
-                acquisition_request_id=request_id,
+                acquisition_request_id=None,
                 desired_window_start=start,
                 desired_window_end=end,
                 failure=str(exc),
                 **unproven,
             )
+        # Minted only now, immediately before the real outbound call.
+        request_id = uuid4().hex
         base = dict(
             provider=capability.provider,
             requested_timeframe=signal.timeframe,

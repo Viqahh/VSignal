@@ -12,20 +12,23 @@ D174/D175/D176/D177/D178) — the pure resolver, lifecycle graph and
 no migration required. External review returned **PASS**, `P0=0 / P1=0 /
 P2=0`, covering the **pure/offline** semantics only: no provider
 acquisition, runtime hook, worker, API, UI or metric is accepted by it.
-**A11D = `COMPLETE / ACCEPTED`** (D185 external acceptance; D181
-implementation, hardened in D182, D183 and D184) — runtime
+**A11D = `IMPLEMENTATION COMPLETE / ACCEPTANCE PENDING RE-REVIEW`** (D181
+implementation, hardened in D182, D183 and D184; the D185 acceptance was
+corrected by D186 after an independent source re-review found three
+unresolved issues, all closed in D186) — runtime
 capture, provider-backed acquisition and callable ingestion built on this
-contract, adding no provider and no migration. That acceptance covers the
-runtime machinery only, not a live provider smoke, provider availability
-or SLOs, any scheduler or worker, analytics, or any forward-performance
-claim. **A11E = `NOT STARTED / NEXT`**, authorized by the D185 acceptance. **A11 =
+contract, adding no provider and no migration. An A11D acceptance covers
+the runtime machinery only, not a live provider smoke, provider
+availability or SLOs, any scheduler or worker, analytics, or any
+forward-performance claim. **A11E = `NOT STARTED`** and not authorized
+until A11D acceptance is re-recorded. **A11 =
 `ACTIVE / NOT COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
 
 **This document is the frozen A11A contract as accepted at D168 and is not
 rewritten by later implementation.** Statements below about what "is not
 implemented" describe the design-freeze moment, not today; the current
 implementation status is the pointer above, and the per-slice record is in
-`docs/DECISIONS.md` D168-D185.
+`docs/DECISIONS.md` D168-D186.
 
 **Revision 5 — accepted.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly
@@ -1526,8 +1529,18 @@ providers.
   requests; `NO_TRADE` and `UNAVAILABLE` analyses are never sealed;
   scanner, `DAILY_REFERENCE` and date-keyed `D1` are never sealed;
   `expires_at <= sealed_at` yields `PLAN_ALREADY_EXPIRED` and no tracked
-  row; sealing failure must not fail the
-  user-facing analysis response; full engine suite green.
+  row; full engine suite green.
+  **Correction, recorded at D186.** This gate originally required that
+  "sealing failure must not fail the user-facing analysis response" —
+  degrade-open. The implemented and externally accepted A11D behaviour is
+  the opposite and deliberately so: a successfully computed decision must
+  not escape tracking, so a tracking failure **fails closed** as HTTP 500
+  with the sanitized code `FORWARD_TRACKING_UNAVAILABLE`, carrying no raw
+  database error or connection text. The response **body and schema of a
+  successful analysis stay byte-identical** with tracking on and off, which
+  is the compatibility property that matters and is proven by test. This
+  correction records what was built and accepted; it changes no runtime
+  policy.
 - **Files:** `app/forward_tracking/ingestion.py`, a thin seam in the two
   analysis routes, tests.
 

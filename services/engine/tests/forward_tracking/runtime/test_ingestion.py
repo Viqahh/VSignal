@@ -823,3 +823,95 @@ def test_a_cross_asset_due_poll_keeps_bars_without_coverage(
     stored = _stream(begin, cross_signal)
     assert ForwardEventType.EVIDENCE_INGESTED in _types(stored)
     assert ForwardEventType.ACQUISITION_COVERAGE not in _types(stored)
+
+
+# =====================================================================
+# a terminal signal re-polled at the same instant is a no-op
+# =====================================================================
+
+
+def test_retrying_a_terminal_signal_at_the_same_instant_is_a_no_op(
+    begin, signal
+) -> None:
+    """A resolved signal re-polled at the resolving instant must not raise.
+
+    The resolver stops at a terminal state before it can classify the next
+    key, so it reports **no** `waiting_for_market_key` -- yet
+    `expected_next_market_key` has already advanced to K1, whose bar has
+    not closed at this reference time. Short-circuiting only on
+    `waiting_for_market_key` therefore let this reach `_window()` and raise
+    `ForwardTrackingError` where nothing was wrong: the owed key simply
+    is not due.
+    """
+    key = signal.first_admissible_market_key
+    resolving = key + H1  # K0's canonical close
+    advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(
+            fk.FakeBoundedBinance(
+                [fk.binance_candle(key, timeframe=signal.timeframe, low="94", close="95")]
+            )
+        ),
+        reference_time=resolving,
+    )
+    resolved = _stream(begin, signal)
+    snapshot = rebuild(signal, resolved, reference_time=resolving)
+    assert snapshot.lifecycle_state is ForwardLifecycleState.RESOLVED
+    assert snapshot.waiting_for_market_key is None
+    assert snapshot.expected_next_market_key == key + H1
+
+    fetch = fk.FakeBoundedBinance(
+        [fk.binance_candle(key, timeframe=signal.timeframe, low="94", close="95")]
+    )
+    result = advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(fetch),
+        reference_time=resolving,
+    )
+    # A no-op: no provider call, no identity, no event, no transaction.
+    assert fetch.calls == []
+    assert result.acquisition is None
+    assert not result.provider_called
+    assert not result.coverage_recorded
+    assert result.events_appended == 0
+    after = _stream(begin, signal)
+    assert len(after) == len(resolved)
+    assert [e.sequence for e in after] == list(range(1, len(after) + 1))
+    assert rebuild(signal, after, reference_time=resolving).lifecycle_state is (
+        ForwardLifecycleState.RESOLVED
+    )
+
+
+def test_a_terminal_signal_still_accepts_a_due_late_bar(begin, signal) -> None:
+    """The no-op must not swallow a genuinely due acquisition.
+
+    Once K1 has closed it is due, so the normal path runs and A11C's own
+    terminal rule -- late evidence never reopens a terminal state -- is
+    what ignores it, exactly as before.
+    """
+    key = signal.first_admissible_market_key
+    advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(
+            fk.FakeBoundedBinance(
+                [fk.binance_candle(key, timeframe=signal.timeframe, low="94", close="95")]
+            )
+        ),
+        reference_time=key + H1,
+    )
+    fetch = fk.FakeBoundedBinance(
+        [fk.binance_candle(key + H1, timeframe=signal.timeframe, high="999")]
+    )
+    result = advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(fetch),
+        reference_time=key + 2 * H1,
+    )
+    assert len(fetch.calls) == 1  # K1 is due: the provider was asked
+    assert result.provider_called
+    snapshot = rebuild(signal, _stream(begin, signal), reference_time=key + 2 * H1)
+    assert snapshot.lifecycle_state is ForwardLifecycleState.RESOLVED
