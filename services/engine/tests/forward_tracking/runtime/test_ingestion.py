@@ -22,6 +22,7 @@ from app.forward_tracking import (
     repository as repo,
 )
 from app.forward_tracking.models import ForwardOutcomeEvent
+from app.forward_tracking.policy import expected_close_time
 from app.forward_tracking.runtime.acquisition import (
     CrossAssetForwardAcquisition,
     CryptoForwardAcquisition,
@@ -663,3 +664,162 @@ def test_an_unknown_signal_is_refused(begin) -> None:
             acquisition=CryptoForwardAcquisition(fk.FakeBoundedBinance([])),
             reference_time=datetime(2024, 6, 2, tzinfo=UTC),
         )
+
+
+# =====================================================================
+# WAITING / NOT_DUE: polling early makes no provider call and no event
+# =====================================================================
+
+#: The crypto fixture's first admissible key is 01:00 on an H1 grid, so its
+#: canonical close is exactly 02:00. These are the two exact UTC instants
+#: either side of that boundary.
+NOT_DUE_YET = datetime(2024, 6, 1, 1, 59, 59, 999_000, tzinfo=UTC)
+EXACTLY_DUE = datetime(2024, 6, 1, 2, 0, 0, tzinfo=UTC)
+
+
+def test_polling_before_the_key_is_due_calls_no_provider(begin, signal) -> None:
+    """Proofs 1 and 5: zero provider call, zero events, ephemeral WAITING.
+
+    One millisecond before the owed bar closes there is nothing a provider
+    could return. Asking anyway would contradict `WAITING / NOT_DUE`, spend
+    quota before evidence could exist, and let an A11E poll just before bar
+    close make a request that cannot advance state.
+    """
+    key = signal.first_admissible_market_key
+    assert key == datetime(2024, 6, 1, 1, 0, tzinfo=UTC)
+    before = _stream(begin, signal)
+
+    fetch = fk.FakeBoundedBinance(
+        [fk.binance_candle(key, timeframe=signal.timeframe)]
+    )
+    result = advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(fetch),
+        reference_time=NOT_DUE_YET,
+    )
+    # No provider call at all -- and not modelled as a failed one.
+    assert fetch.calls == []
+    assert result.acquisition is None
+    assert not result.provider_called
+    assert not result.coverage_recorded
+    assert result.events_appended == 0
+
+    stored = _stream(begin, signal)
+    assert len(stored) == len(before)
+    for absent in (
+        ForwardEventType.ACQUISITION_COVERAGE,
+        ForwardEventType.EVIDENCE_UNAVAILABLE,
+        ForwardEventType.EVIDENCE_INGESTED,
+        ForwardEventType.STATE_CHANGED,
+        ForwardEventType.GAP_RECORDED,
+    ):
+        assert absent not in _types(stored)
+    # The WAITING answer stays ephemeral: recomputed, never persisted.
+    assert result.resolution.events == ()
+    assert result.resolution.snapshot.waiting_for_market_key == key
+    assert rebuild(signal, stored, reference_time=NOT_DUE_YET).waiting_for_market_key == key
+
+
+def test_polling_exactly_at_the_close_instant_acquires(begin, signal) -> None:
+    """Proofs 2 and 6: the exact close instant **is** due.
+
+    `classify_absence()` treats `expected_close_time(key) > reference_time`
+    as not due, so equality is due and the normal acquisition path runs.
+    """
+    key = signal.first_admissible_market_key
+    fetch = fk.FakeBoundedBinance(
+        [fk.binance_candle(key, timeframe=signal.timeframe)]
+    )
+    result = advance_forward_signal(
+        forward_signal_id=signal.forward_signal_id,
+        begin=begin,
+        acquisition=CryptoForwardAcquisition(fetch),
+        reference_time=EXACTLY_DUE,
+    )
+    assert len(fetch.calls) == 1
+    # Exactly the one due canonical key, inclusive on both ends.
+    assert fetch.calls[0]["start_key"] == key
+    assert fetch.calls[0]["end_key"] == key
+    assert result.acquisition is not None
+    assert result.acquisition.acquisition_request_id
+    assert result.coverage_recorded
+    stored = _stream(begin, signal)
+    assert ForwardEventType.ACQUISITION_COVERAGE in _types(stored)
+    assert ForwardEventType.EVIDENCE_INGESTED in _types(stored)
+
+
+def test_an_early_poll_then_a_due_poll_behaves_as_one_acquisition(
+    begin, signal
+) -> None:
+    """The A11E sequence: a wasted early poll leaves no trace behind it."""
+    key = signal.first_admissible_market_key
+    fetch = fk.FakeBoundedBinance(
+        [fk.binance_candle(key, timeframe=signal.timeframe)]
+    )
+    acquisition = CryptoForwardAcquisition(fetch)
+    for reference in (NOT_DUE_YET, EXACTLY_DUE):
+        advance_forward_signal(
+            forward_signal_id=signal.forward_signal_id,
+            begin=begin,
+            acquisition=acquisition,
+            reference_time=reference,
+        )
+    assert len(fetch.calls) == 1  # the early poll asked nothing
+    stored = _stream(begin, signal)
+    coverage = [
+        e for e in stored if e.event_type is ForwardEventType.ACQUISITION_COVERAGE
+    ]
+    assert len(coverage) == 1
+    assert [e.sequence for e in stored] == list(range(1, len(stored) + 1))
+
+
+def test_a_cross_asset_early_poll_calls_no_gateway(begin, cross_signal) -> None:
+    """Proof 3: the count-only gateway is not called either."""
+    key = cross_signal.first_admissible_market_key
+    not_due = expected_close_time(key, cross_signal.timeframe) - timedelta(
+        milliseconds=1
+    )
+    before = _stream(begin, cross_signal)
+    gateway = fk.FakeCrossAssetGateway(
+        [fk.cross_candle(key, timeframe=cross_signal.timeframe)]
+    )
+    result = advance_forward_signal(
+        forward_signal_id=cross_signal.forward_signal_id,
+        begin=begin,
+        acquisition=CrossAssetForwardAcquisition(gateway),
+        reference_time=not_due,
+    )
+    assert gateway.calls == []
+    assert result.acquisition is None
+    assert not result.coverage_recorded
+    stored = _stream(begin, cross_signal)
+    assert len(stored) == len(before)
+    assert ForwardEventType.ACQUISITION_COVERAGE not in _types(stored)
+    assert ForwardEventType.EVIDENCE_UNAVAILABLE not in _types(stored)
+    assert result.resolution.snapshot.waiting_for_market_key == key
+
+
+def test_a_cross_asset_due_poll_keeps_bars_without_coverage(
+    begin, cross_signal
+) -> None:
+    """Proof 4: at the exact close instant the gateway may be called once,
+    and the conservative bars-without-coverage semantics are unchanged."""
+    key = cross_signal.first_admissible_market_key
+    due = expected_close_time(key, cross_signal.timeframe)
+    gateway = fk.FakeCrossAssetGateway(
+        [fk.cross_candle(key, timeframe=cross_signal.timeframe)]
+    )
+    result = advance_forward_signal(
+        forward_signal_id=cross_signal.forward_signal_id,
+        begin=begin,
+        acquisition=CrossAssetForwardAcquisition(gateway),
+        reference_time=due,
+        verified_calendar={key: VerifiedCalendarState.OPEN},
+    )
+    assert len(gateway.calls) == 1
+    assert result.acquisition is not None
+    assert not result.coverage_recorded  # count-only: bars yes, coverage no
+    stored = _stream(begin, cross_signal)
+    assert ForwardEventType.EVIDENCE_INGESTED in _types(stored)
+    assert ForwardEventType.ACQUISITION_COVERAGE not in _types(stored)

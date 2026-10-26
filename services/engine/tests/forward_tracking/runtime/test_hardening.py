@@ -159,11 +159,16 @@ def test_three_identical_acquisitions_record_three_coverage_rows(
     """
     key = signal.first_admissible_market_key
     bars = [fk.binance_candle(key, timeframe=signal.timeframe)]
+    # The reference time leaves a *due* key owed after the first cycle
+    # ingests `key`. With only one bar's worth of clock, cycles two and
+    # three would correctly short-circuit on `WAITING / NOT_DUE` and make
+    # no provider call -- which is the new contract, not what this test
+    # is about.
     # Three genuine provider calls against the same signal state, each
     # returning identical bars, window and watermark.
     outcomes = [
         CryptoForwardAcquisition(fk.FakeBoundedBinance(list(bars))).acquire(
-            signal, next_market_key=key, reference_time=key + H1
+            signal, next_market_key=key, reference_time=key + 3 * H1
         )
         for _ in range(3)
     ]
@@ -182,7 +187,7 @@ def test_three_identical_acquisitions_record_three_coverage_rows(
             forward_signal_id=signal.forward_signal_id,
             begin=begin,
             acquisition=_Prefetched(outcome),
-            reference_time=key + H1,
+            reference_time=key + 3 * H1,
         )
     stored = _stream(begin, signal)
     coverage = [
@@ -197,7 +202,7 @@ def test_three_identical_acquisitions_record_three_coverage_rows(
     # Still one piece of evidence, and the stream still replays.
     assert len([e for e in stored if e.event_type is ForwardEventType.EVIDENCE_INGESTED]) == 1
     assert [e.sequence for e in stored] == list(range(1, len(stored) + 1))
-    snapshot = rebuild(signal, stored, reference_time=key + H1)
+    snapshot = rebuild(signal, stored, reference_time=key + 3 * H1)
     assert snapshot.coverage_watermarks == (key, key, key)
 
 

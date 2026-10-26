@@ -528,3 +528,62 @@ def test_the_bounded_method_refuses_an_inverted_range() -> None:
             end_key=now - H1,
             reference_time=now,
         )
+
+
+# =====================================================================
+# a not-due key may not reach a provider by any path
+# =====================================================================
+
+#: The reviewer's exact instants: an H1 bar opening 10:00 closes 11:00.
+K_1000 = datetime(2024, 6, 3, 10, 0, tzinfo=UTC)
+BEFORE_CLOSE = datetime(2024, 6, 3, 10, 59, 59, 999_000, tzinfo=UTC)
+AT_CLOSE = datetime(2024, 6, 3, 11, 0, 0, tzinfo=UTC)
+
+
+def test_a_not_due_start_key_is_refused_before_any_provider_call() -> None:
+    """`[start, start]` looks bounded but asks for a bar that cannot exist.
+
+    `advance_forward_signal()` returns on A11C's own `WAITING / NOT_DUE`
+    answer long before this, so the refusal is defence in depth -- it makes
+    "no provider call for a not-due key" structural rather than a
+    consequence of the forming-bar filter downstream.
+    """
+    signal = _crypto_signal()
+    fetch = fk.FakeBoundedBinance(
+        [fk.binance_candle(K_1000, timeframe=signal.timeframe)]
+    )
+    with pytest.raises(ForwardTrackingError, match="is not due"):
+        CryptoForwardAcquisition(fetch).acquire(
+            signal, next_market_key=K_1000, reference_time=BEFORE_CLOSE
+        )
+    assert fetch.calls == []  # the provider was never reached
+
+
+def test_the_exact_close_instant_is_due_and_asks_for_that_one_key() -> None:
+    """Equality is due, matching `classify_absence()` exactly."""
+    signal = _crypto_signal()
+    fetch = fk.FakeBoundedBinance(
+        [fk.binance_candle(K_1000, timeframe=signal.timeframe)]
+    )
+    outcome = CryptoForwardAcquisition(fetch).acquire(
+        signal, next_market_key=K_1000, reference_time=AT_CLOSE
+    )
+    assert len(fetch.calls) == 1
+    assert fetch.calls[0]["start_key"] == K_1000
+    assert fetch.calls[0]["end_key"] == K_1000
+    assert outcome.requested_window_start == K_1000
+    assert outcome.requested_window_end == K_1000
+    assert outcome.coverage_watermark == K_1000
+
+
+def test_a_not_due_cross_asset_key_never_reaches_the_gateway() -> None:
+    signal = _cross_signal("M5")
+    first = signal.first_admissible_market_key
+    gateway = fk.FakeCrossAssetGateway([fk.cross_candle(first)])
+    with pytest.raises(ForwardTrackingError, match="is not due"):
+        CrossAssetForwardAcquisition(gateway).acquire(
+            signal,
+            next_market_key=first,
+            reference_time=first + M5 - timedelta(milliseconds=1),
+        )
+    assert gateway.calls == []

@@ -135,9 +135,27 @@ def _window(
     evidence is ever requested for resolution**. The upper bound is the last
     key whose bar has actually closed by `reference_time`; an in-progress
     bar is not evidence and is not requested as though it were.
+
+    That applies to the lower bound as well, which is why a start key whose
+    own bar has not closed is refused outright rather than yielding the
+    degenerate window `[start, start]`. Such a window looks bounded but
+    asks a provider for a bar that cannot exist yet: the forming row is
+    filtered out afterwards, so the durable stream stayed safe, but the
+    request itself contradicted A11C's `WAITING / NOT_DUE` and spent
+    quota before any evidence could exist. `advance_forward_signal()`
+    never gets here -- it returns on A11C's own `WAITING` answer without
+    calling a provider -- so this is defence in depth against a future
+    caller, and it makes "no provider call for a not-due key" structural
+    rather than incidental. The exact close instant **is** due, matching
+    `classify_absence()` exactly.
     """
     if not on_canonical_grid(start_key, timeframe):
         raise ForwardTrackingError(f"{start_key.isoformat()} is off the {timeframe} grid")
+    if expected_close_time(start_key, timeframe) > reference_time:
+        raise ForwardTrackingError(
+            f"{start_key.isoformat()} is not due at {reference_time.isoformat()}: "
+            "its bar has not closed, so no provider may be asked for it"
+        )
     step = timedelta(seconds=TIMEFRAME_SECONDS_V2[timeframe])
     end_key = start_key
     while expected_close_time(end_key + step, timeframe) <= reference_time:

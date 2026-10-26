@@ -14945,3 +14945,114 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   production Neon credential exposed in D181 scrollback is not printed,
   quoted or committed here and does not appear in the diff; rotation
   remains the owner's separate action.
+
+### D184 — A11D waiting-state hardening (P1-1, P2-1)
+
+- **Decision:** a market key that is not due yet must produce **zero**
+  provider calls. **A11D stays `IMPLEMENTATION COMPLETE / REVIEW_PENDING`
+  and is not self-accepted.** Same branch
+  `a11d-forward-runtime-ingestion`, same PR #21, no new PR, not merged. No
+  migration, no schema change, no new event type, lifecycle state or
+  disposition, no new provider, no lower timeframe. A11C is untouched.
+- **P1-1 — a not-due key still reached a provider.** `_window()` began at
+  `end_key = start_key` and advanced only while *later* bars were closed,
+  so it returned the degenerate window `[start, start]` whenever the owed
+  key's own bar had not closed. With `next_market_key = 10:00`, `H1` and
+  `reference_time = 10:30`, the 10:00 bar closes at 11:00 and is not due —
+  yet crypto called `get_bounded_history()` for it and cross-asset called
+  `gateway.fetch(..., limit=1)`. The forming row was filtered out
+  afterwards, so the **durable event stream stayed correct**; the request
+  itself was the defect. It contradicted A11C's `WAITING / NOT_DUE`, spent
+  provider quota before evidence could exist, added avoidable rate-limit
+  pressure, and meant an A11E controlled poll a minute before bar close
+  would make a request that could not possibly advance state.
+  **Fix (the reviewer's option A, the smaller one).**
+  `advance_forward_signal()` returns immediately after its initial
+  rebuild when `snapshot.waiting_for_market_key is not None`. The rule is
+  **A11C's own** — `classify_absence()` returns `WAITING_NOT_DUE` exactly
+  when `expected_close_time(key, timeframe) > reference_time` — so it is
+  read from the snapshot rather than re-derived in A11D, and nothing in
+  the resolver, policy or lifecycle was modified.
+  **A non-call is not modelled as a failed call.** No
+  `acquisition_request_id` is minted, because none was ever needed, and
+  `failure` stays absent because nothing failed. `IngestionResult.acquisition`
+  is therefore `AcquisitionOutcome | None`, with `None` meaning "no
+  provider call occurred" and a `provider_called` property reading it;
+  inventing a placeholder outcome would have required a fabricated
+  `provider_as_of` instant for an observation that never happened. No
+  coverage event, no evidence event, no `EVIDENCE_UNAVAILABLE`, no
+  lifecycle event, and no second transaction: the `WAITING` result stays
+  ephemeral and unpersisted exactly as A11A §6.5b requires, which is why
+  no `WAITING` event type exists in the frozen vocabulary.
+  **Defence in depth:** `_window()` now refuses a start key whose bar has
+  not closed instead of silently returning `[start, start]`.
+  `advance_forward_signal()` never reaches it, so this only fires for a
+  caller that bypasses the `WAITING` check — a programming error, not a
+  market condition — and it makes "no provider call for a not-due key"
+  structural rather than a downstream consequence of the forming-bar
+  filter. Regressions assert the provider/gateway fake recorded **zero**
+  calls, not merely that no event was written.
+  **Both sides of the boundary are proved with exact UTC instants.** The
+  crypto fixture's first admissible key is `2024-06-01T01:00:00Z` on an H1
+  grid, closing `02:00:00Z`: at `01:59:59.999Z` there is no provider call,
+  no `acquisition_request_id`, no coverage, no evidence event, the stored
+  event count is unchanged and `waiting_for_market_key` equals that key;
+  at `02:00:00Z` exactly the normal acquisition path runs and asks for
+  that one key, inclusive on both ends. At the acquisition boundary the
+  reviewer's own instants are used directly — an H1 bar opening
+  `2024-06-03T10:00:00Z` closes `11:00:00Z`, so `10:59:59.999Z` is refused
+  with the gateway untouched and `11:00:00Z` is allowed. Cross-asset has
+  the same pair, and at the close instant the conservative
+  bars-without-coverage semantics are unchanged. An early poll followed by
+  a due poll yields exactly **one** provider call, one coverage row and a
+  gapless sequence.
+- **One existing proof's clock was moved, not its claim.** D182's
+  three-acquisitions-three-rows regression used `reference_time = key +
+  H1`, which leaves the signal in `WAITING` once the first cycle has
+  ingested `key`; cycles two and three would now correctly short-circuit.
+  The reference time moved to `key + 3 * H1` so a **due** key is still
+  owed, and the test proves the same thing: three genuine acquisitions
+  record three coverage rows with three distinct ids, one
+  `EVIDENCE_INGESTED`, and a gapless replay.
+- **P2-1 — contradictory current-facing statements in the `docs/ROADMAP.md`
+  A11 row.** It still said "still absent are provider acquisition, runtime
+  opportunity/signal ingestion, runtime route integration..." and, later,
+  "Still correctly absent for A11: no acquisition or provider execution, no
+  runtime ingestion, no API...". Both were stale after A11D. The row now
+  separates **implemented in A11D / review-pending** — automatic
+  opportunity/signal capture at the accepted runtime analysis boundaries,
+  provider-backed callable acquisition, forward evidence ingestion, the
+  runtime route integration side effects and atomic resolver/event
+  persistence — from **still absent**: any autonomous scheduler, worker or
+  polling loop, the controlled A11E live smoke, provider SLO and
+  operational hardening, analytics, metrics, UI, the public performance API
+  and all A12/A13 functionality. The D179-era sentence is now time-qualified
+  rather than deleted. **A11 = `ACTIVE / NOT COMPLETE`; A11D =
+  `IMPLEMENTATION COMPLETE / REVIEW_PENDING`; A11E = `NOT STARTED`.
+  Acceptance is not recorded.**
+- **Preserved:** the frozen `requested_window_start`/`_end` meaning; the
+  Binance `[start, end)` translation; cross-asset count-only bars yes /
+  coverage no; crypto `validate_sequence()` gap rejection;
+  `lock_signal_for_update()` before the stream reload; concurrent conflict
+  handling; one `acquisition_request_id` per **real** provider call and
+  retry idempotency; process-env-only `VSIGNAL_FORWARD_TRACKING_ENABLED`;
+  sanitized route failures; the cross-asset endpoint route proofs; mixed
+  provider provenance; signal/opportunity atomicity; own-timeframe-only
+  acquisition with no lower-timeframe path; the
+  provider-failure/no-watermark semantics; and the provider call staying
+  outside the write transaction whenever one actually occurs.
+- **Tests:** 642 focused forward-tracking (up from 634, 0 skipped); 160
+  `tests/trading_modes`; 990 crypto v3 / cross-asset / multi-strategy /
+  trading-modes; 955 A10 historical; the research guards unchanged; full
+  engine suite **4,560 passed, 0 skipped** against a real disposable
+  Postgres. `ruff check .` clean, `git diff --check` clean. Every provider
+  transport remains a fake or a mock HTTP transport: **zero live provider
+  requests, zero quota consumed, and no production database contacted.**
+- **Scope:** no live provider request, no A11E smoke, no scheduler, worker
+  or autonomous polling, no A12/A13, no analytics, UI or metrics, no
+  protected research or holdout access, no A10 replay, no migration or
+  schema change. The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`. The
+  Neon credential exposed in D181 scrollback is not printed, quoted or
+  committed here and does not appear in the diff; rotation remains the
+  owner's separate action.

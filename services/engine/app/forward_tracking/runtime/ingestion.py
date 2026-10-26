@@ -11,7 +11,8 @@ resolver as part of `prior_events`. The resolver is never called with an
 in-memory watermark that no durable event represents.
 
 The provider call happens **outside** the database transaction, so no
-network round trip is made while holding the signal row lock.
+network round trip is made while holding the signal row lock -- and when
+the owed market key is not due yet, **no provider call happens at all**.
 """
 
 from __future__ import annotations
@@ -35,10 +36,19 @@ __all__ = ["IngestionResult", "advance_forward_signal"]
 @dataclass(frozen=True)
 class IngestionResult:
     signal_id: str
-    acquisition: AcquisitionOutcome
+    #: `None` when **no provider call was made at all** because the owed
+    #: market key is not due yet (A11C `WAITING / NOT_DUE`). A non-call is
+    #: not modelled as a failed acquisition: there is no
+    #: `acquisition_request_id`, no `failure`, and no fabricated provider
+    #: instant to report.
+    acquisition: AcquisitionOutcome | None
     coverage_recorded: bool
     events_appended: int
     resolution: ForwardResolution
+
+    @property
+    def provider_called(self) -> bool:
+        return self.acquisition is not None
 
 
 def _load(conn: Connection, forward_signal_id: str) -> tuple[ForwardSignal, list]:
@@ -132,6 +142,10 @@ def advance_forward_signal(
     then happens with no lock held; the second does the whole durable write
     atomically, re-reading under the signal-row `FOR UPDATE` lock that A11B
     already uses for gapless sequencing.
+
+    One short-circuit between them: if that first rebuild answers
+    `WAITING / NOT_DUE`, this returns after the read with no provider call
+    and no second transaction, so polling early is a genuine no-op.
     """
     now = reference_time or datetime.now(tz=UTC)
     if now.tzinfo is None or now.utcoffset() is None:
@@ -143,6 +157,32 @@ def advance_forward_signal(
             signal, events, reference_time=now, verified_calendar=verified_calendar
         )
         next_key = snapshot.expected_next_market_key
+
+    if snapshot.waiting_for_market_key is not None:
+        # -- WAITING / NOT_DUE: no provider call at all ------------------
+        # A11C already decided this, via `classify_absence()`: the owed
+        # key's canonical close is still in the future, so no evidence can
+        # exist for it yet. Asking anyway would contradict `WAITING /
+        # NOT_DUE`, spend provider quota before evidence could exist, add
+        # avoidable rate-limit pressure, and let an A11E poll a minute
+        # before bar close make a request that cannot advance state.
+        #
+        # The rule is A11C's own -- `expected_close_time(key, timeframe) >
+        # reference_time` -- so it is read from the snapshot rather than
+        # re-derived here, and the exact close instant is due.
+        #
+        # This is **not** a failed acquisition: no `acquisition_request_id`
+        # is minted, because none was ever needed, and `failure` stays
+        # `None` because nothing failed. No coverage, no evidence event, no
+        # lifecycle event, and no second transaction. The `WAITING`
+        # result stays ephemeral and unpersisted, exactly as A11C requires.
+        return IngestionResult(
+            signal_id=forward_signal_id,
+            acquisition=None,
+            coverage_recorded=False,
+            events_appended=0,
+            resolution=ForwardResolution(events=(), snapshot=snapshot),
+        )
 
     # -- provider call: outside any transaction, no lock held -------------
     outcome = acquisition.acquire(
