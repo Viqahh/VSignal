@@ -15345,3 +15345,109 @@ does not say forward performance has been established.**
   then corrected; D186 closes the three re-review findings); **A11E =
   `NOT STARTED`** and not authorized until A11D acceptance is re-recorded;
   **A11 = `ACTIVE / NOT COMPLETE`**; A12 and A13 = `LOCKED / FUTURE`.
+
+### D187 — A11D final external acceptance: forward runtime capture, acquisition and ingestion
+
+- **Decision:** record the final external acceptance of A11D. **A11D =
+  `COMPLETE / ACCEPTED`.** This is the authoritative acceptance record and
+  supersedes the corrected D185 one. Docs-only: zero executable, test,
+  migration, schema or research change. PR #21 stays open and unmerged;
+  merge authorization is a separate owner action.
+- **Accepted implementation SHA:**
+  `aff1bd175d20d2ffcf67027a8178c52447f926f4`, branch
+  `a11d-forward-runtime-ingestion`, verified to still be PR #21's head at
+  the time of recording.
+- **Acceptance gate:** CI run **40361926603 = completed / success** for
+  that exact SHA — engine **4,565 passed, 0 skipped**; web **463 unit
+  tests**; **55 Playwright tests**; `Vercel – vsignal-engine` success and
+  `Vercel – vsignal-web` success (combined commit status `success`).
+- **Verdict:** **PASS**, `P0 = 0 / P1 = 0 / P2 = 0`.
+- **The three D186 findings passed external source re-review:**
+  1. a terminal immediate retry is a no-op when the next canonical bar is
+     not due, while genuinely due late evidence remains admissible for
+     ingestion without reopening a terminal outcome;
+  2. a cross-asset capability rejection no longer creates a false
+     acquisition identity or reports a provider call, and actual failed
+     provider requests retain their ids;
+  3. the A11D gate correctly documents the sanitized fail-closed tracking
+     failure behaviour.
+- **Accepted scope** — the runtime wiring from the already-accepted A11
+  pure and persistence core into the two A11 v0.1 observed analysis
+  surfaces, plus the controlled callable evidence-ingestion boundary, as
+  enumerated in the D185 record's eighteen items, which remain the
+  intended shape of an A11D acceptance and are now carried by this
+  verdict: automatic decision capture at crypto v3
+  `decision-support-analysis-v0.3` and `cross-asset-analysis-v0.1` with no
+  re-running of features, strategy, AUTO routing or risk and only the five
+  frozen dispositions; signal/opportunity atomicity with first-sealed-plan
+  precedence; both capture mappings, including cross-asset `D1` and
+  `DAILY_REFERENCE` as `SURFACE_NOT_TRACKABLE` and no manufactured
+  midnight; the internal route side effects on the three endpoints with
+  unchanged public contracts, no forward field exposed and a tracking
+  failure sanitized as a fail-closed `FORWARD_TRACKING_UNAVAILABLE`
+  carrying no raw database error or connection text; the default-off,
+  process-env-only write-enable boundary never inferred from
+  `DATABASE_URL`; the callable `advance_forward_signal()` with the
+  provider call outside the durable write transaction,
+  lock-before-reload, coverage-first ordering, an atomic resolver delta
+  and gapless sequencing; `WAITING / NOT_DUE` and a terminal immediate
+  retry both costing zero provider calls, with the exact canonical
+  bar-close instant due; crypto acquisition reusing the accepted Binance
+  Spot stack with no second adapter, own-timeframe-only, no
+  lower-timeframe inference, tick resolution, synthetic candle,
+  interpolation or forward fill; the inclusive `[K_start, K_end]` →
+  `[start_ms, end_ms)` translation with `end_ms = K_end + one canonical
+  interval` and inclusive persisted request facts; Binance close-time
+  normalization to `open + interval` with the provider's own closedness
+  respected; crypto coverage under the frozen P1-35 request-window
+  semantics with a gap-rejecting sequence validator; the conservative
+  count-only cross-asset behaviour where genuine bars become
+  `EVIDENCE_INGESTED` but **no `ACQUISITION_COVERAGE` is emitted**, so a
+  returned `K0`/`K2` pair cannot certify a missing `K1`; provider-failure
+  containment; one row per acquisition with retry idempotency; concurrent
+  ingestion with authoritative `EVIDENCE_CONFLICT`; mixed provider
+  provenance with no digest overwrite; route/API compatibility with no A12
+  surface introduced; and no new migration, no `forward_signal_state`, and
+  no new table or column.
+- **Explicit exclusions — this acceptance does NOT cover:** a controlled
+  live provider smoke; production provider reliability or availability
+  (Binance, Twelve Data, cTrader, Massive, FMP or any other); provider
+  quotas, latency or SLOs; production entitlement behaviour; autonomous
+  polling; any scheduler; any worker; automatic lifecycle advancement over
+  time; deployment operational monitoring; circuit breakers; production
+  caching; notification delivery; controlled forward-observation evidence;
+  A11E; metrics; analytics; Signal Coverage; TP-vs-SL; Resolution Rate;
+  PnL; expectancy; Sharpe; profitability; any global VSignal accuracy
+  number; live predictive accuracy; forward performance of any kind; UI;
+  any public performance API; A12; and A13.
+- **No claim is made that production forward tracking is enabled.**
+  `VSIGNAL_FORWARD_TRACKING_ENABLED` is default-off and read from the
+  process environment only; this acceptance says nothing about whether any
+  deployment currently sets it.
+- **A11D acceptance says the runtime capture/acquisition/ingestion
+  machinery is correct enough to proceed to controlled A11E validation. It
+  does not say forward performance has been established.**
+- **Historical records preserved:** D181 (implementation), D182, D183 and
+  D184 (hardening), **D185 (the first acceptance, retained with its
+  superseding note)** and D186 (the post-acceptance correction) are all
+  left as written. D187 is appended after them as the authoritative
+  acceptance; the D185 note stands, since that verdict was genuinely not
+  valid as it stood.
+- **Resulting status:** A10 = `COMPLETE / ACCEPTED` (D167); A11A =
+  `COMPLETE / ACCEPTED` (D168); A11B = `COMPLETE / ACCEPTED` (D172);
+  A11C = `COMPLETE / ACCEPTED` (D179); **A11D = `COMPLETE / ACCEPTED`
+  (D187)**; **A11E = `NOT STARTED / NEXT`**, authorized by this
+  acceptance; **A11 = `ACTIVE / NOT COMPLETE`**; A12 = `LOCKED / FUTURE`;
+  A13 = `LOCKED / FUTURE`. A11 overall is **not** complete and A12 is
+  **not** unlocked.
+- **Scope of this pass:** documentation only — `docs/DECISIONS.md`,
+  `CURRENT_PHASE.md`, `README.md`, `docs/ROADMAP.md` and
+  `docs/A11_FORWARD_SIGNAL_LIFECYCLE_DESIGN.md`. No executable, test,
+  migration, schema or research change; no version bump; no provider
+  request; no production database contact; no A11E smoke; no A10 replay;
+  no protected research or holdout access; no manual production runtime
+  deployment. The A10 sealed evidence remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`. The
+  Neon credential exposed in D181 scrollback is not printed, inspected or
+  recorded here, and no secret value appears in this record; its rotation
+  remains an owner action if not already completed.
