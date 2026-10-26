@@ -32,6 +32,10 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.analysis import AnalysisError
 from app.config import settings
+from app.forward_tracking.runtime.hook import (
+    ForwardTrackingUnavailable,
+    track_crypto_analysis_v3,
+)
 from app.history.signing import sign_artifact
 from app.market_data.binance import BinanceSpotProvider
 from app.market_data.errors import MarketDataError
@@ -153,6 +157,25 @@ def get_analysis_v3(
             detail={
                 "code": "INTERNAL_ERROR",
                 "message": "an unexpected internal error occurred",
+            },
+        ) from exc
+
+    # A11D: record the forward decision population. Internal side effect
+    # only -- the response body and schema below are unchanged. Fails
+    # closed so a successfully computed decision cannot escape tracking.
+    try:
+        track_crypto_analysis_v3(result.analysis)
+    except Exception as exc:
+        # Sanitized at the boundary, not only inside the hook: any
+        # unexpected failure in the tracking path must become this one
+        # stable code rather than leaking a connection string, a driver
+        # message or a traceback into the response.
+
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "code": ForwardTrackingUnavailable.code,
+                "message": ForwardTrackingUnavailable.message,
             },
         ) from exc
 

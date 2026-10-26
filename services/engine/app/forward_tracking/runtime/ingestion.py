@@ -1,0 +1,174 @@
+"""`advance_forward_signal()` — one controlled ingestion cycle.
+
+**No scheduler, no worker, no polling loop.** A11D exposes a callable that
+advances exactly one signal by exactly one acquisition attempt, so A11E can
+drive a controlled smoke later and nothing drives itself now.
+
+Causal ordering is the whole point of the orchestration (P1-37): a
+`GAP_RECORDED` must be justified by a **prior** `ACQUISITION_COVERAGE`, so
+the coverage event is appended *first* and then handed to the accepted A11C
+resolver as part of `prior_events`. The resolver is never called with an
+in-memory watermark that no durable event represents.
+
+The provider call happens **outside** the database transaction, so no
+network round trip is made while holding the signal row lock.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from sqlalchemy import Connection
+
+from .. import repository as repo
+from ..domain import ForwardEventType, ForwardTrackingError
+from ..models import ForwardOutcomeEvent, ForwardSignal
+from ..resolver import ForwardResolution, rebuild, resolve
+from .acquisition import AcquisitionOutcome
+
+__all__ = ["IngestionResult", "advance_forward_signal"]
+
+
+@dataclass(frozen=True)
+class IngestionResult:
+    signal_id: str
+    acquisition: AcquisitionOutcome
+    coverage_recorded: bool
+    events_appended: int
+    resolution: ForwardResolution
+
+
+def _load(conn: Connection, forward_signal_id: str) -> tuple[ForwardSignal, list]:
+    row = repo.find_signal(conn, forward_signal_id=forward_signal_id)
+    if row is None:
+        raise ForwardTrackingError(f"no sealed signal {forward_signal_id}")
+    signal = ForwardSignal(**{k: v for k, v in row.items() if k != "recorded_at"})
+    events = [
+        ForwardOutcomeEvent(**{k: v for k, v in event.items() if k != "recorded_at"})
+        for event in repo.list_events(conn, forward_signal_id=forward_signal_id)
+    ]
+    return signal, events
+
+
+def _coverage_event(
+    signal: ForwardSignal, outcome: AcquisitionOutcome
+) -> ForwardOutcomeEvent | None:
+    """A durable coverage fact, or `None` when nothing was proven.
+
+    Only a **successful** acquisition with a real canonical watermark
+    qualifies. Timeout, rate limit, auth failure, malformed payload,
+    unavailable service and an empty response all produce `None`, so
+    coverage can never advance on a failure and the resolver ends at
+    `EVIDENCE_UNAVAILABLE` instead.
+    """
+    if outcome.coverage_watermark is None:
+        return None
+    return ForwardOutcomeEvent(
+        id=uuid4(),
+        forward_signal_id=signal.forward_signal_id,
+        sequence=1,  # reallocated by the repository under the row lock
+        event_type=ForwardEventType.ACQUISITION_COVERAGE,
+        acquisition_request_id=outcome.acquisition_request_id,
+        requested_timeframe=outcome.requested_timeframe,
+        requested_window_start=outcome.requested_window_start,
+        requested_window_end=outcome.requested_window_end,
+        coverage_watermark=outcome.coverage_watermark,
+        provider=outcome.provider,
+        provider_as_of=outcome.provider_as_of,
+        data_semantics=outcome.data_semantics,
+        idempotency_key=_coverage_key(signal, outcome),
+    )
+
+
+def _coverage_key(signal: ForwardSignal, outcome: AcquisitionOutcome) -> str:
+    """One coverage row per acquisition result, so a replayed identical
+    acquisition stays a no-op instead of inflating the stream."""
+    import hashlib
+
+    assert outcome.coverage_watermark is not None
+    parts = (
+        signal.forward_signal_id,
+        ForwardEventType.ACQUISITION_COVERAGE.value,
+        outcome.provider,
+        outcome.requested_timeframe,
+        outcome.requested_window_start.isoformat(),
+        outcome.requested_window_end.isoformat(),
+        outcome.coverage_watermark.isoformat(),
+    )
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def advance_forward_signal(
+    *,
+    forward_signal_id: str,
+    begin: Callable[[], object],
+    acquisition,
+    reference_time: datetime | None = None,
+    verified_calendar=None,
+) -> IngestionResult:
+    """Acquire once, then resolve, for one sealed signal.
+
+    `begin` is the caller's transaction factory -- the accepted
+    `get_engine().begin` -- so no second engine is created and the existing
+    per-request connection pattern is reused.
+
+    Two transactions on purpose. The first only *reads* the signal and its
+    stream, to compute the next needed market-time range; the provider call
+    then happens with no lock held; the second does the whole durable write
+    atomically, re-reading under the signal-row `FOR UPDATE` lock that A11B
+    already uses for gapless sequencing.
+    """
+    now = reference_time or datetime.now(tz=UTC)
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ForwardTrackingError("reference_time must be timezone-aware")
+
+    with begin() as conn:
+        signal, events = _load(conn, forward_signal_id)
+        snapshot = rebuild(
+            signal, events, reference_time=now, verified_calendar=verified_calendar
+        )
+        next_key = snapshot.expected_next_market_key
+
+    # -- provider call: outside any transaction, no lock held -------------
+    outcome = acquisition.acquire(
+        signal, next_market_key=next_key, reference_time=now
+    )
+
+    with begin() as conn:
+        # Re-read under the write transaction: another writer may have
+        # advanced this signal while the provider call was in flight.
+        signal, events = _load(conn, forward_signal_id)
+        coverage = _coverage_event(signal, outcome)
+        appended = 0
+        if coverage is not None:
+            # Appended FIRST so the certification it justifies is already
+            # durable and lower-sequence when the resolver runs (P1-37).
+            stored = repo.append_event(conn, coverage, assign_sequence=True)
+            if stored is not None:
+                appended += 1
+                events.append(
+                    ForwardOutcomeEvent(
+                        **{k: v for k, v in stored.items() if k != "recorded_at"}
+                    )
+                )
+        resolution = resolve(
+            signal,
+            outcome.bars,
+            reference_time=now,
+            prior_events=events,
+            verified_calendar=verified_calendar,
+        )
+        for event in resolution.events:
+            if repo.append_event(conn, event, assign_sequence=True) is not None:
+                appended += 1
+
+    return IngestionResult(
+        signal_id=forward_signal_id,
+        acquisition=outcome,
+        coverage_recorded=coverage is not None,
+        events_appended=appended,
+        resolution=resolution,
+    )

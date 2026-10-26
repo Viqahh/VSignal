@@ -14526,3 +14526,137 @@ public Binance base URL.)* `BTCUSDT`/`M1` over
   not implemented; A11E = `NOT STARTED`; A11 = `ACTIVE / NOT COMPLETE`; A12
   and A13 `LOCKED / FUTURE`. The A10 sealed report remains byte-identical at
   `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+
+### D181 — A11D forward runtime ingestion: capture + acquisition
+
+- **Decision:** implement the accepted A11D slice — automatic forward
+  decision/opportunity and signal sealing at the two accepted runtime
+  analysis surfaces, plus provider-backed evidence acquisition feeding the
+  accepted A11C resolver. **A11D = `IMPLEMENTATION COMPLETE /
+  REVIEW_PENDING`, not self-accepted.** A11A (D168), A11B (D172) and A11C
+  (D179) are unchanged. **No migration and no schema change**: the accepted
+  three stores carried the slice, and a test asserts no `0007` revision
+  exists.
+- **Files:** `app/forward_tracking/runtime/{__init__,capture,tracking,
+  acquisition,ingestion,hook,settings}.py`; the two accepted routes
+  `app/api/analysis_v3.py` and `app/api/cross_asset_analysis.py` gained an
+  internal side-effect call only; eight test modules.
+- **Surfaces integrated.** `GET /api/v3/analysis/{symbol}` through its
+  accepted `AnalysisV3HttpService`, and `POST /api/v1/cross-assets/analysis`
+  (both the `/deterministic` and explanation endpoints) through the single
+  `_deterministic_analysis` boundary they already share. Tracking happens
+  **after** the authoritative artifact exists, and the explanation one
+  endpoint adds afterwards is not part of the frozen opportunity identity,
+  so both endpoints collapse onto one durable row. Legacy v1/v2, the
+  scanner, chart review, AI explanation and History actions are untouched,
+  asserted mechanically.
+- **Capture is pure and re-derives nothing.** `crypto_capture()` and
+  `cross_asset_capture()` read the published artifact — `RiskDecisionV3`,
+  `MarketOverview`, the accepted version adapter, `CrossAssetAnalysis`, the
+  accepted `interval_seconds()` and `STYLE_HORIZON_SECONDS` — and map it
+  onto the five frozen dispositions. Features, strategy evaluation, AUTO
+  routing and risk evaluation are never re-run, asserted by a source check.
+  No client-authored identity field enters the tracker, and `sealed_at` is
+  the server clock, never `generated_at`.
+- **Crypto mapping:** unavailable strategy → `ANALYSIS_UNAVAILABLE`; genuine
+  `NO_TRADE` → `NO_TRADE`; risk unavailable → `ANALYSIS_UNAVAILABLE`;
+  incomplete plan (missing entry, stop, targets or `expires_at`) →
+  `ANALYSIS_UNAVAILABLE`; `expires_at <= sealed_at` →
+  `PLAN_ALREADY_EXPIRED`; otherwise `TRACKED_SIGNAL`. A plan is never
+  manufactured to avoid an unavailable disposition.
+- **Cross-asset mapping:** `NO_TRADE` first (so a date-keyed no-trade is
+  still `NO_TRADE`); actionable date-keyed `D1` OHLC or `DAILY_REFERENCE` →
+  `SURFACE_NOT_TRACKABLE` with a `SESSION_DATE`/`OBSERVED_DATE` anchor and
+  **no manufactured midnight**; missing levels → `ANALYSIS_UNAVAILABLE`;
+  derived expiry already passed → `PLAN_ALREADY_EXPIRED`; intraday
+  `M1/M5/M15/M30/H1/H4` → `TRACKED_SIGNAL`. Expiry is derived from the
+  analysis bar per §5.3, proven invariant under a later seal.
+- **Atomicity and idempotency.** `capture_forward_decision()` checks the
+  frozen opportunity identity **first**, then seals and records inside the
+  caller's one transaction. A retry, a refresh, a later seal over the same
+  slot and four concurrent identical requests each yield exactly one
+  opportunity and one signal; a rollback leaves nothing; and no
+  `TRACKED_SIGNAL` row can exist without its signal (asserted by a SQL
+  left-join count).
+  **The contract collision the prompt warned about is unreachable**, not
+  merely guarded: every field of the `forward-opportunity-v0.1` preimage
+  that the frozen §1.4 matrix permits to vary is also a `tracking_slot_key`
+  field, and the non-shared fields (surface, analysis contract version, data
+  shape, anchor kind) are each pinned to one accepted value by the A11B
+  trust boundary. A changed opportunity identity therefore always implies a
+  changed slot. The guard remains as defence in depth and is exercised
+  directly; **no disposition was invented and no first plan is replaced.**
+- **Acquisition adds no provider.** Crypto reuses the accepted
+  `get_analysis_history` callable; cross-asset selects only the verified
+  `INTRADAY_CANDLES` cell for the exact instrument/timeframe from the
+  accepted registry and dispatches through the accepted gateway. An
+  unverified cell contacts no provider at all and fails closed. No
+  instrument, ticker or timeframe is substituted, and evidence is always at
+  `signal.timeframe` — there is no lower-timeframe path, asserted by source
+  check.
+- **A real convention mismatch was found and normalized.** The accepted
+  Binance `Candle` carries the provider's **inclusive** end,
+  `open + interval - 1ms`, while A11C's frozen evidence contract is the
+  exclusive canonical boundary `open + interval`. Copying the provider value
+  across would have failed A11C's own-timeframe check on every real bar, so
+  A11D normalizes it and still uses the provider's own value to decide
+  whether the bar has closed. The cross-asset `is_closed` flag is likewise
+  honoured.
+- **Normalized coverage window.** `requested_window_start`/`_end` are the
+  first and last canonical bar-open keys requested, both inclusive; the
+  watermark is the **newest returned** key, clamped into the window, never
+  the requested end. An empty response proves nothing. Timeout, rate limit,
+  auth failure, malformed payload and service unavailability each yield no
+  watermark, so no `ACQUISITION_COVERAGE` is emitted, no gap is certified
+  and the resolver ends at `EVIDENCE_UNAVAILABLE`. Repeated failures leave
+  every target `OPEN`.
+- **Causal ordering (P1-37).** `advance_forward_signal()` performs the
+  provider call **outside** any transaction, then opens one transaction,
+  re-reads the signal and stream, appends the successful coverage event
+  **first**, includes it in the resolver's `prior_events`, and appends the
+  resolver delta — all committed atomically. A real-Postgres test asserts
+  the coverage sequence is lower than the `GAP_RECORDED` it justifies. The
+  resolver is never called with an in-memory watermark, and no network call
+  is made while holding the signal row lock. A11B's `FOR UPDATE` gapless
+  sequencing is reused unchanged and proven gapless across cycles.
+- **Callable, not autonomous.** No scheduler, worker or polling loop exists,
+  asserted by source check for `while True`, `sleep`, `APScheduler`,
+  `BackgroundTasks` and `celery`. A11E can invoke the service for a
+  controlled smoke later.
+- **Two design decisions worth review.** (1) Tracking is gated on an
+  explicit, default-off `VSIGNAL_FORWARD_TRACKING_ENABLED`, in this
+  package's own settings object. It is **not** inferred from a configured
+  `DATABASE_URL`: treating a connection string as consent would start
+  durable writes in any environment that has one, including a test run or a
+  developer machine whose `.env` points at production. `app.config` is
+  frozen legacy production code pinned by the research guards and was not
+  modified. (2) A tracking failure fails closed as a sanitized
+  `FORWARD_TRACKING_UNAVAILABLE` 500, sanitized **at the route boundary**
+  rather than only inside the hook, so no connection string, driver message
+  or traceback can reach a response.
+- **Public contracts unchanged.** A byte-comparison test asserts the v3
+  response is identical with tracking on and off, and that no
+  `forward_signal_id`, `forward_opportunity_id`, `tracking_slot_key` or
+  `disposition` appears in the body. The accepted v3 error codes still
+  surface unchanged.
+- **Tests:** 591 focused forward-tracking tests (up from 475; A11D adds 116
+  across capture 27, acquisition 18, ingestion 17, tracking 9, routes 7 and
+  boundaries 39). Every provider transport is a **fake** — zero live
+  requests and zero quota consumed; the controlled real smoke is A11E's.
+  Crypto v3 / cross-asset / multi-strategy regression **830 passed**; A10
+  historical **955 passed**; full engine suite **4,507 passed, 0 skipped**
+  with a disposable Postgres attached. `ruff check .` clean, `git diff
+  --check` clean. One conditional skip was removed so the suite has no
+  hidden branch.
+- **Scope:** no analytics, metric, UI, public performance API, scheduler,
+  polling worker, provider SLO or controlled live smoke; no A12 or A13; no
+  A10 replay; no protected 2025 research or 2026 holdout access. No
+  strategy, risk, feature or router behaviour changed, and Stage A is never
+  re-run during outcome resolution. The A10 sealed report remains
+  byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
+- **Status:** A11A = `COMPLETE / ACCEPTED` (D168); A11B = `COMPLETE /
+  ACCEPTED` (D172); A11C = `COMPLETE / ACCEPTED` (D179); **A11D =
+  `IMPLEMENTATION COMPLETE / REVIEW_PENDING`**; A11E `NOT STARTED` and
+  **not authorized** until A11D is externally accepted; A11 = `ACTIVE / NOT
+  COMPLETE`; A12 and A13 `LOCKED / FUTURE`.

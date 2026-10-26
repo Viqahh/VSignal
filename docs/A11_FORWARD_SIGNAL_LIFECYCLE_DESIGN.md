@@ -12,14 +12,17 @@ D174/D175/D176/D177/D178) — the pure resolver, lifecycle graph and
 no migration required. External review returned **PASS**, `P0=0 / P1=0 /
 P2=0`, covering the **pure/offline** semantics only: no provider
 acquisition, runtime hook, worker, API, UI or metric is accepted by it.
-**A11D = `NOT STARTED / NEXT`. A11E = `NOT STARTED`. A11 = `ACTIVE / NOT
-COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
+**A11D = `IMPLEMENTATION COMPLETE / REVIEW_PENDING`** (D181) — runtime
+capture and provider-backed acquisition built on this contract, adding no
+provider and no migration, and **not self-accepted**. **A11E = `NOT
+STARTED`** and not authorized until A11D is externally accepted. **A11 =
+`ACTIVE / NOT COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
 
 **This document is the frozen A11A contract as accepted at D168 and is not
 rewritten by later implementation.** Statements below about what "is not
 implemented" describe the design-freeze moment, not today; the current
 implementation status is the pointer above, and the per-slice record is in
-`docs/DECISIONS.md` D168-D179.
+`docs/DECISIONS.md` D168-D181.
 
 **Revision 5 — accepted.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly
