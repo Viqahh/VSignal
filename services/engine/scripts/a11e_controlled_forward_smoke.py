@@ -590,7 +590,14 @@ def _report_advance(result, budget: RequestBudget) -> int:
     print(f"  next market key     {snapshot.expected_next_market_key.isoformat()}")
     if snapshot.waiting_for_market_key is not None:
         print(f"  waiting for         {snapshot.waiting_for_market_key.isoformat()}")
-        print("\n  NOT DUE — zero provider requests were made, by design.")
+        if not result.provider_called:
+            # Only honest when this invocation really made no call. A cycle
+            # that ingested evidence and *then* ran out of due keys has
+            # spent a request, and saying otherwise would misreport the
+            # ledger in the evidence packet.
+            print("\n  NOT DUE — zero provider requests were made, by design.")
+        else:
+            print("\n  Evidence ingested; the next key is not due yet.")
     if result.acquisition is not None and result.acquisition.failure:
         print(f"  provider failure    {result.acquisition.failure}")
         print("  (uncertainty, not a market gap and not an outcome)")

@@ -1,7 +1,16 @@
 # A11E — controlled forward smoke: runbook and evidence report
 
-**Status: `IMPLEMENTATION / REVIEW PENDING`. The live run is
-`INCOMPLETE — EVIDENCE PARTIAL`. A11E is NOT accepted.**
+**Status: `IMPLEMENTATION / REVIEW PENDING`. A11E is NOT accepted and is
+NOT self-accepted.**
+
+**Run #2 (2026-10-27) obtained a complete, contract-valid terminal forward
+outcome on real market data** — 11 Twelve Data `EURUSD M5` bars ingested,
+evaluated in market-time order, `PRIMARY: SL_HIT`, `RESOLVED`, replayed
+reproducibly from the append-only stream. See **§ Run #2** at the end of
+this document, which supersedes the Run #1 verdict below for the gates it
+covers. Crypto v3, live coverage events, certified gaps, evidence
+conflicts and mixed provenance remain **untested**. Run #1 (2026-10-26)
+is retained as written.
 
 This document is both the operator runbook and the evidence packet for the
 single authorized A11E run of **2026-10-26**. Nothing here is a trading,
@@ -432,3 +441,226 @@ should be re-authorized explicitly rather than stretched.
   The A10 sealed report remains
   `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`.
 - No migration, schema change or new provider adapter was added.
+
+---
+
+# Run #2 — authorized live smoke, 2026-10-27
+
+**Verdict: the forward-observation gates are `PASS`. A11E's own live-run
+gate is `PASS` for crypto-independent evidence and remains `INCOMPLETE`
+for crypto v3 and for coverage/conflict/provenance semantics.** A11E is
+still `IMPLEMENTATION / REVIEW PENDING` and is **not** self-accepted.
+
+Run #1 (2026-10-26) sealed a signal but ingested nothing. **Run #2
+obtained a complete, contract-valid terminal forward outcome on real
+market data**, replayed offline and reproducibly.
+
+## 1. Environment
+
+| | |
+|---|---|
+| Date | 2026-10-27, 08:07–13:55 UTC (FX open, Tuesday, London/NY sessions) |
+| Operator | the D193-reviewed `a11e_controlled_forward_smoke.py`, unchanged in behaviour |
+| Provider | **Twelve Data**, verified `EURUSD` `M5` `INTRADAY_CANDLES` capability |
+| Entry gate | PR #23 HEAD `dcd90e905a7805483baf8a41dec405af6a2b5391`, CI `40469224745` completed/success, combined commit status success |
+| Database | disposable PostgreSQL 16 container, `127.0.0.1:55062` published explicitly, label `com.vsignal.a11e.disposable=true`, image `postgres:16-alpine`, container `5553a70af83b`, cluster `7701330467237449761` |
+| Ledger | `artifacts/a11e/run2_request_ledger.json`, fresh, **6 / 12** |
+| Run #1 ledger | preserved byte-for-byte, sha256 `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`, still 12 entries |
+| Production | **never contacted.** No Neon connection, no production flag, no deployment, no trade |
+
+All five gates passed before the first request: literal `127.0.0.1`
+endpoint with explicit port; local `unix://` Docker context; container
+running, labelled, approved image, publishing exactly `127.0.0.1:55062`;
+in-database marker, no managed-provider settings, zero production rows.
+
+## 2. Request ledger — 6 of 12
+
+| # | At (UTC) | Host | Path | Outcome |
+|---|---|---|---|---|
+| 1 | 08:07:17 | `api.twelvedata.com` | `/time_series` | HTTP 200 |
+| 2 | 08:28:28 | `api.twelvedata.com` | `/time_series` | HTTP 200 |
+| 3 | 08:45:06 | `api.twelvedata.com` | `/time_series` | HTTP 200 |
+| 4 | 12:55:37 | `api.twelvedata.com` | `/time_series` | HTTP 200 |
+| 5 | 13:33:24 | `api.twelvedata.com` | `/time_series` | HTTP 200 |
+| 6 | 13:55:47 | `api.twelvedata.com` | `/time_series` | HTTP 200 |
+
+Every attempt is machine-charged at the transport. **No unmetered
+diagnostic call was made** — Run #1's `curl` probes are not repeated, and
+provider currency was measured from the `observe` response itself at no
+extra cost. The ceiling was never approached; the run stopped on evidence,
+not on allowance.
+
+## 3. The incident that cost the first attempt
+
+Attempt 1 (08:07–08:45, requests 1–3) **did** produce real evidence: 7
+Twelve Data bars (08:10–08:40) ingested, all 7 evaluated in market-time
+order, `SEALED → ACTIVE`, 16 gapless events, digest
+`cc8560b0f85e4bb4d8362bcafdf37aa74e0074e3f47a7c961c20fb0a27a2b6d7`.
+
+**That database was then destroyed by the implementer's own error.** After
+a reporting fix, the focused test suite was run with
+`VSIGNAL_TEST_DATABASE_URL` pointing at the **live smoke instance**; the
+forward-tracking fixtures truncate the forward stores between tests, so
+the sealed signal and all 16 events were wiped and the marker dropped.
+Verified afterwards: `forward_signals` 0 rows, `forward_outcome_events` 0
+rows, marker absent, while the container itself had been up continuously
+for 5 hours and never restarted.
+
+The observation genuinely happened and its operator output is in the
+execution log, but **the append-only store that was the authoritative
+artifact is gone, so digest `cc8560b0…` cannot be reproduced from a
+database and is not offered as evidence.** It is recorded here as a
+destroyed observation, not as a result.
+
+A structural guard was added so this cannot recur: the operator now
+**refuses an endpoint that is also `VSIGNAL_TEST_DATABASE_URL`**, with a
+regression. Care is not a control.
+
+Attempt 2 (12:55–13:55, requests 4–6) was run on a **new** container with
+the test suite pointed at a separate throwaway database.
+
+## 4. The sealed signal
+
+```
+opportunity         eb9b190243cb7f697c7c5dd58dd80d3ef692eda7e1de190c5ceb639a9de06c1a
+disposition         TRACKED_SIGNAL
+signal              0a9b7977d387ab77a063553e175bac50c6db326d4f1a45e74594c7b23db6e9de
+identity version    forward-signal-v0.1      target policy  cross-asset-risk-v0.1
+instrument / tf     EURUSD M5                direction      BUY
+analysis anchor     BAR_OPEN_UTC 2026-10-27T12:50:00+00:00   (closes 12:55)
+sealed at           2026-10-27T12:55:37.808954+00:00
+first admissible    2026-10-27T13:00:00+00:00
+expires at          2026-10-27T15:55:00+00:00
+stop                1.114894285714285714285714286
+PRIMARY target      1.116310285714285714285714286
+```
+
+The **causal cut is observable and correct**: the analysis bar closes
+12:55, the seal is 12:55:37, so `causal_cut = max(sealed_at,
+analysis_bar_close) = 12:55:37` and the first admissible canonical key is
+the next whole bar open, **13:00** — never the bar the decision was made
+on. Provider currency at seal: the newest closed bar served was 12:50,
+closing 12:55, i.e. current to within ~38 s.
+
+## 5. Real ingested bars and the resolved outcome
+
+**11 genuine Twelve Data closed bars ingested**: 13:00, 13:05, 13:10,
+13:15, 13:20, 13:25, 13:30, 13:35, 13:40, 13:45, 13:50. Provenance
+`['TWELVE_DATA']` throughout. No synthetic, interpolated or
+forward-filled bar.
+
+```
+ 1  EVIDENCE_INGESTED      13:05  TWELVE_DATA      14  STATE_CHANGED
+ 2  EVIDENCE_INGESTED      13:10  TWELVE_DATA      15  EVIDENCE_EVALUATED  13:05
+ 3  EVIDENCE_INGESTED      13:15  TWELVE_DATA      16  EVIDENCE_EVALUATED  13:10
+ 4  EVIDENCE_INGESTED      13:20  TWELVE_DATA      17  TARGET_RESOLVED     13:10
+ 5  EVIDENCE_INGESTED      13:25  TWELVE_DATA      18  STOP_HIT            13:10
+ 6  SESSION_UNVERIFIED     13:00                   19  STATE_CHANGED
+ 7  EVIDENCE_INGESTED      13:00  TWELVE_DATA      20  LATE_EVIDENCE_IGNORED 13:15
+ 8  EVIDENCE_INGESTED      13:30  TWELVE_DATA      21  LATE_EVIDENCE_IGNORED 13:20
+ 9  EVIDENCE_INGESTED      13:35  TWELVE_DATA      22  LATE_EVIDENCE_IGNORED 13:25
+10  EVIDENCE_INGESTED      13:40  TWELVE_DATA      23  LATE_EVIDENCE_IGNORED 13:30
+11  EVIDENCE_INGESTED      13:45  TWELVE_DATA      24  LATE_EVIDENCE_IGNORED 13:35
+12  EVIDENCE_INGESTED      13:50  TWELVE_DATA      25  LATE_EVIDENCE_IGNORED 13:40
+13  EVIDENCE_EVALUATED     13:00                   26  LATE_EVIDENCE_IGNORED 13:45
+                                                   27  LATE_EVIDENCE_IGNORED 13:50
+```
+
+```
+lifecycle         RESOLVED          target states   PRIMARY: SL_HIT
+evaluated keys    13:00, 13:05, 13:10              coverage marks  []
+certified gaps    []                unavailable keys  []
+next market key   2026-10-27T13:15:00+00:00        provenance  ['TWELVE_DATA']
+```
+
+**Four accepted contract rules were demonstrated on live data, not
+fixtures:**
+
+1. **Market-time ordering, never arrival order.** 13:00 arrived *after*
+   13:05–13:25 (sequence 6→7 is the gap clearing), yet evaluation ran
+   13:00 → 13:05 → 13:10 in chronological order. This is A11C's frozen
+   P1-3 rule, observed in the wild.
+2. **A blocking absence does not become a gap.** Twelve Data did not
+   serve the 13:00 bar at 13:33, so the resolver recorded
+   `SESSION_UNVERIFIED` and **refused to evaluate past it** — later bars
+   were kept as evidence but could not decide the outcome. No
+   `GAP_RECORDED`, no coverage, nothing fabricated. When the bar was
+   backfilled the gap cleared and resolution proceeded.
+3. **A real terminal resolution.** The 13:10 bar was `O 1.11512 / H
+   1.11526 / L 1.11474 / C 1.11519`. The sealed stop `1.1148943` lies
+   below the low, so it was breached; the target `1.1163103` lies above
+   the high, so it was not reached. `SL_HIT` is therefore the only
+   contract-valid verdict, with no same-bar ambiguity.
+4. **Late evidence never reopens a terminal state.** Eight bars after
+   13:10 were ingested and audited as `LATE_EVIDENCE_IGNORED`;
+   `evaluated keys` correctly stops at 13:10.
+
+**This is one observation of machinery correctness. It is not a
+performance result.** A single stopped-out signal is not an accuracy,
+profitability or expectancy figure, and none is published.
+
+## 6. Replay verification
+
+Offline, no provider access, from the append-only stream alone:
+
+- 27 events, sequence **gapless** `1..27`;
+- every observed state reconstructed — lifecycle, target state, ingested
+  keys, evaluated keys, empty coverage and gap sets, next market key,
+  provenance;
+- stream digest **`59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`**, identical across **three independent replays**, computed under the D189 complete-digest formula that binds every persisted event fact.
+
+## 7. Run #1 versus Run #2
+
+| | Run #1 (10-26) | Run #2 (10-27) |
+|---|---|---|
+| Surface reached | cross-asset only | cross-asset only |
+| Requests | 12 / 12 (incl. 8 unmetered-then-recorded diagnostics) | **6 / 12, all transport-metered** |
+| Signal sealed | yes (`581375ef…`) | yes (`0a9b7977…`) |
+| Real bars ingested | **0** | **11** |
+| Bars evaluated | 0 | 3 (halting at the terminal bar) |
+| Lifecycle reached | `SEALED` | **`RESOLVED`** |
+| Outcome | none | **`PRIMARY: SL_HIT`** |
+| `WAITING / NOT_DUE` proved live | yes | not re-exercised (covered by tests) |
+| Identity gates | none existed | all five passed |
+| Digest reproducible | superseded, uncomputable | **yes, 3× identical** |
+
+## 8. Gate assessment
+
+| Gate | Run #2 |
+|---|---|
+| Entry gate (HEAD + CI) | **PASS** |
+| Bounded spend, metered at the transport | **PASS** — 6/12, no unmetered call |
+| Database isolation and instance identity | **PASS** |
+| Real signal sealed from the accepted analysis path | **PASS** |
+| Causal cut respected | **PASS** |
+| Genuine provider-sourced closed bars ingested | **PASS** — 11 bars |
+| Bars evaluated against the sealed plan | **PASS** |
+| Contract-valid resolved outcome | **PASS** — `SL_HIT`, verified against the bar |
+| Market-time ordering on live data | **PASS** |
+| Late evidence ignored after terminal | **PASS** |
+| Replay reconstructs every state, reproducibly | **PASS** |
+| Crypto v3 live observation | **INCOMPLETE** — `api.binance.com` still unreachable; no endpoint substituted |
+| `ACQUISITION_COVERAGE` observed live | **INCOMPLETE** — cross-asset correctly cannot emit it (D183); only crypto can, and crypto is unreachable |
+| `GAP_RECORDED` observed live | **INCOMPLETE** — unreachable on this surface by design |
+| `EVIDENCE_CONFLICT` / mixed provenance live | **INCOMPLETE** — one provider only |
+| Run #1 attempt-1 evidence | **DESTROYED** by implementer error; recorded, not claimed |
+
+## 9. Untested and outstanding
+
+- **Crypto v3 remains entirely unobserved.** Its bounded
+  `[start_ms, end_ms)` translation, close-time normalization and
+  `ACQUISITION_COVERAGE` emission are proven only by test.
+- **No coverage event, certified gap, evidence conflict or mixed
+  provenance** has ever been observed live.
+- **A systematic Twelve Data behaviour was observed and is worth
+  recording**: on both attempts the bar immediately following the seal
+  (08:10, then 13:00) was absent from the series for roughly 15–20
+  minutes and then backfilled. A11E handled it conservatively both times.
+  This is an observation, not a characterisation of the vendor's SLA.
+- **`SESSION_UNVERIFIED` rather than `EVIDENCE_UNAVAILABLE`** was recorded
+  for the absent key, because no verified calendar was supplied. That is
+  the accepted fail-closed behaviour; no calendar was fabricated.
+- One operator **reporting defect was found and fixed mid-run**: a cycle
+  that ingested evidence and then ran out of due keys printed "zero
+  provider requests were made" although it had spent one. Corrected before
+  any operator output was quoted as evidence.

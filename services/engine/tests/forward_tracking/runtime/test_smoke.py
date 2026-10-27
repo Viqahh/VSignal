@@ -1419,3 +1419,32 @@ def test_an_unknown_docker_context_fails_closed_against_real_docker() -> None:
         require_local_docker_context(
             {"DOCKER_CONTEXT": "vsignal-no-such-context-d193"}
         )
+
+
+def test_the_smoke_endpoint_may_not_be_the_test_database(monkeypatch) -> None:
+    """The live smoke instance and the test instance must differ.
+
+    Learned the hard way during Run #2: pointing the focused suite at the
+    live smoke database let the forward-tracking fixtures truncate the
+    forward stores, destroying a sealed signal and sixteen real events
+    mid-run. Care is not a control; this is.
+    """
+    monkeypatch.setenv(
+        "VSIGNAL_TEST_DATABASE_URL", "postgresql://u:p@127.0.0.1:55062/vsignal"
+    )
+    with pytest.raises(DatabaseTargetRefused, match="also VSIGNAL_TEST_DATABASE_URL"):
+        require_loopback_endpoint("postgresql://u:p@127.0.0.1:55062/vsignal")
+    # A different port on the same host is fine -- that is a separate
+    # container, which is the whole point.
+    assert require_loopback_endpoint(
+        "postgresql://u:p@127.0.0.1:55099/vsignal"
+    ) == (LOOPBACK_HOST, 55099)
+
+
+def test_the_shared_database_guard_is_inert_when_no_test_url_is_set(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("VSIGNAL_TEST_DATABASE_URL", raising=False)
+    assert require_loopback_endpoint(
+        "postgresql://u:p@127.0.0.1:55062/vsignal"
+    ) == (LOOPBACK_HOST, 55062)

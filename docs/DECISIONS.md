@@ -16136,3 +16136,130 @@ does not say forward performance has been established.**
   with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
   `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
   external review.
+
+### D194 — A11E authorized live smoke Run #2: a real resolved forward outcome
+
+- **Decision:** record the second authorized A11E live-smoke run.
+  **Run #2 obtained a complete, contract-valid terminal forward outcome on
+  real market data.** A11E nevertheless stays
+  `IMPLEMENTATION / REVIEW PENDING` and is **not** self-accepted: crypto
+  v3 and several event classes remain unobserved. Same branch, same PR
+  #23, not merged. **D167, D187 and D188–D193 are preserved verbatim.**
+  A11A–A11D stay frozen; A11D remains `COMPLETE / ACCEPTED` (D187). No
+  production database connection, no trading, no scheduler, no migration,
+  no deployment, no A12/A13.
+- **Entry gate:** PR #23 HEAD `dcd90e905a7805483baf8a41dec405af6a2b5391`,
+  CI run **40469224745 = completed/success**, combined commit status
+  success. Verified before provisioning.
+- **Environment:** a **new** disposable PostgreSQL 16 container published
+  explicitly as `127.0.0.1:55062`, labelled
+  `com.vsignal.a11e.disposable=true`, image `postgres:16-alpine`,
+  container `5553a70af83b`, cluster `7701330467237449761`. All five gates
+  passed before the first request: literal loopback endpoint with explicit
+  port, local `unix://` Docker context, container running/labelled/approved
+  image/publishing exactly that endpoint, and the in-database marker with
+  no managed-provider settings and zero production rows. **Production Neon
+  was never contacted.**
+- **Budget: 6 of 12**, every attempt machine-charged at the transport, all
+  six to `api.twelvedata.com/time_series`, all HTTP 200. **No unmetered
+  diagnostic call was made** — Run #1's `curl` probes were not repeated,
+  and provider currency was read from the `observe` response itself at no
+  extra cost. The run stopped on evidence, not on allowance. The Run #1
+  ledger is preserved byte-for-byte at sha256
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`,
+  still 12 entries, and was never reset or replenished.
+- **The first attempt's evidence was destroyed by implementer error, and
+  that is recorded rather than hidden.** Requests 1–3 (08:07–08:45) did
+  produce real evidence: 7 Twelve Data bars (08:10–08:40) ingested, all
+  evaluated in market-time order, `SEALED → ACTIVE`, 16 gapless events,
+  digest `cc8560b0f85e4bb4d8362bcafdf37aa74e0074e3f47a7c961c20fb0a27a2b6d7`.
+  After a reporting fix the focused test suite was then run with
+  `VSIGNAL_TEST_DATABASE_URL` pointing at the **live smoke instance**; the
+  forward-tracking fixtures truncate the forward stores between tests, so
+  the sealed signal and all 16 events were wiped and the marker dropped.
+  Confirmed afterwards: both stores at 0 rows while the container had been
+  up continuously for 5 hours and never restarted. The observation
+  happened, but the append-only store that was its authoritative artifact
+  is gone, so that digest **cannot be reproduced from a database and is
+  not offered as evidence**.
+  A structural guard now prevents recurrence: `require_loopback_endpoint()`
+  **refuses an endpoint that is also `VSIGNAL_TEST_DATABASE_URL`**, with a
+  regression and a second test proving the guard is inert when that
+  variable is unset. Care is not a control.
+- **The sealed signal** (attempt 2, on a fresh container): opportunity
+  `eb9b190243cb7f697c7c5dd58dd80d3ef692eda7e1de190c5ceb639a9de06c1a`,
+  disposition `TRACKED_SIGNAL`, signal
+  `0a9b7977d387ab77a063553e175bac50c6db326d4f1a45e74594c7b23db6e9de`,
+  `forward-signal-v0.1` / `cross-asset-risk-v0.1`, `EURUSD M5`, **BUY**,
+  stop `1.114894285714285714285714286`, PRIMARY target
+  `1.116310285714285714285714286`, expires 15:55.
+  The **causal cut is observable and correct**: the analysis bar closes
+  12:55, the seal is 12:55:37, so the first admissible canonical key is
+  the next whole bar open, **13:00** — never the bar the decision was made
+  on. Provider currency at seal: newest closed bar served was 12:50,
+  closing 12:55, current to within ~38 seconds.
+- **Eleven genuine Twelve Data closed bars ingested** — 13:00 through
+  13:50 — sole provenance `TWELVE_DATA`, none synthetic, interpolated or
+  forward-filled. **Three evaluated**, halting at the terminal bar.
+  **Four accepted contract rules were demonstrated on live data rather
+  than fixtures:**
+  (1) **market-time ordering, never arrival order** — 13:00 arrived
+  *after* 13:05–13:25, yet evaluation ran 13:00 → 13:05 → 13:10, which is
+  A11C's frozen P1-3 rule observed in the wild;
+  (2) **a blocking absence did not become a gap** — Twelve Data did not
+  serve the 13:00 bar at 13:33, so the resolver recorded
+  `SESSION_UNVERIFIED` and refused to evaluate past it, keeping later bars
+  as evidence that could not decide the outcome, with no `GAP_RECORDED`
+  and no coverage; when the provider backfilled the bar the gap cleared
+  and resolution proceeded;
+  (3) **a real terminal resolution** — the 13:10 bar was `O 1.11512 / H
+  1.11526 / L 1.11474 / C 1.11519`; the sealed stop `1.1148943` lies below
+  that low so it was breached, while the target `1.1163103` lies above
+  that high so it was not reached, making `SL_HIT` the only contract-valid
+  verdict with no same-bar ambiguity;
+  (4) **late evidence never reopened a terminal state** — eight bars after
+  13:10 were ingested and audited as `LATE_EVIDENCE_IGNORED`, with
+  `evaluated keys` correctly stopping at 13:10.
+  Final state: **`RESOLVED`, `PRIMARY: SL_HIT`**, empty coverage and
+  certified-gap sets, next market key 13:15.
+- **Replay verification:** offline, with no provider access, from the
+  append-only stream alone — 27 events, sequence **gapless `1..27`**,
+  every observed state reconstructed, and stream digest
+  **`59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`**
+  identical across **three independent replays**, under the D189
+  complete-digest formula that binds every persisted event fact.
+- **This is one observation of machinery correctness, not a performance
+  result.** A single stopped-out signal is not an accuracy, profitability,
+  expectancy, TP-vs-SL or Signal Coverage figure, and **no such figure is
+  published anywhere.** The A10B6 claim boundary is intact.
+- **Still untested, and explicitly not passes:** crypto v3 was again never
+  observed, because `api.binance.com` remains unreachable from the
+  authorized environment and **no endpoint was substituted**; no
+  `ACQUISITION_COVERAGE` has been observed live, and on the cross-asset
+  surface it correctly cannot be (D183), so only crypto could supply it;
+  no `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance has been
+  observed live; and `WAITING / NOT_DUE` was not re-exercised in Run #2,
+  being already proven live in Run #1 and by test.
+- **Two implementation issues were found during the run and fixed.** A
+  reporting defect printed "zero provider requests were made" for a cycle
+  that had ingested evidence and then run out of due keys, having spent a
+  request — corrected before any operator output was quoted as evidence.
+  And the shared-test-database guard above. Neither changes provider
+  behaviour, the budget contract, the digest or any A11A–D contract.
+- **An observation about the provider, offered as such and not as a
+  characterisation of its SLA:** on both attempts the bar immediately
+  following the seal (08:10, then 13:00) was absent from the series for
+  roughly 15–20 minutes and was then backfilled. A11E handled it
+  conservatively both times, which is why the D183 no-coverage rule and
+  A11C's gap-blocking matter in practice rather than only in principle.
+- **Tests:** 94 focused A11E tests, up from 92 — the two new ones covering
+  the shared-test-database refusal and the guard's inertness when the
+  variable is unset. 745 focused `forward_tracking`; full engine suite
+  **4,663 passed, 0 skipped**. `ruff check .` clean, `git diff --check` clean.
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); A11A–A11C
+  `COMPLETE / ACCEPTED`; A11D `COMPLETE / ACCEPTED` (D187); **A11E
+  `IMPLEMENTATION / REVIEW PENDING` — live forward observation now
+  substantially evidenced, crypto v3 and the coverage/conflict/provenance
+  classes still unobserved**; **A11 `ACTIVE / NOT COMPLETE`**; A12 and A13
+  `LOCKED / FUTURE`. Awaiting independent external review; **A11E is not
+  marked accepted here.**

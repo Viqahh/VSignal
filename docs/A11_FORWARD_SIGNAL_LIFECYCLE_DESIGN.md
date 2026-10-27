@@ -22,7 +22,7 @@ provider reliability, availability, quotas or SLOs, autonomous polling,
 any scheduler or worker, metrics, analytics, UI, a public performance API,
 any forward-performance claim, or A12/A13 — and it asserts nothing about
 whether production forward tracking is enabled. **A11E = `IMPLEMENTATION /
-REVIEW PENDING`** (D188, hardened in D189-D193) — the bounded controlled-forward-smoke operator
+REVIEW PENDING`** (D188, hardened in D189-D193; Run #2 in D194) — the bounded controlled-forward-smoke operator
 and the single authorized live run, whose evidence is **incomplete**: see
 `docs/A11E_CONTROLLED_FORWARD_SMOKE.md`. Not self-accepted. **A11 =
 `ACTIVE / NOT COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
@@ -31,7 +31,7 @@ and the single authorized live run, whose evidence is **incomplete**: see
 rewritten by later implementation.** Statements below about what "is not
 implemented" describe the design-freeze moment, not today; the current
 implementation status is the pointer above, and the per-slice record is in
-`docs/DECISIONS.md` D168-D193.
+`docs/DECISIONS.md` D168-D194.
 
 **Revision 5 — accepted.** The first review returned **CHANGES REQUIRED** with P1-1..P1-4
 and decisions on OQ-1..OQ-5 (§15). The re-review accepted those as correctly

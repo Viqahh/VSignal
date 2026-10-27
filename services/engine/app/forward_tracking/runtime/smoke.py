@@ -389,6 +389,21 @@ def require_loopback_endpoint(url: str) -> tuple[str, int]:
             "matched against the container's published binding. No provider "
             "request and no write was made."
         )
+    test_url = (os.environ.get("VSIGNAL_TEST_DATABASE_URL") or "").strip()
+    if test_url:
+        test_parts = urlsplit(test_url)
+        if (test_parts.hostname or "").strip().lower() == host and (
+            test_parts.port == port
+        ):
+            raise DatabaseTargetRefused(
+                "this endpoint is also VSIGNAL_TEST_DATABASE_URL. The "
+                "forward-tracking test fixtures truncate the forward stores "
+                "between tests, so running the suite against the live smoke "
+                "instance destroys the very evidence the run exists to "
+                "produce -- which is exactly what happened once. Point the "
+                "smoke at its own container. No provider request and no "
+                "write was made."
+            )
     return host, port
 
 

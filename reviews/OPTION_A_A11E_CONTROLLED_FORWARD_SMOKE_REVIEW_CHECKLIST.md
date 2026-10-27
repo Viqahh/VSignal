@@ -183,14 +183,49 @@ external-review and acceptance box is deliberately left unchecked.**
       stated in the report rather than silently restated.
 - [x] 12 / 12 requests, ceiling never exceeded, then failed closed.
 
+## F2. Run #2 live evidence (2026-10-27)
+
+- [x] Entry gate re-verified: HEAD `dcd90e9`, CI `40469224745` success.
+- [x] New disposable container, `127.0.0.1:55062` published explicitly,
+      labelled, approved image; all five gates passed before any request.
+- [x] Fresh Run #2 ledger; **6 / 12** requests, every one metered at the
+      transport, **no unmetered diagnostic call**. Run #1's 12/12 ledger
+      preserved byte-for-byte (sha256 `877a9e97…bc6b087f`).
+- [x] Real cross-asset `TRACKED_SIGNAL` sealed (`0a9b7977…`), EURUSD M5
+      BUY, causal cut correct (anchor closes 12:55, sealed 12:55:37, first
+      admissible 13:00).
+- [x] **11 genuine Twelve Data closed bars ingested** (13:00–13:50), sole
+      provenance `TWELVE_DATA`, none synthetic or interpolated.
+- [x] **Market-time ordering demonstrated live**: 13:00 arrived after
+      13:05–13:25 yet evaluation ran 13:00 → 13:05 → 13:10.
+- [x] A blocking absence stayed uncertainty: `SESSION_UNVERIFIED` for the
+      absent 13:00 key, no `GAP_RECORDED`, no coverage, evaluation refused
+      to pass it; the gap cleared when the provider backfilled.
+- [x] **Contract-valid terminal resolution**: `PRIMARY: SL_HIT`,
+      `RESOLVED`. Verified against the real bar — 13:10 low 1.11474
+      breached the sealed stop 1.1148943 while its high 1.11526 never
+      reached the target 1.1163103, so there is no same-bar ambiguity.
+- [x] Late evidence never reopened the terminal state: 8
+      `LATE_EVIDENCE_IGNORED`, evaluation stopping at 13:10.
+- [x] Replay reconstructs every state offline; 27 events gapless `1..27`;
+      digest `59b310a1…0c4a8c5c` identical across **three** replays.
+- [x] **No performance claim.** One stopped-out observation is not an
+      accuracy, profitability or expectancy figure, and none is published.
+- [x] Attempt 1's evidence was **destroyed by implementer error** (the
+      focused suite was pointed at the live smoke database, whose fixtures
+      truncate the forward stores). Recorded as destroyed, not claimed; a
+      structural guard now refuses an endpoint that is also
+      `VSIGNAL_TEST_DATABASE_URL`, with a regression.
+- [ ] *External:* Run #2 evidence independently audited.
+
 ## G. Gates NOT met — recorded as limitations, not passes
 
 - [ ] Crypto v3 live observation — **BLOCKED**, `api.binance.com`
       unreachable (TLS blocked at the network level; DNS resolves and
-      general egress works).
-- [ ] A real closed bar ingested on any surface.
-- [ ] A bar evaluated against barriers.
-- [ ] A forward outcome resolved (TP / SL / EXPIRED / AMBIGUOUS).
+      general egress works). Still true after Run #2.
+- [x] A real closed bar ingested on any surface — **Run #2: 11 bars.**
+- [x] A bar evaluated against barriers — **Run #2: 3 evaluated.**
+- [x] A forward outcome resolved — **Run #2: `SL_HIT` / `RESOLVED`.**
 - [ ] `ACQUISITION_COVERAGE` observed live.
 - [ ] `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance observed
       live.
@@ -213,9 +248,9 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## I. Verification run
 
-- [x] 92 focused A11E tests; 743 focused `forward_tracking`; 160
+- [x] 94 focused A11E tests; 745 focused `forward_tracking`; 160
       `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
-      955 A10 historical; full engine suite **4,661 passed, 0 skipped**
+      955 A10 historical; full engine suite **4,663 passed, 0 skipped**
       against disposable PostgreSQL.
 - [x] `ruff check .` clean; `git diff --check` clean.
 - [x] CI green on the final implementation SHA.
