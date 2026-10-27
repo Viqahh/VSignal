@@ -16035,6 +16035,15 @@ does not say forward performance has been established.**
   ordering proofs. 738 focused `forward_tracking`; full engine suite
   **4,656 passed, 0 skipped** against disposable PostgreSQL.
   `ruff check .` clean, `git diff --check` clean.
+  **One of these tests was initially environment-dependent and CI caught
+  it.** The `PGOPTIONS` spoof regression asserted that the same target was
+  refused specifically as *unverifiable provenance*; CI addresses its
+  PostgreSQL service as `localhost`, which the new endpoint gate refuses
+  **before** Docker is consulted, so the wording differed and the engine
+  job failed. The assertion now checks that the gate refuses without
+  pinning which gate refuses -- either refusal makes the test's point, and
+  the specific wordings are pinned by their own dedicated tests. Verified
+  locally under both `localhost` and `127.0.0.1` addressing.
 - **Still blocked, unchanged:** crypto v3 was never observed
   (`api.binance.com` unreachable, no endpoint substituted); no real closed
   bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,

@@ -907,8 +907,14 @@ def test_a_real_postgres_can_spoof_the_correlation_token_via_pgoptions() -> None
         # ...and the in-database layer therefore accepts it outright.
         verify_disposable_instance(probe, expected_token=TOKEN)
         # Which is precisely why the identity proof is Docker provenance:
-        # this same target has no approved container behind it.
-        with pytest.raises(DatabaseTargetRefused, match="Unverifiable"):
+        # this same target has no approved container behind it, so the
+        # gate refuses it however the shared test database is addressed.
+        # The *reason* is deliberately not asserted here -- CI addresses
+        # the container as `localhost`, which the D192 endpoint gate
+        # refuses before Docker is even consulted, while a `127.0.0.1`
+        # URL would reach the container gate. Either refusal makes the
+        # point; the specific wordings are pinned by their own tests.
+        with pytest.raises(DatabaseTargetRefused):
             require_provisioned_container(url, "no-such-a11e-container")
     finally:
         with engine.begin() as conn:
