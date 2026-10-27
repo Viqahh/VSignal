@@ -76,6 +76,18 @@ is refused as ambiguous — unset one.
 correlation field (`-c a11e.instance_token=…` at provisioning), but it is
 **not** an identity proof and is never relied on as one.
 
+**Export the evidence before destroying the container.** A disposable
+instance is disposable; Run #2's store survived only because an anonymous
+Docker volume happened to linger.
+
+```bash
+python scripts/a11e_controlled_forward_smoke.py export \
+    --signal <id> --out artifacts/a11e/<run>_event_stream_export.json
+python scripts/a11e_controlled_forward_smoke.py verify-export \
+    --export artifacts/a11e/<run>_event_stream_export.json   # offline
+# only then: docker rm -f <container>
+```
+
 ```bash
 # offline, zero requests
 python scripts/a11e_controlled_forward_smoke.py plan
@@ -587,10 +599,15 @@ fixtures:**
    `GAP_RECORDED`, no coverage, nothing fabricated. When the bar was
    backfilled the gap cleared and resolution proceeded.
 3. **A real terminal resolution.** The 13:10 bar was `O 1.11512 / H
-   1.11526 / L 1.11474 / C 1.11519`. The sealed stop `1.1148943` lies
-   below the low, so it was breached; the target `1.1163103` lies above
-   the high, so it was not reached. `SL_HIT` is therefore the only
-   contract-valid verdict, with no same-bar ambiguity.
+   1.11526 / L 1.11474 / C 1.11519`. The candle **low 1.11474 is below
+   the sealed stop 1.1148943**, so the stop was breached; the candle
+   **high 1.11526 is below the target 1.1163103**, so the target was never
+   reached. `SL_HIT` is therefore the only contract-valid verdict, with no
+   same-bar ambiguity.
+   *(The comparison here was stated backwards in the first draft of this
+   report and in D194 — "the stop lies below the low" — and was corrected
+   in D195. The observation, the prices and the outcome are unchanged;
+   only the explanatory sentence was wrong.)*
 4. **Late evidence never reopens a terminal state.** Eight bars after
    13:10 were ingested and audited as `LATE_EVIDENCE_IGNORED`;
    `evaluated keys` correctly stops at 13:10.
@@ -600,6 +617,55 @@ performance result.** A single stopped-out signal is not an accuracy,
 profitability or expectancy figure, and none is published.
 
 ## 6. Replay verification
+
+### 6.0 Independent, committed, event-level evidence (D195)
+
+The first version of this report published a digest that **could not be
+independently recomputed** from anything in the repository — only a
+summarized event list in prose. External review flagged that, and it was
+right to.
+
+The Run #2 PostgreSQL store **was recoverable**: the container was removed
+but its anonymous Docker volume survived, and the volume created at
+`2026-10-27T12:55:29Z` still held 1 signal and 27 events including this
+signal id. It was **copied** before inspection, so the original volume was
+never mutated by WAL recovery, and the copy was then exported through the
+operator's own gates.
+
+Committed at
+**`services/engine/artifacts/a11e/run2_event_stream_export.json`**
+(`a11e-evidence-export-v1`): the sealed signal and **every persisted field
+of all 27 events**, rendered deterministically — sorted keys, ISO
+timestamps, exact decimals — with the source container and cluster
+recorded. No credential, connection string or provider payload.
+
+A reviewer can verify it **offline, with no database and no provider**:
+
+```bash
+python scripts/a11e_controlled_forward_smoke.py verify-export     --export artifacts/a11e/run2_event_stream_export.json
+```
+
+```
+events            27          gapless sequence  True
+claimed digest    59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c
+recomputed digest 59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c
+DIGEST MATCH      True
+replayed from the export alone:
+  lifecycle RESOLVED   target states PRIMARY: SL_HIT
+  ingested keys 11     evaluated keys 3     provenance ['TWELVE_DATA']
+```
+
+**The published digest is reproduced, and the terminal outcome is
+re-derived from the committed file alone.** Nothing was reconstructed from
+the prose report and no provenance was invented: the export is a dump of
+the real rows.
+
+`export` and `verify-export` are now part of the operator, and the runbook
+requires **export and verification before any container cleanup** for any
+future authorized run. Run #2's store survived by luck; that is not a
+procedure.
+
+## 6.1 In-run replay
 
 Offline, no provider access, from the append-only stream alone:
 
@@ -622,7 +688,8 @@ Offline, no provider access, from the append-only stream alone:
 | Outcome | none | **`PRIMARY: SL_HIT`** |
 | `WAITING / NOT_DUE` proved live | yes | not re-exercised (covered by tests) |
 | Identity gates | none existed | all five passed |
-| Digest reproducible | superseded, uncomputable | **yes, 3× identical** |
+| Digest reproducible | superseded, uncomputable | **yes, 3× identical in-run** |
+| Independently verifiable from the repo | no | **yes — committed event-stream export, digest recomputed offline (D195)** |
 
 ## 8. Gate assessment
 
@@ -639,6 +706,7 @@ Offline, no provider access, from the append-only stream alone:
 | Market-time ordering on live data | **PASS** |
 | Late evidence ignored after terminal | **PASS** |
 | Replay reconstructs every state, reproducibly | **PASS** |
+| Event-level evidence committed and independently verifiable | **PASS** (D195) — store recovered from a surviving Docker volume, exported, digest recomputed offline |
 | Crypto v3 live observation | **INCOMPLETE** — `api.binance.com` still unreachable; no endpoint substituted |
 | `ACQUISITION_COVERAGE` observed live | **INCOMPLETE** — cross-asset correctly cannot emit it (D183); only crypto can, and crypto is unreachable |
 | `GAP_RECORDED` observed live | **INCOMPLETE** — unreachable on this surface by design |

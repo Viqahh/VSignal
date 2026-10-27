@@ -1448,3 +1448,87 @@ def test_the_shared_database_guard_is_inert_when_no_test_url_is_set(
     assert require_loopback_endpoint(
         "postgresql://u:p@127.0.0.1:55062/vsignal"
     ) == (LOOPBACK_HOST, 55062)
+
+
+# =====================================================================
+# P1-2 (D195) — the destructive fixture itself refuses a smoke database
+# =====================================================================
+
+
+@requires_db
+def test_the_destructive_fixture_refuses_a_smoke_marked_database(tmp_path) -> None:
+    """The real protection, proved end to end with a real pytest run.
+
+    The operator-side guard was not enough: the destruction originated in
+    `tests/forward_tracking/conftest.py`, which migrates and `TRUNCATE`s
+    the forward stores. This stamps a throwaway database as a smoke
+    instance, seeds a row, runs pytest against it in a subprocess, and
+    asserts that pytest **refused** and that the row **survived**.
+    """
+    import os as _os
+
+    from sqlalchemy import create_engine, text
+
+    from app.forward_tracking.runtime.capture import crypto_capture
+    from app.forward_tracking.runtime.smoke import MARKER_TABLE
+    from app.forward_tracking.runtime.tracking import capture_forward_decision
+    from app.persistence.db import get_engine
+
+    url = _os.environ["VSIGNAL_TEST_DATABASE_URL"]
+
+    # Seed one real sealed signal, then stamp the instance as a smoke DB.
+    capture = crypto_capture(art.actionable_crypto_analysis(), sealed_at=SEAL)
+    assert capture.signal is not None
+    with get_engine().begin() as conn:
+        capture_forward_decision(conn, capture)
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"create table if not exists {MARKER_TABLE} "
+                    "(stamped_at timestamptz not null default now())"
+                )
+            )
+            conn.execute(text(f"insert into {MARKER_TABLE} default values"))
+
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                "tests/forward_tracking/test_models.py",
+            ],
+            cwd=str(REPO_ENGINE_ROOT),
+            capture_output=True,
+            text=True,
+            env={**_os.environ, "VSIGNAL_TEST_DATABASE_URL": url},
+        )
+        combined = result.stdout + result.stderr
+        assert "refusing to run the forward-tracking suite" in combined, combined[-2000:]
+        assert result.returncode != 0
+
+        # Fail closed means fail *closed*: the marker and the seeded signal
+        # are both still there.
+        with engine.begin() as conn:
+            assert conn.execute(
+                text(f"select count(*) from {MARKER_TABLE}")
+            ).scalar() == 1
+            assert conn.execute(
+                text("select count(*) from forward_signals where forward_signal_id = :s"),
+                {"s": capture.signal.forward_signal_id},
+            ).scalar() == 1
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text(f"drop table if exists {MARKER_TABLE}"))
+        engine.dispose()
+
+
+def test_the_fixture_guard_treats_an_unreadable_database_as_not_smoke() -> None:
+    """The normal fresh-database path must keep working.
+
+    A database that cannot be read cannot be a live smoke target, so the
+    guard answers "no" rather than blocking every ordinary test run.
+    """
+    from tests.forward_tracking.conftest import _is_a11e_smoke_database
+
+    assert not _is_a11e_smoke_database("postgresql://u:p@127.0.0.1:1/nope")
+    assert not _is_a11e_smoke_database("not a url")

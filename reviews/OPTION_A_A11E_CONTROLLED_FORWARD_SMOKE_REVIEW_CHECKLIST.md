@@ -216,6 +216,29 @@ external-review and acceptance box is deliberately left unchecked.**
       truncate the forward stores). Recorded as destroyed, not claimed; a
       structural guard now refuses an endpoint that is also
       `VSIGNAL_TEST_DATABASE_URL`, with a regression.
+- [x] **Event-level evidence committed and independently verifiable
+      (D195).** The Run #2 store was recovered from a surviving anonymous
+      Docker volume, copied before inspection so the original was never
+      mutated, and exported through the operator's own gates to
+      `artifacts/a11e/run2_event_stream_export.json` — the sealed signal
+      and every persisted field of all 27 events, deterministic, with no
+      credential or provider payload. `verify-export` recomputes the
+      digest **offline, no database and no provider**: `59b310a1…`
+      matches the published value and `RESOLVED / PRIMARY: SL_HIT` with
+      11 ingested and 3 evaluated keys is re-derived from the file alone.
+      Nothing was reconstructed from prose; no provenance invented.
+- [x] Export-then-verify is now required **before any container cleanup**.
+- [x] **The destructive fixture refuses a smoke database itself (D195).**
+      `tests/forward_tracking/conftest.py` detects a non-empty
+      `a11e_disposable_marker` and exits before migrating or truncating,
+      deleting no row and dropping no marker; checked at session start and
+      before each per-test truncation. Proved with a real pytest
+      subprocess in which both the marker and a seeded signal survive, and
+      an unreadable database is correctly not treated as a smoke target so
+      ordinary runs are unaffected.
+- [x] The inverted stop/target comparison in the D194 prose was corrected
+      and the correction disclosed in place; prices, observation and
+      `SL_HIT` unchanged.
 - [ ] *External:* Run #2 evidence independently audited.
 
 ## G. Gates NOT met — recorded as limitations, not passes
@@ -248,9 +271,9 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## I. Verification run
 
-- [x] 94 focused A11E tests; 745 focused `forward_tracking`; 160
+- [x] 96 focused A11E tests; 747 focused `forward_tracking`; 160
       `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
-      955 A10 historical; full engine suite **4,663 passed, 0 skipped**
+      955 A10 historical; full engine suite **4,665 passed, 0 skipped**
       against disposable PostgreSQL.
 - [x] `ruff check .` clean; `git diff --check` clean.
 - [x] CI green on the final implementation SHA.

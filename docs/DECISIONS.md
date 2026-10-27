@@ -16213,10 +16213,13 @@ does not say forward performance has been established.**
   and no coverage; when the provider backfilled the bar the gap cleared
   and resolution proceeded;
   (3) **a real terminal resolution** — the 13:10 bar was `O 1.11512 / H
-  1.11526 / L 1.11474 / C 1.11519`; the sealed stop `1.1148943` lies below
-  that low so it was breached, while the target `1.1163103` lies above
-  that high so it was not reached, making `SL_HIT` the only contract-valid
-  verdict with no same-bar ambiguity;
+  1.11526 / L 1.11474 / C 1.11519`; the candle **low 1.11474 is below the
+  sealed stop `1.1148943`** so the stop was breached, while the candle
+  **high 1.11526 is below the target `1.1163103`** so the target was never
+  reached, making `SL_HIT` the only contract-valid verdict with no
+  same-bar ambiguity — *this comparison was stated backwards when D194 was
+  first written and is corrected here per D195; the prices, the
+  observation and the outcome are unchanged*;
   (4) **late evidence never reopened a terminal state** — eight bars after
   13:10 were ingested and audited as `LATE_EVIDENCE_IGNORED`, with
   `evaluated keys` correctly stopping at 13:10.
@@ -16263,3 +16266,103 @@ does not say forward performance has been established.**
   classes still unobserved**; **A11 `ACTIVE / NOT COMPLETE`**; A12 and A13
   `LOCKED / FUTURE`. Awaiting independent external review; **A11E is not
   marked accepted here.**
+
+### D195 — A11E evidence audit correction: recoverable export, fixture protection, wording
+
+- **Decision:** close the three findings from the external audit of D194.
+  **A11E stays `IMPLEMENTATION / REVIEW PENDING` and is not
+  self-accepted.** Same branch, same PR #23, not merged. **D167, D187 and
+  D188–D194 are preserved verbatim** apart from one explicitly disclosed
+  prose correction recorded below. A11A–A11D stay frozen; A11D remains
+  `COMPLETE / ACCEPTED` (D187). **No live provider request, no new run, no
+  budget replenishment, no production database access, no migration, no
+  trading, no deployment, no A12/A13.** Both ledgers are unchanged: Run #1
+  at 12 entries, sha256
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`, and
+  Run #2 at 6.
+- **P1-1 — the Run #2 store WAS recoverable, and the evidence is now
+  independently verifiable.** The audit was right that D194 published a
+  27-event digest that nothing in the repository could reproduce: the
+  commit carried the request ledger and a summarized event list in prose,
+  which is not verifiable evidence.
+  Recovery was attempted before anything else. The Run #2 container had
+  been removed, but its **anonymous Docker volume survived**: the volume
+  created at `2026-10-27T12:55:29Z` still contained 1 signal and 27 events
+  including signal `0a9b7977…`. It was **copied to a new volume before
+  inspection**, so the original was never mutated by PostgreSQL's WAL
+  recovery, and the copy was served through the operator's own five gates.
+  Two new operator subcommands provide the minimum safe workflow. `export`
+  writes the sealed signal and **every persisted field of every event** in
+  a deterministic form — sorted keys, ISO timestamps, exact decimals, the
+  source container and cluster recorded, and no credential, connection
+  string or provider payload. `verify-export` recomputes the digest and
+  replays the outcome **from the file alone, with no database and no
+  provider**.
+  Committed at
+  `services/engine/artifacts/a11e/run2_event_stream_export.json`. Verified
+  offline: 27 events, gapless, recomputed digest
+  **`59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`**
+  — **identical to the digest D194 published** — and `RESOLVED` /
+  `PRIMARY: SL_HIT` with 11 ingested and 3 evaluated keys re-derived from
+  the export. **Nothing was reconstructed from the prose report and no
+  provenance was invented**; the export is a dump of the real rows.
+  The runbook now requires **export and verification before any container
+  cleanup** for every future authorized run. Run #2's store survived by
+  luck, and luck is not a procedure.
+- **P1-2 — the destructive fixture now refuses a smoke database itself.**
+  The operator-side guard added in D194 was insufficient, as the audit
+  observed: the destruction originates in
+  `tests/forward_tracking/conftest.py`, which runs migrations and
+  `TRUNCATE`s the three forward stores before every test.
+  That module now detects an A11E smoke instance — a database carrying a
+  non-empty `a11e_disposable_marker`, which no migration creates — and
+  **refuses via `pytest.exit` before the migration and before any
+  truncation**, deleting no row and dropping no marker. The check runs
+  both at session start and before each per-test truncation, since an
+  instance could be stamped while a suite is running. The marker name is
+  declared locally rather than imported, so the guard does not depend on
+  the A11E runtime module being importable. A database that cannot be read
+  is treated as "not a smoke database", so the ordinary fresh-database
+  path keeps working and the existing suite is unaffected — 747 focused
+  `forward_tracking` tests still pass against an isolated instance.
+  **Proved end to end with a real pytest subprocess:** a throwaway
+  database is seeded with a genuine sealed signal and stamped as a smoke
+  instance, pytest is run against it, and the test asserts that pytest
+  refused, that the exit status was non-zero, and that **both the marker
+  and the seeded signal survived** — fail closed meaning fail closed. A
+  second test pins that an unreadable database is not treated as a smoke
+  target.
+- **P2 — the explanatory comparison was stated backwards.** D194 and the
+  evidence report said "the sealed stop `1.1148943` lies below that low".
+  That is wrong: the stop is **above** the low. The correct statement, and
+  the one now in both documents, is that the candle **low 1.11474 is below
+  the sealed stop 1.1148943**, so the stop was breached, while the candle
+  **high 1.11526 is below the target 1.1163103**, so the target was never
+  reached.
+  **The prices, the observation and the outcome are unchanged** — `SL_HIT`
+  was and remains the only contract-valid verdict, with no same-bar
+  ambiguity. Only the sentence explaining it was wrong. The correction is
+  marked in place in both D194 and the report rather than applied
+  silently, so the record shows what was said and what it was changed to.
+- **The destroyed-attempt disclosure is preserved.** Attempt 1's 16 events
+  and digest `cc8560b0…` remain recorded as **destroyed by implementer
+  error and not offered as evidence**; that store is not recoverable and
+  no attempt was made to reconstruct it.
+- **Tests:** 96 focused A11E tests, up from 94 — the two new ones covering
+  the fixture's refusal of a smoke-marked database with survival of the
+  rows, and the unreadable-database case. 747 focused `forward_tracking`;
+  full engine suite **4,665 passed, 0 skipped**. `ruff check .` clean,
+  `git diff --check` clean.
+- **Still untested, unchanged by this pass:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted), and no
+  `ACQUISITION_COVERAGE`, `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed
+  provenance has been observed live. **No accuracy, profitability,
+  expectancy, TP-vs-SL or Signal Coverage figure is published anywhere**;
+  Run #2 is one observation of machinery correctness.
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); A11A–A11C
+  `COMPLETE / ACCEPTED`; A11D `COMPLETE / ACCEPTED` (D187); **A11E
+  `IMPLEMENTATION / REVIEW PENDING` — Run #2's forward observation now
+  independently verifiable from committed evidence, crypto v3 and the
+  coverage/conflict/provenance classes still unobserved**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  external re-review.

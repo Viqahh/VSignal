@@ -647,6 +647,104 @@ def run_advance(args) -> int:
     return _report_advance(result, budget)
 
 
+def _canonical(model) -> dict:
+    """Every persisted field, rendered deterministically."""
+    return {
+        name: _digest_value(getattr(model, name))
+        for name in sorted(type(model).model_fields)
+        if name not in _DIGEST_EXCLUDED
+    }
+
+
+def run_export(args) -> int:
+    """Export the sealed signal and **all** persisted event fields.
+
+    Written so a reviewer can recompute the digest and re-derive every
+    observed state from the file alone, with no database and no provider.
+    A summarized event list in prose cannot be verified; this can.
+
+    Run this **before** any container cleanup: a disposable instance is
+    disposable, and Run #2's store survived only by luck in a dangling
+    Docker volume.
+    """
+    if not args.signal:
+        raise SystemExit("--signal is required")
+    if not args.out:
+        raise SystemExit("--out is required")
+    begin, host, (probe, prov) = _verified_begin()
+    signal = _load_signal(begin, args.signal)
+    events = _load_events(begin, args.signal)
+    payload = {
+        "export_version": "a11e-evidence-export-v1",
+        "exported_at": datetime.now(tz=UTC).isoformat(),
+        "source": {
+            "database_host": host,
+            "database_name": probe.database_name,
+            "cluster_system_identifier": probe.system_identifier,
+            "container": prov.name,
+            "container_id": prov.container_id,
+            "container_image": prov.image,
+        },
+        "signal": _canonical(signal),
+        "events": [_canonical(event) for event in events],
+        "event_count": len(events),
+        "stream_digest": _event_digest(events),
+    }
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    print(f"exported {len(events)} events for {args.signal}")
+    print(f"  stream digest   {payload['stream_digest']}")
+    print(f"  written to      {out}")
+    print("\nNo credential, connection string or provider payload is included.")
+    return EXIT_OK
+
+
+def run_verify_export(args) -> int:
+    """Recompute the digest and replay the outcome from the export alone.
+
+    **Offline and database-free**: this reads nothing but the file, so a
+    reviewer can reproduce the published digest and terminal state
+    independently.
+    """
+    if not args.export:
+        raise SystemExit("--export is required")
+    from app.forward_tracking.models import ForwardOutcomeEvent, ForwardSignal
+
+    payload = json.loads(Path(args.export).read_text())
+    signal = ForwardSignal.model_validate(payload["signal"])
+    events = [ForwardOutcomeEvent.model_validate(row) for row in payload["events"]]
+    recomputed = _event_digest(events)
+    claimed = payload["stream_digest"]
+    snapshot = rebuild(signal, events, reference_time=signal.expires_at)
+
+    print("A11E EXPORT VERIFICATION (OFFLINE — NO DATABASE, NO REQUEST)\n")
+    print(f"  export version    {payload.get('export_version')}")
+    print(f"  signal            {signal.forward_signal_id}")
+    print(f"  instrument / tf   {signal.instrument} {signal.timeframe}")
+    print(f"  events            {len(events)}")
+    sequences = [event.sequence for event in events]
+    gapless = sequences == list(range(1, len(events) + 1))
+    print(f"  gapless sequence  {gapless}")
+    print(f"  claimed digest    {claimed}")
+    print(f"  recomputed digest {recomputed}")
+    print(f"  DIGEST MATCH      {recomputed == claimed}")
+    print("\n  replayed from the export alone:")
+    print(f"    lifecycle       {_label(snapshot.lifecycle_state)}")
+    states = ", ".join(
+        f"{level}: {_label(state)}" for level, state in snapshot.target_states.items()
+    )
+    print(f"    target states   {states}")
+    print(f"    ingested keys   {len(snapshot.ingested_market_keys)}")
+    print(f"    evaluated keys  {len(snapshot.evaluated_market_keys)}")
+    print(f"    provenance      {sorted({e.provider for e in events if e.provider})}")
+    if recomputed != claimed or not gapless:
+        print("\nVERIFICATION FAILED")
+        return EXIT_INCOMPLETE
+    print("\nVERIFIED — digest reproduced and every state replayed offline.")
+    return EXIT_OK
+
+
 def run_replay(args) -> int:
     """Offline. Rebuild every observed state from the append-only events."""
     if not args.signal:
@@ -703,7 +801,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=["plan", "preflight", "init-marker", "observe", "advance", "replay"],
+        choices=["plan", "preflight", "init-marker", "observe", "advance",
+                 "replay", "export", "verify-export"],
     )
     parser.add_argument(
         "--live", action="store_true",
@@ -715,6 +814,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--ledger", default=str(_LEDGER_DEFAULT))
     parser.add_argument("--signal", default=None)
+    parser.add_argument("--out", default=None, help="export destination path")
+    parser.add_argument("--export", default=None, help="export file to verify")
     parser.add_argument(
         "--surface", choices=["crypto", "cross"], default="crypto",
         help="which frozen plan to observe; neither plan's instrument, "
@@ -728,6 +829,8 @@ def main(argv: list[str] | None = None) -> int:
         "observe": run_observe,
         "advance": run_advance,
         "replay": run_replay,
+        "export": run_export,
+        "verify-export": run_verify_export,
     }
     return handlers[args.command](args)
 
