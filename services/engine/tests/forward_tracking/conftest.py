@@ -32,22 +32,27 @@ _FORWARD_TABLES = (
 _SMOKE_MARKER_TABLE = "a11e_disposable_marker"
 
 
-def _is_a11e_smoke_database(url: str) -> bool:
-    """Whether `url` is a **live A11E smoke instance**.
+def _assert_not_a11e_smoke_database(url: str) -> None:
+    """Positively establish that `url` is **not** an A11E smoke instance.
 
     This fixture module is destructive: it runs migrations and `TRUNCATE`s
     the three forward stores before every test. Pointed at a live smoke
-    database it therefore destroys exactly the evidence an authorized run
-    exists to produce -- which is precisely what happened during A11E Run
-    #2, wiping a sealed signal and 27 real events. The operator-side guard
-    added afterwards was not enough, because the destruction originates
-    *here*, in pytest.
+    database it destroys exactly the evidence an authorized run exists to
+    produce -- which is what happened during A11E Run #2, wiping a sealed
+    signal and 27 real events.
 
-    The marker table is the signal: no migration creates it, so its
-    presence means an operator deliberately stamped this instance for a
-    smoke run. Any failure to answer the question is treated as "not a
-    smoke database", because a database that cannot be read cannot be a
-    live smoke target and the normal fresh-database path must keep working.
+    **Fail closed, not fail open.** The first version of this guard
+    returned "not a smoke database" for any exception, so an unreadable
+    marker *authorized* the destruction. Absence must be **proved**:
+    anything else -- an unreachable server, a permission error, an
+    unparseable URL, a query that returns no answer -- aborts the session
+    before a single migration or `TRUNCATE` runs.
+
+    Existence is read from PostgreSQL's own catalog via `to_regclass`,
+    which needs **no `SELECT` privilege on the marker table**, so a smoke
+    instance whose marker rows are unreadable is still detected. And the
+    table **existing at all** is disqualifying, empty or not: a stamped
+    instance whose rows were cleared is still a smoke instance.
     """
     try:
         from sqlalchemy import create_engine, text
@@ -55,34 +60,40 @@ def _is_a11e_smoke_database(url: str) -> bool:
         engine = create_engine(url)
         try:
             with engine.connect() as conn:
-                exists = conn.execute(
-                    text(
-                        "select count(*) from information_schema.tables "
-                        "where table_schema = 'public' and table_name = :t"
-                    ),
-                    {"t": _SMOKE_MARKER_TABLE},
+                present = conn.execute(
+                    text("select to_regclass(:qualified) is not null"),
+                    {"qualified": f"public.{_SMOKE_MARKER_TABLE}"},
                 ).scalar()
-                if not exists:
-                    return False
-                rows = conn.execute(
-                    text(f"select count(*) from {_SMOKE_MARKER_TABLE}")
-                ).scalar()
-                return bool(rows)
         finally:
             engine.dispose()
-    except Exception:
-        return False
+    except Exception as exc:  # unreachable, denied, malformed -- all fatal
+        _refuse_smoke_database(
+            f"the database could not be inspected ({type(exc).__name__}), so "
+            f"the absence of {_SMOKE_MARKER_TABLE!r} could not be "
+            "established"
+        )
+        return
+    if present is None:
+        _refuse_smoke_database(
+            "the marker inspection returned no answer, so the absence of "
+            f"{_SMOKE_MARKER_TABLE!r} could not be established"
+        )
+        return
+    if present:
+        _refuse_smoke_database(
+            f"it carries {_SMOKE_MARKER_TABLE!r} (whether or not that table "
+            "holds rows), so it is an A11E smoke instance"
+        )
 
 
-def _refuse_smoke_database() -> None:
-    """Fail closed, **without deleting a row or dropping the marker**."""
+def _refuse_smoke_database(reason: str) -> None:
+    """Abort the session, **without deleting a row or dropping anything**."""
     pytest.exit(
-        "refusing to run the forward-tracking suite against an A11E smoke "
-        f"database: it carries a non-empty {_SMOKE_MARKER_TABLE!r}. This "
-        "fixture migrates and TRUNCATEs the forward stores, which would "
-        "destroy live run evidence -- it did exactly that once. Point "
-        "VSIGNAL_TEST_DATABASE_URL at its own throwaway instance. Nothing "
-        "was migrated, truncated or dropped.",
+        "refusing to run the forward-tracking suite against this database: "
+        f"{reason}. This fixture migrates and TRUNCATEs the forward stores, "
+        "which would destroy live run evidence -- it did exactly that once. "
+        "Point VSIGNAL_TEST_DATABASE_URL at its own reachable, throwaway "
+        "instance. Nothing was migrated, truncated or dropped.",
         returncode=2,
     )
 
@@ -102,10 +113,9 @@ def _migrated_database(_alembic_config):
     if not TEST_DATABASE_URL:
         yield
         return
-    # Before the migration, before any truncation: refuse a live smoke
-    # instance outright.
-    if _is_a11e_smoke_database(TEST_DATABASE_URL):
-        _refuse_smoke_database()
+    # Before the migration, before any truncation: absence of the marker
+    # must be positively established, or the session aborts.
+    _assert_not_a11e_smoke_database(TEST_DATABASE_URL)
     from alembic import command
     from app.config import settings
     from app.persistence.db import dispose_engines
@@ -129,8 +139,7 @@ def _clean_forward_tables(_migrated_database):
     # Re-checked per test, not only at session start: a smoke instance
     # could be stamped while the suite is running, and the truncation is
     # the destructive step.
-    if _is_a11e_smoke_database(TEST_DATABASE_URL):
-        _refuse_smoke_database()
+    _assert_not_a11e_smoke_database(TEST_DATABASE_URL)
     with get_engine().begin() as conn:
         conn.execute(text(f"TRUNCATE {', '.join(_FORWARD_TABLES)} CASCADE"))
     yield

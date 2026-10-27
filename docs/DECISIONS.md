@@ -16351,7 +16351,7 @@ does not say forward performance has been established.**
 - **Tests:** 96 focused A11E tests, up from 94 — the two new ones covering
   the fixture's refusal of a smoke-marked database with survival of the
   rows, and the unreadable-database case. 747 focused `forward_tracking`;
-  full engine suite **4,665 passed, 0 skipped**. `ruff check .` clean,
+  full engine suite **4,670 passed, 0 skipped**. `ruff check .` clean,
   `git diff --check` clean.
 - **Still untested, unchanged by this pass:** crypto v3 was never observed
   (`api.binance.com` unreachable, no endpoint substituted), and no
@@ -16366,3 +16366,75 @@ does not say forward performance has been established.**
   coverage/conflict/provenance classes still unobserved**; **A11
   `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
   external re-review.
+
+### D196 — A11E destructive-fixture guard made fail-closed
+
+- **Decision:** close the one remaining P1 from the external review of
+  D195. **A11E stays `IMPLEMENTATION / REVIEW PENDING` and is not
+  self-accepted.** Same branch, same PR #23, not merged. **D188–D195 are
+  preserved verbatim.** A11A–A11D stay frozen; A11D remains
+  `COMPLETE / ACCEPTED` (D187). **No provider request, no production
+  database connection, no migration on a smoke instance, no new run, no
+  budget reset, no A12/A13.** The Run #2 export and both request ledgers
+  are byte-for-byte unchanged: Run #1 sha256
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f` at
+  12 entries, Run #2 at 6, and the 27-event export still verifies offline
+  to digest `59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`.
+- **The defect: the guard was fail-open.** D195's
+  `_is_a11e_smoke_database()` ended in `except Exception: return False`,
+  so **any** failure to inspect — an unreachable server, a permission
+  error, an unparseable URL — was read as "not a smoke database" and
+  therefore *authorized* the migration and the `TRUNCATE`. The guard
+  existed to prevent evidence destruction and would have permitted it in
+  exactly the circumstances where it could not see. It also keyed on the
+  marker's **row count**, so a stamped instance whose rows had been
+  cleared looked safe.
+- **The fix, in one function.** `_assert_not_a11e_smoke_database()`
+  replaces it and must **positively establish absence** or abort:
+  * existence is read from PostgreSQL's own catalog with
+    `to_regclass('public.a11e_disposable_marker')`, which needs **no
+    `SELECT` privilege on the marker table** — verified directly: a role
+    denied `SELECT` on that table still gets `t` from `to_regclass` while
+    `select count(*)` fails with *permission denied*. A smoke instance
+    whose marker rows are unreadable is therefore still detected;
+  * **the table existing at all is disqualifying, empty or not**, since a
+    stamped instance whose rows were cleared is still a smoke instance;
+  * **every failure or ambiguity aborts** — a connection error, a
+    permission error, a malformed URL, or a query returning no answer all
+    call `pytest.exit` before the migration and before any `TRUNCATE`,
+    deleting no row and dropping nothing. An exception is never read as
+    "safe";
+  * a genuinely fresh, isolated test database still runs normally, because
+    absence is positively established there rather than assumed.
+  Checked at session start **and** before each per-test truncation.
+- **Regressions, all four required cases, with rows proved to survive.**
+  Marker present with rows; marker present but **empty**; **insufficient
+  privilege** on the marker table, where the test first asserts that the
+  limited role genuinely cannot `SELECT` the rows yet the catalog still
+  reports the table, then runs a real pytest subprocess against that
+  limited connection; and **metadata inspection failure** across three
+  shapes — nothing listening, an unparseable URL, and a nonexistent
+  database. Each destructive case runs a **real pytest session** in a
+  subprocess, asserts it exited non-zero with the refusal message, and
+  then asserts that **both the seeded forward signal and the marker
+  survived**. A fifth test pins that a marker-free database is accepted,
+  so the guard is not merely refusing everything.
+- **One flaw in my own test cleanup, found and fixed in the same pass.**
+  The privilege test's teardown batched `drop table`, `revoke` and
+  `drop role` into a single transaction; `drop role` failed on dependent
+  privileges and **rolled back the marker drop**, leaving the shared test
+  database looking like a smoke instance so every later session refused.
+  Teardown now runs each statement in its own transaction, best-effort.
+  The leftover state was cleaned up manually.
+- **Tests:** 101 focused A11E tests, up from 96 — the five new ones above.
+  752 focused `forward_tracking`; full engine suite **4,670 passed, 0 skipped**.
+  `ruff check .` clean, `git diff --check` clean.
+- **Still untested, unchanged by this pass:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted), and no
+  `ACQUISITION_COVERAGE`, `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed
+  provenance has been observed live. **No accuracy, profitability,
+  expectancy, TP-vs-SL or Signal Coverage figure is published anywhere.**
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); A11A–A11C
+  `COMPLETE / ACCEPTED`; A11D `COMPLETE / ACCEPTED` (D187); **A11E
+  `IMPLEMENTATION / REVIEW PENDING`**; **A11 `ACTIVE / NOT COMPLETE`**;
+  A12 and A13 `LOCKED / FUTURE`. Awaiting external acceptance review.

@@ -1522,13 +1522,227 @@ def test_the_destructive_fixture_refuses_a_smoke_marked_database(tmp_path) -> No
         engine.dispose()
 
 
-def test_the_fixture_guard_treats_an_unreadable_database_as_not_smoke() -> None:
-    """The normal fresh-database path must keep working.
-
-    A database that cannot be read cannot be a live smoke target, so the
-    guard answers "no" rather than blocking every ordinary test run.
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://u:p@127.0.0.1:1/nope",   # nothing listening
+        "not a url",                            # unparseable
+        "postgresql://u:p@127.0.0.1:55099/absent",  # no such database
+    ],
+)
+def test_the_fixture_guard_refuses_when_absence_cannot_be_established(
+    url, monkeypatch
+) -> None:
+    """**Fail closed.** The first version of this guard returned "not a
+    smoke database" for any exception, so an unreadable marker authorized
+    the migration and the `TRUNCATE`. Absence must be proved, not assumed.
     """
-    from tests.forward_tracking.conftest import _is_a11e_smoke_database
+    from tests.forward_tracking import conftest as ft_conftest
 
-    assert not _is_a11e_smoke_database("postgresql://u:p@127.0.0.1:1/nope")
-    assert not _is_a11e_smoke_database("not a url")
+    class _Exited(RuntimeError):
+        """Stands in for `pytest.exit`, so the guard's own abort is
+        observable without ending this session."""
+
+    exited = {}
+
+    def _fake_exit(reason, returncode=0):
+        exited["reason"] = reason
+        raise _Exited(reason)
+
+    monkeypatch.setattr(ft_conftest.pytest, "exit", _fake_exit)
+    with pytest.raises(_Exited):
+        ft_conftest._assert_not_a11e_smoke_database(url)
+    assert "could not be established" in exited["reason"]
+    assert "Nothing was migrated, truncated or dropped" in exited["reason"]
+
+
+@requires_db
+def test_the_fixture_guard_accepts_a_database_with_no_marker() -> None:
+    """A genuinely fresh, isolated test database must still be usable --
+    absence is positively established here, not assumed."""
+    import os as _os
+
+    from tests.forward_tracking import conftest as ft_conftest
+
+    # This very suite is running against it, so by construction the marker
+    # is absent and the guard returns cleanly.
+    ft_conftest._assert_not_a11e_smoke_database(
+        _os.environ["VSIGNAL_TEST_DATABASE_URL"]
+    )
+
+
+@requires_db
+def test_the_fixture_refuses_an_empty_marker_table(tmp_path) -> None:
+    """**Existence disqualifies, rows or no rows (D196).**
+
+    A stamped instance whose marker rows were cleared is still a smoke
+    instance. The earlier guard keyed on row count and would have
+    migrated and truncated it.
+    """
+    import os as _os
+
+    from sqlalchemy import create_engine, text
+
+    from app.forward_tracking.runtime.capture import crypto_capture
+    from app.forward_tracking.runtime.smoke import MARKER_TABLE
+    from app.forward_tracking.runtime.tracking import capture_forward_decision
+    from app.persistence.db import get_engine
+
+    url = _os.environ["VSIGNAL_TEST_DATABASE_URL"]
+    capture = crypto_capture(art.actionable_crypto_analysis(), sealed_at=SEAL)
+    assert capture.signal is not None
+    with get_engine().begin() as conn:
+        capture_forward_decision(conn, capture)
+
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            # Created, deliberately with NO rows.
+            conn.execute(
+                text(
+                    f"create table if not exists {MARKER_TABLE} "
+                    "(stamped_at timestamptz not null default now())"
+                )
+            )
+            assert conn.execute(
+                text(f"select count(*) from {MARKER_TABLE}")
+            ).scalar() == 0
+
+        result = _run_suite_against(url)
+        assert "refusing to run the forward-tracking suite" in result, result[-1500:]
+        _assert_rows_survived(engine, capture.signal.forward_signal_id)
+    finally:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"drop table if exists {MARKER_TABLE}"))
+        finally:
+            engine.dispose()
+
+
+@requires_db
+def test_the_fixture_refuses_when_marker_rows_are_unreadable(tmp_path) -> None:
+    """Insufficient privilege on the marker table is still a refusal.
+
+    Existence is read from the catalog via `to_regclass`, which needs no
+    `SELECT` on the table, so revoking access hides the rows but not the
+    instance. Verified directly: the limited role is denied `SELECT` yet
+    the catalog still reports the table.
+    """
+    import os as _os
+    from urllib.parse import urlsplit, urlunsplit
+
+    from sqlalchemy import create_engine, text
+
+    from app.forward_tracking.runtime.capture import crypto_capture
+    from app.forward_tracking.runtime.smoke import MARKER_TABLE
+    from app.forward_tracking.runtime.tracking import capture_forward_decision
+    from app.persistence.db import get_engine
+
+    url = _os.environ["VSIGNAL_TEST_DATABASE_URL"]
+    capture = crypto_capture(art.actionable_crypto_analysis(), sealed_at=SEAL)
+    assert capture.signal is not None
+    with get_engine().begin() as conn:
+        capture_forward_decision(conn, capture)
+
+    role, password = "a11e_d196_limited", "d196pw"
+    engine = create_engine(url)
+    parts = urlsplit(url)
+    limited_url = urlunsplit(
+        (
+            parts.scheme,
+            f"{role}:{password}@{parts.hostname}:{parts.port}",
+            parts.path,
+            "",
+            "",
+        )
+    )
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"create table if not exists {MARKER_TABLE} "
+                    "(stamped_at timestamptz not null default now())"
+                )
+            )
+            conn.execute(text(f"insert into {MARKER_TABLE} default values"))
+            conn.execute(text(f"drop role if exists {role}"))
+            conn.execute(
+                text(f"create role {role} login password '{password}'")
+            )
+            conn.execute(text("grant usage on schema public to " + role))
+            conn.execute(
+                text(f"revoke all on {MARKER_TABLE} from {role}")
+            )
+
+        limited = create_engine(limited_url)
+        try:
+            from sqlalchemy.exc import ProgrammingError
+
+            with limited.connect() as conn:
+                # The rows are genuinely unreadable...
+                with pytest.raises(ProgrammingError, match="permission denied"):
+                    conn.execute(text(f"select count(*) from {MARKER_TABLE}"))
+            with limited.connect() as conn:
+                # ...but the catalog still reports the table.
+                assert conn.execute(
+                    text(
+                        "select to_regclass('public."
+                        f"{MARKER_TABLE}') is not null"
+                    )
+                ).scalar() is True
+        finally:
+            limited.dispose()
+
+        result = _run_suite_against(limited_url)
+        assert "refusing to run the forward-tracking suite" in result, result[-1500:]
+        _assert_rows_survived(engine, capture.signal.forward_signal_id)
+    finally:
+        # Each statement in its own transaction and best-effort: batching
+        # them meant one failure rolled back the marker drop and left the
+        # instance looking like a smoke database to every later run.
+        for statement in (
+            f"drop table if exists {MARKER_TABLE}",
+            f"revoke all on schema public from {role}",
+            f"drop owned by {role}",
+            f"drop role if exists {role}",
+        ):
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(statement))
+            except Exception:
+                pass
+        engine.dispose()
+
+
+def _run_suite_against(url: str) -> str:
+    """Run a real pytest session against `url` and return its output."""
+    import os as _os
+
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+            "tests/forward_tracking/test_models.py",
+        ],
+        cwd=str(REPO_ENGINE_ROOT),
+        capture_output=True,
+        text=True,
+        env={**_os.environ, "VSIGNAL_TEST_DATABASE_URL": url},
+    )
+    assert result.returncode != 0, "pytest should have refused"
+    return result.stdout + result.stderr
+
+
+def _assert_rows_survived(engine, signal_id: str) -> None:
+    """Fail closed means fail closed: nothing was truncated or dropped."""
+    from sqlalchemy import text
+
+    from app.forward_tracking.runtime.smoke import MARKER_TABLE
+
+    with engine.begin() as conn:
+        assert conn.execute(
+            text("select count(*) from forward_signals where forward_signal_id = :s"),
+            {"s": signal_id},
+        ).scalar() == 1
+        assert conn.execute(
+            text(f"select to_regclass('public.{MARKER_TABLE}') is not null")
+        ).scalar() is True

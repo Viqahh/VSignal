@@ -228,6 +228,20 @@ external-review and acceptance box is deliberately left unchecked.**
       11 ingested and 3 evaluated keys is re-derived from the file alone.
       Nothing was reconstructed from prose; no provenance invented.
 - [x] Export-then-verify is now required **before any container cleanup**.
+- [x] **The fixture guard is fail-closed (D196).** D195's version ended in
+      `except Exception: return False`, so any failure to inspect
+      *authorized* the migration and `TRUNCATE`. Absence must now be
+      **positively established**: existence is read from the catalog via
+      `to_regclass` (no `SELECT` privilege on the marker needed — verified
+      against a role denied `SELECT` that still sees the table), the table
+      **existing at all** disqualifies whether or not it holds rows, and
+      every failure or ambiguity aborts before any migration or
+      truncation. A marker-free database is still accepted.
+- [x] Regressions for all four required cases — marker present, marker
+      **empty**, **insufficient marker-table privilege**, and metadata
+      inspection failure (nothing listening / unparseable URL /
+      nonexistent database) — each running a **real pytest subprocess**
+      and asserting the seeded forward signal and the marker **survived**.
 - [x] **The destructive fixture refuses a smoke database itself (D195).**
       `tests/forward_tracking/conftest.py` detects a non-empty
       `a11e_disposable_marker` and exits before migrating or truncating,
@@ -271,9 +285,9 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## I. Verification run
 
-- [x] 96 focused A11E tests; 747 focused `forward_tracking`; 160
+- [x] 101 focused A11E tests; 752 focused `forward_tracking`; 160
       `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
-      955 A10 historical; full engine suite **4,665 passed, 0 skipped**
+      955 A10 historical; full engine suite **4,670 passed, 0 skipped**
       against disposable PostgreSQL.
 - [x] `ruff check .` clean; `git diff --check` clean.
 - [x] CI green on the final implementation SHA.
