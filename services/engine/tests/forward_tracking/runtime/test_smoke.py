@@ -348,16 +348,50 @@ def test_the_general_classifier_is_still_only_a_report() -> None:
 
 
 def test_a_remote_docker_host_is_refused() -> None:
+    """Refused on **Docker's own report** of the effective endpoint, not on
+    our own reading of `DOCKER_HOST` (D193)."""
     for endpoint in ("tcp://10.0.0.9:2375", "ssh://user@build-box",
                      "https://docker.example.com:2376"):
-        with pytest.raises(DatabaseTargetRefused, match="non-local Docker"):
+        with pytest.raises(DatabaseTargetRefused) as excinfo:
             require_local_docker_context({"DOCKER_HOST": endpoint})
+        # Docker reports some of these as a non-unix endpoint and rejects
+        # others outright; both are refusals, and each wording has its own
+        # dedicated test. What matters here is that none is accepted.
+        assert (
+            "not a local unix socket" in str(excinfo.value)
+            or "could not read the Docker context" in str(excinfo.value)
+        ), endpoint
 
 
-def test_a_local_unix_docker_host_is_accepted() -> None:
+def test_a_local_unix_docker_host_is_still_resolved_through_docker(
+    monkeypatch,
+) -> None:
+    """A unix-looking `DOCKER_HOST` is **not** trusted on its own.
+
+    D192 returned early here. `DOCKER_CONTEXT` can override `DOCKER_HOST`,
+    so the early return accepted a local-looking value while
+    `docker inspect` used a different daemon. The effective endpoint must
+    come from Docker.
+    """
+    from app.forward_tracking.runtime import smoke
+
+    asked = {}
+    monkeypatch.setattr(smoke.shutil, "which", lambda _n: "/usr/bin/docker")
+
+    class _Res:
+        returncode = 0
+        stdout = "unix:///var/run/docker.sock\n"
+
+    def _run(cmd, **kwargs):
+        asked["cmd"] = cmd
+        return _Res()
+
+    monkeypatch.setattr(smoke.subprocess, "run", _run)
     assert require_local_docker_context(
         {"DOCKER_HOST": "unix:///var/run/docker.sock"}
     ) == "unix"
+    # The point: Docker was consulted, not short-circuited.
+    assert asked["cmd"][1:3] == ["context", "inspect"]
 
 
 def test_an_unreadable_docker_context_fails_closed(monkeypatch) -> None:
@@ -1279,11 +1313,109 @@ def test_the_full_gate_refuses_a_remote_context_before_inspecting(
     from app.forward_tracking.runtime import smoke
 
     monkeypatch.setenv("DOCKER_HOST", "tcp://10.0.0.9:2375")
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
     monkeypatch.setattr(
         smoke, "inspect_container",
         lambda *_a, **_k: pytest.fail("a remote context was inspected"),
     )
-    with pytest.raises(DatabaseTargetRefused, match="non-local Docker"):
+    with pytest.raises(DatabaseTargetRefused, match="not a local unix socket"):
         require_provisioned_container(
             "postgresql://u:p@127.0.0.1:55010/vsignal", "a11e-pg"
+        )
+
+
+# =====================================================================
+# P1 (D193) — Docker environment precedence
+# =====================================================================
+
+
+def test_a_local_docker_host_with_a_remote_context_is_refused() -> None:
+    """**The D193 bypass.**
+
+    Docker documents `DOCKER_CONTEXT` as overriding `DOCKER_HOST`; the CLI
+    observed while fixing this reported `DOCKER_HOST` winning instead.
+    That disagreement is version-dependent, so a gate that has to guess
+    which one wins is not a gate: both set is refused outright.
+
+    Required regression: a local unix `DOCKER_HOST` alongside a
+    `DOCKER_CONTEXT` naming a remote daemon.
+    """
+    with pytest.raises(DatabaseTargetRefused, match="both set"):
+        require_local_docker_context(
+            {
+                "DOCKER_HOST": "unix:///var/run/docker.sock",
+                "DOCKER_CONTEXT": "remote-prod",
+            }
+        )
+
+
+def test_the_conflict_is_refused_before_docker_is_even_located(monkeypatch) -> None:
+    """Ambiguity costs no subprocess, no inspect and no connection."""
+    from app.forward_tracking.runtime import smoke
+
+    monkeypatch.setattr(
+        smoke.shutil, "which",
+        lambda _n: pytest.fail("docker was located despite an ambiguous env"),
+    )
+    with pytest.raises(DatabaseTargetRefused, match="both set"):
+        require_local_docker_context(
+            {"DOCKER_HOST": "unix:///x.sock", "DOCKER_CONTEXT": "remote-prod"}
+        )
+
+
+def test_a_remote_docker_context_alone_is_refused_by_dockers_own_answer(
+    monkeypatch,
+) -> None:
+    """With only `DOCKER_CONTEXT` set, Docker resolves it and we validate
+    whatever it reports -- no precedence reasoning of our own."""
+    from app.forward_tracking.runtime import smoke
+
+    monkeypatch.setattr(smoke.shutil, "which", lambda _n: "/usr/bin/docker")
+
+    class _Res:
+        returncode = 0
+        stdout = "tcp://10.0.0.9:2375\n"
+
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: _Res())
+    with pytest.raises(DatabaseTargetRefused, match="not a local unix socket"):
+        require_local_docker_context({"DOCKER_CONTEXT": "remote-prod"})
+
+
+def test_the_injected_environment_reaches_the_docker_subprocess(
+    monkeypatch,
+) -> None:
+    """The endpoint validated must be the one `docker inspect` will use,
+    so the same environment is handed to the resolving call."""
+    from app.forward_tracking.runtime import smoke
+
+    seen = {}
+    monkeypatch.setattr(smoke.shutil, "which", lambda _n: "/usr/bin/docker")
+
+    class _Res:
+        returncode = 0
+        stdout = "unix:///var/run/docker.sock\n"
+
+    def _run(_cmd, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return _Res()
+
+    monkeypatch.setattr(smoke.subprocess, "run", _run)
+    require_local_docker_context({"DOCKER_CONTEXT": "some-context"})
+    assert seen["env"] is not None
+    assert seen["env"]["DOCKER_CONTEXT"] == "some-context"
+
+
+def test_an_unknown_docker_context_fails_closed_against_real_docker() -> None:
+    """Real Docker, no mocks: an unresolvable context is a refusal.
+
+    Skipped where Docker is unavailable; nothing is created or changed on
+    the machine, and no container is contacted.
+    """
+    import shutil as _shutil
+
+    if _shutil.which("docker") is None:
+        pytest.skip("docker is not available")
+    with pytest.raises(DatabaseTargetRefused):
+        require_local_docker_context(
+            {"DOCKER_CONTEXT": "vsignal-no-such-context-d193"}
         )

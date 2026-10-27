@@ -393,26 +393,39 @@ def require_loopback_endpoint(url: str) -> tuple[str, int]:
 
 
 def require_local_docker_context(env: dict | None = None) -> str:
-    """Refuse a remote Docker context. Returns the endpoint scheme.
+    """Refuse a remote Docker daemon. Returns the endpoint scheme.
 
     Container metadata only identifies a container **on this machine** if
-    the daemon answering is on this machine. A remote context would
+    the daemon answering is on this machine. A remote endpoint would
     happily describe a container, with a published port, that has nothing
-    to do with the `127.0.0.1` socket this process would then connect to.
-    Only a local unix socket endpoint is accepted, and an unreadable
-    context fails closed.
+    to do with the `127.0.0.1` socket this process then connects to.
+
+    **The effective endpoint is resolved by Docker itself**, not by this
+    function reasoning about precedence. The previous version returned
+    early and trusted a `DOCKER_HOST` that looked like a unix socket,
+    which `DOCKER_CONTEXT` can override -- so a remote context alongside
+    a local `DOCKER_HOST` passed the check while `docker inspect` talked
+    to the remote daemon. Asking `docker context inspect` with the same
+    environment makes the value checked here the value `docker inspect`
+    will use, whatever the precedence rules are.
+
+    And when both variables are set, this **refuses outright** rather than
+    resolving the conflict: Docker documents `DOCKER_CONTEXT` as
+    overriding `DOCKER_HOST`, yet the CLI observed here reported
+    `DOCKER_HOST` winning. That disagreement is version-dependent, and a
+    gate whose correctness depends on guessing which one wins is not a
+    gate. An unreadable context fails closed too.
     """
-    environ = os.environ if env is None else env
+    environ = dict(os.environ if env is None else env)
     docker_host = (environ.get("DOCKER_HOST") or "").strip()
-    if docker_host:
-        if not docker_host.startswith("unix://"):
-            raise DatabaseTargetRefused(
-                "DOCKER_HOST names a non-local Docker endpoint, so container "
-                "metadata cannot identify a container on this machine. No "
-                "database connection, no write and no provider request was "
-                "made."
-            )
-        return "unix"
+    docker_context = (environ.get("DOCKER_CONTEXT") or "").strip()
+    if docker_host and docker_context:
+        raise DatabaseTargetRefused(
+            "DOCKER_HOST and DOCKER_CONTEXT are both set, and their "
+            "precedence is documented one way and observed another, so the "
+            "effective daemon is ambiguous. Unset one. No database "
+            "connection, no write and no provider request was made."
+        )
     binary = shutil.which("docker")
     if binary is None:
         raise DatabaseTargetRefused(
@@ -425,6 +438,9 @@ def require_local_docker_context(env: dict | None = None) -> str:
             [binary, "context", "inspect", "--format",
              "{{.Endpoints.docker.Host}}"],
             capture_output=True, text=True, timeout=10.0,
+            # The same environment `docker inspect` will run under, so the
+            # endpoint validated here is the endpoint actually used.
+            env={**os.environ, **environ} if env is not None else None,
         )
     except subprocess.SubprocessError as exc:
         raise DatabaseTargetRefused(

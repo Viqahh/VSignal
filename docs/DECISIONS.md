@@ -16059,3 +16059,80 @@ does not say forward performance has been established.**
   with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
   `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
   independent review.
+
+### D193 — A11E Docker context precedence: validate the effective endpoint
+
+- **Decision:** close the one P1 from the external review of D192.
+  **A11E stays `IMPLEMENTATION / REVIEW PENDING` with the live run
+  `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. Same branch, same
+  PR #23, no new PR, not merged. **D188–D192 are preserved verbatim**,
+  and every accepted protection is retained: the literal `127.0.0.1`
+  endpoint, the exact published `HostIp:HostPort` match, the container
+  label/image/running checks, the in-database secondary checks, the
+  durable request ledger and the complete evidence digest. A11A–A11D stay
+  frozen; A11D remains `COMPLETE / ACCEPTED` (D187). No live provider
+  request, no production database connection, no migration, no budget
+  reset — the ledger still holds exactly its 12 entries.
+- **The hole.** `require_local_docker_context()` returned **early** on a
+  `DOCKER_HOST` that looked like a unix socket. Docker's CLI reference
+  documents `DOCKER_CONTEXT` as overriding `DOCKER_HOST`, so
+  `DOCKER_HOST=unix:///var/run/docker.sock` together with a
+  `DOCKER_CONTEXT` naming a remote daemon satisfied the locality check
+  while `docker inspect` would have talked to the remote context —
+  describing a container, with a published port, that has nothing to do
+  with the `127.0.0.1` socket this process then connects to.
+- **What was actually observed, and why that matters.** Probing the local
+  CLI with a deliberately remote context showed: `DOCKER_CONTEXT` alone
+  resolved to `tcp://10.0.0.9:2375`; `DOCKER_HOST` alone resolved to its
+  own value; but **both set resolved to the `DOCKER_HOST` value**, not the
+  context's. So the documented precedence and the observed precedence
+  disagree, and the disagreement is version-dependent. A gate whose
+  correctness depends on guessing which one wins is not a gate.
+- **Fix, in two parts and no new abstraction.**
+  First, **the effective endpoint is resolved by Docker**, not by this
+  function reasoning about precedence: `docker context inspect
+  --format '{{.Endpoints.docker.Host}}'` is run with the same environment
+  that `docker inspect` will run under, so the value validated is the
+  value used. The early return is gone, so a unix-looking `DOCKER_HOST` is
+  no longer trusted on its own — a regression asserts Docker is consulted
+  even then.
+  Second, **both variables set is refused outright** as an ambiguous
+  effective daemon, before `docker` is even located, so the ambiguity
+  costs no subprocess, no inspect and no connection. An unreadable or
+  unresolvable context still fails closed.
+- **Verified against real Docker**, with a temporary remote context that
+  was removed afterwards and never contacted: the D193 bypass
+  (`DOCKER_HOST=unix://…` + remote `DOCKER_CONTEXT`) was **refused** as
+  ambiguous; a remote `DOCKER_CONTEXT` alone was **refused** on Docker's
+  own report; `DOCKER_HOST=tcp://…` was **refused**; a nonexistent context
+  was **refused** as unreadable; and a genuine local unix endpoint was
+  accepted.
+- **Two existing tests were corrected, not relaxed.** They asserted the
+  old "non-local Docker endpoint" wording for a remote `DOCKER_HOST`; that
+  path is now refused on Docker's own report of the endpoint, so the
+  message differs while the refusal does not. One of them also had to
+  stop pinning a single wording, because Docker rejects `ssh://` and
+  `https://` endpoints outright rather than reporting them — both are
+  refusals, and each wording keeps its own dedicated test.
+- **Tests:** 92 focused A11E tests, up from 87 — the five new ones
+  covering the required `DOCKER_HOST=unix://` + remote `DOCKER_CONTEXT`
+  regression, the conflict being refused before `docker` is located, a
+  remote context alone refused on Docker's own answer, the injected
+  environment provably reaching the resolving subprocess, and a real-Docker
+  unresolvable-context refusal (skipped where Docker is absent, and it
+  creates nothing on the machine). 743 focused `forward_tracking`; full
+  engine suite **4,661 passed, 0 skipped** against disposable PostgreSQL.
+  `ruff check .` clean, `git diff --check` clean.
+- **Still blocked, unchanged:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted); no real closed
+  bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance was observed
+  live; the D188 digests remain superseded and uncomputable without a new
+  authorized run; and the 2026-10-26 run predates every identity gate. A
+  second authorized run with a fresh budget and a correctly provisioned
+  container is still required, and **this pass did not run one**.
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  external review.

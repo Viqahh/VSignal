@@ -64,10 +64,21 @@ external-review and acceptance box is deliberately left unchecked.**
       exactly; a wildcard bind (`0.0.0.0`, `::`) and an IPv6-only bind are
       both refused, and the refusal names the correct
       `-p 127.0.0.1:<port>:5432` flag.
-- [x] The active Docker context must be a local `unix://` socket; a
-      `DOCKER_HOST` of `tcp://`, `ssh://` or `https://`, an unreadable
+- [x] The active Docker context must resolve to a local `unix://` socket;
+      a `DOCKER_HOST` of `tcp://`, `ssh://` or `https://`, an unreadable
       context, a non-unix endpoint and a missing `docker` binary are all
       refused.
+- [x] **Docker environment precedence (D193).** The effective endpoint is
+      resolved by `docker context inspect` run with the same environment,
+      so what is validated is what `docker inspect` will use. D192
+      returned early on a unix-looking `DOCKER_HOST`, which
+      `DOCKER_CONTEXT` can override, so a remote context alongside a local
+      `DOCKER_HOST` passed while Docker talked to the remote daemon. With
+      **both** set the gate now refuses outright — Docker documents
+      `DOCKER_CONTEXT` as winning while the CLI observed here reported
+      `DOCKER_HOST` winning, and that disagreement is version-dependent.
+      The conflict is refused before `docker` is even located, and the
+      injected environment is proved to reach the resolving subprocess.
 - [x] Ordering: the endpoint check precedes any Docker inspect, and the
       context check precedes it too — asserted with stubs that fail the
       test if Docker is consulted for an alias URL or a remote context.
@@ -202,9 +213,9 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## I. Verification run
 
-- [x] 87 focused A11E tests; 738 focused `forward_tracking`; 160
+- [x] 92 focused A11E tests; 743 focused `forward_tracking`; 160
       `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
-      955 A10 historical; full engine suite **4,656 passed, 0 skipped**
+      955 A10 historical; full engine suite **4,661 passed, 0 skipped**
       against disposable PostgreSQL.
 - [x] `ruff check .` clean; `git diff --check` clean.
 - [x] CI green on the final implementation SHA.

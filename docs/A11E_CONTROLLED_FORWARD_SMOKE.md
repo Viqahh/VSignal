@@ -17,7 +17,7 @@ nothing more.
 |---|---|
 | Post-merge `main` CI gate | **PASS** — run `40367277320` completed/success for `f312c24602b06829207d2f71ed38825d84ffefca` |
 | Operator implemented, bounded, default dry-run | **PASS** |
-| Offline tests (budget, isolation, redaction, operator wiring) | **PASS** — 87 focused A11E tests; full engine suite 4,656 passed / 0 skipped |
+| Offline tests (budget, isolation, redaction, operator wiring) | **PASS** — 92 focused A11E tests; full engine suite 4,661 passed / 0 skipped |
 | Database isolation (production never contacted) | **PASS** |
 | Outbound request budget honoured | **PASS** — 12 / 12 ceiling, never exceeded |
 | Real forward signal sealed from a genuine live decision | **PASS** — one cross-asset `TRACKED_SIGNAL` |
@@ -59,8 +59,9 @@ export VSIGNAL_SMOKE_CONTAINER=a11e-pg
 DATABASE_URL="$VSIGNAL_SMOKE_DATABASE_URL" python -m alembic upgrade head
 ```
 
-The active Docker context must be a local `unix://` socket; a remote
-`DOCKER_HOST` is refused.
+The active Docker context must resolve to a local `unix://` socket. A
+remote `DOCKER_HOST` or `DOCKER_CONTEXT` is refused, and setting **both**
+is refused as ambiguous — unset one.
 
 `VSIGNAL_SMOKE_INSTANCE_TOKEN` remains available as an optional
 correlation field (`-c a11e.instance_token=…` at provisioning), but it is
@@ -92,6 +93,7 @@ python scripts/a11e_controlled_forward_smoke.py advance \
 | The instance is **identified**, not just described | the identity proof is **Docker Engine provenance**, consulted out of band from the database connection and before the first one: the named container must exist, be running, carry `com.vsignal.a11e.disposable=true`, run an approved `postgres:` image, and publish the exact endpoint the smoke URL targets. Unverifiable provenance is a refusal (D191) |
 | The endpoint is pinned, not merely local-looking | the URL must name the **literal address `127.0.0.1`** with an explicit port, and Docker's published `HostIp:HostPort` must match it exactly. A name resolves wherever the resolver sends it, so `other.test:55010` previously passed the host check and then matched an approved container on port alone. A wildcard bind (`0.0.0.0`, `::`) is refused too, and so is `::1` — no address-family ambiguity (D192) |
 | The Docker daemon is local | a remote context would happily describe a container, with a published port, that has nothing to do with the `127.0.0.1` socket this process then connects to. Only a `unix://` endpoint is accepted; an unreadable context fails closed (D192) |
+| The **effective** daemon is the one checked | the endpoint comes from `docker context inspect` run with the same environment, so it is the endpoint `docker inspect` will use. D192 returned early on a unix-looking `DOCKER_HOST`, which `DOCKER_CONTEXT` can override. With **both** set the gate refuses outright: Docker documents `DOCKER_CONTEXT` as winning, the CLI observed here reported `DOCKER_HOST` winning, and a gate that must guess is not a gate (D193) |
 | The database is never asked to vouch for itself | D190 trusted a custom configuration parameter (`a11e.instance_token`) as that proof. **It is not one** — a client can set a two-part custom GUC itself via `SET`, `set_config()` or `PGOPTIONS`, reproduced against a real PostgreSQL 16 container in D191. The token survives only as a supplementary correlation field (D191) |
 | Failures and retries cost budget | charged up front; a 429 and a timeout are both recorded and charged |
 | Internal pagination counted | counting at the transport, so each Binance page is one charge — not one charge per logical call |
@@ -401,6 +403,9 @@ should be re-authorized explicitly rather than stretched.
   | `[::1]:55041` | **refused**: no address-family ambiguity |
   | Container published with `-p 55042:5432` (`0.0.0.0` + `::`) | **refused**: wildcard bind does not pin the destination |
   | `DOCKER_HOST=tcp://10.0.0.9:2375` | **refused**: non-local Docker endpoint |
+  | `DOCKER_HOST=unix://…` **and** `DOCKER_CONTEXT=<remote>` (D193) | **refused**: ambiguous effective daemon |
+  | `DOCKER_CONTEXT=<remote>` alone (D193) | **refused** on Docker's own report of the endpoint |
+  | `DOCKER_CONTEXT=<nonexistent>` (D193) | **refused**: context unreadable, fails closed |
   | URL with no port | **refused**: cannot be matched against a binding |
   | `127.0.0.1:55041` + container published `-p 127.0.0.1:55041:5432` | **accepted** (`vsignal-d192-ok`, `aae494b14882`, `postgres:16-alpine`, published `127.0.0.1:55041`) |
 
