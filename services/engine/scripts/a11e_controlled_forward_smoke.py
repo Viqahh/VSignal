@@ -47,7 +47,9 @@ import json
 import os
 import sys
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 
@@ -86,7 +88,10 @@ from app.forward_tracking.runtime.smoke import (  # noqa: E402
     CountingTransport,
     RequestBudget,
     classify_database_target,
+    probe_instance,
     require_disposable_database,
+    stamp_disposable_marker,
+    verify_disposable_instance,
 )
 from app.forward_tracking.runtime.tracking import (  # noqa: E402
     capture_forward_decision,
@@ -157,6 +162,27 @@ def _smoke_database_url() -> str:
     return url
 
 
+def _verified_begin():
+    """Both database gates, in order, before anything else can happen.
+
+    1. the **host** must be local (`require_disposable_database`);
+    2. the **instance** must prove it is disposable
+       (`verify_disposable_instance`), because a local address can be a
+       tunnel to a managed production database.
+
+    Returns the transaction factory for the verified target. Every
+    connection in this script is scoped to this explicit URL; no engine is
+    ever created from the ambient configuration.
+    """
+    url = _smoke_database_url()
+    host = require_disposable_database(url)
+    engine = get_engine(url)
+    with engine.begin() as conn:
+        probe = probe_instance(conn)
+    verify_disposable_instance(probe)
+    return engine.begin, host, probe
+
+
 def _counted_client(budget: RequestBudget, base_url: str) -> httpx.Client:
     return httpx.Client(
         base_url=base_url, timeout=10.0, transport=CountingTransport(budget)
@@ -213,22 +239,53 @@ def _require_live(args) -> None:
         raise SystemExit("--budget must be a positive number of requests")
 
 
-def _event_digest(events: list[ForwardOutcomeEvent]) -> str:
-    """A stable digest of the whole stream, for the evidence packet.
+#: Every persisted field a replay or an audit depends on. Built from the
+#: model's own field list rather than a hand-picked subset, so a field the
+#: accepted A11B/A11C contract adds later is covered automatically instead
+#: of silently falling outside the digest.
+#:
+#: The first digest shipped in D188 covered only sequence, event type,
+#: target level, market key, lifecycle state and idempotency key -- so a
+#: changed evidence OHLC value, a changed provider, a changed coverage
+#: window or a changed target state all produced an *identical* digest, and
+#: the digest could not do the one job an audit digest exists for. This
+#: changes no A11C resolution semantics and no historical event: it only
+#: widens what the operator hashes.
+_DIGEST_EXCLUDED = frozenset({"recorded_at"})
 
-    Built from the fields a replay actually depends on, so a digest match
-    means the replayed stream is the stream that was persisted.
+
+def _digest_value(value):
+    """Canonical, type-stable rendering for the digest."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        # Exact digits, so 1 and 1.00 are not silently the same evidence.
+        return f"{value:f}"
+    if isinstance(value, UUID):
+        return str(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(getattr(value, "value", value))
+
+
+def _event_digest(events: list[ForwardOutcomeEvent]) -> str:
+    """A stable digest binding **all** persisted event facts.
+
+    Covers the evidence OHLC, the provider and `provider_as_of`, the
+    coverage window and watermark, the target level and state, the
+    lifecycle state, the data semantics, the acquisition identity and the
+    idempotency key -- everything a replay reconstructs from and an auditor
+    would need to detect tampering. A digest match therefore means the
+    replayed stream is materially the stream that was persisted, not merely
+    one with the same shape.
     """
     payload = [
-        [
-            event.sequence,
-            event.event_type.value,
-            event.target_level,
-            event.evidence_market_key.isoformat() if event.evidence_market_key else None,
-            event.lifecycle_state.value if event.lifecycle_state else None,
-            event.idempotency_key,
-        ]
-        for event in events
+        {
+            name: _digest_value(getattr(event, name))
+            for name in sorted(type(event).model_fields)
+            if name not in _DIGEST_EXCLUDED
+        }
+        for event in sorted(events, key=lambda e: e.sequence)
     ]
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
@@ -281,23 +338,28 @@ def run_preflight(args) -> int:
     classification, host = classify_database_target(url)
     print(f"  smoke database host        {host}")
     print(f"  classification             {classification}")
-    # Classification only. The ambient target's host is part of its
-    # connection string, so it is not printed: the classification alone is
-    # what proves this run is isolated from it.
-    ambient_class, _ambient_host = classify_database_target(settings.database_url or "")
-    print(f"  ambient DATABASE_URL       {ambient_class} — NOT READ BY THIS RUN")
     try:
         require_disposable_database(url)
     except Exception as exc:
-        print(f"\nREFUSED: {exc}")
+        print(f"\nREFUSED (host gate): {exc}")
         return EXIT_REFUSED
 
     engine = get_engine(url)
     with engine.begin() as conn:
+        probe = probe_instance(conn)
         tables = conn.exec_driver_sql(
             "select table_name from information_schema.tables "
             "where table_schema = 'public' and table_name like 'forward%%'"
         ).scalars().all()
+    print(f"  database name              {probe.database_name}")
+    print(f"  managed-provider settings  {probe.managed_settings}")
+    print(f"  disposable marker          {probe.marker_present}")
+    print(f"  accepted production rows   {probe.production_rows}")
+    try:
+        verify_disposable_instance(probe)
+    except Exception as exc:
+        print(f"\nREFUSED (instance gate): {exc}")
+        return EXIT_REFUSED
     print(f"\n  forward tables present     {sorted(tables)}")
     if len(tables) < 3:
         print("\nINCOMPLETE: run `alembic upgrade head` against the smoke URL first.")
@@ -308,19 +370,46 @@ def run_preflight(args) -> int:
     print(f"  spent / cap                {budget.spent} / {budget.cap}")
     print("\n  credentials                presence only, values never read here:")
     print(f"    binance base url set     {bool(settings.binance_base_url)}")
-    print("\nPREFLIGHT OK — isolation verified, nothing spent.")
+    print("\nPREFLIGHT OK — host and instance both verified, nothing spent.")
+    print("The ambient DATABASE_URL is loaded by `app.config.settings` at")
+    print("import, as it is for any engine command, but no engine, session or")
+    print("connection in this script is ever created from it: every database")
+    print("call is scoped to the explicit smoke URL verified above.")
+    return EXIT_OK
+
+
+def run_init_marker(args) -> int:
+    """Stamp a throwaway instance as disposable. No provider request.
+
+    Separate and explicit on purpose: the marker is what distinguishes a
+    genuine disposable instance from a managed database reached through a
+    local tunnel, so it must be an operator decision rather than something
+    the smoke quietly creates for itself.
+    """
+    url = _smoke_database_url()
+    host = require_disposable_database(url)
+    engine = get_engine(url)
+    try:
+        with engine.begin() as conn:
+            stamp_disposable_marker(conn)
+            probe = probe_instance(conn)
+    except Exception as exc:
+        print(f"REFUSED: {exc}")
+        return EXIT_REFUSED
+    print(f"stamped {host} / {probe.database_name} as DISPOSABLE")
+    print(f"  managed-provider settings  {probe.managed_settings}")
+    print(f"  accepted production rows   {probe.production_rows}")
     return EXIT_OK
 
 
 def run_observe(args) -> int:
     """Seal one forward signal from one genuine real analysis decision."""
     _require_live(args)
-    url = _smoke_database_url()
-    host = require_disposable_database(url)
-    begin = get_engine(url).begin
+    begin, host, probe = _verified_begin()
     budget = _budget(args)
     print("A11E OBSERVE — LIVE")
-    print(f"  database host {host}   budget {budget.spent}/{budget.cap} spent\n")
+    print(f"  database host {host} / {probe.database_name}   VERIFIED DISPOSABLE")
+    print(f"  budget {budget.spent}/{budget.cap} spent\n")
 
     if args.surface == "cross":
         return _observe_cross(args, budget, begin)
@@ -357,7 +446,6 @@ def run_observe(args) -> int:
         print(f"BUDGET: {exc}")
         return EXIT_BUDGET
     finally:
-        budget.flush()
         market_client.close()
         quote_client.close()
 
@@ -415,8 +503,6 @@ def _observe_cross(args, budget: RequestBudget, begin) -> int:
     except BudgetExhausted as exc:
         print(f"BUDGET: {exc}")
         return EXIT_BUDGET
-    finally:
-        budget.flush()
     print(f"  history limit       {RUNTIME_HISTORY_LIMIT} bars requested")
     return _report_capture(capture, sealed_at, budget)
 
@@ -434,8 +520,6 @@ def _advance_cross(args, budget: RequestBudget, begin) -> int:
     except BudgetExhausted as exc:
         print(f"BUDGET: {exc}")
         return EXIT_BUDGET
-    finally:
-        budget.flush()
     return _report_advance(result, budget)
 
 
@@ -461,12 +545,11 @@ def run_advance(args) -> int:
     _require_live(args)
     if not args.signal:
         raise SystemExit("--signal is required")
-    url = _smoke_database_url()
-    host = require_disposable_database(url)
-    begin = get_engine(url).begin
+    begin, host, probe = _verified_begin()
     budget = _budget(args)
     print("A11E ADVANCE — LIVE")
-    print(f"  database host {host}   budget {budget.spent}/{budget.cap} spent\n")
+    print(f"  database host {host} / {probe.database_name}   VERIFIED DISPOSABLE")
+    print(f"  budget {budget.spent}/{budget.cap} spent\n")
 
     if budget.remaining <= 0:
         print(
@@ -491,7 +574,6 @@ def run_advance(args) -> int:
         print(f"BUDGET: {exc}")
         return EXIT_BUDGET
     finally:
-        budget.flush()
         client.close()
 
     return _report_advance(result, budget)
@@ -501,9 +583,7 @@ def run_replay(args) -> int:
     """Offline. Rebuild every observed state from the append-only events."""
     if not args.signal:
         raise SystemExit("--signal is required")
-    url = _smoke_database_url()
-    require_disposable_database(url)
-    begin = get_engine(url).begin
+    begin, _host, _probe = _verified_begin()
     signal = _load_signal(begin, args.signal)
     events = _load_events(begin, args.signal)
     now = datetime.now(tz=UTC)
@@ -554,7 +634,8 @@ def run_replay(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "command", choices=["plan", "preflight", "observe", "advance", "replay"]
+        "command",
+        choices=["plan", "preflight", "init-marker", "observe", "advance", "replay"],
     )
     parser.add_argument(
         "--live", action="store_true",
@@ -575,6 +656,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "plan": run_plan,
         "preflight": run_preflight,
+        "init-marker": run_init_marker,
         "observe": run_observe,
         "advance": run_advance,
         "replay": run_replay,

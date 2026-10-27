@@ -17,7 +17,7 @@ nothing more.
 |---|---|
 | Post-merge `main` CI gate | **PASS** — run `40367277320` completed/success for `f312c24602b06829207d2f71ed38825d84ffefca` |
 | Operator implemented, bounded, default dry-run | **PASS** |
-| Offline tests (budget, isolation, redaction, operator wiring) | **PASS** — 32 focused A11E tests; full engine suite 4,601 passed / 0 skipped |
+| Offline tests (budget, isolation, redaction, operator wiring) | **PASS** — 47 focused A11E tests; full engine suite 4,616 passed / 0 skipped |
 | Database isolation (production never contacted) | **PASS** |
 | Outbound request budget honoured | **PASS** — 12 / 12 ceiling, never exceeded |
 | Real forward signal sealed from a genuine live decision | **PASS** — one cross-asset `TRACKED_SIGNAL` |
@@ -45,6 +45,7 @@ imports them.
 ```bash
 # offline, zero requests
 python scripts/a11e_controlled_forward_smoke.py plan
+python scripts/a11e_controlled_forward_smoke.py init-marker   # stamp a throwaway instance
 python scripts/a11e_controlled_forward_smoke.py preflight
 python scripts/a11e_controlled_forward_smoke.py replay --signal <id>
 
@@ -61,11 +62,14 @@ python scripts/a11e_controlled_forward_smoke.py advance \
 |---|---|
 | Default dry run | `observe`/`advance` exit non-zero without `--live`, **before** reading the database URL or building a client |
 | Bounded spend | `RequestBudget` charged inside `CountingTransport.handle_request`, **before** the request is sent |
+| Spend survives a crash | the reservation is appended, `fsync`ed and committed **before** the transport runs; an entry left `PENDING` still costs budget (D189) |
+| Concurrent operators cannot overspend | check-and-append runs under an exclusive `flock`, so two processes cannot both claim the same remaining budget (D189) |
+| The instance itself is verified | a local address can be a tunnel, so the target must also show no managed-provider settings, carry an operator-stamped disposable marker, and have empty accepted production stores — each failing closed (D189) |
 | Failures and retries cost budget | charged up front; a 429 and a timeout are both recorded and charged |
 | Internal pagination counted | counting at the transport, so each Binance page is one charge — not one charge per logical call |
 | Ceiling holds across invocations | the ledger file is the budget's source of truth; each process reloads prior spend |
 | Ceiling cannot be raised | `RequestBudget` refuses any cap above `MAX_SMOKE_REQUESTS = 12` |
-| Production database unreachable | the target is read **only** from `VSIGNAL_SMOKE_DATABASE_URL`; the ambient `DATABASE_URL` is never read for the run |
+| Production database never connected to | the target is read **only** from `VSIGNAL_SMOKE_DATABASE_URL`, and every engine, session and connection is scoped to it. `app.config.settings` does load the ambient `DATABASE_URL` at import, as it does for any engine command, so the earlier claim that it is "never read" was inaccurate; what holds is that **nothing ever connects to it** |
 | Non-disposable target refused | host allow-list (`localhost`, `127.0.0.1`, `::1`, `*.localhost`, `*.test`); everything else, including an unparseable string, is refused before any request or write |
 | No secrets in evidence | the ledger records method, host, path, outcome and timestamp only — no query string (where provider keys travel), no header, no body, no URL; an exception is recorded by class name only |
 | No provider substitution | both plans are frozen constants with no command-line override; the cross-asset shim serves the one verified Twelve Data cell and refuses every other capability |
@@ -76,9 +80,15 @@ python scripts/a11e_controlled_forward_smoke.py advance \
 - Disposable PostgreSQL 16 in a throwaway container, `127.0.0.1:55010`,
   classified `DISPOSABLE_LOCAL`, schema from `alembic upgrade head`
   (`0006_a11b_forward_tracking`, unchanged — A11E adds no migration).
-- The ambient `DATABASE_URL` was classified `PROTECTED_REMOTE` and
-  **never read** by the run. Its host is deliberately not printed anywhere,
-  since the host is part of its connection string.
+- The ambient `DATABASE_URL` was **never connected to**. It is loaded
+  into `app.config.settings` at import, as it is for any engine command,
+  so an earlier draft's claim that it is "never read" was inaccurate and
+  is corrected here (P2-2, D189): what is true, and what matters, is that
+  no engine, session or connection in the operator is ever created from
+  it. `preflight` no longer touches it at all — it previously classified
+  it purely to print a reassuring line, which was access with no safety
+  value. Its host is printed nowhere, since the host is part of its
+  connection string.
 
 ---
 
@@ -253,6 +263,21 @@ provenance          []
 ```
 
 Digest at seal, before any event: `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945`.
+
+> **These two digest values are superseded and will not reproduce (D189,
+> P2-1).** They were produced by the original digest formula, which covered
+> only the sequence, event type, target level, market key, lifecycle state
+> and idempotency key — so a changed evidence price, provider, coverage
+> window or target state hashed *identically*, which is precisely what an
+> audit digest exists to detect. The formula now binds every persisted
+> event fact. The values above are **not** recomputed under the new
+> formula, because the disposable instance that held this stream was
+> destroyed at the end of the run and re-deriving them would require
+> another live provider request, which is not authorized and would exceed
+> the exhausted 12/12 budget. They are kept as the historical record of
+> what was published, and the replayed *state* above is unaffected — only
+> the hash of it is. A future authorized run will publish digests under
+> the current formula.
 
 Every observed state is reconstructed from the append-only event stream
 alone, offline, with no provider access — the A11E gate for

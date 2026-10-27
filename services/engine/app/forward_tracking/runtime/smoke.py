@@ -1,6 +1,6 @@
 """A11E controlled-forward-smoke primitives: request budget and DB guard.
 
-These two safety mechanisms live here rather than in the operator script so
+These safety mechanisms live here rather than in the operator script so
 they can be regression-tested directly. **No A11A/A11B/A11C/A11D behaviour
 is changed**: nothing here is imported by the accepted capture, acquisition,
 ingestion, resolver or route code, which is asserted by a boundary test.
@@ -8,32 +8,43 @@ ingestion, resolver or route code, which is asserted by a boundary test.
 Two things must be true before a single real provider request leaves the
 process:
 
-1. the request is **counted at the transport**, so a failure, a redirect and
-   an internal pagination page each cost budget -- counting resolved events
-   or "planned probes" would undercount exactly the cases that burn quota;
-2. the database target is **classified and refused** unless it is a
-   disposable local instance, decided from the host alone, with the
-   connection string never logged, echoed or returned.
+1. the request is **reserved durably, under an exclusive lock, before the
+   transport runs**, so a crash cannot lose the record and two concurrent
+   operator processes cannot both spend the same remaining budget;
+2. the database target is **verified to be a genuinely disposable
+   instance**, not merely to have a local-looking hostname, because
+   `127.0.0.1` can be a tunnel to a managed production database.
+
+Both fail closed.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
 __all__ = [
+    "MAX_SMOKE_REQUESTS",
     "BudgetExhausted",
     "CountingTransport",
     "DatabaseTargetRefused",
+    "InstanceProbe",
     "RequestBudget",
     "TargetClass",
     "classify_database_target",
+    "probe_instance",
     "require_disposable_database",
+    "stamp_disposable_marker",
+    "verify_disposable_instance",
 ]
 
 #: The frozen A11E ceiling: actual outbound provider requests for the whole
@@ -41,6 +52,12 @@ __all__ = [
 #: failures and retries. An operator may pass a *smaller* cap; nothing may
 #: raise it.
 MAX_SMOKE_REQUESTS = 12
+
+#: The table an operator must stamp onto an instance to declare it
+#: disposable. Deliberately A11E-specific and outside the accepted schema,
+#: so no migration creates it and a production database cannot acquire it
+#: merely by being migrated.
+MARKER_TABLE = "a11e_disposable_marker"
 
 
 class BudgetExhausted(BaseException):
@@ -61,35 +78,80 @@ class BudgetExhausted(BaseException):
 
 
 class DatabaseTargetRefused(RuntimeError):
-    """The configured database is not a disposable local instance."""
+    """The target is not a verified disposable local instance."""
 
 
 # =====================================================================
-# request budget, enforced at the transport
+# request budget: durable reservation under an exclusive lock
 # =====================================================================
+
+
+@contextmanager
+def _locked(path: Path):
+    """Hold an exclusive OS lock for one read-modify-write of the ledger.
+
+    Two operator processes started a second apart would otherwise each read
+    the same spent count and each believe the same remaining budget was
+    theirs, so the pair could spend up to twice the ceiling. `flock` makes
+    the check-and-append one atomic step across processes.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    with open(lock_path, "a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _read(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return json.loads(path.read_text() or "[]")
+
+
+def _write(path: Path, rows: list[dict]) -> None:
+    """Write, `fsync` and rename, so a reservation survives abrupt death.
+
+    Written through a temporary file in the same directory and renamed, so
+    a crash mid-write cannot leave a truncated ledger that would read back
+    as *less* spend than was really made.
+    """
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w") as handle:
+        json.dump(rows, handle, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
 
 
 @dataclass
 class RequestBudget:
-    """A hard ceiling on real outbound requests, persisted across steps.
+    """A hard ceiling on real outbound requests, enforced durably.
 
-    The A11E run is several operator invocations -- observe, then advance,
-    then advance again -- so an in-memory counter would reset the ceiling
-    on every command and the "12 for the entire run" rule would be
-    unenforceable. The ledger file is therefore the budget's source of
-    truth: each invocation reloads what has already been spent and appends
-    what it spends.
+    The ledger file is the budget's **only** source of truth, and it is
+    required rather than optional: an in-memory counter would reset the
+    ceiling on every operator invocation, and the A11E run is several
+    invocations.
+
+    Each reservation is appended to the ledger, `fsync`ed and committed
+    **before** the transport is allowed to run, so an interrupted process
+    still leaves its attempt counted. The outcome is filled in afterwards;
+    an entry left `PENDING` means the process died mid-flight, and it still
+    costs budget -- the conservative reading, since the request may well
+    have reached the provider.
 
     The ledger is deliberately poor in detail: method, host, path, outcome
     and a timestamp. **No query string** (an Alpha Vantage or Twelve Data
     key travels there), no header, no body, no response payload.
     """
 
-    cap: int = MAX_SMOKE_REQUESTS
-    ledger_path: Path | None = None
+    cap: int
+    ledger_path: Path
+    #: Only the reservations this process made, for its own reporting. The
+    #: authoritative count is always re-read from the ledger.
     entries: list[dict] = field(default_factory=list)
-    #: Spent before this process started, read back from the ledger.
-    carried: int = 0
 
     def __post_init__(self) -> None:
         if self.cap < 0:
@@ -99,54 +161,62 @@ class RequestBudget:
                 f"cap {self.cap} exceeds the frozen A11E ceiling of "
                 f"{MAX_SMOKE_REQUESTS}"
             )
-        if self.ledger_path is not None and self.ledger_path.exists():
-            prior = json.loads(self.ledger_path.read_text() or "[]")
-            self.carried = len(prior)
+        self.ledger_path = Path(self.ledger_path)
 
     @property
     def spent(self) -> int:
-        return self.carried + len(self.entries)
+        """Read from the ledger, never from memory."""
+        with _locked(self.ledger_path):
+            return len(_read(self.ledger_path))
 
     @property
     def remaining(self) -> int:
         return self.cap - self.spent
 
     def charge(self, *, method: str, host: str, path: str) -> dict:
-        """Reserve one request **before** it is sent.
+        """Durably reserve one request **before** it is sent.
 
         Charged up front on purpose: a timeout or a 429 consumed provider
         quota just as surely as a 200, and charging on success would let a
-        retry loop spend without bound.
+        retry loop spend without bound. The whole check-and-append runs
+        under the exclusive lock, so the cap holds across processes.
         """
-        if self.remaining <= 0:
-            raise BudgetExhausted(
-                f"outbound request budget exhausted: {self.spent}/{self.cap} "
-                "spent; no further provider request is permitted"
-            )
         entry = {
-            "seq": self.spent + 1,
+            "id": uuid4().hex,
+            "seq": 0,
             "at": datetime.now(tz=UTC).isoformat(),
             "method": method,
             "host": host,
             "path": path,
             "outcome": "PENDING",
         }
+        with _locked(self.ledger_path):
+            rows = _read(self.ledger_path)
+            if len(rows) >= self.cap:
+                raise BudgetExhausted(
+                    f"outbound request budget exhausted: {len(rows)}/{self.cap} "
+                    "spent; no further provider request is permitted"
+                )
+            entry["seq"] = len(rows) + 1
+            rows.append(dict(entry))
+            _write(self.ledger_path, rows)
         self.entries.append(entry)
         return entry
 
-    def flush(self) -> None:
-        """Append this process's entries to the durable ledger."""
-        if self.ledger_path is None:
-            return
-        prior = []
-        if self.ledger_path.exists():
-            prior = json.loads(self.ledger_path.read_text() or "[]")
-        self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
-        self.ledger_path.write_text(json.dumps(prior + self.entries, indent=2))
+    def settle(self, entry: dict, outcome: str) -> None:
+        """Record how a reserved request ended. Never changes the count."""
+        entry["outcome"] = outcome
+        with _locked(self.ledger_path):
+            rows = _read(self.ledger_path)
+            for row in rows:
+                if row.get("id") == entry["id"]:
+                    row["outcome"] = outcome
+                    break
+            _write(self.ledger_path, rows)
 
 
 class CountingTransport(httpx.BaseTransport):
-    """Wraps the real transport so every attempt is charged and recorded.
+    """Wraps the real transport so every attempt is reserved and recorded.
 
     Sits under the accepted provider clients -- `BinanceSpotProvider`,
     `BinanceReferenceQuoteProvider`, the cross-asset providers -- all of
@@ -168,12 +238,12 @@ class CountingTransport(httpx.BaseTransport):
         )
         try:
             response = self._inner.handle_request(request)
-        except Exception as exc:
+        except BaseException as exc:
             # The class name only. A provider exception message can quote
             # the full request URL, and therefore the key.
-            entry["outcome"] = f"EXCEPTION {type(exc).__name__}"
+            self._budget.settle(entry, f"EXCEPTION {type(exc).__name__}")
             raise
-        entry["outcome"] = f"HTTP {response.status_code}"
+        self._budget.settle(entry, f"HTTP {response.status_code}")
         return response
 
     def close(self) -> None:
@@ -181,7 +251,7 @@ class CountingTransport(httpx.BaseTransport):
 
 
 # =====================================================================
-# database target classification
+# database target: classify the host, then verify the instance
 # =====================================================================
 
 
@@ -193,7 +263,8 @@ class TargetClass:
 
 #: Hosts a disposable smoke instance may live on. Everything else is
 #: refused, so a new managed provider is protected by default rather than
-#: needing to be added to a blocklist first.
+#: needing to be added to a blocklist first. **A pass here is necessary and
+#: not sufficient** -- see `verify_disposable_instance`.
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 _LOCAL_SUFFIXES = (".localhost", ".test")
 
@@ -220,11 +291,12 @@ def classify_database_target(url: str) -> tuple[str, str]:
 
 
 def require_disposable_database(url: str) -> str:
-    """Refuse anything but a disposable local target. Returns the host.
+    """First gate: refuse a non-local host. Returns the host.
 
-    Called before any durable write **and** before any outbound provider
-    request, so an operator pointed at a managed database cannot even spend
-    quota, let alone write.
+    This is **not** sufficient on its own and must always be followed by
+    `verify_disposable_instance()`: `127.0.0.1:5432` is exactly what an SSH
+    tunnel, a `pgbouncer` or a cloud SQL proxy forwarding to a managed
+    production database looks like from inside the process.
     """
     classification, host = classify_database_target(url)
     if classification != TargetClass.DISPOSABLE_LOCAL:
@@ -234,3 +306,143 @@ def require_disposable_database(url: str) -> str:
             "permitted. No provider request and no write was made."
         )
     return host
+
+
+@dataclass(frozen=True)
+class InstanceProbe:
+    """The facts gathered about a candidate instance.
+
+    Separated from the SQL so every verdict below is unit-testable without
+    a server, including the ones a real instance cannot easily be made to
+    exhibit.
+    """
+
+    #: Count of `neon.*` GUCs. A managed Neon endpoint exposes these; a
+    #: plain PostgreSQL container has none. A positive identification of a
+    #: managed provider on the other end of a local-looking socket.
+    managed_settings: int
+    #: Whether the operator has stamped this instance as disposable.
+    marker_present: bool
+    #: Rows found in accepted production stores. A freshly migrated
+    #: disposable instance has none; a production database has many.
+    production_rows: int
+    #: `current_database()`, for the report. Never a connection string.
+    database_name: str = ""
+    #: Set when the probe itself failed. Any failure is fatal.
+    error: str | None = None
+
+
+#: Accepted production stores. Their *presence* is expected -- the smoke
+#: instance is migrated -- but real rows in them mean this is not a
+#: throwaway database.
+_PRODUCTION_STORES = ("analysis_history", "signal_journal")
+
+
+def _table_exists(conn, table: str) -> bool:
+    return bool(
+        conn.exec_driver_sql(
+            "select count(*) from information_schema.tables "
+            "where table_schema = 'public' and table_name = %(t)s",
+            {"t": table},
+        ).scalar()
+    )
+
+
+def probe_instance(conn) -> InstanceProbe:
+    """Gather the verification facts. Any failure fails closed."""
+    try:
+        managed = conn.exec_driver_sql(
+            "select count(*) from pg_settings where name like 'neon.%%'"
+        ).scalar()
+        name = conn.exec_driver_sql("select current_database()").scalar()
+        marker = False
+        if _table_exists(conn, MARKER_TABLE):
+            marker = bool(
+                conn.exec_driver_sql(f"select count(*) from {MARKER_TABLE}").scalar()
+            )
+        rows = 0
+        for table in _PRODUCTION_STORES:
+            if _table_exists(conn, table):
+                rows += int(
+                    conn.exec_driver_sql(f"select count(*) from {table}").scalar() or 0
+                )
+        return InstanceProbe(
+            managed_settings=int(managed or 0),
+            marker_present=marker,
+            production_rows=rows,
+            database_name=str(name or ""),
+        )
+    except Exception as exc:
+        return InstanceProbe(
+            managed_settings=0,
+            marker_present=False,
+            production_rows=0,
+            error=type(exc).__name__,
+        )
+
+
+def verify_disposable_instance(probe: InstanceProbe) -> None:
+    """Second gate: the instance itself must prove it is disposable.
+
+    A local hostname proves nothing about what answers on the socket, so
+    several independent facts are required and every one fails closed:
+
+    * the probe must have succeeded at all;
+    * the server must expose **no** managed-provider settings, which
+      positively identifies a tunnelled Neon endpoint;
+    * the operator must have **stamped** the instance with a marker table
+      that no migration creates, so an unstamped database -- including a
+      production one reached through a local forward -- is refused;
+    * the accepted production stores must be **empty**, so even a stamped
+      database that holds real history is refused.
+    """
+    if probe.error is not None:
+        raise DatabaseTargetRefused(
+            f"could not verify the database instance ({probe.error}); "
+            "refusing to proceed. No provider request and no write was made."
+        )
+    if probe.managed_settings > 0:
+        raise DatabaseTargetRefused(
+            "the instance behind this local address exposes managed-provider "
+            "settings, so it is not a disposable local database -- a local "
+            "address can be a tunnel. No provider request and no write was "
+            "made."
+        )
+    if not probe.marker_present:
+        raise DatabaseTargetRefused(
+            f"this instance is not stamped as disposable (no non-empty "
+            f"{MARKER_TABLE!r}). Stamp a throwaway instance with the "
+            "operator's `init-marker` step; a local address alone is not "
+            "evidence. No provider request and no write was made."
+        )
+    if probe.production_rows > 0:
+        raise DatabaseTargetRefused(
+            f"this instance holds {probe.production_rows} rows in accepted "
+            "production stores, so it is not a throwaway database. No "
+            "provider request and no write was made."
+        )
+
+
+def stamp_disposable_marker(conn) -> None:
+    """Stamp an instance as disposable, refusing if it holds real data.
+
+    Run once by the operator against a throwaway instance. It re-checks the
+    managed-provider and production-data facts first, so the marker cannot
+    be used to bless a database that should never carry one.
+    """
+    probe = probe_instance(conn)
+    if probe.error is not None:
+        raise DatabaseTargetRefused(f"cannot stamp: probe failed ({probe.error})")
+    if probe.managed_settings > 0:
+        raise DatabaseTargetRefused(
+            "refusing to stamp: this instance exposes managed-provider settings"
+        )
+    if probe.production_rows > 0:
+        raise DatabaseTargetRefused(
+            "refusing to stamp: this instance holds accepted production rows"
+        )
+    conn.exec_driver_sql(
+        f"create table if not exists {MARKER_TABLE} "
+        "(stamped_at timestamptz not null default now())"
+    )
+    conn.exec_driver_sql(f"insert into {MARKER_TABLE} default values")

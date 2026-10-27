@@ -15617,3 +15617,157 @@ does not say forward performance has been established.**
   `BLOCKED — EVIDENCE INCOMPLETE`**; **A11 = `ACTIVE / NOT COMPLETE`**;
   A12 and A13 = `LOCKED / FUTURE`. A11E must **not** be marked complete
   because the offline tests or CI pass.
+
+### D189 — A11E external-review hardening (P1-1, P1-2, P2-1, P2-2)
+
+- **Decision:** close the four findings from the external review of D188.
+  **A11E stays `IMPLEMENTATION / REVIEW PENDING` with the live run
+  `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. Same branch
+  `a11e-controlled-forward-smoke`, same PR #23, no new PR, not merged.
+  **D188 is preserved as written.** A11A–A11D stay frozen; A11D remains
+  `COMPLETE / ACCEPTED` (D187). No new provider, migration, schema change,
+  scheduler, worker, polling, UI, analytics, metric or public API.
+  **No further live provider request was made, and the exhausted 12/12
+  budget was neither reset nor replenished.**
+- **P1-1 — the budget reservation was not durable, and was not safe
+  across processes.** D188 appended each charge to an in-memory list and
+  wrote the ledger in a `finally` block. Two defects followed. A process
+  killed mid-request lost its reservation entirely, so the next invocation
+  was handed that budget again and the ceiling could be exceeded by
+  however many attempts had been interrupted. Worse, two operator
+  processes started together each read the same spent count and each
+  believed the same remaining budget was theirs, so a pair could spend up
+  to twice the ceiling — the ledger was consulted, but never under a lock.
+  The reservation is now appended, `fsync`ed and committed **before** the
+  transport is allowed to run, and the whole check-and-append executes
+  under an exclusive `flock` on a sibling lock file, so it is one atomic
+  step across processes. The ledger is written through a temporary file
+  and renamed, so a crash mid-write cannot leave a truncated file that
+  would read back as *less* spend than was really made. `spent` is always
+  re-read from the ledger, never from memory, and `flush()` is gone
+  because there is nothing left to flush. The ledger is now a **required**
+  constructor argument rather than an optional one, closing the loophole
+  where an in-memory budget could be constructed at all.
+  An entry left `PENDING` means the process died in flight and **still
+  costs budget** — the conservative reading, since the request may well
+  have reached the provider. Each reservation carries a server-owned id so
+  its outcome can be settled without relying on a sequence number that
+  concurrent processes could race on.
+  **Failed-attempt accounting is preserved**, and now survives a restart:
+  a 429 and a transport exception are both recorded and both still cost
+  budget. The accepted A11D behaviour is untouched, including
+  `BudgetExhausted` remaining a `BaseException` so the accepted
+  `except Exception` acquisition handler cannot absorb it into a false
+  `EVIDENCE_UNAVAILABLE` event.
+  **Proofs:** the ledger is read from disk *while* a request is in flight
+  and already contains the `PENDING` reservation; a real subprocess is
+  killed with `os._exit(9)` after reserving and before settling, and a
+  restarted budget still counts it; four real subprocesses contend for a
+  six-request ledger and spend **exactly** six between them, with no
+  duplicate id and a contiguous sequence; and the exact-cap and
+  failed-attempt cases are re-asserted after a restart. Removing the lock
+  makes the concurrency proof fail, so it is load-bearing rather than
+  decorative.
+- **P1-2 — a local hostname is not evidence that an instance is
+  disposable.** D188's only database gate was a host allow-list, and
+  `127.0.0.1:5432` is exactly what an SSH tunnel, a `pgbouncer` or a cloud
+  SQL proxy forwarding to managed production looks like from inside the
+  process. The host check is now explicitly documented as **necessary and
+  not sufficient**, and a second gate verifies the instance itself before
+  any write and before any outbound provider request. Three independent
+  facts are required, each failing closed:
+  the server must expose **no** `neon.*` settings, which positively
+  identifies a managed endpoint on the other end of a local-looking
+  socket; the operator must have **stamped** the instance with an
+  `a11e_disposable_marker` table that **no migration creates**, so an
+  unstamped database — including a production one reached through a local
+  forward — is refused; and the accepted production stores
+  (`analysis_history`, `signal_journal`) must be **empty**, so even a
+  stamped database holding real history is refused. A probe that fails for
+  any reason is fatal rather than assumed benign.
+  Stamping is a separate, explicit `init-marker` operator step, and it
+  re-checks the managed-provider and production-data facts first, so the
+  marker cannot be used to bless a database that should never carry one.
+  The facts are gathered by `probe_instance()` into an `InstanceProbe`
+  and judged by the pure `verify_disposable_instance()`, so every verdict
+  is unit-testable — including the managed-endpoint case, which a real
+  container cannot be made to exhibit.
+  **Proofs:** the legitimate case against the real disposable PostgreSQL
+  is refused while unstamped and accepted once stamped; a tunnelled
+  managed instance passes the host gate and is refused by the instance
+  gate; an unstamped instance, an instance holding production rows and a
+  failed probe are each refused; no refusal message discloses a URL or a
+  password; and `_verified_begin()` is shown to refuse before any client
+  is constructed.
+- **P2-1 — the evidence digest did not bind the evidence.** D188's digest
+  covered only the sequence, event type, target level, market key,
+  lifecycle state and idempotency key. A changed evidence open, high, low
+  or close, a changed provider, a changed coverage window or watermark, a
+  changed target state and a changed data semantics therefore all produced
+  an **identical** digest — the digest could not do the one job an audit
+  digest exists for. It is now built from the event model's **own field
+  list**, so a field the accepted contract adds later is covered
+  automatically rather than silently falling outside, with decimals
+  rendered exactly (so `1` and `1.00` are not the same evidence) and
+  `recorded_at` the single deliberate exclusion, being an append
+  wall-clock rather than an evidence fact.
+  **This changes no A11C resolution semantics and no historical event**;
+  it only widens what the operator hashes.
+  **Consequence recorded honestly:** the two digests published in the D188
+  evidence report were produced by the narrower formula and **will not
+  reproduce** under the current one. They are **not** recomputed, because
+  the disposable instance that held that stream was destroyed at the end
+  of the run and re-deriving them would require another live provider
+  request — not authorized, and beyond the exhausted budget. The evidence
+  report now says so in place of silently restating them, and the replayed
+  *state* is unaffected; only the hash of it is.
+  **Proof:** a regression asserts that changing each material field in
+  turn alters the digest, that the digest is stable for the same stream
+  and independent of input ordering, and that the excluded-field set is
+  exactly `{recorded_at}`.
+- **P2-2 — preflight read the ambient configuration for no safety
+  reason, and the documentation overclaimed.** `preflight` classified
+  `settings.database_url` purely to print a reassuring line; that access
+  had no safety value and has been removed, so the operator now touches
+  the ambient target nowhere.
+  The claim that the ambient `DATABASE_URL` is "never read" was
+  **inaccurate** and is corrected in the evidence report and the review
+  checklist: `app.config.settings` loads it at import, as it does for any
+  engine command. What is true, and what the isolation actually rests on,
+  is that **no engine, session or connection is ever created from it** —
+  every database call in the operator is scoped to the explicitly verified
+  smoke URL. The corrected wording says that rather than the stronger
+  thing that was not true.
+- **Tests:** 47 focused A11E tests, up from 32 — the fifteen new ones
+  covering in-flight durability, interruption after reservation,
+  concurrent multi-process contention with an exact cap, failed-attempt
+  accounting across a restart, the five instance-verification verdicts
+  plus the real-PostgreSQL stamped and unstamped cases, the gate running
+  before any client exists, refusal-message redaction, and the digest's
+  material-change, stability and exclusion properties. 698 focused
+  `forward_tracking`; full engine suite **4,616 passed, 0 skipped**
+  against disposable PostgreSQL. `ruff check .` clean, `git diff --check`
+  clean.
+- **Still blocked, unchanged by this pass:** the live-evidence gates from
+  D188 remain unmet — crypto v3 was never observed because
+  `api.binance.com` is unreachable from the authorized environment and no
+  endpoint was substituted; no real closed bar was ingested, evaluated or
+  resolved; and no `ACQUISITION_COVERAGE`, `GAP_RECORDED`,
+  `EVIDENCE_CONFLICT` or mixed provenance was observed live. A second
+  authorized run with a fresh, explicitly re-authorized budget is still
+  required, and **this pass did not run one**.
+- **Scope and safety:** no live provider request; the ledger still holds
+  exactly its 12 entries and was neither reset nor replenished; no
+  production database contacted; disposable PostgreSQL only; no trade,
+  order or trading endpoint; no production runtime flag, deployment or
+  configuration changed; no research or holdout access; no A10 replay; no
+  migration — `0006_a11b_forward_tracking` remains the forward revision.
+  The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`, and
+  the D167/D187/D188 records are preserved. **No accuracy, profitability,
+  PnL, TP-vs-SL, Resolution Rate or Signal Coverage figure is published.**
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  independent external re-review.

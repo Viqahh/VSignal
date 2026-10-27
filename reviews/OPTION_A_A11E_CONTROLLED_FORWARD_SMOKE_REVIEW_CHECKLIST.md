@@ -25,12 +25,19 @@ external-review and acceptance box is deliberately left unchecked.**
       the database URL is read or a client is built (test asserts both).
 - [x] A live run requires a positive `--budget`.
 - [x] Budget charged **inside the transport**, before the request is sent.
+- [x] The reservation is **durable before the transport runs**: appended,
+      `fsync`ed and committed under an exclusive `flock`, so an
+      interrupted process still leaves its attempt counted and two
+      concurrent operator processes cannot overspend one ledger (D189,
+      P1-1; proved with real subprocesses, and the test fails when the
+      lock is removed).
 - [x] A failing response (429) and a transport exception both cost budget.
 - [x] Internal pagination charged per page (3-page Binance test).
 - [x] Budget fails closed when exhausted; the refused attempt is not sent.
 - [x] A cap above the frozen ceiling of 12 is refused; negative refused.
 - [x] Spend persists across operator invocations via the ledger, so the
-      ceiling is a run-level ceiling and not a per-process one.
+      ceiling is a run-level ceiling and not a per-process one; the ledger
+      is now mandatory rather than optional.
 - [x] `BudgetExhausted` derives from `BaseException` so the accepted
       `except Exception` acquisition handler cannot absorb it into a false
       `EVIDENCE_UNAVAILABLE` event — found by test, fixed, regression kept.
@@ -40,8 +47,15 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## C. Database isolation
 
-- [x] Target read only from `VSIGNAL_SMOKE_DATABASE_URL`; the ambient
-      `DATABASE_URL` is never read for the run.
+- [x] Target read only from `VSIGNAL_SMOKE_DATABASE_URL`; every engine,
+      session and connection scoped to it. The ambient `DATABASE_URL` is
+      **never connected to** — it is loaded by `app.config.settings` at
+      import as for any engine command, so "never read" was inaccurate and
+      was corrected in D189; `preflight` no longer accesses it at all.
+- [x] Second gate: the **instance** must prove it is disposable, because a
+      local address can be a tunnel — no managed-provider settings, an
+      explicit operator-stamped marker, and empty accepted production
+      stores, each failing closed (D189, P1-2).
 - [x] Host allow-list: `localhost`, `127.0.0.1`, `::1`, `*.localhost`,
       `*.test` accepted; a Neon host, any other remote host, a private IP
       and `localhost.attacker.example` all refused.
@@ -106,6 +120,15 @@ external-review and acceptance box is deliberately left unchecked.**
 - [x] The retry appended 0 events — idempotent.
 - [x] Replay reconstructs every observed state offline from the
       append-only stream; sequence gapless; digests published.
+- [x] The stream digest binds **all** persisted event facts — evidence
+      OHLC, provider, `provider_as_of`, coverage window and watermark,
+      target level and state, lifecycle state, data semantics, acquisition
+      identity, idempotency key — with a regression proving each material
+      change alters it (D189, P2-1). `recorded_at` is the one deliberate
+      exclusion, being an append wall-clock rather than an evidence fact.
+      **The digests published in the D188 evidence report were produced by
+      the narrower D188 formula and do not match the current one**; that is
+      stated in the report rather than silently restated.
 - [x] 12 / 12 requests, ceiling never exceeded, then failed closed.
 
 ## G. Gates NOT met — recorded as limitations, not passes
@@ -138,9 +161,9 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## I. Verification run
 
-- [x] 32 focused A11E tests; 683 focused `forward_tracking`; 160
+- [x] 47 focused A11E tests; 698 focused `forward_tracking`; 160
       `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
-      955 A10 historical; full engine suite **4,601 passed, 0 skipped**
+      955 A10 historical; full engine suite **4,616 passed, 0 skipped**
       against disposable PostgreSQL.
 - [x] `ruff check .` clean; `git diff --check` clean.
 - [x] CI green on the final implementation SHA.
