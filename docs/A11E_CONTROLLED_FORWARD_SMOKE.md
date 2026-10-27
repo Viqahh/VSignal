@@ -26,7 +26,7 @@ nothing more.
 |---|---|
 | Post-merge `main` CI gate | **PASS** — run `40367277320` completed/success for `f312c24602b06829207d2f71ed38825d84ffefca` |
 | Operator implemented, bounded, default dry-run | **PASS** |
-| Offline tests (budget, isolation, redaction, operator wiring) | **PASS** — 92 focused A11E tests; full engine suite 4,661 passed / 0 skipped |
+| Offline tests (budget, isolation, redaction, operator wiring) | **PASS** — 96 focused A11E tests; full engine suite 4,665 passed / 0 skipped |
 | Database isolation (production never contacted) | **PASS** |
 | Outbound request budget honoured | **PASS** — 12 / 12 ceiling, never exceeded |
 | Real forward signal sealed from a genuine live decision | **PASS** — one cross-asset `TRACKED_SIGNAL` |
