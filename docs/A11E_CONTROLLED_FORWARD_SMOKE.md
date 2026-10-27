@@ -17,7 +17,7 @@ nothing more.
 |---|---|
 | Post-merge `main` CI gate | **PASS** — run `40367277320` completed/success for `f312c24602b06829207d2f71ed38825d84ffefca` |
 | Operator implemented, bounded, default dry-run | **PASS** |
-| Offline tests (budget, isolation, redaction, operator wiring) | **PASS** — 47 focused A11E tests; full engine suite 4,616 passed / 0 skipped |
+| Offline tests (budget, isolation, redaction, operator wiring) | **PASS** — 57 focused A11E tests; full engine suite 4,626 passed / 0 skipped |
 | Database isolation (production never contacted) | **PASS** |
 | Outbound request budget honoured | **PASS** — 12 / 12 ceiling, never exceeded |
 | Real forward signal sealed from a genuine live decision | **PASS** — one cross-asset `TRACKED_SIGNAL` |
@@ -42,6 +42,20 @@ primitives live in `app/forward_tracking/runtime/smoke.py` so they are
 directly testable; a boundary test asserts no accepted A11A–D module
 imports them.
 
+Provision the ephemeral instance with a one-time identity, and export the
+same token. The token is provisioning material: it is never printed, and
+only its 12-character fingerprint appears in output.
+
+```bash
+TOKEN="$(openssl rand -hex 16)"
+docker run -d --rm --name a11e-pg -e POSTGRES_PASSWORD=... \
+    -e POSTGRES_DB=vsignal -p 55010:5432 postgres:16-alpine \
+    -c a11e.instance_token="$TOKEN"
+export VSIGNAL_SMOKE_DATABASE_URL="postgresql://.../vsignal"
+export VSIGNAL_SMOKE_INSTANCE_TOKEN="$TOKEN"
+DATABASE_URL="$VSIGNAL_SMOKE_DATABASE_URL" python -m alembic upgrade head
+```
+
 ```bash
 # offline, zero requests
 python scripts/a11e_controlled_forward_smoke.py plan
@@ -65,6 +79,7 @@ python scripts/a11e_controlled_forward_smoke.py advance \
 | Spend survives a crash | the reservation is appended, `fsync`ed and committed **before** the transport runs; an entry left `PENDING` still costs budget (D189) |
 | Concurrent operators cannot overspend | check-and-append runs under an exclusive `flock`, so two processes cannot both claim the same remaining budget (D189) |
 | The instance itself is verified | a local address can be a tunnel, so the target must also show no managed-provider settings, carry an operator-stamped disposable marker, and have empty accepted production stores — each failing closed (D189) |
+| The instance is **identified**, not just described | the server must present the provisioning token it was **started** with (`-c a11e.instance_token=…`), matching `VSIGNAL_SMOKE_INSTANCE_TOKEN` exactly. Emptiness and the absence of managed-provider settings are satisfied by a freshly provisioned ordinary production database behind a port forward; only a value set at server launch distinguishes the operator's own container (D190) |
 | Failures and retries cost budget | charged up front; a 429 and a timeout are both recorded and charged |
 | Internal pagination counted | counting at the transport, so each Binance page is one charge — not one charge per logical call |
 | Ceiling holds across invocations | the ledger file is the budget's source of truth; each process reloads prior spend |
@@ -338,6 +353,19 @@ should be re-authorized explicitly rather than stretched.
 
 - The smoke database was `127.0.0.1:55010`, `DISPOSABLE_LOCAL`, in a
   throwaway container, removed after the run.
+- **Instance identity (D190).** The live run of 2026-10-26 predates this
+  gate, so the container it used was not provisioned with an
+  `a11e.instance_token`; that run's isolation rested on the host
+  allow-list and, from D189, the instance checks. The gate was verified
+  separately and offline against three real containers: one provisioned
+  with a token (stamped and accepted, fingerprint `d431214628e6`, cluster
+  `7701182287707287586`), one empty, non-managed, fully migrated container
+  **without** a token (refused, and **no marker was created on it** —
+  confirmed by querying `information_schema`), and the same good container
+  addressed with a mismatched token (refused, with fingerprints only in
+  the message). **No provider request was made by any of this**, and the
+  12/12 ledger was not touched. A future authorized run must provision
+  with a token from the outset.
 - The ambient `DATABASE_URL` was classified `PROTECTED_REMOTE` and never
   read for the run. Its value and host appear nowhere in this document, the
   ledger, the code or the logs.

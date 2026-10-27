@@ -21,8 +21,10 @@ Both fail closed.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
+import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -40,8 +42,10 @@ __all__ = [
     "InstanceProbe",
     "RequestBudget",
     "TargetClass",
+    "INSTANCE_TOKEN_GUC",
     "classify_database_target",
     "probe_instance",
+    "token_fingerprint",
     "require_disposable_database",
     "stamp_disposable_marker",
     "verify_disposable_instance",
@@ -58,6 +62,37 @@ MAX_SMOKE_REQUESTS = 12
 #: so no migration creates it and a production database cannot acquire it
 #: merely by being migrated.
 MARKER_TABLE = "a11e_disposable_marker"
+
+#: A **server start parameter** carrying the operator's one-time
+#: provisioning token, e.g.
+#:
+#:     docker run ... postgres:16-alpine -c a11e.instance_token=<token>
+#:
+#: This is the independently verifiable disposable-instance identity. It
+#: cannot be set by connecting, by writing a row, or by running a
+#: migration: only whoever **launched the server process** can set it. An
+#: arbitrary local database -- including an empty, non-Neon production
+#: instance reached through a port forward or an SSH tunnel -- therefore
+#: cannot present it, which is precisely the hole that emptiness and
+#: managed-provider checks left open. The expected value is supplied out
+#: of band through `VSIGNAL_SMOKE_INSTANCE_TOKEN` and must match exactly.
+INSTANCE_TOKEN_GUC = "a11e.instance_token"
+
+#: Short enough to type, long enough that it cannot be guessed by a
+#: database that happens to be local.
+MIN_TOKEN_LENGTH = 16
+
+
+def token_fingerprint(token: str | None) -> str:
+    """A short, safe identifier for a token, for reports and ledgers.
+
+    The token itself is provisioning material and is never printed,
+    returned or compared in a log line; the fingerprint lets two runs be
+    tied to the same instance without disclosing it.
+    """
+    if not token:
+        return "<none>"
+    return hashlib.sha256(token.encode()).hexdigest()[:12]
 
 
 class BudgetExhausted(BaseException):
@@ -328,6 +363,14 @@ class InstanceProbe:
     production_rows: int
     #: `current_database()`, for the report. Never a connection string.
     database_name: str = ""
+    #: The provisioning token this server was **started** with, or `None`
+    #: when it was not started with one at all. The disposable-instance
+    #: identity: see `INSTANCE_TOKEN_GUC`.
+    instance_token: str | None = None
+    #: The cluster's own `system_identifier`, which differs between any two
+    #: separately initialised instances. Reported so two runs can be shown
+    #: to have used the same ephemeral cluster, or not.
+    system_identifier: str = ""
     #: Set when the probe itself failed. Any failure is fatal.
     error: str | None = None
 
@@ -366,11 +409,19 @@ def probe_instance(conn) -> InstanceProbe:
                 rows += int(
                     conn.exec_driver_sql(f"select count(*) from {table}").scalar() or 0
                 )
+        token = conn.exec_driver_sql(
+            f"select current_setting('{INSTANCE_TOKEN_GUC}', true)"
+        ).scalar()
+        system_id = conn.exec_driver_sql(
+            "select system_identifier from pg_control_system()"
+        ).scalar()
         return InstanceProbe(
             managed_settings=int(managed or 0),
             marker_present=marker,
             production_rows=rows,
             database_name=str(name or ""),
+            instance_token=token or None,
+            system_identifier=str(system_id or ""),
         )
     except Exception as exc:
         return InstanceProbe(
@@ -381,18 +432,58 @@ def probe_instance(conn) -> InstanceProbe:
         )
 
 
-def verify_disposable_instance(probe: InstanceProbe) -> None:
+def _require_instance_identity(probe: InstanceProbe, expected_token: str | None) -> None:
+    """The disposable-instance identity check, required by every gate.
+
+    Emptiness and the absence of managed-provider settings are **not**
+    sufficient: a freshly provisioned but otherwise ordinary production
+    database, reached through a port forward or an SSH tunnel, satisfies
+    both and would previously have been stamped and used. The only fact
+    that distinguishes the operator's own ephemeral instance is one it
+    must have been **launched** with, which nothing reachable over the
+    connection can retrofit.
+    """
+    if not expected_token or len(expected_token) < MIN_TOKEN_LENGTH:
+        raise DatabaseTargetRefused(
+            "no usable disposable-instance token was supplied (expected at "
+            f"least {MIN_TOKEN_LENGTH} characters in "
+            "VSIGNAL_SMOKE_INSTANCE_TOKEN). Provision an ephemeral instance "
+            f"with `-c {INSTANCE_TOKEN_GUC}=<token>` and supply the same "
+            "token. No provider request and no write was made."
+        )
+    if probe.instance_token is None:
+        raise DatabaseTargetRefused(
+            f"this server was not started with {INSTANCE_TOKEN_GUC}, so it is "
+            "not the ephemeral instance this run provisioned. An empty, "
+            "non-managed database behind a local address is still not a "
+            "disposable one. No provider request and no write was made."
+        )
+    if not secrets.compare_digest(probe.instance_token, expected_token):
+        raise DatabaseTargetRefused(
+            "the instance identity does not match the one this run "
+            f"provisioned (expected fingerprint {token_fingerprint(expected_token)}, "
+            f"found {token_fingerprint(probe.instance_token)}). No provider "
+            "request and no write was made."
+        )
+
+
+def verify_disposable_instance(
+    probe: InstanceProbe, *, expected_token: str | None
+) -> None:
     """Second gate: the instance itself must prove it is disposable.
 
     A local hostname proves nothing about what answers on the socket, so
     several independent facts are required and every one fails closed:
 
     * the probe must have succeeded at all;
+    * the server must present the **provisioning token it was started
+      with**, matching the one supplied out of band -- the identity proof,
+      and the only check an empty non-managed production database behind a
+      tunnel cannot satisfy;
     * the server must expose **no** managed-provider settings, which
       positively identifies a tunnelled Neon endpoint;
     * the operator must have **stamped** the instance with a marker table
-      that no migration creates, so an unstamped database -- including a
-      production one reached through a local forward -- is refused;
+      that no migration creates;
     * the accepted production stores must be **empty**, so even a stamped
       database that holds real history is refused.
     """
@@ -401,6 +492,7 @@ def verify_disposable_instance(probe: InstanceProbe) -> None:
             f"could not verify the database instance ({probe.error}); "
             "refusing to proceed. No provider request and no write was made."
         )
+    _require_instance_identity(probe, expected_token)
     if probe.managed_settings > 0:
         raise DatabaseTargetRefused(
             "the instance behind this local address exposes managed-provider "
@@ -423,16 +515,20 @@ def verify_disposable_instance(probe: InstanceProbe) -> None:
         )
 
 
-def stamp_disposable_marker(conn) -> None:
-    """Stamp an instance as disposable, refusing if it holds real data.
+def stamp_disposable_marker(conn, *, expected_token: str | None) -> None:
+    """Stamp an instance as disposable, refusing anything unverified.
 
-    Run once by the operator against a throwaway instance. It re-checks the
-    managed-provider and production-data facts first, so the marker cannot
-    be used to bless a database that should never carry one.
+    Run once by the operator against the ephemeral instance it just
+    provisioned. **The identity proof is checked before anything is
+    created**, so the marker can never be written onto a database that
+    could not present the provisioning token -- previously an empty,
+    non-managed production instance behind a local forward satisfied every
+    predicate and would have been stamped.
     """
     probe = probe_instance(conn)
     if probe.error is not None:
         raise DatabaseTargetRefused(f"cannot stamp: probe failed ({probe.error})")
+    _require_instance_identity(probe, expected_token)
     if probe.managed_settings > 0:
         raise DatabaseTargetRefused(
             "refusing to stamp: this instance exposes managed-provider settings"

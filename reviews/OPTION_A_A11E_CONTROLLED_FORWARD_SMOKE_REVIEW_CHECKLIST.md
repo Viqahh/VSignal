@@ -56,6 +56,19 @@ external-review and acceptance box is deliberately left unchecked.**
       local address can be a tunnel — no managed-provider settings, an
       explicit operator-stamped marker, and empty accepted production
       stores, each failing closed (D189, P1-2).
+- [x] **Instance identity (D190, P1-2 final).** The server must present
+      the provisioning token it was **started** with
+      (`-c a11e.instance_token=…`), matching `VSIGNAL_SMOKE_INSTANCE_TOKEN`
+      by constant-time comparison. An empty, non-managed, fully migrated
+      production-like database behind a local forward satisfies every other
+      predicate and is refused by this one. Verified against three real
+      containers: token-provisioned (accepted), token-less (refused, and
+      **no marker created**), mismatched token (refused). A short, missing
+      or empty expected token is refused, so the proof cannot be opted out
+      of. Stamping checks the identity **before** any DDL, asserted with a
+      connection stub that fails on `CREATE`/`INSERT`. All five
+      database-touching subcommands reach the gate, asserted structurally.
+      The token is never printed — only a 12-character fingerprint.
 - [x] Host allow-list: `localhost`, `127.0.0.1`, `::1`, `*.localhost`,
       `*.test` accepted; a Neon host, any other remote host, a private IP
       and `localhost.attacker.example` all refused.
@@ -161,9 +174,9 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## I. Verification run
 
-- [x] 47 focused A11E tests; 698 focused `forward_tracking`; 160
+- [x] 57 focused A11E tests; 708 focused `forward_tracking`; 160
       `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
-      955 A10 historical; full engine suite **4,616 passed, 0 skipped**
+      955 A10 historical; full engine suite **4,626 passed, 0 skipped**
       against disposable PostgreSQL.
 - [x] `ruff check .` clean; `git diff --check` clean.
 - [x] CI green on the final implementation SHA.

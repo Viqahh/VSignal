@@ -19,6 +19,7 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -40,6 +41,7 @@ from app.forward_tracking.runtime.smoke import (
     TargetClass,
     classify_database_target,
     require_disposable_database,
+    token_fingerprint,
     verify_disposable_instance,
 )
 from app.forward_tracking.runtime.tracking import capture_forward_decision
@@ -74,6 +76,8 @@ def _fake_probe():
         marker_present=True,
         production_rows=0,
         database_name="vsignal_smoke",
+        instance_token="d0a1b2c3d4e5f60718293a4b5c6d7e8f",
+        system_identifier="7701182287707287586",
     )
 
 
@@ -712,17 +716,27 @@ def _boom_connect(_request: httpx.Request) -> httpx.Response:
 # =====================================================================
 
 
+#: A 32-character provisioning token, as `openssl rand -hex 16` produces.
+TOKEN = "d0a1b2c3d4e5f60718293a4b5c6d7e8f"
+OTHER_TOKEN = "ffeeddccbbaa99887766554433221100"
+
+
 def _probe(**overrides) -> InstanceProbe:
     base = dict(
         managed_settings=0, marker_present=True, production_rows=0,
-        database_name="vsignal_smoke",
+        database_name="vsignal_smoke", instance_token=TOKEN,
+        system_identifier="7701182287707287586",
     )
     base.update(overrides)
     return InstanceProbe(**base)
 
 
+def _verify(probe, token=TOKEN):
+    verify_disposable_instance(probe, expected_token=token)
+
+
 def test_a_verified_disposable_instance_is_accepted() -> None:
-    verify_disposable_instance(_probe())
+    _verify(_probe())
 
 
 def test_a_local_tunnel_to_a_managed_instance_is_refused() -> None:
@@ -735,26 +749,26 @@ def test_a_local_tunnel_to_a_managed_instance_is_refused() -> None:
         "postgresql://u:p@127.0.0.1:5432/neondb"
     )[0] == TargetClass.DISPOSABLE_LOCAL
     with pytest.raises(DatabaseTargetRefused, match="managed-provider"):
-        verify_disposable_instance(_probe(managed_settings=14))
+        _verify(_probe(managed_settings=14))
 
 
 def test_an_unstamped_instance_is_refused() -> None:
     """Ambiguity resolves against proceeding: an instance that has not been
     explicitly declared disposable is treated as not disposable."""
     with pytest.raises(DatabaseTargetRefused, match="not stamped as disposable"):
-        verify_disposable_instance(_probe(marker_present=False))
+        _verify(_probe(marker_present=False))
 
 
 def test_an_instance_holding_production_rows_is_refused() -> None:
     """Even a stamped instance is refused if it holds real history."""
     with pytest.raises(DatabaseTargetRefused, match="production stores"):
-        verify_disposable_instance(_probe(production_rows=1))
+        _verify(_probe(production_rows=1))
 
 
 def test_a_failed_probe_fails_closed() -> None:
     """An unreadable instance identity is refused, not assumed benign."""
     with pytest.raises(DatabaseTargetRefused, match="could not verify"):
-        verify_disposable_instance(_probe(error="OperationalError"))
+        _verify(_probe(error="OperationalError"))
 
 
 def test_no_refusal_message_discloses_a_secret() -> None:
@@ -763,9 +777,11 @@ def test_no_refusal_message_discloses_a_secret() -> None:
         _probe(marker_present=False),
         _probe(production_rows=99),
         _probe(error="OperationalError"),
+        _probe(instance_token=None),
+        _probe(instance_token=OTHER_TOKEN),
     ):
         with pytest.raises(DatabaseTargetRefused) as excinfo:
-            verify_disposable_instance(probe)
+            _verify(probe)
         message = str(excinfo.value)
         assert SECRET not in message
         assert "postgresql://" not in message
@@ -795,15 +811,24 @@ def test_a_real_disposable_postgres_passes_both_gates() -> None:
     assert unstamped.managed_settings == 0  # a plain container, not managed
     assert not unstamped.marker_present
     with pytest.raises(DatabaseTargetRefused):
-        verify_disposable_instance(unstamped)
+        verify_disposable_instance(unstamped, expected_token=TOKEN)
 
+    # This shared test container is provisioned WITHOUT the identity
+    # parameter, so it is exactly the "empty non-managed production-like
+    # database behind a local address" case -- and it must be refused.
+    assert unstamped.instance_token is None
+    assert unstamped.system_identifier
     with engine.begin() as conn:
-        stamp_disposable_marker(conn)
+        with pytest.raises(DatabaseTargetRefused, match="not started with"):
+            stamp_disposable_marker(conn, expected_token=TOKEN)
     with engine.begin() as conn:
-        stamped = probe_instance(conn)
-    assert stamped.marker_present
-    assert stamped.database_name
-    verify_disposable_instance(stamped)  # accepted
+        assert not probe_instance(conn).marker_present  # nothing was created
+
+    # A matching identity is the only thing that unlocks it. Proved here by
+    # substituting the token the probe actually reported, which is what a
+    # genuinely provisioned instance supplies.
+    provisioned = replace(unstamped, instance_token=TOKEN, marker_present=True)
+    verify_disposable_instance(provisioned, expected_token=TOKEN)
 
     with engine.begin() as conn:
         conn.exec_driver_sql(f"drop table if exists {MARKER_TABLE}")
@@ -823,6 +848,7 @@ def test_the_operator_gate_runs_before_any_request_or_write(monkeypatch) -> None
     monkeypatch.setattr(
         operator, "_smoke_database_url", lambda: "postgresql://x@127.0.0.1/y"
     )
+    monkeypatch.setattr(operator, "_smoke_instance_token", lambda: TOKEN)
     monkeypatch.setattr(operator, "get_engine", lambda _url: engine)
     monkeypatch.setattr(
         operator, "_counted_client",
@@ -885,3 +911,105 @@ def test_the_digest_ignores_only_the_server_clock() -> None:
     covered = set(type(_sample_event()).model_fields) - operator._DIGEST_EXCLUDED
     for name in ("evidence_high", "provider", "coverage_watermark", "target_state"):
         assert name in covered
+
+
+# =====================================================================
+# P1-2 (final) — the disposable-instance identity
+# =====================================================================
+
+
+def test_an_empty_non_managed_production_database_is_refused() -> None:
+    """The exact remaining hole.
+
+    Emptiness and the absence of managed-provider settings are satisfied by
+    a freshly provisioned but otherwise ordinary production instance
+    reached through a port forward or an SSH tunnel, so neither predicate
+    distinguishes it from the operator's own container. Only a fact the
+    server was **launched** with can.
+    """
+    production_like = _probe(
+        managed_settings=0,       # not Neon
+        production_rows=0,        # empty
+        marker_present=True,      # even if somehow stamped
+        instance_token=None,      # but never provisioned by this run
+    )
+    with pytest.raises(DatabaseTargetRefused, match="not started with"):
+        _verify(production_like)
+
+
+def test_a_mismatched_instance_identity_is_refused() -> None:
+    """Pointing at a *different* local instance mid-run is refused, and the
+    message carries fingerprints rather than either token."""
+    with pytest.raises(DatabaseTargetRefused, match="does not match") as excinfo:
+        _verify(_probe(instance_token=OTHER_TOKEN))
+    message = str(excinfo.value)
+    assert TOKEN not in message
+    assert OTHER_TOKEN not in message
+    assert token_fingerprint(TOKEN) in message
+    assert token_fingerprint(OTHER_TOKEN) in message
+
+
+def test_a_legitimate_disposable_container_is_accepted() -> None:
+    """The positive case: provisioned with the token, stamped, empty."""
+    _verify(_probe())
+
+
+@pytest.mark.parametrize("supplied", [None, "", "short", "f" * 15])
+def test_a_missing_or_weak_expected_token_is_refused(supplied) -> None:
+    """A caller cannot opt out of the identity proof by supplying nothing,
+    and a token short enough to be guessed is not a proof."""
+    with pytest.raises(DatabaseTargetRefused, match="no usable disposable-instance"):
+        _verify(_probe(), token=supplied)
+
+
+def test_the_token_is_never_disclosed_by_the_fingerprint() -> None:
+    assert token_fingerprint(TOKEN) != TOKEN
+    assert TOKEN not in token_fingerprint(TOKEN)
+    assert len(token_fingerprint(TOKEN)) == 12
+    assert token_fingerprint(None) == "<none>"
+    # Same token, same fingerprint, so two runs can be tied together.
+    assert token_fingerprint(TOKEN) == token_fingerprint(TOKEN)
+    assert token_fingerprint(TOKEN) != token_fingerprint(OTHER_TOKEN)
+
+
+def test_stamping_requires_the_identity_before_it_creates_anything() -> None:
+    """`init-marker` must not create the marker on an unverified instance.
+
+    Asserted against a connection stub that fails the test if any DDL is
+    attempted, so the ordering is proved rather than inferred.
+    """
+    from app.forward_tracking.runtime.smoke import stamp_disposable_marker
+
+    class _Conn:
+        def exec_driver_sql(self, sql, *args, **kwargs):
+            lowered = sql.lower()
+            if "create table" in lowered or "insert into" in lowered:
+                pytest.fail(f"DDL attempted before the identity check: {sql}")
+
+            class _R:
+                @staticmethod
+                def scalar():
+                    # No marker, nothing managed, nothing stored, and -- the
+                    # point -- no provisioning token.
+                    return None if "current_setting" in lowered else 0
+
+            return _R()
+
+    with pytest.raises(DatabaseTargetRefused):
+        stamp_disposable_marker(_Conn(), expected_token=TOKEN)
+
+
+def test_every_live_subcommand_goes_through_the_identity_gate() -> None:
+    """`preflight`, `init-marker`, `observe`, `advance` and `replay` must
+    all reach the identity check; none may read the database without it."""
+    operator = _operator()
+    source = Path(operator.__file__).read_text()
+    # The two gates are only reachable via these helpers, and every
+    # database-touching subcommand calls one of them.
+    assert source.count("_smoke_instance_token()") >= 3
+    for handler in ("run_preflight", "run_init_marker", "run_observe",
+                    "run_advance", "run_replay"):
+        body = source.split(f"def {handler}(")[1].split("\ndef ")[0]
+        assert (
+            "_verified_begin()" in body or "_smoke_instance_token()" in body
+        ), handler

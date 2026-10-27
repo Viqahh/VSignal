@@ -83,6 +83,7 @@ from app.forward_tracking.runtime.ingestion import (  # noqa: E402
     advance_forward_signal,
 )
 from app.forward_tracking.runtime.smoke import (  # noqa: E402
+    INSTANCE_TOKEN_GUC,
     MAX_SMOKE_REQUESTS,
     BudgetExhausted,
     CountingTransport,
@@ -91,6 +92,7 @@ from app.forward_tracking.runtime.smoke import (  # noqa: E402
     probe_instance,
     require_disposable_database,
     stamp_disposable_marker,
+    token_fingerprint,
     verify_disposable_instance,
 )
 from app.forward_tracking.runtime.tracking import (  # noqa: E402
@@ -175,12 +177,31 @@ def _verified_begin():
     ever created from the ambient configuration.
     """
     url = _smoke_database_url()
+    token = _smoke_instance_token()
     host = require_disposable_database(url)
     engine = get_engine(url)
     with engine.begin() as conn:
         probe = probe_instance(conn)
-    verify_disposable_instance(probe)
+    verify_disposable_instance(probe, expected_token=token)
     return engine.begin, host, probe
+
+
+def _smoke_instance_token() -> str:
+    """The out-of-band proof of which ephemeral instance this run owns.
+
+    Supplied by the operator, who provisioned the instance with the same
+    value as a server start parameter. Never printed -- only its
+    fingerprint is.
+    """
+    token = os.environ.get("VSIGNAL_SMOKE_INSTANCE_TOKEN")
+    if not token:
+        raise SystemExit(
+            "VSIGNAL_SMOKE_INSTANCE_TOKEN is not set. Provision a throwaway "
+            f"instance with `-c {INSTANCE_TOKEN_GUC}=<token>` and supply the "
+            "same token here: an empty, non-managed database behind a local "
+            "address is not proof of a disposable instance."
+        )
+    return token
 
 
 def _counted_client(budget: RequestBudget, base_url: str) -> httpx.Client:
@@ -352,11 +373,13 @@ def run_preflight(args) -> int:
             "where table_schema = 'public' and table_name like 'forward%%'"
         ).scalars().all()
     print(f"  database name              {probe.database_name}")
+    print(f"  instance identity          {token_fingerprint(probe.instance_token)}")
+    print(f"  cluster system id          {probe.system_identifier}")
     print(f"  managed-provider settings  {probe.managed_settings}")
     print(f"  disposable marker          {probe.marker_present}")
     print(f"  accepted production rows   {probe.production_rows}")
     try:
-        verify_disposable_instance(probe)
+        verify_disposable_instance(probe, expected_token=_smoke_instance_token())
     except Exception as exc:
         print(f"\nREFUSED (instance gate): {exc}")
         return EXIT_REFUSED
@@ -387,16 +410,19 @@ def run_init_marker(args) -> int:
     the smoke quietly creates for itself.
     """
     url = _smoke_database_url()
+    token = _smoke_instance_token()
     host = require_disposable_database(url)
     engine = get_engine(url)
     try:
         with engine.begin() as conn:
-            stamp_disposable_marker(conn)
+            stamp_disposable_marker(conn, expected_token=token)
             probe = probe_instance(conn)
     except Exception as exc:
         print(f"REFUSED: {exc}")
         return EXIT_REFUSED
     print(f"stamped {host} / {probe.database_name} as DISPOSABLE")
+    print(f"  instance identity          {token_fingerprint(probe.instance_token)}")
+    print(f"  cluster system id          {probe.system_identifier}")
     print(f"  managed-provider settings  {probe.managed_settings}")
     print(f"  accepted production rows   {probe.production_rows}")
     return EXIT_OK
@@ -409,6 +435,8 @@ def run_observe(args) -> int:
     budget = _budget(args)
     print("A11E OBSERVE — LIVE")
     print(f"  database host {host} / {probe.database_name}   VERIFIED DISPOSABLE")
+    print(f"  instance identity   {token_fingerprint(probe.instance_token)} "
+          f"/ cluster {probe.system_identifier}")
     print(f"  budget {budget.spent}/{budget.cap} spent\n")
 
     if args.surface == "cross":
@@ -549,6 +577,8 @@ def run_advance(args) -> int:
     budget = _budget(args)
     print("A11E ADVANCE — LIVE")
     print(f"  database host {host} / {probe.database_name}   VERIFIED DISPOSABLE")
+    print(f"  instance identity   {token_fingerprint(probe.instance_token)} "
+          f"/ cluster {probe.system_identifier}")
     print(f"  budget {budget.spent}/{budget.cap} spent\n")
 
     if budget.remaining <= 0:

@@ -15771,3 +15771,95 @@ does not say forward performance has been established.**
   with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
   `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
   independent external re-review.
+
+### D190 — A11E disposable-instance identity (final P1-2)
+
+- **Decision:** close the one remaining blocker from the external
+  re-review of D189. **A11E stays `IMPLEMENTATION / REVIEW PENDING` with
+  the live run `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. Same
+  branch `a11e-controlled-forward-smoke`, same PR #23, no new PR, not
+  merged. **D188 and D189 are preserved as written.** D189's P1-1 (durable
+  budget), P2-1 (evidence digest) and P2-2 (ambient configuration) were
+  accepted and are unchanged. A11A–A11D stay frozen; A11D remains
+  `COMPLETE / ACCEPTED` (D187). **No live provider request, no production
+  database connection, no migration, no budget reset** — the ledger still
+  holds exactly its 12 entries.
+- **The hole.** D189's instance gate required no `neon.*` settings, an
+  operator-stamped marker and empty accepted production stores. All three
+  are **satisfied by an empty, non-Neon production database reached
+  through a port forward or an SSH tunnel**: it is not managed by Neon, it
+  has no rows yet, and `init-marker` would then happily stamp it and
+  proceed. Every predicate described the database's *state*; none
+  **identified** it. State can be coincidental, and in the one case that
+  matters it is.
+- **The fix: an identity the server must be launched with.** The
+  disposable instance is now provisioned with a one-time token as a
+  **server start parameter**:
+
+      docker run ... postgres:16-alpine -c a11e.instance_token=<token>
+
+  and the same token is supplied out of band through
+  `VSIGNAL_SMOKE_INSTANCE_TOKEN`. The gate reads
+  `current_setting('a11e.instance_token', true)` and requires an exact
+  constant-time match.
+  This is the property the previous checks lacked: a custom server
+  parameter **cannot be set by connecting**, by writing a row, or by
+  running a migration. Only whoever started the server process can set
+  it, so an arbitrary local or tunnelled database cannot present it, while
+  the operator's own container presents it by construction. The cluster's
+  `system_identifier` is reported alongside, so two runs can be shown to
+  have used the same ephemeral cluster or not.
+  The token is **provisioning material and is never printed**: output and
+  refusal messages carry only a 12-character SHA-256 fingerprint, which is
+  enough to tie runs together or to show that two identities differ
+  without disclosing either.
+- **Enforced everywhere, and before anything happens.** `preflight`,
+  `init-marker`, `observe`, `advance` and `replay` all reach the identity
+  check before they read or write the database and before any client is
+  constructed; a structural test asserts each handler reaches a gate.
+  **The marker is never created on an unverified instance:**
+  `stamp_disposable_marker()` checks the identity *first*, proved with a
+  connection stub that fails the test if any `CREATE` or `INSERT` is
+  attempted. A missing, empty or short expected token is refused, so the
+  proof cannot be opted out of by supplying nothing.
+- **Verified against three real containers, offline.** A container
+  provisioned with a token was stamped and accepted (fingerprint
+  `d431214628e6`, cluster `7701182287707287586`). A second container --
+  empty, non-managed and **fully migrated**, so production-like in every
+  respect the old gate could see -- was **refused** for having no
+  provisioning token, and `information_schema` confirmed **no marker table
+  was created on it**. The good container addressed with a mismatched
+  token was refused, with fingerprints and neither token in the message.
+  No provider request was involved in any of this.
+- **Honest limitation.** The live run of 2026-10-26 **predates this
+  gate**, so the container it used was not provisioned with a token; that
+  run's isolation rested on the host allow-list and D189's instance
+  checks. This is recorded in the evidence report rather than
+  retrospectively implied, and a future authorized run must provision with
+  a token from the outset. The run is not re-executed here: that would
+  require live provider requests, which are not authorized and would
+  exceed the exhausted budget.
+- **Nothing else was touched.** No change to the budget contract, the
+  event or digest semantics, provider behaviour, capability resolution, or
+  any A11D contract; no new abstraction beyond the token field, its
+  fingerprint helper and the identity check itself.
+- **Tests:** 57 focused A11E tests, up from 47 — the ten new ones covering
+  the empty non-managed production-like database, a mismatched identity, a
+  legitimate provisioned container, a missing/empty/short expected token,
+  fingerprint non-disclosure, stamping ordering before any DDL, and the
+  structural proof that every database-touching subcommand reaches the
+  gate. 708 focused `forward_tracking`; full engine suite **4,626 passed,
+  0 skipped** against disposable PostgreSQL. `ruff check .` clean,
+  `git diff --check` clean.
+- **Still blocked, unchanged:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted); no real closed
+  bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance was observed
+  live; the D188 digests remain superseded and uncomputable without a new
+  authorized run. A second authorized run with a fresh budget is still
+  required, and **this pass did not run one**.
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting final
+  independent external re-review.
