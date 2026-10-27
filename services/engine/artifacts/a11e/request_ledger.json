@@ -1,0 +1,98 @@
+[
+  {
+    "seq": 1,
+    "at": "2026-10-26T17:39:12.562427+00:00",
+    "method": "GET",
+    "host": "api.binance.com",
+    "path": "/api/v3/klines",
+    "outcome": "EXCEPTION ConnectError"
+  },
+  {
+    "seq": 2,
+    "at": "2026-10-26T17:41:00+00:00",
+    "method": "GET",
+    "host": "api.binance.com",
+    "path": "/api/v3/ping",
+    "outcome": "EXCEPTION TLS_BLOCKED"
+  },
+  {
+    "seq": 3,
+    "at": "2026-10-26T17:41:00+00:00",
+    "method": "GET",
+    "host": "api.binance.com",
+    "path": "/api/v3/time",
+    "outcome": "EXCEPTION TLS_BLOCKED"
+  },
+  {
+    "seq": 4,
+    "at": "2026-10-26T17:41:00+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/",
+    "outcome": "HTTP 404"
+  },
+  {
+    "seq": 5,
+    "at": "2026-10-26T17:41:00+00:00",
+    "method": "GET",
+    "host": "api.massive.com",
+    "path": "/",
+    "outcome": "HTTP 404"
+  },
+  {
+    "seq": 6,
+    "at": "2026-10-26T17:41:00+00:00",
+    "method": "GET",
+    "host": "financialmodelingprep.com",
+    "path": "/",
+    "outcome": "HTTP 301"
+  },
+  {
+    "seq": 7,
+    "at": "2026-10-26T17:41:00+00:00",
+    "method": "GET",
+    "host": "www.alphavantage.co",
+    "path": "/",
+    "outcome": "HTTP 200"
+  },
+  {
+    "seq": 8,
+    "at": "2026-10-26T17:41:00+00:00",
+    "method": "GET",
+    "host": "demo.ctraderapi.com",
+    "path": "/",
+    "outcome": "EXCEPTION TLS_BLOCKED"
+  },
+  {
+    "seq": 9,
+    "at": "2026-10-26T17:41:00+00:00",
+    "method": "GET",
+    "host": "api.binance.com",
+    "path": "/",
+    "outcome": "EXCEPTION TLS_BLOCKED"
+  },
+  {
+    "seq": 10,
+    "at": "2026-10-26T17:44:31.458703+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  },
+  {
+    "seq": 11,
+    "at": "2026-10-26T17:51:41.108836+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  },
+  {
+    "seq": 12,
+    "at": "2026-10-26T17:52:11.726955+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  }
+]

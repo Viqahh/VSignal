@@ -15451,3 +15451,990 @@ does not say forward performance has been established.**
   Neon credential exposed in D181 scrollback is not printed, inspected or
   recorded here, and no secret value appears in this record; its rotation
   remains an owner action if not already completed.
+
+### D188 — A11E controlled forward smoke: bounded operator, partial live evidence
+
+- **Decision:** implement the A11E controlled-forward-smoke operator, run
+  the single authorized bounded live smoke, and record its evidence
+  honestly. **A11E = `IMPLEMENTATION / REVIEW PENDING`, and the live run
+  is `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. A11A/A11B/A11C
+  frozen; **A11D stays `COMPLETE / ACCEPTED` (D187)**. No new provider, no
+  migration, no schema change, no scheduler, worker or polling, no UI,
+  analytics, metric or public API, no A12/A13.
+- **Entry gate:** post-merge `main` CI run **40367277320 =
+  completed/success** for exact
+  `f312c24602b06829207d2f71ed38825d84ffefca` (engine and web), the merge
+  commit of PR #21. Branch `a11e-controlled-forward-smoke`, Issue #22; no
+  duplicate branch, issue or PR.
+- **Operator:** `services/engine/scripts/a11e_controlled_forward_smoke.py`
+  with five subcommands — `plan`, `preflight` and `replay` offline and
+  making **zero** requests, `observe` and `advance` live. The safety
+  primitives are in the new `app/forward_tracking/runtime/smoke.py` so
+  they are directly testable, and a boundary test asserts **no accepted
+  `app/forward_tracking` module imports them**, so A11A–D behaviour is
+  unchanged.
+  The operator reuses the accepted A11D `crypto_capture`,
+  `cross_asset_capture`, `capture_forward_decision`,
+  `CryptoForwardAcquisition`, `CrossAssetForwardAcquisition`,
+  `advance_forward_signal` and `rebuild`. It adds no provider adapter: the
+  accepted `BinanceSpotProvider` and `TwelveDataCrossAssetProvider` are
+  given an injected counted client, the same injection their existing
+  tests use.
+- **The budget is enforced at the transport, not estimated.**
+  `CountingTransport.handle_request()` charges **before** the request is
+  sent, so a 429, a timeout and each internal Binance pagination page all
+  cost budget; counting resolved events would undercount exactly the cases
+  that burn quota. The ceiling is `MAX_SMOKE_REQUESTS = 12` for the whole
+  run and cannot be raised — a larger cap is refused at construction.
+  Spend is persisted to a ledger file, because each subcommand is its own
+  process and an in-memory counter would hand every invocation a fresh
+  ceiling.
+  **One defect was found by test and fixed:** `BudgetExhausted` was an
+  `Exception`, so the accepted acquisition's `except Exception` handler
+  absorbed it and recorded a durable `EVIDENCE_UNAVAILABLE` event claiming
+  the market could not be observed, when in truth the operator's own
+  ceiling had stopped the request. It is now a `BaseException` — like
+  `KeyboardInterrupt` — so it passes through the accepted handler, unwinds
+  the attempt and leaves no event behind. A regression asserts an empty
+  event stream after exhaustion.
+- **Database isolation.** The target is read **only** from
+  `VSIGNAL_SMOKE_DATABASE_URL`; the ambient `DATABASE_URL`, which points
+  at managed production on this machine, is never read for the run, so
+  production cannot be reached even by misconfiguration. The smoke URL is
+  classified by **host alone** against an allow-list (`localhost`,
+  `127.0.0.1`, `::1`, `*.localhost`, `*.test`) and refused otherwise —
+  allow-list, not block-list, so an unknown managed host is protected by
+  default. An empty or unparseable URL fails closed. The refusal message
+  contains neither the URL nor the password, and the production host is
+  printed nowhere: `preflight` reports its **classification** only.
+- **Redaction.** The ledger records method, host, path, outcome and
+  timestamp — no query string (where Twelve Data and Alpha Vantage keys
+  travel), no header, no body, no payload. A provider exception is
+  recorded by class name only, because its message can quote the full URL
+  and therefore the key; a regression uses a deliberately leaky message.
+- **Crypto v3 is BLOCKED: the provider is unreachable.**
+  `api.binance.com` resolves and general egress works
+  (`api.github.com` → 200), but TLS to `api.binance.com:443` fails
+  immediately with `SSL_ERROR_SYSCALL`, and the operator's own attempt
+  raised `ConnectError` in 0.23 s. This is a network-level block, not a
+  defect in the accepted stack and not a credential problem. Crypto v3
+  needs Binance for both its analysis history and its reference quote, so
+  the entire crypto surface is unobservable in this environment.
+  **No endpoint was substituted.** Binance publishes regional mirrors and
+  pointing the accepted configuration at one would probably have worked —
+  that is exactly the capability substitution A11E forbids, so crypto is
+  recorded as untested rather than quietly re-routed.
+  `demo.ctraderapi.com` is also unreachable, so the cTrader-verified
+  cross-asset cells are untested for the same reason.
+- **Cross-asset produced one genuine sealed signal.** `EURUSD M5`, a
+  **verified** `INTRADAY_CANDLES` Twelve Data cell in the accepted
+  registry (asserted by test, not assumed), with FX open on a Monday.
+  One live decision through the accepted `CrossAssetAnalysisService`
+  sealed opportunity `cc6609fd…6950510` as **`TRACKED_SIGNAL`** and signal
+  **`581375efdcccd3823743405ffc232fd55838d1bcea40bc89c03d0979ffcf8a63`**
+  (`forward-signal-v0.1`). The causal cut is observable and correct: the
+  analysis bar opens 17:35 and closes 17:40, the seal is at 17:44:31, so
+  the first admissible canonical key is the next whole bar open,
+  **17:45:00** — never the bar the decision was made on — and `expires_at`
+  is the SCALPING three-hour horizon, 20:40.
+- **The `WAITING / NOT_DUE` rule was confirmed live.** An `advance` at
+  17:45:03, with the owed bar still forming, made **zero** provider
+  requests, wrote **zero** events, left the budget untouched and reported
+  `waiting for 17:45:00`. That invocation appears nowhere in the ledger,
+  because it correctly made no request. This is the D184/D186 behaviour
+  demonstrated against a real provider rather than a fake.
+- **No real bar was ingested, and no outcome was resolved.** Two
+  `advance` attempts after the bar closed (17:51:31 and 17:52:11) each
+  made exactly one request and each got `HTTP 200`, but the responses
+  contained **no closed bar at 17:45**. The accepted resolver therefore
+  recorded `SESSION_UNVERIFIED` for that key and nothing else. Every
+  conservative property held: **no** `ACQUISITION_COVERAGE` (correct — the
+  count-only cross-asset adapters may never emit one, per D183), **no**
+  `GAP_RECORDED`, **no** fabricated bar, coverage, outcome or resolution,
+  fail-closed rather than guessing the session, and the retry appended
+  **0** events, so it was idempotent. A plausible but **unverified**
+  explanation is that the Twelve Data tier in use lags the newest one or
+  two intraday bars; confirming it would have required requests beyond the
+  ceiling, so it is recorded as an open question, not a conclusion.
+- **Replay satisfies the reconstructibility gate.** Every observed state
+  is rebuilt offline from the append-only stream with no provider access;
+  the sequence is gapless; the stream digest is
+  `ee7e65ee8f8075589df67620280d9835dc503436f22042c0dfc5e06f65f728ec`
+  (`4f53cda1…202b945` at seal, before any event). Because no bar was
+  ingested, the replay legitimately shows no ingested key, no evaluated
+  key, no coverage watermark and no provenance.
+- **Budget: 12 of 12, never exceeded, then failed closed.** One crypto
+  attempt, eight environment diagnostics and three Twelve Data requests.
+  Entries 2–9 were made with `curl` during diagnosis, before the
+  cross-asset path existed, and were appended to the ledger **by hand** so
+  it accounts for every outbound attempt to a provider host rather than
+  only the transport-charged ones; that is disclosed in the evidence
+  report rather than omitted. None carried an API key or returned market
+  data.
+- **Gates NOT met, recorded as limitations and not as passes:** crypto v3
+  live observation; a real closed bar ingested on any surface; a bar
+  evaluated against barriers; any resolved forward outcome (TP, SL,
+  `EXPIRED`, `AMBIGUOUS`); `ACQUISITION_COVERAGE` observed live;
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance observed live;
+  cTrader cells exercised; the Twelve Data lag hypothesis confirmed; and
+  the route-level hook exercised live — deliberately not run, because it
+  resolves its engine from the protected production database, and the
+  route seam is already covered by the A11D route tests.
+- **A complete A11E still needs** a second authorized run with a fresh,
+  explicitly re-authorized budget, plus either egress to
+  `api.binance.com` or a cross-asset tier that publishes the just-closed
+  intraday bar. A full observation realistically costs more than 12
+  requests: one seal, several advances spaced one bar apart, then a
+  resolution.
+- **Tests:** 32 focused A11E tests covering transport-level budget
+  accounting (including failures, exceptions and pagination), ledger
+  persistence across invocations, the frozen ceiling, dry-run zero calls,
+  the positive-budget requirement, database-target acceptance and refusal
+  including unparseable input, redaction of query strings, headers and
+  exception messages, the frozen plans' immutability from the command
+  line, the cross-asset shim's refusal of every other provider, the
+  import boundary against accepted code, and the operator's own
+  observe/advance/replay wiring against a mock HTTP transport and real
+  disposable PostgreSQL. 683 focused `forward_tracking`; 160
+  `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
+  955 A10 historical; full engine suite **4,601 passed, 0 skipped**.
+  `ruff check .` clean, `git diff --check` clean.
+- **Scope and safety:** no trade, order or position and no trading
+  endpoint; no production runtime flag, deployment or configuration
+  changed and `VSIGNAL_FORWARD_TRACKING_ENABLED` never set; no production
+  database contacted; no research dataset or holdout access; no A10
+  replay; no migration — `0006_a11b_forward_tracking` remains the forward
+  revision. The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`, and
+  the D167/D187 records are preserved. **No accuracy, profitability, PnL,
+  TP-vs-SL, Resolution Rate or Signal Coverage figure is published.** The
+  Neon credential exposed in D181 scrollback was not printed, inspected,
+  logged or committed; its rotation remains an owner action.
+- **Resulting status:** A10 = `COMPLETE / ACCEPTED` (D167); A11A =
+  `COMPLETE / ACCEPTED` (D168); A11B = `COMPLETE / ACCEPTED` (D172);
+  A11C = `COMPLETE / ACCEPTED` (D179); A11D = `COMPLETE / ACCEPTED`
+  (D187); **A11E = `IMPLEMENTATION / REVIEW PENDING` with the live smoke
+  `BLOCKED — EVIDENCE INCOMPLETE`**; **A11 = `ACTIVE / NOT COMPLETE`**;
+  A12 and A13 = `LOCKED / FUTURE`. A11E must **not** be marked complete
+  because the offline tests or CI pass.
+
+### D189 — A11E external-review hardening (P1-1, P1-2, P2-1, P2-2)
+
+- **Decision:** close the four findings from the external review of D188.
+  **A11E stays `IMPLEMENTATION / REVIEW PENDING` with the live run
+  `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. Same branch
+  `a11e-controlled-forward-smoke`, same PR #23, no new PR, not merged.
+  **D188 is preserved as written.** A11A–A11D stay frozen; A11D remains
+  `COMPLETE / ACCEPTED` (D187). No new provider, migration, schema change,
+  scheduler, worker, polling, UI, analytics, metric or public API.
+  **No further live provider request was made, and the exhausted 12/12
+  budget was neither reset nor replenished.**
+- **P1-1 — the budget reservation was not durable, and was not safe
+  across processes.** D188 appended each charge to an in-memory list and
+  wrote the ledger in a `finally` block. Two defects followed. A process
+  killed mid-request lost its reservation entirely, so the next invocation
+  was handed that budget again and the ceiling could be exceeded by
+  however many attempts had been interrupted. Worse, two operator
+  processes started together each read the same spent count and each
+  believed the same remaining budget was theirs, so a pair could spend up
+  to twice the ceiling — the ledger was consulted, but never under a lock.
+  The reservation is now appended, `fsync`ed and committed **before** the
+  transport is allowed to run, and the whole check-and-append executes
+  under an exclusive `flock` on a sibling lock file, so it is one atomic
+  step across processes. The ledger is written through a temporary file
+  and renamed, so a crash mid-write cannot leave a truncated file that
+  would read back as *less* spend than was really made. `spent` is always
+  re-read from the ledger, never from memory, and `flush()` is gone
+  because there is nothing left to flush. The ledger is now a **required**
+  constructor argument rather than an optional one, closing the loophole
+  where an in-memory budget could be constructed at all.
+  An entry left `PENDING` means the process died in flight and **still
+  costs budget** — the conservative reading, since the request may well
+  have reached the provider. Each reservation carries a server-owned id so
+  its outcome can be settled without relying on a sequence number that
+  concurrent processes could race on.
+  **Failed-attempt accounting is preserved**, and now survives a restart:
+  a 429 and a transport exception are both recorded and both still cost
+  budget. The accepted A11D behaviour is untouched, including
+  `BudgetExhausted` remaining a `BaseException` so the accepted
+  `except Exception` acquisition handler cannot absorb it into a false
+  `EVIDENCE_UNAVAILABLE` event.
+  **Proofs:** the ledger is read from disk *while* a request is in flight
+  and already contains the `PENDING` reservation; a real subprocess is
+  killed with `os._exit(9)` after reserving and before settling, and a
+  restarted budget still counts it; four real subprocesses contend for a
+  six-request ledger and spend **exactly** six between them, with no
+  duplicate id and a contiguous sequence; and the exact-cap and
+  failed-attempt cases are re-asserted after a restart. Removing the lock
+  makes the concurrency proof fail, so it is load-bearing rather than
+  decorative.
+- **P1-2 — a local hostname is not evidence that an instance is
+  disposable.** D188's only database gate was a host allow-list, and
+  `127.0.0.1:5432` is exactly what an SSH tunnel, a `pgbouncer` or a cloud
+  SQL proxy forwarding to managed production looks like from inside the
+  process. The host check is now explicitly documented as **necessary and
+  not sufficient**, and a second gate verifies the instance itself before
+  any write and before any outbound provider request. Three independent
+  facts are required, each failing closed:
+  the server must expose **no** `neon.*` settings, which positively
+  identifies a managed endpoint on the other end of a local-looking
+  socket; the operator must have **stamped** the instance with an
+  `a11e_disposable_marker` table that **no migration creates**, so an
+  unstamped database — including a production one reached through a local
+  forward — is refused; and the accepted production stores
+  (`analysis_history`, `signal_journal`) must be **empty**, so even a
+  stamped database holding real history is refused. A probe that fails for
+  any reason is fatal rather than assumed benign.
+  Stamping is a separate, explicit `init-marker` operator step, and it
+  re-checks the managed-provider and production-data facts first, so the
+  marker cannot be used to bless a database that should never carry one.
+  The facts are gathered by `probe_instance()` into an `InstanceProbe`
+  and judged by the pure `verify_disposable_instance()`, so every verdict
+  is unit-testable — including the managed-endpoint case, which a real
+  container cannot be made to exhibit.
+  **Proofs:** the legitimate case against the real disposable PostgreSQL
+  is refused while unstamped and accepted once stamped; a tunnelled
+  managed instance passes the host gate and is refused by the instance
+  gate; an unstamped instance, an instance holding production rows and a
+  failed probe are each refused; no refusal message discloses a URL or a
+  password; and `_verified_begin()` is shown to refuse before any client
+  is constructed.
+- **P2-1 — the evidence digest did not bind the evidence.** D188's digest
+  covered only the sequence, event type, target level, market key,
+  lifecycle state and idempotency key. A changed evidence open, high, low
+  or close, a changed provider, a changed coverage window or watermark, a
+  changed target state and a changed data semantics therefore all produced
+  an **identical** digest — the digest could not do the one job an audit
+  digest exists for. It is now built from the event model's **own field
+  list**, so a field the accepted contract adds later is covered
+  automatically rather than silently falling outside, with decimals
+  rendered exactly (so `1` and `1.00` are not the same evidence) and
+  `recorded_at` the single deliberate exclusion, being an append
+  wall-clock rather than an evidence fact.
+  **This changes no A11C resolution semantics and no historical event**;
+  it only widens what the operator hashes.
+  **Consequence recorded honestly:** the two digests published in the D188
+  evidence report were produced by the narrower formula and **will not
+  reproduce** under the current one. They are **not** recomputed, because
+  the disposable instance that held that stream was destroyed at the end
+  of the run and re-deriving them would require another live provider
+  request — not authorized, and beyond the exhausted budget. The evidence
+  report now says so in place of silently restating them, and the replayed
+  *state* is unaffected; only the hash of it is.
+  **Proof:** a regression asserts that changing each material field in
+  turn alters the digest, that the digest is stable for the same stream
+  and independent of input ordering, and that the excluded-field set is
+  exactly `{recorded_at}`.
+- **P2-2 — preflight read the ambient configuration for no safety
+  reason, and the documentation overclaimed.** `preflight` classified
+  `settings.database_url` purely to print a reassuring line; that access
+  had no safety value and has been removed, so the operator now touches
+  the ambient target nowhere.
+  The claim that the ambient `DATABASE_URL` is "never read" was
+  **inaccurate** and is corrected in the evidence report and the review
+  checklist: `app.config.settings` loads it at import, as it does for any
+  engine command. What is true, and what the isolation actually rests on,
+  is that **no engine, session or connection is ever created from it** —
+  every database call in the operator is scoped to the explicitly verified
+  smoke URL. The corrected wording says that rather than the stronger
+  thing that was not true.
+- **Tests:** 47 focused A11E tests, up from 32 — the fifteen new ones
+  covering in-flight durability, interruption after reservation,
+  concurrent multi-process contention with an exact cap, failed-attempt
+  accounting across a restart, the five instance-verification verdicts
+  plus the real-PostgreSQL stamped and unstamped cases, the gate running
+  before any client exists, refusal-message redaction, and the digest's
+  material-change, stability and exclusion properties. 698 focused
+  `forward_tracking`; full engine suite **4,616 passed, 0 skipped**
+  against disposable PostgreSQL. `ruff check .` clean, `git diff --check`
+  clean.
+- **Still blocked, unchanged by this pass:** the live-evidence gates from
+  D188 remain unmet — crypto v3 was never observed because
+  `api.binance.com` is unreachable from the authorized environment and no
+  endpoint was substituted; no real closed bar was ingested, evaluated or
+  resolved; and no `ACQUISITION_COVERAGE`, `GAP_RECORDED`,
+  `EVIDENCE_CONFLICT` or mixed provenance was observed live. A second
+  authorized run with a fresh, explicitly re-authorized budget is still
+  required, and **this pass did not run one**.
+- **Scope and safety:** no live provider request; the ledger still holds
+  exactly its 12 entries and was neither reset nor replenished; no
+  production database contacted; disposable PostgreSQL only; no trade,
+  order or trading endpoint; no production runtime flag, deployment or
+  configuration changed; no research or holdout access; no A10 replay; no
+  migration — `0006_a11b_forward_tracking` remains the forward revision.
+  The A10 sealed report remains byte-identical at
+  `6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c`, and
+  the D167/D187/D188 records are preserved. **No accuracy, profitability,
+  PnL, TP-vs-SL, Resolution Rate or Signal Coverage figure is published.**
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  independent external re-review.
+
+### D190 — A11E disposable-instance identity (final P1-2)
+
+- **Decision:** close the one remaining blocker from the external
+  re-review of D189. **A11E stays `IMPLEMENTATION / REVIEW PENDING` with
+  the live run `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. Same
+  branch `a11e-controlled-forward-smoke`, same PR #23, no new PR, not
+  merged. **D188 and D189 are preserved as written.** D189's P1-1 (durable
+  budget), P2-1 (evidence digest) and P2-2 (ambient configuration) were
+  accepted and are unchanged. A11A–A11D stay frozen; A11D remains
+  `COMPLETE / ACCEPTED` (D187). **No live provider request, no production
+  database connection, no migration, no budget reset** — the ledger still
+  holds exactly its 12 entries.
+- **The hole.** D189's instance gate required no `neon.*` settings, an
+  operator-stamped marker and empty accepted production stores. All three
+  are **satisfied by an empty, non-Neon production database reached
+  through a port forward or an SSH tunnel**: it is not managed by Neon, it
+  has no rows yet, and `init-marker` would then happily stamp it and
+  proceed. Every predicate described the database's *state*; none
+  **identified** it. State can be coincidental, and in the one case that
+  matters it is.
+- **The fix: an identity the server must be launched with.** The
+  disposable instance is now provisioned with a one-time token as a
+  **server start parameter**:
+
+      docker run ... postgres:16-alpine -c a11e.instance_token=<token>
+
+  and the same token is supplied out of band through
+  `VSIGNAL_SMOKE_INSTANCE_TOKEN`. The gate reads
+  `current_setting('a11e.instance_token', true)` and requires an exact
+  constant-time match.
+  This is the property the previous checks lacked: a custom server
+  parameter **cannot be set by connecting**, by writing a row, or by
+  running a migration. Only whoever started the server process can set
+  it, so an arbitrary local or tunnelled database cannot present it, while
+  the operator's own container presents it by construction. The cluster's
+  `system_identifier` is reported alongside, so two runs can be shown to
+  have used the same ephemeral cluster or not.
+  The token is **provisioning material and is never printed**: output and
+  refusal messages carry only a 12-character SHA-256 fingerprint, which is
+  enough to tie runs together or to show that two identities differ
+  without disclosing either.
+- **Enforced everywhere, and before anything happens.** `preflight`,
+  `init-marker`, `observe`, `advance` and `replay` all reach the identity
+  check before they read or write the database and before any client is
+  constructed; a structural test asserts each handler reaches a gate.
+  **The marker is never created on an unverified instance:**
+  `stamp_disposable_marker()` checks the identity *first*, proved with a
+  connection stub that fails the test if any `CREATE` or `INSERT` is
+  attempted. A missing, empty or short expected token is refused, so the
+  proof cannot be opted out of by supplying nothing.
+- **Verified against three real containers, offline.** A container
+  provisioned with a token was stamped and accepted (fingerprint
+  `d431214628e6`, cluster `7701182287707287586`). A second container --
+  empty, non-managed and **fully migrated**, so production-like in every
+  respect the old gate could see -- was **refused** for having no
+  provisioning token, and `information_schema` confirmed **no marker table
+  was created on it**. The good container addressed with a mismatched
+  token was refused, with fingerprints and neither token in the message.
+  No provider request was involved in any of this.
+- **Honest limitation.** The live run of 2026-10-26 **predates this
+  gate**, so the container it used was not provisioned with a token; that
+  run's isolation rested on the host allow-list and D189's instance
+  checks. This is recorded in the evidence report rather than
+  retrospectively implied, and a future authorized run must provision with
+  a token from the outset. The run is not re-executed here: that would
+  require live provider requests, which are not authorized and would
+  exceed the exhausted budget.
+- **Nothing else was touched.** No change to the budget contract, the
+  event or digest semantics, provider behaviour, capability resolution, or
+  any A11D contract; no new abstraction beyond the token field, its
+  fingerprint helper and the identity check itself.
+- **Tests:** 57 focused A11E tests, up from 47 — the ten new ones covering
+  the empty non-managed production-like database, a mismatched identity, a
+  legitimate provisioned container, a missing/empty/short expected token,
+  fingerprint non-disclosure, stamping ordering before any DDL, and the
+  structural proof that every database-touching subcommand reaches the
+  gate. 708 focused `forward_tracking`; full engine suite **4,626 passed,
+  0 skipped** against disposable PostgreSQL. `ruff check .` clean,
+  `git diff --check` clean.
+- **Still blocked, unchanged:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted); no real closed
+  bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance was observed
+  live; the D188 digests remain superseded and uncomputable without a new
+  authorized run. A second authorized run with a fresh budget is still
+  required, and **this pass did not run one**.
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting final
+  independent external re-review.
+
+### D191 — A11E identity gate correction: Docker provenance, not a client-settable GUC
+
+- **Decision:** replace D190's refuted identity proof. **A11E stays
+  `IMPLEMENTATION / REVIEW PENDING` with the live run `BLOCKED — EVIDENCE
+  INCOMPLETE`.** Not self-accepted. Same branch, same PR #23, no new PR,
+  not merged. **D188, D189 and D190 are preserved verbatim.** D189's
+  durable budget and complete digest are untouched; A11A–A11D stay frozen
+  and A11D remains `COMPLETE / ACCEPTED` (D187). No live provider request,
+  no production database connection, no migration, no budget reset — the
+  ledger still holds exactly its 12 entries.
+- **D190 was wrong, and this records why.** It asserted that a custom
+  PostgreSQL configuration parameter, `a11e.instance_token`, "cannot be
+  set by connecting" and so proved the server had been launched by the
+  smoke operator. **PostgreSQL accepts two-part custom configuration
+  placeholders, and a client can supply them** with `SET`,
+  `set_config()`, or libpq connection options including `PGOPTIONS`
+  (PostgreSQL 16 docs: *runtime-config-custom*, *config-setting*,
+  *libpq-connect*). `current_setting('a11e.instance_token', true)`
+  therefore shows only that *somebody* set the value — possibly the
+  connecting client itself.
+  **Reproduced before changing anything**, against an isolated, token-less
+  PostgreSQL 16 container: the server reported `<null>` for the parameter
+  at startup, and a client connecting with
+  `PGOPTIONS="-c a11e.instance_token=<expected>"` had the expected value
+  reflected back, stamped the marker, and **the D190 gate accepted it**.
+  That reproduction is now a permanent regression so the refuted
+  assumption cannot quietly return.
+- **The replacement: out-of-band Docker Engine provenance.** The identity
+  of the smoke instance is established by asking the **local Docker
+  daemon** about the container the operator provisioned, never by asking
+  the database about itself. `VSIGNAL_SMOKE_CONTAINER` names it and five
+  facts must hold:
+  the container **exists and Docker was reachable**; it is **running**, so
+  a stopped container cannot lend its identity to whatever now answers on
+  its old port; it carries **`com.vsignal.a11e.disposable=true`**, which
+  an unrelated container will not have; it runs an **approved `postgres:`
+  image**, so a `socat`, `pgbouncer`, cloud-SQL-proxy or SSH container
+  publishing 5432 is refused; and it **publishes the exact localhost port
+  the smoke URL targets**, so a forward to any other database — including
+  a tunnel to production on a neighbouring port — cannot be reached
+  through an approved URL.
+  Every one of these comes from the daemon, so **no client-controlled
+  SQL, GUC or connection parameter has any influence on the decision**.
+  Any failure — no `docker` binary, no daemon, unknown container,
+  timeout, unparseable output — is a refusal: unverifiable provenance is
+  never acceptable provenance.
+- **Ordering.** The gate runs **before the first database connection**,
+  so a refusal costs no connection, no write and no provider request.
+  `preflight`, `init-marker`, `observe`, `advance` and `replay` all reach
+  it, asserted structurally, and tests fail if an engine or an HTTP client
+  is constructed after a refusal.
+- **The GUC token is demoted, not removed**, as the review allowed. It is
+  now a supplementary correlation field: absence on either side is not
+  fatal, presence is **never** sufficient, and a mismatch when both sides
+  present a value is still refused as a cheap signal that the run is
+  pointed somewhere unexpected. The in-database marker, empty-store and
+  managed-provider checks remain as layered defences behind the Docker
+  gate, and a test pins that the in-database verifier is explicitly *not*
+  the identity decision — including one asserting that those checks alone
+  accept a production-like database, which is the honest reason the Docker
+  gate must exist.
+- **Verified against real containers, offline, with no provider request:**
+  a labelled `postgres:16-alpine` publishing the URL's port was accepted
+  and stamped (`a11e-pg`, cluster `7701194077641510946`); the token-less
+  container with a client `PGOPTIONS` spoof — the exact D190 defeat — was
+  refused for the missing label; a **running**, labelled `alpine:3`
+  publishing 5432 was refused on the image check; a stopped but labelled
+  `postgres:16-alpine` was refused for not running; the approved container
+  addressed with a different port was refused; an unknown container name
+  and a `PATH` without `docker` were both refused as unverifiable.
+- **Tests:** 74 focused A11E tests, up from 57 — the seventeen new ones
+  covering the real-PostgreSQL `PGOPTIONS` spoof, the approved container,
+  stopped and unlabelled containers, five proxy/tunnel images, a
+  mismatched and an absent published port, a URL with no port, five
+  unverifiable-provenance error modes, Docker-absent detection without
+  invoking anything, refusal-message hygiene, the before-any-connection
+  ordering, and the demotion of the correlation token. 725 focused
+  `forward_tracking`; full engine suite **4,643 passed, 0 skipped**
+  against disposable PostgreSQL. `ruff check .` clean, `git diff --check`
+  clean.
+- **Still blocked, unchanged:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted); no real closed
+  bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance was observed
+  live; the D188 digests remain superseded and uncomputable without a new
+  authorized run; and the 2026-10-26 run predates **both** identity gates,
+  its container carrying neither the label nor a token. A second
+  authorized run with a fresh budget and a labelled container is still
+  required, and **this pass did not run one**.
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  independent review.
+
+### D192 — A11E endpoint binding: a matching port is not a matching destination
+
+- **Decision:** close the one remaining P1 from the external review of
+  D191. **A11E stays `IMPLEMENTATION / REVIEW PENDING` with the live run
+  `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. Same branch, same
+  PR #23, no new PR, not merged. **D188, D189, D190 and D191 are
+  preserved verbatim.** D191's container verification, D189's durable
+  budget and complete digest, and the in-database secondary checks are all
+  retained; A11A–A11D stay frozen and A11D remains `COMPLETE / ACCEPTED`
+  (D187). No live provider request, no production database connection, no
+  migration, no budget reset — the ledger still holds exactly its 12
+  entries.
+- **The hole.** Two halves of the gate disagreed about what "the target"
+  meant. The host check accepted `localhost`, `::1`, `*.localhost` and
+  `*.test`, while `require_provisioned_container()` compared only the
+  **port** against Docker's published bindings. A URL naming
+  `other.test:55010` therefore passed both gates while the approved
+  container published `127.0.0.1:55010` -- and the connection went
+  wherever the resolver sent `other.test`, which need not be that
+  container, or that machine. A matching port is not a matching
+  destination.
+- **Fix 1 -- the URL must name a literal loopback endpoint.**
+  `require_loopback_endpoint()` replaces the permissive host check and
+  requires exactly `127.0.0.1` plus an explicit numeric port, returning
+  both for the container gate to match. A **name** is refused even when it
+  looks local, because a name resolves and the gate that follows compares
+  a literal address: `other.test`, `db.localhost`, plain `localhost`,
+  `localhost.attacker.example`, `127.0.0.2`, private IPs and remote hosts
+  are all refused, and so is `[::1]`, so there is no address-family
+  ambiguity left to reason about. A URL with no port is refused, since it
+  cannot be matched against a binding.
+  `classify_database_target()` stays permissive and is now documented as a
+  **reporting** classifier only, with a test pinning that the gate, not
+  the classifier, is what refuses.
+- **Fix 2 -- Docker's published binding must match that endpoint.**
+  `verify_container_provenance()` now matches the full
+  `(HostIp, HostPort)` pair rather than the port alone. A **wildcard bind
+  is refused**: `-p 55010:5432` publishes `0.0.0.0` and `::`, which are
+  reachable from other interfaces and do not pin the destination, and an
+  IPv6-only bind does not serve `127.0.0.1`. The refusal names the
+  correct `-p 127.0.0.1:<port>:5432` flag rather than leaving the operator
+  to guess.
+- **Fix 3 -- the Docker daemon must be local.** Container metadata only
+  identifies a container *on this machine* if the daemon answering is on
+  this machine; a remote context would describe a container, with a
+  published port, that has nothing to do with the `127.0.0.1` socket this
+  process then connects to. `require_local_docker_context()` refuses a
+  `DOCKER_HOST` that is not `unix://`, refuses an active context whose
+  endpoint is not a local unix socket, and fails closed when the context
+  cannot be read or `docker` is absent.
+- **Ordering.** The endpoint check runs first, then the context check,
+  then the inspect, then the database connection -- so an alias URL costs
+  no Docker call, and a remote context costs no inspect. Both are asserted
+  with stubs that fail the test if Docker is consulted.
+- **The runbook now publishes explicitly on loopback**, `-p
+  127.0.0.1:55010:5432` rather than `-p 55010:5432`, with the URL naming
+  the literal address, and states that a remote `DOCKER_HOST` is refused.
+- **Verified against real containers, offline, no provider request:**
+  `other.test:55041`, `db.localhost:55041`, `localhost:55041` and
+  `[::1]:55041` were each refused at the endpoint gate against a container
+  genuinely published on `127.0.0.1:55041`; a container published with
+  `-p 55042:5432` (`0.0.0.0` + `::`) was refused as a wildcard bind;
+  `DOCKER_HOST=tcp://10.0.0.9:2375` was refused as non-local; a URL with
+  no port was refused; and `127.0.0.1:55041` against the explicitly
+  loopback-published container passed all three gates and then the
+  in-database checks (`vsignal-d192-ok`, `aae494b14882`,
+  `postgres:16-alpine`, published `127.0.0.1:55041`).
+- **Tests:** 87 focused A11E tests, up from 74 — the thirteen new ones
+  covering the literal-endpoint requirement, nine refused endpoint shapes
+  including the exact `other.test` bypass, missing-port cases, the
+  classifier-versus-gate distinction, a matching port on four different
+  hosts, wildcard and IPv6-only binds, the publish-flag hint, four remote
+  or unreadable Docker contexts, a missing `docker` binary, and the two
+  ordering proofs. 738 focused `forward_tracking`; full engine suite
+  **4,656 passed, 0 skipped** against disposable PostgreSQL.
+  `ruff check .` clean, `git diff --check` clean.
+  **One of these tests was initially environment-dependent and CI caught
+  it.** The `PGOPTIONS` spoof regression asserted that the same target was
+  refused specifically as *unverifiable provenance*; CI addresses its
+  PostgreSQL service as `localhost`, which the new endpoint gate refuses
+  **before** Docker is consulted, so the wording differed and the engine
+  job failed. The assertion now checks that the gate refuses without
+  pinning which gate refuses -- either refusal makes the test's point, and
+  the specific wordings are pinned by their own dedicated tests. Verified
+  locally under both `localhost` and `127.0.0.1` addressing.
+- **Still blocked, unchanged:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted); no real closed
+  bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance was observed
+  live; the D188 digests remain superseded and uncomputable without a new
+  authorized run; and the 2026-10-26 run predates every identity gate —
+  its container carried no label, no token, and was not published
+  explicitly on loopback. A second authorized run with a fresh budget and
+  a correctly provisioned container is still required, and **this pass did
+  not run one**.
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  independent review.
+
+### D193 — A11E Docker context precedence: validate the effective endpoint
+
+- **Decision:** close the one P1 from the external review of D192.
+  **A11E stays `IMPLEMENTATION / REVIEW PENDING` with the live run
+  `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. Same branch, same
+  PR #23, no new PR, not merged. **D188–D192 are preserved verbatim**,
+  and every accepted protection is retained: the literal `127.0.0.1`
+  endpoint, the exact published `HostIp:HostPort` match, the container
+  label/image/running checks, the in-database secondary checks, the
+  durable request ledger and the complete evidence digest. A11A–A11D stay
+  frozen; A11D remains `COMPLETE / ACCEPTED` (D187). No live provider
+  request, no production database connection, no migration, no budget
+  reset — the ledger still holds exactly its 12 entries.
+- **The hole.** `require_local_docker_context()` returned **early** on a
+  `DOCKER_HOST` that looked like a unix socket. Docker's CLI reference
+  documents `DOCKER_CONTEXT` as overriding `DOCKER_HOST`, so
+  `DOCKER_HOST=unix:///var/run/docker.sock` together with a
+  `DOCKER_CONTEXT` naming a remote daemon satisfied the locality check
+  while `docker inspect` would have talked to the remote context —
+  describing a container, with a published port, that has nothing to do
+  with the `127.0.0.1` socket this process then connects to.
+- **What was actually observed, and why that matters.** Probing the local
+  CLI with a deliberately remote context showed: `DOCKER_CONTEXT` alone
+  resolved to `tcp://10.0.0.9:2375`; `DOCKER_HOST` alone resolved to its
+  own value; but **both set resolved to the `DOCKER_HOST` value**, not the
+  context's. So the documented precedence and the observed precedence
+  disagree, and the disagreement is version-dependent. A gate whose
+  correctness depends on guessing which one wins is not a gate.
+- **Fix, in two parts and no new abstraction.**
+  First, **the effective endpoint is resolved by Docker**, not by this
+  function reasoning about precedence: `docker context inspect
+  --format '{{.Endpoints.docker.Host}}'` is run with the same environment
+  that `docker inspect` will run under, so the value validated is the
+  value used. The early return is gone, so a unix-looking `DOCKER_HOST` is
+  no longer trusted on its own — a regression asserts Docker is consulted
+  even then.
+  Second, **both variables set is refused outright** as an ambiguous
+  effective daemon, before `docker` is even located, so the ambiguity
+  costs no subprocess, no inspect and no connection. An unreadable or
+  unresolvable context still fails closed.
+- **Verified against real Docker**, with a temporary remote context that
+  was removed afterwards and never contacted: the D193 bypass
+  (`DOCKER_HOST=unix://…` + remote `DOCKER_CONTEXT`) was **refused** as
+  ambiguous; a remote `DOCKER_CONTEXT` alone was **refused** on Docker's
+  own report; `DOCKER_HOST=tcp://…` was **refused**; a nonexistent context
+  was **refused** as unreadable; and a genuine local unix endpoint was
+  accepted.
+- **Two existing tests were corrected, not relaxed.** They asserted the
+  old "non-local Docker endpoint" wording for a remote `DOCKER_HOST`; that
+  path is now refused on Docker's own report of the endpoint, so the
+  message differs while the refusal does not. One of them also had to
+  stop pinning a single wording, because Docker rejects `ssh://` and
+  `https://` endpoints outright rather than reporting them — both are
+  refusals, and each wording keeps its own dedicated test.
+- **Tests:** 92 focused A11E tests, up from 87 — the five new ones
+  covering the required `DOCKER_HOST=unix://` + remote `DOCKER_CONTEXT`
+  regression, the conflict being refused before `docker` is located, a
+  remote context alone refused on Docker's own answer, the injected
+  environment provably reaching the resolving subprocess, and a real-Docker
+  unresolvable-context refusal (skipped where Docker is absent, and it
+  creates nothing on the machine). 743 focused `forward_tracking`; full
+  engine suite **4,661 passed, 0 skipped** against disposable PostgreSQL.
+  `ruff check .` clean, `git diff --check` clean.
+- **Still blocked, unchanged:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted); no real closed
+  bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance was observed
+  live; the D188 digests remain superseded and uncomputable without a new
+  authorized run; and the 2026-10-26 run predates every identity gate. A
+  second authorized run with a fresh budget and a correctly provisioned
+  container is still required, and **this pass did not run one**.
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  external review.
+
+### D194 — A11E authorized live smoke Run #2: a real resolved forward outcome
+
+- **Decision:** record the second authorized A11E live-smoke run.
+  **Run #2 obtained a complete, contract-valid terminal forward outcome on
+  real market data.** A11E nevertheless stays
+  `IMPLEMENTATION / REVIEW PENDING` and is **not** self-accepted: crypto
+  v3 and several event classes remain unobserved. Same branch, same PR
+  #23, not merged. **D167, D187 and D188–D193 are preserved verbatim.**
+  A11A–A11D stay frozen; A11D remains `COMPLETE / ACCEPTED` (D187). No
+  production database connection, no trading, no scheduler, no migration,
+  no deployment, no A12/A13.
+- **Entry gate:** PR #23 HEAD `dcd90e905a7805483baf8a41dec405af6a2b5391`,
+  CI run **40469224745 = completed/success**, combined commit status
+  success. Verified before provisioning.
+- **Environment:** a **new** disposable PostgreSQL 16 container published
+  explicitly as `127.0.0.1:55062`, labelled
+  `com.vsignal.a11e.disposable=true`, image `postgres:16-alpine`,
+  container `5553a70af83b`, cluster `7701330467237449761`. All five gates
+  passed before the first request: literal loopback endpoint with explicit
+  port, local `unix://` Docker context, container running/labelled/approved
+  image/publishing exactly that endpoint, and the in-database marker with
+  no managed-provider settings and zero production rows. **Production Neon
+  was never contacted.**
+- **Budget: 6 of 12**, every attempt machine-charged at the transport, all
+  six to `api.twelvedata.com/time_series`, all HTTP 200. **No unmetered
+  diagnostic call was made** — Run #1's `curl` probes were not repeated,
+  and provider currency was read from the `observe` response itself at no
+  extra cost. The run stopped on evidence, not on allowance. The Run #1
+  ledger is preserved byte-for-byte at sha256
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`,
+  still 12 entries, and was never reset or replenished.
+- **The first attempt's evidence was destroyed by implementer error, and
+  that is recorded rather than hidden.** Requests 1–3 (08:07–08:45) did
+  produce real evidence: 7 Twelve Data bars (08:10–08:40) ingested, all
+  evaluated in market-time order, `SEALED → ACTIVE`, 16 gapless events,
+  digest `cc8560b0f85e4bb4d8362bcafdf37aa74e0074e3f47a7c961c20fb0a27a2b6d7`.
+  After a reporting fix the focused test suite was then run with
+  `VSIGNAL_TEST_DATABASE_URL` pointing at the **live smoke instance**; the
+  forward-tracking fixtures truncate the forward stores between tests, so
+  the sealed signal and all 16 events were wiped and the marker dropped.
+  Confirmed afterwards: both stores at 0 rows while the container had been
+  up continuously for 5 hours and never restarted. The observation
+  happened, but the append-only store that was its authoritative artifact
+  is gone, so that digest **cannot be reproduced from a database and is
+  not offered as evidence**.
+  A structural guard now prevents recurrence: `require_loopback_endpoint()`
+  **refuses an endpoint that is also `VSIGNAL_TEST_DATABASE_URL`**, with a
+  regression and a second test proving the guard is inert when that
+  variable is unset. Care is not a control.
+- **The sealed signal** (attempt 2, on a fresh container): opportunity
+  `eb9b190243cb7f697c7c5dd58dd80d3ef692eda7e1de190c5ceb639a9de06c1a`,
+  disposition `TRACKED_SIGNAL`, signal
+  `0a9b7977d387ab77a063553e175bac50c6db326d4f1a45e74594c7b23db6e9de`,
+  `forward-signal-v0.1` / `cross-asset-risk-v0.1`, `EURUSD M5`, **BUY**,
+  stop `1.114894285714285714285714286`, PRIMARY target
+  `1.116310285714285714285714286`, expires 15:55.
+  The **causal cut is observable and correct**: the analysis bar closes
+  12:55, the seal is 12:55:37, so the first admissible canonical key is
+  the next whole bar open, **13:00** — never the bar the decision was made
+  on. Provider currency at seal: newest closed bar served was 12:50,
+  closing 12:55, current to within ~38 seconds.
+- **Eleven genuine Twelve Data closed bars ingested** — 13:00 through
+  13:50 — sole provenance `TWELVE_DATA`, none synthetic, interpolated or
+  forward-filled. **Three evaluated**, halting at the terminal bar.
+  **Four accepted contract rules were demonstrated on live data rather
+  than fixtures:**
+  (1) **market-time ordering, never arrival order** — 13:00 arrived
+  *after* 13:05–13:25, yet evaluation ran 13:00 → 13:05 → 13:10, which is
+  A11C's frozen P1-3 rule observed in the wild;
+  (2) **a blocking absence did not become a gap** — Twelve Data did not
+  serve the 13:00 bar at 13:33, so the resolver recorded
+  `SESSION_UNVERIFIED` and refused to evaluate past it, keeping later bars
+  as evidence that could not decide the outcome, with no `GAP_RECORDED`
+  and no coverage; when the provider backfilled the bar the gap cleared
+  and resolution proceeded;
+  (3) **a real terminal resolution** — the 13:10 bar was `O 1.11512 / H
+  1.11526 / L 1.11474 / C 1.11519`; the candle **low 1.11474 is below the
+  sealed stop `1.1148943`** so the stop was breached, while the candle
+  **high 1.11526 is below the target `1.1163103`** so the target was never
+  reached, making `SL_HIT` the only contract-valid verdict with no
+  same-bar ambiguity — *this comparison was stated backwards when D194 was
+  first written and is corrected here per D195; the prices, the
+  observation and the outcome are unchanged*;
+  (4) **late evidence never reopened a terminal state** — eight bars after
+  13:10 were ingested and audited as `LATE_EVIDENCE_IGNORED`, with
+  `evaluated keys` correctly stopping at 13:10.
+  Final state: **`RESOLVED`, `PRIMARY: SL_HIT`**, empty coverage and
+  certified-gap sets, next market key 13:15.
+- **Replay verification:** offline, with no provider access, from the
+  append-only stream alone — 27 events, sequence **gapless `1..27`**,
+  every observed state reconstructed, and stream digest
+  **`59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`**
+  identical across **three independent replays**, under the D189
+  complete-digest formula that binds every persisted event fact.
+- **This is one observation of machinery correctness, not a performance
+  result.** A single stopped-out signal is not an accuracy, profitability,
+  expectancy, TP-vs-SL or Signal Coverage figure, and **no such figure is
+  published anywhere.** The A10B6 claim boundary is intact.
+- **Still untested, and explicitly not passes:** crypto v3 was again never
+  observed, because `api.binance.com` remains unreachable from the
+  authorized environment and **no endpoint was substituted**; no
+  `ACQUISITION_COVERAGE` has been observed live, and on the cross-asset
+  surface it correctly cannot be (D183), so only crypto could supply it;
+  no `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance has been
+  observed live; and `WAITING / NOT_DUE` was not re-exercised in Run #2,
+  being already proven live in Run #1 and by test.
+- **Two implementation issues were found during the run and fixed.** A
+  reporting defect printed "zero provider requests were made" for a cycle
+  that had ingested evidence and then run out of due keys, having spent a
+  request — corrected before any operator output was quoted as evidence.
+  And the shared-test-database guard above. Neither changes provider
+  behaviour, the budget contract, the digest or any A11A–D contract.
+- **An observation about the provider, offered as such and not as a
+  characterisation of its SLA:** on both attempts the bar immediately
+  following the seal (08:10, then 13:00) was absent from the series for
+  roughly 15–20 minutes and was then backfilled. A11E handled it
+  conservatively both times, which is why the D183 no-coverage rule and
+  A11C's gap-blocking matter in practice rather than only in principle.
+- **Tests:** 94 focused A11E tests, up from 92 — the two new ones covering
+  the shared-test-database refusal and the guard's inertness when the
+  variable is unset. 745 focused `forward_tracking`; full engine suite
+  **4,663 passed, 0 skipped**. `ruff check .` clean, `git diff --check` clean.
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); A11A–A11C
+  `COMPLETE / ACCEPTED`; A11D `COMPLETE / ACCEPTED` (D187); **A11E
+  `IMPLEMENTATION / REVIEW PENDING` — live forward observation now
+  substantially evidenced, crypto v3 and the coverage/conflict/provenance
+  classes still unobserved**; **A11 `ACTIVE / NOT COMPLETE`**; A12 and A13
+  `LOCKED / FUTURE`. Awaiting independent external review; **A11E is not
+  marked accepted here.**
+
+### D195 — A11E evidence audit correction: recoverable export, fixture protection, wording
+
+- **Decision:** close the three findings from the external audit of D194.
+  **A11E stays `IMPLEMENTATION / REVIEW PENDING` and is not
+  self-accepted.** Same branch, same PR #23, not merged. **D167, D187 and
+  D188–D194 are preserved verbatim** apart from one explicitly disclosed
+  prose correction recorded below. A11A–A11D stay frozen; A11D remains
+  `COMPLETE / ACCEPTED` (D187). **No live provider request, no new run, no
+  budget replenishment, no production database access, no migration, no
+  trading, no deployment, no A12/A13.** Both ledgers are unchanged: Run #1
+  at 12 entries, sha256
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`, and
+  Run #2 at 6.
+- **P1-1 — the Run #2 store WAS recoverable, and the evidence is now
+  independently verifiable.** The audit was right that D194 published a
+  27-event digest that nothing in the repository could reproduce: the
+  commit carried the request ledger and a summarized event list in prose,
+  which is not verifiable evidence.
+  Recovery was attempted before anything else. The Run #2 container had
+  been removed, but its **anonymous Docker volume survived**: the volume
+  created at `2026-10-27T12:55:29Z` still contained 1 signal and 27 events
+  including signal `0a9b7977…`. It was **copied to a new volume before
+  inspection**, so the original was never mutated by PostgreSQL's WAL
+  recovery, and the copy was served through the operator's own five gates.
+  Two new operator subcommands provide the minimum safe workflow. `export`
+  writes the sealed signal and **every persisted field of every event** in
+  a deterministic form — sorted keys, ISO timestamps, exact decimals, the
+  source container and cluster recorded, and no credential, connection
+  string or provider payload. `verify-export` recomputes the digest and
+  replays the outcome **from the file alone, with no database and no
+  provider**.
+  Committed at
+  `services/engine/artifacts/a11e/run2_event_stream_export.json`. Verified
+  offline: 27 events, gapless, recomputed digest
+  **`59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`**
+  — **identical to the digest D194 published** — and `RESOLVED` /
+  `PRIMARY: SL_HIT` with 11 ingested and 3 evaluated keys re-derived from
+  the export. **Nothing was reconstructed from the prose report and no
+  provenance was invented**; the export is a dump of the real rows.
+  The runbook now requires **export and verification before any container
+  cleanup** for every future authorized run. Run #2's store survived by
+  luck, and luck is not a procedure.
+- **P1-2 — the destructive fixture now refuses a smoke database itself.**
+  The operator-side guard added in D194 was insufficient, as the audit
+  observed: the destruction originates in
+  `tests/forward_tracking/conftest.py`, which runs migrations and
+  `TRUNCATE`s the three forward stores before every test.
+  That module now detects an A11E smoke instance — a database carrying a
+  non-empty `a11e_disposable_marker`, which no migration creates — and
+  **refuses via `pytest.exit` before the migration and before any
+  truncation**, deleting no row and dropping no marker. The check runs
+  both at session start and before each per-test truncation, since an
+  instance could be stamped while a suite is running. The marker name is
+  declared locally rather than imported, so the guard does not depend on
+  the A11E runtime module being importable. A database that cannot be read
+  is treated as "not a smoke database", so the ordinary fresh-database
+  path keeps working and the existing suite is unaffected — 747 focused
+  `forward_tracking` tests still pass against an isolated instance.
+  **Proved end to end with a real pytest subprocess:** a throwaway
+  database is seeded with a genuine sealed signal and stamped as a smoke
+  instance, pytest is run against it, and the test asserts that pytest
+  refused, that the exit status was non-zero, and that **both the marker
+  and the seeded signal survived** — fail closed meaning fail closed. A
+  second test pins that an unreadable database is not treated as a smoke
+  target.
+- **P2 — the explanatory comparison was stated backwards.** D194 and the
+  evidence report said "the sealed stop `1.1148943` lies below that low".
+  That is wrong: the stop is **above** the low. The correct statement, and
+  the one now in both documents, is that the candle **low 1.11474 is below
+  the sealed stop 1.1148943**, so the stop was breached, while the candle
+  **high 1.11526 is below the target 1.1163103**, so the target was never
+  reached.
+  **The prices, the observation and the outcome are unchanged** — `SL_HIT`
+  was and remains the only contract-valid verdict, with no same-bar
+  ambiguity. Only the sentence explaining it was wrong. The correction is
+  marked in place in both D194 and the report rather than applied
+  silently, so the record shows what was said and what it was changed to.
+- **The destroyed-attempt disclosure is preserved.** Attempt 1's 16 events
+  and digest `cc8560b0…` remain recorded as **destroyed by implementer
+  error and not offered as evidence**; that store is not recoverable and
+  no attempt was made to reconstruct it.
+- **Tests:** 96 focused A11E tests, up from 94 — the two new ones covering
+  the fixture's refusal of a smoke-marked database with survival of the
+  rows, and the unreadable-database case. 747 focused `forward_tracking`;
+  full engine suite **4,670 passed, 0 skipped**. `ruff check .` clean,
+  `git diff --check` clean.
+- **Still untested, unchanged by this pass:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted), and no
+  `ACQUISITION_COVERAGE`, `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed
+  provenance has been observed live. **No accuracy, profitability,
+  expectancy, TP-vs-SL or Signal Coverage figure is published anywhere**;
+  Run #2 is one observation of machinery correctness.
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); A11A–A11C
+  `COMPLETE / ACCEPTED`; A11D `COMPLETE / ACCEPTED` (D187); **A11E
+  `IMPLEMENTATION / REVIEW PENDING` — Run #2's forward observation now
+  independently verifiable from committed evidence, crypto v3 and the
+  coverage/conflict/provenance classes still unobserved**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  external re-review.
+
+### D196 — A11E destructive-fixture guard made fail-closed
+
+- **Decision:** close the one remaining P1 from the external review of
+  D195. **A11E stays `IMPLEMENTATION / REVIEW PENDING` and is not
+  self-accepted.** Same branch, same PR #23, not merged. **D188–D195 are
+  preserved verbatim.** A11A–A11D stay frozen; A11D remains
+  `COMPLETE / ACCEPTED` (D187). **No provider request, no production
+  database connection, no migration on a smoke instance, no new run, no
+  budget reset, no A12/A13.** The Run #2 export and both request ledgers
+  are byte-for-byte unchanged: Run #1 sha256
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f` at
+  12 entries, Run #2 at 6, and the 27-event export still verifies offline
+  to digest `59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`.
+- **The defect: the guard was fail-open.** D195's
+  `_is_a11e_smoke_database()` ended in `except Exception: return False`,
+  so **any** failure to inspect — an unreachable server, a permission
+  error, an unparseable URL — was read as "not a smoke database" and
+  therefore *authorized* the migration and the `TRUNCATE`. The guard
+  existed to prevent evidence destruction and would have permitted it in
+  exactly the circumstances where it could not see. It also keyed on the
+  marker's **row count**, so a stamped instance whose rows had been
+  cleared looked safe.
+- **The fix, in one function.** `_assert_not_a11e_smoke_database()`
+  replaces it and must **positively establish absence** or abort:
+  * existence is read from PostgreSQL's own catalog with
+    `to_regclass('public.a11e_disposable_marker')`, which needs **no
+    `SELECT` privilege on the marker table** — verified directly: a role
+    denied `SELECT` on that table still gets `t` from `to_regclass` while
+    `select count(*)` fails with *permission denied*. A smoke instance
+    whose marker rows are unreadable is therefore still detected;
+  * **the table existing at all is disqualifying, empty or not**, since a
+    stamped instance whose rows were cleared is still a smoke instance;
+  * **every failure or ambiguity aborts** — a connection error, a
+    permission error, a malformed URL, or a query returning no answer all
+    call `pytest.exit` before the migration and before any `TRUNCATE`,
+    deleting no row and dropping nothing. An exception is never read as
+    "safe";
+  * a genuinely fresh, isolated test database still runs normally, because
+    absence is positively established there rather than assumed.
+  Checked at session start **and** before each per-test truncation.
+- **Regressions, all four required cases, with rows proved to survive.**
+  Marker present with rows; marker present but **empty**; **insufficient
+  privilege** on the marker table, where the test first asserts that the
+  limited role genuinely cannot `SELECT` the rows yet the catalog still
+  reports the table, then runs a real pytest subprocess against that
+  limited connection; and **metadata inspection failure** across three
+  shapes — nothing listening, an unparseable URL, and a nonexistent
+  database. Each destructive case runs a **real pytest session** in a
+  subprocess, asserts it exited non-zero with the refusal message, and
+  then asserts that **both the seeded forward signal and the marker
+  survived**. A fifth test pins that a marker-free database is accepted,
+  so the guard is not merely refusing everything.
+- **One flaw in my own test cleanup, found and fixed in the same pass.**
+  The privilege test's teardown batched `drop table`, `revoke` and
+  `drop role` into a single transaction; `drop role` failed on dependent
+  privileges and **rolled back the marker drop**, leaving the shared test
+  database looking like a smoke instance so every later session refused.
+  Teardown now runs each statement in its own transaction, best-effort.
+  The leftover state was cleaned up manually.
+- **Tests:** 101 focused A11E tests, up from 96 — the five new ones above.
+  752 focused `forward_tracking`; full engine suite **4,670 passed, 0 skipped**.
+  `ruff check .` clean, `git diff --check` clean.
+- **Still untested, unchanged by this pass:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted), and no
+  `ACQUISITION_COVERAGE`, `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed
+  provenance has been observed live. **No accuracy, profitability,
+  expectancy, TP-vs-SL or Signal Coverage figure is published anywhere.**
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); A11A–A11C
+  `COMPLETE / ACCEPTED`; A11D `COMPLETE / ACCEPTED` (D187); **A11E
+  `IMPLEMENTATION / REVIEW PENDING`**; **A11 `ACTIVE / NOT COMPLETE`**;
+  A12 and A13 `LOCKED / FUTURE`. Awaiting external acceptance review.

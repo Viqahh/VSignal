@@ -48,3 +48,7 @@ services/engine/research/r2_model/data/
 # `.vercel/` can contain project/org identifiers and pulled env files;
 # it must never be committed.
 .vercel/
+
+# A11E budget-ledger lock files are runtime scaffolding, not evidence.
+services/engine/artifacts/**/*.lock
+services/engine/artifacts/**/*.tmp

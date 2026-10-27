@@ -1,0 +1,56 @@
+[
+  {
+    "id": "6ac838df2012458d839a7620b2730932",
+    "seq": 1,
+    "at": "2026-10-27T08:07:17.699864+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  },
+  {
+    "id": "5aa9617eb0064065a420e4a86af02c65",
+    "seq": 2,
+    "at": "2026-10-27T08:28:28.122060+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  },
+  {
+    "id": "4395bb89c33545e9ae0a96c2b440e248",
+    "seq": 3,
+    "at": "2026-10-27T08:45:06.677521+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  },
+  {
+    "id": "e4131259f15942db9b37a17a0a355cf2",
+    "seq": 4,
+    "at": "2026-10-27T12:55:37.316634+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  },
+  {
+    "id": "2ba12f3d492a4f8b984d754972f40997",
+    "seq": 5,
+    "at": "2026-10-27T13:33:24.268896+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  },
+  {
+    "id": "539271230266406eb6851d282bb1433f",
+    "seq": 6,
+    "at": "2026-10-27T13:55:47.380107+00:00",
+    "method": "GET",
+    "host": "api.twelvedata.com",
+    "path": "/time_series",
+    "outcome": "HTTP 200"
+  }
+]
