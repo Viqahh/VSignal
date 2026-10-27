@@ -25,6 +25,8 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
+import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -42,11 +44,16 @@ __all__ = [
     "InstanceProbe",
     "RequestBudget",
     "TargetClass",
+    "APPROVED_IMAGE_PREFIXES",
+    "DISPOSABLE_LABEL",
     "INSTANCE_TOKEN_GUC",
+    "ContainerProvenance",
     "classify_database_target",
+    "inspect_container",
     "probe_instance",
     "token_fingerprint",
     "require_disposable_database",
+    "require_provisioned_container",
     "stamp_disposable_marker",
     "verify_disposable_instance",
 ]
@@ -63,25 +70,35 @@ MAX_SMOKE_REQUESTS = 12
 #: merely by being migrated.
 MARKER_TABLE = "a11e_disposable_marker"
 
-#: A **server start parameter** carrying the operator's one-time
-#: provisioning token, e.g.
+#: A custom configuration parameter the operator may pass at provisioning
+#: time, e.g. `docker run ... postgres:16-alpine -c a11e.instance_token=X`.
 #:
-#:     docker run ... postgres:16-alpine -c a11e.instance_token=<token>
+#: **This is a correlation field only. It is NOT an identity proof, and
+#: D190 was wrong to treat it as one.** PostgreSQL accepts two-part custom
+#: configuration placeholders, and a *client* can supply them with `SET`,
+#: `set_config()` or libpq connection options including `PGOPTIONS` -- so
+#: `current_setting()` returning the expected value proves only that
+#: somebody, possibly the connecting client itself, set it. Reproduced
+#: against a token-less PostgreSQL 16 container in D191: the D190 gate
+#: accepted a server that had never been launched with the parameter.
 #:
-#: This is the independently verifiable disposable-instance identity. It
-#: cannot be set by connecting, by writing a row, or by running a
-#: migration: only whoever **launched the server process** can set it. An
-#: arbitrary local database -- including an empty, non-Neon production
-#: instance reached through a port forward or an SSH tunnel -- therefore
-#: cannot present it, which is precisely the hole that emptiness and
-#: managed-provider checks left open. The expected value is supplied out
-#: of band through `VSIGNAL_SMOKE_INSTANCE_TOKEN` and must match exactly.
+#: It is retained because, when both sides present a value, a mismatch is
+#: still a cheap signal that the run is pointed somewhere unexpected. The
+#: identity proof is `verify_container_provenance()`.
 INSTANCE_TOKEN_GUC = "a11e.instance_token"
 
-#: Short enough to type, long enough that it cannot be guessed by a
-#: database that happens to be local.
-MIN_TOKEN_LENGTH = 16
+#: The label the operator's ephemeral container must carry. Checked
+#: through the Docker Engine, out of band from the database connection, so
+#: no amount of client-controlled SQL can forge it.
+DISPOSABLE_LABEL = "com.vsignal.a11e.disposable"
 
+#: Images an A11E smoke instance may run. A proxy or tunnel container --
+#: `socat`, `pgbouncer`, `cloud-sql-proxy`, an SSH image -- is refused
+#: here, so "a container publishing 5432" is not enough to pass.
+APPROVED_IMAGE_PREFIXES = ("postgres:",)
+
+#: Host addresses a published port may be bound to for a local smoke.
+_LOCAL_BINDINGS = frozenset({"127.0.0.1", "0.0.0.0", "::", "::1", ""})
 
 def token_fingerprint(token: str | None) -> str:
     """A short, safe identifier for a token, for reports and ledgers.
@@ -344,6 +361,164 @@ def require_disposable_database(url: str) -> str:
 
 
 @dataclass(frozen=True)
+class ContainerProvenance:
+    """What the Docker Engine says about the operator's own container.
+
+    Gathered **out of band from the database connection**, which is the
+    whole point: every fact here comes from the local Docker daemon, not
+    from SQL, so nothing a client can `SET` and nothing a tunnelled server
+    can answer has any influence on it.
+    """
+
+    reference: str
+    container_id: str = ""
+    name: str = ""
+    image: str = ""
+    running: bool = False
+    disposable_label: str | None = None
+    #: Host ports published for the container's PostgreSQL port, as
+    #: `(host_ip, host_port)` pairs.
+    published: tuple[tuple[str, str], ...] = ()
+    #: Set when Docker could not be consulted at all. Fatal.
+    error: str | None = None
+
+
+def inspect_container(reference: str, *, timeout: float = 10.0) -> ContainerProvenance:
+    """Ask the local Docker daemon about one container. Fails closed.
+
+    Any failure -- no `docker` binary, no daemon, no such container,
+    unparseable output, a timeout -- yields an `error`, and
+    `verify_container_provenance()` refuses on it. Unverifiable provenance
+    is never treated as acceptable provenance.
+    """
+    if not reference:
+        return ContainerProvenance(reference="", error="NoContainerReference")
+    binary = shutil.which("docker")
+    if binary is None:
+        return ContainerProvenance(reference=reference, error="DockerNotAvailable")
+    try:
+        result = subprocess.run(
+            [binary, "inspect", reference],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.SubprocessError as exc:
+        return ContainerProvenance(reference=reference, error=type(exc).__name__)
+    if result.returncode != 0:
+        # The daemon's message can name unrelated containers; only the
+        # fact of failure is recorded.
+        return ContainerProvenance(reference=reference, error="InspectFailed")
+    try:
+        payload = json.loads(result.stdout)
+        if not isinstance(payload, list) or not payload:
+            return ContainerProvenance(reference=reference, error="EmptyInspect")
+        spec = payload[0]
+        config = spec.get("Config") or {}
+        labels = config.get("Labels") or {}
+        ports = ((spec.get("NetworkSettings") or {}).get("Ports") or {})
+        bindings = ports.get("5432/tcp") or []
+        published = tuple(
+            (str(b.get("HostIp", "")), str(b.get("HostPort", "")))
+            for b in bindings
+            if isinstance(b, dict)
+        )
+        return ContainerProvenance(
+            reference=reference,
+            container_id=str(spec.get("Id", "")),
+            name=str(spec.get("Name", "")).lstrip("/"),
+            image=str(config.get("Image", "")),
+            running=bool((spec.get("State") or {}).get("Running")),
+            disposable_label=labels.get(DISPOSABLE_LABEL),
+            published=published,
+        )
+    except (ValueError, AttributeError, TypeError) as exc:
+        return ContainerProvenance(reference=reference, error=type(exc).__name__)
+
+
+def verify_container_provenance(
+    provenance: ContainerProvenance, *, expected_port: int | None
+) -> None:
+    """The identity proof: this database is the container we provisioned.
+
+    Five facts, all from the Docker daemon and none of them influenced by
+    anything the database says:
+
+    * Docker was reachable and the named container exists;
+    * it is **running**, so a stopped container cannot lend its identity to
+      whatever now holds its old port;
+    * it carries the A11E **disposable label**, which an unrelated
+      container will not have;
+    * it runs an **approved PostgreSQL image**, so a `socat`, `pgbouncer`
+      or SSH tunnel container publishing 5432 is refused;
+    * it **publishes the exact localhost port** the smoke URL targets, so
+      a forward to any other database -- including a tunnel to production
+      on a neighbouring port -- cannot be reached through a URL this gate
+      has approved.
+    """
+    if provenance.error is not None:
+        raise DatabaseTargetRefused(
+            f"could not verify container provenance through Docker "
+            f"({provenance.error}); refusing to proceed. Unverifiable "
+            "provenance is not acceptable provenance. No database "
+            "connection, no write and no provider request was made."
+        )
+    if not provenance.running:
+        raise DatabaseTargetRefused(
+            f"container {provenance.reference!r} is not running, so it is not "
+            "serving this port; whatever answers there is something else. No "
+            "database connection, no write and no provider request was made."
+        )
+    if (provenance.disposable_label or "").strip().lower() != "true":
+        raise DatabaseTargetRefused(
+            f"container {provenance.reference!r} does not carry "
+            f"{DISPOSABLE_LABEL}=true, so it was not provisioned as an A11E "
+            "disposable instance. No database connection, no write and no "
+            "provider request was made."
+        )
+    if not provenance.image.startswith(APPROVED_IMAGE_PREFIXES):
+        raise DatabaseTargetRefused(
+            f"container {provenance.reference!r} runs image "
+            f"{provenance.image!r}, which is not an approved PostgreSQL "
+            "image -- a proxy or tunnel container publishing 5432 is not a "
+            "disposable database. No database connection, no write and no "
+            "provider request was made."
+        )
+    if expected_port is None:
+        raise DatabaseTargetRefused(
+            "the smoke database URL names no port, so it cannot be matched "
+            "against the container's published port. No database connection, "
+            "no write and no provider request was made."
+        )
+    local = {
+        port for host, port in provenance.published if host in _LOCAL_BINDINGS
+    }
+    if str(expected_port) not in local:
+        raise DatabaseTargetRefused(
+            f"container {provenance.reference!r} does not publish the smoke "
+            f"URL's port {expected_port} on a local address (published: "
+            f"{sorted(local) or 'none'}), so that URL does not reach this "
+            "container. No database connection, no write and no provider "
+            "request was made."
+        )
+
+
+def require_provisioned_container(url: str, reference: str) -> ContainerProvenance:
+    """Run the identity gate for `url`. Returns the verified provenance.
+
+    Called **before the first database connection**, so a refusal costs no
+    connection, no write and no provider request.
+    """
+    try:
+        expected_port = urlsplit(url).port
+    except ValueError:
+        expected_port = None
+    provenance = inspect_container(reference)
+    verify_container_provenance(provenance, expected_port=expected_port)
+    return provenance
+
+
+@dataclass(frozen=True)
 class InstanceProbe:
     """The facts gathered about a candidate instance.
 
@@ -432,35 +607,28 @@ def probe_instance(conn) -> InstanceProbe:
         )
 
 
-def _require_instance_identity(probe: InstanceProbe, expected_token: str | None) -> None:
-    """The disposable-instance identity check, required by every gate.
+def _correlate_instance_token(
+    probe: InstanceProbe, expected_token: str | None
+) -> None:
+    """A supplementary correlation check. **Not** the identity proof.
 
-    Emptiness and the absence of managed-provider settings are **not**
-    sufficient: a freshly provisioned but otherwise ordinary production
-    database, reached through a port forward or an SSH tunnel, satisfies
-    both and would previously have been stamped and used. The only fact
-    that distinguishes the operator's own ephemeral instance is one it
-    must have been **launched** with, which nothing reachable over the
-    connection can retrofit.
+    D190 treated a matching `current_setting()` as proof that the server
+    had been launched by this run. That was wrong: a client can supply a
+    two-part custom parameter itself through `SET`, `set_config()` or
+    `PGOPTIONS`, so the value proves only that *somebody* set it. The
+    identity proof is `verify_container_provenance()`, which consults the
+    Docker daemon instead of asking the database about itself.
+
+    What remains useful is the negative case: when the operator supplies a
+    token **and** the server reports one, a mismatch means the run is
+    pointed somewhere unexpected and is worth refusing. Absence on either
+    side is not fatal, and presence is never sufficient.
     """
-    if not expected_token or len(expected_token) < MIN_TOKEN_LENGTH:
-        raise DatabaseTargetRefused(
-            "no usable disposable-instance token was supplied (expected at "
-            f"least {MIN_TOKEN_LENGTH} characters in "
-            "VSIGNAL_SMOKE_INSTANCE_TOKEN). Provision an ephemeral instance "
-            f"with `-c {INSTANCE_TOKEN_GUC}=<token>` and supply the same "
-            "token. No provider request and no write was made."
-        )
-    if probe.instance_token is None:
-        raise DatabaseTargetRefused(
-            f"this server was not started with {INSTANCE_TOKEN_GUC}, so it is "
-            "not the ephemeral instance this run provisioned. An empty, "
-            "non-managed database behind a local address is still not a "
-            "disposable one. No provider request and no write was made."
-        )
+    if not expected_token or probe.instance_token is None:
+        return
     if not secrets.compare_digest(probe.instance_token, expected_token):
         raise DatabaseTargetRefused(
-            "the instance identity does not match the one this run "
+            "the instance correlation token does not match the one this run "
             f"provisioned (expected fingerprint {token_fingerprint(expected_token)}, "
             f"found {token_fingerprint(probe.instance_token)}). No provider "
             "request and no write was made."
@@ -475,11 +643,13 @@ def verify_disposable_instance(
     A local hostname proves nothing about what answers on the socket, so
     several independent facts are required and every one fails closed:
 
+    **The identity proof is not here.** It is
+    `verify_container_provenance()`, which must already have passed: these
+    are in-database defences layered behind it, and D190's mistake was
+    asking the database to vouch for itself. The checks are:
+
     * the probe must have succeeded at all;
-    * the server must present the **provisioning token it was started
-      with**, matching the one supplied out of band -- the identity proof,
-      and the only check an empty non-managed production database behind a
-      tunnel cannot satisfy;
+    * any correlation token present on both sides must match;
     * the server must expose **no** managed-provider settings, which
       positively identifies a tunnelled Neon endpoint;
     * the operator must have **stamped** the instance with a marker table
@@ -492,7 +662,7 @@ def verify_disposable_instance(
             f"could not verify the database instance ({probe.error}); "
             "refusing to proceed. No provider request and no write was made."
         )
-    _require_instance_identity(probe, expected_token)
+    _correlate_instance_token(probe, expected_token)
     if probe.managed_settings > 0:
         raise DatabaseTargetRefused(
             "the instance behind this local address exposes managed-provider "
@@ -519,16 +689,15 @@ def stamp_disposable_marker(conn, *, expected_token: str | None) -> None:
     """Stamp an instance as disposable, refusing anything unverified.
 
     Run once by the operator against the ephemeral instance it just
-    provisioned. **The identity proof is checked before anything is
-    created**, so the marker can never be written onto a database that
-    could not present the provisioning token -- previously an empty,
-    non-managed production instance behind a local forward satisfied every
-    predicate and would have been stamped.
+    provisioned. The caller must already have passed
+    `require_provisioned_container()`, which is what actually establishes
+    that this database *is* that container; the checks here are the
+    in-database defences layered behind it.
     """
     probe = probe_instance(conn)
     if probe.error is not None:
         raise DatabaseTargetRefused(f"cannot stamp: probe failed ({probe.error})")
-    _require_instance_identity(probe, expected_token)
+    _correlate_instance_token(probe, expected_token)
     if probe.managed_settings > 0:
         raise DatabaseTargetRefused(
             "refusing to stamp: this instance exposes managed-provider settings"

@@ -83,7 +83,7 @@ from app.forward_tracking.runtime.ingestion import (  # noqa: E402
     advance_forward_signal,
 )
 from app.forward_tracking.runtime.smoke import (  # noqa: E402
-    INSTANCE_TOKEN_GUC,
+    DISPOSABLE_LABEL,
     MAX_SMOKE_REQUESTS,
     BudgetExhausted,
     CountingTransport,
@@ -91,6 +91,7 @@ from app.forward_tracking.runtime.smoke import (  # noqa: E402
     classify_database_target,
     probe_instance,
     require_disposable_database,
+    require_provisioned_container,
     stamp_disposable_marker,
     token_fingerprint,
     verify_disposable_instance,
@@ -177,31 +178,38 @@ def _verified_begin():
     ever created from the ambient configuration.
     """
     url = _smoke_database_url()
-    token = _smoke_instance_token()
     host = require_disposable_database(url)
+    # -- the identity gate, BEFORE the first connection -----------------
+    provenance = require_provisioned_container(url, _smoke_container())
     engine = get_engine(url)
     with engine.begin() as conn:
         probe = probe_instance(conn)
-    verify_disposable_instance(probe, expected_token=token)
-    return engine.begin, host, probe
+    verify_disposable_instance(probe, expected_token=_smoke_instance_token())
+    return engine.begin, host, (probe, provenance)
 
 
-def _smoke_instance_token() -> str:
-    """The out-of-band proof of which ephemeral instance this run owns.
+def _smoke_container() -> str:
+    """The container this run provisioned -- the identity proof's subject.
 
-    Supplied by the operator, who provisioned the instance with the same
-    value as a server start parameter. Never printed -- only its
-    fingerprint is.
+    Verified through the **Docker daemon**, not through the database. D190
+    asked the database to vouch for itself via a custom configuration
+    parameter; a client can set those itself with `SET`, `set_config()` or
+    `PGOPTIONS`, so that proved nothing.
     """
-    token = os.environ.get("VSIGNAL_SMOKE_INSTANCE_TOKEN")
-    if not token:
+    reference = os.environ.get("VSIGNAL_SMOKE_CONTAINER")
+    if not reference:
         raise SystemExit(
-            "VSIGNAL_SMOKE_INSTANCE_TOKEN is not set. Provision a throwaway "
-            f"instance with `-c {INSTANCE_TOKEN_GUC}=<token>` and supply the "
-            "same token here: an empty, non-managed database behind a local "
-            "address is not proof of a disposable instance."
+            "VSIGNAL_SMOKE_CONTAINER is not set. Provision a throwaway "
+            f"PostgreSQL container labelled {DISPOSABLE_LABEL}=true and name "
+            "it here, so its identity can be verified through Docker rather "
+            "than by asking the database about itself."
         )
-    return token
+    return reference
+
+
+def _smoke_instance_token() -> str | None:
+    """An optional correlation token. **Not** an identity proof."""
+    return os.environ.get("VSIGNAL_SMOKE_INSTANCE_TOKEN") or None
 
 
 def _counted_client(budget: RequestBudget, base_url: str) -> httpx.Client:
@@ -365,6 +373,16 @@ def run_preflight(args) -> int:
         print(f"\nREFUSED (host gate): {exc}")
         return EXIT_REFUSED
 
+    try:
+        provenance = require_provisioned_container(url, _smoke_container())
+    except Exception as exc:
+        print(f"\nREFUSED (container identity gate): {exc}")
+        return EXIT_REFUSED
+    print(f"  container                  {provenance.name} "
+          f"{provenance.container_id[:12]}")
+    print(f"  container image            {provenance.image}")
+    print(f"  published 5432/tcp         {[p for _h, p in provenance.published]}")
+
     engine = get_engine(url)
     with engine.begin() as conn:
         probe = probe_instance(conn)
@@ -373,7 +391,7 @@ def run_preflight(args) -> int:
             "where table_schema = 'public' and table_name like 'forward%%'"
         ).scalars().all()
     print(f"  database name              {probe.database_name}")
-    print(f"  instance identity          {token_fingerprint(probe.instance_token)}")
+    print(f"  correlation token          {token_fingerprint(probe.instance_token)}")
     print(f"  cluster system id          {probe.system_identifier}")
     print(f"  managed-provider settings  {probe.managed_settings}")
     print(f"  disposable marker          {probe.marker_present}")
@@ -410,18 +428,22 @@ def run_init_marker(args) -> int:
     the smoke quietly creates for itself.
     """
     url = _smoke_database_url()
-    token = _smoke_instance_token()
     host = require_disposable_database(url)
+    try:
+        require_provisioned_container(url, _smoke_container())
+    except Exception as exc:
+        print(f"REFUSED (container identity gate): {exc}")
+        return EXIT_REFUSED
     engine = get_engine(url)
     try:
         with engine.begin() as conn:
-            stamp_disposable_marker(conn, expected_token=token)
+            stamp_disposable_marker(conn, expected_token=_smoke_instance_token())
             probe = probe_instance(conn)
     except Exception as exc:
         print(f"REFUSED: {exc}")
         return EXIT_REFUSED
     print(f"stamped {host} / {probe.database_name} as DISPOSABLE")
-    print(f"  instance identity          {token_fingerprint(probe.instance_token)}")
+    print(f"  correlation token          {token_fingerprint(probe.instance_token)}")
     print(f"  cluster system id          {probe.system_identifier}")
     print(f"  managed-provider settings  {probe.managed_settings}")
     print(f"  accepted production rows   {probe.production_rows}")
@@ -431,11 +453,13 @@ def run_init_marker(args) -> int:
 def run_observe(args) -> int:
     """Seal one forward signal from one genuine real analysis decision."""
     _require_live(args)
-    begin, host, probe = _verified_begin()
+    begin, host, (probe, prov) = _verified_begin()
     budget = _budget(args)
     print("A11E OBSERVE — LIVE")
     print(f"  database host {host} / {probe.database_name}   VERIFIED DISPOSABLE")
-    print(f"  instance identity   {token_fingerprint(probe.instance_token)} "
+    print(f"  container           {prov.name} {prov.container_id[:12]} "
+          f"({prov.image})")
+    print(f"  correlation token   {token_fingerprint(probe.instance_token)} "
           f"/ cluster {probe.system_identifier}")
     print(f"  budget {budget.spent}/{budget.cap} spent\n")
 
@@ -573,11 +597,13 @@ def run_advance(args) -> int:
     _require_live(args)
     if not args.signal:
         raise SystemExit("--signal is required")
-    begin, host, probe = _verified_begin()
+    begin, host, (probe, prov) = _verified_begin()
     budget = _budget(args)
     print("A11E ADVANCE — LIVE")
     print(f"  database host {host} / {probe.database_name}   VERIFIED DISPOSABLE")
-    print(f"  instance identity   {token_fingerprint(probe.instance_token)} "
+    print(f"  container           {prov.name} {prov.container_id[:12]} "
+          f"({prov.image})")
+    print(f"  correlation token   {token_fingerprint(probe.instance_token)} "
           f"/ cluster {probe.system_identifier}")
     print(f"  budget {budget.spent}/{budget.cap} spent\n")
 
@@ -613,7 +639,7 @@ def run_replay(args) -> int:
     """Offline. Rebuild every observed state from the append-only events."""
     if not args.signal:
         raise SystemExit("--signal is required")
-    begin, _host, _probe = _verified_begin()
+    begin, _host, _verified = _verified_begin()
     signal = _load_signal(begin, args.signal)
     events = _load_events(begin, args.signal)
     now = datetime.now(tz=UTC)

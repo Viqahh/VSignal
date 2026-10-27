@@ -56,27 +56,36 @@ external-review and acceptance box is deliberately left unchecked.**
       local address can be a tunnel — no managed-provider settings, an
       explicit operator-stamped marker, and empty accepted production
       stores, each failing closed (D189, P1-2).
-- [x] **Instance identity (D190, P1-2 final).** The server must present
-      the provisioning token it was **started** with
-      (`-c a11e.instance_token=…`), matching `VSIGNAL_SMOKE_INSTANCE_TOKEN`
-      by constant-time comparison. An empty, non-managed, fully migrated
-      production-like database behind a local forward satisfies every other
-      predicate and is refused by this one. Verified against three real
-      containers: token-provisioned (accepted), token-less (refused, and
-      **no marker created**), mismatched token (refused). A short, missing
-      or empty expected token is refused, so the proof cannot be opted out
-      of. Stamping checks the identity **before** any DDL, asserted with a
-      connection stub that fails on `CREATE`/`INSERT`. All five
-      database-touching subcommands reach the gate, asserted structurally.
-      The token is never printed — only a 12-character fingerprint.
-- [x] Host allow-list: `localhost`, `127.0.0.1`, `::1`, `*.localhost`,
-      `*.test` accepted; a Neon host, any other remote host, a private IP
-      and `localhost.attacker.example` all refused.
-- [x] An empty or unparseable URL fails closed rather than open.
-- [x] The refusal message contains neither the password nor the URL.
-- [x] The guard runs before any write **and** before any outbound request.
-- [x] The run used a throwaway container on `127.0.0.1:55010`, removed
-      afterwards.
+- [x] **Instance identity (D191, replacing D190's refuted gate).** D190
+      trusted a custom PostgreSQL configuration parameter as proof the
+      server had been launched by this run. **It is not one** — two-part
+      custom placeholders are client-settable via `SET`, `set_config()`
+      and `PGOPTIONS`, reproduced against a real token-less PostgreSQL 16
+      container where the D190 gate accepted a server never launched with
+      the parameter. The identity proof is now **Docker Engine
+      provenance**, consulted out of band from the database connection:
+      the named container must exist, be **running**, carry
+      `com.vsignal.a11e.disposable=true`, run an **approved `postgres:`
+      image** (so a `socat`/`pgbouncer`/SSH tunnel container publishing
+      5432 is refused), and **publish the exact localhost port** the smoke
+      URL targets. Unverifiable provenance — no `docker` binary, no
+      daemon, unknown container, timeout, unparseable output — is a
+      refusal, never a pass.
+- [x] The identity gate runs **before the first database connection**, so
+      a refusal costs no connection, no write and no provider request —
+      asserted with stubs that fail the test if an engine or client is
+      created.
+- [x] All five database-touching subcommands reach the gate, asserted
+      structurally.
+- [x] The correlation token is retained but **demoted**: absence is not
+      fatal, presence is never sufficient, and a mismatch on both sides is
+      still refused. A test pins that the in-database verifier is not the
+      identity decision.
+- [x] Verified against real containers: approved/accepted; `PGOPTIONS`
+      spoof refused; running `alpine:3` publishing 5432 refused on image;
+      stopped container refused; wrong published port refused; unknown
+      container refused; Docker-absent refused.
+- [x] No refusal message names another container, a URL or a secret.
 - [ ] *External:* isolation independently confirmed.
 
 ## D. Redaction
@@ -174,9 +183,9 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## I. Verification run
 
-- [x] 57 focused A11E tests; 708 focused `forward_tracking`; 160
+- [x] 74 focused A11E tests; 725 focused `forward_tracking`; 160
       `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
-      955 A10 historical; full engine suite **4,626 passed, 0 skipped**
+      955 A10 historical; full engine suite **4,643 passed, 0 skipped**
       against disposable PostgreSQL.
 - [x] `ruff check .` clean; `git diff --check` clean.
 - [x] CI green on the final implementation SHA.

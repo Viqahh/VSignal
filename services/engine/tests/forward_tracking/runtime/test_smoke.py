@@ -19,7 +19,6 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -32,16 +31,23 @@ from app.forward_tracking import repository as repo
 from app.forward_tracking.models import ForwardOutcomeEvent
 from app.forward_tracking.runtime.capture import crypto_capture
 from app.forward_tracking.runtime.smoke import (
+    APPROVED_IMAGE_PREFIXES,
+    DISPOSABLE_LABEL,
+    INSTANCE_TOKEN_GUC,
     MAX_SMOKE_REQUESTS,
     BudgetExhausted,
+    ContainerProvenance,
     CountingTransport,
     DatabaseTargetRefused,
     InstanceProbe,
     RequestBudget,
     TargetClass,
     classify_database_target,
+    inspect_container,
     require_disposable_database,
+    require_provisioned_container,
     token_fingerprint,
+    verify_container_provenance,
     verify_disposable_instance,
 )
 from app.forward_tracking.runtime.tracking import capture_forward_decision
@@ -65,6 +71,17 @@ def _sample_event():
 #: A credential-shaped string. If any assertion below ever finds this in
 #: output, a redaction rule has regressed.
 SECRET = "sup3rs3cr3t-pa55w0rd"
+
+
+def _fake_prov():
+    """What a verified container looks like to the reporter."""
+    from app.forward_tracking.runtime.smoke import ContainerProvenance
+
+    return ContainerProvenance(
+        reference="a11e-pg", container_id="c0ffee1234567890", name="a11e-pg",
+        image="postgres:16-alpine", running=True, disposable_label="true",
+        published=(("127.0.0.1", "55010"),),
+    )
 
 
 def _fake_probe():
@@ -428,7 +445,7 @@ def test_the_operator_advances_and_replays_a_real_sealed_signal(
     monkeypatch.setattr(operator, "_counted_client", _fake_client)
     monkeypatch.setattr(
         operator, "_verified_begin",
-        lambda: (get_engine().begin, "localhost", _fake_probe()),
+        lambda: (get_engine().begin, "localhost", (_fake_probe(), _fake_prov())),
     )
 
     args = operator.argparse.Namespace(
@@ -494,7 +511,7 @@ def test_an_exhausted_budget_stops_the_operator_before_a_write(
     monkeypatch.setattr(operator, "_counted_client", _fake_client)
     monkeypatch.setattr(
         operator, "_verified_begin",
-        lambda: (get_engine().begin, "localhost", _fake_probe()),
+        lambda: (get_engine().begin, "localhost", (_fake_probe(), _fake_prov())),
     )
     monkeypatch.setattr(
         operator, "datetime",
@@ -777,7 +794,6 @@ def test_no_refusal_message_discloses_a_secret() -> None:
         _probe(marker_present=False),
         _probe(production_rows=99),
         _probe(error="OperationalError"),
-        _probe(instance_token=None),
         _probe(instance_token=OTHER_TOKEN),
     ):
         with pytest.raises(DatabaseTargetRefused) as excinfo:
@@ -789,49 +805,54 @@ def test_no_refusal_message_discloses_a_secret() -> None:
 
 
 @requires_db
-def test_a_real_disposable_postgres_passes_both_gates() -> None:
-    """The legitimate case, against the real disposable instance.
+def test_a_real_postgres_can_spoof_the_correlation_token_via_pgoptions() -> None:
+    """**The D190 defeat, reproduced against a real PostgreSQL 16.**
 
-    Unstamped it is refused; stamped it is accepted. Nothing about the
-    stamp is implicit.
+    A client can supply a two-part custom configuration parameter itself
+    through `PGOPTIONS`, so `current_setting()` returning the expected
+    value proves nothing about how the server was launched. This test
+    exists so the refuted assumption cannot quietly return.
     """
+    import os as _os
+
+    from sqlalchemy import create_engine
+
     from app.forward_tracking.runtime.smoke import (
         MARKER_TABLE,
         probe_instance,
         stamp_disposable_marker,
     )
-    from app.persistence.db import get_engine
 
-    engine = get_engine()
+    url = _os.environ["VSIGNAL_TEST_DATABASE_URL"]
+    engine = create_engine(url.replace("postgresql://", "postgresql+psycopg://", 1))
     with engine.begin() as conn:
         conn.exec_driver_sql(f"drop table if exists {MARKER_TABLE}")
-    with engine.begin() as conn:
-        unstamped = probe_instance(conn)
-    assert unstamped.error is None
-    assert unstamped.managed_settings == 0  # a plain container, not managed
-    assert not unstamped.marker_present
-    with pytest.raises(DatabaseTargetRefused):
-        verify_disposable_instance(unstamped, expected_token=TOKEN)
+        # This server is NOT launched with the parameter.
+        assert probe_instance(conn).instance_token is None
 
-    # This shared test container is provisioned WITHOUT the identity
-    # parameter, so it is exactly the "empty non-managed production-like
-    # database behind a local address" case -- and it must be refused.
-    assert unstamped.instance_token is None
-    assert unstamped.system_identifier
-    with engine.begin() as conn:
-        with pytest.raises(DatabaseTargetRefused, match="not started with"):
+    spoofed = create_engine(
+        url.replace("postgresql://", "postgresql+psycopg://", 1),
+        connect_args={"options": f"-c {INSTANCE_TOKEN_GUC}={TOKEN}"},
+    )
+    try:
+        with spoofed.begin() as conn:
+            probe = probe_instance(conn)
+            # The client's own connection option is reflected back...
+            assert probe.instance_token == TOKEN
             stamp_disposable_marker(conn, expected_token=TOKEN)
-    with engine.begin() as conn:
-        assert not probe_instance(conn).marker_present  # nothing was created
-
-    # A matching identity is the only thing that unlocks it. Proved here by
-    # substituting the token the probe actually reported, which is what a
-    # genuinely provisioned instance supplies.
-    provisioned = replace(unstamped, instance_token=TOKEN, marker_present=True)
-    verify_disposable_instance(provisioned, expected_token=TOKEN)
-
-    with engine.begin() as conn:
-        conn.exec_driver_sql(f"drop table if exists {MARKER_TABLE}")
+        with spoofed.begin() as conn:
+            probe = probe_instance(conn)
+        # ...and the in-database layer therefore accepts it outright.
+        verify_disposable_instance(probe, expected_token=TOKEN)
+        # Which is precisely why the identity proof is Docker provenance:
+        # this same target has no approved container behind it.
+        with pytest.raises(DatabaseTargetRefused, match="Unverifiable"):
+            require_provisioned_container(url, "no-such-a11e-container")
+    finally:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"drop table if exists {MARKER_TABLE}")
+        spoofed.dispose()
+        engine.dispose()
 
 
 @requires_db
@@ -848,7 +869,7 @@ def test_the_operator_gate_runs_before_any_request_or_write(monkeypatch) -> None
     monkeypatch.setattr(
         operator, "_smoke_database_url", lambda: "postgresql://x@127.0.0.1/y"
     )
-    monkeypatch.setattr(operator, "_smoke_instance_token", lambda: TOKEN)
+    monkeypatch.setattr(operator, "_smoke_container", lambda: "no-such-a11e-container")
     monkeypatch.setattr(operator, "get_engine", lambda _url: engine)
     monkeypatch.setattr(
         operator, "_counted_client",
@@ -918,48 +939,48 @@ def test_the_digest_ignores_only_the_server_clock() -> None:
 # =====================================================================
 
 
-def test_an_empty_non_managed_production_database_is_refused() -> None:
-    """The exact remaining hole.
+def test_the_in_database_checks_alone_accept_a_production_like_database() -> None:
+    """Why the Docker gate has to exist, stated as a test.
 
-    Emptiness and the absence of managed-provider settings are satisfied by
-    a freshly provisioned but otherwise ordinary production instance
-    reached through a port forward or an SSH tunnel, so neither predicate
-    distinguishes it from the operator's own container. Only a fact the
-    server was **launched** with can.
+    An empty, non-managed, stamped database behind a local address passes
+    **every** in-database check. D190 thought a custom configuration
+    parameter closed that, but a client can set one itself, so the
+    in-database layer cannot be the identity proof and this test pins that
+    honestly rather than pretending otherwise.
     """
     production_like = _probe(
-        managed_settings=0,       # not Neon
-        production_rows=0,        # empty
-        marker_present=True,      # even if somehow stamped
-        instance_token=None,      # but never provisioned by this run
+        managed_settings=0, production_rows=0, marker_present=True,
+        instance_token=None,
     )
-    with pytest.raises(DatabaseTargetRefused, match="not started with"):
-        _verify(production_like)
+    _verify(production_like, token=None)  # accepted by this layer alone
 
 
-def test_a_mismatched_instance_identity_is_refused() -> None:
-    """Pointing at a *different* local instance mid-run is refused, and the
-    message carries fingerprints rather than either token."""
+def test_a_correlation_token_mismatch_is_still_refused() -> None:
+    """Retained as a cheap signal, with fingerprints and neither token."""
     with pytest.raises(DatabaseTargetRefused, match="does not match") as excinfo:
         _verify(_probe(instance_token=OTHER_TOKEN))
     message = str(excinfo.value)
     assert TOKEN not in message
     assert OTHER_TOKEN not in message
     assert token_fingerprint(TOKEN) in message
-    assert token_fingerprint(OTHER_TOKEN) in message
 
 
-def test_a_legitimate_disposable_container_is_accepted() -> None:
-    """The positive case: provisioned with the token, stamped, empty."""
+def test_a_matching_correlation_token_is_never_sufficient_on_its_own() -> None:
+    """The D190 defect, asserted so it cannot come back.
+
+    A matching token must not substitute for container provenance: the
+    identity decision belongs to `verify_container_provenance()`.
+    """
+    import inspect as _inspect
+
+    from app.forward_tracking.runtime import smoke
+
+    # The in-database verifier must not be the thing that decides identity.
+    source = _inspect.getsource(smoke.verify_disposable_instance)
+    assert "identity proof is not here" in source.lower()
+    # And a matching token alone, with nothing else, is accepted by that
+    # layer -- which is exactly why the operator never calls it first.
     _verify(_probe())
-
-
-@pytest.mark.parametrize("supplied", [None, "", "short", "f" * 15])
-def test_a_missing_or_weak_expected_token_is_refused(supplied) -> None:
-    """A caller cannot opt out of the identity proof by supplying nothing,
-    and a token short enough to be guessed is not a proof."""
-    with pytest.raises(DatabaseTargetRefused, match="no usable disposable-instance"):
-        _verify(_probe(), token=supplied)
 
 
 def test_the_token_is_never_disclosed_by_the_fingerprint() -> None:
@@ -967,49 +988,154 @@ def test_the_token_is_never_disclosed_by_the_fingerprint() -> None:
     assert TOKEN not in token_fingerprint(TOKEN)
     assert len(token_fingerprint(TOKEN)) == 12
     assert token_fingerprint(None) == "<none>"
-    # Same token, same fingerprint, so two runs can be tied together.
-    assert token_fingerprint(TOKEN) == token_fingerprint(TOKEN)
     assert token_fingerprint(TOKEN) != token_fingerprint(OTHER_TOKEN)
 
 
-def test_stamping_requires_the_identity_before_it_creates_anything() -> None:
-    """`init-marker` must not create the marker on an unverified instance.
+# =====================================================================
+# P1 (D191) — the identity proof is Docker provenance, not SQL
+# =====================================================================
 
-    Asserted against a connection stub that fails the test if any DDL is
-    attempted, so the ordering is proved rather than inferred.
+
+def _prov(**over) -> ContainerProvenance:
+    base = dict(
+        reference="a11e-pg",
+        container_id="c0ffee1234567890abcdef",
+        name="a11e-pg",
+        image="postgres:16-alpine",
+        running=True,
+        disposable_label="true",
+        published=(("127.0.0.1", "55010"),),
+    )
+    base.update(over)
+    return ContainerProvenance(**base)
+
+
+def test_an_approved_ephemeral_container_is_accepted() -> None:
+    verify_container_provenance(_prov(), expected_port=55010)
+
+
+def test_a_stopped_container_is_refused() -> None:
+    """Its old port may now be answered by something else entirely."""
+    with pytest.raises(DatabaseTargetRefused, match="not running"):
+        verify_container_provenance(_prov(running=False), expected_port=55010)
+
+
+@pytest.mark.parametrize("label", [None, "", "false", "TRUE-ish", "1"])
+def test_an_unlabelled_container_is_refused(label) -> None:
+    with pytest.raises(DatabaseTargetRefused, match=DISPOSABLE_LABEL):
+        verify_container_provenance(
+            _prov(disposable_label=label), expected_port=55010
+        )
+
+
+@pytest.mark.parametrize(
+    "image", ["alpine:3", "alpine/socat", "edoburu/pgbouncer:latest",
+              "gcr.io/cloudsql-docker/gce-proxy:latest", "linuxserver/openssh-server"]
+)
+def test_a_tunnel_or_proxy_container_is_refused_by_the_image_check(image) -> None:
+    """A labelled container publishing 5432 is not enough: a proxy or
+    tunnel forwarding to production runs a non-PostgreSQL image."""
+    with pytest.raises(DatabaseTargetRefused, match="approved PostgreSQL image"):
+        verify_container_provenance(_prov(image=image), expected_port=55010)
+    assert all(not image.startswith(p) for p in APPROVED_IMAGE_PREFIXES)
+
+
+def test_a_mismatched_published_port_is_refused() -> None:
+    """The URL must reach *this* container, not a neighbour."""
+    with pytest.raises(DatabaseTargetRefused, match="does not publish"):
+        verify_container_provenance(_prov(), expected_port=55011)
+    # A container publishing nothing cannot be reached by any URL.
+    with pytest.raises(DatabaseTargetRefused, match="does not publish"):
+        verify_container_provenance(_prov(published=()), expected_port=55010)
+
+
+def test_a_url_without_a_port_is_refused() -> None:
+    with pytest.raises(DatabaseTargetRefused, match="names no port"):
+        verify_container_provenance(_prov(), expected_port=None)
+
+
+@pytest.mark.parametrize(
+    "error",
+    ["DockerNotAvailable", "InspectFailed", "EmptyInspect",
+     "TimeoutExpired", "NoContainerReference"],
+)
+def test_unverifiable_provenance_fails_closed(error) -> None:
+    """Missing Docker access, a missing daemon, an unknown container and a
+    timeout are all refusals, never silent passes."""
+    with pytest.raises(DatabaseTargetRefused, match="Unverifiable"):
+        verify_container_provenance(
+            ContainerProvenance(reference="x", error=error), expected_port=55010
+        )
+
+
+def test_missing_docker_is_detected_without_running_anything(monkeypatch) -> None:
+    from app.forward_tracking.runtime import smoke
+
+    monkeypatch.setattr(smoke.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        smoke.subprocess, "run",
+        lambda *a, **k: pytest.fail("docker was invoked despite being absent"),
+    )
+    assert inspect_container("a11e-pg").error == "DockerNotAvailable"
+    assert inspect_container("").error == "NoContainerReference"
+
+
+def test_no_refusal_message_names_another_container_or_a_secret() -> None:
+    for prov, port in (
+        (_prov(running=False), 55010),
+        (_prov(disposable_label=None), 55010),
+        (_prov(image="alpine:3"), 55010),
+        (_prov(), 55011),
+        (ContainerProvenance(reference="x", error="InspectFailed"), 55010),
+    ):
+        with pytest.raises(DatabaseTargetRefused) as excinfo:
+            verify_container_provenance(prov, expected_port=port)
+        message = str(excinfo.value)
+        assert SECRET not in message
+        assert "postgresql://" not in message
+        assert "no database connection, no write and no provider request" in (
+            message.lower()
+        )
+
+
+def test_the_identity_gate_runs_before_any_connection(monkeypatch) -> None:
+    """P1 ordering: a refusal must cost no connection and no write.
+
+    `require_provisioned_container` is called before `get_engine`, so a bad
+    container cannot even open a socket to the database.
     """
-    from app.forward_tracking.runtime.smoke import stamp_disposable_marker
-
-    class _Conn:
-        def exec_driver_sql(self, sql, *args, **kwargs):
-            lowered = sql.lower()
-            if "create table" in lowered or "insert into" in lowered:
-                pytest.fail(f"DDL attempted before the identity check: {sql}")
-
-            class _R:
-                @staticmethod
-                def scalar():
-                    # No marker, nothing managed, nothing stored, and -- the
-                    # point -- no provisioning token.
-                    return None if "current_setting" in lowered else 0
-
-            return _R()
-
+    operator = _operator()
+    monkeypatch.setattr(
+        operator, "_smoke_database_url",
+        lambda: "postgresql://u:p@127.0.0.1:55010/vsignal",
+    )
+    monkeypatch.setattr(operator, "_smoke_container", lambda: "a11e-pg")
+    monkeypatch.setattr(
+        operator, "require_provisioned_container",
+        lambda *_a: (_ for _ in ()).throw(DatabaseTargetRefused("nope")),
+    )
+    monkeypatch.setattr(
+        operator, "get_engine",
+        lambda *_a, **_k: pytest.fail("an engine was created despite a refusal"),
+    )
+    monkeypatch.setattr(
+        operator, "_counted_client",
+        lambda *a, **k: pytest.fail("a client was built despite a refusal"),
+    )
     with pytest.raises(DatabaseTargetRefused):
-        stamp_disposable_marker(_Conn(), expected_token=TOKEN)
+        operator._verified_begin()
 
 
-def test_every_live_subcommand_goes_through_the_identity_gate() -> None:
+def test_every_live_subcommand_goes_through_the_container_gate() -> None:
     """`preflight`, `init-marker`, `observe`, `advance` and `replay` must
-    all reach the identity check; none may read the database without it."""
+    all reach the Docker identity gate; none may read the database without
+    it."""
     operator = _operator()
     source = Path(operator.__file__).read_text()
-    # The two gates are only reachable via these helpers, and every
-    # database-touching subcommand calls one of them.
-    assert source.count("_smoke_instance_token()") >= 3
     for handler in ("run_preflight", "run_init_marker", "run_observe",
                     "run_advance", "run_replay"):
         body = source.split(f"def {handler}(")[1].split("\ndef ")[0]
         assert (
-            "_verified_begin()" in body or "_smoke_instance_token()" in body
+            "_verified_begin()" in body
+            or "require_provisioned_container(" in body
         ), handler

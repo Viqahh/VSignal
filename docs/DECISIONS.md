@@ -15863,3 +15863,98 @@ does not say forward performance has been established.**
   with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
   `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting final
   independent external re-review.
+
+### D191 — A11E identity gate correction: Docker provenance, not a client-settable GUC
+
+- **Decision:** replace D190's refuted identity proof. **A11E stays
+  `IMPLEMENTATION / REVIEW PENDING` with the live run `BLOCKED — EVIDENCE
+  INCOMPLETE`.** Not self-accepted. Same branch, same PR #23, no new PR,
+  not merged. **D188, D189 and D190 are preserved verbatim.** D189's
+  durable budget and complete digest are untouched; A11A–A11D stay frozen
+  and A11D remains `COMPLETE / ACCEPTED` (D187). No live provider request,
+  no production database connection, no migration, no budget reset — the
+  ledger still holds exactly its 12 entries.
+- **D190 was wrong, and this records why.** It asserted that a custom
+  PostgreSQL configuration parameter, `a11e.instance_token`, "cannot be
+  set by connecting" and so proved the server had been launched by the
+  smoke operator. **PostgreSQL accepts two-part custom configuration
+  placeholders, and a client can supply them** with `SET`,
+  `set_config()`, or libpq connection options including `PGOPTIONS`
+  (PostgreSQL 16 docs: *runtime-config-custom*, *config-setting*,
+  *libpq-connect*). `current_setting('a11e.instance_token', true)`
+  therefore shows only that *somebody* set the value — possibly the
+  connecting client itself.
+  **Reproduced before changing anything**, against an isolated, token-less
+  PostgreSQL 16 container: the server reported `<null>` for the parameter
+  at startup, and a client connecting with
+  `PGOPTIONS="-c a11e.instance_token=<expected>"` had the expected value
+  reflected back, stamped the marker, and **the D190 gate accepted it**.
+  That reproduction is now a permanent regression so the refuted
+  assumption cannot quietly return.
+- **The replacement: out-of-band Docker Engine provenance.** The identity
+  of the smoke instance is established by asking the **local Docker
+  daemon** about the container the operator provisioned, never by asking
+  the database about itself. `VSIGNAL_SMOKE_CONTAINER` names it and five
+  facts must hold:
+  the container **exists and Docker was reachable**; it is **running**, so
+  a stopped container cannot lend its identity to whatever now answers on
+  its old port; it carries **`com.vsignal.a11e.disposable=true`**, which
+  an unrelated container will not have; it runs an **approved `postgres:`
+  image**, so a `socat`, `pgbouncer`, cloud-SQL-proxy or SSH container
+  publishing 5432 is refused; and it **publishes the exact localhost port
+  the smoke URL targets**, so a forward to any other database — including
+  a tunnel to production on a neighbouring port — cannot be reached
+  through an approved URL.
+  Every one of these comes from the daemon, so **no client-controlled
+  SQL, GUC or connection parameter has any influence on the decision**.
+  Any failure — no `docker` binary, no daemon, unknown container,
+  timeout, unparseable output — is a refusal: unverifiable provenance is
+  never acceptable provenance.
+- **Ordering.** The gate runs **before the first database connection**,
+  so a refusal costs no connection, no write and no provider request.
+  `preflight`, `init-marker`, `observe`, `advance` and `replay` all reach
+  it, asserted structurally, and tests fail if an engine or an HTTP client
+  is constructed after a refusal.
+- **The GUC token is demoted, not removed**, as the review allowed. It is
+  now a supplementary correlation field: absence on either side is not
+  fatal, presence is **never** sufficient, and a mismatch when both sides
+  present a value is still refused as a cheap signal that the run is
+  pointed somewhere unexpected. The in-database marker, empty-store and
+  managed-provider checks remain as layered defences behind the Docker
+  gate, and a test pins that the in-database verifier is explicitly *not*
+  the identity decision — including one asserting that those checks alone
+  accept a production-like database, which is the honest reason the Docker
+  gate must exist.
+- **Verified against real containers, offline, with no provider request:**
+  a labelled `postgres:16-alpine` publishing the URL's port was accepted
+  and stamped (`a11e-pg`, cluster `7701194077641510946`); the token-less
+  container with a client `PGOPTIONS` spoof — the exact D190 defeat — was
+  refused for the missing label; a **running**, labelled `alpine:3`
+  publishing 5432 was refused on the image check; a stopped but labelled
+  `postgres:16-alpine` was refused for not running; the approved container
+  addressed with a different port was refused; an unknown container name
+  and a `PATH` without `docker` were both refused as unverifiable.
+- **Tests:** 74 focused A11E tests, up from 57 — the seventeen new ones
+  covering the real-PostgreSQL `PGOPTIONS` spoof, the approved container,
+  stopped and unlabelled containers, five proxy/tunnel images, a
+  mismatched and an absent published port, a URL with no port, five
+  unverifiable-provenance error modes, Docker-absent detection without
+  invoking anything, refusal-message hygiene, the before-any-connection
+  ordering, and the demotion of the correlation token. 725 focused
+  `forward_tracking`; full engine suite **4,643 passed, 0 skipped**
+  against disposable PostgreSQL. `ruff check .` clean, `git diff --check`
+  clean.
+- **Still blocked, unchanged:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted); no real closed
+  bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance was observed
+  live; the D188 digests remain superseded and uncomputable without a new
+  authorized run; and the 2026-10-26 run predates **both** identity gates,
+  its container carrying neither the label nor a token. A second
+  authorized run with a fresh budget and a labelled container is still
+  required, and **this pass did not run one**.
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  independent review.
