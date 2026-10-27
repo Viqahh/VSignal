@@ -52,7 +52,8 @@ __all__ = [
     "inspect_container",
     "probe_instance",
     "token_fingerprint",
-    "require_disposable_database",
+    "require_local_docker_context",
+    "require_loopback_endpoint",
     "require_provisioned_container",
     "stamp_disposable_marker",
     "verify_disposable_instance",
@@ -96,9 +97,6 @@ DISPOSABLE_LABEL = "com.vsignal.a11e.disposable"
 #: `socat`, `pgbouncer`, `cloud-sql-proxy`, an SSH image -- is refused
 #: here, so "a container publishing 5432" is not enough to pass.
 APPROVED_IMAGE_PREFIXES = ("postgres:",)
-
-#: Host addresses a published port may be bound to for a local smoke.
-_LOCAL_BINDINGS = frozenset({"127.0.0.1", "0.0.0.0", "::", "::1", ""})
 
 def token_fingerprint(token: str | None) -> str:
     """A short, safe identifier for a token, for reports and ledgers.
@@ -313,10 +311,22 @@ class TargetClass:
     UNKNOWN = "UNKNOWN"
 
 
-#: Hosts a disposable smoke instance may live on. Everything else is
-#: refused, so a new managed provider is protected by default rather than
-#: needing to be added to a blocklist first. **A pass here is necessary and
-#: not sufficient** -- see `verify_disposable_instance`.
+#: The **only** endpoint an A11E smoke URL may name.
+#:
+#: Deliberately one literal address rather than a family of local-looking
+#: names. A name resolves, and what it resolves to is not what the Docker
+#: daemon published: `other.test:55010` and `db.localhost:55010` both
+#: looked local and both passed the earlier host check, while the
+#: connection went wherever the resolver sent it -- and the container gate
+#: compared only the *port*, so an approved container publishing
+#: `127.0.0.1:55010` authorized a connection that never reached it.
+#: Matching a literal address against Docker's published host IP closes
+#: that, and `::1` is excluded too so there is no address-family
+#: ambiguity to reason about.
+LOOPBACK_HOST = "127.0.0.1"
+
+#: Hosts the general classifier still treats as local. Used only for
+#: reporting; the operator's gate is `require_loopback_endpoint`.
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 _LOCAL_SUFFIXES = (".localhost", ".test")
 
@@ -342,22 +352,101 @@ def classify_database_target(url: str) -> tuple[str, str]:
     return TargetClass.PROTECTED_REMOTE, host
 
 
-def require_disposable_database(url: str) -> str:
-    """First gate: refuse a non-local host. Returns the host.
+def require_loopback_endpoint(url: str) -> tuple[str, int]:
+    """First gate: the URL must name `127.0.0.1` and an explicit port.
 
-    This is **not** sufficient on its own and must always be followed by
-    `verify_disposable_instance()`: `127.0.0.1:5432` is exactly what an SSH
-    tunnel, a `pgbouncer` or a cloud SQL proxy forwarding to a managed
-    production database looks like from inside the process.
+    Returns `(host, port)` for the container gate to match against
+    Docker's published binding. A hostname -- even a local-looking one
+    like `db.localhost` or `other.test` -- is refused, because the gate
+    that follows compares a **literal address**, and a name would let the
+    resolver choose a different destination than the one Docker published.
+
+    This is **not** sufficient on its own: `127.0.0.1:5432` is exactly
+    what an SSH tunnel, a `pgbouncer` or a cloud SQL proxy forwarding to a
+    managed production database looks like from inside the process, which
+    is why `require_provisioned_container()` must follow.
     """
-    classification, host = classify_database_target(url)
-    if classification != TargetClass.DISPOSABLE_LOCAL:
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").strip().lower()
+        port = parts.port
+    except ValueError:
         raise DatabaseTargetRefused(
-            f"refusing to run the A11E smoke against a {classification} "
-            f"database host ({host}): only a disposable local instance is "
-            "permitted. No provider request and no write was made."
+            "the smoke database URL could not be parsed; refusing to "
+            "proceed. No provider request and no write was made."
+        ) from None
+    if host != LOOPBACK_HOST:
+        raise DatabaseTargetRefused(
+            f"the A11E smoke URL must name the literal address "
+            f"{LOOPBACK_HOST}, not {host or '<none>'!r}. A hostname resolves, "
+            "and what it resolves to need not be the container Docker "
+            "published -- a matching port is not a matching destination. No "
+            "provider request and no write was made."
         )
-    return host
+    if port is None:
+        raise DatabaseTargetRefused(
+            "the A11E smoke URL must name an explicit port, so it can be "
+            "matched against the container's published binding. No provider "
+            "request and no write was made."
+        )
+    return host, port
+
+
+def require_local_docker_context(env: dict | None = None) -> str:
+    """Refuse a remote Docker context. Returns the endpoint scheme.
+
+    Container metadata only identifies a container **on this machine** if
+    the daemon answering is on this machine. A remote context would
+    happily describe a container, with a published port, that has nothing
+    to do with the `127.0.0.1` socket this process would then connect to.
+    Only a local unix socket endpoint is accepted, and an unreadable
+    context fails closed.
+    """
+    environ = os.environ if env is None else env
+    docker_host = (environ.get("DOCKER_HOST") or "").strip()
+    if docker_host:
+        if not docker_host.startswith("unix://"):
+            raise DatabaseTargetRefused(
+                "DOCKER_HOST names a non-local Docker endpoint, so container "
+                "metadata cannot identify a container on this machine. No "
+                "database connection, no write and no provider request was "
+                "made."
+            )
+        return "unix"
+    binary = shutil.which("docker")
+    if binary is None:
+        raise DatabaseTargetRefused(
+            "Docker is not available, so container provenance cannot be "
+            "verified. No database connection, no write and no provider "
+            "request was made."
+        )
+    try:
+        result = subprocess.run(
+            [binary, "context", "inspect", "--format",
+             "{{.Endpoints.docker.Host}}"],
+            capture_output=True, text=True, timeout=10.0,
+        )
+    except subprocess.SubprocessError as exc:
+        raise DatabaseTargetRefused(
+            f"could not read the Docker context ({type(exc).__name__}); "
+            "refusing to proceed. No database connection, no write and no "
+            "provider request was made."
+        ) from None
+    endpoint = (result.stdout or "").strip()
+    if result.returncode != 0 or not endpoint:
+        raise DatabaseTargetRefused(
+            "could not read the Docker context endpoint; refusing to "
+            "proceed. No database connection, no write and no provider "
+            "request was made."
+        )
+    if not endpoint.startswith("unix://"):
+        raise DatabaseTargetRefused(
+            "the active Docker context is not a local unix socket, so "
+            "container metadata cannot identify a container on this "
+            "machine. No database connection, no write and no provider "
+            "request was made."
+        )
+    return "unix"
 
 
 @dataclass(frozen=True)
@@ -437,7 +526,10 @@ def inspect_container(reference: str, *, timeout: float = 10.0) -> ContainerProv
 
 
 def verify_container_provenance(
-    provenance: ContainerProvenance, *, expected_port: int | None
+    provenance: ContainerProvenance,
+    *,
+    expected_host: str = LOOPBACK_HOST,
+    expected_port: int | None,
 ) -> None:
     """The identity proof: this database is the container we provisioned.
 
@@ -451,10 +543,13 @@ def verify_container_provenance(
       container will not have;
     * it runs an **approved PostgreSQL image**, so a `socat`, `pgbouncer`
       or SSH tunnel container publishing 5432 is refused;
-    * it **publishes the exact localhost port** the smoke URL targets, so
-      a forward to any other database -- including a tunnel to production
-      on a neighbouring port -- cannot be reached through a URL this gate
-      has approved.
+    * it **publishes the exact `host:port` endpoint** the smoke URL
+      targets. Matching the port alone was not enough: an approved
+      container publishing `127.0.0.1:55010` authorized a URL naming
+      `other.test:55010`, which the resolver could send anywhere. The host
+      IP must match literally, so a wildcard bind (`0.0.0.0`, `::`) is
+      refused as well -- it is reachable from other interfaces and does
+      not pin the destination.
     """
     if provenance.error is not None:
         raise DatabaseTargetRefused(
@@ -487,34 +582,39 @@ def verify_container_provenance(
     if expected_port is None:
         raise DatabaseTargetRefused(
             "the smoke database URL names no port, so it cannot be matched "
-            "against the container's published port. No database connection, "
-            "no write and no provider request was made."
+            "against the container's published binding. No database "
+            "connection, no write and no provider request was made."
         )
-    local = {
-        port for host, port in provenance.published if host in _LOCAL_BINDINGS
-    }
-    if str(expected_port) not in local:
+    wanted = (expected_host, str(expected_port))
+    if wanted not in provenance.published:
+        published = sorted(f"{host}:{port}" for host, port in provenance.published)
         raise DatabaseTargetRefused(
-            f"container {provenance.reference!r} does not publish the smoke "
-            f"URL's port {expected_port} on a local address (published: "
-            f"{sorted(local) or 'none'}), so that URL does not reach this "
-            "container. No database connection, no write and no provider "
-            "request was made."
+            f"container {provenance.reference!r} does not publish "
+            f"{expected_host}:{expected_port} (published: "
+            f"{published or 'nothing'}), so the smoke URL does not reach "
+            "this container. A wildcard bind is refused too: it is "
+            "reachable from other interfaces and does not pin the "
+            "destination. Publish with "
+            f"`-p {expected_host}:{expected_port}:5432`. No database "
+            "connection, no write and no provider request was made."
         )
 
 
 def require_provisioned_container(url: str, reference: str) -> ContainerProvenance:
-    """Run the identity gate for `url`. Returns the verified provenance.
+    """Run the full identity gate for `url`. Returns verified provenance.
 
     Called **before the first database connection**, so a refusal costs no
-    connection, no write and no provider request.
+    connection, no write and no provider request. Three steps, each
+    failing closed: the URL must be a literal loopback endpoint, the
+    Docker daemon must be local, and the container must publish exactly
+    that endpoint.
     """
-    try:
-        expected_port = urlsplit(url).port
-    except ValueError:
-        expected_port = None
+    host, port = require_loopback_endpoint(url)
+    require_local_docker_context()
     provenance = inspect_container(reference)
-    verify_container_provenance(provenance, expected_port=expected_port)
+    verify_container_provenance(
+        provenance, expected_host=host, expected_port=port
+    )
     return provenance
 
 

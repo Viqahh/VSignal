@@ -15958,3 +15958,95 @@ does not say forward performance has been established.**
   with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
   `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
   independent review.
+
+### D192 — A11E endpoint binding: a matching port is not a matching destination
+
+- **Decision:** close the one remaining P1 from the external review of
+  D191. **A11E stays `IMPLEMENTATION / REVIEW PENDING` with the live run
+  `BLOCKED — EVIDENCE INCOMPLETE`.** Not self-accepted. Same branch, same
+  PR #23, no new PR, not merged. **D188, D189, D190 and D191 are
+  preserved verbatim.** D191's container verification, D189's durable
+  budget and complete digest, and the in-database secondary checks are all
+  retained; A11A–A11D stay frozen and A11D remains `COMPLETE / ACCEPTED`
+  (D187). No live provider request, no production database connection, no
+  migration, no budget reset — the ledger still holds exactly its 12
+  entries.
+- **The hole.** Two halves of the gate disagreed about what "the target"
+  meant. The host check accepted `localhost`, `::1`, `*.localhost` and
+  `*.test`, while `require_provisioned_container()` compared only the
+  **port** against Docker's published bindings. A URL naming
+  `other.test:55010` therefore passed both gates while the approved
+  container published `127.0.0.1:55010` -- and the connection went
+  wherever the resolver sent `other.test`, which need not be that
+  container, or that machine. A matching port is not a matching
+  destination.
+- **Fix 1 -- the URL must name a literal loopback endpoint.**
+  `require_loopback_endpoint()` replaces the permissive host check and
+  requires exactly `127.0.0.1` plus an explicit numeric port, returning
+  both for the container gate to match. A **name** is refused even when it
+  looks local, because a name resolves and the gate that follows compares
+  a literal address: `other.test`, `db.localhost`, plain `localhost`,
+  `localhost.attacker.example`, `127.0.0.2`, private IPs and remote hosts
+  are all refused, and so is `[::1]`, so there is no address-family
+  ambiguity left to reason about. A URL with no port is refused, since it
+  cannot be matched against a binding.
+  `classify_database_target()` stays permissive and is now documented as a
+  **reporting** classifier only, with a test pinning that the gate, not
+  the classifier, is what refuses.
+- **Fix 2 -- Docker's published binding must match that endpoint.**
+  `verify_container_provenance()` now matches the full
+  `(HostIp, HostPort)` pair rather than the port alone. A **wildcard bind
+  is refused**: `-p 55010:5432` publishes `0.0.0.0` and `::`, which are
+  reachable from other interfaces and do not pin the destination, and an
+  IPv6-only bind does not serve `127.0.0.1`. The refusal names the
+  correct `-p 127.0.0.1:<port>:5432` flag rather than leaving the operator
+  to guess.
+- **Fix 3 -- the Docker daemon must be local.** Container metadata only
+  identifies a container *on this machine* if the daemon answering is on
+  this machine; a remote context would describe a container, with a
+  published port, that has nothing to do with the `127.0.0.1` socket this
+  process then connects to. `require_local_docker_context()` refuses a
+  `DOCKER_HOST` that is not `unix://`, refuses an active context whose
+  endpoint is not a local unix socket, and fails closed when the context
+  cannot be read or `docker` is absent.
+- **Ordering.** The endpoint check runs first, then the context check,
+  then the inspect, then the database connection -- so an alias URL costs
+  no Docker call, and a remote context costs no inspect. Both are asserted
+  with stubs that fail the test if Docker is consulted.
+- **The runbook now publishes explicitly on loopback**, `-p
+  127.0.0.1:55010:5432` rather than `-p 55010:5432`, with the URL naming
+  the literal address, and states that a remote `DOCKER_HOST` is refused.
+- **Verified against real containers, offline, no provider request:**
+  `other.test:55041`, `db.localhost:55041`, `localhost:55041` and
+  `[::1]:55041` were each refused at the endpoint gate against a container
+  genuinely published on `127.0.0.1:55041`; a container published with
+  `-p 55042:5432` (`0.0.0.0` + `::`) was refused as a wildcard bind;
+  `DOCKER_HOST=tcp://10.0.0.9:2375` was refused as non-local; a URL with
+  no port was refused; and `127.0.0.1:55041` against the explicitly
+  loopback-published container passed all three gates and then the
+  in-database checks (`vsignal-d192-ok`, `aae494b14882`,
+  `postgres:16-alpine`, published `127.0.0.1:55041`).
+- **Tests:** 87 focused A11E tests, up from 74 — the thirteen new ones
+  covering the literal-endpoint requirement, nine refused endpoint shapes
+  including the exact `other.test` bypass, missing-port cases, the
+  classifier-versus-gate distinction, a matching port on four different
+  hosts, wildcard and IPv6-only binds, the publish-flag hint, four remote
+  or unreadable Docker contexts, a missing `docker` binary, and the two
+  ordering proofs. 738 focused `forward_tracking`; full engine suite
+  **4,656 passed, 0 skipped** against disposable PostgreSQL.
+  `ruff check .` clean, `git diff --check` clean.
+- **Still blocked, unchanged:** crypto v3 was never observed
+  (`api.binance.com` unreachable, no endpoint substituted); no real closed
+  bar was ingested, evaluated or resolved; no `ACQUISITION_COVERAGE`,
+  `GAP_RECORDED`, `EVIDENCE_CONFLICT` or mixed provenance was observed
+  live; the D188 digests remain superseded and uncomputable without a new
+  authorized run; and the 2026-10-26 run predates every identity gate —
+  its container carried no label, no token, and was not published
+  explicitly on loopback. A second authorized run with a fresh budget and
+  a correctly provisioned container is still required, and **this pass did
+  not run one**.
+- **Resulting status:** A11A–A11C `COMPLETE / ACCEPTED`; A11D
+  `COMPLETE / ACCEPTED` (D187); **A11E `IMPLEMENTATION / REVIEW PENDING`
+  with the live smoke `BLOCKED — EVIDENCE INCOMPLETE`**; **A11
+  `ACTIVE / NOT COMPLETE`**; A12 and A13 `LOCKED / FUTURE`. Awaiting
+  independent review.

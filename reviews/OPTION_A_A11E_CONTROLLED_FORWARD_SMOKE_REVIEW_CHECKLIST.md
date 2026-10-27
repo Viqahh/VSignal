@@ -52,6 +52,25 @@ external-review and acceptance box is deliberately left unchecked.**
       **never connected to** — it is loaded by `app.config.settings` at
       import as for any engine command, so "never read" was inaccurate and
       was corrected in D189; `preflight` no longer accesses it at all.
+- [x] **Endpoint pinned to a literal address (D192).** The smoke URL must
+      name `127.0.0.1` with an explicit port. `other.test`,
+      `db.localhost`, `localhost`, `[::1]`, `127.0.0.2`,
+      `localhost.attacker.example`, private IPs, remote hosts and a Neon
+      host are all refused — D191's host check accepted `*.test` and
+      `*.localhost` while the container gate compared only the port, so a
+      name whose port matched an approved container authorized a
+      connection that never reached it.
+- [x] Docker's published `HostIp:HostPort` must match that endpoint
+      exactly; a wildcard bind (`0.0.0.0`, `::`) and an IPv6-only bind are
+      both refused, and the refusal names the correct
+      `-p 127.0.0.1:<port>:5432` flag.
+- [x] The active Docker context must be a local `unix://` socket; a
+      `DOCKER_HOST` of `tcp://`, `ssh://` or `https://`, an unreadable
+      context, a non-unix endpoint and a missing `docker` binary are all
+      refused.
+- [x] Ordering: the endpoint check precedes any Docker inspect, and the
+      context check precedes it too — asserted with stubs that fail the
+      test if Docker is consulted for an alias URL or a remote context.
 - [x] Second gate: the **instance** must prove it is disposable, because a
       local address can be a tunnel — no managed-provider settings, an
       explicit operator-stamped marker, and empty accepted production
@@ -183,9 +202,9 @@ external-review and acceptance box is deliberately left unchecked.**
 
 ## I. Verification run
 
-- [x] 74 focused A11E tests; 725 focused `forward_tracking`; 160
+- [x] 87 focused A11E tests; 738 focused `forward_tracking`; 160
       `tests/trading_modes`; 830 crypto v3 / cross-asset / multi-strategy;
-      955 A10 historical; full engine suite **4,643 passed, 0 skipped**
+      955 A10 historical; full engine suite **4,656 passed, 0 skipped**
       against disposable PostgreSQL.
 - [x] `ruff check .` clean; `git diff --check` clean.
 - [x] CI green on the final implementation SHA.

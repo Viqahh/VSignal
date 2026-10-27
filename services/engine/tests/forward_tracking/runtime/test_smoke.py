@@ -34,6 +34,7 @@ from app.forward_tracking.runtime.smoke import (
     APPROVED_IMAGE_PREFIXES,
     DISPOSABLE_LABEL,
     INSTANCE_TOKEN_GUC,
+    LOOPBACK_HOST,
     MAX_SMOKE_REQUESTS,
     BudgetExhausted,
     ContainerProvenance,
@@ -44,7 +45,8 @@ from app.forward_tracking.runtime.smoke import (
     TargetClass,
     classify_database_target,
     inspect_container,
-    require_disposable_database,
+    require_local_docker_context,
+    require_loopback_endpoint,
     require_provisioned_container,
     token_fingerprint,
     verify_container_provenance,
@@ -287,51 +289,111 @@ def test_an_exception_message_is_never_copied_into_the_ledger(tmp_path) -> None:
 # =====================================================================
 
 
-@pytest.mark.parametrize(
-    "url",
-    [
-        "postgresql://u:p@localhost:5432/vsignal",
-        "postgresql://u:p@127.0.0.1:55002/vsignal",
-        "postgresql+psycopg://u:p@[::1]:5432/vsignal",
-        "postgresql://u:p@db.localhost:5432/vsignal",
-        "postgresql://u:p@pg.test:5432/vsignal",
-    ],
-)
-def test_a_disposable_local_target_is_accepted(url) -> None:
-    classification, _host = classify_database_target(url)
-    assert classification == TargetClass.DISPOSABLE_LOCAL
-    assert require_disposable_database(url)
+def test_only_a_literal_loopback_endpoint_is_accepted() -> None:
+    assert require_loopback_endpoint(
+        "postgresql://u:p@127.0.0.1:55010/vsignal"
+    ) == (LOOPBACK_HOST, 55010)
 
 
 @pytest.mark.parametrize(
     "url",
     [
-        f"postgresql://owner:{SECRET}@ep-cool-sun-123456.eu-central-1.aws.neon.tech/vsignal",
-        f"postgresql://u:{SECRET}@db.example.com:5432/vsignal",
-        f"postgresql://u:{SECRET}@10.0.0.7:5432/vsignal",
-        "postgresql://u:p@localhost.attacker.example/vsignal",
+        # The D192 bypass: a local-looking name whose port matches an
+        # approved container's, but which the resolver may send anywhere.
+        "postgresql://u:p@other.test:55010/vsignal",
+        "postgresql://u:p@db.localhost:55010/vsignal",
+        # A name, not a literal -- even this one.
+        "postgresql://u:p@localhost:55010/vsignal",
+        # No address-family ambiguity is entertained.
+        "postgresql+psycopg://u:p@[::1]:55010/vsignal",
+        # Remote, private and managed targets.
+        "postgresql://u:p@db.example.com:5432/vsignal",
+        "postgresql://u:p@10.0.0.7:5432/vsignal",
+        f"postgresql://owner:{SECRET}@ep-cool-sun-1.eu-central-1.aws.neon.tech/x",
+        # Loopback-adjacent but not the literal address.
+        "postgresql://u:p@127.0.0.2:55010/vsignal",
+        "postgresql://u:p@localhost.attacker.example:55010/vsignal",
     ],
 )
-def test_a_remote_target_is_refused_and_never_echoed(url) -> None:
-    """Allow-list, not block-list: an unknown managed host is protected by
-    default rather than needing to be enumerated first."""
-    classification, _host = classify_database_target(url)
-    assert classification == TargetClass.PROTECTED_REMOTE
+def test_any_other_endpoint_is_refused_and_never_echoed(url) -> None:
     with pytest.raises(DatabaseTargetRefused) as excinfo:
-        require_disposable_database(url)
+        require_loopback_endpoint(url)
     message = str(excinfo.value)
     assert SECRET not in message
     assert "postgresql://" not in message
     assert "No provider request and no write was made" in message
 
 
-@pytest.mark.parametrize("url", ["", "not a url", "postgresql:///only-a-path"])
-def test_an_unreadable_target_fails_closed(url) -> None:
-    """Failing open on a string we could not parse would inverr the guard."""
-    classification, _host = classify_database_target(url)
-    assert classification == TargetClass.UNKNOWN
+@pytest.mark.parametrize(
+    "url", ["postgresql://u:p@127.0.0.1/vsignal", "", "not a url"]
+)
+def test_an_endpoint_without_an_explicit_port_is_refused(url) -> None:
     with pytest.raises(DatabaseTargetRefused):
-        require_disposable_database(url)
+        require_loopback_endpoint(url)
+
+
+def test_the_general_classifier_is_still_only_a_report() -> None:
+    """`classify_database_target` stays permissive for reporting; the gate
+    is what refuses. Pinned so the two are not confused again."""
+    assert classify_database_target(
+        "postgresql://u:p@other.test:55010/x"
+    )[0] == TargetClass.DISPOSABLE_LOCAL
+    with pytest.raises(DatabaseTargetRefused):
+        require_loopback_endpoint("postgresql://u:p@other.test:55010/x")
+
+
+# =====================================================================
+# Docker context locality
+# =====================================================================
+
+
+def test_a_remote_docker_host_is_refused() -> None:
+    for endpoint in ("tcp://10.0.0.9:2375", "ssh://user@build-box",
+                     "https://docker.example.com:2376"):
+        with pytest.raises(DatabaseTargetRefused, match="non-local Docker"):
+            require_local_docker_context({"DOCKER_HOST": endpoint})
+
+
+def test_a_local_unix_docker_host_is_accepted() -> None:
+    assert require_local_docker_context(
+        {"DOCKER_HOST": "unix:///var/run/docker.sock"}
+    ) == "unix"
+
+
+def test_an_unreadable_docker_context_fails_closed(monkeypatch) -> None:
+    from app.forward_tracking.runtime import smoke
+
+    monkeypatch.setattr(smoke.shutil, "which", lambda _n: "/usr/bin/docker")
+
+    class _Res:
+        returncode = 1
+        stdout = ""
+
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: _Res())
+    with pytest.raises(DatabaseTargetRefused, match="Docker context endpoint"):
+        require_local_docker_context({})
+
+
+def test_a_non_unix_docker_context_endpoint_is_refused(monkeypatch) -> None:
+    from app.forward_tracking.runtime import smoke
+
+    monkeypatch.setattr(smoke.shutil, "which", lambda _n: "/usr/bin/docker")
+
+    class _Res:
+        returncode = 0
+        stdout = "tcp://10.0.0.9:2375\n"
+
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: _Res())
+    with pytest.raises(DatabaseTargetRefused, match="not a local unix socket"):
+        require_local_docker_context({})
+
+
+def test_a_missing_docker_binary_fails_closed(monkeypatch) -> None:
+    from app.forward_tracking.runtime import smoke
+
+    monkeypatch.setattr(smoke.shutil, "which", lambda _n: None)
+    with pytest.raises(DatabaseTargetRefused, match="Docker is not available"):
+        require_local_docker_context({})
 
 
 # =====================================================================
@@ -1139,3 +1201,83 @@ def test_every_live_subcommand_goes_through_the_container_gate() -> None:
             "_verified_begin()" in body
             or "require_provisioned_container(" in body
         ), handler
+
+
+# =====================================================================
+# P1 (D192) — the published binding must match the whole endpoint
+# =====================================================================
+
+
+def test_a_matching_port_on_a_different_host_cannot_authorize() -> None:
+    """The exact D192 bypass, at the gate that let it through.
+
+    An approved container publishing `127.0.0.1:55010` must not authorize
+    a connection to any other address on the same port.
+    """
+    approved = _prov(published=(("127.0.0.1", "55010"),))
+    verify_container_provenance(
+        approved, expected_host="127.0.0.1", expected_port=55010
+    )
+    for other in ("127.0.0.2", "10.0.0.7", "0.0.0.0", "::1"):
+        with pytest.raises(DatabaseTargetRefused, match="does not publish"):
+            verify_container_provenance(
+                approved, expected_host=other, expected_port=55010
+            )
+
+
+def test_a_wildcard_published_container_is_refused() -> None:
+    """`-p 55010:5432` binds `0.0.0.0` and `::`, which are reachable from
+    other interfaces and do not pin the destination."""
+    wildcard = _prov(published=(("0.0.0.0", "55010"), ("::", "55010")))
+    with pytest.raises(DatabaseTargetRefused, match="wildcard bind is refused"):
+        verify_container_provenance(
+            wildcard, expected_host=LOOPBACK_HOST, expected_port=55010
+        )
+
+
+def test_an_address_family_mismatch_is_refused() -> None:
+    """A container published on IPv6 loopback does not serve `127.0.0.1`."""
+    v6_only = _prov(published=(("::1", "55010"),))
+    with pytest.raises(DatabaseTargetRefused, match="does not publish"):
+        verify_container_provenance(
+            v6_only, expected_host=LOOPBACK_HOST, expected_port=55010
+        )
+
+
+def test_the_refusal_names_the_correct_publish_flag() -> None:
+    with pytest.raises(DatabaseTargetRefused) as excinfo:
+        verify_container_provenance(
+            _prov(published=()), expected_host=LOOPBACK_HOST, expected_port=55010
+        )
+    assert "-p 127.0.0.1:55010:5432" in str(excinfo.value)
+
+
+def test_the_full_gate_refuses_an_alias_before_touching_docker(monkeypatch) -> None:
+    """Ordering: the endpoint check precedes any Docker or database work,
+    so an alias URL costs neither an inspect nor a connection."""
+    from app.forward_tracking.runtime import smoke
+
+    monkeypatch.setattr(
+        smoke, "inspect_container",
+        lambda *_a, **_k: pytest.fail("docker was consulted for an alias URL"),
+    )
+    with pytest.raises(DatabaseTargetRefused, match="literal address"):
+        require_provisioned_container(
+            "postgresql://u:p@other.test:55010/vsignal", "a11e-pg"
+        )
+
+
+def test_the_full_gate_refuses_a_remote_context_before_inspecting(
+    monkeypatch,
+) -> None:
+    from app.forward_tracking.runtime import smoke
+
+    monkeypatch.setenv("DOCKER_HOST", "tcp://10.0.0.9:2375")
+    monkeypatch.setattr(
+        smoke, "inspect_container",
+        lambda *_a, **_k: pytest.fail("a remote context was inspected"),
+    )
+    with pytest.raises(DatabaseTargetRefused, match="non-local Docker"):
+        require_provisioned_container(
+            "postgresql://u:p@127.0.0.1:55010/vsignal", "a11e-pg"
+        )

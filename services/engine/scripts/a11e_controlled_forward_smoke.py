@@ -90,7 +90,7 @@ from app.forward_tracking.runtime.smoke import (  # noqa: E402
     RequestBudget,
     classify_database_target,
     probe_instance,
-    require_disposable_database,
+    require_loopback_endpoint,
     require_provisioned_container,
     stamp_disposable_marker,
     token_fingerprint,
@@ -168,17 +168,21 @@ def _smoke_database_url() -> str:
 def _verified_begin():
     """Both database gates, in order, before anything else can happen.
 
-    1. the **host** must be local (`require_disposable_database`);
-    2. the **instance** must prove it is disposable
-       (`verify_disposable_instance`), because a local address can be a
-       tunnel to a managed production database.
+    1. the URL must name the literal loopback endpoint
+       (`require_loopback_endpoint`), and the container Docker reports must
+       publish exactly that `host:port` from a **local** daemon
+       (`require_provisioned_container`) -- a matching port alone is not a
+       matching destination;
+    2. the **instance** must then prove it is disposable
+       (`verify_disposable_instance`), because a loopback address can
+       still be a tunnel to a managed production database.
 
     Returns the transaction factory for the verified target. Every
     connection in this script is scoped to this explicit URL; no engine is
     ever created from the ambient configuration.
     """
     url = _smoke_database_url()
-    host = require_disposable_database(url)
+    host, _port = require_loopback_endpoint(url)
     # -- the identity gate, BEFORE the first connection -----------------
     provenance = require_provisioned_container(url, _smoke_container())
     engine = get_engine(url)
@@ -368,9 +372,9 @@ def run_preflight(args) -> int:
     print(f"  smoke database host        {host}")
     print(f"  classification             {classification}")
     try:
-        require_disposable_database(url)
+        require_loopback_endpoint(url)
     except Exception as exc:
-        print(f"\nREFUSED (host gate): {exc}")
+        print(f"\nREFUSED (endpoint gate): {exc}")
         return EXIT_REFUSED
 
     try:
@@ -381,7 +385,8 @@ def run_preflight(args) -> int:
     print(f"  container                  {provenance.name} "
           f"{provenance.container_id[:12]}")
     print(f"  container image            {provenance.image}")
-    print(f"  published 5432/tcp         {[p for _h, p in provenance.published]}")
+    print("  published 5432/tcp         "
+          f"{[f'{h}:{p}' for h, p in provenance.published]}")
 
     engine = get_engine(url)
     with engine.begin() as conn:
@@ -428,7 +433,7 @@ def run_init_marker(args) -> int:
     the smoke quietly creates for itself.
     """
     url = _smoke_database_url()
-    host = require_disposable_database(url)
+    host, _port = require_loopback_endpoint(url)
     try:
         require_provisioned_container(url, _smoke_container())
     except Exception as exc:
