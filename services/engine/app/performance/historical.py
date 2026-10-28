@@ -9,9 +9,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .contracts import HistoricalAnalyticsResponse
 from .rates import AnalyticsError
 
 REPORT_FILE_SHA256 = "6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c"
@@ -26,6 +28,11 @@ POPULATIONS = {
     "CROSS_ASSET_PRIMARY_TARGET/PRIMARY": "CROSS_ASSET",
 }
 CROSS_ASSET_CLASSES = frozenset({"FOREX", "METAL", "ENERGY", "INDEX"})
+DIMENSIONS = frozenset({
+    "asset_class", "instrument", "timeframe", "trading_style",
+    "requested_strategy", "selected_strategy", "direction", "year",
+})
+ORDERED_VALUES = {"timeframe": ("M1", "M5", "M15", "M30", "H1", "H4", "D1")}
 
 
 def verified_report(path: str | None = None) -> dict[str, Any]:
@@ -69,37 +76,61 @@ def verified_report(path: str | None = None) -> dict[str, Any]:
         raise AnalyticsError("HISTORICAL_EVIDENCE_UNAVAILABLE") from exc
 
 
-def historical_slice(core: dict[str, Any], *, population: str, asset_class: str) -> dict:
-    """Only published A10 counters/rates, for an explicit family and target.
-
-    We intentionally scope v0.1 to asset_class groups. Cross-family global
-    candidate coverage and arbitrary intersection of breakdowns would need
-    unrecorded intersections and silently invent denominators.
-    """
+def historical_slice(
+    core: dict[str, Any], *, population: str, dimension: str = "asset_class",
+    key: str | None = None,
+) -> HistoricalAnalyticsResponse:
+    """Expose one published A10 dimension at a time; never infer intersections."""
     family = POPULATIONS.get(population)
-    if family is None:
+    if family is None or dimension not in DIMENSIONS:
         raise AnalyticsError("INVALID_PERFORMANCE_FILTER", 400)
-    if family == "CRYPTO" and asset_class != "CRYPTO":
-        raise AnalyticsError("INVALID_PERFORMANCE_FILTER", 400)
-    if family == "CROSS_ASSET" and asset_class not in CROSS_ASSET_CLASSES:
+    if dimension == "asset_class" and key is not None and (
+        (family == "CRYPTO" and key != "CRYPTO")
+        or (family == "CROSS_ASSET" and key not in CROSS_ASSET_CLASSES)
+    ):
         raise AnalyticsError("INVALID_PERFORMANCE_FILTER", 400)
     try:
-        candidate = core["breakdowns"]["asset_class"][asset_class]
-        target = core["target_breakdowns"]["asset_class"][asset_class][population]
-        if target["target_policy"] + "/" + target["target_level"] != population:
-            raise ValueError("target policy mismatch")
-        metrics = {
-            "signal_coverage": candidate["metrics"]["signal_coverage"],
-            "tp_vs_sl": target["metrics"]["tp_vs_sl"],
-            "resolution_rate": target["metrics"]["resolution_rate"],
-            "expired_rate": target["metrics"]["expired_rate"],
-            "ambiguous_rate": target["metrics"]["ambiguous_rate"],
-        }
-        # Published counts and published rates only; no recomputation.
-        return {
+        candidates = core["breakdowns"][dimension]
+        targets = core["target_breakdowns"][dimension]
+        if key is not None and population not in targets.get(key, {}):
+            raise AnalyticsError("INVALID_PERFORMANCE_FILTER", 400)
+        keys = [key] if key is not None else [
+            value for value, groups in targets.items() if population in groups
+        ]
+        order = ORDERED_VALUES.get(dimension)
+        keys.sort(key=lambda value: (
+            order.index(value) if order and value in order else len(order or ()), value
+        ))
+        rows = []
+        for value in keys:
+            target = targets[value][population]
+            if target["target_policy"] + "/" + target["target_level"] != population:
+                raise ValueError("target policy mismatch")
+            # Coverage's candidate denominator mixes families on shared
+            # dimensions. Only an asset class or instrument isolates it.
+            candidate = (
+                candidates.get(value)
+                if dimension in {"asset_class", "instrument"} else None
+            )
+            metrics = {
+                "signal_coverage": _published_rate(candidate["metrics"]["signal_coverage"])
+                if candidate is not None else None,
+                **{name: _published_rate(target["metrics"][name]) for name in (
+                    "tp_vs_sl", "resolution_rate", "expired_rate", "ambiguous_rate"
+                )},
+            }
+            rows.append({
+                "key": value,
+                "metrics": metrics,
+                "candidate_counts": candidate["counts"] if candidate else None,
+                "target_counts": target["counts"],
+            })
+        selected = rows[0] if key is not None else None
+        return HistoricalAnalyticsResponse.model_validate({
             "evidence_class": "HISTORICAL_SIMULATED",
             "population": population,
-            "asset_class": asset_class,
+            "dimension": dimension,
+            "asset_class": key if dimension == "asset_class" else None,
             "window": {"start": WINDOW_START, "end": WINDOW_END},
             "provenance": {
                 "report_hash": REPORT_CORE_SHA256,
@@ -108,28 +139,40 @@ def historical_slice(core: dict[str, Any], *, population: str, asset_class: str)
                 "aggregation_contract_version": core["aggregation_contract_version"],
                 "outcome_policy_version": core["outcome_policy_version"],
             },
-            "metrics": metrics,
+            "metrics": selected["metrics"] if selected else None,
             "context_counts": {
-                key: target["counts"][key]
-                for key in ("expired", "ambiguous", "insufficient_data", "open")
-            },
-            "warnings": _warnings(metrics, asset_class, population),
-            "candidate_counts": candidate["counts"],
-            "target_counts": target["counts"],
-        }
-    except (KeyError, TypeError, ValueError) as exc:
+                name: selected["target_counts"][name]
+                for name in ("expired", "ambiguous", "insufficient_data", "open")
+            } if selected else None,
+            "candidate_counts": selected["candidate_counts"] if selected else None,
+            "target_counts": selected["target_counts"] if selected else None,
+            "breakdowns": rows,
+            "warnings": _warnings(selected["metrics"], key, population) if selected else [],
+        })
+    except AnalyticsError:
+        raise
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise AnalyticsError("HISTORICAL_EVIDENCE_UNAVAILABLE") from exc
 
 
-def _warnings(metrics: dict, asset_class: str, population: str) -> list[str]:
+def _published_rate(source: dict[str, Any]) -> dict[str, Any]:
+    """Keep A10's published value; add only transport suppression metadata."""
+    missing = source["value"] is None
+    return {
+        **source,
+        "suppressed": missing,
+        "suppression_reason": "ZERO_DENOMINATOR" if missing else None,
+        "min_required": None,
+    }
+
+
+def _warnings(metrics: dict, key: str | None, population: str) -> list[str]:
     warnings = []
     if metrics["tp_vs_sl"]["denominator"] < 10_000:
         warnings.append("LOW_SAMPLE")
     res = metrics["resolution_rate"]["value"]
-    if res is not None and float(res) < 0.9:
+    if res is not None and Decimal(res) < Decimal("0.9"):
         warnings.append("INSUFFICIENT_RESOLUTION")
-    if asset_class == "CRYPTO":
+    if population.startswith("risk-v0.3"):
         warnings.append("COVERAGE_FUNNEL_NOTE")
-    if population.startswith("CROSS_ASSET") and asset_class == "INDEX":
-        warnings.append("LOW_SAMPLE_CONTEXT")
     return warnings
