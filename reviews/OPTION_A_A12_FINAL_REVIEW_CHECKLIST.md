@@ -40,7 +40,9 @@ execute in this environment, which is not a pass.
 - [x] No profitability claim
 - [x] No predictive accuracy or future-performance claim
 - [x] No PnL, Sharpe, expectancy or profit factor
-- [x] **No candidate-weighted pooled figure presented as representative of each timeframe** — every dimension but `timeframe` pools them, and each pooled slice now carries a note saying so and pointing at the timeframe breakdown *(gap found and fixed in A12D; it quotes no research figure)*
+- [x] **No candidate-weighted pooled figure presented as representative of each timeframe** — every dimension but `timeframe` carries a note that a row may combine timeframes, that availability and weighting vary by instrument and strategy, and that the timeframe breakdown *replaces* this one rather than filtering the selected row *(gap found in A12D; wording corrected at D206 after independent review — it asserts no timeframe count, no dominant timeframe and no share, and quotes no research figure)*
+- [x] The note stays true for an instrument whose accepted evidence is a single timeframe — SPX and DJI are `D1` only, the forex cells exclude `H4`, the XAUUSD cells exclude `H4` and `D1`; §13.1's finest-timeframe dominance describes the **global candidate population**, not every subgroup · *regression covers a `D1`-only instrument row*
+- [x] No surface implies that changing the breakdown dimension filters the selected row · *asserted on the note's own wording*
 
 ### 1.4 Research-boundary separation
 

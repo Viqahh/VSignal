@@ -86,9 +86,12 @@ export function HistoricalEvidenceSection({
       </div>
 
       {/*
-        §13.1: a pooled rate is substantially a finest-timeframe rate,
-        and must not be read as representative of each timeframe. Every
-        dimension except `timeframe` pools them.
+        §13.1: a pooled figure must not be read as a per-timeframe one.
+        Shown on every dimension except `timeframe`, whose rows are
+        single timeframes by construction. The note deliberately makes
+        no claim about *this* row's composition -- the response does not
+        carry it, instruments differ (some accepted cells are a single
+        timeframe), and inferring it here would be inventing evidence.
       */}
       {response.dimension !== "timeframe" && (
         <Notice tone="warning">

@@ -148,7 +148,7 @@ reproduced.
 | Crypto TP1/TP2/TP3 kept separate | **PASS** |
 | Cross-asset PRIMARY kept separate | **PASS** |
 | TP-vs-SL always with Resolution Rate and sample size | **PASS** — one component renders the group; none renders TP-vs-SL alone |
-| **Pooled figure not presented as per-timeframe** | **FIXED in A12D** — see below |
+| **Pooled figure not presented as per-timeframe** | **FIXED in A12D**, wording corrected at D206 — see below |
 | No suppressed rate rendered as `0%`, bar, chart or share | **PASS** — and no `svg`/`canvas`/`progress`/`meter` exists in the distribution panel |
 | Genuine zero, missing evidence and pending distinct | **PASS** |
 | Row warnings correctly attributed | **PASS** — row warnings beside the row; dimension warnings scoped "not to *row*"; per-row notes in the table |
@@ -157,15 +157,35 @@ reproduced.
 | Provenance visible and accurate | **PASS** |
 | Loading, empty, error, withheld, insufficient states usable | **PASS**, with one deliberate deviation recorded below |
 
-**The §13.1 gap, and the fix.** Every published dimension except
-`timeframe` pools all seven timeframes into one population, and that
-population is dominated by the finest timeframe, which also resolves
-most often. §13.1's final prohibition is precisely about reading such a
-figure as representative of each timeframe, and nothing on the page said
-so. A static note now appears on every pooled slice and is absent on the
-timeframe breakdown itself. It quotes **no research figure** and adds no
-metric; it states the composition and points at the control that answers
-the question properly.
+**The §13.1 gap, and the fix.** A breakdown row may combine
+observations from more than one timeframe, and §13.1's final
+prohibition is precisely about reading such a figure as representative
+of each timeframe. Nothing on the page said so. A static note now
+appears on every dimension except `timeframe`, whose rows are single
+timeframes by construction.
+
+> **Corrected at D206, after independent review.** The note first
+> asserted that every non-timeframe slice pools *all seven* timeframes
+> and is *dominated by the finest*. Neither is universally true of a
+> published row: the accepted A10 evidence admits different timeframe
+> sets per instrument — SPX and DJI are `D1` only, the forex cells
+> exclude `H4`, the XAUUSD cells exclude `H4` and `D1` — and §13.1's
+> finest-timeframe dominance describes the **global candidate
+> population**, not every selected subgroup. Applied to a `D1`-only
+> instrument the original wording was false. It also implied that
+> switching `Group Results By` to `Timeframe` would show the selected
+> row's timeframes; that control **replaces** the breakdown dimension
+> and reports the target population's own timeframe rows, never an
+> intersection with the chosen row — and no such intersection is
+> published.
+
+The note now says only what holds for every published row: a row may
+combine timeframes, which ones and how heavily varies by instrument and
+strategy, a pooled result is not a per-timeframe result, and the
+timeframe breakdown replaces rather than filters. It quotes **no
+research figure**, computes no share, and makes **no claim about any
+particular row's composition** — the response does not carry it, and
+inferring it would be inventing evidence.
 
 **Deliberate deviation from §C.4's state table.** The design lists
 *empty* ("no decisions observed yet") and *insufficient* as separate

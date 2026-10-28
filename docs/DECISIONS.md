@@ -17395,3 +17395,80 @@ untested live scope is unchanged — A12D made no provider call.
 started, analytics not activated publicly, and A12 is not marked
 accepted by its author.** No predictive accuracy, profitability, win
 rate or live-performance claim is made or authorized.
+
+## D206 — A12D: the pooling note said more than the evidence supports
+
+**Context.** Independent review of A12D at
+`74d7eefd2ac740a0d0e96232ec03d994890af71d` (PR #27) returned **CHANGES
+REQUIRED** on one finding: the §13.1 note D205 added was itself
+inaccurate. Every other A12D deliverable — the authentic-artifact
+integration, the forward disclosure proofs, the browser-side boundary
+checks, the evidence report and the checklist — stands.
+
+**The finding, and it is correct.** D205's note read: *"This slice pools
+every timeframe into one population, and that population is dominated by
+the finest timeframe, which also resolves most often."* Two assertions,
+neither universally true of a published row:
+
+- **Not every row pools seven timeframes.** The accepted A10 evidence
+  admits different timeframe sets per instrument — SPX and DJI are `D1`
+  only, the forex cells exclude `H4`, and the XAUUSD cells exclude `H4`
+  and `D1`. Applied to a `D1`-only instrument the note was simply
+  **false**.
+- **Finest-timeframe dominance is a global statement.** §13.1 makes it
+  about the **global candidate population**; D205 restated it as a
+  property of every selected subgroup, which §13.1 does not say and the
+  response does not carry.
+
+A third error compounded them: the note ended *"group results by
+Timeframe for that"*, implying the control would show the selected row's
+timeframes. It does not. `Group Results By` **replaces** the breakdown
+dimension and reports the target population's own timeframe rows; it
+never intersects the two, and **no such intersection is published**.
+
+The irony is exact: a note written to stop a pooled figure being read as
+a per-timeframe figure was itself asserting a composition the evidence
+does not establish.
+
+**Fix.** The note now states only what holds for every published row — a
+row **may** combine observations from different timeframes; which
+timeframes are available, and how heavily each is represented, **varies
+by instrument and strategy**; a pooled result is not a per-timeframe
+result; and the timeframe breakdown **replaces this breakdown rather
+than filtering the row selected here**. It quotes no research figure,
+computes no share, and makes **no claim about any particular row's
+composition**, because the response does not carry it and inferring it
+would be inventing evidence. Placement is unchanged: shown on every
+dimension except `timeframe`, whose rows are single timeframes by
+construction, and it remains true on a candidate-only NEWS row.
+
+**Regressions.** The two D205 tests were replaced by six: the note
+appears on a pooled dimension and not on the timeframe breakdown; it
+**asserts no timeframe count, dominant timeframe, weighting or
+percentage** (an explicit overclaim scan for "every timeframe", "all
+seven", "dominated", "most often", "finest", "76%", "M1" and any
+`N%`); it stays true for an instrument whose accepted evidence is a
+single timeframe, with a **`D1`-only DJI row** standing in for SPX and
+DJI; it does not imply the breakdown control filters the selected row;
+and it remains correct on a NEWS candidate-only row.
+
+**No timeframe share was computed, no protected holdout inspected and no
+historical evidence changed.** The fix is copy, its rationale and its
+tests.
+
+**Reconciliation.** `docs/A12D_EVIDENCE_REPORT.md` and
+`reviews/OPTION_A_A12_FINAL_REVIEW_CHECKLIST.md` now carry the corrected
+claim with the correction marked in place. **D205 is preserved
+verbatim** and superseded on this point only.
+
+**Checks.** Web lint, typecheck and `next build` clean; **559 unit
+tests** and **89 Playwright tests** pass, with axe over six states still
+reporting **zero WCAG 2.1 A/AA violations, no rule disabled and nothing
+allowlisted**. **No engine production change, no schema change, no
+provider call, no new filter, no analytics activation and no A13 work** —
+the engine and `apps/web/app/api/**` diffs against the A12C merge remain
+empty.
+
+**Status.** A12D `IMPLEMENTED / INDEPENDENT ACCEPTANCE PENDING`; same
+branch and PR #27. **Not merged, A13 not started, analytics not
+activated publicly, and A12 is not marked accepted by its author.**
