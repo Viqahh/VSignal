@@ -1,0 +1,267 @@
+{
+  "_note": "A12C test-only fixtures. These are invented numbers for rendering tests and are never shipped in the application or rendered at runtime. Shared by the unit tests and the Playwright stub engine so both exercise the same shapes; the unit suite re-validates them against the accepted contract, so a fixture that drifts from the engine's response shape fails the build. MEAN_REVERSION is deliberately above the low-sample threshold and TREND_FOLLOWING below it, so a test can prove a warning stays with the row that produced it.",
+  "historical": {
+    "evidence_class": "HISTORICAL_SIMULATED",
+    "population": "risk-v0.3/TP1",
+    "dimension": "requested_strategy",
+    "asset_class": null,
+    "window": {
+      "start": "2022-01-01T00:00:00+00:00",
+      "end": "2025-01-01T00:00:00+00:00"
+    },
+    "provenance": {
+      "report_hash": "bcb7d477dd09154f94e097efc4c7cdbd0039560771fd01cec5722504a0ea8973",
+      "report_file_sha256": "6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c",
+      "dataset_version": "historical-dataset-v0.1",
+      "aggregation_contract_version": "historical-aggregation-v0.1",
+      "outcome_policy_version": "historical-outcome-policy-v0.1"
+    },
+    "metrics": null,
+    "context_counts": null,
+    "candidate_counts": null,
+    "target_counts": null,
+    "breakdowns": [
+      {
+        "key": "MEAN_REVERSION",
+        "metrics": {
+          "tp_vs_sl": {
+            "value": "0.521333333333",
+            "numerator": 7820,
+            "denominator": 15000,
+            "sample_size": 15000,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "resolution_rate": {
+            "value": "0.960307298335",
+            "numerator": 15000,
+            "denominator": 15620,
+            "sample_size": 15620,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "expired_rate": {
+            "value": "0.038412291933",
+            "numerator": 600,
+            "denominator": 15620,
+            "sample_size": 15620,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "ambiguous_rate": {
+            "value": "0.001280409731",
+            "numerator": 20,
+            "denominator": 15620,
+            "sample_size": 15620,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          }
+        },
+        "candidate_counts": null,
+        "target_counts": {
+          "tp_hit": 7820,
+          "sl_hit": 7180,
+          "expired": 600,
+          "ambiguous": 20,
+          "insufficient_data": 0,
+          "open": 0
+        },
+        "warnings": []
+      },
+      {
+        "key": "NEWS",
+        "metrics": {
+          "signal_coverage": {
+            "value": "0.000000000000",
+            "numerator": 0,
+            "denominator": 1200,
+            "sample_size": 1200,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          }
+        },
+        "candidate_counts": {
+          "total_candidate_opportunities": 1200,
+          "analysis_unavailable": 0,
+          "historical_news_unsupported": 1200,
+          "analysis_available": 0,
+          "strategy_no_trade": 0,
+          "strategy_directional": 0,
+          "buy": 0,
+          "sell": 0,
+          "reference_entry_unavailable": 0,
+          "risk_rejected": 0,
+          "outcome_eligible": 0
+        },
+        "target_counts": null,
+        "warnings": [
+          "BY_DESIGN_ZERO_ELIGIBLE",
+          "COVERAGE_FUNNEL_NOTE"
+        ]
+      },
+      {
+        "key": "TREND_FOLLOWING",
+        "metrics": {
+          "tp_vs_sl": {
+            "value": "0.552233676976",
+            "numerator": 4821,
+            "denominator": 8730,
+            "sample_size": 8730,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "resolution_rate": {
+            "value": "0.957236842105",
+            "numerator": 8730,
+            "denominator": 9120,
+            "sample_size": 9120,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "expired_rate": {
+            "value": "0.041666666667",
+            "numerator": 380,
+            "denominator": 9120,
+            "sample_size": 9120,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "ambiguous_rate": {
+            "value": "0.001096491228",
+            "numerator": 10,
+            "denominator": 9120,
+            "sample_size": 9120,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          }
+        },
+        "candidate_counts": null,
+        "target_counts": {
+          "tp_hit": 4821,
+          "sl_hit": 3909,
+          "expired": 380,
+          "ambiguous": 10,
+          "insufficient_data": 0,
+          "open": 0
+        },
+        "warnings": [
+          "LOW_SAMPLE"
+        ]
+      }
+    ],
+    "warnings": [
+      "LOW_SAMPLE",
+      "BY_DESIGN_ZERO_ELIGIBLE",
+      "COVERAGE_FUNNEL_NOTE"
+    ]
+  },
+  "forward": {
+    "evidence_class": "FORWARD_OBSERVED",
+    "population": {
+      "family": "CRYPTO",
+      "target_level": "1",
+      "target_label": "TP1"
+    },
+    "window": {
+      "start": "2026-09-01T00:00:00+00:00",
+      "end": "2026-10-20T00:05:00+00:00",
+      "reference_time": "2026-10-21T09:30:00+00:00"
+    },
+    "provenance": {
+      "forward_outcome_policy_version": "forward-outcome-policy-v0.1",
+      "forward_opportunity_identity_version": "forward-opportunity-v0.1",
+      "providers": [
+        "BINANCE_SPOT"
+      ]
+    },
+    "metrics": {
+      "signal_coverage": {
+        "value": "0.861111111111",
+        "numerator": 31,
+        "denominator": 36,
+        "sample_size": 36,
+        "suppressed": false,
+        "suppression_reason": null,
+        "min_required": 30
+      },
+      "trackable_surface_coverage": {
+        "value": "0.939393939394",
+        "numerator": 31,
+        "denominator": 33,
+        "sample_size": 33,
+        "suppressed": false,
+        "suppression_reason": null,
+        "min_required": 30
+      },
+      "tp_vs_sl": {
+        "value": null,
+        "numerator": 12,
+        "denominator": 21,
+        "sample_size": 21,
+        "suppressed": true,
+        "suppression_reason": "BELOW_MIN_RESOLVED",
+        "min_required": 30
+      },
+      "resolution_rate": {
+        "value": "0.700000000000",
+        "numerator": 21,
+        "denominator": 30,
+        "sample_size": 30,
+        "suppressed": false,
+        "suppression_reason": null,
+        "min_required": 30
+      },
+      "expired_rate": {
+        "value": "0.266666666667",
+        "numerator": 8,
+        "denominator": 30,
+        "sample_size": 30,
+        "suppressed": false,
+        "suppression_reason": null,
+        "min_required": 30
+      },
+      "ambiguous_rate": {
+        "value": "0.033333333333",
+        "numerator": 1,
+        "denominator": 30,
+        "sample_size": 30,
+        "suppressed": false,
+        "suppression_reason": null,
+        "min_required": 30
+      }
+    },
+    "context_counts": {
+      "open": 1,
+      "tp_hit": 12,
+      "sl_hit": 9,
+      "expired": 8,
+      "ambiguous": 1,
+      "insufficient_data": 0,
+      "resolved": 21,
+      "settled": 30,
+      "signals_with_no_terminal_target": 1
+    },
+    "disposition_counts": {
+      "TRACKED_SIGNAL": 31,
+      "NO_TRADE": 4,
+      "ANALYSIS_UNAVAILABLE": 1,
+      "SURFACE_NOT_TRACKABLE": 0,
+      "PLAN_ALREADY_EXPIRED": 0
+    },
+    "warnings": [
+      "FORWARD_RATE_SUPPRESSED"
+    ],
+    "breakdown_by": null,
+    "breakdowns": [],
+    "omitted_breakdown_rows": 0
+  }
+}

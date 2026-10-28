@@ -13,10 +13,10 @@ afterEach(() => {
 /** Figma sidebar order. */
 const NAV = ["Analysis", "Signal AI", "Scanner", "History", "Chart Review"];
 
-function renderShell(path: string) {
+function renderShell(path: string, performanceEnabled?: boolean) {
   pathname.value = path;
   return render(
-    <AppShell>
+    <AppShell performanceEnabled={performanceEnabled}>
       <p>konten</p>
     </AppShell>,
   );
@@ -188,5 +188,40 @@ describe("AppShell", () => {
     expect(
       screen.queryByRole("button", { name: /settings|akun|profil/i }),
     ).not.toBeInTheDocument();
+  });
+
+  /**
+   * A12C: the Performance entry exists only where the surface does.
+   *
+   * The link's absence is cosmetic -- `/performance` is a framework 404
+   * when the gate is off -- but a navigation entry pointing at a 404
+   * would be a control that does nothing, so it is gated too.
+   */
+  it("omits the Performance entry by default", () => {
+    renderShell("/");
+    expect(
+      within(nav())
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(NAV);
+    expect(
+      within(nav()).queryByRole("link", { name: "Performance" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("adds exactly one Performance entry when the surface is enabled", () => {
+    renderShell("/", true);
+    expect(
+      within(nav())
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual([...NAV, "Performance"]);
+  });
+
+  it("marks the Performance entry current on its own route", () => {
+    renderShell("/performance", true);
+    const link = within(nav()).getByRole("link", { name: "Performance" });
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(link).toHaveAttribute("href", "/performance");
   });
 });

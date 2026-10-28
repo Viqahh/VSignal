@@ -106,4 +106,49 @@ describe("browser/server source boundaries", () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  /**
+   * A12C: the Performance surface's exposure boundary, asserted
+   * structurally rather than trusted.
+   */
+  it("exposes no public performance proxy route", () => {
+    // A same-origin JSON proxy would make sealed forward evidence
+    // browser-callable, which is exactly the exposure the A12A review
+    // declined to authorize. The page reads the engine server-side
+    // instead, so no route may exist here.
+    const routes = appFiles.filter((file) =>
+      file.includes(join("app", "api", "performance")),
+    );
+    expect(routes).toEqual([]);
+  });
+
+  it("reads the performance gate only from lib/server/", () => {
+    const offenders: string[] = [];
+    for (const file of allFiles) {
+      if (file.includes(`${join("lib", "server")}`)) continue;
+      const content = readFileSync(file, "utf-8");
+      if (content.includes("VSIGNAL_PERFORMANCE_UI_ENABLED")) offenders.push(file);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("never exposes the performance gate in its NEXT_PUBLIC form", () => {
+    const offenders: string[] = [];
+    for (const file of allFiles) {
+      const content = readFileSync(file, "utf-8");
+      if (content.includes("NEXT_PUBLIC_VSIGNAL_PERFORMANCE")) offenders.push(file);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("no Client Component imports the server-only performance evidence reader", () => {
+    const offenders: string[] = [];
+    for (const file of [...appFiles, ...componentFiles]) {
+      const content = readFileSync(file, "utf-8");
+      if (isClientComponent(content) && content.includes("performanceEvidence")) {
+        offenders.push(file);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

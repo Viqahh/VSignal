@@ -35,3 +35,41 @@ export const SIGNAL_STRENGTH_DISCLOSURE =
 
 export const SCANNER_DISCLOSURE =
   "This list shows markets that meet specific technical criteria. It is not a validated signal or profit recommendation.";
+
+/**
+ * A12C: the mandatory Performance page disclosure. Always visible, never
+ * dismissible. It states what the evidence is -- recorded evaluation
+ * outcomes against a frozen target policy -- and what it is not.
+ */
+export const PERFORMANCE_DISCLOSURE =
+  "These figures are recorded evaluation outcomes against a frozen target policy. They are not a forecast, not a profitability result, and not a guarantee of future results. Historical evidence is simulated over past market data; forward evidence is observed on a small and growing sample.";
+
+/**
+ * Shown wherever a suppressed rate appears, so the 30-observation
+ * minimum is never mistaken for a significance test.
+ */
+export const PERFORMANCE_SAMPLE_DISCLOSURE =
+  "A minimum of 30 observations is a display convention, not statistical significance. Below it the rate carries no value at all.";
+
+/**
+ * Shown on the historical section: the window is fixed by the sealed
+ * report and is not a date range the reader may choose.
+ */
+export const HISTORICAL_EVIDENCE_DISCLOSURE =
+  "Historical evidence is replayed over one fixed, sealed window and is identified by the report hashes below. It is simulated, not traded.";
+
+/**
+ * A12C: the three standing caveats shown beside every population.
+ *
+ * Declared as named constants, not inline JSX, for the same reason the
+ * A4 disclosures are: the copy-regression suites scan product source
+ * for forbidden *affirmative* labels, and a required negative
+ * disclosure must be recognisable as one rather than tripping a naive
+ * word ban. "No profit, win rate or forecast is published here" is a
+ * denial; the ban exists to catch the opposite claim.
+ */
+export const PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE =
+  "An absent outcome means the result is not available yet, not that it was negative.";
+
+export const PERFORMANCE_NO_CLAIM_DISCLOSURE =
+  "No profit, win rate or forecast is published here. These are recorded evaluation outcomes against a frozen target policy, not a guarantee of future results.";

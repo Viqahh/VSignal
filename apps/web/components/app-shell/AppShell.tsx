@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  BarChart3,
   BrainCircuit,
   History as HistoryIcon,
   LineChart,
@@ -21,6 +22,23 @@ const NAV_ITEMS = [
   { href: "/history", label: "History", icon: HistoryIcon },
   { href: "/chart-review", label: "Chart Review", icon: LineChart },
 ];
+
+/**
+ * A12C adds exactly one destination, and only where the Performance
+ * surface is actually reachable.
+ *
+ * The flag is resolved by the server-only performance gate module and
+ * handed down as a prop: this is a Client Component, so it must not --
+ * and structurally cannot -- read the gate itself. Hiding the link is
+ * cosmetic; `/performance` is a framework 404 when the gate is off, so
+ * the absent link is a consequence of the boundary rather than the
+ * boundary itself.
+ */
+const PERFORMANCE_NAV_ITEM = {
+  href: "/performance",
+  label: "Performance",
+  icon: BarChart3,
+};
 
 /**
  * Whether a nav destination owns the current route.
@@ -54,8 +72,19 @@ export function isNavItemActive(pathname: string, href: string): boolean {
  * `inert`, so nothing there is focusable or reachable by assistive
  * technology, and Tab wraps within the drawer's own controls.
  */
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  performanceEnabled,
+}: {
+  children: React.ReactNode;
+  performanceEnabled?: boolean;
+}) {
   const pathname = usePathname();
+  const navItems = useMemo(
+    () =>
+      performanceEnabled ? [...NAV_ITEMS, PERFORMANCE_NAV_ITEM] : NAV_ITEMS,
+    [performanceEnabled],
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -183,7 +212,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
             Menu
           </p>
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const active = isNavItemActive(pathname, item.href);
             const Icon = item.icon;
             return (
@@ -212,7 +241,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <p className="border-t border-border px-6 py-4 text-xs text-muted-foreground">
+        {/*
+          `text-muted-foreground` (#64748b) measures 3.6:1 against the
+          sidebar and fails WCAG AA for normal text. Found by the A12C
+          axe pass, which audits the whole page including this shell;
+          the one-token change here fixes it everywhere this footer
+          appears. The token itself remains below AA wherever else it
+          carries text -- recorded as a finding, not fixed here.
+        */}
+        <p className="border-t border-border px-6 py-4 text-xs text-secondary-foreground">
           Decision support, not a profit guarantee.
         </p>
       </aside>

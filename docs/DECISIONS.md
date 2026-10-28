@@ -16780,3 +16780,486 @@ does not say forward performance has been established.**
   now the named owner of the authentication and publication policy A12
   depends on. Awaiting final external review; **A12A is not self-accepted
   and A12B is not authorized.**
+
+## D200 — A12C: the Performance page, built behind the boundary rather than beside it
+
+**Context.** A12A's design is externally reviewed and final-review
+pending (D199); A12B's gated analytics backend is merged (PR #25, merge
+commit `76bb5ecabea51571cef20718ccba6b77957ca887`, post-merge CI
+success). A12B added two read-only endpoints behind a default-off engine
+process gate. **It did not authorize public analytics access**, and A13
+still owns the access and publication decision. A12C is the UI slice
+only.
+
+**Decision.** One new page — `/performance` — and one navigation entry,
+on the existing shell, primitives, dark/gold palette, type scale and
+spacing. No new design system, no chart library, no new dependency, no
+engine change: the diff against the A12B merge touches only
+`apps/web/**` and documentation.
+
+- **The exposure boundary determined the architecture, not the other way
+  round.** Every other engine surface in this app is reached through a
+  same-origin BFF route under `apps/web/app/api/**`, because the browser
+  must call it. Doing that here would have created a publicly reachable
+  JSON endpoint serving sealed forward evidence — exactly the exposure
+  §B.0 declined to authorize — so **no `app/api/performance/**` route
+  exists**, asserted structurally in `tests/unit/boundaries.test.ts`.
+  The page is a **server component**, the engine is read server-side,
+  and selectors travel as query parameters on the page's own URL
+  answered by a server render. The browser has no path to the analytics
+  endpoints because none exists for it to take.
+- **A second, independent web-side gate.** The engine's
+  `VSIGNAL_FORWARD_ANALYTICS_EXPOSED` protects the engine; the web
+  deployment is the publicly reachable one, so it carries its own:
+  `VSIGNAL_PERFORMANCE_UI_ENABLED`, **process environment only** (the
+  D182 lesson — a shared `.env` travels with the repository), never
+  `NEXT_PUBLIC_`, read at request time so a build cannot bake the
+  decision in, and **off unless the value is exactly `"true"`**. Neither
+  gate is derived from the other. A disabled surface is a framework
+  `404` from `notFound()` — not a hidden link, not an empty page, not a
+  handler deciding per request — so no path variant, casing or query
+  reaches a renderer. The nav link is gated too, but only because a link
+  to a 404 is a control that does nothing; **hiding it is not the
+  boundary**. One consequence is recorded rather than glossed: the page
+  is `force-dynamic` so its check is always current, while the root
+  layout that owns the link is prerendered, so the link reflects the
+  build's environment. Both directions fail safe, and an operator
+  enabling the surface sets the flag for the build and the runtime of
+  the same restricted environment.
+- **Evidence separation is structural.** One population is selected at a
+  time, each with its own heading, evidence badge written out as text,
+  window, table and provenance block; no combined option is offered and
+  no total, denominator or axis is shared. Crypto `TP1/TP2/TP3` and
+  cross-asset `PRIMARY` are separate requests and are never averaged.
+  The **stored** target levels (`"1"`, `"2"`, `"3"`, `PRIMARY`) are
+  published as themselves beside the display label, so `TP1` can never
+  be read as a renamed stored value. The historical window is the sealed
+  report's fixed `2022-01-01 → 2025-01-01`; no arbitrary date filter
+  exists.
+- **Suppression is honoured as the backend means it.** A rate the engine
+  withheld has `value: null`, and the page renders the reason in words
+  with the counts and the distance to the minimum — never `0%`, never a
+  bar, meter or progress element, never a colour-only cue. A genuine
+  zero renders `0.0%` with its denominator, so *insufficient*, *zero*
+  and *pending* remain three distinct presentations; pending targets
+  appear as a count and are stated to be in no rate's denominator.
+  TP-vs-SL is rendered only by the group that also renders Resolution
+  Rate and the sample size, so the §13.1 pairing cannot be broken by a
+  layout change — there is no component that renders TP-vs-SL alone.
+  The browser computes no metric, and a response that fails the mirrored
+  contract is discarded as unavailable rather than partially rendered;
+  a payload carrying a numeric `value` alongside `suppressed: true` is
+  rejected in the browser's schema as well as the engine's.
+- **Absent, not broken.** The forward endpoint's narrowing filters
+  (instrument, timeframe, strategy family) fail closed with `403` for
+  disclosure safety, so **no control produces one** and the outbound URL
+  is asserted to carry none. A withheld population renders as a valid
+  outcome of the evidence discipline — **with no counts** — rather than
+  as an application failure; only a genuine transport or contract
+  failure is styled and announced as an error. Signal Coverage on a
+  `direction` slice is stated as undefined rather than left as a hole.
+  The forward breakdown selector is likewise absent: today every forward
+  dimension sits below the disclosure floor, so offering one would offer
+  choices the backend must refuse.
+- **Accessibility and responsiveness.** Labelled radio groups inside
+  `<fieldset>`/`<legend>`, operable and submittable with no JavaScript;
+  real `<table>` semantics with scope'd headers and a caption naming the
+  population, window and evidence class; every cell carries the
+  `data-label` the accepted ≤900px rules render once the header row is
+  hidden, so a value never loses its column name on a phone. Metric
+  cards stack at 390px and sit in a grid at 1440px, with no horizontal
+  page scroll at 390 / 1024 / 1440px.
+- **Nothing is invented.** No win rate, accuracy, profitability, Sharpe,
+  expectancy, PnL or predictive claim appears on either population, and
+  **no illustrative value is rendered at runtime in any state, including
+  loading** — the loading state is skeleton shapes with no digits.
+  Fixture values exist only in the test suite and the Playwright stub.
+
+**Checks.** Web lint, typecheck and `next build` clean; **522 unit tests
+across 35 files** and **68 Playwright tests** pass, including 13 new
+A12C end-to-end specs and the gate's off state asserted in the unit
+suite (where the page module can be rendered with the variable unset and
+the resulting `notFound()` observed directly). The Playwright run adds a
+fixture-serving stub for the gated endpoints, because the page reads the
+engine server-side and a browser-level route interception cannot reach
+it. **No engine, migration, schema, provider, trading, risk or
+deployment change**; the engine diff against the A12B merge is empty, so
+no engine regression run was required.
+
+**Status.** A12A `DESIGN / FINAL REVIEW PENDING` (D199, PR #24); A12B
+merged; **A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING` (D200)**; A12
+overall `IMPLEMENTATION / IN PROGRESS`; A13 `LOCKED / FUTURE` and the
+named owner of the authentication and publication policy. **Not merged,
+A12D/A13 not started, analytics not activated publicly, and A12C is not
+self-accepted.**
+
+## D201 — A12C independent review remediation: a false `.env` claim, a double-counted figure, borrowed warnings and an actual accessibility pass
+
+**Context.** Independent review of A12C at
+`6cc443d6ed480497e2b893ff8ba5917441d16574` (PR #26) returned **CHANGES
+REQUIRED** with two P1 and two P2 findings. All four are closed here on
+the same branch and PR. The A12C implementation is preserved; these are
+focused corrections, not a rework.
+
+- **P1-1 — the forward pending figure was double-counted.** The section
+  added `context_counts.open` to
+  `context_counts.signals_with_no_terminal_target`. Those measures
+  overlap and are not even the same unit: `open` counts **targets** at
+  the selected level, while the other counts **signals** with no
+  terminal target at any level — and a signal whose TP1 target is still
+  open is usually in both. The fixture's `1` and `1` were published as
+  "Pending: 2", and in the worst case (every open target belonging to a
+  signal with nothing terminal) the error is a clean doubling.
+  **Pending is now the selected target's own `open` count and nothing
+  else**, and the signal-level measure is reported beside it under its
+  own label, stating in words that it counts signals rather than targets
+  and overlaps rather than extends. **No A11 aggregation semantics
+  changed** — this was always a presentation defect. The fixture
+  regression that asserted `2` is corrected, and an overlapping-state
+  test pins the 4-and-4 case that would have published 8.
+- **P1-2 — the `.env` isolation claim was false, and is withdrawn.**
+  The gate module asserted that reading `process.env` directly meant a
+  `.env` file could not enable the surface. **Next.js loads `.env`,
+  `.env.local`, `.env.<mode>` and `.env.<mode>.local` into `process.env`
+  before any application code runs**, so a value from a checked-in file
+  and a value an operator exported are indistinguishable at the point of
+  reading. The D182 engine-side lesson did not transfer — nothing loads
+  dotenv files into the engine process — and repeating its wording here
+  was the mistake. Verified against the real loader (`@next/env`, the
+  module Next itself uses), not a mock, in
+  `tests/unit/performanceGate.env.test.ts`; the reproduction has to run
+  with `NODE_ENV=production`, because Next deliberately skips
+  `.env.local` under `test`, which is the mode Vitest runs in.
+  **Enforcement replaces the claim.** Activation now requires two
+  independent facts: the variable is exactly `"true"`, **and** no
+  `.env*` file in the project root declares it — established positively
+  by reading every `.env*` entry, not only the four Next loads for the
+  current mode. Declaring the variable in such a file therefore
+  *disables* the gate whatever its value, because the activation can no
+  longer be attributed to a deliberate act outside the repository, and
+  any failure to establish absence (unreadable directory, unreadable
+  file) refuses as well — absence is proved, never inferred from a
+  failure (the D196 lesson). The regression drives Next's own loader to
+  inject the flag and then proves the page is still a framework 404 that
+  reads no evidence.
+  **The residual limitation is stated rather than solved.** This
+  establishes the activation's **provenance**, not the environment's
+  **reachability**. An operator who exports the variable in a publicly
+  reachable deployment's process — a hosting dashboard's environment
+  settings, say — still enables the surface, and no check inside the
+  application can tell a restricted host from a public one.
+  **Restricting reachability remains an operator and A13
+  responsibility**, and is carried as the open item for external review.
+  One operational consequence worth knowing: naming the variable in
+  `.env.example` as documentation would disable the gate, so it is
+  deliberately absent there.
+- **P2-1 — historical warnings no longer borrow attribution.** The
+  section unioned the selected row's warnings with the response-level
+  list, which is the union across every published row of the dimension —
+  so NEWS's by-design zero, or another family's low sample, was
+  presented beside the metrics of the row the reader had selected. The
+  two sets are now rendered apart: **a row's own warnings sit with its
+  metrics**, whatever the dimension carries beyond them is stated
+  explicitly as *"applies to other rows of this breakdown, not to
+  `<row>`"*, and **the breakdown table carries each row's warnings in
+  its own row** as short labels whose full sentence is available as the
+  cell's title and to a screen reader. The fixture gained a comfortably
+  sampled row (`MEAN_REVERSION`, 15,000 resolved) beside the low-sample
+  one (`TREND_FOLLOWING`, 8,730) so the attribution is provable in both
+  directions, and a test asserts the by-design NEWS row still publishes
+  **no invented target metric** — its four target cards stay absent
+  rather than becoming zeros.
+- **P2-2 — an actual accessibility pass, with results.**
+  `@axe-core/playwright` now audits **five page states** (historical
+  populated, instrument breakdown, direction-without-coverage, forward
+  populated, forward withheld) plus **mobile width with the navigation
+  drawer open**, against WCAG 2.1 A and AA. **No rule is disabled and no
+  violation is allowlisted.** Alongside it, assertions axe cannot make:
+  one `h1`, labelled regions, a single real `<table>` with a non-empty
+  caption and fully scope'd headers, grouped radios with legends and
+  accessible names, announced warnings, and a Tab walk proving every
+  control is reachable with a visible focus ring.
+  **It found a genuine defect.** `text-muted-foreground` (`#64748b`)
+  measures **3.6:1** on the card and **4.0:1** on the background —
+  below AA's 4.5:1 for normal text. A12C's own uses moved to
+  `text-secondary-foreground` (6.7:1 / 7.4:1), and the same failure in
+  the **shared app-shell footer** — pre-existing, on every page, and
+  reported by the audit because it audits the whole page — was fixed in
+  that one element. The token remains below AA wherever else it carries
+  text; that is **recorded as a finding for a separate pass**, not
+  broadened into one here. Final result: **zero violations across all
+  six audits.**
+
+**Checks.** Web lint, typecheck and `next build` clean; **548 unit tests
+across 36 files** and **76 Playwright tests** pass (68 before this
+pass, plus the 8 accessibility specs). One new devDependency
+(`@axe-core/playwright`), no runtime dependency. **No engine change, no
+migration, no schema change, no provider or trading change, no public
+BFF analytics proxy, and no exposure change** — the engine diff against
+the A12B merge remains empty.
+
+**Status.** A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING`; same branch and
+PR #26, **not merged, A12D not started, analytics not activated
+publicly, and A12C is not self-accepted.** The reachability limitation
+above is submitted as an open item, not as a closed one.
+
+## D202 — A12C: the breakdown table was widening the document, not just itself
+
+**Context.** Independent review confirmed the D201 findings closed at
+code level, but exact-SHA CI **40657004909** reported a reproducible
+Playwright failure at `1ea7ff3`: `/performance?dimension=instrument`
+overflowed the document by **155px at 1024px** on GitHub's Linux
+Chromium, on the first attempt and the retry. 75 of 76 tests passed.
+**That SHA was not CI green and was not reported as such.**
+
+The run history dates the regression precisely: `6cc443d` (A12C as first
+submitted) passed CI as run 40653675520, and `1ea7ff3` (the D201
+remediation) failed as run 40657004909. **D201's Notes column is
+therefore what made the table wide enough to meet the latent containment
+gap** — the gap itself predates A12C, but nothing had been wide enough
+to expose it.
+
+**Reproduced before diagnosing.** The same failure appears locally at
+1024px — **135px**, the difference being font metrics — so the defect is
+real and not a CI artifact. Measured rather than assumed: a subtree
+bisection (hiding each node in turn until the document width returns to
+0) identified the `<table>`, and an ancestor walk showed the scroll
+wrapper was correctly sized at 686px with 886px of scrollable content.
+
+**Root cause.** The wrapper `.vs-records-scroll` does scroll — but
+Chromium still propagates the table's **layout overflow** outward, so a
+table whose min-content width exceeds the content column widens the
+*document*. Proved by trial: `overflow-x: hidden` on the wrapper did
+**not** fix it, and neither did removing the negative margins or
+constraining its width; `contain: paint` fixed it completely while
+leaving the internal scroll intact.
+
+1024px is where this first bites, because that is the `lg` breakpoint:
+the sidebar takes 256px and the content column drops from ~950px to
+686px in one step, while the table's min-content width does not.
+
+**What A12C contributed.** D201's Notes column was the straw: its
+non-wrapping warning labels added **43px** of min-content width
+(854 → 811 when allowed to wrap). But 811 still exceeds 686, so the
+Notes column is **a contributor, not the cause** — the containment gap
+is the defect, and it was latent in every records table, waiting for one
+wide enough to meet it.
+
+**Fix, in two parts and nothing more.**
+
+- **`.vs-records-scroll--contained`** (`contain: paint`), applied to the
+  two A12C breakdown wrappers. It states what a scroll container already
+  means — descendants do not paint outside it — and stops the
+  propagation without touching the internal scroll, the table
+  semantics, the per-row warning markup or any cell content.
+  Containment is released below 900px, where the rows become stacked
+  cards and the box is no longer a scroller, so containment would clip
+  rather than contain.
+  **Opt-in rather than applied to `.vs-records-scroll` itself.** The
+  same latent condition exists for the accepted Scanner and History
+  tables; neither is wide enough to meet it today, and widening the
+  blast radius to accepted surfaces is not A12C's call. **Recorded as a
+  finding**, the same way D201 recorded the shared contrast token.
+- **The Notes labels may wrap.** Dropping `whitespace-nowrap` narrows
+  the table honestly and reduces how far it must scroll internally. No
+  column was removed, nothing is clipped, and the full warning sentence
+  remains in the cell's `title` and its screen-reader text.
+
+**Explicitly not done:** no global `overflow-x: hidden`, no clipped
+content, no removed Notes column, and **no weakened assertion** — the
+overflow check still demands ≤1px.
+
+**The regression is strengthened, not satisfied.** Viewports now cover
+both sides of both layout boundaries — 390, 768, **900 / 901** (stacked
+versus scrolling table) and **1024 / 1025** (sidebar appearing), plus
+1440 — and a new test pins the *condition* rather than today's fixture:
+at 1024px the table must be **wider than its container**, the wrapper
+must genuinely be scrollable, the document must not overflow, and all
+three rows and all three per-row warnings must still be present. Without
+it, a future narrower fixture would let the overflow assertion pass
+vacuously.
+
+**One flake fixed honestly.** Width measurements now wait for
+`document.fonts.ready` and for the element being measured, not merely
+for `main`: text measured in the fallback face is a different width, and
+under a loaded suite the server render arrives before the measured node
+exists, so a missing node measured 0. Two tests failed intermittently
+for that reason; the full suite now passes three consecutive runs.
+
+**Checks.** Web lint, typecheck and `next build` clean; **548 unit tests
+across 36 files** and **81 Playwright tests** pass, the axe-core audit
+still returning **zero WCAG 2.1 A/AA violations** with no rule disabled.
+**No engine change, no migration, no schema change, no provider,
+trading or deployment change, and no exposure change** — the engine diff
+against the A12B merge remains empty.
+
+**Status.** A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING`; same branch and
+PR #26. **Not merged, A12D/A13 not started, analytics not activated
+publicly, and A12C is not self-accepted.** The reachability limitation
+recorded at D201 is unchanged and remains open.
+
+## D203 — A12C visual polish: a compact dashboard that still refuses to compute anything
+
+**Context.** The owner supplied an approved dashboard mock as a **layout
+reference only**, explicitly noting that its figures, filter
+combinations, TP-vs-SL ratio, market selection and charts are
+illustrative and not supported by the backend. D202's fix is confirmed
+green on CI (`2c02c8b`, run 40659280290). This pass is **UI-only**: no
+backend filter, no new page, no gate change, no A13 work.
+
+**What was adopted from the reference.**
+
+- **A segmented evidence switch** at the top, replacing the large radio
+  panel. It is a radio group *styled* as segments, not `role="tab"`:
+  the two populations are one mutually exclusive submitted choice, and
+  a radio says exactly that, while a tab would promise in-page panel
+  switching that does not happen.
+- **A compact filter bar** of labelled `<select>`s replacing the three
+  stacked radio panels.
+- **Four headline cards** — Signal Coverage, TP-vs-SL, Resolution Rate
+  and a new **Evidence Status** card naming the class, the population
+  and how the evidence was produced.
+- **A responsive two-column area**, Breakdown beside Outcome
+  Distribution, stacking below `lg`; and **compact provenance and
+  interpretation** panels.
+- The **Internal preview** and **Read-only analytics** badges, both of
+  which are statements of fact here: the surface is reachable only
+  behind the availability gate, and it issues no write of any kind.
+
+**What was deliberately not adopted, and why.**
+
+- **No market / timeframe / trading-style / strategy filter bar.** The
+  reference shows five simultaneous filters. The forward endpoint fails
+  every narrowing filter closed with `403` for disclosure safety, so
+  those controls cannot work; a bar carrying them would be five
+  decorations. The bar offers exactly the four controls the backend can
+  answer: evidence class, target population, historical breakdown
+  dimension and published row.
+- **No TP-vs-SL expressed as a multiple.** The reference renders
+  "2.3x, 21 TP vs 9 SL". A10's accepted contract defines TP-vs-SL as
+  `tp_hit / resolved`, a percentage; a multiple is a *different
+  statistic* that the engine never published. The card keeps the
+  published percentage with its numerator and denominator. A test
+  asserts no `N×` form and no "TP vs SL" multiple appears.
+- **No donut, pie or share column in the outcome distribution.** A
+  chart of outcome states encodes each state's share of the total, and
+  a share is a rate — computing it here would publish a percentage the
+  engine never computed, over a population it may be refusing to
+  describe at all. A visual proportion is that same figure drawn rather
+  than written. The panel therefore shows **the published counts**, and
+  beside the only two states the engine publishes a rate for — Expired
+  and Ambiguous, both over settled — **that rate, with suppression
+  honoured**. `OPEN` and `INSUFFICIENT_DATA` say "in no rate's
+  denominator" rather than leaving a blank to be read as zero. A test
+  asserts that exactly two rows carry a `%` and that the panel contains
+  no `svg`, `canvas`, `progress` or `meter`.
+- **No figure from the reference was copied.** Every number on screen
+  comes from the response; the fixtures used in tests and the Playwright
+  stub are test-only and unchanged in meaning.
+
+**Every accepted guarantee still holds**, and the tests that prove them
+were updated for the new structure rather than relaxed: evidence classes
+and target populations stay structurally separate with no combined
+option; stored target levels are published as themselves; suppressed
+rates render as words and counts, never `0%`, no bar, no colour-only
+cue; TP-vs-SL is still rendered only by the group that also renders
+Resolution Rate and the sample size; a genuine zero still reads `0.0%`
+with its denominator; pending is still the selected target's own `OPEN`
+count with the signal-level diagnostic stated separately; warnings still
+stay with the row that produced them; the gate, the absence of a public
+proxy and the engine's own default-off boundary are untouched.
+
+**Two accessibility findings, both fixed rather than excluded.**
+
+- **`scrollable-region-focusable`** (serious): the two-column layout
+  narrows each column, so the breakdown table scrolls at more widths —
+  and a scrollable region with no `tabindex` cannot be scrolled by
+  keyboard at all, meaning the columns past the edge were unreachable.
+  Every `.vs-records-scroll--contained` region is now `tabIndex={0}`
+  with `role="region"` and an `aria-label` naming what it holds.
+- The interpretation copy was extracted to named disclosure constants,
+  because a required **denial** ("No profit, win rate or forecast is
+  published here") must be recognisable as one rather than tripping the
+  naive forbidden-word scan — the same distinction the A4
+  copy-regression suite draws. The scans now assert each denial is
+  present, remove it, and search what remains.
+
+**Checks.** Web lint, typecheck and `next build` clean; **551 unit tests
+across 36 files** and **81 Playwright tests** pass, with the axe-core
+audit over six states still reporting **zero WCAG 2.1 A/AA violations,
+no rule disabled and nothing allowlisted**. Inspected at 390, 820, 1024
+and 1440px. **No engine change, no migration, no schema change, no new
+backend filter, no new page, no gate or exposure change** — the engine
+diff against the A12B merge remains empty.
+
+**Status.** A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING`; same branch and
+PR #26. **Not merged, A12D/A13 not started, analytics not activated
+publicly, and A12C is not self-accepted.** The reachability limitation
+recorded at D201 is unchanged and remains open.
+
+## D204 — A12C: a control with an intrinsic floor, and plainer selector names
+
+**Context.** The D203 redesign was accepted visually and semantically,
+but exact-SHA CI **40661084483** on `a00d480` failed one responsive
+test: the historical instrument breakdown overflowed the document by
+**5px at 390px**, on the first attempt and the retry; the other 80
+Playwright tests passed.
+
+**P1 root cause — measured.** The culprit was **the new segmented
+evidence switch**, not the table. Its container was `inline-flex` with
+two `whitespace-nowrap` segments, which gives it an intrinsic minimum of
+about **334px that no ancestor can shrink**. Measured locally: 390px
+cleared it by a hair (`over=0`), **375px overflowed by 7px** and 320px
+by **62px**. CI's Linux font metrics are slightly wider, so the same
+control that fit on macOS at 390px did not fit there — a five-pixel
+margin that should never have been load-bearing.
+
+**Fix:** the container is `flex w-full` with `flex-1` segments, so it has
+no intrinsic floor and sizes to the bar instead of the text. The labels
+keep `whitespace-nowrap` from `sm` up, where there is room for them, and
+wrap inside their own segment below it. **Nothing is hidden, removed,
+shortened or clipped**, no global `overflow-x` is used, and no assertion
+was weakened.
+
+**Verified** at 320, 360, 375, 390, 414, 600, 640, 700, 768, 900, 901,
+1024, 1025, 1280 and 1440px across all three page states: **document
+overflow 0 everywhere**, with the breakdown table's own internal scroll
+still engaging where it genuinely exceeds its column. The responsive
+suite now pins **320 and 375** alongside the existing widths, so the
+narrow end is asserted rather than sampled.
+
+**P2 — selector names and readable keys.**
+
+- `Target population` → **Market & Target**; `Breakdown` → **Group
+  Results By**; `Published row` → **View Details**.
+- Published keys are shown as words where they are a closed vocabulary
+  of SNAKE_CASE terms — `TREND_FOLLOWING` reads **Trend Following**,
+  `MEAN_REVERSION` **Mean Reversion**, `NEWS` **News**. **The exact
+  backend key is what travels**: it is the `<option>` value, the query
+  parameter and the saved selection, and on a breakdown row it stays on
+  the element as `data-key` and in its tooltip, so the evidence's own
+  vocabulary is never lost. The Evidence Status card still prints the
+  exact key. This is the separation `TP1` already has over the stored
+  `"1"`.
+- **Identifier-shaped keys are left exactly as published** — an
+  instrument symbol and a canonical timeframe are identifiers, not
+  phrases, and "Btcusdt" would be both wrong and unsearchable. A test
+  pins that.
+- Because a row of controls *looks* like a filter stack, the bar now
+  says plainly that it selects **one published slice at a time** and
+  that no market, timeframe or strategy filter is applied. The report
+  publishes each dimension separately and the forward endpoint refuses
+  narrowing filters outright, so nothing here intersects dimensions.
+
+**Checks.** Web lint, typecheck and `next build` clean; **553 unit tests
+across 36 files** and **83 Playwright tests** pass, twice consecutively,
+with axe-core over six states still reporting **zero WCAG 2.1 A/AA
+violations, no rule disabled and nothing allowlisted**. Every A12A/A12B
+contract, suppression rule, security gate, default-off state and
+historical/forward separation is unchanged, and **the engine diff
+against the A12B merge remains empty**.
+
+**Status.** A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING`; same branch and
+PR #26. **Not merged, A12D/A13 not started, analytics not activated
+publicly, and A12C is not self-accepted.** The reachability limitation
+recorded at D201 is unchanged and remains open.

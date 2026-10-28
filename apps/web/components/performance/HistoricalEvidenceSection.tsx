@@ -1,0 +1,266 @@
+/**
+ * A12C: the `HISTORICAL_SIMULATED` section.
+ *
+ * Structurally separate from the forward section and never merged with
+ * it: its own heading, evidence badge, window, tables and provenance.
+ * No total, axis or denominator is shared between the two.
+ *
+ * The metric cards describe **one published row** of the selected
+ * dimension, named above them. They are not an aggregate computed here
+ * -- summing the sealed report's rows in the browser would manufacture
+ * a figure A10 never published.
+ */
+
+import { Notice } from "../ui/Notice";
+import {
+  HISTORICAL_EVIDENCE_DISCLOSURE,
+  PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE,
+  PERFORMANCE_NO_CLAIM_DISCLOSURE,
+  PERFORMANCE_SAMPLE_DISCLOSURE,
+} from "../../lib/product/disclosures";
+import {
+  breakdownKeyLabel,
+  performanceWarningCopy,
+} from "../../lib/product/copy";
+import { coverageIsDefinedFor } from "../../lib/contracts/performance";
+import type { HistoricalAnalyticsResponse } from "../../lib/contracts/performance";
+import { HistoricalBreakdownTable } from "./BreakdownTable";
+import { OutcomeDistribution } from "./OutcomeDistribution";
+import {
+  EvidenceBadge,
+  ProvenanceList,
+  TargetMetricGroup,
+} from "./PerformanceMetrics";
+import { Panel, TwoColumn } from "./Panel";
+
+export function HistoricalEvidenceSection({
+  response,
+  dimensionLabel,
+  selectedKey,
+}: {
+  response: HistoricalAnalyticsResponse;
+  dimensionLabel: string;
+  selectedKey: string | null;
+}) {
+  const row =
+    response.breakdowns.find((candidate) => candidate.key === selectedKey) ??
+    response.breakdowns[0];
+  /*
+    A warning belongs to the row that produced it.
+
+    The response-level list is the union across every published row of
+    this dimension, so showing it beside one row's metrics attributed
+    another row's low sample -- or NEWS's by-design zero -- to the slice
+    the reader selected. The two sets are rendered apart.
+  */
+  const rowWarnings = row?.warnings ?? [];
+  const elsewhereWarnings = response.warnings.filter(
+    (warning) => !rowWarnings.includes(warning),
+  );
+  const coverageDefined = coverageIsDefinedFor(response.dimension);
+  const rowLabel = row ? breakdownKeyLabel(response.dimension, row.key) : null;
+  const counts = row?.target_counts;
+
+  return (
+    <section className="vs-stack" aria-labelledby="historical-evidence">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2
+          id="historical-evidence"
+          className="text-base font-semibold tracking-tight text-foreground"
+        >
+          Historical simulated evidence
+        </h2>
+        <EvidenceBadge evidenceClass="HISTORICAL_SIMULATED" />
+        <span className="font-mono text-[11px] text-secondary-foreground">
+          {response.window.start} → {response.window.end}
+        </span>
+        {row && (
+          <span className="text-xs text-secondary-foreground">
+            {response.population} · {dimensionLabel}:{" "}
+            <span className="font-semibold text-foreground" title={row.key}>
+              {rowLabel}
+            </span>
+          </span>
+        )}
+      </div>
+
+      {rowWarnings.length > 0 && (
+        <div className="space-y-2" data-testid="row-warnings">
+          {rowWarnings.map((warning) => (
+            <Notice key={warning} tone="warning">
+              {performanceWarningCopy(warning)}
+            </Notice>
+          ))}
+        </div>
+      )}
+
+      {elsewhereWarnings.length > 0 && (
+        <Notice>
+          <span className="block font-semibold">
+            Applies to other rows of this breakdown, not to
+            {rowLabel ? ` ${rowLabel}` : " the selected slice"}:
+          </span>
+          <ul className="mt-1 list-disc space-y-1 pl-5">
+            {elsewhereWarnings.map((warning) => (
+              <li key={warning}>{performanceWarningCopy(warning)}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+
+      {row ? (
+        <TargetMetricGroup
+          metrics={row.metrics}
+          coverage={row.metrics.signal_coverage}
+          coverageAbsentNote={
+            coverageDefined
+              ? "This dimension shares its candidate population across asset families, so no coverage denominator is published for it."
+              : "A direction slice has no candidate population of its own, so Signal Coverage is not defined for it."
+          }
+          evidenceClass="HISTORICAL_SIMULATED"
+          population={`${response.population} · ${row.key}`}
+          statusDetail="Replayed over a sealed, fixed window. Simulated, not traded."
+        />
+      ) : (
+        <Panel title="No published row">
+          <p className="vs-empty-note">
+            The sealed report publishes no row for this population on this
+            dimension.
+          </p>
+        </Panel>
+      )}
+
+      <TwoColumn
+        left={
+          <Panel
+            title={`Breakdown by ${dimensionLabel}`}
+            subtitle="Published rows in the report's own order."
+          >
+            <HistoricalBreakdownTable
+              response={response}
+              dimensionLabel={dimensionLabel}
+            />
+          </Panel>
+        }
+        right={
+          <Panel
+            title="Outcome distribution"
+            subtitle={
+              row
+                ? `Target states for ${rowLabel}, as published.`
+                : "No row selected."
+            }
+          >
+            {counts ? (
+              <OutcomeDistribution
+                caption={`Outcome counts for ${response.population} on ${dimensionLabel} ${row?.key ?? ""}, historical simulated evidence.`}
+                footnote="Counts are published facts. Only Expired and Ambiguous carry a published rate; no share of the total is computed here, because a share is a rate the report never published."
+                rows={[
+                  { key: "TP_HIT", label: "TP hit", count: counts.tp_hit },
+                  { key: "SL_HIT", label: "SL hit", count: counts.sl_hit },
+                  {
+                    key: "EXPIRED",
+                    label: "Expired",
+                    count: counts.expired,
+                    rate: row?.metrics.expired_rate,
+                    testId: "metric-expired-rate",
+                  },
+                  {
+                    key: "AMBIGUOUS",
+                    label: "Ambiguous",
+                    count: counts.ambiguous,
+                    rate: row?.metrics.ambiguous_rate,
+                    testId: "metric-ambiguous-rate",
+                  },
+                  {
+                    key: "INSUFFICIENT_DATA",
+                    label: "Insufficient data",
+                    count: counts.insufficient_data,
+                    note: "In no rate's denominator.",
+                  },
+                  {
+                    key: "OPEN",
+                    label: "Open (pending)",
+                    count: counts.open,
+                    note: "In no rate's denominator.",
+                  },
+                ]}
+              />
+            ) : (
+              <p className="vs-empty-note">
+                This row publishes candidate counts only; it carries no target
+                outcomes by design.
+              </p>
+            )}
+          </Panel>
+        }
+      />
+
+      <TwoColumn
+        left={
+          <Panel title="Evidence provenance">
+            <ProvenanceList
+              entries={[
+                ["Evidence class", response.evidence_class],
+                ["Population", response.population],
+                ["Window start", response.window.start],
+                ["Window end", response.window.end],
+                ["Report hash", response.provenance.report_hash],
+                ["Report file SHA-256", response.provenance.report_file_sha256],
+                ["Dataset version", response.provenance.dataset_version],
+                [
+                  "Aggregation contract",
+                  response.provenance.aggregation_contract_version,
+                ],
+                ["Outcome policy", response.provenance.outcome_policy_version],
+              ]}
+            />
+            <div className="vs-disclosure">
+              {HISTORICAL_EVIDENCE_DISCLOSURE}
+            </div>
+          </Panel>
+        }
+        right={
+          <Panel title="How to read this">
+            <InterpretationNotes />
+          </Panel>
+        }
+      />
+    </section>
+  );
+}
+
+/**
+ * The three standing caveats, stated once per section rather than
+ * scattered. None is dismissible.
+ */
+export function InterpretationNotes() {
+  return (
+    <ul className="space-y-3 text-sm">
+      <li>
+        <span className="block font-semibold text-foreground">
+          Missing evidence is not 0% performance.
+        </span>
+        <span className="text-secondary-foreground">
+          {PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE}
+        </span>
+      </li>
+      <li>
+        <span className="block font-semibold text-foreground">
+          A withheld rate carries no value at all.
+        </span>
+        <span className="text-secondary-foreground">
+          {PERFORMANCE_SAMPLE_DISCLOSURE}
+        </span>
+      </li>
+      <li>
+        <span className="block font-semibold text-foreground">
+          Recorded outcomes, not claims.
+        </span>
+        <span className="text-secondary-foreground">
+          {PERFORMANCE_NO_CLAIM_DISCLOSURE}
+        </span>
+      </li>
+    </ul>
+  );
+}

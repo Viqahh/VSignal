@@ -1,0 +1,176 @@
+/**
+ * A12C: `/performance`.
+ *
+ * **A server component on purpose.** The browser must never be able to
+ * address the engine's forward-analytics endpoints, so there is no
+ * `app/api/performance/**` proxy and no client fetch: the selectors are
+ * query parameters on this page's own URL, the evidence is read
+ * server-side, and only rendered markup crosses to the browser.
+ *
+ * **Default off, failing closed.** `isPerformanceUiEnabled()` is false
+ * unless the operator sets the gate in the process environment of an
+ * access-restricted environment, and a disabled surface is a framework
+ * `404` from `notFound()` -- not a hidden link, not an empty page, and
+ * not a handler that decides per request whether to answer. Nothing
+ * under `/performance` resolves, so no path variant reaches a renderer.
+ * See `lib/server/performanceGate.ts`; A13 owns access control and the
+ * publication decision.
+ *
+ * No performance value is ever computed here. Every rate, count, hash
+ * and version is rendered as the engine published it, and a rate the
+ * engine withheld stays withheld.
+ */
+
+import { notFound } from "next/navigation";
+import { StateCard } from "../../components/ui/StateCard";
+import { Notice } from "../../components/ui/Notice";
+import { ForwardEvidenceSection } from "../../components/performance/ForwardEvidenceSection";
+import { HistoricalEvidenceSection } from "../../components/performance/HistoricalEvidenceSection";
+import { PerformanceControls } from "../../components/performance/PerformanceControls";
+import { PERFORMANCE_DISCLOSURE } from "../../lib/product/disclosures";
+import {
+  breakdownKeyLabel,
+  performanceErrorCopy,
+} from "../../lib/product/copy";
+import {
+  HISTORICAL_DIMENSIONS,
+  isEvidenceClassId,
+  resolveHistoricalDimension,
+  resolveTarget,
+} from "../../lib/contracts/performance";
+import { isPerformanceUiEnabled } from "../../lib/server/performanceGate";
+import {
+  loadForwardEvidence,
+  loadHistoricalEvidence,
+} from "../../lib/server/performanceEvidence";
+
+// Evidence is read per request and never served from a Next cache: a
+// forward slice is a live snapshot, and a cached historical page would
+// outlive a revoked gate.
+export const dynamic = "force-dynamic";
+
+export const metadata = {
+  title: "Performance — VSignal",
+  description:
+    "Recorded evaluation outcomes for historical simulated and forward observed evidence, reported separately.",
+};
+
+/** One query parameter value, ignoring a repeated parameter's extras. */
+function first(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function PerformancePage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  if (!isPerformanceUiEnabled()) notFound();
+
+  const params = (await searchParams) ?? {};
+  const rawEvidence = first(params.evidence);
+  // An unrecognised selection falls back to the default view rather than
+  // erroring: these come from a URL, and a mistyped one is not an
+  // incident. The engine validates its own inputs regardless.
+  const evidence = isEvidenceClassId(rawEvidence) ? rawEvidence : "historical";
+  const target = resolveTarget(first(params.target));
+  const dimension = resolveHistoricalDimension(first(params.dimension));
+  const dimensionLabel =
+    HISTORICAL_DIMENSIONS.find((item) => item.id === dimension)?.label ??
+    dimension;
+  const row = first(params.row) ?? null;
+
+  const result =
+    evidence === "historical"
+      ? await loadHistoricalEvidence({
+          population: target.historicalPopulation,
+          dimension,
+        })
+      : await loadForwardEvidence({
+          family: target.family,
+          level: target.level,
+        });
+
+  const rowOptions =
+    result.ok && result.data.evidence_class === "HISTORICAL_SIMULATED"
+      ? result.data.breakdowns.map((breakdown) => ({
+          // The value is the exact published key -- that is what the
+          // request and the saved selection carry. The label is a
+          // display form, the same separation `TP1` has over `"1"`.
+          value: breakdown.key,
+          label: breakdownKeyLabel(dimension, breakdown.key),
+        }))
+      : undefined;
+
+  return (
+    <div className="vs-stack">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+              Performance
+            </h1>
+            {/*
+              Both badges are statements of fact, not decoration: the
+              surface is reachable only behind the availability gate,
+              and it issues no write of any kind.
+            */}
+            <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
+              Internal preview
+            </span>
+          </div>
+          <p className="mt-1 max-w-3xl text-sm text-secondary-foreground">
+            Recorded evaluation outcomes against a frozen target policy.
+            Historical simulated and forward observed evidence are always
+            reported separately, never combined.
+          </p>
+        </div>
+        <span className="shrink-0 self-start rounded-md border border-border bg-secondary/40 px-3 py-1.5 text-xs text-secondary-foreground">
+          Read-only analytics
+        </span>
+      </div>
+
+      <Notice>{PERFORMANCE_DISCLOSURE}</Notice>
+
+      <PerformanceControls
+        evidence={evidence}
+        target={target.id}
+        dimension={dimension}
+        rowOptions={rowOptions}
+        row={row ?? undefined}
+      />
+
+      {!result.ok ? (
+        <StateCard
+          // An unavailable or withheld slice is a valid outcome of the
+          // evidence discipline, not an application failure, so only a
+          // genuine transport error is styled and announced as one.
+          tone={
+            result.code === "ENGINE_UPSTREAM_ERROR" ||
+            result.code === "ENGINE_UPSTREAM_TIMEOUT" ||
+            result.code === "EVIDENCE_CONTRACT_MISMATCH"
+              ? "danger"
+              : "default"
+          }
+          title={
+            result.code === "POPULATION_BELOW_DISCLOSURE_FLOOR"
+              ? "Withheld — population below the disclosure minimum"
+              : result.code === "ANALYTICS_NOT_ENABLED"
+                ? "Performance analytics are not enabled"
+                : "Evidence is unavailable"
+          }
+          body={performanceErrorCopy(result.code)}
+          testId="performance-unavailable"
+        />
+      ) : result.data.evidence_class === "HISTORICAL_SIMULATED" ? (
+        <HistoricalEvidenceSection
+          response={result.data}
+          dimensionLabel={dimensionLabel}
+          selectedKey={row}
+        />
+      ) : (
+        <ForwardEvidenceSection response={result.data} />
+      )}
+    </div>
+  );
+}
