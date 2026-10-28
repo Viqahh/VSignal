@@ -810,6 +810,20 @@ Status legend:
   so small slices cannot become a per-signal channel. A13 owns the
   authentication and publication policy. Owns the `TP-vs-SL` analytics
   API and the in-app Performance page.
+  **A12E — the public UI showcase — is `IMPLEMENTED / INDEPENDENT
+  REVIEW PENDING` (D207, corrected at D208)**: a presentation slice giving `/performance` a
+  third, environment-decided state in which it renders the accepted
+  layout with **every value absent and nothing fetched**, so the
+  finished interface can be shown publicly without exposing analytics.
+  Both flags set is refused rather than resolved — from the raw values,
+  so a tripped dotenv guard cannot resolve the ambiguity into serving
+  the preview (D208) — both analytics gates stay default-off, and the
+  public site shows nothing until an operator sets
+  `VSIGNAL_PERFORMANCE_SHOWCASE=true`. D208 also replaced two
+  assertions that proved nothing: a request-counting spy with a
+  positive control now establishes the zero server-side calls, and a
+  separate build with showcase on and authorized off establishes the
+  sidebar entry on the deployment's own terms.
   **A12D — integration, hardening and closeout — is `IMPLEMENTED /
   INDEPENDENT ACCEPTANCE PENDING` (D205)**: no feature, but proof
   against real artifacts rather than fixtures — the authentic sealed

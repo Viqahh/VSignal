@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import {
+  PERFORMANCE_SHOWCASE_ENV_VAR,
   PERFORMANCE_UI_GATE_ENV_VAR,
   gateProvenance,
   isPerformanceUiEnabled,
+  performanceMode,
 } from "../../lib/server/performanceGate";
 
 /**
@@ -225,6 +227,82 @@ describe("the page itself, with a .env-supplied flag", () => {
       vi.doUnmock("next/navigation");
       vi.doUnmock("../../lib/server/performanceEvidence");
       vi.resetModules();
+    }
+  });
+});
+
+describe("A12E: a conflicting configuration is refused on its own terms", () => {
+  const originalShowcase = process.env[PERFORMANCE_SHOWCASE_ENV_VAR];
+
+  afterEach(() => {
+    if (originalShowcase === undefined) {
+      delete process.env[PERFORMANCE_SHOWCASE_ENV_VAR];
+    } else {
+      process.env[PERFORMANCE_SHOWCASE_ENV_VAR] = originalShowcase;
+    }
+  });
+
+  it("refuses both flags even when the authorized gate would fail anyway", () => {
+    // Corrected at D208. The conflict was previously read against the
+    // *result* of the authorized gate, which a `.env` declaration makes
+    // false -- so an operator who set both and tripped the dotenv guard
+    // fell through to the preview. A failed provenance check says the
+    // authorized activation cannot be trusted; it does not say the
+    // operator meant showcase.
+    const root = projectRoot({
+      ".env.local": `${PERFORMANCE_UI_GATE_ENV_VAR}=true\n`,
+    });
+    process.env[PERFORMANCE_UI_GATE_ENV_VAR] = "true";
+    process.env[PERFORMANCE_SHOWCASE_ENV_VAR] = "true";
+
+    // The authorized gate is indeed refusing, for the dotenv reason...
+    expect(gateProvenance(root)).toBe("declared");
+    expect(isPerformanceUiEnabled(root)).toBe(false);
+    // ...and the conflict is still what decides: nothing is served.
+    expect(performanceMode(root)).toBe("off");
+  });
+
+  it("refuses both flags when the authorized gate is otherwise valid", () => {
+    const root = projectRoot();
+    process.env[PERFORMANCE_UI_GATE_ENV_VAR] = "true";
+    process.env[PERFORMANCE_SHOWCASE_ENV_VAR] = "true";
+    expect(isPerformanceUiEnabled(root)).toBe(true);
+    expect(performanceMode(root)).toBe("off");
+  });
+
+  it("serves the authorized surface when only that flag is set", () => {
+    const root = projectRoot();
+    process.env[PERFORMANCE_UI_GATE_ENV_VAR] = "true";
+    delete process.env[PERFORMANCE_SHOWCASE_ENV_VAR];
+    expect(performanceMode(root)).toBe("authorized");
+  });
+
+  it("serves the preview when only the showcase flag is set", () => {
+    const root = projectRoot();
+    delete process.env[PERFORMANCE_UI_GATE_ENV_VAR];
+    process.env[PERFORMANCE_SHOWCASE_ENV_VAR] = "true";
+    expect(performanceMode(root)).toBe("showcase");
+  });
+
+  it("is off when neither flag is set", () => {
+    const root = projectRoot();
+    delete process.env[PERFORMANCE_UI_GATE_ENV_VAR];
+    delete process.env[PERFORMANCE_SHOWCASE_ENV_VAR];
+    expect(performanceMode(root)).toBe("off");
+  });
+
+  it("treats only the exact string as a request for either mode", () => {
+    const root = projectRoot();
+    for (const value of ["TRUE", "1", "yes", " true", "false", ""]) {
+      process.env[PERFORMANCE_UI_GATE_ENV_VAR] = "true";
+      process.env[PERFORMANCE_SHOWCASE_ENV_VAR] = value;
+      // Not a showcase request, so no conflict: the authorized gate
+      // decides, and here it is valid.
+      expect(performanceMode(root), `showcase=${value}`).toBe("authorized");
+
+      process.env[PERFORMANCE_UI_GATE_ENV_VAR] = value;
+      process.env[PERFORMANCE_SHOWCASE_ENV_VAR] = "true";
+      expect(performanceMode(root), `authorized=${value}`).toBe("showcase");
     }
   });
 });

@@ -47,3 +47,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# A12E: the showcase end-to-end build's own output directory.
+.next-showcase/
