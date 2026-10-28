@@ -17263,3 +17263,135 @@ against the A12B merge remains empty**.
 PR #26. **Not merged, A12D/A13 not started, analytics not activated
 publicly, and A12C is not self-accepted.** The reachability limitation
 recorded at D201 is unchanged and remains open.
+
+## D205 — A12D: proving A12 against real artifacts, and the one §13.1 gap that found
+
+**Context.** A12B (`76bb5ec`) and A12C (`3071504`) are merged and their
+post-merge checks are green. A12D is the final A12 slice: **hardening and
+closeout, not feature development**. It adds no metric, filter, page,
+endpoint or gate, and changes no default.
+
+**What A12D set out to settle.** Everything A12 claims rests on two
+artifacts it does not own — the sealed A10B5 report and A11's persisted
+facts — and every test so far drove either a pure function or a fixture.
+A fixture can satisfy a function while saying nothing about whether the
+deployed path reads the real artifact, verifies it, and refuses when it
+cannot. A12D closes that gap, and reports honestly where it could not.
+
+### Historical, against the authentic artifact
+
+`tests/test_a12d_integration.py` drives the **mounted router** against
+the report where the operator mounted it, read-only; it is never copied
+into the repository, and nothing derived from it is committed. Eleven
+proofs: both digests **recomputed from the bytes on disk** and compared
+with the response's own provenance *and* the accepted constants; the
+fixed `[2022-01-01, 2025-01-01)` window and the three policy versions
+read from the artifact rather than from a constant we chose; every
+rate's value, numerator and denominator, and the whole `target_counts`
+map, equal to the report's across TP1/TP2/TP3/PRIMARY; the §13.1 pairing
+walked over seven real dimensions and every published row; and the
+failure modes — missing, unset, truncated, wrong hash, wrong core digest,
+remote URL, and **one flipped byte at identical length**, which takes the
+surface down rather than serving a wrong claim.
+
+The report is present on this machine, so these ran. **On a machine
+without it they skip with a named `NOT_RUN` reason, and a skip is never
+reported as a pass** — the evidence report says so explicitly, because
+fixture coverage does not prove authentic integration.
+
+### Forward, against real persisted facts
+
+`tests/forward_tracking/test_a12d_forward_http.py` drives the same
+router against a **real PostgreSQL** holding real A11 rows, through the
+whole path: SQL snapshot, model validation, resolver replay, disclosure
+floor, response model, JSON. Ten proofs covering target-level identity
+(the same evidence resolves TP1 hit while TP2 and TP3 stay open),
+denominator semantics, pending counted but never rated, a genuine zero
+distinguishable from a withheld rate, provenance read from the persisted
+signals rather than asserted as a constant, and a read that mutates
+nothing.
+
+Three are disclosure proofs rather than correctness proofs: a 29-signal
+population returns 403 with **no count, instrument, outcome or signal
+field anywhere in the body**; narrowing filters stay closed even for a
+*disclosable* population, so the refusal is a policy and not a size
+check; and a breakdown containing a 3-row slice is **refused whole**,
+because publishing the parent and the visible siblings would reconstruct
+the hidden one by subtraction.
+
+### Backend ↔ frontend contract parity, on real evidence
+
+The web mirrors the engine's contract in Zod, and a fixture only proves
+the mirror is self-consistent. Six real historical responses — six
+dimensions across all four target populations, **26 published rows** —
+were produced from the authentic artifact and validated against the web
+contract. **PASS**, including the `direction` dimension where coverage
+is absent by design and the NEWS cell that publishes coverage without
+target metrics. The captured responses hold real A10B5 figures, so they
+were written outside the repository and discarded: this is recorded as a
+one-off environment verification rather than a committed test, because
+committing it would publish the evidence it validates.
+
+### The boundary, from the browser's side
+
+`performanceBoundary.spec.ts` asks what the unit suite cannot: with the
+surface **enabled**, is there another way in, and does the browser ever
+touch the engine? Twelve guessed paths — sub-paths, casing variants, a
+`.json` suffix, and four plausible proxy routes — are all 404;
+`/performance/` is a 308 canonicalisation to the one route, not a second
+handler. Across both populations and a selector submit, **zero requests
+reach the engine origin and zero analytics requests are made at all**.
+The served HTML contains no engine address, no gate variable, no report
+path and no database URL.
+
+### The one real gap, found and fixed
+
+Every published dimension except `timeframe` **pools all seven
+timeframes into one population**, and that population is dominated by
+the finest timeframe, which also resolves most often. §13.1's final
+prohibition is exactly about reading such a figure as representative of
+each timeframe — and nothing on the page said so. A static note now
+appears on every pooled slice, is absent on the timeframe breakdown
+itself, **quotes no research figure**, adds no metric, and points at the
+control that answers the question properly.
+
+### A deviation recorded rather than fixed
+
+§C.4 lists *empty* ("no decisions observed yet") and *insufficient* as
+separate presentations. They are deliberately merged for forward
+evidence, because the backend refuses an empty population and a
+29-signal population **identically — and must**. Telling the reader
+"nothing observed yet" when there are 29 would be false; "below the
+disclosure minimum" is true of both. Distinguishing them in the UI would
+require the backend to disclose which case applies, which is the leak
+the floor exists to prevent.
+
+**Checks.** `ruff` clean; engine **4,712 passed, 0 skipped** with the
+disposable database and the authentic report both mounted; web lint,
+typecheck and build clean; **555 unit tests** and **89 Playwright
+tests**, the axe audit over six states still reporting **zero WCAG 2.1
+A/AA violations with no rule disabled**; `git diff --check` clean. Zero
+provider requests. No production database, retained smoke evidence or
+unverified instance was touched, and **no gate was enabled anywhere**.
+
+**Deliverables.** `docs/A12D_EVIDENCE_REPORT.md` (PASS / FAIL /
+`NOT_RUN` per check, with blockers named),
+`reviews/OPTION_A_A12_FINAL_REVIEW_CHECKLIST.md` (surface-by-surface
+against §13.1 and the A12A rules, with the external-acceptance boxes
+left unchecked), and this record.
+
+**Open items, handed to A13.** The access-and-publication decision; an
+authentication and authorization layer, which A12 deliberately does not
+implement; **reachability** — the web gate establishes the activation's
+provenance, not where an enabled surface can be reached, and no check
+inside the application can tell a restricted host from a public one; the
+deferred per-signal surface (§B.2.2) and Analyze strip (§C.3); and
+revisiting the disclosure floor once an authenticated audience exists,
+since it is a disclosure control, not an anonymity guarantee. A11E's
+untested live scope is unchanged — A12D made no provider call.
+
+**Status.** A12A `DESIGN / ACCEPTED`; A12B and A12C **merged**; **A12D
+`IMPLEMENTED / INDEPENDENT ACCEPTANCE PENDING`**. **Not merged, A13 not
+started, analytics not activated publicly, and A12 is not marked
+accepted by its author.** No predictive accuracy, profitability, win
+rate or live-performance claim is made or authorized.

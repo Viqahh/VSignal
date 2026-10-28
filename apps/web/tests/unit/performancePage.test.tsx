@@ -440,6 +440,27 @@ describe("warnings and provenance", () => {
     ).toBeInTheDocument();
   });
 
+  it("warns that a pooled slice is not a per-timeframe figure", async () => {
+    // §13.1 forbids presenting a candidate-weighted pooled figure as
+    // representative of each timeframe. Every dimension but `timeframe`
+    // pools them, so the note appears there and nowhere else.
+    await renderPage({ dimension: "requested_strategy" });
+    expect(
+      screen.getByText(/pools every timeframe into one population/),
+    ).toBeInTheDocument();
+  });
+
+  it("omits the pooling warning on the timeframe breakdown itself", async () => {
+    loadHistoricalEvidence.mockResolvedValue({
+      ok: true,
+      data: { ...HISTORICAL, dimension: "timeframe" },
+    });
+    await renderPage({ dimension: "timeframe" });
+    expect(
+      screen.queryByText(/pools every timeframe into one population/),
+    ).not.toBeInTheDocument();
+  });
+
   it("offers no arbitrary historical date range", async () => {
     await renderPage();
     expect(screen.queryByLabelText(/date/i)).not.toBeInTheDocument();

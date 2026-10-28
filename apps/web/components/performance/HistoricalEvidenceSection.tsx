@@ -14,6 +14,7 @@
 import { Notice } from "../ui/Notice";
 import {
   HISTORICAL_EVIDENCE_DISCLOSURE,
+  HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE,
   PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE,
   PERFORMANCE_NO_CLAIM_DISCLOSURE,
   PERFORMANCE_SAMPLE_DISCLOSURE,
@@ -83,6 +84,17 @@ export function HistoricalEvidenceSection({
           </span>
         )}
       </div>
+
+      {/*
+        §13.1: a pooled rate is substantially a finest-timeframe rate,
+        and must not be read as representative of each timeframe. Every
+        dimension except `timeframe` pools them.
+      */}
+      {response.dimension !== "timeframe" && (
+        <Notice tone="warning">
+          {HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE}
+        </Notice>
+      )}
 
       {rowWarnings.length > 0 && (
         <div className="space-y-2" data-testid="row-warnings">

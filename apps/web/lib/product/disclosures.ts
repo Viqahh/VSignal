@@ -73,3 +73,17 @@ export const PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE =
 
 export const PERFORMANCE_NO_CLAIM_DISCLOSURE =
   "No profit, win rate or forecast is published here. These are recorded evaluation outcomes against a frozen target policy, not a guarantee of future results.";
+
+/**
+ * A12D: §13.1's last prohibition, made visible where it applies.
+ *
+ * Every published dimension except `timeframe` pools all seven
+ * timeframes into one population, and that population is dominated by
+ * the finest one — which also resolves most often. A pooled rate is
+ * therefore substantially a finest-timeframe rate, and §13.1 forbids
+ * presenting it as representative of each timeframe. The note states
+ * the composition without quoting any research figure, and points at
+ * the control that answers the question properly.
+ */
+export const HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE =
+  "This slice pools every timeframe into one population, and that population is dominated by the finest timeframe, which also resolves most often. Read it as a pooled figure, not as representative of any single timeframe — group results by Timeframe for that.";
