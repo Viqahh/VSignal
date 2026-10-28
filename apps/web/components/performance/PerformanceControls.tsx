@@ -103,11 +103,22 @@ export function PerformanceControls({
       aria-label="Evidence selection"
     >
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:gap-6">
-        <fieldset className="min-w-0 shrink-0">
+        <fieldset className="min-w-0 xl:w-[23rem] xl:shrink-0">
           <legend className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
             Evidence class
           </legend>
-          <div className="inline-flex rounded-lg border border-border bg-background/60 p-1">
+          {/*
+            `flex w-full`, not `inline-flex`. An inline-flex row of two
+            `whitespace-nowrap` segments has an intrinsic floor -- about
+            334px here -- that no ancestor can shrink, so below roughly
+            380px it pushed the whole document sideways. It cleared
+            390px on macOS by a few pixels and failed on CI's wider
+            Linux metrics, which is exactly the kind of margin that
+            should not be load-bearing. Full width with flexible
+            segments has no floor, and the labels wrap inside their own
+            segment at the narrowest sizes instead of escaping.
+          */}
+          <div className="flex w-full rounded-lg border border-border bg-background/60 p-1">
             {EVIDENCE_CLASSES.map((value) => {
               const active = value === evidence;
               return (
@@ -117,8 +128,8 @@ export function PerformanceControls({
                   data-active={active}
                   className={
                     active
-                      ? "cursor-pointer whitespace-nowrap rounded-md bg-primary/15 px-3 py-1.5 text-sm font-semibold text-primary ring-1 ring-primary/30 focus-within:ring-2 focus-within:ring-ring"
-                      : "cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-secondary-foreground hover:text-foreground focus-within:ring-2 focus-within:ring-ring"
+                      ? "flex-1 cursor-pointer rounded-md bg-primary/15 px-3 py-1.5 text-center text-sm font-semibold text-primary ring-1 ring-primary/30 focus-within:ring-2 focus-within:ring-ring sm:whitespace-nowrap"
+                      : "flex-1 cursor-pointer rounded-md px-3 py-1.5 text-center text-sm font-medium text-secondary-foreground hover:text-foreground focus-within:ring-2 focus-within:ring-ring sm:whitespace-nowrap"
                   }
                 >
                   <input
@@ -143,7 +154,7 @@ export function PerformanceControls({
           <Field
             id="performance-target"
             name="target"
-            label="Target population"
+            label="Market & Target"
             value={target}
             options={PERFORMANCE_TARGETS.map((item) => ({
               value: item.id,
@@ -160,7 +171,7 @@ export function PerformanceControls({
             <Field
               id="performance-dimension"
               name="dimension"
-              label="Breakdown"
+              label="Group Results By"
               value={dimension}
               options={HISTORICAL_DIMENSIONS.map((item) => ({
                 value: item.id,
@@ -172,7 +183,7 @@ export function PerformanceControls({
             <Field
               id="performance-row"
               name="row"
-              label="Published row"
+              label="View Details"
               value={row ?? rowOptions[0].value}
               options={rowOptions}
             />
@@ -187,6 +198,19 @@ export function PerformanceControls({
           Update view
         </Button>
       </div>
+      {/*
+        Said plainly, because a row of controls looks like a filter
+        stack: these select *one published slice at a time*. The report
+        publishes each dimension separately and the forward endpoint
+        refuses narrowing filters outright, so no combination of these
+        controls intersects dimensions.
+      */}
+      <p className="mt-3 text-xs text-secondary-foreground">
+        These select one published slice at a time — a breakdown dimension
+        and a row within it. They are not combined into a
+        multi-dimensional filter, and no market, timeframe or strategy
+        filter is applied.
+      </p>
     </form>
   );
 }

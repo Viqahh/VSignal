@@ -17196,3 +17196,70 @@ diff against the A12B merge remains empty.
 PR #26. **Not merged, A12D/A13 not started, analytics not activated
 publicly, and A12C is not self-accepted.** The reachability limitation
 recorded at D201 is unchanged and remains open.
+
+## D204 — A12C: a control with an intrinsic floor, and plainer selector names
+
+**Context.** The D203 redesign was accepted visually and semantically,
+but exact-SHA CI **40661084483** on `a00d480` failed one responsive
+test: the historical instrument breakdown overflowed the document by
+**5px at 390px**, on the first attempt and the retry; the other 80
+Playwright tests passed.
+
+**P1 root cause — measured.** The culprit was **the new segmented
+evidence switch**, not the table. Its container was `inline-flex` with
+two `whitespace-nowrap` segments, which gives it an intrinsic minimum of
+about **334px that no ancestor can shrink**. Measured locally: 390px
+cleared it by a hair (`over=0`), **375px overflowed by 7px** and 320px
+by **62px**. CI's Linux font metrics are slightly wider, so the same
+control that fit on macOS at 390px did not fit there — a five-pixel
+margin that should never have been load-bearing.
+
+**Fix:** the container is `flex w-full` with `flex-1` segments, so it has
+no intrinsic floor and sizes to the bar instead of the text. The labels
+keep `whitespace-nowrap` from `sm` up, where there is room for them, and
+wrap inside their own segment below it. **Nothing is hidden, removed,
+shortened or clipped**, no global `overflow-x` is used, and no assertion
+was weakened.
+
+**Verified** at 320, 360, 375, 390, 414, 600, 640, 700, 768, 900, 901,
+1024, 1025, 1280 and 1440px across all three page states: **document
+overflow 0 everywhere**, with the breakdown table's own internal scroll
+still engaging where it genuinely exceeds its column. The responsive
+suite now pins **320 and 375** alongside the existing widths, so the
+narrow end is asserted rather than sampled.
+
+**P2 — selector names and readable keys.**
+
+- `Target population` → **Market & Target**; `Breakdown` → **Group
+  Results By**; `Published row` → **View Details**.
+- Published keys are shown as words where they are a closed vocabulary
+  of SNAKE_CASE terms — `TREND_FOLLOWING` reads **Trend Following**,
+  `MEAN_REVERSION` **Mean Reversion**, `NEWS` **News**. **The exact
+  backend key is what travels**: it is the `<option>` value, the query
+  parameter and the saved selection, and on a breakdown row it stays on
+  the element as `data-key` and in its tooltip, so the evidence's own
+  vocabulary is never lost. The Evidence Status card still prints the
+  exact key. This is the separation `TP1` already has over the stored
+  `"1"`.
+- **Identifier-shaped keys are left exactly as published** — an
+  instrument symbol and a canonical timeframe are identifiers, not
+  phrases, and "Btcusdt" would be both wrong and unsearchable. A test
+  pins that.
+- Because a row of controls *looks* like a filter stack, the bar now
+  says plainly that it selects **one published slice at a time** and
+  that no market, timeframe or strategy filter is applied. The report
+  publishes each dimension separately and the forward endpoint refuses
+  narrowing filters outright, so nothing here intersects dimensions.
+
+**Checks.** Web lint, typecheck and `next build` clean; **553 unit tests
+across 36 files** and **83 Playwright tests** pass, twice consecutively,
+with axe-core over six states still reporting **zero WCAG 2.1 A/AA
+violations, no rule disabled and nothing allowlisted**. Every A12A/A12B
+contract, suppression rule, security gate, default-off state and
+historical/forward separation is unchanged, and **the engine diff
+against the A12B merge remains empty**.
+
+**Status.** A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING`; same branch and
+PR #26. **Not merged, A12D/A13 not started, analytics not activated
+publicly, and A12C is not self-accepted.** The reachability limitation
+recorded at D201 is unchanged and remains open.

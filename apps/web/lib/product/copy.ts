@@ -400,3 +400,41 @@ export const DISPOSITION_LABEL: Record<string, string> = {
   SURFACE_NOT_TRACKABLE: "Surface not trackable",
   PLAN_ALREADY_EXPIRED: "Plan already expired",
 };
+
+/**
+ * A12C: the dimensions whose published keys are a closed vocabulary of
+ * SNAKE_CASE words, and so can be shown as words.
+ *
+ * Everything else keeps its key verbatim: an instrument symbol
+ * (`BTCUSDT`), a canonical timeframe (`M15`) and a year are identifiers,
+ * not phrases, and "Btcusdt" would be both wrong and unsearchable.
+ */
+const HUMANIZED_DIMENSIONS = new Set([
+  "requested_strategy",
+  "selected_strategy",
+  "requested_strategy_family",
+  "selected_strategy_family",
+  "trading_style",
+  "direction",
+  "asset_class",
+  "asset_family",
+  "disposition",
+  "lifecycle_state",
+  "surface",
+]);
+
+/**
+ * A published breakdown key, as a label.
+ *
+ * **Display only.** The exact backend key is what travels in every
+ * request and every saved selection; this is the same label/value
+ * separation `TP1` already has over the stored `"1"`. Where the label
+ * replaces the key on screen, the key stays available on the element.
+ */
+export function breakdownKeyLabel(
+  dimension: string | null | undefined,
+  key: string,
+): string {
+  if (!dimension || !HUMANIZED_DIMENSIONS.has(dimension)) return key;
+  return readableCode(key);
+}

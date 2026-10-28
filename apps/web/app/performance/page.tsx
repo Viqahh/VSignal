@@ -28,7 +28,10 @@ import { ForwardEvidenceSection } from "../../components/performance/ForwardEvid
 import { HistoricalEvidenceSection } from "../../components/performance/HistoricalEvidenceSection";
 import { PerformanceControls } from "../../components/performance/PerformanceControls";
 import { PERFORMANCE_DISCLOSURE } from "../../lib/product/disclosures";
-import { performanceErrorCopy } from "../../lib/product/copy";
+import {
+  breakdownKeyLabel,
+  performanceErrorCopy,
+} from "../../lib/product/copy";
 import {
   HISTORICAL_DIMENSIONS,
   isEvidenceClassId,
@@ -91,8 +94,11 @@ export default async function PerformancePage({
   const rowOptions =
     result.ok && result.data.evidence_class === "HISTORICAL_SIMULATED"
       ? result.data.breakdowns.map((breakdown) => ({
+          // The value is the exact published key -- that is what the
+          // request and the saved selection carry. The label is a
+          // display form, the same separation `TP1` has over `"1"`.
           value: breakdown.key,
-          label: breakdown.key,
+          label: breakdownKeyLabel(dimension, breakdown.key),
         }))
       : undefined;
 

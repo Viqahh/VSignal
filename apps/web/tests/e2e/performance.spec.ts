@@ -29,6 +29,13 @@ const DENIALS = [
 ];
 
 const VIEWPORTS = [
+  // 320px is the narrowest width the product supports, and the width
+  // at which a control with an intrinsic minimum shows it first. 390px
+  // cleared the old segmented switch by a few pixels on macOS while
+  // failing on CI's wider Linux metrics, so the narrow end is pinned
+  // rather than sampled.
+  { label: "narrow", width: 320, height: 844 },
+  { label: "small-phone", width: 375, height: 844 },
   { label: "mobile", width: 390, height: 844 },
   { label: "tablet", width: 768, height: 1024 },
   { label: "stacked-table", width: 900, height: 900 },

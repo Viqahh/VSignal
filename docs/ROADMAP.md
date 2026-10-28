@@ -821,7 +821,7 @@ Status legend:
   the existing shell and primitives, rendered **server-side with no
   public analytics proxy route**, behind a second default-off web gate
   (`VSIGNAL_PERFORMANCE_UI_ENABLED`) whose off
-  state is a framework 404. **Remediated at D201, D202 and D203** after independent
+  state is a framework 404. **Remediated at D201, D202, D203 and D204** after independent
   review returned CHANGES REQUIRED: a double-counted forward pending
   figure, a false claim that reading `process.env` kept a `.env` file
   from enabling the surface (Next loads `.env*` into `process.env`,
@@ -846,7 +846,10 @@ Status legend:
   bar, four headline cards, responsive Breakdown / Outcome Distribution
   columns) while declining the parts of it the backend cannot support —
   no narrowing filter bar, no TP-vs-SL multiple and no share chart,
-  because a share is a rate the engine never published. Historical and forward evidence stay
+  because a share is a rate the engine never published. **D204** fixed
+  the segmented switch's intrinsic width floor, which overflowed the
+  document at 390px on CI's Linux metrics, and renamed the selectors
+  while keeping the exact published key as the submitted value. Historical and forward evidence stay
   structurally separate, suppressed rates render as words and counts
   rather than `0%`, forward narrowing filters are absent rather than
   broken, and no win rate, accuracy, profitability or predictive claim

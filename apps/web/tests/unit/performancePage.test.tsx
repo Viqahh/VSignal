@@ -320,7 +320,7 @@ describe("warnings and provenance", () => {
     // This row is comfortably sampled and carries no warning of its own.
     expect(screen.queryByTestId("row-warnings")).not.toBeInTheDocument();
     const elsewhere = elsewhereText();
-    expect(elsewhere).toContain("not to MEAN_REVERSION");
+    expect(elsewhere).toContain("not to Mean Reversion");
     expect(elsewhere).toContain("Fewer than 10,000 resolved outcomes");
     expect(elsewhere).toContain("by design, not through failure");
   });
@@ -330,7 +330,7 @@ describe("warnings and provenance", () => {
     expect(rowWarningText()).toContain("by design, not through failure");
     expect(rowWarningText()).toContain("funnel measurement, not a hit rate");
     const elsewhere = elsewhereText();
-    expect(elsewhere).toContain("not to NEWS");
+    expect(elsewhere).toContain("not to News");
     expect(elsewhere).toContain("Fewer than 10,000 resolved outcomes");
     // ...and the row's own two are not repeated as someone else's.
     expect(elsewhere).not.toContain("by design, not through failure");
@@ -339,9 +339,11 @@ describe("warnings and provenance", () => {
   it("keeps each warning in its own breakdown row", async () => {
     await renderPage({ dimension: "requested_strategy" });
     const table = screen.getByTestId("historical-breakdown");
+    // Keyed by the exact published key, which the row keeps even
+    // though it displays a readable label.
     const byKey = Object.fromEntries(
       Array.from(table.querySelectorAll("tbody tr")).map((tr) => [
-        tr.querySelector("th")?.textContent ?? "",
+        tr.querySelector("th")?.getAttribute("data-key") ?? "",
         Array.from(tr.querySelectorAll("[data-warning]")).map((node) =>
           node.getAttribute("data-warning"),
         ),
@@ -529,12 +531,25 @@ describe("the breakdown table", () => {
 
   it("keeps the server's row order", async () => {
     await renderPage({ dimension: "requested_strategy" });
-    const rows = Array.from(
+    const cells = Array.from(
       screen
         .getByTestId("historical-breakdown")
         .querySelectorAll("tbody th[scope='row']"),
-    ).map((cell) => cell.textContent);
-    expect(rows).toEqual(["MEAN_REVERSION", "NEWS", "TREND_FOLLOWING"]);
+    );
+    // The exact published keys travel with the rows, in the server's
+    // order; the readable label is display only.
+    expect(cells.map((cell) => cell.getAttribute("data-key"))).toEqual([
+      "MEAN_REVERSION",
+      "NEWS",
+      "TREND_FOLLOWING",
+    ]);
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      "Mean Reversion",
+      "News",
+      "Trend Following",
+    ]);
+    // ...and the key stays reachable from the cell itself.
+    expect(cells[0]).toHaveAttribute("title", "MEAN_REVERSION");
   });
 
   it("labels every cell for the mobile card layout that hides the header row", async () => {
@@ -548,6 +563,31 @@ describe("the breakdown table", () => {
         cell.getAttribute("data-label"),
       );
       expect(labels).toEqual(headers);
+    }
+  });
+
+  it("labels the row selector readably while submitting the exact key", async () => {
+    await renderPage({ dimension: "requested_strategy" });
+    const select = screen.getByLabelText("View Details") as HTMLSelectElement;
+    expect(
+      Array.from(select.options).map((option) => [
+        option.value,
+        option.textContent,
+      ]),
+    ).toEqual([
+      ["MEAN_REVERSION", "Mean Reversion"],
+      ["NEWS", "News"],
+      ["TREND_FOLLOWING", "Trend Following"],
+    ]);
+  });
+
+  it("leaves identifier-shaped keys exactly as published", async () => {
+    // An instrument symbol and a canonical timeframe are identifiers,
+    // not phrases: "Btcusdt" would be wrong and unsearchable.
+    await renderPage({ dimension: "instrument" });
+    const select = screen.getByLabelText("View Details") as HTMLSelectElement;
+    for (const option of Array.from(select.options)) {
+      expect(option.textContent).toBe(option.value);
     }
   });
 

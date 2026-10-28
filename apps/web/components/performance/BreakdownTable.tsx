@@ -28,6 +28,7 @@
 
 import { formatRateStringAsPercent } from "../../lib/format/percent";
 import {
+  breakdownKeyLabel,
   performanceWarningCopy,
   performanceWarningLabel,
   suppressionCopy,
@@ -143,12 +144,17 @@ export function HistoricalBreakdownTable({
         <tbody>
           {response.breakdowns.map((row) => (
             <tr key={row.key}>
+              {/* The label reads as words; the published key stays on
+                  the element and in its tooltip, so the evidence's own
+                  vocabulary is never lost. */}
               <th
                 scope="row"
-                className="whitespace-nowrap font-semibold"
+                className="font-semibold"
                 data-label={dimensionLabel}
+                data-key={row.key}
+                title={row.key}
               >
-                {row.key}
+                {breakdownKeyLabel(response.dimension, row.key)}
               </th>
               {hasCoverage && (
                 <td data-label="Signal Coverage">
@@ -220,10 +226,12 @@ export function ForwardBreakdownTable({
             <tr key={row.key}>
               <th
                 scope="row"
-                className="whitespace-nowrap font-semibold"
+                className="font-semibold"
                 data-label={response.breakdown_by ?? "Slice"}
+                data-key={row.key}
+                title={row.key}
               >
-                {row.key}
+                {breakdownKeyLabel(response.breakdown_by, row.key)}
               </th>
               <td className="tabular-nums" data-label="Candidates">
                 {row.candidate_count}

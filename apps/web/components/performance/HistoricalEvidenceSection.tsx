@@ -18,7 +18,10 @@ import {
   PERFORMANCE_NO_CLAIM_DISCLOSURE,
   PERFORMANCE_SAMPLE_DISCLOSURE,
 } from "../../lib/product/disclosures";
-import { performanceWarningCopy } from "../../lib/product/copy";
+import {
+  breakdownKeyLabel,
+  performanceWarningCopy,
+} from "../../lib/product/copy";
 import { coverageIsDefinedFor } from "../../lib/contracts/performance";
 import type { HistoricalAnalyticsResponse } from "../../lib/contracts/performance";
 import { HistoricalBreakdownTable } from "./BreakdownTable";
@@ -55,6 +58,7 @@ export function HistoricalEvidenceSection({
     (warning) => !rowWarnings.includes(warning),
   );
   const coverageDefined = coverageIsDefinedFor(response.dimension);
+  const rowLabel = row ? breakdownKeyLabel(response.dimension, row.key) : null;
   const counts = row?.target_counts;
 
   return (
@@ -73,7 +77,9 @@ export function HistoricalEvidenceSection({
         {row && (
           <span className="text-xs text-secondary-foreground">
             {response.population} · {dimensionLabel}:{" "}
-            <span className="font-semibold text-foreground">{row.key}</span>
+            <span className="font-semibold text-foreground" title={row.key}>
+              {rowLabel}
+            </span>
           </span>
         )}
       </div>
@@ -92,7 +98,7 @@ export function HistoricalEvidenceSection({
         <Notice>
           <span className="block font-semibold">
             Applies to other rows of this breakdown, not to
-            {row ? ` ${row.key}` : " the selected slice"}:
+            {rowLabel ? ` ${rowLabel}` : " the selected slice"}:
           </span>
           <ul className="mt-1 list-disc space-y-1 pl-5">
             {elsewhereWarnings.map((warning) => (
@@ -141,7 +147,7 @@ export function HistoricalEvidenceSection({
             title="Outcome distribution"
             subtitle={
               row
-                ? `Target states for ${row.key}, as published.`
+                ? `Target states for ${rowLabel}, as published.`
                 : "No row selected."
             }
           >
