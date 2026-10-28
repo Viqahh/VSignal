@@ -1,5 +1,6 @@
 import { expect, test, type Browser } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 /**
@@ -87,10 +88,21 @@ test.beforeAll(async () => {
     VSIGNAL_PERFORMANCE_UI_ENABLED: "false",
     VSIGNAL_ENGINE_BASE_URL: SPY,
   };
+  /*
+    `next build` rewrites `tsconfig.json`, adding include globs for its
+    own `distDir`. For the normal build those entries are committed and
+    expected; for this one they would leave a generated reference to a
+    test-only directory in an authored file, and a dirty worktree after
+    every run. The file is restored byte-for-byte once the build is
+    done.
+  */
+  const tsconfig = "tsconfig.json";
+  const beforeBuild = await readFile(tsconfig, "utf-8");
   const build = run("node_modules/.bin/next", ["build"], showcaseEnv);
   const built = await new Promise<number>((resolve) =>
     build.on("close", (code) => resolve(code ?? 1)),
   );
+  await writeFile(tsconfig, beforeBuild);
   expect(built, `showcase build failed: ${output.join("").slice(-3000)}`).toBe(0);
 
   server = run("node_modules/.bin/next", ["start", "-p", String(PORT)], {
