@@ -230,23 +230,72 @@ def test_forward_breakdowns_are_ordered_and_hide_small_rows():
     assert [row.key for row in result.breakdowns] == ["M5"]
     assert result.omitted_breakdown_rows == 0
     result = _fold(rows, signals, events, breakdown_by="direction")
-    assert "signal_coverage" not in result.model_dump()["breakdowns"][0]["metrics"]
+    payload = result.model_dump()
+    assert "signal_coverage" not in payload["metrics"]
+    assert "trackable_surface_coverage" not in payload["metrics"]
+    assert "signal_coverage" not in payload["breakdowns"][0]["metrics"]
+    assert "trackable_surface_coverage" not in payload["breakdowns"][0]["metrics"]
+    assert "signal_coverage" in _fold(rows, signals, events).model_dump()["metrics"]
     rows[0] = {**rows[0], "direction": "SELL"}
     with pytest.raises(AnalyticsError, match="FORWARD_EVIDENCE_UNAVAILABLE"):
         _fold(rows, signals, events)
 
 
-def test_forward_breakdown_omits_subfloor_rows():
-    rows, signals, events = _batch(30, outcome="SL_HIT")
+def test_complementary_disclosure_and_overlapping_filters_fail_closed(monkeypatch):
+    rows, signals, events = _batch(30, outcome="TP_HIT")
     more_rows, more_signals, more_events = _batch(
-        5, outcome="SL_HIT", instrument="ETHUSDT"
+        1, outcome="SL_HIT", instrument="ETHUSDT"
+    )
+    rows += more_rows
+    signals += more_signals
+    events += more_events
+    parent = _fold(rows, signals, events)
+    assert parent.metrics.signal_coverage.denominator == 31
+    assert (parent.context_counts.tp_hit, parent.context_counts.sl_hit) == (30, 1)
+    with pytest.raises(AnalyticsError, match="POPULATION_BELOW_DISCLOSURE_FLOOR"):
+        _fold(rows, signals, events, breakdown_by="instrument")
+    for filters in (
+        {"instrument": "BTCUSDT"}, {"instrument": "ETHUSDT"},
+        {"timeframe": "M5"}, {"instrument": "BTCUSDT", "timeframe": "M5"},
+    ):
+        with pytest.raises(AnalyticsError, match="POPULATION_BELOW_DISCLOSURE_FLOOR"):
+            _fold(rows, signals, events, filters=filters)
+    from app.performance.forward import forward_slice
+
+    with pytest.raises(AnalyticsError, match="POPULATION_BELOW_DISCLOSURE_FLOOR"):
+        forward_slice(family="CRYPTO", level="1", filters={"instrument": "BTCUSDT"})
+    local = FastAPI()
+    local.include_router(router)
+    monkeypatch.setattr(
+        performance_api, "forward_slice",
+        lambda **kwargs: fold_forward(
+            rows, signals, events, reference_time=datetime(2026, 10, 21, 13, 1, tzinfo=UTC),
+            **kwargs,
+        ),
+    )
+    client = TestClient(local)
+    for query in ("breakdown_by=instrument", "instrument=BTCUSDT", "timeframe=M5"):
+        response = client.get(f"/api/v1/performance/forward?family=CRYPTO&level=1&{query}")
+        assert response.status_code == 403
+        assert response.json() == {"detail": {
+            "code": "POPULATION_BELOW_DISCLOSURE_FLOOR",
+            "message": "performance evidence not available",
+        }}
+        assert "30" not in response.text and "ETHUSDT" not in response.text
+
+
+def test_forward_complete_breakdown_keeps_true_counts():
+    rows, signals, events = _batch(30, outcome="TP_HIT")
+    more_rows, more_signals, more_events = _batch(
+        30, outcome="SL_HIT", instrument="ETHUSDT"
     )
     result = _fold(
         rows + more_rows, signals + more_signals, events + more_events,
         breakdown_by="instrument",
     )
-    assert [row.key for row in result.breakdowns] == ["BTCUSDT"]
-    assert result.omitted_breakdown_rows == 1
+    assert [(row.key, row.context_counts.tp_hit, row.context_counts.sl_hit)
+            for row in result.breakdowns] == [("BTCUSDT", 30, 0), ("ETHUSDT", 0, 30)]
+    assert (result.context_counts.tp_hit, result.context_counts.sl_hit) == (30, 30)
 
 
 def test_mounted_routes_return_typed_sanitized_refusals(monkeypatch):
@@ -323,6 +372,71 @@ def test_historical_report_hash_rejects_missing_corrupt_truncated_and_core_misma
     assert history.verified_report(str(report)) == core
 
 
+@pytest.mark.parametrize("dimension", ["requested_strategy", "selected_strategy"])
+def test_historical_warnings_follow_each_published_cell_without_news_targets(dimension):
+    def published(numerator, denominator, value):
+        return {
+            "value": value, "numerator": numerator, "denominator": denominator,
+            "sample_size": denominator,
+        }
+
+    trend = {
+        "target_policy": "risk-v0.3", "target_level": "TP1",
+        "metrics": {
+            "tp_vs_sl": published(4, 4, "1"),
+            "resolution_rate": published(4, 5, "0.8"),
+            "expired_rate": published(1, 5, "0.2"),
+            "ambiguous_rate": published(0, 5, "0"),
+        },
+        "counts": {"expired": 1, "ambiguous": 0, "insufficient_data": 0, "open": 0},
+    }
+    news = {
+        "metrics": {"signal_coverage": published(0, 40, "0")},
+        "counts": {
+            "outcome_eligible": 0, "historical_news_unsupported": 40,
+            "total_candidate_opportunities": 40,
+        },
+    }
+    core = {
+        "dataset_version": "historical-dataset-v0.4",
+        "aggregation_contract_version": "historical-aggregation-v0.1",
+        "outcome_policy_version": "outcome-policy-v0.1",
+        "breakdowns": {dimension: {"NEWS": news}},
+        "target_breakdowns": {dimension: {
+            "TREND_FOLLOWING": {"risk-v0.3/TP1": trend},
+        }},
+    }
+    full = history.historical_slice(
+        core, population="risk-v0.3/TP1", dimension=dimension
+    ).model_dump()
+    assert full["warnings"] == [
+        "LOW_SAMPLE", "INSUFFICIENT_RESOLUTION", "BY_DESIGN_ZERO_ELIGIBLE",
+        "COVERAGE_FUNNEL_NOTE",
+    ]
+    rows = {row["key"]: row for row in full["breakdowns"]}
+    assert rows["TREND_FOLLOWING"]["warnings"] == [
+        "LOW_SAMPLE", "INSUFFICIENT_RESOLUTION",
+    ]
+    assert rows["NEWS"]["warnings"] == [
+        "BY_DESIGN_ZERO_ELIGIBLE", "COVERAGE_FUNNEL_NOTE",
+    ]
+    assert rows["NEWS"]["metrics"]["signal_coverage"]["value"] == "0"
+    assert "tp_vs_sl" not in rows["NEWS"]["metrics"]
+    assert rows["NEWS"]["target_counts"] is None
+    selected = history.historical_slice(
+        core, population="risk-v0.3/TP1", dimension=dimension, key="NEWS"
+    ).model_dump()
+    assert selected["warnings"] == rows["NEWS"]["warnings"]
+    assert selected["context_counts"] is None
+    assert "tp_vs_sl" not in selected["metrics"]
+    selected_trend = history.historical_slice(
+        core, population="risk-v0.3/TP1", dimension=dimension,
+        key="TREND_FOLLOWING",
+    ).model_dump()
+    assert selected_trend["warnings"] == rows["TREND_FOLLOWING"]["warnings"]
+    assert selected_trend["metrics"]["resolution_rate"]["value"] == "0.8"
+
+
 def test_actual_sealed_a10_report_and_breakdowns_when_available():
     path = Path("/Users/viqahhh/VSignal-data/a10b5-production-v04/report.json")
     if not path.is_file():
@@ -335,11 +449,33 @@ def test_actual_sealed_a10_report_and_breakdowns_when_available():
     published = core["target_breakdowns"]["asset_class"]["CRYPTO"]
     expected = published["risk-v0.3/TP1"]["metrics"]["tp_vs_sl"]["value"]
     assert result.metrics.tp_vs_sl.value == expected
+    assert "COVERAGE_FUNNEL_NOTE" in result.warnings
     direction = history.historical_slice(
         core, population="risk-v0.3/TP1", dimension="direction"
     )
     assert [row.key for row in direction.breakdowns] == ["BUY", "SELL"]
     assert all("signal_coverage" not in row.metrics.model_dump() for row in direction.breakdowns)
+    assert all(row.warnings == [] for row in direction.breakdowns)
+    news = history.historical_slice(
+        core, population="risk-v0.3/TP1", dimension="requested_strategy", key="NEWS"
+    )
+    assert "BY_DESIGN_ZERO_ELIGIBLE" in news.warnings
+    assert news.metrics.tp_vs_sl is None
+    assert news.candidate_counts["historical_news_unsupported"] > 0
+    cross = history.historical_slice(
+        core, population="CROSS_ASSET_PRIMARY_TARGET/PRIMARY",
+        dimension="asset_class", key="FOREX",
+    )
+    assert "COVERAGE_FUNNEL_NOTE" not in cross.warnings
+    requested = history.historical_slice(
+        core, population="risk-v0.3/TP1", dimension="requested_strategy"
+    )
+    assert "BY_DESIGN_ZERO_ELIGIBLE" in requested.warnings
+    assert "NEWS" in {row.key for row in requested.breakdowns}
+    timeframe = history.historical_slice(
+        core, population="risk-v0.3/TP1", dimension="timeframe"
+    )
+    assert "LOW_SAMPLE" in next(row.warnings for row in timeframe.breakdowns if row.key == "D1")
     assert [row.key for row in history.historical_slice(
         core, population="risk-v0.3/TP1", dimension="timeframe"
     ).breakdowns] == ["M1", "M5", "M15", "M30", "H1", "H4", "D1"]

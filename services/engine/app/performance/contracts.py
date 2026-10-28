@@ -32,16 +32,34 @@ class RatePayload(BaseModel):
         return self
 
 
+HistoricalWarning = Literal[
+    "LOW_SAMPLE", "INSUFFICIENT_RESOLUTION", "COVERAGE_FUNNEL_NOTE",
+    "BY_DESIGN_ZERO_ELIGIBLE",
+]
+
+
 class HistoricalMetrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     signal_coverage: RatePayload | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    tp_vs_sl: RatePayload
-    resolution_rate: RatePayload
-    expired_rate: RatePayload
-    ambiguous_rate: RatePayload
+    tp_vs_sl: RatePayload | None = Field(default=None, exclude_if=lambda value: value is None)
+    resolution_rate: RatePayload | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    expired_rate: RatePayload | None = Field(default=None, exclude_if=lambda value: value is None)
+    ambiguous_rate: RatePayload | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def validate_target_metrics(self) -> HistoricalMetrics:
+        target_rates = (self.tp_vs_sl, self.resolution_rate, self.expired_rate, self.ambiguous_rate)
+        present = sum(rate is not None for rate in target_rates)
+        if present not in (0, 4):
+            raise ValueError("partial historical target metrics")
+        if not present and self.signal_coverage is None:
+            raise ValueError("historical cell has no published metric")
+        return self
 
 
 class HistoricalBreakdown(BaseModel):
@@ -50,7 +68,8 @@ class HistoricalBreakdown(BaseModel):
     key: str
     metrics: HistoricalMetrics
     candidate_counts: dict[str, int] | None = None
-    target_counts: dict[str, int]
+    target_counts: dict[str, int] | None
+    warnings: list[HistoricalWarning]
 
 
 class HistoricalWindow(BaseModel):
@@ -84,10 +103,7 @@ class HistoricalAnalyticsResponse(BaseModel):
     candidate_counts: dict[str, int] | None
     target_counts: dict[str, int] | None
     breakdowns: list[HistoricalBreakdown]
-    warnings: list[Literal[
-        "LOW_SAMPLE", "INSUFFICIENT_RESOLUTION", "COVERAGE_FUNNEL_NOTE",
-        "BY_DESIGN_ZERO_ELIGIBLE",
-    ]]
+    warnings: list[HistoricalWarning]
 
 
 class ForwardPopulation(BaseModel):

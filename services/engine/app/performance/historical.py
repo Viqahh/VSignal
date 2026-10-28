@@ -33,6 +33,10 @@ DIMENSIONS = frozenset({
     "requested_strategy", "selected_strategy", "direction", "year",
 })
 ORDERED_VALUES = {"timeframe": ("M1", "M5", "M15", "M30", "H1", "H4", "D1")}
+WARNING_ORDER = (
+    "LOW_SAMPLE", "INSUFFICIENT_RESOLUTION", "BY_DESIGN_ZERO_ELIGIBLE",
+    "COVERAGE_FUNNEL_NOTE",
+)
 
 
 def verified_report(path: str | None = None) -> dict[str, Any]:
@@ -92,38 +96,57 @@ def historical_slice(
     try:
         candidates = core["breakdowns"][dimension]
         targets = core["target_breakdowns"][dimension]
-        if key is not None and population not in targets.get(key, {}):
+        news = (
+            {"NEWS"} if family == "CRYPTO"
+            and dimension in {"requested_strategy", "selected_strategy"}
+            and "NEWS" in candidates else set()
+        )
+        if key is not None and population not in targets.get(key, {}) and key not in news:
             raise AnalyticsError("INVALID_PERFORMANCE_FILTER", 400)
         keys = [key] if key is not None else [
             value for value, groups in targets.items() if population in groups
         ]
+        if key is None:
+            keys.extend(sorted(news - set(keys)))
         order = ORDERED_VALUES.get(dimension)
         keys.sort(key=lambda value: (
             order.index(value) if order and value in order else len(order or ()), value
         ))
         rows = []
         for value in keys:
-            target = targets[value][population]
-            if target["target_policy"] + "/" + target["target_level"] != population:
+            target = targets.get(value, {}).get(population)
+            if target is not None and (
+                target["target_policy"] + "/" + target["target_level"] != population
+            ):
                 raise ValueError("target policy mismatch")
             # Coverage's candidate denominator mixes families on shared
             # dimensions. Only an asset class or instrument isolates it.
             candidate = (
                 candidates.get(value)
-                if dimension in {"asset_class", "instrument"} else None
+                if dimension in {"asset_class", "instrument"} or value in news else None
             )
+            if target is None and (
+                value not in news or candidate["counts"]["outcome_eligible"] != 0
+                or candidate["counts"]["historical_news_unsupported"]
+                != candidate["counts"]["total_candidate_opportunities"]
+            ):
+                raise ValueError("candidate-only historical cell is not accepted NEWS")
             metrics = {
                 "signal_coverage": _published_rate(candidate["metrics"]["signal_coverage"])
                 if candidate is not None else None,
-                **{name: _published_rate(target["metrics"][name]) for name in (
-                    "tp_vs_sl", "resolution_rate", "expired_rate", "ambiguous_rate"
-                )},
             }
+            if target is not None:
+                metrics.update({
+                    name: _published_rate(target["metrics"][name]) for name in (
+                        "tp_vs_sl", "resolution_rate", "expired_rate", "ambiguous_rate"
+                    )
+                })
             rows.append({
                 "key": value,
                 "metrics": metrics,
                 "candidate_counts": candidate["counts"] if candidate else None,
-                "target_counts": target["counts"],
+                "target_counts": target["counts"] if target else None,
+                "warnings": _warnings(metrics, value, dimension, population),
             })
         selected = rows[0] if key is not None else None
         return HistoricalAnalyticsResponse.model_validate({
@@ -143,11 +166,14 @@ def historical_slice(
             "context_counts": {
                 name: selected["target_counts"][name]
                 for name in ("expired", "ambiguous", "insufficient_data", "open")
-            } if selected else None,
+            } if selected and selected["target_counts"] else None,
             "candidate_counts": selected["candidate_counts"] if selected else None,
             "target_counts": selected["target_counts"] if selected else None,
             "breakdowns": rows,
-            "warnings": _warnings(selected["metrics"], key, population) if selected else [],
+            "warnings": selected["warnings"] if selected else [
+                warning for warning in WARNING_ORDER
+                if any(warning in row["warnings"] for row in rows)
+            ],
         })
     except AnalyticsError:
         raise
@@ -166,13 +192,15 @@ def _published_rate(source: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _warnings(metrics: dict, key: str | None, population: str) -> list[str]:
+def _warnings(metrics: dict, key: str, dimension: str, population: str) -> list[str]:
     warnings = []
-    if metrics["tp_vs_sl"]["denominator"] < 10_000:
+    if metrics.get("tp_vs_sl") and metrics["tp_vs_sl"]["denominator"] < 10_000:
         warnings.append("LOW_SAMPLE")
-    res = metrics["resolution_rate"]["value"]
+    res = metrics.get("resolution_rate", {}).get("value")
     if res is not None and Decimal(res) < Decimal("0.9"):
         warnings.append("INSUFFICIENT_RESOLUTION")
-    if population.startswith("risk-v0.3"):
+    if key == "NEWS" and dimension in {"requested_strategy", "selected_strategy"}:
+        warnings.append("BY_DESIGN_ZERO_ELIGIBLE")
+    if population.startswith("risk-v0.3/") and metrics["signal_coverage"] is not None:
         warnings.append("COVERAGE_FUNNEL_NOTE")
     return warnings

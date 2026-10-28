@@ -84,6 +84,9 @@ def fold_forward(
     filters = filters or {}
     if set(filters) - ALLOWED_DIMENSIONS or any(not isinstance(v, str) for v in filters.values()):
         raise AnalyticsError("INVALID_PERFORMANCE_FILTER", 400)
+    if filters:
+        # shortcut: narrow filters stay closed until A13 can prevent overlapping-query differencing.
+        raise AnalyticsError("POPULATION_BELOW_DISCLOSURE_FLOOR", 403)
     if breakdown_by is not None and breakdown_by not in BREAKDOWN_DIMENSIONS:
         raise AnalyticsError("INVALID_PERFORMANCE_FILTER", 400)
     if reference_time.utcoffset() != UTC.utcoffset(reference_time):
@@ -92,7 +95,6 @@ def fold_forward(
         o for o in opportunities_rows
         if (o["asset_family"] == "CRYPTO" if family == "CRYPTO"
             else o["asset_family"] != "CRYPTO")
-        and all(o.get(k) == v for k, v in filters.items())
     ]
     # Each opportunity is a single accepted slot, never an HTTP request.
     try:
@@ -204,6 +206,9 @@ def fold_forward(
         "omitted_breakdown_rows": 0,
     }
     if breakdown_by is not None:
+        if breakdown_by == "direction":
+            result["metrics"]["signal_coverage"] = None
+            result["metrics"]["trackable_surface_coverage"] = None
         keys = {
             lifecycle_by_signal[o["forward_signal_id"]]
             for o in tracked
@@ -239,7 +244,8 @@ def fold_forward(
                 "metrics": sub.metrics,
                 "context_counts": sub.context_counts,
             })
-        if not result["breakdowns"]:
+        if result["omitted_breakdown_rows"] or not result["breakdowns"]:
+            # Parent and visible siblings would reveal an omitted child by subtraction.
             raise AnalyticsError("POPULATION_BELOW_DISCLOSURE_FLOOR", 403)
     return ForwardAnalyticsResponse.model_validate(result)
 
@@ -256,6 +262,8 @@ def forward_slice(
         breakdown_by is not None and breakdown_by not in BREAKDOWN_DIMENSIONS
     ):
         raise AnalyticsError("INVALID_PERFORMANCE_FILTER", 400)
+    if filters:
+        raise AnalyticsError("POPULATION_BELOW_DISCLOSURE_FLOOR", 403)
     now = datetime.now(UTC)
     try:
         with get_engine().connect() as conn:
@@ -266,7 +274,6 @@ def forward_slice(
                     opportunities.c.asset_family == "CRYPTO"
                     if family == "CRYPTO" else opportunities.c.asset_family != "CRYPTO"
                 ]
-                where.extend(getattr(opportunities.c, k) == v for k, v in filters.items())
                 rows = [dict(x) for x in conn.execute(
                     select(opportunities).where(*where)
                     .order_by(opportunities.c.forward_opportunity_id)
