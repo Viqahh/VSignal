@@ -1,7 +1,7 @@
 /**
  * A12C metric presentation.
  *
- * Three rules hold here and are the reason this is one component rather
+ * Four rules hold here, and they are why this is one component rather
  * than markup repeated per section:
  *
  * 1. A withheld rate renders as words and counts, never as `0%`, never
@@ -13,6 +13,13 @@
  *    renders Resolution Rate and the sample size. The pairing cannot be
  *    broken by a later layout change because there is no component that
  *    renders TP-vs-SL alone.
+ * 4. **Nothing here computes a figure.** Every percentage shown is one
+ *    the engine published; no share, ratio or total is derived from
+ *    counts in the browser. That is why TP-vs-SL stays the published
+ *    `tp_hit / resolved` percentage and is not re-expressed as a
+ *    "2.3x TP vs SL" multiple: the multiple is a different statistic
+ *    that A10's accepted contract does not define and the engine never
+ *    published.
  */
 
 import { cn } from "../../lib/utils";
@@ -25,9 +32,11 @@ import type {
 } from "../../lib/contracts/performance";
 
 const EVIDENCE_TEXT = {
-  HISTORICAL_SIMULATED: "Historical · simulated",
-  FORWARD_OBSERVED: "Forward · observed",
+  HISTORICAL_SIMULATED: "Historical · Simulated",
+  FORWARD_OBSERVED: "Forward · Observed",
 } as const;
+
+type EvidenceClass = keyof typeof EVIDENCE_TEXT;
 
 /**
  * The evidence class, written out. The badge styling is a second cue
@@ -37,7 +46,7 @@ const EVIDENCE_TEXT = {
 export function EvidenceBadge({
   evidenceClass,
 }: {
-  evidenceClass: keyof typeof EVIDENCE_TEXT;
+  evidenceClass: EvidenceClass;
 }) {
   return (
     <span
@@ -54,10 +63,13 @@ export function EvidenceBadge({
   );
 }
 
+const CARD =
+  "flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-4 shadow-sm shadow-black/20";
+
 /**
  * One metric card.
  *
- * `rate` may be `undefined`, which is a real published state and not a
+ * `rate` may be absent, which is a real published state and not a
  * missing value to be filled: a dimension with no candidate denominator
  * of its own carries no Signal Coverage at all. The card then says so.
  */
@@ -75,17 +87,17 @@ export function RateCard({
   const suppressed = rate?.suppressed ?? false;
   return (
     <div
-      className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-background/40 p-4"
+      className={CARD}
       data-testid={testId}
       data-metric={label}
       data-suppressed={rate ? suppressed : undefined}
     >
-      <span className="text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
+      <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
         {label}
       </span>
       {!rate ? (
         <>
-          <span className="text-lg font-bold text-secondary-foreground">—</span>
+          <span className="text-xl font-bold text-secondary-foreground">—</span>
           <span className="text-xs leading-relaxed text-secondary-foreground">
             {absentNote ?? "Not published for this slice."}
           </span>
@@ -93,10 +105,10 @@ export function RateCard({
       ) : suppressed ? (
         <>
           {/*
-            No value, no bar, no colour. The counts stay truthful and the
-            reason is named, so the reader can see how far the evidence
-            is from the display minimum instead of reading a number that
-            the backend deliberately did not compute.
+            No value, no bar, no colour. The counts stay truthful and
+            the reason is named, so the reader can see how far the
+            evidence is from the display minimum instead of reading a
+            number the backend deliberately did not compute.
           */}
           <span className="text-sm font-semibold leading-snug text-warning">
             {suppressionCopy(rate.suppression_reason)}
@@ -109,16 +121,18 @@ export function RateCard({
         </>
       ) : (
         <>
-          <span className="text-2xl font-bold tabular-nums text-foreground">
-            {formatRateStringAsPercent(rate.value)}
-          </span>
-          <span className="font-mono text-xs text-secondary-foreground">
-            {rate.numerator} / {rate.denominator}
-          </span>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-3xl font-bold tabular-nums leading-none text-foreground">
+              {formatRateStringAsPercent(rate.value)}
+            </span>
+            <span className="font-mono text-xs text-secondary-foreground">
+              {rate.numerator} / {rate.denominator}
+            </span>
+          </div>
         </>
       )}
       {rate && (
-        <span className="text-xs text-secondary-foreground">
+        <span className="mt-auto pt-1 text-[11px] text-secondary-foreground">
           Sample size {rate.sample_size}
         </span>
       )}
@@ -127,23 +141,70 @@ export function RateCard({
 }
 
 /**
- * The target-outcome metric group.
+ * The fourth card: what this evidence *is*, beside what it says.
+ *
+ * Every line is read from the response. "Sealed" and "Live" describe the
+ * evidence class, not a connection state -- this page polls nothing.
+ */
+export function EvidenceStatusCard({
+  evidenceClass,
+  population,
+  detail,
+}: {
+  evidenceClass: EvidenceClass;
+  population: string;
+  detail: string;
+}) {
+  const forward = evidenceClass === "FORWARD_OBSERVED";
+  return (
+    <div className={CARD} data-testid="metric-evidence-status">
+      <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
+        Evidence status
+      </span>
+      <span
+        className={cn(
+          "text-xl font-bold leading-tight",
+          forward ? "text-primary" : "text-foreground",
+        )}
+      >
+        {forward ? "Observed (forward)" : "Sealed (historical)"}
+      </span>
+      <span className="break-words font-mono text-xs text-secondary-foreground">
+        {population}
+      </span>
+      <span className="mt-auto pt-1 text-[11px] leading-relaxed text-secondary-foreground">
+        {detail}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The four headline cards.
  *
  * TP-vs-SL never appears without Resolution Rate and the sample size, so
  * a ratio of targets to stops cannot be read without the share of
- * outcomes that actually resolved.
+ * outcomes that actually resolved. Expired and Ambiguous are published
+ * rates too, but they describe the shape of the outcome set rather than
+ * the headline, so they live beside their counts in `OutcomeDistribution`.
  */
 export function TargetMetricGroup({
   metrics,
   coverage,
   coverageAbsentNote,
+  evidenceClass,
+  population,
+  statusDetail,
 }: {
   metrics: HistoricalMetrics | ForwardMetrics;
   coverage?: RatePayload | null;
   coverageAbsentNote?: string;
+  evidenceClass: EvidenceClass;
+  population: string;
+  statusDetail: string;
 }) {
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <RateCard
         label="Signal Coverage"
         rate={coverage}
@@ -160,27 +221,16 @@ export function TargetMetricGroup({
         rate={metrics.resolution_rate}
         testId="metric-resolution-rate"
       />
-      <RateCard
-        label="Expired Rate"
-        rate={metrics.expired_rate}
-        testId="metric-expired-rate"
-      />
-      <RateCard
-        label="Ambiguous Rate"
-        rate={metrics.ambiguous_rate}
-        testId="metric-ambiguous-rate"
+      <EvidenceStatusCard
+        evidenceClass={evidenceClass}
+        population={population}
+        detail={statusDetail}
       />
     </div>
   );
 }
 
-/**
- * Outcome context: the counts behind the rates, including the ones that
- * are deliberately in no rate's denominator.
- *
- * `OPEN` and `INSUFFICIENT_DATA` are neither resolved nor settled, so
- * they appear here as counts and never as a percentage of anything.
- */
+/** A label/value pair in a compact definition grid. */
 export function OutcomeContext({
   counts,
   labels,
@@ -192,7 +242,7 @@ export function OutcomeContext({
     <dl className="vs-grid" data-testid="outcome-context">
       {labels.map(([key, label]) => (
         <div key={key} className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
+          <dt className="text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
             {label}
           </dt>
           <dd className="font-medium tabular-nums text-foreground">
@@ -204,21 +254,27 @@ export function OutcomeContext({
   );
 }
 
-/** A provenance / policy-version list. Values are shown verbatim. */
+/**
+ * A provenance / policy-version list. Values are shown verbatim.
+ *
+ * The value sits *under* its label rather than opposite it: a hash and
+ * an ISO timestamp are long, and in a half-width column a facing layout
+ * squeezed them into four-character ribbons. Stacked, each value gets
+ * the full column and stays readable.
+ */
 export function ProvenanceList({
   entries,
 }: {
   entries: ReadonlyArray<readonly [string, string]>;
 }) {
   return (
-    <dl className="mt-2">
+    <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
       {entries.map(([label, value]) => (
-        <div
-          key={label}
-          className="flex items-baseline justify-between gap-4 border-b border-border/50 py-2 text-sm last:border-b-0"
-        >
-          <dt className="shrink-0 text-secondary-foreground">{label}</dt>
-          <dd className="min-w-0 break-all text-right font-mono text-xs text-foreground">
+        <div key={label} className="min-w-0 border-b border-border/50 pb-2">
+          <dt className="text-[11px] uppercase tracking-wider text-secondary-foreground">
+            {label}
+          </dt>
+          <dd className="mt-0.5 break-all font-mono text-[11px] leading-relaxed text-foreground">
             {value}
           </dd>
         </div>

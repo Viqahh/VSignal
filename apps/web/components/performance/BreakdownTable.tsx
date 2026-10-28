@@ -11,6 +11,13 @@
  * that rule renders in its place -- a value never loses its column name
  * on a phone.
  *
+ * The wrapper is focusable and named. A region that scrolls must be
+ * reachable by keyboard -- a mouse user can drag it, and without
+ * `tabindex` a keyboard user simply cannot see the columns past the
+ * edge. Flagged by axe (`scrollable-region-focusable`) once the
+ * two-column layout made the table's column narrow enough to scroll at
+ * more widths.
+ *
  * Row order is the server's. The engine sorts deterministically -- the
  * canonical timeframe and disposition orders first, everything else
  * lexicographically -- and this component does not re-sort, so two
@@ -109,7 +116,12 @@ export function HistoricalBreakdownTable({
     (row) => row.metrics.signal_coverage !== undefined,
   );
   return (
-    <div className="vs-records-scroll vs-records-scroll--contained">
+    <div
+      className="vs-records-scroll vs-records-scroll--contained"
+      tabIndex={0}
+      role="region"
+      aria-label={`Historical breakdown by ${dimensionLabel}`}
+    >
       <table className="vs-records" data-testid="historical-breakdown">
         <caption className="vs-sr-only">
           Historical simulated evidence for {response.population} by{" "}
@@ -180,7 +192,12 @@ export function ForwardBreakdownTable({
       row.metrics.signal_coverage !== null,
   );
   return (
-    <div className="vs-records-scroll vs-records-scroll--contained">
+    <div
+      className="vs-records-scroll vs-records-scroll--contained"
+      tabIndex={0}
+      role="region"
+      aria-label={`Forward breakdown by ${response.breakdown_by ?? "slice"}`}
+    >
       <table className="vs-records" data-testid="forward-breakdown">
         <caption className="vs-sr-only">
           Forward observed evidence for {response.population.family}{" "}

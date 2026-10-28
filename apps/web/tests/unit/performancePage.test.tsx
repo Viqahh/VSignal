@@ -6,6 +6,11 @@ import type {
   ForwardAnalyticsResponse,
   HistoricalAnalyticsResponse,
 } from "../../lib/contracts/performance";
+import {
+  PERFORMANCE_DISCLOSURE,
+  PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE,
+  PERFORMANCE_NO_CLAIM_DISCLOSURE,
+} from "../../lib/product/disclosures";
 
 const fixtures = JSON.parse(
   readFileSync(join(__dirname, "..", "fixtures", "performance.json"), "utf-8"),
@@ -183,8 +188,11 @@ describe("metric presentation", () => {
 
   it("shows pending targets as a count, never as an outcome", async () => {
     await renderPage({ evidence: "forward" });
-    const context = screen.getAllByTestId("outcome-context")[0];
-    expect(within(context).getByText("Open (pending)")).toBeInTheDocument();
+    const distribution = screen.getByTestId("outcome-distribution");
+    const open = distribution.querySelector("[data-outcome='OPEN']");
+    expect(open).toHaveTextContent("Open (pending)");
+    expect(open).toHaveTextContent("In no rate's denominator.");
+    expect(open?.textContent).not.toContain("%");
     expect(pendingNotice()).toContain("Pending — not yet settled: 1");
   });
 
@@ -241,7 +249,7 @@ describe("metric presentation", () => {
 
   it("publishes every outcome state, including those in no denominator", async () => {
     await renderPage({ evidence: "forward" });
-    const context = screen.getAllByTestId("outcome-context")[0];
+    const distribution = screen.getByTestId("outcome-distribution");
     for (const label of [
       "TP hit",
       "SL hit",
@@ -252,8 +260,32 @@ describe("metric presentation", () => {
       "Resolved",
       "Settled",
     ]) {
-      expect(within(context).getByText(label)).toBeInTheDocument();
+      expect(within(distribution).getByText(label)).toBeInTheDocument();
     }
+  });
+
+  it("computes no share of the total from the published counts", async () => {
+    // A donut or share column would publish a percentage the engine
+    // never computed, over a population it may be refusing to describe.
+    // Only the two states carrying a published rate show one.
+    await renderPage({ evidence: "forward" });
+    const distribution = screen.getByTestId("outcome-distribution");
+    const withPercent = Array.from(
+      distribution.querySelectorAll("tbody tr"),
+    ).filter((row) => (row.textContent ?? "").includes("%"));
+    expect(
+      withPercent.map((row) => row.getAttribute("data-outcome")),
+    ).toEqual(["EXPIRED", "AMBIGUOUS"]);
+    expect(distribution.querySelector("svg, canvas, progress, meter")).toBeNull();
+  });
+
+  it("re-expresses no published rate as a different statistic", async () => {
+    // TP-vs-SL stays the published tp_hit / resolved percentage. A
+    // "2.3x TP vs SL" multiple is a statistic A10 never defined.
+    await renderPage({ evidence: "forward" });
+    const body = document.body.textContent ?? "";
+    expect(body).not.toMatch(/\d\s*[x×]\b/);
+    expect(body).not.toContain("TP vs SL");
   });
 });
 
@@ -336,22 +368,37 @@ describe("warnings and provenance", () => {
 
   it("invents no metric for the by-design NEWS row", async () => {
     await renderPage({ dimension: "requested_strategy", row: "NEWS" });
-    // Coverage is published; the four target metrics are not, and an
-    // absent metric stays absent rather than becoming a zero.
+    // Coverage is published; the target metrics are not, and an absent
+    // metric stays absent rather than becoming a zero.
     expect(screen.getByTestId("metric-signal-coverage")).toHaveTextContent(
       "0.0%",
     );
-    for (const id of [
-      "metric-tp-vs-sl",
-      "metric-resolution-rate",
-      "metric-expired-rate",
-      "metric-ambiguous-rate",
-    ]) {
+    for (const id of ["metric-tp-vs-sl", "metric-resolution-rate"]) {
       const card = screen.getByTestId(id);
       expect(card).toHaveTextContent("—");
       expect(card).toHaveTextContent("Not published for this slice.");
       expect(card.textContent).not.toContain("%");
     }
+    // It carries no target counts either, so the distribution panel
+    // says so rather than rendering a table of zeros.
+    expect(screen.queryByTestId("outcome-distribution")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/carries no target outcomes by design/),
+    ).toBeInTheDocument();
+  });
+
+  it("publishes the expired and ambiguous rates with their counts", async () => {
+    await renderPage({ dimension: "requested_strategy", row: "TREND_FOLLOWING" });
+    const distribution = screen.getByTestId("outcome-distribution");
+    expect(within(distribution).getByTestId("metric-expired-rate")).toHaveTextContent(
+      "4.2%",
+    );
+    expect(
+      within(distribution).getByTestId("metric-ambiguous-rate"),
+    ).toHaveTextContent("0.1%");
+    expect(
+      distribution.querySelector("[data-outcome='EXPIRED']"),
+    ).toHaveTextContent("380");
   });
 
   it("shows the forward suppression warning", async () => {
@@ -516,7 +563,26 @@ describe("forbidden claims", () => {
     for (const params of [{}, { evidence: "forward" }]) {
       cleanup();
       await renderPage(params as Params);
-      const text = document.body.textContent ?? "";
+      // The mandatory disclosures *deny* these claims, and a naive ban
+      // would fail the denial along with the claim -- the same
+      // distinction the A4 copy-regression suite draws. Each required
+      // disclosure is asserted present, then removed before the scan,
+      // so what remains is product copy making a claim of its own.
+      for (const disclosure of [
+        PERFORMANCE_DISCLOSURE,
+        PERFORMANCE_NO_CLAIM_DISCLOSURE,
+        PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE,
+      ]) {
+        expect(document.body.textContent).toContain(disclosure);
+      }
+      const text = [
+        PERFORMANCE_DISCLOSURE,
+        PERFORMANCE_NO_CLAIM_DISCLOSURE,
+        PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE,
+      ].reduce(
+        (body, disclosure) => body.split(disclosure).join(" "),
+        document.body.textContent ?? "",
+      );
       // A naive word ban would fail the mandatory disclosure itself,
       // which must say "not a profitability result" and "not a
       // forecast". These are the forbidden *affirmative* claims only --

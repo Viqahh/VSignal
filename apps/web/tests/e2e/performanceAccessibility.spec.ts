@@ -59,18 +59,31 @@ test("the semantic structure axe cannot judge for us", async ({ page }) => {
   // rather than anonymous divs with big text.
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await expect(
-    page.getByRole("region", { name: "Historical simulated evidence" }),
+    page.getByRole("region", {
+      name: "Historical simulated evidence",
+      exact: true,
+    }),
   ).toBeVisible();
 
-  // The breakdown is a real table with a caption and scope'd headers.
-  const table = page.getByRole("table");
-  await expect(table).toHaveCount(1);
-  await expect(table.locator("caption")).not.toBeEmpty();
-  for (const cell of await table.locator("thead th").all()) {
-    await expect(cell).toHaveAttribute("scope", "col");
+  // Both tables -- the breakdown and the outcome distribution -- are
+  // real tables with captions and scope'd headers, and each sits in a
+  // named, keyboard-reachable scroll region.
+  const tables = page.getByRole("table");
+  await expect(tables).toHaveCount(2);
+  for (const table of await tables.all()) {
+    await expect(table.locator("caption")).not.toBeEmpty();
+    for (const cell of await table.locator("thead th").all()) {
+      await expect(cell).toHaveAttribute("scope", "col");
+    }
+    for (const cell of await table.locator("tbody th").all()) {
+      await expect(cell).toHaveAttribute("scope", "row");
+    }
   }
-  for (const cell of await table.locator("tbody th").all()) {
-    await expect(cell).toHaveAttribute("scope", "row");
+  for (const region of await page
+    .locator(".vs-records-scroll--contained")
+    .all()) {
+    await expect(region).toHaveAttribute("tabindex", "0");
+    await expect(region).toHaveAttribute("aria-label", /.+/);
   }
 
   // Each selector is a grouped set of radios with a legend, and every

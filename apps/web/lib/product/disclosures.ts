@@ -57,3 +57,19 @@ export const PERFORMANCE_SAMPLE_DISCLOSURE =
  */
 export const HISTORICAL_EVIDENCE_DISCLOSURE =
   "Historical evidence is replayed over one fixed, sealed window and is identified by the report hashes below. It is simulated, not traded.";
+
+/**
+ * A12C: the three standing caveats shown beside every population.
+ *
+ * Declared as named constants, not inline JSX, for the same reason the
+ * A4 disclosures are: the copy-regression suites scan product source
+ * for forbidden *affirmative* labels, and a required negative
+ * disclosure must be recognisable as one rather than tripping a naive
+ * word ban. "No profit, win rate or forecast is published here" is a
+ * denial; the ban exists to catch the opposite claim.
+ */
+export const PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE =
+  "An absent outcome means the result is not available yet, not that it was negative.";
+
+export const PERFORMANCE_NO_CLAIM_DISCLOSURE =
+  "No profit, win rate or forecast is published here. These are recorded evaluation outcomes against a frozen target policy, not a guarantee of future results.";

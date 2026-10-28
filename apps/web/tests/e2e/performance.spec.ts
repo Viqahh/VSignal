@@ -17,6 +17,17 @@ import { expect, test, type Page } from "@playwright/test";
   where the sidebar takes 256px and the content column abruptly narrows.
   1024px is where CI caught the document overflowing (#40657004909).
 */
+/**
+ * The required negative disclosures, which deny the very claims the
+ * scan below forbids. They are asserted present and then removed, so a
+ * naive word ban cannot fail the denial along with the claim.
+ */
+const DENIALS = [
+  "These figures are recorded evaluation outcomes against a frozen target policy. They are not a forecast, not a profitability result, and not a guarantee of future results. Historical evidence is simulated over past market data; forward evidence is observed on a small and growing sample.",
+  "No profit, win rate or forecast is published here. These are recorded evaluation outcomes against a frozen target policy, not a guarantee of future results.",
+  "An absent outcome means the result is not available yet, not that it was negative.",
+];
+
 const VIEWPORTS = [
   { label: "mobile", width: 390, height: 844 },
   { label: "tablet", width: 768, height: 1024 },
@@ -92,7 +103,7 @@ test.describe("Performance page", () => {
     await page.goto("/performance");
     // Reach the forward radio by keyboard alone, select it with Space,
     // then submit -- no pointer involved at any step.
-    const forward = page.getByRole("radio", { name: /Forward observed/ });
+    const forward = page.getByRole("radio", { name: /Forward/ });
     await forward.focus();
     await expect(forward).toBeFocused();
     await page.keyboard.press("Space");
@@ -151,9 +162,14 @@ test.describe("Performance page", () => {
     page,
   }) => {
     await page.goto("/performance?evidence=forward&target=CRYPTO_TP2");
-    await expect(page.getByRole("heading", { name: /CRYPTO · TP2/ })).toBeVisible();
+    await expect(page.getByTestId("metric-evidence-status")).toContainText(
+      "CRYPTO · TP2",
+    );
     // The stored level is published as itself alongside the label.
     await expect(page.getByText("Target level (stored)")).toBeVisible();
+    await expect(
+      page.locator("dd").filter({ hasText: /^2$/ }).first(),
+    ).toBeVisible();
   });
 
   test("the breakdown is a semantic table with a captioned population", async ({
@@ -181,7 +197,17 @@ test.describe("Performance page", () => {
       "/performance?evidence=forward&target=CRYPTO_TP1",
     ]) {
       await page.goto(url);
-      const text = ((await page.locator("body").textContent()) ?? "").toLowerCase();
+      await settled(page);
+      // The mandatory disclosures deny these claims; stripping them
+      // first keeps the scan aimed at copy that makes one.
+      const raw = (await page.locator("body").textContent()) ?? "";
+      const text = DENIALS.reduce(
+        (body, denial) => body.split(denial).join(" "),
+        raw,
+      ).toLowerCase();
+      for (const denial of DENIALS) {
+        expect(raw, `missing disclosure on ${url}`).toContain(denial);
+      }
       for (const forbidden of [
         "win rate",
         "accuracy",

@@ -821,7 +821,7 @@ Status legend:
   the existing shell and primitives, rendered **server-side with no
   public analytics proxy route**, behind a second default-off web gate
   (`VSIGNAL_PERFORMANCE_UI_ENABLED`) whose off
-  state is a framework 404. **Remediated at D201 and D202** after independent
+  state is a framework 404. **Remediated at D201, D202 and D203** after independent
   review returned CHANGES REQUIRED: a double-counted forward pending
   figure, a false claim that reading `process.env` kept a `.env` file
   from enabling the surface (Next loads `.env*` into `process.env`,
@@ -841,7 +841,12 @@ Status legend:
   is reachability, not provenance:** an operator exporting the variable
   in a publicly reachable deployment still enables the surface, which no
   in-application check can prevent — it stays an operator and A13
-  responsibility. Historical and forward evidence stay
+  responsibility. **D203** rebuilt the presentation to the owner's
+  approved layout reference (segmented evidence switch, compact filter
+  bar, four headline cards, responsive Breakdown / Outcome Distribution
+  columns) while declining the parts of it the backend cannot support —
+  no narrowing filter bar, no TP-vs-SL multiple and no share chart,
+  because a share is a rate the engine never published. Historical and forward evidence stay
   structurally separate, suppressed rates render as words and counts
   rather than `0%`, forward narrowing filters are absent rather than
   broken, and no win rate, accuracy, profitability or predictive claim

@@ -17097,3 +17097,102 @@ against the A12B merge remains empty.
 PR #26. **Not merged, A12D/A13 not started, analytics not activated
 publicly, and A12C is not self-accepted.** The reachability limitation
 recorded at D201 is unchanged and remains open.
+
+## D203 — A12C visual polish: a compact dashboard that still refuses to compute anything
+
+**Context.** The owner supplied an approved dashboard mock as a **layout
+reference only**, explicitly noting that its figures, filter
+combinations, TP-vs-SL ratio, market selection and charts are
+illustrative and not supported by the backend. D202's fix is confirmed
+green on CI (`2c02c8b`, run 40659280290). This pass is **UI-only**: no
+backend filter, no new page, no gate change, no A13 work.
+
+**What was adopted from the reference.**
+
+- **A segmented evidence switch** at the top, replacing the large radio
+  panel. It is a radio group *styled* as segments, not `role="tab"`:
+  the two populations are one mutually exclusive submitted choice, and
+  a radio says exactly that, while a tab would promise in-page panel
+  switching that does not happen.
+- **A compact filter bar** of labelled `<select>`s replacing the three
+  stacked radio panels.
+- **Four headline cards** — Signal Coverage, TP-vs-SL, Resolution Rate
+  and a new **Evidence Status** card naming the class, the population
+  and how the evidence was produced.
+- **A responsive two-column area**, Breakdown beside Outcome
+  Distribution, stacking below `lg`; and **compact provenance and
+  interpretation** panels.
+- The **Internal preview** and **Read-only analytics** badges, both of
+  which are statements of fact here: the surface is reachable only
+  behind the availability gate, and it issues no write of any kind.
+
+**What was deliberately not adopted, and why.**
+
+- **No market / timeframe / trading-style / strategy filter bar.** The
+  reference shows five simultaneous filters. The forward endpoint fails
+  every narrowing filter closed with `403` for disclosure safety, so
+  those controls cannot work; a bar carrying them would be five
+  decorations. The bar offers exactly the four controls the backend can
+  answer: evidence class, target population, historical breakdown
+  dimension and published row.
+- **No TP-vs-SL expressed as a multiple.** The reference renders
+  "2.3x, 21 TP vs 9 SL". A10's accepted contract defines TP-vs-SL as
+  `tp_hit / resolved`, a percentage; a multiple is a *different
+  statistic* that the engine never published. The card keeps the
+  published percentage with its numerator and denominator. A test
+  asserts no `N×` form and no "TP vs SL" multiple appears.
+- **No donut, pie or share column in the outcome distribution.** A
+  chart of outcome states encodes each state's share of the total, and
+  a share is a rate — computing it here would publish a percentage the
+  engine never computed, over a population it may be refusing to
+  describe at all. A visual proportion is that same figure drawn rather
+  than written. The panel therefore shows **the published counts**, and
+  beside the only two states the engine publishes a rate for — Expired
+  and Ambiguous, both over settled — **that rate, with suppression
+  honoured**. `OPEN` and `INSUFFICIENT_DATA` say "in no rate's
+  denominator" rather than leaving a blank to be read as zero. A test
+  asserts that exactly two rows carry a `%` and that the panel contains
+  no `svg`, `canvas`, `progress` or `meter`.
+- **No figure from the reference was copied.** Every number on screen
+  comes from the response; the fixtures used in tests and the Playwright
+  stub are test-only and unchanged in meaning.
+
+**Every accepted guarantee still holds**, and the tests that prove them
+were updated for the new structure rather than relaxed: evidence classes
+and target populations stay structurally separate with no combined
+option; stored target levels are published as themselves; suppressed
+rates render as words and counts, never `0%`, no bar, no colour-only
+cue; TP-vs-SL is still rendered only by the group that also renders
+Resolution Rate and the sample size; a genuine zero still reads `0.0%`
+with its denominator; pending is still the selected target's own `OPEN`
+count with the signal-level diagnostic stated separately; warnings still
+stay with the row that produced them; the gate, the absence of a public
+proxy and the engine's own default-off boundary are untouched.
+
+**Two accessibility findings, both fixed rather than excluded.**
+
+- **`scrollable-region-focusable`** (serious): the two-column layout
+  narrows each column, so the breakdown table scrolls at more widths —
+  and a scrollable region with no `tabindex` cannot be scrolled by
+  keyboard at all, meaning the columns past the edge were unreachable.
+  Every `.vs-records-scroll--contained` region is now `tabIndex={0}`
+  with `role="region"` and an `aria-label` naming what it holds.
+- The interpretation copy was extracted to named disclosure constants,
+  because a required **denial** ("No profit, win rate or forecast is
+  published here") must be recognisable as one rather than tripping the
+  naive forbidden-word scan — the same distinction the A4
+  copy-regression suite draws. The scans now assert each denial is
+  present, remove it, and search what remains.
+
+**Checks.** Web lint, typecheck and `next build` clean; **551 unit tests
+across 36 files** and **81 Playwright tests** pass, with the axe-core
+audit over six states still reporting **zero WCAG 2.1 A/AA violations,
+no rule disabled and nothing allowlisted**. Inspected at 390, 820, 1024
+and 1440px. **No engine change, no migration, no schema change, no new
+backend filter, no new page, no gate or exposure change** — the engine
+diff against the A12B merge remains empty.
+
+**Status.** A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING`; same branch and
+PR #26. **Not merged, A12D/A13 not started, analytics not activated
+publicly, and A12C is not self-accepted.** The reachability limitation
+recorded at D201 is unchanged and remains open.

@@ -22,7 +22,6 @@
  */
 
 import { notFound } from "next/navigation";
-import { PageHeader } from "../../components/ui/PageHeader";
 import { StateCard } from "../../components/ui/StateCard";
 import { Notice } from "../../components/ui/Notice";
 import { ForwardEvidenceSection } from "../../components/performance/ForwardEvidenceSection";
@@ -99,10 +98,31 @@ export default async function PerformancePage({
 
   return (
     <div className="vs-stack">
-      <PageHeader
-        title="Performance"
-        lead="Recorded evaluation outcomes against a frozen target policy. Historical simulated evidence and forward observed evidence are reported separately and never combined."
-      />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+              Performance
+            </h1>
+            {/*
+              Both badges are statements of fact, not decoration: the
+              surface is reachable only behind the availability gate,
+              and it issues no write of any kind.
+            */}
+            <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
+              Internal preview
+            </span>
+          </div>
+          <p className="mt-1 max-w-3xl text-sm text-secondary-foreground">
+            Recorded evaluation outcomes against a frozen target policy.
+            Historical simulated and forward observed evidence are always
+            reported separately, never combined.
+          </p>
+        </div>
+        <span className="shrink-0 self-start rounded-md border border-border bg-secondary/40 px-3 py-1.5 text-xs text-secondary-foreground">
+          Read-only analytics
+        </span>
+      </div>
 
       <Notice>{PERFORMANCE_DISCLOSURE}</Notice>
 

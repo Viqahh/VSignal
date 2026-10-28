@@ -1,26 +1,29 @@
 /**
- * A12C selectors.
+ * A12C selectors: a segmented evidence switch and a compact filter bar.
  *
- * A plain `GET` form over real radio inputs, submitted to this page's own
- * URL. That is not a stylistic choice:
+ * Still a plain `GET` form over real inputs, submitted to this page's own
+ * URL. That is not cosmetic: the page is a server component because the
+ * browser must never address the engine's analytics endpoints (see
+ * `lib/server/performanceEvidence.ts`), so a selector has to produce a
+ * *server* render, which a `GET` form does natively, with no JavaScript
+ * and no client fetch.
  *
- * - The page is a server component because the browser must never
- *   address the engine's analytics endpoints (see
- *   `lib/server/performanceEvidence.ts`). A selector therefore has to
- *   produce a *server* render, which a `GET` form does natively.
- * - Radio groups inside a labelled `<fieldset>` are keyboard operable,
- *   announced as a group with their legend, and work with no JavaScript
- *   at all -- the design asked for labelled radio groups rather than
- *   unlabelled toggles.
+ * The evidence switch is a radio group **styled** as segmented tabs
+ * rather than actual tabs: the two populations are a single mutually
+ * exclusive choice that is submitted, and a radio says exactly that to
+ * an assistive technology, while `role="tab"` would promise in-page
+ * panel switching that does not happen here.
  *
- * Only genuinely supported selections are offered. The forward
- * endpoint's narrowing filters (instrument, timeframe, strategy family)
- * fail closed with `403` for disclosure safety, so they are absent
- * rather than present and broken.
+ * **Every control offered is one the backend can actually answer.**
+ * There is deliberately no market, timeframe, trading-style or strategy
+ * filter: the forward endpoint fails those closed with `403` for
+ * disclosure safety, so a bar carrying them would be a row of controls
+ * that cannot work. What remains -- evidence class, target population,
+ * historical breakdown dimension and published row -- is the complete
+ * set that does.
  */
 
 import { Button } from "../ui/Button";
-import { Select } from "../ui/Select";
 import {
   EVIDENCE_CLASSES,
   HISTORICAL_DIMENSIONS,
@@ -31,63 +34,45 @@ import {
 } from "../../lib/contracts/performance";
 
 const EVIDENCE_LABELS: Record<EvidenceClassId, string> = {
-  historical: "Historical (2022–2024, simulated)",
-  forward: "Forward observed (live)",
+  historical: "Historical · Simulated",
+  forward: "Forward · Observed",
 };
 
-function RadioGroup({
+/** One labelled `<select>` in the filter bar. */
+function Field({
+  id,
   name,
-  legend,
-  hint,
+  label,
+  value,
   options,
-  selected,
 }: {
+  id: string;
   name: string;
-  legend: string;
-  hint?: string;
+  label: string;
+  value: string;
   options: ReadonlyArray<{ value: string; label: string }>;
-  selected: string;
 }) {
-  const hintId = hint ? `${name}-hint` : undefined;
   return (
-    <fieldset className="min-w-0" aria-describedby={hintId}>
-      <legend className="mb-2 text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
-        {legend}
-      </legend>
-      {hint && (
-        <p id={hintId} className="mb-2 text-xs text-secondary-foreground">
-          {hint}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {options.map((option) => {
-          const id = `${name}-${option.value}`;
-          const active = option.value === selected;
-          return (
-            <label
-              key={option.value}
-              htmlFor={id}
-              data-active={active}
-              className={
-                active
-                  ? "flex cursor-pointer items-center gap-2 rounded-md border border-primary/30 bg-primary/10 px-3 py-2 text-sm font-medium text-primary focus-within:ring-2 focus-within:ring-ring"
-                  : "flex cursor-pointer items-center gap-2 rounded-md border border-border bg-background/40 px-3 py-2 text-sm font-medium text-secondary-foreground hover:text-foreground focus-within:ring-2 focus-within:ring-ring"
-              }
-            >
-              <input
-                id={id}
-                type="radio"
-                name={name}
-                value={option.value}
-                defaultChecked={active}
-                className="h-4 w-4 accent-[var(--color-primary)]"
-              />
-              {option.label}
-            </label>
-          );
-        })}
-      </div>
-    </fieldset>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label
+        htmlFor={id}
+        className="text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground"
+      >
+        {label}
+      </label>
+      <select
+        id={id}
+        name={name}
+        defaultValue={value}
+        className="h-10 min-w-0 rounded-md border border-border bg-background/60 px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }
 
@@ -114,66 +99,93 @@ export function PerformanceControls({
     <form
       method="get"
       action="/performance"
-      className="rounded-xl border border-border bg-card p-5 shadow-sm shadow-black/20"
+      className="rounded-xl border border-border bg-card p-4 shadow-sm shadow-black/20"
       aria-label="Evidence selection"
     >
-      <div className="flex flex-col gap-5">
-        <RadioGroup
-          name="evidence"
-          legend="Evidence class"
-          hint="One population at a time. Historical and forward evidence are never combined into a single figure."
-          selected={evidence}
-          options={EVIDENCE_CLASSES.map((value) => ({
-            value,
-            label: EVIDENCE_LABELS[value],
-          }))}
-        />
-        <RadioGroup
-          name="target"
-          legend="Target population"
-          hint="Crypto plans carry three targets and cross-asset plans carry one. Each is reported separately and never averaged together."
-          selected={target}
-          options={PERFORMANCE_TARGETS.map((item) => ({
-            value: item.id,
-            label: item.label,
-          }))}
-        />
-        {/*
-          The breakdown dimension is a historical control only. The
-          forward population is below the disclosure floor on every
-          dimension today, so a forward breakdown selector would offer
-          choices the backend must refuse.
-        */}
-        {evidence === "historical" && (
-          <RadioGroup
-            name="dimension"
-            legend="Historical breakdown"
-            hint="Selects one already-published slice of the sealed report. Slices are not intersected."
-            selected={dimension}
-            options={HISTORICAL_DIMENSIONS.map((item) => ({
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:gap-6">
+        <fieldset className="min-w-0 shrink-0">
+          <legend className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
+            Evidence class
+          </legend>
+          <div className="inline-flex rounded-lg border border-border bg-background/60 p-1">
+            {EVIDENCE_CLASSES.map((value) => {
+              const active = value === evidence;
+              return (
+                <label
+                  key={value}
+                  htmlFor={`evidence-${value}`}
+                  data-active={active}
+                  className={
+                    active
+                      ? "cursor-pointer whitespace-nowrap rounded-md bg-primary/15 px-3 py-1.5 text-sm font-semibold text-primary ring-1 ring-primary/30 focus-within:ring-2 focus-within:ring-ring"
+                      : "cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-secondary-foreground hover:text-foreground focus-within:ring-2 focus-within:ring-ring"
+                  }
+                >
+                  <input
+                    id={`evidence-${value}`}
+                    type="radio"
+                    name="evidence"
+                    value={value}
+                    defaultChecked={active}
+                    className="vs-sr-only"
+                  />
+                  {EVIDENCE_LABELS[value]}
+                </label>
+              );
+            })}
+          </div>
+          <p className="mt-1.5 text-[11px] text-secondary-foreground">
+            One population at a time; never combined.
+          </p>
+        </fieldset>
+
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <Field
+            id="performance-target"
+            name="target"
+            label="Target population"
+            value={target}
+            options={PERFORMANCE_TARGETS.map((item) => ({
               value: item.id,
               label: item.label,
             }))}
           />
-        )}
-        {rowOptions && rowOptions.length > 1 && (
-          <Select
-            id="performance-row"
-            name="row"
-            label="Detailed slice"
-            options={rowOptions}
-            defaultValue={row}
-          />
-        )}
-        <div>
-          <Button
-            type="submit"
-            className="h-11 w-full sm:w-auto"
-            data-testid="performance-apply"
-          >
-            Update view
-          </Button>
+          {/*
+            Breakdown dimension and published row are historical-only
+            controls. The forward population sits below the disclosure
+            floor on every dimension today, so offering them there would
+            offer choices the backend must refuse.
+          */}
+          {evidence === "historical" && (
+            <Field
+              id="performance-dimension"
+              name="dimension"
+              label="Breakdown"
+              value={dimension}
+              options={HISTORICAL_DIMENSIONS.map((item) => ({
+                value: item.id,
+                label: item.label,
+              }))}
+            />
+          )}
+          {evidence === "historical" && rowOptions && rowOptions.length > 1 && (
+            <Field
+              id="performance-row"
+              name="row"
+              label="Published row"
+              value={row ?? rowOptions[0].value}
+              options={rowOptions}
+            />
+          )}
         </div>
+
+        <Button
+          type="submit"
+          className="h-10 w-full shrink-0 xl:w-auto"
+          data-testid="performance-apply"
+        >
+          Update view
+        </Button>
       </div>
     </form>
   );
