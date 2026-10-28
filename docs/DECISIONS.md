@@ -17002,3 +17002,91 @@ the A12B merge remains empty.
 PR #26, **not merged, A12D not started, analytics not activated
 publicly, and A12C is not self-accepted.** The reachability limitation
 above is submitted as an open item, not as a closed one.
+
+## D202 — A12C: the breakdown table was widening the document, not just itself
+
+**Context.** Independent review confirmed the D201 findings closed at
+code level, but exact-SHA CI **40657004909** reported a reproducible
+Playwright failure at `6cc443d`/`1ea7ff3`: `/performance?dimension=instrument`
+overflowed the document by **155px at 1024px** on GitHub's Linux
+Chromium, on the first attempt and the retry. 75 of 76 tests passed.
+**That SHA was not CI green and was not reported as such.**
+
+**Reproduced before diagnosing.** The same failure appears locally at
+1024px — **135px**, the difference being font metrics — so the defect is
+real and not a CI artifact. Measured rather than assumed: a subtree
+bisection (hiding each node in turn until the document width returns to
+0) identified the `<table>`, and an ancestor walk showed the scroll
+wrapper was correctly sized at 686px with 886px of scrollable content.
+
+**Root cause.** The wrapper `.vs-records-scroll` does scroll — but
+Chromium still propagates the table's **layout overflow** outward, so a
+table whose min-content width exceeds the content column widens the
+*document*. Proved by trial: `overflow-x: hidden` on the wrapper did
+**not** fix it, and neither did removing the negative margins or
+constraining its width; `contain: paint` fixed it completely while
+leaving the internal scroll intact.
+
+1024px is where this first bites, because that is the `lg` breakpoint:
+the sidebar takes 256px and the content column drops from ~950px to
+686px in one step, while the table's min-content width does not.
+
+**What A12C contributed.** D201's Notes column was the straw: its
+non-wrapping warning labels added **43px** of min-content width
+(854 → 811 when allowed to wrap). But 811 still exceeds 686, so the
+Notes column is **a contributor, not the cause** — the containment gap
+is the defect, and it was latent in every records table, waiting for one
+wide enough to meet it.
+
+**Fix, in two parts and nothing more.**
+
+- **`.vs-records-scroll--contained`** (`contain: paint`), applied to the
+  two A12C breakdown wrappers. It states what a scroll container already
+  means — descendants do not paint outside it — and stops the
+  propagation without touching the internal scroll, the table
+  semantics, the per-row warning markup or any cell content.
+  Containment is released below 900px, where the rows become stacked
+  cards and the box is no longer a scroller, so containment would clip
+  rather than contain.
+  **Opt-in rather than applied to `.vs-records-scroll` itself.** The
+  same latent condition exists for the accepted Scanner and History
+  tables; neither is wide enough to meet it today, and widening the
+  blast radius to accepted surfaces is not A12C's call. **Recorded as a
+  finding**, the same way D201 recorded the shared contrast token.
+- **The Notes labels may wrap.** Dropping `whitespace-nowrap` narrows
+  the table honestly and reduces how far it must scroll internally. No
+  column was removed, nothing is clipped, and the full warning sentence
+  remains in the cell's `title` and its screen-reader text.
+
+**Explicitly not done:** no global `overflow-x: hidden`, no clipped
+content, no removed Notes column, and **no weakened assertion** — the
+overflow check still demands ≤1px.
+
+**The regression is strengthened, not satisfied.** Viewports now cover
+both sides of both layout boundaries — 390, 768, **900 / 901** (stacked
+versus scrolling table) and **1024 / 1025** (sidebar appearing), plus
+1440 — and a new test pins the *condition* rather than today's fixture:
+at 1024px the table must be **wider than its container**, the wrapper
+must genuinely be scrollable, the document must not overflow, and all
+three rows and all three per-row warnings must still be present. Without
+it, a future narrower fixture would let the overflow assertion pass
+vacuously.
+
+**One flake fixed honestly.** Width measurements now wait for
+`document.fonts.ready` and for the element being measured, not merely
+for `main`: text measured in the fallback face is a different width, and
+under a loaded suite the server render arrives before the measured node
+exists, so a missing node measured 0. Two tests failed intermittently
+for that reason; the full suite now passes three consecutive runs.
+
+**Checks.** Web lint, typecheck and `next build` clean; **548 unit tests
+across 36 files** and **81 Playwright tests** pass, the axe-core audit
+still returning **zero WCAG 2.1 A/AA violations** with no rule disabled.
+**No engine change, no migration, no schema change, no provider,
+trading or deployment change, and no exposure change** — the engine diff
+against the A12B merge remains empty.
+
+**Status.** A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING`; same branch and
+PR #26. **Not merged, A12D/A13 not started, analytics not activated
+publicly, and A12C is not self-accepted.** The reachability limitation
+recorded at D201 is unchanged and remains open.

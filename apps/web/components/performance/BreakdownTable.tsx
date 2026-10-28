@@ -79,7 +79,7 @@ function WarningCell({ warnings }: { warnings: readonly string[] }) {
       {warnings.map((warning) => (
         <li
           key={warning}
-          className="whitespace-nowrap text-warning"
+          className="text-warning"
           data-warning={warning}
         >
           <abbr title={performanceWarningCopy(warning)} className="no-underline">
@@ -109,7 +109,7 @@ export function HistoricalBreakdownTable({
     (row) => row.metrics.signal_coverage !== undefined,
   );
   return (
-    <div className="vs-records-scroll">
+    <div className="vs-records-scroll vs-records-scroll--contained">
       <table className="vs-records" data-testid="historical-breakdown">
         <caption className="vs-sr-only">
           Historical simulated evidence for {response.population} by{" "}
@@ -180,7 +180,7 @@ export function ForwardBreakdownTable({
       row.metrics.signal_coverage !== null,
   );
   return (
-    <div className="vs-records-scroll">
+    <div className="vs-records-scroll vs-records-scroll--contained">
       <table className="vs-records" data-testid="forward-breakdown">
         <caption className="vs-sr-only">
           Forward observed evidence for {response.population.family}{" "}

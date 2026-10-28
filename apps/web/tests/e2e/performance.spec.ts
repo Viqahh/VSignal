@@ -11,13 +11,40 @@ import { expect, test, type Page } from "@playwright/test";
  * `notFound()` observed directly.
  */
 
+/*
+  Both sides of every layout boundary the page crosses: the 900px switch
+  from a scrolling table to stacked cards, and the 1024px `lg` switch
+  where the sidebar takes 256px and the content column abruptly narrows.
+  1024px is where CI caught the document overflowing (#40657004909).
+*/
 const VIEWPORTS = [
   { label: "mobile", width: 390, height: 844 },
-  { label: "tablet", width: 1024, height: 768 },
+  { label: "tablet", width: 768, height: 1024 },
+  { label: "stacked-table", width: 900, height: 900 },
+  { label: "scrolling-table", width: 901, height: 900 },
+  { label: "sidebar-appears", width: 1024, height: 768 },
+  { label: "sidebar-settled", width: 1025, height: 768 },
   { label: "desktop", width: 1440, height: 900 },
 ];
 
+/**
+ * Width measurements must wait for the self-hosted fonts.
+ *
+ * Text measured in the fallback face is a different width, so a
+ * measurement taken mid-swap describes a layout that never reaches the
+ * screen -- which is how this file produced one flaky result before the
+ * wait was added.
+ */
+async function settled(page: Page, selector = "main"): Promise<void> {
+  // Wait for the element whose box is about to be measured, not merely
+  // for the document: under a loaded suite the server render arrives
+  // before the measured node exists, and a missing node measures 0.
+  await page.waitForSelector(selector, { state: "visible" });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
 async function horizontalOverflow(page: Page): Promise<number> {
+  await settled(page);
   return page.evaluate(
     () =>
       document.documentElement.scrollWidth -
@@ -192,15 +219,50 @@ test.describe("Performance page", () => {
     });
   }
 
+  test("a table too wide for its column scrolls itself, not the page", async ({
+    page,
+  }) => {
+    // The assertion above is only meaningful while a table actually
+    // overflows its container; a narrower fixture would make it pass
+    // vacuously. This pins the condition itself at the width where the
+    // sidebar leaves the least room.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto("/performance?dimension=requested_strategy");
+    await settled(page, "[data-testid='historical-breakdown']");
+    const measured = await page.evaluate(() => {
+      const table = document.querySelector<HTMLElement>(
+        "[data-testid='historical-breakdown']",
+      );
+      const wrapper = table?.parentElement;
+      const root = document.documentElement;
+      return {
+        tableWidth: table?.getBoundingClientRect().width ?? 0,
+        visible: wrapper?.clientWidth ?? 0,
+        scrollable: (wrapper?.scrollWidth ?? 0) > (wrapper?.clientWidth ?? 0),
+        documentOverflow: root.scrollWidth - root.clientWidth,
+      };
+    });
+    expect(measured.tableWidth).toBeGreaterThan(measured.visible);
+    expect(measured.scrollable).toBe(true);
+    expect(measured.documentOverflow).toBeLessThanOrEqual(1);
+    // Nothing was clipped away to achieve that: every row and every
+    // per-row warning is still in the table.
+    const table = page.getByTestId("historical-breakdown");
+    await expect(table.locator("tbody tr")).toHaveCount(3);
+    await expect(table.locator("[data-warning]")).toHaveCount(3);
+  });
+
   test("metric cards stack on mobile and sit in a grid on desktop", async ({
     page,
   }) => {
     const card = page.getByTestId("metric-resolution-rate");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/performance?evidence=forward&target=CRYPTO_TP1");
+    await settled(page, "[data-testid='metric-resolution-rate']");
     const stacked = await card.boundingBox();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/performance?evidence=forward&target=CRYPTO_TP1");
+    await settled(page, "[data-testid='metric-resolution-rate']");
     const wide = await card.boundingBox();
     // One card per row on a phone, several per row on a desktop.
     expect(stacked?.width ?? 0).toBeGreaterThan((wide?.width ?? 0) * 1.2);

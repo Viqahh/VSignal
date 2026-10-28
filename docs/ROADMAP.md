@@ -821,7 +821,7 @@ Status legend:
   the existing shell and primitives, rendered **server-side with no
   public analytics proxy route**, behind a second default-off web gate
   (`VSIGNAL_PERFORMANCE_UI_ENABLED`) whose off
-  state is a framework 404. **Remediated at D201** after independent
+  state is a framework 404. **Remediated at D201 and D202** after independent
   review returned CHANGES REQUIRED: a double-counted forward pending
   figure, a false claim that reading `process.env` kept a `.env` file
   from enabling the surface (Next loads `.env*` into `process.env`,
@@ -830,7 +830,14 @@ Status legend:
   refuses), historical warnings that borrowed attribution from other
   breakdown rows, and a missing accessibility pass (axe-core over six
   states, zero WCAG 2.1 A/AA violations, no rule disabled; it surfaced a
-  pre-existing app-shell contrast defect, fixed). **The open limitation
+  pre-existing app-shell contrast defect, fixed). **D202** then closed a
+  CI-only layout defect the local run had missed: at 1024px the
+  breakdown table's layout overflow escaped its own scroll container and
+  widened the document by 155px on Linux Chromium; `contain: paint` on
+  the two A12C table wrappers contains it with no assertion weakened, no
+  column removed and no content clipped, and the same latent condition
+  in the accepted Scanner and History tables is recorded as a finding.
+  **The open limitation
   is reachability, not provenance:** an operator exporting the variable
   in a publicly reachable deployment still enables the surface, which no
   in-application check can prevent — it stays an operator and A13

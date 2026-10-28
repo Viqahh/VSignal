@@ -1156,11 +1156,40 @@ label[for="chart-file-input"]:active {
   padding: 0 var(--s4);
 }
 
+/* A12C (D202): contain the scroller's own overflow.
+
+   `overflow-x: auto` makes this box scroll and clips what it paints, but
+   Chromium still propagates the table's layout overflow outwards, so a
+   table whose min-content width exceeds the content column widens the
+   *document* -- a horizontal page scrollbar beside a table that is
+   already scrollable on its own. Measured at 1024px, where the sidebar
+   first takes 256px: the document gained 135px even though this box was
+   correctly sized and scrolling.
+
+   `contain: paint` states what the scroller already means -- descendants
+   do not paint outside it -- and stops the propagation without touching
+   the internal scroll, the table semantics or any cell content.
+
+   Opt-in rather than applied to `.vs-records-scroll` itself: the same
+   latent condition exists for every records table, but only this one is
+   wide enough to meet it today, and widening the blast radius to the
+   accepted Scanner and History tables is not A12C's call. Recorded as a
+   finding instead. */
+.vs-records-scroll--contained {
+  contain: paint;
+}
+
 @media (max-width: 900px) {
   .vs-records-scroll {
     overflow-x: visible;
     margin: 0;
     padding: 0;
+  }
+
+  /* Below 900px the rows become stacked cards and this box is no longer
+     a scroller, so containment would clip rather than contain. */
+  .vs-records-scroll--contained {
+    contain: none;
   }
 }
 
