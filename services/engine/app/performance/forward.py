@@ -114,7 +114,11 @@ def fold_forward(
     resolved = counts["tp_hit"] + counts["sl_hit"]
     return {
         "evidence_class": "FORWARD_OBSERVED",
-        "population": {"family": family, "target_level": level, "target_label": TARGET_LABELS[level]},
+        "population": {
+            "family": family,
+            "target_level": level,
+            "target_label": TARGET_LABELS[level],
+        },
         "window": {
             "start": min(o["generated_at"] for o in rows).isoformat(),
             "end": max(o["generated_at"] for o in rows).isoformat(),
@@ -162,10 +166,14 @@ def forward_slice(
                 ]
                 where.extend(getattr(opportunities.c, k) == v for k, v in filters.items())
                 rows = [dict(x) for x in conn.execute(
-                    select(opportunities).where(*where).order_by(opportunities.c.forward_opportunity_id)
+                    select(opportunities).where(*where)
+                    .order_by(opportunities.c.forward_opportunity_id)
                 ).mappings()]
                 # Refuse before reading/exporting any outcome details.
-                require_disclosable(len(rows), sum(o["disposition"] == "TRACKED_SIGNAL" for o in rows))
+                tracked_count = sum(
+                    o["disposition"] == "TRACKED_SIGNAL" for o in rows
+                )
+                require_disclosable(len(rows), tracked_count)
                 ids = [o["forward_signal_id"] for o in rows if o["forward_signal_id"]]
                 sigs = [dict(x) for x in conn.execute(
                     select(signals).where(signals.c.forward_signal_id.in_(ids))
