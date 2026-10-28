@@ -16,7 +16,11 @@ from app.forward_tracking.models import ForwardOutcomeEvent, ForwardSignal
 from app.forward_tracking.resolver import rebuild
 from app.forward_tracking.schema import (
     forward_decision_opportunities as opportunities,
+)
+from app.forward_tracking.schema import (
     forward_outcome_events as events,
+)
+from app.forward_tracking.schema import (
     forward_signals as signals,
 )
 from app.persistence.db import get_engine
