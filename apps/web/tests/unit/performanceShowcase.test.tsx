@@ -129,10 +129,10 @@ describe("the preview reads nothing", () => {
 });
 
 describe("what the preview shows", () => {
-  it("is labelled as a preview with no public analytics data", async () => {
+  it("is labelled as an interactive preview with no data loaded", async () => {
     await renderPage();
     expect(
-      screen.getByText(/UI Preview — Analytics data not publicly available/),
+      screen.getByText(/Interactive UI Preview — No analytics data loaded/),
     ).toBeInTheDocument();
     expect(screen.getByText("UI preview")).toBeInTheDocument();
   });
@@ -140,7 +140,7 @@ describe("what the preview shows", () => {
   it("says an absent value is not a zero, and why it is absent", async () => {
     await renderPage();
     const body = document.body.textContent ?? "";
-    expect(body).toContain("no analytics request is made");
+    expect(body).toContain("No analytics request is made");
     expect(body).toContain("which is not the same as a result of zero");
     expect(body).toContain("Nothing here was queried");
   });
@@ -190,18 +190,104 @@ describe("what the preview shows", () => {
     }
   });
 
-  it("shows the controls inert, and says so", async () => {
+  it("offers working controls and says they change the interface only", async () => {
     await renderPage();
     for (const radio of screen.getAllByRole("radio")) {
-      expect(radio).toBeDisabled();
+      expect(radio).toBeEnabled();
     }
     for (const select of screen.queryAllByRole("combobox")) {
-      expect(select).toBeDisabled();
+      expect(select).toBeEnabled();
     }
-    expect(screen.getByTestId("performance-apply")).toBeDisabled();
+    expect(screen.getByTestId("performance-apply")).toBeEnabled();
     expect(
-      screen.getByText(/shown for layout only and are not operational/),
+      screen.getByText(/These controls change the interface only/),
     ).toBeInTheDocument();
+    // The form submits to the page's own URL, so a selection is a
+    // server render of this same page -- never a fetch.
+    const form = screen.getByRole("form", { name: "Evidence selection" });
+    expect(form).toHaveAttribute("method", "get");
+    expect(form).toHaveAttribute("action", "/performance");
+  });
+
+  it("switches the rendered evidence section, never combining the two", async () => {
+    await renderPage({ evidence: "historical" });
+    expect(
+      screen.getByRole("heading", { name: "Historical simulated evidence" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Forward observed evidence" }),
+    ).not.toBeInTheDocument();
+
+    cleanup();
+    await renderPage({ evidence: "forward" });
+    expect(
+      screen.getByRole("heading", { name: "Forward observed evidence" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Historical simulated evidence" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reflects the selected target without implying it was queried", async () => {
+    for (const [id, label] of [
+      ["CRYPTO_TP1", "Crypto TP1"],
+      ["CRYPTO_TP3", "Crypto TP3"],
+      ["CROSS_ASSET_PRIMARY", "Cross-Asset PRIMARY"],
+    ]) {
+      cleanup();
+      await renderPage({ target: id });
+      expect(screen.getByTestId("showcase-target")).toHaveTextContent(
+        `Target: ${label}`,
+      );
+      expect(
+        (screen.getByRole("combobox", { name: "Market & Target" }) as HTMLSelectElement)
+          .value,
+      ).toBe(id);
+      expect(loadHistoricalEvidence).not.toHaveBeenCalled();
+      expect(loadForwardEvidence).not.toHaveBeenCalled();
+    }
+  });
+
+  it("retitles the breakdown and its column for the chosen dimension", async () => {
+    for (const [id, label] of [
+      ["asset_class", "Asset class"],
+      ["timeframe", "Timeframe"],
+      ["requested_strategy", "Requested strategy"],
+    ]) {
+      cleanup();
+      await renderPage({ dimension: id });
+      expect(
+        screen.getByRole("heading", { name: `Breakdown by ${label}` }),
+      ).toBeInTheDocument();
+      const table = screen.getByTestId("historical-breakdown");
+      expect(table.querySelector("thead th")).toHaveTextContent(label);
+      // One explicitly empty row; no breakdown rows are invented.
+      expect(table.querySelectorAll("tbody tr")).toHaveLength(1);
+      expect(table.querySelector("tbody")).toHaveTextContent("—");
+    }
+  });
+
+  it("drops the breakdown control and table for forward evidence", async () => {
+    await renderPage({ evidence: "forward" });
+    // Forward publishes no disclosable breakdown dimension, so the
+    // preview offers no control the authorized surface does not.
+    expect(
+      screen.queryByRole("combobox", { name: "Group Results By" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("historical-breakdown")).not.toBeInTheDocument();
+    expect(screen.getByTestId("showcase-dispositions")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Decision dispositions" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the breakdown control for historical evidence", async () => {
+    await renderPage({ evidence: "historical", dimension: "timeframe" });
+    const select = screen.getByRole("combobox", {
+      name: "Group Results By",
+    }) as HTMLSelectElement;
+    expect(select).toBeEnabled();
+    expect(select.value).toBe("timeframe");
   });
 
   it("still carries the standing product disclosure", async () => {

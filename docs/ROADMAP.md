@@ -810,6 +810,15 @@ Status legend:
   so small slices cannot become a per-signal channel. A13 owns the
   authentication and publication policy. Owns the `TP-vs-SL` analytics
   API and the in-app Performance page.
+  **A12F — the interactive showcase — is `IMPLEMENTED / INDEPENDENT
+  REVIEW PENDING` (D209)**: A12E's inert controls now work and change
+  the interface only. The page already read its selections from the
+  query string, so removing `disabled` makes the existing `GET` form
+  carry them -- selections are shareable and survive a refresh, forward
+  drops the breakdown control it has no disclosable dimension for, no
+  row or figure is invented, and the showcase branch still returns
+  before either evidence loader is reached. The same spy that proved
+  zero server-side calls reads zero after every interaction.
   **A12E — the public UI showcase — is `IMPLEMENTED / INDEPENDENT
   REVIEW PENDING` (D207, corrected at D208)**: a presentation slice giving `/performance` a
   third, environment-decided state in which it renders the accepted

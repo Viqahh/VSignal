@@ -123,6 +123,23 @@ const OUTCOME_ROWS = [
   ["OPEN", "Open (pending)"],
 ] as const;
 
+/** The forward page carries three further context counts. */
+const FORWARD_OUTCOME_ROWS = [
+  ...OUTCOME_ROWS,
+  ["RESOLVED", "Resolved"],
+  ["SETTLED", "Settled"],
+  ["NO_TERMINAL_TARGET", "No terminal target yet"],
+] as const;
+
+/** A11's disposition vocabulary, in the accepted order. */
+const DISPOSITION_ROWS = [
+  ["TRACKED_SIGNAL", "Tracked signal"],
+  ["NO_TRADE", "No trade"],
+  ["ANALYSIS_UNAVAILABLE", "Analysis unavailable"],
+  ["SURFACE_NOT_TRACKABLE", "Surface not trackable"],
+  ["PLAN_ALREADY_EXPIRED", "Plan already expired"],
+] as const;
+
 const PROVENANCE_ROWS = [
   "Evidence class",
   "Population",
@@ -134,20 +151,23 @@ const PROVENANCE_ROWS = [
 export function PerformanceShowcase({
   evidence,
   target,
+  targetLabel,
   dimension,
   dimensionLabel,
 }: {
   evidence: EvidenceClassId;
   target: PerformanceTargetId;
+  targetLabel: string;
   dimension: HistoricalDimensionId;
   dimensionLabel: string;
 }) {
-  const evidenceClass: EvidenceClass =
-    evidence === "forward" ? "FORWARD_OBSERVED" : "HISTORICAL_SIMULATED";
-  const heading =
-    evidence === "forward"
-      ? "Forward observed evidence"
-      : "Historical simulated evidence";
+  const forward = evidence === "forward";
+  const evidenceClass: EvidenceClass = forward
+    ? "FORWARD_OBSERVED"
+    : "HISTORICAL_SIMULATED";
+  const heading = forward
+    ? "Forward observed evidence"
+    : "Historical simulated evidence";
 
   return (
     <>
@@ -157,7 +177,7 @@ export function PerformanceShowcase({
         evidence={evidence}
         target={target}
         dimension={dimension}
-        disabled
+        showcase
       />
 
       <section className="vs-stack" aria-labelledby="showcase-evidence">
@@ -169,6 +189,13 @@ export function PerformanceShowcase({
             {heading}
           </h2>
           <EvidenceBadge evidenceClass={evidenceClass} />
+          <span
+            className="text-xs text-secondary-foreground"
+            data-testid="showcase-target"
+          >
+            Target:{" "}
+            <span className="font-semibold text-foreground">{targetLabel}</span>
+          </span>
           <span className="text-xs text-secondary-foreground">
             No evidence is loaded in this preview.
           </span>
@@ -178,12 +205,37 @@ export function PerformanceShowcase({
 
         <TwoColumn
           left={
-            <Panel
-              title={`Breakdown by ${dimensionLabel}`}
-              subtitle="Layout preview; no published rows are loaded."
-            >
-              <ShowcaseBreakdown dimensionLabel={dimensionLabel} />
-            </Panel>
+            forward ? (
+              /*
+                The forward population has no breakdown dimension to
+                choose -- every one of them sits below the disclosure
+                floor -- so the real page shows decision dispositions
+                here instead. The preview follows the same shape rather
+                than offering a control the authorized surface does not.
+              */
+              <Panel
+                title="Decision dispositions"
+                subtitle="Layout preview; no counts are loaded."
+              >
+                <dl className="vs-grid" data-testid="showcase-dispositions">
+                  {DISPOSITION_ROWS.map(([key, label]) => (
+                    <div key={key} className="flex min-w-0 flex-col gap-0.5">
+                      <dt className="text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
+                        {label}
+                      </dt>
+                      <dd className="font-medium text-secondary-foreground">—</dd>
+                    </div>
+                  ))}
+                </dl>
+              </Panel>
+            ) : (
+              <Panel
+                title={`Breakdown by ${dimensionLabel}`}
+                subtitle="Layout preview; no published rows are loaded."
+              >
+                <ShowcaseBreakdown dimensionLabel={dimensionLabel} />
+              </Panel>
+            )
           }
           right={
             <Panel
@@ -191,14 +243,11 @@ export function PerformanceShowcase({
               subtitle="Layout preview; no counts are loaded."
             >
               <OutcomeDistribution
-                caption="Outcome distribution. This is a user-interface preview; no evidence is loaded and every value is absent."
+                caption={`Outcome distribution for ${targetLabel}. This is a user-interface preview; no evidence is loaded and every value is absent.`}
                 footnote="Every value here is absent because nothing was loaded. An absent value is not a zero, and no figure on this page was computed, estimated or sampled."
-                rows={OUTCOME_ROWS.map(([key, label]) => ({
-                  key,
-                  label,
-                  count: null,
-                  note: ABSENT,
-                }))}
+                rows={(forward ? FORWARD_OUTCOME_ROWS : OUTCOME_ROWS).map(
+                  ([key, label]) => ({ key, label, count: null, note: ABSENT }),
+                )}
               />
             </Panel>
           }

@@ -110,6 +110,13 @@ export const HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE =
  * values are absent because nothing was loaded — not because a query
  * came back empty — so an em dash can never be read as a measured
  * result of zero.
+ *
+ * **A12F.** The controls now work, so the notice says what they do.
+ * A12E made them inert on the reasoning that a live-looking control
+ * would imply the absent values had been queried; the honest answer to
+ * that concern is to say what operating them does, not to leave a dead
+ * control. The page cannot fetch evidence in this mode, so no
+ * selection can imply a query it is incapable of making.
  */
 export const PERFORMANCE_SHOWCASE_NOTICE =
-  "UI Preview — Analytics data not publicly available. This page demonstrates the Performance interface only. No historical or forward evidence is loaded here and no analytics request is made; every value is absent, which is not the same as a result of zero. The controls are shown for layout and are not operational.";
+  "Interactive UI Preview — No analytics data loaded. The controls work and change the interface only: selecting an evidence class, a target or a breakdown re-renders this page in that shape without loading anything. No analytics request is made, and every value stays absent — which is not the same as a result of zero.";

@@ -45,14 +45,12 @@ function Field({
   label,
   value,
   options,
-  disabled,
 }: {
   id: string;
   name: string;
   label: string;
   value: string;
   options: ReadonlyArray<{ value: string; label: string }>;
-  disabled?: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -66,8 +64,7 @@ function Field({
         id={id}
         name={name}
         defaultValue={value}
-        disabled={disabled}
-        className="h-10 disabled:cursor-not-allowed disabled:opacity-60 min-w-0 rounded-md border border-border bg-background/60 px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-10 min-w-0 rounded-md border border-border bg-background/60 px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -85,7 +82,7 @@ export function PerformanceControls({
   dimension,
   rowOptions,
   row,
-  disabled,
+  showcase,
 }: {
   evidence: EvidenceClassId;
   target: PerformanceTargetId;
@@ -99,12 +96,17 @@ export function PerformanceControls({
   rowOptions?: { value: string; label: string }[];
   row?: string;
   /**
-   * A12E preview: the bar is shown so the interface can be seen, with
-   * every control inert. A live-looking control would imply the absent
-   * values were asked for and came back empty, which is a different --
-   * and false -- claim from "nothing was loaded".
+   * A12F preview: the controls work, and change the interface only.
+   *
+   * A12E showed them inert, on the reasoning that a live-looking
+   * control would imply the absent values had been queried. The
+   * honest version of that concern is not a dead control -- it is
+   * saying what the control does. These submit, the URL carries the
+   * selection, and the page re-renders in the chosen shape; no
+   * evidence is fetched in either state, so operating them cannot
+   * imply a query that the page is incapable of making.
    */
-  disabled?: boolean;
+  showcase?: boolean;
 }) {
   return (
     <form
@@ -149,7 +151,6 @@ export function PerformanceControls({
                     name="evidence"
                     value={value}
                     defaultChecked={active}
-                    disabled={disabled}
                     className="vs-sr-only"
                   />
                   {EVIDENCE_LABELS[value]}
@@ -164,7 +165,6 @@ export function PerformanceControls({
 
         <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field
-            disabled={disabled}
             id="performance-target"
             name="target"
             label="Market & Target"
@@ -182,8 +182,7 @@ export function PerformanceControls({
           */}
           {evidence === "historical" && (
             <Field
-              disabled={disabled}
-            id="performance-dimension"
+              id="performance-dimension"
               name="dimension"
               label="Group Results By"
               value={dimension}
@@ -195,8 +194,7 @@ export function PerformanceControls({
           )}
           {evidence === "historical" && rowOptions && rowOptions.length > 1 && (
             <Field
-              disabled={disabled}
-            id="performance-row"
+              id="performance-row"
               name="row"
               label="View Details"
               value={row ?? rowOptions[0].value}
@@ -207,7 +205,6 @@ export function PerformanceControls({
 
         <Button
           type="submit"
-          disabled={disabled}
           className="h-10 w-full shrink-0 xl:w-auto"
           data-testid="performance-apply"
         >
@@ -222,14 +219,11 @@ export function PerformanceControls({
         controls intersects dimensions.
       */}
       <p className="mt-3 text-xs text-secondary-foreground">
-        {disabled
-          ? "These controls are shown for layout only and are not operational in this preview. Nothing here queries evidence."
+        {showcase
+          ? "These controls change the interface only. No evidence is loaded in this preview, so no selection queries anything — the page simply re-renders in the shape you chose."
           : null}
       </p>
-      <p
-        className="mt-1 text-xs text-secondary-foreground"
-        hidden={disabled}
-      >
+      <p className="mt-1 text-xs text-secondary-foreground" hidden={showcase}>
         These select one published slice at a time — a breakdown dimension
         and a row within it. They are not combined into a
         multi-dimensional filter, and no market, timeframe or strategy
