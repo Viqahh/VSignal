@@ -16438,3 +16438,345 @@ does not say forward performance has been established.**
   `COMPLETE / ACCEPTED`; A11D `COMPLETE / ACCEPTED` (D187); **A11E
   `IMPLEMENTATION / REVIEW PENDING`**; **A11 `ACTIVE / NOT COMPLETE`**;
   A12 and A13 `LOCKED / FUTURE`. Awaiting external acceptance review.
+
+### D197 — A11 closeout: owner acceptance and merge, A12 unlocked for design
+
+- **Decision:** record the owner's external acceptance and merge of A11E,
+  and close A11. **A11A, A11B, A11C, A11D and A11E are
+  `COMPLETE / ACCEPTED`, and A11 overall is `COMPLETE / ACCEPTED` — with
+  the limitations stated below carried forward intact.** A12 is unlocked
+  **for design only**; A13 remains `LOCKED / FUTURE`. This record is
+  documentation only: no runtime, schema, provider or UI change.
+- **Merge verified before anything was written:** PR #23 is `MERGED` into
+  `main` at **2026-10-27T15:49:43Z**, merge commit
+  **`8603b8b0488578a25cfd0ee92b60f3f05fad6f04`**, which is the tip of
+  `origin/main`. Pre-merge CI **40529924323 = completed/success** for
+  `ea4efa0`. **Post-merge CI on `main`: 40534850136 = completed/success**
+  for the merge commit, with `Vercel – vsignal-engine` and
+  `Vercel – vsignal-web` both success and the combined commit status
+  `success`.
+- **Evidence verified intact on `main`:** the Run #1 request ledger at 12
+  entries, sha256
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`; the
+  Run #2 request ledger at 6 entries; and the 27-event export, which still
+  **verifies offline** — recomputed digest
+  `59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`
+  matching the published value, replaying `RESOLVED` / `PRIMARY: SL_HIT`
+  with 11 ingested and 3 evaluated keys from the committed file alone, with
+  no database and no provider.
+- **What the acceptance covers — forward-observation machinery only:**
+  * one live Twelve Data **`EURUSD M5`** observation on the verified
+    capability;
+  * **11 genuine closed bars ingested, 3 evaluated** in market-time order;
+  * a contract-valid terminal outcome, **`RESOLVED` / `PRIMARY: SL_HIT`**;
+  * a **27-event export with a reproducible digest**;
+  * a Run #2 request budget of **6 / 12**, every attempt metered at the
+    transport.
+- **Documented historical exception.** Run #2's **Attempt 1** lost its
+  authoritative event store: the destructive forward-tracking pytest
+  fixture was pointed at the live smoke database and truncated the forward
+  stores, wiping a sealed signal and 16 real events. **That evidence is
+  not reproducible and is not claimed as evidence** — digest
+  `cc8560b0f85e4bb4d8362bcafdf37aa74e0074e3f47a7c961c20fb0a27a2b6d7`
+  stands in the record as destroyed. The defect was corrected in D195 and
+  D196: the operator refuses an endpoint that is also
+  `VSIGNAL_TEST_DATABASE_URL`, and the fixture itself now **fails closed**,
+  establishing marker absence from the PostgreSQL catalog and aborting
+  before any migration or `TRUNCATE` on any failure or ambiguity, with
+  regressions for marker-present, marker-empty, insufficient privilege and
+  inspection failure. **The earlier findings are retained as they were
+  written and are not rewritten as if they had not occurred.**
+- **Explicitly retained as untested scope.** The acceptance does **not**
+  cover:
+  * **crypto v3 live observation** — `api.binance.com` was unreachable
+    from the authorized environment on both runs and **no provider
+    endpoint was substituted**, so crypto's bounded acquisition,
+    close-time normalization and coverage emission remain proven only by
+    test;
+  * live validation of **`ACQUISITION_COVERAGE`**, **`GAP_RECORDED`**,
+    **`EVIDENCE_CONFLICT`** and **mixed provenance**. On the cross-asset
+    surface coverage correctly *cannot* be emitted (D183), so only crypto
+    could ever supply it.
+- **No performance claim is made or implied.** A11 computes and displays
+  no rate. **No predictive accuracy, win rate, TP-vs-SL, Signal Coverage,
+  Resolution Rate, profitability, PnL, Sharpe, expectancy or global
+  VSignal accuracy number is published**, and **no production readiness is
+  claimed** — `VSIGNAL_FORWARD_TRACKING_ENABLED` remains default-off and
+  nothing asserts that any deployment enables it. Run #2 is a single
+  observation of machinery correctness; one stopped-out signal is not a
+  statistic.
+- **A12 is unlocked for design only.** A12A produces
+  `docs/A12_PERFORMANCE_ANALYTICS_DESIGN.md` for external review. No A12
+  backend, API, UI, migration or metric publication is authorized by this
+  record. A13 remains `LOCKED / FUTURE`.
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); **A11A
+  `COMPLETE / ACCEPTED` (D168); A11B (D172); A11C (D179); A11D (D187);
+  A11E `COMPLETE / ACCEPTED` (D197, with the exception and untested scope
+  above); A11 overall `COMPLETE / ACCEPTED`**; **A12 `DESIGN / UNLOCKED`**;
+  A13 `LOCKED / FUTURE`.
+
+### D198 — A12A design-review corrections
+
+- **Decision:** apply the external review's corrections to the A12A
+  design. **A12 stays `DESIGN / UNLOCKED`; A12A is
+  `DESIGN / RE-REVIEW PENDING` and is not self-accepted.** Same branch,
+  same PR #24, not merged, **A12B not started**. **D197 and every earlier
+  decision are preserved verbatim.** A11's acceptance stands unchanged and
+  the sealed A10/A11 evidence is untouched: Run #1 ledger 12 entries at
+  sha256 `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`,
+  Run #2 ledger 6, the 27-event export still verifying to
+  `59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`, and
+  the A10B5 report at `6c362468…d912a8c`. **Documentation only — no
+  application code, test, schema, artifact, provider configuration, UI,
+  strategy, model or production runtime change.**
+- **P1-1 — forward Signal Coverage made eligibility-based, not
+  outcome-based.** The first draft defined `outcome_eligible` as a
+  `TRACKED_SIGNAL` with **at least one terminal target**, which made
+  eligibility depend on later outcome completion and counted a
+  well-formed unresolved plan against coverage. A10's meaning is the
+  opposite: **complete actionable signal geometry is eligible at seal**,
+  before resolution. The numerator is now **valid `TRACKED_SIGNAL`
+  opportunities referencing their sealed signals, `OPEN` included**; the
+  denominator remains **all five observed dispositions** in the explicitly
+  selected candidate population and is **never replaced by tracked signals
+  alone**; and pending/open counts are reported **separately** so they
+  cannot distort the ratio.
+- **P1-2 — settled semantics corrected to the historical definition, and
+  suppression moved out of the UI.** The first draft put
+  `INSUFFICIENT_DATA` inside `settled`. Checking
+  `aggregation.target_metrics_for()` showed the accepted implementation is
+  `resolved = tp_hit + sl_hit`, `settled = resolved + expired +
+  ambiguous` — `insufficient_data` appears nowhere in it — so the draft had
+  genuinely diverged from the accepted meaning. The design now states
+  `Resolution Rate = resolved / settled` and `TP-vs-SL = TP_HIT /
+  resolved` term for term with that code, with `INSUFFICIENT_DATA` and
+  `OPEN` outside **every** denominator as named context. A10's
+  `expired_rate` and `ambiguous_rate` are carried as context rates on the
+  shared `settled` denominator; `insufficient_data` gets no rate because
+  it has no honest denominator.
+  The threshold of **30 now applies to each rate's own denominator** —
+  resolved for TP-vs-SL, settled for Resolution Rate, candidates for
+  Signal Coverage — and is stated everywhere as a **display convention,
+  not statistical significance**.
+  **The suppressed percentage no longer exists in the response.** The
+  first draft returned the computed value and relied on the UI to hide it,
+  which is no safeguard: another client, a copied payload or a future
+  chart would render it. Below threshold `value` is `null`, the honest
+  counts are present, and a machine-readable
+  `suppression_reason` — `ZERO_DENOMINATOR`, `BELOW_MIN_RESOLVED`,
+  `BELOW_MIN_SETTLED`, `BELOW_MIN_CANDIDATES` — distinguishes a zero
+  denominator from a below-threshold one. Zero, pending and insufficient
+  remain three distinct states.
+- **P1-3 — the `Rate` dependency contradiction resolved in favour of the
+  separation.** The draft said A12 would "reuse `aggregation.Rate`" for
+  both populations while also forbidding a forward production import from
+  `app/historical_evaluation`; both cannot hold. The historical path keeps
+  using `aggregation.Rate` and **the A10 module is not modified, moved,
+  generalized or re-exported**. The forward path declares a **minimal
+  forward-local rate type** with identical `Decimal` arithmetic,
+  `ROUND_HALF_EVEN`, quantization, `None`-on-zero-denominator and payload
+  shape, extended with the suppression fields. **Production imports stay
+  separate in both directions**, asserted by a boundary test, and a
+  **test-only parity pin** asserts the two implementations agree over a
+  shared case table including `0/0` and round-half-even boundaries. This
+  is the D169 pattern: declare locally, pin by test. The duplication is
+  ~20 lines; importing across the boundary or editing accepted A10 code to
+  serve A12 would both be worse.
+- **P1-4 — the sealed historical artifact given a real deployment
+  story.** The draft cited
+  `/Users/viqahhh/VSignal-data/a10b5-production-v04/report.json` and said
+  no more — a path on one developer's Mac that does not exist on Vercel,
+  in CI or in any container. The design now records the artifact's real
+  identity (**7,372,048 bytes**, file sha256 `6c362468…d912a8c`, internal
+  `report_hash`
+  `bcb7d477dd09154f94e097efc4c7cdbd0039560771fd01cec5722504a0ea8973`,
+  `status COMPLETE`, `evidence_class HISTORICAL_SIMULATED`) and specifies:
+  provisioning through an explicit **required** setting
+  (`VSIGNAL_A10B5_REPORT_PATH` or `VSIGNAL_A10B5_REPORT_URL`) with **no
+  default and no fallback**; **dual-hash verification on every load** —
+  file SHA-256 *and* re-derived `report_hash`, plus status and evidence
+  class — both surfaced beside the figures; and **fail-closed**
+  `HISTORICAL_EVIDENCE_UNAVAILABLE` when the artifact is absent,
+  unreadable, truncated or mismatched. Explicitly forbidden: recomputation
+  (Q8), mutation or re-sealing, any synthetic or partial stand-in, and
+  **using the markdown excerpts in `docs/A10B5_PRODUCTION_RESULTS.md` or
+  `docs/A10B6_EXTERNAL_REVIEW_PACKET.md` as though they were the
+  report** — prose about evidence is not evidence and carries no
+  `report_hash`. A degraded historical section is acceptable; a fabricated
+  one is not.
+- **P1-5 — forward state comes from the accepted replay, and the
+  per-signal surface is deferred.** The draft spoke of "target rows" as if
+  a target-state table existed; it does not, and `forward_signal_state`
+  was deliberately never created (A11 OQ-4). Aggregation now pages over
+  `forward_signals`, loads each event stream in `sequence` order and calls
+  the **accepted `resolver.rebuild()`**, folding
+  `ForwardTrackingSnapshot.target_states` into the counters. **Counting
+  event rows is forbidden with the reason given**: `LATE_EVIDENCE_IGNORED`
+  exists precisely because evidence arrives after a terminal state,
+  `EVIDENCE_CONFLICT` can supersede an earlier fact, `STATE_CHANGED` is
+  emitted more than once, and only the replay applies the frozen
+  market-time ordering and gap-blocking rules. A12 adds no second
+  resolution path, so it cannot disagree with A11. The O(signals × events)
+  cost is **stated rather than cached away**: if the population outgrows a
+  per-request replay the answer is the deferred `forward_signal_state`
+  store, proposed with measurements and reviewed on its own.
+  On the Analyze mapping, inspection found the deciding fact: **there is
+  no authentication or authorization layer anywhere in the engine API or
+  the web API routes today** — the History routes carry an anonymous
+  session header, which scopes data but authenticates nobody. A forward
+  signal's event stream is a sealed plan with entry, stop and target
+  prices; exposing it unauthenticated would be a disclosure decision taken
+  by omission. And A11D's accepted byte-identical response contract means
+  the analysis body carries **no `forward_signal_id` and must not start
+  carrying one**, while recomputing the identity in the browser would
+  duplicate digest logic client-side without the sealed preimage. The only
+  sound shape is a **server-side resolve** from the decision coordinates
+  the client legitimately holds — which is still a read of tracking state
+  and needs the same missing boundary. **Recommendation recorded: defer
+  both the signal-detail endpoint and the Analyze strip to A13-gated
+  work**, not A12C. Aggregate metrics need neither, so A12's deliverable
+  is unaffected.
+- **P2 — crypto target-level presentation mapping specified.** A11 stores
+  `"1"`, `"2"`, `"3"`; the historical UI vocabulary is `TP1`/`TP2`/`TP3`.
+  One explicit total mapping is applied **only at the presentation
+  boundary**, with every **stored identifier preserved unchanged** in the
+  database, in the payload's `target_level` and in any export; the label
+  travels beside it as `target_label`, never instead of it. Cross-asset
+  `PRIMARY` stays its own population with identity mapping. Tests assert
+  the mapping is total over `CRYPTO_TARGET_LEVELS`, never maps a
+  cross-asset level, and cannot leak a crypto label into a cross-asset
+  population or vice versa.
+- **The eight questions are now decided, not open.** §D.4 is rewritten as
+  a decision table recording Q1–Q8 as the reviewer directed, and §A/§B/§C
+  are reconciled to them. **Q4 and Q5 overturned the first draft**, and
+  both superseded statements are marked in place rather than silently
+  replaced, so the change is auditable. Two genuinely new judgement calls
+  surfaced during reconciliation are flagged for A12B/A12C with
+  recommendations rather than decided: whether the trackable-surface
+  breakdown is a separate block or a filter, and whether the forward
+  window is first/last decision or first/last settled instant.
+- **A worked-example table was added (§A.7)** covering the six required
+  cases — one `OPEN` eligible plan; one `SL_HIT` (the Run #2 shape, where
+  TP-vs-SL would be `0.000` and is suppressed instead); 30 settled with
+  only 1 resolved; `EXPIRED` and `AMBIGUOUS` only; `INSUFFICIENT_DATA`
+  only; and a zero candidate denominator. The last two cases are the point
+  of the correction: both have no resolved outcomes, but 32 decided
+  outcomes yield a genuine `0%` resolution rate while 40 incomplete ones
+  must yield no rate at all.
+- **Unchanged and still prohibited:** no global accuracy figure, win rate,
+  profitability, PnL, Sharpe, expectancy or profit factor; no predictive
+  or future-performance claim; no cross-population aggregate; no "all
+  targets" option; no model retraining, strategy or risk change, provider
+  request, trading, scheduler, production activation or A13 work.
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); A11 and A11A–E
+  `COMPLETE / ACCEPTED` (D197, unchanged); **A12 `DESIGN / UNLOCKED`,
+  A12A `DESIGN / RE-REVIEW PENDING` (D198)**; A13 `LOCKED / FUTURE`.
+  Awaiting independent external re-review; **A12A is not self-accepted and
+  A12B is not authorized.**
+
+### D199 — A12A exposure boundary and response-contract consistency
+
+- **Decision:** close the last P1 and the documentation-consistency fix
+  from the external re-review of D198. **A12 stays `DESIGN / UNLOCKED`;
+  A12A is `DESIGN / FINAL REVIEW PENDING` and is not self-accepted.**
+  Same branch, same PR #24, not merged, **A12B not started**. **D197 and
+  D198 are preserved verbatim**, A11's acceptance is unchanged, and the
+  sealed A10/A11 evidence is untouched — Run #1 ledger 12 entries at
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`,
+  Run #2 ledger 6, the 27-event export verifying to `59b310a1…`, and the
+  A10B5 report at `6c362468…d912a8c`. **Documentation only** — no API,
+  UI, authentication, database, model, trading or provider code, and **no
+  public deployment activation**. A12A–A12D scope is otherwise intact.
+- **P1 — aggregate exposure, which deferring the per-signal endpoint did
+  not close.** D198 deferred the signal-detail endpoint and the Analyze
+  strip for want of an authorization boundary, but left two aggregate
+  endpoints proposed against an application that **has no authentication
+  or authorization layer at all**. The review's point is exact and was
+  missed: **suppressing a percentage does not suppress the counts beneath
+  it**, and an aggregate narrowed by filters stops being an aggregate.
+  With the current population of one signal, a forward response filtered
+  to `EURUSD` / `M5` / `PRIMARY` **is that signal** — instrument,
+  timeframe, direction and outcome — however carefully the rate is
+  withheld. The aggregate route was itself the disclosure channel.
+  New **§B.0** establishes, in the design rather than in a convention:
+  * **implementation is authorized for A12B**; this gates reachability,
+    not whether the code may be written;
+  * **public exposure of forward analytics is not authorized by this
+    design and is not implied by implementing it** — authorization is a
+    separate, explicit access-and-publication decision;
+  * forward analytics is **default-off and fails closed in any publicly
+    reachable deployment** until that decision is approved and recorded;
+  * **A12 adds no authentication system**; A13 owns that, and building
+    half an identity layer here would be worse than building none.
+- **The boundary is route mounting, deliberately not UI hiding.** A UI
+  that declines to render, or an environment variable only a handler
+  consults, is a convention and not a control. **The forward analytics
+  router is not mounted** unless an explicit process-environment-only
+  setting (`VSIGNAL_FORWARD_ANALYTICS_EXPOSED`, default **false**) is on
+  at startup, so every path beneath it is a framework `404` — no handler
+  exists, so nothing can be reached by a trailing slash, a case variant,
+  an alternate spelling, a reordered query string or a route added beside
+  it later. The setting is read from the **process environment only, never
+  a `.env` file**, reusing the accepted D182 P1-4 lesson: there a shared
+  local `.env` could have turned an ordinary test run into a production
+  write; here it would turn a developer's convenience into a public
+  disclosure. **No web proxy route** is created for forward analytics
+  until exposure is authorized, so the browser has no path even if the
+  engine were reachable. **Historical analytics is gated the same way and
+  is also not automatically authorized** (finding 7): publication must
+  satisfy the existing A10 restrictions in full — the
+  `HISTORICAL_SIMULATED` label on every surface, the 2022–2024 window, the
+  named target population, separated families, TP-vs-SL never without its
+  Resolution Rate and sample size, and the warning set. **No product
+  surface displays A10B5 metrics today and this design does not change
+  that by itself.** Development and testing may use a genuinely
+  access-restricted environment; an unguessable path is not access
+  restriction.
+- **A second, server-side control, because default-off protects only the
+  unauthorized reader** (finding 8). The aggregation layer carries a
+  **minimum observed population per response**: a forward slice below
+  `FORWARD_MIN_POPULATION_FOR_DISCLOSURE` (recommended **30**, matching
+  the display threshold) returns a typed
+  `POPULATION_BELOW_DISCLOSURE_FLOOR` refusal **instead of counts** — not
+  zeroed, not rounded, no counts. It is enforced **in the aggregation
+  layer**, so every caller inherits it and no endpoint, breakdown or
+  export can opt out; filter combinations that narrow below the floor are
+  **refused rather than answered**; and breakdown rows below the floor are
+  **omitted with a count of omitted rows**, so a reader learns the table
+  is incomplete without being handed the small cells.
+  The distinction is recorded explicitly: **§A.6's suppression protects
+  against a misleading rate; §B.0.2 protects against disclosure.** They
+  are different risks and neither substitutes for the other — which is
+  precisely why the suppression rule alone was insufficient.
+  Boundary tests are named: default-off over a table of path variants; an
+  enumeration proving **no route outside the gated router** returns
+  forward data; a subprocess test proving a `.env` cannot enable it; floor
+  enforcement with **no counts in the serialized body**; and historical
+  gating with every §13.1 requirement present when mounted.
+- **P2 — the response contract reconciled with §A.6.** §B.5 still read
+  that below threshold "`value` is present in the payload but
+  `insufficient_evidence` is `true` and the UI renders no number" — the
+  exact position D198 overturned, left behind in the test-obligations
+  list, and §B.3 still named `insufficient_evidence` rather than the typed
+  triple. Both now match §A.6: **suppressed `value` is `null`**; counts
+  stay **truthful** in an authorized response, nothing zeroed or rounded
+  to conceal a small population; the payload carries typed
+  `suppressed: bool`, `suppression_reason` and `min_required`;
+  `ZERO_DENOMINATOR` stays distinguishable from `BELOW_MIN_RESOLVED`,
+  `BELOW_MIN_SETTLED` and `BELOW_MIN_CANDIDATES`, with `min_required`
+  `null` exactly when the reason is `ZERO_DENOMINATOR`. A
+  **serialization test** asserts no serialized response ever carries a
+  numeric `value` alongside `suppressed: true`, over the §A.7 worked
+  cases, so the guarantee survives a field rename or a model refactor.
+- **Slice scope updated accordingly.** A12B builds the endpoints **behind
+  the gate** with the floor and both test suites, and explicitly adds **no
+  public exposure and no authentication system**; A12C's page is likewise
+  behind the gate. The non-goals now include **a per-signal disclosure
+  channel of any shape — endpoint, narrow filter, breakdown cell or
+  export.**
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); A11 and A11A–E
+  `COMPLETE / ACCEPTED` (D197, unchanged); **A12 `DESIGN / UNLOCKED`,
+  A12A `DESIGN / FINAL REVIEW PENDING` (D199)**; A13 `LOCKED / FUTURE` and
+  now the named owner of the authentication and publication policy A12
+  depends on. Awaiting final external review; **A12A is not self-accepted
+  and A12B is not authorized.**

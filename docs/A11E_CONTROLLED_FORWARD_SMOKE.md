@@ -1,7 +1,21 @@
 # A11E — controlled forward smoke: runbook and evidence report
 
-**Status: `IMPLEMENTATION / REVIEW PENDING`. A11E is NOT accepted and is
-NOT self-accepted.**
+**Status: `COMPLETE / ACCEPTED` (D197).** Owner acceptance and merge of
+PR #23 on 2026-10-27, merge commit
+`8603b8b0488578a25cfd0ee92b60f3f05fad6f04`, post-merge CI `40534850136`
+completed/success with both Vercel projects green.
+
+The acceptance covers **forward-observation machinery only**: the live
+Twelve Data `EURUSD M5` observation below, 11 closed bars ingested and 3
+evaluated, `RESOLVED / PRIMARY: SL_HIT`, the 27-event export with a
+reproducible digest, and a Run #2 budget of 6/12. **Run #2 Attempt 1's
+lost event store is an accepted, documented historical exception** — its
+evidence is not reproducible and is not claimed. **Crypto v3 live
+observation and live `ACQUISITION_COVERAGE`, `GAP_RECORDED`,
+`EVIDENCE_CONFLICT` and mixed provenance remain untested** and are
+retained as such. **No predictive accuracy, win rate, profitability or
+production-readiness claim follows.** Everything below is the record as it
+was written during the runs and is not revised by the acceptance.
 
 **Run #2 (2026-10-27) obtained a complete, contract-valid terminal forward
 outcome on real market data** — 11 Twelve Data `EURUSD M5` bars ingested,
