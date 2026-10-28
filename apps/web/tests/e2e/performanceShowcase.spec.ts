@@ -3,71 +3,106 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
 /**
- * A12E: the public UI preview, end to end.
+ * A12E: the public UI preview, end to end, on its own deployment.
  *
- * The mode comes from the process environment, so proving it needs a
- * process in that mode. This spec starts a second `next start` against
- * the build the suite already made — no second build — with
- * `VSIGNAL_PERFORMANCE_SHOWCASE=true`, the authorized gate **off**, and
- * the engine base URL still pointed at the stub so a request to it
- * would be observable.
+ * **Why a second build.** The shared suite builds with the *authorized*
+ * flag set, and the root layout — which decides whether the sidebar
+ * carries a Performance entry — is prerendered. A showcase server
+ * started from that build would show the entry because of the build's
+ * baked-in state, not because showcase mode works. Proving the preview
+ * deployment therefore needs a build made the way that deployment would
+ * be made: **showcase on, authorized off**. It goes to its own
+ * `distDir`, so the parallel suite's build is untouched.
  *
- * The claim under test is negative and absolute: **zero** requests
- * leave the browser for analytics, and **zero** leave the server for
- * the engine. The second is checked by the stub's own silence — it
- * logs every request it receives, and this page must cause none.
+ * **Why a spy rather than a stub.** The claim is that the server makes
+ * no engine request at all, and the first attempt inferred that from a
+ * stub's silence — a stub that never logs anything. This run points the
+ * showcase process at `support/engineSpy.mjs`, which counts every
+ * request it receives, and the test proves the counter works before
+ * trusting a zero.
+ *
+ * Serial, and therefore one worker: the suite is `fullyParallel`, so
+ * otherwise every worker would run `beforeAll` and fight for the ports.
  */
 
-/*
-  Serial, and therefore one worker.
-
-  The suite is `fullyParallel`, so without this each test lands in its
-  own worker, each worker runs `beforeAll`, and each tries to bind the
-  same port -- every server after the first dies and its tests see a
-  refused connection. One process in showcase mode is the point, so one
-  worker it is.
-*/
 test.describe.configure({ mode: "serial" });
 
 const PORT = 3177;
+const SPY_PORT = 8124;
 const BASE = `http://127.0.0.1:${PORT}`;
-const ENGINE_ORIGIN = "127.0.0.1:8123";
+const SPY = `http://127.0.0.1:${SPY_PORT}`;
+const DIST = ".next-showcase";
 
+let spy: ChildProcess | undefined;
 let server: ChildProcess | undefined;
-const serverOutput: string[] = [];
+const output: string[] = [];
 
-test.beforeAll(async () => {
-  server = spawn("node_modules/.bin/next", ["start", "-p", String(PORT)], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      VSIGNAL_PERFORMANCE_SHOWCASE: "true",
-      // Explicitly off: the preview must not depend on, or quietly
-      // acquire, the authorized gate.
-      VSIGNAL_PERFORMANCE_UI_ENABLED: "false",
-      VSIGNAL_ENGINE_BASE_URL: `http://${ENGINE_ORIGIN}`,
-    },
+function run(
+  command: string,
+  args: string[],
+  env: Record<string, string>,
+) {
+  const child = spawn(command, args, {
+    env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  server.stdout?.on("data", (chunk) => serverOutput.push(String(chunk)));
-  server.stderr?.on("data", (chunk) => serverOutput.push(String(chunk)));
+  child.stdout?.on("data", (chunk) => output.push(String(chunk)));
+  child.stderr?.on("data", (chunk) => output.push(String(chunk)));
+  return child;
+}
 
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+async function waitFor(url: string, label: string, attempts = 180) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const probe = await fetch(`${BASE}/performance`);
-      if (probe.status === 200) return;
+      const probe = await fetch(url);
+      if (probe.status < 500) return;
     } catch {
       // not up yet
     }
     await delay(500);
   }
-  throw new Error(
-    `showcase server did not start on ${PORT}: ${serverOutput.join("")}`,
+  throw new Error(`${label} never became ready: ${output.join("").slice(-2000)}`);
+}
+
+/** The spy's tally, optionally clearing it. */
+async function spyCount(reset = false): Promise<{
+  count: number;
+  requests: string[];
+}> {
+  const response = await fetch(`${SPY}/__spy${reset ? "?reset=true" : ""}`);
+  return response.json() as Promise<{ count: number; requests: string[] }>;
+}
+
+test.beforeAll(async () => {
+  test.setTimeout(300_000);
+  spy = run("node", ["tests/e2e/support/engineSpy.mjs"], {
+    SPY_PORT: String(SPY_PORT),
+  });
+  await waitFor(`${SPY}/__spy`, "engine spy");
+
+  // The showcase deployment's own build: showcase on, authorized off.
+  const showcaseEnv = {
+    VSIGNAL_DIST_DIR: DIST,
+    VSIGNAL_PERFORMANCE_SHOWCASE: "true",
+    VSIGNAL_PERFORMANCE_UI_ENABLED: "false",
+    VSIGNAL_ENGINE_BASE_URL: SPY,
+  };
+  const build = run("node_modules/.bin/next", ["build"], showcaseEnv);
+  const built = await new Promise<number>((resolve) =>
+    build.on("close", (code) => resolve(code ?? 1)),
   );
+  expect(built, `showcase build failed: ${output.join("").slice(-3000)}`).toBe(0);
+
+  server = run("node_modules/.bin/next", ["start", "-p", String(PORT)], {
+    ...showcaseEnv,
+    PORT: String(PORT),
+  });
+  await waitFor(`${BASE}/performance`, "showcase server");
 });
 
 test.afterAll(() => {
   server?.kill("SIGTERM");
+  spy?.kill("SIGTERM");
 });
 
 async function showcasePage(browser: Browser) {
@@ -78,64 +113,80 @@ async function showcasePage(browser: Browser) {
   return { context, page, requests };
 }
 
-test("the preview is reachable and labelled, with the authorized gate off", async ({
+test("the spy counts, so a zero from it means something", async () => {
+  // The positive control. Without it a broken spy and a silent server
+  // read identically -- which is exactly how the previous version of
+  // this file proved nothing.
+  await spyCount(true);
+  await fetch(`${SPY}/api/v1/performance/historical?population=probe`);
+  const seen = await spyCount();
+  expect(seen.count).toBe(1);
+  expect(seen.requests[0]).toContain("/api/v1/performance/historical");
+  await spyCount(true);
+  expect((await spyCount()).count).toBe(0);
+});
+
+test("a showcase deployment carries the Performance entry", async ({
   browser,
 }) => {
+  // This build was made with the authorized flag OFF, so the sidebar
+  // entry can only come from showcase mode.
   const { context, page } = await showcasePage(browser);
-  await page.goto("/performance");
-  await expect(page.getByRole("heading", { level: 1, name: "Performance" })).toBeVisible();
-  await expect(
-    page.getByText(/UI Preview — Analytics data not publicly available/),
-  ).toBeVisible();
-  await expect(page.getByText("UI preview", { exact: true })).toBeVisible();
-  // The navigation entry is present, so the page is demonstrable.
   await page.goto("/");
   await expect(
     page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Performance" }),
   ).toBeVisible();
+  await page.goto("/performance");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Performance" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/UI Preview — Analytics data not publicly available/),
+  ).toBeVisible();
+  await expect(page.getByText("UI preview", { exact: true })).toBeVisible();
   await context.close();
 });
 
-test("the preview makes zero protected analytics requests", async ({
+test("the preview makes zero analytics requests, browser or server", async ({
   browser,
 }) => {
+  await spyCount(true);
   const { context, page, requests } = await showcasePage(browser);
 
-  // Visit both populations and every selector permutation the
-  // authorized page accepts, plus guesses at a mode switch.
   for (const query of [
     "",
     "?evidence=forward&target=CRYPTO_TP1",
     "?evidence=historical&dimension=instrument&row=BTCUSDT",
     "?evidence=forward&target=CROSS_ASSET_PRIMARY",
     "?showcase=false&mode=authorized",
+    "?evidence=forward&evidence=historical&target=CRYPTO_TP3",
   ]) {
     await page.goto(`/performance${query}`);
     await expect(page.getByTestId("metric-tp-vs-sl")).toBeVisible();
   }
 
-  // Nothing left the browser for the engine...
-  expect(requests.filter((url) => url.includes(ENGINE_ORIGIN))).toEqual([]);
-  // ...and nothing left it for an analytics path of any kind.
+  // Nothing left the server for the engine. Observed, not inferred.
+  const seen = await spyCount();
+  expect(seen.requests).toEqual([]);
+  expect(seen.count).toBe(0);
+
+  // ...and nothing left the browser for it either.
+  expect(
+    requests.filter((url) => url.includes(`127.0.0.1:${SPY_PORT}`)),
+  ).toEqual([]);
   expect(
     requests
       .map((url) => new URL(url).pathname)
       .filter((path) => /analytics|api\/.*performance/i.test(path)),
   ).toEqual([]);
-
-  // ...and the server never reached the engine either: the stub logs
-  // every request it serves, and none names a performance endpoint.
-  expect(serverOutput.join("")).not.toContain("/api/v1/performance");
   await context.close();
 });
 
-test("the real analytics remain inaccessible from the preview", async ({
-  browser,
-}) => {
+test("unauthorized analytics routes stay inaccessible", async ({ browser }) => {
+  await spyCount(true);
   const { context } = await showcasePage(browser);
-  const api = context.request;
   for (const path of [
     "/api/performance",
     "/api/performance/forward",
@@ -146,9 +197,13 @@ test("the real analytics remain inaccessible from the preview", async ({
     "/performance/historical",
     "/PERFORMANCE",
   ]) {
-    const response = await api.get(`${BASE}${path}`, { failOnStatusCode: false });
+    const response = await context.request.get(`${BASE}${path}`, {
+      failOnStatusCode: false,
+    });
     expect(response.status(), `${path} is reachable`).toBe(404);
   }
+  // Refusing those did not cause an engine call either.
+  expect((await spyCount()).count).toBe(0);
   await context.close();
 });
 
@@ -156,25 +211,28 @@ test("the preview serves no figure, provenance or credential", async ({
   browser,
 }) => {
   const { context } = await showcasePage(browser);
-  const body = await (
-    await context.request.get(`${BASE}/performance?evidence=forward`)
-  ).text();
-
-  for (const leak of [
-    "6c362468",
-    "bcb7d477",
-    "historical-dataset-v0.1",
-    "forward-outcome-policy-v0.1",
-    "risk-v0.3",
-    ENGINE_ORIGIN,
-    "VSIGNAL_ENGINE_BASE_URL",
-    "VSIGNAL_PERFORMANCE_SHOWCASE",
-    "VSIGNAL_PERFORMANCE_UI_ENABLED",
-    "VSIGNAL_FORWARD_ANALYTICS_EXPOSED",
-    "postgresql://",
-    "DATABASE_URL",
-  ]) {
-    expect(body, `${leak} reached the browser`).not.toContain(leak);
+  for (const query of ["", "?evidence=forward"]) {
+    const body = await (
+      await context.request.get(`${BASE}/performance${query}`)
+    ).text();
+    for (const leak of [
+      "6c362468",
+      "bcb7d477",
+      "historical-dataset-v0.1",
+      "forward-outcome-policy-v0.1",
+      "forward-opportunity-v0.1",
+      "risk-v0.3",
+      "CROSS_ASSET_PRIMARY_TARGET",
+      `127.0.0.1:${SPY_PORT}`,
+      "VSIGNAL_ENGINE_BASE_URL",
+      "VSIGNAL_PERFORMANCE_SHOWCASE",
+      "VSIGNAL_PERFORMANCE_UI_ENABLED",
+      "VSIGNAL_FORWARD_ANALYTICS_EXPOSED",
+      "postgresql://",
+      "DATABASE_URL",
+    ]) {
+      expect(body, `${leak} reached the browser`).not.toContain(leak);
+    }
   }
   await context.close();
 });

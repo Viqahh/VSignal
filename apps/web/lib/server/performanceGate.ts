@@ -150,9 +150,24 @@ export function isPerformanceShowcaseEnabled(): boolean {
 }
 
 export function performanceMode(root?: string): PerformanceMode {
-  const showcase = isPerformanceShowcaseEnabled();
-  const authorized = isPerformanceUiEnabled(root);
-  if (showcase && authorized) return "off";
-  if (authorized) return "authorized";
-  return showcase ? "showcase" : "off";
+  /*
+    The conflict is read from the **raw** values, before the authorized
+    gate's own provenance check runs.
+
+    Corrected at D208. The first version compared the showcase flag
+    against `isPerformanceUiEnabled()`, which is already false when a
+    `.env` file declares the authorized variable. So an operator who set
+    both to "true" *and* tripped the dotenv guard fell through to
+    `showcase` -- the ambiguity silently resolved itself into serving a
+    page, by way of a failure. A failed provenance check says the
+    authorized activation cannot be trusted; it does not say the
+    operator meant the preview. Both flags literally "true" is refused
+    on its own terms.
+  */
+  const showcaseRequested = isPerformanceShowcaseEnabled();
+  const authorizedRequested =
+    process.env[PERFORMANCE_UI_GATE_ENV_VAR] === "true";
+  if (showcaseRequested && authorizedRequested) return "off";
+  if (isPerformanceUiEnabled(root)) return "authorized";
+  return showcaseRequested ? "showcase" : "off";
 }

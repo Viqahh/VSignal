@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // A12E: the showcase end-to-end suite's own build output. Same
+    // reason `.next` is ignored -- it is generated, not authored.
+    ".next-showcase/**",
   ]),
 ]);
 
