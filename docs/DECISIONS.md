@@ -17007,10 +17007,17 @@ above is submitted as an open item, not as a closed one.
 
 **Context.** Independent review confirmed the D201 findings closed at
 code level, but exact-SHA CI **40657004909** reported a reproducible
-Playwright failure at `6cc443d`/`1ea7ff3`: `/performance?dimension=instrument`
+Playwright failure at `1ea7ff3`: `/performance?dimension=instrument`
 overflowed the document by **155px at 1024px** on GitHub's Linux
 Chromium, on the first attempt and the retry. 75 of 76 tests passed.
 **That SHA was not CI green and was not reported as such.**
+
+The run history dates the regression precisely: `6cc443d` (A12C as first
+submitted) passed CI as run 40653675520, and `1ea7ff3` (the D201
+remediation) failed as run 40657004909. **D201's Notes column is
+therefore what made the table wide enough to meet the latent containment
+gap** — the gap itself predates A12C, but nothing had been wide enough
+to expose it.
 
 **Reproduced before diagnosing.** The same failure appears locally at
 1024px — **135px**, the difference being font metrics — so the defect is
