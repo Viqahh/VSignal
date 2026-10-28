@@ -440,6 +440,83 @@ describe("warnings and provenance", () => {
     ).toBeInTheDocument();
   });
 
+  /** The §13.1 pooling note, matched on its stable opening clause. */
+  const POOLING_NOTE = /may combine observations from different timeframes/;
+
+  it("warns that a pooled result is not a per-timeframe result", async () => {
+    await renderPage({ dimension: "requested_strategy" });
+    expect(screen.getByText(POOLING_NOTE)).toBeInTheDocument();
+  });
+
+  it("omits the pooling note on the timeframe breakdown itself", async () => {
+    loadHistoricalEvidence.mockResolvedValue({
+      ok: true,
+      data: { ...HISTORICAL, dimension: "timeframe" },
+    });
+    await renderPage({ dimension: "timeframe" });
+    expect(screen.queryByText(POOLING_NOTE)).not.toBeInTheDocument();
+  });
+
+  it("claims nothing about which timeframes a given row holds", async () => {
+    // The accepted A10 evidence admits different timeframe sets per
+    // instrument, and the response carries none of that, so the note
+    // must not assert a count, a dominant timeframe or a weighting.
+    await renderPage({ dimension: "instrument" });
+    const note = screen.getByText(POOLING_NOTE).textContent ?? "";
+    for (const overclaim of [
+      "every timeframe",
+      "all seven",
+      "dominated",
+      "most often",
+      "finest",
+      "76%",
+      "M1",
+    ]) {
+      expect(note, `note asserts "${overclaim}"`).not.toContain(overclaim);
+    }
+    expect(note).not.toMatch(/\d+\s*%/);
+  });
+
+  it("stays true for an instrument whose accepted evidence is one timeframe", async () => {
+    // DJI's accepted cells are D1 only. A note claiming the row pools
+    // all seven timeframes would be false here; "may combine" is not.
+    loadHistoricalEvidence.mockResolvedValue({
+      ok: true,
+      data: {
+        ...HISTORICAL,
+        population: "CROSS_ASSET_PRIMARY_TARGET/PRIMARY",
+        dimension: "instrument",
+        breakdowns: [
+          { ...HISTORICAL.breakdowns[0], key: "DJI" },
+        ],
+      },
+    });
+    await renderPage({ dimension: "instrument", row: "DJI" });
+    const note = screen.getByText(POOLING_NOTE).textContent ?? "";
+    expect(note).toContain("may combine");
+    expect(note).toContain("varies by instrument and strategy");
+    // ...and it never asserts that this row pools anything.
+    expect(note).not.toMatch(/this (slice|row) pools/i);
+  });
+
+  it("does not imply the breakdown control filters the selected row", async () => {
+    await renderPage({ dimension: "requested_strategy", row: "TREND_FOLLOWING" });
+    const note = screen.getByText(POOLING_NOTE).textContent ?? "";
+    // Switching the dimension replaces the breakdown; it never
+    // intersects the chosen row with a timeframe, and no such
+    // intersection is published.
+    expect(note).toContain("replaces this breakdown");
+    expect(note).toContain("rather than filtering the row selected here");
+  });
+
+  it("keeps the note truthful on a candidate-only NEWS row", async () => {
+    // NEWS publishes coverage and no target metrics; the note is about
+    // the breakdown, not about a target rate, so it still holds.
+    await renderPage({ dimension: "requested_strategy", row: "NEWS" });
+    expect(screen.getByText(POOLING_NOTE)).toBeInTheDocument();
+    expect(screen.queryByTestId("outcome-distribution")).not.toBeInTheDocument();
+  });
+
   it("offers no arbitrary historical date range", async () => {
     await renderPage();
     expect(screen.queryByLabelText(/date/i)).not.toBeInTheDocument();

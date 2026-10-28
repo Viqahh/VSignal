@@ -73,3 +73,32 @@ export const PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE =
 
 export const PERFORMANCE_NO_CLAIM_DISCLOSURE =
   "No profit, win rate or forecast is published here. These are recorded evaluation outcomes against a frozen target policy, not a guarantee of future results.";
+
+/**
+ * A12D: §13.1's last prohibition, made visible without overclaiming.
+ *
+ * **Corrected at D206.** The first wording asserted that every
+ * non-timeframe slice pools *all seven* timeframes and is *dominated by
+ * the finest*. Neither is universally true of a published row. The
+ * accepted A10 evidence admits different timeframe sets per instrument
+ * — SPX and DJI are `D1` only, the forex cells exclude `H4`, and the
+ * XAUUSD cells exclude `H4` and `D1` — and §13.1's finest-timeframe
+ * dominance is a statement about the **global candidate population**,
+ * not about every subgroup a reader might select. Applied to a
+ * `D1`-only instrument the old note was simply false.
+ *
+ * It also implied that switching `Group Results By` to `Timeframe`
+ * would show the selected row's timeframes. It does not: that control
+ * **replaces** the breakdown dimension and reports the target
+ * population's own timeframe rows. It never intersects the two, and no
+ * such intersection is published.
+ *
+ * So the note now says what is true of every published row: a row may
+ * combine timeframes, which ones and in what proportion varies by
+ * instrument and strategy, and a pooled figure is not a per-timeframe
+ * figure. It quotes no research figure, computes no share, and makes no
+ * claim about any particular row's composition — which the response
+ * does not carry and this page must not infer.
+ */
+export const HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE =
+  "Results in this breakdown may combine observations from different timeframes, and which timeframes are available — and how heavily each is represented — varies by instrument and strategy. Do not read a pooled result as a per-timeframe result. Group results by Timeframe to see the target population's own timeframe breakdown; that replaces this breakdown rather than filtering the row selected here.";

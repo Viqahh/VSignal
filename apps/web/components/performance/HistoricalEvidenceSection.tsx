@@ -14,6 +14,7 @@
 import { Notice } from "../ui/Notice";
 import {
   HISTORICAL_EVIDENCE_DISCLOSURE,
+  HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE,
   PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE,
   PERFORMANCE_NO_CLAIM_DISCLOSURE,
   PERFORMANCE_SAMPLE_DISCLOSURE,
@@ -83,6 +84,20 @@ export function HistoricalEvidenceSection({
           </span>
         )}
       </div>
+
+      {/*
+        §13.1: a pooled figure must not be read as a per-timeframe one.
+        Shown on every dimension except `timeframe`, whose rows are
+        single timeframes by construction. The note deliberately makes
+        no claim about *this* row's composition -- the response does not
+        carry it, instruments differ (some accepted cells are a single
+        timeframe), and inferring it here would be inventing evidence.
+      */}
+      {response.dimension !== "timeframe" && (
+        <Notice tone="warning">
+          {HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE}
+        </Notice>
+      )}
 
       {rowWarnings.length > 0 && (
         <div className="space-y-2" data-testid="row-warnings">
