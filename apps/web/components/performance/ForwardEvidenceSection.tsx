@@ -55,9 +55,18 @@ export function ForwardEvidenceSection({
 }: {
   response: ForwardAnalyticsResponse;
 }) {
-  const pending =
-    response.context_counts.open +
-    response.context_counts.signals_with_no_terminal_target;
+  /*
+    Pending is the selected target's own `OPEN` count and nothing else.
+
+    `signals_with_no_terminal_target` counts *signals* with no terminal
+    target at any level, so it overlaps `open` rather than extending it:
+    a signal whose TP1 target is still OPEN is usually also a signal with
+    no terminal target, and adding the two double-counted it. The two
+    answer different questions over different units, so the diagnostic is
+    reported beside the pending figure under its own label instead.
+  */
+  const pending = response.context_counts.open;
+  const withoutTerminal = response.context_counts.signals_with_no_terminal_target;
 
   return (
     <section className="vs-stack" aria-labelledby="forward-evidence">
@@ -80,10 +89,29 @@ export function ForwardEvidenceSection({
         </Notice>
       ))}
 
-      {pending > 0 && (
+      {(pending > 0 || withoutTerminal > 0) && (
         <Notice>
-          Pending — not yet settled: {pending}. A pending target has no
-          outcome yet and is in no rate&apos;s denominator.
+          {pending > 0 && (
+            <span className="block">
+              Pending — not yet settled:{" "}
+              <span className="font-semibold tabular-nums">{pending}</span>{" "}
+              {response.population.target_label} target
+              {pending === 1 ? "" : "s"} still open. A pending target has no
+              outcome yet and is in no rate&apos;s denominator.
+            </span>
+          )}
+          {withoutTerminal > 0 && (
+            <span className="mt-2 block">
+              Separately,{" "}
+              <span className="font-semibold tabular-nums">
+                {withoutTerminal}
+              </span>{" "}
+              tracked signal{withoutTerminal === 1 ? " has" : "s have"} no
+              terminal target at any level yet. That counts signals, not
+              targets, so it overlaps the figure above rather than adding to
+              it.
+            </span>
+          )}
         </Notice>
       )}
 

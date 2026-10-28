@@ -375,6 +375,23 @@ export function performanceWarningCopy(code: string): string {
   return PERFORMANCE_WARNING_COPY[code] ?? readableCode(code);
 }
 
+/**
+ * The same warnings as short cell labels, for the breakdown table where
+ * each row carries its own. The full sentence stays available as the
+ * cell's title, so the short form never has to carry the meaning alone.
+ */
+const PERFORMANCE_WARNING_LABEL: Record<string, string> = {
+  LOW_SAMPLE: "Low sample",
+  INSUFFICIENT_RESOLUTION: "Low resolution",
+  COVERAGE_FUNNEL_NOTE: "Funnel measure",
+  BY_DESIGN_ZERO_ELIGIBLE: "Zero by design",
+  FORWARD_RATE_SUPPRESSED: "Rate withheld",
+};
+
+export function performanceWarningLabel(code: string): string {
+  return PERFORMANCE_WARNING_LABEL[code] ?? readableCode(code);
+}
+
 /** A11's opportunity dispositions, in the accepted order. */
 export const DISPOSITION_LABEL: Record<string, string> = {
   TRACKED_SIGNAL: "Tracked signal",

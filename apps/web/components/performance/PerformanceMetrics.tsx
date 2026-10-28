@@ -85,7 +85,7 @@ export function RateCard({
       </span>
       {!rate ? (
         <>
-          <span className="text-lg font-bold text-muted-foreground">—</span>
+          <span className="text-lg font-bold text-secondary-foreground">—</span>
           <span className="text-xs leading-relaxed text-secondary-foreground">
             {absentNote ?? "Not published for this slice."}
           </span>
@@ -118,7 +118,7 @@ export function RateCard({
         </>
       )}
       {rate && (
-        <span className="text-xs text-muted-foreground">
+        <span className="text-xs text-secondary-foreground">
           Sample size {rate.sample_size}
         </span>
       )}

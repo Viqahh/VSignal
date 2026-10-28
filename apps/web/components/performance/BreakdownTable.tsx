@@ -20,7 +20,11 @@
  */
 
 import { formatRateStringAsPercent } from "../../lib/format/percent";
-import { suppressionCopy } from "../../lib/product/copy";
+import {
+  performanceWarningCopy,
+  performanceWarningLabel,
+  suppressionCopy,
+} from "../../lib/product/copy";
 import type {
   ForwardAnalyticsResponse,
   HistoricalAnalyticsResponse,
@@ -33,7 +37,7 @@ import type {
  */
 function RateCell({ rate }: { rate: RatePayload | null | undefined }) {
   if (!rate) {
-    return <span className="text-muted-foreground">Not published</span>;
+    return <span className="text-secondary-foreground">Not published</span>;
   }
   if (rate.suppressed) {
     return (
@@ -54,6 +58,40 @@ function RateCell({ rate }: { rate: RatePayload | null | undefined }) {
         {rate.numerator} / {rate.denominator}
       </span>
     </span>
+  );
+}
+
+/**
+ * A row's own warnings, in the row.
+ *
+ * Kept per row rather than hoisted to the section: a low sample on one
+ * strategy family says nothing about another, and a warning shown away
+ * from the row that produced it is a misattribution. The short label
+ * carries the full sentence as its `title` and as screen-reader text,
+ * so the abbreviation never has to stand alone.
+ */
+function WarningCell({ warnings }: { warnings: readonly string[] }) {
+  if (warnings.length === 0) {
+    return <span className="text-secondary-foreground">—</span>;
+  }
+  return (
+    <ul className="space-y-1">
+      {warnings.map((warning) => (
+        <li
+          key={warning}
+          className="whitespace-nowrap text-warning"
+          data-warning={warning}
+        >
+          <abbr title={performanceWarningCopy(warning)} className="no-underline">
+            {performanceWarningLabel(warning)}
+          </abbr>
+          <span className="vs-sr-only">
+            {". "}
+            {performanceWarningCopy(warning)}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -87,6 +125,7 @@ export function HistoricalBreakdownTable({
             <th scope="col">Expired</th>
             <th scope="col">Ambiguous</th>
             <th scope="col">Insufficient data</th>
+            <th scope="col">Notes</th>
           </tr>
         </thead>
         <tbody>
@@ -118,6 +157,9 @@ export function HistoricalBreakdownTable({
               </td>
               <td className="tabular-nums" data-label="Insufficient data">
                 {row.target_counts?.insufficient_data ?? "—"}
+              </td>
+              <td data-label="Notes">
+                <WarningCell warnings={row.warnings} />
               </td>
             </tr>
           ))}

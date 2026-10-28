@@ -50,8 +50,19 @@ export function HistoricalEvidenceSection({
   const row =
     response.breakdowns.find((candidate) => candidate.key === selectedKey) ??
     response.breakdowns[0];
-  const warnings = Array.from(
-    new Set([...(row?.warnings ?? []), ...response.warnings]),
+  /*
+    A warning belongs to the row that produced it.
+
+    The response-level list is the union across every published row of
+    this dimension, so showing it beside one row's metrics attributed
+    another row's low sample -- or NEWS's by-design zero -- to the slice
+    the reader selected. The two sets are now rendered apart: the row's
+    own warnings sit with its metrics, and whatever the dimension
+    carries beyond them is stated explicitly as belonging elsewhere.
+  */
+  const rowWarnings = row?.warnings ?? [];
+  const elsewhereWarnings = response.warnings.filter(
+    (warning) => !rowWarnings.includes(warning),
   );
   const coverageDefined = coverageIsDefinedFor(response.dimension);
 
@@ -70,11 +81,19 @@ export function HistoricalEvidenceSection({
         </span>
       </div>
 
-      {warnings.map((warning) => (
-        <Notice key={warning} tone="warning">
-          {performanceWarningCopy(warning)}
+      {elsewhereWarnings.length > 0 && (
+        <Notice>
+          <span className="block font-semibold">
+            Applies to other rows of this breakdown, not to
+            {row ? ` ${row.key}` : " the selected slice"}:
+          </span>
+          <ul className="mt-1 list-disc space-y-1 pl-5">
+            {elsewhereWarnings.map((warning) => (
+              <li key={warning}>{performanceWarningCopy(warning)}</li>
+            ))}
+          </ul>
         </Notice>
-      ))}
+      )}
 
       {row ? (
         <section className="vs-card">
@@ -85,6 +104,15 @@ export function HistoricalEvidenceSection({
             Replayed outcomes for this published slice. Each rate is shown
             with the counts it was computed from.
           </p>
+          {rowWarnings.length > 0 && (
+            <div className="mt-4 space-y-2" data-testid="row-warnings">
+              {rowWarnings.map((warning) => (
+                <Notice key={warning} tone="warning">
+                  {performanceWarningCopy(warning)}
+                </Notice>
+              ))}
+            </div>
+          )}
           <div className="mt-4">
             <TargetMetricGroup
               metrics={row.metrics}

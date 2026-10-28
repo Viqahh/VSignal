@@ -1,5 +1,5 @@
 {
-  "_note": "A12C test-only fixtures. These are invented numbers for rendering tests and are never shipped in the application or rendered at runtime. Shared by the unit tests and the Playwright stub engine so both exercise the same shapes; the unit suite re-validates them against the accepted contract, so a fixture that drifts from the engine's response shape fails the build.",
+  "_note": "A12C test-only fixtures. These are invented numbers for rendering tests and are never shipped in the application or rendered at runtime. Shared by the unit tests and the Playwright stub engine so both exercise the same shapes; the unit suite re-validates them against the accepted contract, so a fixture that drifts from the engine's response shape fails the build. MEAN_REVERSION is deliberately above the low-sample threshold and TREND_FOLLOWING below it, so a test can prove a warning stays with the row that produced it.",
   "historical": {
     "evidence_class": "HISTORICAL_SIMULATED",
     "population": "risk-v0.3/TP1",
@@ -21,6 +21,89 @@
     "candidate_counts": null,
     "target_counts": null,
     "breakdowns": [
+      {
+        "key": "MEAN_REVERSION",
+        "metrics": {
+          "tp_vs_sl": {
+            "value": "0.521333333333",
+            "numerator": 7820,
+            "denominator": 15000,
+            "sample_size": 15000,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "resolution_rate": {
+            "value": "0.960307298335",
+            "numerator": 15000,
+            "denominator": 15620,
+            "sample_size": 15620,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "expired_rate": {
+            "value": "0.038412291933",
+            "numerator": 600,
+            "denominator": 15620,
+            "sample_size": 15620,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          },
+          "ambiguous_rate": {
+            "value": "0.001280409731",
+            "numerator": 20,
+            "denominator": 15620,
+            "sample_size": 15620,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          }
+        },
+        "candidate_counts": null,
+        "target_counts": {
+          "tp_hit": 7820,
+          "sl_hit": 7180,
+          "expired": 600,
+          "ambiguous": 20,
+          "insufficient_data": 0,
+          "open": 0
+        },
+        "warnings": []
+      },
+      {
+        "key": "NEWS",
+        "metrics": {
+          "signal_coverage": {
+            "value": "0.000000000000",
+            "numerator": 0,
+            "denominator": 1200,
+            "sample_size": 1200,
+            "suppressed": false,
+            "suppression_reason": null,
+            "min_required": null
+          }
+        },
+        "candidate_counts": {
+          "total_candidate_opportunities": 1200,
+          "analysis_unavailable": 0,
+          "historical_news_unsupported": 1200,
+          "analysis_available": 0,
+          "strategy_no_trade": 0,
+          "strategy_directional": 0,
+          "buy": 0,
+          "sell": 0,
+          "reference_entry_unavailable": 0,
+          "risk_rejected": 0,
+          "outcome_eligible": 0
+        },
+        "target_counts": null,
+        "warnings": [
+          "BY_DESIGN_ZERO_ELIGIBLE",
+          "COVERAGE_FUNNEL_NOTE"
+        ]
+      },
       {
         "key": "TREND_FOLLOWING",
         "metrics": {
@@ -70,39 +153,16 @@
           "insufficient_data": 0,
           "open": 0
         },
-        "warnings": ["LOW_SAMPLE"]
-      },
-      {
-        "key": "NEWS",
-        "metrics": {
-          "signal_coverage": {
-            "value": "0.000000000000",
-            "numerator": 0,
-            "denominator": 1200,
-            "sample_size": 1200,
-            "suppressed": false,
-            "suppression_reason": null,
-            "min_required": null
-          }
-        },
-        "candidate_counts": {
-          "total_candidate_opportunities": 1200,
-          "analysis_unavailable": 0,
-          "historical_news_unsupported": 1200,
-          "analysis_available": 0,
-          "strategy_no_trade": 0,
-          "strategy_directional": 0,
-          "buy": 0,
-          "sell": 0,
-          "reference_entry_unavailable": 0,
-          "risk_rejected": 0,
-          "outcome_eligible": 0
-        },
-        "target_counts": null,
-        "warnings": ["BY_DESIGN_ZERO_ELIGIBLE", "COVERAGE_FUNNEL_NOTE"]
+        "warnings": [
+          "LOW_SAMPLE"
+        ]
       }
     ],
-    "warnings": ["LOW_SAMPLE", "BY_DESIGN_ZERO_ELIGIBLE", "COVERAGE_FUNNEL_NOTE"]
+    "warnings": [
+      "LOW_SAMPLE",
+      "BY_DESIGN_ZERO_ELIGIBLE",
+      "COVERAGE_FUNNEL_NOTE"
+    ]
   },
   "forward": {
     "evidence_class": "FORWARD_OBSERVED",
@@ -119,7 +179,9 @@
     "provenance": {
       "forward_outcome_policy_version": "forward-outcome-policy-v0.1",
       "forward_opportunity_identity_version": "forward-opportunity-v0.1",
-      "providers": ["BINANCE_SPOT"]
+      "providers": [
+        "BINANCE_SPOT"
+      ]
     },
     "metrics": {
       "signal_coverage": {
@@ -195,7 +257,9 @@
       "SURFACE_NOT_TRACKABLE": 0,
       "PLAN_ALREADY_EXPIRED": 0
     },
-    "warnings": ["FORWARD_RATE_SUPPRESSED"],
+    "warnings": [
+      "FORWARD_RATE_SUPPRESSED"
+    ],
     "breakdown_by": null,
     "breakdowns": [],
     "omitted_breakdown_rows": 0

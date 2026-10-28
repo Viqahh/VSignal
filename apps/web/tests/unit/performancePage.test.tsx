@@ -173,11 +173,70 @@ describe("metric presentation", () => {
     expect(card).toHaveTextContent(/no coverage denominator is published/i);
   });
 
+  /** The notice's text is split across elements; read the whole node. */
+  function pendingNotice(): string {
+    const notice = screen
+      .getAllByRole("status")
+      .find((node) => node.textContent?.includes("Pending"));
+    return notice?.textContent ?? "";
+  }
+
   it("shows pending targets as a count, never as an outcome", async () => {
     await renderPage({ evidence: "forward" });
-    expect(screen.getByText(/Pending — not yet settled: 2/)).toBeInTheDocument();
     const context = screen.getAllByTestId("outcome-context")[0];
     expect(within(context).getByText("Open (pending)")).toBeInTheDocument();
+    expect(pendingNotice()).toContain("Pending — not yet settled: 1");
+  });
+
+  it("never adds the two overlapping pending measures together", async () => {
+    // `open` counts targets at the selected level;
+    // `signals_with_no_terminal_target` counts signals with no terminal
+    // target at any level. A signal whose TP1 target is open is usually
+    // in both, so the fixture's 1 and 1 are not 2 pending things.
+    await renderPage({ evidence: "forward" });
+    const notice = pendingNotice();
+    expect(notice).not.toContain("not yet settled: 2");
+    expect(notice).toContain("1 TP1 target still open");
+    expect(notice).toContain("overlaps the figure above");
+  });
+
+  it("reports the signal-level diagnostic under its own label", async () => {
+    // The worst case for the old sum: every open target belongs to a
+    // signal with no terminal target, so the two counts describe the
+    // same four signals and 4 + 4 = 8 would have been published.
+    loadForwardEvidence.mockResolvedValue({
+      ok: true,
+      data: {
+        ...FORWARD,
+        context_counts: {
+          ...FORWARD.context_counts,
+          open: 4,
+          signals_with_no_terminal_target: 4,
+        },
+      },
+    });
+    await renderPage({ evidence: "forward" });
+    const notice = pendingNotice();
+    expect(notice).toContain("not yet settled: 4");
+    expect(notice).not.toContain("not yet settled: 8");
+    expect(notice).toContain("4 tracked signals have no terminal target");
+    expect(notice).toContain("counts signals, not targets");
+  });
+
+  it("says nothing about pending when neither measure is present", async () => {
+    loadForwardEvidence.mockResolvedValue({
+      ok: true,
+      data: {
+        ...FORWARD,
+        context_counts: {
+          ...FORWARD.context_counts,
+          open: 0,
+          signals_with_no_terminal_target: 0,
+        },
+      },
+    });
+    await renderPage({ evidence: "forward" });
+    expect(pendingNotice()).toBe("");
   });
 
   it("publishes every outcome state, including those in no denominator", async () => {
@@ -199,11 +258,100 @@ describe("metric presentation", () => {
 });
 
 describe("warnings and provenance", () => {
-  it("shows the published historical warnings in words", async () => {
+  /**
+   * The fixture carries one low-sample row (TREND_FOLLOWING, 8,730
+   * resolved), one comfortably sampled row (MEAN_REVERSION, 15,000) and
+   * one by-design-zero row (NEWS), so attribution is provable.
+   */
+  function rowWarningText(): string {
+    return screen.queryByTestId("row-warnings")?.textContent ?? "";
+  }
+
+  function elsewhereText(): string {
+    return (
+      screen
+        .getAllByRole("status")
+        .find((node) => node.textContent?.includes("Applies to other rows"))
+        ?.textContent ?? ""
+    );
+  }
+
+  it("shows a row's own warnings beside that row's metrics", async () => {
+    await renderPage({ dimension: "requested_strategy", row: "TREND_FOLLOWING" });
+    expect(rowWarningText()).toContain("Fewer than 10,000 resolved outcomes");
+    // NEWS's by-design zero belongs to NEWS, not to this slice.
+    expect(rowWarningText()).not.toContain("by design, not through failure");
+  });
+
+  it("never attributes another row's warning to the selected row", async () => {
+    await renderPage({ dimension: "requested_strategy", row: "MEAN_REVERSION" });
+    // This row is comfortably sampled and carries no warning of its own.
+    expect(screen.queryByTestId("row-warnings")).not.toBeInTheDocument();
+    const elsewhere = elsewhereText();
+    expect(elsewhere).toContain("not to MEAN_REVERSION");
+    expect(elsewhere).toContain("Fewer than 10,000 resolved outcomes");
+    expect(elsewhere).toContain("by design, not through failure");
+  });
+
+  it("scopes the remaining dimension warnings away from the selected row", async () => {
+    await renderPage({ dimension: "requested_strategy", row: "NEWS" });
+    expect(rowWarningText()).toContain("by design, not through failure");
+    expect(rowWarningText()).toContain("funnel measurement, not a hit rate");
+    const elsewhere = elsewhereText();
+    expect(elsewhere).toContain("not to NEWS");
+    expect(elsewhere).toContain("Fewer than 10,000 resolved outcomes");
+    // ...and the row's own two are not repeated as someone else's.
+    expect(elsewhere).not.toContain("by design, not through failure");
+  });
+
+  it("keeps each warning in its own breakdown row", async () => {
     await renderPage({ dimension: "requested_strategy" });
-    expect(screen.getByText(/Fewer than 10,000 resolved outcomes/)).toBeInTheDocument();
-    expect(screen.getByText(/by design, not through failure/)).toBeInTheDocument();
-    expect(screen.getByText(/funnel measurement, not a hit rate/)).toBeInTheDocument();
+    const table = screen.getByTestId("historical-breakdown");
+    const byKey = Object.fromEntries(
+      Array.from(table.querySelectorAll("tbody tr")).map((tr) => [
+        tr.querySelector("th")?.textContent ?? "",
+        Array.from(tr.querySelectorAll("[data-warning]")).map((node) =>
+          node.getAttribute("data-warning"),
+        ),
+      ]),
+    );
+    expect(byKey.TREND_FOLLOWING).toEqual(["LOW_SAMPLE"]);
+    expect(byKey.MEAN_REVERSION).toEqual([]);
+    expect(byKey.NEWS).toEqual([
+      "BY_DESIGN_ZERO_ELIGIBLE",
+      "COVERAGE_FUNNEL_NOTE",
+    ]);
+  });
+
+  it("gives every short warning label its full sentence", async () => {
+    await renderPage({ dimension: "requested_strategy" });
+    const table = screen.getByTestId("historical-breakdown");
+    const low = table.querySelector("[data-warning='LOW_SAMPLE'] abbr");
+    expect(low).toHaveTextContent("Low sample");
+    expect(low).toHaveAttribute(
+      "title",
+      expect.stringContaining("Fewer than 10,000 resolved outcomes"),
+    );
+  });
+
+  it("invents no metric for the by-design NEWS row", async () => {
+    await renderPage({ dimension: "requested_strategy", row: "NEWS" });
+    // Coverage is published; the four target metrics are not, and an
+    // absent metric stays absent rather than becoming a zero.
+    expect(screen.getByTestId("metric-signal-coverage")).toHaveTextContent(
+      "0.0%",
+    );
+    for (const id of [
+      "metric-tp-vs-sl",
+      "metric-resolution-rate",
+      "metric-expired-rate",
+      "metric-ambiguous-rate",
+    ]) {
+      const card = screen.getByTestId(id);
+      expect(card).toHaveTextContent("—");
+      expect(card).toHaveTextContent("Not published for this slice.");
+      expect(card.textContent).not.toContain("%");
+    }
   });
 
   it("shows the forward suppression warning", async () => {
@@ -339,7 +487,7 @@ describe("the breakdown table", () => {
         .getByTestId("historical-breakdown")
         .querySelectorAll("tbody th[scope='row']"),
     ).map((cell) => cell.textContent);
-    expect(rows).toEqual(["TREND_FOLLOWING", "NEWS"]);
+    expect(rows).toEqual(["MEAN_REVERSION", "NEWS", "TREND_FOLLOWING"]);
   });
 
   it("labels every cell for the mobile card layout that hides the header row", async () => {

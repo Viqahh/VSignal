@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -172,47 +172,5 @@ describe("A12C failure copy", () => {
   });
 });
 
-describe("A12C availability gate", () => {
-  const original = process.env.VSIGNAL_PERFORMANCE_UI_ENABLED;
-
-  beforeEach(() => {
-    vi.resetModules();
-  });
-
-  afterEach(() => {
-    if (original === undefined) delete process.env.VSIGNAL_PERFORMANCE_UI_ENABLED;
-    else process.env.VSIGNAL_PERFORMANCE_UI_ENABLED = original;
-  });
-
-  async function enabled(value: string | undefined): Promise<boolean> {
-    if (value === undefined) delete process.env.VSIGNAL_PERFORMANCE_UI_ENABLED;
-    else process.env.VSIGNAL_PERFORMANCE_UI_ENABLED = value;
-    const { isPerformanceUiEnabled } = await import(
-      "../../lib/server/performanceGate"
-    );
-    return isPerformanceUiEnabled();
-  }
-
-  it("is off unless the value is exactly 'true'", async () => {
-    // Fail closed: an operator who sets "1", "yes" or "TRUE" has not
-    // enabled a publicly reachable analytics surface by accident.
-    expect(await enabled(undefined)).toBe(false);
-    expect(await enabled("")).toBe(false);
-    expect(await enabled("false")).toBe(false);
-    expect(await enabled("1")).toBe(false);
-    expect(await enabled("yes")).toBe(false);
-    expect(await enabled("TRUE")).toBe(false);
-    expect(await enabled(" true")).toBe(false);
-    expect(await enabled("true")).toBe(true);
-  });
-
-  it("is read at call time, so a build can never bake the decision in", async () => {
-    const { isPerformanceUiEnabled } = await import(
-      "../../lib/server/performanceGate"
-    );
-    process.env.VSIGNAL_PERFORMANCE_UI_ENABLED = "true";
-    expect(isPerformanceUiEnabled()).toBe(true);
-    delete process.env.VSIGNAL_PERFORMANCE_UI_ENABLED;
-    expect(isPerformanceUiEnabled()).toBe(false);
-  });
-});
+// The availability gate has its own suite: it needs the real Next.js
+// dotenv loader, not a mocked module -- see performanceGate.env.test.ts.

@@ -10,43 +10,109 @@
  * `VSIGNAL_FORWARD_ANALYTICS_EXPOSED` is set in its process environment.
  * That gate protects the engine, not this app: the web deployment is the
  * publicly reachable one, so it carries its own independent gate. Both
- * default to off, and neither is derived from the other -- enabling the
- * engine's does not publish the page, and enabling this one does not
- * make the engine answer.
+ * default to off, and neither is derived from the other.
  *
- * Deliberate properties, each one a repeat of a lesson already paid for:
+ * ## Why reading `process.env` is not, by itself, a `.env` boundary
  *
- * - **Default off.** Anything other than the exact string `"true"`,
- *   including an unset variable, leaves the page a framework 404 and the
- *   navigation entry absent.
- * - **Process environment only, never `.env`** (the D182 lesson): a
- *   shared `.env` file travels with the repository and would publish the
- *   surface by being checked in. The operator sets this in the process
- *   environment of a genuinely access-restricted environment.
- * - **Never `NEXT_PUBLIC_`.** The flag must not reach the browser
- *   bundle, where it would be readable and, worse, suggest that hiding a
- *   client-side route were a boundary.
- * - **Read at request time, inside a function**, so `next build` never
- *   bakes the decision into the output and a build artifact is not
- *   quietly "the enabled one".
+ * An earlier version of this module claimed that reading `process.env`
+ * directly meant a `.env` file could not enable the surface. **That was
+ * false**, and external review was right to reject it. Next.js loads
+ * `.env`, `.env.local`, `.env.<mode>` and `.env.<mode>.local` into
+ * `process.env` before any application code runs, so by the time this
+ * function reads the variable, a value from a checked-in file and a
+ * value an operator exported are indistinguishable. The engine's
+ * equivalent gate does not have this problem -- nothing loads dotenv
+ * files into that process -- so the D182 lesson did not transfer, and
+ * repeating its wording here was the mistake.
+ * `tests/unit/performanceGate.env.test.ts` proves the real loader's
+ * behaviour against `@next/env` rather than a mock.
+ *
+ * ## What is enforced instead
+ *
+ * Activation now requires **two independent facts**:
+ *
+ * 1. `VSIGNAL_PERFORMANCE_UI_ENABLED` is exactly `"true"`; and
+ * 2. **no `.env*` file in the project root declares that variable** --
+ *    established positively by reading them, not assumed.
+ *
+ * So a dotenv file cannot enable the surface, and it cannot be used to
+ * enable it either: naming the variable in such a file *disables* the
+ * gate regardless of its value, because the activation can no longer be
+ * attributed to a deliberate act outside the repository. Anything that
+ * prevents establishing absence -- an unreadable directory, a file that
+ * cannot be read -- also refuses, since absence must be proved rather
+ * than inferred from a failure (the D196 lesson).
+ *
+ * The flag is never `NEXT_PUBLIC_`, so it cannot reach the browser
+ * bundle, and it is read at request time, so `next build` never bakes
+ * the decision into the output.
+ *
+ * ## The limitation this does not close
+ *
+ * This establishes the activation's **provenance**, not the
+ * environment's **reachability**. An operator who exports the variable
+ * in a publicly reachable deployment's process -- a hosting dashboard's
+ * environment settings, for instance -- still enables the surface, and
+ * no check inside the application can tell a restricted host from a
+ * public one. **Restricting reachability remains an operator and A13
+ * responsibility**, and is recorded as the open item rather than
+ * presented as solved here.
  *
  * Hiding the nav link is cosmetic and is *not* the boundary: the page
  * itself calls `notFound()`, so every path under `/performance` is a
- * framework 404 with no handler behind it to reach by guessing.
- *
- * That distinction has one practical consequence worth stating. The page
- * is `force-dynamic`, so its gate check runs on every request and is
- * always current. The root layout, which decides whether the nav link
- * exists, is prerendered, so the link reflects the value present when
- * the app was built. Both directions fail safe -- a build without the
- * flag yields no link and a 404, and a build with it yields a link whose
- * target still 404s unless the serving process also has the flag -- so
- * an operator enabling the surface sets it for the build and the runtime
- * of the same restricted environment.
+ * framework 404 with no handler behind it to reach by guessing. The page
+ * is `force-dynamic`, so its check runs on every request; the root
+ * layout, which decides whether the nav link exists, is prerendered, so
+ * the link reflects the value present when the app was built. Both
+ * directions fail safe.
  */
+
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 
 export const PERFORMANCE_UI_GATE_ENV_VAR = "VSIGNAL_PERFORMANCE_UI_ENABLED";
 
-export function isPerformanceUiEnabled(): boolean {
-  return process.env[PERFORMANCE_UI_GATE_ENV_VAR] === "true";
+/** `VAR=`, `VAR =`, `export VAR=` -- any declaration, whatever the value. */
+const DECLARATION = new RegExp(
+  `^\\s*(?:export\\s+)?${PERFORMANCE_UI_GATE_ENV_VAR}\\s*=`,
+  "m",
+);
+
+export type GateProvenance = "absent" | "declared" | "unverifiable";
+
+/**
+ * Whether any `.env*` file in `root` declares the gate variable.
+ *
+ * Every `.env*` entry is inspected, not only the four Next.js loads for
+ * the current mode: the set it loads depends on `NODE_ENV`, and a file
+ * that is inert today becomes live under a different mode. Being
+ * over-broad here only ever refuses.
+ *
+ * ponytail: no cache -- a handful of small reads on a gated internal
+ * page is not worth a staleness bug. Cache by root if it ever shows up
+ * in a profile.
+ */
+export function gateProvenance(root: string = process.cwd()): GateProvenance {
+  let entries: string[];
+  try {
+    entries = readdirSync(root).filter((name) => name.startsWith(".env"));
+  } catch {
+    return "unverifiable";
+  }
+  for (const entry of entries) {
+    let contents: string;
+    try {
+      contents = readFileSync(join(root, entry), "utf-8");
+    } catch {
+      // A `.env*` that exists but cannot be read could declare it.
+      return "unverifiable";
+    }
+    if (DECLARATION.test(contents)) return "declared";
+  }
+  return "absent";
+}
+
+export function isPerformanceUiEnabled(root?: string): boolean {
+  if (process.env[PERFORMANCE_UI_GATE_ENV_VAR] !== "true") return false;
+  return gateProvenance(root) === "absent";
 }

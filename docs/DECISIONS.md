@@ -16892,3 +16892,113 @@ overall `IMPLEMENTATION / IN PROGRESS`; A13 `LOCKED / FUTURE` and the
 named owner of the authentication and publication policy. **Not merged,
 A12D/A13 not started, analytics not activated publicly, and A12C is not
 self-accepted.**
+
+## D201 — A12C independent review remediation: a false `.env` claim, a double-counted figure, borrowed warnings and an actual accessibility pass
+
+**Context.** Independent review of A12C at
+`6cc443d6ed480497e2b893ff8ba5917441d16574` (PR #26) returned **CHANGES
+REQUIRED** with two P1 and two P2 findings. All four are closed here on
+the same branch and PR. The A12C implementation is preserved; these are
+focused corrections, not a rework.
+
+- **P1-1 — the forward pending figure was double-counted.** The section
+  added `context_counts.open` to
+  `context_counts.signals_with_no_terminal_target`. Those measures
+  overlap and are not even the same unit: `open` counts **targets** at
+  the selected level, while the other counts **signals** with no
+  terminal target at any level — and a signal whose TP1 target is still
+  open is usually in both. The fixture's `1` and `1` were published as
+  "Pending: 2", and in the worst case (every open target belonging to a
+  signal with nothing terminal) the error is a clean doubling.
+  **Pending is now the selected target's own `open` count and nothing
+  else**, and the signal-level measure is reported beside it under its
+  own label, stating in words that it counts signals rather than targets
+  and overlaps rather than extends. **No A11 aggregation semantics
+  changed** — this was always a presentation defect. The fixture
+  regression that asserted `2` is corrected, and an overlapping-state
+  test pins the 4-and-4 case that would have published 8.
+- **P1-2 — the `.env` isolation claim was false, and is withdrawn.**
+  The gate module asserted that reading `process.env` directly meant a
+  `.env` file could not enable the surface. **Next.js loads `.env`,
+  `.env.local`, `.env.<mode>` and `.env.<mode>.local` into `process.env`
+  before any application code runs**, so a value from a checked-in file
+  and a value an operator exported are indistinguishable at the point of
+  reading. The D182 engine-side lesson did not transfer — nothing loads
+  dotenv files into the engine process — and repeating its wording here
+  was the mistake. Verified against the real loader (`@next/env`, the
+  module Next itself uses), not a mock, in
+  `tests/unit/performanceGate.env.test.ts`; the reproduction has to run
+  with `NODE_ENV=production`, because Next deliberately skips
+  `.env.local` under `test`, which is the mode Vitest runs in.
+  **Enforcement replaces the claim.** Activation now requires two
+  independent facts: the variable is exactly `"true"`, **and** no
+  `.env*` file in the project root declares it — established positively
+  by reading every `.env*` entry, not only the four Next loads for the
+  current mode. Declaring the variable in such a file therefore
+  *disables* the gate whatever its value, because the activation can no
+  longer be attributed to a deliberate act outside the repository, and
+  any failure to establish absence (unreadable directory, unreadable
+  file) refuses as well — absence is proved, never inferred from a
+  failure (the D196 lesson). The regression drives Next's own loader to
+  inject the flag and then proves the page is still a framework 404 that
+  reads no evidence.
+  **The residual limitation is stated rather than solved.** This
+  establishes the activation's **provenance**, not the environment's
+  **reachability**. An operator who exports the variable in a publicly
+  reachable deployment's process — a hosting dashboard's environment
+  settings, say — still enables the surface, and no check inside the
+  application can tell a restricted host from a public one.
+  **Restricting reachability remains an operator and A13
+  responsibility**, and is carried as the open item for external review.
+  One operational consequence worth knowing: naming the variable in
+  `.env.example` as documentation would disable the gate, so it is
+  deliberately absent there.
+- **P2-1 — historical warnings no longer borrow attribution.** The
+  section unioned the selected row's warnings with the response-level
+  list, which is the union across every published row of the dimension —
+  so NEWS's by-design zero, or another family's low sample, was
+  presented beside the metrics of the row the reader had selected. The
+  two sets are now rendered apart: **a row's own warnings sit with its
+  metrics**, whatever the dimension carries beyond them is stated
+  explicitly as *"applies to other rows of this breakdown, not to
+  `<row>`"*, and **the breakdown table carries each row's warnings in
+  its own row** as short labels whose full sentence is available as the
+  cell's title and to a screen reader. The fixture gained a comfortably
+  sampled row (`MEAN_REVERSION`, 15,000 resolved) beside the low-sample
+  one (`TREND_FOLLOWING`, 8,730) so the attribution is provable in both
+  directions, and a test asserts the by-design NEWS row still publishes
+  **no invented target metric** — its four target cards stay absent
+  rather than becoming zeros.
+- **P2-2 — an actual accessibility pass, with results.**
+  `@axe-core/playwright` now audits **five page states** (historical
+  populated, instrument breakdown, direction-without-coverage, forward
+  populated, forward withheld) plus **mobile width with the navigation
+  drawer open**, against WCAG 2.1 A and AA. **No rule is disabled and no
+  violation is allowlisted.** Alongside it, assertions axe cannot make:
+  one `h1`, labelled regions, a single real `<table>` with a non-empty
+  caption and fully scope'd headers, grouped radios with legends and
+  accessible names, announced warnings, and a Tab walk proving every
+  control is reachable with a visible focus ring.
+  **It found a genuine defect.** `text-muted-foreground` (`#64748b`)
+  measures **3.6:1** on the card and **4.0:1** on the background —
+  below AA's 4.5:1 for normal text. A12C's own uses moved to
+  `text-secondary-foreground` (6.7:1 / 7.4:1), and the same failure in
+  the **shared app-shell footer** — pre-existing, on every page, and
+  reported by the audit because it audits the whole page — was fixed in
+  that one element. The token remains below AA wherever else it carries
+  text; that is **recorded as a finding for a separate pass**, not
+  broadened into one here. Final result: **zero violations across all
+  six audits.**
+
+**Checks.** Web lint, typecheck and `next build` clean; **548 unit tests
+across 36 files** and **76 Playwright tests** pass (68 before this
+pass, plus the 8 accessibility specs). One new devDependency
+(`@axe-core/playwright`), no runtime dependency. **No engine change, no
+migration, no schema change, no provider or trading change, no public
+BFF analytics proxy, and no exposure change** — the engine diff against
+the A12B merge remains empty.
+
+**Status.** A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING`; same branch and
+PR #26, **not merged, A12D not started, analytics not activated
+publicly, and A12C is not self-accepted.** The reachability limitation
+above is submitted as an open item, not as a closed one.

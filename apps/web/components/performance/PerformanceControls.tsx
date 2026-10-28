@@ -55,7 +55,7 @@ function RadioGroup({
         {legend}
       </legend>
       {hint && (
-        <p id={hintId} className="mb-2 text-xs text-muted-foreground">
+        <p id={hintId} className="mb-2 text-xs text-secondary-foreground">
           {hint}
         </p>
       )}

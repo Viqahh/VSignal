@@ -241,7 +241,15 @@ export function AppShell({
           })}
         </nav>
 
-        <p className="border-t border-border px-6 py-4 text-xs text-muted-foreground">
+        {/*
+          `text-muted-foreground` (#64748b) measures 3.6:1 against the
+          sidebar and fails WCAG AA for normal text. Found by the A12C
+          axe pass, which audits the whole page including this shell;
+          the one-token change here fixes it everywhere this footer
+          appears. The token itself remains below AA wherever else it
+          carries text -- recorded as a finding, not fixed here.
+        */}
+        <p className="border-t border-border px-6 py-4 text-xs text-secondary-foreground">
           Decision support, not a profit guarantee.
         </p>
       </aside>
