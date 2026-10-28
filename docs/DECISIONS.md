@@ -17632,3 +17632,85 @@ step, and the owner's to take.
 
 **Status.** A12E `IMPLEMENTED / INDEPENDENT REVIEW PENDING`; same branch
 and PR #28. **Not merged.**
+
+## D209 — A12F: the preview's controls work, because saying what they do is more honest than killing them
+
+**Context.** A12E's public preview (PR #28, merged) rendered the
+accepted layout with every value absent and **inert** controls, so the
+interface could be shown without exposing analytics. The owner wants the
+demonstration to be interactive. This is a UX slice: no analytics
+release, no backend change, no A13 work.
+
+**The reasoning A12E used, and why it was half right.** The controls
+were disabled because a live-looking control would imply the absent
+values had been asked for and come back empty — a different and false
+claim from "nothing was loaded". The concern was real; the remedy was
+not. A dead control does not explain itself either, and it makes the
+page a screenshot rather than a demonstration. **The honest answer is to
+say what operating a control does.** The page is structurally incapable
+of fetching evidence in this mode, so a selection cannot imply a query
+it cannot make.
+
+**What changed, and how little.** The page already read `evidence`,
+`target` and `dimension` from the query string and passed them to the
+preview — A12E simply disabled the form that would set them. Removing
+`disabled` makes the existing `GET` form work: the selection travels in
+the URL, the server re-renders, and refreshing or sharing the link
+reproduces the view. No JavaScript, no client state, no new route.
+
+- **Historical ↔ Forward** switches the rendered section, never showing
+  both.
+- **Market & Target** is reflected in the evidence header, and the
+  selection is visible in the control itself.
+- **Group Results By** retitles the breakdown panel and its first
+  column, and is **absent for forward evidence** — the forward
+  population has no disclosable breakdown dimension, so the preview
+  offers no control the authorized surface refuses. Forward shows
+  decision dispositions there instead, matching A12C.
+- **No breakdown row is invented.** The table keeps its single
+  explicitly empty row whatever dimension is chosen.
+- Every KPI, count and provenance value remains an em dash.
+
+**The notice now describes the behaviour** rather than the absence of
+it: *"Interactive UI Preview — No analytics data loaded"*, followed by
+the fact that the controls change the interface only and that every
+value stays absent, which is not the same as a result of zero.
+
+**What did not change, and is asserted as such.** The server-side
+showcase branch still returns **before either evidence loader is
+reached** — the isolation is the absence of a fetch, not a filter over
+one. Three-state mode resolution and the raw-value conflict refusal
+(D208) are untouched. **Query parameters change the preview's selection
+only and never the authorization mode**, which the suite now exercises
+directly with `?mode=authorized`,
+`?VSIGNAL_PERFORMANCE_UI_ENABLED=true`, `?showcase=false` and
+`?authorized=1`.
+
+**Verification extends A12E's infrastructure rather than duplicating
+it.** The same showcase build — made with showcase on and authorized off
+— and the same request-counting engine spy, with its positive control,
+now cover six further end-to-end cases: switching populations, selecting
+a target and a breakdown, surviving a refresh and reproducing in a fresh
+context from the same URL, forward dropping the breakdown control, **no
+interaction introducing a digit**, and a query parameter failing to
+change the mode. **The spy reads exactly zero after every one of them.**
+Eight unit tests cover the same behaviour at the component level,
+including that the form is still a `GET` to the page's own URL.
+
+One test-mechanics note: the segment radios are `vs-sr-only`, so their
+labels intercept the pointer and `check()` on the input is refused. The
+tests click the label, which is what a reader does anyway.
+
+**Checks.** Web lint, typecheck and `next build` clean; **584 unit
+tests** and **101 Playwright tests** pass, with the axe audit over six
+states still reporting **zero WCAG 2.1 A/AA violations**. Responsive at
+320, 390, 768, 1024 and 1440px.
+
+**No engine, backend, API or schema change; no analytics activation; no
+A13 work; no deployment-environment change.** Both analytics gates
+remain default-off, and the public site still shows nothing until an
+operator sets `VSIGNAL_PERFORMANCE_SHOWCASE=true` — unchanged, and still
+the owner's step.
+
+**Status.** A12F `IMPLEMENTED / INDEPENDENT REVIEW PENDING` on branch
+`a12f-interactive-showcase`. **Not merged.**

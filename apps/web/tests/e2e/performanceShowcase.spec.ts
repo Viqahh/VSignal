@@ -1,4 +1,4 @@
-import { expect, test, type Browser } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -117,6 +117,17 @@ test.afterAll(() => {
   spy?.kill("SIGTERM");
 });
 
+/**
+ * Click a segment the way a reader does.
+ *
+ * The radio itself is `vs-sr-only`, so its label covers it and
+ * intercepts the pointer; `check()` on the input is refused. Clicking
+ * the label is both the fix and the real interaction.
+ */
+async function chooseEvidence(page: Page, label: string) {
+  await page.getByText(label, { exact: true }).click();
+}
+
 async function showcasePage(browser: Browser) {
   const context = await browser.newContext({ baseURL: BASE });
   const page = await context.newPage();
@@ -155,7 +166,7 @@ test("a showcase deployment carries the Performance entry", async ({
     page.getByRole("heading", { level: 1, name: "Performance" }),
   ).toBeVisible();
   await expect(
-    page.getByText(/UI Preview — Analytics data not publicly available/),
+    page.getByText(/Interactive UI Preview — No analytics data loaded/),
   ).toBeVisible();
   await expect(page.getByText("UI preview", { exact: true })).toBeVisible();
   await context.close();
@@ -249,17 +260,179 @@ test("the preview serves no figure, provenance or credential", async ({
   await context.close();
 });
 
-test("the controls are inert and the page stays usable at every width", async ({
+/*
+  A12F: the controls work, and the spy is still watching.
+
+  Every interaction below runs against the same showcase build and the
+  same request counter started in `beforeAll`, so "the preview is
+  interactive" and "the preview fetches nothing" are established by one
+  run rather than two.
+*/
+test("switching evidence class re-renders the other population", async ({
+  browser,
+}) => {
+  await spyCount(true);
+  const { context, page } = await showcasePage(browser);
+  await page.goto("/performance");
+  await expect(
+    page.getByRole("heading", { name: "Historical simulated evidence" }),
+  ).toBeVisible();
+
+  await chooseEvidence(page, "Forward · Observed");
+  await page.getByTestId("performance-apply").click();
+
+  await expect(page).toHaveURL(/evidence=forward/);
+  await expect(
+    page.getByRole("heading", { name: "Forward observed evidence" }),
+  ).toBeVisible();
+  // Never both at once.
+  await expect(
+    page.getByRole("heading", { name: "Historical simulated evidence" }),
+  ).toHaveCount(0);
+
+  await chooseEvidence(page, "Historical · Simulated");
+  await page.getByTestId("performance-apply").click();
+  await expect(
+    page.getByRole("heading", { name: "Historical simulated evidence" }),
+  ).toBeVisible();
+
+  expect((await spyCount()).count).toBe(0);
+  await context.close();
+});
+
+test("selecting a target and a breakdown changes the interface", async ({
+  browser,
+}) => {
+  await spyCount(true);
+  const { context, page } = await showcasePage(browser);
+  await page.goto("/performance");
+
+  await page
+    .getByRole("combobox", { name: "Market & Target" })
+    .selectOption("CROSS_ASSET_PRIMARY");
+  await page
+    .getByRole("combobox", { name: "Group Results By" })
+    .selectOption("timeframe");
+  await page.getByTestId("performance-apply").click();
+
+  await expect(page).toHaveURL(/target=CROSS_ASSET_PRIMARY/);
+  await expect(page).toHaveURL(/dimension=timeframe/);
+  await expect(page.getByTestId("showcase-target")).toHaveText(
+    "Target: Cross-Asset PRIMARY",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Breakdown by Timeframe" }),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId("historical-breakdown").locator("thead th").first(),
+  ).toHaveText("Timeframe");
+
+  expect((await spyCount()).count).toBe(0);
+  await context.close();
+});
+
+test("the selected preview survives a refresh and is shareable", async ({
+  browser,
+}) => {
+  await spyCount(true);
+  const { context, page } = await showcasePage(browser);
+  const url = "/performance?evidence=historical&target=CRYPTO_TP3&dimension=instrument";
+  await page.goto(url);
+  await expect(
+    page.getByRole("heading", { name: "Breakdown by Instrument" }),
+  ).toBeVisible();
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Breakdown by Instrument" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("showcase-target")).toHaveText(
+    "Target: Crypto TP3",
+  );
+
+  // The same URL in a fresh context renders the same preview.
+  const second = await context.browser()!.newContext({ baseURL: BASE });
+  const shared = await second.newPage();
+  await shared.goto(url);
+  await expect(
+    shared.getByRole("heading", { name: "Breakdown by Instrument" }),
+  ).toBeVisible();
+  await second.close();
+
+  expect((await spyCount()).count).toBe(0);
+  await context.close();
+});
+
+test("forward drops the breakdown control the authorized surface refuses", async ({
+  browser,
+}) => {
+  const { context, page } = await showcasePage(browser);
+  await page.goto("/performance?evidence=forward");
+  await expect(
+    page.getByRole("combobox", { name: "Group Results By" }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId("historical-breakdown")).toHaveCount(0);
+  await expect(page.getByTestId("showcase-dispositions")).toBeVisible();
+  await context.close();
+});
+
+test("no interaction introduces a figure", async ({ browser }) => {
+  const { context, page } = await showcasePage(browser);
+  for (const query of [
+    "?evidence=historical&target=CRYPTO_TP1&dimension=asset_class",
+    "?evidence=historical&target=CRYPTO_TP2&dimension=timeframe",
+    "?evidence=forward&target=CROSS_ASSET_PRIMARY",
+  ]) {
+    await page.goto(`/performance${query}`);
+    await expect(page.getByTestId("metric-tp-vs-sl")).toBeVisible();
+    const text = ((await page.locator("main").textContent()) ?? "").replace(
+      /TP1|TP2|TP3|10,000|2022|2024|2025/g,
+      "",
+    );
+    expect(text, `a digit appeared for ${query}`).not.toMatch(/\d/);
+  }
+  await context.close();
+});
+
+test("a query parameter cannot change the authorization mode", async ({
+  browser,
+}) => {
+  await spyCount(true);
+  const { context, page } = await showcasePage(browser);
+  for (const query of [
+    "?mode=authorized",
+    "?VSIGNAL_PERFORMANCE_UI_ENABLED=true",
+    "?showcase=false",
+    "?authorized=1&evidence=forward",
+  ]) {
+    await page.goto(`/performance${query}`);
+    // Still the preview, still nothing fetched.
+    await expect(
+      page.getByText(/Interactive UI Preview — No analytics data loaded/),
+    ).toBeVisible();
+  }
+  expect((await spyCount()).count).toBe(0);
+  await context.close();
+});
+
+test("the controls are operable and the page stays usable at every width", async ({
   browser,
 }) => {
   const { context, page } = await showcasePage(browser);
   await page.goto("/performance");
 
   for (const radio of await page.getByRole("radio").all()) {
-    await expect(radio).toBeDisabled();
+    await expect(radio).toBeEnabled();
     await expect(radio).toHaveAccessibleName(/.+/);
   }
-  await expect(page.getByTestId("performance-apply")).toBeDisabled();
+  await expect(page.getByTestId("performance-apply")).toBeEnabled();
+
+  // Reachable and operable by keyboard alone.
+  const forward = page.getByRole("radio", { name: /Forward/ });
+  await forward.focus();
+  await expect(forward).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(forward).toBeChecked();
 
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });

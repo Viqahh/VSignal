@@ -149,6 +149,7 @@ export default async function PerformancePage({
         <PerformanceShowcase
           evidence={evidence}
           target={target.id}
+          targetLabel={target.label}
           dimension={dimension}
           dimensionLabel={dimensionLabel}
         />
