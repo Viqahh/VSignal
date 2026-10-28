@@ -116,3 +116,43 @@ export function isPerformanceUiEnabled(root?: string): boolean {
   if (process.env[PERFORMANCE_UI_GATE_ENV_VAR] !== "true") return false;
   return gateProvenance(root) === "absent";
 }
+
+export const PERFORMANCE_SHOWCASE_ENV_VAR = "VSIGNAL_PERFORMANCE_SHOWCASE";
+
+/**
+ * How `/performance` should answer this request.
+ *
+ * - `"authorized"` — the real surface, reading real evidence. Requires
+ *   the D201 gate above, provenance included.
+ * - `"showcase"` — a public **UI preview**: the accepted layout with
+ *   every value absent. It reads **no evidence at all**, so there is
+ *   nothing for a query parameter, a crafted route or a client request
+ *   to reach. Safe to enable publicly, which is why it does not carry
+ *   the dotenv-provenance requirement: enabling it from a `.env` file
+ *   discloses nothing, because the mode's defining property is that it
+ *   fetches nothing.
+ * - `"off"` — the default, and a framework 404.
+ *
+ * **Both flags set is refused, not resolved.** The two answer the same
+ * question differently — "serve real evidence" and "serve no evidence"
+ * — and guessing which an operator meant is how a preview deployment
+ * ends up serving the real thing. An ambiguous configuration gets the
+ * safe answer: nothing.
+ *
+ * The mode is decided here, from the process environment, and **never
+ * from the request**. No query parameter, header or path can select or
+ * leave showcase mode.
+ */
+export type PerformanceMode = "authorized" | "showcase" | "off";
+
+export function isPerformanceShowcaseEnabled(): boolean {
+  return process.env[PERFORMANCE_SHOWCASE_ENV_VAR] === "true";
+}
+
+export function performanceMode(root?: string): PerformanceMode {
+  const showcase = isPerformanceShowcaseEnabled();
+  const authorized = isPerformanceUiEnabled(root);
+  if (showcase && authorized) return "off";
+  if (authorized) return "authorized";
+  return showcase ? "showcase" : "off";
+}

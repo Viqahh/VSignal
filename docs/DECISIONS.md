@@ -17472,3 +17472,84 @@ empty.
 **Status.** A12D `IMPLEMENTED / INDEPENDENT ACCEPTANCE PENDING`; same
 branch and PR #27. **Not merged, A13 not started, analytics not
 activated publicly, and A12 is not marked accepted by its author.**
+
+## D207 — A12E: a public UI preview whose safety is that it fetches nothing
+
+**Context.** A12 is complete through A12D (PR #27 merged). The owner
+wants the finished Performance interface demonstrable on VSignal's
+public website **without exposing historical or forward analytics**. This
+is a presentation slice: no new metric, no backend change, no A13 work.
+
+**The shape of the solution.** `/performance` now has **three** states,
+decided from the process environment and **never from the request**:
+
+| Mode | Flag | Behaviour |
+|---|---|---|
+| `authorized` | `VSIGNAL_PERFORMANCE_UI_ENABLED=true`, with the D201 dotenv-provenance requirement | the real surface, reading real evidence — unchanged |
+| `showcase` | `VSIGNAL_PERFORMANCE_SHOWCASE=true` | the accepted layout with **every value absent**, reading nothing |
+| `off` | neither, which is the default for both | a framework 404 — unchanged |
+
+**Both flags set is refused, not resolved.** They answer the same
+question differently — "serve real evidence" and "serve no evidence" —
+and guessing which an operator meant is exactly how a preview
+deployment ends up serving the real thing. An ambiguous configuration
+gets the safe answer: nothing.
+
+**Isolation is the absence of a fetch, not a filter over one.** The page
+returns before either evidence loader is reached; both calls sit below
+that branch. There is therefore no request for a query parameter, a
+crafted route or a client script to influence — a point the tests make
+directly by asserting the loaders are **never called** rather than
+asserting they returned nothing.
+
+**The showcase flag deliberately does not carry the D201 provenance
+requirement.** That requirement exists because enabling the *authorized*
+surface from a checked-in `.env` would publish evidence. Enabling the
+preview that way discloses nothing, because the mode's defining property
+is that it fetches nothing. Guarding it would be ceremony.
+
+**What the preview shows, and what it refuses to.**
+
+- The accepted A12C layout — segmented evidence switch, filter bar, four
+  KPI cards, breakdown and outcome-distribution panels, provenance and
+  an explanatory panel — reusing `Panel`, `TwoColumn`, `RateCard`,
+  `OutcomeDistribution`, `EvidenceBadge` and `PerformanceControls`
+  rather than a parallel design.
+- **Every value is an em dash.** No fixture, no sample, no rounded
+  figure, no estimate. A test asserts there is **no digit anywhere on
+  the page**, on either population, so nothing can be mistaken for a
+  result.
+- **Nothing implies a query happened.** The controls are present so the
+  interface can be seen and are `disabled`, saying so: a live-looking
+  control would suggest the absent values were asked for and came back
+  empty, which is a different and false claim. The page says plainly
+  that an absent value is not a zero and that **nothing was queried**.
+- **No provenance.** The real page publishes report hashes, windows,
+  policy versions and provider names; here those rows exist as labels
+  with no values, because the labels are the design and the values are
+  the evidence.
+
+**Regressions.** Nineteen new tests. Fourteen unit tests cover mode
+resolution (default off, exact-`"true"` only, both-flags refused,
+authorized mode untouched), the negative property (**neither loader
+called**, for seven query-parameter permutations including guessed mode
+switches), the preview label, the absence of digits and provenance, and
+the inert controls. Five Playwright tests start a **second `next start`
+in showcase mode** against the existing build and prove, from the
+browser, that **zero requests reach the engine origin and zero analytics
+requests are made at all**, that the server never reached the engine
+either, that eight guessed analytics routes are 404, that no figure,
+provenance value, gate variable or credential appears in the served
+HTML, and that the page stays usable with no horizontal scroll at 320,
+390, 768, 1024 and 1440px.
+
+**Both analytics gates remain default-off and unchanged**, no backend,
+schema, provider or deployment configuration was touched, and no
+environment was activated. **The public site shows nothing until an
+operator sets `VSIGNAL_PERFORMANCE_SHOWCASE=true` on the web
+deployment** — that is the one remaining step, and it is the owner's to
+take.
+
+**Status.** A12E `IMPLEMENTED / INDEPENDENT REVIEW PENDING` on its own
+branch and PR. **Not merged, no deployment setting changed, A13 not
+started, and the authorized analytics path is untouched.**

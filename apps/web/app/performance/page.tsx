@@ -27,6 +27,7 @@ import { Notice } from "../../components/ui/Notice";
 import { ForwardEvidenceSection } from "../../components/performance/ForwardEvidenceSection";
 import { HistoricalEvidenceSection } from "../../components/performance/HistoricalEvidenceSection";
 import { PerformanceControls } from "../../components/performance/PerformanceControls";
+import { PerformanceShowcase } from "../../components/performance/PerformanceShowcase";
 import { PERFORMANCE_DISCLOSURE } from "../../lib/product/disclosures";
 import {
   breakdownKeyLabel,
@@ -38,7 +39,7 @@ import {
   resolveHistoricalDimension,
   resolveTarget,
 } from "../../lib/contracts/performance";
-import { isPerformanceUiEnabled } from "../../lib/server/performanceGate";
+import { performanceMode } from "../../lib/server/performanceGate";
 import {
   loadForwardEvidence,
   loadHistoricalEvidence,
@@ -65,7 +66,10 @@ export default async function PerformancePage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  if (!isPerformanceUiEnabled()) notFound();
+  // Decided from the process environment, never from the request: no
+  // query parameter, header or path can select a mode or leave one.
+  const mode = performanceMode();
+  if (mode === "off") notFound();
 
   const params = (await searchParams) ?? {};
   const rawEvidence = first(params.evidence);
@@ -80,19 +84,28 @@ export default async function PerformancePage({
     dimension;
   const row = first(params.row) ?? null;
 
+  /*
+    A12E preview: return before any evidence is read.
+
+    The isolation is that nothing is fetched -- not a filter applied to
+    something that was. Both loaders are below this line, so there is
+    no request for a parameter or a crafted route to influence.
+  */
   const result =
-    evidence === "historical"
-      ? await loadHistoricalEvidence({
-          population: target.historicalPopulation,
-          dimension,
-        })
-      : await loadForwardEvidence({
-          family: target.family,
-          level: target.level,
-        });
+    mode === "showcase"
+      ? null
+      : evidence === "historical"
+        ? await loadHistoricalEvidence({
+            population: target.historicalPopulation,
+            dimension,
+          })
+        : await loadForwardEvidence({
+            family: target.family,
+            level: target.level,
+          });
 
   const rowOptions =
-    result.ok && result.data.evidence_class === "HISTORICAL_SIMULATED"
+    result?.ok && result.data.evidence_class === "HISTORICAL_SIMULATED"
       ? result.data.breakdowns.map((breakdown) => ({
           // The value is the exact published key -- that is what the
           // request and the saved selection carry. The label is a
@@ -116,7 +129,7 @@ export default async function PerformancePage({
               and it issues no write of any kind.
             */}
             <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
-              Internal preview
+              {mode === "showcase" ? "UI preview" : "Internal preview"}
             </span>
           </div>
           <p className="mt-1 max-w-3xl text-sm text-secondary-foreground">
@@ -132,44 +145,55 @@ export default async function PerformancePage({
 
       <Notice>{PERFORMANCE_DISCLOSURE}</Notice>
 
-      <PerformanceControls
-        evidence={evidence}
-        target={target.id}
-        dimension={dimension}
-        rowOptions={rowOptions}
-        row={row ?? undefined}
-      />
-
-      {!result.ok ? (
-        <StateCard
-          // An unavailable or withheld slice is a valid outcome of the
-          // evidence discipline, not an application failure, so only a
-          // genuine transport error is styled and announced as one.
-          tone={
-            result.code === "ENGINE_UPSTREAM_ERROR" ||
-            result.code === "ENGINE_UPSTREAM_TIMEOUT" ||
-            result.code === "EVIDENCE_CONTRACT_MISMATCH"
-              ? "danger"
-              : "default"
-          }
-          title={
-            result.code === "POPULATION_BELOW_DISCLOSURE_FLOOR"
-              ? "Withheld — population below the disclosure minimum"
-              : result.code === "ANALYTICS_NOT_ENABLED"
-                ? "Performance analytics are not enabled"
-                : "Evidence is unavailable"
-          }
-          body={performanceErrorCopy(result.code)}
-          testId="performance-unavailable"
-        />
-      ) : result.data.evidence_class === "HISTORICAL_SIMULATED" ? (
-        <HistoricalEvidenceSection
-          response={result.data}
+      {mode === "showcase" || result === null ? (
+        <PerformanceShowcase
+          evidence={evidence}
+          target={target.id}
+          dimension={dimension}
           dimensionLabel={dimensionLabel}
-          selectedKey={row}
         />
       ) : (
-        <ForwardEvidenceSection response={result.data} />
+        <>
+          <PerformanceControls
+            evidence={evidence}
+            target={target.id}
+            dimension={dimension}
+            rowOptions={rowOptions}
+            row={row ?? undefined}
+          />
+
+          {!result!.ok ? (
+            <StateCard
+              // An unavailable or withheld slice is a valid outcome of the
+              // evidence discipline, not an application failure, so only a
+              // genuine transport error is styled and announced as one.
+              tone={
+                result!.code === "ENGINE_UPSTREAM_ERROR" ||
+                result!.code === "ENGINE_UPSTREAM_TIMEOUT" ||
+                result!.code === "EVIDENCE_CONTRACT_MISMATCH"
+                  ? "danger"
+                  : "default"
+              }
+              title={
+                result!.code === "POPULATION_BELOW_DISCLOSURE_FLOOR"
+                  ? "Withheld — population below the disclosure minimum"
+                  : result!.code === "ANALYTICS_NOT_ENABLED"
+                    ? "Performance analytics are not enabled"
+                    : "Evidence is unavailable"
+              }
+              body={performanceErrorCopy(result!.code)}
+              testId="performance-unavailable"
+            />
+          ) : result!.data.evidence_class === "HISTORICAL_SIMULATED" ? (
+            <HistoricalEvidenceSection
+              response={result!.data}
+              dimensionLabel={dimensionLabel}
+              selectedKey={row}
+            />
+          ) : (
+            <ForwardEvidenceSection response={result!.data} />
+          )}
+        </>
       )}
     </div>
   );

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { AppShell } from "../components/app-shell/AppShell";
-import { isPerformanceUiEnabled } from "../lib/server/performanceGate";
+import { performanceMode } from "../lib/server/performanceGate";
 
 /**
  * Self-hosted from `app/fonts/` rather than fetched at runtime *or* pulled
@@ -69,7 +69,7 @@ export default function RootLayout({
           unless an operator enabled the surface in this process's
           environment.
         */}
-        <AppShell performanceEnabled={isPerformanceUiEnabled()}>
+        <AppShell performanceEnabled={performanceMode() !== "off"}>
           {children}
         </AppShell>
       </body>

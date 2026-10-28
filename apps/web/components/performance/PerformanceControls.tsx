@@ -45,12 +45,14 @@ function Field({
   label,
   value,
   options,
+  disabled,
 }: {
   id: string;
   name: string;
   label: string;
   value: string;
   options: ReadonlyArray<{ value: string; label: string }>;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -64,7 +66,8 @@ function Field({
         id={id}
         name={name}
         defaultValue={value}
-        className="h-10 min-w-0 rounded-md border border-border bg-background/60 px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        disabled={disabled}
+        className="h-10 disabled:cursor-not-allowed disabled:opacity-60 min-w-0 rounded-md border border-border bg-background/60 px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -82,6 +85,7 @@ export function PerformanceControls({
   dimension,
   rowOptions,
   row,
+  disabled,
 }: {
   evidence: EvidenceClassId;
   target: PerformanceTargetId;
@@ -94,6 +98,13 @@ export function PerformanceControls({
    */
   rowOptions?: { value: string; label: string }[];
   row?: string;
+  /**
+   * A12E preview: the bar is shown so the interface can be seen, with
+   * every control inert. A live-looking control would imply the absent
+   * values were asked for and came back empty, which is a different --
+   * and false -- claim from "nothing was loaded".
+   */
+  disabled?: boolean;
 }) {
   return (
     <form
@@ -138,6 +149,7 @@ export function PerformanceControls({
                     name="evidence"
                     value={value}
                     defaultChecked={active}
+                    disabled={disabled}
                     className="vs-sr-only"
                   />
                   {EVIDENCE_LABELS[value]}
@@ -152,6 +164,7 @@ export function PerformanceControls({
 
         <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field
+            disabled={disabled}
             id="performance-target"
             name="target"
             label="Market & Target"
@@ -169,7 +182,8 @@ export function PerformanceControls({
           */}
           {evidence === "historical" && (
             <Field
-              id="performance-dimension"
+              disabled={disabled}
+            id="performance-dimension"
               name="dimension"
               label="Group Results By"
               value={dimension}
@@ -181,7 +195,8 @@ export function PerformanceControls({
           )}
           {evidence === "historical" && rowOptions && rowOptions.length > 1 && (
             <Field
-              id="performance-row"
+              disabled={disabled}
+            id="performance-row"
               name="row"
               label="View Details"
               value={row ?? rowOptions[0].value}
@@ -192,6 +207,7 @@ export function PerformanceControls({
 
         <Button
           type="submit"
+          disabled={disabled}
           className="h-10 w-full shrink-0 xl:w-auto"
           data-testid="performance-apply"
         >
@@ -206,6 +222,14 @@ export function PerformanceControls({
         controls intersects dimensions.
       */}
       <p className="mt-3 text-xs text-secondary-foreground">
+        {disabled
+          ? "These controls are shown for layout only and are not operational in this preview. Nothing here queries evidence."
+          : null}
+      </p>
+      <p
+        className="mt-1 text-xs text-secondary-foreground"
+        hidden={disabled}
+      >
         These select one published slice at a time — a breakdown dimension
         and a row within it. They are not combined into a
         multi-dimensional filter, and no market, timeframe or strategy

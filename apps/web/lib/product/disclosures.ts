@@ -102,3 +102,14 @@ export const PERFORMANCE_NO_CLAIM_DISCLOSURE =
  */
 export const HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE =
   "Results in this breakdown may combine observations from different timeframes, and which timeframes are available — and how heavily each is represented — varies by instrument and strategy. Do not read a pooled result as a per-timeframe result. Group results by Timeframe to see the target population's own timeframe breakdown; that replaces this breakdown rather than filtering the row selected here.";
+
+/**
+ * A12E: the public UI-preview label.
+ *
+ * Non-dismissible, and the first thing on the page. It states that the
+ * values are absent because nothing was loaded — not because a query
+ * came back empty — so an em dash can never be read as a measured
+ * result of zero.
+ */
+export const PERFORMANCE_SHOWCASE_NOTICE =
+  "UI Preview — Analytics data not publicly available. This page demonstrates the Performance interface only. No historical or forward evidence is loaded here and no analytics request is made; every value is absent, which is not the same as a result of zero. The controls are shown for layout and are not operational.";
