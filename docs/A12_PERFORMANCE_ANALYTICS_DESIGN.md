@@ -1,12 +1,17 @@
 # A12 — Performance Analytics + Product UI: design
 
-**Status: `A12A DESIGN / RE-REVIEW PENDING` (revised at D198). Nothing
-here is implemented.** This document is the A12A deliverable. It proposes;
+**Status: `A12A DESIGN / FINAL REVIEW PENDING` (revised at D198 and
+D199). Nothing here is implemented, and nothing here authorizes publishing
+analytics — see §B.0.** This document is the A12A deliverable. It proposes;
 it decides nothing that the frozen contracts already decide.
 
 **Revision history.** D197 published the first draft. External review
 returned `CHANGES REQUIRED` with five P1 findings and one P2, and decided
-the eight open questions; **D198 applies all of them**. Where a decision
+the eight open questions; **D198 applies all of them**. A second review
+then found that the aggregate endpoints were still proposed against an
+application with no authorization layer, where narrow filters make an
+aggregate a per-signal disclosure; **D199 adds the §B.0 exposure boundary
+and reconciles §B.3/§B.5 with §A.6**. Where a decision
 overturned the first draft — notably the coverage numerator (Q5) and
 `INSUFFICIENT_DATA`'s exclusion from `settled` (Q4) — **the superseded
 wording is marked in place rather than silently replaced**, so the change
@@ -347,6 +352,111 @@ produce a rate.
 
 ## B. Analytics backend and API design
 
+### B.0 Exposure boundary and publication authorization (P1, D199)
+
+> **Added at D199.** The design proposed two aggregate endpoints while the
+> application has **no authentication or authorization layer at all**
+> (§B.2.2). Suppressing a percentage does **not** suppress the counts
+> underneath it, and an aggregate narrowed by filters stops being an
+> aggregate: with the current population of one signal, a forward response
+> filtered to `EURUSD` / `M5` / `PRIMARY` **is that signal** — its
+> instrument, timeframe, direction and outcome — no matter that the rate is
+> withheld. Deferring the per-signal endpoint (§B.2.2) does not close that
+> channel, because the aggregate route is the channel.
+
+**Implementation is authorized; publication is not.**
+
+1. **Building the aggregate API is in scope for A12B.** This section
+   constrains where it may be *reachable*, not whether it may be written.
+2. **Public exposure of forward analytics is not authorized by this
+   design and is not implied by implementing it.** Authorization is a
+   separate, explicit access-and-publication decision.
+3. **Default-off, failing closed in any publicly reachable deployment**,
+   until that decision is approved and recorded.
+4. **A12 adds no authentication system.** A13 owns that. The control below
+   is an availability gate, deliberately not an identity system, because
+   building half an auth layer here would be worse than building none.
+
+#### B.0.1 The enforcement boundary — route mounting, not UI hiding
+
+A UI that declines to render, or an environment variable that only a
+handler consults, is a convention. The boundary must be structural:
+
+- **The forward analytics router is not mounted** unless an explicit,
+  process-environment-only setting
+  (`VSIGNAL_FORWARD_ANALYTICS_EXPOSED`, default **false**) is on at
+  application startup. Not mounted means **every** path under it is a
+  plain `404` from the framework — there is no handler to reach, so there
+  is nothing to bypass by a trailing slash, a case variant, an alternate
+  spelling, a differently-ordered query string or a future route added
+  beside it.
+- The setting is read from the **process environment only, never from a
+  `.env` file** — the A11D P1-4 lesson (D182), where a shared local `.env`
+  could otherwise turn an ordinary run into a production write. Here it
+  would otherwise turn a developer's convenience into a public
+  disclosure.
+- **No web proxy route is created** under `apps/web/app/api/performance/**`
+  for forward analytics until exposure is authorized. The browser then has
+  no path to the engine for it even if the engine were reachable.
+- **Historical analytics is gated the same way** and is *also* not
+  automatically authorized (finding 7): its publication must satisfy the
+  existing A10 evidence and claim restrictions in full — §13.1's
+  `HISTORICAL_SIMULATED` label on every surface, the 2022–2024 window
+  stated, the target population named, families kept separate, TP-vs-SL
+  never without its Resolution Rate and sample size, and the warning set.
+  Today **no product surface displays A10B5 metrics**, and this design
+  does not change that by itself.
+- **Development and testing may use a genuinely access-restricted
+  environment** — a local instance, or a deployment that is not publicly
+  reachable. "Not yet indexed" or "an unguessable path" is not access
+  restriction.
+
+#### B.0.2 Small slices must not become a per-signal channel (finding 8)
+
+Default-off protects an unauthorized reader. It does nothing about an
+authorized one, so the aggregation layer carries a second, server-side
+control:
+
+- a **minimum observed population per response**: a forward slice whose
+  candidate population is below `FORWARD_MIN_POPULATION_FOR_DISCLOSURE`
+  (recommend **the same 30**) returns a typed
+  `POPULATION_BELOW_DISCLOSURE_FLOOR` refusal **instead of counts** —
+  not zeroed counts, not rounded counts, no counts;
+- the refusal is produced in the **aggregation layer**, so every caller of
+  it inherits the floor and no endpoint, export or future breakdown can
+  opt out;
+- **filter combinations are bounded**: the API accepts filters from the
+  §A.4.3 allow-list but refuses a combination that narrows below the
+  floor, rather than answering it and trusting the caller;
+- **breakdown rows below the floor are omitted with a count of omitted
+  rows**, so a reader knows the table is incomplete without being handed
+  the small cells. A dimension whose every row is below the floor returns
+  the refusal rather than an empty table implying no data.
+
+This is the distinction that matters: §A.6's suppression protects against
+a *misleading rate*; §B.0.2 protects against *disclosure*. They are
+different risks and neither substitutes for the other, which is why the
+suppression rule alone was not enough.
+
+#### B.0.3 Tests the boundary must carry
+
+- **Default-off** — with the setting unset and with it explicitly
+  `false`, every forward analytics path returns `404`, asserted over a
+  table of path variants: exact, trailing slash, case variants, a
+  nonexistent sub-path, and with query filters attached.
+- **No alternate route** — a test enumerates the mounted routes and
+  asserts **no route outside the gated router** returns forward analytics
+  data, so a future endpoint cannot become a side door.
+- **Process-environment only** — a subprocess test with a `.env`
+  containing `VSIGNAL_FORWARD_ANALYTICS_EXPOSED=true` asserts the router
+  stays unmounted, mirroring the accepted D182 regression.
+- **Disclosure floor** — a slice below the floor returns the typed refusal
+  and **no counts appear in the serialized body**; breakdown rows below
+  the floor are absent and the omitted-row count is present.
+- **Historical gating** — the historical surface is likewise unmounted by
+  default, and when mounted every §13.1 requirement is present in the
+  response.
+
 ### B.1 Read-only, and no new storage
 
 Every metric in §A is derivable from facts that already exist:
@@ -506,7 +616,14 @@ non-optionally:
   `forward_outcome_policy_version`, `forward_opportunity_identity_version`,
   and the distinct `provider` values actually present in the evidence;
 - `metrics` — each a `Rate` payload (`value`, `numerator`, `denominator`,
-  `sample_size`) plus `insufficient_evidence: bool`;
+  `sample_size`) plus the typed suppression triple from §A.6 —
+  `suppressed: bool`, `suppression_reason: SuppressionReason | null`,
+  `min_required: int | null`. **When `suppressed` is true, `value` is
+  `null`** and the counts remain truthful. `suppression_reason`
+  distinguishes `ZERO_DENOMINATOR` from `BELOW_MIN_RESOLVED`,
+  `BELOW_MIN_SETTLED` and `BELOW_MIN_CANDIDATES`, so a zero denominator and
+  a below-threshold denominator are never conflated; `min_required` is
+  `null` for `ZERO_DENOMINATOR`, since no threshold applies;
 - `context_counts` — `expired`, `ambiguous`, `insufficient_data`, `open`;
 - `warnings` — a typed list (`LOW_SAMPLE`, `INSUFFICIENT_RESOLUTION`,
   `BY_DESIGN_ZERO_ELIGIBLE`, `COVERAGE_FUNNEL_NOTE`,
@@ -550,9 +667,21 @@ number.
 - **Forbidden-metric guard** — a test asserting no endpoint, response
   field or UI string exposes a win rate, a global accuracy number, PnL,
   Sharpe, expectancy or a cross-class aggregate.
-- **Suppression** — below the forward threshold, `value` is present in the
-  payload but `insufficient_evidence` is `true` and the UI renders no
-  number.
+- **Suppression, as a response contract** — asserted on the payload, not
+  on the rendering:
+  * below any threshold, `value` **is `null`** and `suppressed` is `true`
+    (the earlier obligation said `value` was *present*; that was the §B.3
+    inconsistency D199 fixes);
+  * the counts — `numerator`, `denominator`, `sample_size` and every
+    context count — remain **truthful** in an authorized response; nothing
+    is zeroed or rounded to conceal a small population;
+  * `ZERO_DENOMINATOR` and the three below-threshold reasons are
+    **distinguishable** in the payload, and `min_required` is `null`
+    exactly when the reason is `ZERO_DENOMINATOR`;
+  * a **serialization test** asserts no serialized forward or historical
+    response contains a numeric `value` alongside `suppressed: true`, over
+    the §A.7 worked cases — so the guarantee survives a future field
+    rename or a model refactor.
 
 ---
 
@@ -686,8 +815,8 @@ sample numbers.
 | Slice | Scope | Deliverables | Non-goals | Acceptance gate |
 |---|---|---|---|---|
 | **A12A** | this design | `docs/A12_PERFORMANCE_ANALYTICS_DESIGN.md`; metric contracts; open questions answered | no code of any kind | external review `PASS`; every §D.4 question decided by the reviewer, not the implementer |
-| **A12B** | engine aggregation + API | read-only historical reader; forward SQL aggregation; typed responses; the two endpoints; the §B.5 test suite | no UI; no migration, table or cache; no combined endpoint; no signal list if deferred | all §B.5 tests green; full engine suite green; a test proving no cross-class arithmetic exists; no schema diff |
-| **A12C** | Performance page | `/performance`; one nav entry; metric cards, breakdowns, warnings, all five states; the target-label mapping | no new page beyond `/performance`; **no Analyze strip and no signal-detail endpoint** (deferred, §B.2.2/§C.3); no mock values; no new design system | web unit + Playwright green; axe/a11y pass on the page; visual check at the three breakpoints; a test asserting no forbidden metric string ships; a test asserting no suppressed percentage reaches the client |
+| **A12B** | engine aggregation + API | read-only historical reader; forward replay aggregation; typed responses; the two endpoints **behind the §B.0 default-off gate**; the disclosure floor; the §B.5 and §B.0.3 test suites | no UI; no migration, table or cache; no combined endpoint; no signal-detail endpoint; **no public exposure and no authentication system** | all §B.5 and §B.0.3 tests green; full engine suite green; tests proving no cross-class arithmetic, default-off unbypassable, and the disclosure floor enforced in the aggregation layer; no schema diff |
+| **A12C** | Performance page (behind the gate) | `/performance`; one nav entry; metric cards, breakdowns, warnings, all five states; the target-label mapping | no new page beyond `/performance`; **no Analyze strip and no signal-detail endpoint** (deferred, §B.2.2/§C.3); no mock values; no new design system | web unit + Playwright green; axe/a11y pass on the page; visual check at the three breakpoints; a test asserting no forbidden metric string ships; a test asserting no suppressed percentage reaches the client |
 | **A12D** | hardening + closeout | accessibility and empty/error polish; evidence report; review checklist; decision record | no new metric; no new surface; no scheduler; no production activation | external acceptance; `§13.1` compliance audited surface by surface |
 
 ### D.2 Boundaries that hold across all four
@@ -695,7 +824,10 @@ sample numbers.
 No model retraining. No feature, strategy, router or risk change. No
 provider request from A12 code. No trading. No scheduler, worker or
 polling. No production activation and no change to
-`VSIGNAL_FORWARD_TRACKING_ENABLED`. No A13 operational work. The A10
+`VSIGNAL_FORWARD_TRACKING_ENABLED`. **No authentication or authorization
+system — A13 owns that — and no public exposure of forward or historical
+analytics**, which stays default-off and failing closed until an explicit
+access-and-publication policy is approved and recorded (§B.0). No A13 operational work. The A10
 sealed report and the A11 tables, identities and policies are untouched;
 A12 reads them and nothing more.
 
@@ -705,7 +837,8 @@ A global accuracy figure; a win rate; profitability, PnL, Sharpe,
 expectancy or profit factor; any predictive or future-performance claim;
 any cross-population aggregate; a public performance API for third
 parties; alerting or notification; export of raw evidence to a
-third-party analytics tool.
+third-party analytics tool; **a per-signal disclosure channel of any
+shape — endpoint, narrow filter, breakdown cell or export**.
 
 ### D.4 Contract questions — decided by the external reviewer at D198
 
@@ -784,6 +917,23 @@ instants, since the coverage denominator is decision-scoped).
       than cached away.
 - [ ] Signal-detail endpoint and Analyze strip deferred, with the missing
       authorization boundary named as the blocker.
+- [ ] Aggregate API authorized for **implementation** in A12B while
+      **public exposure is not authorized**; forward and historical
+      analytics default-off and failing closed in any publicly reachable
+      deployment.
+- [ ] The boundary is **route mounting**, not UI hiding or an unenforced
+      convention; process-environment-only; no web proxy route until
+      authorized; no new authentication system (A13 owns it).
+- [ ] A **disclosure floor** in the aggregation layer prevents small
+      slices, selective filters, breakdown cells or exports from becoming a
+      per-signal channel — a typed refusal instead of counts.
+- [ ] Boundary tests named: default-off over path variants, no alternate
+      route, process-environment-only, floor enforcement, historical
+      gating with §13.1 fully present.
+- [ ] §B.3 and §B.5 reconciled with §A.6: suppressed `value` is **null**,
+      counts truthful, typed `suppressed` / `suppression_reason` /
+      `min_required`, zero-denominator distinguishable from
+      below-threshold, with a serialization test.
 - [ ] Crypto `"1"/"2"/"3"` → `TP1/TP2/TP3` presentation mapping specified,
       stored identifiers preserved, mapping tested as total and
       family-scoped.

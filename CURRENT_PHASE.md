@@ -1430,7 +1430,13 @@ Protocol / evidence: `services/engine/research/ml_model/` +
   for **design only** by D197; `docs/A12_PERFORMANCE_ANALYTICS_DESIGN.md` is
   the A12A deliverable; its first draft (D197) returned CHANGES REQUIRED and
   **D198 applied all five P1 findings, the P2 and the eight decided
-  questions**, so it is now `DESIGN / RE-REVIEW PENDING`. No backend, API, UI,
+  questions**, so it is now `DESIGN / FINAL REVIEW PENDING` after **D199** added the
+  exposure boundary: the aggregate API may be **implemented** in A12B but
+  **public exposure is not authorized** — forward and historical analytics
+  stay default-off and fail closed in any publicly reachable deployment,
+  enforced by route mounting rather than UI hiding, with a disclosure floor
+  so small slices cannot become a per-signal channel. A13 owns the
+  authentication and publication policy. No backend, API, UI,
   migration or metric publication is authorized yet. Owns
   the `TP-vs-SL` analytics API and the in-app Performance page.
 - **A13 (Production Hardening & Operational Runtime, carries the
