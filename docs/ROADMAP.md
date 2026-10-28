@@ -800,7 +800,9 @@ Status legend:
   scheduler or worker exists for A11.
 - **A12 (Performance Analytics + Product UI) — DESIGN / UNLOCKED.** Unlocked
   for **design only** by D197; `docs/A12_PERFORMANCE_ANALYTICS_DESIGN.md` is
-  the A12A deliverable and is under external review. No backend, API, UI,
+  the A12A deliverable; its first draft (D197) returned CHANGES REQUIRED and
+  **D198 applied all five P1 findings, the P2 and the eight decided
+  questions**, so it is now `DESIGN / RE-REVIEW PENDING`. No backend, API, UI,
   migration or metric publication is authorized yet. Owns
   the `TP-vs-SL` analytics API and the in-app Performance page.
 - **A13 (Production Hardening & Operational Runtime, carries the
