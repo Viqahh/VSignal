@@ -68,6 +68,8 @@ here.
 
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI
 
 from app.api.analysis import router as analysis_router
@@ -99,6 +101,13 @@ app.include_router(scanner_router)
 # routes a cross-asset instrument through the accepted crypto analysis APIs.
 app.include_router(cross_assets_router)
 app.include_router(cross_asset_analysis_router)
+
+# A12B: availability gate, NOT authentication. Never read from shared .env.
+# A13 must approve both access and publication before a public enablement.
+if os.environ.get("VSIGNAL_FORWARD_ANALYTICS_EXPOSED") == "true":
+    from app.api.performance import router as performance_router
+
+    app.include_router(performance_router)
 
 
 @app.get("/health")

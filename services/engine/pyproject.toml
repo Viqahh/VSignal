@@ -49,6 +49,7 @@ packages = [
     "app.history",
     "app.market_data",
     "app.multi_strategy",
+    "app.performance",
     "app.persistence",
     "app.risk",
     "app.scanner",
