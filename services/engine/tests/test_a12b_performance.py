@@ -1,10 +1,11 @@
 """A12B offline rate and gate tests. No provider, DB or sealed dataset needed."""
-from decimal import Decimal
 import os
 import subprocess
 import sys
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
+
 from app.main import app
 from app.performance.rates import AnalyticsError, rate, require_disclosable, target_metrics
 
