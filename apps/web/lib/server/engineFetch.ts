@@ -70,6 +70,16 @@ export const HISTORY_BFF_TIMEOUT_MS = 15_000;
 export const SCANNER_BFF_TIMEOUT_MS = 60_000;
 
 /**
+ * A12C: the gated Performance reads. Both engine endpoints are read-only
+ * and call no provider, but neither is instant: the historical one
+ * re-verifies a 7 MB sealed artifact against two SHA-256 digests on every
+ * load, and the forward one replays each tracked signal's event stream
+ * through the accepted resolver. A frontend transport safety ceiling
+ * only, not an SLO.
+ */
+export const PERFORMANCE_BFF_TIMEOUT_MS = 20_000;
+
+/**
  * The two artifact-signing headers the BFF may inspect/forward (A5,
  * D99, D165.2) -- never arbitrary FastAPI headers. Their values bind to
  * specific accepted public artifacts. `callEngine()` applies a cheap

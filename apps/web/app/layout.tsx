@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { AppShell } from "../components/app-shell/AppShell";
+import { isPerformanceUiEnabled } from "../lib/server/performanceGate";
 
 /**
  * Self-hosted from `app/fonts/` rather than fetched at runtime *or* pulled
@@ -61,7 +62,16 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body>
-        <AppShell>{children}</AppShell>
+        {/*
+          The A12C gate is read here, on the server, and passed down: the
+          shell is a Client Component and must never see the flag's
+          source. Off by default, so the Performance entry is absent
+          unless an operator enabled the surface in this process's
+          environment.
+        */}
+        <AppShell performanceEnabled={isPerformanceUiEnabled()}>
+          {children}
+        </AppShell>
       </body>
     </html>
   );

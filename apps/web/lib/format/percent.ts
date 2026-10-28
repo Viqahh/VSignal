@@ -15,3 +15,20 @@ export function formatSignalStrength(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";
   return `${value} / 100`;
 }
+
+/**
+ * A12C: a backend-published rate arrives as a decimal *string* so its
+ * exact value survives transport. The string stays canonical; this
+ * formats a throwaway copy for display at a fixed precision, and returns
+ * the standard placeholder for a rate the backend withheld -- it never
+ * substitutes `0%` for an absent value.
+ */
+export function formatRateStringAsPercent(
+  value: string | null | undefined,
+  digits = 1,
+): string {
+  if (value === null || value === undefined) return "—";
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "—";
+  return `${(parsed * 100).toFixed(digits)}%`;
+}

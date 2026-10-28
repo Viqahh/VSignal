@@ -314,3 +314,72 @@ export function crossAssetErrorCopy(code: string | undefined): string {
   if (!code) return "Analysis could not be loaded.";
   return CROSS_ASSET_ERROR_COPY[code] ?? "Analysis could not be loaded.";
 }
+
+/**
+ * A12C: why a Performance slice is not displayable.
+ *
+ * Each code reads as what it is. "Not enough observations yet" and
+ * "the evidence could not be read" are different facts, and neither is
+ * ever presented as a result of zero.
+ */
+const PERFORMANCE_ERROR_COPY: Record<string, string> = {
+  POPULATION_BELOW_DISCLOSURE_FLOOR:
+    "This slice holds too few observations to report. Counts are withheld as well as rates, because a small enough population would describe individual signals.",
+  FORWARD_EVIDENCE_UNAVAILABLE:
+    "Forward evidence could not be read. Nothing is shown rather than a partial figure.",
+  HISTORICAL_EVIDENCE_UNAVAILABLE:
+    "The sealed historical report is not available to this deployment, or did not match its recorded hashes. Nothing is shown rather than a reconstruction.",
+  INVALID_PERFORMANCE_FILTER:
+    "This combination is not a published slice of the evidence.",
+  ANALYTICS_NOT_ENABLED:
+    "Performance analytics are not enabled on this engine. The endpoints stay unmounted until access and publication are approved.",
+  EVIDENCE_CONTRACT_MISMATCH:
+    "The response did not match the accepted evidence contract, so it was discarded.",
+  ENGINE_UPSTREAM_TIMEOUT: "The request took too long. Try again.",
+  ENGINE_UPSTREAM_ERROR: "Performance evidence could not be loaded.",
+};
+
+export function performanceErrorCopy(code: string | undefined): string {
+  if (!code) return "Performance evidence could not be loaded.";
+  return PERFORMANCE_ERROR_COPY[code] ?? "Performance evidence could not be loaded.";
+}
+
+/** Why a rate carries no value. Never rendered as a number or a bar. */
+const SUPPRESSION_COPY: Record<string, string> = {
+  ZERO_DENOMINATOR: "No observations in this denominator yet",
+  BELOW_MIN_RESOLVED: "Insufficient evidence — resolved outcomes below the display minimum",
+  BELOW_MIN_SETTLED: "Insufficient evidence — settled outcomes below the display minimum",
+  BELOW_MIN_CANDIDATES: "Insufficient evidence — candidates below the display minimum",
+};
+
+export function suppressionCopy(code: string | null | undefined): string {
+  if (!code) return "Insufficient evidence";
+  return SUPPRESSION_COPY[code] ?? "Insufficient evidence";
+}
+
+/** A12C: the published A10 display warnings, stated in words. */
+const PERFORMANCE_WARNING_COPY: Record<string, string> = {
+  LOW_SAMPLE:
+    "Fewer than 10,000 resolved outcomes in this slice. A conservative display threshold, not a statement about significance.",
+  INSUFFICIENT_RESOLUTION:
+    "Under 90% of settled targets reached a target or a stop, so the ratio below rests on a narrower base than the sample suggests.",
+  COVERAGE_FUNNEL_NOTE:
+    "Signal Coverage counts candidate opportunities that reached an evaluable outcome. It is a funnel measurement, not a hit rate.",
+  BY_DESIGN_ZERO_ELIGIBLE:
+    "This strategy family produced no eligible outcomes in the historical window by design, not through failure.",
+  FORWARD_RATE_SUPPRESSED:
+    "At least one rate in this slice is below its display minimum and carries no value.",
+};
+
+export function performanceWarningCopy(code: string): string {
+  return PERFORMANCE_WARNING_COPY[code] ?? readableCode(code);
+}
+
+/** A11's opportunity dispositions, in the accepted order. */
+export const DISPOSITION_LABEL: Record<string, string> = {
+  TRACKED_SIGNAL: "Tracked signal",
+  NO_TRADE: "No trade",
+  ANALYSIS_UNAVAILABLE: "Analysis unavailable",
+  SURFACE_NOT_TRACKABLE: "Surface not trackable",
+  PLAN_ALREADY_EXPIRED: "Plan already expired",
+};

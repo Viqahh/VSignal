@@ -16780,3 +16780,115 @@ does not say forward performance has been established.**
   now the named owner of the authentication and publication policy A12
   depends on. Awaiting final external review; **A12A is not self-accepted
   and A12B is not authorized.**
+
+## D200 — A12C: the Performance page, built behind the boundary rather than beside it
+
+**Context.** A12A's design is externally reviewed and final-review
+pending (D199); A12B's gated analytics backend is merged (PR #25, merge
+commit `76bb5ecabea51571cef20718ccba6b77957ca887`, post-merge CI
+success). A12B added two read-only endpoints behind a default-off engine
+process gate. **It did not authorize public analytics access**, and A13
+still owns the access and publication decision. A12C is the UI slice
+only.
+
+**Decision.** One new page — `/performance` — and one navigation entry,
+on the existing shell, primitives, dark/gold palette, type scale and
+spacing. No new design system, no chart library, no new dependency, no
+engine change: the diff against the A12B merge touches only
+`apps/web/**` and documentation.
+
+- **The exposure boundary determined the architecture, not the other way
+  round.** Every other engine surface in this app is reached through a
+  same-origin BFF route under `apps/web/app/api/**`, because the browser
+  must call it. Doing that here would have created a publicly reachable
+  JSON endpoint serving sealed forward evidence — exactly the exposure
+  §B.0 declined to authorize — so **no `app/api/performance/**` route
+  exists**, asserted structurally in `tests/unit/boundaries.test.ts`.
+  The page is a **server component**, the engine is read server-side,
+  and selectors travel as query parameters on the page's own URL
+  answered by a server render. The browser has no path to the analytics
+  endpoints because none exists for it to take.
+- **A second, independent web-side gate.** The engine's
+  `VSIGNAL_FORWARD_ANALYTICS_EXPOSED` protects the engine; the web
+  deployment is the publicly reachable one, so it carries its own:
+  `VSIGNAL_PERFORMANCE_UI_ENABLED`, **process environment only** (the
+  D182 lesson — a shared `.env` travels with the repository), never
+  `NEXT_PUBLIC_`, read at request time so a build cannot bake the
+  decision in, and **off unless the value is exactly `"true"`**. Neither
+  gate is derived from the other. A disabled surface is a framework
+  `404` from `notFound()` — not a hidden link, not an empty page, not a
+  handler deciding per request — so no path variant, casing or query
+  reaches a renderer. The nav link is gated too, but only because a link
+  to a 404 is a control that does nothing; **hiding it is not the
+  boundary**. One consequence is recorded rather than glossed: the page
+  is `force-dynamic` so its check is always current, while the root
+  layout that owns the link is prerendered, so the link reflects the
+  build's environment. Both directions fail safe, and an operator
+  enabling the surface sets the flag for the build and the runtime of
+  the same restricted environment.
+- **Evidence separation is structural.** One population is selected at a
+  time, each with its own heading, evidence badge written out as text,
+  window, table and provenance block; no combined option is offered and
+  no total, denominator or axis is shared. Crypto `TP1/TP2/TP3` and
+  cross-asset `PRIMARY` are separate requests and are never averaged.
+  The **stored** target levels (`"1"`, `"2"`, `"3"`, `PRIMARY`) are
+  published as themselves beside the display label, so `TP1` can never
+  be read as a renamed stored value. The historical window is the sealed
+  report's fixed `2022-01-01 → 2025-01-01`; no arbitrary date filter
+  exists.
+- **Suppression is honoured as the backend means it.** A rate the engine
+  withheld has `value: null`, and the page renders the reason in words
+  with the counts and the distance to the minimum — never `0%`, never a
+  bar, meter or progress element, never a colour-only cue. A genuine
+  zero renders `0.0%` with its denominator, so *insufficient*, *zero*
+  and *pending* remain three distinct presentations; pending targets
+  appear as a count and are stated to be in no rate's denominator.
+  TP-vs-SL is rendered only by the group that also renders Resolution
+  Rate and the sample size, so the §13.1 pairing cannot be broken by a
+  layout change — there is no component that renders TP-vs-SL alone.
+  The browser computes no metric, and a response that fails the mirrored
+  contract is discarded as unavailable rather than partially rendered;
+  a payload carrying a numeric `value` alongside `suppressed: true` is
+  rejected in the browser's schema as well as the engine's.
+- **Absent, not broken.** The forward endpoint's narrowing filters
+  (instrument, timeframe, strategy family) fail closed with `403` for
+  disclosure safety, so **no control produces one** and the outbound URL
+  is asserted to carry none. A withheld population renders as a valid
+  outcome of the evidence discipline — **with no counts** — rather than
+  as an application failure; only a genuine transport or contract
+  failure is styled and announced as an error. Signal Coverage on a
+  `direction` slice is stated as undefined rather than left as a hole.
+  The forward breakdown selector is likewise absent: today every forward
+  dimension sits below the disclosure floor, so offering one would offer
+  choices the backend must refuse.
+- **Accessibility and responsiveness.** Labelled radio groups inside
+  `<fieldset>`/`<legend>`, operable and submittable with no JavaScript;
+  real `<table>` semantics with scope'd headers and a caption naming the
+  population, window and evidence class; every cell carries the
+  `data-label` the accepted ≤900px rules render once the header row is
+  hidden, so a value never loses its column name on a phone. Metric
+  cards stack at 390px and sit in a grid at 1440px, with no horizontal
+  page scroll at 390 / 1024 / 1440px.
+- **Nothing is invented.** No win rate, accuracy, profitability, Sharpe,
+  expectancy, PnL or predictive claim appears on either population, and
+  **no illustrative value is rendered at runtime in any state, including
+  loading** — the loading state is skeleton shapes with no digits.
+  Fixture values exist only in the test suite and the Playwright stub.
+
+**Checks.** Web lint, typecheck and `next build` clean; **522 unit tests
+across 35 files** and **68 Playwright tests** pass, including 13 new
+A12C end-to-end specs and the gate's off state asserted in the unit
+suite (where the page module can be rendered with the variable unset and
+the resulting `notFound()` observed directly). The Playwright run adds a
+fixture-serving stub for the gated endpoints, because the page reads the
+engine server-side and a browser-level route interception cannot reach
+it. **No engine, migration, schema, provider, trading, risk or
+deployment change**; the engine diff against the A12B merge is empty, so
+no engine regression run was required.
+
+**Status.** A12A `DESIGN / FINAL REVIEW PENDING` (D199, PR #24); A12B
+merged; **A12C `IMPLEMENTED / EXTERNAL REVIEW PENDING` (D200)**; A12
+overall `IMPLEMENTATION / IN PROGRESS`; A13 `LOCKED / FUTURE` and the
+named owner of the authentication and publication policy. **Not merged,
+A12D/A13 not started, analytics not activated publicly, and A12C is not
+self-accepted.**
