@@ -21,10 +21,17 @@ runtime machinery only, not a controlled live provider smoke, production
 provider reliability, availability, quotas or SLOs, autonomous polling,
 any scheduler or worker, metrics, analytics, UI, a public performance API,
 any forward-performance claim, or A12/A13 — and it asserts nothing about
-whether production forward tracking is enabled. **A11E = `IMPLEMENTATION /
-REVIEW PENDING`** (D188, hardened in D189-D193; Run #2 in D194, evidence export in D195, fail-closed fixture guard in D196) — the bounded controlled-forward-smoke operator
-and the single authorized live run, whose evidence is **incomplete**: see
-`docs/A11E_CONTROLLED_FORWARD_SMOKE.md`. Not self-accepted. **A11 =
+whether production forward tracking is enabled. **A11E = `COMPLETE / ACCEPTED`**
+(D197 owner acceptance and merge; D188, hardened in D189-D193; Run #2 in
+D194, evidence export in D195, fail-closed fixture guard in D196) — the
+bounded controlled-forward-smoke operator and two authorized live runs.
+Accepted for **forward-observation machinery only**, with Run #2 Attempt
+1's destroyed event store as a documented historical exception and crypto
+v3 plus live `ACQUISITION_COVERAGE`, `GAP_RECORDED`, `EVIDENCE_CONFLICT`
+and mixed provenance retained as untested: see
+`docs/A11E_CONTROLLED_FORWARD_SMOKE.md`. **A11 overall = `COMPLETE /
+ACCEPTED` (D197).** A12 is unlocked for **design only** —
+`docs/A12_PERFORMANCE_ANALYTICS_DESIGN.md`; A13 remains `LOCKED / FUTURE`. **A11 =
 `ACTIVE / NOT COMPLETE`. A12 and A13 remain `LOCKED / FUTURE`.**
 
 **This document is the frozen A11A contract as accepted at D168 and is not

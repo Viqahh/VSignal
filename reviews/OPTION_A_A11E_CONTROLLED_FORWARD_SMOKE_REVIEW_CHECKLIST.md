@@ -1,8 +1,9 @@
 # A11E — controlled forward smoke: external review checklist
 
-**Claimed status: `IMPLEMENTATION / REVIEW PENDING`, live run
-`BLOCKED — EVIDENCE INCOMPLETE`. A11E is NOT accepted and is NOT
-self-accepted.** External reviewer: ChatGPT. Evidence packet:
+**Status: `COMPLETE / ACCEPTED` (D197)** — accepted for
+forward-observation machinery only; see section J. The per-gate
+assessments below are the record as written during review and are not
+revised by the acceptance. External reviewer: ChatGPT. Evidence packet:
 `docs/A11E_CONTROLLED_FORWARD_SMOKE.md`.
 
 Author-side boxes record what the implementer verified. **Every
@@ -293,11 +294,22 @@ external-review and acceptance box is deliberately left unchecked.**
 - [x] CI green on the final implementation SHA.
 - [ ] *External:* results independently reproduced.
 
-## J. Acceptance — reviewer only
+## J. Acceptance — recorded at D197
 
-- [ ] A11E live-smoke evidence judged sufficient.
-- [ ] A11E `COMPLETE / ACCEPTED`.
-- [ ] Merge authorization.
+- [x] A11E live-smoke evidence judged sufficient **for
+      forward-observation machinery only**, by the owner on 2026-10-27.
+- [x] A11E **`COMPLETE / ACCEPTED`** (D197), with Run #2 Attempt 1's
+      destroyed event store as a documented historical exception and the
+      section-G gates below retained as untested.
+- [x] Merge authorization given; PR #23 merged at
+      `8603b8b0488578a25cfd0ee92b60f3f05fad6f04`, post-merge CI
+      `40534850136` success.
+- [x] A11 overall **`COMPLETE / ACCEPTED`**; A12 unlocked for **design
+      only**; A13 `LOCKED / FUTURE`.
+
+> The unchecked boxes in section G remain unchecked on purpose. They are
+> the scope the acceptance explicitly does **not** cover, and they are not
+> retroactively marked done.
 
 > A11E must **not** be marked complete because the offline tests or CI
 > pass. The live gates in section G are unmet, and the author's verdict is

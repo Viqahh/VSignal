@@ -16438,3 +16438,79 @@ does not say forward performance has been established.**
   `COMPLETE / ACCEPTED`; A11D `COMPLETE / ACCEPTED` (D187); **A11E
   `IMPLEMENTATION / REVIEW PENDING`**; **A11 `ACTIVE / NOT COMPLETE`**;
   A12 and A13 `LOCKED / FUTURE`. Awaiting external acceptance review.
+
+### D197 — A11 closeout: owner acceptance and merge, A12 unlocked for design
+
+- **Decision:** record the owner's external acceptance and merge of A11E,
+  and close A11. **A11A, A11B, A11C, A11D and A11E are
+  `COMPLETE / ACCEPTED`, and A11 overall is `COMPLETE / ACCEPTED` — with
+  the limitations stated below carried forward intact.** A12 is unlocked
+  **for design only**; A13 remains `LOCKED / FUTURE`. This record is
+  documentation only: no runtime, schema, provider or UI change.
+- **Merge verified before anything was written:** PR #23 is `MERGED` into
+  `main` at **2026-10-27T15:49:43Z**, merge commit
+  **`8603b8b0488578a25cfd0ee92b60f3f05fad6f04`**, which is the tip of
+  `origin/main`. Pre-merge CI **40529924323 = completed/success** for
+  `ea4efa0`. **Post-merge CI on `main`: 40534850136 = completed/success**
+  for the merge commit, with `Vercel – vsignal-engine` and
+  `Vercel – vsignal-web` both success and the combined commit status
+  `success`.
+- **Evidence verified intact on `main`:** the Run #1 request ledger at 12
+  entries, sha256
+  `877a9e974eafbd0d7c00d2a9d2e04d5c4a1763443923bba72e68ac24bc6b087f`; the
+  Run #2 request ledger at 6 entries; and the 27-event export, which still
+  **verifies offline** — recomputed digest
+  `59b310a1e75a303be4cf04aea9f462238f48083c599288123e9e5ac50c4a8c5c`
+  matching the published value, replaying `RESOLVED` / `PRIMARY: SL_HIT`
+  with 11 ingested and 3 evaluated keys from the committed file alone, with
+  no database and no provider.
+- **What the acceptance covers — forward-observation machinery only:**
+  * one live Twelve Data **`EURUSD M5`** observation on the verified
+    capability;
+  * **11 genuine closed bars ingested, 3 evaluated** in market-time order;
+  * a contract-valid terminal outcome, **`RESOLVED` / `PRIMARY: SL_HIT`**;
+  * a **27-event export with a reproducible digest**;
+  * a Run #2 request budget of **6 / 12**, every attempt metered at the
+    transport.
+- **Documented historical exception.** Run #2's **Attempt 1** lost its
+  authoritative event store: the destructive forward-tracking pytest
+  fixture was pointed at the live smoke database and truncated the forward
+  stores, wiping a sealed signal and 16 real events. **That evidence is
+  not reproducible and is not claimed as evidence** — digest
+  `cc8560b0f85e4bb4d8362bcafdf37aa74e0074e3f47a7c961c20fb0a27a2b6d7`
+  stands in the record as destroyed. The defect was corrected in D195 and
+  D196: the operator refuses an endpoint that is also
+  `VSIGNAL_TEST_DATABASE_URL`, and the fixture itself now **fails closed**,
+  establishing marker absence from the PostgreSQL catalog and aborting
+  before any migration or `TRUNCATE` on any failure or ambiguity, with
+  regressions for marker-present, marker-empty, insufficient privilege and
+  inspection failure. **The earlier findings are retained as they were
+  written and are not rewritten as if they had not occurred.**
+- **Explicitly retained as untested scope.** The acceptance does **not**
+  cover:
+  * **crypto v3 live observation** — `api.binance.com` was unreachable
+    from the authorized environment on both runs and **no provider
+    endpoint was substituted**, so crypto's bounded acquisition,
+    close-time normalization and coverage emission remain proven only by
+    test;
+  * live validation of **`ACQUISITION_COVERAGE`**, **`GAP_RECORDED`**,
+    **`EVIDENCE_CONFLICT`** and **mixed provenance**. On the cross-asset
+    surface coverage correctly *cannot* be emitted (D183), so only crypto
+    could ever supply it.
+- **No performance claim is made or implied.** A11 computes and displays
+  no rate. **No predictive accuracy, win rate, TP-vs-SL, Signal Coverage,
+  Resolution Rate, profitability, PnL, Sharpe, expectancy or global
+  VSignal accuracy number is published**, and **no production readiness is
+  claimed** — `VSIGNAL_FORWARD_TRACKING_ENABLED` remains default-off and
+  nothing asserts that any deployment enables it. Run #2 is a single
+  observation of machinery correctness; one stopped-out signal is not a
+  statistic.
+- **A12 is unlocked for design only.** A12A produces
+  `docs/A12_PERFORMANCE_ANALYTICS_DESIGN.md` for external review. No A12
+  backend, API, UI, migration or metric publication is authorized by this
+  record. A13 remains `LOCKED / FUTURE`.
+- **Resulting status:** A10 `COMPLETE / ACCEPTED` (D167); **A11A
+  `COMPLETE / ACCEPTED` (D168); A11B (D172); A11C (D179); A11D (D187);
+  A11E `COMPLETE / ACCEPTED` (D197, with the exception and untested scope
+  above); A11 overall `COMPLETE / ACCEPTED`**; **A12 `DESIGN / UNLOCKED`**;
+  A13 `LOCKED / FUTURE`.
