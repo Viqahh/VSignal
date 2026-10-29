@@ -1,825 +1,349 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { automaticStyle } from "../../lib/product/markets";
-import { TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
-import {
-  marketGroupLabels,
-  selectMarket,
-  selectTimeframe,
-  selectedTimeframe,
-  timeframeDisabled,
-  timeframeLabels,
-} from "../support/controls";
 import Home from "../../app/page";
+import SignalAiPage from "../../app/signal-ai/page";
 import * as apiClient from "../../lib/api/client";
-import {
-  buildAnalysisFixture,
-  buildAnalysisNoTradeFixture,
-  buildAnalysisUnavailableFixture,
-} from "../fixtures/analysis";
-import {
-  buildExplanationAvailableFixture,
-  buildExplanationDegradedFixture,
-} from "../fixtures/explanation";
 import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
-import { buildCrossAssetAnalysisFixture } from "../fixtures/crossAssetAnalysis";
+import {
+  buildAnalysisV3Fixture, buildAutoRoutedV3Fixture,
+  buildNewsV3Fixture, buildNoTradeNoEntryV3Fixture,
+} from "../fixtures/analysisV3";
+import { buildCrossAssetAnalysisFixture, buildSilverReferenceAnalysisFixture } from "../fixtures/crossAssetAnalysis";
+import { selectedTimeframe, selectMarket } from "../support/controls";
 
-const explanationApiMock = vi.hoisted(() => vi.fn());
-const crossAnalysisApiMock = vi.hoisted(() => vi.fn());
-const crossCaptureState = vi.hoisted(() => ({ current: null as string | null }));
+const cryptoResult = vi.hoisted(() => vi.fn());
+const crossResult = vi.hoisted(() => vi.fn());
+const snapshotExplanation = vi.hoisted(() => vi.fn());
+const saveHistory = vi.hoisted(() => vi.fn());
 
 vi.mock("../../lib/api/client", async () => {
-  const actual = await vi.importActual<typeof apiClient>(
-    "../../lib/api/client",
-  );
+  const actual = await vi.importActual<typeof apiClient>("../../lib/api/client");
   return {
     ...actual,
-    fetchAnalysis: vi.fn(),
-    fetchExplanation: explanationApiMock,
-    fetchAnalysisSnapshotExplanation: explanationApiMock,
-    fetchCrossAssetCatalog: vi.fn(),
-    fetchCrossAssetAnalysis: crossAnalysisApiMock,
-    fetchCrossAssetDeterministicAnalysis: vi.fn(async (...args: unknown[]) => {
-      const result = await crossAnalysisApiMock(...args);
-      crossCaptureState.current = result.captureToken;
-      return { data: result.data, explanationToken: "test-explanation-token" };
-    }),
-    fetchCrossAssetSnapshotExplanation: vi.fn(async (artifact: unknown) => ({
-      data: artifact,
-      captureToken: crossCaptureState.current,
+    fetchAnalysis: vi.fn(() => { throw new Error("legacy v1 analysis must not be requested"); }),
+    fetchCrossAssetCatalog: vi.fn(async () => CROSS_ASSET_CATALOG_FIXTURE),
+    fetchAnalysisV3Snapshot: vi.fn(async (...args: unknown[]) => ({
+      data: await cryptoResult(...args), captureToken: "capture", explanationToken: "explain",
     })),
-    saveHistoryEntry: vi.fn(),
+    fetchAnalysisV3SnapshotExplanation: snapshotExplanation,
+    fetchCrossAssetDeterministicAnalysis: vi.fn(async (...args: unknown[]) => ({
+      data: await crossResult(...args), explanationToken: "explain",
+    })),
+    fetchCrossAssetSnapshotExplanation: vi.fn(async (artifact: unknown) => ({
+      data: artifact, captureToken: "capture",
+    })),
+    saveHistoryEntry: saveHistory,
   };
 });
-
-const fetchAnalysisMock = vi.mocked(apiClient.fetchAnalysis);
-const fetchExplanationMock = vi.mocked(apiClient.fetchExplanation);
-const saveHistoryEntryMock = vi.mocked(apiClient.saveHistoryEntry);
-const fetchCatalogMock = vi.mocked(apiClient.fetchCrossAssetCatalog);
-const fetchCrossAssetAnalysisMock = vi.mocked(apiClient.fetchCrossAssetAnalysis);
 
 beforeEach(() => {
-  fetchCatalogMock.mockResolvedValue(CROSS_ASSET_CATALOG_FIXTURE);
+  cryptoResult.mockResolvedValue(buildAutoRoutedV3Fixture());
+  crossResult.mockResolvedValue(buildCrossAssetAnalysisFixture());
+  snapshotExplanation.mockImplementation(async (artifact: unknown) => ({
+    data: { analysis: artifact, ai_explanation: null }, captureToken: "capture",
+  }));
+  saveHistory.mockResolvedValue({ id: "saved" });
 });
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-function withCapture<T>(data: T): { data: T; captureToken: string; explanationToken: string } {
-  return {
-    data,
-    captureToken: "test-capture-token",
-    explanationToken: "test-explanation-token",
-  };
+async function runAnalysis(label = "Run Analysis") {
+  await userEvent.click(screen.getByRole("button", { name: label }));
+  await screen.findByTestId("signal-direction");
 }
 
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
+describe("Analysis canonical decisions", () => {
+  it("uses the same AUTO/H1/DAY_TRADE v3 request and decisions as Signal AI", async () => {
+    render(<Home />);
+    await runAnalysis();
+    const quick = {
+      technical: screen.getByTestId("signal-direction").textContent,
+      final: screen.getByTestId("risk-direction").textContent,
+      score: screen.getByText(/BUY ≥ \+4/).textContent,
+      candle: screen.getByText(/Last Closed Candle/).parentElement?.textContent,
+    };
+    expect(vi.mocked(apiClient.fetchAnalysis)).not.toHaveBeenCalled();
+    expect(vi.mocked(apiClient.fetchAnalysisV3Snapshot)).toHaveBeenCalledWith(
+      { symbol: "BTCUSDT", timeframe: "H1", tradingStyle: "DAY_TRADE", strategyFamily: "AUTO" },
+      expect.any(AbortSignal),
+    );
+    cleanup();
+    render(<SignalAiPage />);
+    await runAnalysis("Run Signal Analysis");
+    expect(screen.getByTestId("signal-direction").textContent).toBe(quick.technical);
+    expect(screen.getByTestId("risk-direction").textContent).toBe(quick.final);
+    expect(screen.getByText(/BUY ≥ \+4/).textContent).toBe(quick.score);
+    expect(screen.getByText(/Last Closed Candle/).parentElement?.textContent).toBe(quick.candle);
+    expect(vi.mocked(apiClient.fetchAnalysisV3Snapshot).mock.calls[1][0]).toEqual(
+      vi.mocked(apiClient.fetchAnalysisV3Snapshot).mock.calls[0][0],
+    );
+  });
+
+  it.each([
+    ["BUY", buildAnalysisV3Fixture()],
+    ["NO_TRADE", buildNoTradeNoEntryV3Fixture()],
+  ])("preserves the %s technical and risk outcome", async (_label, fixture) => {
+    cryptoResult.mockResolvedValue(fixture);
+    render(<Home />);
+    await runAnalysis();
+    expect(screen.getByTestId("signal-direction")).toHaveTextContent(fixture.strategy_analysis.decision!.direction);
+    if (fixture.risk_scenario.decision) expect(screen.getByTestId("risk-direction")).toHaveTextContent(fixture.risk_scenario.decision.direction);
+    else expect(screen.getByTestId("risk-unavailable")).toBeInTheDocument();
+    if (!fixture.risk_scenario.decision || fixture.risk_scenario.decision.direction === "NO_TRADE") {
+      expect(screen.getByTestId("risk-levels-unavailable")).toHaveTextContent("—");
+      expect(screen.queryByTestId("risk-primary-metrics")).not.toBeInTheDocument();
+    } else expect(screen.getByTestId("risk-primary-metrics")).toBeInTheDocument();
+  });
+
+  it("shows a risk veto while keeping the bullish technical bias", async () => {
+    const fixture = buildAnalysisV3Fixture();
+    cryptoResult.mockResolvedValue({ ...fixture, risk_scenario: {
+      ...fixture.risk_scenario, decision: {
+        ...fixture.risk_scenario.decision!, direction: "NO_TRADE", targets: [],
+        risk_reasons: ["STOP_TOO_WIDE"],
+      },
+    } });
+    render(<Home />);
+    await runAnalysis();
+    expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY");
+    expect(screen.getByTestId("risk-direction")).toHaveTextContent("NO_TRADE");
+    expect(screen.getByTestId("risk-reasons")).toHaveTextContent("stop distance exceeds");
+  });
+
+  it("labels a manual Signal AI strategy as an alternative", async () => {
+    cryptoResult.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await userEvent.selectOptions(screen.getByLabelText("Strategy"), "TREND_FOLLOWING");
+    await runAnalysis("Run Signal Analysis");
+    expect(screen.getByText(/Alternative strategy result/)).toHaveTextContent("Trend Following");
+  });
+
+  it("keeps NEWS scoreless and distinguishes strength from a final verdict", async () => {
+    cryptoResult.mockResolvedValue(buildNewsV3Fixture());
+    render(<Home />);
+    await runAnalysis();
+    expect(screen.getByText(/NEWS has no technical score/)).toBeInTheDocument();
+    expect(screen.getByText(/NEWS strategy does not use a score/)).toBeInTheDocument();
+    expect(screen.getByTestId("signal-strength-disclosure")).toHaveTextContent("not a win probability");
+    expect(screen.getByTestId("decision-reason")).toBeInTheDocument();
+  });
+
+  it("renders forex OHLC and silver daily reference without invented ATR", async () => {
+    render(<Home />);
+    await selectMarket("EUR/USD");
+    await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+    await screen.findByTestId("cross-asset-analysis-result");
+    expect(screen.getByTestId("cross-score-threshold")).toHaveTextContent("BUY ≥ +3");
+    expect(screen.getByTestId("cross-risk-levels")).toHaveTextContent("1.125");
+    cleanup();
+    crossResult.mockResolvedValue(buildSilverReferenceAnalysisFixture());
+    render(<Home />);
+    await selectMarket("Silver (XAG/USD)");
+    await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+    await screen.findByTestId("cross-asset-analysis-result");
+    expect(screen.getByTestId("cross-score-threshold")).toHaveTextContent("Reference-series score");
+    expect(screen.getByTestId("cross-data-observation")).toHaveTextContent("2026-09-23");
+    expect(screen.queryByText("ATR (14)")).not.toBeInTheDocument();
+  });
+
+  it("keeps explanation and History capture on the v3 artifact", async () => {
+    render(<Home />);
+    await runAnalysis();
+    await waitFor(() => expect(snapshotExplanation).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole("button", { name: /Save to History/i }));
+    await waitFor(() => expect(saveHistory).toHaveBeenCalledWith(expect.objectContaining({
+      artifactType: "ANALYSIS_V3", artifact: buildAutoRoutedV3Fixture(), captureToken: "capture",
+    })));
+  });
+
+  it("shows loading and a retryable error without stale decisions", async () => {
+    cryptoResult.mockRejectedValueOnce(new Error("offline"));
+    render(<Home />);
+    await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+    expect(await screen.findByText(/Analysis could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByTestId("risk-direction")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Try Again/i }));
+    expect(await screen.findByTestId("risk-direction")).toBeInTheDocument();
+  });
 });
 
-describe("Analysis page", () => {
-  it("makes no request before Analyze is pressed", () => {
+/**
+ * D210: the Analysis page now renders the canonical v3 / cross-asset
+ * artifact in `quick` mode. These are the behaviours that only exist
+ * because both surfaces share one workflow, so they cannot be checked
+ * on `/signal-ai` alone.
+ */
+describe("Analysis presentation discipline", () => {
+  it("keeps the mandatory disclosure visible before and alongside a result", async () => {
     render(<Home />);
-    expect(fetchAnalysisMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("analysis-disclosure")).toHaveTextContent(
+      "not profit guarantees or win probabilities",
+    );
+    await runAnalysis();
+    expect(screen.getByTestId("analysis-disclosure")).toBeInTheDocument();
   });
 
-  it("renders Market Overview / Technical Analysis / Risk sections on success", async () => {
-    fetchAnalysisMock.mockResolvedValueOnce(
-      withCapture(buildAnalysisFixture()),
-    );
+  it("states the decision and its evidence summary without the diagnostics", async () => {
     render(<Home />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
+    await runAnalysis();
+
+    // Present: the decision itself, and the shortest honest account of
+    // what produced it.
+    expect(screen.getByText("Market Bias")).toBeInTheDocument();
+    expect(screen.getByTestId("signal-direction")).toBeInTheDocument();
+    expect(screen.getByTestId("risk-direction")).toBeInTheDocument();
+    expect(screen.getByTestId("rule-evidence")).toHaveTextContent(
+      "BREAKOUT_HIGH20 +2",
     );
 
-    await waitFor(() =>
-      expect(screen.getByText("Market Overview")).toBeInTheDocument(),
-    );
-    expect(screen.getByText("Technical Analysis")).toBeInTheDocument();
-    expect(screen.getByText("Trade Decision & Risk")).toBeInTheDocument();
-    expect(screen.getByText("Technical Evidence")).toBeInTheDocument();
-    expect(screen.getByText("Data & Analysis Details")).toBeInTheDocument();
-  });
-
-  it("shows the mandatory Technical Analysis disclosure", async () => {
-    fetchAnalysisMock.mockResolvedValueOnce(
-      withCapture(buildAnalysisFixture()),
-    );
-    render(<Home />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByText(/This technical analysis is calculated deterministically/),
-      ).toBeInTheDocument(),
-    );
-  });
-
-  it("never renders the word 'Confidence' for Signal Strength", async () => {
-    fetchAnalysisMock.mockResolvedValueOnce(
-      withCapture(buildAnalysisFixture()),
-    );
-    render(<Home />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
-    );
-    await waitFor(() =>
-      expect(screen.getByText("72 / 100")).toBeInTheDocument(),
-    );
-    expect(screen.queryByText(/Confidence/i)).not.toBeInTheDocument();
-  });
-
-  it("does not invent an entry/stop/targets when risk is UNAVAILABLE_NO_REFERENCE_ENTRY", async () => {
-    fetchAnalysisMock.mockResolvedValueOnce(
-      withCapture(buildAnalysisUnavailableFixture()),
-    );
-    render(<Home />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
-    );
-
-    await waitFor(() =>
-      expect(
-        screen.getByText(/A risk scenario is unavailable/),
-      ).toBeInTheDocument(),
-    );
-    expect(screen.queryByText("Reference Entry")).not.toBeInTheDocument();
-    expect(screen.queryByText("Stop")).not.toBeInTheDocument();
-  });
-
-  it("keeps risk AVAILABLE + direction NO_TRADE as an available evaluation, not an error", async () => {
-    fetchAnalysisMock.mockResolvedValueOnce(
-      withCapture(buildAnalysisNoTradeFixture()),
-    );
-    render(<Home />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
-    );
-
-    // An available evaluation whose final direction is NO_TRADE is a real
-    // result, not an error and not an unavailable scenario.
-    await waitFor(() =>
-      expect(screen.getByTestId("risk-scenario-available")).toBeInTheDocument(),
-    );
-    expect(screen.getByText(/final decision is NO_TRADE/i)).toBeInTheDocument();
+    // Absent: routing audit, note list and version metadata.
+    expect(screen.queryByTestId("auto-selected-line")).not.toBeInTheDocument();
     expect(
-      screen.queryByText(/A risk scenario is unavailable/),
+      screen.queryByText(/No additional technical evidence notes/),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText("Analysis Details")).not.toBeInTheDocument();
+  });
+
+  it("keeps the same diagnostics available on Signal AI", async () => {
+    render(<SignalAiPage />);
+    await runAnalysis("Run Signal Analysis");
+
+    expect(screen.getByTestId("rule-evidence")).toBeInTheDocument();
+    expect(screen.getByTestId("auto-selected-line")).toBeInTheDocument();
     expect(
-      screen.queryByTestId("risk-no-reference-entry"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("maps a known Quality Notes code to English copy", async () => {
-    fetchAnalysisMock.mockResolvedValueOnce(
-      withCapture(
-        buildAnalysisFixture({
-          technical_analysis: {
-            ...buildAnalysisFixture().technical_analysis,
-            quality_notes: ["RSI_EXTREME_REDUCED_CANDIDATE"],
-          },
-        }),
-      ),
-    );
-    render(<Home />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByText(/RSI is at an extreme level/),
-      ).toBeInTheDocument(),
-    );
-  });
-
-  it("renders — for a null EMA value rather than fabricating one", async () => {
-    const fixture = buildAnalysisFixture();
-    fixture.market_overview.features.ema20 = null;
-    fetchAnalysisMock.mockResolvedValueOnce(withCapture(fixture));
-    render(<Home />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
-    );
-    await waitFor(() => expect(screen.getByText("EMA20")).toBeInTheDocument());
-    const emaLabel = screen.getByText("EMA20");
-    expect(emaLabel.parentElement?.textContent).toContain("—");
-  });
-
-  it("maps a stable error code to safe Indonesian copy and offers Try Again", async () => {
-    const { ApiError } = await vi.importActual<typeof apiClient>(
-      "../../lib/api/client",
-    );
-    fetchAnalysisMock.mockRejectedValueOnce(
-      new ApiError("INSUFFICIENT_FEATURE_HISTORY", "raw"),
-    );
-    render(<Home />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByText(
-          "There is not enough data to calculate this analysis.",
-        ),
-      ).toBeInTheDocument(),
-    );
-    expect(
-      screen.getByRole("button", { name: "Try Again" }),
+      screen.getByText(/No additional technical evidence notes/),
     ).toBeInTheDocument();
+    expect(screen.getByText("Analysis Details")).toBeInTheDocument();
   });
 
-  it("discards a stale in-flight analysis request when the symbol changes", async () => {
-    let resolveFirst: (
-      value: ReturnType<
-        typeof withCapture<ReturnType<typeof buildAnalysisFixture>>
-      >,
-    ) => void = () => {};
-    const firstPromise = new Promise<
-      ReturnType<typeof withCapture<ReturnType<typeof buildAnalysisFixture>>>
-    >((resolve) => {
-      resolveFirst = resolve;
+  it("holds Entry, SL and TP at an em dash when the risk plan is rejected", async () => {
+    const fixture = buildAnalysisV3Fixture();
+    cryptoResult.mockResolvedValue({
+      ...fixture,
+      risk_scenario: {
+        ...fixture.risk_scenario,
+        decision: {
+          ...fixture.risk_scenario.decision!,
+          direction: "NO_TRADE",
+          targets: [],
+          risk_reasons: ["STOP_TOO_WIDE"],
+        },
+      },
     });
-    fetchAnalysisMock.mockReturnValueOnce(firstPromise);
-    fetchAnalysisMock.mockResolvedValueOnce(
-      withCapture(
-        buildAnalysisFixture({
-          market_overview: {
-            ...buildAnalysisFixture().market_overview,
-            symbol: "ETHUSDT",
-          },
-        }),
-      ),
-    );
+    render(<Home />);
+    await runAnalysis();
+
+    const levels = screen.getByTestId("risk-levels-unavailable");
+    expect(levels).toHaveTextContent("Entry");
+    expect(levels).toHaveTextContent("Stop Loss (SL)");
+    expect(levels).toHaveTextContent("Take Profit (TP)");
+    expect(levels.textContent).not.toMatch(/\d/);
+    // The diagnostic numbers stay on the detailed surface only, so the
+    // quick page can never read as two different sets of levels.
+    expect(screen.queryByTestId("risk-diagnostic-values")).not.toBeInTheDocument();
+  });
+});
+
+describe("Analysis and Signal AI cross-asset parity", () => {
+  const gold = () =>
+    buildCrossAssetAnalysisFixture({ instrument: "XAUUSD", asset_class: "METAL" });
+
+  /** Every value both surfaces must agree on for the same artifact. */
+  function crossAssetDecision() {
+    return {
+      bias: screen.getByTestId("cross-market-bias").textContent,
+      technical: screen.getByTestId("cross-signal-direction").textContent,
+      final: screen.getByTestId("cross-final-direction").textContent,
+      levels: screen.getByTestId("cross-risk-levels").textContent,
+      score: screen.getByTestId("cross-score-threshold").textContent,
+      observation: screen.getByTestId("cross-data-observation").textContent,
+      reason: screen.getByTestId("cross-decision-reason").textContent,
+    };
+  }
+
+  it("sends one identical Gold request and renders one identical decision", async () => {
+    crossResult.mockResolvedValue(gold());
 
     render(<Home />);
+    await selectMarket("CROSS_ASSET:XAUUSD");
+    await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+    await screen.findByTestId("cross-asset-analysis-result");
+    const quick = crossAssetDecision();
+
+    cleanup();
+    render(<SignalAiPage />);
+    await selectMarket("CROSS_ASSET:XAUUSD");
     await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
+      screen.getByRole("button", { name: "Run Signal Analysis" }),
     );
+    await screen.findByTestId("cross-asset-analysis-result");
 
-    await selectMarket("CRYPTO:ETHUSDT");
+    expect(crossAssetDecision()).toEqual(quick);
+    const calls = vi.mocked(apiClient.fetchCrossAssetDeterministicAnalysis).mock
+      .calls;
+    expect(calls[0][0]).toEqual({
+      instrument: "XAUUSD",
+      timeframe: "M15",
+      style: "DAY_TRADE",
+      strategy: "AUTO",
+    });
+    expect(calls[1][0]).toEqual(calls[0][0]);
+  });
+
+  it("agrees on a daily-reference decision and never claims a candle", async () => {
+    crossResult.mockResolvedValue(buildSilverReferenceAnalysisFixture());
+
+    render(<Home />);
+    await selectMarket("CROSS_ASSET:XAGUSD");
+    await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+    await screen.findByTestId("cross-asset-analysis-result");
+    const quick = crossAssetDecision();
+    expect(screen.getByText(/Latest Reference Date/)).toBeInTheDocument();
+
+    cleanup();
+    render(<SignalAiPage />);
+    await selectMarket("CROSS_ASSET:XAGUSD");
     await userEvent.click(
-      screen.getByRole("button", { name: "Run Analysis" }),
+      screen.getByRole("button", { name: "Run Signal Analysis" }),
     );
+    await screen.findByTestId("cross-asset-analysis-result");
 
-    // The first (BTC) request now resolves late -- it must never overwrite
-    // the ETH view already requested.
-    resolveFirst(withCapture(buildAnalysisFixture()));
-
-    // Scoped to the result card: the symbol select carries both labels too.
-    await waitFor(() => {
-      const overview = screen
-        .getByRole("heading", { name: "Market Overview" })
-        .closest("section")!;
-      expect(overview).toHaveTextContent("ETHUSDT");
-      expect(overview).not.toHaveTextContent("BTCUSDT");
+    expect(crossAssetDecision()).toEqual(quick);
+    const calls = vi.mocked(apiClient.fetchCrossAssetDeterministicAnalysis).mock
+      .calls;
+    expect(calls[0][0]).toEqual({
+      instrument: "XAGUSD",
+      timeframe: null,
+      style: "SWING",
+      strategy: "AUTO",
     });
+    expect(calls[1][0]).toEqual(calls[0][0]);
   });
 
-  describe("AI Explanation", () => {
-    it("renders the deterministic result while the AI explanation is still pending", async () => {
-      let resolveExplanation!: (
-        value: Awaited<ReturnType<typeof apiClient.fetchAnalysisSnapshotExplanation>>,
-      ) => void;
-      fetchAnalysisMock.mockResolvedValueOnce(withCapture(buildAnalysisFixture()));
-      fetchExplanationMock.mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveExplanation = resolve;
-        }),
-      );
-      render(<Home />);
-
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-
-      expect(await screen.findByText("Market Overview")).toBeInTheDocument();
-      expect(screen.getByText("Generating AI Explanation...")).toBeInTheDocument();
-      await act(async () => {
-        resolveExplanation(withCapture(buildExplanationAvailableFixture()));
-      });
-      expect(await screen.findByText("Market Context")).toBeInTheDocument();
-    });
-
-    it("starts the snapshot explanation automatically after deterministic analysis succeeds", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await waitFor(() =>
-        expect(screen.getByText("AI Explanation")).toBeInTheDocument(),
-      );
-      expect(fetchExplanationMock).toHaveBeenCalledTimes(1);
-    });
-
-    it("renders AVAILABLE sections when the automatic explanation resolves", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      fetchExplanationMock.mockResolvedValueOnce(
-        withCapture(buildExplanationAvailableFixture()),
-      );
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await waitFor(() =>
-        expect(screen.getByText("Market Context")).toBeInTheDocument(),
-      );
-    });
-
-    it("shows provider-unavailable copy while keeping the deterministic result visible", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      fetchExplanationMock.mockResolvedValueOnce(
-        withCapture(
-          buildExplanationDegradedFixture(
-            "UNAVAILABLE",
-            "PROVIDER_UNAVAILABLE",
-          ),
-        ),
-      );
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await waitFor(() =>
-        expect(
-          screen.getByText("AI Explanation is currently unavailable."),
-        ).toBeInTheDocument(),
-      );
-      expect(screen.getByText("Market Overview")).toBeInTheDocument();
-      expect(screen.getByText("Technical Analysis")).toBeInTheDocument();
-    });
-
-    it("shows grounding-failure copy", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      fetchExplanationMock.mockResolvedValueOnce(
-        withCapture(
-          buildExplanationDegradedFixture(
-            "GROUNDING_FAILURE",
-            "GROUNDING_FAILURE",
-          ),
-        ),
-      );
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await waitFor(() =>
-        expect(
-          screen.getByText(
-            "The AI response was not grounded in the analysis data.",
-          ),
-        ).toBeInTheDocument(),
-      );
-    });
-
-    it("never replaces the displayed deterministic artifact with explanation response data", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      fetchExplanationMock.mockResolvedValueOnce(
-        withCapture(
-          buildExplanationAvailableFixture({ analysisEntry: "99999.00000000" }),
-        ),
-      );
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await waitFor(() =>
-        expect(screen.getByText("Market Context")).toBeInTheDocument(),
-      );
-      expect(screen.queryByText(/99,999/)).not.toBeInTheDocument();
-      expect(screen.queryByText(/Analysis was updated to match the snapshot/)).not.toBeInTheDocument();
-    });
-
-    it("never renders failure_detail because it is not part of the public schema", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      fetchExplanationMock.mockResolvedValueOnce(
-        withCapture(
-          buildExplanationDegradedFixture("PROVIDER_ERROR", "PROVIDER_ERROR"),
-        ),
-      );
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await waitFor(() =>
-        expect(
-          screen.getByText("The AI provider is currently unavailable."),
-        ).toBeInTheDocument(),
-      );
-      expect(screen.queryByText(/failure_detail/i)).not.toBeInTheDocument();
-    });
-  });
-
-  describe("cross-asset quick mode", () => {
-    it("enables a verified multi-timeframe selector and derives Quick style", async () => {
-      fetchCatalogMock.mockResolvedValueOnce({
-        ...CROSS_ASSET_CATALOG_FIXTURE,
-        instruments: CROSS_ASSET_CATALOG_FIXTURE.instruments.map((entry) =>
-          entry.instrument === "EURUSD"
-            ? {
-                ...entry,
-                verified_capabilities: [
-                  ...entry.verified_capabilities,
-                  {
-                    provider: "TWELVE_DATA" as const,
-                    instrument: "EURUSD" as const,
-                    data_kind: "INTRADAY_CANDLES" as const,
-                    timeframe: "H1",
-                    scope: "CONTROLLED_PREFLIGHT" as const,
-                    verified_in: "D163F",
-                  },
-                ],
-              }
-            : entry,
-        ),
-      });
-      fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
-        data: buildCrossAssetAnalysisFixture({ timeframe: "H1", style: "DAY_TRADE" }),
-        captureToken: null,
-      });
-      render(<Home />);
-      await selectMarket("CROSS_ASSET:EURUSD");
-      expect(timeframeDisabled()).toBe(false);
-      await selectTimeframe("H1");
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-
-      await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
-      expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
-        timeframe: "H1",
-        style: "DAY_TRADE",
-        strategy: "AUTO",
-      });
-    });
-
-    it("shows the same five grouped market categories", async () => {
-      render(<Home />);
-      await waitFor(async () =>
-        expect(await marketGroupLabels()).toEqual([
-          "Crypto",
-          "Forex",
-          "Metals",
-          "Energy",
-          "Equity Indices",
-        ]),
-      );
-    });
-
-    it.each(["CROSS_ASSET:EURUSD", "CROSS_ASSET:XAUUSD"])(
-      "sends M15 + DAY_TRADE + AUTO for %s",
-      async (market) => {
-        fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
-          data: buildCrossAssetAnalysisFixture({
-            instrument: market.endsWith("XAUUSD") ? "XAUUSD" : "EURUSD",
-            asset_class: market.endsWith("XAUUSD") ? "METAL" : "FOREX",
-          }),
-          captureToken: null,
-        });
-        render(<Home />);
-        await selectMarket(market);
-        expect(timeframeDisabled()).toBe(true);
-        // One verified interval, shown in full rather than hidden in a list.
-        expect(timeframeLabels()).toEqual(["M15 — Day Trade"]);
-        expect(screen.getByTestId("fixed-timeframe-note")).toHaveTextContent("verified data interval");
-        const capabilityNotice = screen.getByTestId("cross-asset-notice");
-        expect(capabilityNotice).not.toHaveTextContent("live data is not verified");
-        expect(capabilityNotice).not.toHaveTextContent("BUY/SELL signals are not published");
-        expect(capabilityNotice).not.toHaveTextContent("strategy calibration");
-        await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-        await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
-        expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
-          timeframe: "M15",
-          style: "DAY_TRADE",
-          strategy: "AUTO",
-        });
-        expect(await screen.findByTestId("cross-asset-analysis-result")).toBeInTheDocument();
-        expect(screen.getByText("Day Trade")).toBeInTheDocument();
-        expect(screen.queryByText("Cross-asset market")).not.toBeInTheDocument();
-        expect(screen.queryByText("Requested strategy")).not.toBeInTheDocument();
-      },
+  it("keeps the selected interval when the next market also verifies it", async () => {
+    crossResult.mockResolvedValue(
+      buildCrossAssetAnalysisFixture({ instrument: "US100", asset_class: "INDEX" }),
     );
+    render(<Home />);
 
-    it.each([
-      ["CROSS_ASSET:SPX", "D1", "D1"],
-      ["CROSS_ASSET:WTIUSD", "DAILY_REFERENCE", null],
-      ["CROSS_ASSET:XAGUSD", "DAILY_REFERENCE", null],
-    ] as const)("derives SWING + AUTO for %s", async (market, selected, sent) => {
-      fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
-        data: buildCrossAssetAnalysisFixture(),
-        captureToken: null,
-      });
-      render(<Home />);
-      await selectMarket(market);
-      // Derived from the production mapping, not restated, so a change to
-      // the style derivation fails in one place instead of silently here.
-      expect(selectedTimeframe()).toBe(
-        selected === "DAILY_REFERENCE"
-          ? "Daily reference"
-          : `${selected} — ${TRADING_STYLE_LABEL[automaticStyle(selected)]}`,
-      );
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-      await waitFor(() => expect(fetchCrossAssetAnalysisMock).toHaveBeenCalledTimes(1));
-      expect(fetchCrossAssetAnalysisMock.mock.calls[0][0]).toMatchObject({
-        timeframe: sent,
-        style: "SWING",
-        strategy: "AUTO",
-      });
+    // US100 verifies all seven intervals, so the H1 default survives the
+    // market change and the trading style follows that interval.
+    await selectMarket("CROSS_ASSET:US100");
+    expect(selectedTimeframe()).toMatch(/^H1/);
+    await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
+    await screen.findByTestId("cross-asset-analysis-result");
+    expect(
+      vi.mocked(apiClient.fetchCrossAssetDeterministicAnalysis).mock.calls[0][0],
+    ).toEqual({
+      instrument: "US100",
+      timeframe: "H1",
+      style: "DAY_TRADE",
+      strategy: "AUTO",
     });
 
-    it.each(["NDX", "DAX40"])(
-      "keeps unsupported %s visible and disables Analyze",
-      async (instrument) => {
-        render(<Home />);
-        await selectMarket(`CROSS_ASSET:${instrument}`);
-        expect(screen.getByRole("button", { name: "Run Analysis" })).toBeDisabled();
-        expect(screen.getByText(/Verified analysis data is unavailable/)).toBeInTheDocument();
-        expect(fetchCrossAssetAnalysisMock).not.toHaveBeenCalled();
-      },
-    );
-
-    it("uses safe stale-data copy", async () => {
-      const { ApiError } = await vi.importActual<typeof apiClient>("../../lib/api/client");
-      fetchCrossAssetAnalysisMock.mockRejectedValueOnce(
-        new ApiError("CROSS_ASSET_STALE_DATA", "raw provider detail"),
-      );
-      render(<Home />);
-      await selectMarket("CROSS_ASSET:EURUSD");
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-      expect(await screen.findByText(/too old/)).toBeInTheDocument();
-      expect(screen.queryByText(/raw provider detail/)).not.toBeInTheDocument();
-    });
-
-    it("saves the exact signed quick-mode artifact", async () => {
-      const artifact = buildCrossAssetAnalysisFixture();
-      fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
-        data: artifact,
-        captureToken: "quick-cross-capture",
-      });
-      saveHistoryEntryMock.mockResolvedValueOnce({} as never);
-      render(<Home />);
-      await selectMarket("CROSS_ASSET:EURUSD");
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
-      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
-      expect(saveHistoryEntryMock.mock.calls[0][0]).toMatchObject({
-        artifactType: "CROSS_ASSET_ANALYSIS",
-        artifact,
-        captureToken: "quick-cross-capture",
-      });
-    });
-
-    it("retries the same quick-mode artifact with the same idempotency key", async () => {
-      const artifact = buildCrossAssetAnalysisFixture();
-      fetchCrossAssetAnalysisMock.mockResolvedValueOnce({
-        data: artifact,
-        captureToken: "quick-retry-capture",
-      });
-      saveHistoryEntryMock
-        .mockRejectedValueOnce(new Error("save failed"))
-        .mockResolvedValueOnce({} as never);
-      render(<Home />);
-      await selectMarket("CROSS_ASSET:EURUSD");
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Try Again" }));
-
-      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
-      expect(saveHistoryEntryMock.mock.calls[1][0]).toEqual(
-        saveHistoryEntryMock.mock.calls[0][0],
-      );
-    });
-
-    it("uses a new quick-mode idempotency key for a new signed artifact", async () => {
-      const first = buildCrossAssetAnalysisFixture();
-      const second = buildCrossAssetAnalysisFixture({ latest_observation: "2026-09-23T11:45:00Z" });
-      fetchCrossAssetAnalysisMock
-        .mockResolvedValueOnce({ data: first, captureToken: "quick-first-capture" })
-        .mockResolvedValueOnce({ data: second, captureToken: "quick-second-capture" });
-      saveHistoryEntryMock.mockResolvedValue({} as never);
-      render(<Home />);
-      await selectMarket("CROSS_ASSET:EURUSD");
-
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
-      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
-      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
-
-      expect(saveHistoryEntryMock.mock.calls[1][0].idempotencyKey).not.toBe(
-        saveHistoryEntryMock.mock.calls[0][0].idempotencyKey,
-      );
-      expect(saveHistoryEntryMock.mock.calls[1][0]).toMatchObject({
-        artifact: second,
-        captureToken: "quick-second-capture",
-      });
-    });
-
-    it("ignores a stale quick-mode save completion after analysis replacement", async () => {
-      let resolveOldSave!: (value: never) => void;
-      const oldSave = new Promise<never>((resolve) => { resolveOldSave = resolve; });
-      fetchCrossAssetAnalysisMock
-        .mockResolvedValueOnce({
-          data: buildCrossAssetAnalysisFixture(),
-          captureToken: "quick-old-capture",
-        })
-        .mockResolvedValueOnce({
-          data: buildCrossAssetAnalysisFixture({ latest_observation: "2026-09-23T11:45:00Z" }),
-          captureToken: "quick-new-capture",
-        });
-      saveHistoryEntryMock
-        .mockReturnValueOnce(oldSave)
-        .mockResolvedValueOnce({} as never);
-      render(<Home />);
-      await selectMarket("CROSS_ASSET:EURUSD");
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-      await userEvent.click(await screen.findByRole("button", { name: "Save to History" }));
-      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1));
-
-      await userEvent.click(screen.getByRole("button", { name: "Run Analysis" }));
-      await screen.findByRole("button", { name: "Save to History" });
-      await act(async () => {
-        resolveOldSave({} as never);
-        await oldSave;
-      });
-      await userEvent.click(screen.getByRole("button", { name: "Save to History" }));
-      await waitFor(() => expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2));
-      expect(saveHistoryEntryMock.mock.calls[1][0].captureToken).toBe("quick-new-capture");
-    });
-  });
-
-  describe("A5 History save", () => {
-    it("does not auto-save -- only a manual click saves", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await waitFor(() =>
-        expect(
-          screen.getByRole("button", { name: "Save to History" }),
-        ).toBeInTheDocument(),
-      );
-      expect(saveHistoryEntryMock).not.toHaveBeenCalled();
-    });
-
-    it("saves the exact Analysis artifact with its capture token on click", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      saveHistoryEntryMock.mockResolvedValueOnce({
-        id: "11111111-1111-1111-1111-111111111111",
-        artifact_type: "ANALYSIS",
-        symbol: "BTCUSDT",
-        timeframe: "H1",
-        saved_at: "2026-09-20T07:05:00Z",
-        artifact: buildAnalysisFixture(),
-        latest_note: null,
-      } as never);
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await userEvent.click(
-        await screen.findByRole("button", { name: "Save to History" }),
-      );
-
-      await waitFor(() =>
-        expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1),
-      );
-      const call = saveHistoryEntryMock.mock.calls[0][0];
-      expect(call.artifactType).toBe("ANALYSIS");
-      expect(call.captureToken).toBe("test-capture-token");
-      await waitFor(() =>
-        expect(
-          screen.getByRole("button", { name: "Saved to History" }),
-        ).toBeInTheDocument(),
-      );
-    });
-
-    it("disables save and shows unavailable copy when no capture token is present", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce({
-        data: buildAnalysisFixture(),
-        captureToken: null,
-      });
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await waitFor(() =>
-        expect(
-          screen.getByText("History saving is currently unavailable."),
-        ).toBeInTheDocument(),
-      );
-      expect(
-        screen.getByRole("button", { name: "Save to History" }),
-      ).toBeDisabled();
-    });
-
-    it("clears the savable artifact/token when the selection changes", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await screen.findByRole("button", { name: "Save to History" });
-
-      await selectMarket("CRYPTO:ETHUSDT");
-
-      await waitFor(() =>
-        expect(
-          screen.getByText(/Select a market and timeframe/),
-        ).toBeInTheDocument(),
-      );
-      expect(
-        screen.queryByRole("button", { name: "Save to History" }),
-      ).not.toBeInTheDocument();
-    });
-
-    it("the Explanation capture token replaces the Analysis capture token for saving", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      fetchExplanationMock.mockResolvedValueOnce(
-        withCapture(buildExplanationAvailableFixture()),
-      );
-      saveHistoryEntryMock.mockResolvedValueOnce({
-        id: "22222222-2222-2222-2222-222222222222",
-        artifact_type: "EXPLANATION",
-        symbol: "BTCUSDT",
-        timeframe: "H1",
-        saved_at: "2026-09-20T07:05:00Z",
-        artifact: buildExplanationAvailableFixture(),
-        latest_note: null,
-      } as never);
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await userEvent.click(
-        await screen.findByRole("button", { name: "Save to History" }),
-      );
-      await waitFor(() =>
-        expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1),
-      );
-      expect(saveHistoryEntryMock.mock.calls[0][0].artifactType).toBe(
-        "EXPLANATION",
-      );
-    });
-
-    it("a new idempotency key is used for a new Analysis result, not reused from a prior one", async () => {
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      saveHistoryEntryMock.mockResolvedValue({
-        id: "33333333-3333-3333-3333-333333333333",
-        artifact_type: "ANALYSIS",
-        symbol: "BTCUSDT",
-        timeframe: "H1",
-        saved_at: "2026-09-20T07:05:00Z",
-        artifact: buildAnalysisFixture(),
-        latest_note: null,
-      } as never);
-      render(<Home />);
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await userEvent.click(
-        await screen.findByRole("button", { name: "Save to History" }),
-      );
-      await waitFor(() =>
-        expect(saveHistoryEntryMock).toHaveBeenCalledTimes(1),
-      );
-      const firstKey = saveHistoryEntryMock.mock.calls[0][0].idempotencyKey;
-
-      fetchAnalysisMock.mockResolvedValueOnce(
-        withCapture(buildAnalysisFixture()),
-      );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Run Analysis" }),
-      );
-      await userEvent.click(
-        await screen.findByRole("button", { name: "Save to History" }),
-      );
-      await waitFor(() =>
-        expect(saveHistoryEntryMock).toHaveBeenCalledTimes(2),
-      );
-      const secondKey = saveHistoryEntryMock.mock.calls[1][0].idempotencyKey;
-
-      expect(secondKey).not.toBe(firstKey);
-    });
+    // Gold verifies M15 only, so the interval must fall back to it and
+    // the derived style must be recomputed for M15, not left on H1's.
+    await selectMarket("CROSS_ASSET:XAUUSD");
+    expect(selectedTimeframe()).toMatch(/^M15/);
   });
 });

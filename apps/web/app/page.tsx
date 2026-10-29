@@ -2,22 +2,31 @@
 
 import { useEffect, useRef } from "react";
 import { AnalysisControlPanel } from "../components/analysis/AnalysisControlPanel";
-import { MarketOverviewCard } from "../components/analysis/MarketOverviewCard";
-import { TechnicalAnalysisCard } from "../components/analysis/TechnicalAnalysisCard";
-import { TechnicalEvidenceCard } from "../components/analysis/TechnicalEvidenceCard";
-import { AnalysisDetailsCard } from "../components/analysis/AnalysisDetailsCard";
-import { RiskScenarioCard } from "../components/analysis/RiskScenarioCard";
-import { ExplanationPanel } from "../components/analysis/ExplanationPanel";
 import { AnalysisErrorNotice } from "../components/analysis/AnalysisErrorNotice";
-import { PageHeader } from "../components/ui/PageHeader";
-import { LoadingCard, StateCard } from "../components/ui/StateCard";
-import { SaveToHistoryButton } from "../components/history/SaveToHistoryButton";
-import { useQuickAnalysisWorkflow } from "../components/analysis/useQuickAnalysisWorkflow";
 import { CrossAssetNotice } from "../components/signal-ai/CrossAssetNotice";
 import { CrossAssetResultView } from "../components/signal-ai/CrossAssetResultView";
+import { SignalAiResultView } from "../components/signal-ai/SignalAiResultView";
+import { useSignalAiWorkflow } from "../components/signal-ai/useSignalAiWorkflow";
+import { SaveToHistoryButton } from "../components/history/SaveToHistoryButton";
 import { Button } from "../components/ui/Button";
+import { PageHeader } from "../components/ui/PageHeader";
+import { LoadingCard, StateCard } from "../components/ui/StateCard";
 import { crossAssetErrorCopy } from "../lib/product/copy";
+import { SIGNAL_AI_DISCLOSURE } from "../lib/product/disclosures";
 
+/**
+ * The Analysis surface.
+ *
+ * It runs the same canonical v3 / cross-asset workflow as `/signal-ai`
+ * through `useSignalAiWorkflow`, so an equivalent selection produces the
+ * same Market Bias, Technical Signal, Final Decision and risk levels on
+ * both pages. The difference is presentation only: this page exposes
+ * market and timeframe and renders the result views in `quick` mode,
+ * while `/signal-ai` exposes trading style and strategy family and
+ * renders the full diagnostics. The trading style here is derived from
+ * the selected timeframe inside the workflow (`autoStyle`) rather than
+ * re-derived on the page, so the two surfaces cannot drift apart.
+ */
 export default function Home() {
   const {
     market,
@@ -29,18 +38,13 @@ export default function Home() {
     setMarket,
     setTimeframe,
     analysis,
-    cryptoAnalysis,
-    crossAnalysis,
-    crossExplanation,
     explanation,
-    snapshotReplaced,
+    retryExplanation,
     runAnalysis,
-    runExplanation,
-    retryCrossExplanation,
-    canSave,
     saveState,
-    saveCurrentToHistory,
-  } = useQuickAnalysisWorkflow();
+    canSave,
+    saveToHistory,
+  } = useSignalAiWorkflow({ autoStyle: true });
 
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
 
@@ -54,8 +58,12 @@ export default function Home() {
     <div className="vs-stack">
       <PageHeader
         title="Analysis"
-        lead="Deterministic technical analysis and risk scenarios for supported markets."
+        lead="Concise deterministic analysis and risk scenarios for supported markets."
       />
+
+      <div className="vs-disclosure" data-testid="analysis-disclosure">
+        {SIGNAL_AI_DISCLOSURE}
+      </div>
 
       <AnalysisControlPanel
         market={market}
@@ -85,8 +93,9 @@ export default function Home() {
 
       {selectedOption.analyzable && analysis.status === "loading" && <LoadingCard />}
 
-      {selectedOption.analyzable && analysis.status === "error" && (
-        isCrypto ? (
+      {selectedOption.analyzable &&
+        analysis.status === "error" &&
+        (isCrypto ? (
           <AnalysisErrorNotice code={analysis.errorCode} onRetry={runAnalysis} />
         ) : (
           <StateCard
@@ -99,56 +108,35 @@ export default function Home() {
               </Button>
             }
           />
-        )
-      )}
+        ))}
 
-      {isCrypto && cryptoAnalysis.status === "success" && cryptoAnalysis.data && (
+      {selectedOption.analyzable && analysis.status === "success" && analysis.data && (
         <div className="vs-stack">
           <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
             Analysis results loaded
           </h2>
-          <MarketOverviewCard overview={cryptoAnalysis.data.market_overview} summaryOnly />
-          <TechnicalAnalysisCard
-            technicalAnalysis={cryptoAnalysis.data.technical_analysis}
-            showEvidence={false}
-          />
-          <RiskScenarioCard riskScenario={cryptoAnalysis.data.risk_scenario} />
-          <TechnicalEvidenceCard
-            technicalAnalysis={cryptoAnalysis.data.technical_analysis}
-            features={cryptoAnalysis.data.market_overview.features}
-          />
-          <ExplanationPanel
-            explanation={explanation}
-            canRequest={cryptoAnalysis.status === "success"}
-            snapshotReplaced={snapshotReplaced}
-            onRequest={runExplanation}
-          />
-          <AnalysisDetailsCard overview={cryptoAnalysis.data.market_overview} />
+          {analysis.data.kind === "CRYPTO" ? (
+            <SignalAiResultView
+              mode="quick"
+              analysis={analysis.data.analysis}
+              explanation={explanation.data}
+              explanationState={explanation.status}
+              onRetryExplanation={() => void retryExplanation()}
+            />
+          ) : (
+            <CrossAssetResultView
+              mode="quick"
+              analysis={analysis.data.analysis}
+              explanationState={explanation.status}
+              onRetryExplanation={() => void retryExplanation()}
+            />
+          )}
           <SaveToHistoryButton
             saveState={saveState}
             canSave={canSave}
             onSave={() => {
-              void saveCurrentToHistory();
+              void saveToHistory();
             }}
-          />
-        </div>
-      )}
-
-      {!isCrypto && crossAnalysis.status === "success" && crossAnalysis.data && (
-        <div className="vs-stack">
-          <h2 ref={resultHeadingRef} tabIndex={-1} className="vs-sr-only">
-            Cross-asset analysis results loaded
-          </h2>
-          <CrossAssetResultView
-            analysis={crossAnalysis.data}
-            mode="quick"
-            explanationState={crossExplanation.status}
-            onRetryExplanation={() => void retryCrossExplanation()}
-          />
-          <SaveToHistoryButton
-            saveState={saveState}
-            canSave={canSave}
-            onSave={() => void saveCurrentToHistory()}
           />
         </div>
       )}

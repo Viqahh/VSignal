@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
-import { buildAnalysisFixture } from "../fixtures/analysis";
+import { buildAutoRoutedV3Fixture } from "../fixtures/analysisV3";
+import { stubV3Analysis } from "./support/analysisV3";
 import { selectMarket, timeframeLabels } from "./support/controls";
 
 /** The three viewports D163G targets, plus the narrowest supported width. */
@@ -70,9 +71,7 @@ for (const viewport of VIEWPORTS) {
 
 test("analysis result stays within the viewport at 390px", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-    await route.fulfill({ json: buildAnalysisFixture() });
-  });
+  await stubV3Analysis(page, buildAutoRoutedV3Fixture());
 
   await page.goto("/");
   await page.getByRole("button", { name: "Run Analysis" }).click();
