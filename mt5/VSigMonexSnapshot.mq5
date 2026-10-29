@@ -25,12 +25,12 @@ bool ValidBar(const MqlRates &bar)
 
 bool ReadBars(ENUM_TIMEFRAMES period, MqlRates &closed, datetime &running_open)
 {
-   MqlRates completed[1], running[1];
-   if(CopyRates(SYMBOL_NAME, period, 1, 1, completed) != 1
-      || CopyRates(SYMBOL_NAME, period, 0, 1, running) != 1)
+   MqlRates pair[2];
+   if(CopyRates(SYMBOL_NAME, period, 0, 2, pair) != 2)
       return false;
-   closed = completed[0];
-   running_open = running[0].time;
+   // CopyRates puts the older completed bar first in physical array order.
+   closed = pair[0];
+   running_open = pair[1].time;
    return ValidBar(closed) && running_open > closed.time
           && closed.time + PeriodSeconds(period) <= running_open;
 }
