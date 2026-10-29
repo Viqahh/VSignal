@@ -74,14 +74,15 @@ function price(analysis: CrossAssetAnalysis, value: string | null): string {
   return formatDecimalOrDash(value, { maxDecimals: priceDecimals(analysis.instrument) });
 }
 
-function TechnicalSignal({ analysis }: { analysis: CrossAssetAnalysis }) {
+function TechnicalSignal({ analysis, score }: { analysis: CrossAssetAnalysis; score: number }) {
+  const direction = score >= 3 ? "BUY" : score <= -3 ? "SELL" : "NO_TRADE";
   return (
     <>
       <div className="vs-setup">
         <span className="vs-setup__group">
           <span className="vs-setup__label">Technical Direction</span>
-          <span className="vs-badge" data-direction={analysis.direction} data-testid="cross-signal-direction">
-            {analysis.direction}
+          <span className="vs-badge" data-direction={direction} data-testid="cross-signal-direction">
+            {direction}
           </span>
         </span>
         <span className="vs-setup__group">
@@ -91,6 +92,9 @@ function TechnicalSignal({ analysis }: { analysis: CrossAssetAnalysis }) {
           </span>
         </span>
       </div>
+      <p className="vs-disclosure" data-testid="cross-score-threshold">
+        Total decision score: {score}. BUY requires ≥ +3; SELL requires ≤ −3; otherwise NO_TRADE.
+      </p>
       <p className="vs-disclosure" data-testid="cross-strength-disclosure">
         Signal Strength is a 0–100 rule-confluence score, not a probability, win rate, or historical accuracy claim.
       </p>
@@ -110,6 +114,8 @@ export function CrossAssetResultView({
   onRetryExplanation?: () => void;
 }) {
   const actionable = analysis.direction !== "NO_TRADE";
+  const score = analysis.indicators.reduce((total, item) => total + item.score, 0);
+  const technicalDirection = score >= 3 ? "BUY" : score <= -3 ? "SELL" : "NO_TRADE";
   const observation = analysis.latest_observation.includes("T")
     ? formatUtcTimestamp(analysis.latest_observation)
     : analysis.latest_observation;
@@ -176,11 +182,12 @@ export function CrossAssetResultView({
           <Stat label="Instrument" value={analysis.instrument} />
           <Stat label="Asset Class" value={analysis.asset_class} />
           <Stat label="Data Interval" value={dataLabel} />
+          <Stat label="Data Provider" value={crossAssetProviderLabel(analysis.provider)} />
           <Stat label="Trading Style" value={TRADING_STYLE_LABEL[analysis.style]} />
           <Stat label="Market State" value={analysis.market_state} />
         </div>
         <div className="vs-meta">
-          <span className="vs-meta__item">Latest Observation: <b data-testid="cross-data-observation">{observation}</b></span>
+          <span className="vs-meta__item">{referenceOnly ? "Latest Reference Date" : "Last Closed Bar (Open Time, UTC)"}: <b data-testid="cross-data-observation">{observation}</b></span>
         </div>
       </section>
 
@@ -195,14 +202,18 @@ export function CrossAssetResultView({
       ) : (
         <section className="vs-card" aria-labelledby="cross-technical-heading">
           <h2 id="cross-technical-heading" className="vs-card__title">Technical Analysis</h2>
-          <TechnicalSignal analysis={analysis} />
+          <div className="vs-defs">
+            <DefinitionRow label="Requested Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]} />
+            <DefinitionRow label="Selected Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_used]} />
+          </div>
+          <TechnicalSignal analysis={analysis} score={score} />
         </section>
       )}
 
       {mode === "advanced" && (
         <section className="vs-card" aria-labelledby="cross-signal-heading">
           <h2 id="cross-signal-heading" className="vs-card__title">Technical Signal</h2>
-          <TechnicalSignal analysis={analysis} />
+          <TechnicalSignal analysis={analysis} score={score} />
         </section>
       )}
 
@@ -231,9 +242,19 @@ export function CrossAssetResultView({
             <Metric label="Take Profit (TP)" role="target" value={price(analysis, analysis.take_profit)} />
           </div>
         ) : (
-          <Notice tone="warning">
-            No actionable trade setup was produced for the current conditions. Entry, Stop Loss, and Take Profit were not created.
-          </Notice>
+          <>
+            <Notice tone="warning">
+              {technicalDirection === "NO_TRADE"
+                ? `No trade setup: the indicator score of ${score} did not reach the BUY (+3) or SELL (−3) threshold.`
+                : `No trade setup: the ${technicalDirection} technical threshold was met, but valid risk levels could not be created.`}
+              {" "}Indicator values are diagnostic, not an executable order.
+            </Notice>
+            <div className="vs-metrics" data-testid="cross-risk-levels-unavailable">
+              <Metric label="Entry" value="—" />
+              <Metric label="Stop Loss (SL)" value="—" />
+              <Metric label="Take Profit (TP)" value="—" />
+            </div>
+          </>
         )}
       </section>
 
