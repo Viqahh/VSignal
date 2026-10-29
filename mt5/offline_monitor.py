@@ -42,6 +42,16 @@ class Snapshot:
     h1: Bar
 
 
+@dataclass(frozen=True)
+class Observation:
+    server: str
+    symbol: str
+    tick_time: int
+    bid: Decimal
+    ask: Decimal
+    new_bars: tuple[tuple[str, Bar], ...]
+
+
 class Monitor:
     """Drive with an injected monotonic clock, synthetic snapshots and fake sink.
 
@@ -52,7 +62,7 @@ class Monitor:
     def __init__(
         self,
         clock: Callable[[], float],
-        sink: Callable[[Snapshot], None],
+        sink: Callable[[Observation], None],
         journal: set[tuple[str, str, int]],
     ) -> None:
         self.clock = clock
@@ -60,7 +70,7 @@ class Monitor:
         self.journal = journal
         self.state = State.STOPPED
         self.reason: str | None = None
-        self.last_good: Snapshot | None = None  # Historical only, never current.
+        self.last_good: Observation | None = None  # Historical only, never current.
         self._started = 0.0
         self._last_clock = 0.0
         self._next_poll = 0.0
@@ -115,7 +125,7 @@ class Monitor:
         ) != ("DEMO", "Monex-Demo", "XAUUSD.m"):
             self._fail("IDENTITY")
             return False
-        if not snapshot.connected:
+        if snapshot.connected is not True:
             self._fail("DISCONNECTED")
             return False
         if not _positive(snapshot.bid) or not _positive(snapshot.ask) or snapshot.ask < snapshot.bid:
@@ -129,7 +139,9 @@ class Monitor:
 
         bars = {"M15": snapshot.m15, "H1": snapshot.h1}
         for timeframe, bar in bars.items():
-            if not _valid_bar(bar, PERIOD_SECONDS[timeframe]) or snapshot.tick_time < bar.running_open:
+            if not _valid_bar(bar, PERIOD_SECONDS[timeframe]) or not (
+                bar.running_open <= snapshot.tick_time < bar.running_open + PERIOD_SECONDS[timeframe]
+            ):
                 self._fail("INVALID_BAR_OR_GAP")
                 return False
             previous = self._last_opens.get(timeframe)
@@ -141,18 +153,22 @@ class Monitor:
                 return False
 
         self._last_tick = snapshot.tick_time
-        keys = {("Monex-Demo", timeframe, bar.closed_open) for timeframe, bar in bars.items()}
-        if all(key in self.journal for key in keys):
-            self._last_opens.update({timeframe: bar.closed_open for timeframe, bar in bars.items()})
-            return False  # A repeated completed bar is observed, never emitted twice.
-        self.journal.update(keys)  # Reserve before sink: partial writes cannot replay.
+        new_bars = tuple(
+            (timeframe, bar) for timeframe, bar in bars.items()
+            if ("Monex-Demo", timeframe, bar.closed_open) not in self.journal
+        )
+        self.journal.update(("Monex-Demo", timeframe, bar.closed_open) for timeframe, bar in new_bars)
+        observation = Observation(
+            snapshot.server, snapshot.symbol, snapshot.tick_time,
+            snapshot.bid, snapshot.ask, new_bars,
+        )
         try:
-            self.sink(snapshot)
+            self.sink(observation)
         except Exception:
             self._fail("PARTIAL_WRITE")
             return False
         self._last_opens.update({timeframe: bar.closed_open for timeframe, bar in bars.items()})
-        self.last_good = snapshot
+        self.last_good = observation
         return True
 
 
@@ -166,6 +182,7 @@ def _valid_bar(bar: object, period: int) -> bool:
         and type(bar.closed_open) is int
         and type(bar.running_open) is int
         and bar.closed_open > 0
+        and bar.closed_open % period == 0
         and bar.running_open == bar.closed_open + period
         and all(_positive(value) for value in (bar.open, bar.high, bar.low, bar.close))
         and bar.low <= bar.open <= bar.high

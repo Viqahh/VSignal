@@ -7,7 +7,9 @@ injected monotonic clock, synthetic `Snapshot` values, a fake sink, and a
 caller-owned journal shared across simulated restarts. `interrupt("SLEEP_WAKE")`
 models sleep/wake; other failures arise from `poll`. `UNAVAILABLE` requires
 manual `stop()` and `start()` before another poll. `last_good` is historical
-only. The raw integer bar/tick times have no verified UTC/DST meaning.
+only. Each accepted poll sends an `Observation` with fresh Bid/Ask; its
+`new_bars` contains only newly completed timeframes and may be empty. The raw
+integer bar/tick times have no verified UTC/DST meaning.
 
 The journal is an in-memory test stand-in, not durable storage. The sink is an
 injected test callback, not a file writer. No live monitoring, alerts, or

@@ -52,8 +52,9 @@ class OfflineMonitorTests(unittest.TestCase):
             self.monitor.poll(snapshot())
         self.monitor.stop()
         other.start("DEMO", "Monex-Demo", "XAUUSD.m")
-        self.assertFalse(other.poll(snapshot(tick=10001)))  # Already emitted before restart.
-        self.assertEqual(len(self.saved), 1)
+        self.assertTrue(other.poll(snapshot(tick=10001)))
+        self.assertEqual(self.saved[-1].new_bars, ())  # Quote only after restart.
+        self.assertEqual(len(self.saved), 2)
 
     def test_identity_and_disconnection_fail_closed(self):
         self.assertFalse(self.monitor.poll(replace(snapshot(), server="Other")))
@@ -64,6 +65,10 @@ class OfflineMonitorTests(unittest.TestCase):
             self.monitor.start("REAL", "Monex-Demo", "XAUUSD.m")
         self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
         self.assertFalse(self.monitor.poll(replace(snapshot(), connected=False)))
+        self.assertEqual(self.monitor.reason, "DISCONNECTED")
+        self.monitor.stop()
+        self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
+        self.assertFalse(self.monitor.poll(replace(snapshot(), connected="false")))
         self.assertEqual(self.monitor.reason, "DISCONNECTED")
 
     def test_bounded_poll_and_no_catch_up(self):
@@ -88,14 +93,27 @@ class OfflineMonitorTests(unittest.TestCase):
         self.assertEqual(self.monitor.reason, "STALE_TICK")
         self.monitor.stop()
         self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
-        self.assertFalse(self.monitor.poll(snapshot(tick=10001)))
-        self.assertEqual(len(self.saved), 1)
+        self.assertTrue(self.monitor.poll(snapshot(tick=10001)))
+        self.assertEqual(self.saved[-1].new_bars, ())
+        self.assertEqual(len(self.saved), 2)
+
+    def test_new_quotes_and_per_timeframe_bar_dedup(self):
+        self.assertTrue(self.monitor.poll(snapshot(tick=9500, m15=8100)))
+        self.assertEqual([name for name, _ in self.saved[-1].new_bars], ["M15", "H1"])
+        self.advance()
+        self.assertTrue(self.monitor.poll(snapshot(tick=9501, m15=8100)))
+        self.assertEqual(self.saved[-1].new_bars, ())
+        self.assertEqual(self.saved[-1].tick_time, 9501)
+        self.advance()
+        self.assertTrue(self.monitor.poll(snapshot(tick=10000, m15=9000)))
+        self.assertEqual([name for name, _ in self.saved[-1].new_bars], ["M15"])
+        self.assertEqual(self.saved[-1].bid, Decimal("4000"))
+        self.assertEqual(len(self.saved), 3)
 
     def test_gap_reorder_and_running_bar_rejected(self):
-        for changed, reason in ((snapshot(tick=12001, m15=10800), "GAP"),
+        for changed, reason in ((snapshot(tick=12001, m15=10800, h1=7200), "GAP"),
                                 (snapshot(tick=10001, m15=8100), "REORDERED_BAR")):
-            expected_new = not self.saved
-            self.assertEqual(self.monitor.poll(snapshot()), expected_new)
+            self.assertTrue(self.monitor.poll(snapshot()))
             self.advance()
             self.assertFalse(self.monitor.poll(changed))
             self.assertEqual(self.monitor.reason, reason)
@@ -109,10 +127,20 @@ class OfflineMonitorTests(unittest.TestCase):
         self.assertFalse(self.monitor.poll(snapshot(tick=10000, h1=7200)))
         self.assertEqual(self.monitor.reason, "INVALID_BAR_OR_GAP")
 
+    def test_off_grid_and_expired_running_intervals(self):
+        for invalid in (snapshot(m15=9001), snapshot(h1=3601),
+                        snapshot(tick=10800), snapshot(tick=20000)):
+            self.assertFalse(self.monitor.poll(invalid))
+            self.assertEqual(self.monitor.state, State.UNAVAILABLE)
+            self.assertEqual(self.monitor.reason, "INVALID_BAR_OR_GAP")
+            self.assertIsNone(self.monitor.last_good)
+            self.monitor.stop()
+            self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
+
     def test_invalid_quote_and_partial_write_keep_history_only(self):
         self.assertTrue(self.monitor.poll(snapshot()))
         self.advance()
-        bad = replace(snapshot(tick=10001, m15=9900), ask=Decimal("NaN"))
+        bad = replace(snapshot(tick=10001), ask=Decimal("NaN"))
         self.assertFalse(self.monitor.poll(bad))
         self.assertEqual(self.monitor.reason, "INVALID_QUOTE")
         self.assertEqual(self.monitor.last_good.tick_time, 10000)
@@ -126,15 +154,16 @@ class OfflineMonitorTests(unittest.TestCase):
 
         failed = Monitor(self.clock, partial, self.journal)
         failed.start("DEMO", "Monex-Demo", "XAUUSD.m")
-        self.assertFalse(failed.poll(snapshot(tick=11002, m15=9900)))
+        self.assertFalse(failed.poll(snapshot(tick=11002, m15=9900, h1=7200)))
         self.assertEqual(failed.reason, "PARTIAL_WRITE")
         self.assertIsNone(failed.last_good)
         self.assertEqual(partial_output, ["incomplete"])
         failed.stop()
         resumed = Monitor(self.clock, self.saved.append, self.journal)
         resumed.start("DEMO", "Monex-Demo", "XAUUSD.m")
-        self.assertFalse(resumed.poll(snapshot(tick=11003, m15=9900)))
-        self.assertEqual(len(self.saved), 1)
+        self.assertTrue(resumed.poll(snapshot(tick=11003, m15=9900, h1=7200)))
+        self.assertEqual(self.saved[-1].new_bars, ())
+        self.assertEqual(len(self.saved), 2)
 
 
 if __name__ == "__main__":
