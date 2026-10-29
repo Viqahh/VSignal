@@ -15,6 +15,7 @@ import {
   buildSilverReferenceAnalysisFixture,
 } from "../fixtures/crossAssetAnalysis";
 import { crossAssetAnalysisSchema } from "../../lib/contracts/crossAssetAnalysis";
+import { CrossAssetResultView } from "../../components/signal-ai/CrossAssetResultView";
 
 const cryptoAnalysisMock = vi.hoisted(() => vi.fn());
 const crossAnalysisApiMock = vi.hoisted(() => vi.fn());
@@ -158,6 +159,147 @@ afterEach(() => {
 });
 
 describe("D163B cross-asset Signal AI flow", () => {
+  it("shows XAUUSD provenance, strategy, score threshold and reference risk levels", () => {
+    const analysis = buildCrossAssetAnalysisFixture({
+      instrument: "XAUUSD",
+      asset_class: "METAL",
+      timeframe: "H1",
+      entry: "2650",
+      stop_loss: "2640",
+      take_profit: "2670",
+      latest_observation: "2026-09-23T11:00:00Z",
+      capability_provenance: {
+        provider: "TWELVE_DATA",
+        instrument: "XAUUSD",
+        data_kind: "INTRADAY_CANDLES",
+        timeframe: "H1",
+        scope: "CONTROLLED_PREFLIGHT",
+        verified_in: "D163F",
+      },
+    });
+    render(<CrossAssetResultView analysis={analysis} mode="quick" />);
+
+    expect(screen.getAllByText("Twelve Data").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Last Closed Bar \(Open Time, UTC\)/)).toBeInTheDocument();
+    expect(screen.getByText("Requested Strategy")).toBeInTheDocument();
+    expect(screen.getByText("Selected Strategy")).toBeInTheDocument();
+    expect(screen.getByTestId("cross-score-threshold")).toHaveTextContent("Score +5 · BUY ≥ +3 · SELL ≤ −3");
+    expect(screen.getByTestId("cross-market-bias")).toHaveTextContent("BULLISH");
+    expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("BUY");
+    expect(screen.getByTestId("cross-final-direction")).toHaveTextContent("BUY");
+    expect(screen.getByTestId("cross-signal-strength")).toHaveTextContent("83 / 100");
+    expect(screen.getByTestId("cross-risk-levels")).toHaveTextContent("2,650");
+  });
+
+  it("keeps a strong SELL separate from final risk-qualified levels", () => {
+    const analysis = buildCrossAssetAnalysisFixture({
+      direction: "SELL",
+      indicators: [
+        { indicator: "MA20_RELATION", value: "-0.01", bias: "BEARISH", score: -2, description: "Below MA20" },
+        { indicator: "MOMENTUM10", value: "-0.02", bias: "BEARISH", score: -2, description: "Falling" },
+        { indicator: "RSI14", value: "42", bias: "BEARISH", score: -1, description: "RSI confluence" },
+      ],
+      stop_loss: "1.13",
+      take_profit: "1.11",
+    });
+    render(<CrossAssetResultView analysis={analysis} />);
+
+    expect(screen.getByTestId("cross-market-bias")).toHaveTextContent("BEARISH");
+    expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("SELL");
+    expect(screen.getByTestId("cross-final-direction")).toHaveTextContent("SELL");
+    expect(screen.getByTestId("cross-risk-levels")).toHaveTextContent("1.13");
+    expect(screen.getByTestId("cross-risk-levels")).toHaveTextContent("1.11");
+  });
+
+  it("separates technical bias from a NO_TRADE risk veto and leaves levels unavailable", () => {
+    const analysis = buildCrossAssetAnalysisFixture({
+      direction: "NO_TRADE",
+      signal_strength: 0,
+      entry: null,
+      stop_loss: null,
+      take_profit: null,
+    });
+    render(<CrossAssetResultView analysis={analysis} />);
+
+    expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("BUY");
+    expect(screen.getByTestId("cross-market-bias")).toHaveTextContent("BULLISH");
+    expect(screen.getByTestId("cross-final-direction")).toHaveTextContent("NO_TRADE");
+    expect(screen.getByTestId("cross-signal-strength")).toHaveTextContent("0 / 100");
+    expect(screen.getByText(/Final Signal Strength/)).toBeInTheDocument();
+    expect(screen.getByText(/valid risk levels could not be created/)).toBeInTheDocument();
+    expect(screen.getByText(/not an executable order/)).toBeInTheDocument();
+    expect(screen.getByTestId("cross-risk-levels-unavailable")).toHaveTextContent("—");
+    expect(screen.queryByTestId("cross-risk-levels")).not.toBeInTheDocument();
+    expect(screen.getByText(/bullish market bias \(score 5\) and a BUY technical direction\. Final decision: NO_TRADE/)).toBeInTheDocument();
+    expect(screen.queryByText(/NO_TRADE technical direction/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a strong SELL risk veto distinct from its bearish technical direction", () => {
+    const analysis = buildCrossAssetAnalysisFixture({
+      direction: "NO_TRADE",
+      signal_strength: 0,
+      indicators: [{ indicator: "RSI14", value: "70", bias: "BEARISH", score: -3, description: "RSI reversal" }],
+      entry: null,
+      stop_loss: null,
+      take_profit: null,
+    });
+    render(<CrossAssetResultView analysis={analysis} />);
+
+    expect(screen.getByTestId("cross-market-bias")).toHaveTextContent("BEARISH");
+    expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("SELL");
+    expect(screen.getByTestId("cross-final-direction")).toHaveTextContent("NO_TRADE");
+    expect(screen.getByTestId("cross-signal-strength")).toHaveTextContent("0 / 100");
+    expect(screen.getByText(/bearish market bias \(score -3\) and a SELL technical direction\. Final decision: NO_TRADE/)).toBeInTheDocument();
+  });
+
+  it("explains a below-threshold NO_TRADE without inventing levels", () => {
+    const analysis = buildCrossAssetAnalysisFixture({
+      direction: "NO_TRADE",
+      signal_strength: 33,
+      indicators: [{
+        indicator: "MA20_RELATION",
+        value: "0.012",
+        bias: "BULLISH",
+        score: 2,
+        description: "Price versus 20-observation mean",
+      }],
+      entry: null,
+      stop_loss: null,
+      take_profit: null,
+    });
+    render(<CrossAssetResultView analysis={analysis} mode="quick" />);
+
+    expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("NO_TRADE");
+    expect(screen.getByTestId("cross-market-bias")).toHaveTextContent("BULLISH");
+    expect(screen.getByText(/Score 2 does not meet the BUY/)).toBeInTheDocument();
+    expect(screen.getByTestId("cross-risk-levels-unavailable")).toHaveTextContent("—");
+  });
+
+  it("shows weak bearish and zero-score bias without turning either into a trade", () => {
+    const base = {
+      direction: "NO_TRADE" as const,
+      entry: null,
+      stop_loss: null,
+      take_profit: null,
+    };
+    const { rerender } = render(<CrossAssetResultView analysis={buildCrossAssetAnalysisFixture({
+      ...base,
+      signal_strength: 33,
+      indicators: [{ indicator: "MA20_RELATION", value: "-0.01", bias: "BEARISH", score: -2, description: "Below MA20" }],
+    })} />);
+    expect(screen.getByTestId("cross-market-bias")).toHaveTextContent("BEARISH");
+    expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("NO_TRADE");
+    expect(screen.getByTestId("cross-final-direction")).toHaveTextContent("NO_TRADE");
+
+    rerender(<CrossAssetResultView analysis={buildCrossAssetAnalysisFixture({
+      ...base,
+      signal_strength: 0,
+      indicators: [{ indicator: "MA20_RELATION", value: "0", bias: "NEUTRAL", score: 0, description: "At MA20" }],
+    })} />);
+    expect(screen.getByTestId("cross-market-bias")).toHaveTextContent("NEUTRAL");
+    expect(screen.getByTestId("cross-signal-direction")).toHaveTextContent("NO_TRADE");
+  });
+
   it("offers only verified cross-asset timeframes and sends the selected one", async () => {
     catalogMock.mockResolvedValueOnce({
       ...catalog,
