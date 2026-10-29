@@ -7,8 +7,8 @@ from decimal import Context, Decimal, localcontext
 from hashlib import sha256
 
 
-POLICY = "synthetic-xauusd-trade-v0.1"
-INPUT_VERSION = "synthetic-quote-fixture-v0.1"
+POLICY = "synthetic-xauusd-trade-v0.2"
+INPUT_VERSION = "synthetic-quote-fixture-v0.2"
 LABEL = "SYNTHETIC_TEST_ONLY"
 
 
@@ -39,7 +39,7 @@ class Quote:
 
 @dataclass(frozen=True)
 class Range:
-    """Synthetic same-interval side-price envelope; never an executable fill."""
+    """Synthetic side-price envelope for [start, end); never an executable fill."""
     start: datetime
     end: datetime
     bid_low: Decimal
@@ -150,6 +150,7 @@ def _evaluate(case: Case, plan_data: dict, event_data: list[dict]) -> dict:
     fill: Quote | None = None
     exit_price: Decimal | None = None
     exit_at: datetime | None = None
+    covered_until: datetime | None = None
     state = "UNFILLED"
     for event in case.events:
         at = event.at if isinstance(event, Quote) else event.end
@@ -161,12 +162,26 @@ def _evaluate(case: Case, plan_data: dict, event_data: list[dict]) -> dict:
                     plan.direction == "SELL" and event.bid >= plan.entry_limit
                 ):
                     side = event.ask if plan.direction == "BUY" else event.bid
-                    if not (plan.stop < side < plan.target if plan.direction == "BUY"
-                            else plan.target < side < plan.stop):
-                        raise ValueError("filled entry falls outside stop/target geometry")
+                    with localcontext(Context(prec=128)):
+                        actual = (side + plan.entry_slippage if plan.direction == "BUY"
+                                  else side - plan.entry_slippage)
+                    if not (plan.stop < actual <= plan.entry_limit < plan.target
+                            if plan.direction == "BUY"
+                            else plan.target < plan.entry_limit <= actual < plan.stop):
+                        raise ValueError("slippage-adjusted fill violates limit or geometry")
                     fill = event
+                    covered_until = event.at
                     state = "UNRESOLVED"
+                    exit_side = event.bid if plan.direction == "BUY" else event.ask
+                    if (exit_side <= plan.stop if plan.direction == "BUY"
+                            else exit_side >= plan.stop):
+                        state = "AMBIGUOUS"
+                        break
             continue
+        start = event.at if isinstance(event, Quote) else event.start
+        if start != covered_until:
+            state = "UNRESOLVED"
+            break
         if isinstance(event, Quote):
             side = event.bid if plan.direction == "BUY" else event.ask
             tp = side >= plan.target if plan.direction == "BUY" else side <= plan.target
@@ -179,6 +194,7 @@ def _evaluate(case: Case, plan_data: dict, event_data: list[dict]) -> dict:
         if isinstance(event, Range) and (tp or sl):
             state = "AMBIGUOUS" if tp and sl else "UNRESOLVED"
             break
+        covered_until = at
         if tp or sl:
             state = "TP" if tp else "SL"
             exit_price = side
@@ -218,12 +234,23 @@ def evaluate(cases: tuple[Case, ...]) -> dict:
         plan_data = _plan_data(case.plan)
         event_data = [_event_data(event) for event in case.events]
         previous_end = case.plan.decision_at
+        previous_event: Quote | Range | None = None
         for event in case.events:
             start = event.at if isinstance(event, Quote) else event.start
             end = event.at if isinstance(event, Quote) else event.end
-            if start <= previous_end:
-                raise ValueError("events must be strictly chronological and post-decision")
+            if start <= case.plan.decision_at or start < previous_end or (
+                start == previous_end and not isinstance(event, Range)
+                and not isinstance(previous_event, Range)
+            ):
+                raise ValueError("events must be chronological and non-overlapping")
+            if isinstance(event, Range) and isinstance(previous_event, Quote):
+                if start == previous_event.at and not (
+                    event.bid_low <= previous_event.bid <= event.bid_high
+                    and event.ask_low <= previous_event.ask <= event.ask_high
+                ):
+                    raise ValueError("range contradicts its starting quote")
             previous_end = end
+            previous_event = event
         row = _evaluate(case, plan_data, event_data)
         prior = seen.get(case.plan.decision_id)
         if prior is not None and prior != row:

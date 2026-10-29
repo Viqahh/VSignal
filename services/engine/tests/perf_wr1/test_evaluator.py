@@ -33,10 +33,19 @@ def quote(minute, bid, ask):
     return Quote(T + timedelta(minutes=minute), bid, ask, ask - bid)
 
 
+def safe(start, end, direction="BUY"):
+    values = ("99", "102", "100", "103") if direction == "BUY" else (
+        "98", "100", "99", "102"
+    )
+    return Range(T + timedelta(minutes=start), T + timedelta(minutes=end), *(D(v) for v in values))
+
+
 def case(decision_id="a", direction="BUY", events=None, **changes):
     if events is None:
-        events = (quote(1, "100", "101"), quote(2, "103", "104")) if direction == "BUY" else (
-            quote(1, "99", "100"), quote(2, "96", "97")
+        events = (
+            (quote(1, "100", "101"), safe(1, 2), quote(2, "103", "104"))
+            if direction == "BUY" else
+            (quote(1, "99", "100"), safe(1, 2, direction), quote(2, "96", "97"))
         )
     return Case(plan(decision_id, direction, **changes), tuple(events))
 
@@ -60,14 +69,18 @@ def test_fee_sensitive_net_classification(fee, outcome, net):
 
 def test_slippage_and_other_fees_are_explicit():
     row = evaluate((case(
-        entry_slippage=D("0.5"), exit_slippage=D("0.5"), other_fees=D("2")
+        events=(quote(1, "99", "100"), Range(
+            T + timedelta(minutes=1), T + timedelta(minutes=2),
+            D("98"), D("102"), D("99"), D("103")
+        ), quote(2, "103", "104")),
+        entry_slippage=D("0.5"), exit_slippage=D("0.5"), other_fees=D("3")
     ),))["ledger"][0]
     assert (row["outcome"], row["net"]) == ("LOSS", "-1")
 
 
 def test_stop_and_expiry_need_executable_side():
-    stopped = case(events=(quote(1, "100", "101"), quote(2, "94", "95")))
-    expired = case("b", events=(quote(1, "100", "101"), quote(5, "101", "102")))
+    stopped = case(events=(quote(1, "100", "101"), safe(1, 2), quote(2, "94", "95")))
+    expired = case("b", events=(quote(1, "100", "101"), safe(1, 5), quote(5, "101", "102")))
     result = evaluate((stopped, expired))
     assert {row["state"] for row in result["ledger"]} == {"SL", "EXPIRY"}
     assert result["counts"]["closed_adjudicable"] == 2
@@ -84,9 +97,67 @@ def test_no_retrospective_or_expiry_time_fill():
     assert result["rate_status"] == "N/A"
 
 
+@pytest.mark.parametrize("direction,entry", [
+    ("BUY", quote(1, "94", "101")),
+    ("SELL", quote(1, "99", "106")),
+])
+def test_stop_already_crossed_on_fill_quote_is_non_adjudicable(direction, entry):
+    later_tp = quote(2, "103", "104") if direction == "BUY" else quote(2, "96", "97")
+    result = evaluate((case(direction=direction, events=(entry, later_tp)),))
+    assert result["ledger"][0]["state"] == "AMBIGUOUS"
+    assert result["counts"]["filled"] == 1
+    assert result["counts"]["closed_adjudicable"] == 0
+    assert result["win_rate"] is None
+
+
+@pytest.mark.parametrize("direction,slippage", [("BUY", "3"), ("SELL", "3")])
+def test_slippage_adjusted_entry_must_respect_limit_and_target(direction, slippage):
+    with pytest.raises(ValueError, match="slippage-adjusted fill"):
+        evaluate((case(direction=direction, entry_slippage=D(slippage)),))
+
+
+@pytest.mark.parametrize("direction,events", [
+    ("BUY", (quote(1, "100", "101"), quote(2, "103", "104"))),
+    ("SELL", (quote(1, "99", "100"), quote(5, "99", "100"))),
+])
+def test_missing_intratrade_coverage_is_unresolved(direction, events):
+    row = evaluate((case(direction=direction, events=events),))["ledger"][0]
+    assert row["state"] == "UNRESOLVED"
+    assert row["net"] is None
+
+
+def test_contiguous_safe_coverage_allows_adjudication():
+    row = evaluate((case(events=(
+        quote(1, "100", "101"), safe(1, 2), safe(2, 5), quote(5, "101", "102")
+    )),))["ledger"][0]
+    assert (row["state"], row["outcome"], row["net"]) == ("EXPIRY", "FLAT", "0")
+
+
+def test_gap_between_safe_envelopes_is_unresolved():
+    row = evaluate((case(events=(
+        quote(1, "100", "101"), safe(1, 2), safe(3, 5), quote(5, "103", "104")
+    )),))["ledger"][0]
+    assert row["state"] == "UNRESOLVED"
+    assert row["net"] is None
+
+
+def test_overlapping_and_contradictory_coverage_fail_closed():
+    with pytest.raises(ValueError, match="chronological"):
+        evaluate((case(events=(
+            quote(1, "100", "101"), safe(1, 3), safe(2, 4), quote(4, "103", "104")
+        )),))
+    with pytest.raises(ValueError, match="contradicts"):
+        evaluate((case(events=(
+            quote(1, "100", "101"), Range(
+                T + timedelta(minutes=1), T + timedelta(minutes=2),
+                D("96"), D("99"), D("97"), D("100")
+            ), quote(2, "103", "104")
+        )),))
+
+
 def test_ambiguous_same_range_and_missing_expiry_quote_are_reported():
     ambiguous = case(events=(quote(1, "100", "101"), Range(
-        T + timedelta(minutes=2), T + timedelta(minutes=3),
+        T + timedelta(minutes=1), T + timedelta(minutes=3),
         D("94"), D("104"), D("95"), D("105")
     )))
     missing = case("b", events=(quote(1, "100", "101"),))
@@ -99,7 +170,7 @@ def test_ambiguous_same_range_and_missing_expiry_quote_are_reported():
 
 def test_single_range_touch_cannot_invent_an_executable_exit():
     row = evaluate((case(events=(quote(1, "100", "101"), Range(
-        T + timedelta(minutes=2), T + timedelta(minutes=3),
+        T + timedelta(minutes=1), T + timedelta(minutes=3),
         D("99"), D("104"), D("100"), D("105")
     ))),))["ledger"][0]
     assert row["state"] == "UNRESOLVED"
@@ -161,7 +232,7 @@ def test_invalid_plan_or_missing_input_fails_closed(changes):
 
 def test_same_bar_without_order_is_never_forced_to_stop_or_target():
     row = evaluate((case(events=(quote(1, "100", "101"), Range(
-        T + timedelta(minutes=2), T + timedelta(minutes=3),
+        T + timedelta(minutes=1), T + timedelta(minutes=3),
         D("94"), D("104"), D("95"), D("105")
     ))),))["ledger"][0]
     assert row["state"] == "AMBIGUOUS"
