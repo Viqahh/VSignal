@@ -1,5 +1,13 @@
 # Current Phase
 
+**Latest merged-main handoff (A13A design only):** A12B–A12F are merged
+through `df4b03e1baf89d891bc3f89f079c567a982db398`; older A12
+phase labels below are historical snapshots. A13A's focused source audit
+and phased proposal is in `docs/A13A_PRODUCTION_HARDENING_DESIGN.md` and
+is **DESIGN / INDEPENDENT REVIEW PENDING**. No A13 runtime feature,
+schema change, protected-analytics activation or public metric
+publication is authorized by it. The public Showcase remains UI-only.
+
 **A10 — Historical Signal Evaluation v2 = `COMPLETE / ACCEPTED` (D167).**
 The external A10B6 review accepted the sealed A10B5 production evidence on
 a read-only audit — historical-simulated evidence quality and claim
