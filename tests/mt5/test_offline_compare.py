@@ -43,7 +43,10 @@ def reference(*, offset=2, missing=False, extra=None):
             continue
         utc = datetime.fromisoformat(local).replace(tzinfo=timezone.utc) - timedelta(hours=offset)
         rows.append({"timeframe": tf, "open_time": utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                     "completed": True, **dict(zip(("open", "high", "low", "close"), values))})
+                     "completed": True, "returned_symbol": "XAU/USD", "returned_interval": tf,
+                     "acquired_at_utc": "2026-10-29T12:00:00Z",
+                     "source_provenance": "owner_transcription",
+                     **dict(zip(("open", "high", "low", "close"), values))})
     if extra is not None:
         rows.append(extra)
     return json.dumps({"provider": "TWELVE_DATA", "symbol": "XAU/USD", "timezone": "UTC", "candles": rows})
@@ -55,27 +58,40 @@ class OfflineComparisonTest(unittest.TestCase):
         for offset in (2, 3):
             with self.subTest(offset=offset):
                 refs = parse_reference(reference(offset=offset))
+                self.assertEqual(refs[("M15", datetime(2026, 10, 29, 10, 30, tzinfo=timezone.utc) - timedelta(hours=offset))]["owner_metadata_unverified"]["source_provenance"], "owner_transcription")
                 for tf in ("M15", "H1"):
                     utc = bars[tf]["closed"].replace(tzinfo=timezone.utc) - timedelta(hours=offset)
                     result = _match_exact(tf, utc, bars[tf]["ohlc"], refs)
                     self.assertEqual(result["status"], "MATCHED_INTERVAL")
                     self.assertEqual(result["trade_readiness"], "NOT_ASSESSED")
+                    self.assertEqual(result["reference_metadata_unverified"]["returned_interval"], tf)
                 self.assertEqual(_match_exact("M15", bars["M15"]["closed"].replace(tzinfo=timezone.utc) - timedelta(hours=offset), bars["M15"]["ohlc"], refs)["signed_difference"],
                                  {"open": "0.01", "high": "0.00", "low": "0.06", "close": "-0.08"})
 
     def test_real_sample_always_time_unverified_without_differences(self):
+        literal = (Path(__file__).parent / "fixtures" / "monex_2026-10-29_redacted.txt").read_bytes()
+        self.assertEqual(literal.count(b"session."), 5)
+        self.assertIn(b"bid=4026.63\nask=4026.89\n", literal)
+        self.assertIn(b"tick_time_msc_raw=1793271029990\n", literal)
+        self.assertIn(b"spread_points=26\n", literal)
+        self.assertNotIn(b"account_number", literal)
         with tempfile.TemporaryDirectory() as folder:
             broker = Path(folder) / "broker.txt"
             provider = Path(folder) / "reference.json"
-            broker.write_text(snapshot())
+            broker.write_bytes(b"\xef\xbb\xbf" + literal.replace(b"\n", b"\r\n"))
             provider.write_text(reference())
+            bars = parse_snapshot(_read(broker, 32768))
+            self.assertEqual(str(bars["M15"]["ohlc"]["open"]), "4029.18")
+            self.assertEqual(str(bars["H1"]["ohlc"]["close"]), "4034.74")
             out = io.StringIO()
             with patch("sys.argv", ["offline_compare", str(broker), str(provider)]), redirect_stdout(out):
                 self.assertEqual(main(), 0)
             result = json.loads(out.getvalue())
             self.assertEqual(result["status"], "TIME_UNVERIFIED")
             self.assertEqual(result["quote_freshness"], "UNVERIFIED")
+            self.assertEqual(result["owner_reference_metadata_unverified"][0]["source_provenance"], "owner_transcription")
             self.assertNotIn("signed_difference", result)
+            self.assertNotIn("MATCHED_INTERVAL", out.getvalue())
 
     def test_wrong_identity_missing_and_running_broker_bars(self):
         for change in ({"server": "Other-Demo"}, {"symbol": "XAUUSD"},
@@ -85,6 +101,12 @@ class OfflineComparisonTest(unittest.TestCase):
                 parse_snapshot(snapshot(**change))
         with self.assertRaises(InvalidInput):
             parse_snapshot(snapshot() + "bid=1\n")
+        for change in ({"M15.closed_open_server": "2026.10.29 10:31:00"},
+                       {"M15.running_open_server": "2026.10.29 10:46:00"},
+                       {"H1.closed_open_server": "2026.10.29 09:15:00"},
+                       {"H1.running_open_server": "2026.10.29 10:01:00"}):
+            with self.subTest(change=change), self.assertRaises(InvalidInput):
+                parse_snapshot(snapshot(**change))
 
     def test_reference_identity_duplicates_missing_running_and_bad_prices(self):
         source = json.loads(reference())
@@ -102,6 +124,24 @@ class OfflineComparisonTest(unittest.TestCase):
             bad["candles"][0].update(row_change)
             with self.subTest(row_change=row_change), self.assertRaises(InvalidInput):
                 parse_reference(json.dumps(bad))
+        for row_change in ({"returned_symbol": "XAUUSD.m"}, {"returned_interval": "H1"},
+                           {"acquired_at_utc": "not-a-time"}, {"acquired_at_utc": "2026-10-29T08:00:00Z"},
+                           {"source_provenance": "verified"}, {"open_time": "2026-10-29T08:37:00Z"}):
+            bad = json.loads(reference())
+            bad["candles"][0].update(row_change)
+            with self.subTest(row_change=row_change), self.assertRaises(InvalidInput):
+                parse_reference(json.dumps(bad))
+        bad = json.loads(reference())
+        bad["candles"][1]["open_time"] = "2026-10-29T07:30:00Z"
+        with self.assertRaises(InvalidInput):
+            parse_reference(json.dumps(bad))
+        bad = json.loads(reference())
+        earlier = {**bad["candles"][0], "open_time": "2026-10-29T08:15:00Z"}
+        bad["candles"].append(earlier)
+        with self.assertRaises(InvalidInput):
+            parse_reference(json.dumps(bad))
+        bad["candles"][-1]["open_time"] = "2026-10-29T10:30:00Z"
+        self.assertEqual(len(parse_reference(json.dumps(bad))), 3)  # a session gap is valid
         duplicate = json.loads(reference())
         duplicate["candles"].append(duplicate["candles"][0])
         with self.assertRaises(InvalidInput):

@@ -137,6 +137,8 @@ def parse_snapshot(text: str) -> dict:
     for tf, duration in TIMEFRAMES.items():
         closed = _server_time(fields[f"{tf}.closed_open_server"])
         running = _server_time(fields[f"{tf}.running_open_server"])
+        if not _on_boundary(closed, tf) or not _on_boundary(running, tf):
+            raise InvalidInput("off-boundary broker bar")
         if closed + duration > running:
             raise InvalidInput("running or incomplete bar")
         bars[tf] = {"closed": closed, "running": running,
@@ -151,6 +153,10 @@ def _utc_time(value: object) -> datetime:
         return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError as exc:
         raise InvalidInput("invalid reference UTC time") from exc
+
+
+def _on_boundary(value: datetime, timeframe: str) -> bool:
+    return value.second == 0 and (value.minute == 0 if timeframe == "H1" else value.minute % 15 == 0)
 
 
 def parse_reference(text: str) -> dict:
@@ -172,13 +178,24 @@ def parse_reference(text: str) -> dict:
     if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
         raise InvalidInput("missing or oversized reference bars")
     result = {}
+    previous = {}
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {"timeframe", "open_time", "completed", *BAR_FIELDS} or not isinstance(row["timeframe"], str) or row["timeframe"] not in TIMEFRAMES or row["completed"] is not True:
+        if not isinstance(row, dict) or set(row) != {"timeframe", "open_time", "completed", "returned_symbol", "returned_interval", "acquired_at_utc", "source_provenance", *BAR_FIELDS} or not isinstance(row["timeframe"], str) or row["timeframe"] not in TIMEFRAMES or row["completed"] is not True:
             raise InvalidInput("invalid or running reference bar")
-        key = (row["timeframe"], _utc_time(row["open_time"]))
+        tf = row["timeframe"]
+        if row["returned_symbol"] != "XAU/USD" or row["returned_interval"] != tf or row["source_provenance"] not in ("owner_api_response_copy", "owner_export", "owner_transcription"):
+            raise InvalidInput("invalid owner-supplied provenance")
+        opened = _utc_time(row["open_time"])
+        acquired = _utc_time(row["acquired_at_utc"])
+        if not _on_boundary(opened, tf) or acquired < opened + TIMEFRAMES[tf] or (tf in previous and opened <= previous[tf]):
+            raise InvalidInput("off-boundary, unclosed, or nonascending reference bar")
+        previous[tf] = opened
+        key = (tf, opened)
         if key in result:
             raise InvalidInput("duplicate reference bar")
-        result[key] = _ohlc(row)
+        result[key] = {**_ohlc(row), "owner_metadata_unverified": {
+            "returned_symbol": row["returned_symbol"], "returned_interval": row["returned_interval"],
+            "acquired_at_utc": row["acquired_at_utc"], "source_provenance": row["source_provenance"]}}
     return result
 
 
@@ -194,6 +211,7 @@ def _match_exact(tf: str, broker_utc_open: datetime, broker_ohlc: dict, referenc
             "utc_open": broker_utc_open.isoformat().replace("+00:00", "Z"),
             "broker_ohlc": {k: str(broker_ohlc[k]) for k in BAR_FIELDS},
             "reference_ohlc": {k: str(reference[k]) for k in BAR_FIELDS},
+            "reference_metadata_unverified": reference["owner_metadata_unverified"],
             "signed_difference": {k: str(broker_ohlc[k] - reference[k]) for k in BAR_FIELDS}}
 
 
@@ -204,12 +222,16 @@ def main() -> int:
     args = parser.parse_args()
     try:
         parse_snapshot(_read(args.snapshot, 32768))
-        parse_reference(_read(args.reference, 65536))
+        references = parse_reference(_read(args.reference, 65536))
     except InvalidInput:
         print(json.dumps({"status": "INVALID_INPUT"}))
         return 2
+    owner_metadata = [{"timeframe": tf, "claimed_utc_open": opened.isoformat().replace("+00:00", "Z"),
+                       **row["owner_metadata_unverified"]}
+                      for (tf, opened), row in sorted(references.items())]
     print(json.dumps({"status": "TIME_UNVERIFIED", "quote_freshness": "UNVERIFIED",
                       "broker": "Monex-Demo / XAUUSD.m", "reference": "TWELVE_DATA / XAU/USD",
+                      "owner_reference_metadata_unverified": owner_metadata,
                       "feed_equivalence": "UNASSESSED", "trade_readiness": "NOT_ASSESSED"}))
     return 0
 
