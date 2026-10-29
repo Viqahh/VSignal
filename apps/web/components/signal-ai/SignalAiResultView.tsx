@@ -113,6 +113,19 @@ export function SignalAiResultView({
         : score < 0
           ? "BEARISH"
           : "NEUTRAL";
+  // NEWS carries no technical score at all by accepted contract, so no
+  // copy on this surface may imply one was computed or compared.
+  const isNews = decision?.strategy_family === "NEWS";
+  // The three heaviest contributions, ranked by magnitude rather than by
+  // the order the contract happens to list them -- a signed score of -3
+  // is stronger evidence than one of +1. `sort` is stable, so ties keep
+  // contract order and the line stays deterministic. No score is
+  // changed, recomputed or summed.
+  const topContributions = decision
+    ? [...decision.contributions]
+        .sort((a, b) => Math.abs(b.score) - Math.abs(a.score))
+        .slice(0, 3)
+    : [];
   // One short sentence for why the final decision is what it is. The
   // most specific available cause wins, so a risk veto is never hidden
   // behind a generic summary.
@@ -126,7 +139,9 @@ export function SignalAiResultView({
           : risk.status !== "AVAILABLE"
             ? riskScenarioV3StatusCopy(risk.status)
             : setupUsable
-              ? "The strategy threshold was met and the risk plan is valid."
+              ? isNews
+                ? "The NEWS strategy produced a direction and the risk plan is valid."
+                : "The strategy threshold was met and the risk plan is valid."
               : "No trade setup passed the strategy and risk rules.";
 
   return (
@@ -491,21 +506,31 @@ export function SignalAiResultView({
           Technical Evidence
         </h2>
         {/*
-          The three heaviest scoring rules, named with their own signed
+          The heaviest scoring rules, named with their own signed
           contribution. Both modes show it: it is the shortest honest
           answer to "what produced this score", and it quotes the
           contract rather than summarising it.
+
+          With no contributions the card must still say something. An
+          empty card reads as missing data; a scoreless NEWS decision is
+          not missing anything, so the two cases are stated separately
+          and neither invents a rule or a score.
         */}
-        {decision && decision.contributions.length > 0 && (
+        {topContributions.length > 0 ? (
           <p className="vs-disclosure" data-testid="rule-evidence">
-            Rule evidence:{" "}
-            {decision.contributions
-              .slice(0, 3)
+            Strongest rule contributions:{" "}
+            {topContributions
               .map(
                 (item) =>
                   `${item.rule_id} ${item.score > 0 ? "+" : ""}${item.score}`,
               )
               .join(" · ")}
+          </p>
+        ) : (
+          <p className="vs-empty-note" data-testid="rule-evidence-unavailable">
+            {isNews
+              ? "Not applicable — the NEWS strategy has no technical rule contributions. Its evidence is the news event shown under News Context."
+              : "No scored rule contributions are available for this result."}
           </p>
         )}
         {/* The note list itself is diagnostic detail -- advanced only. */}

@@ -347,3 +347,67 @@ describe("Analysis and Signal AI cross-asset parity", () => {
     expect(selectedTimeframe()).toMatch(/^M15/);
   });
 });
+
+/**
+ * D211: independent review of the quick-mode presentation. Each test
+ * here pins one finding, and all three are presentation claims about an
+ * unchanged artifact -- no score is recomputed anywhere.
+ */
+describe("Analysis quick-mode evidence claims", () => {
+  it("never leaves a scoreless NEWS result with an empty evidence card", async () => {
+    cryptoResult.mockResolvedValue(buildNewsV3Fixture());
+    render(<Home />);
+    await runAnalysis();
+
+    const note = screen.getByTestId("rule-evidence-unavailable");
+    expect(note).toHaveTextContent("Not applicable");
+    expect(note).toHaveTextContent("no technical rule contributions");
+    // The card states what it has, and claims no score for a strategy
+    // the contract gives none.
+    expect(screen.queryByTestId("rule-evidence")).not.toBeInTheDocument();
+    expect(note.textContent).not.toMatch(/score|threshold/i);
+  });
+
+  it("explains an actionable NEWS decision without implying a score threshold", async () => {
+    cryptoResult.mockResolvedValue(buildNewsV3Fixture());
+    render(<Home />);
+    await runAnalysis();
+
+    const reason = screen.getByTestId("decision-reason");
+    expect(reason).toHaveTextContent(
+      "The NEWS strategy produced a direction and the risk plan is valid.",
+    );
+    expect(reason.textContent).not.toMatch(/threshold/i);
+  });
+
+  it("names the heaviest rule contributions, not the first three listed", async () => {
+    const fixture = buildAnalysisV3Fixture();
+    cryptoResult.mockResolvedValue({
+      ...fixture,
+      strategy_analysis: {
+        ...fixture.strategy_analysis,
+        decision: {
+          ...fixture.strategy_analysis.decision!,
+          contributions: [
+            { rule_id: "EMA_STACK_BULL", score: 1 },
+            { rule_id: "RSI_OVERBOUGHT", score: -5 },
+            { rule_id: "BREAKOUT_HIGH20", score: 2 },
+            { rule_id: "ADX_TREND", score: 4 },
+          ],
+        },
+      },
+    });
+    render(<Home />);
+    await runAnalysis();
+
+    // Ranked by magnitude, so a strong bearish contribution outranks a
+    // weak bullish one, and the signed value is quoted as the contract
+    // carries it.
+    expect(screen.getByTestId("rule-evidence")).toHaveTextContent(
+      "Strongest rule contributions: RSI_OVERBOUGHT -5 · ADX_TREND +4 · BREAKOUT_HIGH20 +2",
+    );
+    expect(screen.getByTestId("rule-evidence").textContent).not.toContain(
+      "EMA_STACK_BULL",
+    );
+  });
+});
