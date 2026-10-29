@@ -77,7 +77,6 @@ export default function Home() {
         }}
         loading={analysis.status === "loading"}
         analyzable={selectedOption.analyzable}
-        isCrypto={isCrypto}
       />
 
       {!isCrypto && <CrossAssetNotice option={selectedOption} />}

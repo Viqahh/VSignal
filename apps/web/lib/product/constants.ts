@@ -22,12 +22,6 @@ export const TIMEFRAME_STYLE_LABEL: Record<Timeframe, string> = {
   H4: "Swing",
 };
 
-export const TIMEFRAME_OPTION_LABEL: Record<Timeframe, string> = {
-  M15: `M15 — ${TIMEFRAME_STYLE_LABEL.M15}`,
-  H1: `H1 — ${TIMEFRAME_STYLE_LABEL.H1}`,
-  H4: `H4 — ${TIMEFRAME_STYLE_LABEL.H4}`,
-};
-
 export function isSupportedSymbol(value: string): value is Symbol {
   return (SUPPORTED_SYMBOLS as readonly string[]).includes(value);
 }

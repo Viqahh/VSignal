@@ -11,7 +11,9 @@ import {
   buildNoTradeNoEntryV3Fixture,
 } from "../fixtures/analysisV3";
 import { buildCrossAssetAnalysisFixture, buildSilverReferenceAnalysisFixture } from "../fixtures/crossAssetAnalysis";
-import { selectedTimeframe, selectMarket } from "../support/controls";
+import {
+  selectedTimeframe, selectMarket, selectTimeframe, timeframeLabels,
+} from "../support/controls";
 
 const cryptoResult = vi.hoisted(() => vi.fn());
 const crossResult = vi.hoisted(() => vi.fn());
@@ -425,5 +427,51 @@ describe("Analysis quick-mode evidence claims", () => {
     expect(screen.getByTestId("rule-evidence").textContent).not.toContain(
       "EMA_STACK_BULL",
     );
+  });
+});
+
+/**
+ * D213: the interval label must name the trading style the request
+ * actually carries. This page sends no style of its own -- the shared
+ * workflow derives it from the interval -- so a label naming a
+ * different style is a claim the request contradicts.
+ */
+describe("Analysis quick-mode interval labels", () => {
+  it("names the derived style for every crypto interval", async () => {
+    render(<Home />);
+    // M15 is the case that was wrong: the legacy v1 label called it
+    // Scalping, because the v1 endpoint took no style at all.
+    expect(timeframeLabels()).toEqual([
+      "M1 — Scalping",
+      "M5 — Scalping",
+      "M15 — Day Trade",
+      "M30 — Day Trade",
+      "H1 — Day Trade",
+      "H4 — Swing",
+      "D1 — Swing",
+    ]);
+  });
+
+  it("sends the style its M15 label names", async () => {
+    render(<Home />);
+    await selectTimeframe("M15");
+    expect(selectedTimeframe()).toBe("M15 — Day Trade");
+    await runAnalysis();
+
+    expect(vi.mocked(apiClient.fetchAnalysisV3Snapshot)).toHaveBeenCalledWith(
+      {
+        symbol: "BTCUSDT",
+        timeframe: "M15",
+        tradingStyle: "DAY_TRADE",
+        strategyFamily: "AUTO",
+      },
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("keeps the daily-reference option free of an interval style claim", async () => {
+    render(<Home />);
+    await selectMarket("CROSS_ASSET:XAGUSD");
+    expect(timeframeLabels()).toEqual(["Daily reference"]);
   });
 });
