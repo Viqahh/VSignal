@@ -54,11 +54,13 @@ function familyLabel(value: string): string {
  */
 export function SignalAiResultView({
   analysis,
+  mode = "advanced",
   explanation = null,
   explanationState = "success",
   onRetryExplanation,
 }: {
   analysis: DecisionSupportAnalysisV3;
+  mode?: "quick" | "advanced";
   explanation?: PublicExplanationResult | null;
   explanationState?: "idle" | "loading" | "success" | "error";
   onRetryExplanation?: () => void;
@@ -98,6 +100,49 @@ export function SignalAiResultView({
   // usable setup. `NO_TRADE` here means the risk engine rejected the plan.
   const setupUsable =
     riskDecision !== null && riskDecision.direction !== "NO_TRADE";
+  // Market Bias is the sign of the strategy score, exactly as the
+  // cross-asset view derives it, so the two surfaces never disagree on
+  // the same underlying evidence. A scoreless strategy (NEWS) has no
+  // bias to state and says so rather than showing a fabricated NEUTRAL.
+  const score = decision?.strategy_score ?? null;
+  const marketBias =
+    score === null
+      ? "Unavailable"
+      : score > 0
+        ? "BULLISH"
+        : score < 0
+          ? "BEARISH"
+          : "NEUTRAL";
+  // NEWS carries no technical score at all by accepted contract, so no
+  // copy on this surface may imply one was computed or compared.
+  const isNews = decision?.strategy_family === "NEWS";
+  // The three heaviest contributions, ranked by magnitude rather than by
+  // the order the contract happens to list them -- a signed score of -3
+  // is stronger evidence than one of +1. `sort` is stable, so ties keep
+  // contract order and the line stays deterministic. No score is
+  // changed, recomputed or summed.
+  const topContributions = decision
+    ? [...decision.contributions]
+        .sort((a, b) => Math.abs(b.score) - Math.abs(a.score))
+        .slice(0, 3)
+    : [];
+  // One short sentence for why the final decision is what it is. The
+  // most specific available cause wins, so a risk veto is never hidden
+  // behind a generic summary.
+  const decisionReason =
+    strategy.status === "UNAVAILABLE"
+      ? newsStateCopy(strategy.unavailable_reason ?? "STRATEGY_UNAVAILABLE")
+      : riskDecision?.risk_reasons[0]
+        ? riskReasonCopy(riskDecision.risk_reasons[0])
+        : decision?.quality_reasons[0]
+          ? qualityNoteCopy(decision.quality_reasons[0])
+          : risk.status !== "AVAILABLE"
+            ? riskScenarioV3StatusCopy(risk.status)
+            : setupUsable
+              ? isNews
+                ? "The NEWS strategy produced a direction and the risk plan is valid."
+                : "The strategy threshold was met and the risk plan is valid."
+              : "No trade setup passed the strategy and risk rules.";
 
   return (
     <div className="vs-stack">
@@ -112,6 +157,7 @@ export function SignalAiResultView({
             value={SYMBOL_DISPLAY_LABEL[overview.symbol] ?? overview.symbol}
           />
           <Stat label="Timeframe" value={overview.timeframe} />
+          <Stat label="Provider" value={overview.market_data_provider} />
           <Stat
             label="Trading Style"
             value={
@@ -126,15 +172,18 @@ export function SignalAiResultView({
         </div>
         <div className="vs-meta">
           <span className="vs-meta__item">
-            Analysis Candle:{" "}
-            <b>{formatUtcTimestamp(overview.latest_closed_candle.open_time)}</b>
+            Last Closed Candle:{" "}
+            <b>
+              {formatUtcTimestamp(overview.latest_closed_candle.close_time)}
+            </b>
           </span>
           <span className="vs-meta__item">
             Market Data As Of:{" "}
             <b>{formatUtcTimestamp(overview.market_data_as_of)}</b>
           </span>
           <span className="vs-meta__item">
-            Source: <b>{overview.market_data_provider}</b>
+            Candle Open:{" "}
+            <b>{formatUtcTimestamp(overview.latest_closed_candle.open_time)}</b>
           </span>
         </div>
       </section>
@@ -163,7 +212,15 @@ export function SignalAiResultView({
           />
         </div>
 
-        {wasAuto && audit && (
+        {!wasAuto && (
+          <Notice tone="warning">
+            Alternative strategy result:{" "}
+            {familyLabel(analysis.selected_strategy_family)}. Compare only with
+            the same strategy and candle snapshot.
+          </Notice>
+        )}
+
+        {mode === "advanced" && wasAuto && audit && (
           <>
             <p data-testid="auto-selected-line" className="vs-setup">
               <span className="vs-setup__label">Auto selected</span>
@@ -201,7 +258,11 @@ export function SignalAiResultView({
           <>
             <div className="vs-setup">
               <span className="vs-setup__group">
-                <span className="vs-setup__label">Signal Bias</span>
+                <span className="vs-setup__label">
+                  {decision.strategy_family === "NEWS"
+                    ? "News Reaction Direction"
+                    : "Technical Direction"}
+                </span>
                 <span
                   className="vs-badge"
                   data-direction={decision.direction}
@@ -224,6 +285,15 @@ export function SignalAiResultView({
             </div>
 
             <div className="vs-defs">
+              <DefinitionRow label="Market Bias" value={marketBias} />
+              <DefinitionRow
+                label="Strategy Threshold"
+                value={
+                  decision.strategy_family === "NEWS"
+                    ? "Not applicable — NEWS has no technical score."
+                    : "BUY ≥ +4 · SELL ≤ −4"
+                }
+              />
               {decision.signal_strength === null && (
                 <DefinitionRow
                   label="Signal Strength"
@@ -254,6 +324,14 @@ export function SignalAiResultView({
           </>
         ) : (
           <div data-testid="strategy-unavailable">
+            <div className="vs-defs">
+              <DefinitionRow label="Market Bias" value="Unavailable" />
+              <DefinitionRow label="Technical Direction" value="Unavailable" />
+              <DefinitionRow
+                label="Strategy Score / Threshold"
+                value="Unavailable"
+              />
+            </div>
             <Notice tone="warning">
               Strategy analysis is unavailable for this request
               {strategy.unavailable_reason
@@ -326,6 +404,19 @@ export function SignalAiResultView({
                   The risk plan did not produce an actionable setup. The values
                   below are diagnostic, not an entry recommendation.
                 </Notice>
+                {/*
+                  The same three named levels the actionable branch shows,
+                  held at an em dash. A rejected plan must not leave the
+                  reader looking for an Entry/SL/TP that is simply absent,
+                  and it must not present the diagnostic numbers below as
+                  if they were those levels.
+                */}
+                <div className="vs-metrics" data-testid="risk-levels-unavailable">
+                  <Metric label="Entry" value="—" />
+                  <Metric label="Stop Loss (SL)" value="—" />
+                  <Metric label="Take Profit (TP)" value="—" />
+                </div>
+                {mode === "advanced" && (
                 <div className="vs-defs" data-testid="risk-diagnostic-values">
                   <DefinitionRow
                     label="Entry (Diagnostic)"
@@ -346,6 +437,7 @@ export function SignalAiResultView({
                     }
                   />
                 </div>
+                )}
               </>
             )}
 
@@ -366,12 +458,34 @@ export function SignalAiResultView({
           </div>
         ) : (
           <div data-testid="risk-unavailable">
+            <div className="vs-setup">
+              <span className="vs-setup__group">
+                <span className="vs-setup__label">Final Trade Decision</span>
+                <span className="vs-setup__value">Unavailable</span>
+              </span>
+            </div>
             <StateCard
               tone="warning"
               title="Risk scenario unavailable"
               body={riskScenarioV3StatusCopy(risk.status)}
             />
+            <div className="vs-metrics" data-testid="risk-levels-unavailable">
+              <Metric label="Entry" value="—" />
+              <Metric label="Stop Loss (SL)" value="—" />
+              <Metric label="Take Profit (TP)" value="—" />
+            </div>
           </div>
+        )}
+
+        {/*
+          Why the final decision is what it is, in one sentence. Omitted
+          when the risk engine published its own reason codes below, so
+          the same cause is never stated twice.
+        */}
+        {(!riskDecision || riskDecision.risk_reasons.length === 0) && (
+          <p className="vs-disclosure" data-testid="decision-reason">
+            Decision reason: {decisionReason}
+          </p>
         )}
 
         {risk.decision && risk.decision.risk_reasons.length > 0 && (
@@ -391,17 +505,52 @@ export function SignalAiResultView({
         <h2 id="v3-evidence-heading" className="vs-card__title">
           Technical Evidence
         </h2>
-        {decision && decision.quality_reasons.length > 0 ? (
-          <ul className="vs-list" data-testid="technical-evidence">
-            {decision.quality_reasons.map((code) => (
-              <li key={code}>{qualityNoteCopy(code)}</li>
-            ))}
-          </ul>
+        {/*
+          The heaviest scoring rules, named with their own signed
+          contribution. Both modes show it: it is the shortest honest
+          answer to "what produced this score", and it quotes the
+          contract rather than summarising it.
+
+          With no contributions the card must still say something. An
+          empty card reads as missing data; a scoreless NEWS decision is
+          not missing anything, so the two cases are stated separately
+          and neither invents a rule or a score.
+        */}
+        {topContributions.length > 0 ? (
+          <p className="vs-disclosure" data-testid="rule-evidence">
+            Strongest rule contributions:{" "}
+            {topContributions
+              .map(
+                (item) =>
+                  `${item.rule_id} ${item.score > 0 ? "+" : ""}${item.score}`,
+              )
+              .join(" · ")}
+          </p>
         ) : (
-          <p className="vs-empty-note">
-            No additional technical evidence notes are available for this result.
+          <p className="vs-empty-note" data-testid="rule-evidence-unavailable">
+            {isNews
+              ? strategy.news_evidence
+                ? "Not applicable — the NEWS strategy has no technical rule contributions. Its evidence is the news event shown under News Context."
+                : "Not applicable — the NEWS strategy has no technical rule contributions, and no news event evidence was recorded for this result."
+              : "No scored rule contributions are available for this result."}
           </p>
         )}
+        {/* The note list itself is diagnostic detail -- advanced only. */}
+        {mode === "advanced" &&
+          (decision && decision.quality_reasons.length > 0 ? (
+            <ul className="vs-list" data-testid="technical-evidence">
+              {decision.quality_reasons
+                .filter((code) => qualityNoteCopy(code) !== decisionReason)
+                .map((code) => (
+                  <li key={code}>{qualityNoteCopy(code)}</li>
+                ))}
+            </ul>
+          ) : (
+            <p className="vs-empty-note">
+              No additional technical evidence notes are available for this
+              result.
+            </p>
+          ))}
       </section>
 
       {/* E. NEWS */}
@@ -512,38 +661,41 @@ export function SignalAiResultView({
       </section>
 
       {/* F. Technical metadata -- present and verifiable, visibly last. */}
-      <section className="vs-card" aria-labelledby="v3-meta-heading">
-        <h2 id="v3-meta-heading" className="vs-card__title">
-          Analysis Details
-        </h2>
-        <div
-          className="vs-meta"
-          style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}
-        >
-          <span className="vs-meta__item">
-            Strategy Version:{" "}
-            <b data-testid="version-strategy">
-              {analysis.versions.strategy_version}
-            </b>
-          </span>
-          <span className="vs-meta__item">
-            Risk Version:{" "}
-            <b data-testid="version-risk">{analysis.versions.risk_version}</b>
-          </span>
-          <span className="vs-meta__item">
-            Contract Version:{" "}
-            <b data-testid="version-contract">
-              {analysis.versions.contract_version}
-            </b>
-          </span>
-          {audit && (
+      {mode === "advanced" && (
+        <section className="vs-card" aria-labelledby="v3-meta-heading">
+          <h2 id="v3-meta-heading" className="vs-card__title">
+            Analysis Details
+          </h2>
+          <div
+            className="vs-meta"
+            style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}
+          >
             <span className="vs-meta__item">
-              Router Version:{" "}
-              <b data-testid="version-router">{audit.router_version}</b>
+              Strategy Version:{" "}
+              <b data-testid="version-strategy">
+                {analysis.versions.strategy_version}
+              </b>
             </span>
-          )}
-        </div>
-      </section>
+            <span className="vs-meta__item">
+              Risk Version:{" "}
+              <b data-testid="version-risk">{analysis.versions.risk_version}</b>
+            </span>
+            <span className="vs-meta__item">
+              Contract Version:{" "}
+              <b data-testid="version-contract">
+                {analysis.versions.contract_version}
+              </b>
+            </span>
+            {audit && (
+              <span className="vs-meta__item">
+                Router Version:{" "}
+                <b data-testid="version-router">{audit.router_version}</b>
+              </span>
+            )}
+          </div>
+        </section>
+      )}
+
     </div>
   );
 }

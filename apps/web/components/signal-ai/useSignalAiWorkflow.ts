@@ -14,6 +14,7 @@ import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
 import type { PublicExplanationResult } from "../../lib/contracts/explanation";
 import type { CrossAssetAnalysis } from "../../lib/contracts/crossAssetAnalysis";
 import {
+  automaticStyle,
   compatibleStrategies,
   compatibleStyles,
   compatibleTimeframes,
@@ -53,7 +54,16 @@ function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
-export function useSignalAiWorkflow() {
+/**
+ * The canonical v3 analysis workflow, shared by `/signal-ai` and `/`.
+ *
+ * `/signal-ai` exposes trading style and strategy family as controls;
+ * `/` deliberately does not, so it passes `autoStyle` and the trading
+ * style is derived from the selected timeframe here -- in the one place
+ * that also resolves the timeframe. Both surfaces therefore send the
+ * same request for the same selection instead of each deriving it.
+ */
+export function useSignalAiWorkflow({ autoStyle = false }: { autoStyle?: boolean } = {}) {
   const [market, setMarketState] = useState<string>(DEFAULT_MARKET_VALUE);
   const [timeframe, setTimeframeState] =
     useState<SupervisorTimeframe>(DEFAULT_V3_TIMEFRAME);
@@ -110,16 +120,23 @@ export function useSignalAiWorkflow() {
     (next: string) => {
       const option = findMarketOption(marketOptions, next);
       if (!option) return;
-      const nextTimeframe = compatibleTimeframes(option)[0] ?? DEFAULT_V3_TIMEFRAME;
+      // Keep the current interval when the new market also verifies it,
+      // so switching market does not silently re-point the request at a
+      // different timeframe than the one on screen.
+      const supported = compatibleTimeframes(option);
+      const nextTimeframe = supported.includes(timeframe)
+        ? timeframe
+        : supported[0] ?? DEFAULT_V3_TIMEFRAME;
       const nextStyles = compatibleStyles(option, nextTimeframe);
       const nextStrategies = compatibleStrategies(option, nextTimeframe);
       setMarketState(next);
       setTimeframeState(nextTimeframe);
-      if (!nextStyles.includes(tradingStyle)) setTradingStyleState(nextStyles[0]);
+      if (autoStyle) setTradingStyleState(automaticStyle(nextTimeframe));
+      else if (!nextStyles.includes(tradingStyle)) setTradingStyleState(nextStyles[0]);
       if (!nextStrategies.includes(strategyFamily)) setStrategyFamilyState(nextStrategies[0]);
       resetForSelectionChange();
     },
-    [marketOptions, resetForSelectionChange, strategyFamily, tradingStyle],
+    [autoStyle, marketOptions, resetForSelectionChange, strategyFamily, timeframe, tradingStyle],
   );
 
   const setTimeframe = useCallback(
@@ -127,11 +144,12 @@ export function useSignalAiWorkflow() {
       const nextStyles = compatibleStyles(selectedOption, next);
       const nextStrategies = compatibleStrategies(selectedOption, next);
       setTimeframeState(next);
-      if (!nextStyles.includes(tradingStyle)) setTradingStyleState(nextStyles[0]);
+      if (autoStyle) setTradingStyleState(automaticStyle(next));
+      else if (!nextStyles.includes(tradingStyle)) setTradingStyleState(nextStyles[0]);
       if (!nextStrategies.includes(strategyFamily)) setStrategyFamilyState(nextStrategies[0]);
       resetForSelectionChange();
     },
-    [resetForSelectionChange, selectedOption, strategyFamily, tradingStyle],
+    [autoStyle, resetForSelectionChange, selectedOption, strategyFamily, tradingStyle],
   );
 
   const setTradingStyle = useCallback(

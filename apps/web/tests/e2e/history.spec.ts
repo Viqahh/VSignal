@@ -1,37 +1,33 @@
 import { test, expect } from "@playwright/test";
 import { buildAnalysisFixture } from "../fixtures/analysis";
-import { buildExplanationAvailableFixture } from "../fixtures/explanation";
+import { buildAutoRoutedV3Fixture } from "../fixtures/analysisV3";
+import { stubV3Analysis, v3ExplanationResponse, V3_EXPLANATION_TOKEN } from "./support/analysisV3";
 import { buildChartReviewMatchFixture } from "../fixtures/chartReview";
 
-const CAPTURE_TOKEN = "v1.ANALYSIS." + "a".repeat(64) + ".fake-e2e-mac";
 const EXPLANATION_CAPTURE_TOKEN =
   "v1.EXPLANATION." + "b".repeat(64) + ".fake-e2e-mac";
 const CHART_CAPTURE_TOKEN =
   "v1.CHART_REVIEW." + "c".repeat(64) + ".fake-e2e-mac";
 const HISTORY_ID = "11111111-1111-1111-1111-111111111111";
-const EXPLANATION_SNAPSHOT_TOKEN =
-  "es1.ANALYSIS.9999999999." + "d".repeat(64) + ".fake-e2e-mac";
+const V3_CAPTURE_TOKEN = "v1.ANALYSIS_V3." + "e".repeat(64) + ".fake-e2e-mac";
 
 test.describe("A5 History / Journal", () => {
   test("Scenario 1: Analysis save then appears in History", async ({
     page,
   }) => {
-    await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-      await route.fulfill({
-        json: buildAnalysisFixture(),
-        headers: { "X-VSignal-History-Capture": CAPTURE_TOKEN },
-      });
+    await stubV3Analysis(page, buildAutoRoutedV3Fixture(), {
+      captureToken: V3_CAPTURE_TOKEN,
     });
     await page.route("**/api/history", async (route) => {
       if (route.request().method() === "POST") {
         await route.fulfill({
           json: {
             id: HISTORY_ID,
-            artifact_type: "ANALYSIS",
+            artifact_type: "ANALYSIS_V3",
             symbol: "BTCUSDT",
             timeframe: "H1",
             saved_at: "2026-09-20T07:05:00Z",
-            artifact: buildAnalysisFixture(),
+            artifact: buildAutoRoutedV3Fixture(),
             latest_note: null,
           },
         });
@@ -42,7 +38,7 @@ test.describe("A5 History / Journal", () => {
           items: [
             {
               id: HISTORY_ID,
-              artifact_type: "ANALYSIS",
+              artifact_type: "ANALYSIS_V3",
               symbol: "BTCUSDT",
               timeframe: "H1",
               technical_bias: "BUY",
@@ -74,40 +70,50 @@ test.describe("A5 History / Journal", () => {
     await expect(page.getByRole("listitem").first()).toContainText("BTCUSDT");
   });
 
-  test("Scenario 2: Explanation exact pairing -- historical detail keeps the signed snapshot", async ({
+  test("Scenario 2: saving from Analysis stores the deterministic v3 snapshot, not the explanation response", async ({
     page,
   }) => {
-    const initialAnalysis = buildAnalysisFixture();
-    const explainedResponse = buildExplanationAvailableFixture();
+    /*
+      D210: `/` now runs the canonical v3 workflow, which keeps the
+      deterministic analysis as the savable artifact and keeps its own
+      capture token even when the later explanation round trip returns
+      one of its own. The legacy v1 `EXPLANATION` artifact this scenario
+      used to produce is no longer reachable from any page -- its BFF,
+      contract and History renderer are unchanged and still covered --
+      so what is asserted here is the rule that replaced it.
+    */
+    const analysis = buildAutoRoutedV3Fixture();
+    let postedBody: Record<string, unknown> | null = null;
+    let postedCaptureToken: string | undefined;
 
-    await page.route("**/api/analysis/BTCUSDT**", async (route) => {
+    await page.route("**/api/v3/analysis/**", async (route) => {
       await route.fulfill({
-        json: initialAnalysis,
+        json: analysis,
         headers: {
-          "X-VSignal-History-Capture": CAPTURE_TOKEN,
-          "X-VSignal-Explanation-Snapshot": EXPLANATION_SNAPSHOT_TOKEN,
+          "X-VSignal-History-Capture": V3_CAPTURE_TOKEN,
+          "X-VSignal-Explanation-Snapshot": V3_EXPLANATION_TOKEN,
         },
       });
     });
-    await page.route("**/api/snapshot-explanations/analysis", async (route) => {
+    await page.route("**/api/snapshot-explanations/analysis-v3", async (route) => {
       await route.fulfill({
-        json: explainedResponse,
+        json: v3ExplanationResponse(analysis),
         headers: { "X-VSignal-History-Capture": EXPLANATION_CAPTURE_TOKEN },
       });
     });
     await page.route("**/api/history", async (route) => {
       if (route.request().method() !== "POST") return route.fallback();
-      const body = route.request().postDataJSON();
-      expect(body.artifact_type).toBe("EXPLANATION");
-      expect(body.artifact).toEqual(explainedResponse);
+      postedBody = route.request().postDataJSON();
+      postedCaptureToken =
+        route.request().headers()["x-vsignal-history-capture"];
       await route.fulfill({
         json: {
           id: HISTORY_ID,
-          artifact_type: "EXPLANATION",
+          artifact_type: "ANALYSIS_V3",
           symbol: "BTCUSDT",
           timeframe: "H1",
           saved_at: "2026-09-20T07:05:00Z",
-          artifact: explainedResponse,
+          artifact: analysis,
           latest_note: null,
         },
       });
@@ -116,11 +122,11 @@ test.describe("A5 History / Journal", () => {
       await route.fulfill({
         json: {
           id: HISTORY_ID,
-          artifact_type: "EXPLANATION",
+          artifact_type: "ANALYSIS_V3",
           symbol: "BTCUSDT",
           timeframe: "H1",
           saved_at: "2026-09-20T07:05:00Z",
-          artifact: explainedResponse,
+          artifact: analysis,
           latest_note: null,
         },
       });
@@ -128,17 +134,24 @@ test.describe("A5 History / Journal", () => {
 
     await page.goto("/");
     await page.getByRole("button", { name: "Run Analysis" }).click();
-    await expect(page.getByText("Market Context")).toBeVisible();
+    await expect(page.getByText("Market Overview")).toBeVisible();
 
     await page.getByRole("button", { name: "Save to History" }).click();
     await expect(
       page.getByRole("button", { name: "Saved to History" }),
     ).toBeVisible();
 
+    expect(postedBody).toEqual({
+      artifact_type: "ANALYSIS_V3",
+      artifact: analysis,
+    });
+    expect(postedCaptureToken).toBe(V3_CAPTURE_TOKEN);
+
     await page.goto(`/history/${HISTORY_ID}`);
-    await expect(page.getByText("Historical Snapshot")).toBeVisible();
-    await expect(page.getByText("80,390.5")).toBeVisible();
-    await expect(page.getByText("AI Explanation (Historical)")).toBeVisible();
+    await expect(
+      page.getByText("Saved Snapshot", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("80,380.01")).toBeVisible();
   });
 
   test("Scenario 3: Chart Review save -- history detail shows stored authoritative snapshot + non-authoritative extraction, no re-upload", async ({
@@ -254,6 +267,10 @@ test.describe("A5 History / Journal", () => {
   }) => {
     const forbiddenCalls: string[] = [];
     await page.route("**/api/analysis/**", (route) => {
+      forbiddenCalls.push(route.request().url());
+      return route.abort();
+    });
+    await page.route("**/api/v3/analysis/**", (route) => {
       forbiddenCalls.push(route.request().url());
       return route.abort();
     });

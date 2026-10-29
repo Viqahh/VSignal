@@ -1,11 +1,10 @@
 import { test, expect } from "@playwright/test";
-import { buildAnalysisFixture } from "../fixtures/analysis";
+import { buildAutoRoutedV3Fixture } from "../fixtures/analysisV3";
+import { stubV3Analysis } from "./support/analysisV3";
 import { marketTrigger, timeframeGroup } from "./support/controls";
 
 test("keyboard: selectors and Analyze reachable by Tab, result focused after success", async ({ page }) => {
-  await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-    await route.fulfill({ json: buildAnalysisFixture() });
-  });
+  await stubV3Analysis(page, buildAutoRoutedV3Fixture());
 
   await page.goto("/");
 

@@ -4,20 +4,24 @@ import { MarketSelect } from "../ui/MarketSelect";
 import { TimeframeSelect } from "../ui/TimeframeSelect";
 import { Button } from "../ui/Button";
 import {
-  TIMEFRAME_OPTION_LABEL,
-} from "../../lib/product/constants";
-import {
   automaticStyle,
   type MarketOption,
   type SupervisorTimeframe,
 } from "../../lib/product/markets";
 import { TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
 
-function quickTimeframeLabel(value: SupervisorTimeframe, isCrypto: boolean): string {
+/**
+ * The label names the trading style the request will actually carry.
+ *
+ * This page sends no style of its own: the shared workflow derives it
+ * from the selected interval with `automaticStyle`, so the label must
+ * come from the same function. A crypto branch here used to read the
+ * legacy v1 `TIMEFRAME_OPTION_LABEL`, which calls M15 "Scalping" --
+ * correct for the v1 artifact, which took no style at all, but not for
+ * the v3 request, which sends `DAY_TRADE` for M15.
+ */
+function quickTimeframeLabel(value: SupervisorTimeframe): string {
   if (value === "DAILY_REFERENCE") return "Daily reference";
-  if (isCrypto && (value === "M15" || value === "H1" || value === "H4")) {
-    return TIMEFRAME_OPTION_LABEL[value];
-  }
   return `${value} — ${TRADING_STYLE_LABEL[automaticStyle(value)]}`;
 }
 
@@ -31,7 +35,6 @@ export function AnalysisControlPanel({
   onAnalyze,
   loading,
   analyzable,
-  isCrypto,
 }: {
   market: string;
   marketOptions: readonly MarketOption[];
@@ -42,7 +45,6 @@ export function AnalysisControlPanel({
   onAnalyze: () => void;
   loading: boolean;
   analyzable: boolean;
-  isCrypto: boolean;
 }) {
   return (
     <section className="rounded-xl border border-border bg-card p-5 shadow-sm shadow-black/20">
@@ -60,7 +62,7 @@ export function AnalysisControlPanel({
           onChange={(value) => onTimeframeChange(value as SupervisorTimeframe)}
           options={timeframeOptions.map((value) => ({
             value,
-            label: quickTimeframeLabel(value, isCrypto),
+            label: quickTimeframeLabel(value),
           }))}
           disabled={timeframeOptions.length <= 1}
         />

@@ -2,8 +2,8 @@ import { test, expect } from "@playwright/test";
 import {
   selectMarket,
 } from "./support/controls";
-import { buildAnalysisFixture } from "../fixtures/analysis";
-import { buildExplanationAvailableFixture, buildExplanationDegradedFixture } from "../fixtures/explanation";
+import { buildAutoRoutedV3Fixture } from "../fixtures/analysisV3";
+import { stubV3Analysis, v3ExplanationResponse } from "./support/analysisV3";
 import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
 import {
   buildSilverReferenceAnalysisFixture,
@@ -21,9 +21,7 @@ test.describe("Analysis workbench", () => {
   test("desktop Analysis success shows unified market, technical, risk, and evidence hierarchy", async ({
     page,
   }) => {
-    await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-      await route.fulfill({ json: buildAnalysisFixture(), headers: snapshotHeaders() });
-    });
+    await stubV3Analysis(page, buildAutoRoutedV3Fixture());
 
     await page.goto("/");
     await page.getByRole("button", { name: "Run Analysis" }).click();
@@ -32,18 +30,30 @@ test.describe("Analysis workbench", () => {
     await expect(page.getByText("BUY", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Trade Decision & Risk")).toBeVisible();
     await expect(page.getByText("Technical Evidence")).toBeVisible();
-    await expect(page.getByText(/This technical analysis is calculated deterministically/)).toBeVisible();
+    // The mandatory disclosure is page furniture, not part of a result.
+    await expect(page.getByTestId("analysis-disclosure")).toBeVisible();
+  });
+
+  test("Analysis is the concise view of the same canonical decision", async ({
+    page,
+  }) => {
+    await stubV3Analysis(page, buildAutoRoutedV3Fixture());
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Run Analysis" }).click();
+
+    // The decision and the short account of what produced it.
+    await expect(page.getByTestId("signal-direction")).toBeVisible();
+    await expect(page.getByTestId("risk-direction")).toBeVisible();
+    await expect(page.getByTestId("rule-evidence")).toBeVisible();
+
+    // The diagnostics belong to /signal-ai.
+    await expect(page.getByTestId("auto-selected-line")).toHaveCount(0);
+    await expect(page.getByText("Analysis Details")).toHaveCount(0);
   });
 
   test("AI unavailable keeps deterministic analysis visible with safe copy", async ({ page }) => {
-    await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-      await route.fulfill({ json: buildAnalysisFixture(), headers: snapshotHeaders() });
-    });
-    await page.route("**/api/snapshot-explanations/analysis", async (route) => {
-      await route.fulfill({
-        json: buildExplanationDegradedFixture("UNAVAILABLE", "PROVIDER_UNAVAILABLE"),
-      });
-    });
+    await stubV3Analysis(page, buildAutoRoutedV3Fixture());
 
     await page.goto("/");
     await page.getByRole("button", { name: "Run Analysis" }).click();
@@ -52,25 +62,31 @@ test.describe("Analysis workbench", () => {
     await expect(page.getByText("AI Explanation is currently unavailable.")).toBeVisible();
     await expect(page.getByText("Market Overview")).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Technical Analysis" }),
+      page.getByRole("heading", { name: "Technical Signal" }),
     ).toBeVisible();
   });
 
   test("Explanation response cannot replace the displayed deterministic snapshot", async ({ page }) => {
-    await page.route("**/api/analysis/BTCUSDT**", async (route) => {
-      await route.fulfill({ json: buildAnalysisFixture(), headers: snapshotHeaders() });
-    });
-    await page.route("**/api/snapshot-explanations/analysis", async (route) => {
-      await route.fulfill({
-        json: buildExplanationAvailableFixture({ analysisEntry: "77777.00000000" }),
-      });
+    const analysis = buildAutoRoutedV3Fixture();
+    const tampered = {
+      ...analysis,
+      market_overview: {
+        ...analysis.market_overview,
+        latest_closed_candle: {
+          ...analysis.market_overview.latest_closed_candle,
+          close: "77777.00000000",
+        },
+      },
+    };
+    await stubV3Analysis(page, analysis, {
+      explanation: v3ExplanationResponse(tampered),
     });
 
     await page.goto("/");
     await page.getByRole("button", { name: "Run Analysis" }).click();
-    await expect(page.getByText("80,390.5")).toBeVisible();
+    await expect(page.getByText("80,380.01")).toBeVisible();
 
-    await expect(page.getByText("Market Context")).toBeVisible();
+    // The explanation round trip may not edit the displayed artifact.
     await expect(page.getByText("77,777")).toHaveCount(0);
     await expect(page.getByText(/Analysis was updated to match/)).toHaveCount(0);
   });

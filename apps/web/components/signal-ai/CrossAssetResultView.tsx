@@ -74,7 +74,7 @@ function price(analysis: CrossAssetAnalysis, value: string | null): string {
   return formatDecimalOrDash(value, { maxDecimals: priceDecimals(analysis.instrument) });
 }
 
-function TechnicalSignal({ score, direction, bias }: { score: number; direction: string; bias: string }) {
+function TechnicalSignal({ score, direction, bias, referenceOnly }: { score: number; direction: string; bias: string; referenceOnly: boolean }) {
   return (
     <>
       <div className="vs-setup">
@@ -92,7 +92,7 @@ function TechnicalSignal({ score, direction, bias }: { score: number; direction:
         </span>
       </div>
       <p className="vs-disclosure" data-testid="cross-score-threshold">
-        Score {score > 0 ? `+${score}` : score} · BUY ≥ +3 · SELL ≤ −3
+        {referenceOnly ? "Reference-series score" : "Score"} {score > 0 ? `+${score}` : score} · BUY ≥ +3 · SELL ≤ −3
       </p>
     </>
   );
@@ -186,6 +186,13 @@ export function CrossAssetResultView({
           <Stat label="Trading Style" value={TRADING_STYLE_LABEL[analysis.style]} />
           <Stat label="Market State" value={analysis.market_state} />
         </div>
+        {analysis.strategy_requested !== "AUTO" && (
+          <Notice tone="warning">
+            Alternative strategy result:{" "}
+            {STRATEGY_FAMILY_LABEL[analysis.strategy_used]}. Compare only with
+            the same strategy and observation date.
+          </Notice>
+        )}
         <div className="vs-meta">
           <span className="vs-meta__item">{referenceOnly ? "Latest Reference Date" : "Last Closed Bar (Open Time, UTC)"}: <b data-testid="cross-data-observation">{observation}</b></span>
         </div>
@@ -206,14 +213,14 @@ export function CrossAssetResultView({
             <DefinitionRow label="Requested Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]} />
             <DefinitionRow label="Selected Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_used]} />
           </div>
-          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} />
+          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} referenceOnly={referenceOnly} />
         </section>
       )}
 
       {mode === "advanced" && (
         <section className="vs-card" aria-labelledby="cross-signal-heading">
           <h2 id="cross-signal-heading" className="vs-card__title">Technical Signal</h2>
-          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} />
+          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} referenceOnly={referenceOnly} />
         </section>
       )}
 
@@ -238,6 +245,17 @@ export function CrossAssetResultView({
         <p className="vs-disclosure" data-testid="cross-strength-disclosure">
           Risk-qualified rule-confluence score, not a probability or win rate.
         </p>
+        {/*
+          Why the final decision is what it is, in one sentence. The
+          v3 surface states the same thing in the same place, so the two
+          pages read alike for equivalent evidence.
+        */}
+        <p className="vs-disclosure" data-testid="cross-decision-reason">
+          Decision reason:{" "}
+          {actionable
+            ? `Technical ${technicalDirection} met the score threshold and risk levels are valid.`
+            : decisionExplanation}
+        </p>
         {actionable ? (
           <div className="vs-metrics" data-testid="cross-risk-levels">
             <Metric label="Entry" role="entry" value={price(analysis, analysis.entry)} />
@@ -246,9 +264,7 @@ export function CrossAssetResultView({
           </div>
         ) : (
           <>
-            <Notice tone="warning">
-              No trade setup: {decisionExplanation}
-            </Notice>
+            <Notice tone="warning">No trade setup is available.</Notice>
             <div className="vs-metrics" data-testid="cross-risk-levels-unavailable">
               <Metric label="Entry" value="—" />
               <Metric label="Stop Loss (SL)" value="—" />
@@ -261,15 +277,28 @@ export function CrossAssetResultView({
 
       <section className="vs-card" aria-labelledby="cross-evidence-heading">
         <h2 id="cross-evidence-heading" className="vs-card__title">Technical Evidence</h2>
-        <div className="vs-defs">
-          {analysis.indicators.map((item) => (
-            <DefinitionRow
-              key={item.indicator}
-              label={INDICATOR_LABEL[item.indicator] ?? item.indicator}
-              value={`${indicatorValue(analysis, item.indicator, item.value)} · ${BIAS_LABEL[item.bias]} · score ${item.score}`}
-            />
-          ))}
-        </div>
+        {/* The shortest honest summary of the indicator set; both modes. */}
+        <p className="vs-disclosure" data-testid="cross-rule-evidence">
+          {analysis.indicators
+            .slice(0, 3)
+            .map(
+              (item) =>
+                `${INDICATOR_LABEL[item.indicator] ?? item.indicator}: ${BIAS_LABEL[item.bias]}`,
+            )
+            .join(" · ")}
+        </p>
+        {/* Per-indicator values are diagnostic detail -- advanced only. */}
+        {mode === "advanced" && (
+          <div className="vs-defs">
+            {analysis.indicators.map((item) => (
+              <DefinitionRow
+                key={item.indicator}
+                label={INDICATOR_LABEL[item.indicator] ?? item.indicator}
+                value={`${indicatorValue(analysis, item.indicator, item.value)} · ${BIAS_LABEL[item.bias]} · score ${item.score}`}
+              />
+            ))}
+          </div>
+        )}
       </section>
 
       {mode === "advanced" && (
