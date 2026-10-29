@@ -111,14 +111,12 @@ class OfflineMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.saved), 3)
 
     def test_gap_reorder_and_running_bar_rejected(self):
-        for changed, reason in ((snapshot(tick=12001, m15=10800, h1=7200), "GAP"),
-                                (snapshot(tick=10001, m15=8100), "REORDERED_BAR")):
-            self.assertTrue(self.monitor.poll(snapshot()))
-            self.advance()
-            self.assertFalse(self.monitor.poll(changed))
-            self.assertEqual(self.monitor.reason, reason)
-            self.monitor.stop()
-            self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
+        self.assertTrue(self.monitor.poll(snapshot()))
+        self.advance()
+        self.assertFalse(self.monitor.poll(snapshot(tick=12001, m15=10800, h1=7200)))
+        self.assertEqual(self.monitor.reason, "GAP")
+        self.monitor.stop()
+        self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
         invalid = replace(snapshot(), m15=replace(snapshot().m15, running_open=9001))
         self.assertFalse(self.monitor.poll(invalid))
         self.assertEqual(self.monitor.reason, "INVALID_BAR_OR_GAP")
@@ -126,6 +124,15 @@ class OfflineMonitorTests(unittest.TestCase):
         self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
         self.assertFalse(self.monitor.poll(snapshot(tick=10000, h1=7200)))
         self.assertEqual(self.monitor.reason, "INVALID_BAR_OR_GAP")
+
+    def test_reordered_bar_precedes_tick_window_check(self):
+        self.assertTrue(self.monitor.poll(snapshot()))
+        self.advance()
+        self.assertFalse(self.monitor.poll(snapshot(tick=10001, m15=8100)))
+        self.assertEqual((self.monitor.state, self.monitor.reason),
+                         (State.UNAVAILABLE, "REORDERED_BAR"))
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(self.monitor.last_good.tick_time, 10000)
 
     def test_off_grid_and_expired_running_intervals(self):
         for invalid in (snapshot(m15=9001), snapshot(h1=3601),

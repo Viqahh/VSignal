@@ -139,17 +139,20 @@ class Monitor:
 
         bars = {"M15": snapshot.m15, "H1": snapshot.h1}
         for timeframe, bar in bars.items():
-            if not _valid_bar(bar, PERIOD_SECONDS[timeframe]) or not (
-                bar.running_open <= snapshot.tick_time < bar.running_open + PERIOD_SECONDS[timeframe]
-            ):
+            if not _valid_bar(bar, PERIOD_SECONDS[timeframe]):
                 self._fail("INVALID_BAR_OR_GAP")
                 return False
+        for timeframe, bar in bars.items():
             previous = self._last_opens.get(timeframe)
             if previous is not None and bar.closed_open < previous:
                 self._fail("REORDERED_BAR")
                 return False
             if previous is not None and bar.closed_open > previous + PERIOD_SECONDS[timeframe]:
                 self._fail("GAP")
+                return False
+        for timeframe, bar in bars.items():
+            if not bar.running_open <= snapshot.tick_time < bar.running_open + PERIOD_SECONDS[timeframe]:
+                self._fail("INVALID_BAR_OR_GAP")
                 return False
 
         self._last_tick = snapshot.tick_time
