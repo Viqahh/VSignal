@@ -1,5 +1,19 @@
 # MT5-2A: local Monex demo snapshot
 
+## MT5-2C1 synthetic offline simulator
+
+`offline_monitor.py` has no MT5 or provider adapter. Drive `Monitor` with an
+injected monotonic clock, synthetic `Snapshot` values, a fake sink, and a
+caller-owned journal shared across simulated restarts. `interrupt("SLEEP_WAKE")`
+models sleep/wake; other failures arise from `poll`. `UNAVAILABLE` requires
+manual `stop()` and `start()` before another poll. `last_good` is historical
+only. The raw integer bar/tick times have no verified UTC/DST meaning.
+
+The journal is an in-memory test stand-in, not durable storage. The sink is an
+injected test callback, not a file writer. No live monitoring, alerts, or
+broker-time validation is provided. Run the focused offline check with
+`python3 -m unittest discover -s tests/mt5 -p 'test_*.py'`.
+
 `VSigMonexSnapshot.mq5` is a one-shot **Script** for manual observation only. It reads the exact `Monex-Demo` demo account's `XAUUSD.m` symbol, one current Bid/Ask tick, symbol specifications, trading sessions, and the latest completed M15 and H1 bars. The output retains broker timestamps. UTC alignment, DST, quote freshness, and feed equivalence remain unverified. Nothing is sent to VSignal or Twelve Data.
 
 ## Install and run on macOS/Wine

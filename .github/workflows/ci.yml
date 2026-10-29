@@ -11,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sh tests/mt5/test_snapshot_source.sh
+      - run: python3 -m unittest discover -s tests/mt5 -p 'test_*.py'
 
   web:
     runs-on: ubuntu-latest
