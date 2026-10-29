@@ -74,8 +74,7 @@ function price(analysis: CrossAssetAnalysis, value: string | null): string {
   return formatDecimalOrDash(value, { maxDecimals: priceDecimals(analysis.instrument) });
 }
 
-function TechnicalSignal({ analysis, score }: { analysis: CrossAssetAnalysis; score: number }) {
-  const direction = score >= 3 ? "BUY" : score <= -3 ? "SELL" : "NO_TRADE";
+function TechnicalSignal({ score, direction, bias }: { score: number; direction: string; bias: string }) {
   return (
     <>
       <div className="vs-setup">
@@ -86,17 +85,14 @@ function TechnicalSignal({ analysis, score }: { analysis: CrossAssetAnalysis; sc
           </span>
         </span>
         <span className="vs-setup__group">
-          <span className="vs-setup__label">Signal Strength</span>
-          <span className="vs-setup__value" data-testid="cross-signal-strength">
-            {analysis.signal_strength} / 100
+          <span className="vs-setup__label">Market Bias</span>
+          <span className="vs-setup__value" data-testid="cross-market-bias">
+            {bias}
           </span>
         </span>
       </div>
       <p className="vs-disclosure" data-testid="cross-score-threshold">
-        Total decision score: {score}. BUY requires ≥ +3; SELL requires ≤ −3; otherwise NO_TRADE.
-      </p>
-      <p className="vs-disclosure" data-testid="cross-strength-disclosure">
-        Signal Strength is a 0–100 rule-confluence score, not a probability, win rate, or historical accuracy claim.
+        Score {score > 0 ? `+${score}` : score} · BUY ≥ +3 · SELL ≤ −3
       </p>
     </>
   );
@@ -116,6 +112,10 @@ export function CrossAssetResultView({
   const actionable = analysis.direction !== "NO_TRADE";
   const score = analysis.indicators.reduce((total, item) => total + item.score, 0);
   const technicalDirection = score >= 3 ? "BUY" : score <= -3 ? "SELL" : "NO_TRADE";
+  const marketBias = score > 0 ? "BULLISH" : score < 0 ? "BEARISH" : "NEUTRAL";
+  const decisionExplanation = technicalDirection === "NO_TRADE"
+    ? `Score ${score} does not meet the BUY (+3) or SELL (−3) threshold.`
+    : `Technical ${technicalDirection} met the score threshold, but valid risk levels could not be created.`;
   const observation = analysis.latest_observation.includes("T")
     ? formatUtcTimestamp(analysis.latest_observation)
     : analysis.latest_observation;
@@ -158,7 +158,7 @@ export function CrossAssetResultView({
         why_technical_bias_exists:
           analysis.explanation.status === "GENERATED"
             ? analysis.explanation.summary
-            : `${analysis.instrument} produced a ${analysis.direction} technical direction with a Signal Strength of ${analysis.signal_strength} / 100.`,
+            : `${analysis.instrument} has a ${marketBias.toLowerCase()} market bias (score ${score}) and a ${technicalDirection} technical direction. Final decision: ${analysis.direction}.`,
         supporting_evidence: (
           analysis.explanation.status === "GENERATED"
             ? analysis.explanation.points.filter(
@@ -167,8 +167,8 @@ export function CrossAssetResultView({
             : fallbackPoints
         ).map((statement) => ({ statement })),
         risk_invalidation: actionable
-          ? "The authoritative trade plan is shown in Final Trade Decision & Risk."
-          : "No actionable trade setup was produced for the current conditions.",
+          ? "Reference levels are shown in Final Trade Decision & Risk."
+          : undefined,
         limitations: [
           "This explanation is non-authoritative and cannot change the technical signal, final decision, or risk levels.",
         ],
@@ -206,14 +206,14 @@ export function CrossAssetResultView({
             <DefinitionRow label="Requested Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]} />
             <DefinitionRow label="Selected Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_used]} />
           </div>
-          <TechnicalSignal analysis={analysis} score={score} />
+          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} />
         </section>
       )}
 
       {mode === "advanced" && (
         <section className="vs-card" aria-labelledby="cross-signal-heading">
           <h2 id="cross-signal-heading" className="vs-card__title">Technical Signal</h2>
-          <TechnicalSignal analysis={analysis} score={score} />
+          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} />
         </section>
       )}
 
@@ -229,12 +229,15 @@ export function CrossAssetResultView({
             </span>
           </span>
           <span className="vs-setup__group">
-            <span className="vs-setup__label">Trade Setup</span>
-            <span className="vs-setup__value" data-usable={actionable}>
-              {actionable ? "Actionable" : "Not Actionable"}
+            <span className="vs-setup__label">Final Signal Strength</span>
+            <span className="vs-setup__value" data-testid="cross-signal-strength">
+              {analysis.signal_strength} / 100
             </span>
           </span>
         </div>
+        <p className="vs-disclosure" data-testid="cross-strength-disclosure">
+          Risk-qualified rule-confluence score, not a probability or win rate.
+        </p>
         {actionable ? (
           <div className="vs-metrics" data-testid="cross-risk-levels">
             <Metric label="Entry" role="entry" value={price(analysis, analysis.entry)} />
@@ -244,10 +247,7 @@ export function CrossAssetResultView({
         ) : (
           <>
             <Notice tone="warning">
-              {technicalDirection === "NO_TRADE"
-                ? `No trade setup: the indicator score of ${score} did not reach the BUY (+3) or SELL (−3) threshold.`
-                : `No trade setup: the ${technicalDirection} technical threshold was met, but valid risk levels could not be created.`}
-              {" "}Indicator values are diagnostic, not an executable order.
+              No trade setup: {decisionExplanation}
             </Notice>
             <div className="vs-metrics" data-testid="cross-risk-levels-unavailable">
               <Metric label="Entry" value="—" />
@@ -256,6 +256,7 @@ export function CrossAssetResultView({
             </div>
           </>
         )}
+        <p className="vs-disclosure">Reference analysis only; not an executable order.</p>
       </section>
 
       <section className="vs-card" aria-labelledby="cross-evidence-heading">
@@ -310,11 +311,6 @@ export function CrossAssetResultView({
           {mode === "advanced" ? "Analysis Details" : "Data & Analysis Details"}
         </h2>
         <div className="vs-defs">
-          <DefinitionRow
-            label="Data Provider"
-            value={crossAssetProviderLabel(analysis.provider)}
-          />
-          <DefinitionRow label="Data Type" value={dataLabel} />
           <DefinitionRow label="Generated At" value={formatUtcTimestamp(analysis.generated_at)} />
           <DefinitionRow label="Feature Version" value={analysis.feature_version} />
           <DefinitionRow label="Risk Version" value={analysis.risk_version} />
