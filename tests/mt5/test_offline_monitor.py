@@ -17,7 +17,7 @@ class Clock:
         return self.now
 
 
-def snapshot(tick=10000, m15=9000, h1=7200):
+def snapshot(tick=10000, m15=9000, h1=3600):
     price = Decimal("4000")
     return Snapshot(
         "DEMO", "Monex-Demo", "XAUUSD.m", True, tick,
@@ -92,7 +92,7 @@ class OfflineMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.saved), 1)
 
     def test_gap_reorder_and_running_bar_rejected(self):
-        for changed, reason in ((snapshot(tick=10001, m15=10800), "GAP"),
+        for changed, reason in ((snapshot(tick=12001, m15=10800), "GAP"),
                                 (snapshot(tick=10001, m15=8100), "REORDERED_BAR")):
             expected_new = not self.saved
             self.assertEqual(self.monitor.poll(snapshot()), expected_new)
@@ -103,6 +103,10 @@ class OfflineMonitorTests(unittest.TestCase):
             self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
         invalid = replace(snapshot(), m15=replace(snapshot().m15, running_open=9001))
         self.assertFalse(self.monitor.poll(invalid))
+        self.assertEqual(self.monitor.reason, "INVALID_BAR_OR_GAP")
+        self.monitor.stop()
+        self.monitor.start("DEMO", "Monex-Demo", "XAUUSD.m")
+        self.assertFalse(self.monitor.poll(snapshot(tick=10000, h1=7200)))
         self.assertEqual(self.monitor.reason, "INVALID_BAR_OR_GAP")
 
     def test_invalid_quote_and_partial_write_keep_history_only(self):
@@ -122,14 +126,14 @@ class OfflineMonitorTests(unittest.TestCase):
 
         failed = Monitor(self.clock, partial, self.journal)
         failed.start("DEMO", "Monex-Demo", "XAUUSD.m")
-        self.assertFalse(failed.poll(snapshot(tick=10002, m15=9900)))
+        self.assertFalse(failed.poll(snapshot(tick=11002, m15=9900)))
         self.assertEqual(failed.reason, "PARTIAL_WRITE")
         self.assertIsNone(failed.last_good)
         self.assertEqual(partial_output, ["incomplete"])
         failed.stop()
         resumed = Monitor(self.clock, self.saved.append, self.journal)
         resumed.start("DEMO", "Monex-Demo", "XAUUSD.m")
-        self.assertFalse(resumed.poll(snapshot(tick=10003, m15=9900)))
+        self.assertFalse(resumed.poll(snapshot(tick=11003, m15=9900)))
         self.assertEqual(len(self.saved), 1)
 
 
