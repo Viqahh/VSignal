@@ -6,6 +6,12 @@ on:
   pull_request:
 
 jobs:
+  mt5-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tests/mt5/test_snapshot_source.sh
+
   web:
     runs-on: ubuntu-latest
     defaults:
