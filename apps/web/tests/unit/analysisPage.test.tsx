@@ -7,7 +7,8 @@ import * as apiClient from "../../lib/api/client";
 import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
 import {
   buildAnalysisV3Fixture, buildAutoRoutedV3Fixture,
-  buildNewsV3Fixture, buildNoTradeNoEntryV3Fixture,
+  buildNewsNoFreshEventV3Fixture, buildNewsV3Fixture,
+  buildNoTradeNoEntryV3Fixture,
 } from "../fixtures/analysisV3";
 import { buildCrossAssetAnalysisFixture, buildSilverReferenceAnalysisFixture } from "../fixtures/crossAssetAnalysis";
 import { selectedTimeframe, selectMarket } from "../support/controls";
@@ -365,6 +366,21 @@ describe("Analysis quick-mode evidence claims", () => {
     // The card states what it has, and claims no score for a strategy
     // the contract gives none.
     expect(screen.queryByTestId("rule-evidence")).not.toBeInTheDocument();
+    expect(note.textContent).not.toMatch(/score|threshold/i);
+  });
+
+  it("claims no news event when the contract recorded none", async () => {
+    // AVAILABLE + NO_FRESH_RELEVANT_NEWS with `news_evidence: null` is
+    // an accepted NEWS outcome: the provider fetch succeeded and no
+    // fresh relevant event existed. The card must not then point the
+    // reader at an event that is not there.
+    cryptoResult.mockResolvedValue(buildNewsNoFreshEventV3Fixture());
+    render(<Home />);
+    await runAnalysis();
+
+    const note = screen.getByTestId("rule-evidence-unavailable");
+    expect(note).toHaveTextContent("no news event evidence was recorded");
+    expect(note.textContent).not.toMatch(/shown under News Context/);
     expect(note.textContent).not.toMatch(/score|threshold/i);
   });
 

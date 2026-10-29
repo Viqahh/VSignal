@@ -529,7 +529,9 @@ export function SignalAiResultView({
         ) : (
           <p className="vs-empty-note" data-testid="rule-evidence-unavailable">
             {isNews
-              ? "Not applicable — the NEWS strategy has no technical rule contributions. Its evidence is the news event shown under News Context."
+              ? strategy.news_evidence
+                ? "Not applicable — the NEWS strategy has no technical rule contributions. Its evidence is the news event shown under News Context."
+                : "Not applicable — the NEWS strategy has no technical rule contributions, and no news event evidence was recorded for this result."
               : "No scored rule contributions are available for this result."}
           </p>
         )}
