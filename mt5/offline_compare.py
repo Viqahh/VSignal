@@ -16,6 +16,7 @@ class InvalidInput(ValueError):
 
 BAR_FIELDS = ("open", "high", "low", "close")
 TIMEFRAMES = {"M15": timedelta(minutes=15), "H1": timedelta(hours=1)}
+RETURNED_INTERVAL = {"M15": "15min", "H1": "1h"}
 FIXED = {
     "account_mode": "DEMO",
     "server": "Monex-Demo",
@@ -183,7 +184,7 @@ def parse_reference(text: str) -> dict:
         if not isinstance(row, dict) or set(row) != {"timeframe", "open_time", "completed", "returned_symbol", "returned_interval", "acquired_at_utc", "source_provenance", *BAR_FIELDS} or not isinstance(row["timeframe"], str) or row["timeframe"] not in TIMEFRAMES or row["completed"] is not True:
             raise InvalidInput("invalid or running reference bar")
         tf = row["timeframe"]
-        if row["returned_symbol"] != "XAU/USD" or row["returned_interval"] != tf or row["source_provenance"] not in ("owner_api_response_copy", "owner_export", "owner_transcription"):
+        if row["returned_symbol"] != "XAU/USD" or row["returned_interval"] != RETURNED_INTERVAL[tf] or row["source_provenance"] not in ("owner_api_response_copy", "owner_export", "owner_transcription"):
             raise InvalidInput("invalid owner-supplied provenance")
         opened = _utc_time(row["open_time"])
         acquired = _utc_time(row["acquired_at_utc"])

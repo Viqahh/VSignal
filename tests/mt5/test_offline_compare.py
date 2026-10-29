@@ -43,7 +43,8 @@ def reference(*, offset=2, missing=False, extra=None):
             continue
         utc = datetime.fromisoformat(local).replace(tzinfo=timezone.utc) - timedelta(hours=offset)
         rows.append({"timeframe": tf, "open_time": utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                     "completed": True, "returned_symbol": "XAU/USD", "returned_interval": tf,
+                     "completed": True, "returned_symbol": "XAU/USD",
+                     "returned_interval": {"M15": "15min", "H1": "1h"}[tf],
                      "acquired_at_utc": "2026-10-29T12:00:00Z",
                      "source_provenance": "owner_transcription",
                      **dict(zip(("open", "high", "low", "close"), values))})
@@ -64,7 +65,7 @@ class OfflineComparisonTest(unittest.TestCase):
                     result = _match_exact(tf, utc, bars[tf]["ohlc"], refs)
                     self.assertEqual(result["status"], "MATCHED_INTERVAL")
                     self.assertEqual(result["trade_readiness"], "NOT_ASSESSED")
-                    self.assertEqual(result["reference_metadata_unverified"]["returned_interval"], tf)
+                    self.assertEqual(result["reference_metadata_unverified"]["returned_interval"], {"M15": "15min", "H1": "1h"}[tf])
                 self.assertEqual(_match_exact("M15", bars["M15"]["closed"].replace(tzinfo=timezone.utc) - timedelta(hours=offset), bars["M15"]["ohlc"], refs)["signed_difference"],
                                  {"open": "0.01", "high": "0.00", "low": "0.06", "close": "-0.08"})
 
@@ -124,13 +125,18 @@ class OfflineComparisonTest(unittest.TestCase):
             bad["candles"][0].update(row_change)
             with self.subTest(row_change=row_change), self.assertRaises(InvalidInput):
                 parse_reference(json.dumps(bad))
-        for row_change in ({"returned_symbol": "XAUUSD.m"}, {"returned_interval": "H1"},
+        for row_change in ({"returned_symbol": "XAUUSD.m"}, {"returned_interval": "M15"},
+                           {"returned_interval": "H1"},
                            {"acquired_at_utc": "not-a-time"}, {"acquired_at_utc": "2026-10-29T08:00:00Z"},
                            {"source_provenance": "verified"}, {"open_time": "2026-10-29T08:37:00Z"}):
             bad = json.loads(reference())
             bad["candles"][0].update(row_change)
             with self.subTest(row_change=row_change), self.assertRaises(InvalidInput):
                 parse_reference(json.dumps(bad))
+        bad = json.loads(reference())
+        bad["candles"][1]["returned_interval"] = "H1"
+        with self.assertRaises(InvalidInput):
+            parse_reference(json.dumps(bad))
         bad = json.loads(reference())
         bad["candles"][1]["open_time"] = "2026-10-29T07:30:00Z"
         with self.assertRaises(InvalidInput):
