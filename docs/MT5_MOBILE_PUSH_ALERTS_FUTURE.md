@@ -44,6 +44,49 @@ The user should be able to choose **MANUAL** or **AUTO (scheduled observation an
 - Do not log MetaQuotes IDs, broker account credentials, account history, balances or full signal payload by default. Redact logs, use authenticated principal-to-device ownership binding and opt-out/revocation; test cross-user delivery isolation before any cloud-scale feature. A single terminal's 4-ID cap makes one shared desktop terminal **unsuitable** as a general many-user delivery service.
 - Until read-only monitoring, validated broker time/feed, alert eligibility/deduplication, access control, provider rights, supported delivery architecture, manual opt-in and delivery tests are independently accepted, this remains **future scope**, not part of PERF-AB0/A10 reporting.
 
+## MT5-PHASE-0 — source-of-truth / Manual–Auto alignment proposal (owner decision pending)
+
+**Status: PROPOSED / NOT APPROVED.** Created to reconcile the actual cross-asset contracts with PR #36's broker-qualified monitoring design and this PR's user-facing Manual/Auto/mobile-delivery requirement. The next implementation phase is **blocked until the owner accepts these choices**, the affected design is independently reviewed, and required CI runs.
+
+### 0A. Separate product capability from optional broker validation
+
+**Recommendation: two distinct monitoring products with no implicit shared eligibility.**
+
+1. **Canonical VSignal Monitoring** (proposed primary user experience): existing `CrossAssetAnalysis` (`cross-asset-analysis-v0.1`) on verified, **completed** Twelve Data `XAU/USD` M15/H1 candles is the *only* directional decision source. Final `BUY`/`SELL` and immutable top-level entry/SL/TP can become **decision-support notifications** only under a **new independently approved canonical-only alert-eligibility contract**. `NO_TRADE`, incomplete/out-of-date data, missing fresh generated decision event, and risk-rejected directions remain silent. Do not treat a request-time result as a new alert just because a page was refreshed; design a trusted new-closed-candle event boundary first. This mode must **not** claim Monex prices, broker-confirmed fills, independent execution, or guaranteed delivery. It requires appropriate provider data-use/licensing review.
+2. **Optional Monex-Qualified Observation** (separate opt-in, currently blocked): read-only `Monex-Demo / XAUUSD.m` tick/bar health and independent same-interval comparison can be displayed only after the MT5-2B2 and UTC/DST/freshness/continuity gates pass. PR #36 presently defines a **dual-feed-gated** Gold smart-alert path. Preserve its fail-closed behavior in this broker-qualified scope. It is **not** an implicit dependency for the new canonical-only user monitoring, but the canonical-only path cannot borrow #36's approval: it needs its own policy design, independent audit and acceptance.
+3. **MT5 Mobile Notifications** are an optional **delivery channel**, not a market-data source or signal engine. MetaQuotes ID is supplied by the user. Future terminal MQL5 delivery/relay must be authenticated, consented and device-bound; only terminal-confirmed sending and explicit user receipt confirmation may be claimed. A shared 4-ID terminal is not a general multi-user backend. No broker login/trade privileges.
+
+**Why the split matters:** forcing every VSignal user to connect Monex conflates an optional broker observation with the current VSignal canonical decision. Conversely, deleting PR #36's dual-feed check without an explicit replacement policy would silently weaken its assurance. **Do neither.** In the next design-only update, either add a separately scoped canonical-alert specification or explicitly revise PR #36 **after owner approval and re-review**. No implementation may assume the canonical-alert path is already accepted.
+
+### 0B. Manual and scheduled Auto UX contract
+
+- **Manual / Check Now:** existing one-shot, user-triggered CrossAssetAnalysis request; presents the latest verified completed observation, final direction (including NO_TRADE) and freshness/unavailable status. Does **not** generate a push, enroll in a repeating session, or promise tick-by-tick live trading prices.
+- **Manual / Start Monitoring–Stop:** later bounded, explicit user-started **read-only session** checking only for newly completed supported candles, using the *same* canonical decision authority. Every start/stop is visible. Crash, lost connection, stale/gapped data, permission loss, and browser/terminal shutdown stop or mark unavailable; no unapproved reconnect, persistent background worker or surprise delivery.
+- **Auto / Scheduled Monitoring:** future **per-user authenticated and explicitly opted-in cloud schedule**, not a browser timer or a Wine-on-Mac daemon, if the requirement is to run while the user's device is closed. User chooses weekdays, start/end local times, named IANA timezone, M15/H1, and Pause/Resume/Stop. Handle overnight windows and daylight-saving transitions. No retrospective catch-up after a window closes, no duplicate dispatch on restart/overlap, respect market sessions. Proposed UI shows the next expected session. Default mode = Manual Check Now, monitoring OFF, notifications OFF.
+- **Notifications are independent of mode:** monitoring may run without sending a push. Future destination toggles (in-app or verified MT5 Mobile) are separately opt-in. Throttle, dedupe, expire stale queued events, and label everything as decision-support information. AUTO means **automatic observation/scheduled notification only; NEVER auto BUY/SELL or order placement**.
+- **No hidden cross-tenant state:** authenticated principal owns preferences, schedule, device-binding and delivery events. Use bounded budgets, explicit revocation and privacy review before persisting a device ID. Never embed screenshot identifiers, account values, secrets or balances in docs/fixtures/logs.
+
+### 0C. Approved-existing vs proposed-new boundaries
+
+| Capability | Current repo evidence | Phase-0 classification |
+| --- | --- | --- |
+| One-shot CrossAssetAnalysis for XAUUSD | Existing canonical analysis path in merged main | **Existing; audit UX only**, do not rewrite |
+| Monex manual snapshot | Merged MT5-2A one-shot script | Existing **unverified-time observation**, not continuous/live |
+| Monex comparator | Draft PR #35 | Not merged; no real UTC/time approval |
+| Monex local monitoring design | Draft PR #36 | Design only; dual-feed alert guard still applies |
+| Synthetic monitoring lifecycle | Draft PR #37 | No actual MT5 connection, scheduler or notification |
+| Manual Start/Stop production monitor | No accepted implementation | **Future** after design/CI/health tests |
+| Canonical-only new decision alert stream | No accepted event stream/policy | **Proposed new branch of scope; blocked until approved** |
+| Per-user Auto schedule/cloud worker | Not implemented; A13G gates apply | **Future** after identity, abuse-budget, idempotent durable jobs |
+| Per-user MT5 Mobile push | Draft PR #42 design only | **Future**; prove terminal-side delivery/consent first |
+
+### Phase-0 exit checklist (do not skip)
+
+- Owner signs off: (a) canonical-only VSignal alert path independent of Monex, (b) Monex data as *optional* separate observation, (c) user Manual Check Now/Start-Stop and scheduled Auto behavior, (d) default-off per-channel notifications, (e) server-backed scheduled monitoring if device-off support is wanted, and (f) no auto trading.
+- Independent reviewer verifies exact real `CrossAssetAnalysis` fields, decision-creation event source, source freshness/time and full NO_TRADE guard; checks product-access/provider licensing/identity dependencies; confirms existing PR #36 contract is **not** bypassed.
+- Make the **minimal approved** design amendment/addendum (no algorithm/production changes) and run required CI on exact latest SHA. PRs #35–#37 remain Draft until their own validation/approval.
+- Only then proceed to dependency CI/merge gate (Phase 1). **No live monitoring, notifications, web UI, scheduler, MT5 terminal changes or broker/network calls** are permitted by Phase 0.
+
 ## Sequenced delivery roadmap — no phase skipping
 
 **Definition first:** "live monitoring" means repeated checks of **new completed, verified candles** and final VSignal decisions; it does not mean guaranteed fresh ticks, account execution or auto-trading. The two data systems are separate:
