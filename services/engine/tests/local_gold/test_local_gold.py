@@ -96,10 +96,13 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
     broker = evidence(
         open=reference.open, high=reference.high, low=reference.low, close=reference.close
     )
+    assert compare(None, analysis, reference, policy(), NOW)[0] == "UNAVAILABLE"
     assert compare(broker, analysis, reference, None, NOW)[0] == "UNAVAILABLE"
     verified = compare(broker, analysis, reference, policy(), NOW)
     assert verified[0] == "VERIFIED"
     assert verified[2]["broker"]["captured_at_utc"] == NOW.isoformat()
+    wrong_offset = compare(broker, analysis, reference, policy(broker_utc_offset_seconds=3600), NOW)
+    assert wrong_offset[0] != "VERIFIED"
     assert (
         compare(
             broker,
@@ -184,9 +187,10 @@ def test_replay_out_of_order_cooldown_and_durable_dedup(tmp_path: Path):
 
 def test_no_trade_cooldown_and_expired_outbox(tmp_path: Path):
     journal = Journal(tmp_path / "gold.db")
-    journal.set_consent(True)
     journal.record_owner_attested_binding("a" * 64, NOW)
     analysis, _ = build()
+    assert not journal.reserve_alert(analysis, evidence(), policy(), NOW)  # opt-in OFF
+    journal.set_consent(True)
     no_trade = analysis.model_copy(update={"direction": type(analysis.direction).NO_TRADE})
     assert not journal.reserve_alert(no_trade, evidence(), policy(), NOW)
     assert journal.reserve_alert(analysis, evidence(), policy(cooldown_seconds=120), NOW)

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { PageHeader } from "../../components/ui/PageHeader";
+import { formatUtcTimestamp } from "../../lib/format/datetime";
 
 type View = {
   simulated?: boolean;
@@ -75,10 +76,15 @@ export function GoldMonitor() {
     {error && <p role="alert" className="rounded-md border border-red-500 p-3 text-red-200">{error}</p>}
     {busy && <p role="status" className="text-sm">Checking local monitor…</p>}
     {view && <>
+      <div className="rounded-lg border border-border bg-card p-4" role="status" aria-live="polite">
+        <p className="font-semibold">Monitoring: {view.running ? "OBSERVING" : "STOPPED"}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{view.running ? "Observing new local broker snapshots. No scheduler is active." : "Manual monitoring stopped. The verification below is the last check, not an active session."}</p>
+      </div>
       <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
+        <p className="text-sm font-medium">Last verification</p>
         <p className="text-lg font-semibold">{view.simulated ? `SIMULATED ${view.verification}` : view.verification}</p><p>{view.reason}</p>
         {view.simulated && <p className="mt-1 text-sm font-semibold">Synthetic prices and UTC mapping. This is not Monex or Twelve Data verification.</p>}
-        {view.checked_at_utc && <p className="mt-1 text-xs">Last comparison: {view.checked_at_utc}</p>}
+        {view.checked_at_utc && <p className="mt-1 text-xs">Checked: {formatUtcTimestamp(view.checked_at_utc, true)}</p>}
       </div>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={() => void run("status")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Refresh status</button>
@@ -86,23 +92,22 @@ export function GoldMonitor() {
         <button type="button" disabled={busy || view.running} onClick={() => void run("start")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Start manual monitoring</button>
         <button type="button" disabled={busy || !view.running} onClick={() => void run("stop")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Stop</button>
       </div>
-      <p className="text-sm text-muted-foreground">{view.running ? "Observing new local broker snapshots. No scheduler is active." : "Manual monitoring stopped."}</p>
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="broker-heading">
           <h2 id="broker-heading" className="font-semibold">Broker evidence</h2>
           {view.broker ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
             <dt>Source</dt><dd className="break-all">{view.broker.server} / {view.broker.symbol}</dd>
             <dt>Bid / Ask</dt><dd className="break-all">{view.broker.bid} / {view.broker.ask}</dd>
-            <dt>Closed M15 (server)</dt><dd className="break-all">{view.broker.closed_open_server}</dd>
-            <dt>Mapped UTC</dt><dd className="break-all">{view.broker.closed_open_utc ?? "Unverified"}</dd>
-            <dt>Captured UTC</dt><dd className="break-all">{view.broker.captured_at_utc ?? "Unavailable"}</dd>
+            <dt>Closed M15 (server)</dt><dd className="break-all">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
+            <dt>Mapped UTC</dt><dd className="break-all">{view.broker.closed_open_utc ? formatUtcTimestamp(view.broker.closed_open_utc, true) : "Unverified"}</dd>
+            <dt>Captured UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.captured_at_utc, true)}</dd>
           </dl> : <p className="mt-2 text-sm">No broker snapshot received.</p>}
         </section>
         <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="reference-heading">
           <h2 id="reference-heading" className="font-semibold">Twelve Data reference</h2>
           {view.reference ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
             <dt>Source</dt><dd className="break-all">{view.reference.provider} / {view.reference.symbol}</dd>
-            <dt>Closed M15 UTC</dt><dd className="break-all">{view.reference.open_utc}</dd>
+            <dt>Closed M15 UTC</dt><dd className="break-all">{formatUtcTimestamp(view.reference.open_utc, true)}</dd>
             <dt>Close</dt><dd className="break-all">{view.reference.close}</dd>
             <dt>OHLC differences</dt><dd className="break-all">{view.differences ? Object.entries(view.differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
           </dl> : <p className="mt-2 text-sm">Run Check Now after broker evidence arrives.</p>}
@@ -110,7 +115,7 @@ export function GoldMonitor() {
       </div>
       <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="decision-heading">
         <h2 id="decision-heading" className="font-semibold">Final VSignal decision</h2>
-        <p className="mt-2 text-sm">{view.decision ? `${view.decision.direction} · ${view.decision.latest_observation} · entry ${view.decision.entry ?? "—"}` : "Unavailable"}</p>
+        <p className="mt-2 text-sm">{view.decision ? `${view.decision.direction} · ${formatUtcTimestamp(view.decision.latest_observation, true)} · entry ${view.decision.entry ?? "—"}` : "Unavailable"}</p>
         <p className="mt-2 text-sm">Alert: {view.alert}. Delivery: {view.delivery}. Device: {view.device_bound ? "bound" : "not verified"}.</p>
         <label className="mt-4 flex items-start gap-3 text-sm">
           <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => void run("consent", event.target.checked)} className="mt-1 size-5" />

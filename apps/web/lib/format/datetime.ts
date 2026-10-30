@@ -9,7 +9,7 @@ const MONTHS = [
   "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
 ];
 
-export function formatUtcTimestamp(iso: string | null | undefined): string {
+export function formatUtcTimestamp(iso: string | null | undefined, showSeconds = false): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
@@ -19,8 +19,9 @@ export function formatUtcTimestamp(iso: string | null | undefined): string {
   const year = date.getUTCFullYear();
   const hours = String(date.getUTCHours()).padStart(2, "0");
   const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+  const seconds = showSeconds ? `:${String(date.getUTCSeconds()).padStart(2, "0")}` : "";
 
-  return `${day} ${month} ${year}, ${hours}:${minutes} UTC`;
+  return `${day} ${month} ${year}, ${hours}:${minutes}${seconds} UTC`;
 }
 
 export function formatOrDash(value: string | null | undefined): string {

@@ -75,6 +75,25 @@ describe("owner-local Gold BFF", () => {
     delete process.env.VSIGNAL_LOCAL_GOLD_DEMO;
   });
 
+  it("shows Stop separately from the last verification and formats UTC", async () => {
+    const checked = { ...view, verification: "VERIFIED", checked_at_utc: "2026-09-23T12:00:00Z" };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(checked), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...checked, running: true }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Start manual monitoring" }));
+    expect(await screen.findByText("Monitoring: OBSERVING")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(checked), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    expect(screen.getByText("Last verification")).toBeInTheDocument();
+    expect(screen.getByText("VERIFIED")).toBeInTheDocument();
+    expect(screen.getByText("Checked: 23 Sep 2026, 12:00:00 UTC")).toBeInTheDocument();
+    expect(screen.getByText(/not an active session/i)).toBeInTheDocument();
+  });
+
   it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(
     "shows %s and keeps live delivery clearly disabled", async (verification) => {
     render(<GoldMonitor />);
