@@ -94,6 +94,24 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByText(/not an active session/i)).toBeInTheDocument();
   });
 
+  it("separates terminal capture, file mtime and bridge read time", async () => {
+    const unverified = { ...view, broker: {
+      server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2500.20", ask: "2500.40",
+      closed_open_server: "2026-09-23T09:45:00", terminal_capture_utc: null,
+      file_modified_utc: "2026-09-23T07:02:43Z", bridge_read_at_utc: "2026-09-23T07:11:32Z",
+    }, quote_eligibility: "UNVERIFIED" };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(unverified), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("Terminal capture UTC")).toBeInTheDocument();
+    expect(screen.getByText("File modified UTC")).toBeInTheDocument();
+    expect(screen.getByText("Bridge read UTC")).toBeInTheDocument();
+    expect(screen.getAllByText("UNVERIFIED").length).toBeGreaterThan(0);
+    expect(screen.getByText("23 Sep 2026, 07:02:43 UTC")).toBeInTheDocument();
+    expect(screen.getByText("23 Sep 2026, 07:11:32 UTC")).toBeInTheDocument();
+  });
+
   it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(
     "shows %s and keeps live delivery clearly disabled", async (verification) => {
     render(<GoldMonitor />);

@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.cross_asset.providers import CrossAssetCandle
 from app.cross_asset.runtime import CrossAssetAnalysis
@@ -50,9 +50,10 @@ class BrokerEvidence(BaseModel):
     symbol: str = "XAUUSD.m"
     timeframe: str = "M15"
     nonce: str = Field(min_length=16, max_length=64, pattern=r"^[a-f0-9]+$")
-    captured_before_utc: datetime
-    captured_after_utc: datetime
+    bridge_read_before_utc: datetime
+    bridge_read_after_utc: datetime
     file_modified_utc: datetime
+    terminal_capture_utc: datetime | None = None
     tick_time_server: datetime
     closed_open_server: datetime
     running_open_server: datetime
@@ -73,12 +74,18 @@ class BrokerEvidence(BaseModel):
             "M15",
         ):
             raise ValueError("wrong broker source identity")
-        for value in (self.captured_before_utc, self.captured_after_utc, self.file_modified_utc):
+        for value in (
+            self.bridge_read_before_utc, self.bridge_read_after_utc, self.file_modified_utc
+        ):
             utc(value)
-        if self.file_modified_utc > self.captured_after_utc:
+        if self.terminal_capture_utc is not None:
+            utc(self.terminal_capture_utc)
+            if self.terminal_capture_utc > self.bridge_read_after_utc:
+                raise ValueError("terminal capture is future dated")
+        if self.file_modified_utc > self.bridge_read_after_utc:
             raise ValueError("snapshot file is future dated")
-        if self.captured_after_utc < self.captured_before_utc:
-            raise ValueError("invalid capture order")
+        if self.bridge_read_after_utc < self.bridge_read_before_utc:
+            raise ValueError("invalid bridge read order")
         for value in (self.tick_time_server, self.closed_open_server, self.running_open_server):
             if value.tzinfo is not None:
                 raise ValueError("broker time must remain raw")
@@ -112,7 +119,7 @@ class ApprovedPolicy(BaseModel):
     timeframe: str = "M15"
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     utc_dst_proof_id: str = Field(min_length=1, max_length=128)
-    max_capture_seconds: int = Field(gt=0)
+    max_bridge_lag_seconds: int = Field(gt=0)
     max_quote_age_seconds: int = Field(gt=0)
     max_bar_age_seconds: int = Field(gt=0)
     max_reference_age_seconds: int = Field(gt=0)
@@ -146,22 +153,24 @@ class ApprovedPolicy(BaseModel):
 
 def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: datetime) -> str | None:
     utc(now)
+    if evidence.terminal_capture_utc is None:
+        return "Terminal capture UTC unverified"
     if not policy.valid_from_utc <= now <= policy.valid_until_utc:
         return "Broker approval window inactive"
-    if evidence.captured_after_utc - evidence.captured_before_utc > timedelta(
-        seconds=policy.max_capture_seconds
-    ) or evidence.captured_after_utc - evidence.file_modified_utc > timedelta(
-        seconds=policy.max_capture_seconds
+    if evidence.bridge_read_after_utc - evidence.bridge_read_before_utc > timedelta(
+        seconds=policy.max_bridge_lag_seconds
+    ) or evidence.bridge_read_after_utc - evidence.file_modified_utc > timedelta(
+        seconds=policy.max_bridge_lag_seconds
     ):
-        return "Broker capture window stale"
-    if evidence.captured_after_utc > now or now - evidence.captured_after_utc > timedelta(
+        return "Broker file or bridge read stale"
+    if evidence.bridge_read_after_utc > now or now - evidence.terminal_capture_utc > timedelta(
         seconds=policy.max_quote_age_seconds
     ):
-        return "Broker capture stale or future dated"
+        return "Terminal capture stale or future dated"
     tick_utc = (
         evidence.tick_time_server - timedelta(seconds=policy.broker_utc_offset_seconds)
     ).replace(tzinfo=UTC)
-    if tick_utc > evidence.captured_after_utc or tick_utc > now or now - tick_utc > timedelta(
+    if tick_utc > evidence.terminal_capture_utc or tick_utc > now or now - tick_utc > timedelta(
         seconds=policy.max_quote_age_seconds
     ):
         return "Broker tick stale or future dated"
@@ -192,6 +201,8 @@ def reference_freshness(
 def quote_eligibility(
     evidence: BrokerEvidence, entry: Decimal | None, policy: ApprovedPolicy
 ) -> str:
+    if evidence.terminal_capture_utc is None:
+        return "UNVERIFIED"
     if (
         not policy.quote_policy_id
         or policy.max_quote_entry_delta is None
@@ -227,7 +238,10 @@ def compare(
             "bid": str(evidence.bid),
             "ask": str(evidence.ask),
             "closed_open_server": evidence.closed_open_server.isoformat(),
-            "captured_at_utc": evidence.captured_after_utc.isoformat(),
+            "bridge_read_at_utc": evidence.bridge_read_after_utc.isoformat(),
+            "file_modified_utc": evidence.file_modified_utc.isoformat(),
+            "terminal_capture_utc": evidence.terminal_capture_utc.isoformat()
+            if evidence.terminal_capture_utc else None,
         },
         "reference": {
             "provider": analysis.provider,
@@ -242,6 +256,8 @@ def compare(
             "UTC/DST, source rights, freshness and price policy unapproved",
             details,
         )
+    if evidence.terminal_capture_utc is None:
+        return "UNAVAILABLE", "Terminal capture UTC unverified", details
     if not policy.valid_from_utc <= now <= policy.valid_until_utc:
         return "UNAVAILABLE", "Broker approval window inactive", details
     reference_stale = reference_freshness(analysis.generated_at, reference.open_time, policy, now)
@@ -418,15 +434,24 @@ class Journal:
         digest = hashlib.sha256(payload.encode()).hexdigest()
         with self.open() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Legacy SQLite column `captured` stores bridge read time, never MT5 capture UTC.
             previous = db.execute(
-                "SELECT captured FROM evidence ORDER BY id DESC LIMIT 1"
+                "SELECT captured,payload FROM evidence ORDER BY id DESC LIMIT 1"
             ).fetchone()
-            if previous and evidence.captured_after_utc.isoformat() <= previous[0]:
-                return False
+            if previous:
+                try:
+                    prior_tick = datetime.fromisoformat(json.loads(previous[1])["tick_time_server"])
+                except (ValueError, KeyError, TypeError):
+                    return False
+                if (
+                    evidence.bridge_read_after_utc.isoformat() <= previous[0]
+                    or evidence.tick_time_server <= prior_tick
+                ):
+                    return False
             try:
                 db.execute(
                     "INSERT INTO evidence (nonce,digest,captured,payload) VALUES (?,?,?,?)",
-                    (evidence.nonce, digest, evidence.captured_after_utc.isoformat(), payload),
+                    (evidence.nonce, digest, evidence.bridge_read_after_utc.isoformat(), payload),
                 )
             except sqlite3.IntegrityError:
                 return False
@@ -456,7 +481,10 @@ class Journal:
             if invalid == ("1",):
                 return None
             row = db.execute("SELECT payload FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
-        return BrokerEvidence.model_validate_json(row[0]) if row else None
+        try:
+            return BrokerEvidence.model_validate_json(row[0]) if row else None
+        except ValidationError:
+            return None
 
     def reserve_alert(
         self,
@@ -523,7 +551,7 @@ class Journal:
             started = session_started(running[0] if running else None, now)
             if (
                 started is None
-                or evidence.captured_after_utc < started
+                or evidence.terminal_capture_utc < started
                 or latest != (evidence.nonce,)
                 or invalid == ("1",)
             ):
@@ -582,7 +610,10 @@ class Journal:
                 return False
             event_key, _, payload, broker_payload = row
             decision = CrossAssetAnalysis.model_validate_json(payload)
-            broker = BrokerEvidence.model_validate_json(broker_payload)
+            try:
+                broker = BrokerEvidence.model_validate_json(broker_payload)
+            except ValidationError:
+                return False
             if decision.direction.value not in ("BUY", "SELL"):
                 return False
             latest = db.execute("SELECT nonce FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
@@ -594,7 +625,8 @@ class Journal:
             except ValueError:
                 return False
             if (
-                broker.captured_after_utc < started
+                broker.terminal_capture_utc is None
+                or broker.terminal_capture_utc < started
                 or latest != (broker.nonce,)
                 or invalid == ("1",)
                 or broker_freshness(broker, policy, now)
@@ -611,7 +643,7 @@ class Journal:
                 f"{decision.provider} bar={decision.latest_observation} "
                 f"gen={short_time(decision.generated_at)} broker=Monex-Demo/XAUUSD.m "
                 f"VERIFIED bid={broker.bid} ask={broker.ask} "
-                f"at={short_time(broker.captured_after_utc)}"
+                f"cap={short_time(broker.terminal_capture_utc)}"
             )
             if len(message) > 200:
                 return False

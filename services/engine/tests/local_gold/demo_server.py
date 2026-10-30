@@ -57,7 +57,7 @@ def create_demo(db_path: Path) -> FastAPI:
         broker_utc_offset_seconds=0,
         valid_from_utc=now - timedelta(hours=1),
         valid_until_utc=now + timedelta(hours=1),
-        max_capture_seconds=10,
+        max_bridge_lag_seconds=10,
         max_quote_age_seconds=600,
         max_bar_age_seconds=900,
         max_reference_age_seconds=900,
@@ -78,9 +78,10 @@ def create_demo(db_path: Path) -> FastAPI:
     Journal(db_path).ingest(
         BrokerEvidence(
             nonce=secrets.token_hex(16),
-            captured_before_utc=now - timedelta(seconds=2),
-            captured_after_utc=now,
+            bridge_read_before_utc=now - timedelta(seconds=2),
+            bridge_read_after_utc=now,
             file_modified_utc=now - timedelta(seconds=2),
+            terminal_capture_utc=now,
             tick_time_server=(now - timedelta(seconds=1)).replace(tzinfo=None),
             closed_open_server=latest.open_time.replace(tzinfo=None),
             running_open_server=(latest.open_time + timedelta(minutes=15)).replace(tzinfo=None),

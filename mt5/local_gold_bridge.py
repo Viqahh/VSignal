@@ -1,8 +1,8 @@
 """One-shot, read-only local snapshot relay. No terminal or provider calls.
 
 The existing MT5-2A file has raw broker time only. This relay records local
-UTC read provenance; the backend still requires separately approved UTC/DST
-and comparison policy before it can mark a record VERIFIED.
+UTC file-read provenance, not terminal capture UTC. The backend cannot verify
+this snapshot or produce an alert without a separate trusted capture path.
 """
 
 from __future__ import annotations
@@ -43,9 +43,10 @@ def collect(path: Path, *, before: datetime | None = None, after: datetime | Non
         "symbol": "XAUUSD.m",
         "timeframe": "M15",
         "nonce": secrets.token_hex(16),
-        "captured_before_utc": before.isoformat(),
-        "captured_after_utc": after.isoformat(),
+        "bridge_read_before_utc": before.isoformat(),
+        "bridge_read_after_utc": after.isoformat(),
         "file_modified_utc": modified.isoformat(),
+        "terminal_capture_utc": None,
         "tick_time_server": datetime.strptime(
             fields["tick_time_server"], "%Y.%m.%d %H:%M:%S"
         ).isoformat(),

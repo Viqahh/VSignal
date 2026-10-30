@@ -135,12 +135,10 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
         if evidence is None
         else "UTC/DST and comparison unverified"
     )
-    if (
-        evidence
-        and policy
-        and now - evidence.captured_after_utc > timedelta(seconds=policy.max_quote_age_seconds)
-    ):
-        status, reason = "STALE", "Broker capture stale"
+    if evidence and evidence.terminal_capture_utc is None:
+        reason = "Terminal capture UTC unverified"
+    elif evidence and policy and broker_freshness(evidence, policy, now):
+        status, reason = "STALE", "Broker evidence expired"
     return {
         "running": journal.running(now),
         "consent": journal.consent(),
@@ -152,7 +150,10 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
             "symbol": evidence.symbol,
             "bid": str(evidence.bid),
             "ask": str(evidence.ask),
-            "captured_at_utc": evidence.captured_after_utc.isoformat(),
+            "bridge_read_at_utc": evidence.bridge_read_after_utc.isoformat(),
+            "file_modified_utc": evidence.file_modified_utc.isoformat(),
+            "terminal_capture_utc": evidence.terminal_capture_utc.isoformat()
+            if evidence.terminal_capture_utc else None,
             "closed_open_server": evidence.closed_open_server.isoformat(),
         }
         if evidence
@@ -215,8 +216,11 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
     if (
         evidence is None
         or policy is None
+        or evidence.terminal_capture_utc is None
         or not policy.valid_from_utc <= now <= policy.valid_until_utc
     ):
+        if evidence is not None and evidence.terminal_capture_utc is None:
+            journal.set_running(False)
         return _status(journal)
     try:
         build = CrossAssetAnalysisService(
@@ -327,6 +331,8 @@ async def ingest(request: Request) -> dict:
             return result
 
         evidence = BrokerEvidence.model_validate(json.loads(raw, object_pairs_hook=unique))
+        if evidence.terminal_capture_utc is not None:
+            raise ValueError("untrusted terminal capture claim")
     except (ValidationError, ValueError, UnicodeError) as exc:
         journal.invalidate_source()
         raise HTTPException(422, "invalid broker evidence") from exc
@@ -336,12 +342,15 @@ async def ingest(request: Request) -> dict:
     if not journal.ingest(evidence):
         journal.invalidate_source()
         raise HTTPException(409, "duplicate or out-of-order broker evidence")
+    if evidence.terminal_capture_utc is None:
+        journal.set_running(False)
+        return _status(journal)
     # Start means observe new local evidence; it never starts a cloud scheduler.
     if (
         policy
         and policy.valid_from_utc <= now <= policy.valid_until_utc
         and journal.refresh_running(
-            now, policy.max_monitor_gap_seconds, evidence.captured_after_utc
+            now, policy.max_monitor_gap_seconds, evidence.terminal_capture_utc
         )
     ):
         new_candle = (

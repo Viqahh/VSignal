@@ -58,7 +58,7 @@ def policy(**updates):
         broker_utc_offset_seconds=0,
         valid_from_utc=NOW - timedelta(days=1),
         valid_until_utc=NOW + timedelta(days=1),
-        max_capture_seconds=10,
+        max_bridge_lag_seconds=10,
         max_quote_age_seconds=30,
         max_bar_age_seconds=60,
         max_reference_age_seconds=60,
@@ -83,8 +83,8 @@ def alert_policy(**updates):
 def evidence(**updates):
     row = dict(
         nonce="0123456789abcdef0123456789abcdef",
-        captured_before_utc=NOW - timedelta(seconds=2),
-        captured_after_utc=NOW,
+        bridge_read_before_utc=NOW - timedelta(seconds=2),
+        bridge_read_after_utc=NOW,
         file_modified_utc=NOW - timedelta(seconds=2),
         tick_time_server=NOW.replace(tzinfo=None),
         closed_open_server=OPEN.replace(tzinfo=None),
@@ -97,6 +97,7 @@ def evidence(**updates):
         close="2561",
     )
     row.update(updates)
+    row.setdefault("terminal_capture_utc", row["bridge_read_after_utc"])
     return BrokerEvidence(**row)
 
 
@@ -109,7 +110,8 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
     assert compare(broker, analysis, reference, None, NOW)[0] == "UNAVAILABLE"
     verified = compare(broker, analysis, reference, policy(), NOW)
     assert verified[0] == "VERIFIED"
-    assert verified[2]["broker"]["captured_at_utc"] == NOW.isoformat()
+    assert verified[2]["broker"]["bridge_read_at_utc"] == NOW.isoformat()
+    assert verified[2]["broker"]["terminal_capture_utc"] == NOW.isoformat()
     wrong_offset = compare(broker, analysis, reference, policy(broker_utc_offset_seconds=3600), NOW)
     assert wrong_offset[0] != "VERIFIED"
     assert (
@@ -153,7 +155,7 @@ def test_invalid_identity_time_quote_and_raw_broker_time():
         dict(timeframe="H1"),
         dict(ask="1"),
         dict(closed_open_server=NOW.replace(tzinfo=None)),
-        dict(captured_after_utc=NOW.replace(tzinfo=None)),
+        dict(bridge_read_after_utc=NOW.replace(tzinfo=None)),
     ):
         with pytest.raises(ValueError):
             evidence(**change)
@@ -197,6 +199,77 @@ def test_quote_is_separate_from_bar_verification_and_requires_approval(
     assert view["verification"] == "VERIFIED"  # completed bars only
     assert view["quote_eligibility"] == "MISMATCH"
     assert view["alert"] == "SUPPRESSED"
+
+
+def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
+    monkeypatch, tmp_path: Path
+):
+    analysis, reference = build()
+    later = NOW + timedelta(minutes=1)
+    raw = evidence(
+        terminal_capture_utc=None,
+        bridge_read_before_utc=later,
+        bridge_read_after_utc=later,
+        file_modified_utc=later,  # even a rewritten mtime is not capture proof
+        tick_time_server=NOW.replace(tzinfo=None),
+        open=reference.open,
+        high=reference.high,
+        low=reference.low,
+        close=reference.close,
+    )
+    assert compare(raw, analysis, reference, alert_policy(), later)[0] == "UNAVAILABLE"
+    assert compare(
+        raw, analysis, reference, alert_policy(broker_utc_offset_seconds=3600), later
+    )[0] == "UNAVAILABLE"
+    assert quote_eligibility(raw, analysis.entry, alert_policy()) == "UNVERIFIED"
+    with pytest.raises(ValueError):
+        BrokerEvidence.model_validate({
+            **raw.model_dump(),
+            "captured_before_utc": later,
+        })
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return later
+
+    class NoProvider:
+        def __init__(self):
+            raise AssertionError("unverified broker evidence must not spend provider budget")
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", NoProvider)
+    monkeypatch.setattr(gold_api, "_policy", alert_policy)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    journal = Journal(tmp_path / "gold.db")
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
+    owner = {"Authorization": "Bearer " + "o" * 32}
+    bridge = {"Authorization": "Bearer " + "b" * 32}
+    forged = raw.model_copy(update={"terminal_capture_utc": later})
+    assert client.post(
+        "/api/local/gold/evidence", headers=bridge, json=forged.model_dump(mode="json")
+    ).status_code == 422
+    assert client.post(
+        "/api/local/gold/evidence", headers=bridge, json=raw.model_dump(mode="json")
+    ).status_code == 200
+    checked = client.post("/api/local/gold/check", headers=owner).json()
+    assert checked["verification"] == "UNAVAILABLE"
+    assert client.post("/api/local/gold/start", headers=owner).status_code == 409
+    journal.set_running(True, later, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    assert not journal.reserve_alert(analysis, raw, alert_policy(), later)
+    assert not journal.export_one(tmp_path / "blocked.txt", alert_policy(), later)
+    replay = raw.model_copy(update={
+        "nonce": "abcdef0123456789abcdef0123456789",
+        "bridge_read_before_utc": later + timedelta(seconds=1),
+        "bridge_read_after_utc": later + timedelta(seconds=1),
+        "file_modified_utc": later + timedelta(seconds=1),
+    })
+    assert not journal.ingest(replay)  # new read and nonce do not make an old tick new
 
 
 def test_cached_verified_and_export_expire_at_tick_boundary(monkeypatch, tmp_path: Path):
@@ -251,7 +324,8 @@ def test_replay_out_of_order_cooldown_and_durable_dedup(tmp_path: Path):
     assert not journal.ingest(first)
     assert not journal.ingest(
         evidence(
-            nonce="abcdef0123456789abcdef0123456789", captured_after_utc=NOW - timedelta(seconds=1)
+            nonce="abcdef0123456789abcdef0123456789",
+            bridge_read_after_utc=NOW - timedelta(seconds=1),
         )
     )
     assert Journal(tmp_path / "gold.db").latest() == first
@@ -303,8 +377,8 @@ def test_no_trade_cooldown_and_expired_outbox(tmp_path: Path):
     later = NOW + timedelta(minutes=15)
     second = evidence(
         nonce="abcdef0123456789abcdef0123456789",
-        captured_before_utc=later - timedelta(seconds=2),
-        captured_after_utc=later,
+        bridge_read_before_utc=later - timedelta(seconds=2),
+        bridge_read_after_utc=later,
         file_modified_utc=later - timedelta(seconds=2),
         tick_time_server=later.replace(tzinfo=None),
         closed_open_server=NOW.replace(tzinfo=None),
@@ -336,8 +410,8 @@ def test_manual_session_expires_and_stop_cancels_pending(tmp_path: Path):
 def test_completed_candle_event_expiry_blocks_reservation(tmp_path: Path):
     later = NOW + timedelta(seconds=61)
     broker = evidence(
-        captured_before_utc=later - timedelta(seconds=2),
-        captured_after_utc=later,
+        bridge_read_before_utc=later - timedelta(seconds=2),
+        bridge_read_after_utc=later,
         file_modified_utc=later - timedelta(seconds=2),
         tick_time_server=later.replace(tzinfo=None),
     )
@@ -376,13 +450,15 @@ def test_local_api_disabled_auth_and_consent(monkeypatch, tmp_path: Path):
     )
     assert (
         client.post(
-            "/api/local/gold/evidence", headers=bridge, json=evidence().model_dump(mode="json")
+            "/api/local/gold/evidence", headers=bridge,
+            json=evidence(terminal_capture_utc=None).model_dump(mode="json")
         ).status_code
         == 200
     )
     assert (
         client.post(
-            "/api/local/gold/evidence", headers=bridge, json=evidence().model_dump(mode="json")
+            "/api/local/gold/evidence", headers=bridge,
+            json=evidence(terminal_capture_utc=None).model_dump(mode="json")
         ).status_code
         == 409
     )
@@ -436,7 +512,6 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
     )
     client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
     headers = {"Authorization": "Bearer " + "o" * 32}
-    bridge = {"Authorization": "Bearer " + "b" * 32}
     first = client.post("/api/local/gold/check", headers=headers).json()
     assert first["verification"] == "VERIFIED"
     assert first["alert"] == "SUPPRESSED"  # opt-in and pairing absent
@@ -451,8 +526,8 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
     Clock.current = NOW + timedelta(minutes=15)
     new_bar = evidence(
         nonce="abcdef0123456789abcdef0123456789",
-        captured_before_utc=Clock.current - timedelta(seconds=2),
-        captured_after_utc=Clock.current,
+        bridge_read_before_utc=Clock.current - timedelta(seconds=2),
+        bridge_read_after_utc=Clock.current,
         file_modified_utc=Clock.current - timedelta(seconds=2),
         tick_time_server=Clock.current.replace(tzinfo=None),
         closed_open_server=NOW.replace(tzinfo=None),
@@ -462,9 +537,11 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
         low=reference.low,
         close=reference.close,
     )
-    eligible = client.post(
-        "/api/local/gold/evidence", headers=bridge, json=new_bar.model_dump(mode="json")
-    ).json()
+    assert journal.ingest(new_bar)
+    assert journal.refresh_running(
+        Clock.current, alert_policy().max_monitor_gap_seconds, new_bar.bridge_read_after_utc
+    )
+    eligible = gold_api.check(journal, new_candle_event=True)
     assert eligible["alert"] == "RESERVED_DISABLED"
     assert eligible["delivery"] == "DISABLED"
     assert client.post("/api/local/gold/check", headers=headers).json()["alert"] == "SUPPRESSED"
@@ -480,21 +557,20 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
     same_bar = new_bar.model_copy(
         update={
             "nonce": "fedcba9876543210fedcba9876543210",
-            "captured_before_utc": Clock.current - timedelta(seconds=1),
-            "captured_after_utc": Clock.current,
+            "bridge_read_before_utc": Clock.current - timedelta(seconds=1),
+            "bridge_read_after_utc": Clock.current,
             "file_modified_utc": Clock.current - timedelta(seconds=1),
             "tick_time_server": Clock.current.replace(tzinfo=None),
         }
     )
-    refreshed = client.post(
-        "/api/local/gold/evidence", headers=bridge, json=same_bar.model_dump(mode="json")
-    ).json()
+    assert journal.ingest(same_bar)
+    assert journal.refresh_running(
+        Clock.current, alert_policy().max_monitor_gap_seconds, same_bar.bridge_read_after_utc
+    )
+    refreshed = gold_api.check(journal, new_candle_event=False)
     assert refreshed["alert"] == "SUPPRESSED"
     assert not journal.export_one(tmp_path / "refreshed.txt", alert_policy(), Clock.current)
-    replay = client.post(
-        "/api/local/gold/evidence", headers=bridge, json=same_bar.model_dump(mode="json")
-    )
-    assert replay.status_code == 409
+    assert not journal.ingest(same_bar)
 
     class FailingGateway:
         def fetch(self, *_args, **_kwargs):

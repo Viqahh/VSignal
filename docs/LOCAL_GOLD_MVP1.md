@@ -54,9 +54,14 @@ demo tokens or thresholds into a real approved policy.
 - `python -m mt5.local_gold_bridge <snapshot>` is a **future manual**
   one-shot relay of the existing MT5-2A file to the fixed loopback backend.
   It validates exact demo/server/symbol and completed bars before sending.
-  It records UTC read times and file modification time independently, while
-  preserving raw broker times. It does not prove the broker's UTC offset or
-  DST rule, file origin, or quote equality. Manual Start requires a fresh
+  It records `bridge_read_before_utc`/`bridge_read_after_utc` around the later
+  file read and `file_modified_utc` from mutable filesystem metadata, while
+  preserving raw broker times. `terminal_capture_utc` is `null`: the existing
+  script provides no independently trusted UTC capture timestamp. These times
+  are distinct; a later read or changed mtime cannot prove capture freshness.
+  The backend rejects a client-supplied capture timestamp and marks real
+  snapshots UNAVAILABLE without calling Twelve Data. It does not prove the
+  broker's UTC offset or DST rule, file origin, or quote equality. Manual Start requires a fresh
   VERIFIED Check Now and an approved session gap; it observes subsequent
   ingests only while that gap holds in the same backend process. Stop and
   consent revocation cancel pending exports. Invalid/replayed broker input
@@ -67,12 +72,13 @@ demo tokens or thresholds into a real approved policy.
   to a separately reviewed local JSON policy. Its fields are the
   `ApprovedPolicy` contract in `services/engine/app/local_gold.py`: exact
   broker/server/symbol/M15, dated UTC/DST proof and validity window,
-  provider/source-rights approval, capture/quote/bar/reference age limits,
+  provider/source-rights approval, bridge lag/quote/bar/reference age limits,
   OHLC difference bound, alert expiry, cooldown and monitor gap. Every number needs
   observed evidence and owner approval; H1 requires its own policy and code
   review. The existing PR #36 dual-feed gate is unchanged.
 - Check Now runs the accepted Twelve Data `CrossAssetAnalysisService.build`
-  only after the policy gate. It compares the exact completed M15 UTC
+  only after the policy and trusted terminal-capture gates. Only the clearly
+  labeled synthetic demo fixture supplies capture UTC in this branch. It compares the exact completed M15 UTC
   interval, OHLC bound, quote and file freshness. The website displays
   `VERIFIED`, `MISMATCH`, `STALE` or `UNAVAILABLE` with separate broker and
   reference provenance. A status read never spends provider budget.
@@ -82,7 +88,7 @@ demo tokens or thresholds into a real approved policy.
   one-alert-per-candle constraint. NO_TRADE is silent. Alert reservation and
   export are at most once. Check Now remains analysis-only; reservation can
   occur only on a new completed-candle broker event in a running manual
-  session. Status, Start, reservation and export recheck tick, capture,
+  session. Status, Start, reservation and export recheck tick, terminal capture,
   candle and reference freshness. There is no order or account access.
 - Delivery stays `DISABLED`. A future separately authorized one-shot export
   reads the journal and writes a single terminal-local file; the MQL sender
@@ -100,7 +106,10 @@ demo tokens or thresholds into a real approved policy.
 1. Confirm Twelve Data/Monex usage rights, A13 local access posture, exact
    demo/server/symbol, source file provenance and owner-only loopback binding.
    Demonstrate dated broker UTC/DST offset including relevant transition or
-   authoritative no-DST evidence. Measure and approve M15 comparison and
+   authoritative no-DST evidence. Add a separately reviewed terminal-to-backend
+   capture path that records independently trusted UTC at observation and binds
+   it to the exact tick, completed bar and source identity; bridge read time and
+   mutable mtime alone are insufficient. Measure and approve M15 comparison and
    freshness/expiry/cooldown values; record the approval window and proof IDs.
 2. On the owner-controlled handset and terminal, confirm the same MetaQuotes
    ID and user opt-in. The terminal's native **Test** proves only native

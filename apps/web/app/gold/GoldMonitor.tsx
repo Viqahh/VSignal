@@ -12,12 +12,13 @@ type View = {
   verification: "VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
   reason: string;
   broker: null | { server: string; symbol: string; bid: string; ask: string;
-    captured_at_utc?: string; closed_open_server: string; closed_open_utc?: string };
+    bridge_read_at_utc?: string; file_modified_utc?: string; terminal_capture_utc?: string | null;
+    closed_open_server: string; closed_open_utc?: string };
   reference: null | { provider: string; symbol: string; open_utc: string; close: string };
   decision: null | { direction: string; generated_at: string; latest_observation: string; entry: string | null };
   differences?: Record<string, string>;
   alert: string;
-  quote_eligibility?: "ELIGIBLE" | "UNAPPROVED" | "MISMATCH" | "STALE";
+  quote_eligibility?: "ELIGIBLE" | "UNAPPROVED" | "UNVERIFIED" | "MISMATCH" | "STALE";
   delivery: string;
   checked_at_utc?: string;
 };
@@ -101,7 +102,9 @@ export function GoldMonitor() {
             <dt>Bid / Ask</dt><dd className="break-all">{view.broker.bid} / {view.broker.ask}</dd>
             <dt>Closed M15 (server)</dt><dd className="break-all">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
             <dt>Mapped UTC</dt><dd className="break-all">{view.broker.closed_open_utc ? formatUtcTimestamp(view.broker.closed_open_utc, true) : "Unverified"}</dd>
-            <dt>Captured UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.captured_at_utc, true)}</dd>
+            <dt>Terminal capture UTC</dt><dd className="break-all">{view.broker.terminal_capture_utc ? formatUtcTimestamp(view.broker.terminal_capture_utc, true) : "UNVERIFIED"}</dd>
+            <dt>File modified UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.file_modified_utc, true)}</dd>
+            <dt>Bridge read UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.bridge_read_at_utc, true)}</dd>
           </dl> : <p className="mt-2 text-sm">No broker snapshot received.</p>}
         </section>
         <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="reference-heading">
@@ -118,7 +121,7 @@ export function GoldMonitor() {
         <h2 id="decision-heading" className="font-semibold">Final VSignal decision</h2>
         <p className="mt-2 text-sm">{view.decision ? `${view.decision.direction} · ${formatUtcTimestamp(view.decision.latest_observation, true)} · entry ${view.decision.entry ?? "—"}` : "Unavailable"}</p>
         <p className="mt-2 text-sm">Alert: {view.alert}. Delivery: {view.delivery}. Device: {view.device_bound ? "bound" : "not verified"}.</p>
-        <p className="mt-2 text-sm">Broker Bid/Ask and spread for alerts: {view.quote_eligibility ?? "UNAPPROVED"}. Bar verification alone does not authorize an alert.</p>
+        <p className="mt-2 text-sm">Broker Bid/Ask and spread for alerts: {view.quote_eligibility ?? "UNVERIFIED"}. Bar verification alone does not authorize an alert.</p>
         <label className="mt-4 flex items-start gap-3 text-sm">
           <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => void run("consent", event.target.checked)} className="mt-1 size-5" />
           Enable eligible BUY/SELL notifications after a verified device binding and controlled live authorization.

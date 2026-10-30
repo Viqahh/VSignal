@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -52,11 +53,18 @@ def snapshot() -> str:
 def test_bridge_collects_raw_time_and_independent_file_provenance(tmp_path: Path):
     path = tmp_path / "snapshot.txt"
     path.write_text(snapshot())
-    result = collect(path)
+    observed = datetime(2026, 9, 23, 12, tzinfo=UTC)
+    old_mtime = observed - timedelta(hours=1)
+    os.utime(path, (old_mtime.timestamp(), old_mtime.timestamp()))
+    result = collect(path, before=observed, after=observed + timedelta(seconds=1))
     assert result["server"] == "Monex-Demo"
     assert result["timeframe"] == "M15"
     assert result["closed_open_server"] == "2026-09-23T10:30:00"
     assert datetime.fromisoformat(result["file_modified_utc"]).tzinfo == UTC
+    assert result["terminal_capture_utc"] is None
+    assert result["bridge_read_before_utc"] == observed.isoformat()
+    assert result["bridge_read_after_utc"] == (observed + timedelta(seconds=1)).isoformat()
+    assert datetime.fromisoformat(result["file_modified_utc"]) == old_mtime
     assert result["nonce"]
     link = tmp_path / "link"
     link.symlink_to(path)
