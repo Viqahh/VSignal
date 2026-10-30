@@ -2,16 +2,15 @@
 
 import json
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 
 from research.perf_wr1.evaluator import Case, Plan, Quote, Range, evaluate
 
-
 D = Decimal
-T = datetime(2030, 1, 1, tzinfo=timezone.utc)
+T = datetime(2030, 1, 1, tzinfo=UTC)
 
 
 def plan(decision_id="a", direction="BUY", **changes):

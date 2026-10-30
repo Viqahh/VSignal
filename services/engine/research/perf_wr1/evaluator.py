@@ -2,10 +2,9 @@
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Context, Decimal, localcontext
 from hashlib import sha256
-
 
 POLICY = "synthetic-xauusd-trade-v0.2"
 INPUT_VERSION = "synthetic-quote-fixture-v0.2"
@@ -77,7 +76,7 @@ def _canonical(value: Decimal) -> str:
 def _time(value: datetime) -> str:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("timestamps must be timezone-aware")
-    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    return value.astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def _digest(value: object) -> str:
