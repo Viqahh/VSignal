@@ -1,0 +1,311 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import local_gold as gold_api
+from app.api.cross_asset_analysis_service import CrossAssetAnalysisService
+from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
+from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare
+from app.main import app
+from app.multi_strategy.domain import StrategyFamily
+from app.trading_modes.domain import TradingStyle
+
+NOW = datetime(2026, 9, 23, 12, tzinfo=UTC)
+OPEN = NOW - timedelta(minutes=15)
+
+
+class Gateway:
+    def fetch(self, *_args, **_kwargs):
+        start = OPEN - timedelta(minutes=15 * 59)
+        return tuple(
+            CrossAssetCandle(
+                provider=CrossAssetProviderId.TWELVE_DATA,
+                instrument="XAUUSD",
+                asset_class="METAL",
+                timeframe="M15",
+                open_time=start + timedelta(minutes=15 * index),
+                open=Decimal("2500") + index,
+                high=Decimal("2503") + index,
+                low=Decimal("2499") + index,
+                close=Decimal("2502") + index,
+                volume=None,
+                is_closed=True,
+            )
+            for index in range(60)
+        )
+
+
+def build():
+    result = CrossAssetAnalysisService(Gateway(), clock=lambda: NOW).build(
+        instrument="XAUUSD",
+        timeframe="M15",
+        style=TradingStyle.DAY_TRADE,
+        strategy=StrategyFamily.TREND_FOLLOWING,
+    )
+    return result.analysis, result.observations[-1]
+
+
+def policy(**updates):
+    values = dict(
+        approval_id="synthetic-approval",
+        source_rights_id="synthetic-rights",
+        utc_dst_proof_id="synthetic-time-proof",
+        broker_utc_offset_seconds=0,
+        valid_from_utc=NOW - timedelta(days=1),
+        valid_until_utc=NOW + timedelta(days=1),
+        max_capture_seconds=10,
+        max_quote_age_seconds=30,
+        max_bar_age_seconds=60,
+        max_reference_age_seconds=60,
+        max_price_delta=Decimal("0"),
+        alert_expiry_seconds=60,
+        cooldown_seconds=0,
+        max_monitor_gap_seconds=1200,
+    )
+    values.update(updates)
+    return ApprovedPolicy(**values)
+
+
+def evidence(**updates):
+    row = dict(
+        nonce="0123456789abcdef0123456789abcdef",
+        captured_before_utc=NOW - timedelta(seconds=2),
+        captured_after_utc=NOW,
+        file_modified_utc=NOW - timedelta(seconds=2),
+        tick_time_server=NOW.replace(tzinfo=None),
+        closed_open_server=OPEN.replace(tzinfo=None),
+        running_open_server=NOW.replace(tzinfo=None),
+        bid="2560",
+        ask="2561",
+        open="2559",
+        high="2562",
+        low="2558",
+        close="2561",
+    )
+    row.update(updates)
+    return BrokerEvidence(**row)
+
+
+def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
+    analysis, reference = build()
+    broker = evidence(
+        open=reference.open, high=reference.high, low=reference.low, close=reference.close
+    )
+    assert compare(broker, analysis, reference, None, NOW)[0] == "UNAVAILABLE"
+    assert compare(broker, analysis, reference, policy(), NOW)[0] == "VERIFIED"
+    assert (
+        compare(
+            broker,
+            analysis,
+            reference,
+            policy(max_price_delta=Decimal("0")),
+            NOW + timedelta(seconds=61),
+        )[0]
+        == "STALE"
+    )
+    assert (
+        compare(
+            broker.model_copy(update={"close": broker.close + 1}),
+            analysis,
+            reference,
+            policy(),
+            NOW,
+        )[0]
+        == "MISMATCH"
+    )
+    assert (
+        compare(
+            broker.model_copy(
+                update={"closed_open_server": OPEN.replace(tzinfo=None) - timedelta(minutes=15)}
+            ),
+            analysis,
+            reference,
+            policy(max_bar_age_seconds=3600),
+            NOW,
+        )[0]
+        == "MISMATCH"
+    )
+
+
+def test_invalid_identity_time_quote_and_raw_broker_time():
+    for change in (
+        dict(server="Real-Broker"),
+        dict(symbol="XAUUSD"),
+        dict(timeframe="H1"),
+        dict(ask="1"),
+        dict(closed_open_server=NOW.replace(tzinfo=None)),
+        dict(captured_after_utc=NOW.replace(tzinfo=None)),
+    ):
+        with pytest.raises(ValueError):
+            evidence(**change)
+
+
+def test_replay_out_of_order_cooldown_and_durable_dedup(tmp_path: Path):
+    journal = Journal(tmp_path / "gold.db")
+    first = evidence()
+    assert journal.ingest(first)
+    assert not journal.ingest(first)
+    assert not journal.ingest(
+        evidence(
+            nonce="abcdef0123456789abcdef0123456789", captured_after_utc=NOW - timedelta(seconds=1)
+        )
+    )
+    assert Journal(tmp_path / "gold.db").latest() == first
+    analysis, _ = build()
+    assert analysis.direction.value == "BUY"
+    assert not journal.reserve_alert(analysis, first, policy(), NOW)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)  # synthetic binding only
+    assert journal.reserve_alert(analysis, first, policy(), NOW)
+    assert not Journal(tmp_path / "gold.db").reserve_alert(analysis, first, policy(), NOW)
+    with journal.open() as db:
+        assert db.execute("SELECT delivery FROM alerts").fetchone()[0] == "DISABLED"
+    journal.set_consent(False)
+    assert not journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    journal.set_consent(True)
+    assert not journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    export_journal = Journal(tmp_path / "export.db")
+    export_journal.set_consent(True)
+    export_journal.record_owner_attested_binding("a" * 64, NOW)
+    assert export_journal.reserve_alert(analysis, first, policy(), NOW)
+    assert export_journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    assert "decision support BUY" in (tmp_path / "terminal.txt").read_text()
+    assert "TWELVE_DATA" in (tmp_path / "terminal.txt").read_text()
+    assert "bid=" in (tmp_path / "terminal.txt").read_text()
+    assert not export_journal.export_one(tmp_path / "other.txt", policy(), NOW)
+
+
+def test_no_trade_cooldown_and_expired_outbox(tmp_path: Path):
+    journal = Journal(tmp_path / "gold.db")
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    analysis, _ = build()
+    no_trade = analysis.model_copy(update={"direction": type(analysis.direction).NO_TRADE})
+    assert not journal.reserve_alert(no_trade, evidence(), policy(), NOW)
+    assert journal.reserve_alert(analysis, evidence(), policy(cooldown_seconds=120), NOW)
+    next_bar = analysis.model_copy(
+        update={"latest_observation": NOW.isoformat().replace("+00:00", "Z")}
+    )
+    assert not journal.reserve_alert(
+        next_bar, evidence(), policy(cooldown_seconds=120), NOW + timedelta(seconds=60)
+    )
+    assert not journal.export_one(tmp_path / "expired.txt", policy(), NOW + timedelta(seconds=61))
+
+
+def test_manual_session_expires_and_stop_cancels_pending(tmp_path: Path):
+    journal = Journal(tmp_path / "gold.db")
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    journal.set_running(True, NOW, 20)
+    assert journal.running(NOW + timedelta(seconds=19))
+    assert not journal.running(NOW + timedelta(seconds=21))
+    analysis, _ = build()
+    assert journal.reserve_alert(analysis, evidence(), policy(), NOW)
+    journal.set_running(False)
+    assert not journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+
+
+def test_local_api_disabled_auth_and_consent(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
+    owner = {"Authorization": "Bearer " + "o" * 32}
+    bridge = {"Authorization": "Bearer " + "b" * 32}
+    assert client.get("/api/local/gold", headers=owner).status_code == 404
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
+    remote = TestClient(app, base_url="http://127.0.0.1", client=("192.0.2.1", 12345))
+    assert remote.get("/api/local/gold", headers=owner).status_code == 403
+    assert client.get("/api/local/gold", headers=bridge).status_code == 401
+    assert (
+        client.post(
+            "/api/local/gold/evidence", headers=owner, json=evidence().model_dump(mode="json")
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/local/gold/evidence", headers=bridge, json=evidence().model_dump(mode="json")
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/local/gold/evidence", headers=bridge, json=evidence().model_dump(mode="json")
+        ).status_code
+        == 409
+    )
+    assert client.get("/api/local/gold", headers=owner).json()["broker"] is None
+    raw = (
+        evidence()
+        .model_dump_json()
+        .replace('"server":"Monex-Demo"', '"server":"Other","server":"Monex-Demo"')
+    )
+    assert client.post("/api/local/gold/evidence", headers=bridge, content=raw).status_code == 422
+    assert client.post("/api/local/gold/start", headers=owner).status_code == 409
+    assert (
+        client.post("/api/local/gold/consent", headers=owner, json={"enabled": True}).json()[
+            "consent"
+        ]
+        is True
+    )
+    assert client.post("/api/local/gold/stop", headers=owner).json()["running"] is False
+    assert client.get("/api/local/gold", headers=owner).json()["device_bound"] is False
+
+
+def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
+    monkeypatch, tmp_path: Path
+):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
+    monkeypatch.setattr(gold_api, "_policy", policy)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    journal = Journal(tmp_path / "gold.db")
+    _, reference = build()
+    assert journal.ingest(
+        evidence(open=reference.open, high=reference.high, low=reference.low, close=reference.close)
+    )
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
+    headers = {"Authorization": "Bearer " + "o" * 32}
+    first = client.post("/api/local/gold/check", headers=headers).json()
+    assert first["verification"] == "VERIFIED"
+    assert first["alert"] == "SUPPRESSED"  # opt-in and pairing absent
+    assert client.get("/api/local/gold", headers=headers).json()["verification"] == "VERIFIED"
+    assert client.post("/api/local/gold/start", headers=headers).json()["running"] is True
+    assert client.post("/api/local/gold/start", headers=headers).status_code == 409
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)  # synthetic pairing only
+    eligible = client.post("/api/local/gold/check", headers=headers).json()
+    assert eligible["alert"] == "RESERVED_DISABLED"
+    assert eligible["delivery"] == "DISABLED"
+    assert (
+        client.post("/api/local/gold/check", headers=headers).json()["alert"]
+        == "DUPLICATE_OR_COOLDOWN"
+    )
+
+    class FailingGateway:
+        def fetch(self, *_args, **_kwargs):
+            raise RuntimeError("synthetic provider failure")
+
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", FailingGateway)
+    failed = client.post("/api/local/gold/check", headers=headers).json()
+    assert failed["verification"] == "UNAVAILABLE"
+    assert failed["running"] is False
+    assert not journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    journal.set_consent(False)
+    assert client.get("/api/local/gold", headers=headers).json()["alert"] == "NONE"
+    monkeypatch.setattr(gold_api, "_policy", lambda: None)
+    assert client.get("/api/local/gold", headers=headers).json()["verification"] == "UNAVAILABLE"

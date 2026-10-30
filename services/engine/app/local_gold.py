@@ -1,0 +1,504 @@
+"""Owner-local Gold monitoring. Broker evidence can only corroborate a final decision."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import stat
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.cross_asset.providers import CrossAssetCandle
+from app.cross_asset.runtime import CrossAssetAnalysis
+
+RUN_ID = secrets.token_hex(16)
+
+
+def utc(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() != timedelta(0):
+        raise ValueError("UTC timestamp required")
+    return value
+
+
+class BrokerEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source: str = "VSigMonexSnapshot"
+    account_mode: str = "DEMO"
+    server: str = "Monex-Demo"
+    symbol: str = "XAUUSD.m"
+    timeframe: str = "M15"
+    nonce: str = Field(min_length=16, max_length=64, pattern=r"^[a-f0-9]+$")
+    captured_before_utc: datetime
+    captured_after_utc: datetime
+    file_modified_utc: datetime
+    tick_time_server: datetime
+    closed_open_server: datetime
+    running_open_server: datetime
+    bid: Decimal
+    ask: Decimal
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+
+    @model_validator(mode="after")
+    def valid(self) -> BrokerEvidence:
+        if (self.source, self.account_mode, self.server, self.symbol, self.timeframe) != (
+            "VSigMonexSnapshot",
+            "DEMO",
+            "Monex-Demo",
+            "XAUUSD.m",
+            "M15",
+        ):
+            raise ValueError("wrong broker source identity")
+        for value in (self.captured_before_utc, self.captured_after_utc, self.file_modified_utc):
+            utc(value)
+        if self.file_modified_utc > self.captured_after_utc:
+            raise ValueError("snapshot file is future dated")
+        if self.captured_after_utc < self.captured_before_utc:
+            raise ValueError("invalid capture order")
+        for value in (self.tick_time_server, self.closed_open_server, self.running_open_server):
+            if value.tzinfo is not None:
+                raise ValueError("broker time must remain raw")
+        if self.closed_open_server.second or self.closed_open_server.minute % 15:
+            raise ValueError("off-boundary candle")
+        if self.closed_open_server + timedelta(minutes=15) > self.running_open_server:
+            raise ValueError("running candle")
+        if any(
+            v <= 0 or not v.is_finite()
+            for v in (self.bid, self.ask, self.open, self.high, self.low, self.close)
+        ):
+            raise ValueError("invalid price")
+        if (
+            self.ask < self.bid
+            or not self.low <= min(self.open, self.close) <= max(self.open, self.close) <= self.high
+        ):
+            raise ValueError("invalid quote or OHLC")
+        return self
+
+
+class ApprovedPolicy(BaseModel):
+    """Server-owned values require separate owner approval and real broker proof."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    approval_id: str = Field(min_length=1, max_length=128)
+    source_rights_id: str = Field(min_length=1, max_length=128)
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    server: str = "Monex-Demo"
+    symbol: str = "XAUUSD.m"
+    timeframe: str = "M15"
+    broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
+    utc_dst_proof_id: str = Field(min_length=1, max_length=128)
+    max_capture_seconds: int = Field(gt=0)
+    max_quote_age_seconds: int = Field(gt=0)
+    max_bar_age_seconds: int = Field(gt=0)
+    max_reference_age_seconds: int = Field(gt=0)
+    max_price_delta: Decimal = Field(ge=0)
+    alert_expiry_seconds: int = Field(gt=0)
+    cooldown_seconds: int = Field(ge=0)
+    max_monitor_gap_seconds: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def fixed_scope(self) -> ApprovedPolicy:
+        if (self.server, self.symbol, self.timeframe) != ("Monex-Demo", "XAUUSD.m", "M15"):
+            raise ValueError("policy has wrong broker scope")
+        if utc(self.valid_from_utc) >= utc(self.valid_until_utc):
+            raise ValueError("invalid approval window")
+        if not self.max_price_delta.is_finite():
+            raise ValueError("invalid comparison bound")
+        return self
+
+
+def compare(
+    evidence: BrokerEvidence | None,
+    analysis: CrossAssetAnalysis | None,
+    reference: CrossAssetCandle | None,
+    policy: ApprovedPolicy | None,
+    now: datetime,
+) -> tuple[str, str, dict]:
+    """Pure fail-closed comparison. No policy is inferred from data."""
+    utc(now)
+    if evidence is None or analysis is None or reference is None:
+        return "UNAVAILABLE", "Missing broker or canonical evidence", {}
+    details = {
+        "broker": {
+            "server": evidence.server,
+            "symbol": evidence.symbol,
+            "bid": str(evidence.bid),
+            "ask": str(evidence.ask),
+            "closed_open_server": evidence.closed_open_server.isoformat(),
+        },
+        "reference": {
+            "provider": analysis.provider,
+            "symbol": analysis.instrument,
+            "open_utc": reference.open_time.isoformat(),
+            "close": str(reference.close),
+        },
+    }
+    if policy is None:
+        return (
+            "UNAVAILABLE",
+            "UTC/DST, source rights, freshness and price policy unapproved",
+            details,
+        )
+    if not policy.valid_from_utc <= now <= policy.valid_until_utc:
+        return "UNAVAILABLE", "Broker approval window inactive", details
+    if analysis.generated_at > now or now - analysis.generated_at > timedelta(
+        seconds=policy.max_reference_age_seconds
+    ):
+        return "STALE", "Canonical decision expired or future dated", details
+    if (
+        analysis.instrument != "XAUUSD"
+        or analysis.timeframe != "M15"
+        or analysis.provider != "TWELVE_DATA"
+    ):
+        return "MISMATCH", "Wrong final decision source", details
+    if (
+        reference.provider.value != "TWELVE_DATA"
+        or reference.instrument != "XAUUSD"
+        or reference.timeframe != "M15"
+        or not reference.is_closed
+    ):
+        return "MISMATCH", "Wrong reference candle identity", details
+    if evidence.captured_after_utc - evidence.captured_before_utc > timedelta(
+        seconds=policy.max_capture_seconds
+    ):
+        return "STALE", "Capture window exceeded", details
+    if evidence.captured_after_utc - evidence.file_modified_utc > timedelta(
+        seconds=policy.max_capture_seconds
+    ):
+        return "STALE", "Snapshot file predates capture", details
+    if evidence.captured_after_utc > now or now - evidence.captured_after_utc > timedelta(
+        seconds=policy.max_quote_age_seconds
+    ):
+        return "STALE", "Broker capture stale or future dated", details
+    offset = timedelta(seconds=policy.broker_utc_offset_seconds)
+    tick_utc = (evidence.tick_time_server - offset).replace(tzinfo=UTC)
+    bar_utc = (evidence.closed_open_server - offset).replace(tzinfo=UTC)
+    details["broker"]["closed_open_utc"] = bar_utc.isoformat()
+    if tick_utc > evidence.captured_after_utc or evidence.captured_after_utc - tick_utc > timedelta(
+        seconds=policy.max_quote_age_seconds
+    ):
+        return "STALE", "Broker quote stale or future dated", details
+    if now - (bar_utc + timedelta(minutes=15)) > timedelta(seconds=policy.max_bar_age_seconds):
+        return "STALE", "Broker candle stale", details
+    if (
+        reference.open_time != bar_utc
+        or analysis.latest_observation != reference.open_time.isoformat().replace("+00:00", "Z")
+    ):
+        return "MISMATCH", "Completed candle interval differs", details
+    if reference.open_time + timedelta(minutes=15) > now:
+        return "STALE", "Reference candle is not yet complete", details
+    if now - (reference.open_time + timedelta(minutes=15)) > timedelta(
+        seconds=policy.max_reference_age_seconds
+    ):
+        return "STALE", "Reference candle stale", details
+    differences = {
+        name: abs(getattr(evidence, name) - getattr(reference, name))
+        for name in ("open", "high", "low", "close")
+    }
+    details["price_differences"] = {key: str(value) for key, value in differences.items()}
+    if any(value > policy.max_price_delta for value in differences.values()):
+        return "MISMATCH", "Broker/reference price difference exceeds approved bound", details
+    return "VERIFIED", "Approved M15 broker comparison passed", details
+
+
+class Journal:
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                raise ValueError("unsafe local journal")
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+        with self.open() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS evidence (
+                    id INTEGER PRIMARY KEY, nonce TEXT UNIQUE NOT NULL,
+                    digest TEXT UNIQUE NOT NULL, captured TEXT NOT NULL, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS alerts (
+                    event_key TEXT PRIMARY KEY, bar_key TEXT UNIQUE NOT NULL,
+                    policy_id TEXT NOT NULL, policy_fingerprint TEXT NOT NULL,
+                    created TEXT NOT NULL, expires TEXT NOT NULL,
+                    payload TEXT NOT NULL, broker_payload TEXT NOT NULL, delivery TEXT NOT NULL);
+            """)
+
+    def open(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=5)
+        db.execute("PRAGMA busy_timeout=5000")
+        return db
+
+    def set_running(
+        self, running: bool, now: datetime | None = None, gap_seconds: int | None = None
+    ) -> None:
+        value = "0"
+        if running:
+            if now is None or gap_seconds is None or gap_seconds <= 0:
+                raise ValueError("approved monitor gap required")
+            value = json.dumps(
+                {
+                    "run_id": RUN_ID,
+                    "deadline_utc": (utc(now) + timedelta(seconds=gap_seconds)).isoformat(),
+                }
+            )
+        with self.open() as db:
+            db.execute("INSERT OR REPLACE INTO state VALUES ('running', ?)", (value,))
+            if not running:
+                db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
+
+    def running(self, now: datetime | None = None) -> bool:
+        with self.open() as db:
+            row = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
+        if row is None or row[0] == "0":
+            return False
+        try:
+            state = json.loads(row[0])
+            return state["run_id"] == RUN_ID and utc(now or datetime.now(UTC)) <= utc(
+                datetime.fromisoformat(state["deadline_utc"])
+            )
+        except (ValueError, TypeError, KeyError):
+            return False
+
+    def set_consent(self, enabled: bool) -> None:
+        with self.open() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('consent', ?)", ("1" if enabled else "0",)
+            )
+            if not enabled:
+                db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
+
+    def consent(self) -> bool:
+        with self.open() as db:
+            row = db.execute("SELECT value FROM state WHERE key='consent'").fetchone()
+        return row is not None and row[0] == "1"
+
+    def device_bound(self) -> bool:
+        with self.open() as db:
+            row = db.execute("SELECT value FROM state WHERE key='device_binding'").fetchone()
+        if row is None:
+            return False
+        try:
+            binding = json.loads(row[0])
+            return (
+                isinstance(binding.get("fingerprint"), str)
+                and len(binding["fingerprint"]) == 64
+                and utc(datetime.fromisoformat(binding["confirmed_at_utc"])) <= datetime.now(UTC)
+            )
+        except (ValueError, KeyError, TypeError):
+            return False
+
+    def record_owner_attested_binding(self, fingerprint: str, confirmed_at_utc: datetime) -> None:
+        if len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint):
+            raise ValueError("invalid binding fingerprint")
+        utc(confirmed_at_utc)
+        binding = json.dumps(
+            {"fingerprint": fingerprint, "confirmed_at_utc": confirmed_at_utc.isoformat()}
+        )
+        with self.open() as db:
+            db.execute("INSERT OR REPLACE INTO state VALUES ('device_binding', ?)", (binding,))
+
+    def save_view(self, view: dict) -> None:
+        with self.open() as db:
+            db.execute("INSERT OR REPLACE INTO state VALUES ('last_view', ?)", (json.dumps(view),))
+
+    def clear_view(self) -> None:
+        with self.open() as db:
+            db.execute("DELETE FROM state WHERE key='last_view'")
+
+    def cancel_pending(self) -> None:
+        with self.open() as db:
+            db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
+
+    def last_view(self) -> dict | None:
+        with self.open() as db:
+            row = db.execute("SELECT value FROM state WHERE key='last_view'").fetchone()
+        return json.loads(row[0]) if row else None
+
+    def ingest(self, evidence: BrokerEvidence) -> bool:
+        payload = evidence.model_dump_json()
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute(
+                "SELECT captured FROM evidence ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if previous and evidence.captured_after_utc.isoformat() <= previous[0]:
+                return False
+            try:
+                db.execute(
+                    "INSERT INTO evidence (nonce,digest,captured,payload) VALUES (?,?,?,?)",
+                    (evidence.nonce, digest, evidence.captured_after_utc.isoformat(), payload),
+                )
+            except sqlite3.IntegrityError:
+                return False
+            db.execute(
+                "DELETE FROM evidence WHERE id NOT IN "
+                "(SELECT id FROM evidence ORDER BY id DESC LIMIT 100)"
+            )
+            db.execute("INSERT OR REPLACE INTO state VALUES ('source_invalid', '0')")
+        return True
+
+    def invalidate_source(self) -> None:
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR REPLACE INTO state VALUES ('source_invalid', '1')")
+            db.execute("INSERT OR REPLACE INTO state VALUES ('running', '0')")
+            db.execute("DELETE FROM state WHERE key='last_view'")
+            db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
+
+    def source_invalid(self) -> bool:
+        with self.open() as db:
+            row = db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone()
+        return row == ("1",)
+
+    def latest(self) -> BrokerEvidence | None:
+        with self.open() as db:
+            invalid = db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone()
+            if invalid == ("1",):
+                return None
+            row = db.execute("SELECT payload FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
+        return BrokerEvidence.model_validate_json(row[0]) if row else None
+
+    def reserve_alert(
+        self,
+        analysis: CrossAssetAnalysis,
+        evidence: BrokerEvidence,
+        policy: ApprovedPolicy,
+        now: datetime,
+    ) -> bool:
+        if not self.device_bound() or (
+            analysis.direction.value not in ("BUY", "SELL")
+            or analysis.instrument != "XAUUSD"
+            or analysis.timeframe != "M15"
+            or analysis.provider != "TWELVE_DATA"
+            or (evidence.server, evidence.symbol, evidence.timeframe)
+            != (policy.server, policy.symbol, policy.timeframe)
+            or not policy.valid_from_utc <= utc(now) <= policy.valid_until_utc
+        ):
+            return False
+        try:
+            bar_open = datetime.fromisoformat(analysis.latest_observation.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if (
+            not bar_open
+            <= now
+            <= bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
+        ):
+            return False
+        event_key = hashlib.sha256(
+            json.dumps(
+                [
+                    policy.approval_id,
+                    analysis.contract_version,
+                    analysis.feature_version,
+                    analysis.risk_version,
+                    analysis.strategy_used.value,
+                    analysis.provider,
+                    analysis.instrument,
+                    analysis.timeframe,
+                    analysis.style.value,
+                    analysis.latest_observation,
+                    analysis.direction.value,
+                    "OWNER_MT5_HANDSET",
+                ]
+            ).encode()
+        ).hexdigest()
+        bar_key = hashlib.sha256(
+            json.dumps(
+                [analysis.instrument, analysis.timeframe, analysis.latest_observation]
+            ).encode()
+        ).hexdigest()
+        expires = bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM alerts WHERE created < ?", ((now - timedelta(days=30)).isoformat(),)
+            )
+            consent = db.execute("SELECT value FROM state WHERE key='consent'").fetchone()
+            if consent != ("1",):
+                return False
+            last = db.execute("SELECT created FROM alerts ORDER BY created DESC LIMIT 1").fetchone()
+            if last and now - datetime.fromisoformat(last[0]) < timedelta(
+                seconds=policy.cooldown_seconds
+            ):
+                return False
+            try:
+                db.execute(
+                    "INSERT INTO alerts VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        event_key,
+                        bar_key,
+                        policy.approval_id,
+                        hashlib.sha256(policy.model_dump_json().encode()).hexdigest(),
+                        now.isoformat(),
+                        expires.isoformat(),
+                        analysis.model_dump_json(),
+                        evidence.model_dump_json(),
+                        "DISABLED",
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                return False
+        return True
+
+    def export_one(self, path: Path, policy: ApprovedPolicy, now: datetime) -> bool:
+        """One-shot local terminal handoff, never invoked by HTTP or Check Now."""
+        utc(now)
+        if not self.device_bound() or not policy.valid_from_utc <= now <= policy.valid_until_utc:
+            return False
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            consent = db.execute("SELECT value FROM state WHERE key='consent'").fetchone()
+            if consent != ("1",):
+                return False
+            row = db.execute(
+                "SELECT event_key, expires, payload, broker_payload FROM alerts "
+                "WHERE delivery='DISABLED' "
+                "AND policy_id=? AND policy_fingerprint=? ORDER BY created LIMIT 1",
+                (policy.approval_id, hashlib.sha256(policy.model_dump_json().encode()).hexdigest()),
+            ).fetchone()
+            if row is None or now >= datetime.fromisoformat(row[1]):
+                return False
+            event_key, _, payload, broker_payload = row
+            decision = CrossAssetAnalysis.model_validate_json(payload)
+            broker = BrokerEvidence.model_validate_json(broker_payload)
+            if decision.direction.value not in ("BUY", "SELL"):
+                return False
+            if now - broker.captured_after_utc > timedelta(
+                seconds=policy.max_quote_age_seconds
+            ) or now - decision.generated_at > timedelta(seconds=policy.max_reference_age_seconds):
+                return False
+
+            def short_time(value: datetime) -> str:
+                return value.isoformat().replace("+00:00", "Z")
+
+            message = (
+                f"VSignal decision support {decision.direction.value} XAU/USD M15 "
+                f"{decision.provider} bar={decision.latest_observation} "
+                f"gen={short_time(decision.generated_at)} broker=Monex-Demo/XAUUSD.m "
+                f"VERIFIED bid={broker.bid} ask={broker.ask} "
+                f"at={short_time(broker.captured_after_utc)}"
+            )
+            if len(message) > 200:
+                return False
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                os.write(fd, message.encode("ascii"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            db.execute("UPDATE alerts SET delivery='EXPORTED' WHERE event_key=?", (event_key,))
+        return True

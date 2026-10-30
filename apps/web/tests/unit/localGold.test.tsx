@@ -1,0 +1,67 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { GET, POST } from "../../app/api/local-gold/[action]/route";
+import { GoldMonitor } from "../../app/gold/GoldMonitor";
+
+const context = (action: string) => ({ params: Promise.resolve({ action }) });
+const token = "o".repeat(32);
+const view = { running: false, consent: false, device_bound: false,
+  verification: "UNAVAILABLE", reason: "UTC/DST unverified", broker: null,
+  reference: null, decision: null, alert: "NONE", delivery: "DISABLED" };
+
+function request(action: string, method: "GET" | "POST", key = token, origin = "http://localhost") {
+  return new Request(`http://localhost/api/local-gold/${action}`, { method,
+    headers: { "x-local-owner-token": key, ...(method === "POST" ? { origin } : {}) } });
+}
+
+describe("owner-local Gold BFF", () => {
+  const fetchMock = vi.fn();
+  beforeEach(() => {
+    process.env.VSIGNAL_LOCAL_GOLD_ENABLED = "true";
+    process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN = token;
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
+    delete process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN;
+  });
+
+  it("denies disabled, wrong key and cross-origin mutations before engine access", async () => {
+    delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
+    expect((await GET(request("status", "GET"), context("status"))).status).toBe(404);
+    process.env.VSIGNAL_LOCAL_GOLD_ENABLED = "true";
+    expect((await GET(request("status", "GET", "bad"), context("status"))).status).toBe(401);
+    expect((await POST(request("start", "POST", token, "http://evil.test"), context("start"))).status).toBe(403);
+    process.env.VSIGNAL_ENGINE_BASE_URL = "https://remote.example";
+    expect((await GET(request("status", "GET"), context("status"))).status).toBe(503);
+    delete process.env.VSIGNAL_ENGINE_BASE_URL;
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards only authorized local status and rejects malformed engine data", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(view), { status: 200 }));
+    const result = await GET(request("status", "GET"), context("status"));
+    expect(result.status).toBe(200);
+    expect(result.headers.get("Cache-Control")).toBe("no-store");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${token}`);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ verification: "FAKE" }), { status: 200 }));
+    expect((await GET(request("status", "GET"), context("status"))).status).toBe(502);
+  });
+
+  it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(
+    "shows %s and keeps live delivery clearly disabled", async (verification) => {
+    render(<GoldMonitor />);
+    expect(screen.getByText(/Notification delivery is disabled/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check Now" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText(verification)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check Now" })).toBeEnabled();
+    expect(screen.getByText(/Device: not verified/i)).toBeInTheDocument();
+  });
+});

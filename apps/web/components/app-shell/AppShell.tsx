@@ -11,6 +11,7 @@ import {
   LineChart,
   Menu,
   ScanSearch,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
@@ -39,6 +40,7 @@ const PERFORMANCE_NAV_ITEM = {
   label: "Performance",
   icon: BarChart3,
 };
+const GOLD_NAV_ITEM = { href: "/gold", label: "Gold Monitor", icon: ShieldCheck };
 
 /**
  * Whether a nav destination owns the current route.
@@ -75,15 +77,17 @@ export function isNavItemActive(pathname: string, href: string): boolean {
 export function AppShell({
   children,
   performanceEnabled,
+  goldEnabled,
 }: {
   children: React.ReactNode;
   performanceEnabled?: boolean;
+  goldEnabled?: boolean;
 }) {
   const pathname = usePathname();
   const navItems = useMemo(
     () =>
-      performanceEnabled ? [...NAV_ITEMS, PERFORMANCE_NAV_ITEM] : NAV_ITEMS,
-    [performanceEnabled],
+      [...NAV_ITEMS, ...(goldEnabled ? [GOLD_NAV_ITEM] : []), ...(performanceEnabled ? [PERFORMANCE_NAV_ITEM] : [])],
+    [performanceEnabled, goldEnabled],
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);

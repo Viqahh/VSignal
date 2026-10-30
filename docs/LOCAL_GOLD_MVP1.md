@@ -1,0 +1,85 @@
+# Owner-local Gold MVP 1: offline integration handoff
+
+This branch implements the local M15 path only. It does **not** authorize a
+provider request, MT5 connection, sender installation, push, or deployment.
+The accepted `CrossAssetAnalysisService` remains the sole BUY/SELL/NO_TRADE
+decision source. The Monex-Demo snapshot can only corroborate or block it.
+
+## Local boundaries
+
+- Engine and website must both bind to `127.0.0.1`. The new routes are off
+  unless `VSIGNAL_LOCAL_GOLD_ENABLED=true`. Set distinct random owner and
+  bridge tokens of at least 32 characters in `VSIGNAL_LOCAL_GOLD_OWNER_TOKEN`
+  and `VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN`; do not commit or log them. The browser
+  keeps the owner token in page memory, and the same-origin BFF forwards it to
+  the engine. The bridge token can ingest evidence only. There is one local
+  owner and one SQLite journal, not a public or multi-tenant service.
+- Set `VSIGNAL_LOCAL_GOLD_DB` to an absolute path in an owner-only directory.
+  Evidence is limited to the latest 100 records; alert rows older than 30 days
+  are removed during a reservation. The journal file is mode `0600`.
+- `python -m mt5.local_gold_bridge <snapshot>` is a **future manual**
+  one-shot relay of the existing MT5-2A file to the fixed loopback backend.
+  It validates exact demo/server/symbol and completed bars before sending.
+  It records UTC read times and file modification time independently, while
+  preserving raw broker times. It does not prove the broker's UTC offset or
+  DST rule, file origin, or quote equality. Manual Start requires a fresh
+  VERIFIED Check Now and an approved session gap; it observes subsequent
+  ingests only while that gap holds in the same backend process. Stop and
+  consent revocation cancel pending exports. Invalid/replayed broker input
+  invalidates the previous snapshot and cancels the session and pending
+  exports. Neither starts a scheduler.
+- No approved policy file is included. The engine performs **zero** provider
+  requests from this route until `VSIGNAL_LOCAL_GOLD_APPROVED_POLICY` points
+  to a separately reviewed local JSON policy. Its fields are the
+  `ApprovedPolicy` contract in `services/engine/app/local_gold.py`: exact
+  broker/server/symbol/M15, dated UTC/DST proof and validity window,
+  provider/source-rights approval, capture/quote/bar/reference age limits,
+  OHLC difference bound, alert expiry, cooldown and monitor gap. Every number needs
+  observed evidence and owner approval; H1 requires its own policy and code
+  review. The existing PR #36 dual-feed gate is unchanged.
+- Check Now runs the accepted Twelve Data `CrossAssetAnalysisService.build`
+  only after the policy gate. It compares the exact completed M15 UTC
+  interval, OHLC bound, quote and file freshness. The website displays
+  `VERIFIED`, `MISMATCH`, `STALE` or `UNAVAILABLE` with separate broker and
+  reference provenance. A status read never spends provider budget.
+- An eligible new-candle final BUY/SELL requires VERIFIED, consent, device
+  binding, expiry, cooldown and the durable #36 decision tuple plus a
+  one-alert-per-candle constraint. NO_TRADE is silent. Alert reservation and
+  export are at most once. There is no order or account access.
+- Delivery stays `DISABLED`. A future separately authorized one-shot export
+  reads the journal and writes a single terminal-local file; the MQL sender
+  source has an undefined compile-time live gate and therefore cannot call
+  `SendNotification` as supplied. Export is not delivery; an MT5 accepted
+  send is not handset receipt. The UI does not offer pairing because no
+  owner handset or MetaQuotes ID has been verified. The future interactive
+  `mt5.local_gold_bind` command compares the handset and terminal IDs without
+  echoing or storing them, then records only a salted fingerprint after the
+  owner attests receipt of MT5's native Test. That attestation does not prove
+  VSignal delivery. `device_bound` remains false outside synthetic tests.
+
+## One controlled Web + handset UAT, after separate owner authorization
+
+1. Confirm Twelve Data/Monex usage rights, A13 local access posture, exact
+   demo/server/symbol, source file provenance and owner-only loopback binding.
+   Demonstrate dated broker UTC/DST offset including relevant transition or
+   authoritative no-DST evidence. Measure and approve M15 comparison and
+   freshness/expiry/cooldown values; record the approval window and proof IDs.
+2. On the owner-controlled handset and terminal, confirm the same MetaQuotes
+   ID and user opt-in. The terminal's native **Test** proves only native
+   MT5 push reachability. Run the interactive binding recorder only after
+   owner-observed receipt;
+   never place the ID in Git, a URL, or logs.
+3. With the terminal available, verify a fresh demo snapshot and matching
+   Twelve Data M15 completed candle on the website. Check Now and Start/Stop
+   must show correct source, timestamps, Bid/Ask and verification state.
+   Exercise wrong identity, DST ambiguity, stale/duplicate/corrupt files,
+   source mismatch and NO_TRADE; each must suppress export.
+4. Only then enable the sender in a separately reviewed, owner-approved
+   terminal installation and run one eligible new BUY/SELL. Verify the exact
+   message on the bound handset, not merely `SendNotification`'s return.
+   Repeat the same candle, stop, restart and expiry checks to confirm no
+   duplicate or delayed push. This is one complete owner Web + mobile UAT.
+
+Auto Scheduled Monitoring remains MVP 2 and must reuse this path after MVP 1
+acceptance. GitHub zero-step Actions jobs are CI infrastructure blockers,
+not evidence that tests passed or failed.

@@ -1,0 +1,93 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from mt5.local_gold_bridge import collect, main
+
+
+def snapshot() -> str:
+    fields = {
+        "account_mode": "DEMO",
+        "server": "Monex-Demo",
+        "symbol": "XAUUSD.m",
+        "timestamp_basis": "broker/server chart time; UTC offset and DST UNVERIFIED",
+        "quote_freshness": "UNVERIFIED",
+        "session_time_basis": "raw broker session seconds; UTC offset UNVERIFIED",
+        "tick_time_server": "2026.09.23 10:50:29",
+        "tick_time_msc_raw": "1760000000000",
+        "bid": "2500.20",
+        "ask": "2500.40",
+        "digits": "2",
+        "point": "0.01",
+        "tick_size": "0.01",
+        "tick_value": "1",
+        "contract_size": "100",
+        "volume_min": "0.01",
+        "volume_step": "0.01",
+        "spread_mode": "FLOATING",
+        "spread_points": "20",
+        "stops_level_points": "0",
+        "freeze_level_points": "0",
+        "chart_price_basis": "BID",
+        "profit_currency": "USD",
+        "session.WEDNESDAY.0": "0,86400",
+        "M15.closed_open_server": "2026.09.23 10:30:00",
+        "M15.running_open_server": "2026.09.23 10:45:00",
+        "M15.open": "2501.00",
+        "M15.high": "2502.00",
+        "M15.low": "2499.00",
+        "M15.close": "2500.00",
+        "H1.closed_open_server": "2026.09.23 09:00:00",
+        "H1.running_open_server": "2026.09.23 10:00:00",
+        "H1.open": "2495.00",
+        "H1.high": "2505.00",
+        "H1.low": "2490.00",
+        "H1.close": "2501.00",
+    }
+    return "VSignal MT5-2A local broker snapshot\n" + "\n".join(
+        f"{key}={value}" for key, value in fields.items()
+    )
+
+
+def test_bridge_collects_raw_time_and_independent_file_provenance(tmp_path: Path):
+    path = tmp_path / "snapshot.txt"
+    path.write_text(snapshot())
+    result = collect(path)
+    assert result["server"] == "Monex-Demo"
+    assert result["timeframe"] == "M15"
+    assert result["closed_open_server"] == "2026-09-23T10:30:00"
+    assert datetime.fromisoformat(result["file_modified_utc"]).tzinfo == UTC
+    assert result["nonce"]
+    link = tmp_path / "link"
+    link.symlink_to(path)
+    with pytest.raises(OSError):
+        collect(link)
+    path.write_text(snapshot().replace("Monex-Demo", "Other-Demo"))
+    with pytest.raises(ValueError):
+        collect(path)
+
+
+def test_invalid_snapshot_reports_failure_without_provider_or_terminal_call(
+    monkeypatch, tmp_path: Path
+):
+    path = tmp_path / "bad.txt"
+    path.write_text("wrong source")
+    called = []
+
+    class Reply:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    monkeypatch.setattr("sys.argv", ["bridge", str(path)])
+    monkeypatch.setattr(
+        "mt5.local_gold_bridge.urlopen",
+        lambda request, timeout: (called.append(request.full_url), Reply())[1],
+    )
+    assert main() == 2
+    assert called == ["http://127.0.0.1:8000/api/local/gold/failure"]

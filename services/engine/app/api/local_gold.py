@@ -1,0 +1,333 @@
+"""Disabled-by-default, loopback-only owner-local Gold HTTP boundary."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import stat
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from app.api.cross_asset_analysis_service import (
+    CrossAssetAnalysisService,
+    LiveCrossAssetMarketDataGateway,
+)
+from app.cross_asset.providers import CrossAssetCandle
+from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare
+from app.multi_strategy.domain import StrategyFamily
+from app.trading_modes.domain import TradingStyle
+
+router = APIRouter(prefix="/api/local/gold", tags=["local-gold"])
+
+
+def _guard(request: Request, role: str = "owner") -> None:
+    if os.environ.get("VSIGNAL_LOCAL_GOLD_ENABLED") != "true":
+        raise HTTPException(404, "local Gold monitor disabled")
+    if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(403, "loopback access required")
+    owner_token = os.environ.get("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "")
+    bridge_token = os.environ.get("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "")
+    if (
+        len(owner_token) < 32
+        or len(bridge_token) < 32
+        or hmac.compare_digest(owner_token, bridge_token)
+    ):
+        raise HTTPException(503, "local authorization unavailable")
+    expected = bridge_token if role == "bridge" else owner_token
+    presented = request.headers.get("authorization", "")
+    if not hmac.compare_digest(presented, f"Bearer {expected}"):
+        raise HTTPException(401, "local authorization required")
+
+
+def _journal() -> Journal:
+    path = os.environ.get("VSIGNAL_LOCAL_GOLD_DB", "")
+    if not path or not Path(path).is_absolute():
+        raise HTTPException(503, "local journal unavailable")
+    return Journal(Path(path))
+
+
+def _policy() -> ApprovedPolicy | None:
+    path = os.environ.get("VSIGNAL_LOCAL_GOLD_APPROVED_POLICY", "")
+    if not path:
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
+                return None
+            raw = os.read(fd, 4097)
+        finally:
+            os.close(fd)
+        return ApprovedPolicy.model_validate_json(raw)
+    except (OSError, ValidationError, ValueError):
+        return None
+
+
+def _status(journal: Journal) -> dict:
+    evidence = journal.latest()
+    previous = journal.last_view()
+    policy = _policy()
+    now = datetime.now(UTC)
+    policy_fingerprint = (
+        hashlib.sha256(policy.model_dump_json().encode()).hexdigest() if policy else None
+    )
+    if (
+        previous
+        and evidence
+        and policy
+        and previous.get("evidence_nonce") == evidence.nonce
+        and previous.get("policy_fingerprint") == policy_fingerprint
+    ):
+        checked = datetime.fromisoformat(previous["checked_at_utc"])
+        if (
+            policy.valid_from_utc <= now <= policy.valid_until_utc
+            and now - checked
+            <= timedelta(
+                seconds=min(policy.max_quote_age_seconds, policy.max_reference_age_seconds)
+            )
+            and now - evidence.captured_after_utc <= timedelta(seconds=policy.max_quote_age_seconds)
+        ):
+            return {
+                **previous,
+                "running": journal.running(now),
+                "consent": journal.consent(),
+                "device_bound": journal.device_bound(),
+                "alert": previous["alert"] if journal.consent() else "SUPPRESSED",
+            }
+        return {
+            **previous,
+            "running": journal.running(now),
+            "consent": journal.consent(),
+            "device_bound": journal.device_bound(),
+            "verification": "STALE",
+            "reason": "Last comparison expired",
+            "alert": "NONE",
+            "delivery": "DISABLED",
+        }
+    status = "UNAVAILABLE"
+    reason = (
+        "Broker source invalid or unavailable"
+        if journal.source_invalid()
+        else "No broker evidence"
+        if evidence is None
+        else "UTC/DST and comparison unverified"
+    )
+    if (
+        evidence
+        and policy
+        and now - evidence.captured_after_utc > timedelta(seconds=policy.max_quote_age_seconds)
+    ):
+        status, reason = "STALE", "Broker capture stale"
+    return {
+        "running": journal.running(now),
+        "consent": journal.consent(),
+        "device_bound": journal.device_bound(),
+        "verification": status,
+        "reason": reason,
+        "broker": {
+            "server": evidence.server,
+            "symbol": evidence.symbol,
+            "bid": str(evidence.bid),
+            "ask": str(evidence.ask),
+            "captured_at_utc": evidence.captured_after_utc.isoformat(),
+            "closed_open_server": evidence.closed_open_server.isoformat(),
+        }
+        if evidence
+        else None,
+        "reference": None,
+        "decision": None,
+        "alert": "NONE",
+        "delivery": "DISABLED",
+    }
+
+
+@router.get("")
+def status(request: Request) -> dict:
+    _guard(request)
+    return _status(_journal())
+
+
+@router.post("/start")
+def start(request: Request) -> dict:
+    _guard(request)
+    journal = _journal()
+    current = _status(journal)
+    policy = _policy()
+    if current["running"] or current["verification"] != "VERIFIED" or policy is None:
+        raise HTTPException(409, "fresh verified broker comparison required before Start")
+    journal.set_running(True, datetime.now(UTC), policy.max_monitor_gap_seconds)
+    return _status(journal)
+
+
+@router.post("/stop")
+def stop(request: Request) -> dict:
+    _guard(request)
+    journal = _journal()
+    journal.set_running(False)
+    return _status(journal)
+
+
+class ConsentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+@router.post("/consent")
+def consent(request: Request, body: ConsentRequest) -> dict:
+    _guard(request)
+    journal = _journal()
+    journal.set_consent(body.enabled)
+    return _status(journal)
+
+
+def check(journal: Journal) -> dict:
+    now = datetime.now(UTC)
+    evidence = journal.latest()
+    policy = _policy()
+    if (
+        evidence is None
+        or policy is None
+        or not policy.valid_from_utc <= now <= policy.valid_until_utc
+    ):
+        return _status(journal)
+    try:
+        build = CrossAssetAnalysisService(
+            LiveCrossAssetMarketDataGateway(), clock=lambda: now
+        ).build(
+            instrument="XAUUSD",
+            timeframe="M15",
+            style=TradingStyle.DAY_TRADE,
+            strategy=StrategyFamily.TREND_FOLLOWING,
+        )
+        reference = next(
+            (
+                bar
+                for bar in reversed(build.observations)
+                if isinstance(bar, CrossAssetCandle) and bar.is_closed
+            ),
+            None,
+        )
+        verification, reason, details = compare(evidence, build.analysis, reference, policy, now)
+        if verification != "VERIFIED":
+            journal.set_running(False)
+        if verification != "VERIFIED" or build.analysis.direction.value == "NO_TRADE":
+            journal.cancel_pending()
+        alert = "SUPPRESSED"
+        # New-bar and expiry are checked here; duplicate and cooldown are durable in SQLite.
+        if (
+            verification == "VERIFIED"
+            and journal.consent()
+            and journal.device_bound()
+            and build.analysis.direction.value in ("BUY", "SELL")
+        ):
+            assert policy is not None
+            bar_open = datetime.fromisoformat(
+                build.analysis.latest_observation.replace("Z", "+00:00")
+            )
+            if now <= bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds):
+                alert = (
+                    "RESERVED_DISABLED"
+                    if journal.reserve_alert(build.analysis, evidence, policy, now)
+                    else "DUPLICATE_OR_COOLDOWN"
+                )
+            else:
+                alert = "EXPIRED"
+        view = {
+            "running": journal.running(now),
+            "consent": journal.consent(),
+            "device_bound": journal.device_bound(),
+            "verification": verification,
+            "reason": reason,
+            "broker": details.get("broker"),
+            "reference": details.get("reference"),
+            "decision": {
+                "direction": build.analysis.direction.value,
+                "generated_at": build.analysis.generated_at.isoformat(),
+                "latest_observation": build.analysis.latest_observation,
+                "entry": str(build.analysis.entry) if build.analysis.entry else None,
+            },
+            "differences": details.get("price_differences"),
+            "alert": alert,
+            "delivery": "DISABLED",
+            "checked_at_utc": now.isoformat(),
+            "evidence_nonce": evidence.nonce,
+            "policy_fingerprint": hashlib.sha256(policy.model_dump_json().encode()).hexdigest()
+            if policy
+            else None,
+        }
+        journal.save_view(view)
+        return view
+    except Exception:
+        journal.clear_view()
+        journal.set_running(False)
+        return {
+            **_status(journal),
+            "verification": "UNAVAILABLE",
+            "reason": "Canonical analysis or broker comparison unavailable",
+            "alert": "SUPPRESSED",
+            "delivery": "DISABLED",
+        }
+
+
+@router.post("/check")
+async def check_now(request: Request) -> dict:
+    _guard(request)
+    return await run_in_threadpool(check, _journal())
+
+
+@router.post("/evidence")
+async def ingest(request: Request) -> dict:
+    _guard(request, "bridge")
+    journal = _journal()
+    raw = await request.body()
+    if len(raw) > 32768:
+        journal.invalidate_source()
+        raise HTTPException(413, "oversized broker evidence")
+    try:
+
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate JSON key")
+                result[key] = value
+            return result
+
+        evidence = BrokerEvidence.model_validate(json.loads(raw, object_pairs_hook=unique))
+    except (ValidationError, ValueError, UnicodeError) as exc:
+        journal.invalidate_source()
+        raise HTTPException(422, "invalid broker evidence") from exc
+    now = datetime.now(UTC)
+    policy = _policy()
+    was_running = journal.running(now)
+    if not journal.ingest(evidence):
+        journal.invalidate_source()
+        raise HTTPException(409, "duplicate or out-of-order broker evidence")
+    # Start means observe new local evidence; it never starts a cloud scheduler.
+    if was_running and policy and policy.valid_from_utc <= now <= policy.valid_until_utc:
+        journal.set_running(True, now, policy.max_monitor_gap_seconds)
+        return await run_in_threadpool(check, journal)
+    journal.set_running(False)
+    return _status(journal)
+
+
+class FailureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str
+
+
+@router.post("/failure")
+def source_failure(request: Request, body: FailureRequest) -> dict:
+    _guard(request, "bridge")
+    if body.reason not in ("INVALID_SNAPSHOT", "SOURCE_UNAVAILABLE"):
+        raise HTTPException(422, "invalid source failure")
+    journal = _journal()
+    journal.invalidate_source()
+    return _status(journal)
