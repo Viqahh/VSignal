@@ -1,3 +1,4 @@
+import hashlib
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -51,7 +52,7 @@ def snapshot() -> str:
 
 
 def test_bridge_collects_raw_time_and_independent_file_provenance(tmp_path: Path):
-    path = tmp_path / "snapshot.txt"
+    path = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
     path.write_text(snapshot())
     observed = datetime(2026, 9, 23, 12, tzinfo=UTC)
     old_mtime = observed - timedelta(hours=1)
@@ -66,11 +67,42 @@ def test_bridge_collects_raw_time_and_independent_file_provenance(tmp_path: Path
     assert result["bridge_read_after_utc"] == (observed + timedelta(seconds=1)).isoformat()
     assert datetime.fromisoformat(result["file_modified_utc"]) == old_mtime
     assert result["nonce"]
+    assert result["tick_time_msc_raw"] == 1760000000000
+    assert result["snapshot_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     link = tmp_path / "link"
     link.symlink_to(path)
     with pytest.raises(OSError):
         collect(link)
     path.write_text(snapshot().replace("Monex-Demo", "Other-Demo"))
+    with pytest.raises(ValueError):
+        collect(path)
+
+
+def test_bridge_rejects_filename_tick_mismatch_and_uses_exact_file_bytes(tmp_path: Path):
+    path = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
+    path.write_text(snapshot())
+    first = collect(path)
+    path.write_text(snapshot().replace("bid=2500.20", "bid=2500.21"))
+    second = collect(path)
+    assert second["snapshot_sha256"] != first["snapshot_sha256"]
+    assert second["terminal_capture_utc"] is None
+    path.rename(tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000001.txt")
+    with pytest.raises(ValueError, match="filename"):
+        collect(tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000001.txt")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("tick_time_server", "2026.09.23 10:44:59"),
+    ("M15.closed_open_server", "2026.09.23 10:15:00"),
+    ("server", "Other-Demo"),
+    ("symbol", "XAUUSD"),
+])
+def test_bridge_refuses_unbound_tick_bar_or_identity(tmp_path: Path, field: str, value: str):
+    path = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
+    row = snapshot()
+    old_line = next(line for line in row.splitlines() if line.startswith(f"{field}="))
+    row = row.replace(old_line, f"{field}={value}")
+    path.write_text(row)
     with pytest.raises(ValueError):
         collect(path)
 

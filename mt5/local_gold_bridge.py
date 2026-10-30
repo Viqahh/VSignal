@@ -8,6 +8,7 @@ this snapshot or produce an alert without a separate trusted capture path.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -26,15 +27,18 @@ def collect(path: Path, *, before: datetime | None = None, after: datetime | Non
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > 32768:
             raise ValueError("unsafe snapshot")
-        raw = os.read(fd, 32769).decode("utf-8-sig")
-        if len(raw.encode()) > 32768:
+        raw_bytes = os.read(fd, 32769)
+        if len(raw_bytes) > 32768:
             raise ValueError("oversized snapshot")
+        raw = raw_bytes.decode("utf-8-sig")
         modified = datetime.fromtimestamp(info.st_mtime, UTC)
     finally:
         os.close(fd)
     after = after or datetime.now(UTC)
     parsed = parse_snapshot(raw)
     fields = dict(line.split("=", 1) for line in raw.splitlines()[1:])
+    if path.name != f"VSignal_MT5_2A_XAUUSD_m_{fields['tick_time_msc_raw']}.txt":
+        raise ValueError("snapshot filename does not match tick identity")
     candle = parsed["M15"]
     return {
         "source": "VSigMonexSnapshot",
@@ -43,11 +47,13 @@ def collect(path: Path, *, before: datetime | None = None, after: datetime | Non
         "symbol": "XAUUSD.m",
         "timeframe": "M15",
         "nonce": secrets.token_hex(16),
+        "tick_time_msc_raw": int(fields["tick_time_msc_raw"]),
+        "snapshot_sha256": hashlib.sha256(raw_bytes).hexdigest(),
         "bridge_read_before_utc": before.isoformat(),
         "bridge_read_after_utc": after.isoformat(),
         "file_modified_utc": modified.isoformat(),
         "terminal_capture_utc": None,
-        "tick_time_server": datetime.strptime(
+        "tick_time_server": datetime.strptime(  # noqa: DTZ007 - raw broker time
             fields["tick_time_server"], "%Y.%m.%d %H:%M:%S"
         ).isoformat(),
         "closed_open_server": candle["closed"].isoformat(),
@@ -81,13 +87,13 @@ def main() -> int:
 
     try:
         payload = json.dumps(collect(args.snapshot)).encode()
-    except Exception:
+    except Exception:  # noqa: BLE001 - reject any malformed snapshot
         try:
             post(
                 args.backend.removesuffix("/evidence") + "/failure",
                 b'{"reason":"INVALID_SNAPSHOT"}',
             )
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - failure report is best effort
             pass
         print(json.dumps({"result": "unavailable"}))
         return 2
@@ -95,7 +101,7 @@ def main() -> int:
         status = post(args.backend, payload)
         print(json.dumps({"http_status": status, "result": "submitted"}))
         return 0
-    except Exception:
+    except Exception:  # noqa: BLE001 - bridge failure must fail closed
         print(json.dumps({"result": "unavailable"}))
         return 2
 

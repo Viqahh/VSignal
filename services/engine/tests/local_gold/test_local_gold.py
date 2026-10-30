@@ -83,6 +83,8 @@ def alert_policy(**updates):
 def evidence(**updates):
     row = dict(
         nonce="0123456789abcdef0123456789abcdef",
+        tick_time_msc_raw=int(NOW.timestamp() * 1000),
+        snapshot_sha256=f"{int(NOW.timestamp() * 1000):064x}",
         bridge_read_before_utc=NOW - timedelta(seconds=2),
         bridge_read_after_utc=NOW,
         file_modified_utc=NOW - timedelta(seconds=2),
@@ -97,6 +99,11 @@ def evidence(**updates):
         close="2561",
     )
     row.update(updates)
+    if "tick_time_server" in updates and "tick_time_msc_raw" not in updates:
+        row["tick_time_msc_raw"] = int(
+            updates["tick_time_server"].replace(tzinfo=UTC).timestamp() * 1000
+        )
+        row["snapshot_sha256"] = f"{row['tick_time_msc_raw']:064x}"
     row.setdefault("terminal_capture_utc", row["bridge_read_after_utc"])
     return BrokerEvidence(**row)
 
@@ -155,6 +162,8 @@ def test_invalid_identity_time_quote_and_raw_broker_time():
         dict(timeframe="H1"),
         dict(ask="1"),
         dict(closed_open_server=NOW.replace(tzinfo=None)),
+        dict(closed_open_server=OPEN.replace(tzinfo=None) - timedelta(minutes=15)),
+        dict(tick_time_server=OPEN.replace(tzinfo=None) - timedelta(seconds=1)),
         dict(bridge_read_after_utc=NOW.replace(tzinfo=None)),
     ):
         with pytest.raises(ValueError):
@@ -253,6 +262,10 @@ def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
         "/api/local/gold/evidence", headers=bridge, json=forged.model_dump(mode="json")
     ).status_code == 422
     assert client.post(
+        "/api/local/gold/evidence", headers=bridge,
+        json=raw.model_copy(update={"snapshot_sha256": "not-a-digest"}).model_dump(mode="json")
+    ).status_code == 422
+    assert client.post(
         "/api/local/gold/evidence", headers=bridge, json=raw.model_dump(mode="json")
     ).status_code == 200
     checked = client.post("/api/local/gold/check", headers=owner).json()
@@ -270,11 +283,17 @@ def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
         "file_modified_utc": later + timedelta(seconds=1),
     })
     assert not journal.ingest(replay)  # new read and nonce do not make an old tick new
+    assert not journal.ingest(replay.model_copy(update={
+        "tick_time_server": later.replace(tzinfo=None) + timedelta(seconds=1),
+        "tick_time_msc_raw": raw.tick_time_msc_raw + 1,
+    }))  # an altered tick ID cannot make the identical file new
 
 
 def test_cached_verified_and_export_expire_at_tick_boundary(monkeypatch, tmp_path: Path):
+    observed = NOW + timedelta(seconds=30)
+
     class Clock(datetime):
-        current = NOW
+        current = observed
 
         @classmethod
         def now(cls, tz=None):
@@ -286,7 +305,10 @@ def test_cached_verified_and_export_expire_at_tick_boundary(monkeypatch, tmp_pat
     journal = Journal(tmp_path / "gold.db")
     analysis, reference = build()
     broker = evidence(
-        tick_time_server=(NOW - timedelta(seconds=29)).replace(tzinfo=None),
+        tick_time_server=(NOW + timedelta(seconds=1)).replace(tzinfo=None),
+        bridge_read_before_utc=observed - timedelta(seconds=2),
+        bridge_read_after_utc=observed,
+        file_modified_utc=observed - timedelta(seconds=2),
         open=reference.open,
         high=reference.high,
         low=reference.low,
@@ -294,19 +316,19 @@ def test_cached_verified_and_export_expire_at_tick_boundary(monkeypatch, tmp_pat
     )
     assert journal.ingest(broker)
     assert gold_api.check(journal)["verification"] == "VERIFIED"
-    assert gold_api._status(journal, NOW + timedelta(seconds=1))["verification"] == "VERIFIED"
-    expired = gold_api._status(journal, NOW + timedelta(seconds=2))
+    assert gold_api._status(journal, observed + timedelta(seconds=1))["verification"] == "VERIFIED"
+    expired = gold_api._status(journal, observed + timedelta(seconds=2))
     assert expired["verification"] == "STALE"
     assert expired["quote_eligibility"] == "STALE"
-    journal.set_running(True, NOW, 1200)
+    journal.set_running(True, observed, 1200)
     journal.set_consent(True)
-    journal.record_owner_attested_binding("a" * 64, NOW)
-    assert journal.reserve_alert(analysis, broker, alert_policy(), NOW)
+    journal.record_owner_attested_binding("a" * 64, observed)
+    assert journal.reserve_alert(analysis, broker, alert_policy(), observed)
     assert not journal.export_one(
-        tmp_path / "too-late.txt", alert_policy(), NOW + timedelta(seconds=2)
+        tmp_path / "too-late.txt", alert_policy(), observed + timedelta(seconds=2)
     )
     assert not (tmp_path / "too-late.txt").exists()
-    Clock.current = NOW + timedelta(seconds=2)
+    Clock.current = observed + timedelta(seconds=2)
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
@@ -561,6 +583,8 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
             "bridge_read_after_utc": Clock.current,
             "file_modified_utc": Clock.current - timedelta(seconds=1),
             "tick_time_server": Clock.current.replace(tzinfo=None),
+            "tick_time_msc_raw": new_bar.tick_time_msc_raw + 1000,
+            "snapshot_sha256": f"{new_bar.tick_time_msc_raw + 1000:064x}",
         }
     )
     assert journal.ingest(same_bar)

@@ -78,6 +78,8 @@ def create_demo(db_path: Path) -> FastAPI:
     Journal(db_path).ingest(
         BrokerEvidence(
             nonce=secrets.token_hex(16),
+            tick_time_msc_raw=int(now.timestamp() * 1000),
+            snapshot_sha256=f"{int(now.timestamp() * 1000):064x}",
             bridge_read_before_utc=now - timedelta(seconds=2),
             bridge_read_after_utc=now,
             file_modified_utc=now - timedelta(seconds=2),

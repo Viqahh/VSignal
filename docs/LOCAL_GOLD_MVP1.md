@@ -59,9 +59,20 @@ demo tokens or thresholds into a real approved policy.
   preserving raw broker times. `terminal_capture_utc` is `null`: the existing
   script provides no independently trusted UTC capture timestamp. These times
   are distinct; a later read or changed mtime cannot prove capture freshness.
+  The bridge also checks that the terminal-local filename matches the raw tick
+  millisecond identifier and hashes the exact file bytes. The backend requires
+  both fields and rejects repeated or out-of-order tick IDs and repeated file
+  hashes. It also requires the reported tick time to fall inside the running
+  M15 bar and the last completed M15 bar to be adjacent. These are raw broker
+  chart times, not a UTC conversion. This binds a relayed claim to one file and
+  prevents simple replay;
+  the hash and filename do **not** authenticate which terminal created it.
   The backend rejects a client-supplied capture timestamp and marks real
   snapshots UNAVAILABLE without calling Twelve Data. It does not prove the
-  broker's UTC offset or DST rule, file origin, or quote equality. Manual Start requires a fresh
+  broker's UTC offset or DST rule, file origin, or quote equality. Existing
+  journal evidence lacking the new fingerprint fields cannot be reused; use a
+  fresh owner-local journal for a later authorized integration test. Manual
+  Start requires a fresh
   VERIFIED Check Now and an approved session gap; it observes subsequent
   ingests only while that gap holds in the same backend process. Stop and
   consent revocation cancel pending exports. Invalid/replayed broker input
@@ -107,9 +118,14 @@ demo tokens or thresholds into a real approved policy.
    demo/server/symbol, source file provenance and owner-only loopback binding.
    Demonstrate dated broker UTC/DST offset including relevant transition or
    authoritative no-DST evidence. Add a separately reviewed terminal-to-backend
-   capture path that records independently trusted UTC at observation and binds
-   it to the exact tick, completed bar and source identity; bridge read time and
-   mutable mtime alone are insufficient. Measure and approve M15 comparison and
+   capture path that records independently trustworthy UTC at the same observation
+   as the exact tick and completed M15 bar, with verified terminal origin and
+   clock synchronization. A source review must establish how the terminal and
+   independent clock are bound, how the owner-local bridge authenticates that
+   record, and how replay is blocked across restarts. The current file hash,
+   bridge read time, `TimeGMT`, and mutable mtime alone are insufficient. Verify
+   the actual broker UTC/DST mapping independently; do not infer it from a
+   single near-three-hour difference. Measure and approve M15 comparison and
    freshness/expiry/cooldown values; record the approval window and proof IDs.
 2. On the owner-controlled handset and terminal, confirm the same MetaQuotes
    ID and user opt-in. The terminal's native **Test** proves only native

@@ -50,6 +50,8 @@ class BrokerEvidence(BaseModel):
     symbol: str = "XAUUSD.m"
     timeframe: str = "M15"
     nonce: str = Field(min_length=16, max_length=64, pattern=r"^[a-f0-9]+$")
+    tick_time_msc_raw: int = Field(gt=0, le=9223372036854775807)
+    snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     bridge_read_before_utc: datetime
     bridge_read_after_utc: datetime
     file_modified_utc: datetime
@@ -91,8 +93,13 @@ class BrokerEvidence(BaseModel):
                 raise ValueError("broker time must remain raw")
         if self.closed_open_server.second or self.closed_open_server.minute % 15:
             raise ValueError("off-boundary candle")
-        if self.closed_open_server + timedelta(minutes=15) > self.running_open_server:
-            raise ValueError("running candle")
+        if self.closed_open_server + timedelta(minutes=15) != self.running_open_server:
+            raise ValueError("missing or incomplete candle")
+        if not (
+            self.running_open_server <= self.tick_time_server
+            < self.running_open_server + timedelta(minutes=15)
+        ):
+            raise ValueError("tick outside running M15 candle")
         if any(
             v <= 0 or not v.is_finite()
             for v in (self.bid, self.ask, self.open, self.high, self.low, self.close)
@@ -440,12 +447,15 @@ class Journal:
             ).fetchone()
             if previous:
                 try:
-                    prior_tick = datetime.fromisoformat(json.loads(previous[1])["tick_time_server"])
+                    prior = json.loads(previous[1])
+                    prior_tick = datetime.fromisoformat(prior["tick_time_server"])
                 except (ValueError, KeyError, TypeError):
                     return False
                 if (
                     evidence.bridge_read_after_utc.isoformat() <= previous[0]
                     or evidence.tick_time_server <= prior_tick
+                    or evidence.tick_time_msc_raw <= prior.get("tick_time_msc_raw", 0)
+                    or evidence.snapshot_sha256 == prior.get("snapshot_sha256")
                 ):
                     return False
             try:
