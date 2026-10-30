@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.api import local_gold as gold_api
 from app.api.cross_asset_analysis_service import CrossAssetAnalysisService
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
-from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare
+from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare, quote_eligibility
 from app.main import app
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
@@ -69,6 +69,15 @@ def policy(**updates):
     )
     values.update(updates)
     return ApprovedPolicy(**values)
+
+
+def alert_policy(**updates):
+    return policy(
+        quote_policy_id="synthetic-quote-proof",
+        max_quote_entry_delta=Decimal("2"),
+        max_spread=Decimal("2"),
+        **updates,
+    )
 
 
 def evidence(**updates):
@@ -150,6 +159,91 @@ def test_invalid_identity_time_quote_and_raw_broker_time():
             evidence(**change)
 
 
+def test_quote_is_separate_from_bar_verification_and_requires_approval(
+    monkeypatch, tmp_path: Path
+):
+    analysis, reference = build()
+    absurd = evidence(
+        bid="1000000",
+        ask="1000001",
+        open=reference.open,
+        high=reference.high,
+        low=reference.low,
+        close=reference.close,
+    )
+    assert compare(absurd, analysis, reference, policy(), NOW)[0] == "VERIFIED"
+    assert quote_eligibility(absurd, analysis.entry, policy()) == "UNAPPROVED"
+    assert quote_eligibility(absurd, analysis.entry, alert_policy()) == "MISMATCH"
+    with pytest.raises(ValueError):
+        policy(quote_policy_id="incomplete")
+    journal = Journal(tmp_path / "gold.db")
+    assert journal.ingest(absurd)
+    journal.set_running(True, NOW, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    assert not journal.reserve_alert(analysis, absurd, alert_policy(), NOW)
+    assert not journal.reserve_alert(analysis, absurd, policy(), NOW)
+    with journal.open() as db:
+        assert db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 0
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
+    monkeypatch.setattr(gold_api, "_policy", alert_policy)
+    view = gold_api.check(journal)
+    assert view["verification"] == "VERIFIED"  # completed bars only
+    assert view["quote_eligibility"] == "MISMATCH"
+    assert view["alert"] == "SUPPRESSED"
+
+
+def test_cached_verified_and_export_expire_at_tick_boundary(monkeypatch, tmp_path: Path):
+    class Clock(datetime):
+        current = NOW
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
+    monkeypatch.setattr(gold_api, "_policy", lambda: alert_policy())
+    journal = Journal(tmp_path / "gold.db")
+    analysis, reference = build()
+    broker = evidence(
+        tick_time_server=(NOW - timedelta(seconds=29)).replace(tzinfo=None),
+        open=reference.open,
+        high=reference.high,
+        low=reference.low,
+        close=reference.close,
+    )
+    assert journal.ingest(broker)
+    assert gold_api.check(journal)["verification"] == "VERIFIED"
+    assert gold_api._status(journal, NOW + timedelta(seconds=1))["verification"] == "VERIFIED"
+    expired = gold_api._status(journal, NOW + timedelta(seconds=2))
+    assert expired["verification"] == "STALE"
+    assert expired["quote_eligibility"] == "STALE"
+    journal.set_running(True, NOW, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    assert journal.reserve_alert(analysis, broker, alert_policy(), NOW)
+    assert not journal.export_one(
+        tmp_path / "too-late.txt", alert_policy(), NOW + timedelta(seconds=2)
+    )
+    assert not (tmp_path / "too-late.txt").exists()
+    Clock.current = NOW + timedelta(seconds=2)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
+    owner = {"Authorization": "Bearer " + "o" * 32}
+    journal.set_running(False)
+    assert client.post("/api/local/gold/start", headers=owner).status_code == 409
+
+
 def test_replay_out_of_order_cooldown_and_durable_dedup(tmp_path: Path):
     journal = Journal(tmp_path / "gold.db")
     first = evidence()
@@ -163,57 +257,103 @@ def test_replay_out_of_order_cooldown_and_durable_dedup(tmp_path: Path):
     assert Journal(tmp_path / "gold.db").latest() == first
     analysis, _ = build()
     assert analysis.direction.value == "BUY"
-    assert not journal.reserve_alert(analysis, first, policy(), NOW)
+    journal.set_running(True, NOW, 1200)
+    assert not journal.reserve_alert(analysis, first, alert_policy(), NOW)
     journal.set_consent(True)
     journal.record_owner_attested_binding("a" * 64, NOW)  # synthetic binding only
-    assert journal.reserve_alert(analysis, first, policy(), NOW)
-    assert not Journal(tmp_path / "gold.db").reserve_alert(analysis, first, policy(), NOW)
+    assert journal.reserve_alert(analysis, first, alert_policy(), NOW)
+    assert not Journal(tmp_path / "gold.db").reserve_alert(analysis, first, alert_policy(), NOW)
     with journal.open() as db:
         assert db.execute("SELECT delivery FROM alerts").fetchone()[0] == "DISABLED"
     journal.set_consent(False)
-    assert not journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    assert not journal.export_one(tmp_path / "terminal.txt", alert_policy(), NOW)
     journal.set_consent(True)
-    assert not journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    assert not journal.export_one(tmp_path / "terminal.txt", alert_policy(), NOW)
     export_journal = Journal(tmp_path / "export.db")
+    assert export_journal.ingest(first)
+    export_journal.set_running(True, NOW, 1200)
     export_journal.set_consent(True)
     export_journal.record_owner_attested_binding("a" * 64, NOW)
-    assert export_journal.reserve_alert(analysis, first, policy(), NOW)
-    assert export_journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    assert export_journal.reserve_alert(analysis, first, alert_policy(), NOW)
+    assert export_journal.export_one(tmp_path / "terminal.txt", alert_policy(), NOW)
     assert "decision support BUY" in (tmp_path / "terminal.txt").read_text()
     assert "TWELVE_DATA" in (tmp_path / "terminal.txt").read_text()
     assert "bid=" in (tmp_path / "terminal.txt").read_text()
-    assert not export_journal.export_one(tmp_path / "other.txt", policy(), NOW)
+    assert not export_journal.export_one(tmp_path / "other.txt", alert_policy(), NOW)
 
 
 def test_no_trade_cooldown_and_expired_outbox(tmp_path: Path):
     journal = Journal(tmp_path / "gold.db")
+    first = evidence()
+    assert journal.ingest(first)
+    journal.set_running(True, NOW, 1200)
     journal.record_owner_attested_binding("a" * 64, NOW)
     analysis, _ = build()
-    assert not journal.reserve_alert(analysis, evidence(), policy(), NOW)  # opt-in OFF
+    assert not journal.reserve_alert(analysis, first, alert_policy(), NOW)  # opt-in OFF
     journal.set_consent(True)
     no_trade = analysis.model_copy(update={"direction": type(analysis.direction).NO_TRADE})
-    assert not journal.reserve_alert(no_trade, evidence(), policy(), NOW)
-    assert journal.reserve_alert(analysis, evidence(), policy(cooldown_seconds=120), NOW)
+    assert not journal.reserve_alert(no_trade, first, alert_policy(), NOW)
+    assert journal.reserve_alert(analysis, first, alert_policy(cooldown_seconds=1200), NOW)
     next_bar = analysis.model_copy(
-        update={"latest_observation": NOW.isoformat().replace("+00:00", "Z")}
+        update={
+            "latest_observation": NOW.isoformat().replace("+00:00", "Z"),
+            "generated_at": NOW + timedelta(minutes=15),
+        }
     )
+    later = NOW + timedelta(minutes=15)
+    second = evidence(
+        nonce="abcdef0123456789abcdef0123456789",
+        captured_before_utc=later - timedelta(seconds=2),
+        captured_after_utc=later,
+        file_modified_utc=later - timedelta(seconds=2),
+        tick_time_server=later.replace(tzinfo=None),
+        closed_open_server=NOW.replace(tzinfo=None),
+        running_open_server=later.replace(tzinfo=None),
+    )
+    assert journal.ingest(second)
+    journal.set_running(True, later, 1200)
     assert not journal.reserve_alert(
-        next_bar, evidence(), policy(cooldown_seconds=120), NOW + timedelta(seconds=60)
+        next_bar, second, alert_policy(cooldown_seconds=1200), later
     )
-    assert not journal.export_one(tmp_path / "expired.txt", policy(), NOW + timedelta(seconds=61))
+    assert not journal.export_one(tmp_path / "expired.txt", alert_policy(), later)
 
 
 def test_manual_session_expires_and_stop_cancels_pending(tmp_path: Path):
     journal = Journal(tmp_path / "gold.db")
+    first = evidence()
+    assert journal.ingest(first)
     journal.set_consent(True)
     journal.record_owner_attested_binding("a" * 64, NOW)
     journal.set_running(True, NOW, 20)
     assert journal.running(NOW + timedelta(seconds=19))
     assert not journal.running(NOW + timedelta(seconds=21))
     analysis, _ = build()
-    assert journal.reserve_alert(analysis, evidence(), policy(), NOW)
+    assert journal.reserve_alert(analysis, first, alert_policy(), NOW)
     journal.set_running(False)
-    assert not journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    assert not journal.export_one(tmp_path / "terminal.txt", alert_policy(), NOW)
+
+
+def test_completed_candle_event_expiry_blocks_reservation(tmp_path: Path):
+    later = NOW + timedelta(seconds=61)
+    broker = evidence(
+        captured_before_utc=later - timedelta(seconds=2),
+        captured_after_utc=later,
+        file_modified_utc=later - timedelta(seconds=2),
+        tick_time_server=later.replace(tzinfo=None),
+    )
+    analysis, _ = build()
+    fresh_decision = analysis.model_copy(update={"generated_at": later})
+    approved = alert_policy(
+        max_quote_age_seconds=120,
+        max_bar_age_seconds=120,
+        max_reference_age_seconds=120,
+    )
+    journal = Journal(tmp_path / "gold.db")
+    assert journal.ingest(broker)
+    journal.set_running(True, later, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    assert not journal.reserve_alert(fresh_decision, broker, approved, later)
 
 
 def test_local_api_disabled_auth_and_consent(monkeypatch, tmp_path: Path):
@@ -268,13 +408,23 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
     monkeypatch, tmp_path: Path
 ):
     class Clock(datetime):
+        current = NOW
+
         @classmethod
         def now(cls, tz=None):
-            return NOW
+            return cls.current
+
+    class MovingGateway(Gateway):
+        def fetch(self, *_args, **_kwargs):
+            shift = Clock.current - NOW
+            return tuple(
+                bar.model_copy(update={"open_time": bar.open_time + shift})
+                for bar in super().fetch()
+            )
 
     monkeypatch.setattr(gold_api, "datetime", Clock)
-    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
-    monkeypatch.setattr(gold_api, "_policy", policy)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", MovingGateway)
+    monkeypatch.setattr(gold_api, "_policy", alert_policy)
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
@@ -286,6 +436,7 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
     )
     client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
     headers = {"Authorization": "Bearer " + "o" * 32}
+    bridge = {"Authorization": "Bearer " + "b" * 32}
     first = client.post("/api/local/gold/check", headers=headers).json()
     assert first["verification"] == "VERIFIED"
     assert first["alert"] == "SUPPRESSED"  # opt-in and pairing absent
@@ -294,13 +445,56 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
     assert client.post("/api/local/gold/start", headers=headers).status_code == 409
     journal.set_consent(True)
     journal.record_owner_attested_binding("a" * 64, NOW)  # synthetic pairing only
-    eligible = client.post("/api/local/gold/check", headers=headers).json()
+    assert client.post("/api/local/gold/check", headers=headers).json()["alert"] == "SUPPRESSED"
+    with journal.open() as db:
+        assert db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 0
+    Clock.current = NOW + timedelta(minutes=15)
+    new_bar = evidence(
+        nonce="abcdef0123456789abcdef0123456789",
+        captured_before_utc=Clock.current - timedelta(seconds=2),
+        captured_after_utc=Clock.current,
+        file_modified_utc=Clock.current - timedelta(seconds=2),
+        tick_time_server=Clock.current.replace(tzinfo=None),
+        closed_open_server=NOW.replace(tzinfo=None),
+        running_open_server=Clock.current.replace(tzinfo=None),
+        open=reference.open,
+        high=reference.high,
+        low=reference.low,
+        close=reference.close,
+    )
+    eligible = client.post(
+        "/api/local/gold/evidence", headers=bridge, json=new_bar.model_dump(mode="json")
+    ).json()
     assert eligible["alert"] == "RESERVED_DISABLED"
     assert eligible["delivery"] == "DISABLED"
-    assert (
-        client.post("/api/local/gold/check", headers=headers).json()["alert"]
-        == "DUPLICATE_OR_COOLDOWN"
+    assert client.post("/api/local/gold/check", headers=headers).json()["alert"] == "SUPPRESSED"
+    with journal.open() as db:
+        assert db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 1
+    stopped = client.post("/api/local/gold/stop", headers=headers).json()
+    assert stopped["running"] is False
+    assert stopped["verification"] == "VERIFIED"
+    assert stopped["alert"] == "SUPPRESSED"
+    assert not journal.export_one(tmp_path / "stopped.txt", alert_policy(), Clock.current)
+    assert client.post("/api/local/gold/start", headers=headers).json()["running"] is True
+    Clock.current += timedelta(seconds=1)
+    same_bar = new_bar.model_copy(
+        update={
+            "nonce": "fedcba9876543210fedcba9876543210",
+            "captured_before_utc": Clock.current - timedelta(seconds=1),
+            "captured_after_utc": Clock.current,
+            "file_modified_utc": Clock.current - timedelta(seconds=1),
+            "tick_time_server": Clock.current.replace(tzinfo=None),
+        }
     )
+    refreshed = client.post(
+        "/api/local/gold/evidence", headers=bridge, json=same_bar.model_dump(mode="json")
+    ).json()
+    assert refreshed["alert"] == "SUPPRESSED"
+    assert not journal.export_one(tmp_path / "refreshed.txt", alert_policy(), Clock.current)
+    replay = client.post(
+        "/api/local/gold/evidence", headers=bridge, json=same_bar.model_dump(mode="json")
+    )
+    assert replay.status_code == 409
 
     class FailingGateway:
         def fetch(self, *_args, **_kwargs):
@@ -310,7 +504,7 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
     failed = client.post("/api/local/gold/check", headers=headers).json()
     assert failed["verification"] == "UNAVAILABLE"
     assert failed["running"] is False
-    assert not journal.export_one(tmp_path / "terminal.txt", policy(), NOW)
+    assert not journal.export_one(tmp_path / "terminal.txt", alert_policy(), Clock.current)
     journal.set_consent(False)
     assert client.get("/api/local/gold", headers=headers).json()["alert"] == "NONE"
     monkeypatch.setattr(gold_api, "_policy", lambda: None)

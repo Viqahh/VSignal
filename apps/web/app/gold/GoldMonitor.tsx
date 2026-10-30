@@ -17,6 +17,7 @@ type View = {
   decision: null | { direction: string; generated_at: string; latest_observation: string; entry: string | null };
   differences?: Record<string, string>;
   alert: string;
+  quote_eligibility?: "ELIGIBLE" | "UNAPPROVED" | "MISMATCH" | "STALE";
   delivery: string;
   checked_at_utc?: string;
 };
@@ -81,7 +82,7 @@ export function GoldMonitor() {
         <p className="mt-1 text-sm text-muted-foreground">{view.running ? "Observing new local broker snapshots. No scheduler is active." : "Manual monitoring stopped. The verification below is the last check, not an active session."}</p>
       </div>
       <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
-        <p className="text-sm font-medium">Last verification</p>
+        <p className="text-sm font-medium">Last completed-bar verification</p>
         <p className="text-lg font-semibold">{view.simulated ? `SIMULATED ${view.verification}` : view.verification}</p><p>{view.reason}</p>
         {view.simulated && <p className="mt-1 text-sm font-semibold">Synthetic prices and UTC mapping. This is not Monex or Twelve Data verification.</p>}
         {view.checked_at_utc && <p className="mt-1 text-xs">Checked: {formatUtcTimestamp(view.checked_at_utc, true)}</p>}
@@ -117,6 +118,7 @@ export function GoldMonitor() {
         <h2 id="decision-heading" className="font-semibold">Final VSignal decision</h2>
         <p className="mt-2 text-sm">{view.decision ? `${view.decision.direction} · ${formatUtcTimestamp(view.decision.latest_observation, true)} · entry ${view.decision.entry ?? "—"}` : "Unavailable"}</p>
         <p className="mt-2 text-sm">Alert: {view.alert}. Delivery: {view.delivery}. Device: {view.device_bound ? "bound" : "not verified"}.</p>
+        <p className="mt-2 text-sm">Broker Bid/Ask and spread for alerts: {view.quote_eligibility ?? "UNAPPROVED"}. Bar verification alone does not authorize an alert.</p>
         <label className="mt-4 flex items-start gap-3 text-sm">
           <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => void run("consent", event.target.checked)} className="mt-1 size-5" />
           Enable eligible BUY/SELL notifications after a verified device binding and controlled live authorization.

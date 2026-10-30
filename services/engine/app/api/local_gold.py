@@ -19,7 +19,15 @@ from app.api.cross_asset_analysis_service import (
     LiveCrossAssetMarketDataGateway,
 )
 from app.cross_asset.providers import CrossAssetCandle
-from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare
+from app.local_gold import (
+    ApprovedPolicy,
+    BrokerEvidence,
+    Journal,
+    broker_freshness,
+    compare,
+    quote_eligibility,
+    reference_freshness,
+)
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
 
@@ -70,11 +78,11 @@ def _policy() -> ApprovedPolicy | None:
         return None
 
 
-def _status(journal: Journal) -> dict:
+def _status(journal: Journal, now: datetime | None = None) -> dict:
     evidence = journal.latest()
     previous = journal.last_view()
     policy = _policy()
-    now = datetime.now(UTC)
+    now = now or datetime.now(UTC)
     policy_fingerprint = (
         hashlib.sha256(policy.model_dump_json().encode()).hexdigest() if policy else None
     )
@@ -85,21 +93,28 @@ def _status(journal: Journal) -> dict:
         and previous.get("evidence_nonce") == evidence.nonce
         and previous.get("policy_fingerprint") == policy_fingerprint
     ):
-        checked = datetime.fromisoformat(previous["checked_at_utc"])
-        if (
-            policy.valid_from_utc <= now <= policy.valid_until_utc
-            and now - checked
-            <= timedelta(
-                seconds=min(policy.max_quote_age_seconds, policy.max_reference_age_seconds)
+        try:
+            checked = datetime.fromisoformat(previous["checked_at_utc"])
+            generated = datetime.fromisoformat(previous["decision"]["generated_at"])
+            open_utc = datetime.fromisoformat(previous["reference"]["open_utc"])
+            fresh = (
+                policy.valid_from_utc <= now <= policy.valid_until_utc
+                and checked <= now
+                and now - checked <= timedelta(seconds=policy.max_reference_age_seconds)
+                and not broker_freshness(evidence, policy, now)
+                and not reference_freshness(generated, open_utc, policy, now)
             )
-            and now - evidence.captured_after_utc <= timedelta(seconds=policy.max_quote_age_seconds)
-        ):
+        except (KeyError, TypeError, ValueError):
+            fresh = False
+        if fresh:
+            running = journal.running(now)
+            consent = journal.consent()
             return {
                 **previous,
-                "running": journal.running(now),
-                "consent": journal.consent(),
+                "running": running,
+                "consent": consent,
                 "device_bound": journal.device_bound(),
-                "alert": previous["alert"] if journal.consent() else "SUPPRESSED",
+                "alert": previous["alert"] if running and consent else "SUPPRESSED",
             }
         return {
             **previous,
@@ -109,6 +124,7 @@ def _status(journal: Journal) -> dict:
             "verification": "STALE",
             "reason": "Last comparison expired",
             "alert": "NONE",
+            "quote_eligibility": "STALE",
             "delivery": "DISABLED",
         }
     status = "UNAVAILABLE"
@@ -158,12 +174,17 @@ def status(request: Request) -> dict:
 def start(request: Request) -> dict:
     _guard(request)
     journal = _journal()
-    current = _status(journal)
+    now = datetime.now(UTC)
+    current = _status(journal, now)
     policy = _policy()
     if current["running"] or current["verification"] != "VERIFIED" or policy is None:
         raise HTTPException(409, "fresh verified broker comparison required before Start")
-    journal.set_running(True, datetime.now(UTC), policy.max_monitor_gap_seconds)
-    return _status(journal)
+    journal.set_running(True, now, policy.max_monitor_gap_seconds)
+    result = _status(journal)
+    if result["verification"] != "VERIFIED":
+        journal.set_running(False)
+        raise HTTPException(409, "comparison expired during Start")
+    return result
 
 
 @router.post("/stop")
@@ -187,7 +208,7 @@ def consent(request: Request, body: ConsentRequest) -> dict:
     return _status(journal)
 
 
-def check(journal: Journal) -> dict:
+def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
     now = datetime.now(UTC)
     evidence = journal.latest()
     policy = _policy()
@@ -220,11 +241,15 @@ def check(journal: Journal) -> dict:
         if verification != "VERIFIED" or build.analysis.direction.value == "NO_TRADE":
             journal.cancel_pending()
         alert = "SUPPRESSED"
+        quote_status = quote_eligibility(evidence, build.analysis.entry, policy)
         # New-bar and expiry are checked here; duplicate and cooldown are durable in SQLite.
         if (
-            verification == "VERIFIED"
+            new_candle_event
+            and journal.running(now)
+            and verification == "VERIFIED"
             and journal.consent()
             and journal.device_bound()
+            and quote_status == "ELIGIBLE"
             and build.analysis.direction.value in ("BUY", "SELL")
         ):
             assert policy is not None
@@ -255,6 +280,7 @@ def check(journal: Journal) -> dict:
             },
             "differences": details.get("price_differences"),
             "alert": alert,
+            "quote_eligibility": quote_status,
             "delivery": "DISABLED",
             "checked_at_utc": now.isoformat(),
             "evidence_nonce": evidence.nonce,
@@ -306,15 +332,27 @@ async def ingest(request: Request) -> dict:
         raise HTTPException(422, "invalid broker evidence") from exc
     now = datetime.now(UTC)
     policy = _policy()
-    was_running = journal.running(now)
+    previous = journal.latest()
     if not journal.ingest(evidence):
         journal.invalidate_source()
         raise HTTPException(409, "duplicate or out-of-order broker evidence")
     # Start means observe new local evidence; it never starts a cloud scheduler.
-    if was_running and policy and policy.valid_from_utc <= now <= policy.valid_until_utc:
-        journal.set_running(True, now, policy.max_monitor_gap_seconds)
-        return await run_in_threadpool(check, journal)
-    journal.set_running(False)
+    if (
+        policy
+        and policy.valid_from_utc <= now <= policy.valid_until_utc
+        and journal.refresh_running(
+            now, policy.max_monitor_gap_seconds, evidence.captured_after_utc
+        )
+    ):
+        new_candle = (
+            previous is not None
+            and evidence.closed_open_server > previous.closed_open_server
+        )
+        return await run_in_threadpool(check, journal, new_candle_event=new_candle)
+    if journal.running(now) and (
+        policy is None or not policy.valid_from_utc <= now <= policy.valid_until_utc
+    ):
+        journal.set_running(False)
     return _status(journal)
 
 

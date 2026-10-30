@@ -88,7 +88,7 @@ describe("owner-local Gold BFF", () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(checked), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
-    expect(screen.getByText("Last verification")).toBeInTheDocument();
+    expect(screen.getByText("Last completed-bar verification")).toBeInTheDocument();
     expect(screen.getByText("VERIFIED")).toBeInTheDocument();
     expect(screen.getByText("Checked: 23 Sep 2026, 12:00:00 UTC")).toBeInTheDocument();
     expect(screen.getByText(/not an active session/i)).toBeInTheDocument();

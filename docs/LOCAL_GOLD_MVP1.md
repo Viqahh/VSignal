@@ -77,9 +77,13 @@ demo tokens or thresholds into a real approved policy.
   `VERIFIED`, `MISMATCH`, `STALE` or `UNAVAILABLE` with separate broker and
   reference provenance. A status read never spends provider budget.
 - An eligible new-candle final BUY/SELL requires VERIFIED, consent, device
-  binding, expiry, cooldown and the durable #36 decision tuple plus a
+  binding, a separately approved Bid/Ask-to-entry and spread policy, expiry,
+  cooldown and the durable #36 decision tuple plus a
   one-alert-per-candle constraint. NO_TRADE is silent. Alert reservation and
-  export are at most once. There is no order or account access.
+  export are at most once. Check Now remains analysis-only; reservation can
+  occur only on a new completed-candle broker event in a running manual
+  session. Status, Start, reservation and export recheck tick, capture,
+  candle and reference freshness. There is no order or account access.
 - Delivery stays `DISABLED`. A future separately authorized one-shot export
   reads the journal and writes a single terminal-local file; the MQL sender
   source has an undefined compile-time live gate and therefore cannot call

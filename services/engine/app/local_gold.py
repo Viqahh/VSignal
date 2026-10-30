@@ -26,6 +26,22 @@ def utc(value: datetime) -> datetime:
     return value
 
 
+def session_started(raw: str | None, now: datetime) -> datetime | None:
+    if not raw or raw == "0":
+        return None
+    try:
+        state = json.loads(raw)
+        started = utc(datetime.fromisoformat(state["started_at_utc"]))
+        deadline = utc(datetime.fromisoformat(state["deadline_utc"]))
+        return started if state["run_id"] == RUN_ID and started <= utc(now) <= deadline else None
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def active_session(raw: str | None, now: datetime) -> bool:
+    return session_started(raw, now) is not None
+
+
 class BrokerEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     source: str = "VSigMonexSnapshot"
@@ -101,6 +117,9 @@ class ApprovedPolicy(BaseModel):
     max_bar_age_seconds: int = Field(gt=0)
     max_reference_age_seconds: int = Field(gt=0)
     max_price_delta: Decimal = Field(ge=0)
+    quote_policy_id: str | None = None
+    max_quote_entry_delta: Decimal | None = Field(default=None, ge=0)
+    max_spread: Decimal | None = Field(default=None, ge=0)
     alert_expiry_seconds: int = Field(gt=0)
     cooldown_seconds: int = Field(ge=0)
     max_monitor_gap_seconds: int = Field(gt=0)
@@ -113,7 +132,81 @@ class ApprovedPolicy(BaseModel):
             raise ValueError("invalid approval window")
         if not self.max_price_delta.is_finite():
             raise ValueError("invalid comparison bound")
+        quote_fields = (self.quote_policy_id, self.max_quote_entry_delta, self.max_spread)
+        if any(value is not None for value in quote_fields) and (
+            not self.quote_policy_id
+            or self.max_quote_entry_delta is None
+            or self.max_spread is None
+            or not self.max_quote_entry_delta.is_finite()
+            or not self.max_spread.is_finite()
+        ):
+            raise ValueError("complete separately approved quote policy required")
         return self
+
+
+def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: datetime) -> str | None:
+    utc(now)
+    if not policy.valid_from_utc <= now <= policy.valid_until_utc:
+        return "Broker approval window inactive"
+    if evidence.captured_after_utc - evidence.captured_before_utc > timedelta(
+        seconds=policy.max_capture_seconds
+    ) or evidence.captured_after_utc - evidence.file_modified_utc > timedelta(
+        seconds=policy.max_capture_seconds
+    ):
+        return "Broker capture window stale"
+    if evidence.captured_after_utc > now or now - evidence.captured_after_utc > timedelta(
+        seconds=policy.max_quote_age_seconds
+    ):
+        return "Broker capture stale or future dated"
+    tick_utc = (
+        evidence.tick_time_server - timedelta(seconds=policy.broker_utc_offset_seconds)
+    ).replace(tzinfo=UTC)
+    if tick_utc > evidence.captured_after_utc or tick_utc > now or now - tick_utc > timedelta(
+        seconds=policy.max_quote_age_seconds
+    ):
+        return "Broker tick stale or future dated"
+    bar_utc = (
+        evidence.closed_open_server - timedelta(seconds=policy.broker_utc_offset_seconds)
+    ).replace(tzinfo=UTC)
+    if bar_utc + timedelta(minutes=15) > now or now - (
+        bar_utc + timedelta(minutes=15)
+    ) > timedelta(seconds=policy.max_bar_age_seconds):
+        return "Broker candle stale or incomplete"
+    return None
+
+
+def reference_freshness(
+    generated_at: datetime, open_utc: datetime, policy: ApprovedPolicy, now: datetime
+) -> str | None:
+    if generated_at > now or now - generated_at > timedelta(
+        seconds=policy.max_reference_age_seconds
+    ):
+        return "Canonical decision expired or future dated"
+    if open_utc + timedelta(minutes=15) > now or now - (
+        open_utc + timedelta(minutes=15)
+    ) > timedelta(seconds=policy.max_reference_age_seconds):
+        return "Reference candle stale or incomplete"
+    return None
+
+
+def quote_eligibility(
+    evidence: BrokerEvidence, entry: Decimal | None, policy: ApprovedPolicy
+) -> str:
+    if (
+        not policy.quote_policy_id
+        or policy.max_quote_entry_delta is None
+        or policy.max_spread is None
+    ):
+        return "UNAPPROVED"
+    if entry is None or not entry.is_finite() or entry <= 0:
+        return "MISMATCH"
+    if (
+        abs(evidence.bid - entry) > policy.max_quote_entry_delta
+        or abs(evidence.ask - entry) > policy.max_quote_entry_delta
+        or evidence.ask - evidence.bid > policy.max_spread
+    ):
+        return "MISMATCH"
+    return "ELIGIBLE"
 
 
 def compare(
@@ -151,10 +244,9 @@ def compare(
         )
     if not policy.valid_from_utc <= now <= policy.valid_until_utc:
         return "UNAVAILABLE", "Broker approval window inactive", details
-    if analysis.generated_at > now or now - analysis.generated_at > timedelta(
-        seconds=policy.max_reference_age_seconds
-    ):
-        return "STALE", "Canonical decision expired or future dated", details
+    reference_stale = reference_freshness(analysis.generated_at, reference.open_time, policy, now)
+    if reference_stale:
+        return "STALE", reference_stale, details
     if (
         analysis.instrument != "XAUUSD"
         or analysis.timeframe != "M15"
@@ -168,39 +260,17 @@ def compare(
         or not reference.is_closed
     ):
         return "MISMATCH", "Wrong reference candle identity", details
-    if evidence.captured_after_utc - evidence.captured_before_utc > timedelta(
-        seconds=policy.max_capture_seconds
-    ):
-        return "STALE", "Capture window exceeded", details
-    if evidence.captured_after_utc - evidence.file_modified_utc > timedelta(
-        seconds=policy.max_capture_seconds
-    ):
-        return "STALE", "Snapshot file predates capture", details
-    if evidence.captured_after_utc > now or now - evidence.captured_after_utc > timedelta(
-        seconds=policy.max_quote_age_seconds
-    ):
-        return "STALE", "Broker capture stale or future dated", details
     offset = timedelta(seconds=policy.broker_utc_offset_seconds)
-    tick_utc = (evidence.tick_time_server - offset).replace(tzinfo=UTC)
     bar_utc = (evidence.closed_open_server - offset).replace(tzinfo=UTC)
     details["broker"]["closed_open_utc"] = bar_utc.isoformat()
-    if tick_utc > evidence.captured_after_utc or evidence.captured_after_utc - tick_utc > timedelta(
-        seconds=policy.max_quote_age_seconds
-    ):
-        return "STALE", "Broker quote stale or future dated", details
-    if now - (bar_utc + timedelta(minutes=15)) > timedelta(seconds=policy.max_bar_age_seconds):
-        return "STALE", "Broker candle stale", details
+    broker_stale = broker_freshness(evidence, policy, now)
+    if broker_stale:
+        return "STALE", broker_stale, details
     if (
         reference.open_time != bar_utc
         or analysis.latest_observation != reference.open_time.isoformat().replace("+00:00", "Z")
     ):
         return "MISMATCH", "Completed candle interval differs", details
-    if reference.open_time + timedelta(minutes=15) > now:
-        return "STALE", "Reference candle is not yet complete", details
-    if now - (reference.open_time + timedelta(minutes=15)) > timedelta(
-        seconds=policy.max_reference_age_seconds
-    ):
-        return "STALE", "Reference candle stale", details
     differences = {
         name: abs(getattr(evidence, name) - getattr(reference, name))
         for name in ("open", "high", "low", "close")
@@ -251,6 +321,7 @@ class Journal:
             value = json.dumps(
                 {
                     "run_id": RUN_ID,
+                    "started_at_utc": utc(now).isoformat(),
                     "deadline_utc": (utc(now) + timedelta(seconds=gap_seconds)).isoformat(),
                 }
             )
@@ -259,18 +330,33 @@ class Journal:
             if not running:
                 db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
 
+    def refresh_running(self, now: datetime, gap_seconds: int, captured_at: datetime) -> bool:
+        if gap_seconds <= 0:
+            return False
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
+            started = session_started(row[0] if row else None, now)
+            if started is None or captured_at < started:
+                return False
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('running', ?)",
+                (
+                    json.dumps(
+                        {
+                            "run_id": RUN_ID,
+                            "started_at_utc": started.isoformat(),
+                            "deadline_utc": (utc(now) + timedelta(seconds=gap_seconds)).isoformat(),
+                        }
+                    ),
+                ),
+            )
+        return True
+
     def running(self, now: datetime | None = None) -> bool:
         with self.open() as db:
             row = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
-        if row is None or row[0] == "0":
-            return False
-        try:
-            state = json.loads(row[0])
-            return state["run_id"] == RUN_ID and utc(now or datetime.now(UTC)) <= utc(
-                datetime.fromisoformat(state["deadline_utc"])
-            )
-        except (ValueError, TypeError, KeyError):
-            return False
+        return active_session(row[0] if row else None, now or datetime.now(UTC))
 
     def set_consent(self, enabled: bool) -> None:
         with self.open() as db:
@@ -394,6 +480,12 @@ class Journal:
         except ValueError:
             return False
         if (
+            broker_freshness(evidence, policy, now)
+            or reference_freshness(analysis.generated_at, bar_open, policy, now)
+            or quote_eligibility(evidence, analysis.entry, policy) != "ELIGIBLE"
+        ):
+            return False
+        if (
             not bar_open
             <= now
             <= bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
@@ -425,6 +517,17 @@ class Journal:
         expires = bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
         with self.open() as db:
             db.execute("BEGIN IMMEDIATE")
+            running = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
+            latest = db.execute("SELECT nonce FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
+            invalid = db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone()
+            started = session_started(running[0] if running else None, now)
+            if (
+                started is None
+                or evidence.captured_after_utc < started
+                or latest != (evidence.nonce,)
+                or invalid == ("1",)
+            ):
+                return False
             db.execute(
                 "DELETE FROM alerts WHERE created < ?", ((now - timedelta(days=30)).isoformat(),)
             )
@@ -462,6 +565,10 @@ class Journal:
             return False
         with self.open() as db:
             db.execute("BEGIN IMMEDIATE")
+            running = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
+            started = session_started(running[0] if running else None, now)
+            if started is None:
+                return False
             consent = db.execute("SELECT value FROM state WHERE key='consent'").fetchone()
             if consent != ("1",):
                 return False
@@ -478,9 +585,22 @@ class Journal:
             broker = BrokerEvidence.model_validate_json(broker_payload)
             if decision.direction.value not in ("BUY", "SELL"):
                 return False
-            if now - broker.captured_after_utc > timedelta(
-                seconds=policy.max_quote_age_seconds
-            ) or now - decision.generated_at > timedelta(seconds=policy.max_reference_age_seconds):
+            latest = db.execute("SELECT nonce FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
+            invalid = db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone()
+            try:
+                bar_open = datetime.fromisoformat(
+                    decision.latest_observation.replace("Z", "+00:00")
+                )
+            except ValueError:
+                return False
+            if (
+                broker.captured_after_utc < started
+                or latest != (broker.nonce,)
+                or invalid == ("1",)
+                or broker_freshness(broker, policy, now)
+                or reference_freshness(decision.generated_at, bar_open, policy, now)
+                or quote_eligibility(broker, decision.entry, policy) != "ELIGIBLE"
+            ):
                 return False
 
             def short_time(value: datetime) -> str:
