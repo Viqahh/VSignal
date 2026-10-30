@@ -13,9 +13,9 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
   if (process.env.VSIGNAL_LOCAL_GOLD_ENABLED !== "true" || !actions.has(action)) {
     return reply({ error: "unavailable" }, 404);
   }
-  const host = new URL(request.url).hostname;
-  if (host !== "localhost" && host !== "127.0.0.1") return reply({ error: "local only" }, 403);
-  if (method === "POST" && request.headers.get("origin") !== new URL(request.url).origin) {
+  const host = request.headers.get("host") ?? new URL(request.url).host;
+  if (!/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(host)) return reply({ error: "local only" }, 403);
+  if (method === "POST" && request.headers.get("origin") !== `http://${host}`) {
     return reply({ error: "invalid origin" }, 403);
   }
   if (!localEngineOnly()) {
@@ -56,7 +56,7 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
     if (!data || !["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"].includes(String(data.verification))) {
       return reply({ error: "invalid local engine response" }, 502);
     }
-    return reply(data, 200);
+    return reply(process.env.VSIGNAL_LOCAL_GOLD_DEMO === "true" ? { ...data, simulated: true } : data, 200);
   } catch (error) {
     return reply({ error: error instanceof BffError ? error.message : "local engine unavailable" }, 503);
   }

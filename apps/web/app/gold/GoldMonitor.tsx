@@ -4,6 +4,7 @@ import { useState } from "react";
 import { PageHeader } from "../../components/ui/PageHeader";
 
 type View = {
+  simulated?: boolean;
   running: boolean;
   consent: boolean;
   device_bound: boolean;
@@ -20,9 +21,9 @@ type View = {
 };
 
 const tone: Record<View["verification"], string> = {
-  VERIFIED: "border-emerald-500 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200",
-  MISMATCH: "border-red-500 bg-red-500/10 text-red-800 dark:text-red-200",
-  STALE: "border-amber-500 bg-amber-500/10 text-amber-800 dark:text-amber-200",
+  VERIFIED: "border-emerald-500 bg-emerald-500/10 text-emerald-200",
+  MISMATCH: "border-red-500 bg-red-500/10 text-red-200",
+  STALE: "border-amber-500 bg-amber-500/10 text-amber-200",
   UNAVAILABLE: "border-border bg-muted text-foreground",
 };
 const buttonFocus = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -71,11 +72,12 @@ export function GoldMonitor() {
       </div>
       <p className="mt-2 text-xs text-muted-foreground">Held only in this page while open. Use a loopback browser and backend.</p>
     </form>
-    {error && <p role="alert" className="rounded-md border border-red-500 p-3 text-red-700 dark:text-red-300">{error}</p>}
+    {error && <p role="alert" className="rounded-md border border-red-500 p-3 text-red-200">{error}</p>}
     {busy && <p role="status" className="text-sm">Checking local monitor…</p>}
     {view && <>
       <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
-        <p className="text-lg font-semibold">{view.verification}</p><p>{view.reason}</p>
+        <p className="text-lg font-semibold">{view.simulated ? `SIMULATED ${view.verification}` : view.verification}</p><p>{view.reason}</p>
+        {view.simulated && <p className="mt-1 text-sm font-semibold">Synthetic prices and UTC mapping. This is not Monex or Twelve Data verification.</p>}
         {view.checked_at_utc && <p className="mt-1 text-xs">Last comparison: {view.checked_at_utc}</p>}
       </div>
       <div className="flex flex-wrap gap-2">

@@ -5,6 +5,40 @@ provider request, MT5 connection, sender installation, push, or deployment.
 The accepted `CrossAssetAnalysisService` remains the sole BUY/SELL/NO_TRADE
 decision source. The Monex-Demo snapshot can only corroborate or block it.
 
+## LOCAL TEST READY: synthetic browser rehearsal
+
+This rehearsal uses a disposable synthetic engine, the existing decision
+service, the real website/BFF, and no provider, terminal or notification
+transport. `SIMULATED VERIFIED` means only that the synthetic fixture passed
+the comparison code. It is **not** broker verification or owner Web+handset
+acceptance. The demo server contains only the Gold router, and its temporary
+journal disappears when it stops. Run these in separate terminals from this
+worktree; stop each with Ctrl-C. Use a private loopback browser window.
+
+```sh
+cd '/Users/viqahhh/Documents/ChatGPT/v signal/mvp1-offline-worktree'
+PYTHONPATH=services/engine /Users/viqahhh/VSignal/services/engine/.venv/bin/python -m tests.local_gold.demo_server
+```
+
+```sh
+cd '/Users/viqahhh/Documents/ChatGPT/v signal/mvp1-offline-worktree/apps/web'
+test -e node_modules || ln -s /Users/viqahhh/VSignal/apps/web/node_modules node_modules
+VSIGNAL_LOCAL_GOLD_ENABLED=true VSIGNAL_LOCAL_GOLD_DEMO=true \
+VSIGNAL_LOCAL_GOLD_OWNER_TOKEN=synthetic-owner-key-for-local-ui-only-0001 \
+VSIGNAL_ENGINE_BASE_URL=http://127.0.0.1:8000 \
+NEXT_TELEMETRY_DISABLED=1 node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port 3000
+```
+
+Open `http://127.0.0.1:3000/gold`; enter
+`synthetic-owner-key-for-local-ui-only-0001`. Check Now should show
+`SIMULATED VERIFIED` with synthetic broker/reference values and `BUY` from
+the accepted engine. Start manual monitoring should set the running text;
+Stop should clear it. Toggle consent if desired; delivery must remain
+`DISABLED`, device unbound, and alert suppressed. A wrong key must be
+rejected. If the fixture ages past ten minutes or a new M15 bar begins,
+stop and restart the synthetic engine before repeating. Do not copy these
+demo tokens or thresholds into a real approved policy.
+
 ## Local boundaries
 
 - Engine and website must both bind to `127.0.0.1`. The new routes are off

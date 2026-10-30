@@ -41,6 +41,15 @@ describe("owner-local Gold BFF", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("accepts the browser's loopback Host when Next normalizes the internal URL", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(view), { status: 200 }));
+    const browserRequest = new Request("http://localhost:3000/api/local-gold/check", {
+      method: "POST",
+      headers: { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000", "x-local-owner-token": token },
+    });
+    expect((await POST(browserRequest, context("check"))).status).toBe(200);
+  });
+
   it("forwards only authorized local status and rejects malformed engine data", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(view), { status: 200 }));
     const result = await GET(request("status", "GET"), context("status"));
@@ -50,6 +59,20 @@ describe("owner-local Gold BFF", () => {
     expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${token}`);
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ verification: "FAKE" }), { status: 200 }));
     expect((await GET(request("status", "GET"), context("status"))).status).toBe(502);
+  });
+
+  it("labels the local browser simulation and never claims real verification", async () => {
+    process.env.VSIGNAL_LOCAL_GOLD_DEMO = "true";
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification: "VERIFIED" }), { status: 200 }));
+    const response = await GET(request("status", "GET"), context("status"));
+    expect((await response.json()).simulated).toBe(true);
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification: "VERIFIED", simulated: true }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("SIMULATED VERIFIED")).toBeInTheDocument();
+    expect(screen.getByText(/not Monex or Twelve Data verification/i)).toBeInTheDocument();
+    delete process.env.VSIGNAL_LOCAL_GOLD_DEMO;
   });
 
   it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(

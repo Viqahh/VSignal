@@ -97,7 +97,9 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
         open=reference.open, high=reference.high, low=reference.low, close=reference.close
     )
     assert compare(broker, analysis, reference, None, NOW)[0] == "UNAVAILABLE"
-    assert compare(broker, analysis, reference, policy(), NOW)[0] == "VERIFIED"
+    verified = compare(broker, analysis, reference, policy(), NOW)
+    assert verified[0] == "VERIFIED"
+    assert verified[2]["broker"]["captured_at_utc"] == NOW.isoformat()
     assert (
         compare(
             broker,

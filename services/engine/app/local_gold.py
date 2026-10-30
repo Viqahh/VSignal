@@ -134,6 +134,7 @@ def compare(
             "bid": str(evidence.bid),
             "ask": str(evidence.ask),
             "closed_open_server": evidence.closed_open_server.isoformat(),
+            "captured_at_utc": evidence.captured_after_utc.isoformat(),
         },
         "reference": {
             "provider": analysis.provider,
