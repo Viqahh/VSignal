@@ -13,6 +13,7 @@ type View = {
   reason: string;
   broker: null | { server: string; symbol: string; bid: string; ask: string;
     bridge_read_at_utc?: string; file_modified_utc?: string; terminal_capture_utc?: string | null;
+    host_observed_before_utc?: string | null; host_observed_after_utc?: string | null;
     closed_open_server: string; closed_open_utc?: string };
   reference: null | { provider: string; symbol: string; open_utc: string; close: string };
   decision: null | { direction: string; generated_at: string; latest_observation: string; entry: string | null };
@@ -103,6 +104,7 @@ export function GoldMonitor() {
             <dt>Closed M15 (server)</dt><dd className="break-all">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
             <dt>Mapped UTC</dt><dd className="break-all">{view.broker.closed_open_utc ? formatUtcTimestamp(view.broker.closed_open_utc, true) : "Unverified"}</dd>
             <dt>Terminal capture UTC</dt><dd className="break-all">{view.broker.terminal_capture_utc ? formatUtcTimestamp(view.broker.terminal_capture_utc, true) : "UNVERIFIED"}</dd>
+            <dt>macOS file observation</dt><dd className="break-all">{view.broker.host_observed_before_utc && view.broker.host_observed_after_utc ? `${formatUtcTimestamp(view.broker.host_observed_before_utc, true)} → ${formatUtcTimestamp(view.broker.host_observed_after_utc, true)} (file arrival, not tick capture)` : "Not witnessed"}</dd>
             <dt>File modified UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.file_modified_utc, true)}</dd>
             <dt>Bridge read UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.bridge_read_at_utc, true)}</dd>
           </dl> : <p className="mt-2 text-sm">No broker snapshot received.</p>}

@@ -135,10 +135,19 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
         if evidence is None
         else "UTC/DST and comparison unverified"
     )
-    if evidence and evidence.terminal_capture_utc is None:
-        reason = "Terminal capture UTC unverified"
-    elif evidence and policy and broker_freshness(evidence, policy, now):
-        status, reason = "STALE", "Broker evidence expired"
+    approved_witness = bool(evidence and policy and evidence.host_observed_before_utc
+                            and policy.host_clock_proof_id)
+    if evidence and evidence.terminal_capture_utc is None and not approved_witness:
+        reason = ("Host-observed file; terminal capture UTC unverified"
+                  if evidence.host_observed_before_utc else "Terminal capture UTC unverified")
+    elif evidence and policy:
+        freshness = broker_freshness(evidence, policy, now)
+        if freshness:
+            status = ("UNAVAILABLE" if freshness in (
+                "Broker approval window inactive",
+                "Host observation interval or clock drift unapproved",
+            ) else "STALE")
+            reason = freshness
     return {
         "running": journal.running(now),
         "consent": journal.consent(),
@@ -154,6 +163,10 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
             "file_modified_utc": evidence.file_modified_utc.isoformat(),
             "terminal_capture_utc": evidence.terminal_capture_utc.isoformat()
             if evidence.terminal_capture_utc else None,
+            "host_observed_before_utc": evidence.host_observed_before_utc.isoformat()
+            if evidence.host_observed_before_utc else None,
+            "host_observed_after_utc": evidence.host_observed_after_utc.isoformat()
+            if evidence.host_observed_after_utc else None,
             "closed_open_server": evidence.closed_open_server.isoformat(),
         }
         if evidence
@@ -216,11 +229,13 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
     if (
         evidence is None
         or policy is None
-        or evidence.terminal_capture_utc is None
+        or (evidence.terminal_capture_utc is None and not (
+            evidence.host_observed_before_utc and policy.host_clock_proof_id
+        ))
         or not policy.valid_from_utc <= now <= policy.valid_until_utc
+        or broker_freshness(evidence, policy, now)
     ):
-        if evidence is not None and evidence.terminal_capture_utc is None:
-            journal.set_running(False)
+        journal.set_running(False)
         return _status(journal)
     try:
         build = CrossAssetAnalysisService(
@@ -245,7 +260,9 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
         if verification != "VERIFIED" or build.analysis.direction.value == "NO_TRADE":
             journal.cancel_pending()
         alert = "SUPPRESSED"
-        quote_status = quote_eligibility(evidence, build.analysis.entry, policy)
+        quote_status = (quote_eligibility(evidence, build.analysis.entry, policy)
+                        if verification == "VERIFIED" else
+                        "STALE" if verification == "STALE" else "UNVERIFIED")
         # New-bar and expiry are checked here; duplicate and cooldown are durable in SQLite.
         if (
             new_candle_event
@@ -342,16 +359,15 @@ async def ingest(request: Request) -> dict:
     if not journal.ingest(evidence):
         journal.invalidate_source()
         raise HTTPException(409, "duplicate or out-of-order broker evidence")
-    if evidence.terminal_capture_utc is None:
+    capture_lower = evidence.terminal_capture_utc or evidence.host_observed_before_utc
+    if policy is None or capture_lower is None or broker_freshness(evidence, policy, now):
         journal.set_running(False)
         return _status(journal)
     # Start means observe new local evidence; it never starts a cloud scheduler.
     if (
         policy
         and policy.valid_from_utc <= now <= policy.valid_until_utc
-        and journal.refresh_running(
-            now, policy.max_monitor_gap_seconds, evidence.terminal_capture_utc
-        )
+        and journal.refresh_running(now, policy.max_monitor_gap_seconds, capture_lower)
     ):
         new_candle = (
             previous is not None

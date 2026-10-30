@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from mt5.local_gold_bridge import collect, main
+from mt5.local_gold_bridge import collect, main, observe
 
 
 def snapshot() -> str:
@@ -114,20 +114,73 @@ def test_invalid_snapshot_reports_failure_without_provider_or_terminal_call(
     path.write_text("wrong source")
     called = []
 
-    class Reply:
-        status = 200
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            pass
-
-    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
     monkeypatch.setattr("sys.argv", ["bridge", str(path)])
     monkeypatch.setattr(
         "mt5.local_gold_bridge.urlopen",
-        lambda request, timeout: (called.append(request.full_url), Reply())[1],
+        lambda request, timeout: called.append(request.full_url),
     )
     assert main() == 2
+    assert called == []
+
+
+def test_watched_disconnect_reports_failure_only_with_explicit_post(monkeypatch, tmp_path: Path):
+    called = []
+    class Reply:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            pass
+    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _: (_ for _ in ()).throw(
+        ValueError("no connected snapshot")))
+    monkeypatch.setattr("mt5.local_gold_bridge.urlopen", lambda request, timeout: (
+        called.append(request.full_url), Reply())[1])
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    monkeypatch.setattr("sys.argv", ["bridge", "--watch", str(tmp_path), "--post"])
+    assert main() == 2
     assert called == ["http://127.0.0.1:8000/api/local/gold/failure"]
+
+
+def test_watcher_binds_new_file_to_host_window_without_claiming_capture_utc(
+    monkeypatch, tmp_path: Path
+):
+    old = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1759999999999.txt"
+    old.write_text(snapshot())
+    fresh = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
+    monkeypatch.setattr("mt5.local_gold_bridge.time.sleep", lambda _: fresh.write_text(snapshot()))
+    result = observe(tmp_path, timeout_seconds=1)
+    assert result["snapshot_sha256"] == hashlib.sha256(fresh.read_bytes()).hexdigest()
+    assert result["terminal_capture_utc"] is None
+    assert datetime.fromisoformat(result["host_observed_before_utc"]) <= datetime.fromisoformat(
+        result["bridge_read_before_utc"]
+    ) <= datetime.fromisoformat(result["bridge_read_after_utc"]) <= datetime.fromisoformat(
+        result["host_observed_after_utc"]
+    )
+    assert result["host_monotonic_elapsed_ns"] > 0
+
+
+def test_watcher_rejects_ambiguous_or_backwards_host_clock(monkeypatch, tmp_path: Path):
+    first = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
+    second = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000001.txt"
+    def write_two(_):
+        first.write_text(snapshot())
+        second.write_text(snapshot())
+    monkeypatch.setattr("mt5.local_gold_bridge.time.sleep", write_two)
+    with pytest.raises(ValueError, match="ambiguous"):
+        observe(tmp_path, timeout_seconds=1)
+    second.unlink()
+    first.unlink()
+    monkeypatch.setattr("mt5.local_gold_bridge.time.sleep", lambda _: first.write_text(snapshot()))
+    times = iter([
+        datetime(2026, 9, 23, 12, tzinfo=UTC),
+        datetime(2026, 9, 23, 12, 0, 1, tzinfo=UTC),
+        datetime(2026, 9, 23, 12, 0, 2, tzinfo=UTC),
+        datetime(2026, 9, 23, 11, 59, tzinfo=UTC),
+    ])
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return next(times)
+    monkeypatch.setattr("mt5.local_gold_bridge.datetime", Clock)
+    with pytest.raises(ValueError, match="clock moved backwards"):
+        observe(tmp_path, timeout_seconds=1)

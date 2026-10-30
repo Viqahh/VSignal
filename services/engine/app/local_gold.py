@@ -56,6 +56,9 @@ class BrokerEvidence(BaseModel):
     bridge_read_after_utc: datetime
     file_modified_utc: datetime
     terminal_capture_utc: datetime | None = None
+    host_observed_before_utc: datetime | None = None
+    host_observed_after_utc: datetime | None = None
+    host_monotonic_elapsed_ns: int | None = Field(default=None, gt=0, le=9223372036854775807)
     tick_time_server: datetime
     closed_open_server: datetime
     running_open_server: datetime
@@ -84,6 +87,17 @@ class BrokerEvidence(BaseModel):
             utc(self.terminal_capture_utc)
             if self.terminal_capture_utc > self.bridge_read_after_utc:
                 raise ValueError("terminal capture is future dated")
+        witnessed = (self.host_observed_before_utc, self.host_observed_after_utc,
+                     self.host_monotonic_elapsed_ns)
+        if any(value is not None for value in witnessed):
+            if any(value is None for value in witnessed):
+                raise ValueError("incomplete host observation")
+            assert self.host_observed_before_utc is not None
+            assert self.host_observed_after_utc is not None
+            if not (utc(self.host_observed_before_utc) < utc(self.host_observed_after_utc)
+                    and self.host_observed_before_utc <= self.bridge_read_before_utc
+                    <= self.bridge_read_after_utc <= utc(self.host_observed_after_utc)):
+                raise ValueError("invalid host observation order")
         if self.file_modified_utc > self.bridge_read_after_utc:
             raise ValueError("snapshot file is future dated")
         if self.bridge_read_after_utc < self.bridge_read_before_utc:
@@ -126,6 +140,9 @@ class ApprovedPolicy(BaseModel):
     timeframe: str = "M15"
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     utc_dst_proof_id: str = Field(min_length=1, max_length=128)
+    host_clock_proof_id: str | None = Field(default=None, min_length=1, max_length=128)
+    max_host_observation_seconds: int | None = Field(default=None, gt=0)
+    max_host_clock_drift_seconds: Decimal | None = Field(default=None, ge=0)
     max_bridge_lag_seconds: int = Field(gt=0)
     max_quote_age_seconds: int = Field(gt=0)
     max_bar_age_seconds: int = Field(gt=0)
@@ -146,6 +163,15 @@ class ApprovedPolicy(BaseModel):
             raise ValueError("invalid approval window")
         if not self.max_price_delta.is_finite():
             raise ValueError("invalid comparison bound")
+        host_fields = (self.host_clock_proof_id, self.max_host_observation_seconds,
+                       self.max_host_clock_drift_seconds)
+        if any(value is not None for value in host_fields) and (
+            not self.host_clock_proof_id
+            or self.max_host_observation_seconds is None
+            or self.max_host_clock_drift_seconds is None
+            or not self.max_host_clock_drift_seconds.is_finite()
+        ):
+            raise ValueError("complete separately approved host clock policy required")
         quote_fields = (self.quote_policy_id, self.max_quote_entry_delta, self.max_spread)
         if any(value is not None for value in quote_fields) and (
             not self.quote_policy_id
@@ -160,8 +186,21 @@ class ApprovedPolicy(BaseModel):
 
 def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: datetime) -> str | None:
     utc(now)
-    if evidence.terminal_capture_utc is None:
-        return "Terminal capture UTC unverified"
+    capture_lower = evidence.terminal_capture_utc
+    if capture_lower is None:
+        if not (evidence.host_observed_before_utc and evidence.host_observed_after_utc
+                and evidence.host_monotonic_elapsed_ns and policy.host_clock_proof_id
+                and policy.max_host_observation_seconds is not None
+                and policy.max_host_clock_drift_seconds is not None):
+            return "Host clock or terminal observation unapproved"
+        wall = evidence.host_observed_after_utc - evidence.host_observed_before_utc
+        wall_ns = ((wall.days * 86400 + wall.seconds) * 1_000_000
+                   + wall.microseconds) * 1000
+        if (wall > timedelta(seconds=policy.max_host_observation_seconds)
+                or Decimal(abs(wall_ns - evidence.host_monotonic_elapsed_ns))
+                > policy.max_host_clock_drift_seconds * 1_000_000_000):
+            return "Host observation interval or clock drift unapproved"
+        capture_lower = evidence.host_observed_before_utc
     if not policy.valid_from_utc <= now <= policy.valid_until_utc:
         return "Broker approval window inactive"
     if evidence.bridge_read_after_utc - evidence.bridge_read_before_utc > timedelta(
@@ -170,16 +209,19 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
         seconds=policy.max_bridge_lag_seconds
     ):
         return "Broker file or bridge read stale"
-    if evidence.bridge_read_after_utc > now or now - evidence.terminal_capture_utc > timedelta(
+    if evidence.bridge_read_after_utc > now or now - capture_lower > timedelta(
         seconds=policy.max_quote_age_seconds
     ):
-        return "Terminal capture stale or future dated"
+        return "Capture observation stale or future dated"
     tick_utc = (
         evidence.tick_time_server - timedelta(seconds=policy.broker_utc_offset_seconds)
     ).replace(tzinfo=UTC)
-    if tick_utc > evidence.terminal_capture_utc or tick_utc > now or now - tick_utc > timedelta(
+    tick_upper = evidence.terminal_capture_utc or evidence.host_observed_after_utc
+    if (tick_upper is None or tick_utc > tick_upper or tick_utc > now
+            or (evidence.terminal_capture_utc is None and tick_utc < capture_lower)
+            or now - tick_utc > timedelta(
         seconds=policy.max_quote_age_seconds
-    ):
+    )):
         return "Broker tick stale or future dated"
     bar_utc = (
         evidence.closed_open_server - timedelta(seconds=policy.broker_utc_offset_seconds)
@@ -208,7 +250,9 @@ def reference_freshness(
 def quote_eligibility(
     evidence: BrokerEvidence, entry: Decimal | None, policy: ApprovedPolicy
 ) -> str:
-    if evidence.terminal_capture_utc is None:
+    if evidence.terminal_capture_utc is None and not (
+        evidence.host_observed_before_utc and policy.host_clock_proof_id
+    ):
         return "UNVERIFIED"
     if (
         not policy.quote_policy_id
@@ -249,6 +293,10 @@ def compare(
             "file_modified_utc": evidence.file_modified_utc.isoformat(),
             "terminal_capture_utc": evidence.terminal_capture_utc.isoformat()
             if evidence.terminal_capture_utc else None,
+            "host_observed_before_utc": evidence.host_observed_before_utc.isoformat()
+            if evidence.host_observed_before_utc else None,
+            "host_observed_after_utc": evidence.host_observed_after_utc.isoformat()
+            if evidence.host_observed_after_utc else None,
         },
         "reference": {
             "provider": analysis.provider,
@@ -263,8 +311,10 @@ def compare(
             "UTC/DST, source rights, freshness and price policy unapproved",
             details,
         )
-    if evidence.terminal_capture_utc is None:
-        return "UNAVAILABLE", "Terminal capture UTC unverified", details
+    if evidence.terminal_capture_utc is None and not (
+        evidence.host_observed_before_utc and policy.host_clock_proof_id
+    ):
+        return "UNAVAILABLE", "Host clock or terminal observation unapproved", details
     if not policy.valid_from_utc <= now <= policy.valid_until_utc:
         return "UNAVAILABLE", "Broker approval window inactive", details
     reference_stale = reference_freshness(analysis.generated_at, reference.open_time, policy, now)
@@ -288,7 +338,12 @@ def compare(
     details["broker"]["closed_open_utc"] = bar_utc.isoformat()
     broker_stale = broker_freshness(evidence, policy, now)
     if broker_stale:
-        return "STALE", broker_stale, details
+        state = (
+            "UNAVAILABLE"
+            if broker_stale == "Host observation interval or clock drift unapproved"
+            else "STALE"
+        )
+        return state, broker_stale, details
     if (
         reference.open_time != bar_utc
         or analysis.latest_observation != reference.open_time.isoformat().replace("+00:00", "Z")
@@ -559,9 +614,11 @@ class Journal:
             latest = db.execute("SELECT nonce FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
             invalid = db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone()
             started = session_started(running[0] if running else None, now)
+            capture_lower = evidence.terminal_capture_utc or evidence.host_observed_before_utc
             if (
                 started is None
-                or evidence.terminal_capture_utc < started
+                or capture_lower is None
+                or capture_lower < started
                 or latest != (evidence.nonce,)
                 or invalid == ("1",)
             ):
@@ -635,8 +692,8 @@ class Journal:
             except ValueError:
                 return False
             if (
-                broker.terminal_capture_utc is None
-                or broker.terminal_capture_utc < started
+                (broker.terminal_capture_utc or broker.host_observed_before_utc) is None
+                or (broker.terminal_capture_utc or broker.host_observed_before_utc) < started
                 or latest != (broker.nonce,)
                 or invalid == ("1",)
                 or broker_freshness(broker, policy, now)
@@ -653,7 +710,7 @@ class Journal:
                 f"{decision.provider} bar={decision.latest_observation} "
                 f"gen={short_time(decision.generated_at)} broker=Monex-Demo/XAUUSD.m "
                 f"VERIFIED bid={broker.bid} ask={broker.ask} "
-                f"cap={short_time(broker.terminal_capture_utc)}"
+                f"obs={short_time(broker.terminal_capture_utc or broker.host_observed_before_utc)}"
             )
             if len(message) > 200:
                 return False

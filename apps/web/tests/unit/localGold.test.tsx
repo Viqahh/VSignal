@@ -98,6 +98,8 @@ describe("owner-local Gold BFF", () => {
     const unverified = { ...view, broker: {
       server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2500.20", ask: "2500.40",
       closed_open_server: "2026-09-23T09:45:00", terminal_capture_utc: null,
+      host_observed_before_utc: "2026-09-23T07:02:40Z",
+      host_observed_after_utc: "2026-09-23T07:02:44Z",
       file_modified_utc: "2026-09-23T07:02:43Z", bridge_read_at_utc: "2026-09-23T07:11:32Z",
     }, quote_eligibility: "UNVERIFIED" };
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(unverified), { status: 200 }));
@@ -107,6 +109,8 @@ describe("owner-local Gold BFF", () => {
     expect(await screen.findByText("Terminal capture UTC")).toBeInTheDocument();
     expect(screen.getByText("File modified UTC")).toBeInTheDocument();
     expect(screen.getByText("Bridge read UTC")).toBeInTheDocument();
+    expect(screen.getByText("macOS file observation")).toBeInTheDocument();
+    expect(screen.getByText(/file arrival, not tick capture/)).toBeInTheDocument();
     expect(screen.getAllByText("UNVERIFIED").length).toBeGreaterThan(0);
     expect(screen.getByText("23 Sep 2026, 07:02:43 UTC")).toBeInTheDocument();
     expect(screen.getByText("23 Sep 2026, 07:11:32 UTC")).toBeInTheDocument();

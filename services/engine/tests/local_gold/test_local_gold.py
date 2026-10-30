@@ -217,6 +217,9 @@ def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
     later = NOW + timedelta(minutes=1)
     raw = evidence(
         terminal_capture_utc=None,
+        host_observed_before_utc=later - timedelta(seconds=1),
+        host_observed_after_utc=later + timedelta(seconds=1),
+        host_monotonic_elapsed_ns=2_000_000_000,
         bridge_read_before_utc=later,
         bridge_read_after_utc=later,
         file_modified_utc=later,  # even a rewritten mtime is not capture proof
@@ -227,6 +230,11 @@ def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
         close=reference.close,
     )
     assert compare(raw, analysis, reference, alert_policy(), later)[0] == "UNAVAILABLE"
+    with pytest.raises(ValueError):
+        BrokerEvidence.model_validate({
+            **raw.model_dump(),
+            "host_observed_after_utc": later - timedelta(seconds=2),
+        })
     assert compare(
         raw, analysis, reference, alert_policy(broker_utc_offset_seconds=3600), later
     )[0] == "UNAVAILABLE"
@@ -270,6 +278,9 @@ def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
     ).status_code == 200
     checked = client.post("/api/local/gold/check", headers=owner).json()
     assert checked["verification"] == "UNAVAILABLE"
+    assert checked["broker"]["host_observed_before_utc"] == (
+        later - timedelta(seconds=1)
+    ).isoformat()
     assert client.post("/api/local/gold/start", headers=owner).status_code == 409
     journal.set_running(True, later, 1200)
     journal.set_consent(True)
@@ -287,6 +298,108 @@ def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
         "tick_time_server": later.replace(tzinfo=None) + timedelta(seconds=1),
         "tick_time_msc_raw": raw.tick_time_msc_raw + 1,
     }))  # an altered tick ID cannot make the identical file new
+
+
+def test_witnessed_file_uses_only_explicit_clock_and_broker_approvals(
+    monkeypatch, tmp_path: Path
+):
+    analysis, reference = build()
+    broker = evidence(
+        terminal_capture_utc=None,
+        host_observed_before_utc=NOW,
+        host_observed_after_utc=NOW + timedelta(seconds=1),
+        host_monotonic_elapsed_ns=1_000_000_000,
+        bridge_read_before_utc=NOW + timedelta(milliseconds=100),
+        bridge_read_after_utc=NOW + timedelta(milliseconds=200),
+        file_modified_utc=NOW,
+        open=reference.open, high=reference.high,
+        low=reference.low, close=reference.close,
+    )
+    now = NOW + timedelta(seconds=2)
+    approved = policy(
+        host_clock_proof_id="synthetic-host-clock-proof",
+        max_host_observation_seconds=2,
+        max_host_clock_drift_seconds=Decimal("0.1"),
+    )
+    assert compare(broker, analysis, reference, policy(), now)[0] == "UNAVAILABLE"
+    assert compare(broker, analysis, reference, approved, now)[0] == "VERIFIED"
+    assert quote_eligibility(broker, analysis.entry, approved) == "UNAPPROVED"
+    assert compare(broker, analysis, reference, approved.model_copy(update={
+        "broker_utc_offset_seconds": 3600,
+    }), now)[0] != "VERIFIED"
+    assert compare(broker.model_copy(update={
+        "host_monotonic_elapsed_ns": 5_000_000_000,
+    }), analysis, reference, approved, now)[0] == "UNAVAILABLE"
+    assert compare(broker, analysis, reference, approved, NOW + timedelta(seconds=31))[0] == "STALE"
+    journal = Journal(tmp_path / "witness.db")
+    assert journal.ingest(broker)
+    monkeypatch.setattr(gold_api, "_policy", lambda: approved)
+    assert gold_api._status(journal, NOW + timedelta(seconds=31))["verification"] == "STALE"
+    alert_approved = alert_policy(
+        host_clock_proof_id="synthetic-host-clock-proof",
+        max_host_observation_seconds=2,
+        max_host_clock_drift_seconds=Decimal("0.1"),
+    )
+    journal.set_running(True, NOW, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    assert journal.reserve_alert(analysis, broker, alert_approved, now)
+    assert not journal.reserve_alert(analysis, broker, alert_approved, now)
+    outbox = tmp_path / "synthetic-handoff.txt"
+    assert journal.export_one(outbox, alert_approved, now)
+    assert "obs=" in outbox.read_text()
+    assert not journal.export_one(tmp_path / "duplicate.txt", alert_approved, now)
+    with pytest.raises(ValueError):
+        policy(host_clock_proof_id="incomplete")
+
+
+def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery(
+    monkeypatch, tmp_path: Path
+):
+    now = NOW + timedelta(seconds=2)
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    _, reference = build()
+    broker = evidence(
+        terminal_capture_utc=None,
+        host_observed_before_utc=NOW,
+        host_observed_after_utc=NOW + timedelta(seconds=1),
+        host_monotonic_elapsed_ns=1_000_000_000,
+        bridge_read_before_utc=NOW + timedelta(milliseconds=100),
+        bridge_read_after_utc=NOW + timedelta(milliseconds=200),
+        file_modified_utc=NOW,
+        open=reference.open, high=reference.high,
+        low=reference.low, close=reference.close,
+    )
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
+    monkeypatch.setattr(gold_api, "_policy", lambda: alert_policy(
+        host_clock_proof_id="synthetic-host-clock-proof",
+        max_host_observation_seconds=2,
+        max_host_clock_drift_seconds=Decimal("0.1"),
+    ))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
+    owner = {"Authorization": "Bearer " + "o" * 32}
+    bridge = {"Authorization": "Bearer " + "b" * 32}
+    assert client.post("/api/local/gold/evidence", headers=bridge,
+                       json=broker.model_dump(mode="json")).status_code == 200
+    checked = client.post("/api/local/gold/check", headers=owner).json()
+    assert checked["verification"] == "VERIFIED"
+    assert checked["broker"]["terminal_capture_utc"] is None
+    assert checked["broker"]["host_observed_before_utc"] == NOW.isoformat()
+    assert checked["alert"] == "SUPPRESSED"
+    assert checked["delivery"] == "DISABLED"
+    assert client.post("/api/local/gold/start", headers=owner).json()["running"] is True
+    assert client.post("/api/local/gold/stop", headers=owner).json()["running"] is False
+    assert client.post("/api/local/gold/failure", headers=bridge,
+                       json={"reason": "INVALID_SNAPSHOT"}).status_code == 200
+    assert client.get("/api/local/gold", headers=owner).json()["broker"] is None
 
 
 def test_cached_verified_and_export_expire_at_tick_boundary(monkeypatch, tmp_path: Path):
@@ -583,6 +696,7 @@ def test_offline_http_check_alert_is_silent_durable_and_requires_binding(
             "bridge_read_after_utc": Clock.current,
             "file_modified_utc": Clock.current - timedelta(seconds=1),
             "tick_time_server": Clock.current.replace(tzinfo=None),
+            "terminal_capture_utc": Clock.current,
             "tick_time_msc_raw": new_bar.tick_time_msc_raw + 1000,
             "snapshot_sha256": f"{new_bar.tick_time_msc_raw + 1000:064x}",
         }
