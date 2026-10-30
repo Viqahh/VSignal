@@ -11,6 +11,7 @@ import stat
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -49,6 +50,7 @@ class BrokerEvidence(BaseModel):
     server: str = "Monex-Demo"
     symbol: str = "XAUUSD.m"
     timeframe: str = "M15"
+    chart_price_basis: Literal["BID", "LAST"] | None = None
     nonce: str = Field(min_length=16, max_length=64, pattern=r"^[a-f0-9]+$")
     tick_time_msc_raw: int = Field(gt=0, le=9223372036854775807)
     snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -138,6 +140,7 @@ class ApprovedPolicy(BaseModel):
     server: str = "Monex-Demo"
     symbol: str = "XAUUSD.m"
     timeframe: str = "M15"
+    chart_price_basis: Literal["BID", "LAST"]
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     utc_dst_proof_id: str = Field(min_length=1, max_length=128)
     host_clock_proof_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -186,6 +189,8 @@ class ApprovedPolicy(BaseModel):
 
 def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: datetime) -> str | None:
     utc(now)
+    if evidence.chart_price_basis != policy.chart_price_basis:
+        return "Broker candle price basis missing or differs from approved policy"
     capture_lower = evidence.terminal_capture_utc
     if capture_lower is None:
         if not (evidence.host_observed_before_utc and evidence.host_observed_after_utc
@@ -236,6 +241,11 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
 def reference_freshness(
     generated_at: datetime, open_utc: datetime, policy: ApprovedPolicy, now: datetime
 ) -> str | None:
+    latest_open = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0) - timedelta(
+        minutes=15
+    )
+    if open_utc != latest_open:
+        return "Reference is not the latest completed M15 candle"
     if generated_at > now or now - generated_at > timedelta(
         seconds=policy.max_reference_age_seconds
     ):
@@ -250,6 +260,8 @@ def reference_freshness(
 def quote_eligibility(
     evidence: BrokerEvidence, entry: Decimal | None, policy: ApprovedPolicy
 ) -> str:
+    if evidence.chart_price_basis != policy.chart_price_basis:
+        return "UNAPPROVED"
     if evidence.terminal_capture_utc is None and not (
         evidence.host_observed_before_utc and policy.host_clock_proof_id
     ):
@@ -286,6 +298,7 @@ def compare(
         "broker": {
             "server": evidence.server,
             "symbol": evidence.symbol,
+            "chart_price_basis": evidence.chart_price_basis,
             "bid": str(evidence.bid),
             "ask": str(evidence.ask),
             "closed_open_server": evidence.closed_open_server.isoformat(),
@@ -301,6 +314,7 @@ def compare(
         "reference": {
             "provider": analysis.provider,
             "symbol": analysis.instrument,
+            "price_basis": "MID",
             "open_utc": reference.open_time.isoformat(),
             "close": str(reference.close),
         },
@@ -340,7 +354,10 @@ def compare(
     if broker_stale:
         state = (
             "UNAVAILABLE"
-            if broker_stale == "Host observation interval or clock drift unapproved"
+            if broker_stale in (
+                "Host observation interval or clock drift unapproved",
+                "Broker candle price basis missing or differs from approved policy",
+            )
             else "STALE"
         )
         return state, broker_stale, details
@@ -349,11 +366,15 @@ def compare(
         or analysis.latest_observation != reference.open_time.isoformat().replace("+00:00", "Z")
     ):
         return "MISMATCH", "Completed candle interval differs", details
-    differences = {
-        name: abs(getattr(evidence, name) - getattr(reference, name))
+    signed_differences = {
+        name: getattr(evidence, name) - getattr(reference, name)
         for name in ("open", "high", "low", "close")
     }
+    differences = {key: abs(value) for key, value in signed_differences.items()}
     details["price_differences"] = {key: str(value) for key, value in differences.items()}
+    details["signed_price_differences"] = {
+        key: str(value) for key, value in signed_differences.items()
+    }
     if any(value > policy.max_price_delta for value in differences.values()):
         return "MISMATCH", "Broker/reference price difference exceeds approved bound", details
     return "VERIFIED", "Approved M15 broker comparison passed", details
@@ -575,6 +596,9 @@ class Journal:
         if (
             broker_freshness(evidence, policy, now)
             or reference_freshness(analysis.generated_at, bar_open, policy, now)
+            or (evidence.closed_open_server - timedelta(
+                seconds=policy.broker_utc_offset_seconds
+            )).replace(tzinfo=UTC) != bar_open
             or quote_eligibility(evidence, analysis.entry, policy) != "ELIGIBLE"
         ):
             return False
@@ -698,6 +722,9 @@ class Journal:
                 or invalid == ("1",)
                 or broker_freshness(broker, policy, now)
                 or reference_freshness(decision.generated_at, bar_open, policy, now)
+                or (broker.closed_open_server - timedelta(
+                    seconds=policy.broker_utc_offset_seconds
+                )).replace(tzinfo=UTC) != bar_open
                 or quote_eligibility(broker, decision.entry, policy) != "ELIGIBLE"
             ):
                 return False

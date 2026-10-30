@@ -146,6 +146,7 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
             status = ("UNAVAILABLE" if freshness in (
                 "Broker approval window inactive",
                 "Host observation interval or clock drift unapproved",
+                "Broker candle price basis missing or differs from approved policy",
             ) else "STALE")
             reason = freshness
     return {
@@ -157,6 +158,7 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
         "broker": {
             "server": evidence.server,
             "symbol": evidence.symbol,
+            "chart_price_basis": evidence.chart_price_basis,
             "bid": str(evidence.bid),
             "ask": str(evidence.ask),
             "bridge_read_at_utc": evidence.bridge_read_after_utc.isoformat(),
@@ -300,6 +302,7 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
                 "entry": str(build.analysis.entry) if build.analysis.entry else None,
             },
             "differences": details.get("price_differences"),
+            "signed_differences": details.get("signed_price_differences"),
             "alert": alert,
             "quote_eligibility": quote_status,
             "delivery": "DISABLED",

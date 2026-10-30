@@ -47,6 +47,7 @@ def collect(path: Path, *, before: datetime | None = None, after: datetime | Non
         "server": "Monex-Demo",
         "symbol": "XAUUSD.m",
         "timeframe": "M15",
+        "chart_price_basis": fields["chart_price_basis"],
         "nonce": secrets.token_hex(16),
         "tick_time_msc_raw": int(fields["tick_time_msc_raw"]),
         "snapshot_sha256": hashlib.sha256(raw_bytes).hexdigest(),

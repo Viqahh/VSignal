@@ -53,6 +53,7 @@ def build():
 def policy(**updates):
     values = dict(
         approval_id="synthetic-approval",
+        chart_price_basis="BID",
         source_rights_id="synthetic-rights",
         utc_dst_proof_id="synthetic-time-proof",
         broker_utc_offset_seconds=0,
@@ -83,6 +84,7 @@ def alert_policy(**updates):
 def evidence(**updates):
     row = dict(
         nonce="0123456789abcdef0123456789abcdef",
+        chart_price_basis="BID",
         tick_time_msc_raw=int(NOW.timestamp() * 1000),
         snapshot_sha256=f"{int(NOW.timestamp() * 1000):064x}",
         bridge_read_before_utc=NOW - timedelta(seconds=2),
@@ -119,6 +121,8 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
     assert verified[0] == "VERIFIED"
     assert verified[2]["broker"]["bridge_read_at_utc"] == NOW.isoformat()
     assert verified[2]["broker"]["terminal_capture_utc"] == NOW.isoformat()
+    assert verified[2]["broker"]["chart_price_basis"] == "BID"
+    assert verified[2]["reference"]["price_basis"] == "MID"
     wrong_offset = compare(broker, analysis, reference, policy(broker_utc_offset_seconds=3600), NOW)
     assert wrong_offset[0] != "VERIFIED"
     assert (
@@ -168,6 +172,143 @@ def test_invalid_identity_time_quote_and_raw_broker_time():
     ):
         with pytest.raises(ValueError):
             evidence(**change)
+
+
+@pytest.mark.parametrize("basis", ["BID", "LAST"])
+def test_basis_survives_journal_and_requires_matching_explicit_policy(tmp_path: Path, basis: str):
+    analysis, reference = build()
+    broker = evidence(chart_price_basis=basis)
+    journal = Journal(tmp_path / "basis.db")
+    assert journal.ingest(broker)
+    assert Journal(journal.path).latest() == broker
+    approved = policy(chart_price_basis=basis)
+    assert compare(broker, analysis, reference, approved, NOW)[0] == "VERIFIED"
+    rejected = policy(chart_price_basis="LAST" if basis == "BID" else "BID")
+    assert compare(broker, analysis, reference, rejected, NOW)[0] == "UNAVAILABLE"
+    journal.set_running(True, NOW, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    assert not journal.reserve_alert(analysis, broker, rejected, NOW)
+    with pytest.raises(ValueError):
+        ApprovedPolicy.model_validate(policy().model_dump(exclude={"chart_price_basis"}))
+    for invalid in ("MID", "bid", "", None):
+        with pytest.raises(ValueError):
+            policy(chart_price_basis=invalid)
+    for invalid in ("MID", "bid", ""):
+        with pytest.raises(ValueError):
+            evidence(chart_price_basis=invalid)
+
+
+@pytest.mark.parametrize("basis", [None, "LAST"])
+def test_missing_or_conflicting_basis_blocks_check_start_reservation_and_export(
+    monkeypatch, tmp_path: Path, basis: str | None
+):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "_policy", alert_policy)
+    calls = []
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", lambda: calls.append(True))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    journal = Journal(tmp_path / "gold.db")
+    broker = evidence(chart_price_basis=basis)
+    assert journal.ingest(broker)
+    assert gold_api.check(journal)["verification"] == "UNAVAILABLE"
+    assert calls == []  # basis rejected before any reference acquisition
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
+    assert client.post("/api/local/gold/start", headers={
+        "Authorization": "Bearer " + "o" * 32,
+    }).status_code == 409
+    journal.set_running(True, NOW, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    analysis, _ = build()
+    assert not journal.reserve_alert(analysis, broker, alert_policy(), NOW)
+    # Existing queued payloads must also be checked, even with the same policy fingerprint.
+    accepted = evidence()
+    with journal.open() as db:
+        db.execute("UPDATE evidence SET payload=?", (accepted.model_dump_json(),))
+    assert journal.reserve_alert(analysis, accepted, alert_policy(), NOW)
+    with journal.open() as db:
+        db.execute("UPDATE alerts SET broker_payload=?", (broker.model_dump_json(),))
+    outbox = tmp_path / "rejected.txt"
+    assert not journal.export_one(outbox, alert_policy(), NOW)
+    assert not outbox.exists()
+
+
+def test_signed_residuals_preserve_bid_mid_prices_without_spread_conversion():
+    analysis, reference = build()
+    broker = evidence(open="2558.90", high="2562.20", low="2557.70", close="2560.60")
+    original = broker.model_dump()
+    state, _, details = compare(broker, analysis, reference, policy(max_price_delta=1), NOW)
+    assert state == "VERIFIED"
+    assert details["signed_price_differences"] == {
+        "open": "-0.10", "high": "0.20", "low": "-0.30", "close": "-0.40",
+    }
+    assert details["price_differences"] == {
+        "open": "0.10", "high": "0.20", "low": "0.30", "close": "0.40",
+    }
+    assert broker.model_dump() == original
+    assert analysis == build()[0]
+
+
+def test_latest_canonical_bar_is_not_replaced_to_match_older_broker(monkeypatch, tmp_path: Path):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
+    approved = alert_policy(max_quote_age_seconds=3600, max_bar_age_seconds=3600,
+                            max_reference_age_seconds=3600)
+    monkeypatch.setattr(gold_api, "_policy", lambda: approved)
+    broker = evidence(tick_time_server=(OPEN + timedelta(seconds=1)).replace(tzinfo=None),
+                      closed_open_server=(OPEN - timedelta(minutes=15)).replace(tzinfo=None),
+                      running_open_server=OPEN.replace(tzinfo=None))
+    journal = Journal(tmp_path / "gold.db")
+    assert journal.ingest(broker)
+    result = gold_api.check(journal)
+    assert result["verification"] == "MISMATCH"
+    assert result["reference"]["open_utc"] == OPEN.isoformat()
+    assert result["decision"]["latest_observation"] == OPEN.isoformat().replace("+00:00", "Z")
+    journal.set_running(True, NOW, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    assert not journal.reserve_alert(build()[0], broker, approved, NOW)
+
+
+def test_candle_rollover_invalidates_cached_comparison_and_export(monkeypatch, tmp_path: Path):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
+    approved = alert_policy(max_quote_age_seconds=3600, max_bar_age_seconds=3600,
+                            max_reference_age_seconds=3600, alert_expiry_seconds=3600)
+    monkeypatch.setattr(gold_api, "_policy", lambda: approved)
+    journal = Journal(tmp_path / "gold.db")
+    broker = evidence()
+    assert journal.ingest(broker)
+    assert gold_api.check(journal)["verification"] == "VERIFIED"
+    journal.set_running(True, NOW, 3600)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    assert journal.reserve_alert(build()[0], broker, approved, NOW)
+    boundary = NOW + timedelta(minutes=15)
+    before = boundary - timedelta(microseconds=1)
+    assert gold_api._status(journal, before)["verification"] == "VERIFIED"
+    assert gold_api._status(journal, boundary)["verification"] == "STALE"
+    assert not journal.reserve_alert(build()[0], broker, approved, boundary)
+    assert not journal.export_one(tmp_path / "old.txt", approved, boundary)
 
 
 def test_quote_is_separate_from_bar_verification_and_requires_approval(
@@ -353,8 +494,9 @@ def test_witnessed_file_uses_only_explicit_clock_and_broker_approvals(
         policy(host_clock_proof_id="incomplete")
 
 
+@pytest.mark.parametrize("basis", ["BID", "LAST"])
 def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, basis: str
 ):
     now = NOW + timedelta(seconds=2)
     class Clock(datetime):
@@ -363,6 +505,7 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
             return now
     _, reference = build()
     broker = evidence(
+        chart_price_basis=basis,
         terminal_capture_utc=None,
         host_observed_before_utc=NOW,
         host_observed_after_utc=NOW + timedelta(seconds=1),
@@ -376,6 +519,7 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
     monkeypatch.setattr(gold_api, "datetime", Clock)
     monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
     monkeypatch.setattr(gold_api, "_policy", lambda: alert_policy(
+        chart_price_basis=basis,
         host_clock_proof_id="synthetic-host-clock-proof",
         max_host_observation_seconds=2,
         max_host_clock_drift_seconds=Decimal("0.1"),
@@ -392,6 +536,10 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
     checked = client.post("/api/local/gold/check", headers=owner).json()
     assert checked["verification"] == "VERIFIED"
     assert checked["broker"]["terminal_capture_utc"] is None
+    assert checked["broker"]["chart_price_basis"] == basis
+    assert Journal(tmp_path / "gold.db").latest().chart_price_basis == basis
+    assert checked["reference"]["price_basis"] == "MID"
+    assert checked["signed_differences"] == {key: "0" for key in ("open", "high", "low", "close")}
     assert checked["broker"]["host_observed_before_utc"] == NOW.isoformat()
     assert checked["alert"] == "SUPPRESSED"
     assert checked["delivery"] == "DISABLED"
@@ -604,6 +752,11 @@ def test_local_api_disabled_auth_and_consent(monkeypatch, tmp_path: Path):
         .replace('"server":"Monex-Demo"', '"server":"Other","server":"Monex-Demo"')
     )
     assert client.post("/api/local/gold/evidence", headers=bridge, content=raw).status_code == 422
+    invalid_basis = evidence(terminal_capture_utc=None).model_dump(mode="json")
+    invalid_basis["chart_price_basis"] = "MID"
+    assert client.post("/api/local/gold/evidence", headers=bridge,
+                       json=invalid_basis).status_code == 422
+    assert client.get("/api/local/gold", headers=owner).json()["broker"] is None
     assert client.post("/api/local/gold/start", headers=owner).status_code == 409
     assert (
         client.post("/api/local/gold/consent", headers=owner, json={"enabled": True}).json()[

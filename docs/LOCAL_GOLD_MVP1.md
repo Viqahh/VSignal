@@ -94,6 +94,19 @@ demo tokens or thresholds into a real approved policy.
   OHLC difference bound, alert expiry, cooldown and monitor gap. Every number needs
   observed evidence and owner approval; H1 requires its own policy and code
   review. The existing PR #36 dual-feed gate is unchanged.
+- `BrokerEvidence.chart_price_basis` preserves the snapshot's `BID` or `LAST`
+  through JSON persistence and the website. Missing legacy basis is shown as
+  unknown and cannot qualify; invalid values are rejected. Every approved policy
+  must explicitly name `chart_price_basis`; older policies without it are invalid.
+  A conflicting basis blocks Check Now acquisition, Start and alert reservation/export.
+  Twelve Data reference candles are labeled `MID`, a distinct aggregate feed.
+  Signed residuals are broker minus reference; absolute residuals retain the
+  approved comparison bound. No midpoint or half-spread conversion is applied.
+  The reference must be the latest completed UTC M15 bar at evaluation time,
+  aligned with the canonical decision and broker bar. A boundary rollover expires
+  the prior comparison even if its configured age limit has not elapsed. No older
+  canonical decision is substituted to match broker evidence. These contract
+  corrections approve no real timezone, rights, price or quote/spread policy.
 - Check Now runs the accepted Twelve Data `CrossAssetAnalysisService.build`
   only after the policy and capture-observation gates. Only the clearly
   labeled synthetic demo fixture supplies capture UTC in this branch. It compares the exact completed M15 UTC

@@ -60,6 +60,7 @@ def test_bridge_collects_raw_time_and_independent_file_provenance(tmp_path: Path
     result = collect(path, before=observed, after=observed + timedelta(seconds=1))
     assert result["server"] == "Monex-Demo"
     assert result["timeframe"] == "M15"
+    assert result["chart_price_basis"] == "BID"
     assert result["closed_open_server"] == "2026-09-23T10:30:00"
     assert datetime.fromisoformat(result["file_modified_utc"]).tzinfo == UTC
     assert result["terminal_capture_utc"] is None
@@ -92,6 +93,7 @@ def test_bridge_rejects_filename_tick_mismatch_and_uses_exact_file_bytes(tmp_pat
 
 
 @pytest.mark.parametrize("field,value", [
+    ("chart_price_basis", "MID"),
     ("tick_time_server", "2026.09.23 10:44:59"),
     ("M15.closed_open_server", "2026.09.23 10:15:00"),
     ("server", "Other-Demo"),
@@ -105,6 +107,17 @@ def test_bridge_refuses_unbound_tick_bar_or_identity(tmp_path: Path, field: str,
     path.write_text(row)
     with pytest.raises(ValueError):
         collect(path)
+
+
+def test_bridge_preserves_last_and_rejects_missing_or_duplicate_basis(tmp_path: Path):
+    path = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
+    path.write_text(snapshot().replace("chart_price_basis=BID", "chart_price_basis=LAST"))
+    assert collect(path)["chart_price_basis"] == "LAST"
+    for raw in (snapshot().replace("chart_price_basis=BID\n", ""),
+                snapshot() + "\nchart_price_basis=LAST"):
+        path.write_text(raw)
+        with pytest.raises(ValueError):
+            collect(path)
 
 
 def test_invalid_snapshot_reports_failure_without_provider_or_terminal_call(

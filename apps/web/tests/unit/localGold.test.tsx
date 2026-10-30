@@ -116,6 +116,28 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByText("23 Sep 2026, 07:11:32 UTC")).toBeInTheDocument();
   });
 
+  it.each(["BID", "LAST", null] as const)("shows broker basis %s separately from MID and signed residuals", async (basis) => {
+    const result = { ...view,
+      broker: { server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2500.20", ask: "2500.40",
+        chart_price_basis: basis, closed_open_server: "2026-09-23T09:45:00" },
+      reference: { provider: "TWELVE_DATA", symbol: "XAUUSD", price_basis: "MID",
+        open_utc: "2026-09-23T06:45:00Z", close: "2500.60" },
+      differences: { close: "0.60" }, signed_differences: { close: "-0.60" },
+    };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(result), { status: 200 }));
+    const response = await GET(request("status", "GET"), context("status"));
+    expect((await response.json()).broker.chart_price_basis).toBe(basis);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(result), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText(basis ?? "UNKNOWN / UNVERIFIED")).toBeInTheDocument();
+    expect(screen.getByText("MID")).toBeInTheDocument();
+    expect(screen.getByText("close: -0.60")).toBeInTheDocument();
+    expect(screen.getByText("close: 0.60")).toBeInTheDocument();
+    expect(screen.getByText(/No price or half-spread correction is applied/)).toBeInTheDocument();
+  });
+
   it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(
     "shows %s and keeps live delivery clearly disabled", async (verification) => {
     render(<GoldMonitor />);

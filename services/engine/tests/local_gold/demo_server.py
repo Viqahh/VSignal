@@ -52,6 +52,7 @@ def create_demo(db_path: Path) -> FastAPI:
     latest = candles(now)[-1]
     policy = ApprovedPolicy(
         approval_id="SYNTHETIC-ONLY",
+        chart_price_basis="BID",
         source_rights_id="SYNTHETIC-ONLY",
         utc_dst_proof_id="SYNTHETIC-ONLY",
         broker_utc_offset_seconds=0,
@@ -78,6 +79,7 @@ def create_demo(db_path: Path) -> FastAPI:
     Journal(db_path).ingest(
         BrokerEvidence(
             nonce=secrets.token_hex(16),
+            chart_price_basis="BID",
             tick_time_msc_raw=int(now.timestamp() * 1000),
             snapshot_sha256=f"{int(now.timestamp() * 1000):064x}",
             bridge_read_before_utc=now - timedelta(seconds=2),

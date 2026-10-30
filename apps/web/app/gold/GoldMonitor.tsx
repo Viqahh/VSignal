@@ -12,12 +12,14 @@ type View = {
   verification: "VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
   reason: string;
   broker: null | { server: string; symbol: string; bid: string; ask: string;
+    chart_price_basis?: "BID" | "LAST" | null;
     bridge_read_at_utc?: string; file_modified_utc?: string; terminal_capture_utc?: string | null;
     host_observed_before_utc?: string | null; host_observed_after_utc?: string | null;
     closed_open_server: string; closed_open_utc?: string };
-  reference: null | { provider: string; symbol: string; open_utc: string; close: string };
+  reference: null | { provider: string; symbol: string; open_utc: string; close: string; price_basis?: "MID" };
   decision: null | { direction: string; generated_at: string; latest_observation: string; entry: string | null };
   differences?: Record<string, string>;
+  signed_differences?: Record<string, string>;
   alert: string;
   quote_eligibility?: "ELIGIBLE" | "UNAPPROVED" | "UNVERIFIED" | "MISMATCH" | "STALE";
   delivery: string;
@@ -100,6 +102,7 @@ export function GoldMonitor() {
           <h2 id="broker-heading" className="font-semibold">Broker evidence</h2>
           {view.broker ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
             <dt>Source</dt><dd className="break-all">{view.broker.server} / {view.broker.symbol}</dd>
+            <dt>Candle price basis</dt><dd>{view.broker.chart_price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
             <dt>Bid / Ask</dt><dd className="break-all">{view.broker.bid} / {view.broker.ask}</dd>
             <dt>Closed M15 (server)</dt><dd className="break-all">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
             <dt>Mapped UTC</dt><dd className="break-all">{view.broker.closed_open_utc ? formatUtcTimestamp(view.broker.closed_open_utc, true) : "Unverified"}</dd>
@@ -113,10 +116,13 @@ export function GoldMonitor() {
           <h2 id="reference-heading" className="font-semibold">Twelve Data reference</h2>
           {view.reference ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
             <dt>Source</dt><dd className="break-all">{view.reference.provider} / {view.reference.symbol}</dd>
+            <dt>Reference price basis</dt><dd>{view.reference.price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
             <dt>Closed M15 UTC</dt><dd className="break-all">{formatUtcTimestamp(view.reference.open_utc, true)}</dd>
             <dt>Close</dt><dd className="break-all">{view.reference.close}</dd>
-            <dt>OHLC differences</dt><dd className="break-all">{view.differences ? Object.entries(view.differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
+            <dt>Absolute OHLC differences</dt><dd className="break-all">{view.differences ? Object.entries(view.differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
+            <dt>Signed OHLC (broker − MID)</dt><dd className="break-all">{view.signed_differences ? Object.entries(view.signed_differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
           </dl> : <p className="mt-2 text-sm">Run Check Now after broker evidence arrives.</p>}
+          <p className="mt-2 text-xs text-muted-foreground">Broker BID/LAST and reference MID are distinct feeds. No price or half-spread correction is applied.</p>
         </section>
       </div>
       <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="decision-heading">
