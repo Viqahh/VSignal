@@ -1,6 +1,6 @@
 # PERF-AB0 — A10 historical evidence + bounded OHLC feasibility pilot
 
-**Status:** documentation / internal evidence handoff only. Source baseline: merged main `92262276b58b2c93e8ae055ff3b3752ddac1d51b`. This is **not** a Win Rate calculation, data acquisition, source-policy change, feature activation, publication approval, or implementation of PERF-WR2B. Draft PRs #38–#40 remain separate, unmerged references.
+**Status:** documentation / internal evidence handoff only. Source baseline: merged main `92262276b58b2c93e8ae055ff3b3752ddac1d51b`. This is **not** a Win Rate calculation, data acquisition, source-policy change, feature activation, publication approval, or implementation of PERF-WR2B. PRs #38–#40, unmerged when this briefing was written and since merged, remain separate references outside its source baseline.
 
 ## Objective and track selection
 
