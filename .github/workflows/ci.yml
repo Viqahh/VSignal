@@ -55,6 +55,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      PYTHONPATH: ${{ github.workspace }}/services/engine:${{ github.workspace }}
       # Disposable localhost CI database for the Phase 6 persistence integration
       # tests. Not a production credential.
       VSIGNAL_TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/vsignal_test

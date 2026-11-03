@@ -256,6 +256,10 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
             ),
             None,
         )
+        evaluated_at = datetime.now(UTC)
+        if evaluated_at < now:
+            raise ValueError("Clock moved backwards during acquisition")
+        now = evaluated_at
         verification, reason, details = compare(evidence, build.analysis, reference, policy, now)
         if verification != "VERIFIED":
             journal.set_running(False)
