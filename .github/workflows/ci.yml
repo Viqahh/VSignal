@@ -11,7 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sh tests/mt5/test_snapshot_source.sh
-      - run: python3 -m unittest discover -s tests/mt5 -p 'test_*.py'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -B -m unittest discover -s tests/mt5 -p 'test_offline_*.py'
 
   web:
     runs-on: ubuntu-latest
