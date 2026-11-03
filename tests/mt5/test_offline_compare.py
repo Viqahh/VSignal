@@ -161,11 +161,14 @@ class OfflineComparisonTest(unittest.TestCase):
             broker = Path(folder) / "broker.txt"
             provider = Path(folder) / "reference.json"
             provider.write_text(reference())
-            for closed, running in (("2026.10.25 02:30:00", "2026.10.25 02:45:00"),
-                                    ("2026.03.29 02:30:00", "2026.03.29 02:45:00"),
-                                    ("2026.10.23 20:00:00", "2026.10.26 00:00:00")):
+            # The tick must sit inside the running M15 bar, so each case carries its own.
+            for closed, running, tick in (("2026.10.25 02:30:00", "2026.10.25 02:45:00", "2026.10.25 02:50:29"),
+                                          ("2026.03.29 02:30:00", "2026.03.29 02:45:00", "2026.03.29 02:50:29"),
+                                          ("2026.10.23 20:00:00", "2026.10.26 00:00:00", "2026.10.26 00:05:29")):
                 with self.subTest(closed=closed):
-                    broker.write_text(snapshot(**{"M15.closed_open_server": closed, "M15.running_open_server": running}))
+                    broker.write_text(snapshot(**{"M15.closed_open_server": closed,
+                                                  "M15.running_open_server": running,
+                                                  "tick_time_server": tick}))
                     out = io.StringIO()
                     with patch("sys.argv", ["offline_compare", str(broker), str(provider)]), redirect_stdout(out):
                         self.assertEqual(main(), 0)

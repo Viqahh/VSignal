@@ -1,0 +1,141 @@
+"use client";
+
+import { useState } from "react";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { formatUtcTimestamp } from "../../lib/format/datetime";
+
+type View = {
+  simulated?: boolean;
+  running: boolean;
+  consent: boolean;
+  device_bound: boolean;
+  verification: "VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
+  reason: string;
+  broker: null | { server: string; symbol: string; bid: string; ask: string;
+    chart_price_basis?: "BID" | "LAST" | null;
+    bridge_read_at_utc?: string; file_modified_utc?: string; terminal_capture_utc?: string | null;
+    host_observed_before_utc?: string | null; host_observed_after_utc?: string | null;
+    closed_open_server: string; closed_open_utc?: string };
+  reference: null | { provider: string; symbol: string; open_utc: string; close: string; price_basis?: "MID" };
+  decision: null | { direction: string; generated_at: string; latest_observation: string; entry: string | null };
+  differences?: Record<string, string>;
+  signed_differences?: Record<string, string>;
+  alert: string;
+  quote_eligibility?: "ELIGIBLE" | "UNAPPROVED" | "UNVERIFIED" | "MISMATCH" | "STALE";
+  delivery: string;
+  checked_at_utc?: string;
+};
+
+const tone: Record<View["verification"], string> = {
+  VERIFIED: "border-emerald-500 bg-emerald-500/10 text-emerald-200",
+  MISMATCH: "border-red-500 bg-red-500/10 text-red-200",
+  STALE: "border-amber-500 bg-amber-500/10 text-amber-200",
+  UNAVAILABLE: "border-border bg-muted text-foreground",
+};
+const buttonFocus = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+export function GoldMonitor() {
+  const [token, setToken] = useState("");
+  const [view, setView] = useState<View | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function run(action: "status" | "check" | "start" | "stop" | "consent", enabled?: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/local-gold/${action}`, {
+        method: action === "status" ? "GET" : "POST",
+        headers: { "x-local-owner-token": token,
+          ...(action !== "status" ? { "Content-Type": "application/json" } : {}) },
+        ...(action === "consent" ? { body: JSON.stringify({ enabled }) } : {}),
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(response.status === 401 ? "Local owner key rejected" :
+        response.status === 409 ? "Run Check Now with fresh verified broker evidence before Start" :
+          "Local monitor unavailable");
+      const result = await response.json() as View;
+      setView(result);
+    } catch (cause) {
+      setView(null);
+      setError(cause instanceof Error ? cause.message : "Local monitor unavailable");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="vs-stack">
+    <PageHeader title="Gold Monitor" lead="Owner-local XAU/USD M15 manual verification against Monex-Demo XAUUSD.m." />
+    <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm" role="note">
+      Offline implementation. Broker UTC/DST, comparison bounds, source rights and handset pairing require separate approval and a controlled live test. Notification delivery is disabled. No trading orders are sent.
+    </div>
+    <form className="rounded-lg border border-border bg-card p-4" onSubmit={(event) => { event.preventDefault(); void run("status"); }}>
+      <label htmlFor="owner-key" className="block text-sm font-medium">Local owner key</label>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <input id="owner-key" type="password" autoComplete="off" value={token} onChange={(event) => { setToken(event.target.value); setView(null); }}
+          className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+        <button type="submit" disabled={busy || token.length < 32} className={`min-h-11 rounded-md bg-primary px-4 text-primary-foreground disabled:opacity-50 ${buttonFocus}`}>Open local monitor</button>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">Held only in this page while open. Use a loopback browser and backend.</p>
+    </form>
+    {error && <p role="alert" className="rounded-md border border-red-500 p-3 text-red-200">{error}</p>}
+    {busy && <p role="status" className="text-sm">Checking local monitor…</p>}
+    {view && <>
+      <div className="rounded-lg border border-border bg-card p-4" role="status" aria-live="polite">
+        <p className="font-semibold">Monitoring: {view.running ? "OBSERVING" : "STOPPED"}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{view.running ? "Observing new local broker snapshots. No scheduler is active." : "Manual monitoring stopped. The verification below is the last check, not an active session."}</p>
+      </div>
+      <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
+        <p className="text-sm font-medium">Last completed-bar verification</p>
+        <p className="text-lg font-semibold">{view.simulated ? `SIMULATED ${view.verification}` : view.verification}</p><p>{view.reason}</p>
+        {view.simulated && <p className="mt-1 text-sm font-semibold">Synthetic prices and UTC mapping. This is not Monex or Twelve Data verification.</p>}
+        {view.checked_at_utc && <p className="mt-1 text-xs">Checked: {formatUtcTimestamp(view.checked_at_utc, true)}</p>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => void run("status")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Refresh status</button>
+        <button type="button" disabled={busy} onClick={() => void run("check")} className={`min-h-11 rounded-md bg-primary px-4 text-primary-foreground disabled:opacity-50 ${buttonFocus}`}>Check Now</button>
+        <button type="button" disabled={busy || view.running} onClick={() => void run("start")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Start manual monitoring</button>
+        <button type="button" disabled={busy || !view.running} onClick={() => void run("stop")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Stop</button>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="broker-heading">
+          <h2 id="broker-heading" className="font-semibold">Broker evidence</h2>
+          {view.broker ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+            <dt>Source</dt><dd className="break-all">{view.broker.server} / {view.broker.symbol}</dd>
+            <dt>Candle price basis</dt><dd>{view.broker.chart_price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
+            <dt>Bid / Ask</dt><dd className="break-all">{view.broker.bid} / {view.broker.ask}</dd>
+            <dt>Closed M15 (server)</dt><dd className="break-all">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
+            <dt>Mapped UTC</dt><dd className="break-all">{view.broker.closed_open_utc ? formatUtcTimestamp(view.broker.closed_open_utc, true) : "Unverified"}</dd>
+            <dt>Terminal capture UTC</dt><dd className="break-all">{view.broker.terminal_capture_utc ? formatUtcTimestamp(view.broker.terminal_capture_utc, true) : "UNVERIFIED"}</dd>
+            <dt>macOS file observation</dt><dd className="break-all">{view.broker.host_observed_before_utc && view.broker.host_observed_after_utc ? `${formatUtcTimestamp(view.broker.host_observed_before_utc, true)} → ${formatUtcTimestamp(view.broker.host_observed_after_utc, true)} (file arrival, not tick capture)` : "Not witnessed"}</dd>
+            <dt>File modified UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.file_modified_utc, true)}</dd>
+            <dt>Bridge read UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.bridge_read_at_utc, true)}</dd>
+          </dl> : <p className="mt-2 text-sm">No broker snapshot received.</p>}
+        </section>
+        <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="reference-heading">
+          <h2 id="reference-heading" className="font-semibold">Twelve Data reference</h2>
+          {view.reference ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+            <dt>Source</dt><dd className="break-all">{view.reference.provider} / {view.reference.symbol}</dd>
+            <dt>Reference price basis</dt><dd>{view.reference.price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
+            <dt>Closed M15 UTC</dt><dd className="break-all">{formatUtcTimestamp(view.reference.open_utc, true)}</dd>
+            <dt>Close</dt><dd className="break-all">{view.reference.close}</dd>
+            <dt>Absolute OHLC differences</dt><dd className="break-all">{view.differences ? Object.entries(view.differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
+            <dt>Signed OHLC (broker − MID)</dt><dd className="break-all">{view.signed_differences ? Object.entries(view.signed_differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
+          </dl> : <p className="mt-2 text-sm">Run Check Now after broker evidence arrives.</p>}
+          <p className="mt-2 text-xs text-muted-foreground">Broker BID/LAST and reference MID are distinct feeds. No price or half-spread correction is applied.</p>
+        </section>
+      </div>
+      <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="decision-heading">
+        <h2 id="decision-heading" className="font-semibold">Final VSignal decision</h2>
+        <p className="mt-2 text-sm">{view.decision ? `${view.decision.direction} · ${formatUtcTimestamp(view.decision.latest_observation, true)} · entry ${view.decision.entry ?? "—"}` : "Unavailable"}</p>
+        <p className="mt-2 text-sm">Alert: {view.alert}. Delivery: {view.delivery}. Device: {view.device_bound ? "bound" : "not verified"}.</p>
+        <p className="mt-2 text-sm">Broker Bid/Ask and spread for alerts: {view.quote_eligibility ?? "UNVERIFIED"}. Bar verification alone does not authorize an alert.</p>
+        <label className="mt-4 flex items-start gap-3 text-sm">
+          <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => void run("consent", event.target.checked)} className="mt-1 size-5" />
+          Enable eligible BUY/SELL notifications after a verified device binding and controlled live authorization.
+        </label>
+        <p className="mt-2 text-xs text-muted-foreground">NO_TRADE stays silent. Verification never changes the canonical direction. Send status is not handset receipt.</p>
+      </section>
+    </>}
+  </div>;
+}

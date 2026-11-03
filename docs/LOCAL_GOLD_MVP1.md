@@ -1,0 +1,259 @@
+# Owner-local Gold MVP 1: offline integration handoff
+
+This branch implements the local M15 path only. It does **not** authorize a
+provider request, MT5 connection, sender installation, push, or deployment.
+The accepted `CrossAssetAnalysisService` remains the sole BUY/SELL/NO_TRADE
+decision source. The Monex-Demo snapshot can only corroborate or block it.
+
+## LOCAL TEST READY: synthetic browser rehearsal
+
+This rehearsal uses a disposable synthetic engine, the existing decision
+service, the real website/BFF, and no provider, terminal or notification
+transport. `SIMULATED VERIFIED` means only that the synthetic fixture passed
+the comparison code. It is **not** broker verification or owner Web+handset
+acceptance. The demo server contains only the Gold router, and its temporary
+journal disappears when it stops. Run these in separate terminals from this
+worktree; stop each with Ctrl-C. Use a private loopback browser window.
+
+```sh
+cd '/Users/viqahhh/Documents/ChatGPT/v signal/mvp1-offline-worktree'
+PYTHONPATH=services/engine /Users/viqahhh/VSignal/services/engine/.venv/bin/python -m tests.local_gold.demo_server
+```
+
+```sh
+cd '/Users/viqahhh/Documents/ChatGPT/v signal/mvp1-offline-worktree/apps/web'
+test -e node_modules || ln -s /Users/viqahhh/VSignal/apps/web/node_modules node_modules
+VSIGNAL_LOCAL_GOLD_ENABLED=true VSIGNAL_LOCAL_GOLD_DEMO=true \
+VSIGNAL_LOCAL_GOLD_OWNER_TOKEN=synthetic-owner-key-for-local-ui-only-0001 \
+VSIGNAL_ENGINE_BASE_URL=http://127.0.0.1:8000 \
+NEXT_TELEMETRY_DISABLED=1 node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port 3000
+```
+
+Open `http://127.0.0.1:3000/gold`; enter
+`synthetic-owner-key-for-local-ui-only-0001`. Check Now should show
+`SIMULATED VERIFIED` with synthetic broker/reference values and `BUY` from
+the accepted engine. Start manual monitoring should set the running text;
+Stop should clear it. Toggle consent if desired; delivery must remain
+`DISABLED`, device unbound, and alert suppressed. A wrong key must be
+rejected. If the fixture ages past ten minutes or a new M15 bar begins,
+stop and restart the synthetic engine before repeating. Do not copy these
+demo tokens or thresholds into a real approved policy.
+
+## Local boundaries
+
+- Engine and website must both bind to `127.0.0.1`. The new routes are off
+  unless `VSIGNAL_LOCAL_GOLD_ENABLED=true`. Set distinct random owner and
+  bridge tokens of at least 32 characters in `VSIGNAL_LOCAL_GOLD_OWNER_TOKEN`
+  and `VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN`; do not commit or log them. The browser
+  keeps the owner token in page memory, and the same-origin BFF forwards it to
+  the engine. The bridge token can ingest evidence only. There is one local
+  owner and one SQLite journal, not a public or multi-tenant service.
+- Set `VSIGNAL_LOCAL_GOLD_DB` to an absolute path in an owner-only directory.
+  Evidence is limited to the latest 100 records; alert rows older than 30 days
+  are removed during a reservation. The journal file is mode `0600`.
+- `python -m mt5.local_gold_bridge <snapshot>` inspects a file locally without
+  posting. `--watch <MQL5/Files>` observes one newly appearing file during a
+  manual script run, recording a macOS UTC window and monotonic elapsed time.
+  Only `--watch <MQL5/Files> --post` can relay to the fixed loopback backend
+  after separate authorization. The bridge validates exact demo/server/symbol
+  and completed bars before any submission.
+  It records `bridge_read_before_utc`/`bridge_read_after_utc` around the later
+  file read and `file_modified_utc` from mutable filesystem metadata, while
+  preserving raw broker times. `terminal_capture_utc` is `null`: the existing
+  script provides no independently trusted UTC capture timestamp. These times
+  are distinct; a later read or changed mtime cannot prove capture freshness.
+  The bridge also checks that the terminal-local filename matches the raw tick
+  millisecond identifier and hashes the exact file bytes. The backend requires
+  both fields and rejects repeated or out-of-order tick IDs and repeated file
+  hashes. It also requires the reported tick time to fall inside the running
+  M15 bar and the last completed M15 bar to be adjacent. These are raw broker
+  chart times, not a UTC conversion. This binds a relayed claim to one file and
+  prevents simple replay;
+  the hash and filename do **not** authenticate which terminal created it.
+  The backend rejects a client-supplied terminal capture timestamp. A watched
+  file remains UNAVAILABLE without a separately approved host-clock proof,
+  observation/drift bounds, broker UTC/DST proof, source rights and comparison
+  policy. With those server-owned approvals, the earliest macOS observation
+  time is used conservatively for freshness, never as exact terminal capture.
+  This local witness does not prove the
+  broker's UTC offset or DST rule, file origin, or quote equality. Existing
+  journal evidence lacking the new fingerprint fields cannot be reused; use a
+  fresh owner-local journal for a later authorized integration test. Manual
+  Start requires a fresh
+  VERIFIED Check Now and an approved session gap; it observes subsequent
+  ingests only while that gap holds in the same backend process. Stop and
+  consent revocation cancel pending exports. Invalid/replayed broker input
+  invalidates the previous snapshot and cancels the session and pending
+  exports. Neither starts a scheduler.
+- No approved policy file is included. The engine performs **zero** provider
+  requests from this route until `VSIGNAL_LOCAL_GOLD_APPROVED_POLICY` points
+  to a separately reviewed local JSON policy. Its fields are the
+  `ApprovedPolicy` contract in `services/engine/app/local_gold.py`: exact
+  broker/server/symbol/M15, dated UTC/DST and host-clock proofs and validity window,
+  provider/source-rights approval, bridge lag/quote/bar/reference age limits,
+  OHLC difference bound, alert expiry, cooldown and monitor gap. Every number needs
+  observed evidence and owner approval; H1 requires its own policy and code
+  review. The existing PR #36 dual-feed gate is unchanged.
+- `BrokerEvidence.chart_price_basis` preserves the snapshot's `BID` or `LAST`
+  through JSON persistence and the website. Missing legacy basis is shown as
+  unknown and cannot qualify; invalid values are rejected. Every approved policy
+  must explicitly name `chart_price_basis`; older policies without it are invalid.
+  A conflicting basis blocks Check Now acquisition, Start and alert reservation/export.
+  Twelve Data reference candles are labeled `MID`, a distinct aggregate feed.
+  Signed residuals are broker minus reference; absolute residuals retain the
+  approved comparison bound. No midpoint or half-spread conversion is applied.
+  The reference must be the latest completed UTC M15 bar at evaluation time,
+  aligned with the canonical decision and broker bar. A boundary rollover expires
+  the prior comparison even if its configured age limit has not elapsed. No older
+  canonical decision is substituted to match broker evidence. These contract
+  corrections approve no real timezone, rights, price or quote/spread policy.
+- Check Now runs the accepted Twelve Data `CrossAssetAnalysisService.build`
+  only after the policy and capture-observation gates. Only the clearly
+  labeled synthetic demo fixture supplies capture UTC in this branch. It compares the exact completed M15 UTC
+  interval, OHLC bound, quote and file freshness. The website displays
+  `VERIFIED`, `MISMATCH`, `STALE` or `UNAVAILABLE` with separate broker and
+  reference provenance. A status read never spends provider budget.
+- An eligible new-candle final BUY/SELL requires VERIFIED, consent, device
+  binding, a separately approved Bid/Ask-to-entry and spread policy, expiry,
+  cooldown and the durable #36 decision tuple plus a
+  one-alert-per-candle constraint. NO_TRADE is silent. Alert reservation and
+  export are at most once. Check Now remains analysis-only; reservation can
+  occur only on a new completed-candle broker event in a running manual
+  session. Status, Start, reservation and export recheck tick, terminal capture,
+  candle and reference freshness. There is no order or account access.
+- Delivery stays `DISABLED`. A future separately authorized one-shot export
+  reads the journal and writes a single terminal-local file; the MQL sender
+  source has an undefined compile-time live gate and therefore cannot call
+  `SendNotification` as supplied. Export is not delivery; an MT5 accepted
+  send is not handset receipt. The UI does not offer pairing because no
+  owner handset or MetaQuotes ID has been verified. The future interactive
+  `mt5.local_gold_bind` command compares the handset and terminal IDs without
+  echoing or storing them, then records only a salted fingerprint after the
+  owner attests receipt of MT5's native Test. That attestation does not prove
+  VSignal delivery. `device_bound` remains false outside synthetic tests.
+
+## One controlled Web + handset UAT, after separate owner authorization
+
+1. Confirm Twelve Data/Monex usage rights, A13 local access posture, exact
+   demo/server/symbol, source file provenance and owner-only loopback binding.
+   Demonstrate dated broker UTC/DST offset including relevant transition or
+   authoritative no-DST evidence. Add a separately reviewed terminal-to-backend
+   capture path that records independently trustworthy UTC at the same observation
+   as the exact tick and completed M15 bar, with verified terminal origin and
+   clock synchronization. A source review must establish how the terminal and
+   independent clock are bound, how the owner-local bridge authenticates that
+   record, and how replay is blocked across restarts. The current file hash,
+   bridge read time, `TimeGMT`, and mutable mtime alone are insufficient. Verify
+   the actual broker UTC/DST mapping independently; do not infer it from a
+   single near-three-hour difference. Measure and approve M15 comparison and
+   freshness/expiry/cooldown values; record the approval window and proof IDs.
+2. On the owner-controlled handset and terminal, confirm the same MetaQuotes
+   ID and user opt-in. The terminal's native **Test** proves only native
+   MT5 push reachability. Run the interactive binding recorder only after
+   owner-observed receipt;
+   never place the ID in Git, a URL, or logs.
+3. With the terminal available, verify a fresh demo snapshot and matching
+   Twelve Data M15 completed candle on the website. Check Now and Start/Stop
+   must show correct source, timestamps, Bid/Ask and verification state.
+   Exercise wrong identity, DST ambiguity, stale/duplicate/corrupt files,
+   source mismatch and NO_TRADE; each must suppress export.
+4. Only then enable the sender in a separately reviewed, owner-approved
+   terminal installation and run one eligible new BUY/SELL. Verify the exact
+   message on the bound handset, not merely `SendNotification`'s return.
+   Repeat the same candle, stop, restart and expiry checks to confirm no
+   duplicate or delayed push. This is one complete owner Web + mobile UAT.
+
+Auto Scheduled Monitoring remains MVP 2 and must reuse this path after MVP 1
+acceptance. GitHub zero-step Actions jobs are CI infrastructure blockers,
+not evidence that tests passed or failed.
+
+## Controlled real-data engineering run — requires owner approval
+
+Set `VSIG_MT5_DATA` to the exact path from **File → Open Data Folder** in the
+owner's Monex-Demo terminal. Verify the source against the reviewed commit,
+back up existing script files and witness a successful MetaEditor compile in
+that terminal. Source and binary hashes alone do not prove binary origin.
+
+```sh
+export VSIG_REPO='/Users/viqahhh/Documents/ChatGPT/v signal/mvp1-offline-worktree'
+export VSIG_MT5_DATA='PASTE_EXACT_OPEN_DATA_FOLDER_PATH'
+test -d "$VSIG_MT5_DATA/MQL5/Scripts" && test -d "$VSIG_MT5_DATA/MQL5/Files"
+git -C "$VSIG_REPO" rev-parse HEAD
+git -C "$VSIG_REPO" diff --exit-code HEAD -- mt5/VSigMonexSnapshot.mq5
+git -C "$VSIG_REPO" show HEAD:mt5/VSigMonexSnapshot.mq5 | shasum -a 256
+umask 077
+VSIG_BACKUP="$(mktemp -d /private/tmp/vsig-script-backup.XXXXXX)"
+for n in VSigMonexSnapshot.mq5 VSigMonexSnapshot.ex5; do
+  test ! -L "$VSIG_MT5_DATA/MQL5/Scripts/$n" || exit 1
+  if test -f "$VSIG_MT5_DATA/MQL5/Scripts/$n"; then
+    cp -p "$VSIG_MT5_DATA/MQL5/Scripts/$n" "$VSIG_BACKUP/$n"
+  fi
+done
+cp -p "$VSIG_REPO/mt5/VSigMonexSnapshot.mq5" "$VSIG_MT5_DATA/MQL5/Scripts/"
+cmp "$VSIG_REPO/mt5/VSigMonexSnapshot.mq5" "$VSIG_MT5_DATA/MQL5/Scripts/VSigMonexSnapshot.mq5"
+```
+
+Compile that file in MetaEditor, retain its success output and confirm it in
+this terminal's Navigator. Then record the new binary's identity:
+
+```sh
+shasum -a 256 "$VSIG_MT5_DATA/MQL5/Scripts/VSigMonexSnapshot.mq5" "$VSIG_MT5_DATA/MQL5/Scripts/VSigMonexSnapshot.ex5"
+stat -f '%m %z %N' "$VSIG_MT5_DATA/MQL5/Scripts/VSigMonexSnapshot.ex5"
+```
+
+Confirm demo server, XAUUSD.m chart, M15 and connection visually, with account
+identifiers redacted. In one terminal start the watcher before the owner runs
+the script **once** in MT5; it times out after 120 seconds and never launches
+MT5 or posts by default:
+
+```sh
+cd "$VSIG_REPO"
+umask 077
+VSIG_EVIDENCE="$(mktemp /private/tmp/vsig-monex-witness.XXXXXX)"
+date -u '+before %Y-%m-%dT%H:%M:%SZ'
+PYTHONPATH="$VSIG_REPO" python3 -m mt5.local_gold_bridge --watch "$VSIG_MT5_DATA/MQL5/Files" > "$VSIG_EVIDENCE"
+date -u '+after  %Y-%m-%dT%H:%M:%SZ'
+cat "$VSIG_EVIDENCE"
+```
+
+**Evidence checklist:** source/installed/compiled hashes and compile log;
+redacted demo/server/chart identity; Experts success filename; snapshot hash
+and mtime; raw tick ID and broker time; Bid/Ask; adjacent completed/running
+M15 OHLC; host UTC observation window, monotonic elapsed, bridge read window,
+and `terminal_capture_utc: null`; macOS automatic-time evidence. The watcher
+rejects ambiguous or invalid new files. A later read of an old file cannot
+create a witnessed observation. Host time is independent of MT5 broker time,
+but its absolute UTC accuracy still needs separate proof. One observed offset
+does not establish a DST rule.
+
+The `--post` option requires separate approval for a new watched run, loopback
+backend and bridge token. After those approvals, with the token supplied from
+the owner's private local environment and the approved backend bound to
+127.0.0.1, start a **new** watch before one newly authorized manual run:
+
+```sh
+PYTHONPATH="$VSIG_REPO" python3 -m mt5.local_gold_bridge --watch "$VSIG_MT5_DATA/MQL5/Files" --post
+```
+
+Without an approved policy it records UNAVAILABLE
+and spends no Twelve Data budget. Before enabling Check Now, approve broker
+and provider source rights, UTC/DST mapping, host-clock proof,
+observation/drift/freshness bounds and M15 comparison tolerance. Alerts also
+require a separate Bid/Ask/spread policy, consent and device binding. No
+production values are supplied. Verify A13 local
+access and provider budget. Stop on wrong identity, disconnect, stale/replayed
+file, clock anomaly or mismatch. Rollback after retaining private redacted
+evidence: stop the watcher and restore exactly these two script files:
+
+```sh
+for n in VSigMonexSnapshot.mq5 VSigMonexSnapshot.ex5; do
+  if test -f "$VSIG_BACKUP/$n"; then
+    cp -p "$VSIG_BACKUP/$n" "$VSIG_MT5_DATA/MQL5/Scripts/$n"
+  else
+    rm -f "$VSIG_MT5_DATA/MQL5/Scripts/$n"
+  fi
+done
+```
+
+Do not change AutoTrading or SAS StarEA. Delivery remains DISABLED until
+separate handset authorization and verification.

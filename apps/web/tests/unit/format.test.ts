@@ -48,6 +48,7 @@ describe("formatDecimalOrDash", () => {
 describe("formatUtcTimestamp", () => {
   it("formats an ISO timestamp explicitly as UTC", () => {
     expect(formatUtcTimestamp("2026-09-20T07:51:00Z")).toBe("20 Sep 2026, 07:51 UTC");
+    expect(formatUtcTimestamp("2026-09-20T07:51:09Z", true)).toBe("20 Sep 2026, 07:51:09 UTC");
   });
 
   it("renders a dash for null", () => {

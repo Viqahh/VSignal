@@ -123,6 +123,17 @@ function resolveEngineBaseUrl(): string {
   );
 }
 
+/** Keep owner-local bearer tokens away from a misconfigured remote engine. */
+export function localEngineOnly(): boolean {
+  try {
+    const url = new URL(resolveEngineBaseUrl());
+    return url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname) &&
+      !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 export type BffErrorCode =
   | "UNSUPPORTED_SYMBOL"
   | "UNSUPPORTED_TIMEFRAME"

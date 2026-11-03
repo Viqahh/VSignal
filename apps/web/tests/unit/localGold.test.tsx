@@ -1,0 +1,153 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { GET, POST } from "../../app/api/local-gold/[action]/route";
+import { GoldMonitor } from "../../app/gold/GoldMonitor";
+
+const context = (action: string) => ({ params: Promise.resolve({ action }) });
+const token = "o".repeat(32);
+const view = { running: false, consent: false, device_bound: false,
+  verification: "UNAVAILABLE", reason: "UTC/DST unverified", broker: null,
+  reference: null, decision: null, alert: "NONE", delivery: "DISABLED" };
+
+function request(action: string, method: "GET" | "POST", key = token, origin = "http://localhost") {
+  return new Request(`http://localhost/api/local-gold/${action}`, { method,
+    headers: { "x-local-owner-token": key, ...(method === "POST" ? { origin } : {}) } });
+}
+
+describe("owner-local Gold BFF", () => {
+  const fetchMock = vi.fn();
+  beforeEach(() => {
+    process.env.VSIGNAL_LOCAL_GOLD_ENABLED = "true";
+    process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN = token;
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
+    delete process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN;
+  });
+
+  it("denies disabled, wrong key and cross-origin mutations before engine access", async () => {
+    delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
+    expect((await GET(request("status", "GET"), context("status"))).status).toBe(404);
+    process.env.VSIGNAL_LOCAL_GOLD_ENABLED = "true";
+    expect((await GET(request("status", "GET", "bad"), context("status"))).status).toBe(401);
+    expect((await POST(request("start", "POST", token, "http://evil.test"), context("start"))).status).toBe(403);
+    process.env.VSIGNAL_ENGINE_BASE_URL = "https://remote.example";
+    expect((await GET(request("status", "GET"), context("status"))).status).toBe(503);
+    delete process.env.VSIGNAL_ENGINE_BASE_URL;
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts the browser's loopback Host when Next normalizes the internal URL", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(view), { status: 200 }));
+    const browserRequest = new Request("http://localhost:3000/api/local-gold/check", {
+      method: "POST",
+      headers: { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000", "x-local-owner-token": token },
+    });
+    expect((await POST(browserRequest, context("check"))).status).toBe(200);
+  });
+
+  it("forwards only authorized local status and rejects malformed engine data", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(view), { status: 200 }));
+    const result = await GET(request("status", "GET"), context("status"));
+    expect(result.status).toBe(200);
+    expect(result.headers.get("Cache-Control")).toBe("no-store");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${token}`);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ verification: "FAKE" }), { status: 200 }));
+    expect((await GET(request("status", "GET"), context("status"))).status).toBe(502);
+  });
+
+  it("labels the local browser simulation and never claims real verification", async () => {
+    process.env.VSIGNAL_LOCAL_GOLD_DEMO = "true";
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification: "VERIFIED" }), { status: 200 }));
+    const response = await GET(request("status", "GET"), context("status"));
+    expect((await response.json()).simulated).toBe(true);
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification: "VERIFIED", simulated: true }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("SIMULATED VERIFIED")).toBeInTheDocument();
+    expect(screen.getByText(/not Monex or Twelve Data verification/i)).toBeInTheDocument();
+    delete process.env.VSIGNAL_LOCAL_GOLD_DEMO;
+  });
+
+  it("shows Stop separately from the last verification and formats UTC", async () => {
+    const checked = { ...view, verification: "VERIFIED", checked_at_utc: "2026-09-23T12:00:00Z" };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(checked), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...checked, running: true }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Start manual monitoring" }));
+    expect(await screen.findByText("Monitoring: OBSERVING")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(checked), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    expect(screen.getByText("Last completed-bar verification")).toBeInTheDocument();
+    expect(screen.getByText("VERIFIED")).toBeInTheDocument();
+    expect(screen.getByText("Checked: 23 Sep 2026, 12:00:00 UTC")).toBeInTheDocument();
+    expect(screen.getByText(/not an active session/i)).toBeInTheDocument();
+  });
+
+  it("separates terminal capture, file mtime and bridge read time", async () => {
+    const unverified = { ...view, broker: {
+      server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2500.20", ask: "2500.40",
+      closed_open_server: "2026-09-23T09:45:00", terminal_capture_utc: null,
+      host_observed_before_utc: "2026-09-23T07:02:40Z",
+      host_observed_after_utc: "2026-09-23T07:02:44Z",
+      file_modified_utc: "2026-09-23T07:02:43Z", bridge_read_at_utc: "2026-09-23T07:11:32Z",
+    }, quote_eligibility: "UNVERIFIED" };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(unverified), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("Terminal capture UTC")).toBeInTheDocument();
+    expect(screen.getByText("File modified UTC")).toBeInTheDocument();
+    expect(screen.getByText("Bridge read UTC")).toBeInTheDocument();
+    expect(screen.getByText("macOS file observation")).toBeInTheDocument();
+    expect(screen.getByText(/file arrival, not tick capture/)).toBeInTheDocument();
+    expect(screen.getAllByText("UNVERIFIED").length).toBeGreaterThan(0);
+    expect(screen.getByText("23 Sep 2026, 07:02:43 UTC")).toBeInTheDocument();
+    expect(screen.getByText("23 Sep 2026, 07:11:32 UTC")).toBeInTheDocument();
+  });
+
+  it.each(["BID", "LAST", null] as const)("shows broker basis %s separately from MID and signed residuals", async (basis) => {
+    const result = { ...view,
+      broker: { server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2500.20", ask: "2500.40",
+        chart_price_basis: basis, closed_open_server: "2026-09-23T09:45:00" },
+      reference: { provider: "TWELVE_DATA", symbol: "XAUUSD", price_basis: "MID",
+        open_utc: "2026-09-23T06:45:00Z", close: "2500.60" },
+      differences: { close: "0.60" }, signed_differences: { close: "-0.60" },
+    };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(result), { status: 200 }));
+    const response = await GET(request("status", "GET"), context("status"));
+    expect((await response.json()).broker.chart_price_basis).toBe(basis);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(result), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText(basis ?? "UNKNOWN / UNVERIFIED")).toBeInTheDocument();
+    expect(screen.getByText("MID")).toBeInTheDocument();
+    expect(screen.getByText("close: -0.60")).toBeInTheDocument();
+    expect(screen.getByText("close: 0.60")).toBeInTheDocument();
+    expect(screen.getByText(/No price or half-spread correction is applied/)).toBeInTheDocument();
+  });
+
+  it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(
+    "shows %s and keeps live delivery clearly disabled", async (verification) => {
+    render(<GoldMonitor />);
+    expect(screen.getByText(/Notification delivery is disabled/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check Now" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText(verification)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check Now" })).toBeEnabled();
+    expect(screen.getByText(/Device: not verified/i)).toBeInTheDocument();
+  });
+});

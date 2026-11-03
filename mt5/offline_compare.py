@@ -1,13 +1,13 @@
 """Local, offline MT5 snapshot validation. Real broker time has no approved UTC rule."""
 
 import argparse
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
 import json
 import os
-from pathlib import Path
 import re
 import stat
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 
 class InvalidInput(ValueError):
@@ -89,7 +89,7 @@ def _ohlc(values: dict) -> dict:
 
 def _server_time(value: str) -> datetime:
     try:
-        parsed = datetime.strptime(value, "%Y.%m.%d %H:%M:%S")
+        parsed = datetime.strptime(value, "%Y.%m.%d %H:%M:%S")  # noqa: DTZ007 - raw broker time
         if parsed.strftime("%Y.%m.%d %H:%M:%S") != value:
             raise ValueError
         return parsed
@@ -97,7 +97,7 @@ def _server_time(value: str) -> datetime:
         raise InvalidInput("invalid broker time") from exc
 
 
-def parse_snapshot(text: str) -> dict:
+def parse_snapshot(text: str, *, require_adjacent: bool = True) -> dict:
     lines = text.splitlines()
     if not lines or lines[0] != "VSignal MT5-2A local broker snapshot":
         raise InvalidInput("invalid snapshot header")
@@ -133,17 +133,24 @@ def parse_snapshot(text: str) -> dict:
     bid, ask = _price(fields["bid"]), _price(fields["ask"])
     if ask < bid:
         raise InvalidInput("invalid quote")
-    _server_time(fields["tick_time_server"])
+    tick_server = _server_time(fields["tick_time_server"])
     bars = {}
     for tf, duration in TIMEFRAMES.items():
         closed = _server_time(fields[f"{tf}.closed_open_server"])
         running = _server_time(fields[f"{tf}.running_open_server"])
         if not _on_boundary(closed, tf) or not _on_boundary(running, tf):
             raise InvalidInput("off-boundary broker bar")
-        if closed + duration > running:
+        # VSigMonexSnapshot.mq5 reads the two newest chart-series bars and itself
+        # allows closed + duration <= running, because the series skips non-trading
+        # periods. Bridge evidence still demands the immediately adjacent bar, so a
+        # stale closed bar cannot be bound to an unrelated running bar; the read-only
+        # command, which never reports more than TIME_UNVERIFIED, tolerates the gap.
+        if closed + duration > running or (require_adjacent and closed + duration != running):
             raise InvalidInput("running or incomplete bar")
         bars[tf] = {"closed": closed, "running": running,
                     "ohlc": _ohlc({name: fields[f"{tf}.{name}"] for name in BAR_FIELDS})}
+    if not bars["M15"]["running"] <= tick_server < bars["M15"]["running"] + TIMEFRAMES["M15"]:
+        raise InvalidInput("tick outside running M15 bar")
     return bars
 
 
@@ -222,7 +229,7 @@ def main() -> int:
     parser.add_argument("reference", type=Path)
     args = parser.parse_args()
     try:
-        parse_snapshot(_read(args.snapshot, 32768))
+        parse_snapshot(_read(args.snapshot, 32768), require_adjacent=False)
         references = parse_reference(_read(args.reference, 65536))
     except InvalidInput:
         print(json.dumps({"status": "INVALID_INPUT"}))
