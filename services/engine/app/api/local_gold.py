@@ -172,6 +172,8 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
             "closed_open_server": evidence.closed_open_server.isoformat(),
             "running_open_server": evidence.running_open_server.isoformat(),
             "session_gap": evidence.session_gap,
+            "capture_after_utc": evidence.capture_after_utc.isoformat()
+            if evidence.capture_after_utc else None,
         }
         if evidence
         else None,
@@ -338,6 +340,15 @@ async def check_now(request: Request) -> dict:
     return await run_in_threadpool(check, _journal())
 
 
+@router.post("/challenge")
+def issue_capture_challenge(request: Request) -> dict:
+    """Single-use nonce for the next capture. Proves script execution order only."""
+    _guard(request, "bridge")
+    journal = _journal()
+    now = datetime.now(UTC)
+    return {"challenge": journal.issue_challenge(now), "issued_at_utc": now.isoformat()}
+
+
 @router.post("/evidence")
 async def ingest(request: Request) -> dict:
     _guard(request, "bridge")
@@ -359,9 +370,26 @@ async def ingest(request: Request) -> dict:
         evidence = BrokerEvidence.model_validate(json.loads(raw, object_pairs_hook=unique))
         if evidence.terminal_capture_utc is not None:
             raise ValueError("untrusted terminal capture claim")
+        if evidence.capture_after_utc is not None:
+            # Only this backend may state what its own challenge proves.
+            raise ValueError("untrusted capture binding claim")
     except (ValidationError, ValueError, UnicodeError) as exc:
         journal.invalidate_source()
         raise HTTPException(422, "invalid broker evidence") from exc
+    accepted, issued_at = journal.consume_challenge(evidence.capture_challenge)
+    if not accepted:
+        journal.invalidate_source()
+        raise HTTPException(409, "capture challenge missing, unsolicited, wrong or already used")
+    if issued_at is not None:
+        # Revalidate the whole model: the binding must satisfy every ordering
+        # rule, and model_copy would otherwise install it unchecked.
+        try:
+            evidence = BrokerEvidence.model_validate(
+                {**evidence.model_dump(mode="json"), "capture_after_utc": issued_at.isoformat()}
+            )
+        except (ValidationError, ValueError) as exc:
+            journal.invalidate_source()
+            raise HTTPException(422, "invalid capture binding") from exc
     now = datetime.now(UTC)
     policy = _policy()
     previous = journal.latest()
