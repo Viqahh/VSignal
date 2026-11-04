@@ -83,12 +83,14 @@ def observe(directory: Path, timeout_seconds: int = 120) -> dict:
     started_utc = datetime.now(UTC)
     existing = {path.name for path in directory.glob("VSignal_MT5_2A_XAUUSD_m_*.txt")}
     deadline = started_mono + timeout_seconds * 1_000_000_000
+    saw_new = False
     while time.monotonic_ns() < deadline:
         new = [path for path in directory.glob("VSignal_MT5_2A_XAUUSD_m_*.txt")
                if path.name not in existing]
         if len(new) > 1:
             raise ValueError("ambiguous new snapshots")
         if new:
+            saw_new = True
             try:
                 evidence = collect(new[0])
             except (OSError, UnicodeError, ValueError):
@@ -105,7 +107,11 @@ def observe(directory: Path, timeout_seconds: int = 120) -> dict:
                 "host_monotonic_elapsed_ns": elapsed,
             }
         time.sleep(0.1)
-    raise ValueError("no complete new snapshot observed")
+    if saw_new:
+        # A file did appear and never parsed: that is a malformed snapshot.
+        raise ValueError("new snapshot never became readable")
+    # Nothing was written at all. The terminal, not the snapshot, is the problem.
+    raise TimeoutError("no new snapshot observed")
 
 
 CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt"
@@ -181,14 +187,16 @@ def main() -> int:
 
     try:
         payload = json.dumps(observe(args.watch) if args.watch else collect(args.snapshot)).encode()
-    except Exception:  # noqa: BLE001 - reject any malformed snapshot
+    except Exception as cause:  # noqa: BLE001 - reject any malformed snapshot
+        # No snapshot at all is a source outage; anything else is a bad snapshot.
+        reason = "SOURCE_UNAVAILABLE" if isinstance(cause, TimeoutError) else "INVALID_SNAPSHOT"
         if args.post:
             try:
                 post(args.backend.removesuffix("/evidence") + "/failure",
-                     b'{"reason":"INVALID_SNAPSHOT"}')
+                     json.dumps({"reason": reason}).encode())
             except Exception:  # noqa: BLE001, S110 - failure report is best effort
                 pass
-        print(json.dumps({"result": "unavailable"}))
+        print(json.dumps({"result": "unavailable", "reason": reason}))
         return 2
     if not args.post:
         print(payload.decode())

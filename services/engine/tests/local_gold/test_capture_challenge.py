@@ -301,3 +301,30 @@ def test_a_binding_that_breaks_read_ordering_is_refused_fail_closed(
     ).status_code == 422
     assert journal.source_invalid()
     assert journal.latest() is None
+
+
+def test_the_bridges_own_payload_cannot_be_replayed(monkeypatch, tmp_path: Path):
+    """The 1B UAT replayed a stored payload, which the binding guard refused first.
+
+    This replays exactly what the bridge sends — no server-derived fields — so
+    the challenge and journal guards are the ones under test.
+    """
+    client = environment(monkeypatch, tmp_path)
+    journal = Journal(tmp_path / "gold.db")
+    challenge = issue(client)["challenge"]
+    payload = witnessed(capture_challenge=challenge).model_dump(mode="json")
+    assert "capture_after_utc" not in payload or payload["capture_after_utc"] is None
+    assert client.post(
+        "/api/local/gold/evidence", headers=BRIDGE, json=payload
+    ).status_code == 200
+    # Byte-for-byte the same submission: the challenge is already spent.
+    replayed = client.post("/api/local/gold/evidence", headers=BRIDGE, json=payload)
+    assert replayed.status_code == 409
+    assert "challenge" in replayed.json()["detail"]
+    assert journal.source_invalid()
+    # Stripping the echo does not help: the journal refuses the duplicate capture.
+    stripped = {**payload, "capture_challenge": None}
+    duplicate = client.post("/api/local/gold/evidence", headers=BRIDGE, json=stripped)
+    assert duplicate.status_code == 409
+    assert "duplicate" in duplicate.json()["detail"]
+    assert journal.latest() is None  # source stays invalid, nothing new is observable

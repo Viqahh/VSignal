@@ -138,6 +138,47 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByText(/No price or half-spread correction is applied/)).toBeInTheDocument();
   });
 
+  it("states whether the capture is bound to a challenge this backend issued", async () => {
+    const broker = {
+      server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2500.20", ask: "2500.40",
+      closed_open_server: "2026-09-23T09:45:00", terminal_capture_utc: null,
+      host_observed_before_utc: "2026-09-23T07:02:40Z",
+      host_observed_after_utc: "2026-09-23T07:02:44Z",
+      file_modified_utc: "2026-09-23T07:02:43Z", bridge_read_at_utc: "2026-09-23T07:02:44Z",
+    };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view,
+      broker: { ...broker, capture_after_utc: "2026-09-23T07:02:30Z" } }), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("Capture binding")).toBeInTheDocument();
+    expect(screen.getByText(/Ran after 23 Sep 2026, 07:02:30 UTC/)).toBeInTheDocument();
+    expect(screen.getByText(/proves script execution order only/)).toBeInTheDocument();
+    // An unbound capture must say so, not look merely incomplete.
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view,
+      broker: { ...broker, capture_after_utc: null } }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByText(/UNBOUND/)).toBeInTheDocument();
+    expect(screen.getByText(/can never verify/)).toBeInTheDocument();
+  });
+
+  it.each([
+    [403, /loopback/i],
+    [404, /switched off/i],
+    [409, /fresh verified broker evidence/i],
+    [502, /will not trust/i],
+    [503, /start the owner-local backend/i],
+  ] as const)("explains HTTP %i instead of a bare unavailable", async (status, message) => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(view), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status }));
+    fireEvent.click(screen.getByRole("button", { name: "Check Now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });
+
   it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(
     "shows %s and keeps live delivery clearly disabled", async (verification) => {
     render(<GoldMonitor />);

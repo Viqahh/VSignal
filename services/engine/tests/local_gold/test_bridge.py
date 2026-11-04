@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -170,6 +171,55 @@ def test_watched_disconnect_reports_failure_only_with_explicit_post(monkeypatch,
     monkeypatch.setattr("sys.argv", ["bridge", "--watch", str(tmp_path), "--post"])
     assert main() == 2
     assert called == ["http://127.0.0.1:8000/api/local/gold/failure"]
+
+
+def test_absent_and_malformed_snapshots_report_different_source_failures(
+    monkeypatch, tmp_path: Path
+):
+    """A silent terminal is an outage; a file that never parses is a bad snapshot."""
+    posted: list[bytes] = []
+
+    class Reply:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+    def record(request, timeout):
+        posted.append(request.data)
+        return Reply()
+
+    monkeypatch.setattr("mt5.local_gold_bridge.urlopen", record)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    monkeypatch.setattr("sys.argv", ["bridge", "--watch", str(tmp_path), "--post"])
+
+    # Nothing is ever written: the source is unavailable, not invalid.
+    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _: (_ for _ in ()).throw(
+        TimeoutError("no new snapshot observed")))
+    assert main() == 2
+    assert json.loads(posted[-1])["reason"] == "SOURCE_UNAVAILABLE"
+
+    # A file appears but never parses: that is a malformed snapshot.
+    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _: (_ for _ in ()).throw(
+        ValueError("new snapshot never became readable")))
+    assert main() == 2
+    assert json.loads(posted[-1])["reason"] == "INVALID_SNAPSHOT"
+
+
+def test_watcher_distinguishes_an_empty_folder_from_an_unreadable_snapshot(
+    monkeypatch, tmp_path: Path
+):
+    with pytest.raises(TimeoutError):
+        observe(tmp_path, timeout_seconds=1)
+    unreadable = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000002.txt"
+    monkeypatch.setattr(
+        "mt5.local_gold_bridge.time.sleep", lambda _: unreadable.write_text("wrong source")
+    )
+    with pytest.raises(ValueError, match="never became readable"):
+        observe(tmp_path, timeout_seconds=1)
 
 
 def test_watcher_binds_new_file_to_host_window_without_claiming_capture_utc(
