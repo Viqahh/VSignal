@@ -152,6 +152,61 @@ demo tokens or thresholds into a real approved policy.
   owner attests receipt of MT5's native Test. That attestation does not prove
   VSignal delivery. `device_bound` remains false outside synthetic tests.
 
+## Stage 1A evidence record — observed broker capture, 2026-11-04
+
+One owner-authorized manual `VSigMonexSnapshot` run was witnessed read-only at
+code `5a247dbe1f7c848251bb69e85fa3ea46de4d4c05`: `--watch` without `--post`, no
+bridge token present, zero provider or broker requests, and no change to the
+terminal, its data folder or SAS StarEA. An earlier watch window expired
+fail-closed and posted nothing. Nothing is retained in the repository: the
+snapshot, the witnessed evidence JSON, account identifiers, credentials and
+local paths are all deliberately absent, so the record below is the evidence.
+
+**Verified — structural facts checked by code.** `BrokerEvidence` accepted the
+real file. Identity `DEMO / Monex-Demo / XAUUSD.m / M15`, `chart_price_basis`
+`BID`, completed M15 `05:00` plus 15 minutes equal to running `05:15` (no
+session gap), the raw tick `05:23:03` inside the running candle, `bid` `3936.08`
+and `ask` `3936.39`, and the OHLC invariants. The session schedule parsed as
+`01:01`-`23:59` Monday to Friday in raw broker seconds, and the capture falls
+inside those hours, so the gap path correctly did not engage. This is the first
+confirmation of the accepted schedule handling against the terminal's real
+field format rather than a synthetic fixture. Capture SHA-256
+`7c48357ea35b803ab4ba97f16a22f0766e1587dbe28202738547e1194513fa46`.
+
+**Observed — measurements, not rules.** Host observation window
+`2026-11-04T03:23:01.716Z` to `2026-11-04T03:23:04.221Z`: 2.504087 s of wall
+clock against 2.504035 s of monotonic time, a divergence of 51.6 us, so no
+clock step occurred during the observation. The bridge read took 4.6 ms and the
+file's mtime was 106 ms before it. Raw broker tick time minus that window falls
+between `+1:59:58.78` and `+2:00:01.28`, an observed difference of about
+`UTC+2` bounded to roughly +/- 1.3 s, measured against the Mac clock alone; no
+time server was queried and that clock's absolute accuracy is unproven. This is
+**one observation and not a DST rule**. It does not agree with the
+near-three-hour difference referenced in
+`docs/MT5_2B1_BROKER_TIME_FEED_COMPARISON_DESIGN.md`, and the two are not
+comparable as evidence because the October capture carries no independently
+verified UTC beside it. A dated broker rule covering both dates, or an
+authoritative no-DST statement, is still required.
+
+**`tick_time_msc_raw` is broker-time aligned; its UTC meaning is UNVERIFIED.**
+Decoding the raw value as if it were Unix milliseconds reproduces the raw
+server wall clock rather than an independent instant, so the field is aligned
+to broker time and **no UTC may be derived from it**. The committed 2026-10-29
+sample is self-consistent in the same way. The field stays useful only as the
+anti-replay identity binding a relayed claim to one file.
+
+**Checks at that code:** `pytest tests/local_gold -q` 48 passed, engine `ruff
+check .` clean, `tests/mt5/test_snapshot_source.sh` passed, and the offline MT5
+suite 16 passed.
+
+**What this capture does not establish:** broker UTC offset or DST rule, a
+trusted capture timestamp, quote age, feed equivalence, source rights,
+comparison tolerance, terminal binary origin (the installed `.mq5` source
+matches the reviewed commit apart from CRLF line endings; a source hash and a
+binary hash do not prove what was compiled), or any readiness for alerts,
+delivery or execution. `terminal_capture_utc` is `null` and quote freshness
+stays `UNVERIFIED`, so it verifies no comparison.
+
 ## Stage 1A remaining blockers — owner approval required
 
 Session-gap handling is resolved offline above. These remain **unresolved** and
@@ -168,9 +223,13 @@ no code in this branch claims otherwise:
   bounds or comparison tolerance.** `VSIGNAL_LOCAL_GOLD_APPROVED_POLICY` is
   absent, so Check Now performs zero provider requests and every state is
   `UNAVAILABLE`. One observed offset is not a DST rule.
-- **No real MT5 run.** Nothing in stage 1A was executed against a terminal,
-  broker or provider. The session-gap contract is established by offline
-  fixtures only, and a synthetic fixture is not broker verification.
+- **No verified comparison.** One real capture has now been witnessed and
+  validated for format, identity, session and candle structure (see the
+  2026-11-04 evidence record above), but with no trusted capture instant, no dated
+  broker time rule and no approved policy it verifies nothing: Check Now would
+  perform zero provider requests and report `UNAVAILABLE`. A witnessed capture
+  is not broker verification, and no run has exercised the gap path on real
+  closed-market data.
 
 ## One controlled Web + handset UAT, after separate owner authorization
 
