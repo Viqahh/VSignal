@@ -6,6 +6,7 @@ import * as apiClient from "../../lib/api/client";
 import {
   buildChartReviewFullExtractionFixture,
   buildChartReviewMatchFixture,
+  buildChartReviewMissingTimestampFixture,
   buildChartReviewSymbolMismatchFixture,
   buildChartReviewUnavailableFixture,
 } from "../fixtures/chartReview";
@@ -172,8 +173,59 @@ describe("Chart Review page", () => {
     await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
     await waitFor(() =>
-      expect(screen.getByText("chart symbol differs from the selected market")).toBeInTheDocument(),
+      expect(
+        screen.getByText("The symbol on the chart differs from the market you selected."),
+      ).toBeInTheDocument(),
     );
+  });
+
+  it("explains an unreadable chart timestamp instead of printing the engine code", async () => {
+    postChartReviewMock.mockResolvedValueOnce(
+      withCapture(buildChartReviewMissingTimestampFixture()),
+    );
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/The AI did not return a timestamp it could read as UTC/),
+      ).toBeInTheDocument(),
+    );
+    // It must not tell the user the screenshot lacked a timestamp -- the
+    // null only proves no usable value came back, and the upload is not
+    // retained, so both possibilities are named.
+    expect(screen.getByText(/may have missed one that was on the chart/)).toBeInTheDocument();
+    // The raw codes must not reach the user anywhere on the page.
+    expect(screen.queryByText(/CHART_CONTEXT_INCOMPLETE/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/CHART_TIMESTAMP_NOT_VISIBLE/)).not.toBeInTheDocument();
+    // The authoritative snapshot is unaffected by an unreconcilable reading.
+    expect(screen.getByText("Authoritative Market Data")).toBeInTheDocument();
+  });
+
+  it("renders a result carrying only the legacy generic warning", async () => {
+    /**
+     * Backward compatibility: a result signed before the per-field
+     * warnings existed -- an A5 History artifact, or an engine that has
+     * not shipped them yet -- carries `CHART_CONTEXT_INCOMPLETE` alone.
+     * It must still render as readable copy, not as a bare code.
+     */
+    const legacy = buildChartReviewMissingTimestampFixture();
+    postChartReviewMock.mockResolvedValueOnce(
+      withCapture({ ...legacy, warnings: ["CHART_CONTEXT_INCOMPLETE"] }),
+    );
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/The AI read the chart, but did not return everything needed/),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/CHART_CONTEXT_INCOMPLETE/)).not.toBeInTheDocument();
   });
 
   it("keeps the authoritative snapshot visible when AI is UNAVAILABLE", async () => {

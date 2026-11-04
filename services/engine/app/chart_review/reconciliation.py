@@ -15,6 +15,10 @@ classification:
 If multiple problems exist, every detected warning is preserved, while the
 top-level classification always uses this precedence. The image reading is
 never silently corrected.
+
+MISSING_CONTEXT additionally names which required element was absent. Those
+warnings are descriptive only: they neither change the classification nor
+let a reading through that would otherwise be refused.
 """
 
 from __future__ import annotations
@@ -44,6 +48,21 @@ CHART_TIMEFRAME_DIFFERS_FROM_SELECTED_TIMEFRAME = "CHART_TIMEFRAME_DIFFERS_FROM_
 CHART_APPEARS_STALE = "CHART_APPEARS_STALE"
 CHART_READING_UNAVAILABLE = "CHART_READING_UNAVAILABLE"
 CHART_CONTEXT_INCOMPLETE = "CHART_CONTEXT_INCOMPLETE"
+#: Which element of the frozen minimum MATCH-capable context the *reading*
+#: did not carry. Emitted alongside `CHART_CONTEXT_INCOMPLETE`, never
+#: instead of it and never before it, and the `MISSING_CONTEXT`
+#: classification is unchanged -- these only say *what* was absent from
+#: the provider's output, so the UI can tell the user what to try next
+#: instead of showing an opaque code. Nothing is guessed or relaxed.
+#:
+#: They describe the reading, not the screenshot. An absent field is
+#: evidence that no usable value came back, and nothing more: the image
+#: is not retained, so neither this module nor the UI can know whether a
+#: value was present and missed.
+CHART_SYMBOL_NOT_VISIBLE = "CHART_SYMBOL_NOT_VISIBLE"
+CHART_TIMEFRAME_NOT_VISIBLE = "CHART_TIMEFRAME_NOT_VISIBLE"
+CHART_TIMESTAMP_NOT_VISIBLE = "CHART_TIMESTAMP_NOT_VISIBLE"
+CHART_PRICE_CONTEXT_NOT_VISIBLE = "CHART_PRICE_CONTEXT_NOT_VISIBLE"
 CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA = "CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA"
 #: Surfaced when a visible current price was supplied but could not
 #: actually be reconciled against authoritative data (no exact-timestamp
@@ -134,9 +153,18 @@ def reconcile(context: ChartReviewContext, reading: ChartReading) -> Reconciliat
     # staleness/current-price reconciliation cannot be performed at all,
     # so the reading is MISSING_CONTEXT rather than silently MATCH.
     if not (has_symbol and has_timeframe and has_timestamp and has_price_context):
+        missing = [CHART_CONTEXT_INCOMPLETE]
+        if not has_symbol:
+            missing.append(CHART_SYMBOL_NOT_VISIBLE)
+        if not has_timeframe:
+            missing.append(CHART_TIMEFRAME_NOT_VISIBLE)
+        if not has_timestamp:
+            missing.append(CHART_TIMESTAMP_NOT_VISIBLE)
+        if not has_price_context:
+            missing.append(CHART_PRICE_CONTEXT_NOT_VISIBLE)
         return ReconciliationOutcome(
             classification=ReconciliationClassification.MISSING_CONTEXT,
-            warnings=(CHART_CONTEXT_INCOMPLETE,),
+            warnings=tuple(missing),
         )
 
     normalized_symbol = normalize_visible_symbol(reading.visible_symbol.value)

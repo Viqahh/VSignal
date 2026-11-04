@@ -1,7 +1,7 @@
 import type { ChartReviewResult } from "../../lib/contracts/chartReview";
 import { formatDecimalOrDash } from "../../lib/format/decimal";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
-import { chartStatusCopy, RECONCILIATION_COPY } from "../../lib/product/copy";
+import { chartStatusCopy, chartWarningCopy, RECONCILIATION_COPY } from "../../lib/product/copy";
 import { CHART_REVIEW_DISCLOSURE } from "../../lib/product/disclosures";
 import { Button } from "../ui/Button";
 
@@ -62,9 +62,9 @@ export function ChartReviewResultView({
           )}
           {result.warnings.length > 0 && (
             <ul className="vs-list">
-              {result.warnings.map((warning, index) => (
-                <li key={index} className="vs-notice vs-notice--warning">
-                  {warning}
+              {result.warnings.map((warning) => (
+                <li key={warning} className="vs-notice vs-notice--warning">
+                  {chartWarningCopy(warning)}
                 </li>
               ))}
             </ul>
