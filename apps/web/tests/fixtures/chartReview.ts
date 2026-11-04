@@ -156,3 +156,29 @@ export function buildChartReviewUnavailableFixture(): ChartReviewResult {
     failure_detail: null,
   };
 }
+
+/**
+ * UAT Case B: a readable XAUUSD/H1 chart whose visible time is genuinely
+ * older than the authoritative candle. With the display-alias extension
+ * the symbol now resolves, so `STALE_CHART` is the classification rather
+ * than being masked by `SYMBOL_MISMATCH`.
+ */
+export function buildChartReviewStaleFixture(): ChartReviewResult {
+  const match = buildChartReviewMatchFixture();
+  return {
+    ...match,
+    classification: "STALE_CHART",
+    warnings: ["CHART_APPEARS_STALE"],
+    ai_chart_reading: {
+      ...match.ai_chart_reading!,
+      reading: {
+        ...match.ai_chart_reading!.reading,
+        visible_symbol: {
+          value: "Gold Spot / U.S. Dollar",
+          source: "IMAGE_EXTRACTION",
+          authoritative: false,
+        },
+      },
+    },
+  };
+}

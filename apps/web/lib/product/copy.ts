@@ -487,3 +487,92 @@ export function breakdownKeyLabel(
   if (!dimension || !HUMANIZED_DIMENSIONS.has(dimension)) return key;
   return readableCode(key);
 }
+
+/**
+ * The one warning each classification's own copy already states.
+ *
+ * `RECONCILIATION_COPY.STALE_CHART` and `CHART_APPEARS_STALE` say the
+ * same thing in the same box; printing both is the redundant-warning
+ * noise reported in UAT. Every *other* warning is always shown, so a
+ * finding the classification does not mention -- a stale chart that also
+ * lost the price comparison, say -- is never hidden.
+ */
+const CLASSIFICATION_STATES_WARNING: Partial<Record<ReconciliationClassification, string>> = {
+  SYMBOL_MISMATCH: "CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET",
+  TIMEFRAME_MISMATCH: "CHART_TIMEFRAME_DIFFERS_FROM_SELECTED_TIMEFRAME",
+  STALE_CHART: "CHART_APPEARS_STALE",
+  DATA_CONFLICT: "CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA",
+  UNREADABLE_CHART: "CHART_READING_UNAVAILABLE",
+};
+
+/** Codes naming a specific element the reading lacked. */
+const MISSING_ELEMENT_WARNINGS = [
+  "CHART_SYMBOL_NOT_VISIBLE",
+  "CHART_TIMEFRAME_NOT_VISIBLE",
+  "CHART_TIMESTAMP_NOT_VISIBLE",
+  "CHART_PRICE_CONTEXT_NOT_VISIBLE",
+];
+
+/**
+ * The warnings worth showing, in engine order.
+ *
+ * Drops only duplicates of what is already on screen. `CHART_CONTEXT_INCOMPLETE`
+ * is the generic lead-in: it is dropped when a specific element warning
+ * accompanies it, but kept when it stands alone, so a persisted A5
+ * artifact from before the per-element codes existed still explains
+ * itself.
+ */
+export function visibleChartWarnings(
+  classification: ReconciliationClassification | null,
+  warnings: readonly string[],
+): string[] {
+  const stated = classification ? CLASSIFICATION_STATES_WARNING[classification] : undefined;
+  const hasSpecific = warnings.some((warning) => MISSING_ELEMENT_WARNINGS.includes(warning));
+  return warnings.filter(
+    (warning) =>
+      warning !== stated && !(warning === "CHART_CONTEXT_INCOMPLETE" && hasSpecific),
+  );
+}
+
+/**
+ * Whether the deterministic checks actually verified this chart.
+ *
+ * Separate from the classification because two different things matter to
+ * a reader: what the checks concluded, and whether the result may be
+ * relied on as verification. Only a `MATCH` whose price comparison also
+ * ran is a full verification -- `CHART_PRICE_COMPARISON_UNAVAILABLE` on a
+ * `MATCH` means a check was skipped, which must never read as verified.
+ *
+ * Nothing here is a trading decision. The authoritative Technical Bias
+ * remains the only decision source; this label describes evidence only.
+ */
+export function chartVerificationStatus(
+  classification: ReconciliationClassification | null,
+  warnings: readonly string[],
+): { label: string; verified: boolean; detail: string } {
+  if (classification === "MATCH") {
+    if (warnings.includes("CHART_PRICE_COMPARISON_UNAVAILABLE")) {
+      return {
+        label: "Partially Verified",
+        verified: false,
+        detail:
+          "The symbol, timeframe and chart time all matched the authoritative data. The price could not be compared, so this is not a full verification.",
+      };
+    }
+    return {
+      label: "Verified",
+      verified: true,
+      detail: "Every check that could be run found no conflict with the authoritative data.",
+    };
+  }
+
+  const detail =
+    classification === "MISSING_CONTEXT"
+      ? "The AI reading was missing evidence these checks need, so nothing could be verified either way. The visual analysis above still stands on its own."
+      : classification === "STALE_CHART"
+        ? "The chart reads as a valid view of an earlier period, so it cannot be compared against the current candle. This is not an upload problem."
+        : classification === "UNREADABLE_CHART"
+          ? "The AI could not read the chart, so there was nothing to verify."
+          : "These checks found a conflict rather than confirming a match. See the details below.";
+  return { label: "Not Verified", verified: false, detail };
+}
