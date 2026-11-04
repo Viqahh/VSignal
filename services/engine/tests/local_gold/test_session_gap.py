@@ -152,6 +152,39 @@ def test_only_the_brokers_own_schedule_can_explain_missing_candles():
     )
 
 
+def test_a_session_overlapping_part_of_a_missing_candle_leaves_it_unexplained():
+    """Each missing candle must be shut whole: its start alone proves nothing."""
+    closed = datetime(2026, 9, 23, 9, 45)  # noqa: DTZ001 - raw broker time
+    running = datetime(2026, 9, 23, 10, 15)  # noqa: DTZ001 - raw broker time
+
+    def gap(*ranges: tuple[int, int]) -> bool:
+        return scheduled_gap(closed, running, {"WEDNESDAY": list(ranges)})
+
+    # The missing candle is 10:00-10:15; trading from 10:01 to 10:05 is inside it.
+    assert not gap((36060, 36300))
+    # A single open second anywhere in the candle is enough to refuse the gap.
+    assert not gap((36000, 36001))  # at the candle's open
+    assert not gap((36899, 36900))  # at the candle's last second
+    assert not gap((35940, 36060))  # straddling the candle's open
+    assert not gap((36840, 36960))  # straddling the candle's close
+    # Exclusive end and inclusive start: sessions that only touch the boundaries.
+    assert gap((0, 36000))  # ends exactly as the candle opens
+    assert gap((36900, 40500))  # starts exactly as the candle closes
+
+
+def test_overnight_session_boundaries_are_judged_whole():
+    sunday_close = datetime(2026, 9, 27, 23, 45)  # noqa: DTZ001 - raw broker time
+    monday_running = datetime(2026, 9, 28, 1)  # noqa: DTZ001 - raw broker time
+    # A Sunday range ending at midnight leaves Monday's missing candles shut.
+    assert scheduled_gap(sunday_close, monday_running, {"SUNDAY": [(79200, 86400)]})
+    # One second past midnight reopens the first Monday candle.
+    assert not scheduled_gap(sunday_close, monday_running, {"SUNDAY": [(79200, 86401)]})
+    # A two-second overnight session inside the last missing Monday candle.
+    assert not scheduled_gap(sunday_close, monday_running, {"SUNDAY": [(89990, 89992)]})
+    # The same range before the gap begins does not explain or refuse anything.
+    assert scheduled_gap(sunday_close, monday_running, {"SUNDAY": [(79200, 85500)]})
+
+
 def test_scheduled_gap_evidence_is_accepted_and_reported_but_never_verified(tmp_path: Path):
     analysis, reference = build()
     broker = gap_evidence()
@@ -181,7 +214,9 @@ def test_unscheduled_missing_candles_and_malformed_schedules_are_refused():
         dict(sessions=None),
         dict(sessions={}),
         dict(sessions={**WEEKDAYS_ONLY, "SATURDAY": [(0, 86400)]}),
+        dict(sessions={**WEEKDAYS_ONLY, "SATURDAY": [(36060, 36300)]}),
         dict(sessions={"FUNDAY": [(0, 86400)]}),
+        dict(sessions={"MONDAY": []}),
         dict(sessions={"MONDAY": [(86400, 0)]}),
         dict(sessions={"MONDAY": [(0, 172801)]}),
         dict(sessions={"MONDAY": [(0, 900)] * 33}),

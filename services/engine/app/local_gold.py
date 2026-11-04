@@ -48,13 +48,23 @@ MAX_SESSION_GAP = timedelta(days=4)
 GAP_REASON = "Broker session gap: no completed candle adjacent to the running candle"
 
 
-def _in_session(moment: datetime, sessions: dict[str, list[tuple[int, int]]]) -> bool:
-    """Raw broker time only. A broker session range may run past midnight."""
+def _overlaps_session(
+    start: datetime, end: datetime, sessions: dict[str, list[tuple[int, int]]]
+) -> bool:
+    """Any overlap of the half-open candle [start, end) with a scheduled session.
+
+    Raw broker time only. A session may be shorter than the candle or cover only
+    part of it, so testing the candle's start alone would accept a gap the broker
+    was open during. A session range may also run past midnight, hence the lookback.
+    """
     for days_back in range(3):
-        day = (moment - timedelta(days=days_back)).date()
+        day = (start - timedelta(days=days_back)).date()
         midnight = datetime(day.year, day.month, day.day)  # noqa: DTZ001 - raw broker time
-        for start, end in sessions.get(MQL_DAYS[(day.weekday() + 1) % 7], ()):
-            if midnight + timedelta(seconds=start) <= moment < midnight + timedelta(seconds=end):
+        for from_seconds, to_seconds in sessions.get(MQL_DAYS[(day.weekday() + 1) % 7], ()):
+            if (
+                midnight + timedelta(seconds=from_seconds) < end
+                and start < midnight + timedelta(seconds=to_seconds)
+            ):
                 return True
     return False
 
@@ -64,7 +74,7 @@ def scheduled_gap(
     running_open: datetime,
     sessions: dict[str, list[tuple[int, int]]] | None,
 ) -> bool:
-    """True only when the broker's own schedule shuts every missing M15 candle.
+    """True only when the broker's own schedule shuts every missing M15 candle whole.
 
     Both inputs are raw broker chart times and the schedule is raw broker session
     seconds, so this establishes no UTC offset or DST rule. A gap the schedule does
@@ -76,7 +86,7 @@ def scheduled_gap(
     if running_open - moment > MAX_SESSION_GAP:
         return False
     while moment < running_open:
-        if _in_session(moment, sessions):
+        if _overlaps_session(moment, moment + timedelta(minutes=15), sessions):
             return False
         moment += timedelta(minutes=15)
     return True
