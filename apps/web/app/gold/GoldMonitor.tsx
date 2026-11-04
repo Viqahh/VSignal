@@ -16,7 +16,8 @@ type View = {
     bridge_read_at_utc?: string; file_modified_utc?: string; terminal_capture_utc?: string | null;
     host_observed_before_utc?: string | null; host_observed_after_utc?: string | null;
     closed_open_server: string; closed_open_utc?: string;
-    running_open_server?: string; session_gap?: boolean };
+    running_open_server?: string; session_gap?: boolean;
+    capture_after_utc?: string | null };
   reference: null | { provider: string; symbol: string; open_utc: string; close: string; price_basis?: "MID" };
   decision: null | { direction: string; generated_at: string; latest_observation: string; entry: string | null };
   differences?: Record<string, string>;
@@ -35,6 +36,18 @@ const tone: Record<View["verification"], string> = {
 };
 const buttonFocus = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+// Each message names what the owner can do about it. None of them implies the
+// monitor verified anything.
+function failure(status: number): string {
+  if (status === 401) return "Local owner key rejected";
+  if (status === 403) return "Open this page from loopback (localhost or 127.0.0.1) in a local browser";
+  if (status === 404) return "The local Gold monitor is switched off in this environment";
+  if (status === 409) return "Run Check Now with fresh verified broker evidence before Start";
+  if (status === 502) return "The local engine answered with data this page will not trust";
+  if (status === 503) return "No local engine on loopback: start the owner-local backend and retry";
+  return "Local monitor unavailable";
+}
+
 export function GoldMonitor() {
   const [token, setToken] = useState("");
   const [view, setView] = useState<View | null>(null);
@@ -52,9 +65,7 @@ export function GoldMonitor() {
         ...(action === "consent" ? { body: JSON.stringify({ enabled }) } : {}),
         cache: "no-store",
       });
-      if (!response.ok) throw new Error(response.status === 401 ? "Local owner key rejected" :
-        response.status === 409 ? "Run Check Now with fresh verified broker evidence before Start" :
-          "Local monitor unavailable");
+      if (!response.ok) throw new Error(failure(response.status));
       const result = await response.json() as View;
       setView(result);
     } catch (cause) {
@@ -108,6 +119,9 @@ export function GoldMonitor() {
             <dt>Closed M15 (server)</dt><dd className="break-all">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
             <dt>Running M15 (server)</dt><dd className="break-all">{view.broker.running_open_server ? `${view.broker.running_open_server.replace("T", " ")} broker time${view.broker.session_gap ? " — candles skipped by a broker session gap; the closed candle above is not the current interval" : ""}` : "Unknown"}</dd>
             <dt>Mapped UTC</dt><dd className="break-all">{view.broker.closed_open_utc ? formatUtcTimestamp(view.broker.closed_open_utc, true) : "Unverified"}</dd>
+            <dt>Capture binding</dt><dd className="break-all">{view.broker.capture_after_utc
+              ? `Ran after ${formatUtcTimestamp(view.broker.capture_after_utc, true)} (single-use challenge this backend issued; proves script execution order only, not tick freshness and not the broker's UTC offset)`
+              : "UNBOUND — no server-issued challenge was echoed, so this capture can never verify"}</dd>
             <dt>Terminal capture UTC</dt><dd className="break-all">{view.broker.terminal_capture_utc ? formatUtcTimestamp(view.broker.terminal_capture_utc, true) : "UNVERIFIED"}</dd>
             <dt>macOS file observation</dt><dd className="break-all">{view.broker.host_observed_before_utc && view.broker.host_observed_after_utc ? `${formatUtcTimestamp(view.broker.host_observed_before_utc, true)} → ${formatUtcTimestamp(view.broker.host_observed_after_utc, true)} (file arrival, not tick capture)` : "Not witnessed"}</dd>
             <dt>File modified UTC</dt><dd className="break-all">{formatUtcTimestamp(view.broker.file_modified_utc, true)}</dd>
