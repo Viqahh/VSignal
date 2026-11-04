@@ -157,14 +157,21 @@ class DailyScannerService:
                         timeframe=canonical_timeframe,
                         reference_time=scan_reference_time,
                     )
-                    analysis = build_analysis_snapshot_v2(
+                    # `.analysis` is the snapshot; the call returns the
+                    # build *wrapper* around it, exactly like the v1
+                    # branch's `build.analysis` below. Passing the wrapper
+                    # here degraded every expanded-timeframe crypto market
+                    # to `SCANNER_ITEM_ERROR`.
+                    build_v2 = build_analysis_snapshot_v2(
                         candles,
                         trading_style=_automatic_style(canonical_timeframe),
                         reference_quote=None,
                     )
                     items.append(
                         build_available_item(
-                            symbol=symbol, timeframe=canonical_timeframe, analysis=analysis
+                            symbol=symbol,
+                            timeframe=canonical_timeframe,
+                            analysis=build_v2.analysis,
                         )
                     )
                 except MarketDataError as exc:

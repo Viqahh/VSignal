@@ -86,6 +86,12 @@ from app.api.market_data import router as market_data_router
 from app.api.scanner import router as scanner_router
 from app.api.snapshot_explanations import router as snapshot_explanations_router
 from app.config import SERVICE_NAME
+from app.log_redaction import install_provider_log_redaction
+
+# Before any provider client can be constructed: three adapters
+# authenticate with a query parameter their vendor documents, and
+# `httpx` logs every request URL at INFO. See `app/log_redaction.py`.
+install_provider_log_redaction()
 
 app = FastAPI(title="VSignal Engine", version="0.8.0")
 app.include_router(market_data_router)
