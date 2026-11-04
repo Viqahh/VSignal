@@ -5,6 +5,65 @@ provider request, MT5 connection, sender installation, push, or deployment.
 The accepted `CrossAssetAnalysisService` remains the sole BUY/SELL/NO_TRADE
 decision source. The Monex-Demo snapshot can only corroborate or block it.
 
+## MVP 1 closeout status (2026-11-04)
+
+**MVP 1 = `ENGINEERING ACCEPTED`. It is NOT `LIVE OPERATIONAL READY`.**
+
+Accepted at `1008c56228592c126ece4672c0a622e4f2ea9bbe`, post-merge CI green
+on `engine`, `web` and `mt5-static`.
+
+| Stage | Scope | Status |
+| --- | --- | --- |
+| 1A | Witnessed Monex-Demo capture, format/identity/session validation | Merged. No trusted capture instant. |
+| 1B | Server-issued single-use capture challenge, fail-closed evidence contract | Merged. Proves script execution order only. |
+| 1C | Gold Monitor provenance, UNAVAILABLE/STALE/MISMATCH/VERIFIED, controls | Merged. |
+| 1D | Offline smart alerts: reservation, expiry, cooldown, one per candle, consent, withdrawal | Merged. Delivery disabled by default. |
+
+What the acceptance rests on:
+
+- A synthetic end-to-end run against the real router, BFF and decision
+  service: every verification state, Check Now, Start/Stop, consent and the
+  engine-down failure path, at desktop and mobile widths.
+- Backend-only paths the UI has no controls for, exercised directly:
+  unpaired handset refusal, one alert per candle, expiry, single export,
+  withdrawal on Stop and on an invalidated source, and `DISABLED` delivery
+  on every reserved row.
+- Production web gates, confirmed read-only: public routes `200`, `/gold`
+  and `/api/local-gold/*` `404`, no Gold navigation link, no owner token in
+  the served HTML. A production build also bakes in `notFound()` for
+  `/gold` when the flag is off at build time.
+
+What it does **not** cover: every price, timestamp and policy in that run
+was synthetic. `SIMULATED VERIFIED` is a statement about the comparison
+code, never about Monex or Twelve Data.
+
+### Remaining approvals before any live operation
+
+1. Dated broker UTC/DST rule (or authoritative no-DST evidence) and an
+   independently trustworthy capture instant bound to the exact tick.
+2. Host-clock proof, Twelve Data and Monex source rights.
+3. Observation, drift and freshness bounds, and the M15 comparison
+   tolerance, as a reviewed `VSIGNAL_LOCAL_GOLD_APPROVED_POLICY`.
+4. A separate Bid/Ask/spread policy before any alert may be eligible.
+5. Owner-attested handset device binding.
+
+Each is recorded in detail under *Stage 1A remaining blockers* and *One
+controlled Web + handset UAT* below. Until all five land, Check Now makes
+zero provider requests and every state is `UNAVAILABLE`.
+
+### Follow-up work
+
+- **MT5 Mobile push UAT — NOT TESTED.** `VSigGoldNotificationSender.mq5`
+  has never sent: live send is compiled out behind `VSIGNAL_LIVE_SEND`,
+  which is undefined in source and in every environment. The UAT needs its
+  own owner authorization, a paired handset, one controlled run, and proof
+  that send status is not handset receipt.
+- **Broker verification run.** One authorized capture with an approved
+  policy in place, to turn a witnessed capture into a verified comparison.
+- **Operational note.** Start stays clickable while the last comparison is
+  `STALE`; the engine refuses it with a clear message. Cosmetic only, and
+  the server-side gate is the authoritative one.
+
 ## LOCAL TEST READY: synthetic browser rehearsal
 
 This rehearsal uses a disposable synthetic engine, the existing decision

@@ -8,6 +8,26 @@ is **DESIGN / INDEPENDENT REVIEW PENDING**. No A13 runtime feature,
 schema change, protected-analytics activation or public metric
 publication is authorized by it. The public Showcase remains UI-only.
 
+**MVP 1 — Verified Gold Manual + Smart Alerts + MT5 Mobile =
+`ENGINEERING ACCEPTED / NOT LIVE OPERATIONAL READY` (2026-11-04).** Stages
+1A–1D are merged at `1008c56228592c126ece4672c0a622e4f2ea9bbe` with
+post-merge CI green on `engine`, `web` and `mt5-static`. Acceptance covers
+the **offline owner-local implementation only**: the synthetic end-to-end
+run (browser at desktop and mobile widths, plus the backend-only alert,
+expiry, deduplication and withdrawal paths) and the production web safety
+gates, confirmed by read-only smoke — public routes `200`, `/gold` and
+`/api/local-gold/*` `404`, no Gold navigation and no owner token in the
+served HTML. `CrossAssetAnalysisService` remains the sole
+BUY/SELL/NO_TRADE authority; broker evidence may only corroborate or
+block it, and no trading order is ever sent. **Live broker authorization
+and MT5 Mobile push are explicitly `NOT VERIFIED`**: broker UTC/DST rule,
+host-clock proof, source rights, freshness and comparison bounds,
+Bid/Ask/spread policy and handset pairing are all unapproved, the MQL
+sender stays compile-disabled (`VSIGNAL_LIVE_SEND` undefined), and no
+`VSIGNAL_LOCAL_GOLD_*` variable exists in any deployed environment. The
+remaining approvals and the MT5 Mobile push UAT are recorded in
+`docs/LOCAL_GOLD_MVP1.md`.
+
 **A10 — Historical Signal Evaluation v2 = `COMPLETE / ACCEPTED` (D167).**
 The external A10B6 review accepted the sealed A10B5 production evidence on
 a read-only audit — historical-simulated evidence quality and claim
