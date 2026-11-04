@@ -320,7 +320,7 @@ def test_available_status_cannot_be_constructed_without_reading():
         contract_version="chart-review-v0.1",
         prompt_version="chart-review-prompt-v0.1",
         schema_version="chart-reading-schema-v0.1",
-        reconciliation_version="chart-reconciliation-v0.1",
+        reconciliation_version="chart-reconciliation-v0.2",
         symbol="BTCUSDT",
         timeframe="H1",
         analysis_open_time=context.candle.open_time,

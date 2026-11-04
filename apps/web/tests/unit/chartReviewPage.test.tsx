@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ChartReviewPage from "../../app/chart-review/page";
+import { chartWarningCopy } from "../../lib/product/copy";
 import * as apiClient from "../../lib/api/client";
 import {
   buildChartReviewFullExtractionFixture,
   buildChartReviewMatchFixture,
   buildChartReviewMissingTimestampFixture,
+  buildChartReviewPriceLevelsOnlyFixture,
+  buildChartReviewStaleFixture,
   buildChartReviewSymbolMismatchFixture,
   buildChartReviewUnavailableFixture,
 } from "../fixtures/chartReview";
@@ -165,7 +168,11 @@ describe("Chart Review page", () => {
     ).toBeInTheDocument();
   });
 
-  it("always surfaces non-empty warnings", async () => {
+  it("states a finding once instead of twice", async () => {
+    // `SYMBOL_MISMATCH`'s own copy already says the symbol differs, so
+    // repeating `CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET` underneath it
+    // was the duplicate-warning noise reported in UAT. The finding must
+    // still reach the user -- exactly once.
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewSymbolMismatchFixture()));
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
@@ -174,9 +181,86 @@ describe("Chart Review page", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText("The symbol on the chart differs from the market you selected."),
+        screen.getByText(/chart symbol appears different from the selected symbol/),
       ).toBeInTheDocument(),
     );
+    expect(
+      screen.queryByText("The symbol on the chart differs from the market you selected."),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Not Verified", { exact: false })).toBeInTheDocument();
+  });
+
+  it("keeps a warning the classification does not already state", async () => {
+    const fixture = buildChartReviewSymbolMismatchFixture();
+    postChartReviewMock.mockResolvedValueOnce(
+      withCapture({
+        ...fixture,
+        warnings: [...fixture.warnings, "CHART_PRICE_COMPARISON_UNAVAILABLE"],
+      }),
+    );
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
+
+    await waitFor(() =>
+      expect(screen.getByText(chartWarningCopy("CHART_PRICE_COMPARISON_UNAVAILABLE"))).toBeInTheDocument(),
+    );
+  });
+
+  it("keeps the visual analysis useful when verification is unavailable", async () => {
+    // UAT Case A: BTCUSDT/H1 extracted fine but returned no UTC-readable
+    // timestamp. The visual observations must still be presented, and the
+    // outcome must not read as a failed upload.
+    postChartReviewMock.mockResolvedValueOnce(
+      withCapture(buildChartReviewMissingTimestampFixture()),
+    );
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Visual Chart Analysis")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("Verified Reconciliation")).toBeInTheDocument();
+    expect(screen.getByText(/nothing could be verified either way/)).toBeInTheDocument();
+    expect(screen.getByText("From Image \u00b7 Non-Authoritative")).toBeInTheDocument();
+  });
+
+  it("presents a genuinely old chart as old, not as an upload failure", async () => {
+    // UAT Case B.
+    postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewStaleFixture()));
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/valid view of an earlier period/)).toBeInTheDocument(),
+    );
+    // The chart's own symbol string is shown as observed, and is not
+    // reported as a mismatch.
+    expect(screen.getByText("Gold Spot / U.S. Dollar")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/chart symbol appears different from the selected symbol/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("never claims a chart with no visible price was fully verified", async () => {
+    // Engine-shaped: price null, price levels present, MATCH, no warnings.
+    postChartReviewMock.mockResolvedValueOnce(
+      withCapture(buildChartReviewPriceLevelsOnlyFixture()),
+    );
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
+
+    await waitFor(() => expect(screen.getByText("Partially Verified")).toBeInTheDocument());
+    expect(screen.queryByText("Verified", { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByText(/no price comparison was made/)).toBeInTheDocument();
+    expect(screen.getByText(/not an independently attested chart timezone/)).toBeInTheDocument();
   });
 
   it("explains an unreadable chart timestamp instead of printing the engine code", async () => {

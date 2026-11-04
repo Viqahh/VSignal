@@ -56,7 +56,7 @@ Never renamed, merged, or extended in A2A.
 CHART_REVIEW_CONTEXT_VERSION  = "chart-review-context-v0.1"
 CHART_READING_SCHEMA_VERSION  = "chart-reading-schema-v0.1"
 CHART_REVIEW_CONTRACT_VERSION = "chart-review-v0.1"
-CHART_RECONCILIATION_VERSION  = "chart-reconciliation-v0.1"
+CHART_RECONCILIATION_VERSION  = "chart-reconciliation-v0.2"
 CHART_REVIEW_PROMPT_VERSION   = "chart-review-prompt-v0.1"
 ```
 
@@ -322,8 +322,80 @@ precedence. The image reading is never silently corrected.
 mapper: `normalize_visible_symbol()` strips `/`/`-`/whitespace and
 uppercases (`"btc/usdt"`/`"BTC-USDT"` -> `"BTCUSDT"`); an unrecognized
 timeframe alias normalizes to `None` (treated as a mismatch, never
-guessed). `normalize_visible_timeframe()` accepts only
-`{"15M":"M15","1H":"H1","4H":"H4"}` plus the canonical forms themselves.
+guessed). `normalize_visible_timeframe()` accepts only the explicit aliases for the
+expanded v2 domain (`1m`/`5m`/`15m`/`30m`/`1h`/`4h`/`1D`) plus the
+canonical forms themselves. Audited against every supported timeframe:
+`"D"`, `"W"` and TradingView's minute-count forms such as `"60"` are
+**not** accepted and are a documented coverage gap, not a defect -- no
+reading has been observed returning them, and mapping them without
+evidence is the guessing this contract forbids.
+
+### Chart display aliases — contract extension, `chart-reconciliation-v0.2`
+
+> **Requires PM approval.** This is the one accepted-invariant change in
+> this revision. It is isolated in a single commit and bumps
+> `CHART_RECONCILIATION_VERSION` from `v0.1` to `v0.2`. Nothing else in
+> the A2A contract moves.
+
+**Why.** Formatting normalization alone can never equate a vendor's
+*instrument description* with a canonical ticker. A production XAUUSD/H1
+review returned `visible_symbol = "Gold Spot / U.S. Dollar"`, which
+normalizes to `"GOLDSPOTU.S.DOLLAR"`; that lost to `SYMBOL_MISMATCH` in
+the precedence order and so **hid a genuine `STALE_CHART` finding** on a
+chart that was, in fact, the selected instrument.
+
+**What.** `resolve_visible_symbol()` wraps — and does not alter —
+`normalize_visible_symbol()`:
+
+1. normalize formatting (the accepted v0.1 behaviour, unchanged);
+2. if the result is already a canonical market, return it;
+3. otherwise look it up by **exact key** in the closed
+   `CHART_DISPLAY_ALIASES` registry;
+4. otherwise return the normalized string unmapped, so a genuinely
+   different instrument stays a genuine `SYMBOL_MISMATCH`.
+
+`CHART_DISPLAY_ALIASES` is built at import from exactly two closed,
+evidence-backed sources, and from nothing else:
+
+- `_OBSERVED_CHART_DISPLAY_NAMES`, display strings actually observed
+  identifying a canonical market on a real chart, each carrying the
+  observation that justifies it;
+- the engine's own declared `InstrumentSpec.display_name`, **only where
+  that label explicitly carries the instrument's ticker**
+  (`_carries_its_ticker()`).
+
+That second gate matters. A generic internal display name is a UI
+description, not chart identity evidence: `"S&P 500"`, `"Dow Jones
+Industrial Average"`, `"WTI Crude Oil"` and `"Brent Crude Oil"` could
+each equally denote a different venue or product variant -- a future, a
+CFD, a different index calculation -- so none of them is admitted and
+all four stay unmapped. `"Gold (XAU/USD)"`, `"Silver (XAG/USD)"` and
+`"Nasdaq 100 (US100)"` spell out their instrument and are admitted. The
+gate is a provenance check on our own labels before they enter the
+registry, never a way of matching a chart string: lookups remain
+exact-key only.
+
+**An alias asserts instrument identity only.** It says nothing about the
+source feed, the venue, or price equivalence. The authoritative snapshot
+keeps its own provider and prices, which reconciliation never rewrites.
+
+Fail-closed import checks, raising `ChartAliasRegistryError` (a
+`RuntimeError`, deliberately **not** an `assert`, which `python -O`
+would strip in exactly the deployment where the guard matters): every
+alias resolves to a canonical market; no alias collides with a canonical
+market id; no key maps to two different instruments; a declared display
+name that normalizes onto a *different* market is a hard error rather
+than a silent equivalence. A registry that cannot be built safely fails
+service startup.
+
+**What this deliberately does not do.** No substring test, no similarity
+score, no pattern parsing, and no broad family alias. `"Gold Spot /
+U.S. Dollar"` resolves because that exact string was observed;
+`"Gold"`, `"Gold Futures"`, `"GOLD/USD"`, `"XAU"` and `"GLD"` resolve to
+nothing at all. `EXCHANGE:TICKER` forms such as `"OANDA:XAUUSD"` are
+**not** parsed — no such form has been observed, and prefix-stripping
+would be exactly the guessing this registry exists to avoid. Both are
+pinned by tests.
 
 **MISSING_CONTEXT minimum bar (corrected after external review, Finding
 2)**: the reading must supply a visible symbol, a visible timeframe, a

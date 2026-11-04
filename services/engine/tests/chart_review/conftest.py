@@ -10,9 +10,17 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from app.chart_review.context import ChartReviewContext, build_chart_review_context
+from app.chart_review.context import (
+    CROSS_ASSET_FEATURE_VERSION,
+    STRATEGY_VERSIONS,
+    ChartReviewCandle,
+    ChartReviewContext,
+    ChartReviewFeatureFacts,
+    ChartReviewSignalFacts,
+    build_chart_review_context,
+)
 from app.chart_review.image import ChartImageInput, ChartImagePayload, build_chart_image_payload
-from app.chart_review.models import ChartVisionProviderResponse
+from app.chart_review.models import CHART_REVIEW_CONTEXT_VERSION, ChartVisionProviderResponse
 from app.chart_review.prompt import ChartVisionProviderRequest
 from app.features.models import FeatureRow
 from app.market_data.models import Candle
@@ -211,3 +219,34 @@ def readable_reading_payload(**overrides) -> dict[str, Any]:
     }
     payload.update(overrides)
     return payload
+
+
+def make_market_context(symbol: str, timeframe: str) -> ChartReviewContext:
+    """A `ChartReviewContext` for any canonical market, crypto or not.
+
+    Built directly rather than through `build_chart_review_context_v2()` /
+    `build_cross_asset_chart_review_context()` because the capability
+    matrix exercises `reconcile()`, which consumes only the context. The
+    two accepted projections have their own tests.
+    """
+    candle = ChartReviewCandle(
+        symbol=symbol,
+        timeframe=timeframe,
+        open_time=OPEN_TIME,
+        close=Decimal("100.5"),
+        provider="test",
+    )
+    return ChartReviewContext(
+        context_version=CHART_REVIEW_CONTEXT_VERSION,
+        selected_symbol=symbol,
+        selected_timeframe=timeframe,
+        candle=candle,
+        features=ChartReviewFeatureFacts(feature_version=CROSS_ASSET_FEATURE_VERSION, atr14=1.0),
+        signal=ChartReviewSignalFacts(
+            strategy_version=STRATEGY_VERSIONS[next(iter(STRATEGY_VERSIONS))],
+            direction=Direction.BUY,
+            analysis_open_time=OPEN_TIME,
+        ),
+        market_data_as_of=MARKET_DATA_AS_OF,
+        recent_candles=(candle,),
+    )

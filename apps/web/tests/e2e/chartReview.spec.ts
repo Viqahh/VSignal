@@ -77,18 +77,22 @@ test("D96 Finding 2: full extraction renders in authoritative -> reconciliation 
   });
   await page.getByRole("button", { name: "Review Chart with AI" }).click();
 
+  // Authoritative data leads; the non-authoritative visual analysis sits
+  // below it, above the verdict it is the subject of.
   const authoritative = page.getByText("Authoritative Market Data");
-  const reconciliation = page.getByText("Reconciliation Result");
+  const visual = page.getByText("Visual Chart Analysis");
+  const reconciliation = page.getByText("Verified Reconciliation");
   const extraction = page.getByText("From Image · Non-Authoritative");
   await expect(authoritative).toBeVisible();
+  await expect(visual).toBeVisible();
   await expect(reconciliation).toBeVisible();
   await expect(extraction).toBeVisible();
 
   const authoritativeBox = await authoritative.boundingBox();
+  const visualBox = await visual.boundingBox();
   const reconciliationBox = await reconciliation.boundingBox();
-  const extractionBox = await extraction.boundingBox();
-  expect(authoritativeBox!.y).toBeLessThan(reconciliationBox!.y);
-  expect(reconciliationBox!.y).toBeLessThan(extractionBox!.y);
+  expect(authoritativeBox!.y).toBeLessThan(visualBox!.y);
+  expect(visualBox!.y).toBeLessThan(reconciliationBox!.y);
 
   await expect(page.getByText("Visible Price Levels")).toBeVisible();
   await expect(page.getByText("Support Candidates")).toBeVisible();

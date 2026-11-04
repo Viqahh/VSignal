@@ -33,6 +33,7 @@ from datetime import timedelta, timezone
 
 import pytest
 
+from app.chart_review.gemini_prompt import GEMINI_CHART_SYSTEM_INSTRUCTION
 from app.chart_review.models import ChartReading, ChartReviewStatus, ReconciliationClassification
 from app.chart_review.reconciliation import (
     CHART_CONTEXT_INCOMPLETE,
@@ -204,3 +205,30 @@ def test_a_complete_context_names_nothing():
         CHART_PRICE_CONTEXT_NOT_VISIBLE,
     ):
         assert warning not in outcome.warnings
+
+
+# --- the only guard against a manufactured UTC reading ------------------
+
+
+def test_the_prompt_still_forbids_an_unsafe_utc_interpretation():
+    """VSignal cannot verify that a chart's clock was UTC.
+
+    The schema validator rejects a naive or offset datetime, but a model
+    that reads a local exchange clock and *asserts* it as `+00:00`
+    produces a value the engine has no way to contradict -- it would be
+    compared against the authoritative UTC candle as if verified. The
+    prompt instruction below is therefore the only safeguard against a
+    manufactured UTC timestamp, so it must never be silently dropped.
+
+    Strengthening this into something mechanically checkable (for
+    instance, having the reading carry the timezone label it actually
+    observed) would change `ChartReading` and so require a
+    `CHART_READING_SCHEMA_VERSION` bump -- documented as a follow-up for
+    PM approval rather than done here.
+    """
+    instruction = GEMINI_CHART_SYSTEM_INSTRUCTION
+    assert "Return visible_timestamp only when a timestamp AND a safe UTC" in instruction
+    assert "interpretation of it are both actually supportable" in instruction
+    assert "leave visible_timestamp" in instruction and "null" in instruction
+    # And the general rule that a missing field is never invented.
+    assert "Do not manufacture a missing field" in instruction

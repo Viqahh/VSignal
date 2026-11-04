@@ -1,7 +1,13 @@
 import type { ChartReviewResult } from "../../lib/contracts/chartReview";
 import { formatDecimalOrDash } from "../../lib/format/decimal";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
-import { chartStatusCopy, chartWarningCopy, RECONCILIATION_COPY } from "../../lib/product/copy";
+import {
+  chartStatusCopy,
+  chartVerificationStatus,
+  chartWarningCopy,
+  RECONCILIATION_COPY,
+  visibleChartWarnings,
+} from "../../lib/product/copy";
 import { CHART_REVIEW_DISCLOSURE } from "../../lib/product/disclosures";
 import { Button } from "../ui/Button";
 
@@ -47,29 +53,46 @@ export function ChartReviewResultView({
             <span className="vs-stat__label">Data Updated</span>
             <span className="vs-stat__value">{formatUtcTimestamp(snapshot.market_data_as_of)}</span>
           </div>
+          <div className="vs-stat">
+            <span className="vs-stat__label">Latest Candle Opened</span>
+            <span className="vs-stat__value">
+              {formatUtcTimestamp(snapshot.latest_closed_candle_open_time)}
+            </span>
+          </div>
+          <div className="vs-stat">
+            <span className="vs-stat__label">Market Data Source</span>
+            <span className="vs-stat__value">{snapshot.market_data_provider}</span>
+          </div>
         </div>
       </section>
 
-      {result.status === "AVAILABLE" ? (
-        <section className="vs-card" aria-labelledby="chart-reconciliation-heading">
-          <h2 id="chart-reconciliation-heading" className="vs-card__title">
-            Reconciliation Result
+      {result.ai_chart_reading && (
+        <section className="vs-card" aria-labelledby="chart-visual-heading">
+          <span className="vs-ai-tag">From Image · Non-Authoritative</span>
+          <h2 id="chart-visual-heading" className="vs-card__title" style={{ marginTop: 8 }}>
+            Visual Chart Analysis
           </h2>
-          {result.classification && (
-            <div className="vs-notice" role="status" style={{ marginBottom: 12 }}>
-              {RECONCILIATION_COPY[result.classification]}
-            </div>
-          )}
-          {result.warnings.length > 0 && (
-            <ul className="vs-list">
-              {result.warnings.map((warning) => (
-                <li key={warning} className="vs-notice vs-notice--warning">
-                  {chartWarningCopy(warning)}
-                </li>
-              ))}
-            </ul>
+          <p style={{ color: "var(--muted)", fontSize: 13, margin: "0 0 12px" }}>
+            What the AI reports seeing in your screenshot. These observations stand on their own
+            even when verification below is unavailable, but they never decide a trade -- the
+            Technical Bias above is the only decision source.
+          </p>
+          <ExtractionFields reading={result.ai_chart_reading.reading} />
+          <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 12 }}>
+            Read by {result.ai_chart_reading.provider} ({result.ai_chart_reading.model}). A chart
+            time is reported only when the AI could read it as UTC; VSignal cannot independently
+            confirm the chart&apos;s timezone, and never guesses one.
+          </p>
+          {historical && (
+            <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 8 }}>
+              Image Digest (Audit): {result.ai_chart_reading.image_digest}
+            </p>
           )}
         </section>
+      )}
+
+      {result.status === "AVAILABLE" ? (
+        <VerifiedReconciliation result={result} />
       ) : (
         <section className="vs-card" aria-live="polite">
           <div className="vs-notice vs-notice--warning" role="status">
@@ -83,23 +106,50 @@ export function ChartReviewResultView({
         </section>
       )}
 
-      {result.ai_chart_reading && (
-        <section className="vs-card" aria-labelledby="chart-extraction-heading">
-          <span className="vs-ai-tag">From Image · Non-Authoritative</span>
-          <h2 id="chart-extraction-heading" className="vs-card__title" style={{ marginTop: 8 }}>
-            AI Image Extraction
-          </h2>
-          <ExtractionFields reading={result.ai_chart_reading.reading} />
-          {historical && (
-            <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 12 }}>
-              Image Digest (Audit): {result.ai_chart_reading.image_digest}
-            </p>
-          )}
-        </section>
-      )}
-
       <div className="vs-disclosure">{CHART_REVIEW_DISCLOSURE}</div>
     </div>
+  );
+}
+
+function VerifiedReconciliation({ result }: { result: ChartReviewResult }) {
+  // The reading itself decides whether a price comparison was possible:
+  // a MATCH with no current price carries no warning saying so.
+  const status = chartVerificationStatus(
+    result.classification,
+    result.warnings,
+    result.ai_chart_reading?.reading.visible_current_price != null,
+  );
+  const warnings = visibleChartWarnings(result.classification, result.warnings);
+
+  return (
+    <section className="vs-card" aria-labelledby="chart-reconciliation-heading">
+      <h2 id="chart-reconciliation-heading" className="vs-card__title">
+        Verified Reconciliation
+      </h2>
+      <div
+        className={`vs-notice${status.verified ? "" : " vs-notice--warning"}`}
+        role="status"
+        style={{ marginBottom: 12 }}
+      >
+        <strong>{status.label}</strong>
+        {" \u2014 "}
+        {status.detail}
+      </div>
+      {result.classification && (
+        <p style={{ color: "var(--muted)", fontSize: 13, margin: "0 0 12px" }}>
+          {RECONCILIATION_COPY[result.classification]}
+        </p>
+      )}
+      {warnings.length > 0 && (
+        <ul className="vs-list">
+          {warnings.map((warning) => (
+            <li key={warning} className="vs-notice vs-notice--warning">
+              {chartWarningCopy(warning)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

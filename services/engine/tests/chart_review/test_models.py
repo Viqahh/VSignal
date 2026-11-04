@@ -112,7 +112,7 @@ def test_frozen_version_constants_exact():
     assert CHART_REVIEW_CONTEXT_VERSION == "chart-review-context-v0.1"
     assert CHART_READING_SCHEMA_VERSION == "chart-reading-schema-v0.1"
     assert CHART_REVIEW_CONTRACT_VERSION == "chart-review-v0.1"
-    assert CHART_RECONCILIATION_VERSION == "chart-reconciliation-v0.1"
+    assert CHART_RECONCILIATION_VERSION == "chart-reconciliation-v0.2"
     assert CHART_REVIEW_PROMPT_VERSION == "chart-review-prompt-v0.1"
 
 
@@ -161,7 +161,7 @@ def _provenance() -> ChartReviewProvenance:
         contract_version="chart-review-v0.1",
         prompt_version="chart-review-prompt-v0.1",
         schema_version="chart-reading-schema-v0.1",
-        reconciliation_version="chart-reconciliation-v0.1",
+        reconciliation_version="chart-reconciliation-v0.2",
         symbol="BTCUSDT",
         timeframe="H1",
         analysis_open_time=datetime(2024, 6, 1, tzinfo=UTC),
