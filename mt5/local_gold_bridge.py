@@ -69,6 +69,8 @@ def collect(path: Path, *, before: datetime | None = None, after: datetime | Non
         "closed_open_server": candle["closed"].isoformat(),
         "running_open_server": candle["running"].isoformat(),
         "sessions": sessions,
+        **({"capture_challenge": fields["capture_challenge"]}
+           if "capture_challenge" in fields else {}),
         "bid": fields["bid"],
         "ask": fields["ask"],
         **{key: str(candle["ohlc"][key]) for key in ("open", "high", "low", "close")},
@@ -106,15 +108,45 @@ def observe(directory: Path, timeout_seconds: int = 120) -> dict:
     raise ValueError("no complete new snapshot observed")
 
 
+CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt"
+
+
+def write_challenge(directory: Path, challenge: str) -> Path:
+    """Place one single-use nonce for the next manual script run.
+
+    This is the only write this tool makes into the terminal-local folder, and
+    it needs separate owner approval. It refuses to replace an existing
+    challenge, so a stale one must be removed deliberately.
+    """
+    if len(challenge) != 32 or any(c not in "0123456789abcdef" for c in challenge):
+        raise ValueError("invalid challenge")
+    path = directory / CHALLENGE_FILE
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, challenge.encode("ascii"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return path
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path, nargs="?")
     parser.add_argument("--watch", type=Path, help="watch terminal-local MQL5/Files for one new file")
     parser.add_argument("--post", action="store_true", help="submit witnessed evidence to loopback")
+    parser.add_argument(
+        "--challenge",
+        action="store_true",
+        help="owner-approved only: request a single-use nonce and write it into the"
+             " terminal-local folder so the next run proves it ran afterwards",
+    )
     parser.add_argument("--backend", default="http://127.0.0.1:8000/api/local/gold/evidence")
     args = parser.parse_args()
     if (args.snapshot is None) == (args.watch is None) or (args.post and args.watch is None):
         parser.error("choose one snapshot or --watch; only witnessed evidence may be posted")
+    if args.challenge and not args.post:
+        parser.error("a challenge is only meaningful for evidence this backend will receive")
     if args.backend != "http://127.0.0.1:8000/api/local/gold/evidence":
         parser.error("only the fixed loopback backend is supported")
     token = os.environ.get("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "")
@@ -130,6 +162,22 @@ def main() -> int:
         )
         with urlopen(request, timeout=5) as response:
             return response.status
+
+    if args.challenge:
+        request = Request(
+            args.backend.removesuffix("/evidence") + "/challenge",
+            data=b"",
+            method="POST",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=5) as response:
+                issued = json.loads(response.read(4096))
+            written = write_challenge(args.watch, issued["challenge"])
+        except Exception:  # noqa: BLE001 - no challenge means no witnessed run
+            print(json.dumps({"result": "unavailable", "stage": "challenge"}))
+            return 2
+        print(json.dumps({"result": "challenge_written", "path": written.name}))
 
     try:
         payload = json.dumps(observe(args.watch) if args.watch else collect(args.snapshot)).encode()

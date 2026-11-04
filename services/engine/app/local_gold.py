@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -114,6 +115,9 @@ class BrokerEvidence(BaseModel):
     closed_open_server: datetime
     running_open_server: datetime
     sessions: dict[str, list[tuple[int, int]]] | None = None
+    capture_challenge: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    # Server-derived from the challenge this backend issued; never client supplied.
+    capture_after_utc: datetime | None = None
     bid: Decimal
     ask: Decimal
     open: Decimal
@@ -150,6 +154,12 @@ class BrokerEvidence(BaseModel):
                     and self.host_observed_before_utc <= self.bridge_read_before_utc
                     <= self.bridge_read_after_utc <= utc(self.host_observed_after_utc)):
                 raise ValueError("invalid host observation order")
+        if self.capture_after_utc is not None:
+            utc(self.capture_after_utc)
+            if self.capture_challenge is None:
+                raise ValueError("capture binding without a challenge")
+            if self.capture_after_utc > self.bridge_read_after_utc:
+                raise ValueError("capture binding is future dated")
         if self.file_modified_utc > self.bridge_read_after_utc:
             raise ValueError("snapshot file is future dated")
         if self.bridge_read_after_utc < self.bridge_read_before_utc:
@@ -291,6 +301,12 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
                 > policy.max_host_clock_drift_seconds * 1_000_000_000):
             return "Host observation interval or clock drift unapproved"
         capture_lower = evidence.host_observed_before_utc
+        if evidence.capture_after_utc is not None:
+            # A single-use challenge this backend issued, echoed by the script,
+            # proves the capture postdates issuance. It bounds script execution
+            # only: it is not a trusted UTC source, it does not establish the
+            # broker's offset, and it says nothing about how fresh the tick is.
+            capture_lower = max(capture_lower, evidence.capture_after_utc)
     if not policy.valid_from_utc <= now <= policy.valid_until_utc:
         return "Broker approval window inactive"
     if evidence.bridge_read_after_utc - evidence.bridge_read_before_utc > timedelta(
@@ -389,6 +405,8 @@ def compare(
             "closed_open_server": evidence.closed_open_server.isoformat(),
             "running_open_server": evidence.running_open_server.isoformat(),
             "session_gap": evidence.session_gap,
+            "capture_after_utc": evidence.capture_after_utc.isoformat()
+            if evidence.capture_after_utc else None,
             "bridge_read_at_utc": evidence.bridge_read_after_utc.isoformat(),
             "file_modified_utc": evidence.file_modified_utc.isoformat(),
             "terminal_capture_utc": evidence.terminal_capture_utc.isoformat()
@@ -536,6 +554,49 @@ class Journal:
         with self.open() as db:
             row = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
         return active_session(row[0] if row else None, now or datetime.now(UTC))
+
+    def issue_challenge(self, now: datetime) -> str:
+        """One outstanding challenge per process. A restart invalidates it."""
+        challenge = secrets.token_hex(16)
+        state = json.dumps(
+            {"run_id": RUN_ID, "challenge": challenge, "issued_at_utc": utc(now).isoformat()}
+        )
+        with self.open() as db:
+            db.execute("INSERT OR REPLACE INTO state VALUES ('capture_challenge', ?)", (state,))
+        return challenge
+
+    def consume_challenge(self, presented: str | None) -> tuple[bool, datetime | None]:
+        """Single use. Returns whether to accept and the issuance time proved.
+
+        An unsolicited challenge, a wrong one, a reused one and a missing one
+        while a challenge is outstanding are all refused. With nothing
+        outstanding and nothing presented the caller proceeds unbound, exactly
+        as before this binding existed.
+        """
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT value FROM state WHERE key='capture_challenge'"
+            ).fetchone()
+            if row is None:
+                return (presented is None, None)
+            try:
+                state = json.loads(row[0])
+                issued = utc(datetime.fromisoformat(state["issued_at_utc"]))
+                expected = state["challenge"]
+                run_id = state["run_id"]
+            except (ValueError, TypeError, KeyError):
+                db.execute("DELETE FROM state WHERE key='capture_challenge'")
+                return (False, None)
+            if (
+                run_id != RUN_ID
+                or presented is None
+                or not hmac.compare_digest(presented, expected)
+            ):
+                db.execute("DELETE FROM state WHERE key='capture_challenge'")
+                return (False, None)
+            db.execute("DELETE FROM state WHERE key='capture_challenge'")
+        return (True, issued)
 
     def set_consent(self, enabled: bool) -> None:
         with self.open() as db:

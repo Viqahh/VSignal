@@ -2,6 +2,35 @@
 
 // One-shot broker observation. Run manually on a separate XAUUSD.m chart.
 const string SYMBOL_NAME = "XAUUSD.m";
+// Optional single-use nonce written by the owner's local bridge. Echoing it
+// proves this script ran after the nonce was issued. It proves nothing about
+// the broker's UTC offset, the quote's age or the terminal's identity.
+const string CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt";
+
+bool ReadChallenge(string &challenge)
+{
+   challenge = "";
+   if(!FileIsExist(CHALLENGE_FILE))
+      return true;
+   ResetLastError();
+   const int handle = FileOpen(CHALLENGE_FILE, FILE_READ|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(handle == INVALID_HANDLE)
+      return false;
+   string value = FileReadString(handle, 64);
+   FileClose(handle);
+   StringTrimLeft(value);
+   StringTrimRight(value);
+   if(StringLen(value) != 32)
+      return false;
+   for(int i = 0; i < 32; i++)
+   {
+      const ushort c = StringGetCharacter(value, i);
+      if(!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+         return false;
+   }
+   challenge = value;
+   return true;
+}
 
 bool ReadInteger(ENUM_SYMBOL_INFO_INTEGER property, long &value)
 {
@@ -91,6 +120,13 @@ void OnStart()
       }
    }
 
+   string challenge;
+   if(!ReadChallenge(challenge))
+   {
+      Print("VSignal snapshot refused: malformed or unreadable capture challenge");
+      return;
+   }
+
    MqlTick tick;
    if(!SymbolInfoTick(SYMBOL_NAME, tick) || tick.time <= 0 || tick.time_msc <= 0
       || !MathIsValidNumber(tick.bid) || !MathIsValidNumber(tick.ask)
@@ -138,6 +174,7 @@ void OnStart()
       + "account_mode=DEMO\r\nserver=Monex-Demo\r\nsymbol=XAUUSD.m\r\n"
       + "timestamp_basis=broker/server chart time; UTC offset and DST UNVERIFIED\r\n"
       + "quote_freshness=UNVERIFIED\r\n"
+      + (challenge != "" ? "capture_challenge=" + challenge + "\r\n" : "")
       + "tick_time_server=" + TimeToString(tick.time, TIME_DATE|TIME_SECONDS) + "\r\n"
       + "tick_time_msc_raw=" + StringFormat("%I64d", tick.time_msc) + "\r\n"
       + "bid=" + DoubleToString(tick.bid, (int)digits) + "\r\n"

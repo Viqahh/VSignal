@@ -23,15 +23,20 @@ require 'session_count == 0'
 require '!ReadBars(PERIOD_M15'
 require '!ReadBars(PERIOD_H1'
 require 'FileOpen(filename, FILE_WRITE|FILE_TXT|FILE_ANSI'
+require 'FileOpen(CHALLENGE_FILE, FILE_READ|FILE_TXT|FILE_ANSI'
+require '!ReadChallenge(challenge)'
+require 'StringLen(value) != 32'
 require 'quote_freshness=UNVERIFIED'
 require 'UTC offset and DST UNVERIFIED'
 
 [ "$(grep -Fc 'CopyRates(' "$source_file")" -eq 1 ]
+! grep -Eq 'FileOpen\(CHALLENGE_FILE, *FILE_(WRITE|BIN)|FileDelete\(CHALLENGE_FILE' "$source_file"
+[ "$(grep -Fc 'FileOpen(CHALLENGE_FILE' "$source_file")" -eq 1 ]
 ! grep -Eq 'pair\[1\]\.(open|high|low|close)' "$source_file"
 ! grep -Eq 'OrderSend|CTrade|WebRequest|Socket[A-Za-z]*|#import|FILE_COMMON|ACCOUNT_LOGIN|ACCOUNT_BALANCE|ACCOUNT_NAME|ACCOUNT_COMPANY|AccountInfoDouble|History[A-Za-z]*|Position[A-Za-z]*' "$source_file"
 
 file_line=$(grep -nF 'FileOpen(filename' "$source_file" | cut -d: -f1)
-for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'SymbolInfoTick(SYMBOL_NAME, tick)' '!ReadBars(PERIOD_M15' '!ReadBars(PERIOD_H1' 'session_count == 0'; do
+for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'SymbolInfoTick(SYMBOL_NAME, tick)' '!ReadBars(PERIOD_M15' '!ReadBars(PERIOD_H1' 'session_count == 0' '!ReadChallenge(challenge)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$file_line" ]
 done

@@ -33,6 +33,9 @@ SPEC_FIELDS = {
 }
 BAR_KEYS = {f"{tf}.{field}" for tf in TIMEFRAMES for field in
             ("closed_open_server", *BAR_FIELDS, "running_open_server")}
+# Present only when the owner's bridge issued a challenge for this run.
+OPTIONAL_FIELDS = {"capture_challenge"}
+CHALLENGE = re.compile(r"[a-f0-9]{32}\Z")
 SESSION = re.compile(r"session\.(SUNDAY|MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY)\.([0-9]|[12][0-9]|3[01])\Z")
 DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?\Z")
 POSITIVE_NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,3})?\Z")
@@ -109,7 +112,8 @@ def parse_snapshot(text: str, *, require_adjacent: bool = True) -> dict:
         key, value = line.split("=", 1)
         if key in fields or not value or len(value) > 128:
             raise InvalidInput("duplicate or invalid field")
-        if key not in FIXED and key not in SPEC_FIELDS and key not in BAR_KEYS:
+        if (key not in FIXED and key not in SPEC_FIELDS and key not in BAR_KEYS
+                and key not in OPTIONAL_FIELDS):
             if not SESSION.fullmatch(key):
                 raise InvalidInput("unknown snapshot field")
             parts = value.split(",")
@@ -121,6 +125,8 @@ def parse_snapshot(text: str, *, require_adjacent: bool = True) -> dict:
         raise InvalidInput("missing field or wrong broker identity")
     if fields["spread_mode"] not in ("FLOATING", "FIXED") or fields["chart_price_basis"] not in ("BID", "LAST"):
         raise InvalidInput("invalid specification")
+    if "capture_challenge" in fields and not CHALLENGE.fullmatch(fields["capture_challenge"]):
+        raise InvalidInput("invalid capture challenge")
     if not re.fullmatch(r"[A-Z]{3}", fields["profit_currency"]):
         raise InvalidInput("invalid currency")
     for key in ("tick_time_msc_raw", "digits", "spread_points", "stops_level_points", "freeze_level_points"):
