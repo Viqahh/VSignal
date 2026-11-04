@@ -9,7 +9,6 @@ import os
 import secrets
 import sqlite3
 import stat
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -532,7 +531,7 @@ class Journal:
         with self.open() as db:
             db.execute("INSERT OR REPLACE INTO state VALUES ('running', ?)", (value,))
             if not running:
-                db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
+                self._cancel_pending(db)
 
     def refresh_running(self, now: datetime, gap_seconds: int, captured_at: datetime) -> bool:
         if gap_seconds <= 0:
@@ -611,16 +610,29 @@ class Journal:
                 "INSERT OR REPLACE INTO state VALUES ('consent', ?)", ("1" if enabled else "0",)
             )
             if not enabled:
-                db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
-                self._withdraw_export(db)
+                self._cancel_pending(db)
+
+    @classmethod
+    def _cancel_pending(cls, db: sqlite3.Connection) -> None:
+        """Every path that ends a session must cancel alerts the same way.
+
+        Stop, a revoked consent and an invalidated source all mean the owner
+        no longer stands behind a reserved alert, so each one also takes back
+        a handoff that is still waiting in the terminal folder.
+        """
+        db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
+        cls._withdraw_export(db)
 
     @staticmethod
     def _withdraw_export(db: sqlite3.Connection) -> None:
         """Take back a handoff the owner exported but has not sent yet.
 
         Cancelling only the journal row would leave the file sitting in the
-        terminal folder, where the manual sender would still find it. The file
-        may already be gone, because the sender consumes it before sending.
+        terminal folder, where the manual sender would still find it. A file
+        the sender already consumed cannot be recalled, and this does not
+        pretend otherwise; a file that is still there and will not go is
+        recorded, because a silent failure reads exactly like a withdrawal
+        that worked.
         """
         row = db.execute("SELECT value FROM state WHERE key='last_export'").fetchone()
         if row is None:
@@ -631,13 +643,33 @@ class Journal:
             path = Path(state["path"])
             event_key = state["event_key"]
         except (ValueError, TypeError, KeyError):
+            # Without the path there is no way to reach the file; say so.
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('withdraw_failure', ?)",
+                ("handoff record unreadable: delete the alert file in the terminal folder",),
+            )
             return
         db.execute(
             "UPDATE alerts SET delivery='CANCELLED' WHERE event_key=? AND delivery='EXPORTED'",
             (event_key,),
         )
-        with suppress(OSError):
+        try:
             path.unlink()
+        except FileNotFoundError:
+            pass  # The sender consumed it first: nothing is left to take back.
+        except OSError as failure:
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('withdraw_failure', ?)",
+                (f"{path}: {failure.strerror or failure.__class__.__name__}",),
+            )
+            return
+        db.execute("DELETE FROM state WHERE key='withdraw_failure'")
+
+    def withdrawal_failure(self) -> str | None:
+        """An exported handoff the journal could not take back, if any."""
+        with self.open() as db:
+            row = db.execute("SELECT value FROM state WHERE key='withdraw_failure'").fetchone()
+        return row[0] if row else None
 
     def consent(self) -> bool:
         with self.open() as db:
@@ -728,7 +760,7 @@ class Journal:
             db.execute("INSERT OR REPLACE INTO state VALUES ('source_invalid', '1')")
             db.execute("INSERT OR REPLACE INTO state VALUES ('running', '0')")
             db.execute("DELETE FROM state WHERE key='last_view'")
-            db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
+            self._cancel_pending(db)
 
     def source_invalid(self) -> bool:
         with self.open() as db:

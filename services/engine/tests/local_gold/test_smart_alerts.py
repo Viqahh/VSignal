@@ -111,6 +111,70 @@ def test_revocation_is_safe_when_the_sender_already_consumed_the_file(tmp_path: 
         assert db.execute("SELECT delivery FROM alerts").fetchone()[0] == "CANCELLED"
 
 
+def exported(tmp_path: Path, name: str) -> tuple[Journal, Path]:
+    """A journal whose handoff file is sitting in the terminal folder."""
+    journal, analysis, broker = armed(tmp_path, name=f"{name}.db")
+    assert journal.reserve_alert(analysis, broker, alert_policy(), NOW)
+    folder = tmp_path / name  # the stand-in terminal folder, separate from the journal
+    folder.mkdir()
+    handoff = folder / "VSignalGoldAlert.txt"
+    assert journal.export_one(handoff, alert_policy(), NOW)
+    assert handoff.exists()
+    return journal, handoff
+
+
+def test_stop_takes_back_the_handoff_like_revocation(tmp_path: Path):
+    journal, handoff = exported(tmp_path, "stopped")
+    journal.set_running(False)
+    assert not handoff.exists()
+    with journal.open() as db:
+        assert db.execute("SELECT delivery FROM alerts").fetchone()[0] == "CANCELLED"
+    assert journal.withdrawal_failure() is None
+
+
+def test_an_invalidated_source_takes_back_the_handoff(tmp_path: Path):
+    journal, handoff = exported(tmp_path, "invalid")
+    journal.invalidate_source()
+    assert not handoff.exists()
+    with journal.open() as db:
+        assert db.execute("SELECT delivery FROM alerts").fetchone()[0] == "CANCELLED"
+    assert journal.withdrawal_failure() is None
+
+
+def test_nothing_to_withdraw_is_not_a_failure(tmp_path: Path):
+    journal, analysis, broker = armed(tmp_path)
+    assert journal.reserve_alert(analysis, broker, alert_policy(), NOW)
+    journal.set_running(False)  # no export ever happened
+    assert journal.withdrawal_failure() is None
+    # A file the sender already consumed cannot be recalled, and is not a failure.
+    journal_two, handoff = exported(tmp_path, "consumed")
+    handoff.unlink()
+    journal_two.set_running(False)
+    assert journal_two.withdrawal_failure() is None
+
+
+def test_a_handoff_that_will_not_delete_is_reported_not_swallowed(tmp_path: Path):
+    journal, handoff = exported(tmp_path, "stuck")
+    # A read-only terminal folder is the realistic way unlink fails: the file
+    # stays where the manual sender would find it.
+    handoff.parent.chmod(0o500)
+    try:
+        journal.set_running(False)
+    finally:
+        handoff.parent.chmod(0o700)
+    assert handoff.exists()
+    failure = journal.withdrawal_failure()
+    assert failure is not None and str(handoff) in failure
+    with journal.open() as db:
+        # Revocation still stands: the alert is cancelled whatever the file does.
+        assert db.execute("SELECT delivery FROM alerts").fetchone()[0] == "CANCELLED"
+    # A later clean withdrawal clears the warning.
+    journal_two, second = exported(tmp_path, "clean")
+    journal_two.set_consent(False)
+    assert not second.exists()
+    assert journal_two.withdrawal_failure() is None
+
+
 def test_delivery_is_disabled_on_every_reserved_alert(tmp_path: Path):
     journal, analysis, broker = armed(tmp_path)
     assert journal.reserve_alert(analysis, broker, alert_policy(), NOW)
