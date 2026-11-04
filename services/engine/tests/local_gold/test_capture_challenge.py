@@ -10,7 +10,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api import local_gold as gold_api
-from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, broker_freshness
+from app.local_gold import (
+    UNAVAILABLE_BROKER_REASONS,
+    UNBOUND_CAPTURE_REASON,
+    ApprovedPolicy,
+    BrokerEvidence,
+    Journal,
+    broker_freshness,
+)
 from app.main import app
 
 NOW = datetime(2026, 9, 23, 12, tzinfo=UTC)
@@ -258,3 +265,39 @@ def test_challenge_requires_the_bridge_role_and_this_process(monkeypatch, tmp_pa
     assert journal.consume_challenge(challenge) == (False, None)
     # With nothing outstanding and nothing presented, captures stay unbound as before.
     assert journal.consume_challenge(None) == (True, None)
+
+
+def test_unbound_evidence_stays_observable_but_can_never_verify(monkeypatch, tmp_path: Path):
+    """Legacy captures with no binding are still ingested, and still never verify."""
+    assert broker_freshness(witnessed(), policy(), NOW) == UNBOUND_CAPTURE_REASON
+    # Reported as UNAVAILABLE evidence, not as a stale quote.
+    assert UNBOUND_CAPTURE_REASON in UNAVAILABLE_BROKER_REASONS
+    client = environment(monkeypatch, tmp_path)
+    journal = Journal(tmp_path / "gold.db")
+    # With nothing outstanding, an unbound capture is accepted and observable.
+    accepted = client.post(
+        "/api/local/gold/evidence", headers=BRIDGE, json=witnessed().model_dump(mode="json")
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["verification"] == "UNAVAILABLE"
+    assert not journal.source_invalid()
+    stored = journal.latest()
+    assert stored is not None
+    assert stored.capture_after_utc is None
+
+
+def test_a_binding_that_breaks_read_ordering_is_refused_fail_closed(
+    monkeypatch, tmp_path: Path
+):
+    """Issuance after the bridge read is impossible; the server must not install it."""
+    client = environment(monkeypatch, tmp_path)
+    journal = Journal(tmp_path / "gold.db")
+    # Issued at NOW, later than the bridge read this capture carries.
+    challenge = client.post("/api/local/gold/challenge", headers=BRIDGE).json()["challenge"]
+    assert client.post(
+        "/api/local/gold/evidence",
+        headers=BRIDGE,
+        json=witnessed(capture_challenge=challenge).model_dump(mode="json"),
+    ).status_code == 422
+    assert journal.source_invalid()
+    assert journal.latest() is None

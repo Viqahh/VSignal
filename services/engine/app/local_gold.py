@@ -271,7 +271,9 @@ class ApprovedPolicy(BaseModel):
         return self
 
 
+UNBOUND_CAPTURE_REASON = "Capture provenance unbound: no server-issued challenge"
 UNAVAILABLE_BROKER_REASONS = (
+    UNBOUND_CAPTURE_REASON,
     "Host observation interval or clock drift unapproved",
     "Broker candle price basis missing or differs from approved policy",
     GAP_REASON,
@@ -300,13 +302,17 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
                 or Decimal(abs(wall_ns - evidence.host_monotonic_elapsed_ns))
                 > policy.max_host_clock_drift_seconds * 1_000_000_000):
             return "Host observation interval or clock drift unapproved"
-        capture_lower = evidence.host_observed_before_utc
-        if evidence.capture_after_utc is not None:
-            # A single-use challenge this backend issued, echoed by the script,
-            # proves the capture postdates issuance. It bounds script execution
-            # only: it is not a trusted UTC source, it does not establish the
-            # broker's offset, and it says nothing about how fresh the tick is.
-            capture_lower = max(capture_lower, evidence.capture_after_utc)
+        if evidence.capture_after_utc is None:
+            # Host witnessing bounds the read, not the capture: a genuine but
+            # older snapshot dropped into the watched folder would pass it. Such
+            # evidence stays observable as UNAVAILABLE, and this single gate
+            # keeps it out of verification, comparison and alerts.
+            return UNBOUND_CAPTURE_REASON
+        # A single-use challenge this backend issued, echoed by the script,
+        # proves the capture postdates issuance. It bounds script execution
+        # only: it is not a trusted UTC source, it does not establish the
+        # broker's offset, and it says nothing about how fresh the tick is.
+        capture_lower = max(evidence.host_observed_before_utc, evidence.capture_after_utc)
     if not policy.valid_from_utc <= now <= policy.valid_until_utc:
         return "Broker approval window inactive"
     if evidence.bridge_read_after_utc - evidence.bridge_read_before_utc > timedelta(

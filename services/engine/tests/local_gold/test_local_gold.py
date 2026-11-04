@@ -456,6 +456,8 @@ def test_witnessed_file_uses_only_explicit_clock_and_broker_approvals(
         bridge_read_before_utc=NOW + timedelta(milliseconds=100),
         bridge_read_after_utc=NOW + timedelta(milliseconds=200),
         file_modified_utc=NOW,
+        capture_challenge="c" * 32,
+        capture_after_utc=NOW,
         open=reference.open, high=reference.high,
         low=reference.low, close=reference.close,
     )
@@ -467,6 +469,15 @@ def test_witnessed_file_uses_only_explicit_clock_and_broker_approvals(
     )
     assert compare(broker, analysis, reference, policy(), now)[0] == "UNAVAILABLE"
     assert compare(broker, analysis, reference, approved, now)[0] == "VERIFIED"
+    unbound = broker.model_copy(update={"capture_challenge": None, "capture_after_utc": None})
+    assert compare(unbound, analysis, reference, approved, now)[0] == "UNAVAILABLE"
+    assert not Journal(tmp_path / "unbound.db").reserve_alert(
+        analysis, unbound, alert_policy(
+            host_clock_proof_id="synthetic-host-clock-proof",
+            max_host_observation_seconds=2,
+            max_host_clock_drift_seconds=Decimal("0.1"),
+        ), now
+    )
     assert quote_eligibility(broker, analysis.entry, approved) == "UNAPPROVED"
     assert compare(broker, analysis, reference, approved.model_copy(update={
         "broker_utc_offset_seconds": 3600,
@@ -502,10 +513,14 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
     monkeypatch, tmp_path: Path, basis: str
 ):
     now = NOW + timedelta(seconds=2)
+
     class Clock(datetime):
+        current = NOW
+
         @classmethod
         def now(cls, tz=None):
-            return now
+            return cls.current
+
     _, reference = build()
     broker = evidence(
         chart_price_basis=basis,
@@ -534,10 +549,14 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
     client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
     owner = {"Authorization": "Bearer " + "o" * 32}
     bridge = {"Authorization": "Bearer " + "b" * 32}
+    issued = client.post("/api/local/gold/challenge", headers=bridge).json()
+    Clock.current = now
+    bound = broker.model_copy(update={"capture_challenge": issued["challenge"]})
     assert client.post("/api/local/gold/evidence", headers=bridge,
-                       json=broker.model_dump(mode="json")).status_code == 200
+                       json=bound.model_dump(mode="json")).status_code == 200
     checked = client.post("/api/local/gold/check", headers=owner).json()
     assert checked["verification"] == "VERIFIED"
+    assert checked["broker"]["capture_after_utc"] == NOW.isoformat()
     assert checked["broker"]["terminal_capture_utc"] is None
     assert checked["broker"]["chart_price_basis"] == basis
     assert Journal(tmp_path / "gold.db").latest().chart_price_basis == basis

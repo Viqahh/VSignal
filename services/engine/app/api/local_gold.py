@@ -381,7 +381,15 @@ async def ingest(request: Request) -> dict:
         journal.invalidate_source()
         raise HTTPException(409, "capture challenge missing, unsolicited, wrong or already used")
     if issued_at is not None:
-        evidence = evidence.model_copy(update={"capture_after_utc": issued_at})
+        # Revalidate the whole model: the binding must satisfy every ordering
+        # rule, and model_copy would otherwise install it unchecked.
+        try:
+            evidence = BrokerEvidence.model_validate(
+                {**evidence.model_dump(mode="json"), "capture_after_utc": issued_at.isoformat()}
+            )
+        except (ValidationError, ValueError) as exc:
+            journal.invalidate_source()
+            raise HTTPException(422, "invalid capture binding") from exc
     now = datetime.now(UTC)
     policy = _policy()
     previous = journal.latest()
