@@ -27,4 +27,11 @@ broker-time validation is provided. Run the focused offline check with
 5. Use **File → Open Data Folder** again and open `MQL5/Files`. Look for `VSignal_MT5_2A_XAUUSD_m_<tick_time_msc>.txt`. This is the terminal-local folder, not `Terminal/Common/Files`. A repeated run with the same tick timestamp refuses to overwrite the first file.
 6. If the Experts/Journal tab reports a refusal, no valid snapshot was produced. Do not treat a prior file as current. Share only the snapshot and redacted terminal evidence; check the file before sharing. Never share account numbers, credentials, orders, positions, balances, or personal identifiers.
 
+`local_gold_bridge.py` relays a capture whose completed and running M15 candles
+are not adjacent, carrying the snapshot's raw session schedule so the backend can
+test whether the broker's own schedule shuts every missing candle. A gap is
+explicit evidence that never verifies and never alerts; an unscheduled missing
+candle is still refused. This tests raw broker times against raw broker session
+seconds and establishes no UTC offset or DST rule.
+
 The script cannot establish the quote's age against trusted UTC time or the broker's timezone/DST rule. Those require separate evidence before any same-bar comparison. Its `session.*` values are raw broker session seconds, and `M15/H1.running_open_server` is recorded solely to show which bar was excluded.

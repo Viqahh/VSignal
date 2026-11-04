@@ -43,6 +43,45 @@ def active_session(raw: str | None, now: datetime) -> bool:
     return session_started(raw, now) is not None
 
 
+MQL_DAYS = ("SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY")
+MAX_SESSION_GAP = timedelta(days=4)
+GAP_REASON = "Broker session gap: no completed candle adjacent to the running candle"
+
+
+def _in_session(moment: datetime, sessions: dict[str, list[tuple[int, int]]]) -> bool:
+    """Raw broker time only. A broker session range may run past midnight."""
+    for days_back in range(3):
+        day = (moment - timedelta(days=days_back)).date()
+        midnight = datetime(day.year, day.month, day.day)  # noqa: DTZ001 - raw broker time
+        for start, end in sessions.get(MQL_DAYS[(day.weekday() + 1) % 7], ()):
+            if midnight + timedelta(seconds=start) <= moment < midnight + timedelta(seconds=end):
+                return True
+    return False
+
+
+def scheduled_gap(
+    closed_open: datetime,
+    running_open: datetime,
+    sessions: dict[str, list[tuple[int, int]]] | None,
+) -> bool:
+    """True only when the broker's own schedule shuts every missing M15 candle.
+
+    Both inputs are raw broker chart times and the schedule is raw broker session
+    seconds, so this establishes no UTC offset or DST rule. A gap the schedule does
+    not account for is missing trading data, not a closed market.
+    """
+    if not sessions:
+        return False
+    moment = closed_open + timedelta(minutes=15)
+    if running_open - moment > MAX_SESSION_GAP:
+        return False
+    while moment < running_open:
+        if _in_session(moment, sessions):
+            return False
+        moment += timedelta(minutes=15)
+    return True
+
+
 class BrokerEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     source: str = "VSigMonexSnapshot"
@@ -64,6 +103,7 @@ class BrokerEvidence(BaseModel):
     tick_time_server: datetime
     closed_open_server: datetime
     running_open_server: datetime
+    sessions: dict[str, list[tuple[int, int]]] | None = None
     bid: Decimal
     ask: Decimal
     open: Decimal
@@ -107,10 +147,29 @@ class BrokerEvidence(BaseModel):
         for value in (self.tick_time_server, self.closed_open_server, self.running_open_server):
             if value.tzinfo is not None:
                 raise ValueError("broker time must remain raw")
-        if self.closed_open_server.second or self.closed_open_server.minute % 15:
+        if any(
+            value.second or value.minute % 15
+            for value in (self.closed_open_server, self.running_open_server)
+        ):
             raise ValueError("off-boundary candle")
-        if self.closed_open_server + timedelta(minutes=15) != self.running_open_server:
+        if self.closed_open_server + timedelta(minutes=15) > self.running_open_server:
             raise ValueError("missing or incomplete candle")
+        if self.sessions is not None and (
+            not self.sessions
+            or len(self.sessions) > 7
+            or any(
+                day not in MQL_DAYS
+                or not ranges
+                or len(ranges) > 32
+                or any(not 0 <= start < end <= 172800 for start, end in ranges)
+                for day, ranges in self.sessions.items()
+            )
+        ):
+            raise ValueError("invalid broker session schedule")
+        if self.session_gap and not scheduled_gap(
+            self.closed_open_server, self.running_open_server, self.sessions
+        ):
+            raise ValueError("unscheduled missing candles between closed and running")
         if not (
             self.running_open_server <= self.tick_time_server
             < self.running_open_server + timedelta(minutes=15)
@@ -127,6 +186,11 @@ class BrokerEvidence(BaseModel):
         ):
             raise ValueError("invalid quote or OHLC")
         return self
+
+    @property
+    def session_gap(self) -> bool:
+        """The chart series skipped candles between the completed and running bar."""
+        return self.closed_open_server + timedelta(minutes=15) != self.running_open_server
 
 
 class ApprovedPolicy(BaseModel):
@@ -187,10 +251,21 @@ class ApprovedPolicy(BaseModel):
         return self
 
 
+UNAVAILABLE_BROKER_REASONS = (
+    "Host observation interval or clock drift unapproved",
+    "Broker candle price basis missing or differs from approved policy",
+    GAP_REASON,
+)
+
+
 def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: datetime) -> str | None:
     utc(now)
     if evidence.chart_price_basis != policy.chart_price_basis:
         return "Broker candle price basis missing or differs from approved policy"
+    if evidence.session_gap:
+        # A scheduled gap is valid broker evidence, but the completed candle it
+        # carries is not the candle the current interval would hold.
+        return GAP_REASON
     capture_lower = evidence.terminal_capture_utc
     if capture_lower is None:
         if not (evidence.host_observed_before_utc and evidence.host_observed_after_utc
@@ -302,6 +377,8 @@ def compare(
             "bid": str(evidence.bid),
             "ask": str(evidence.ask),
             "closed_open_server": evidence.closed_open_server.isoformat(),
+            "running_open_server": evidence.running_open_server.isoformat(),
+            "session_gap": evidence.session_gap,
             "bridge_read_at_utc": evidence.bridge_read_after_utc.isoformat(),
             "file_modified_utc": evidence.file_modified_utc.isoformat(),
             "terminal_capture_utc": evidence.terminal_capture_utc.isoformat()
@@ -352,14 +429,7 @@ def compare(
     details["broker"]["closed_open_utc"] = bar_utc.isoformat()
     broker_stale = broker_freshness(evidence, policy, now)
     if broker_stale:
-        state = (
-            "UNAVAILABLE"
-            if broker_stale in (
-                "Host observation interval or clock drift unapproved",
-                "Broker candle price basis missing or differs from approved policy",
-            )
-            else "STALE"
-        )
+        state = "UNAVAILABLE" if broker_stale in UNAVAILABLE_BROKER_REASONS else "STALE"
         return state, broker_stale, details
     if (
         reference.open_time != bar_utc

@@ -145,17 +145,20 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
         )[0]
         == "MISMATCH"
     )
+    # An older broker candle is never matched to the latest reference: with no broker
+    # session schedule to explain the skipped candle it is not valid evidence at all.
+    older = {"closed_open_server": OPEN.replace(tzinfo=None) - timedelta(minutes=15)}
+    with pytest.raises(ValueError):
+        BrokerEvidence.model_validate({**broker.model_dump(), **older})
     assert (
         compare(
-            broker.model_copy(
-                update={"closed_open_server": OPEN.replace(tzinfo=None) - timedelta(minutes=15)}
-            ),
+            broker.model_copy(update=older),
             analysis,
             reference,
             policy(max_bar_age_seconds=3600),
             NOW,
         )[0]
-        == "MISMATCH"
+        == "UNAVAILABLE"
     )
 
 

@@ -36,10 +36,18 @@ def collect(path: Path, *, before: datetime | None = None, after: datetime | Non
     finally:
         os.close(fd)
     after = after or datetime.now(UTC)
-    parsed = parse_snapshot(raw)
+    # The chart series skips non-trading periods, so a capture straddling a broker
+    # session gap is valid evidence. The backend decides whether the snapshot's own
+    # raw session schedule accounts for the missing candles, and never verifies a gap.
+    parsed = parse_snapshot(raw, require_adjacent=False)
     fields = dict(line.split("=", 1) for line in raw.splitlines()[1:])
     if path.name != f"VSignal_MT5_2A_XAUUSD_m_{fields['tick_time_msc_raw']}.txt":
         raise ValueError("snapshot filename does not match tick identity")
+    sessions: dict[str, list[list[int]]] = {}
+    for key, value in fields.items():
+        if key.startswith("session."):
+            start, end = (int(part) for part in value.split(","))
+            sessions.setdefault(key.split(".")[1], []).append([start, end])
     candle = parsed["M15"]
     return {
         "source": "VSigMonexSnapshot",
@@ -60,6 +68,7 @@ def collect(path: Path, *, before: datetime | None = None, after: datetime | Non
         ).isoformat(),
         "closed_open_server": candle["closed"].isoformat(),
         "running_open_server": candle["running"].isoformat(),
+        "sessions": sessions,
         "bid": fields["bid"],
         "ask": fields["ask"],
         **{key: str(candle["ohlc"][key]) for key in ("open", "high", "low", "close")},
