@@ -135,10 +135,10 @@ _CANONICAL_MARKETS: frozenset[str] = frozenset(SUPPORTED_SYMBOLS) | frozenset(
     CANONICAL_INSTRUMENTS
 )
 
-#: Chart display strings observed identifying a canonical market in
-#: production UAT, with the exact observation that justifies each one.
-#: Evidence-backed entries only -- a name nobody has seen on a real chart
-#: is a guess, and a guess here silently equates two instruments.
+#: Chart display strings observed identifying a canonical market on a
+#: real chart, with the exact observation that justifies each one.
+#: A name nobody has seen on a chart is a guess, and a guess here
+#: silently equates two instruments.
 _OBSERVED_CHART_DISPLAY_NAMES: dict[str, str] = {
     # TradingView's instrument description for XAUUSD, returned by the
     # vision provider in place of the ticker (owner UAT, Case B).
@@ -149,17 +149,56 @@ _OBSERVED_CHART_DISPLAY_NAMES: dict[str, str] = {
 }
 
 
+class ChartAliasRegistryError(RuntimeError):
+    """A chart display alias could not be admitted safely.
+
+    Raised at import, so a registry that cannot be built fails the
+    service's startup rather than silently resolving the wrong
+    instrument. Deliberately not an `assert`: assertions vanish under
+    `python -O`, which would turn every guard below into a no-op in
+    exactly the deployment where it matters.
+    """
+
+
+def _carries_its_ticker(normalized_display_name: str, instrument: str) -> bool:
+    """Whether an internal display name explicitly names its instrument.
+
+    The gate that admits a declared `display_name` to the registry at
+    all. `"Gold (XAU/USD)"` normalizes to `"GOLD(XAUUSD)"`, which spells
+    out `XAUUSD`, so the label identifies that instrument and no other.
+    `"S&P 500"`, `"Dow Jones Industrial Average"`, `"WTI Crude Oil"` and
+    `"Brent Crude Oil"` do not name a ticker: they are UI descriptions
+    that could equally denote a different venue or product variant
+    (a future, a CFD, a different index calculation), so they are
+    **not** admitted and stay unmapped.
+
+    This is a provenance check on our own labels before they enter the
+    registry -- never a way of matching a chart string. Lookups in
+    `resolve_visible_symbol()` remain exact-key only.
+    """
+    return instrument in normalized_display_name
+
+
 def _build_display_aliases() -> dict[str, str]:
     """The closed alias registry, keyed by normalized display string.
 
-    Two sources, both closed and both evidence-backed: the engine's own
-    declared `display_name` for each canonical instrument, and the
-    display strings actually observed on real charts. Nothing is derived
+    Two closed sources: display strings actually observed on real charts,
+    and the engine's own declared `display_name` **only** where that
+    label explicitly carries the instrument's ticker. Nothing is derived
     by pattern, substring or similarity.
+
+    An alias asserts instrument identity only. It says nothing about the
+    source feed, the venue, or price equivalence -- those remain the
+    authoritative snapshot's, which this never touches.
     """
     aliases: dict[str, str] = {}
 
     def _record(raw: str, instrument: str) -> None:
+        if instrument not in _CANONICAL_MARKETS:
+            raise ChartAliasRegistryError(
+                f"chart display alias {raw!r} resolves to {instrument!r}, "
+                f"which is not a canonical market"
+            )
         key = normalize_visible_symbol(raw)
         if key in _CANONICAL_MARKETS:
             # Several declared display names already normalize to their
@@ -167,41 +206,40 @@ def _build_display_aliases() -> dict[str, str]:
             # `resolve_visible_symbol()` matches the canonical universe
             # first -- but a display name normalizing to a *different*
             # market would silently equate two instruments.
-            assert key == instrument, (
-                f"display name {raw!r} of {instrument!r} normalizes to "
-                f"canonical market {key!r}"
-            )
+            if key != instrument:
+                raise ChartAliasRegistryError(
+                    f"display name {raw!r} of {instrument!r} normalizes to "
+                    f"canonical market {key!r}"
+                )
             return
         existing = aliases.get(key)
         if existing is not None and existing != instrument:
-            raise AssertionError(
+            raise ChartAliasRegistryError(
                 f"chart display alias {key!r} is ambiguous between "
                 f"{existing!r} and {instrument!r}"
             )
         aliases[key] = instrument
 
-    for instrument, spec in CANONICAL_INSTRUMENTS.items():
-        _record(spec.display_name, instrument)
     for raw, instrument in _OBSERVED_CHART_DISPLAY_NAMES.items():
         _record(raw, instrument)
+    for instrument, spec in CANONICAL_INSTRUMENTS.items():
+        if _carries_its_ticker(normalize_visible_symbol(spec.display_name), instrument):
+            _record(spec.display_name, instrument)
 
-    for key, instrument in aliases.items():
-        assert instrument in _CANONICAL_MARKETS, (
-            f"chart display alias {key!r} resolves to {instrument!r}, "
-            f"which is not a canonical market"
-        )
     return aliases
 
 
 #: Normalized display string -> canonical market. An alias can never
 #: shadow a real ticker: `resolve_visible_symbol()` matches the canonical
-#: universe first, and the assertion below keeps the two sets disjoint
-#: so that ordering is belt-and-braces rather than load-bearing.
+#: universe first, and the check below keeps the two sets disjoint so
+#: that ordering is belt-and-braces rather than load-bearing.
 CHART_DISPLAY_ALIASES: dict[str, str] = _build_display_aliases()
 
-assert not (set(CHART_DISPLAY_ALIASES) & _CANONICAL_MARKETS), (
-    "a chart display alias must not collide with a canonical market id"
-)
+if set(CHART_DISPLAY_ALIASES) & _CANONICAL_MARKETS:
+    raise ChartAliasRegistryError(
+        "a chart display alias must not collide with a canonical market id: "
+        f"{sorted(set(CHART_DISPLAY_ALIASES) & _CANONICAL_MARKETS)}"
+    )
 
 
 def resolve_visible_symbol(raw: str) -> str:

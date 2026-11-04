@@ -15,6 +15,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.chart_review import reconciliation
 from app.chart_review.context import (
     CROSS_ASSET_FEATURE_VERSION,
     STRATEGY_VERSIONS,
@@ -34,6 +35,7 @@ from app.chart_review.reconciliation import (
     CHART_APPEARS_STALE,
     CHART_DISPLAY_ALIASES,
     CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET,
+    _carries_its_ticker,
     normalize_visible_symbol,
     reconcile,
     resolve_visible_symbol,
@@ -114,9 +116,11 @@ def test_every_alias_key_is_already_normalized():
         ("Gold Spot / U.S. Dollar", "XAUUSD"),
         ("gold spot / u.s. dollar", "XAUUSD"),
         ("Bitcoin / TetherUS", "BTCUSDT"),
-        # The engine's own declared display names.
+        # The engine's own declared display names, but only the ones that
+        # explicitly carry their ticker.
         ("Gold (XAU/USD)", "XAUUSD"),
-        ("S&P 500", "SPX"),
+        ("Silver (XAG/USD)", "XAGUSD"),
+        ("Nasdaq 100 (US100)", "US100"),
         # Plain formatting normalization, unchanged.
         ("xau/usd", "XAUUSD"),
         ("btc-usdt", "BTCUSDT"),
@@ -146,6 +150,14 @@ def test_resolves_recognized_identities(raw, expected):
         "OANDA:XAUUSD",
         # Another vendor's description for a market we never observed.
         "Ethereum / TetherUS",
+        # Our own generic internal display names. These are UI
+        # descriptions, not chart identity evidence: each could denote a
+        # different venue or product variant (a future, a CFD, a
+        # different index calculation), so none is admitted.
+        "S&P 500",
+        "Dow Jones Industrial Average",
+        "WTI Crude Oil",
+        "Brent Crude Oil",
     ],
 )
 def test_refuses_to_guess(raw):
@@ -161,6 +173,88 @@ def test_refuses_to_guess(raw):
 
 def test_a_bare_metal_name_is_not_an_alias_for_the_pair():
     assert resolve_visible_symbol("Gold") != "XAUUSD"
+
+
+# --- registry provenance: which of our own labels are admitted ----------
+
+
+def test_only_ticker_qualified_internal_labels_are_admitted():
+    """A declared `display_name` enters the registry only when it spells
+    out its instrument. The generic ones stay out entirely."""
+    admitted = set(CHART_DISPLAY_ALIASES.values())
+    assert {"XAUUSD", "XAGUSD", "US100"} <= admitted
+    for generic in ("SPX", "DJI", "WTIUSD", "BRENTUSD"):
+        assert generic not in admitted, generic
+
+
+@pytest.mark.parametrize(
+    ("label", "instrument"),
+    [
+        ("GOLD(XAUUSD)", "XAUUSD"),
+        ("SILVER(XAGUSD)", "XAGUSD"),
+        ("NASDAQ100(US100)", "US100"),
+    ],
+)
+def test_the_provenance_gate_accepts_a_ticker_qualified_label(label, instrument):
+    assert _carries_its_ticker(label, instrument)
+
+
+@pytest.mark.parametrize(
+    ("label", "instrument"),
+    [
+        ("S&P500", "SPX"),
+        ("DOWJONESINDUSTRIALAVERAGE", "DJI"),
+        ("WTICRUDEOIL", "WTIUSD"),
+        ("BRENTCRUDEOIL", "BRENTUSD"),
+    ],
+)
+def test_the_provenance_gate_rejects_a_generic_label(label, instrument):
+    assert not _carries_its_ticker(label, instrument)
+
+
+def test_an_alias_claims_instrument_identity_only():
+    """The registry maps a chart label to a canonical instrument. It
+    never asserts that two *feeds* or two *prices* are equivalent -- the
+    authoritative snapshot keeps its own provider, untouched here."""
+    assert all(instrument in _CANONICAL_MARKETS for instrument in CHART_DISPLAY_ALIASES.values())
+
+
+# --- fail-closed registry invariants ------------------------------------
+
+
+def test_an_ambiguous_alias_fails_the_import_check(monkeypatch):
+    monkeypatch.setattr(
+        reconciliation,
+        "_OBSERVED_CHART_DISPLAY_NAMES",
+        {"Gold Spot / U.S. Dollar": "XAUUSD", "gold spot / u.s. dollar": "XAGUSD"},
+    )
+    with pytest.raises(reconciliation.ChartAliasRegistryError, match="ambiguous"):
+        reconciliation._build_display_aliases()
+
+
+def test_an_alias_to_an_unknown_market_fails_the_import_check(monkeypatch):
+    monkeypatch.setattr(
+        reconciliation, "_OBSERVED_CHART_DISPLAY_NAMES", {"Some Chart": "NOT_A_MARKET"}
+    )
+    with pytest.raises(reconciliation.ChartAliasRegistryError, match="not a canonical market"):
+        reconciliation._build_display_aliases()
+
+
+def test_an_alias_shadowing_another_ticker_fails_the_import_check(monkeypatch):
+    """A label that normalizes onto a *different* canonical market would
+    silently equate two instruments."""
+    monkeypatch.setattr(
+        reconciliation, "_OBSERVED_CHART_DISPLAY_NAMES", {"ETH/USDT": "BTCUSDT"}
+    )
+    with pytest.raises(reconciliation.ChartAliasRegistryError, match="normalizes to"):
+        reconciliation._build_display_aliases()
+
+
+def test_the_guards_are_not_assertions():
+    """`python -O` strips `assert`, which would disable every guard above
+    in exactly the deployment where it matters."""
+    assert issubclass(reconciliation.ChartAliasRegistryError, RuntimeError)
+    assert not issubclass(reconciliation.ChartAliasRegistryError, AssertionError)
 
 
 # --- reconciliation: the UAT Case B outcome -----------------------------

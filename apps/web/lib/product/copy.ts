@@ -539,9 +539,22 @@ export function visibleChartWarnings(
  *
  * Separate from the classification because two different things matter to
  * a reader: what the checks concluded, and whether the result may be
- * relied on as verification. Only a `MATCH` whose price comparison also
- * ran is a full verification -- `CHART_PRICE_COMPARISON_UNAVAILABLE` on a
- * `MATCH` means a check was skipped, which must never read as verified.
+ * relied on as verification.
+ *
+ * A `MATCH` is only a full verification when the current-price comparison
+ * actually ran. Two distinct cases leave it unrun, and the accepted A2A
+ * behaviour reports them differently:
+ *
+ * - `CHART_PRICE_COMPARISON_UNAVAILABLE` -- a comparison was applicable
+ *   but no aligned reference candle existed;
+ * - **no warning at all** -- the reading carried no `visible_current_price`,
+ *   only support/resistance or other price levels, so `reconcile()`
+ *   deliberately manufactures no warning (engine
+ *   `test_support_resistance_alone_never_causes_conflict`).
+ *
+ * The second case is why `priceCompared` is a separate input: on warnings
+ * alone that chart is indistinguishable from a fully checked one, and
+ * labelling it "Verified" would claim a comparison that never happened.
  *
  * Nothing here is a trading decision. The authoritative Technical Bias
  * remains the only decision source; this label describes evidence only.
@@ -549,20 +562,32 @@ export function visibleChartWarnings(
 export function chartVerificationStatus(
   classification: ReconciliationClassification | null,
   warnings: readonly string[],
+  /** Whether the reading supplied a `visible_current_price` to compare. */
+  priceCompared: boolean,
 ): { label: string; verified: boolean; detail: string } {
   if (classification === "MATCH") {
+    // Every successful label is qualified: the chart time came from the
+    // AI reading, and VSignal cannot attest the chart's timezone.
+    const basis =
+      "These checks used the AI-reported UTC time, not an independently attested chart timezone.";
+    if (!priceCompared) {
+      return {
+        label: "Partially Verified",
+        verified: false,
+        detail: `The symbol, timeframe and chart time matched the authoritative data. The chart showed no current price, so no price comparison was made. ${basis}`,
+      };
+    }
     if (warnings.includes("CHART_PRICE_COMPARISON_UNAVAILABLE")) {
       return {
         label: "Partially Verified",
         verified: false,
-        detail:
-          "The symbol, timeframe and chart time all matched the authoritative data. The price could not be compared, so this is not a full verification.",
+        detail: `The symbol, timeframe and chart time all matched the authoritative data. The price could not be compared, so this is not a full verification. ${basis}`,
       };
     }
     return {
       label: "Verified",
       verified: true,
-      detail: "Every check that could be run found no conflict with the authoritative data.",
+      detail: `Every check that could be run found no conflict with the authoritative data. ${basis}`,
     };
   }
 

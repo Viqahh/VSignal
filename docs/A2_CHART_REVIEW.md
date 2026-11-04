@@ -357,16 +357,36 @@ chart that was, in fact, the selected instrument.
 `CHART_DISPLAY_ALIASES` is built at import from exactly two closed,
 evidence-backed sources, and from nothing else:
 
-- the engine's own declared `InstrumentSpec.display_name` for each
-  canonical cross-asset instrument;
 - `_OBSERVED_CHART_DISPLAY_NAMES`, display strings actually observed
   identifying a canonical market on a real chart, each carrying the
-  observation that justifies it.
+  observation that justifies it;
+- the engine's own declared `InstrumentSpec.display_name`, **only where
+  that label explicitly carries the instrument's ticker**
+  (`_carries_its_ticker()`).
 
-Import-time guards: every alias resolves to a canonical market; no alias
-collides with a canonical market id; no key maps to two different
-instruments; a declared display name that normalizes to a *different*
-market is a hard error rather than a silent equivalence.
+That second gate matters. A generic internal display name is a UI
+description, not chart identity evidence: `"S&P 500"`, `"Dow Jones
+Industrial Average"`, `"WTI Crude Oil"` and `"Brent Crude Oil"` could
+each equally denote a different venue or product variant -- a future, a
+CFD, a different index calculation -- so none of them is admitted and
+all four stay unmapped. `"Gold (XAU/USD)"`, `"Silver (XAG/USD)"` and
+`"Nasdaq 100 (US100)"` spell out their instrument and are admitted. The
+gate is a provenance check on our own labels before they enter the
+registry, never a way of matching a chart string: lookups remain
+exact-key only.
+
+**An alias asserts instrument identity only.** It says nothing about the
+source feed, the venue, or price equivalence. The authoritative snapshot
+keeps its own provider and prices, which reconciliation never rewrites.
+
+Fail-closed import checks, raising `ChartAliasRegistryError` (a
+`RuntimeError`, deliberately **not** an `assert`, which `python -O`
+would strip in exactly the deployment where the guard matters): every
+alias resolves to a canonical market; no alias collides with a canonical
+market id; no key maps to two different instruments; a declared display
+name that normalizes onto a *different* market is a hard error rather
+than a silent equivalence. A registry that cannot be built safely fails
+service startup.
 
 **What this deliberately does not do.** No substring test, no similarity
 score, no pattern parsing, and no broad family alias. `"Gold Spot /

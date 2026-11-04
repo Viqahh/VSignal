@@ -8,6 +8,7 @@ import {
   buildChartReviewFullExtractionFixture,
   buildChartReviewMatchFixture,
   buildChartReviewMissingTimestampFixture,
+  buildChartReviewPriceLevelsOnlyFixture,
   buildChartReviewStaleFixture,
   buildChartReviewSymbolMismatchFixture,
   buildChartReviewUnavailableFixture,
@@ -244,6 +245,22 @@ describe("Chart Review page", () => {
     expect(
       screen.queryByText(/chart symbol appears different from the selected symbol/),
     ).not.toBeInTheDocument();
+  });
+
+  it("never claims a chart with no visible price was fully verified", async () => {
+    // Engine-shaped: price null, price levels present, MATCH, no warnings.
+    postChartReviewMock.mockResolvedValueOnce(
+      withCapture(buildChartReviewPriceLevelsOnlyFixture()),
+    );
+    render(<ChartReviewPage />);
+    const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
+    await userEvent.upload(input, pngFile());
+    await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
+
+    await waitFor(() => expect(screen.getByText("Partially Verified")).toBeInTheDocument());
+    expect(screen.queryByText("Verified", { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByText(/no price comparison was made/)).toBeInTheDocument();
+    expect(screen.getByText(/not an independently attested chart timezone/)).toBeInTheDocument();
   });
 
   it("explains an unreadable chart timestamp instead of printing the engine code", async () => {

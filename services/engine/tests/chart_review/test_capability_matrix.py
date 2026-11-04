@@ -7,6 +7,10 @@ the engine's own capability registry via
 so an instrument or timeframe gaining or losing a verified OHLC
 capability changes this matrix automatically.
 
+This is synthetic regression coverage of reconciliation over the
+declared capability surface. It is **not** evidence that 79 live
+chart/provider combinations have been exercised against real charts.
+
 Covered per combination: a canonical-ticker reading verifies; a
 recognised display alias verifies identically; every supported display
 form of the timeframe verifies; and a genuinely different instrument

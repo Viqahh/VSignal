@@ -182,3 +182,35 @@ export function buildChartReviewStaleFixture(): ChartReviewResult {
     },
   };
 }
+
+/**
+ * The accepted A2A shape that proves a `MATCH` is not always a full
+ * verification: the reading carries no `visible_current_price`, only
+ * support/resistance levels, so `reconcile()` returns `MATCH` with **no
+ * warning at all** rather than manufacturing one (engine
+ * `test_support_resistance_alone_never_causes_conflict`).
+ *
+ * On classification and warnings alone this is indistinguishable from a
+ * chart whose price was compared and agreed.
+ */
+export function buildChartReviewPriceLevelsOnlyFixture(): ChartReviewResult {
+  const match = buildChartReviewMatchFixture();
+  return {
+    ...match,
+    classification: "MATCH",
+    warnings: [],
+    ai_chart_reading: {
+      ...match.ai_chart_reading!,
+      reading: {
+        ...match.ai_chart_reading!.reading,
+        visible_current_price: null,
+        support_candidates: [
+          { value: "79000.00000000", source: "IMAGE_EXTRACTION", authoritative: false },
+        ],
+        resistance_candidates: [
+          { value: "82000.00000000", source: "IMAGE_EXTRACTION", authoritative: false },
+        ],
+      },
+    },
+  };
+}

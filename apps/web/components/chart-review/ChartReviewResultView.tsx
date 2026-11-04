@@ -112,7 +112,13 @@ export function ChartReviewResultView({
 }
 
 function VerifiedReconciliation({ result }: { result: ChartReviewResult }) {
-  const status = chartVerificationStatus(result.classification, result.warnings);
+  // The reading itself decides whether a price comparison was possible:
+  // a MATCH with no current price carries no warning saying so.
+  const status = chartVerificationStatus(
+    result.classification,
+    result.warnings,
+    result.ai_chart_reading?.reading.visible_current_price != null,
+  );
   const warnings = visibleChartWarnings(result.classification, result.warnings);
 
   return (
