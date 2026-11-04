@@ -154,13 +154,17 @@ demo tokens or thresholds into a real approved policy.
 
 ## Stage 1A evidence record — observed broker capture, 2026-11-04
 
-One owner-authorized manual `VSigMonexSnapshot` run was witnessed read-only at
-code `5a247dbe1f7c848251bb69e85fa3ea46de4d4c05`: `--watch` without `--post`, no
-bridge token present, zero provider or broker requests, and no change to the
-terminal, its data folder or SAS StarEA. An earlier watch window expired
-fail-closed and posted nothing. Nothing is retained in the repository: the
-snapshot, the witnessed evidence JSON, account identifiers, credentials and
-local paths are all deliberately absent, so the record below is the evidence.
+One owner-authorized manual `VSigMonexSnapshot` run was observed at code
+`5a247dbe1f7c848251bb69e85fa3ea46de4d4c05`. The owner ran the script in their
+own terminal, and that run wrote one new snapshot file into the terminal-local
+`MQL5/Files` folder, as the script is designed to. The observation side was
+read-only: `--watch` without `--post`, no bridge token present, zero provider or
+broker requests, no write to the terminal or its data folder from this side, and
+SAS StarEA, its chart and its configuration untouched. An earlier watch window
+expired fail-closed and posted nothing. **No raw snapshot, witnessed evidence
+JSON, account identifier, credential or local path is included in this change or
+in `main`** — the record below is the evidence. That is a statement about this
+change, not a claim that every historical object in the remote was purged.
 
 **Verified — structural facts checked by code.** `BrokerEvidence` accepted the
 real file. Identity `DEMO / Monex-Demo / XAUUSD.m / M15`, `chart_price_basis`
