@@ -1,6 +1,7 @@
 import hashlib
 import os
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -106,6 +107,35 @@ def test_bridge_refuses_unbound_tick_bar_or_identity(tmp_path: Path, field: str,
     path.write_text(row)
     with pytest.raises(ValueError):
         collect(path)
+
+
+def test_real_owner_capture_is_structurally_valid_and_still_time_unverified(tmp_path: Path):
+    """The committed 2026-11-04 capture: genuine terminal output, verifying nothing."""
+    from app.local_gold import BrokerEvidence
+
+    fixture = Path(__file__).parents[4] / "tests/mt5/fixtures/monex_2026-11-04_redacted.txt"
+    literal = fixture.read_bytes()
+    for secret in (b"account_number", b"login", b"balance", b"metaquotes", b"equity"):
+        assert secret not in literal.lower()
+    path = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1793769783925.txt"
+    path.write_bytes(literal)
+    captured = BrokerEvidence.model_validate(collect(path))
+    assert captured.snapshot_sha256 == hashlib.sha256(literal).hexdigest()
+    assert (captured.server, captured.symbol, captured.timeframe) == (
+        "Monex-Demo", "XAUUSD.m", "M15"
+    )
+    assert captured.chart_price_basis == "BID"
+    assert captured.closed_open_server.isoformat() == "2026-11-04T05:00:00"
+    assert captured.running_open_server.isoformat() == "2026-11-04T05:15:00"
+    assert not captured.session_gap  # captured inside 01:01-23:59 broker trading hours
+    assert captured.sessions == {
+        day: [(3660, 86340)]
+        for day in ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY")
+    }
+    assert (captured.bid, captured.ask) == (Decimal("3936.08"), Decimal("3936.39"))
+    # The script vouches for no UTC, so a real capture is still unverifiable on its own.
+    assert captured.terminal_capture_utc is None
+    assert captured.host_observed_before_utc is None
 
 
 def test_bridge_relays_missing_candles_and_the_backend_refuses_them(tmp_path: Path):
