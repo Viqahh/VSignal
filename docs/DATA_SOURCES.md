@@ -8,6 +8,11 @@ Reference: [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md) §7, §8
 **Phase 2 — implemented.** The engine fetches authoritative crypto candles from
 Binance Spot public REST. No indicators, signals, persistence, or scheduling yet.
 
+That label describes Phase 2 only. A second provider, **Twelve Data**, was added
+later for cross-asset reference candles and is implemented in the code today;
+see its section below. Its **licensing, commercial display, redistribution and
+broker-data rights remain UNVERIFIED**.
+
 ## Current MVP provider — Binance Spot public REST
 
 - **Base URL:** `https://api.binance.com` (configurable via `BINANCE_BASE_URL`;
@@ -46,10 +51,28 @@ If `api.binance.com` is unreachable (network/geographic restriction), set
 `BINANCE_BASE_URL` to an appropriate Binance public-data base; do not use
 questionable proxies.
 
+## Twelve Data — implemented, rights UNVERIFIED
+
+Forex, precious metals and extra coverage for cross-asset reference candles.
+Pricing/tiers: <https://twelvedata.com/pricing>.
+
+- **Implemented in code.** `app/cross_asset/providers.py` freezes the intraday
+  mapping, including `XAUUSD` to `TWELVE_DATA / XAU/USD`;
+  `app/cross_asset/twelve_data.py` is the adapter and sends a configured
+  `twelve_data_api_key`; `app/cross_asset/capability.py` records the verified
+  timeframes. This entry previously described Twelve Data as a future candidate
+  "considered around Phase 16", which the code had already overtaken.
+- **Rights are UNVERIFIED.** Nothing in this repository records a permitted-use,
+  commercial-display, redistribution or historical-data rights check for this
+  provider, so the per-provider verification required by the licensing rules
+  below has not been evidenced. Implementation is not approval.
+- **Broker data rights are UNVERIFIED too.** The owner-local Gold path compares
+  these candles with `Monex-Demo` `XAUUSD.m` evidence; no record establishes the
+  broker's position on relaying its demo quotes. See
+  `docs/LOCAL_GOLD_MVP1.md`, where `source_rights_id` remains an unmet gate.
+
 ## Future candidate providers (not scheduled)
 
-- **Twelve Data** — Forex, precious metals, US equities, extra crypto coverage.
-  Pricing/tiers: <https://twelvedata.com/pricing>. Considered around Phase 16.
 - **IDX licensed data / redistributor** — for Indonesian equities, via an
   IDX-licensed direct feed or authorized redistributor:
   <https://www.idx.id/en/products/idx-data-services/>. Not a free public web
@@ -65,6 +88,10 @@ questionable proxies.
   redistribution. Permitted use, display/redistribution rights, and
   historical-data rights are verified per provider before that provider is added
   (spec §8.3).
+- **Outstanding against that rule:** Twelve Data is in use with no recorded
+  rights verification, and no broker-data rights record exists for the
+  owner-local Gold comparison. Both are `UNVERIFIED` and need owner action; no
+  permission is claimed or implied anywhere in this repository.
 
 ## Historical discontinuities (Phase 8)
 
