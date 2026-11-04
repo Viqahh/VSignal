@@ -153,7 +153,7 @@ describe("owner-local Gold BFF", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     expect(await screen.findByText("Capture binding")).toBeInTheDocument();
     expect(screen.getByText(/Ran after 23 Sep 2026, 07:02:30 UTC/)).toBeInTheDocument();
-    expect(screen.getByText(/proves script execution order only/)).toBeInTheDocument();
+    expect(screen.getByText(/Proves script execution order only/)).toBeInTheDocument();
     // An unbound capture must say so, not look merely incomplete.
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view,
       broker: { ...broker, capture_after_utc: null } }), { status: 200 }));
@@ -177,6 +177,8 @@ describe("owner-local Gold BFF", () => {
     fetchMock.mockResolvedValueOnce(new Response("{}", { status }));
     fireEvent.click(screen.getByRole("button", { name: "Check Now" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("button", { name: "Check Now" })).toBeEnabled();
+    expect(screen.queryByText("Last completed-bar verification")).not.toBeInTheDocument();
   });
 
   it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(
