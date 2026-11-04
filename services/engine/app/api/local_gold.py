@@ -80,6 +80,9 @@ def _policy() -> ApprovedPolicy | None:
 
 
 def _status(journal: Journal, now: datetime | None = None) -> dict:
+    # A handoff the journal could not take back is owner-actionable: the file
+    # is still in the terminal folder where the manual sender would find it.
+    stuck = journal.withdrawal_failure()
     evidence = journal.latest()
     previous = journal.last_view()
     policy = _policy()
@@ -116,6 +119,7 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
                 "consent": consent,
                 "device_bound": journal.device_bound(),
                 "alert": previous["alert"] if running and consent else "SUPPRESSED",
+                "handoff_withdrawal_failed": stuck,
             }
         return {
             **previous,
@@ -127,6 +131,7 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
             "alert": "NONE",
             "quote_eligibility": "STALE",
             "delivery": "DISABLED",
+            "handoff_withdrawal_failed": stuck,
         }
     status = "UNAVAILABLE"
     reason = (
@@ -181,6 +186,7 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
         "decision": None,
         "alert": "NONE",
         "delivery": "DISABLED",
+        "handoff_withdrawal_failed": stuck,
     }
 
 

@@ -25,6 +25,7 @@ type View = {
   alert: string;
   quote_eligibility?: "ELIGIBLE" | "UNAPPROVED" | "UNVERIFIED" | "MISMATCH" | "STALE";
   delivery: string;
+  handoff_withdrawal_failed?: string | null;
   checked_at_utc?: string;
 };
 
@@ -127,8 +128,11 @@ export function GoldMonitor() {
             <dt>Capture binding</dt><dd className="break-words">{view.broker.capture_after_utc
               ? <>Ran after {formatUtcTimestamp(view.broker.capture_after_utc, true)}
                 <span className="mt-1 block text-xs text-muted-foreground">Single-use challenge this backend issued. Proves script execution order only: not tick freshness, not the broker&apos;s UTC offset.</span></>
-              : <>UNBOUND
-                <span className="mt-1 block text-xs text-muted-foreground">No server-issued challenge was echoed, so this capture can never verify.</span></>}</dd>
+              : view.broker.terminal_capture_utc
+                ? <>NOT CHALLENGE-BOUND
+                  <span className="mt-1 block text-xs text-muted-foreground">No challenge was echoed. Freshness rests on the terminal&apos;s own capture claim below, which is not proof of execution order.</span></>
+                : <>UNBOUND
+                  <span className="mt-1 block text-xs text-muted-foreground">Neither a server-issued challenge nor a terminal capture claim, so this capture can never verify.</span></>}</dd>
             <dt>Terminal capture UTC</dt><dd className="break-words">{view.broker.terminal_capture_utc ? formatUtcTimestamp(view.broker.terminal_capture_utc, true) : "UNVERIFIED"}</dd>
             <dt>macOS file observation</dt><dd className="break-words">{view.broker.host_observed_before_utc && view.broker.host_observed_after_utc ? `${formatUtcTimestamp(view.broker.host_observed_before_utc, true)} → ${formatUtcTimestamp(view.broker.host_observed_after_utc, true)} (file arrival, not tick capture)` : "Not witnessed"}</dd>
             <dt>File modified UTC</dt><dd className="break-words">{formatUtcTimestamp(view.broker.file_modified_utc, true)}</dd>
@@ -153,8 +157,9 @@ export function GoldMonitor() {
         <p className="mt-2 text-sm">{view.decision ? `${view.decision.direction} · ${formatUtcTimestamp(view.decision.latest_observation, true)} · entry ${view.decision.entry ?? "—"}` : "Unavailable"}</p>
         <p className="mt-2 text-sm">Alert: {view.alert}. Delivery: {view.delivery}. Device: {view.device_bound ? "bound" : "not verified"}.</p>
         <p className="mt-2 text-sm">Broker Bid/Ask and spread for alerts: {view.quote_eligibility ?? "UNVERIFIED"}. Bar verification alone does not authorize an alert.</p>
+        {view.handoff_withdrawal_failed ? <p role="alert" className="mt-2 rounded-md border border-destructive px-3 py-2 text-sm break-words">Cancelled, but the exported alert file could not be removed: {view.handoff_withdrawal_failed}. Delete it yourself before running the sender.</p> : null}
         <label className="mt-4 flex items-start gap-3 text-sm">
-          <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => void run("consent", event.target.checked)} className="mt-1 size-5" />
+          <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => void run("consent", event.target.checked)} className="mt-0.5 size-6" />
           Enable eligible BUY/SELL notifications after a verified device binding and controlled live authorization.
         </label>
         <p className="mt-2 text-xs text-muted-foreground">NO_TRADE stays silent. Verification never changes the canonical direction. Send status is not handset receipt.</p>

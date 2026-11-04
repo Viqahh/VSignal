@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GET, POST } from "../../app/api/local-gold/[action]/route";
 import { GoldMonitor } from "../../app/gold/GoldMonitor";
 
@@ -138,6 +138,21 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByText(/No price or half-spread correction is applied/)).toBeInTheDocument();
   });
 
+  it("warns when an exported alert file could not be taken back", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view,
+      handoff_withdrawal_failed: "/terminal/Files/VSignalGoldAlert.txt: Permission denied" }), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not be removed/);
+    expect(screen.getByRole("alert")).toHaveTextContent(/VSignalGoldAlert\.txt/);
+    // A clean withdrawal leaves no warning behind.
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view,
+      handoff_withdrawal_failed: null }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    await waitFor(() => expect(screen.queryByText(/could not be removed/)).not.toBeInTheDocument());
+  });
+
   it("states whether the capture is bound to a challenge this backend issued", async () => {
     const broker = {
       server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2500.20", ask: "2500.40",
@@ -160,6 +175,13 @@ describe("owner-local Gold BFF", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
     expect(await screen.findByText(/UNBOUND/)).toBeInTheDocument();
     expect(screen.getByText(/can never verify/)).toBeInTheDocument();
+    // A terminal-claimed capture is weaker than a challenge, but the engine can
+    // still verify it, so the panel must not contradict a VERIFIED verdict.
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view,
+      broker: { ...broker, capture_after_utc: null, terminal_capture_utc: "2026-09-23T07:02:41Z" } }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByText(/NOT CHALLENGE-BOUND/)).toBeInTheDocument();
+    expect(screen.queryByText(/can never verify/)).not.toBeInTheDocument();
   });
 
   it.each([
