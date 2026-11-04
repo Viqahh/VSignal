@@ -85,6 +85,26 @@ demo tokens or thresholds into a real approved policy.
   consent revocation cancel pending exports. Invalid/replayed broker input
   invalidates the previous snapshot and cancels the session and pending
   exports. Neither starts a scheduler.
+- **Broker session gaps (MVP 1 stage 1A).** The MT5 chart series skips
+  non-trading periods, so a genuine capture taken across a weekend or a daily
+  break carries a completed M15 candle that is **not** adjacent to the running
+  candle. The bridge previously rejected that file and reported
+  `INVALID_SNAPSHOT`, which invalidated the broker source and cancelled the
+  manual session, making an honest closed-market capture indistinguishable from
+  a corrupt or tampered one. The bridge now relays such a capture together with
+  the snapshot's own raw broker session schedule, and the backend decides:
+  `BrokerEvidence` accepts the gap only when that schedule leaves **every**
+  missing M15 candle outside a scheduled session, within a four-day bound.
+  Both sides of that test are raw broker chart time and raw broker session
+  seconds, so it establishes **no** UTC offset or DST rule. A gap the schedule
+  does not account for is missing trading data and is still refused, which
+  invalidates the source as before. An accepted gap is explicit evidence and
+  never a comparison: `broker_freshness` returns the session-gap reason, so
+  Check Now reports `UNAVAILABLE` with the gap, the manual session stops, and
+  alert reservation and export stay closed. No intervening candle is
+  synthesized and an older candle is never relabelled current. The website
+  shows the running candle's broker time beside the closed one with the gap
+  stated.
 - No approved policy file is included. The engine performs **zero** provider
   requests from this route until `VSIGNAL_LOCAL_GOLD_APPROVED_POLICY` points
   to a separately reviewed local JSON policy. Its fields are the
@@ -131,6 +151,26 @@ demo tokens or thresholds into a real approved policy.
   echoing or storing them, then records only a salted fingerprint after the
   owner attests receipt of MT5's native Test. That attestation does not prove
   VSignal delivery. `device_bound` remains false outside synthetic tests.
+
+## Stage 1A remaining blockers — owner approval required
+
+Session-gap handling is resolved offline above. These remain **unresolved** and
+no code in this branch claims otherwise:
+
+- **No independently trusted capture instant.** `VSigMonexSnapshot.mq5` still
+  records no UTC it can vouch for, so `terminal_capture_utc` is `null` and the
+  backend rejects any client-supplied value. The only lower bound is the macOS
+  watcher's observation window, which bounds when the **file appeared**, not
+  when the tick was captured. A terminal-side capture record bound to an
+  independently synchronized clock, with a reviewed anti-replay binding, needs
+  its own design, owner approval and source review.
+- **No dated broker UTC/DST rule, host-clock proof, source rights, freshness
+  bounds or comparison tolerance.** `VSIGNAL_LOCAL_GOLD_APPROVED_POLICY` is
+  absent, so Check Now performs zero provider requests and every state is
+  `UNAVAILABLE`. One observed offset is not a DST rule.
+- **No real MT5 run.** Nothing in stage 1A was executed against a terminal,
+  broker or provider. The session-gap contract is established by offline
+  fixtures only, and a synthetic fixture is not broker verification.
 
 ## One controlled Web + handset UAT, after separate owner authorization
 

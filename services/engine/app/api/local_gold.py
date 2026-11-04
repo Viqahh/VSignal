@@ -20,6 +20,7 @@ from app.api.cross_asset_analysis_service import (
 )
 from app.cross_asset.providers import CrossAssetCandle
 from app.local_gold import (
+    UNAVAILABLE_BROKER_REASONS,
     ApprovedPolicy,
     BrokerEvidence,
     Journal,
@@ -145,8 +146,7 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
         if freshness:
             status = ("UNAVAILABLE" if freshness in (
                 "Broker approval window inactive",
-                "Host observation interval or clock drift unapproved",
-                "Broker candle price basis missing or differs from approved policy",
+                *UNAVAILABLE_BROKER_REASONS,
             ) else "STALE")
             reason = freshness
     return {
@@ -170,6 +170,8 @@ def _status(journal: Journal, now: datetime | None = None) -> dict:
             "host_observed_after_utc": evidence.host_observed_after_utc.isoformat()
             if evidence.host_observed_after_utc else None,
             "closed_open_server": evidence.closed_open_server.isoformat(),
+            "running_open_server": evidence.running_open_server.isoformat(),
+            "session_gap": evidence.session_gap,
         }
         if evidence
         else None,

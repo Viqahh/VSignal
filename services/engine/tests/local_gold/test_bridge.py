@@ -95,7 +95,6 @@ def test_bridge_rejects_filename_tick_mismatch_and_uses_exact_file_bytes(tmp_pat
 @pytest.mark.parametrize("field,value", [
     ("chart_price_basis", "MID"),
     ("tick_time_server", "2026.09.23 10:44:59"),
-    ("M15.closed_open_server", "2026.09.23 10:15:00"),
     ("server", "Other-Demo"),
     ("symbol", "XAUUSD"),
 ])
@@ -107,6 +106,25 @@ def test_bridge_refuses_unbound_tick_bar_or_identity(tmp_path: Path, field: str,
     path.write_text(row)
     with pytest.raises(ValueError):
         collect(path)
+
+
+def test_bridge_relays_missing_candles_and_the_backend_refuses_them(tmp_path: Path):
+    """The chart series skips closed sessions, so only the schedule can judge a gap."""
+    from app.local_gold import BrokerEvidence
+
+    path = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
+    path.write_text(
+        snapshot().replace(
+            "M15.closed_open_server=2026.09.23 10:30:00",
+            "M15.closed_open_server=2026.09.23 10:15:00",
+        )
+    )
+    relayed = collect(path)
+    assert relayed["closed_open_server"] == "2026-09-23T10:15:00"
+    # The snapshot's own schedule has Wednesday open all day, so 10:30 is missing data.
+    assert relayed["sessions"] == {"WEDNESDAY": [[0, 86400]]}
+    with pytest.raises(ValueError):
+        BrokerEvidence.model_validate(relayed)
 
 
 def test_bridge_preserves_last_and_rejects_missing_or_duplicate_basis(tmp_path: Path):

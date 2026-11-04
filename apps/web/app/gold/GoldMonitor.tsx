@@ -15,7 +15,8 @@ type View = {
     chart_price_basis?: "BID" | "LAST" | null;
     bridge_read_at_utc?: string; file_modified_utc?: string; terminal_capture_utc?: string | null;
     host_observed_before_utc?: string | null; host_observed_after_utc?: string | null;
-    closed_open_server: string; closed_open_utc?: string };
+    closed_open_server: string; closed_open_utc?: string;
+    running_open_server?: string; session_gap?: boolean };
   reference: null | { provider: string; symbol: string; open_utc: string; close: string; price_basis?: "MID" };
   decision: null | { direction: string; generated_at: string; latest_observation: string; entry: string | null };
   differences?: Record<string, string>;
@@ -105,6 +106,7 @@ export function GoldMonitor() {
             <dt>Candle price basis</dt><dd>{view.broker.chart_price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
             <dt>Bid / Ask</dt><dd className="break-all">{view.broker.bid} / {view.broker.ask}</dd>
             <dt>Closed M15 (server)</dt><dd className="break-all">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
+            <dt>Running M15 (server)</dt><dd className="break-all">{view.broker.running_open_server ? `${view.broker.running_open_server.replace("T", " ")} broker time${view.broker.session_gap ? " — candles skipped by a broker session gap; the closed candle above is not the current interval" : ""}` : "Unknown"}</dd>
             <dt>Mapped UTC</dt><dd className="break-all">{view.broker.closed_open_utc ? formatUtcTimestamp(view.broker.closed_open_utc, true) : "Unverified"}</dd>
             <dt>Terminal capture UTC</dt><dd className="break-all">{view.broker.terminal_capture_utc ? formatUtcTimestamp(view.broker.terminal_capture_utc, true) : "UNVERIFIED"}</dd>
             <dt>macOS file observation</dt><dd className="break-all">{view.broker.host_observed_before_utc && view.broker.host_observed_after_utc ? `${formatUtcTimestamp(view.broker.host_observed_before_utc, true)} → ${formatUtcTimestamp(view.broker.host_observed_after_utc, true)} (file arrival, not tick capture)` : "Not witnessed"}</dd>
