@@ -71,12 +71,38 @@ export function buildChartReviewSymbolMismatchFixture(): ChartReviewResult {
   return {
     ...match,
     classification: "SYMBOL_MISMATCH",
-    warnings: ["chart symbol differs from the selected market"],
+    // The engine's own stable warning code, which is what the BFF
+    // actually forwards -- not a prose paraphrase of it.
+    warnings: ["CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET"],
     ai_chart_reading: {
       ...match.ai_chart_reading!,
       reading: {
         ...match.ai_chart_reading!.reading,
         visible_symbol: { value: "ETHUSDT", source: "IMAGE_EXTRACTION", authoritative: false },
+      },
+    },
+  };
+}
+
+/**
+ * The reported Chart Review outcome: the AI returned a readable chart
+ * reading, but no usable UTC timestamp with it, so reconciliation cannot
+ * run at all. `visible_timestamp` is `null` -- which says only that no
+ * usable value came back, not what the screenshot contained -- and the
+ * engine names the absent element alongside the generic
+ * incomplete-context warning.
+ */
+export function buildChartReviewMissingTimestampFixture(): ChartReviewResult {
+  const match = buildChartReviewMatchFixture();
+  return {
+    ...match,
+    classification: "MISSING_CONTEXT",
+    warnings: ["CHART_CONTEXT_INCOMPLETE", "CHART_TIMESTAMP_NOT_VISIBLE"],
+    ai_chart_reading: {
+      ...match.ai_chart_reading!,
+      reading: {
+        ...match.ai_chart_reading!.reading,
+        visible_timestamp: null,
       },
     },
   };

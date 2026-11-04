@@ -104,9 +104,58 @@ export const RECONCILIATION_COPY: Record<ReconciliationClassification, string> =
   TIMEFRAME_MISMATCH: "The chart timeframe appears different from the selected timeframe.",
   STALE_CHART: "This chart appears older than the latest market data.",
   UNREADABLE_CHART: "AI could not read this chart clearly. Upload a clearer image.",
-  MISSING_CONTEXT: "The chart does not contain enough information for reconciliation.",
+  MISSING_CONTEXT:
+    "The AI reading does not contain enough information for reconciliation. The warnings below say what was missing.",
   DATA_CONFLICT: "The chart reading conflicts with the current authoritative market data.",
 };
+
+/**
+ * Chart Review reconciliation warnings -> safe English copy.
+ *
+ * These are rendered to end users. Before this map they were printed as
+ * the raw engine code, so the reported outcome read literally
+ * "CHART_CONTEXT_INCOMPLETE" -- which says neither what was missing nor
+ * what to do about it. The missing-element codes come from
+ * `app/chart_review/reconciliation.py`; `readableCode()` keeps an
+ * unrecognised future code legible rather than hiding it.
+ *
+ * Each one describes **what the AI returned**, never what the screenshot
+ * contained. An absent field is only evidence that no usable value came
+ * back: the AI may have missed a value that was on the chart, or the
+ * chart may not have supported one. The uploaded image is not retained,
+ * so the UI is in no position to tell the user which happened, and it
+ * does not pretend to.
+ *
+ * The timestamp wording still names the timezone label, because that is
+ * the actionable part: a chart time can only be reconciled once it can
+ * be read as UTC, and the engine never guesses an offset.
+ */
+const CHART_WARNING_COPY: Record<string, string> = {
+  CHART_CONTEXT_INCOMPLETE:
+    "The AI read the chart, but did not return everything needed to compare it against market data.",
+  CHART_SYMBOL_NOT_VISIBLE:
+    "The AI did not return a symbol for this chart. Try again with the symbol label clearly in frame.",
+  CHART_TIMEFRAME_NOT_VISIBLE:
+    "The AI did not return a timeframe for this chart. Try again with the timeframe selector clearly in frame.",
+  CHART_TIMESTAMP_NOT_VISIBLE:
+    "The AI did not return a timestamp it could read as UTC. It may have missed one that was on the chart, or the chart's timezone may have been unclear -- the time is never guessed. Try again with the time axis and the chart's timezone label clearly in frame.",
+  CHART_PRICE_CONTEXT_NOT_VISIBLE:
+    "The AI did not return a price for this chart. Try again with the price axis and the current-price marker clearly in frame.",
+  CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET:
+    "The symbol on the chart differs from the market you selected.",
+  CHART_TIMEFRAME_DIFFERS_FROM_SELECTED_TIMEFRAME:
+    "The timeframe on the chart differs from the timeframe you selected.",
+  CHART_APPEARS_STALE: "The chart appears older than the latest market data.",
+  CHART_READING_UNAVAILABLE: "The chart could not be read clearly enough to review.",
+  CHART_PRICE_CONFLICTS_WITH_AUTHORITATIVE_DATA:
+    "The price on the chart conflicts with the current authoritative market data.",
+  CHART_PRICE_COMPARISON_UNAVAILABLE:
+    "The chart price could not be checked against authoritative data, so price consistency was not verified.",
+};
+
+export function chartWarningCopy(code: string): string {
+  return CHART_WARNING_COPY[code] ?? readableCode(code);
+}
 
 export const CHART_STATUS_COPY: Record<Exclude<ChartReviewStatus, "AVAILABLE">, string> = {
   UNAVAILABLE: "AI Chart Review is unavailable. Authoritative market data remains visible.",
