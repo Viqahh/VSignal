@@ -9,6 +9,7 @@ import os
 import secrets
 import sqlite3
 import stat
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -611,6 +612,32 @@ class Journal:
             )
             if not enabled:
                 db.execute("UPDATE alerts SET delivery='CANCELLED' WHERE delivery='DISABLED'")
+                self._withdraw_export(db)
+
+    @staticmethod
+    def _withdraw_export(db: sqlite3.Connection) -> None:
+        """Take back a handoff the owner exported but has not sent yet.
+
+        Cancelling only the journal row would leave the file sitting in the
+        terminal folder, where the manual sender would still find it. The file
+        may already be gone, because the sender consumes it before sending.
+        """
+        row = db.execute("SELECT value FROM state WHERE key='last_export'").fetchone()
+        if row is None:
+            return
+        db.execute("DELETE FROM state WHERE key='last_export'")
+        try:
+            state = json.loads(row[0])
+            path = Path(state["path"])
+            event_key = state["event_key"]
+        except (ValueError, TypeError, KeyError):
+            return
+        db.execute(
+            "UPDATE alerts SET delivery='CANCELLED' WHERE event_key=? AND delivery='EXPORTED'",
+            (event_key,),
+        )
+        with suppress(OSError):
+            path.unlink()
 
     def consent(self) -> bool:
         with self.open() as db:
@@ -895,4 +922,9 @@ class Journal:
             finally:
                 os.close(fd)
             db.execute("UPDATE alerts SET delivery='EXPORTED' WHERE event_key=?", (event_key,))
+            # Remembered so revoking consent can take this file back.
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('last_export', ?)",
+                (json.dumps({"path": str(path), "event_key": event_key}),),
+            )
         return True
