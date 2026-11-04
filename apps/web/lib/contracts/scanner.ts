@@ -30,10 +30,27 @@ export const CANONICAL_SCANNER_UNIVERSE = [
   "SOLUSDT",
 ] as const;
 
+/**
+ * Every canonical symbol the engine can admit to a scanner universe:
+ * the four crypto markets plus all thirteen cross-asset instruments in
+ * `services/engine/app/cross_asset/domain.py`'s `CANONICAL_INSTRUMENTS`.
+ *
+ * This list is load-bearing rather than cosmetic. The engine's own
+ * `ScannerSymbol` is open (`str`), its universe is derived from verified
+ * provider capabilities, and `dailyScannerResultSchema` validates the
+ * whole response -- so an instrument the engine has admitted and this
+ * enum omits is not a degraded row, it is a rejected response, which
+ * the BFF maps to `502 ENGINE_UPSTREAM_ERROR` and the page renders as a
+ * total scanner outage. `US100` was omitted exactly that way when it
+ * was routed through FP Markets cTrader, and it took every healthy
+ * Binance result down with it.
+ * `tests/unit/scanner-engine-contract-parity.test.ts` reads the engine's
+ * declarations directly and fails if this list falls behind again.
+ */
 export const SCANNER_SYMBOLS = [
   ...CANONICAL_SCANNER_UNIVERSE,
   "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD",
-  "WTIUSD", "BRENTUSD", "SPX", "DJI", "NDX", "DAX40",
+  "WTIUSD", "BRENTUSD", "SPX", "NDX", "US100", "DJI", "DAX40",
 ] as const;
 export const scannerSymbolSchema = z.enum(SCANNER_SYMBOLS);
 export type ScannerSymbol = z.infer<typeof scannerSymbolSchema>;
