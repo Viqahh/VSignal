@@ -322,8 +322,13 @@ precedence. The image reading is never silently corrected.
 mapper: `normalize_visible_symbol()` strips `/`/`-`/whitespace and
 uppercases (`"btc/usdt"`/`"BTC-USDT"` -> `"BTCUSDT"`); an unrecognized
 timeframe alias normalizes to `None` (treated as a mismatch, never
-guessed). `normalize_visible_timeframe()` accepts only
-`{"15M":"M15","1H":"H1","4H":"H4"}` plus the canonical forms themselves.
+guessed). `normalize_visible_timeframe()` accepts only the explicit aliases for the
+expanded v2 domain (`1m`/`5m`/`15m`/`30m`/`1h`/`4h`/`1D`) plus the
+canonical forms themselves. Audited against every supported timeframe:
+`"D"`, `"W"` and TradingView's minute-count forms such as `"60"` are
+**not** accepted and are a documented coverage gap, not a defect -- no
+reading has been observed returning them, and mapping them without
+evidence is the guessing this contract forbids.
 
 ### Chart display aliases — contract extension, `chart-reconciliation-v0.2`
 
