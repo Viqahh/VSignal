@@ -33,7 +33,7 @@ FailureDetail = Literal[
 CHART_REVIEW_CONTEXT_VERSION = "chart-review-context-v0.1"
 CHART_READING_SCHEMA_VERSION = "chart-reading-schema-v0.1"
 CHART_REVIEW_CONTRACT_VERSION = "chart-review-v0.1"
-CHART_RECONCILIATION_VERSION = "chart-reconciliation-v0.1"
+CHART_RECONCILIATION_VERSION = "chart-reconciliation-v0.2"
 CHART_REVIEW_PROMPT_VERSION = "chart-review-prompt-v0.1"
 
 

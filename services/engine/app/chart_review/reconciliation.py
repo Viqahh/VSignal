@@ -29,6 +29,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 
+from app.cross_asset.domain import CANONICAL_INSTRUMENTS
+from app.market_data.symbols import SUPPORTED_SYMBOLS
 from app.trading_modes.domain import TIMEFRAME_SECONDS_V2
 
 from .context import ChartReviewContext
@@ -126,6 +128,103 @@ def normalize_visible_symbol(raw: str) -> str:
     return _SYMBOL_ALIAS_STRIP.sub("", raw).upper()
 
 
+#: Every canonical market Chart Review can be asked about, as
+#: `normalize_visible_symbol()` would render it. Crypto tickers and
+#: cross-asset instrument ids already *are* their normalized form.
+_CANONICAL_MARKETS: frozenset[str] = frozenset(SUPPORTED_SYMBOLS) | frozenset(
+    CANONICAL_INSTRUMENTS
+)
+
+#: Chart display strings observed identifying a canonical market in
+#: production UAT, with the exact observation that justifies each one.
+#: Evidence-backed entries only -- a name nobody has seen on a real chart
+#: is a guess, and a guess here silently equates two instruments.
+_OBSERVED_CHART_DISPLAY_NAMES: dict[str, str] = {
+    # TradingView's instrument description for XAUUSD, returned by the
+    # vision provider in place of the ticker (owner UAT, Case B).
+    "Gold Spot / U.S. Dollar": "XAUUSD",
+    # TradingView's instrument description for Binance BTCUSDT, returned
+    # the same way in the first reported Chart Review case.
+    "Bitcoin / TetherUS": "BTCUSDT",
+}
+
+
+def _build_display_aliases() -> dict[str, str]:
+    """The closed alias registry, keyed by normalized display string.
+
+    Two sources, both closed and both evidence-backed: the engine's own
+    declared `display_name` for each canonical instrument, and the
+    display strings actually observed on real charts. Nothing is derived
+    by pattern, substring or similarity.
+    """
+    aliases: dict[str, str] = {}
+
+    def _record(raw: str, instrument: str) -> None:
+        key = normalize_visible_symbol(raw)
+        if key in _CANONICAL_MARKETS:
+            # Several declared display names already normalize to their
+            # own ticker ("EUR/USD" -> EURUSD). Those need no alias --
+            # `resolve_visible_symbol()` matches the canonical universe
+            # first -- but a display name normalizing to a *different*
+            # market would silently equate two instruments.
+            assert key == instrument, (
+                f"display name {raw!r} of {instrument!r} normalizes to "
+                f"canonical market {key!r}"
+            )
+            return
+        existing = aliases.get(key)
+        if existing is not None and existing != instrument:
+            raise AssertionError(
+                f"chart display alias {key!r} is ambiguous between "
+                f"{existing!r} and {instrument!r}"
+            )
+        aliases[key] = instrument
+
+    for instrument, spec in CANONICAL_INSTRUMENTS.items():
+        _record(spec.display_name, instrument)
+    for raw, instrument in _OBSERVED_CHART_DISPLAY_NAMES.items():
+        _record(raw, instrument)
+
+    for key, instrument in aliases.items():
+        assert instrument in _CANONICAL_MARKETS, (
+            f"chart display alias {key!r} resolves to {instrument!r}, "
+            f"which is not a canonical market"
+        )
+    return aliases
+
+
+#: Normalized display string -> canonical market. An alias can never
+#: shadow a real ticker: `resolve_visible_symbol()` matches the canonical
+#: universe first, and the assertion below keeps the two sets disjoint
+#: so that ordering is belt-and-braces rather than load-bearing.
+CHART_DISPLAY_ALIASES: dict[str, str] = _build_display_aliases()
+
+assert not (set(CHART_DISPLAY_ALIASES) & _CANONICAL_MARKETS), (
+    "a chart display alias must not collide with a canonical market id"
+)
+
+
+def resolve_visible_symbol(raw: str) -> str:
+    """Canonical market for an image-visible symbol string.
+
+    Formatting normalization first (the accepted
+    `normalize_visible_symbol()`, unchanged). A result that is already a
+    canonical market is returned as-is. Otherwise the closed
+    `CHART_DISPLAY_ALIASES` registry is consulted by **exact** key.
+
+    An unrecognised string is returned normalized but unmapped, so a
+    genuinely different instrument stays a genuine `SYMBOL_MISMATCH`.
+    There is no fuzzy match, no substring test, no similarity score and
+    no broad family alias: "Gold Spot / U.S. Dollar" resolves because
+    that exact string was observed identifying XAUUSD, while a bare
+    "Gold" resolves to nothing at all.
+    """
+    normalized = normalize_visible_symbol(raw)
+    if normalized in _CANONICAL_MARKETS:
+        return normalized
+    return CHART_DISPLAY_ALIASES.get(normalized, normalized)
+
+
 def normalize_visible_timeframe(raw: str) -> str | None:
     """Return the canonical timeframe for an explicit alias, or `None` if
     the value is not one of the accepted aliases/canonical forms — a
@@ -167,7 +266,7 @@ def reconcile(context: ChartReviewContext, reading: ChartReading) -> Reconciliat
             warnings=tuple(missing),
         )
 
-    normalized_symbol = normalize_visible_symbol(reading.visible_symbol.value)
+    normalized_symbol = resolve_visible_symbol(reading.visible_symbol.value)
     symbol_mismatch = normalized_symbol != context.selected_symbol
     if symbol_mismatch:
         warnings.append(CHART_SYMBOL_DIFFERS_FROM_SELECTED_MARKET)
