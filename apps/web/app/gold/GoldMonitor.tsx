@@ -127,8 +127,11 @@ export function GoldMonitor() {
             <dt>Capture binding</dt><dd className="break-words">{view.broker.capture_after_utc
               ? <>Ran after {formatUtcTimestamp(view.broker.capture_after_utc, true)}
                 <span className="mt-1 block text-xs text-muted-foreground">Single-use challenge this backend issued. Proves script execution order only: not tick freshness, not the broker&apos;s UTC offset.</span></>
-              : <>UNBOUND
-                <span className="mt-1 block text-xs text-muted-foreground">No server-issued challenge was echoed, so this capture can never verify.</span></>}</dd>
+              : view.broker.terminal_capture_utc
+                ? <>NOT CHALLENGE-BOUND
+                  <span className="mt-1 block text-xs text-muted-foreground">No challenge was echoed. Freshness rests on the terminal&apos;s own capture claim below, which is not proof of execution order.</span></>
+                : <>UNBOUND
+                  <span className="mt-1 block text-xs text-muted-foreground">Neither a server-issued challenge nor a terminal capture claim, so this capture can never verify.</span></>}</dd>
             <dt>Terminal capture UTC</dt><dd className="break-words">{view.broker.terminal_capture_utc ? formatUtcTimestamp(view.broker.terminal_capture_utc, true) : "UNVERIFIED"}</dd>
             <dt>macOS file observation</dt><dd className="break-words">{view.broker.host_observed_before_utc && view.broker.host_observed_after_utc ? `${formatUtcTimestamp(view.broker.host_observed_before_utc, true)} → ${formatUtcTimestamp(view.broker.host_observed_after_utc, true)} (file arrival, not tick capture)` : "Not witnessed"}</dd>
             <dt>File modified UTC</dt><dd className="break-words">{formatUtcTimestamp(view.broker.file_modified_utc, true)}</dd>

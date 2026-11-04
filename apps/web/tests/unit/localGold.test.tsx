@@ -160,6 +160,13 @@ describe("owner-local Gold BFF", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
     expect(await screen.findByText(/UNBOUND/)).toBeInTheDocument();
     expect(screen.getByText(/can never verify/)).toBeInTheDocument();
+    // A terminal-claimed capture is weaker than a challenge, but the engine can
+    // still verify it, so the panel must not contradict a VERIFIED verdict.
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view,
+      broker: { ...broker, capture_after_utc: null, terminal_capture_utc: "2026-09-23T07:02:41Z" } }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByText(/NOT CHALLENGE-BOUND/)).toBeInTheDocument();
+    expect(screen.queryByText(/can never verify/)).not.toBeInTheDocument();
   });
 
   it.each([
