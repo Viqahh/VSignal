@@ -271,6 +271,48 @@ class ApprovedPolicy(BaseModel):
         return self
 
 
+CYCLE_HISTORY_LIMIT = 1000
+INTERRUPTED_REASON = "Cycle interrupted before its verdict was recorded"
+
+
+class CorruptWatermark(ValueError):
+    """The deduplication watermark cannot be read, so no candle may be processed."""
+
+
+def _watermark(row: tuple | None) -> datetime | None:
+    if row is None:
+        return None
+    try:
+        return utc(datetime.fromisoformat(row[0]))
+    except (ValueError, TypeError) as failure:
+        raise CorruptWatermark("unreadable deduplication watermark") from failure
+
+
+def _claimed_row(raw: str) -> int | None:
+    try:
+        claimed = json.loads(raw)["row_id"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    return claimed if isinstance(claimed, int) else None
+
+
+def policy_fingerprint(policy: ApprovedPolicy) -> str:
+    return hashlib.sha256(policy.model_dump_json().encode()).hexdigest()
+
+
+def completed_bar(now: datetime) -> datetime:
+    """The latest M15 candle the clock says is finished.
+
+    The same rule `reference_freshness` applies to the canonical reference, so a
+    verified cycle is always about this candle. It needs no policy and no broker
+    offset, which is what lets a cycle run — and record `UNAVAILABLE` — with
+    nothing approved.
+    """
+    return utc(now).replace(
+        minute=now.minute // 15 * 15, second=0, microsecond=0
+    ) - timedelta(minutes=15)
+
+
 UNBOUND_CAPTURE_REASON = "Capture provenance unbound: no server-issued challenge"
 UNAVAILABLE_BROKER_REASONS = (
     UNBOUND_CAPTURE_REASON,
@@ -507,6 +549,10 @@ class Journal:
                     policy_id TEXT NOT NULL, policy_fingerprint TEXT NOT NULL,
                     created TEXT NOT NULL, expires TEXT NOT NULL,
                     payload TEXT NOT NULL, broker_payload TEXT NOT NULL, delivery TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS cycles (
+                    id INTEGER PRIMARY KEY, bar_open TEXT NOT NULL, recorded TEXT NOT NULL,
+                    verification TEXT NOT NULL, reason TEXT NOT NULL, direction TEXT NOT NULL,
+                    alert TEXT NOT NULL, session TEXT NOT NULL);
             """)
 
     def open(self) -> sqlite3.Connection:
@@ -777,6 +823,115 @@ class Journal:
             return BrokerEvidence.model_validate_json(row[0]) if row else None
         except ValidationError:
             return None
+
+    def last_processed_bar(self) -> datetime | None:
+        """The deduplication watermark, or None before the first cycle.
+
+        Pruning the audit can never clear it. A watermark that cannot be read
+        raises rather than reading as absent: a corrupt watermark must stop a
+        cycle, not open the door to reprocessing every candle.
+        """
+        with self.open() as db:
+            row = db.execute(
+                "SELECT value FROM state WHERE key='last_processed_bar'"
+            ).fetchone()
+        return _watermark(row)
+
+    def claim_cycle(self, bar_open: datetime, now: datetime) -> tuple[str, int | None]:
+        """Claim one completed candle, in one transaction, before any evaluation.
+
+        The watermark is both the deduplication authority and the mutual
+        exclusion: it moves forward as the claim is taken, so a second request
+        for the same bar — concurrent, replayed or after a restart — is refused
+        before it can evaluate anything or cause any effect. The audit row is
+        written here as `CLAIMED` and the verdict is filled in by
+        `resolve_cycle`, so a crash in between leaves a visible claimed row
+        rather than an invented verdict, and the bar still cannot be
+        re-evaluated. The claim is resolved outside this transaction, so no
+        lock is ever held while a cycle evaluates.
+
+        Returns `("CLAIMED", row id)`, or `("DUPLICATE" | "CORRUPT", None)`.
+        """
+        utc(bar_open)
+        utc(now)
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT value FROM state WHERE key='last_processed_bar'"
+            ).fetchone()
+            try:
+                watermark = _watermark(row)
+            except CorruptWatermark:
+                return "CORRUPT", None
+            if watermark is not None and bar_open <= watermark:
+                return "DUPLICATE", None
+            # Only once this bar is accepted: a live claim for the same bar is
+            # refused above, so nothing here can disturb a cycle in flight.
+            claim = db.execute("SELECT value FROM state WHERE key='cycle_claim'").fetchone()
+            if claim is not None:
+                abandoned = _claimed_row(claim[0])
+                if abandoned is not None:
+                    db.execute(
+                        "UPDATE cycles SET verification='INTERRUPTED', reason=? "
+                        "WHERE id=? AND verification='CLAIMED'",
+                        (INTERRUPTED_REASON, abandoned),
+                    )
+                db.execute("DELETE FROM state WHERE key='cycle_claim'")
+            running = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
+            session = (
+                "LIVE" if active_session(running[0] if running else None, now) else "STOPPED"
+            )
+            cursor = db.execute(
+                "INSERT INTO cycles "
+                "(bar_open,recorded,verification,reason,direction,alert,session) "
+                "VALUES (?,?,'CLAIMED','','NONE','NONE',?)",
+                (bar_open.isoformat(), now.isoformat(), session),
+            )
+            row_id = int(cursor.lastrowid or 0)
+            # Same transaction as the insert, so the cap is never observed
+            # exceeded and a crash cannot leave a half-pruned history.
+            db.execute(
+                "DELETE FROM cycles WHERE id NOT IN "
+                "(SELECT id FROM cycles ORDER BY id DESC LIMIT ?)",
+                (CYCLE_HISTORY_LIMIT,),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('last_processed_bar', ?)",
+                (bar_open.isoformat(),),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('cycle_claim', ?)",
+                (json.dumps({"run_id": RUN_ID, "row_id": row_id}),),
+            )
+        return "CLAIMED", row_id
+
+    def resolve_cycle(
+        self, row_id: int, verification: str, reason: str, direction: str, alert: str
+    ) -> bool:
+        """Record the verdict for a claim this process still holds.
+
+        A claim another cycle has already taken over, or one from a previous
+        process, is never resolved: its row keeps the `INTERRUPTED` verdict
+        instead of gaining one it did not earn.
+        """
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            claim = db.execute("SELECT value FROM state WHERE key='cycle_claim'").fetchone()
+            try:
+                held = json.loads(claim[0]) if claim else None
+            except (ValueError, TypeError):
+                held = None
+            if not isinstance(held, dict) or held.get("row_id") != row_id or (
+                held.get("run_id") != RUN_ID
+            ):
+                return False
+            db.execute(
+                "UPDATE cycles SET verification=?, reason=?, direction=?, alert=? "
+                "WHERE id=? AND verification='CLAIMED'",
+                (verification, reason, direction, alert, row_id),
+            )
+            db.execute("DELETE FROM state WHERE key='cycle_claim'")
+        return True
 
     def reserve_alert(
         self,

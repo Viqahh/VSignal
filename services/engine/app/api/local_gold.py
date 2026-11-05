@@ -29,6 +29,7 @@ from app.local_gold import (
     quote_eligibility,
     reference_freshness,
 )
+from app.local_gold_cycle import run_cycle
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
 
@@ -344,6 +345,19 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
 async def check_now(request: Request) -> dict:
     _guard(request)
     return await run_in_threadpool(check, _journal())
+
+
+@router.post("/cycle")
+async def cycle(request: Request) -> dict:
+    """One offline monitoring cycle for the latest completed M15 candle.
+
+    Takes no input: the bar comes from the engine's own clock, so nothing a
+    caller sends can move the bar, the clock or the deduplication watermark.
+    MVP2-A acquires no market data and reserves no alert, so this handler
+    passes the cycle nothing but the journal and the approved policy reader.
+    """
+    _guard(request)
+    return await run_in_threadpool(run_cycle, _journal(), _policy)
 
 
 @router.post("/challenge")
