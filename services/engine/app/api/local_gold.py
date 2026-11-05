@@ -7,7 +7,6 @@ import hmac
 import json
 import os
 import stat
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -236,15 +235,8 @@ def consent(request: Request, body: ConsentRequest) -> dict:
     return _status(journal)
 
 
-def check(
-    journal: Journal,
-    *,
-    new_candle_event: bool = False,
-    clock: Callable[[], datetime] | None = None,
-) -> dict:
-    """`clock` is for offline cycle tests; no HTTP handler ever supplies one."""
-    tick = clock or (lambda: datetime.now(UTC))
-    now = tick()
+def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
+    now = datetime.now(UTC)
     evidence = journal.latest()
     policy = _policy()
     if (
@@ -257,7 +249,7 @@ def check(
         or broker_freshness(evidence, policy, now)
     ):
         journal.set_running(False)
-        return _status(journal, now)
+        return _status(journal)
     try:
         build = CrossAssetAnalysisService(
             LiveCrossAssetMarketDataGateway(), clock=lambda: now
@@ -275,7 +267,7 @@ def check(
             ),
             None,
         )
-        evaluated_at = tick()
+        evaluated_at = datetime.now(UTC)
         if evaluated_at < now:
             raise ValueError("Clock moved backwards during acquisition")
         now = evaluated_at
@@ -341,7 +333,7 @@ def check(
         journal.clear_view()
         journal.set_running(False)
         return {
-            **_status(journal, now),
+            **_status(journal),
             "verification": "UNAVAILABLE",
             "reason": "Canonical analysis or broker comparison unavailable",
             "alert": "SUPPRESSED",
@@ -357,14 +349,15 @@ async def check_now(request: Request) -> dict:
 
 @router.post("/cycle")
 async def cycle(request: Request) -> dict:
-    """One monitoring cycle for the latest completed M15 candle.
+    """One offline monitoring cycle for the latest completed M15 candle.
 
-    Takes no input: the bar comes from the clock and the verdict from the same
-    comparison Check Now runs. Nothing a caller sends can move the bar, the
-    clock or the deduplication watermark.
+    Takes no input: the bar comes from the engine's own clock, so nothing a
+    caller sends can move the bar, the clock or the deduplication watermark.
+    MVP2-A acquires no market data and reserves no alert, so this handler
+    passes the cycle nothing but the journal and the approved policy reader.
     """
     _guard(request)
-    return await run_in_threadpool(run_cycle, _journal(), check)
+    return await run_in_threadpool(run_cycle, _journal(), _policy)
 
 
 @router.post("/challenge")
