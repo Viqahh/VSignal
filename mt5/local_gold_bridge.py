@@ -130,6 +130,7 @@ INVALID_SNAPSHOT = "INVALID_SNAPSHOT"
 SESSION_CLOSED = "SESSION_CLOSED"
 # The two states the backend accepts as a source failure. A closed session is
 # silence, not a failure, and is never reported as one.
+UNBOUND = ("UNCHALLENGED", "CHALLENGE_MISMATCH")
 REPORTABLE = (SOURCE_UNAVAILABLE, INVALID_SNAPSHOT)
 MQL_DAYS = ("SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY")
 
@@ -280,6 +281,7 @@ def monitor(
     poll_interval: float = POLL_SECONDS,
     submit: Callable[[dict], dict] | None = None,
     issue: Callable[[], str] | None = None,
+    expected: Callable[[], datetime | None] | None = None,
     report: Callable[[str], None] | None = None,
     bounds: Bounds | None = None,
     calendar: dict | None = None,
@@ -299,8 +301,21 @@ def monitor(
     taken for an automatic observation. With no `issue`, nothing can be bound
     and nothing is accepted; the run only reports what it saw.
 
-    Candle identity is the snapshot's own raw `closed_open_server` and is
-    strictly monotonic: a bar at or before the last accepted one is refused,
+    One cycle and one challenge per distinct M15 host window: if the clock has
+    not left the slot already served, the loop waits a bounded number of
+    attempts for it to and otherwise stops, so an early capture never buys a
+    second cycle in the same window and the wait is never a busy loop.
+
+    Snapshots already in the folder when the run starts are baselined and
+    ignored: they belong to a manual capture or an earlier run, never to a
+    challenge this run issued. Within a window, a file that does not echo this
+    window's nonce is recorded and the bounded wait continues, so a leftover
+    file cannot pass for a capture or cut the wait for the real one short.
+
+    Candle identity is the snapshot's own raw `closed_open_server`. With an
+    injected `expected` candle it must equal that candle exactly, which is the
+    only way an offline fixture can refuse a future or cross-window bar;
+    without one, identity is a bar at or before the last accepted one is refused,
     which covers a replay, a stale file, a second tick file for the same bar
     and a bar from an earlier window. Raw broker times are only ever compared
     with each other, so no UTC offset is inferred here or anywhere else.
@@ -318,13 +333,16 @@ def monitor(
         raise ValueError("bounded publication poll required")
     if submit is not None and bounds is None:
         raise ValueError("approved monitoring bounds required before submitting")
-    consumed: set[str] = set()
+    # Pre-existing files are another capture's, so this run never reads them.
+    consumed: set[str] = {path.name for path in directory.glob(SNAPSHOT_GLOB)}
+    served: datetime | None = None
     last_bar: datetime | None = None
     nonce: str | None = None
     log: list[dict] = []
     gaps: list[dict] = []
     calls: dict[str, int] = {}
     mismatches = 0
+    waits: list[str] = []
     stopped: str | None = None
 
     def record(opened: datetime, state: str, detail: str | None = None) -> None:
@@ -349,44 +367,62 @@ def monitor(
 
     for _ in range(windows):
         opened = window_open(clock())
+        while opened == served:
+            # One cycle per distinct window: wait for the clock to leave this
+            # slot, bounded and sleeping, rather than spinning on it.
+            if len(waits) >= poll_attempts:
+                stopped = "WINDOW_NOT_ADVANCED"
+                break
+            waits.append(opened.isoformat())
+            sleep(poll_interval)
+            opened = window_open(clock())
+        if stopped:
+            break
+        waits.clear()
+        served = opened
         if issue is not None:
             fresh = issue()
             rotate_challenge(directory, fresh, nonce)
             nonce = fresh
-        candidates: list[Path] = []
+        wanted = expected() if expected is not None else None
+        evidence: dict | None = None
+        seen = False
         for attempt in range(poll_attempts):
             candidates = sorted(
                 path for path in directory.glob(SNAPSHOT_GLOB) if path.name not in consumed
             )
             if candidates:
-                break
+                newest = candidates[-1]
+                for skipped in candidates[:-1]:
+                    consumed.add(skipped.name)
+                    record(opened, "BACKPRESSURE_SKIP", "NOT_BACK_FILLED")
+                consumed.add(newest.name)
+                detail, evidence = _assess(newest, nonce, last_bar, wanted)
+                if detail is None:
+                    break
+                seen = True
+                evidence = None
+                record(opened, INVALID_SNAPSHOT, detail)
+                if detail == "FOREIGN_IDENTITY":
+                    # Identity never downgrades to a warning: the source is not
+                    # this broker, so the loop ends here.
+                    stopped = "IDENTITY"
+                    break
+                if detail not in UNBOUND:
+                    break
+                # Someone else's file: keep waiting for this window's capture.
             if attempt + 1 < poll_attempts:
                 sleep(poll_interval)  # The observer may not have published yet.
-        if not candidates:
-            state = silent_state(opened, calendar, offset_seconds)
-            record(opened, state, None if state == SESSION_CLOSED else "NO_SNAPSHOT")
+        if stopped:
+            break
+        if evidence is None:
+            if not seen:
+                state = silent_state(opened, calendar, offset_seconds)
+                record(opened, state, None if state == SESSION_CLOSED else "NO_SNAPSHOT")
             stopped = exhausted(opened)
             if stopped:
                 break
             continue
-        newest = candidates[-1]
-        for skipped in candidates[:-1]:
-            consumed.add(skipped.name)
-            record(opened, "BACKPRESSURE_SKIP", "NOT_BACK_FILLED")
-        consumed.add(newest.name)
-        detail, evidence = _assess(newest, nonce, last_bar)
-        if detail is not None:
-            record(opened, INVALID_SNAPSHOT, detail)
-            if detail == "FOREIGN_IDENTITY":
-                # Identity never downgrades to a warning: the source is not
-                # this broker, so the loop ends here.
-                stopped = "IDENTITY"
-                break
-            stopped = exhausted(opened)
-            if stopped:
-                break
-            continue
-        assert evidence is not None
         last_bar = datetime.fromisoformat(evidence["closed_open_server"])
         if submit is None:
             record(opened, "OBSERVED")
@@ -434,9 +470,14 @@ def monitor(
 
 
 def _assess(
-    path: Path, nonce: str | None, last_bar: datetime | None
+    path: Path,
+    nonce: str | None,
+    last_bar: datetime | None,
+    wanted: datetime | None = None,
 ) -> tuple[str | None, dict | None]:
     """Why this snapshot cannot be an automatic observation, and the evidence.
+
+    `wanted` is the expected raw broker candle when a fixture injects one.
 
     The reason is None when it may be accepted, and the snapshot is parsed once
     so the caller never re-reads it. The checks are ordered so that a file
@@ -454,6 +495,11 @@ def _assess(
     if nonce is None or echoed != nonce:
         return ("CHALLENGE_MISMATCH", None)
     bar = datetime.fromisoformat(evidence["closed_open_server"])
+    if wanted is not None and bar != wanted:
+        # The only candle this capture may carry, injected by the fixture: a
+        # future or cross-window bar is refused without mapping a host window
+        # onto broker time, which needs the approved offset (G3).
+        return ("CANDLE_MISMATCH", None)
     if last_bar is not None and bar <= last_bar:
         # Raw broker times compared only with each other: a replay, a stale
         # file, a second tick file for the same bar, or an earlier window's.
