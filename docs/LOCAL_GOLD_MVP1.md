@@ -7,10 +7,18 @@ decision source. The Monex-Demo snapshot can only corroborate or block it.
 
 ## MVP 1 closeout status (2026-11-04)
 
-**MVP 1 = `ENGINEERING ACCEPTED`. It is NOT `LIVE OPERATIONAL READY`.**
+**MVP 1 = `ENGINEERING ACCEPTED` + `SYNTHETIC OWNER UAT ACCEPTED`.
+It is NOT `LIVE OPERATIONAL READY`.**
+
+The three are separate claims and none implies the next. Engineering
+acceptance is about merged, tested code; the owner UAT is about one person
+driving that code against synthetic fixtures; live operational readiness
+would need real broker evidence under an approved policy, and does not
+exist.
 
 Accepted at `1008c56228592c126ece4672c0a622e4f2ea9bbe`, post-merge CI green
-on `engine`, `web` and `mt5-static`.
+on `engine`, `web` and `mt5-static`. The owner UAT below ran on
+`282b1f0380e23768f35e4850f2d8da250eecc555`.
 
 | Stage | Scope | Status |
 | --- | --- | --- |
@@ -37,6 +45,34 @@ What it does **not** cover: every price, timestamp and policy in that run
 was synthetic. `SIMULATED VERIFIED` is a statement about the comparison
 code, never about Monex or Twelve Data.
 
+### Owner synthetic UAT (2026-11-04) — ACCEPTED
+
+The owner drove the real Gold Monitor at `http://127.0.0.1:3000/gold`
+against the accepted synthetic engine, with a disposable owner key and
+Gold enabled in local development only.
+
+| Check | Result |
+| --- | --- |
+| Owner authentication | PASS |
+| Check Now -> `SIMULATED VERIFIED` | PASS |
+| STALE detection | PASS |
+| Start -> OBSERVING -> Stop -> STOPPED | PASS |
+| Consent ON/OFF, persisted across Refresh status | PASS |
+| Alert remains SUPPRESSED | PASS |
+| Delivery remains DISABLED | PASS |
+
+Backend regressions reported by the implementer alongside the run:
+`tests/local_gold` 69 passed, including the eleven Stage 1D negative
+paths. Local servers and the disposable credentials were removed at
+closeout.
+
+**Evidence limitations.** Every price, timestamp, provenance record and
+approved policy in this UAT was synthetic; the engine made no provider,
+MT5 or notification call. `SIMULATED VERIFIED` describes the comparison
+code only. The alert could never leave SUPPRESSED, because device binding
+is owner-attested and deliberately has no UI control. **No real-broker UAT
+has taken place**, and nothing in this section may be read as one.
+
 ### Remaining approvals before any live operation
 
 1. Dated broker UTC/DST rule (or authoritative no-DST evidence) and an
@@ -60,9 +96,20 @@ zero provider requests and every state is `UNAVAILABLE`.
   that send status is not handset receipt.
 - **Broker verification run.** One authorized capture with an approved
   policy in place, to turn a witnessed capture into a verified comparison.
-- **Operational note.** Start stays clickable while the last comparison is
-  `STALE`; the engine refuses it with a clear message. Cosmetic only, and
-  the server-side gate is the authoritative one.
+### P2 backlog
+
+Neither blocks the owner UAT acceptance, and neither was fixed during it.
+
+1. **Mobile consent checkbox shrinkage.** At phone width the consent
+   checkbox is squeezed to roughly 13px wide (24px tall) because it shares
+   a flex row with its long label; at desktop width it is a correct 24x24.
+   That is below the 24x24 target-size guideline. Tapping the label works,
+   so the control is reachable. The likely fix is to stop the input
+   shrinking in that row.
+2. **Start remains clickable during STALE.** The button stays enabled when
+   the last comparison has expired. The engine refuses the call and the UI
+   shows "Run Check Now with fresh verified broker evidence before Start",
+   so the authoritative gate holds; only the affordance is wrong.
 
 ## LOCAL TEST READY: synthetic browser rehearsal
 
