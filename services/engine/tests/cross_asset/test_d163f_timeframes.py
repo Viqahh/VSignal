@@ -51,6 +51,9 @@ def test_gateway_dispatches_exact_twelve_timeframe(monkeypatch) -> None:
     calls: list[tuple[str, str | None, int]] = []
 
     class FakeTwelve:
+        def __init__(self, *, clock):
+            self.clock = clock
+
         def __enter__(self):
             return self
 

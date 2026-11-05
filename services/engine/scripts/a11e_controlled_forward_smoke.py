@@ -239,7 +239,9 @@ class CountedTwelveDataGateway:
     def __init__(self, budget: RequestBudget) -> None:
         self._budget = budget
 
-    def fetch(self, capability, *, instrument: str, limit: int):
+    def fetch(
+        self, capability, *, instrument: str, limit: int, reference_time: datetime | None = None
+    ):
         if capability.provider != "TWELVE_DATA" or capability.timeframe is None:
             raise SystemExit(
                 f"refusing to dispatch capability provider {capability.provider!r}: "
@@ -248,7 +250,11 @@ class CountedTwelveDataGateway:
             )
         client = _counted_client(self._budget, cross_asset_settings.twelve_data_base_url)
         try:
-            with TwelveDataCrossAssetProvider(client=client) as provider:
+            provider_clock = (
+                (lambda: reference_time) if reference_time is not None
+                else (lambda: datetime.now(UTC))
+            )
+            with TwelveDataCrossAssetProvider(client=client, clock=provider_clock) as provider:
                 return provider.fetch_candles(
                     instrument=instrument,
                     timeframe=capability.timeframe,
