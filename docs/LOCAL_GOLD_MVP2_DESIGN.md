@@ -36,7 +36,7 @@ corroborate or block it.
 | Contract | Reused unchanged in MVP 2 |
 | --- | --- |
 | `BrokerEvidence` (frozen, `extra="forbid"`) | yes |
-| `ApprovedPolicy` (fixed broker scope, 20+ bounds) | yes, two fields added (§6, §10) |
+| `ApprovedPolicy` (fixed broker scope, 20+ bounds) | yes, three fields proposed (§6, §10); none in MVP2-A |
 | `broker_freshness` / `reference_freshness` / `quote_eligibility` / `compare` | yes |
 | `Journal` tables `state` / `evidence` / `alerts`, `event_key` PK, `bar_key` UNIQUE | yes |
 | Server-issued single-use capture challenge | extended to a per-candle rolling issue (§3) |
@@ -168,7 +168,10 @@ equal the reference bar open), price comparison against
 `max_price_delta`, then quote eligibility for alerts only. Any failure
 ends that bar's cycle with a recorded reason.
 
-Two policy fields are proposed, both defaulting to a refusal:
+**Three policy fields are proposed in total** across this design: the
+two self-stop bounds here, plus the provider budget in §10. All three
+default to a refusal, all three are set by D5, and **none of them is
+added in MVP2-A**.
 
 - `max_consecutive_mismatches` — after N consecutive `MISMATCH` bars the
   monitor stops itself and requires an owner restart, rather than
@@ -176,8 +179,9 @@ Two policy fields are proposed, both defaulting to a refusal:
 - `max_missed_bars` — after N expected-but-absent bars during an open
   session, the monitor stops itself and says so.
 
-Both are unset until approved, and unset means the monitor keeps
-reporting per-bar states without self-stopping.
+The third, `max_provider_calls_per_day`, is described under Budget in
+§10. Unset means the monitor keeps reporting per-bar states without
+self-stopping, and makes no provider call at all.
 
 ## 7. Monitoring lifecycle
 
@@ -248,8 +252,9 @@ route family.
   `NEXT_PUBLIC` exposure, `/gold` and `/api/local-gold/*` 404 in
   production. The EA adds a new local file path and no new network path.
 - **Budget.** One provider fetch per completed bar at most, deduplicated
-  by bar key, with a daily cap (`max_provider_calls_per_day`, the second
-  proposed policy field) that fails closed to the current behaviour —
+  by bar key, with a daily cap (`max_provider_calls_per_day`, the third
+  of the three proposed policy fields — see §6) that fails closed to the
+  current behaviour —
   zero calls — when unset. Market-closed periods must cost nothing.
 - **Approval gates**, each explicit and separate: install the EA; attach
   it to a dedicated chart; approve the policy (UTC/DST, host clock,
@@ -285,10 +290,22 @@ gates it; see §12 and §14.
 | D3 | Who writes the per-candle challenge file, bridge or backend | Both are loopback-local; the owner's filesystem layout decides |
 | D4 | Approved session calendar for XAUUSD.m | "Market closed" must be a dated approved fact, never inferred |
 | D5 | Values for `max_consecutive_mismatches`, `max_missed_bars`, `max_provider_calls_per_day` | Operational bounds are owner policy |
-| D6 | Whether a stopped-for-cause monitor may notify the owner locally | Any notification is a gated surface |
 
 D2 and D3 shape the bridge's contract with the EA source, so they are
-needed when that source is written, not when it is built.
+needed when that source is written, not when it is built. D6 is **not**
+a bridge prerequisite and has moved to §11.2b.
+
+### 11.2b Required before MVP2-C (alert orchestration and dashboard)
+
+| # | Decision | Why it cannot be decided here |
+| --- | --- | --- |
+| D6 | Whether a stopped-for-cause monitor may notify the owner locally | Any notification is a gated surface |
+
+D6 belongs with the phase that would build such a surface, not with
+bridge source development. **Nothing in this document authorizes any
+notification**: until D6 is answered, a stopped-for-cause monitor reports
+its state in the dashboard and nowhere else, and a local notification is
+not a delivery channel in any case — delivery stays DISABLED behind G7.
 
 ### 11.3 Required before real-broker or handset UAT (MVP2-D)
 
@@ -393,7 +410,11 @@ them.
 - **Risks.** A long-running bridge holding stale state; challenge
   lifetime bugs allowing a replayed bar; EA source reviewed but never
   executed, so its runtime behaviour stays unproven until D.
-- **Dependencies.** MVP2-A; owner decisions D1, D3, D4, D5.
+- **Dependencies.** MVP2-A, and owner decisions **D2, D3, D4 and D5**
+  (§11.2) — D2 first, because the EA's timer and per-bar write policy
+  must be settled before its source is written. D1 is already design
+  approved, so it is not a dependency; building or installing that
+  source remains G1 and G2, both NOT GRANTED. D6 is not required here.
 - **Acceptance.** Fixture-driven monitor loop green; a replayed or
   cross-bar binding refused; static gate covers the EA; no MT5 run.
 - **Excludes.** Installing or compiling the EA, any real capture, any
@@ -409,7 +430,10 @@ them.
   history through the existing status endpoint shape.
 - **Risks.** Dashboard implying live operational status; alert noise if
   cooldown and one-per-candle interact badly; mobile layout regressions.
-- **Dependencies.** MVP2-A and MVP2-B; owner decisions D6, D7.
+- **Dependencies.** MVP2-A and MVP2-B, plus owner decision **D6**
+  (§11.2b) for any stopped-for-cause notification; without it the
+  dashboard still shows the state and nothing notifies. D7 is already
+  approved.
 - **Acceptance.** Synthetic owner UAT at desktop and phone width; alerts
   reserved automatically yet still `SUPPRESSED` without a bound device;
   delivery `DISABLED`; withdrawal on Stop, revocation and invalidation
