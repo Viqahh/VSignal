@@ -271,6 +271,22 @@ class ApprovedPolicy(BaseModel):
         return self
 
 
+CYCLE_HISTORY_LIMIT = 1000
+
+
+def completed_bar(now: datetime) -> datetime:
+    """The latest M15 candle the clock says is finished.
+
+    The same rule `reference_freshness` applies to the canonical reference, so a
+    verified cycle is always about this candle. It needs no policy and no broker
+    offset, which is what lets a cycle run — and record `UNAVAILABLE` — with
+    nothing approved.
+    """
+    return utc(now).replace(
+        minute=now.minute // 15 * 15, second=0, microsecond=0
+    ) - timedelta(minutes=15)
+
+
 UNBOUND_CAPTURE_REASON = "Capture provenance unbound: no server-issued challenge"
 UNAVAILABLE_BROKER_REASONS = (
     UNBOUND_CAPTURE_REASON,
@@ -507,6 +523,10 @@ class Journal:
                     policy_id TEXT NOT NULL, policy_fingerprint TEXT NOT NULL,
                     created TEXT NOT NULL, expires TEXT NOT NULL,
                     payload TEXT NOT NULL, broker_payload TEXT NOT NULL, delivery TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS cycles (
+                    id INTEGER PRIMARY KEY, bar_open TEXT NOT NULL, recorded TEXT NOT NULL,
+                    verification TEXT NOT NULL, reason TEXT NOT NULL, direction TEXT NOT NULL,
+                    alert TEXT NOT NULL, session TEXT NOT NULL);
             """)
 
     def open(self) -> sqlite3.Connection:
@@ -777,6 +797,79 @@ class Journal:
             return BrokerEvidence.model_validate_json(row[0]) if row else None
         except ValidationError:
             return None
+
+    def last_processed_bar(self) -> datetime | None:
+        """The deduplication watermark. Pruning the audit can never clear it."""
+        with self.open() as db:
+            row = db.execute(
+                "SELECT value FROM state WHERE key='last_processed_bar'"
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return utc(datetime.fromisoformat(row[0]))
+        except (ValueError, TypeError):
+            return None
+
+    def record_cycle(
+        self,
+        bar_open: datetime,
+        now: datetime,
+        verification: str,
+        reason: str,
+        direction: str,
+        alert: str,
+        session: str,
+    ) -> bool:
+        """One audit row per completed candle, with the watermark advanced in the
+        same transaction.
+
+        The watermark in `state` is the only deduplication authority: a bar at or
+        below it is refused whatever the audit, evidence or alert tables still
+        hold, it only ever moves forward, and pruning the capped audit history
+        cannot weaken it. An unreadable watermark refuses the bar rather than
+        risk reprocessing it.
+        """
+        utc(bar_open)
+        utc(now)
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT value FROM state WHERE key='last_processed_bar'"
+            ).fetchone()
+            if row is not None:
+                try:
+                    watermark = utc(datetime.fromisoformat(row[0]))
+                except (ValueError, TypeError):
+                    return False
+                if bar_open <= watermark:
+                    return False
+            db.execute(
+                "INSERT INTO cycles "
+                "(bar_open,recorded,verification,reason,direction,alert,session) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    bar_open.isoformat(),
+                    now.isoformat(),
+                    verification,
+                    reason,
+                    direction,
+                    alert,
+                    session,
+                ),
+            )
+            # Same transaction as the insert, so the cap is never observed
+            # exceeded and a crash cannot leave a half-pruned history.
+            db.execute(
+                "DELETE FROM cycles WHERE id NOT IN "
+                "(SELECT id FROM cycles ORDER BY id DESC LIMIT ?)",
+                (CYCLE_HISTORY_LIMIT,),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('last_processed_bar', ?)",
+                (bar_open.isoformat(),),
+            )
+        return True
 
     def reserve_alert(
         self,

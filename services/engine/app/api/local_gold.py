@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import stat
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from app.local_gold import (
     quote_eligibility,
     reference_freshness,
 )
+from app.local_gold_cycle import run_cycle
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
 
@@ -234,8 +236,15 @@ def consent(request: Request, body: ConsentRequest) -> dict:
     return _status(journal)
 
 
-def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
-    now = datetime.now(UTC)
+def check(
+    journal: Journal,
+    *,
+    new_candle_event: bool = False,
+    clock: Callable[[], datetime] | None = None,
+) -> dict:
+    """`clock` is for offline cycle tests; no HTTP handler ever supplies one."""
+    tick = clock or (lambda: datetime.now(UTC))
+    now = tick()
     evidence = journal.latest()
     policy = _policy()
     if (
@@ -248,7 +257,7 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
         or broker_freshness(evidence, policy, now)
     ):
         journal.set_running(False)
-        return _status(journal)
+        return _status(journal, now)
     try:
         build = CrossAssetAnalysisService(
             LiveCrossAssetMarketDataGateway(), clock=lambda: now
@@ -266,7 +275,7 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
             ),
             None,
         )
-        evaluated_at = datetime.now(UTC)
+        evaluated_at = tick()
         if evaluated_at < now:
             raise ValueError("Clock moved backwards during acquisition")
         now = evaluated_at
@@ -332,7 +341,7 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
         journal.clear_view()
         journal.set_running(False)
         return {
-            **_status(journal),
+            **_status(journal, now),
             "verification": "UNAVAILABLE",
             "reason": "Canonical analysis or broker comparison unavailable",
             "alert": "SUPPRESSED",
@@ -344,6 +353,18 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
 async def check_now(request: Request) -> dict:
     _guard(request)
     return await run_in_threadpool(check, _journal())
+
+
+@router.post("/cycle")
+async def cycle(request: Request) -> dict:
+    """One monitoring cycle for the latest completed M15 candle.
+
+    Takes no input: the bar comes from the clock and the verdict from the same
+    comparison Check Now runs. Nothing a caller sends can move the bar, the
+    clock or the deduplication watermark.
+    """
+    _guard(request)
+    return await run_in_threadpool(run_cycle, _journal(), check)
 
 
 @router.post("/challenge")
