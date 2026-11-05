@@ -14,7 +14,9 @@ import os
 import secrets
 import stat
 import time
-from datetime import UTC, datetime
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -115,6 +117,16 @@ def observe(directory: Path, timeout_seconds: int = 120) -> dict:
 
 
 CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt"
+SNAPSHOT_GLOB = "VSignal_MT5_2A_XAUUSD_m_*.txt"
+WINDOW_SECONDS = 900
+MAX_WINDOWS = 192  # Two days of M15 slots: a fixture bound, never a schedule.
+SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
+INVALID_SNAPSHOT = "INVALID_SNAPSHOT"
+SESSION_CLOSED = "SESSION_CLOSED"
+# The two states the backend accepts as a source failure. A closed session is
+# silence, not a failure, and is never reported as one.
+REPORTABLE = (SOURCE_UNAVAILABLE, INVALID_SNAPSHOT)
+MQL_DAYS = ("SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY")
 
 
 def write_challenge(directory: Path, challenge: str) -> Path:
@@ -136,10 +148,269 @@ def write_challenge(directory: Path, challenge: str) -> Path:
     return path
 
 
+def window_open(now: datetime) -> datetime:
+    """The host-UTC 15-minute slot `now` falls in. Never a broker time."""
+    if now.tzinfo is None or now.utcoffset() != timedelta(0):
+        raise ValueError("UTC timestamp required")
+    return now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
+
+
+def _session_overlap(start: datetime, end: datetime, calendar: dict) -> bool:
+    """Any overlap of the half-open window with a raw broker session range.
+
+    Mirrors the engine's own rule, including the lookback for a range that runs
+    past midnight. Raw broker seconds only: this establishes no UTC offset.
+    """
+    for days_back in range(3):
+        day = (start - timedelta(days=days_back)).date()
+        midnight = datetime(day.year, day.month, day.day)  # noqa: DTZ001 - raw broker time
+        for item in calendar.get(MQL_DAYS[(day.weekday() + 1) % 7], ()):
+            from_seconds, to_seconds = (int(part) for part in item)
+            if (
+                midnight + timedelta(seconds=from_seconds) < end
+                and start < midnight + timedelta(seconds=to_seconds)
+            ):
+                return True
+    return False
+
+
+def silent_state(
+    opened: datetime, calendar: dict | None, offset_seconds: int | None
+) -> str:
+    """Why no snapshot arrived for this window.
+
+    `SESSION_CLOSED` is only ever returned when an **approved** session
+    calendar and an **approved** broker UTC offset together say this candle
+    could not exist. Neither is approved today (D4 and G3), so a silent window
+    stays `SOURCE_UNAVAILABLE`: nothing infers a closure from silence, and an
+    outage is never reported as a quiet market.
+    """
+    if not calendar or offset_seconds is None:
+        return SOURCE_UNAVAILABLE
+    broker_open = (opened + timedelta(seconds=offset_seconds)).replace(tzinfo=None)
+    closed = not _session_overlap(
+        broker_open, broker_open + timedelta(seconds=WINDOW_SECONDS), calendar
+    )
+    return SESSION_CLOSED if closed else SOURCE_UNAVAILABLE
+
+
+def foreign_identity(path: Path) -> bool:
+    """Whether the snapshot says outright that it is another broker or symbol.
+
+    `collect` fills the identity in from constants, so the only place a foreign
+    file declares itself is its own text. Read defensively: a file this cannot
+    read stays an `INVALID_SNAPSHOT`, which is recoverable, rather than being
+    reported as a different broker.
+    """
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            text = handle.read(32769)
+    except (OSError, UnicodeError):
+        return False
+    if len(text) > 32768:
+        return False
+    fields = dict(
+        line.split("=", 1) for line in text.splitlines()[1:] if "=" in line
+    )
+    declared = tuple(
+        fields.get(key) for key in ("account_mode", "server", "symbol")
+    )
+    return any(value is not None for value in declared) and declared != (
+        "DEMO",
+        "Monex-Demo",
+        "XAUUSD.m",
+    )
+
+
+@dataclass(frozen=True)
+class Bounds:
+    """Owner monitoring bounds. D5 is PENDING, so these have no defaults.
+
+    Every field must be given explicitly and be a positive integer. An absent
+    bound is absent, never zero and never unlimited, and a value injected by a
+    fixture authorizes nothing.
+    """
+
+    max_consecutive_mismatches: int
+    max_missed_bars: int
+    max_provider_calls_per_day: int
+
+    def __post_init__(self) -> None:
+        for name in (
+            "max_consecutive_mismatches",
+            "max_missed_bars",
+            "max_provider_calls_per_day",
+        ):
+            value = getattr(self, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"unapproved monitoring bound: {name}")
+
+
+def rotate_challenge(directory: Path, challenge: str, previous: str | None) -> Path:
+    """Replace the challenge this monitor itself wrote, and nothing else.
+
+    The previous nonce has to match byte for byte before the file is removed, so
+    a challenge the owner placed by hand, or one left by another process, is
+    never silently deleted.
+    """
+    path = directory / CHALLENGE_FILE
+    if previous is not None and path.exists():
+        try:
+            held = path.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError) as failure:
+            raise ValueError("challenge file unreadable") from failure
+        if held != previous:
+            raise ValueError("challenge file was replaced by another writer")
+        path.unlink()
+    return write_challenge(directory, challenge)
+
+
+def monitor(
+    directory: Path,
+    *,
+    windows: int,
+    clock: Callable[[], datetime],
+    wait: Callable[[datetime], None] = lambda _deadline: None,
+    submit: Callable[[dict], dict] | None = None,
+    issue: Callable[[], str] | None = None,
+    report: Callable[[str], None] | None = None,
+    bounds: Bounds | None = None,
+    calendar: dict | None = None,
+    offset_seconds: int | None = None,
+) -> dict:
+    """Watch the terminal-local folder for one snapshot per completed candle.
+
+    Fixture-driven and offline: every dependency that would leave this host —
+    the clock, the submission, the challenge issuer and the failure report — is
+    injected, and with none supplied nothing is sent anywhere.
+
+    Candle identity is the snapshot's own raw `closed_open_server`; the window
+    is the host's own 15-minute slot. The two are never equated, and no broker
+    UTC offset is inferred from either.
+
+    Rolling challenge: one nonce per window, written before the snapshot is
+    looked for and replaced only if this monitor still owns the file. A
+    snapshot that echoes no nonce, a stale one or another window's is refused,
+    so a bar whose challenge has already rolled is never submitted late.
+
+    Backpressure: the newest unconsumed snapshot wins and the older unconsumed
+    ones are accounted as skipped gaps, never back-filled.
+
+    Self-stop: only with `bounds`, which is why `submit` is refused without
+    them — real automatic monitoring stays blocked until D5 is approved.
+    """
+    if type(windows) is not int or not 0 < windows <= MAX_WINDOWS:
+        raise ValueError("fixture-bounded window count required")
+    if submit is not None and bounds is None:
+        raise ValueError("approved monitoring bounds required before submitting")
+    consumed: set[str] = set()
+    outstanding: str | None = None
+    gaps: list[dict] = []
+    calls: dict[str, int] = {}
+    states: list[str] = []
+    mismatches = 0
+    stopped: str | None = None
+
+    def note(opened: datetime, reason: str) -> None:
+        states.append(reason)
+        gaps.append({"window_utc": opened.isoformat(), "reason": reason})
+        if report is not None and reason in REPORTABLE:
+            report(reason)
+
+    def exhausted(opened: datetime) -> str | None:
+        """Which owner bound, if any, this window has just reached."""
+        if bounds is None:
+            return None  # Inert without D5: no implicit limit of any kind.
+        if mismatches >= bounds.max_consecutive_mismatches:
+            return "MAX_CONSECUTIVE_MISMATCHES"
+        if len(gaps) >= bounds.max_missed_bars:
+            return "MAX_MISSED_BARS"
+        if calls.get(opened.date().isoformat(), 0) >= bounds.max_provider_calls_per_day:
+            return "MAX_PROVIDER_CALLS_PER_DAY"
+        return None
+
+    for _ in range(windows):
+        opened = window_open(clock())
+        wait(opened + timedelta(seconds=WINDOW_SECONDS))
+        if issue is not None:
+            nonce = issue()
+            rotate_challenge(directory, nonce, outstanding)
+            outstanding = nonce
+        candidates = sorted(
+            path for path in directory.glob(SNAPSHOT_GLOB) if path.name not in consumed
+        )
+        if not candidates:
+            state = silent_state(opened, calendar, offset_seconds)
+            if state == SESSION_CLOSED:
+                # Expected no bar: silence, not a gap and not a failure.
+                states.append(state)
+            else:
+                note(opened, state)
+            stopped = exhausted(opened)
+            if stopped:
+                break
+            continue
+        newest = candidates[-1]
+        for skipped in candidates[:-1]:
+            consumed.add(skipped.name)
+            note(opened, "BACKPRESSURE_SKIP")
+        consumed.add(newest.name)
+        try:
+            evidence = collect(newest)
+            if outstanding is not None and evidence.get("capture_challenge") != outstanding:
+                # No binding, a stale one, or one issued for another window.
+                raise ValueError("snapshot does not echo the current challenge")
+        except (OSError, UnicodeError, ValueError):
+            note(opened, INVALID_SNAPSHOT)
+            if foreign_identity(newest):
+                # Identity never downgrades to a warning: the source is not
+                # this broker, so the loop ends here.
+                stopped = "IDENTITY"
+                break
+            stopped = exhausted(opened)
+            if stopped:
+                break
+            continue  # A bad snapshot is recoverable: the next window still runs.
+        states.append("OBSERVED")
+        if submit is not None:
+            day = opened.date().isoformat()
+            calls[day] = calls.get(day, 0) + 1
+            response = submit(evidence) or {}
+            mismatches = (
+                mismatches + 1 if str(response.get("verification")) == "MISMATCH" else 0
+            )
+        stopped = exhausted(opened)
+        if stopped:
+            break
+    return {
+        "result": "stopped" if stopped else "completed",
+        "stop_reason": stopped,
+        "observed": states.count("OBSERVED"),
+        "states": states,
+        "gaps": gaps,
+        "provider_calls": calls,
+        "consecutive_mismatches": mismatches,
+        "bounds_enforced": bounds is not None,
+    }
+
+
+def _sleep_until(deadline: datetime) -> None:
+    remaining = (deadline - datetime.now(UTC)).total_seconds()
+    if remaining > 0:
+        time.sleep(min(remaining, WINDOW_SECONDS))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path, nargs="?")
     parser.add_argument("--watch", type=Path, help="watch terminal-local MQL5/Files for one new file")
+    parser.add_argument(
+        "--monitor",
+        type=Path,
+        help="offline dry run: watch the folder for one snapshot per candle and"
+             " report what arrived. Sends nothing and submits nothing.",
+    )
+    parser.add_argument("--windows", type=int, help="how many 15-minute windows to watch")
     parser.add_argument("--post", action="store_true", help="submit witnessed evidence to loopback")
     parser.add_argument(
         "--challenge",
@@ -149,6 +420,31 @@ def main() -> int:
     )
     parser.add_argument("--backend", default="http://127.0.0.1:8000/api/local/gold/evidence")
     args = parser.parse_args()
+    if args.monitor is not None:
+        if args.snapshot is not None or args.watch is not None or args.challenge:
+            parser.error("--monitor runs on its own")
+        if args.post:
+            # Submitting needs the three owner bounds, and D5 is PENDING.
+            parser.error(
+                "approved monitoring bounds (D5) required before submitting;"
+                " real automatic monitoring is not authorized"
+            )
+        if args.windows is None:
+            parser.error("--windows is required with --monitor")
+        try:
+            report = monitor(
+                args.monitor,
+                windows=args.windows,
+                clock=lambda: datetime.now(UTC),
+                wait=_sleep_until,
+            )
+        except (OSError, ValueError) as cause:
+            print(json.dumps({"result": "unavailable", "reason": str(cause)}))
+            return 2
+        print(json.dumps(report))
+        return 0
+    if args.windows is not None:
+        parser.error("--windows only applies to --monitor")
     if (args.snapshot is None) == (args.watch is None) or (args.post and args.watch is None):
         parser.error("choose one snapshot or --watch; only witnessed evidence may be posted")
     if args.challenge and not args.post:
