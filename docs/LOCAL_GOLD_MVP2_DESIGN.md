@@ -284,16 +284,29 @@ gates it; see §12 and §14.
 
 ### 11.2 Required before MVP2-B bridge development
 
-| # | Decision | Why it cannot be decided here |
-| --- | --- | --- |
-| D2 | EA timer interval and per-bar write policy | Trades terminal load against capture latency on the owner's machine |
-| D3 | Who writes the per-candle challenge file, bridge or backend | Both are loopback-local; the owner's filesystem layout decides |
-| D4 | Approved session calendar for XAUUSD.m | "Market closed" must be a dated approved fact, never inferred |
-| D5 | Values for `max_consecutive_mismatches`, `max_missed_bars`, `max_provider_calls_per_day` | Operational bounds are owner policy |
+**None outstanding.** Both decisions that shape the bridge's contract
+with the EA source are approved, for the design only:
 
-D2 and D3 shape the bridge's contract with the EA source, so they are
-needed when that source is written, not when it is built. D6 is **not**
-a bridge prerequisite and has moved to §11.2b.
+| # | Decision | Status |
+| --- | --- | --- |
+| D2 | EA timer interval and per-bar write policy | **APPROVED (PM, 2026-11-05)** — design baseline |
+| D3 | Who writes the per-candle challenge file | **APPROVED (PM, 2026-11-05)** — the bridge owns it |
+
+**D2 as approved:** a 5 s `OnTimer` as the *design baseline*, one file per
+`bar_key`, and never overwriting a file the bridge has not consumed. This
+is a design choice, **not a proven latency**: no capture timing has been
+measured on the owner's host, and none may be claimed until the EA is
+actually built and attached (G1, G2).
+
+**D3 as approved:** the backend issues the per-candle challenge and the
+bridge writes it into the watched folder, which is what the bridge
+already does. The backend never learns the terminal path.
+
+D4 and D5 are **not** MVP2-B prerequisites and have moved to §11.3.
+Neither is needed for a fixture-driven offline loop, and both are
+operational facts for real monitoring. They remain **PENDING**: no
+session hour and no numeric bound is stated anywhere in this document.
+D6 is **not** a bridge prerequisite and has moved to §11.2b.
 
 ### 11.2b Required before MVP2-C (alert orchestration and dashboard)
 
@@ -318,9 +331,41 @@ not a delivery channel in any case — delivery stays DISABLED behind G7.
 | G5 | Owner-attested device binding | NOT GRANTED |
 | G6 | One authorized real-broker monitoring window | NOT GRANTED |
 | G7 | One authorized handset send, enabling `VSIGNAL_LIVE_SEND` | NOT GRANTED |
+| D4 | Dated approved session calendar for `XAUUSD.m`, captured never inferred | PENDING |
+| D4a | One separately authorized read-only capture to gather D4's own evidence | PENDING |
+| D5 | Values for `max_consecutive_mismatches`, `max_missed_bars`, `max_provider_calls_per_day` | PENDING |
 
 No phase may bundle two of these, and D1's design approval grants none of
-them.
+them. **Each gate applies to its own action and to nothing else**: G1 to
+compiling, G2 to installing and attaching, G3 and G4 to the approved
+policies, G5 to the device binding, G6 to one real monitoring window and
+**G7 to a handset send alone**. A step that compiles nothing, installs
+nothing, monitors nothing and sends nothing is gated by none of them.
+
+**Gathering D4's evidence is not operational monitoring.** D4 cannot
+require the calendar it is meant to establish, so the two are separate:
+
+- **D4a — read-only evidence collection.** One owner-authorized,
+  read-only capture of what the terminal itself reports for `XAUUSD.m`
+  (`SymbolInfoSessionTrade`, which the MVP 1 manual script already
+  reads), recorded with its date, server and terminal build. It compiles
+  nothing and attaches nothing (so neither G1 nor G2 applies), makes no
+  provider call, reserves no alert and sends nothing (so G7 does not
+  apply), and starts no monitoring session (so G6 does not apply). It
+  needs its own authorization and nothing more.
+- **D4 — the approved calendar.** The owner approving that dated capture
+  as the fact `SESSION_CLOSED` may rely on, re-approved whenever it
+  changes. Required before **operational monitoring**, not before the
+  evidence for it is gathered.
+
+Until D4 is approved, no closure is ever inferred: a missing bar stays a
+gap, fail-closed, exactly as today.
+
+**D5 carries no implicit defaults.** An unset threshold is absent, not
+zero and not infinite, and absent fails closed as it does today. Fixture
+tests may inject synthetic values to exercise the self-stop paths; an
+injected value authorizes nothing. **Real automatic monitoring stays
+blocked until D5 is approved.**
 
 ### 11.4 Required before the H1 phase
 
@@ -410,15 +455,36 @@ them.
 - **Risks.** A long-running bridge holding stale state; challenge
   lifetime bugs allowing a replayed bar; EA source reviewed but never
   executed, so its runtime behaviour stays unproven until D.
-- **Dependencies.** MVP2-A, and owner decisions **D2, D3, D4 and D5**
-  (§11.2) — D2 first, because the EA's timer and per-bar write policy
-  must be settled before its source is written. D1 is already design
-  approved, so it is not a dependency; building or installing that
-  source remains G1 and G2, both NOT GRANTED. D6 is not required here.
+- **Dependencies.** MVP2-A and **D2, D3, both approved** (§11.2).
+  **Nothing else.** D1 is already design approved, so it is not a
+  dependency; building or installing that source remains G1 and G2, both
+  NOT GRANTED. D4, D5 and D6 are not required here.
+- **Fixture-only.** Every MVP2-B test runs on recorded fixtures: no
+  terminal, no capture, no provider request, no delivery. `SESSION_CLOSED`
+  is implemented as a state the *approved calendar drives* and is
+  exercised from a fixture calendar, never from a default; with no D4 the
+  engine reports a gap, fail-closed. The self-stop rules are written
+  behind the three proposed policy fields but stay **inert**: the fields
+  are unset, an unset threshold is absent rather than defaulted, and a
+  fixture may inject a synthetic value without authorizing anything.
 - **Acceptance.** Fixture-driven monitor loop green; a replayed or
   cross-bar binding refused; static gate covers the EA; no MT5 run.
+  Acceptance covers the **mechanism only**: `SESSION_CLOSED` cannot be
+  accepted as operationally correct until D4 approves a real calendar.
 - **Excludes.** Installing or compiling the EA, any real capture, any
-  provider call, delivery.
+  provider call, delivery, and any numeric policy value.
+
+### MVP2-B2 — real integration, separately gated
+
+- **Scope.** Compiling the EA (G1), installing and attaching it (G2),
+  any real capture, any provider request, and operational automatic
+  monitoring (G6) under an approved calendar (D4) and approved bounds
+  (D5). Nothing here is authorized, and no MVP2-B work product unlocks
+  any of it.
+- **Dependencies.** D4 (with its evidence gathered under D4a), D5, and
+  whichever of G1–G7 the specific action needs — each applying only to
+  its own action (§11.3).
+- **Excludes.** Handset send, which is G7 and MVP2-D's alone.
 
 ### MVP2-C — offline alert orchestration and dashboard
 
