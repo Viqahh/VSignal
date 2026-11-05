@@ -22,11 +22,53 @@ const int TIMER_SECONDS = 5;
 // this EA ran after that nonce was issued. It proves nothing about the broker's
 // UTC offset, the quote's age or the terminal's identity.
 const string CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt";
+// One completed bar yields one snapshot, and that has to hold across a
+// terminal restart, so the claim lives in the folder rather than in memory:
+// the file records the raw broker open of the last bar claimed. It is written
+// *before* the snapshot, so a crash in between leaves a claimed bar with no
+// file — a gap the bridge reports — never a second file for the same bar.
+const string BAR_CLAIM_FILE = "VSignal_MT5_2A_bar.claim";
+// The snapshot is built under a name the bridge does not watch and moved into
+// place once complete, so a partially written file is never visible to it.
+const string SNAPSHOT_PART_FILE = "VSignal_MT5_2A_snapshot.part";
 
-// The last completed bar already written, so one bar yields one file. 0 means
-// nothing has been written in this run; a restart re-reads the folder instead
-// of trusting this, because FileIsExist is the authority, not memory.
-datetime g_written_open = 0;
+bool ReadClaim(long &claimed)
+{
+   claimed = 0;
+   if(!FileIsExist(BAR_CLAIM_FILE))
+      return true;
+   ResetLastError();
+   const int handle = FileOpen(BAR_CLAIM_FILE, FILE_READ|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(handle == INVALID_HANDLE)
+      return false;
+   string value = FileReadString(handle, 32);
+   FileClose(handle);
+   StringTrimLeft(value);
+   StringTrimRight(value);
+   const int length = StringLen(value);
+   if(length < 1 || length > 20)
+      return false;
+   for(int i = 0; i < length; i++)
+   {
+      const ushort c = StringGetCharacter(value, i);
+      if(c < '0' || c > '9')
+         return false;
+   }
+   claimed = StringToInteger(value);
+   return claimed > 0;
+}
+
+bool ClaimBar(const datetime bar_open)
+{
+   const string value = StringFormat("%I64d", (long)bar_open);
+   ResetLastError();
+   const int handle = FileOpen(BAR_CLAIM_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(handle == INVALID_HANDLE)
+      return false;
+   const uint written = FileWriteString(handle, value);
+   FileClose(handle);
+   return written == StringLen(value);
+}
 
 bool ReadChallenge(string &challenge)
 {
@@ -113,7 +155,6 @@ int OnInit()
       Print("VSignal auto snapshot refused: this observer never runs in the tester");
       return INIT_FAILED;
    }
-   g_written_open = 0;
    if(!EventSetTimer(TIMER_SECONDS))
    {
       Print("VSignal auto snapshot refused: timer could not be set");
@@ -183,13 +224,34 @@ void OnTimer()
    datetime m15_running, h1_running;
    if(!ReadBars(SNAPSHOT_PERIOD, m15, m15_running) || !ReadBars(PERIOD_H1, h1, h1_running))
       return;  // No completed bar yet, or an invalid one. Silence, not a write.
-   if(m15.time == g_written_open)
-      return;  // One file per completed M15 bar: this one is already written.
+
+   long claimed;
+   if(!ReadClaim(claimed))
+   {
+      Print("VSignal auto snapshot refused: malformed or unreadable bar claim");
+      return;
+   }
+   if(claimed == (long)m15.time)
+      return;  // One file per completed M15 bar: this one is already claimed.
+   if(claimed > (long)m15.time)
+   {
+      // The chart series moved backwards. Bars only ever move forward, so this
+      // is not an older bar to catch up on; it is a reason to stop.
+      Print("VSignal auto snapshot refused: completed bar precedes the claimed bar");
+      return;
+   }
 
    string challenge;
    if(!ReadChallenge(challenge))
    {
       Print("VSignal auto snapshot refused: malformed or unreadable capture challenge");
+      return;
+   }
+   if(challenge == "")
+   {
+      // An automatic capture with no challenge could never be bound to a
+      // request, so it is never written at all.
+      Print("VSignal auto snapshot refused: no capture challenge to echo");
       return;
    }
 
@@ -266,7 +328,15 @@ void OnTimer()
       Print("VSignal auto snapshot refused: output file already exists");
       return;
    }
-   const int file = FileOpen(filename, FILE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   // Claim the bar before writing it. A crash after this point costs one
+   // snapshot, which the bridge sees as a gap; without it, a restart inside
+   // the same bar would write a second file for that bar.
+   if(!ClaimBar(m15.time))
+   {
+      Print("VSignal auto snapshot refused: bar claim could not be written");
+      return;
+   }
+   const int file = FileOpen(SNAPSHOT_PART_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
    if(file == INVALID_HANDLE)
    {
       Print("VSignal auto snapshot refused: local file could not be opened");
@@ -276,10 +346,17 @@ void OnTimer()
    FileClose(file);
    if(written != StringLen(snapshot))
    {
-      FileDelete(filename);
+      FileDelete(SNAPSHOT_PART_FILE);
       Print("VSignal auto snapshot refused: incomplete local file write");
       return;
    }
-   g_written_open = m15.time;
+   // Published only now, under the name the bridge watches, so the bridge
+   // never sees a half-written snapshot.
+   if(!FileMove(SNAPSHOT_PART_FILE, 0, filename, 0))
+   {
+      FileDelete(SNAPSHOT_PART_FILE);
+      Print("VSignal auto snapshot refused: snapshot could not be published");
+      return;
+   }
    Print("VSignal auto snapshot saved in terminal-local MQL5/Files: ", filename);
 }

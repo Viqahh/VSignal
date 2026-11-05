@@ -119,6 +119,11 @@ def observe(directory: Path, timeout_seconds: int = 120) -> dict:
 CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt"
 SNAPSHOT_GLOB = "VSignal_MT5_2A_XAUUSD_m_*.txt"
 WINDOW_SECONDS = 900
+# D2's approved design baseline is a 5 second observer timer, so the bridge
+# looks again on the same cadence, bounded to one window's worth of attempts.
+POLL_SECONDS = 5.0
+POLL_ATTEMPTS = 180
+MAX_POLL_ATTEMPTS = 1000
 MAX_WINDOWS = 192  # Two days of M15 slots: a fixture bound, never a schedule.
 SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
 INVALID_SNAPSHOT = "INVALID_SNAPSHOT"
@@ -270,7 +275,9 @@ def monitor(
     *,
     windows: int,
     clock: Callable[[], datetime],
-    wait: Callable[[datetime], None] = lambda _deadline: None,
+    sleep: Callable[[float], None] = time.sleep,
+    poll_attempts: int = POLL_ATTEMPTS,
+    poll_interval: float = POLL_SECONDS,
     submit: Callable[[dict], dict] | None = None,
     issue: Callable[[], str] | None = None,
     report: Callable[[str], None] | None = None,
@@ -278,44 +285,55 @@ def monitor(
     calendar: dict | None = None,
     offset_seconds: int | None = None,
 ) -> dict:
-    """Watch the terminal-local folder for one snapshot per completed candle.
+    """Watch the terminal-local folder for one bound snapshot per completed candle.
 
-    Fixture-driven and offline: every dependency that would leave this host —
-    the clock, the submission, the challenge issuer and the failure report — is
-    injected, and with none supplied nothing is sent anywhere.
+    Fixture-driven and offline: the clock, the sleeper, the challenge issuer,
+    the submission and the failure report are all injected, so a run that
+    supplies none of them sends nothing anywhere.
 
-    Candle identity is the snapshot's own raw `closed_open_server`; the window
-    is the host's own 15-minute slot. The two are never equated, and no broker
-    UTC offset is inferred from either.
+    Per window, in this order: issue the nonce and publish it **before** the
+    observer could capture anything, poll for a snapshot within a bounded
+    number of attempts, then judge what arrived. A snapshot is accepted only if
+    it echoes this window's nonce, so an unchallenged file — a manual capture,
+    another process's, or an automatic one written without a request — is never
+    taken for an automatic observation. With no `issue`, nothing can be bound
+    and nothing is accepted; the run only reports what it saw.
 
-    Rolling challenge: one nonce per window, written before the snapshot is
-    looked for and replaced only if this monitor still owns the file. A
-    snapshot that echoes no nonce, a stale one or another window's is refused,
-    so a bar whose challenge has already rolled is never submitted late.
+    Candle identity is the snapshot's own raw `closed_open_server` and is
+    strictly monotonic: a bar at or before the last accepted one is refused,
+    which covers a replay, a stale file, a second tick file for the same bar
+    and a bar from an earlier window. Raw broker times are only ever compared
+    with each other, so no UTC offset is inferred here or anywhere else.
 
     Backpressure: the newest unconsumed snapshot wins and the older unconsumed
     ones are accounted as skipped gaps, never back-filled.
 
-    Self-stop: only with `bounds`, which is why `submit` is refused without
-    them — real automatic monitoring stays blocked until D5 is approved.
+    Recovery: an unreadable snapshot, a failed submission and a verdict that is
+    not `VERIFIED` all end that window only; the run continues. A file that
+    declares another broker ends it. Self-stop applies only with `bounds`.
     """
     if type(windows) is not int or not 0 < windows <= MAX_WINDOWS:
         raise ValueError("fixture-bounded window count required")
+    if type(poll_attempts) is not int or not 0 < poll_attempts <= MAX_POLL_ATTEMPTS:
+        raise ValueError("bounded publication poll required")
     if submit is not None and bounds is None:
         raise ValueError("approved monitoring bounds required before submitting")
     consumed: set[str] = set()
-    outstanding: str | None = None
+    last_bar: datetime | None = None
+    nonce: str | None = None
+    log: list[dict] = []
     gaps: list[dict] = []
     calls: dict[str, int] = {}
-    states: list[str] = []
     mismatches = 0
     stopped: str | None = None
 
-    def note(opened: datetime, reason: str) -> None:
-        states.append(reason)
-        gaps.append({"window_utc": opened.isoformat(), "reason": reason})
-        if report is not None and reason in REPORTABLE:
-            report(reason)
+    def record(opened: datetime, state: str, detail: str | None = None) -> None:
+        entry = {"window_utc": opened.isoformat(), "state": state, "detail": detail}
+        log.append(entry)
+        if state != "OBSERVED" and state != SESSION_CLOSED:
+            gaps.append(entry)
+        if report is not None and state in REPORTABLE:
+            report(state)
 
     def exhausted(opened: datetime) -> str | None:
         """Which owner bound, if any, this window has just reached."""
@@ -331,21 +349,22 @@ def monitor(
 
     for _ in range(windows):
         opened = window_open(clock())
-        wait(opened + timedelta(seconds=WINDOW_SECONDS))
         if issue is not None:
-            nonce = issue()
-            rotate_challenge(directory, nonce, outstanding)
-            outstanding = nonce
-        candidates = sorted(
-            path for path in directory.glob(SNAPSHOT_GLOB) if path.name not in consumed
-        )
+            fresh = issue()
+            rotate_challenge(directory, fresh, nonce)
+            nonce = fresh
+        candidates: list[Path] = []
+        for attempt in range(poll_attempts):
+            candidates = sorted(
+                path for path in directory.glob(SNAPSHOT_GLOB) if path.name not in consumed
+            )
+            if candidates:
+                break
+            if attempt + 1 < poll_attempts:
+                sleep(poll_interval)  # The observer may not have published yet.
         if not candidates:
             state = silent_state(opened, calendar, offset_seconds)
-            if state == SESSION_CLOSED:
-                # Expected no bar: silence, not a gap and not a failure.
-                states.append(state)
-            else:
-                note(opened, state)
+            record(opened, state, None if state == SESSION_CLOSED else "NO_SNAPSHOT")
             stopped = exhausted(opened)
             if stopped:
                 break
@@ -353,16 +372,12 @@ def monitor(
         newest = candidates[-1]
         for skipped in candidates[:-1]:
             consumed.add(skipped.name)
-            note(opened, "BACKPRESSURE_SKIP")
+            record(opened, "BACKPRESSURE_SKIP", "NOT_BACK_FILLED")
         consumed.add(newest.name)
-        try:
-            evidence = collect(newest)
-            if outstanding is not None and evidence.get("capture_challenge") != outstanding:
-                # No binding, a stale one, or one issued for another window.
-                raise ValueError("snapshot does not echo the current challenge")
-        except (OSError, UnicodeError, ValueError):
-            note(opened, INVALID_SNAPSHOT)
-            if foreign_identity(newest):
+        detail, evidence = _assess(newest, nonce, last_bar)
+        if detail is not None:
+            record(opened, INVALID_SNAPSHOT, detail)
+            if detail == "FOREIGN_IDENTITY":
                 # Identity never downgrades to a warning: the source is not
                 # this broker, so the loop ends here.
                 stopped = "IDENTITY"
@@ -370,34 +385,80 @@ def monitor(
             stopped = exhausted(opened)
             if stopped:
                 break
-            continue  # A bad snapshot is recoverable: the next window still runs.
-        states.append("OBSERVED")
-        if submit is not None:
-            day = opened.date().isoformat()
-            calls[day] = calls.get(day, 0) + 1
+            continue
+        assert evidence is not None
+        last_bar = datetime.fromisoformat(evidence["closed_open_server"])
+        if submit is None:
+            record(opened, "OBSERVED")
+            stopped = exhausted(opened)
+            if stopped:
+                break
+            continue
+        day = opened.date().isoformat()
+        calls[day] = calls.get(day, 0) + 1
+        try:
             response = submit(evidence) or {}
-            mismatches = (
-                mismatches + 1 if str(response.get("verification")) == "MISMATCH" else 0
-            )
+        except Exception:  # noqa: BLE001 - one failed submission never ends the run
+            record(opened, "UNUSABLE", "SUBMIT_FAILED")
+            stopped = exhausted(opened)
+            if stopped:
+                break
+            continue
+        verification = str(response.get("verification") or "UNKNOWN")
+        if verification == "VERIFIED":
+            # Only a verified comparison clears the mismatch streak: a stale or
+            # unavailable verdict is no evidence that the source is healthy.
+            mismatches = 0
+            record(opened, "OBSERVED")
+        elif verification == "MISMATCH":
+            mismatches += 1
+            record(opened, "UNUSABLE", "MISMATCH")
+        else:
+            record(opened, "UNUSABLE", verification)
         stopped = exhausted(opened)
         if stopped:
             break
     return {
         "result": "stopped" if stopped else "completed",
         "stop_reason": stopped,
-        "observed": states.count("OBSERVED"),
-        "states": states,
+        "observed": sum(1 for entry in log if entry["state"] == "OBSERVED"),
+        "states": [entry["state"] for entry in log],
+        "details": [entry["detail"] for entry in log],
+        "windows": log,
         "gaps": gaps,
+        "last_bar_server": last_bar.isoformat() if last_bar else None,
         "provider_calls": calls,
         "consecutive_mismatches": mismatches,
         "bounds_enforced": bounds is not None,
     }
 
 
-def _sleep_until(deadline: datetime) -> None:
-    remaining = (deadline - datetime.now(UTC)).total_seconds()
-    if remaining > 0:
-        time.sleep(min(remaining, WINDOW_SECONDS))
+def _assess(
+    path: Path, nonce: str | None, last_bar: datetime | None
+) -> tuple[str | None, dict | None]:
+    """Why this snapshot cannot be an automatic observation, and the evidence.
+
+    The reason is None when it may be accepted, and the snapshot is parsed once
+    so the caller never re-reads it. The checks are ordered so that a file
+    which simply will not parse is never reported as another broker.
+    """
+    try:
+        evidence = collect(path)
+    except (OSError, UnicodeError, ValueError):
+        return ("FOREIGN_IDENTITY" if foreign_identity(path) else "UNPARSEABLE", None)
+    echoed = evidence.get("capture_challenge")
+    if echoed is None:
+        # Manual captures carry no nonce, and the observer never writes one
+        # without it: either way this is not an automatic observation.
+        return ("UNCHALLENGED", None)
+    if nonce is None or echoed != nonce:
+        return ("CHALLENGE_MISMATCH", None)
+    bar = datetime.fromisoformat(evidence["closed_open_server"])
+    if last_bar is not None and bar <= last_bar:
+        # Raw broker times compared only with each other: a replay, a stale
+        # file, a second tick file for the same bar, or an earlier window's.
+        return ("REPLAYED_BAR", None)
+    return (None, evidence)
 
 
 def main() -> int:
@@ -408,7 +469,8 @@ def main() -> int:
         "--monitor",
         type=Path,
         help="offline dry run: watch the folder for one snapshot per candle and"
-             " report what arrived. Sends nothing and submits nothing.",
+             " report what arrived. Sends nothing, submits nothing, and accepts"
+             " nothing, since with no challenge source no capture can be bound.",
     )
     parser.add_argument("--windows", type=int, help="how many 15-minute windows to watch")
     parser.add_argument("--post", action="store_true", help="submit witnessed evidence to loopback")
@@ -436,7 +498,6 @@ def main() -> int:
                 args.monitor,
                 windows=args.windows,
                 clock=lambda: datetime.now(UTC),
-                wait=_sleep_until,
             )
         except (OSError, ValueError) as cause:
             print(json.dumps({"result": "unavailable", "reason": str(cause)}))

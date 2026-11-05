@@ -84,12 +84,25 @@ require 'UTC offset and DST UNVERIFIED'
 require 'const int TIMER_SECONDS = 5;'
 require 'EventSetTimer(TIMER_SECONDS)'
 require 'EventKillTimer()'
-require 'm15.time == g_written_open'
-require 'g_written_open = m15.time;'
 require 'if(FileIsExist(filename))'
 require 'MQLInfoInteger(MQL_TESTER)'
-require 'FileOpen(filename, FILE_WRITE|FILE_TXT|FILE_ANSI'
 require 'FileOpen(CHALLENGE_FILE, FILE_READ|FILE_TXT|FILE_ANSI'
+# One file per completed bar, across a restart: the claim is in the folder, is
+# read before the write, refuses a bar that moves backwards, and is written
+# before the snapshot so a crash costs a bar instead of duplicating one.
+require 'const string BAR_CLAIM_FILE'
+require 'FileOpen(BAR_CLAIM_FILE, FILE_READ|FILE_TXT|FILE_ANSI'
+require 'FileOpen(BAR_CLAIM_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI'
+require 'if(claimed == (long)m15.time)'
+require 'if(claimed > (long)m15.time)'
+require '!ClaimBar(m15.time)'
+# Published by rename, so a half-written snapshot is never visible.
+require 'FileOpen(SNAPSHOT_PART_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI'
+require 'FileMove(SNAPSHOT_PART_FILE, 0, filename, 0)'
+# An automatic capture is never written without a challenge to echo.
+require 'if(challenge == "")'
+# Nothing in-memory may stand in for the durable claim.
+forbid 'g_written_open'
 
 # One deduplicated timeframe: M15. The H1 section only keeps the accepted
 # MT5-2A file format parseable, so no H1 state or H1 bar key may appear.
@@ -97,26 +110,28 @@ count 'CopyRates(' 1
 # grep -Fc counts matching lines: the definition plus the one call line.
 count 'ReadBars(' 2
 require '!ReadBars(PERIOD_H1'
-require 'if(m15.time == g_written_open)'
-forbid 'h1\.time *== *g_written_open|g_written_open *= *h1'
+forbid 'ReadClaim\(h1|ClaimBar\(h1|h1\.time *== *claimed'
 # The observer reads the challenge and never writes, deletes or replaces it.
 forbid 'FileOpen\(CHALLENGE_FILE, *FILE_(WRITE|BIN)|FileDelete\(CHALLENGE_FILE'
 count 'FileOpen(CHALLENGE_FILE' 1
-# One write path, and the only delete is the incomplete-write rollback.
-count 'FileOpen(filename' 1
-count 'FileDelete(' 1
+# One snapshot write path, into the part file, and the final name is only ever
+# reached by the rename. The deletes are the two part-file rollbacks.
+count 'FileOpen(SNAPSHOT_PART_FILE' 1
+count 'FileMove(' 1
+count 'FileDelete(' 2
+forbid 'FileOpen\(filename|FileDelete\(filename'
 forbid 'pair\[1\]\.(open|high|low|close)'
 # No trading, networking, account identity or tester entry point anywhere.
 forbid 'OrderSend|CTrade|WebRequest|Socket[A-Za-z]*|#import|FILE_COMMON|ACCOUNT_LOGIN|ACCOUNT_BALANCE|ACCOUNT_NAME|ACCOUNT_COMPANY|AccountInfoDouble|History[A-Za-z]*|Position[A-Za-z]*'
 forbid 'OnTick|OnTrade[A-Za-z]*|OnTester[A-Za-z]*|OnBookEvent'
 
 timer_line=$(grep -nF 'EventSetTimer(TIMER_SECONDS)' "$source_file" | cut -d: -f1)
-file_line=$(grep -nF 'FileOpen(filename' "$source_file" | cut -d: -f1)
+file_line=$(grep -nF 'FileOpen(SNAPSHOT_PART_FILE' "$source_file" | cut -d: -f1)
 for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'MQLInfoInteger(MQL_TESTER)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$timer_line" ]
 done
-for guard in 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChallenge(challenge)' 'm15.time == g_written_open' 'if(FileIsExist(filename))'; do
+for guard in 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChallenge(challenge)' 'if(challenge == "")' '!ReadClaim(claimed)' 'if(claimed == (long)m15.time)' 'if(claimed > (long)m15.time)' 'if(FileIsExist(filename))' '!ClaimBar(m15.time)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$file_line" ]
 done
