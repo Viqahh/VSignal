@@ -13,6 +13,13 @@ dependencies = [
     "psycopg[binary]>=3.2,<4.0",
     "alembic>=1.13,<2.0",
     "google-genai==2.23.0",
+    # Pinned exactly, like google-genai: the OpenAI adapters depend on
+    # verified Responses API/SDK behaviour (strict `json_schema` in
+    # `text.format`, `max_retries=0` honoured at construction, the
+    # `refusal` content part, `status="incomplete"` +
+    # `incomplete_details.reason`), and a silent minor upgrade must not
+    # change it under the offline compatibility tests.
+    "openai==3.46.0",
     # cTrader Open API uses the JSON protocol over a WebSocket, so the
     # transport needs no protobuf runtime or generated stubs. Both of these
     # already arrive transitively (uvicorn[standard], httpx); they are named
