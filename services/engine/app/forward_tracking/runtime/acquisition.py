@@ -384,8 +384,22 @@ class CrossAssetForwardAcquisition:
         step = timedelta(seconds=TIMEFRAME_SECONDS_V2[signal.timeframe])
         limit = int((end - start) / step) + 1
         try:
+            # The same instant this method already validates against. Bar
+            # closedness is decided inside the adapter, and A11D re-filters
+            # on `expected_close_time(...) <= reference_time` below -- so
+            # leaving the adapter on its own wall clock made the two
+            # disagree by the request's own duration. Stating the instant
+            # makes closedness reproducible rather than skew-dependent.
+            # It saves **no** provider request: the call is issued either
+            # way and `limit` comes from the window, not from the clock.
+            # Nothing about the evidence, causal cut, `provider_as_of`,
+            # coverage or fail-closed rules changes either: the bar that is
+            # dropped is the same bar, dropped one layer earlier.
             rows = self._gateway.fetch(
-                capability, instrument=signal.instrument, limit=limit
+                capability,
+                instrument=signal.instrument,
+                limit=limit,
+                reference_time=reference_time,
             )
         except Exception as exc:
             return AcquisitionOutcome(**base, failure=type(exc).__name__, **unproven)

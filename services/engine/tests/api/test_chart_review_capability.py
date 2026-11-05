@@ -68,7 +68,9 @@ class Gateway:
         self.observations = observations
         self.calls = []
 
-    def fetch(self, capability, *, instrument: str, limit: int):
+    def fetch(
+        self, capability, *, instrument: str, limit: int, reference_time: datetime | None = None
+    ):
         self.calls.append((capability, instrument, limit))
         return self.observations
 

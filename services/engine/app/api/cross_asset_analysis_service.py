@@ -45,7 +45,12 @@ def default_clock() -> datetime:
 
 class CrossAssetMarketDataGateway(Protocol):
     def fetch(
-        self, capability: RuntimeCapability, *, instrument: str, limit: int
+        self,
+        capability: RuntimeCapability,
+        *,
+        instrument: str,
+        limit: int,
+        reference_time: datetime | None = None,
     ) -> Sequence[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint]: ...
 
 
@@ -53,10 +58,21 @@ class LiveCrossAssetMarketDataGateway:
     """Dispatch only through already-accepted capability/provider pairs."""
 
     def fetch(
-        self, capability: RuntimeCapability, *, instrument: str, limit: int
+        self,
+        capability: RuntimeCapability,
+        *,
+        instrument: str,
+        limit: int,
+        reference_time: datetime | None = None,
     ) -> Sequence[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint]:
+        # A request-scoped instant prevents the adapter and runtime from disagreeing
+        # when a candle closes during a provider fetch. Legacy direct gateway
+        # callers without reference_time retain the real-clock behavior.
+        provider_clock = (
+            (lambda: reference_time) if reference_time is not None else default_clock
+        )
         if capability.provider == "TWELVE_DATA" and capability.timeframe is not None:
-            with TwelveDataCrossAssetProvider() as provider:
+            with TwelveDataCrossAssetProvider(clock=provider_clock) as provider:
                 if capability.timeframe == "D1":
                     return provider.fetch_daily(instrument=instrument, limit=limit)
                 return provider.fetch_candles(
@@ -66,7 +82,7 @@ class LiveCrossAssetMarketDataGateway:
             with FmpIndexProvider() as provider:
                 return provider.fetch_index_daily(instrument=instrument, limit=limit)
         if capability.provider == "MASSIVE" and capability.timeframe is not None:
-            with MassiveCrossAssetProvider() as provider:
+            with MassiveCrossAssetProvider(clock=provider_clock) as provider:
                 if capability.timeframe == "D1":
                     return provider.fetch_daily(instrument=instrument, limit=limit)
                 return provider.fetch_candles(
@@ -75,7 +91,7 @@ class LiveCrossAssetMarketDataGateway:
                     limit=limit,
                 )
         if capability.provider == "CTRADER" and capability.timeframe is not None:
-            with CtraderCrossAssetProvider() as provider:
+            with CtraderCrossAssetProvider(clock=provider_clock) as provider:
                 if capability.timeframe == "D1":
                     return provider.fetch_daily(instrument=instrument, limit=limit)
                 return provider.fetch_candles(
@@ -184,7 +200,12 @@ class CrossAssetAnalysisService:
         validate_compatibility(capability=capability, style=style, strategy=strategy)
         reference_time = self._clock()
         observations = tuple(
-            self._gateway.fetch(capability, instrument=canonical, limit=RUNTIME_HISTORY_LIMIT)
+            self._gateway.fetch(
+                capability,
+                instrument=canonical,
+                limit=RUNTIME_HISTORY_LIMIT,
+                reference_time=reference_time,
+            )
         )
         analysis = analyze_cross_asset(
             instrument=canonical,

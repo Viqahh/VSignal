@@ -260,6 +260,9 @@ def test_d163f1_runtime_dispatches_exact_massive_timeframe(monkeypatch) -> None:
     calls: list[tuple[str, str | None, int]] = []
 
     class FakeMassive:
+        def __init__(self, *, clock):
+            self.clock = clock
+
         def __enter__(self):
             return self
 

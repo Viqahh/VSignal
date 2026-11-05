@@ -114,9 +114,16 @@ class CappedCrossAssetGateway:
         self.cap = cap
         self.calls: list[dict] = []
 
-    def fetch(self, capability, *, instrument: str, limit: int):
+    def fetch(
+        self, capability, *, instrument: str, limit: int, reference_time=None
+    ):
         self.calls.append(
-            dict(provider=capability.provider, instrument=instrument, limit=limit)
+            dict(
+                provider=capability.provider,
+                instrument=instrument,
+                limit=limit,
+                reference_time=reference_time,
+            )
         )
         newest = sorted(self.rows, key=lambda row: row.open_time)
         return newest[-self.cap :]
@@ -130,13 +137,16 @@ class FakeCrossAssetGateway:
         self.error = error
         self.calls: list[dict] = []
 
-    def fetch(self, capability, *, instrument: str, limit: int):
+    def fetch(
+        self, capability, *, instrument: str, limit: int, reference_time=None
+    ):
         self.calls.append(
             dict(
                 provider=capability.provider,
                 timeframe=capability.timeframe,
                 instrument=instrument,
                 limit=limit,
+                reference_time=reference_time,
             )
         )
         if self.error is not None:

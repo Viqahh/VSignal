@@ -114,7 +114,9 @@ class _RateLimitedGateway:
     def __init__(self) -> None:
         self.instruments: list[str] = []
 
-    def fetch(self, capability, *, instrument: str, limit: int):
+    def fetch(
+        self, capability, *, instrument: str, limit: int, reference_time: datetime | None = None
+    ):
         self.instruments.append(instrument)
         raise CrossAssetRateLimited("free-tier request limit reached")
 
