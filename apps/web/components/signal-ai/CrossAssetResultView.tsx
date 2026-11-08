@@ -5,6 +5,7 @@ import { formatDecimalOrDash } from "../../lib/format/decimal";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
 import { crossAssetProviderLabel } from "../../lib/product/crossAssetCopy";
 import { STRATEGY_FAMILY_LABEL, TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
+import { DecisionHeader } from "../ui/DecisionHeader";
 import { Notice } from "../ui/Notice";
 import { DefinitionRow, Metric, Stat } from "../ui/Stat";
 import { StructuredExplanationSectionsView } from "../analysis/ExplanationPanel";
@@ -176,6 +177,27 @@ export function CrossAssetResultView({
 
   return (
     <div className="vs-stack" data-testid="cross-asset-analysis-result">
+      {/*
+        The same decision the risk card below states, restated at the top.
+        No price is repeated here: the cross-asset contract carries no
+        risk/reward ratio, so none is shown rather than derived.
+      */}
+      <DecisionHeader
+        testIdPrefix="cross-decision-header"
+        symbol={analysis.instrument}
+        decision={analysis.direction}
+        meta={[
+          dataLabel,
+          TRADING_STYLE_LABEL[analysis.style],
+          STRATEGY_FAMILY_LABEL[analysis.strategy_used],
+        ]}
+        freshnessLabel={
+          referenceOnly ? "Latest Reference Date" : "Last Closed Bar (Open Time, UTC)"
+        }
+        freshness={observation}
+        freshnessValueTestId="cross-data-observation"
+      />
+
       <section className="vs-card" aria-labelledby="cross-market-heading">
         <h2 id="cross-market-heading" className="vs-card__title">Market Overview</h2>
         <div className="vs-grid">
@@ -193,9 +215,6 @@ export function CrossAssetResultView({
             the same strategy and observation date.
           </Notice>
         )}
-        <div className="vs-meta">
-          <span className="vs-meta__item">{referenceOnly ? "Latest Reference Date" : "Last Closed Bar (Open Time, UTC)"}: <b data-testid="cross-data-observation">{observation}</b></span>
-        </div>
       </section>
 
       {mode === "advanced" ? (

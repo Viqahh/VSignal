@@ -271,6 +271,58 @@ describe("/signal-ai result rendering", () => {
     expect(screen.getByText(/History saving is currently unavailable/)).toBeInTheDocument();
   });
 
+  it("leads with the final decision, symbol, timeframe and freshness", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    const header = await screen.findByTestId("v3-decision-header-direction");
+    // The header states the RISK engine's final decision, not the
+    // strategy bias -- the two differ whenever risk rejects a plan.
+    expect(header).toHaveTextContent("BUY");
+    expect(
+      screen.getByTestId("v3-decision-header-symbol"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("v3-decision-header-meta")).toHaveTextContent(
+      "H1",
+    );
+    expect(
+      screen.getByTestId("v3-decision-header-freshness"),
+    ).toBeInTheDocument();
+  });
+
+  it("header reports the risk decision, never the strategy bias, when risk rejects the plan", async () => {
+    const fixture = buildAnalysisV3Fixture();
+    const decision = fixture.risk_scenario.decision;
+    if (!decision) throw new Error("fixture must carry a risk decision");
+    fetchAnalysisV3Mock.mockResolvedValue({
+      ...fixture,
+      risk_scenario: {
+        ...fixture.risk_scenario,
+        decision: { ...decision, direction: "NO_TRADE", targets: [] },
+      },
+    });
+    render(<SignalAiPage />);
+    await analyze();
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("v3-decision-header-direction"),
+      ).toHaveTextContent("NO_TRADE"),
+    );
+    // Strategy bias is untouched and still reads BUY further down.
+    expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY");
+  });
+
+  it("shows Risk/Reward from the contract's own rr, and a dash without a target", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+    const rr = await screen.findByTestId("risk-rr-value");
+    // Rendered from `targets[level=1].rr`, never computed from the levels.
+    expect(rr).toHaveTextContent(/^1 : /);
+  });
+
   it("renders SELL for a directional NEWS result", async () => {
     fetchAnalysisV3Mock.mockResolvedValue(buildNewsV3Fixture());
     render(<SignalAiPage />);

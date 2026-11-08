@@ -1,5 +1,6 @@
 "use client";
 
+import { DecisionHeader } from "../ui/DecisionHeader";
 import { Notice } from "../ui/Notice";
 import { StateCard } from "../ui/StateCard";
 import { DefinitionRow, Metric, Stat } from "../ui/Stat";
@@ -144,8 +145,27 @@ export function SignalAiResultView({
                 : "The strategy threshold was met and the risk plan is valid."
               : "No trade setup passed the strategy and risk rules.";
 
+  // The decision the page concludes with, restated at the top. Taken from
+  // the same `riskDecision` the risk card renders -- never recomputed, and
+  // never substituted when the risk engine produced nothing.
+  const finalDecision = riskDecision ? riskDecision.direction : null;
+
   return (
     <div className="vs-stack">
+      <DecisionHeader
+        testIdPrefix="v3-decision-header"
+        symbol={SYMBOL_DISPLAY_LABEL[overview.symbol] ?? overview.symbol}
+        decision={finalDecision}
+        meta={[
+          overview.timeframe,
+          TRADING_STYLE_LABEL[analysis.trading_style as TradingStyle] ??
+            analysis.trading_style,
+          familyLabel(analysis.selected_strategy_family),
+        ]}
+        freshnessLabel="Market Data As Of"
+        freshness={formatUtcTimestamp(overview.market_data_as_of)}
+      />
+
       {/* A. Market context */}
       <section className="vs-card" aria-labelledby="v3-market-heading">
         <h2 id="v3-market-heading" className="vs-card__title">
@@ -176,10 +196,6 @@ export function SignalAiResultView({
             <b>
               {formatUtcTimestamp(overview.latest_closed_candle.close_time)}
             </b>
-          </span>
-          <span className="vs-meta__item">
-            Market Data As Of:{" "}
-            <b>{formatUtcTimestamp(overview.market_data_as_of)}</b>
           </span>
           <span className="vs-meta__item">
             Candle Open:{" "}
@@ -394,8 +410,17 @@ export function SignalAiResultView({
                   value={
                     firstTarget ? formatDecimalOrDash(firstTarget.price) : "—"
                   }
-                  note={firstTarget ? `${firstTarget.rr}R` : undefined}
                   testId="risk-target-value"
+                />
+                {/*
+                  Risk/Reward is the contract's own `rr` on the accepted
+                  target -- never computed here from entry/stop/target, so
+                  the page cannot publish a ratio the risk engine did not.
+                */}
+                <Metric
+                  label="Risk / Reward"
+                  value={firstTarget ? `1 : ${firstTarget.rr}` : "—"}
+                  testId="risk-rr-value"
                 />
               </div>
             ) : (

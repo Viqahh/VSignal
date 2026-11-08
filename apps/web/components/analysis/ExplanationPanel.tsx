@@ -141,16 +141,14 @@ export function StructuredExplanationSectionsView({
         value={sections.what_would_change_interpretation}
       />
       {(sections.limitations?.length ?? 0) > 0 && (
-        <div style={{ marginBottom: 14 }}>
-          <h3 style={{ fontSize: 14, marginBottom: 4 }}>Limitations</h3>
-          <ul className="vs-list">
+        <section className="vs-ai-section">
+          <h3 className="vs-ai-section__title">Limitations</h3>
+          <ul className="vs-ai-evidence">
             {sections.limitations?.map((limitation, index) => (
-              <li key={index} className="vs-notice">
-                {limitation}
-              </li>
+              <li key={index}>{limitation}</li>
             ))}
           </ul>
-        </div>
+        </section>
       )}
     </div>
   );
@@ -159,13 +157,18 @@ export function StructuredExplanationSectionsView({
 function TextSection({ title, value }: { title: string; value?: string }) {
   if (!value) return null;
   return (
-    <div style={{ marginBottom: 14 }}>
-      <h3 style={{ fontSize: 14, marginBottom: 4 }}>{title}</h3>
-      <p style={{ fontSize: 14, margin: 0 }}>{value}</p>
-    </div>
+    <section className="vs-ai-section">
+      <h3 className="vs-ai-section__title">{title}</h3>
+      <p className="vs-ai-section__body">{value}</p>
+    </section>
   );
 }
 
+/**
+ * Evidence stays a list of separate claims rather than a merged paragraph:
+ * each item is one grounded statement, and running them together would
+ * blur which fact supports which claim.
+ */
 function EvidenceList({
   title,
   items,
@@ -175,15 +178,13 @@ function EvidenceList({
 }) {
   if (items.length === 0) return null;
   return (
-    <div style={{ marginBottom: 14 }}>
-      <h3 style={{ fontSize: 14, marginBottom: 4 }}>{title}</h3>
-      <ul className="vs-list">
+    <section className="vs-ai-section">
+      <h3 className="vs-ai-section__title">{title}</h3>
+      <ul className="vs-ai-evidence">
         {items.map((item, index) => (
-          <li key={index} className="vs-notice">
-            {item.statement}
-          </li>
+          <li key={index}>{item.statement}</li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
