@@ -259,9 +259,10 @@ def test_a_comparison_from_other_evidence_or_another_policy_is_not_this_candles(
 def test_a_candle_boundary_crossed_mid_cycle_fails_closed(tmp_path: Path):
     journal = armed(tmp_path)
     checked(journal)
-    readings = iter([NOW, NOW + timedelta(minutes=15)])
+    readings = iter([NOW])
+    rolled = NOW + timedelta(minutes=15)
 
-    outcome = run_cycle(journal, alert_policy, clock=lambda: next(readings))
+    outcome = run_cycle(journal, alert_policy, clock=lambda: next(readings, rolled))
 
     assert outcome["cycle"] == "RECORDED"
     assert outcome["bar_open_utc"] == BAR.isoformat()
@@ -577,7 +578,10 @@ def test_a_lost_claim_is_reported_not_silently_recorded(
     monkeypatch, tmp_path: Path
 ):
     journal = armed(tmp_path)
-    monkeypatch.setattr(Journal, "resolve_cycle", lambda *_args, **_kwargs: False)
+    # A claim that is no longer ours: the journal refuses to finalize it.
+    monkeypatch.setattr(
+        Journal, "finalize_cycle", lambda *_args, **_kwargs: (False, "NONE")
+    )
 
     outcome = run_cycle(journal, alert_policy, clock=lambda: NOW)
 

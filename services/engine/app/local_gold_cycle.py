@@ -28,7 +28,6 @@ from app.local_gold import (
     UNAVAILABLE_BROKER_REASONS,
     ApprovedPolicy,
     Journal,
-    alert_bar_key,
     broker_freshness,
     completed_bar,
     policy_fingerprint,
@@ -83,65 +82,24 @@ def run_cycle(
             verification, reason, direction = "UNAVAILABLE", BOUNDARY_REASON, "NONE"
     except Exception:  # noqa: BLE001 - a failed cycle must still fail closed
         verification, reason, direction = "UNAVAILABLE", EVALUATION_FAILED_REASON, "NONE"
-    alert, reserved = "SUPPRESSED", None
     try:
-        # The claim is confirmed first and the reservation re-reads the clock,
-        # so expiry, freshness and the cooldown are judged at reservation time.
-        if journal.holds_claim(row_id):
-            alert, reserved = reserve(
-                journal, policy, verification, direction, bar_open, tick()
-            )
-    except Exception:  # noqa: BLE001 - a reservation that fails stays silent
-        alert, reserved = "SUPPRESSED", None
-    if not journal.resolve_cycle(row_id, verification, reason, direction, alert):
-        # The ledger never keeps an alert whose cycle could not be recorded.
-        if reserved is not None:
-            journal.withdraw_bar(reserved)
+        # The verdict, the revalidation and the reservation in one transaction,
+        # against the clock as it is now: expiry, freshness and the cooldown are
+        # judged at reservation time, and a crash leaves neither half behind.
+        resolved, alert = journal.finalize_cycle(
+            row_id,
+            verification,
+            reason,
+            direction,
+            policy=policy,
+            bar_open=bar_open,
+            now=tick(),
+        )
+    except Exception:  # noqa: BLE001 - an unfinished cycle reserves nothing
+        resolved, alert = False, "NONE"
+    if not resolved:
         return _outcome(bar_open, "INTERRUPTED", "UNAVAILABLE", LOST_CLAIM_REASON, "NONE")
     return _outcome(bar_open, "RECORDED", verification, reason, direction, alert)
-
-
-def reserve(
-    journal: Journal,
-    policy: ApprovedPolicy | None,
-    verification: str,
-    direction: str,
-    bar_open: datetime,
-    now: datetime,
-) -> tuple[str, str | None]:
-    """Attempt this candle's automatic reservation under every existing gate.
-
-    Returns the alert state and, when a row was written, its candle key, so a
-    cycle that cannot be recorded can take its own reservation back.
-
-    Nothing new decides anything: the reservation is MVP 1's `reserve_alert`,
-    which enforces the live session (named here so a stopped monitor reads as
-    suppressed rather than as a duplicate), the owner-attested device binding,
-    consent, policy scope and window, broker and reference freshness, candle
-    identity, quote eligibility, the expiry window, the cooldown and the one
-    alert per candle key. A direction that is not BUY/SELL stays silent, an
-    unverified candle reserves nothing, and a saved decision for any other
-    candle is never reused.
-    """
-    if direction not in ("BUY", "SELL"):
-        return "NONE", None
-    analysis = journal.last_analysis()
-    evidence = journal.latest()
-    if (
-        verification != "VERIFIED"
-        or policy is None
-        or analysis is None
-        or evidence is None
-        or analysis.latest_observation != bar_open.isoformat().replace("+00:00", "Z")
-        or analysis.direction.value != direction
-        or not journal.running(now)
-        or not journal.device_bound()
-        or not journal.consent()
-    ):
-        return "SUPPRESSED", None
-    if journal.reserve_alert(analysis, evidence, policy, now):
-        return "RESERVED_DISABLED", alert_bar_key(analysis)
-    return "DUPLICATE_OR_COOLDOWN", None
 
 
 def offline_verdict(

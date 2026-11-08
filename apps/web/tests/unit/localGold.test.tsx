@@ -272,7 +272,8 @@ describe("owner-local Gold BFF", () => {
       monitor: { ...monitored.monitor, manual_session: "STOPPED",
         latest: { ...cycle, session: "STOPPED" } } });
     expect(screen.getByText(/The manual session is stopped/)).toBeInTheDocument();
-    expect(screen.getByText(/no cycle will record anything until it is started again/)).toBeInTheDocument();
+    expect(screen.getByText(/Cycles still record an audit row while it is stopped/)).toBeInTheDocument();
+    expect(screen.getByText(/no alert is reserved until it is started again/)).toBeInTheDocument();
     expect(screen.getByText(/local notification is DISABLED/)).toBeInTheDocument();
     expect(screen.getByText(/approval for it is pending/)).toBeInTheDocument();
   });

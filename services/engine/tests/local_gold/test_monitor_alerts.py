@@ -8,13 +8,20 @@ a manual Check Now already recorded.
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 from datetime import timedelta
 from pathlib import Path
 
+from app import local_gold
+from app import local_gold_cycle as cycle_module
 from app.api import local_gold as gold_api
 from app.local_gold import CYCLE_VIEW_LIMIT, Journal, completed_bar, view_binding
-from app.local_gold_cycle import EVALUATION_FAILED_REASON, reserve, run_cycle
+from app.local_gold_cycle import (
+    EVALUATION_FAILED_REASON,
+    LOST_CLAIM_REASON,
+    run_cycle,
+)
 from tests.local_gold.test_local_gold import NOW, alert_policy, build, evidence
 from tests.local_gold.test_monitor_cycle import (  # noqa: F401 - autouse fixture
     BAR,
@@ -43,9 +50,14 @@ def test_an_automatic_cycle_reserves_once_per_candle(tmp_path: Path):
     assert [row[1] for row in alerts(journal)] == ["DISABLED"]
     # One alert per candle is durable in SQLite: a repeated attempt for the
     # same candle is refused and adds nothing, whatever asks for it.
-    again, row = reserve(journal, alert_policy(), "VERIFIED", "BUY", BAR, NOW)
+    row_id = journal.claim_cycle(BAR + timedelta(minutes=15), NOW)[1]
+    assert row_id is not None
+    again = journal.finalize_cycle(
+        row_id, "VERIFIED", VERIFIED_REASON, "BUY",
+        policy=alert_policy(), bar_open=BAR, now=NOW,
+    )
 
-    assert (again, row) == ("DUPLICATE_OR_COOLDOWN", None)
+    assert again == (True, "DUPLICATE_OR_COOLDOWN")
     assert len(alerts(journal)) == 1
 
 
@@ -266,7 +278,7 @@ def test_a_decision_is_bound_to_the_view_it_came_from(tmp_path: Path):
     journal.save_view(view)
 
     assert journal.last_analysis() is None
-    assert reserve(journal, alert_policy(), "VERIFIED", "BUY", BAR, NOW) == ("SUPPRESSED", None)
+    assert run_cycle(journal, alert_policy, clock=CLOCK)["alert"] == "SUPPRESSED"
     assert alerts(journal) == []
 
 
@@ -326,32 +338,135 @@ def test_concurrent_readers_never_pair_an_old_decision_with_a_new_view(tmp_path:
     assert any(served)
 
 
-def test_a_lost_claim_leaves_no_orphan_reservation(monkeypatch, tmp_path: Path):
+def test_a_claim_lost_during_the_cycle_reserves_nothing(monkeypatch, tmp_path: Path):
     journal = armed(tmp_path)
     checked(journal)
-    original = Journal.resolve_cycle
 
-    def hijacked(self, *args, **kwargs):
-        # The claim is taken over between the reservation and the resolution.
-        original(self, *args, **kwargs)
-        return False
+    def verdict_then_takeover(journal_, policy, bar_open, now):
+        # Another cycle takes the claim over while this one evaluates.
+        with journal_.open() as db:
+            db.execute("DELETE FROM state WHERE key='cycle_claim'")
+        return "VERIFIED", VERIFIED_REASON, "BUY"
 
-    monkeypatch.setattr(Journal, "resolve_cycle", hijacked)
+    monkeypatch.setattr(cycle_module, "offline_verdict", verdict_then_takeover)
 
     outcome = run_cycle(journal, alert_policy, clock=CLOCK)
 
     assert outcome["cycle"] == "INTERRUPTED"
+    assert outcome["reason"] == LOST_CLAIM_REASON
     assert outcome["alert"] == "NONE"
-    # The reservation this cycle made is withdrawn, not left pending.
-    assert [row[1] for row in alerts(journal)] == ["CANCELLED"]
+    # Nothing was reserved, because the verdict and the alert are one write.
+    assert alerts(journal) == []
+    assert cycles(journal)[0][1] == "CLAIMED"
 
 
-def test_a_cycle_that_no_longer_holds_its_claim_reserves_nothing(
+def test_another_process_cannot_resolve_or_reserve_this_claim(
     monkeypatch, tmp_path: Path
 ):
     journal = armed(tmp_path)
     checked(journal)
-    monkeypatch.setattr(Journal, "holds_claim", lambda self, row_id: False)
+    row_id = journal.claim_cycle(BAR, NOW)[1]
+    assert row_id is not None
+    monkeypatch.setattr(local_gold, "RUN_ID", "f" * 32)  # a restarted backend
+
+    assert journal.finalize_cycle(
+        row_id, "VERIFIED", VERIFIED_REASON, "BUY",
+        policy=alert_policy(), bar_open=BAR, now=NOW,
+    ) == (False, "NONE")
+    assert alerts(journal) == []
+    assert cycles(journal)[0][1] == "CLAIMED"
+
+
+def test_a_crash_between_the_alert_and_the_verdict_leaves_neither(
+    monkeypatch, tmp_path: Path
+):
+    journal = armed(tmp_path)
+    checked(journal)
+    opened = Journal.open
+
+    class Crashing(sqlite3.Connection):
+        def execute(self, sql, *args):  # noqa: D102 - a failpoint, not an API
+            if sql.startswith("UPDATE cycles SET verification=?"):
+                raise sqlite3.OperationalError("power lost")
+            return super().execute(sql, *args)
+
+    def crashing_open(self):
+        db = opened(self)
+        db.close()
+        return sqlite3.connect(self.path, timeout=5, factory=Crashing)
+
+    monkeypatch.setattr(Journal, "open", crashing_open)
+
+    outcome = run_cycle(journal, alert_policy, clock=CLOCK)
+
+    monkeypatch.setattr(Journal, "open", opened)
+    assert outcome["cycle"] == "INTERRUPTED"
+    # The alert was rolled back with the verdict: no orphan reservation.
+    assert alerts(journal) == []
+    assert cycles(journal)[0][1] == "CLAIMED"
+    # And the next claim marks the abandoned row INTERRUPTED rather than
+    # letting that candle be processed again.
+    later = NOW + timedelta(minutes=15)
+    journal.set_running(True, later, 1200)
+    checked(journal, bar=completed_bar(later))
+    run_cycle(journal, alert_policy, clock=lambda: later)
+
+    assert cycles(journal)[0][1] == "INTERRUPTED"
+    assert alerts(journal) == []
+
+
+def test_a_check_that_becomes_unverified_before_the_reservation_blocks_it(
+    monkeypatch, tmp_path: Path
+):
+    journal = armed(tmp_path)
+    checked(journal)  # view A: VERIFIED for this candle
+    analysis, _ = build()
+
+    def verdict_then_new_check(journal_, policy, bar_open, now):
+        verdict = ("VERIFIED", VERIFIED_REASON, "BUY")
+        # View B lands for the same candle and the same direction, but its
+        # comparison did not pass. The reservation must see B, not A.
+        view = {
+            **(journal_.last_view() or {}),
+            "verification": "MISMATCH",
+            "reason": "Closed candle prices outside approved tolerance",
+            "checked_at_utc": (NOW + timedelta(seconds=1)).isoformat(),
+        }
+        journal_.save_checked(view, analysis)
+        return verdict
+
+    monkeypatch.setattr(cycle_module, "offline_verdict", verdict_then_new_check)
+
+    outcome = run_cycle(journal, alert_policy, clock=CLOCK)
+
+    assert outcome["cycle"] == "RECORDED"
+    assert outcome["alert"] == "SUPPRESSED"
+    assert alerts(journal) == []
+
+
+def test_evidence_replaced_before_the_reservation_blocks_it(
+    monkeypatch, tmp_path: Path
+):
+    journal = armed(tmp_path)
+    checked(journal)
+
+    def verdict_then_new_evidence(journal_, policy, bar_open, now):
+        # A newer capture arrives: the view that verified this candle no longer
+        # describes the latest evidence, so nothing may be reserved on it.
+        later = NOW + timedelta(seconds=1)
+        assert journal_.ingest(
+            evidence(
+                nonce="c" * 32,
+                bridge_read_before_utc=NOW,
+                bridge_read_after_utc=later,
+                tick_time_server=NOW.replace(tzinfo=None) + timedelta(seconds=1),
+                tick_time_msc_raw=int(later.timestamp() * 1000),
+                snapshot_sha256=f"{int(later.timestamp() * 1000):064x}",
+            )
+        )
+        return "VERIFIED", VERIFIED_REASON, "BUY"
+
+    monkeypatch.setattr(cycle_module, "offline_verdict", verdict_then_new_evidence)
 
     outcome = run_cycle(journal, alert_policy, clock=CLOCK)
 
@@ -371,5 +486,6 @@ def test_expiry_is_judged_when_the_reservation_is_attempted(tmp_path: Path):
     outcome = run_cycle(journal, alert_policy, clock=lambda: next(readings))
 
     assert outcome["verification"] == "VERIFIED"
-    assert outcome["alert"] == "DUPLICATE_OR_COOLDOWN"
+    # An expired candle is silence, not a refused duplicate.
+    assert outcome["alert"] == "SUPPRESSED"
     assert alerts(journal) == []
