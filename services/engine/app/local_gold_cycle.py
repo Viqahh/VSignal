@@ -9,8 +9,10 @@ for the candle it was produced for.
 
 What a cycle therefore never does: construct a market-data gateway or reach a
 provider (nothing in this module's import graph can), reserve or cancel an
-alert, export, send, pair a handset, touch MT5, start or stop a session, or
-write the status view. Automatic reservation belongs to MVP2-C.
+export, send, pair a handset, touch MT5, start or stop a session, or write
+the status view. It may reserve one alert (MVP2-C) and only through MVP 1's
+own `reserve_alert`, so every approval, suppression, cooldown and
+deduplication gate is the one already in force.
 
 Its only durable effect is its own audit row and the deduplication watermark:
 claimed in one transaction before any evaluation, resolved in one transaction
@@ -68,21 +70,36 @@ def run_cycle(
             DUPLICATE_REASON if claim == "DUPLICATE" else CORRUPT_REASON,
             "NONE",
         )
+    policy = None
     try:
-        verification, reason, direction = offline_verdict(
-            journal, policy_source(), bar_open, now
-        )
+        # Inside the handler: a policy that cannot be read after the claim must
+        # resolve the claimed row as UNAVAILABLE, never leave it CLAIMED.
+        policy = policy_source()
+        verification, reason, direction = offline_verdict(journal, policy, bar_open, now)
         if completed_bar(tick()) != bar_open:
             # The candle rolled over while this cycle ran, so the verdict is
             # about a candle that is no longer the one being claimed.
             verification, reason, direction = "UNAVAILABLE", BOUNDARY_REASON, "NONE"
     except Exception:  # noqa: BLE001 - a failed cycle must still fail closed
         verification, reason, direction = "UNAVAILABLE", EVALUATION_FAILED_REASON, "NONE"
-    # MVP2-A reserves nothing: a direction is recorded and stays silent.
-    alert = "SUPPRESSED" if direction in ("BUY", "SELL") else "NONE"
-    if not journal.resolve_cycle(row_id, verification, reason, direction, alert):
+    try:
+        # The verdict, the revalidation and the reservation in one transaction,
+        # against the clock as it is now: expiry, freshness and the cooldown are
+        # judged at reservation time, and a crash leaves neither half behind.
+        resolved, alert = journal.finalize_cycle(
+            row_id,
+            verification,
+            reason,
+            direction,
+            policy=policy,
+            bar_open=bar_open,
+            now=tick(),
+        )
+    except Exception:  # noqa: BLE001 - an unfinished cycle reserves nothing
+        resolved, alert = False, "NONE"
+    if not resolved:
         return _outcome(bar_open, "INTERRUPTED", "UNAVAILABLE", LOST_CLAIM_REASON, "NONE")
-    return _outcome(bar_open, "RECORDED", verification, reason, direction)
+    return _outcome(bar_open, "RECORDED", verification, reason, direction, alert)
 
 
 def offline_verdict(
@@ -149,7 +166,12 @@ def offline_verdict(
 
 
 def _outcome(
-    bar_open: datetime, cycle: str, verification: str, reason: str, direction: str
+    bar_open: datetime,
+    cycle: str,
+    verification: str,
+    reason: str,
+    direction: str,
+    alert: str | None = None,
 ) -> dict:
     return {
         "cycle": cycle,
@@ -157,6 +179,8 @@ def _outcome(
         "verification": verification,
         "reason": reason,
         "direction": direction,
-        "alert": "SUPPRESSED" if direction in ("BUY", "SELL") else "NONE",
+        "alert": alert
+        if alert is not None
+        else ("SUPPRESSED" if direction in ("BUY", "SELL") else "NONE"),
         "delivery": "DISABLED",
     }

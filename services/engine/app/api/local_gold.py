@@ -23,6 +23,7 @@ from app.local_gold import (
     UNAVAILABLE_BROKER_REASONS,
     ApprovedPolicy,
     BrokerEvidence,
+    CorruptWatermark,
     Journal,
     broker_freshness,
     compare,
@@ -80,7 +81,51 @@ def _policy() -> ApprovedPolicy | None:
         return None
 
 
+def _monitor(journal: Journal, now: datetime | None = None) -> dict:
+    """Read-only cycle audit and monitor health for the owner's dashboard.
+
+    Derived from rows the cycles already wrote, so it is never saved with the
+    view and never decides anything.
+
+    It claims no more than the engine can support. `manual_session` is the
+    owner's manual session and nothing else: it is not a heartbeat, because
+    `scheduler` is `NONE` — a cycle runs only when this engine is asked for
+    one. Capture provenance stays `UNVERIFIED`, since the engine cannot attest
+    whether a capture was synthetic or real; only the local demo environment
+    may label a run simulated. `notification` stays `DISABLED` because D6 is
+    unanswered, so a stopped-for-cause monitor is shown here and nowhere else.
+    """
+    now = now or datetime.now(UTC)
+    history = journal.cycle_history()
+    watermark = None
+    try:
+        processed = journal.last_processed_bar()
+        watermark = processed.isoformat() if processed else None
+    except CorruptWatermark:
+        watermark = "UNREADABLE"
+    return {
+        "cycles": history,
+        "monitor": {
+            "last_processed_bar_utc": watermark,
+            "latest": history[0] if history else None,
+            "cycles_recorded": sum(1 for row in history if row["verification"] != "CLAIMED"),
+            "gaps": sum(1 for row in history if row["verification"] != "VERIFIED"),
+            "interrupted": sum(1 for row in history if row["verification"] == "INTERRUPTED"),
+            "last_cycle_utc": history[0]["recorded_utc"] if history else None,
+            "manual_session": "LIVE" if journal.running(now) else "STOPPED",
+            "scheduler": "NONE",
+            "provenance": "UNVERIFIED",
+            "notification": "DISABLED",
+        },
+    }
+
+
 def _status(journal: Journal, now: datetime | None = None) -> dict:
+    now = now or datetime.now(UTC)
+    return {**_view(journal, now), **_monitor(journal, now)}
+
+
+def _view(journal: Journal, now: datetime | None = None) -> dict:
     # A handoff the journal could not take back is owner-actionable: the file
     # is still in the terminal folder where the manual sender would find it.
     stuck = journal.withdrawal_failure()
@@ -327,7 +372,8 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
             if policy
             else None,
         }
-        journal.save_view(view)
+        # One unit: no reader can pair this view with another check's decision.
+        journal.save_checked(view, build.analysis)
         return view
     except Exception:
         journal.clear_view()
@@ -344,7 +390,9 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
 @router.post("/check")
 async def check_now(request: Request) -> dict:
     _guard(request)
-    return await run_in_threadpool(check, _journal())
+    journal = _journal()
+    result = await run_in_threadpool(check, journal)
+    return {**result, **_monitor(journal)}
 
 
 @router.post("/cycle")
@@ -357,7 +405,9 @@ async def cycle(request: Request) -> dict:
     passes the cycle nothing but the journal and the approved policy reader.
     """
     _guard(request)
-    return await run_in_threadpool(run_cycle, _journal(), _policy)
+    journal = _journal()
+    result = await run_in_threadpool(run_cycle, journal, _policy)
+    return {**result, **_monitor(journal)}
 
 
 @router.post("/challenge")
