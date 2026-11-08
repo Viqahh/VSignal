@@ -129,8 +129,8 @@ export function GoldMonitor() {
     </div>}
     {view && <>
       <div className="rounded-lg border border-border bg-card p-4" role="status" aria-live="polite">
-        <p className="font-semibold">Monitoring: {view.running ? "OBSERVING" : "STOPPED"}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{view.running ? "Observing new local broker snapshots. No scheduler is active." : "Manual monitoring stopped. The verification below is the last check, not an active session."}</p>
+        <p className="font-semibold">Manual session: {view.running ? "ACTIVE" : "STOPPED"}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{view.running ? "The owner's manual session is open, so an eligible alert may be reserved. Nothing observes or polls on its own: no automatic scheduler runs here." : "The manual session is stopped, so no alert can be reserved. The verification below is the last check, not an active session."}</p>
       </div>
       <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
         <p className="text-sm font-medium">Last completed-bar verification</p>
@@ -199,7 +199,7 @@ export function GoldMonitor() {
           <div><dt className="text-muted-foreground">Unusable candles</dt><dd>{view.monitor.gaps}</dd></div>
           <div><dt className="text-muted-foreground">Interrupted</dt><dd>{view.monitor.interrupted}</dd></div>
         </dl>
-        {view.monitor.manual_session === "STOPPED" && <p role="status" className="mt-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">The manual session is stopped. Cycles still record an audit row while it is stopped, but nothing is verified and no alert is reserved until it is started again. Nothing notifies the owner about that either: local notification is {view.monitor.notification} and owner approval for it is pending.</p>}
+        {view.monitor.manual_session === "STOPPED" && <p role="status" className="mt-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">The manual session is stopped. A cycle can still record its own verification result in this audit while it is stopped; what it cannot do is reserve an alert until the session is started again. Nothing notifies the owner about that either: local notification is {view.monitor.notification} and owner approval for it is pending.</p>}
         {view.cycles && view.cycles.length > 0 ? <ul className="mt-3 divide-y divide-border text-sm">
           {view.cycles.map((cycle) => <li key={`${cycle.bar_open_utc}-${cycle.recorded_utc}`} className="flex flex-col gap-1 py-2 sm:flex-row sm:items-baseline sm:gap-3">
             <span className="shrink-0 font-mono text-xs">{formatUtcTimestamp(cycle.bar_open_utc, true)}</span>

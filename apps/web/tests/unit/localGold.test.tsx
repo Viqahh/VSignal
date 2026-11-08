@@ -81,13 +81,13 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
-    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...checked, running: true }), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Start manual monitoring" }));
-    expect(await screen.findByText("Monitoring: OBSERVING")).toBeInTheDocument();
+    expect(await screen.findByText("Manual session: ACTIVE")).toBeInTheDocument();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(checked), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
     expect(screen.getByText("Last completed-bar verification")).toBeInTheDocument();
     expect(screen.getByText("VERIFIED")).toBeInTheDocument();
     expect(screen.getByText("Checked: 23 Sep 2026, 12:00:00 UTC")).toBeInTheDocument();
@@ -195,7 +195,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
-    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
     fetchMock.mockResolvedValueOnce(new Response("{}", { status }));
     fireEvent.click(screen.getByRole("button", { name: "Check Now" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
@@ -241,6 +241,16 @@ describe("owner-local Gold BFF", () => {
     await screen.findByText("Per-candle cycle audit");
   }
 
+  it("never claims an observer while no scheduler runs", async () => {
+    await open({ ...monitored, running: true });
+    // The manual session is a session, not an observer: with scheduler NONE
+    // nothing on the page may say anything is observing or polling.
+    expect(screen.getByText("Manual session: ACTIVE")).toBeInTheDocument();
+    expect(screen.getByText(/no automatic scheduler runs here/)).toBeInTheDocument();
+    expect(screen.queryByText(/OBSERVING/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Observing new local broker snapshots/)).not.toBeInTheDocument();
+  });
+
   it("shows the cycle audit and per-bar reasons without implying a heartbeat", async () => {
     await open(monitored);
     expect(screen.getAllByText("23 Sep 2026, 11:45:00 UTC").length).toBeGreaterThan(0);
@@ -271,9 +281,10 @@ describe("owner-local Gold BFF", () => {
     await open({ ...monitored, running: false, cycles: [{ ...cycle, session: "STOPPED" }],
       monitor: { ...monitored.monitor, manual_session: "STOPPED",
         latest: { ...cycle, session: "STOPPED" } } });
-    expect(screen.getByText(/The manual session is stopped/)).toBeInTheDocument();
-    expect(screen.getByText(/Cycles still record an audit row while it is stopped/)).toBeInTheDocument();
-    expect(screen.getByText(/no alert is reserved until it is started again/)).toBeInTheDocument();
+    expect(screen.getByText("Manual session: STOPPED")).toBeInTheDocument();
+    expect(screen.getByText(/so no alert can be reserved/)).toBeInTheDocument();
+    expect(screen.getByText(/can still record its own verification result in this audit/)).toBeInTheDocument();
+    expect(screen.getByText(/cannot do is reserve an alert until the session is started again/)).toBeInTheDocument();
     expect(screen.getByText(/local notification is DISABLED/)).toBeInTheDocument();
     expect(screen.getByText(/approval for it is pending/)).toBeInTheDocument();
   });
@@ -300,7 +311,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
-    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
     expect(screen.queryByText("Per-candle cycle audit")).not.toBeInTheDocument();
   });
 
