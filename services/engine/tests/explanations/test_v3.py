@@ -144,3 +144,33 @@ def test_v3_contribution_facts_are_in_the_allowlist_sent_to_the_provider():
     contributions = build.analysis.strategy_analysis.decision.contributions
     for contribution in contributions:
         assert f"technical.contribution.{contribution.rule_id}" in request.allowed_fact_ids
+
+
+def test_v3_provenance_names_the_crypto_v3_prompt_identity():
+    """A stored v3 explanation must name the constraints it was generated
+    under. It was previously attributed to the v1 identity while being sent
+    a strictly larger constraint set."""
+    from app.explanations.models import (
+        CRYPTO_V3_EXPLANATION_PROMPT_VERSION,
+        EXPLANATION_PROMPT_VERSION,
+    )
+
+    _, provenance = build_v3_explanation_input(_build())
+    assert provenance.prompt_version == CRYPTO_V3_EXPLANATION_PROMPT_VERSION
+    assert provenance.prompt_version != EXPLANATION_PROMPT_VERSION
+
+
+def test_crypto_v3_service_request_matches_the_stored_provenance_identity():
+    """Request and provenance must agree, or an audit cannot tell which
+    prompt produced a stored answer."""
+    facts, provenance = build_v3_explanation_input(_build())
+    provider = CapturingProvider()
+    asyncio.run(
+        ExplanationService(provider, surface="CRYPTO_V3").explain_facts(
+            facts=facts, provenance=provenance
+        )
+    )
+
+    assert len(provider.calls) == 1
+    assert provider.calls[0].prompt_version == provenance.prompt_version
+    assert provider.calls[0].positioning_constraints == CRYPTO_V3_PROMPT_CONSTRAINTS

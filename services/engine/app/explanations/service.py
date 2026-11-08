@@ -33,10 +33,9 @@ from .observability import (
     provider_failure_outcome,
 )
 from .prompt import (
-    CRYPTO_V3_PROMPT_CONSTRAINTS,
-    PROMPT_CONSTRAINTS,
     ExplanationProviderRequest,
     build_provider_request,
+    prompt_profile,
 )
 from .provider import ExplanationProvider, ProviderError
 
@@ -88,13 +87,11 @@ class ExplanationService:
             log_explanation_outcome(self._surface, ExplanationOutcome.UNAVAILABLE)
             return ExplanationResult(status=ExplanationStatus.UNAVAILABLE, provenance=provenance)
 
+        constraints, prompt_version = prompt_profile(self._surface)
         request = build_provider_request(
             facts,
-            positioning_constraints=(
-                CRYPTO_V3_PROMPT_CONSTRAINTS
-                if self._surface == "CRYPTO_V3"
-                else PROMPT_CONSTRAINTS
-            ),
+            positioning_constraints=constraints,
+            prompt_version=prompt_version,
         )
         allowed_fact_ids = frozenset(request.allowed_fact_ids)
 

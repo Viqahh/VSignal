@@ -264,12 +264,21 @@ export function buildNewsV3Fixture(): DecisionSupportAnalysisV3 {
       */
       news_evidence: {
         event: {
-          event_id: "c1752f11a7f96b14739da4561cd8be065f0d28d29511c37050175e0252d3c8fd",
+          /*
+            Deliberately self-evidently synthetic. An invented headline
+            attributed to a real outlet at a real-looking URL turns every
+            review screenshot into something that can be mistaken for
+            reporting -- the same failure the product's own rule against
+            inventing headlines exists to prevent. `event_id` is the
+            engine's `compute_event_id(symbol, url, published_at)` for
+            exactly these values.
+          */
+          event_id: "8fa12377c6c81d18203d9845b167f65a36d2cb7f6b019c97b5d3a3a589168278",
           symbol: "BTCUSDT",
           provider: "ALPHA_VANTAGE_NEWS_SENTIMENT",
-          source: "Cointelegraph",
-          title: "Spot bitcoin ETFs post record daily outflow",
-          url: "https://www.cointelegraph.com/news/btc-etf-outflow-record",
+          source: "Example Newswire (fixture)",
+          title: "FIXTURE: sample market-moving headline (not a real article)",
+          url: "https://example.test/fixture/news/btc-sample-event",
           published_at: "2026-09-21T14:12:00Z",
           fetched_at: "2026-09-21T15:00:05Z",
         },

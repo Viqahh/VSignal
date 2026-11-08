@@ -5,8 +5,8 @@ from __future__ import annotations
 from app.multi_strategy.analysis import AnalysisBuildResultV3, DecisionSupportAnalysisV3
 
 from .models import (
+    CRYPTO_V3_EXPLANATION_PROMPT_VERSION,
     EXPLANATION_CONTRACT_VERSION,
-    EXPLANATION_PROMPT_VERSION,
     EXPLANATION_SCHEMA_VERSION,
     ExplanationProvenance,
     Fact,
@@ -123,7 +123,7 @@ def build_v3_artifact_explanation_input(
     provenance = ExplanationProvenance(
         context_version=V3_ANALYSIS_CONTEXT_VERSION,
         contract_version=EXPLANATION_CONTRACT_VERSION,
-        prompt_version=EXPLANATION_PROMPT_VERSION,
+        prompt_version=CRYPTO_V3_EXPLANATION_PROMPT_VERSION,
         schema_version=EXPLANATION_SCHEMA_VERSION,
         symbol=overview.symbol,
         timeframe=overview.timeframe,

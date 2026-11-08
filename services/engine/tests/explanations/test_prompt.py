@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from app.explanations.facts import build_fact_catalog
 from app.explanations.models import (
+    CRYPTO_V3_EXPLANATION_PROMPT_VERSION,
     EXPLANATION_CONTRACT_VERSION,
     EXPLANATION_PROMPT_VERSION,
     EXPLANATION_SCHEMA_VERSION,
@@ -14,6 +15,7 @@ from app.explanations.prompt import (
     PROMPT_CONSTRAINTS,
     REQUIRED_OUTPUT_SECTIONS,
     build_provider_request,
+    prompt_profile,
 )
 
 from .conftest import make_context
@@ -107,3 +109,39 @@ def test_v3_constraints_steer_rule_level_evidence_without_loosening_grounding():
     assert "do not predict future price" in joined
     assert "if risk.status is not AVAILABLE, do not invent risk levels" in joined
     assert "for every numeric statement, use only an exact number present in fact_catalog" in joined
+
+
+# --------------------------------------------------------------------------- #
+# Prompt version identity. The CRYPTO_V3 surface sends a strictly larger
+# constraint set, so it cannot share the legacy v1 identity -- two different
+# prompts would otherwise be attributable to one version string.
+# --------------------------------------------------------------------------- #
+
+def test_legacy_v1_prompt_identity_is_unchanged():
+    """Stored v1 artifacts and their validators are pinned to this string."""
+    assert EXPLANATION_PROMPT_VERSION == "decision-support-explanation-v0.1"
+    constraints, version = prompt_profile("LEGACY_V1")
+    assert constraints == PROMPT_CONSTRAINTS
+    assert version == EXPLANATION_PROMPT_VERSION
+
+
+def test_crypto_v3_constraints_carry_their_own_identity():
+    constraints, version = prompt_profile("CRYPTO_V3")
+    assert constraints == CRYPTO_V3_PROMPT_CONSTRAINTS
+    assert version == CRYPTO_V3_EXPLANATION_PROMPT_VERSION
+    assert version != EXPLANATION_PROMPT_VERSION
+    # A superset, never a divergent rewrite: every v1 rule still applies.
+    assert set(PROMPT_CONSTRAINTS) < set(CRYPTO_V3_PROMPT_CONSTRAINTS)
+
+
+def test_request_prompt_version_follows_the_constraint_set():
+    """The identity a provider is sent must name the constraints it was
+    sent, or provenance records a prompt that was never used."""
+    catalog = build_fact_catalog(make_context())
+    for surface in ("LEGACY_V1", "CRYPTO_V3"):
+        constraints, version = prompt_profile(surface)
+        request = build_provider_request(
+            catalog, positioning_constraints=constraints, prompt_version=version
+        )
+        assert request.positioning_constraints == constraints
+        assert request.prompt_version == version

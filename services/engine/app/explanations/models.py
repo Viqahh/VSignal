@@ -19,7 +19,17 @@ from app.ai_failures import AiProviderFailureReason
 ANALYSIS_CONTEXT_VERSION = "analysis-context-v0.1"
 EXPLANATION_CONTRACT_VERSION = "ai-explanation-v0.1"
 EXPLANATION_SCHEMA_VERSION = "ai-explanation-schema-v0.1"
+#: The legacy v1 prompt identity. FROZEN: stored v1 artifacts, their
+#: schemas and their validators are attributed to this exact string.
 EXPLANATION_PROMPT_VERSION = "decision-support-explanation-v0.1"
+
+#: The CRYPTO_V3 surface sends a strictly larger constraint set
+#: (``CRYPTO_V3_PROMPT_CONSTRAINTS``), so it cannot honestly claim the v1
+#: identity: two different prompts would be attributable to one version.
+#: Carried by both the provider request and the stored provenance, so a
+#: stored explanation names the constraints it was actually generated
+#: under. Bump only when those constraints change.
+CRYPTO_V3_EXPLANATION_PROMPT_VERSION = "decision-support-explanation-crypto-v3-v0.2"
 
 
 class ExplanationStatus(StrEnum):
