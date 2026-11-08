@@ -85,7 +85,23 @@ const TREND_DECISION = {
   max_abs_strategy_score: 8,
   signal_strength: 75,
   confidence: null,
-  contributions: [{ rule_id: "EMA_STACK_BULL", score: 3 }],
+  /*
+    The exact rule ids and per-rule scores `trend-baseline-v0.2`
+    (`app/trading_modes/signal.py`) emits, summing to the
+    `strategy_score: 6` above. Two earlier shapes were wrong here: a lone
+    `EMA_STACK_BULL`, which is not a rule the engine emits at all, and
+    then a mix of rules belonging to other strategy families at scores
+    that family never assigns. Both made the evidence card reviewable
+    only against an artifact the engine cannot build.
+  */
+  contributions: [
+    { rule_id: "TREND_FULL_BULL", score: 3 },
+    { rule_id: "EMA_SLOPE_BULL", score: 1 },
+    { rule_id: "RSI_BULL_ZONE", score: 1 },
+    { rule_id: "ADX_BULL_CONFIRM", score: 1 },
+    { rule_id: "BREAKOUT_HIGH20", score: 1 },
+    { rule_id: "RSI_LONG_EXTREME_PENALTY", score: -1 },
+  ],
   quality_reasons: [] as string[],
 };
 
@@ -174,7 +190,12 @@ export function buildAutoRoutedV3Fixture(): DecisionSupportAnalysisV3 {
         strategy_score: 4,
         max_abs_strategy_score: 6,
         signal_strength: 66,
-        contributions: [{ rule_id: "BREAKOUT_HIGH20", score: 2 }],
+        // BREAKOUT's own rule scores, summing to the `strategy_score: 4`
+        // above -- a single +2 rule cannot produce a total of 4.
+        contributions: [
+          { rule_id: "BREAKOUT_HIGH20", score: 3 },
+          { rule_id: "VOLUME_BREAKOUT_CONFIRM", score: 1 },
+        ],
       },
       unavailable_reason: null,
       routing_audit: {
@@ -234,6 +255,40 @@ export function buildNewsV3Fixture(): DecisionSupportAnalysisV3 {
         news_reaction_return: "-0.00420000",
       },
     },
+    /*
+      The risk scenario MUST agree with the strategy direction.
+      `app/multi_strategy/risk.py` sets `RiskDecisionV3.direction` to
+      either `strategy_decision.direction` or `NO_TRADE` -- a BUY risk
+      plan under a SELL strategy decision is unreachable in production.
+      Overriding `strategy_analysis` alone used to leave this fixture
+      inheriting the base BUY plan, producing an artifact the engine
+      cannot emit. The geometry below mirrors the base BUY plan around
+      the entry: stop ABOVE entry, targets BELOW it, same 1250 R.
+    */
+    risk_scenario: {
+      status: "AVAILABLE",
+      analysis_price: "80380.01000000",
+      reference_entry: "80400.00000000",
+      entry_source: "BINANCE_SPOT_LAST_TRADE",
+      entry_as_of: "2026-09-21T15:00:00Z",
+      decision: {
+        ...RISK_DECISION,
+        strategy_family: "NEWS",
+        strategy_version: "news-event-response-v0.1",
+        candidate_direction: "SELL",
+        direction: "SELL",
+        structure_reference: "81600.00000000",
+        structure_stop: "81650.00000000",
+        minimum_stop: "80880.00000000",
+        stop: "81650.00000000",
+        targets: [
+          { level: 1, price: "77900.00000000", rr: 2 },
+          { level: 2, price: "76650.00000000", rr: 3 },
+          { level: 3, price: "75400.00000000", rr: 4 },
+        ],
+        signal_strength: null,
+      },
+    },
     versions: {
       contract_version: "decision-support-analysis-v0.3",
       feature_version: "features-v0.2",
@@ -288,6 +343,17 @@ export function buildNoTradeNoEntryV3Fixture(): DecisionSupportAnalysisV3 {
         direction: "NO_TRADE",
         strategy_score: 1,
         signal_strength: 12,
+        /*
+          A sub-threshold trend set that really sums to 1. Inheriting the
+          base contributions left a breakdown totalling 6 beside a
+          declared score of 1, so the card explained a signal the
+          decision never had.
+        */
+        contributions: [
+          { rule_id: "TREND_EMA20_ABOVE_EMA50", score: 1 },
+          { rule_id: "PRICE_ABOVE_EMA100", score: 1 },
+          { rule_id: "RSI_LONG_EXTREME_PENALTY", score: -1 },
+        ],
         quality_reasons: ["SCORE_BELOW_BUY_SELL_THRESHOLD"],
       },
       unavailable_reason: null,
@@ -332,6 +398,40 @@ export function buildNewsNoFreshEventV3Fixture(): DecisionSupportAnalysisV3 {
       unavailable_reason: null,
       routing_audit: null,
       news_evidence: null,
+    },
+    /*
+      A NO_TRADE strategy direction takes `risk.py`'s
+      `_no_trade(reason=SIGNAL_NOT_DIRECTIONAL)` path, which nulls every
+      level and empties `targets`. Inheriting the base BUY plan here
+      produced an artifact with a NO_TRADE decision and a full set of
+      BUY levels -- another shape the engine cannot emit.
+    */
+    risk_scenario: {
+      status: "AVAILABLE",
+      analysis_price: "80380.01000000",
+      reference_entry: "80400.00000000",
+      entry_source: "BINANCE_SPOT_LAST_TRADE",
+      entry_as_of: "2026-09-21T15:00:00Z",
+      decision: {
+        ...RISK_DECISION,
+        strategy_family: "NEWS",
+        strategy_version: "news-event-response-v0.1",
+        candidate_direction: "NO_TRADE",
+        direction: "NO_TRADE",
+        entry: null,
+        atr14: null,
+        structure_reference: null,
+        structure_stop: null,
+        minimum_stop: null,
+        risk_distance: null,
+        max_allowed_risk_distance: null,
+        stop: null,
+        targets: [],
+        holding_horizon_seconds: null,
+        expires_at: null,
+        signal_strength: null,
+        risk_reasons: ["SIGNAL_NOT_DIRECTIONAL"],
+      },
     },
     versions: {
       contract_version: "decision-support-analysis-v0.3",

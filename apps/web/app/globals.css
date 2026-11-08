@@ -1368,7 +1368,10 @@ label[for="chart-file-input"]:active {
   content: "";
   position: absolute;
   left: 0;
-  top: 1.05em;
+  /* Centre the dash on the first line: the li's own top padding plus
+     half the 1.6 line box. A bare `em` offset ignores the padding and
+     leaves the marker floating above the text. */
+  top: calc(var(--s2) + 0.8em);
   width: 6px;
   height: 1px;
   background: var(--muted);
@@ -1545,4 +1548,13 @@ label[for="chart-file-input"]:active {
 .vs-news-line__detail {
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* The one-line lead that explains a NO_TRADE outcome before its evidence. */
+.vs-why__lead {
+  margin: 0 0 var(--s4);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 72ch;
 }

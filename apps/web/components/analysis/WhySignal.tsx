@@ -62,6 +62,7 @@ export function WhySignal({
   items,
   emptyNote,
   advanced,
+  outcome = "DIRECTIONAL",
   headingId = "why-signal-heading",
   testId = "why-signal",
 }: {
@@ -70,18 +71,32 @@ export function WhySignal({
   emptyNote: string;
   /** Extra diagnostic rows for the collapsible section. */
   advanced?: readonly string[];
+  /**
+   * What the engine actually concluded. A NO_TRADE result still has
+   * evidence, but that evidence did not produce a direction -- so the
+   * card must not head it "supports this direction".
+   */
+  outcome?: "DIRECTIONAL" | "NO_TRADE";
   headingId?: string;
   testId?: string;
 }) {
   const supporting = items.filter((item) => item.score > 0);
   const opposing = items.filter((item) => item.score < 0);
   const neutral = items.filter((item) => item.score === 0);
+  const noTrade = outcome === "NO_TRADE";
 
   return (
     <section className="vs-card" aria-labelledby={headingId} data-testid={testId}>
       <h2 id={headingId} className="vs-card__title">
-        Why This Signal?
+        {noTrade ? "Why No Trade?" : "Why This Signal?"}
       </h2>
+
+      {noTrade && (
+        <p className="vs-why__lead" data-testid={`${testId}-no-trade-lead`}>
+          The rules below were scored, but together they did not produce a
+          valid trade — so no direction, entry, stop or target is offered.
+        </p>
+      )}
 
       {items.length === 0 ? (
         <p className="vs-empty-note" data-testid={`${testId}-empty`}>
@@ -90,13 +105,13 @@ export function WhySignal({
       ) : (
         <>
           <EvidenceGroup
-            title="Supports this direction"
+            title={noTrade ? "Pointed bullish" : "Supports this direction"}
             tone="positive"
             items={supporting}
             testId={`${testId}-supporting`}
           />
           <EvidenceGroup
-            title="Argues against it"
+            title={noTrade ? "Pointed bearish" : "Argues against it"}
             tone="negative"
             items={opposing}
             testId={`${testId}-opposing`}
@@ -111,14 +126,17 @@ export function WhySignal({
       )}
 
       {/*
-        Mandatory. A reader seeing "+3" next to a rule will otherwise read
-        it as a strength or a likelihood. It is neither.
+        Only meaningful when scores are actually on screen. On a scoreless
+        result (NEWS) or an unavailable one there is no "+3" to
+        misread, and the disclaimer is noise that implies a score exists.
       */}
-      <p className="vs-disclosure" data-testid={`${testId}-score-note`}>
-        These are rule scores from the deterministic engine — they show how
-        much each rule moved the total, not a confidence level, a win
-        probability, or a chance of profit.
-      </p>
+      {items.length > 0 && (
+        <p className="vs-disclosure" data-testid={`${testId}-score-note`}>
+          These are rule scores from the deterministic engine — they show
+          how much each rule moved the total, not a confidence level, a win
+          probability, or a chance of profit.
+        </p>
+      )}
 
       {(items.length > 0 || (advanced?.length ?? 0) > 0) && (
         <details className="vs-advanced" data-testid={`${testId}-advanced`}>

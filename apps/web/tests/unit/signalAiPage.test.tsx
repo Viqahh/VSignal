@@ -26,6 +26,7 @@ import {
   TRADING_STYLE_LABEL,
   V3_TIMEFRAMES,
 } from "../../lib/product/v3Constants";
+import { buildV3ExplanationAvailableFixture } from "../fixtures/explanation";
 import { SIGNAL_AI_DISCLOSURE } from "../../lib/product/disclosures";
 import type { PublicExplanationResult } from "../../lib/contracts/explanation";
 import {
@@ -814,12 +815,23 @@ describe("/signal-ai Why This Signal? and News Context", () => {
     await analyze();
 
     const why = await screen.findByTestId("why-signal");
-    // `EMA_STACK_BULL` is not in the vocabulary map; it must still read
-    // as a name rather than an identifier.
-    expect(within(why).getByText("EMA stack bullish")).toBeInTheDocument();
-    // The raw identifier is present but behind the collapsible.
+    // Real engine rule ids, rendered in plain language.
+    expect(
+      within(why).getByText("Full bullish trend stack"),
+    ).toBeInTheDocument();
+    expect(
+      within(why).getByText("RSI extreme against a long"),
+    ).toBeInTheDocument();
+    // Positive and negative contributions are separated.
+    expect(within(why).getByTestId("why-signal-supporting")).toHaveTextContent(
+      "+3",
+    );
+    expect(within(why).getByTestId("why-signal-opposing")).toHaveTextContent(
+      "-1",
+    );
+    // The raw identifiers are present but behind the collapsible.
     const advanced = within(why).getByTestId("why-signal-advanced");
-    expect(advanced).toHaveTextContent("EMA_STACK_BULL");
+    expect(advanced).toHaveTextContent("TREND_FULL_BULL");
     expect(advanced.tagName).toBe("DETAILS");
     expect(advanced).not.toHaveAttribute("open");
   });
@@ -855,7 +867,7 @@ describe("/signal-ai Why This Signal? and News Context", () => {
     // appears -- and this fixture found nothing relevant, which is a
     // completed check, not a failure.
     const state = await screen.findByTestId("news-check-state");
-    expect(state).toHaveTextContent("Checked — nothing relevant");
+    expect(state).toHaveTextContent("Checked — no relevant event");
     expect(screen.getByTestId("news-check-line")).toHaveAttribute(
       "data-tone",
       "checked",
@@ -874,16 +886,18 @@ describe("/signal-ai Why This Signal? and News Context", () => {
     const state = await screen.findByTestId("news-check-state");
     // NEWS_PROVIDER_NOT_CONFIGURED means the check never ran. It must
     // never read as "no relevant news was found".
-    expect(state).toHaveTextContent("Not checked");
+    // NOT_CONFIGURED is distinct from a failed fetch and from a
+    // completed check that found nothing.
+    expect(state).toHaveTextContent("Provider not configured");
     expect(screen.getByTestId("news-check-line")).toHaveAttribute(
       "data-tone",
       "degraded",
     );
     expect(screen.getByTestId("news-no-evidence")).toHaveTextContent(
-      /provider could not be reached/i,
+      /not set up on this server/i,
     );
     expect(screen.queryByTestId("news-no-evidence")?.textContent).not.toMatch(
-      /nothing relevant|no news event met/i,
+      /no relevant event|no event met/i,
     );
   });
 
@@ -905,7 +919,7 @@ describe("/signal-ai Why This Signal? and News Context", () => {
     await analyze();
 
     const note = await screen.findByTestId("news-no-evidence");
-    expect(note).toHaveTextContent(/no news event met/i);
+    expect(note).toHaveTextContent(/no event met the freshness and relevance rules/i);
     expect(screen.getByTestId("news-check-line")).toHaveAttribute(
       "data-tone",
       "checked",
@@ -934,5 +948,91 @@ describe("/signal-ai Why This Signal? and News Context", () => {
     }
     // And the decision leads the result.
     expect(headings[0]).toBe("Final Trade Decision & Risk");
+  });
+});
+
+/**
+ * P0: an artifact whose strategy and risk directions disagree is one the
+ * engine cannot emit (`app/multi_strategy/risk.py` publishes the strategy
+ * direction or NO_TRADE). If one ever reaches the client, the UI must not
+ * resolve the contradiction into a confident, actionable setup.
+ */
+describe("/signal-ai contradictory directions", () => {
+  it("refuses to present disagreeing directions as an actionable setup", async () => {
+    const fixture = buildAnalysisV3Fixture();
+    const risk = fixture.risk_scenario.decision;
+    const strategy = fixture.strategy_analysis.decision;
+    if (!risk || !strategy) throw new Error("fixture must carry both decisions");
+    // Strategy says SELL; the risk plan still claims BUY.
+    fetchAnalysisV3Mock.mockResolvedValue({
+      ...fixture,
+      strategy_analysis: {
+        ...fixture.strategy_analysis,
+        decision: { ...strategy, direction: "SELL" },
+      },
+    });
+    render(<SignalAiPage />);
+    await analyze();
+
+    await screen.findByTestId("direction-conflict");
+    // No Entry/SL/TP is presented for a contradiction.
+    expect(screen.queryByTestId("risk-primary-metrics")).not.toBeInTheDocument();
+    expect(screen.getByTestId("risk-setup-usability")).toHaveTextContent(
+      /not actionable/i,
+    );
+    // And the header announces no decision at all.
+    expect(
+      screen.getByTestId("v3-decision-header-direction"),
+    ).toHaveTextContent("Unavailable");
+  });
+});
+
+/**
+ * P1: the intended structured Explanation UI, driven by an accepted,
+ * grounded fixture. No live provider call is made anywhere in this suite.
+ */
+describe("/signal-ai accepted AI Explanation", () => {
+  it("renders every structured section of an accepted explanation", async () => {
+    const artifact = buildAnalysisV3Fixture();
+    fetchAnalysisV3Mock.mockResolvedValue(artifact);
+    snapshotExplanationMock.mockResolvedValueOnce({
+      data: {
+        analysis: artifact,
+        ai_explanation: buildV3ExplanationAvailableFixture(),
+      },
+      captureToken: null,
+    });
+    render(<SignalAiPage />);
+    await analyze();
+
+    const sections = await screen.findByTestId(
+      "structured-explanation-sections",
+    );
+    for (const heading of [
+      "Market Context",
+      "Why This Signal Appeared",
+      "Supporting Evidence",
+      "Contradicting Evidence",
+      "Trade Plan / Risk",
+      "What Would Change This Interpretation",
+      "Limitations",
+    ]) {
+      expect(within(sections).getByText(heading)).toBeInTheDocument();
+    }
+
+    // The AI restates the engine's own levels and never a different one.
+    expect(sections).toHaveTextContent("79150");
+    expect(sections).toHaveTextContent("80400");
+    // No AFFIRMATIVE probability or profit claim. A denial such as
+    // "not a win probability" is a required disclosure, and the engine's
+    // own claims validator allows it via the same negation rule, so the
+    // assertion checks the affirmative forms only.
+    const text = sections.textContent ?? "";
+    expect(text).not.toMatch(/guaranteed\s+(profit|buy|sell)/i);
+    expect(text).not.toMatch(/probability\s+of\s+profit/i);
+    for (const match of text.matchAll(/win probability/gi)) {
+      const before = text.slice(Math.max(0, match.index - 24), match.index);
+      expect(before).toMatch(/\b(not|never|no)\b/i);
+    }
   });
 });

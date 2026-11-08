@@ -200,7 +200,7 @@ describe("Analysis presentation discipline", () => {
     const why = screen.getByTestId("why-signal");
     expect(within(why).getByText("20-bar high breakout")).toBeInTheDocument();
     expect(
-      within(screen.getByTestId("why-signal-supporting")).getByText("+2"),
+      within(screen.getByTestId("why-signal-supporting")).getByText("+3"),
     ).toBeInTheDocument();
     expect(within(why).getByTestId("why-signal-advanced")).toHaveTextContent(
       "BREAKOUT_HIGH20",

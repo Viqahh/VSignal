@@ -105,8 +105,22 @@ export function SignalAiResultView({
     riskDecision?.targets.find((target) => target.level === 1) ?? null;
   // A directional risk plan is the only thing that may be presented as a
   // usable setup. `NO_TRADE` here means the risk engine rejected the plan.
+  // P0 guard. The engine can only publish a risk direction equal to the
+  // strategy direction or NO_TRADE (`app/multi_strategy/risk.py`), so a
+  // directional risk plan that disagrees with the strategy is a broken
+  // artifact, not a trade. Presenting it as an actionable setup would
+  // show "Final Trade Decision BUY" beside a SELL technical direction and
+  // let the reader act on the contradiction. The UI refuses to resolve
+  // it: no levels are shown and the disagreement is stated.
+  const directionsDisagree =
+    riskDecision !== null &&
+    decision != null &&
+    riskDecision.direction !== "NO_TRADE" &&
+    riskDecision.direction !== decision.direction;
   const setupUsable =
-    riskDecision !== null && riskDecision.direction !== "NO_TRADE";
+    riskDecision !== null &&
+    riskDecision.direction !== "NO_TRADE" &&
+    !directionsDisagree;
   // Market Bias is the sign of the strategy score, exactly as the
   // cross-asset view derives it, so the two surfaces never disagree on
   // the same underlying evidence. A scoreless strategy (NEWS) has no
@@ -157,7 +171,10 @@ export function SignalAiResultView({
   // The decision the page concludes with, restated at the top. Taken from
   // the same `riskDecision` the risk card renders -- never recomputed, and
   // never substituted when the risk engine produced nothing.
-  const finalDecision = riskDecision ? riskDecision.direction : null;
+  // An inconsistent artifact has no final decision to announce, so the
+  // header says so rather than picking one of the two disagreeing sides.
+  const finalDecision =
+    riskDecision && !directionsDisagree ? riskDecision.direction : null;
 
   return (
     <div className="vs-stack">
@@ -243,8 +260,16 @@ export function SignalAiResultView({
             ) : (
               <>
                 <Notice tone="warning">
-                  The risk plan did not produce an actionable setup. The values
-                  below are diagnostic, not an entry recommendation.
+                  {directionsDisagree ? (
+                    <span data-testid="direction-conflict">
+                      This result is inconsistent: the strategy direction is{" "}
+                      {decision?.direction} while the risk plan is{" "}
+                      {riskDecision.direction}. No trade setup is shown,
+                      because the two cannot both be acted on.
+                    </span>
+                  ) : (
+                    "The risk plan did not produce an actionable setup. The values below are diagnostic, not an entry recommendation."
+                  )}
                 </Notice>
                 {/*
                   The same three named levels the actionable branch shows,
@@ -351,6 +376,12 @@ export function SignalAiResultView({
       <WhySignal
         headingId="v3-evidence-heading"
         testId="why-signal"
+        outcome={
+          riskDecision?.direction === "NO_TRADE" ||
+          decision?.direction === "NO_TRADE"
+            ? "NO_TRADE"
+            : "DIRECTIONAL"
+        }
         items={evidenceItems}
         emptyNote={
           isNews
@@ -392,6 +423,7 @@ export function SignalAiResultView({
             const check = classifyNewsCheck(
               audit ? audit.news_status : newsProviderStatus,
               reason,
+              strategy.news_evidence != null,
             );
             return (
               <>
@@ -445,9 +477,13 @@ export function SignalAiResultView({
                       style={{ marginTop: "var(--s3)", marginBottom: 0 }}
                       data-testid="news-no-evidence"
                     >
-                      {check.tone === "degraded"
-                        ? "The news provider could not be reached, so no event is shown. This is not the same as finding no relevant news."
-                        : "No news event met the freshness and relevance rules for this result."}
+                      {check.kind === "NOT_CONFIGURED"
+                        ? "The news provider is not set up on this server, so no news check was attempted. This is a configuration state, not a finding about the market."
+                        : check.kind === "FETCH_FAILED"
+                          ? "The news check was attempted but could not complete, so no event is shown. This is not the same as finding no relevant news."
+                          : check.kind === "EVENT_UNCONFIRMED"
+                            ? "A news event was found, but the market reaction could not confirm a direction."
+                            : "The provider was checked and no event met the freshness and relevance rules."}
                     </p>
                   )
                 )}
