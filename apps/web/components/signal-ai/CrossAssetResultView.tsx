@@ -346,7 +346,12 @@ export function CrossAssetResultView({
         )}
         <StructuredExplanationSectionsView sections={explanationSections} />
         {explanationState === "error" && onRetryExplanation && (
-          <Button type="button" variant="secondary" onClick={onRetryExplanation}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onRetryExplanation}
+            style={{ marginTop: "var(--s4)" }}
+          >
             Try Again
           </Button>
         )}
