@@ -215,4 +215,105 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByRole("button", { name: "Check Now" })).toBeEnabled();
     expect(screen.getByText(/Device: not verified/i)).toBeInTheDocument();
   });
+
+  // ------------------------------------------------- MVP2-C monitoring dashboard
+
+  const cycle = {
+    bar_open_utc: "2026-09-23T11:45:00+00:00", recorded_utc: "2026-09-23T12:00:05+00:00",
+    verification: "VERIFIED", reason: "Approved M15 broker comparison passed",
+    direction: "BUY", alert: "RESERVED_DISABLED", session: "LIVE",
+  };
+  const monitored = {
+    ...view, verification: "VERIFIED", running: true, device_bound: true, consent: true,
+    cycles: [cycle], monitor: {
+      last_processed_bar_utc: "2026-09-23T11:45:00+00:00", latest: cycle,
+      cycles_recorded: 1, gaps: 0, interrupted: 0, stopped: false,
+      source: "SYNTHETIC_OFFLINE", notification: "DISABLED",
+    },
+  };
+
+  async function open(payload: unknown) {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await screen.findByText("Automatic monitoring (synthetic, offline)");
+  }
+
+  it("shows the cycle audit, per-bar reasons and health without implying live operation", async () => {
+    await open(monitored);
+    expect(screen.getAllByText("23 Sep 2026, 11:45:00 UTC").length).toBeGreaterThan(0);
+    expect(screen.getByText("Approved M15 broker comparison passed")).toBeInTheDocument();
+    expect(screen.getByText("BUY · RESERVED_DISABLED · LIVE")).toBeInTheDocument();
+    expect(screen.getByText("OBSERVING")).toBeInTheDocument();
+    expect(screen.getByText(/No real broker capture, provider call or notification/)).toBeInTheDocument();
+    expect(screen.getByText(/not evidence of live operation/)).toBeInTheDocument();
+    expect(screen.queryByText(/Automatic monitoring is stopped/)).not.toBeInTheDocument();
+  });
+
+  it("labels synthetic cycle verdicts as simulated in the demo environment", async () => {
+    await open({ ...monitored, simulated: true });
+    expect(screen.getByText("SIMULATED VERIFIED", { selector: "span" })).toBeInTheDocument();
+  });
+
+  it("shows a stopped monitor and offers no notification while D6 is pending", async () => {
+    await open({ ...monitored, running: false, cycles: [{ ...cycle, session: "STOPPED" }],
+      monitor: { ...monitored.monitor, stopped: true, latest: { ...cycle, session: "STOPPED" } } });
+    expect(screen.getByText(/Automatic monitoring is stopped/)).toBeInTheDocument();
+    expect(screen.getByText(/local notification is DISABLED/)).toBeInTheDocument();
+    expect(screen.getByText(/approval for it is pending/)).toBeInTheDocument();
+  });
+
+  it("counts unusable candles and reports an unreadable watermark", async () => {
+    await open({ ...monitored, cycles: [{ ...cycle, verification: "UNAVAILABLE",
+      reason: "No broker evidence", direction: "NONE", alert: "NONE" }],
+      monitor: { ...monitored.monitor, gaps: 3, interrupted: 1,
+        last_processed_bar_utc: "UNREADABLE" } });
+    expect(screen.getByText("No broker evidence")).toBeInTheDocument();
+    expect(screen.getByText("UNREADABLE")).toBeInTheDocument();
+    expect(screen.getByText("Unusable candles")).toBeInTheDocument();
+  });
+
+  it("says an automatic alert stays suppressed until a device is bound", async () => {
+    await open({ ...monitored, device_bound: false,
+      cycles: [{ ...cycle, alert: "SUPPRESSED" }] });
+    expect(screen.getByText(/SUPPRESSED until a verified device binding/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Delivery: DISABLED/).length).toBe(2);
+  });
+
+  it("has no monitoring section when the engine reports no audit", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(view), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
+    expect(screen.queryByText("Automatic monitoring (synthetic, offline)")).not.toBeInTheDocument();
+  });
+
+  it("passes the engine's cycle audit through the BFF untouched", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(monitored), { status: 200 }));
+    const result = await GET(request("status", "GET"), context("status"));
+    const data = await result.json();
+    expect(data.cycles).toEqual([cycle]);
+    expect(data.monitor.source).toBe("SYNTHETIC_OFFLINE");
+    expect(data.monitor.notification).toBe("DISABLED");
+  });
+
+  // --------------------------------------------------------- MVP 1 P2 fixes
+
+  it("keeps Start unavailable until the comparison is VERIFIED", async () => {
+    await open({ ...monitored, running: false, verification: "STALE",
+      monitor: { ...monitored.monitor, stopped: true } });
+    expect(screen.getByRole("button", { name: "Start manual monitoring" })).toBeDisabled();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...monitored, running: false }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start manual monitoring" })).toBeEnabled());
+  });
+
+  it("keeps the consent checkbox from shrinking beside its label", async () => {
+    await open(monitored);
+    const checkbox = screen.getByRole("checkbox");
+    expect(checkbox.className).toContain("size-6");
+    expect(checkbox.className).toContain("shrink-0");
+  });
 });

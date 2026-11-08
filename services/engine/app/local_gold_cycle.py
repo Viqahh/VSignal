@@ -9,8 +9,10 @@ for the candle it was produced for.
 
 What a cycle therefore never does: construct a market-data gateway or reach a
 provider (nothing in this module's import graph can), reserve or cancel an
-alert, export, send, pair a handset, touch MT5, start or stop a session, or
-write the status view. Automatic reservation belongs to MVP2-C.
+export, send, pair a handset, touch MT5, start or stop a session, or write
+the status view. It may reserve one alert (MVP2-C) and only through MVP 1's
+own `reserve_alert`, so every approval, suppression, cooldown and
+deduplication gate is the one already in force.
 
 Its only durable effect is its own audit row and the deduplication watermark:
 claimed in one transaction before any evaluation, resolved in one transaction
@@ -68,21 +70,64 @@ def run_cycle(
             DUPLICATE_REASON if claim == "DUPLICATE" else CORRUPT_REASON,
             "NONE",
         )
+    policy = policy_source()
     try:
-        verification, reason, direction = offline_verdict(
-            journal, policy_source(), bar_open, now
-        )
+        verification, reason, direction = offline_verdict(journal, policy, bar_open, now)
         if completed_bar(tick()) != bar_open:
             # The candle rolled over while this cycle ran, so the verdict is
             # about a candle that is no longer the one being claimed.
             verification, reason, direction = "UNAVAILABLE", BOUNDARY_REASON, "NONE"
     except Exception:  # noqa: BLE001 - a failed cycle must still fail closed
         verification, reason, direction = "UNAVAILABLE", EVALUATION_FAILED_REASON, "NONE"
-    # MVP2-A reserves nothing: a direction is recorded and stays silent.
-    alert = "SUPPRESSED" if direction in ("BUY", "SELL") else "NONE"
+    try:
+        alert = reserve(journal, policy, verification, direction, bar_open, now)
+    except Exception:  # noqa: BLE001 - a reservation that fails stays silent
+        alert = "SUPPRESSED"
     if not journal.resolve_cycle(row_id, verification, reason, direction, alert):
         return _outcome(bar_open, "INTERRUPTED", "UNAVAILABLE", LOST_CLAIM_REASON, "NONE")
-    return _outcome(bar_open, "RECORDED", verification, reason, direction)
+    return _outcome(bar_open, "RECORDED", verification, reason, direction, alert)
+
+
+def reserve(
+    journal: Journal,
+    policy: ApprovedPolicy | None,
+    verification: str,
+    direction: str,
+    bar_open: datetime,
+    now: datetime,
+) -> str:
+    """Attempt this candle's automatic reservation under every existing gate.
+
+    Nothing new decides anything: the reservation is MVP 1's `reserve_alert`,
+    which enforces the live session (named here so a stopped monitor reads as
+    suppressed rather than as a duplicate), the owner-attested device binding,
+    consent, policy scope and window, broker and reference freshness, candle
+    identity, quote eligibility, the expiry window, the cooldown and the one
+    alert per candle key. A direction that is not BUY/SELL stays silent, an
+    unverified candle reserves nothing, and a saved decision for any other
+    candle is never reused.
+    """
+    if direction not in ("BUY", "SELL"):
+        return "NONE"
+    analysis = journal.last_analysis()
+    evidence = journal.latest()
+    if (
+        verification != "VERIFIED"
+        or policy is None
+        or analysis is None
+        or evidence is None
+        or analysis.latest_observation != bar_open.isoformat().replace("+00:00", "Z")
+        or analysis.direction.value != direction
+        or not journal.running(now)
+        or not journal.device_bound()
+        or not journal.consent()
+    ):
+        return "SUPPRESSED"
+    return (
+        "RESERVED_DISABLED"
+        if journal.reserve_alert(analysis, evidence, policy, now)
+        else "DUPLICATE_OR_COOLDOWN"
+    )
 
 
 def offline_verdict(
@@ -149,7 +194,12 @@ def offline_verdict(
 
 
 def _outcome(
-    bar_open: datetime, cycle: str, verification: str, reason: str, direction: str
+    bar_open: datetime,
+    cycle: str,
+    verification: str,
+    reason: str,
+    direction: str,
+    alert: str | None = None,
 ) -> dict:
     return {
         "cycle": cycle,
@@ -157,6 +207,8 @@ def _outcome(
         "verification": verification,
         "reason": reason,
         "direction": direction,
-        "alert": "SUPPRESSED" if direction in ("BUY", "SELL") else "NONE",
+        "alert": alert
+        if alert is not None
+        else ("SUPPRESSED" if direction in ("BUY", "SELL") else "NONE"),
         "delivery": "DISABLED",
     }

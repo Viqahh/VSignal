@@ -133,6 +133,9 @@ def checked(journal: Journal, broker=None, *, bar: datetime | None = None) -> di
         "policy_fingerprint": policy_fingerprint(alert_policy()),
     }
     journal.save_view(view)
+    # What the real Check Now now leaves beside its view: the canonical
+    # decision an automatic cycle may reserve from, and nothing else.
+    journal.save_analysis(analysis)
     return view
 
 
@@ -180,10 +183,10 @@ def test_one_cycle_per_bar_and_a_second_request_is_refused(tmp_path: Path):
     assert first["bar_open_utc"] == BAR.isoformat()
     assert first["verification"] == "VERIFIED"
     assert first["direction"] == "BUY"
-    assert first["alert"] == "SUPPRESSED"
+    assert first["alert"] == "RESERVED_DISABLED"
     assert first["delivery"] == "DISABLED"
     assert cycles(journal) == [
-        (BAR.isoformat(), "VERIFIED", VERIFIED_REASON, "BUY", "SUPPRESSED", "LIVE")
+        (BAR.isoformat(), "VERIFIED", VERIFIED_REASON, "BUY", "RESERVED_DISABLED", "LIVE")
     ]
     assert journal.last_processed_bar() == BAR
     assert claim(journal) is None
@@ -193,7 +196,8 @@ def test_one_cycle_per_bar_and_a_second_request_is_refused(tmp_path: Path):
     assert second["cycle"] == "DUPLICATE"
     assert second["reason"] == DUPLICATE_REASON
     assert len(cycles(journal)) == 1
-    assert alerts(journal) == []
+    # The refused duplicate reserves nothing: still the one alert.
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
 
 
 def test_the_next_bar_is_a_new_cycle_and_a_replayed_clock_is_a_duplicate(
@@ -282,7 +286,7 @@ def test_a_cycle_acquires_nothing_even_with_a_valid_policy_and_fresh_comparison(
     # The autouse fixture makes the gateway and the analysis service explode if
     # a cycle reaches them, and nothing in the cycle's import graph can.
     assert outcome["verification"] == "VERIFIED"
-    assert alerts(journal) == []
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
     # Structurally, not just by patching: the cycle module names no gateway or
     # analysis service at all, and imports nothing from the HTTP layer that
     # could reach one.
@@ -343,7 +347,7 @@ def test_a_no_trade_verdict_is_recorded_and_stays_silent(tmp_path: Path):
     assert alerts(journal) == []
 
 
-def test_a_verified_buy_reserves_nothing_and_leaves_delivery_disabled(
+def test_a_verified_buy_reserves_one_alert_and_leaves_delivery_disabled(
     tmp_path: Path
 ):
     journal = armed(tmp_path)
@@ -352,10 +356,10 @@ def test_a_verified_buy_reserves_nothing_and_leaves_delivery_disabled(
     outcome = run_cycle(journal, alert_policy, clock=lambda: NOW)
 
     assert outcome["direction"] == "BUY"
-    assert outcome["alert"] == "SUPPRESSED"
+    assert outcome["alert"] == "RESERVED_DISABLED"
     assert outcome["delivery"] == "DISABLED"
-    # Reservation is MVP2-C's: no alert row, no handoff file, no export.
-    assert alerts(journal) == []
+    # Reserved, never delivered: one row, no handoff file, no export.
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
     assert sorted(path.name for path in tmp_path.iterdir()) == ["gold.db"]
 
 
@@ -473,9 +477,10 @@ def test_two_concurrent_requests_evaluate_once_and_record_once(
     # interleaving: the watermark is taken before any evaluation runs.
     assert len(seen) == 1
     assert cycles(journal) == [
-        (BAR.isoformat(), "VERIFIED", VERIFIED_REASON, "BUY", "SUPPRESSED", "LIVE")
+        (BAR.isoformat(), "VERIFIED", VERIFIED_REASON, "BUY", "RESERVED_DISABLED", "LIVE")
     ]
-    assert alerts(journal) == []
+    # One evaluation, and therefore exactly one reserved alert.
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
     assert claim(journal) is None
 
 

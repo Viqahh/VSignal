@@ -27,6 +27,27 @@ type View = {
   delivery: string;
   handoff_withdrawal_failed?: string | null;
   checked_at_utc?: string;
+  cycles?: Cycle[];
+  monitor?: {
+    last_processed_bar_utc: string | null;
+    latest: Cycle | null;
+    cycles_recorded: number;
+    gaps: number;
+    interrupted: number;
+    stopped: boolean;
+    source: string;
+    notification: string;
+  };
+};
+
+type Cycle = {
+  bar_open_utc: string;
+  recorded_utc: string;
+  verification: string;
+  reason: string;
+  direction: string;
+  alert: string;
+  session: string;
 };
 
 const tone: Record<View["verification"], string> = {
@@ -101,7 +122,7 @@ export function GoldMonitor() {
     {opened && <div className="flex flex-wrap gap-2">
       <button type="button" disabled={busy} onClick={() => void run("status")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Refresh status</button>
       <button type="button" disabled={busy} onClick={() => void run("check")} className={`min-h-11 rounded-md bg-primary px-4 text-primary-foreground disabled:opacity-50 ${buttonFocus}`}>Check Now</button>
-      <button type="button" disabled={busy || !view || view.running} onClick={() => void run("start")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Start manual monitoring</button>
+      <button type="button" disabled={busy || !view || view.running || view.verification !== "VERIFIED"} onClick={() => void run("start")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Start manual monitoring</button>
       <button type="button" disabled={busy || !view || !view.running} onClick={() => void run("stop")} className={`min-h-11 rounded-md border border-border px-4 disabled:opacity-50 ${buttonFocus}`}>Stop</button>
     </div>}
     {view && <>
@@ -159,11 +180,33 @@ export function GoldMonitor() {
         <p className="mt-2 text-sm">Broker Bid/Ask and spread for alerts: {view.quote_eligibility ?? "UNVERIFIED"}. Bar verification alone does not authorize an alert.</p>
         {view.handoff_withdrawal_failed ? <p role="alert" className="mt-2 rounded-md border border-destructive px-3 py-2 text-sm break-words">Cancelled, but the exported alert file could not be removed: {view.handoff_withdrawal_failed}. Delete it yourself before running the sender.</p> : null}
         <label className="mt-4 flex items-start gap-3 text-sm">
-          <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => void run("consent", event.target.checked)} className="mt-0.5 size-6" />
+          <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => void run("consent", event.target.checked)} className="mt-0.5 size-6 shrink-0" />
           Enable eligible BUY/SELL notifications after a verified device binding and controlled live authorization.
         </label>
         <p className="mt-2 text-xs text-muted-foreground">NO_TRADE stays silent. Verification never changes the canonical direction. Send status is not handset receipt.</p>
       </section>
+      {view.monitor && <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="monitor-heading">
+        <h2 id="monitor-heading" className="font-semibold">Automatic monitoring (synthetic, offline)</h2>
+        <p className="mt-1 text-xs text-muted-foreground">Cycles recorded by the owner-local engine from synthetic captures. {view.monitor.source === "SYNTHETIC_OFFLINE" ? "No real broker capture, provider call or notification is involved." : "Source unverified."}</p>
+        <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+          <div><dt className="text-muted-foreground">Session</dt><dd className="font-semibold">{view.monitor.stopped ? "STOPPED" : "OBSERVING"}</dd></div>
+          <div><dt className="text-muted-foreground">Latest candle</dt><dd className="break-words">{view.monitor.latest ? formatUtcTimestamp(view.monitor.latest.bar_open_utc, true) : "None processed"}</dd></div>
+          <div><dt className="text-muted-foreground">Watermark</dt><dd className="break-words">{view.monitor.last_processed_bar_utc && view.monitor.last_processed_bar_utc !== "UNREADABLE" ? formatUtcTimestamp(view.monitor.last_processed_bar_utc, true) : view.monitor.last_processed_bar_utc ?? "None"}</dd></div>
+          <div><dt className="text-muted-foreground">Cycles</dt><dd>{view.monitor.cycles_recorded}</dd></div>
+          <div><dt className="text-muted-foreground">Unusable candles</dt><dd>{view.monitor.gaps}</dd></div>
+          <div><dt className="text-muted-foreground">Interrupted</dt><dd>{view.monitor.interrupted}</dd></div>
+        </dl>
+        {view.monitor.stopped && <p role="status" className="mt-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">Automatic monitoring is stopped. Nothing notifies the owner about a stopped monitor: local notification is {view.monitor.notification} and owner approval for it is pending.</p>}
+        {view.cycles && view.cycles.length > 0 ? <ul className="mt-3 divide-y divide-border text-sm">
+          {view.cycles.map((cycle) => <li key={`${cycle.bar_open_utc}-${cycle.recorded_utc}`} className="flex flex-col gap-1 py-2 sm:flex-row sm:items-baseline sm:gap-3">
+            <span className="shrink-0 font-mono text-xs">{formatUtcTimestamp(cycle.bar_open_utc, true)}</span>
+            <span className="shrink-0 font-semibold">{view.simulated ? `SIMULATED ${cycle.verification}` : cycle.verification}</span>
+            <span className="min-w-0 break-words text-muted-foreground">{cycle.reason || "—"}</span>
+            <span className="shrink-0 sm:ml-auto">{cycle.direction} · {cycle.alert} · {cycle.session}</span>
+          </li>)}
+        </ul> : <p className="mt-3 text-sm">No automatic cycle has been recorded.</p>}
+        <p className="mt-2 text-xs text-muted-foreground">Reserved alerts stay {view.device_bound ? "undelivered" : "SUPPRESSED until a verified device binding"}. Delivery: {view.delivery}. This history is an audit of synthetic cycles, not evidence of live operation.</p>
+      </section>}
     </>}
   </div>;
 }

@@ -272,6 +272,8 @@ class ApprovedPolicy(BaseModel):
 
 
 CYCLE_HISTORY_LIMIT = 1000
+# What the status view carries: six hours of M15 audit, not the whole table.
+CYCLE_VIEW_LIMIT = 24
 INTERRUPTED_REASON = "Cycle interrupted before its verdict was recorded"
 
 
@@ -753,7 +755,9 @@ class Journal:
 
     def clear_view(self) -> None:
         with self.open() as db:
-            db.execute("DELETE FROM state WHERE key='last_view'")
+            db.execute(
+                "DELETE FROM state WHERE key IN ('last_view','last_analysis')"
+            )
 
     def cancel_pending(self) -> None:
         with self.open() as db:
@@ -805,7 +809,9 @@ class Journal:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR REPLACE INTO state VALUES ('source_invalid', '1')")
             db.execute("INSERT OR REPLACE INTO state VALUES ('running', '0')")
-            db.execute("DELETE FROM state WHERE key='last_view'")
+            db.execute(
+                "DELETE FROM state WHERE key IN ('last_view','last_analysis')"
+            )
             self._cancel_pending(db)
 
     def source_invalid(self) -> bool:
@@ -821,6 +827,48 @@ class Journal:
             row = db.execute("SELECT payload FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
         try:
             return BrokerEvidence.model_validate_json(row[0]) if row else None
+        except ValidationError:
+            return None
+
+    def cycle_history(self, limit: int = CYCLE_VIEW_LIMIT) -> list[dict]:
+        """The most recent audit rows, newest first, for the status view."""
+        with self.open() as db:
+            rows = db.execute(
+                "SELECT bar_open,recorded,verification,reason,direction,alert,session "
+                "FROM cycles ORDER BY id DESC LIMIT ?",
+                (max(0, min(limit, CYCLE_HISTORY_LIMIT)),),
+            ).fetchall()
+        return [
+            {
+                "bar_open_utc": row[0],
+                "recorded_utc": row[1],
+                "verification": row[2],
+                "reason": row[3],
+                "direction": row[4],
+                "alert": row[5],
+                "session": row[6],
+            }
+            for row in rows
+        ]
+
+    def save_analysis(self, analysis: CrossAssetAnalysis) -> None:
+        """Keep the canonical decision an automatic cycle may reserve from.
+
+        It is written beside the view it belongs to and cleared with it, so an
+        automatic reservation can never be built from a decision whose check
+        failed or was invalidated.
+        """
+        with self.open() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES ('last_analysis', ?)",
+                (analysis.model_dump_json(),),
+            )
+
+    def last_analysis(self) -> CrossAssetAnalysis | None:
+        with self.open() as db:
+            row = db.execute("SELECT value FROM state WHERE key='last_analysis'").fetchone()
+        try:
+            return CrossAssetAnalysis.model_validate_json(row[0]) if row else None
         except ValidationError:
             return None
 
