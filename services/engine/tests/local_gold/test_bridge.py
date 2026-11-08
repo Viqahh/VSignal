@@ -5,7 +5,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from mt5.local_gold_bridge import collect, main, observe
+from mt5.local_gold_bridge import SESSION_CLOSED, collect, main, observe, silent_state
+
+from app.local_gold import scheduled_gap
 
 
 def snapshot() -> str:
@@ -265,3 +267,33 @@ def test_watcher_rejects_ambiguous_or_backwards_host_clock(monkeypatch, tmp_path
     monkeypatch.setattr("mt5.local_gold_bridge.datetime", Clock)
     with pytest.raises(ValueError, match="clock moved backwards"):
         observe(tmp_path, timeout_seconds=1)
+
+
+@pytest.mark.parametrize(
+    ("calendar", "offset"),
+    [
+        ({day: [[0, 86400]] for day in ("MONDAY", "WEDNESDAY", "FRIDAY")}, 0),
+        ({"WEDNESDAY": [[0, 41400], [42300, 86400]]}, 0),
+        ({"WEDNESDAY": [[0, 126000]]}, 0),
+        ({"SATURDAY": [[0, 86400]]}, 0),
+        ({"WEDNESDAY": [[0, 86400]]}, 7200),
+    ],
+)
+def test_the_bridges_session_rule_agrees_with_the_engines(calendar: dict, offset: int):
+    """The bridge cannot import the engine, so its copy of the rule is pinned here.
+
+    `mt5/` stays dependency-free for the static CI job, so the raw-broker session
+    overlap exists in both places. This is the only test that can see both, and
+    it fails if they ever drift. Neither side derives a UTC offset: the offset
+    here is an input, exactly as an approved policy value would be.
+    """
+    window = timedelta(minutes=15)
+    for step in range(8):
+        opened = datetime(2026, 9, 23, 10, 45, tzinfo=UTC) + step * window
+        broker_open = (opened + timedelta(seconds=offset)).replace(tzinfo=None)
+        sessions = {day: [tuple(item) for item in ranges] for day, ranges in calendar.items()}
+        # scheduled_gap asks whether every candle between the two is shut, so
+        # one window's worth of it is the same question silent_state asks.
+        engine_closed = scheduled_gap(broker_open - window, broker_open + window, sessions)
+        bridge_closed = silent_state(opened, calendar, offset) == SESSION_CLOSED
+        assert engine_closed == bridge_closed
