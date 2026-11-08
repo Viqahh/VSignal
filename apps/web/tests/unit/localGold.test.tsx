@@ -227,8 +227,9 @@ describe("owner-local Gold BFF", () => {
     ...view, verification: "VERIFIED", running: true, device_bound: true, consent: true,
     cycles: [cycle], monitor: {
       last_processed_bar_utc: "2026-09-23T11:45:00+00:00", latest: cycle,
-      cycles_recorded: 1, gaps: 0, interrupted: 0, stopped: false,
-      source: "SYNTHETIC_OFFLINE", notification: "DISABLED",
+      cycles_recorded: 1, gaps: 0, interrupted: 0,
+      last_cycle_utc: "2026-09-23T12:00:05+00:00", manual_session: "LIVE",
+      scheduler: "NONE", provenance: "UNVERIFIED", notification: "DISABLED",
     },
   };
 
@@ -237,29 +238,41 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
-    await screen.findByText("Automatic monitoring (synthetic, offline)");
+    await screen.findByText("Per-candle cycle audit");
   }
 
-  it("shows the cycle audit, per-bar reasons and health without implying live operation", async () => {
+  it("shows the cycle audit and per-bar reasons without implying a heartbeat", async () => {
     await open(monitored);
     expect(screen.getAllByText("23 Sep 2026, 11:45:00 UTC").length).toBeGreaterThan(0);
     expect(screen.getByText("Approved M15 broker comparison passed")).toBeInTheDocument();
     expect(screen.getByText("BUY · RESERVED_DISABLED · LIVE")).toBeInTheDocument();
-    expect(screen.getByText("OBSERVING")).toBeInTheDocument();
-    expect(screen.getByText(/No real broker capture, provider call or notification/)).toBeInTheDocument();
-    expect(screen.getByText(/not evidence of live operation/)).toBeInTheDocument();
-    expect(screen.queryByText(/Automatic monitoring is stopped/)).not.toBeInTheDocument();
+    // The manual session is named as itself; nothing is called OBSERVING here.
+    expect(screen.getByText("Manual session")).toBeInTheDocument();
+    expect(screen.getByText("LIVE", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText(/not a heartbeat and silence here is not an outage/)).toBeInTheDocument();
+    expect(screen.getByText(/cannot attest whether any capture was real or synthetic/)).toBeInTheDocument();
+    expect(screen.getByText(/not evidence of live or continuous operation/)).toBeInTheDocument();
+    expect(screen.getByText("23 Sep 2026, 12:00:05 UTC")).toBeInTheDocument();
   });
 
-  it("labels synthetic cycle verdicts as simulated in the demo environment", async () => {
+  it("claims no capture provenance the engine cannot support", async () => {
+    await open(monitored);
+    expect(screen.getByText(/Capture provenance is UNVERIFIED/)).toBeInTheDocument();
+    expect(screen.queryByText(/No real broker capture/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/from synthetic captures/)).not.toBeInTheDocument();
+    cleanup();
+    // Only the local demo environment may call a run simulated.
     await open({ ...monitored, simulated: true });
+    expect(screen.getByText(/this environment is a local simulation/)).toBeInTheDocument();
     expect(screen.getByText("SIMULATED VERIFIED", { selector: "span" })).toBeInTheDocument();
   });
 
-  it("shows a stopped monitor and offers no notification while D6 is pending", async () => {
+  it("explains a stopped manual session and offers no notification while D6 is pending", async () => {
     await open({ ...monitored, running: false, cycles: [{ ...cycle, session: "STOPPED" }],
-      monitor: { ...monitored.monitor, stopped: true, latest: { ...cycle, session: "STOPPED" } } });
-    expect(screen.getByText(/Automatic monitoring is stopped/)).toBeInTheDocument();
+      monitor: { ...monitored.monitor, manual_session: "STOPPED",
+        latest: { ...cycle, session: "STOPPED" } } });
+    expect(screen.getByText(/The manual session is stopped/)).toBeInTheDocument();
+    expect(screen.getByText(/no cycle will record anything until it is started again/)).toBeInTheDocument();
     expect(screen.getByText(/local notification is DISABLED/)).toBeInTheDocument();
     expect(screen.getByText(/approval for it is pending/)).toBeInTheDocument();
   });
@@ -287,7 +300,7 @@ describe("owner-local Gold BFF", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     expect(await screen.findByText("Monitoring: STOPPED")).toBeInTheDocument();
-    expect(screen.queryByText("Automatic monitoring (synthetic, offline)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Per-candle cycle audit")).not.toBeInTheDocument();
   });
 
   it("passes the engine's cycle audit through the BFF untouched", async () => {
@@ -295,7 +308,8 @@ describe("owner-local Gold BFF", () => {
     const result = await GET(request("status", "GET"), context("status"));
     const data = await result.json();
     expect(data.cycles).toEqual([cycle]);
-    expect(data.monitor.source).toBe("SYNTHETIC_OFFLINE");
+    expect(data.monitor.scheduler).toBe("NONE");
+    expect(data.monitor.provenance).toBe("UNVERIFIED");
     expect(data.monitor.notification).toBe("DISABLED");
   });
 
@@ -303,7 +317,7 @@ describe("owner-local Gold BFF", () => {
 
   it("keeps Start unavailable until the comparison is VERIFIED", async () => {
     await open({ ...monitored, running: false, verification: "STALE",
-      monitor: { ...monitored.monitor, stopped: true } });
+      monitor: { ...monitored.monitor, manual_session: "STOPPED" } });
     expect(screen.getByRole("button", { name: "Start manual monitoring" })).toBeDisabled();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...monitored, running: false }), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));

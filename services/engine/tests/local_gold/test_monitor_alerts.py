@@ -8,19 +8,21 @@ a manual Check Now already recorded.
 
 from __future__ import annotations
 
+import threading
 from datetime import timedelta
 from pathlib import Path
 
 from app.api import local_gold as gold_api
-from app.local_gold import CYCLE_VIEW_LIMIT, Journal, completed_bar
-from app.local_gold_cycle import reserve, run_cycle
-from tests.local_gold.test_local_gold import NOW, alert_policy, evidence
+from app.local_gold import CYCLE_VIEW_LIMIT, Journal, completed_bar, view_binding
+from app.local_gold_cycle import EVALUATION_FAILED_REASON, reserve, run_cycle
+from tests.local_gold.test_local_gold import NOW, alert_policy, build, evidence
 from tests.local_gold.test_monitor_cycle import (  # noqa: F401 - autouse fixture
     BAR,
     VERIFIED_REASON,
     alerts,
     armed,
     checked,
+    claim,
     cycles,
     no_acquisition,
 )
@@ -41,9 +43,9 @@ def test_an_automatic_cycle_reserves_once_per_candle(tmp_path: Path):
     assert [row[1] for row in alerts(journal)] == ["DISABLED"]
     # One alert per candle is durable in SQLite: a repeated attempt for the
     # same candle is refused and adds nothing, whatever asks for it.
-    again = reserve(journal, alert_policy(), "VERIFIED", "BUY", BAR, NOW)
+    again, row = reserve(journal, alert_policy(), "VERIFIED", "BUY", BAR, NOW)
 
-    assert again == "DUPLICATE_OR_COOLDOWN"
+    assert (again, row) == ("DUPLICATE_OR_COOLDOWN", None)
     assert len(alerts(journal)) == 1
 
 
@@ -167,20 +169,26 @@ def test_the_status_view_carries_the_cycle_audit_and_monitor_health(tmp_path: Pa
     assert monitor["cycles_recorded"] == 1
     assert monitor["gaps"] == 0
     assert monitor["interrupted"] == 0
-    assert monitor["stopped"] is False
-    # The dashboard may never imply live operation or a notification.
-    assert monitor["source"] == "SYNTHETIC_OFFLINE"
+    assert monitor["last_cycle_utc"] == status["cycles"][0]["recorded_utc"]
+    # The manual session is reported as itself, never as a scheduler heartbeat,
+    # and the engine attests no capture provenance it cannot see.
+    assert monitor["manual_session"] == "LIVE"
+    assert monitor["scheduler"] == "NONE"
+    assert monitor["provenance"] == "UNVERIFIED"
     assert monitor["notification"] == "DISABLED"
+    assert "stopped" not in monitor and "source" not in monitor
 
 
-def test_a_stopped_monitor_is_visible_in_the_status_view(tmp_path: Path):
+def test_a_stopped_manual_session_is_visible_in_the_status_view(tmp_path: Path):
     journal = armed(tmp_path)
     journal.set_running(False)
 
     monitor = gold_api._monitor(journal, NOW)["monitor"]
 
-    assert monitor["stopped"] is True
+    assert monitor["manual_session"] == "STOPPED"
+    assert monitor["scheduler"] == "NONE"
     assert monitor["latest"] is None
+    assert monitor["last_cycle_utc"] is None
     assert monitor["last_processed_bar_utc"] is None
     assert monitor["notification"] == "DISABLED"  # D6 pending: nothing notifies
 
@@ -221,3 +229,147 @@ def test_the_audit_the_view_carries_is_capped(tmp_path: Path):
 
     assert len(history) == CYCLE_VIEW_LIMIT
     assert history[0]["bar_open_utc"] == (BAR - timedelta(minutes=15 * (rows - 1))).isoformat()
+
+
+# ------------------------------------------------- audit corrections (pre-push)
+
+
+def test_a_policy_that_cannot_be_read_resolves_the_claim_as_unavailable(tmp_path: Path):
+    journal = armed(tmp_path)
+    checked(journal)
+
+    def exploding_policy():
+        raise OSError("approved policy unreadable")
+
+    outcome = run_cycle(journal, exploding_policy, clock=CLOCK)
+
+    assert outcome["cycle"] == "RECORDED"
+    assert outcome["verification"] == "UNAVAILABLE"
+    assert outcome["reason"] == EVALUATION_FAILED_REASON
+    assert outcome["alert"] == "NONE"
+    # Never left CLAIMED, and the claim is released.
+    assert cycles(journal)[0][1] == "UNAVAILABLE"
+    assert claim(journal) is None
+    assert alerts(journal) == []
+
+
+def test_a_decision_is_bound_to_the_view_it_came_from(tmp_path: Path):
+    journal = armed(tmp_path)
+    checked(journal)
+    stored = journal.last_analysis()
+    assert stored is not None
+
+    # A newer view with the same shape but a different check: the older
+    # decision must not be reservable against it.
+    view = journal.last_view() or {}
+    view["checked_at_utc"] = (NOW + timedelta(seconds=1)).isoformat()
+    journal.save_view(view)
+
+    assert journal.last_analysis() is None
+    assert reserve(journal, alert_policy(), "VERIFIED", "BUY", BAR, NOW) == ("SUPPRESSED", None)
+    assert alerts(journal) == []
+
+
+def test_a_half_written_or_corrupt_decision_is_never_reservable(tmp_path: Path):
+    journal = armed(tmp_path)
+    checked(journal)
+    with journal.open() as db:
+        db.execute("INSERT OR REPLACE INTO state VALUES ('last_analysis','not json')")
+
+    assert journal.last_analysis() is None
+
+    with journal.open() as db:
+        db.execute("DELETE FROM state WHERE key='last_view'")
+
+    assert journal.last_analysis() is None
+
+
+def test_concurrent_readers_never_pair_an_old_decision_with_a_new_view(tmp_path: Path):
+    journal = armed(tmp_path)
+    checked(journal)
+    analysis, _ = build()
+    seen: list[bool] = []
+    served: list[bool] = []
+    stop = threading.Event()
+
+    def read():
+        while not stop.is_set():
+            current = journal.last_analysis()
+            view = journal.last_view() or {}
+            served.append(current is not None)
+            # Whatever the interleaving, a decision that is handed out always
+            # belongs to the view that is current with it.
+            seen.append(
+                current is None
+                or view_binding(view) is not None
+                and current.latest_observation
+                == (view.get("decision") or {}).get("latest_observation")
+            )
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    try:
+        for index in range(40):
+            later = NOW + timedelta(seconds=index + 1)
+            view = {
+                **(journal.last_view() or {}),
+                "checked_at_utc": later.isoformat(),
+            }
+            journal.save_checked(view, analysis)
+    finally:
+        stop.set()
+        reader.join(timeout=30)
+        assert not reader.is_alive()
+
+    assert seen and all(seen)
+    # Not vacuous: the reader did see bound decisions, not only refusals.
+    assert any(served)
+
+
+def test_a_lost_claim_leaves_no_orphan_reservation(monkeypatch, tmp_path: Path):
+    journal = armed(tmp_path)
+    checked(journal)
+    original = Journal.resolve_cycle
+
+    def hijacked(self, *args, **kwargs):
+        # The claim is taken over between the reservation and the resolution.
+        original(self, *args, **kwargs)
+        return False
+
+    monkeypatch.setattr(Journal, "resolve_cycle", hijacked)
+
+    outcome = run_cycle(journal, alert_policy, clock=CLOCK)
+
+    assert outcome["cycle"] == "INTERRUPTED"
+    assert outcome["alert"] == "NONE"
+    # The reservation this cycle made is withdrawn, not left pending.
+    assert [row[1] for row in alerts(journal)] == ["CANCELLED"]
+
+
+def test_a_cycle_that_no_longer_holds_its_claim_reserves_nothing(
+    monkeypatch, tmp_path: Path
+):
+    journal = armed(tmp_path)
+    checked(journal)
+    monkeypatch.setattr(Journal, "holds_claim", lambda self, row_id: False)
+
+    outcome = run_cycle(journal, alert_policy, clock=CLOCK)
+
+    assert outcome["alert"] == "SUPPRESSED"
+    assert alerts(journal) == []
+
+
+def test_expiry_is_judged_when_the_reservation_is_attempted(tmp_path: Path):
+    journal = armed(tmp_path)
+    checked(journal)
+    policy = alert_policy()
+    expired = NOW + timedelta(minutes=15, seconds=policy.alert_expiry_seconds + 1)
+    readings = iter([NOW, NOW, expired])
+
+    # The candle is current when the cycle starts and expired by the time the
+    # reservation is attempted, so nothing is reserved.
+    outcome = run_cycle(journal, alert_policy, clock=lambda: next(readings))
+
+    assert outcome["verification"] == "VERIFIED"
+    assert outcome["alert"] == "DUPLICATE_OR_COOLDOWN"
+    assert alerts(journal) == []

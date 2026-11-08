@@ -132,10 +132,9 @@ def checked(journal: Journal, broker=None, *, bar: datetime | None = None) -> di
         "evidence_nonce": broker.nonce,
         "policy_fingerprint": policy_fingerprint(alert_policy()),
     }
-    journal.save_view(view)
-    # What the real Check Now now leaves beside its view: the canonical
-    # decision an automatic cycle may reserve from, and nothing else.
-    journal.save_analysis(analysis)
+    # What the real Check Now leaves behind: the view and the canonical
+    # decision bound to it, written as one unit.
+    journal.save_checked(view, analysis)
     return view
 
 

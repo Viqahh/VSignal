@@ -34,8 +34,10 @@ type View = {
     cycles_recorded: number;
     gaps: number;
     interrupted: number;
-    stopped: boolean;
-    source: string;
+    last_cycle_utc: string | null;
+    manual_session: string;
+    scheduler: string;
+    provenance: string;
     notification: string;
   };
 };
@@ -186,17 +188,18 @@ export function GoldMonitor() {
         <p className="mt-2 text-xs text-muted-foreground">NO_TRADE stays silent. Verification never changes the canonical direction. Send status is not handset receipt.</p>
       </section>
       {view.monitor && <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="monitor-heading">
-        <h2 id="monitor-heading" className="font-semibold">Automatic monitoring (synthetic, offline)</h2>
-        <p className="mt-1 text-xs text-muted-foreground">Cycles recorded by the owner-local engine from synthetic captures. {view.monitor.source === "SYNTHETIC_OFFLINE" ? "No real broker capture, provider call or notification is involved." : "Source unverified."}</p>
+        <h2 id="monitor-heading" className="font-semibold">Per-candle cycle audit</h2>
+        <p className="mt-1 text-xs text-muted-foreground">Cycles the owner-local engine recorded when it was asked for one. {view.monitor.scheduler === "NONE" ? "No scheduler runs cycles, so this list is not a heartbeat and silence here is not an outage." : "Scheduler state unverified."} Capture provenance is {view.monitor.provenance}{view.simulated ? ", and this environment is a local simulation" : ""}: the engine cannot attest whether any capture was real or synthetic.</p>
         <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
-          <div><dt className="text-muted-foreground">Session</dt><dd className="font-semibold">{view.monitor.stopped ? "STOPPED" : "OBSERVING"}</dd></div>
+          <div><dt className="text-muted-foreground">Manual session</dt><dd className="font-semibold">{view.monitor.manual_session}</dd></div>
+          <div><dt className="text-muted-foreground">Last cycle</dt><dd className="break-words">{view.monitor.last_cycle_utc ? formatUtcTimestamp(view.monitor.last_cycle_utc, true) : "Never"}</dd></div>
           <div><dt className="text-muted-foreground">Latest candle</dt><dd className="break-words">{view.monitor.latest ? formatUtcTimestamp(view.monitor.latest.bar_open_utc, true) : "None processed"}</dd></div>
           <div><dt className="text-muted-foreground">Watermark</dt><dd className="break-words">{view.monitor.last_processed_bar_utc && view.monitor.last_processed_bar_utc !== "UNREADABLE" ? formatUtcTimestamp(view.monitor.last_processed_bar_utc, true) : view.monitor.last_processed_bar_utc ?? "None"}</dd></div>
           <div><dt className="text-muted-foreground">Cycles</dt><dd>{view.monitor.cycles_recorded}</dd></div>
           <div><dt className="text-muted-foreground">Unusable candles</dt><dd>{view.monitor.gaps}</dd></div>
           <div><dt className="text-muted-foreground">Interrupted</dt><dd>{view.monitor.interrupted}</dd></div>
         </dl>
-        {view.monitor.stopped && <p role="status" className="mt-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">Automatic monitoring is stopped. Nothing notifies the owner about a stopped monitor: local notification is {view.monitor.notification} and owner approval for it is pending.</p>}
+        {view.monitor.manual_session === "STOPPED" && <p role="status" className="mt-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">The manual session is stopped, so no cycle will record anything until it is started again. Nothing notifies the owner about that: local notification is {view.monitor.notification} and owner approval for it is pending.</p>}
         {view.cycles && view.cycles.length > 0 ? <ul className="mt-3 divide-y divide-border text-sm">
           {view.cycles.map((cycle) => <li key={`${cycle.bar_open_utc}-${cycle.recorded_utc}`} className="flex flex-col gap-1 py-2 sm:flex-row sm:items-baseline sm:gap-3">
             <span className="shrink-0 font-mono text-xs">{formatUtcTimestamp(cycle.bar_open_utc, true)}</span>
@@ -205,7 +208,7 @@ export function GoldMonitor() {
             <span className="shrink-0 sm:ml-auto">{cycle.direction} · {cycle.alert} · {cycle.session}</span>
           </li>)}
         </ul> : <p className="mt-3 text-sm">No automatic cycle has been recorded.</p>}
-        <p className="mt-2 text-xs text-muted-foreground">Reserved alerts stay {view.device_bound ? "undelivered" : "SUPPRESSED until a verified device binding"}. Delivery: {view.delivery}. This history is an audit of synthetic cycles, not evidence of live operation.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Reserved alerts stay {view.device_bound ? "undelivered" : "SUPPRESSED until a verified device binding"}. Delivery: {view.delivery}. This history is an audit of recorded cycles, not evidence of live or continuous operation.</p>
       </section>}
     </>}
   </div>;

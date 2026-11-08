@@ -85,10 +85,15 @@ def _monitor(journal: Journal, now: datetime | None = None) -> dict:
     """Read-only cycle audit and monitor health for the owner's dashboard.
 
     Derived from rows the cycles already wrote, so it is never saved with the
-    view and never decides anything. `source` keeps the dashboard honest: these
-    cycles are synthetic and offline. `notification` stays `DISABLED` because
-    D6 is unanswered, so a stopped-for-cause monitor is shown here and nowhere
-    else.
+    view and never decides anything.
+
+    It claims no more than the engine can support. `manual_session` is the
+    owner's manual session and nothing else: it is not a heartbeat, because
+    `scheduler` is `NONE` — a cycle runs only when this engine is asked for
+    one. Capture provenance stays `UNVERIFIED`, since the engine cannot attest
+    whether a capture was synthetic or real; only the local demo environment
+    may label a run simulated. `notification` stays `DISABLED` because D6 is
+    unanswered, so a stopped-for-cause monitor is shown here and nowhere else.
     """
     now = now or datetime.now(UTC)
     history = journal.cycle_history()
@@ -106,8 +111,10 @@ def _monitor(journal: Journal, now: datetime | None = None) -> dict:
             "cycles_recorded": sum(1 for row in history if row["verification"] != "CLAIMED"),
             "gaps": sum(1 for row in history if row["verification"] != "VERIFIED"),
             "interrupted": sum(1 for row in history if row["verification"] == "INTERRUPTED"),
-            "stopped": not journal.running(now),
-            "source": "SYNTHETIC_OFFLINE",
+            "last_cycle_utc": history[0]["recorded_utc"] if history else None,
+            "manual_session": "LIVE" if journal.running(now) else "STOPPED",
+            "scheduler": "NONE",
+            "provenance": "UNVERIFIED",
             "notification": "DISABLED",
         },
     }
@@ -365,8 +372,8 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
             if policy
             else None,
         }
-        journal.save_view(view)
-        journal.save_analysis(build.analysis)
+        # One unit: no reader can pair this view with another check's decision.
+        journal.save_checked(view, build.analysis)
         return view
     except Exception:
         journal.clear_view()
