@@ -87,3 +87,23 @@ def test_allowed_fact_ids_match_catalog():
     catalog = build_fact_catalog(context)
     request = build_provider_request(catalog)
     assert request.allowed_fact_ids == tuple(f.fact_id for f in catalog)
+
+
+def test_v3_constraints_steer_rule_level_evidence_without_loosening_grounding():
+    """The readability constraints must stay inside the grounding rule.
+
+    They may ask for rule-level specificity (every such number is a
+    supplied `technical.contribution.*` fact) and for a concrete
+    invalidation, but must never invite an estimated or derived number.
+    """
+    joined = " ".join(CRYPTO_V3_PROMPT_CONSTRAINTS)
+
+    assert "technical.contribution.*" in joined
+    assert "exact supplied score" in joined
+    assert "never invent a level that was not supplied" in joined
+
+    # The pre-existing hard rules are still present and unweakened.
+    assert "do not produce a confidence or win probability" in joined
+    assert "do not predict future price" in joined
+    assert "if risk.status is not AVAILABLE, do not invent risk levels" in joined
+    assert "for every numeric statement, use only an exact number present in fact_catalog" in joined

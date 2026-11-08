@@ -68,6 +68,18 @@ CRYPTO_V3_PROMPT_CONSTRAINTS: tuple[str, ...] = PROMPT_CONSTRAINTS + (
     "write a detailed, natural explanation of the supplied decision, strategy, evidence, "
     "risk state, trade-plan availability, applicable news context, limitations, and "
     "invalidation conditions; do not reduce the response to generic boilerplate",
+    # Readability, within the existing grounding rule rather than around it.
+    # Naming a rule beside its own supplied score is what makes an
+    # explanation specific instead of generic, and every such number is a
+    # technical.contribution.* fact, so this adds no ungrounded claim.
+    "when technical.contribution.* facts are supplied, name the rules that drove the "
+    "decision and cite each one's exact supplied score, rather than restating only the "
+    "total; cite the matching technical.contribution.* fact_id for each",
+    "prefer short paragraphs and one idea per evidence item; do not pad any section to "
+    "fill it, and keep every section free of restated boilerplate from the others",
+    "in risk_invalidation, state the concrete supplied condition that would invalidate "
+    "the plan, naming the exact supplied stop value when risk.stop is present; never "
+    "state a probability that it happens and never invent a level that was not supplied",
 )
 
 

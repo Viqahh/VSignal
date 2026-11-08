@@ -13,7 +13,10 @@ from .models import (
     RiskContextStatus,
 )
 
-V3_ANALYSIS_CONTEXT_VERSION = "analysis-context-v0.3"
+#: v0.4 adds per-rule contribution facts. Bumped because the fact
+#: catalog composition changed, so a stored explanation stays
+#: attributable to the exact fact set it was grounded against.
+V3_ANALYSIS_CONTEXT_VERSION = "analysis-context-v0.4"
 
 
 def build_v3_explanation_input(
@@ -63,6 +66,19 @@ def build_v3_artifact_explanation_input(
             add("technical.strategy_score", "technical", decision.strategy_score)
         if decision.signal_strength is not None:
             add("technical.signal_strength", "technical", decision.signal_strength)
+        # Per-rule contributions, matching the v1 (`facts.py`) and historical
+        # artifact (`artifacts.py`) catalogs, which have always carried them.
+        # Without these the model has no authoritative fact for *which* rule
+        # produced the score, so it can only restate the total -- every
+        # rule-level sentence it might write would fail numeric grounding.
+        # These scores are already public in the v3 artifact and are rendered
+        # by the web client, so this exposes nothing new to the provider.
+        for contribution in decision.contributions:
+            add(
+                f"technical.contribution.{contribution.rule_id}",
+                "technical",
+                contribution.score,
+            )
         for index, reason in enumerate(decision.quality_reasons):
             add(f"technical.quality_note.{index}", "technical", reason)
 

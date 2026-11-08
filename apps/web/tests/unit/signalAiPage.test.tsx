@@ -660,7 +660,7 @@ describe("/signal-ai crypto v3 Explanation and History parity", () => {
       status: "AVAILABLE" as const,
       reason_code: null,
       provenance: {
-        context_version: "analysis-context-v0.3",
+        context_version: "analysis-context-v0.4",
         contract_version: "decision-support-analysis-v0.3",
         prompt_version: "decision-support-explanation-v0.1",
         schema_version: "ai-explanation-schema-v0.1",
