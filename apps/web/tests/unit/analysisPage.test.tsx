@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Home from "../../app/page";
 import SignalAiPage from "../../app/signal-ai/page";
@@ -195,15 +195,19 @@ describe("Analysis presentation discipline", () => {
     expect(screen.getByText("Market Bias")).toBeInTheDocument();
     expect(screen.getByTestId("signal-direction")).toBeInTheDocument();
     expect(screen.getByTestId("risk-direction")).toBeInTheDocument();
-    expect(screen.getByTestId("rule-evidence")).toHaveTextContent(
-      "BREAKOUT_HIGH20 +2",
+    // The rule is named in plain language, with the contract's own
+    // signed score beside it. The raw identifier stays in Advanced.
+    const why = screen.getByTestId("why-signal");
+    expect(within(why).getByText("20-bar high breakout")).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("why-signal-supporting")).getByText("+2"),
+    ).toBeInTheDocument();
+    expect(within(why).getByTestId("why-signal-advanced")).toHaveTextContent(
+      "BREAKOUT_HIGH20",
     );
 
-    // Absent: routing audit, note list and version metadata.
+    // Absent: routing audit and version metadata.
     expect(screen.queryByTestId("auto-selected-line")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/No additional technical evidence notes/),
-    ).not.toBeInTheDocument();
     expect(screen.queryByText("Analysis Details")).not.toBeInTheDocument();
   });
 
@@ -211,11 +215,8 @@ describe("Analysis presentation discipline", () => {
     render(<SignalAiPage />);
     await runAnalysis("Run Signal Analysis");
 
-    expect(screen.getByTestId("rule-evidence")).toBeInTheDocument();
+    expect(screen.getByTestId("why-signal")).toBeInTheDocument();
     expect(screen.getByTestId("auto-selected-line")).toBeInTheDocument();
-    expect(
-      screen.getByText(/No additional technical evidence notes/),
-    ).toBeInTheDocument();
     expect(screen.getByText("Analysis Details")).toBeInTheDocument();
   });
 
@@ -362,12 +363,14 @@ describe("Analysis quick-mode evidence claims", () => {
     render(<Home />);
     await runAnalysis();
 
-    const note = screen.getByTestId("rule-evidence-unavailable");
+    const note = screen.getByTestId("why-signal-empty");
     expect(note).toHaveTextContent("Not applicable");
     expect(note).toHaveTextContent("no technical rule contributions");
     // The card states what it has, and claims no score for a strategy
     // the contract gives none.
-    expect(screen.queryByTestId("rule-evidence")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("why-signal-supporting"),
+    ).not.toBeInTheDocument();
     expect(note.textContent).not.toMatch(/score|threshold/i);
   });
 
@@ -380,7 +383,7 @@ describe("Analysis quick-mode evidence claims", () => {
     render(<Home />);
     await runAnalysis();
 
-    const note = screen.getByTestId("rule-evidence-unavailable");
+    const note = screen.getByTestId("why-signal-empty");
     expect(note).toHaveTextContent("no news event evidence was recorded");
     expect(note.textContent).not.toMatch(/shown under News Context/);
     expect(note.textContent).not.toMatch(/score|threshold/i);
@@ -418,15 +421,25 @@ describe("Analysis quick-mode evidence claims", () => {
     render(<Home />);
     await runAnalysis();
 
-    // Ranked by magnitude, so a strong bearish contribution outranks a
-    // weak bullish one, and the signed value is quoted as the contract
-    // carries it.
-    expect(screen.getByTestId("rule-evidence")).toHaveTextContent(
-      "Strongest rule contributions: RSI_OVERBOUGHT -5 · ADX_TREND +4 · BREAKOUT_HIGH20 +2",
-    );
-    expect(screen.getByTestId("rule-evidence").textContent).not.toContain(
-      "EMA_STACK_BULL",
-    );
+    // Split by the sign of the contract's own score, and ranked by
+    // magnitude inside each group. No score is recomputed or summed.
+    const supporting = screen.getByTestId("why-signal-supporting");
+    const opposing = screen.getByTestId("why-signal-opposing");
+
+    expect(opposing).toHaveTextContent("-5");
+    expect(opposing).toHaveTextContent("RSI overbought");
+    // The sole negative rule is not mixed into the supporting group.
+    expect(supporting.textContent).not.toContain("-5");
+
+    // Magnitude order within the supporting group: +4 before +2 before +1.
+    const scores = Array.from(
+      supporting.querySelectorAll(".vs-why__score"),
+    ).map((node) => node.textContent);
+    expect(scores).toEqual(["+4", "+2", "+1"]);
+
+    // Every contribution is now shown, not just the heaviest three, and
+    // an unmapped rule id still renders a readable name.
+    expect(supporting).toHaveTextContent("EMA stack bullish");
   });
 });
 

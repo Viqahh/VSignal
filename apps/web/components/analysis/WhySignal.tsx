@@ -1,0 +1,173 @@
+"use client";
+
+/**
+ * "Why This Signal?" -- the deterministic rule evidence, for a reader who
+ * does not know the rule vocabulary.
+ *
+ * Replaces the developer-oriented Technical Evidence card. It is a
+ * PRESENTATION of `contributions`/`indicators` the accepted contract
+ * already carries:
+ * - every score shown is the contract's own signed score, never summed,
+ *   rescaled, averaged or re-derived here;
+ * - the label and the one-line detail restate what the rule tests; a rule
+ *   is only in the list because it fired, so neither invents a value;
+ * - an unknown rule still renders, with its reworded identifier and its
+ *   score, and no invented explanation;
+ * - no AI text appears here. This card is deterministic evidence only.
+ *
+ * Supporting and opposing are split by the SIGN of the contract's score,
+ * which is the engine's own classification -- not an interpretation.
+ */
+
+import { ruleCopy } from "../../lib/product/evidenceLabels";
+
+export type EvidenceItem = {
+  /** Raw contract identifier, shown under Advanced Details. */
+  id: string;
+  /** Signed score exactly as the contract carries it. */
+  score: number;
+  /** Optional pre-resolved label, for surfaces with their own vocabulary. */
+  label?: string;
+  /** Optional factual detail line. */
+  detail?: string;
+  /** Optional raw diagnostic string for Advanced Details. */
+  diagnostic?: string;
+};
+
+function signed(score: number): string {
+  return score > 0 ? `+${score}` : `${score}`;
+}
+
+function EvidenceRow({ item }: { item: EvidenceItem }) {
+  const copy = ruleCopy(item.id);
+  const label = item.label ?? copy.label;
+  const detail = item.detail ?? copy.detail;
+  return (
+    <li className="vs-why__row">
+      <span className="vs-why__text">
+        <span className="vs-why__label">{label}</span>
+        {detail && <span className="vs-why__detail">{detail}</span>}
+      </span>
+      <span
+        className="vs-why__score"
+        data-sign={item.score > 0 ? "positive" : item.score < 0 ? "negative" : "neutral"}
+      >
+        {signed(item.score)}
+      </span>
+    </li>
+  );
+}
+
+export function WhySignal({
+  items,
+  emptyNote,
+  advanced,
+  headingId = "why-signal-heading",
+  testId = "why-signal",
+}: {
+  items: readonly EvidenceItem[];
+  /** Shown instead of the lists when there is no scored evidence. */
+  emptyNote: string;
+  /** Extra diagnostic rows for the collapsible section. */
+  advanced?: readonly string[];
+  headingId?: string;
+  testId?: string;
+}) {
+  const supporting = items.filter((item) => item.score > 0);
+  const opposing = items.filter((item) => item.score < 0);
+  const neutral = items.filter((item) => item.score === 0);
+
+  return (
+    <section className="vs-card" aria-labelledby={headingId} data-testid={testId}>
+      <h2 id={headingId} className="vs-card__title">
+        Why This Signal?
+      </h2>
+
+      {items.length === 0 ? (
+        <p className="vs-empty-note" data-testid={`${testId}-empty`}>
+          {emptyNote}
+        </p>
+      ) : (
+        <>
+          <EvidenceGroup
+            title="Supports this direction"
+            tone="positive"
+            items={supporting}
+            testId={`${testId}-supporting`}
+          />
+          <EvidenceGroup
+            title="Argues against it"
+            tone="negative"
+            items={opposing}
+            testId={`${testId}-opposing`}
+          />
+          <EvidenceGroup
+            title="Neutral"
+            tone="neutral"
+            items={neutral}
+            testId={`${testId}-neutral`}
+          />
+        </>
+      )}
+
+      {/*
+        Mandatory. A reader seeing "+3" next to a rule will otherwise read
+        it as a strength or a likelihood. It is neither.
+      */}
+      <p className="vs-disclosure" data-testid={`${testId}-score-note`}>
+        These are rule scores from the deterministic engine — they show how
+        much each rule moved the total, not a confidence level, a win
+        probability, or a chance of profit.
+      </p>
+
+      {(items.length > 0 || (advanced?.length ?? 0) > 0) && (
+        <details className="vs-advanced" data-testid={`${testId}-advanced`}>
+          <summary className="vs-advanced__summary">Advanced Details</summary>
+          <div className="vs-advanced__body">
+            {items.length > 0 && (
+              <div className="vs-defs">
+                {items.map((item) => (
+                  <div className="vs-def" key={item.id}>
+                    <span className="vs-def__label">{item.id}</span>
+                    <span className="vs-def__value">
+                      {item.diagnostic ?? signed(item.score)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {(advanced?.length ?? 0) > 0 && (
+              <ul className="vs-list" style={{ marginTop: "var(--s3)" }}>
+                {advanced?.map((note) => <li key={note}>{note}</li>)}
+              </ul>
+            )}
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function EvidenceGroup({
+  title,
+  tone,
+  items,
+  testId,
+}: {
+  title: string;
+  tone: "positive" | "negative" | "neutral";
+  items: readonly EvidenceItem[];
+  testId: string;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="vs-why__group" data-tone={tone} data-testid={testId}>
+      <h3 className="vs-why__group-title">{title}</h3>
+      <ul className="vs-why__list">
+        {items.map((item) => (
+          <EvidenceRow key={item.id} item={item} />
+        ))}
+      </ul>
+    </div>
+  );
+}

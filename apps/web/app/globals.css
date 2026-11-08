@@ -1373,3 +1373,176 @@ label[for="chart-file-input"]:active {
   height: 1px;
   background: var(--muted);
 }
+
+/* ---------------------------------------------------------------------
+ * Pass 2: "Why This Signal?" -- deterministic rule evidence, readable by
+ * someone who does not know the rule vocabulary.
+ *
+ * The score column is tabular and sign-coloured, but the sign is also
+ * spelled out in the value itself ("+3" / "-1"), so colour is never the
+ * only carrier of meaning.
+ * ------------------------------------------------------------------ */
+.vs-why__group + .vs-why__group {
+  margin-top: var(--s4);
+}
+
+.vs-why__group-title {
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin: 0 0 var(--s2);
+  color: var(--muted);
+}
+
+.vs-why__group[data-tone="positive"] .vs-why__group-title {
+  color: var(--buy);
+}
+
+.vs-why__group[data-tone="negative"] .vs-why__group-title {
+  color: var(--sell);
+}
+
+.vs-why__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vs-why__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.vs-why__row:last-child {
+  border-bottom: 0;
+}
+
+.vs-why__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vs-why__label {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.vs-why__detail {
+  font-size: var(--t-label);
+  color: var(--muted);
+  line-height: 1.5;
+  max-width: 64ch;
+  overflow-wrap: anywhere;
+}
+
+.vs-why__score {
+  flex: none;
+  font-size: var(--t-meta);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.vs-why__score[data-sign="positive"] {
+  color: var(--buy);
+}
+
+.vs-why__score[data-sign="negative"] {
+  color: var(--sell);
+}
+
+/* ---------------------------------------------------------------------
+ * Pass 2: progressive disclosure. Native <details> -- keyboard operable
+ * and screen-reader announced without any JavaScript or focus handling.
+ * ------------------------------------------------------------------ */
+.vs-advanced {
+  margin-top: var(--s4);
+  border-top: 1px solid var(--border);
+  padding-top: var(--s3);
+}
+
+.vs-advanced__summary {
+  cursor: pointer;
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+}
+
+.vs-advanced__summary::-webkit-details-marker {
+  display: none;
+}
+
+.vs-advanced__summary::before {
+  content: "+";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.vs-advanced[open] > .vs-advanced__summary::before {
+  content: "−";
+}
+
+.vs-advanced__summary:hover {
+  color: var(--text);
+}
+
+.vs-advanced__summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+}
+
+.vs-advanced__body {
+  margin-top: var(--s3);
+}
+
+/* ---------------------------------------------------------------------
+ * Pass 2: news-check status. A one-line result for AUTO, with the
+ * provider detail kept in Advanced. The tone distinguishes "checked,
+ * nothing relevant found" from "the provider could not be reached" --
+ * those are different facts and must never read alike.
+ * ------------------------------------------------------------------ */
+.vs-news-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s3);
+  margin: 0;
+  font-size: var(--t-meta);
+}
+
+.vs-news-line__state {
+  font-weight: 700;
+}
+
+.vs-news-line[data-tone="degraded"] .vs-news-line__state {
+  color: var(--warning);
+}
+
+.vs-news-line__detail {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

@@ -799,3 +799,140 @@ describe("/signal-ai crypto v3 Explanation and History parity", () => {
     expect(screen.queryByRole("button", { name: "Save to History" })).not.toBeInTheDocument();
   });
 });
+
+/**
+ * Pass 2: "Why This Signal?" and the News Context conditions.
+ *
+ * Every assertion here is a PRESENTATION claim about an unchanged
+ * artifact. No score is recomputed and no fixture is edited to make a
+ * claim true.
+ */
+describe("/signal-ai Why This Signal? and News Context", () => {
+  it("names rules in plain language and keeps raw ids in Advanced Details", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    const why = await screen.findByTestId("why-signal");
+    // `EMA_STACK_BULL` is not in the vocabulary map; it must still read
+    // as a name rather than an identifier.
+    expect(within(why).getByText("EMA stack bullish")).toBeInTheDocument();
+    // The raw identifier is present but behind the collapsible.
+    const advanced = within(why).getByTestId("why-signal-advanced");
+    expect(advanced).toHaveTextContent("EMA_STACK_BULL");
+    expect(advanced.tagName).toBe("DETAILS");
+    expect(advanced).not.toHaveAttribute("open");
+  });
+
+  it("states that rule scores are not a confidence or win probability", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    const note = await screen.findByTestId("why-signal-score-note");
+    expect(note).toHaveTextContent(/not a confidence level/i);
+    expect(note).toHaveTextContent(/win probability/i);
+  });
+
+  it("hides News Context entirely for a manual technical strategy", async () => {
+    // A manual TREND_FOLLOWING request never consults the news provider,
+    // so an empty card would imply a check that did not happen.
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    await screen.findByTestId("why-signal");
+    expect(screen.queryByText("News Context")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("news-check-line")).not.toBeInTheDocument();
+  });
+
+  it("shows a concise news-check status for AUTO, provider detail in Advanced", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildAutoRoutedV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    // AUTO really does consult the provider while routing, so the card
+    // appears -- and this fixture found nothing relevant, which is a
+    // completed check, not a failure.
+    const state = await screen.findByTestId("news-check-state");
+    expect(state).toHaveTextContent("Checked — nothing relevant");
+    expect(screen.getByTestId("news-check-line")).toHaveAttribute(
+      "data-tone",
+      "checked",
+    );
+    // The raw provider status is secondary.
+    expect(screen.getByTestId("news-advanced")).toHaveTextContent(
+      "News Provider Status",
+    );
+  });
+
+  it("distinguishes an unreachable provider from no relevant news", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildNewsUnavailableV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    const state = await screen.findByTestId("news-check-state");
+    // NEWS_PROVIDER_NOT_CONFIGURED means the check never ran. It must
+    // never read as "no relevant news was found".
+    expect(state).toHaveTextContent("Not checked");
+    expect(screen.getByTestId("news-check-line")).toHaveAttribute(
+      "data-tone",
+      "degraded",
+    );
+    expect(screen.getByTestId("news-no-evidence")).toHaveTextContent(
+      /provider could not be reached/i,
+    );
+    expect(screen.queryByTestId("news-no-evidence")?.textContent).not.toMatch(
+      /nothing relevant|no news event met/i,
+    );
+  });
+
+  it("shows the real event for an available NEWS result and invents no headline", async () => {
+    const fixture = buildNewsV3Fixture();
+    fetchAnalysisV3Mock.mockResolvedValue(fixture);
+    render(<SignalAiPage />);
+    await analyze();
+
+    const headline = fixture.strategy_analysis.news_evidence?.event.title;
+    if (!headline) throw new Error("fixture must carry a news event");
+    expect(await screen.findByText(headline)).toBeInTheDocument();
+    expect(screen.queryByTestId("news-no-evidence")).not.toBeInTheDocument();
+  });
+
+  it("states an absent event for a NEWS result that found nothing fresh", async () => {
+    fetchAnalysisV3Mock.mockResolvedValue(buildNewsNoFreshEventV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    const note = await screen.findByTestId("news-no-evidence");
+    expect(note).toHaveTextContent(/no news event met/i);
+    expect(screen.getByTestId("news-check-line")).toHaveAttribute(
+      "data-tone",
+      "checked",
+    );
+  });
+
+  it("keeps the AI Explanation below every deterministic result section", async () => {
+    // PRODUCT_UX_CONTENT_GUIDE.md §5.3: AI text is never positioned more
+    // prominently than the Technical Bias / Risk Scenario it accompanies.
+    fetchAnalysisV3Mock.mockResolvedValue(buildAnalysisV3Fixture());
+    render(<SignalAiPage />);
+    await analyze();
+
+    const headings = Array.from(
+      document.querySelectorAll<HTMLElement>("h2.vs-card__title"),
+    ).map((node) => node.textContent?.trim());
+    const ai = headings.indexOf("AI Explanation");
+    expect(ai).toBeGreaterThan(-1);
+    for (const deterministic of [
+      "Final Trade Decision & Risk",
+      "Why This Signal?",
+      "Technical Signal",
+      "Market Overview",
+    ]) {
+      expect(headings.indexOf(deterministic)).toBeLessThan(ai);
+    }
+    // And the decision leads the result.
+    expect(headings[0]).toBe("Final Trade Decision & Risk");
+  });
+});

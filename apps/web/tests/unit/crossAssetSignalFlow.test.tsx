@@ -369,12 +369,16 @@ describe("D163B cross-asset Signal AI flow", () => {
     expect(screen.getByText("Market Overview")).toBeInTheDocument();
     expect(screen.getByText("Technical Signal")).toBeInTheDocument();
     expect(screen.getByText("Final Trade Decision & Risk")).toBeInTheDocument();
-    expect(screen.getByText("Technical Evidence")).toBeInTheDocument();
-    expect(screen.getByText("News Context")).toBeInTheDocument();
+    expect(screen.getByText("Why This Signal?")).toBeInTheDocument();
+    // Cross-asset has no news integration, so no News card is rendered
+    // at all -- an empty one would imply a check that never happened.
+    expect(screen.queryByText("News Context")).not.toBeInTheDocument();
     expect(screen.getByText("AI Explanation")).toBeInTheDocument();
     expect(screen.getByText("Analysis Details")).toBeInTheDocument();
     expect(screen.queryByText("Market lintas aset")).not.toBeInTheDocument();
-    expect(screen.getByText(/News context is not available for this market/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/News context is not available for this market/),
+    ).not.toBeInTheDocument();
   });
 
   it("renders cross-asset deterministic output before its AI explanation resolves", async () => {
