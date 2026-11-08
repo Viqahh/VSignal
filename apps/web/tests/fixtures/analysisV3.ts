@@ -239,20 +239,43 @@ export function buildNewsV3Fixture(): DecisionSupportAnalysisV3 {
       },
       unavailable_reason: null,
       routing_audit: null,
+      /*
+        Derived by running the real `evaluate_news()`
+        (`app/multi_strategy/news.py`) over this fixture's own market
+        data, not written by hand. The previous values were two
+        chronological impossibilities at once:
+
+        - `published_at` 15:08 was AFTER the analysis candle's close
+          (14:59:59.999), which takes the `published_at >=
+          analysis_candle.close_time` branch -- NO_TRADE with
+          `NEWS_AWAITING_POST_PUBLICATION_CANDLE` and a null anchor, never
+          an actionable SELL.
+        - the anchor close_time equalled the analysis candle's own close.
+          `_find_reaction_anchor` takes the latest closed candle with
+          `close_time <= published_at`, so the anchor is always a candle
+          that closed BEFORE the event, never the candle being analysed.
+
+        The chronology now runs: anchor closes 13:59:59.999 at 80700 ->
+        event publishes 14:12 -> the analysis candle closes 14:59:59.999
+        at 80380.01. `news_reaction_return` is the engine's own
+        `analysis_candle.close / anchor.close - 1`, and it clears the
+        `0.5 * atr14_pct` reaction threshold on the short side, which is
+        what makes SELL a direction the engine can actually return.
+      */
       news_evidence: {
         event: {
-          event_id: "066d9890a4dd664d0344d3dd098246e86427dabefa9695173fcece9645739df2",
+          event_id: "c1752f11a7f96b14739da4561cd8be065f0d28d29511c37050175e0252d3c8fd",
           symbol: "BTCUSDT",
           provider: "ALPHA_VANTAGE_NEWS_SENTIMENT",
           source: "Cointelegraph",
-          title: "Example market report",
-          url: "https://example.test/article",
-          published_at: "2026-09-21T15:08:17Z",
-          fetched_at: "2026-09-21T15:57:19Z",
+          title: "Spot bitcoin ETFs post record daily outflow",
+          url: "https://www.cointelegraph.com/news/btc-etf-outflow-record",
+          published_at: "2026-09-21T14:12:00Z",
+          fetched_at: "2026-09-21T15:00:05Z",
         },
-        reaction_anchor_close_time: "2026-09-21T14:59:59.999Z",
-        reaction_anchor_close: "80380.01000000",
-        news_reaction_return: "-0.00420000",
+        reaction_anchor_close_time: "2026-09-21T13:59:59.999Z",
+        reaction_anchor_close: "80700.00000000",
+        news_reaction_return: "-0.00396518",
       },
     },
     /*

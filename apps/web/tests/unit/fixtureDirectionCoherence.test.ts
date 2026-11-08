@@ -78,5 +78,34 @@ describe("v3 fixtures cannot encode an impossible direction pairing", () => {
       );
       expect(total).toBe(decision.strategy_score);
     });
+
+    /*
+      NEWS chronology. `evaluate_news` only returns a direction when the
+      event published BEFORE the analysed candle closed -- otherwise it
+      takes the `NEWS_AWAITING_POST_PUBLICATION_CANDLE` branch and
+      returns NO_TRADE with no anchor. And `_find_reaction_anchor` picks
+      the latest closed candle with `close_time <= published_at`, so the
+      anchor is a PRE-EVENT candle, never the one being analysed.
+
+      A fixture with a 15:08 event on a candle that closed at 14:59:59.999
+      rendered as an actionable SELL -- a setup the engine cannot produce.
+    */
+    it(`${name}: a directional NEWS event precedes the candle it is read on`, () => {
+      const decision = analysis.strategy_analysis.decision;
+      const evidence = analysis.strategy_analysis.news_evidence;
+      if (!evidence || !decision || decision.direction === "NO_TRADE") return;
+
+      const published = Date.parse(evidence.event.published_at);
+      const candleClose = Date.parse(
+        analysis.market_overview.latest_closed_candle.close_time,
+      );
+      expect(published).toBeLessThan(candleClose);
+
+      // A direction requires a measured reaction, so the anchor is set.
+      expect(evidence.reaction_anchor_close_time).not.toBeNull();
+      expect(
+        Date.parse(evidence.reaction_anchor_close_time as string),
+      ).toBeLessThanOrEqual(published);
+    });
   }
 });

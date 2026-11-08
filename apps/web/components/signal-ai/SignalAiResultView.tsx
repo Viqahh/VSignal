@@ -458,8 +458,16 @@ export function SignalAiResultView({
                         strategy.news_evidence.event.published_at,
                       )}
                     />
+                    {/*
+                      `reaction_anchor_close_time` is the last candle that
+                      closed BEFORE the event (`_find_reaction_anchor`
+                      takes `close_time <= published_at`), i.e. the price
+                      the reaction is measured FROM. "Reaction Confirmation
+                      Candle" read as if it were a timestamp confirming the
+                      reaction, which the contract never carries.
+                    */}
                     <DefinitionRow
-                      label="Reaction Confirmation Candle"
+                      label="Pre-Event Reference Candle"
                       value={formatUtcTimestamp(
                         strategy.news_evidence.reaction_anchor_close_time,
                       )}
