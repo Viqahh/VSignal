@@ -77,6 +77,25 @@ describe("the /performance gate", () => {
 });
 
 describe("evidence separation", () => {
+  it("keeps simulated trade readiness unavailable in each evidence class", async () => {
+    for (const [selection, evidenceClass] of [
+      ["historical", "HISTORICAL_SIMULATED"],
+      ["forward", "FORWARD_OBSERVED"],
+    ] as const) {
+      cleanup();
+      await renderPage({ evidence: selection });
+      const section = screen.getByRole("region", { name: "Simulated Trade Win Rate" });
+      expect(section).toHaveAttribute("data-evidence-class", evidenceClass);
+      expect(within(section).getByTestId("trade-win-rate-status")).toHaveTextContent(
+        "N/A — execution and cost evidence not independently validated",
+      );
+      expect(section.textContent).not.toMatch(/\d|%/);
+      if (selection === "forward") {
+        expect(section).toHaveTextContent("Forward trade Win Rate remains unavailable");
+      }
+    }
+  });
+
   it("renders the historical population alone by default", async () => {
     await renderPage();
     expect(
@@ -676,7 +695,7 @@ describe("the breakdown table", () => {
 });
 
 describe("forbidden claims", () => {
-  it("renders no win rate, accuracy, profitability or predictive claim", async () => {
+  it("renders no Win Rate, accuracy, profitability or predictive claim outside WR3", async () => {
     for (const params of [{}, { evidence: "forward" }]) {
       cleanup();
       await renderPage(params as Params);
@@ -692,13 +711,15 @@ describe("forbidden claims", () => {
       ]) {
         expect(document.body.textContent).toContain(disclosure);
       }
+      const outside = document.body.cloneNode(true) as HTMLElement;
+      outside.querySelector("[data-testid='simulated-trade-win-rate']")?.remove();
       const text = [
         PERFORMANCE_DISCLOSURE,
         PERFORMANCE_NO_CLAIM_DISCLOSURE,
         PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE,
       ].reduce(
         (body, disclosure) => body.split(disclosure).join(" "),
-        document.body.textContent ?? "",
+        outside.textContent ?? "",
       );
       // A naive word ban would fail the mandatory disclosure itself,
       // which must say "not a profitability result" and "not a

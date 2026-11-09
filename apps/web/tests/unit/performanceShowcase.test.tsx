@@ -299,7 +299,9 @@ describe("what the preview shows", () => {
 
   it("makes no forbidden claim", async () => {
     await renderPage();
-    const text = (document.body.textContent ?? "").toLowerCase();
+    const outside = document.body.cloneNode(true) as HTMLElement;
+    outside.querySelector("[data-testid='simulated-trade-win-rate']")?.remove();
+    const text = (outside.textContent ?? "").toLowerCase();
     for (const forbidden of [
       "win rate",
       "accuracy",
