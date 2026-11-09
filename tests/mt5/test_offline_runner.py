@@ -628,7 +628,9 @@ class HostObservationTests(RunnerTestCase):
         # The order the backend's own model requires, and a positive elapsed.
         self.assertLess(before, after)
         self.assertLessEqual(before, read_before)
-        self.assertLessEqual(read_before, read_after)
+        # Strict: the read's own two stamps are taken on either side of the
+        # file I/O, so they can never be the same instant on a moving clock.
+        self.assertLess(read_before, read_after)
         self.assertLessEqual(read_after, after)
         self.assertGreater(evidence["host_monotonic_elapsed_ns"], 0)
         # The lower bound predates the nonce this capture echoes, so it is a

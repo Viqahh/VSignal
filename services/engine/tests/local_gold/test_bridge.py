@@ -224,6 +224,60 @@ def test_watcher_distinguishes_an_empty_folder_from_an_unreadable_snapshot(
         observe(tmp_path, timeout_seconds=1)
 
 
+def test_an_injected_clock_stamps_the_read_around_the_file_io(monkeypatch, tmp_path: Path):
+    """The read-after reading must be taken after the read, not before it.
+
+    Two readings evaluated at the call site are both taken before any I/O, so
+    `bridge_read_after_utc` would describe a read that had not happened yet —
+    and the witnessing in `monitor` relies on that stamp being the real end of
+    the read. This records how much file I/O had happened at each reading.
+    """
+    path = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
+    path.write_text(snapshot())
+    start = datetime(2026, 9, 23, 12, tzinfo=UTC)
+    reads: list[int] = []
+    done = {"io": 0}
+    real_read = os.read
+
+    def traced(fd: int, size: int) -> bytes:
+        payload = real_read(fd, size)
+        done["io"] += 1
+        return payload
+
+    def clock() -> datetime:
+        reads.append(done["io"])
+        return start + timedelta(seconds=len(reads))
+
+    monkeypatch.setattr("mt5.local_gold_bridge.os.read", traced)
+
+    result = collect(path, clock=clock)
+
+    # The first reading precedes every read; the second follows the one read.
+    assert reads == [0, 1]
+    assert result["bridge_read_before_utc"] == (start + timedelta(seconds=1)).isoformat()
+    assert result["bridge_read_after_utc"] == (start + timedelta(seconds=2)).isoformat()
+    assert datetime.fromisoformat(
+        result["bridge_read_before_utc"]
+    ) < datetime.fromisoformat(result["bridge_read_after_utc"])
+
+
+def test_explicit_read_stamps_still_win_over_the_clock(tmp_path: Path):
+    """Existing callers pass both stamps and are unaffected."""
+    path = tmp_path / "VSignal_MT5_2A_XAUUSD_m_1760000000000.txt"
+    path.write_text(snapshot())
+    observed = datetime(2026, 9, 23, 12, tzinfo=UTC)
+
+    result = collect(
+        path,
+        before=observed,
+        after=observed + timedelta(seconds=1),
+        clock=lambda: observed + timedelta(hours=5),
+    )
+
+    assert result["bridge_read_before_utc"] == observed.isoformat()
+    assert result["bridge_read_after_utc"] == (observed + timedelta(seconds=1)).isoformat()
+
+
 def test_watcher_binds_new_file_to_host_window_without_claiming_capture_utc(
     monkeypatch, tmp_path: Path
 ):

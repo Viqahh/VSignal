@@ -23,8 +23,22 @@ from urllib.request import Request, urlopen
 from mt5.offline_compare import parse_snapshot
 
 
-def collect(path: Path, *, before: datetime | None = None, after: datetime | None = None) -> dict:
-    before = before or datetime.now(UTC)
+def collect(
+    path: Path,
+    *,
+    before: datetime | None = None,
+    after: datetime | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> dict:
+    """Read one snapshot and stamp the read with host UTC readings.
+
+    `clock` replaces the wall clock for both stamps, so a caller that is
+    witnessing the same read uses one clock throughout. It is read twice, once
+    on each side of the file I/O: a reading taken before the read cannot
+    describe when the read finished.
+    """
+    now = clock or (lambda: datetime.now(UTC))
+    before = before or now()
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         info = os.fstat(fd)
@@ -37,7 +51,7 @@ def collect(path: Path, *, before: datetime | None = None, after: datetime | Non
         modified = datetime.fromtimestamp(info.st_mtime, UTC)
     finally:
         os.close(fd)
-    after = after or datetime.now(UTC)
+    after = after or now()
     # The chart series skips non-trading periods, so a capture straddling a broker
     # session gap is valid evidence. The backend decides whether the snapshot's own
     # raw session schedule accounts for the missing candles, and never verifies a gap.
@@ -550,11 +564,10 @@ def _assess(
     which simply will not parse is never reported as another broker.
     """
     try:
-        evidence = (
-            collect(path, before=host_clock(), after=host_clock())
-            if host_clock is not None
-            else collect(path)
-        )
+        # The clock itself is passed, never two readings taken here: a reading
+        # evaluated before the read would stamp the read as finishing before
+        # it began.
+        evidence = collect(path, clock=host_clock)
     except (OSError, UnicodeError, ValueError):
         return ("FOREIGN_IDENTITY" if foreign_identity(path) else "UNPARSEABLE", None)
     echoed = evidence.get("capture_challenge")
