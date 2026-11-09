@@ -60,6 +60,11 @@ const tone: Record<View["verification"], string> = {
 };
 const buttonFocus = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+// Display only. The engine, its API and the audit rows keep their own word
+// for an open manual session; the owner reads the one the banner uses, so a
+// stopped session is never described twice in two vocabularies.
+const sessionLabel = (session: string) => (session === "LIVE" ? "ACTIVE" : session);
+
 // Each message names what the owner can do about it. None of them implies the
 // monitor verified anything.
 function failure(status: number): string {
@@ -191,7 +196,7 @@ export function GoldMonitor() {
         <h2 id="monitor-heading" className="font-semibold">Per-candle cycle audit</h2>
         <p className="mt-1 text-xs text-muted-foreground">Cycles the owner-local engine recorded when it was asked for one. {view.monitor.scheduler === "NONE" ? "No scheduler runs cycles, so this list is not a heartbeat and silence here is not an outage." : "Scheduler state unverified."} Capture provenance is {view.monitor.provenance}{view.simulated ? ", and this environment is a local simulation" : ""}: the engine cannot attest whether any capture was real or synthetic.</p>
         <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
-          <div><dt className="text-muted-foreground">Manual session</dt><dd className="font-semibold">{view.monitor.manual_session}</dd></div>
+          <div><dt className="text-muted-foreground">Manual session</dt><dd className="font-semibold">{sessionLabel(view.monitor.manual_session)}</dd></div>
           <div><dt className="text-muted-foreground">Last cycle</dt><dd className="break-words">{view.monitor.last_cycle_utc ? formatUtcTimestamp(view.monitor.last_cycle_utc, true) : "Never"}</dd></div>
           <div><dt className="text-muted-foreground">Latest candle</dt><dd className="break-words">{view.monitor.latest ? formatUtcTimestamp(view.monitor.latest.bar_open_utc, true) : "None processed"}</dd></div>
           <div><dt className="text-muted-foreground">Watermark</dt><dd className="break-words">{view.monitor.last_processed_bar_utc && view.monitor.last_processed_bar_utc !== "UNREADABLE" ? formatUtcTimestamp(view.monitor.last_processed_bar_utc, true) : view.monitor.last_processed_bar_utc ?? "None"}</dd></div>
@@ -205,7 +210,7 @@ export function GoldMonitor() {
             <span className="shrink-0 font-mono text-xs">{formatUtcTimestamp(cycle.bar_open_utc, true)}</span>
             <span className="shrink-0 font-semibold">{view.simulated ? `SIMULATED ${cycle.verification}` : cycle.verification}</span>
             <span className="min-w-0 break-words text-muted-foreground">{cycle.reason || "—"}</span>
-            <span className="shrink-0 sm:ml-auto">{cycle.direction} · {cycle.alert} · {cycle.session}</span>
+            <span className="shrink-0 sm:ml-auto">{cycle.direction} · {cycle.alert} · {sessionLabel(cycle.session)}</span>
           </li>)}
         </ul> : <p className="mt-3 text-sm">No automatic cycle has been recorded.</p>}
         <p className="mt-2 text-xs text-muted-foreground">Reserved alerts stay {view.device_bound ? "undelivered" : "SUPPRESSED until a verified device binding"}. Delivery: {view.delivery}. This history is an audit of recorded cycles, not evidence of live or continuous operation.</p>

@@ -249,16 +249,19 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByText(/no automatic scheduler runs here/)).toBeInTheDocument();
     expect(screen.queryByText(/OBSERVING/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Observing new local broker snapshots/)).not.toBeInTheDocument();
+    // The engine's own word for an open session stays in the API and the
+    // audit rows; the page shows the owner one word for one state.
+    expect(screen.queryByText(/LIVE/)).not.toBeInTheDocument();
   });
 
   it("shows the cycle audit and per-bar reasons without implying a heartbeat", async () => {
     await open(monitored);
     expect(screen.getAllByText("23 Sep 2026, 11:45:00 UTC").length).toBeGreaterThan(0);
     expect(screen.getByText("Approved M15 broker comparison passed")).toBeInTheDocument();
-    expect(screen.getByText("BUY · RESERVED_DISABLED · LIVE")).toBeInTheDocument();
+    expect(screen.getByText("BUY · RESERVED_DISABLED · ACTIVE")).toBeInTheDocument();
     // The manual session is named as itself; nothing is called OBSERVING here.
     expect(screen.getByText("Manual session")).toBeInTheDocument();
-    expect(screen.getByText("LIVE", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText("ACTIVE", { selector: "dd" })).toBeInTheDocument();
     expect(screen.getByText(/not a heartbeat and silence here is not an outage/)).toBeInTheDocument();
     expect(screen.getByText(/cannot attest whether any capture was real or synthetic/)).toBeInTheDocument();
     expect(screen.getByText(/not evidence of live or continuous operation/)).toBeInTheDocument();
