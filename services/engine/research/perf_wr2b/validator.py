@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import sys
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from itertools import pairwise
@@ -33,12 +34,45 @@ def _pairs(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
+def _bounded_json_depth(data: bytes) -> None:
+    depth = 0
+    quoted = escaped = False
+    for byte in data:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif byte == 92:
+                escaped = True
+            elif byte == 34:
+                quoted = False
+        elif byte == 34:
+            quoted = True
+        elif byte in (91, 123):
+            depth += 1
+            if depth > 64:
+                raise Blocked("INVALID_JSON")
+        elif byte in (93, 125):
+            depth -= 1
+
+
 def _read(path: Path, limit: int) -> tuple[dict, str]:
-    if not NAME.fullmatch(path.name):
+    if not NAME.fullmatch(path.name) or ".." in path.parts:
         raise Blocked("UNSAFE_FILE_NAME")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as stream:
+        parts = path.absolute().parts
+        with ExitStack() as resources:
+            directory = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            resources.callback(os.close, directory)
+            for part in parts[1:-1]:
+                directory = os.open(
+                    part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=directory,
+                )
+                resources.callback(os.close, directory)
+            fd = os.open(
+                parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+            )
+            stream = resources.enter_context(os.fdopen(fd, "rb"))
             size = os.fstat(stream.fileno())
             if not stat.S_ISREG(size.st_mode) or size.st_size > limit:
                 raise Blocked("INVALID_FILE")
@@ -48,11 +82,12 @@ def _read(path: Path, limit: int) -> tuple[dict, str]:
     if len(data) > limit:
         raise Blocked("INVALID_FILE")
     digest = hashlib.sha256(data).hexdigest()
+    _bounded_json_depth(data)
     try:
         value = json.loads(
             data, object_pairs_hook=_pairs, parse_constant=lambda _: _reject_constant()
         )
-    except (UnicodeError, ValueError) as exc:
+    except (UnicodeError, ValueError, RecursionError) as exc:
         raise Blocked("INVALID_JSON") from exc
     if not isinstance(value, dict):
         raise Blocked("INVALID_JSON")
@@ -151,6 +186,7 @@ def _validate(manifest: dict, root: Path) -> dict:
             or {s["role"] for s in sources} != ROLES):
         raise Blocked("SOURCE_SET_INCOMPLETE")
     inputs = {}
+    acquired = {}
     names = set()
     for source in sources:
         filename, digest, source_id = (source.get(key) for key in ("file", "sha256", "source_id"))
@@ -161,7 +197,7 @@ def _validate(manifest: dict, root: Path) -> dict:
             raise Blocked("SOURCE_HASH_MISSING")
         if not isinstance(source_id, str) or not source_id.strip():
             raise Blocked("SOURCE_IDENTITY_MISSING")
-        _time(source.get("acquired_at"))
+        acquired[source["role"]] = _time(source.get("acquired_at"))
         data, actual = _read(root / filename, MAX_FILE_BYTES)
         if actual != digest:
             raise Blocked("SOURCE_HASH_MISMATCH")
@@ -186,6 +222,8 @@ def _validate(manifest: dict, root: Path) -> dict:
         if not start <= at < end or (times and at <= times[-1]):
             raise Blocked("QUOTE_CHRONOLOGY_INVALID")
         times.append(at)
+    if acquired["quotes"] < times[-1]:
+        raise Blocked("QUOTE_ACQUISITION_BEFORE_OBSERVATION")
     seconds = [start, *times, end]
     if any((b - a).total_seconds() > age for a, b in pairwise(seconds)):
         raise Blocked("QUOTE_COVERAGE_STALE")
@@ -267,6 +305,8 @@ def validate(manifest_path: Path, *, expected_identity: dict[str, str] | None = 
                                      for key, value in expected_identity.items()):
             raise Blocked("PILOT_SCOPE_MISMATCH")
         report["counts"] = _validate(manifest, manifest_path.parent)
+        if report["counts"]["included"] == 0:
+            raise Blocked("COHORT_NON_EVALUABLE")
         report["status"] = "PASS"
     except Blocked as exc:
         report["reasons"] = [exc.code]

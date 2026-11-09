@@ -2,10 +2,14 @@
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 import unittest
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from research.perf_wr2b.validator import validate
 
@@ -101,7 +105,7 @@ BAD_CASES = [
 class ValidatorTests(unittest.TestCase):
     def setUp(self):
         self.scratch = TemporaryDirectory()
-        self.root = Path(self.scratch.name)
+        self.root = Path(self.scratch.name).resolve()
 
     def tearDown(self):
         self.scratch.cleanup()
@@ -165,6 +169,74 @@ class ValidatorTests(unittest.TestCase):
                 result = validate(path, expected_identity={"instrument": "XAUUSD",
                                                            "timeframe": "M5"})
                 self.assertEqual(result["reasons"], ["PILOT_SCOPE_MISMATCH"])
+
+    def _subprocess_result(self, path):
+        result = subprocess.run(
+            [sys.executable, "-c", "import json,sys; from pathlib import Path; "
+             "from research.perf_wr2b.validator import validate; "
+             "print(json.dumps(validate(Path(sys.argv[1]))))", str(path)],
+            cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True,
+            timeout=3, check=False,
+        )
+        self.assertEqual(result.returncode, 0)
+        return json.loads(result.stdout)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO unavailable")
+    def test_fifo_manifest_and_source_fail_without_blocking(self):
+        fifo = self.root / "manifest.json"
+        os.mkfifo(fifo)
+        self.assertEqual(self._subprocess_result(fifo)["reasons"], ["INVALID_FILE"])
+        fifo.unlink()
+        manifest, rows = fixture(self.root)
+        path = write(self.root, manifest, rows)
+        (self.root / "quotes.json").unlink()
+        os.mkfifo(self.root / "quotes.json")
+        self.assertEqual(self._subprocess_result(path)["reasons"], ["INVALID_FILE"])
+
+    def test_deep_json_returns_blocked_in_bounded_subprocess(self):
+        path = self.root / "manifest.json"
+        path.write_bytes(b'{"nested":' + b"[" * 5000 + b"0" + b"]" * 5000 + b"}")
+        self.assertEqual(self._subprocess_result(path)["reasons"], ["INVALID_JSON"])
+
+    def test_decoder_recursion_error_is_blocked(self):
+        manifest, rows = fixture(self.root)
+        path = write(self.root, manifest, rows)
+        with patch("research.perf_wr2b.validator.json.loads", side_effect=RecursionError):
+            self.assertEqual(validate(path)["reasons"], ["INVALID_JSON"])
+
+    def test_quote_acquisition_must_follow_latest_quote(self):
+        manifest, rows = fixture(self.root)
+        path = write(self.root, manifest, rows)
+        data = json.loads(path.read_text())
+        next(s for s in data["sources"] if s["role"] == "quotes")["acquired_at"] = (
+            "2030-01-01T00:00:49Z"
+        )
+        path.write_text(json.dumps(data))
+        self.assertEqual(validate(path)["reasons"], ["QUOTE_ACQUISITION_BEFORE_OBSERVATION"])
+
+    def test_empty_and_all_excluded_cohorts_are_non_evaluable(self):
+        for cohort, declared in (([], (0, 0, 0)), (
+            [{"decision_id": "a", "decision_at": "2030-01-01T00:00:05Z",
+              "status": "EXCLUDED", "reason": "fixture"}], (1, 0, 1)
+        )):
+            with self.subTest(declared=declared):
+                manifest, rows = fixture(self.root)
+                rows["cohort"] = cohort
+                manifest["cohort_counts"] = dict(zip(
+                    ("eligible", "included", "excluded"), declared, strict=True
+                ))
+                result = validate(write(self.root, manifest, rows))
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["reasons"], ["COHORT_NON_EVALUABLE"])
+                self.assertEqual(result["counts"]["included"], 0)
+
+    def test_symlinked_parent_directory_is_rejected(self):
+        manifest, rows = fixture(self.root)
+        path = write(self.root, manifest, rows)
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.assertEqual(validate(alias / path.name)["status"], "BLOCKED")
+        self.assertEqual(validate(alias / path.name)["reasons"], ["FILE_UNAVAILABLE"])
 
 
 if __name__ == "__main__":
