@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from test_offline_bridge_monitor import BAR, BARS, TICK, WEEKDAYS, Clock, snapshot_text
+from test_offline_bridge_monitor import BAR, BARS, NOW, TICK, WEEKDAYS, Clock, snapshot_text
 
 from mt5.local_gold_bridge import CHALLENGE_FILE, Bounds
 from mt5.local_gold_runner import ROUTE, Backend, BackendError, Operational, run
@@ -26,6 +26,24 @@ from mt5.local_gold_runner import ROUTE, Backend, BackendError, Operational, run
 BRIDGE_TOKEN = "synthetic-bridge-token-for-offline-tests-1"
 OWNER_TOKEN = "synthetic-owner-token-for-offline-tests-02"
 VERIFIED = {"verification": "VERIFIED"}
+
+
+class HostClock:
+    """What a wall clock gives: the same instant until time actually passes.
+
+    A scripted clock that jumped on every read could never show whether the
+    candle boundary moved between accepting evidence and running a cycle, so
+    this one advances only where a real run waits — in `sleep`.
+    """
+
+    def __init__(self, start=NOW):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, minutes=15):
+        self.now += timedelta(minutes=minutes)
 
 
 def approvals(**changes) -> Operational:
@@ -59,6 +77,8 @@ class FakeBackend:
         self.cycles = 0
         self.failures: list[str] = []
         self.publish = None
+        # What the engine's clock would say it completed, in UTC.
+        self.processed_bar: str | None = None
 
     def challenge(self) -> str:
         nonce = chr(ord("a") + len(self.issued)) * 32
@@ -77,7 +97,13 @@ class FakeBackend:
         if self.cycle_error:
             raise BackendError("/cycle refused: 503")
         self.cycles += 1
-        return {"cycle": "RECORDED", "verification": "VERIFIED", "alert": "SUPPRESSED"}
+        return {
+            "cycle": "RECORDED",
+            "bar_open_utc": self.processed_bar,
+            "verification": "VERIFIED",
+            "alert": "SUPPRESSED",
+            "delivery": "DISABLED",
+        }
 
     def failure(self, reason: str) -> dict:
         self.failures.append(reason)
@@ -105,6 +131,7 @@ class RunnerTestCase(unittest.TestCase):
 
         def publish(nonce, index):
             bar = (bars or BARS)[index * step + offset_bars]
+            backend.processed_bar = (bars or BARS)[index * step].replace(tzinfo=UTC).isoformat()
             self.write(
                 tick=TICK + 900_000 * index,
                 challenge=echo if echo is not None else nonce,
@@ -116,9 +143,12 @@ class RunnerTestCase(unittest.TestCase):
         return backend
 
     def execute(self, backend, *, windows=1, operational=None, **kwargs):
-        kwargs.setdefault("clock", Clock())
+        clock = kwargs.setdefault("clock", HostClock())
         kwargs.setdefault("poll_attempts", 1)
-        kwargs.setdefault("sleep", lambda _seconds: None)
+        kwargs.setdefault("sleep", lambda _seconds: clock.advance())
+        # The cycle path is off by default because `/cycle` is not bar-scoped;
+        # a fixture turns it on to exercise the wiring, and authorizes nothing.
+        kwargs.setdefault("allow_unbound_cycle", True)
         return run(
             self.folder,
             windows=windows,
@@ -204,6 +234,130 @@ class BackendGuardTests(unittest.TestCase):
         ):
             with self.subTest(bridge=bridge), self.assertRaises(ValueError):
                 Backend(f"http://127.0.0.1:8000{ROUTE}", bridge_token=bridge, owner_token=owner)
+
+
+class UrlGuardTests(unittest.TestCase):
+    """The transport is parsed, never sliced, and never follows a redirect."""
+
+    def backend(self, url):
+        return Backend(url, bridge_token=BRIDGE_TOKEN, owner_token=OWNER_TOKEN)
+
+    def test_userinfo_cannot_disguise_another_host(self):
+        for url in (
+            # Reads as loopback to a string test; resolves to evil.example.
+            f"http://127.0.0.1:80@evil.example{ROUTE}",
+            f"http://127.0.0.1@evil.example{ROUTE}",
+            f"http://user:pass@127.0.0.1:8000{ROUTE}",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.backend(url)
+
+    def test_scheme_host_path_query_and_fragment_are_all_checked(self):
+        for url in (
+            f"https://127.0.0.1:8000{ROUTE}",
+            f"file://127.0.0.1{ROUTE}",
+            f"http://evil.example{ROUTE}",
+            f"http://127.0.0.1.evil.example{ROUTE}",
+            f"http://[::2]:8000{ROUTE}",
+            "http://127.0.0.1:8000/api/local/gold/evidence",
+            "http://127.0.0.1:8000/",
+            f"http://127.0.0.1:8000{ROUTE}?next=http://evil.example",
+            f"http://127.0.0.1:8000{ROUTE}#evil",
+            f"http://127.0.0.1:99999{ROUTE}",
+            f"http://127.0.0.1:notaport{ROUTE}",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.backend(url)
+
+    def test_loopback_forms_are_accepted(self):
+        for url in (
+            f"http://127.0.0.1:8000{ROUTE}",
+            f"http://localhost:8000{ROUTE}",
+            f"http://[::1]:8000{ROUTE}",
+            f"http://127.0.0.1{ROUTE}",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.backend(url).base_url, url)
+
+    def test_a_redirect_is_refused_and_no_token_is_leaked(self):
+        moved = []
+
+        class Moved(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def do_POST(self):  # noqa: N802
+                moved.append(self.headers.get("Authorization"))
+                self.send_response(302)
+                self.send_header("Location", "http://evil.example/api/local/gold/challenge")
+                self.end_headers()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Moved)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        backend = Backend(
+            f"http://127.0.0.1:{server.server_address[1]}{ROUTE}",
+            bridge_token=BRIDGE_TOKEN,
+            owner_token=OWNER_TOKEN,
+            timeout=5,
+        )
+        with self.assertRaises(BackendError) as refused:
+            backend.challenge()
+        # One refusal, naming the route and nothing else.
+        self.assertNotIn(BRIDGE_TOKEN, str(refused.exception))
+        self.assertNotIn(OWNER_TOKEN, str(refused.exception))
+        self.assertEqual(moved, [f"Bearer {BRIDGE_TOKEN}"])  # the first hop only
+
+
+class InjectionGuardTests(RunnerTestCase):
+    """Approvals are the only way into accepting behaviour."""
+
+    def test_operational_arguments_are_not_injectable(self):
+        backend = FakeBackend(self.folder)
+        for kwarg in (
+            {"issue": lambda: "a" * 32},
+            {"submit": lambda _evidence: dict(VERIFIED)},
+            {"report": lambda _reason: None},
+            {"expected": lambda: None},
+            {"bounds": Bounds(
+                max_consecutive_mismatches=1, max_missed_bars=1, max_provider_calls_per_day=1
+            )},
+            {"calendar": WEEKDAYS},
+            {"offset_seconds": 0},
+        ):
+            for mode in ({}, {"backend": backend, "operational": approvals()}):
+                with self.subTest(kwarg=sorted(kwarg), accepting=bool(mode)):
+                    with self.assertRaises(ValueError) as refused:
+                        run(self.folder, windows=1, clock=HostClock(), **mode, **kwarg)
+                    self.assertIn("not injectable", str(refused.exception))
+
+    def test_fixture_seams_are_still_injectable(self):
+        report = run(
+            self.folder,
+            windows=1,
+            clock=HostClock(),
+            poll_attempts=1,
+            sleep=lambda _seconds: None,
+        )
+        self.assertEqual(report["observed"], 0)
+
+    def test_the_command_line_has_no_operational_mode(self):
+        from unittest import mock
+
+        import mt5.local_gold_runner as runner
+
+        approvals_file = self.folder / "approvals.json"
+        approvals_file.write_text("{}")
+        printed: list[str] = []
+        argv = ["local_gold_runner", str(self.folder), "--windows", "1",
+                "--approvals", str(approvals_file)]
+        with mock.patch("sys.argv", argv), mock.patch("builtins.print", printed.append):
+            self.assertEqual(runner.main(), 2)
+        self.assertIn("not authorized (G6)", printed[0])
+        self.assertIn("observes only", printed[0])
 
 
 class WiringTests(RunnerTestCase):
@@ -302,6 +456,44 @@ class WiringTests(RunnerTestCase):
         self.assertEqual(report["stop_reason"], "MAX_MISSED_BARS")
         self.assertTrue(report["bounds_enforced"])
 
+    def test_the_cycle_path_is_disabled_by_default(self):
+        # `/cycle` is not bar-scoped, so the runner does not call it unless a
+        # fixture explicitly accepts that gap.
+        backend = self.observer(FakeBackend(self.folder))
+        report = self.execute(backend, allow_unbound_cycle=False)
+        self.assertEqual(backend.cycles, 0)
+        self.assertEqual(len(backend.submitted), 1)
+        self.assertEqual(report["cycles_run"], 0)
+        self.assertEqual(report["cycles"][0]["reason"], "CYCLE_NOT_BAR_SCOPED")
+
+    def test_a_boundary_crossed_during_submission_runs_no_cycle(self):
+        clock = HostClock()
+        backend = self.observer(FakeBackend(self.folder))
+        submit = backend.evidence
+
+        def slow(payload):
+            response = submit(payload)
+            clock.advance()  # the candle boundary passes while evidence is in flight
+            return response
+
+        backend.evidence = slow  # type: ignore[method-assign]
+        report = self.execute(backend, clock=clock)
+        self.assertEqual(backend.cycles, 0)
+        self.assertEqual(report["cycles"][0]["reason"], "BOUNDARY_MOVED")
+        self.assertEqual(report["cycles_run"], 0)
+
+    def test_a_cycle_about_another_candle_is_not_counted(self):
+        backend = self.observer(FakeBackend(self.folder))
+        backend.cycle = lambda: {  # type: ignore[method-assign]
+            "cycle": "RECORDED",
+            "bar_open_utc": "2026-10-29T12:00:00+00:00",  # not the accepted candle
+            "verification": "VERIFIED",
+        }
+        report = self.execute(backend)
+        self.assertEqual(report["cycles"][0]["cycle"], "UNBOUND")
+        self.assertEqual(report["cycles"][0]["reason"], "CYCLE_BAR_MISMATCH")
+        self.assertEqual(report["cycles_run"], 0)
+
     def test_pre_existing_files_survive_a_restart_without_being_consumed(self):
         # What an earlier run or a manual capture left behind is never this
         # run's capture; the restarted run still takes its own.
@@ -348,6 +540,7 @@ class StubBackend(ThreadingHTTPServer):
         self.bars: set[str] = set()
         self.cycles: list[str] = []
         self.counter = 0
+        self.last_bar = ""
 
     @property
     def url(self) -> str:
@@ -389,11 +582,14 @@ class StubHandler(BaseHTTPRequestHandler):
             if bar in server.bars:
                 return self.reply(409, {"error": "duplicate broker evidence"})
             server.bars.add(bar)
+            server.last_bar = bar
             return self.reply(200, {"verification": "VERIFIED", "alert": "SUPPRESSED",
                                     "consent": False, "delivery": "DISABLED"})
         if route == "/cycle":
             server.cycles.append("RECORDED")
+            # The engine names the candle it processed; the runner checks it.
             return self.reply(200, {"cycle": "RECORDED", "verification": "VERIFIED",
+                                    "bar_open_utc": f"{server.last_bar}+00:00",
                                     "alert": "SUPPRESSED", "delivery": "DISABLED"})
         if route == "/failure":
             if body.get("reason") not in ("INVALID_SNAPSHOT", "SOURCE_UNAVAILABLE"):
@@ -439,9 +635,10 @@ class LoopbackTests(RunnerTestCase):
         return self.backend
 
     def execute(self, **kwargs):
-        kwargs.setdefault("clock", Clock())
+        clock = kwargs.setdefault("clock", HostClock())
         kwargs.setdefault("poll_attempts", 1)
-        kwargs.setdefault("sleep", lambda _seconds: None)
+        kwargs.setdefault("sleep", lambda _seconds: clock.advance())
+        kwargs.setdefault("allow_unbound_cycle", True)
         return run(
             self.folder,
             backend=self.backend,
@@ -485,7 +682,7 @@ class LoopbackTests(RunnerTestCase):
         # assume that file is its own, so it stops rather than overwrite it.
         # The CLI turns this into one refusal; nothing is submitted or cycled.
         with self.assertRaises(FileExistsError):
-            self.execute(windows=1, clock=Clock(start=datetime(
+            self.execute(windows=1, clock=HostClock(datetime(
                 2026, 10, 29, 11, 5, 29, tzinfo=UTC)))
         self.assertEqual(self.stub.cycles, ["RECORDED"])
 
@@ -493,7 +690,7 @@ class LoopbackTests(RunnerTestCase):
         self.publishing()
         self.execute(windows=1)
         (self.folder / CHALLENGE_FILE).unlink()  # the owner's documented restart step
-        second = self.execute(windows=1, clock=Clock(start=datetime(
+        second = self.execute(windows=1, clock=HostClock(datetime(
             2026, 10, 29, 11, 5, 29, tzinfo=UTC)))
         # The file the first run left is not this run's capture; only the one
         # answering the new nonce is, and it is cycled exactly once.

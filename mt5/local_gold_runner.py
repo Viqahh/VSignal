@@ -19,6 +19,18 @@ calendar (D4), the approved broker UTC offset (G3) and the identifiers of
 those approvals plus the authorized window (G6). Nothing is defaulted and no
 broker time is inferred: without `Operational` the run observes and reports,
 submits nothing and runs no cycle.
+
+**The command line has no operational mode.** G6 is NOT GRANTED, so the CLI
+observes and nothing else; an approvals file is refused there, because a file
+states what was approved and never grants the authorization to act on it.
+Accepting mode is a library path that offline fixtures drive.
+
+One gap is reported rather than papered over: `/cycle` takes no candle and
+reads the engine's own clock, so this contract cannot *guarantee* that the
+cycle is about the candle just accepted. That execution path is therefore
+disabled by default (`allow_unbound_cycle`), and even when a fixture enables
+it the window must not have moved and the bar the engine reports must match.
+A bar-scoped `/cycle` is the backend change that would close it.
 """
 
 from __future__ import annotations
@@ -29,13 +41,29 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from mt5.local_gold_bridge import WINDOW_SECONDS, Bounds, monitor, window_open
 
 # The only backend this runner will speak to, matching the bridge's own rule.
-LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 ROUTE = "/api/local/gold"
+# `monitor` owns every monitoring rule, so a caller may inject the fixture
+# seams (clock, sleep, poll_attempts) and never these: an observing run that
+# could be handed an issuer, a submitter or a bound would not be observing.
+OPERATIONAL_KWARGS = ("issue", "submit", "report", "expected", "bounds", "calendar",
+                      "offset_seconds")
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    """A redirect is never followed: the next hop is not the owner's backend."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102, ARG002
+        return None
+
+
+_OPENER = build_opener(_NoRedirect).open
 
 
 class BackendError(RuntimeError):
@@ -109,14 +137,26 @@ class Backend:
         *,
         bridge_token: str,
         owner_token: str,
-        opener: Callable[[Request], object] = urlopen,
+        opener: Callable[[Request], object] = _OPENER,
         timeout: float = 10.0,
     ) -> None:
-        if not base_url.startswith("http://") or not base_url.endswith(ROUTE):
+        # Parsed, never sliced: `http://127.0.0.1:80@evil.example/api/local/gold`
+        # reads as loopback to a string test and resolves to another host.
+        parts = urlsplit(base_url)
+        if (
+            parts.scheme != "http"
+            or parts.username is not None
+            or parts.password is not None
+            or parts.query
+            or parts.fragment
+            or parts.path != ROUTE
+            or (parts.hostname or "") not in LOOPBACK_HOSTS
+        ):
             raise ValueError("loopback owner-local backend required")
-        host = base_url.removeprefix("http://").removesuffix(ROUTE).split(":")[0]
-        if host not in LOOPBACK_HOSTS:
-            raise ValueError("loopback owner-local backend required")
+        try:
+            parts.port  # noqa: B018 - raises on a malformed or out-of-range port
+        except ValueError as cause:
+            raise ValueError("loopback owner-local backend required") from cause
         if len(bridge_token) < 32 or len(owner_token) < 32 or bridge_token == owner_token:
             raise ValueError("two distinct local tokens required")
         self.base_url = base_url
@@ -167,6 +207,7 @@ def run(
     clock: Callable[[], datetime],
     backend: Backend | None = None,
     operational: Operational | None = None,
+    allow_unbound_cycle: bool = False,
     **monitor_kwargs: object,
 ) -> dict:
     """Watch `windows` M15 windows, then stop. Accepting mode needs both parts.
@@ -182,6 +223,11 @@ def run(
     """
     if (backend is None) != (operational is None):
         raise ValueError("accepting mode needs both a backend and approved operation")
+    forbidden = sorted(set(monitor_kwargs) & set(OPERATIONAL_KWARGS))
+    if forbidden:
+        # Approvals are the only way into accepting behaviour: an injected
+        # issuer, submitter or bound would be one around them.
+        raise ValueError(f"operational arguments are not injectable: {', '.join(forbidden)}")
     if backend is None or operational is None:
         return monitor(directory, windows=windows, clock=clock, **monitor_kwargs)  # type: ignore[arg-type]
 
@@ -205,19 +251,51 @@ def run(
             + timedelta(seconds=operational.offset_seconds)
         ).replace(tzinfo=None)
 
+    def cycle_for(bar: str, window: datetime) -> dict:
+        """Run the one cycle this accepted candle earns, or say why it did not.
+
+        `/cycle` takes no candle: it reads the engine's own clock and processes
+        whatever bar is complete *then*. So the binding to the candle just
+        accepted cannot be guaranteed by this contract, only checked after the
+        fact. The execution path is therefore off by default
+        (`allow_unbound_cycle`), and even when a fixture turns it on the
+        window must not have moved before the call and the bar the engine
+        reports must be the one that was accepted.
+        """
+        expected_utc = (
+            datetime.fromisoformat(bar) - timedelta(seconds=operational.offset_seconds)
+        ).replace(tzinfo=UTC)
+        if not allow_unbound_cycle:
+            return {"bar_server": bar, "cycle": "NOT_RUN", "reason": "CYCLE_NOT_BAR_SCOPED"}
+        if window_open(clock()) != window:
+            # The candle boundary moved while the evidence was in flight, so a
+            # cycle now would be about a different candle.
+            return {"bar_server": bar, "cycle": "NOT_RUN", "reason": "BOUNDARY_MOVED"}
+        try:
+            outcome = backend.cycle()
+        except BackendError as refusal:
+            return {"bar_server": bar, "cycle": "UNAVAILABLE", "error": str(refusal)}
+        processed = str(outcome.get("bar_open_utc") or "")
+        if processed != expected_utc.isoformat():
+            return {
+                "bar_server": bar,
+                "cycle": "UNBOUND",
+                "reason": "CYCLE_BAR_MISMATCH",
+                "processed_utc": processed,
+            }
+        return {"bar_server": bar, **outcome}
+
     def submit(evidence: dict) -> dict:
         # A refusal here raises, and `monitor` accounts the window as unusable:
         # nothing is cycled for evidence the backend did not accept.
+        window = window_open(state["now"])  # type: ignore[arg-type]
         response = backend.evidence(evidence)
         bar = str(evidence["closed_open_server"])
         if str(response.get("verification")) == "VERIFIED" and state["cycled"] != bar:
             # One cycle per accepted candle. The backend's own watermark is
             # still the durable authority; this only stops a second request.
             state["cycled"] = bar
-            try:
-                cycles.append({"bar_server": bar, **backend.cycle()})
-            except BackendError as refusal:
-                cycles.append({"bar_server": bar, "cycle": "UNAVAILABLE", "error": str(refusal)})
+            cycles.append(cycle_for(bar, window))
         return response
 
     def report(reason: str) -> None:
@@ -242,7 +320,8 @@ def run(
     return {
         **outcome,
         "cycles": cycles,
-        "cycles_run": len(cycles),
+        "cycles_run": sum(1 for entry in cycles if entry.get("cycle") == "RECORDED"),
+        "cycles_attempted": len(cycles),
         "unreported_failures": refusals,
         "authorized_window_id": operational.monitoring_window_id,
     }
@@ -250,7 +329,6 @@ def run(
 
 def main() -> int:
     import argparse
-    import os
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="terminal-local MQL5/Files folder")
@@ -258,33 +336,26 @@ def main() -> int:
     parser.add_argument(
         "--approvals",
         type=Path,
-        help="owner-approved bounds (D5), session calendar (D4), broker UTC offset (G3)"
-             " and the authorized window (G6). Without it the run only observes.",
+        help="refused: W1 has no operational mode. Approved bounds (D5), calendar"
+             " (D4), offset (G3) and an authorized window (G6) are all outstanding.",
     )
-    parser.add_argument("--backend", default=f"http://127.0.0.1:8000{ROUTE}")
     args = parser.parse_args()
-    backend: Backend | None = None
-    operational: Operational | None = None
     if args.approvals is not None:
-        try:
-            operational = Operational.from_json(args.approvals.read_text(encoding="utf-8"))
-        except (OSError, TypeError, ValueError, json.JSONDecodeError) as cause:
-            print(json.dumps({"result": "unavailable", "reason": str(cause)}))
-            return 2
-        bridge = os.environ.get("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "")
-        owner = os.environ.get("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "")
-        try:
-            backend = Backend(args.backend, bridge_token=bridge, owner_token=owner)
-        except ValueError as cause:
-            print(json.dumps({"result": "unavailable", "reason": str(cause)}))
-            return 2
+        # An approvals file states what the owner approved; it never grants the
+        # authorization to run operationally. G6 is NOT GRANTED, so W1 offers
+        # no operational mode at all and an id in a file cannot invent one —
+        # a synthetic one least of all. Accepting mode stays a library path
+        # that fixtures drive offline.
+        print(json.dumps({
+            "result": "unavailable",
+            "reason": "operational monitoring is not authorized (G6); W1 observes only",
+        }))
+        return 2
     try:
         report = run(
             args.directory,
             windows=args.windows,
             clock=lambda: datetime.now(UTC),
-            backend=backend,
-            operational=operational,
         )
     except (OSError, ValueError) as cause:
         print(json.dumps({"result": "unavailable", "reason": str(cause)}))
