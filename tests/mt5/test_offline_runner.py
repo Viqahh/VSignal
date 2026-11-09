@@ -17,15 +17,29 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.request import build_opener
 
 from test_offline_bridge_monitor import BAR, BARS, NOW, TICK, WEEKDAYS, Clock, snapshot_text
 
 from mt5.local_gold_bridge import CHALLENGE_FILE, Bounds
-from mt5.local_gold_runner import ROUTE, Backend, BackendError, Operational, run
+from mt5.local_gold_runner import (
+    FIXTURE_TRANSPORT_REQUIRED,
+    ROUTE,
+    Backend,
+    BackendError,
+    Operational,
+    _NoRedirect,
+    run,
+)
 
 BRIDGE_TOKEN = "synthetic-bridge-token-for-offline-tests-1"
 OWNER_TOKEN = "synthetic-owner-token-for-offline-tests-02"
 VERIFIED = {"verification": "VERIFIED"}
+
+
+def fixture_opener():
+    """A transport a test injects, with the same no-redirect handler."""
+    return build_opener(_NoRedirect).open
 
 
 class HostClock:
@@ -66,6 +80,8 @@ def approvals(**changes) -> Operational:
 
 class FakeBackend:
     """The four endpoints, in process. Records every call it is asked to make."""
+
+    fixture_transport = True  # in process: nothing here can reach a network
 
     def __init__(self, folder, *, responses=None, evidence_error=False, cycle_error=False):
         self.folder = folder
@@ -302,6 +318,7 @@ class UrlGuardTests(unittest.TestCase):
             f"http://127.0.0.1:{server.server_address[1]}{ROUTE}",
             bridge_token=BRIDGE_TOKEN,
             owner_token=OWNER_TOKEN,
+            opener=fixture_opener(),
             timeout=5,
         )
         with self.assertRaises(BackendError) as refused:
@@ -358,6 +375,99 @@ class InjectionGuardTests(RunnerTestCase):
             self.assertEqual(runner.main(), 2)
         self.assertIn("not authorized (G6)", printed[0])
         self.assertIn("observes only", printed[0])
+
+
+class ActivationGuardTests(RunnerTestCase):
+    """A real-network transport sends nothing in W1, whatever is approved.
+
+    The stub below is a real socket the default opener would reach; every test
+    here asserts it was never touched.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.hits: list[str] = []
+        hits = self.hits
+
+        class Counting(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def do_POST(self):  # noqa: N802
+                hits.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Counting)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        # The default opener: exactly what an unauthorized operational run
+        # would hold.
+        self.backend = Backend(
+            f"http://127.0.0.1:{self.server.server_address[1]}{ROUTE}",
+            bridge_token=BRIDGE_TOKEN,
+            owner_token=OWNER_TOKEN,
+            timeout=5,
+        )
+
+    def test_a_real_transport_is_refused_before_the_first_challenge(self):
+        self.write(tick=TICK, challenge="a" * 32)
+        for unbound in (False, True):
+            with self.subTest(allow_unbound_cycle=unbound):
+                with self.assertRaises(ValueError) as refused:
+                    run(
+                        self.folder,
+                        windows=1,
+                        clock=HostClock(),
+                        backend=self.backend,
+                        operational=approvals(),
+                        allow_unbound_cycle=unbound,
+                        poll_attempts=1,
+                        sleep=lambda _seconds: None,
+                    )
+                self.assertIn("not authorized (G6)", str(refused.exception))
+        self.assertEqual(self.hits, [])  # nothing reached the socket
+
+    def test_every_endpoint_refuses_itself_on_a_real_transport(self):
+        for call in (
+            self.backend.challenge,
+            lambda: self.backend.evidence({"capture_challenge": "a" * 32}),
+            lambda: self.backend.failure("SOURCE_UNAVAILABLE"),
+            self.backend.cycle,
+        ):
+            with self.subTest(call=call), self.assertRaises(BackendError) as refused:
+                call()
+            self.assertEqual(str(refused.exception), FIXTURE_TRANSPORT_REQUIRED)
+        self.assertEqual(self.hits, [])
+
+    def test_an_unknown_backend_object_is_not_taken_for_a_fixture(self):
+        class Anything:
+            challenge = staticmethod(lambda: "a" * 32)
+
+        with self.assertRaises(ValueError):
+            run(
+                self.folder,
+                windows=1,
+                clock=HostClock(),
+                backend=Anything(),
+                operational=approvals(),
+            )
+
+    def test_an_injected_transport_is_what_makes_a_fixture_run(self):
+        self.assertFalse(self.backend.fixture_transport)
+        injected = Backend(
+            self.backend.base_url,
+            bridge_token=BRIDGE_TOKEN,
+            owner_token=OWNER_TOKEN,
+            opener=fixture_opener(),
+            timeout=5,
+        )
+        self.assertTrue(injected.fixture_transport)
 
 
 class WiringTests(RunnerTestCase):
@@ -609,8 +719,14 @@ class LoopbackTests(RunnerTestCase):
         self.addCleanup(thread.join, 5)
         self.addCleanup(self.stub.server_close)
         self.addCleanup(self.stub.shutdown)
+        # Injected explicitly: W1 refuses the default real-network transport,
+        # so even this loopback stub is reached through a fixture opener.
         self.backend = Backend(
-            self.stub.url, bridge_token=BRIDGE_TOKEN, owner_token=OWNER_TOKEN, timeout=5
+            self.stub.url,
+            bridge_token=BRIDGE_TOKEN,
+            owner_token=OWNER_TOKEN,
+            opener=fixture_opener(),
+            timeout=5,
         )
 
     def publishing(self, *, echo=None, bars=None):
@@ -662,7 +778,11 @@ class LoopbackTests(RunnerTestCase):
 
     def test_a_wrong_token_is_one_refusal_not_a_crash(self):
         backend = Backend(
-            self.stub.url, bridge_token=OWNER_TOKEN[::-1], owner_token=OWNER_TOKEN, timeout=5
+            self.stub.url,
+            bridge_token=OWNER_TOKEN[::-1],
+            owner_token=OWNER_TOKEN,
+            opener=fixture_opener(),
+            timeout=5,
         )
         with self.assertRaises(BackendError):
             backend.challenge()

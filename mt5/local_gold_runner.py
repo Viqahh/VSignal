@@ -20,6 +20,12 @@ those approvals plus the authorized window (G6). Nothing is defaulted and no
 broker time is inferred: without `Operational` the run observes and reports,
 submits nothing and runs no cycle.
 
+**W1 is an offline integration scaffold, not an operational end-to-end run.**
+Accepting mode runs only against a transport a fixture injected; a `Backend`
+holding the default opener refuses every call before it builds a request, and
+`run` refuses such a backend before the first challenge. No approval id in a
+file changes that, because the authorization it would need is G6.
+
 **The command line has no operational mode.** G6 is NOT GRANTED, so the CLI
 observes and nothing else; an approvals file is refused there, because a file
 states what was approved and never grants the authorization to act on it.
@@ -68,6 +74,15 @@ _OPENER = build_opener(_NoRedirect).open
 
 class BackendError(RuntimeError):
     """A call the backend refused. One refusal never ends the run."""
+
+
+# W1 is an offline scaffold: the only transport it may use is one a fixture
+# injected. The default opener would reach a real backend, which is what G6
+# authorizes and G6 is NOT GRANTED.
+FIXTURE_TRANSPORT_REQUIRED = (
+    "W1 runs only against an injected offline fixture transport;"
+    " real monitoring is not authorized (G6)"
+)
 
 
 @dataclass(frozen=True)
@@ -160,12 +175,19 @@ class Backend:
         if len(bridge_token) < 32 or len(owner_token) < 32 or bridge_token == owner_token:
             raise ValueError("two distinct local tokens required")
         self.base_url = base_url
+        # Decided here, before any request can be built: a backend holding the
+        # default opener can never send anything in W1.
+        self.fixture_transport = opener is not _OPENER
         self._bridge = bridge_token
         self._owner = owner_token
         self._opener = opener
         self._timeout = timeout
 
     def _post(self, path: str, token: str, payload: dict | None) -> dict:
+        if not self.fixture_transport:
+            # Refused before the request exists, so no token, no URL and no
+            # connection attempt leaves this process.
+            raise BackendError(FIXTURE_TRANSPORT_REQUIRED)
         request = Request(
             f"{self.base_url}{path}",
             data=json.dumps(payload or {}).encode() if payload is not None else b"",
@@ -228,6 +250,10 @@ def run(
         # Approvals are the only way into accepting behaviour: an injected
         # issuer, submitter or bound would be one around them.
         raise ValueError(f"operational arguments are not injectable: {', '.join(forbidden)}")
+    if backend is not None and not getattr(backend, "fixture_transport", False):
+        # Before the first challenge: approvals in a file, synthetic or not,
+        # never add up to the authorization a real run needs.
+        raise ValueError(FIXTURE_TRANSPORT_REQUIRED)
     if backend is None or operational is None:
         return monitor(directory, windows=windows, clock=clock, **monitor_kwargs)  # type: ignore[arg-type]
 

@@ -45,6 +45,14 @@ and adds no rule of its own: it uses `/challenge`, `/evidence`, `/failure` and
 `/cycle` exactly as the engine defines them, with the bridge token for the
 first three and the owner token for the cycle.
 
+**W1 is an offline integration scaffold, not an operational end-to-end run.**
+It proves the wiring against fixtures; it has never spoken to the owner's
+backend, a terminal or a broker. Accepting mode runs only against a transport
+a fixture injected: a `Backend` holding the default opener refuses every call
+before it builds a request, and `run` refuses such a backend before the first
+challenge. Approval identifiers in a file, synthetic or otherwise, do not
+change that — the authorization they would need is G6, which is NOT GRANTED.
+
 Without an approvals file it only observes: nothing is issued, so nothing can
 be bound and nothing is sent. An accepting run needs every approval named
 explicitly — approved bounds (D5), the approved session calendar (D4), the
@@ -53,3 +61,19 @@ them are **unapproved today**, so no accepting run is authorized. It is not a
 scheduler: one run watches the bounded number of windows it was given and
 exits. A crashed run leaves its challenge behind; the next run refuses to
 overwrite a challenge it did not write, and the owner clears it first.
+
+Two contracts must change before W1 could ever become an operational run, and
+neither is changed here:
+
+1. **Host-observed evidence.** The monitor loop submits what `collect` read,
+   which carries no host observation window and no terminal capture claim the
+   engine will trust. Against the real `/evidence` handler that capture is
+   accepted and then judged `UNAVAILABLE`, so no cycle can follow. MVP 1's
+   `--watch` path uses `observe`, which witnesses the file's arrival; the
+   monitor path would need the same evidence before anything could verify.
+2. **Bar-scoped `/cycle`.** The endpoint takes no candle: it reads the
+   engine's own clock and processes whatever bar is complete then, so the
+   binding to the candle just accepted cannot be guaranteed by the contract,
+   only checked afterwards against the `bar_open_utc` it reports. The cycle
+   path is therefore disabled by default and a fixture that enables it also
+   requires the window not to have moved.
