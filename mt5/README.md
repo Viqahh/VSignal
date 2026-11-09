@@ -35,3 +35,21 @@ candle is still refused. This tests raw broker times against raw broker session
 seconds and establishes no UTC offset or DST rule.
 
 The script cannot establish the quote's age against trusted UTC time or the broker's timezone/DST rule. Those require separate evidence before any same-bar comparison. Its `session.*` values are raw broker session seconds, and `M15/H1.running_open_server` is recorded solely to show which bar was excluded.
+
+## MVP2-B2 W1: the offline runner (`local_gold_runner.py`)
+
+`monitor()` always issued one challenge per M15 window and bound one capture
+to it; nothing passed it an issuer, a submitter or a cycle trigger, so no
+configuration could accept a capture. `local_gold_runner.py` is that caller
+and adds no rule of its own: it uses `/challenge`, `/evidence`, `/failure` and
+`/cycle` exactly as the engine defines them, with the bridge token for the
+first three and the owner token for the cycle.
+
+Without an approvals file it only observes: nothing is issued, so nothing can
+be bound and nothing is sent. An accepting run needs every approval named
+explicitly — approved bounds (D5), the approved session calendar (D4), the
+approved broker UTC offset (G3) and the authorized window (G6) — and all of
+them are **unapproved today**, so no accepting run is authorized. It is not a
+scheduler: one run watches the bounded number of windows it was given and
+exits. A crashed run leaves its challenge behind; the next run refuses to
+overwrite a challenge it did not write, and the owner clears it first.
