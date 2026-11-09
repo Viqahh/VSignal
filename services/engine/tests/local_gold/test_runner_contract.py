@@ -8,7 +8,8 @@ against the real thing.
 
 Offline throughout: the demo app's gateway is the synthetic one, so no
 provider, broker, terminal or network call happens here — every request goes
-through the in-process ASGI transport.
+through the in-process ASGI transport, and the runner's own `Backend` is never
+used, because in W1 it sends nothing at all.
 """
 
 from __future__ import annotations
@@ -27,41 +28,55 @@ if str(REPO_ROOT) not in sys.path:  # the runner lives beside the bridge, outsid
     sys.path.insert(0, str(REPO_ROOT))
 
 from mt5.local_gold_bridge import Bounds  # noqa: E402
-from mt5.local_gold_runner import ROUTE, Backend, BackendError, Operational, run  # noqa: E402
+from mt5.local_gold_runner import (  # noqa: E402
+    ROUTE,
+    TRANSPORT_DISABLED,
+    Backend,
+    BackendError,
+    Operational,
+    run,
+)
 
 BRIDGE = demo_server.BRIDGE_TOKEN
 OWNER = demo_server.OWNER_TOKEN
 BASE = f"http://127.0.0.1:8000{ROUTE}"
 
 
-class Reply:
-    """The little of `http.client.HTTPResponse` that `Backend` uses."""
+class ClientBackend:
+    """The four calls, straight onto the real handlers. No socket, no transport.
 
-    def __init__(self, response):
-        self._response = response
-        self.status = response.status_code
+    `Backend` is the production class and refuses to send anything in W1, so
+    the contract is read the only honest way left: call the engine's own
+    routers in process and keep the runner's refusal semantics.
+    """
 
-    def read(self, _size: int | None = None) -> bytes:
-        return self._response.content
+    def __init__(self, client: TestClient):
+        self._client = client
 
-    def __enter__(self) -> Reply:
-        return self
-
-    def __exit__(self, *_exception) -> None:
-        return None
-
-
-def opener(client: TestClient):
-    def open_request(request, timeout=None):  # noqa: ARG001 - the transport is in process
-        return Reply(
-            client.post(
-                request.full_url,
-                content=request.data or b"",
-                headers=dict(request.header_items()),
-            )
+    def _post(self, path: str, token: str, payload: dict | None) -> dict:
+        response = self._client.post(
+            f"{ROUTE}{path}",
+            headers={"Authorization": f"Bearer {token}"},
+            json=payload,
         )
+        if response.status_code != 200:
+            raise BackendError(f"{path} refused: {response.status_code}")
+        return response.json()
 
-    return open_request
+    def challenge(self) -> str:
+        issued = self._post("/challenge", BRIDGE, None)["challenge"]
+        if not isinstance(issued, str) or len(issued) != 32:
+            raise BackendError("/challenge returned no usable nonce")
+        return issued
+
+    def evidence(self, payload: dict) -> dict:
+        return self._post("/evidence", BRIDGE, payload)
+
+    def failure(self, reason: str) -> dict:
+        return self._post("/failure", BRIDGE, {"reason": reason})
+
+    def cycle(self) -> dict:
+        return self._post("/cycle", OWNER, None)
 
 
 def approvals() -> Operational:
@@ -152,8 +167,8 @@ def engine(tmp_path, monkeypatch):
         yield client, calls
 
 
-def backend(client: TestClient) -> Backend:
-    return Backend(BASE, bridge_token=BRIDGE, owner_token=OWNER, opener=opener(client))
+def backend(client: TestClient) -> ClientBackend:
+    return ClientBackend(client)
 
 
 def publish(folder: Path, client: TestClient, now: datetime):
@@ -275,3 +290,17 @@ def test_the_owner_token_cannot_write_evidence_and_the_bridge_cannot_cycle(engin
     assert client.post(
         f"{ROUTE}/cycle", headers={"Authorization": f"Bearer {BRIDGE}"}
     ).status_code == 401
+
+
+def test_the_production_backend_cannot_reach_even_this_local_app(engine):
+    """Pointed at a live owner-local route, `Backend` still sends nothing."""
+    client, calls = engine
+    link = Backend(BASE, bridge_token=BRIDGE, owner_token=OWNER)
+    with pytest.raises(BackendError) as refused:
+        link.challenge()
+    assert str(refused.value) == TRANSPORT_DISABLED
+    with pytest.raises(ValueError):
+        run(Path("."), windows=1, clock=lambda: datetime.now(UTC), backend=link,
+            operational=approvals(), allow_unbound_cycle=True)
+    assert calls == []
+    assert client.get(ROUTE, headers={"Authorization": f"Bearer {OWNER}"}).json()["cycles"] == []

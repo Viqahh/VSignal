@@ -21,10 +21,12 @@ broker time is inferred: without `Operational` the run observes and reports,
 submits nothing and runs no cycle.
 
 **W1 is an offline integration scaffold, not an operational end-to-end run.**
-Accepting mode runs only against a transport a fixture injected; a `Backend`
-holding the default opener refuses every call before it builds a request, and
-`run` refuses such a backend before the first challenge. No approval id in a
-file changes that, because the authorization it would need is G6.
+The `Backend` transport is disabled outright: every call refuses before a
+request exists, whatever opener it was handed, and `run` refuses a `Backend`
+by type before the first challenge. No caller-settable flag and no injected
+opener can turn that off, because the authorization it would need is G6. The
+accepting orchestration is exercised by in-process fakes that implement the
+four calls and touch no socket.
 
 **The command line has no operational mode.** G6 is NOT GRANTED, so the CLI
 observes and nothing else; an approvals file is refused there, because a file
@@ -76,12 +78,13 @@ class BackendError(RuntimeError):
     """A call the backend refused. One refusal never ends the run."""
 
 
-# W1 is an offline scaffold: the only transport it may use is one a fixture
-# injected. The default opener would reach a real backend, which is what G6
-# authorizes and G6 is NOT GRANTED.
-FIXTURE_TRANSPORT_REQUIRED = (
-    "W1 runs only against an injected offline fixture transport;"
-    " real monitoring is not authorized (G6)"
+# W1 is an offline scaffold, so this transport sends nothing at all. An
+# injected opener is a transport, not a permission: whether it can reach a
+# network is the caller's business and never this module's authorization.
+# Sending is what G6 authorizes, and G6 is NOT GRANTED.
+TRANSPORT_DISABLED = (
+    "W1 sends no request: the backend transport is disabled until"
+    " real monitoring is authorized (G6)"
 )
 
 
@@ -142,8 +145,12 @@ class Backend:
     """The four owner-local endpoints, used exactly as the engine defines them.
 
     Two tokens, because the engine checks two roles: the bridge writes evidence
-    and the owner runs cycles. `opener` is injected so a test never needs a
-    socket.
+    and the owner runs cycles.
+
+    In W1 this class validates its target and sends nothing: `_post` refuses
+    unconditionally, so no request, token or URL leaves the process through it.
+    The `opener` argument is kept because the request shape below is what a
+    G6-authorized run would send, and it is never consulted.
     """
 
     def __init__(
@@ -175,19 +182,16 @@ class Backend:
         if len(bridge_token) < 32 or len(owner_token) < 32 or bridge_token == owner_token:
             raise ValueError("two distinct local tokens required")
         self.base_url = base_url
-        # Decided here, before any request can be built: a backend holding the
-        # default opener can never send anything in W1.
-        self.fixture_transport = opener is not _OPENER
         self._bridge = bridge_token
         self._owner = owner_token
         self._opener = opener
         self._timeout = timeout
 
     def _post(self, path: str, token: str, payload: dict | None) -> dict:
-        if not self.fixture_transport:
-            # Refused before the request exists, so no token, no URL and no
-            # connection attempt leaves this process.
-            raise BackendError(FIXTURE_TRANSPORT_REQUIRED)
+        # Unconditional, and first: no opener is consulted, no request is
+        # built, no token or URL leaves this process. The code below is the
+        # request a G6-authorized run would send, kept for review only.
+        raise BackendError(TRANSPORT_DISABLED)
         request = Request(
             f"{self.base_url}{path}",
             data=json.dumps(payload or {}).encode() if payload is not None else b"",
@@ -203,7 +207,7 @@ class Backend:
             raise BackendError(f"{path} refused: {refusal.code}") from refusal
         except BackendError:
             raise
-        except Exception as cause:  # noqa: BLE001 - every transport failure is one refusal
+        except Exception as cause:
             raise BackendError(f"{path} unavailable") from cause
 
     def challenge(self) -> str:
@@ -227,7 +231,7 @@ def run(
     *,
     windows: int,
     clock: Callable[[], datetime],
-    backend: Backend | None = None,
+    backend: object | None = None,
     operational: Operational | None = None,
     allow_unbound_cycle: bool = False,
     **monitor_kwargs: object,
@@ -236,6 +240,10 @@ def run(
 
     Observing mode (no backend, no approvals) is what the bridge already did:
     nothing is issued, so nothing can be bound and nothing is sent.
+
+    `backend` is anything offering `challenge`, `evidence`, `failure` and
+    `cycle`. A `Backend` is refused: in W1 that class sends nothing, so an
+    accepting run is driven by an in-process fake.
 
     Accepting mode, per window: issue the nonce, publish it before the observer
     could capture anything, take at most one bound capture for the candle that
@@ -250,10 +258,12 @@ def run(
         # Approvals are the only way into accepting behaviour: an injected
         # issuer, submitter or bound would be one around them.
         raise ValueError(f"operational arguments are not injectable: {', '.join(forbidden)}")
-    if backend is not None and not getattr(backend, "fixture_transport", False):
-        # Before the first challenge: approvals in a file, synthetic or not,
-        # never add up to the authorization a real run needs.
-        raise ValueError(FIXTURE_TRANSPORT_REQUIRED)
+    if isinstance(backend, Backend):
+        # Refused by type, before the first challenge: approvals in a file,
+        # synthetic or not, never add up to the authorization a real run
+        # needs, and no argument of this call can grant it. Accepting mode is
+        # driven by in-process fakes.
+        raise ValueError(TRANSPORT_DISABLED)
     if backend is None or operational is None:
         return monitor(directory, windows=windows, clock=clock, **monitor_kwargs)  # type: ignore[arg-type]
 
@@ -327,7 +337,7 @@ def run(
     def report(reason: str) -> None:
         try:
             backend.failure(reason)
-        except BackendError as refusal:  # noqa: PERF203 - a lost report never ends the run
+        except BackendError as refusal:
             refusals.append(str(refusal))
 
     outcome = monitor(

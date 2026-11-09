@@ -47,11 +47,15 @@ first three and the owner token for the cycle.
 
 **W1 is an offline integration scaffold, not an operational end-to-end run.**
 It proves the wiring against fixtures; it has never spoken to the owner's
-backend, a terminal or a broker. Accepting mode runs only against a transport
-a fixture injected: a `Backend` holding the default opener refuses every call
-before it builds a request, and `run` refuses such a backend before the first
-challenge. Approval identifiers in a file, synthetic or otherwise, do not
-change that — the authorization they would need is G6, which is NOT GRANTED.
+backend, a terminal or a broker. The `Backend` transport is disabled outright:
+every call refuses before a request exists, whatever opener it was handed, and
+`run` refuses a `Backend` by type — a subclass included — before the first
+challenge. An injected opener is a transport, not a permission, so nothing a
+caller passes re-enables it. The accepting orchestration is driven by
+in-process fakes that answer the four calls and touch no socket. Approval
+identifiers in a file, synthetic or otherwise, change none of this — the
+authorization they would need is G6, which is NOT GRANTED, and sending is
+exactly what G6 authorizes.
 
 Without an approvals file it only observes: nothing is issued, so nothing can
 be bound and nothing is sent. An accepting run needs every approval named

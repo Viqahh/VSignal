@@ -2,12 +2,13 @@
 
 Everything here is synthetic and local. The observer is never executed — it is
 reviewed source behind G1 and G2 — so these tests publish the files a 5 second
-timer would. The backend is either an in-process fake or a stdlib loopback
-stub bound to port 0 on 127.0.0.1; no MT5, no broker, no provider, no
-notification and no network beyond that stub.
+timer would. Every backend is an in-process fake answering the four calls
+directly: `Backend` sends nothing in W1, so no socket carries the flow. The
+one real socket in this file is a counting server that exists to prove
+nothing ever reaches it.
 
-Consent stays off and delivery stays DISABLED: the stub never reports either,
-and nothing here can reserve or send anything.
+Consent stays off and delivery stays DISABLED: no fake reports either, and
+nothing here can reserve or send anything.
 """
 
 import json
@@ -23,8 +24,8 @@ from test_offline_bridge_monitor import BAR, BARS, NOW, TICK, WEEKDAYS, Clock, s
 
 from mt5.local_gold_bridge import CHALLENGE_FILE, Bounds
 from mt5.local_gold_runner import (
-    FIXTURE_TRANSPORT_REQUIRED,
     ROUTE,
+    TRANSPORT_DISABLED,
     Backend,
     BackendError,
     Operational,
@@ -37,8 +38,11 @@ OWNER_TOKEN = "synthetic-owner-token-for-offline-tests-02"
 VERIFIED = {"verification": "VERIFIED"}
 
 
-def fixture_opener():
-    """A transport a test injects, with the same no-redirect handler."""
+def network_opener():
+    """A transport that really could reach a socket, injected on purpose.
+
+    Injecting it proves nothing: W1 consults no opener at all.
+    """
     return build_opener(_NoRedirect).open
 
 
@@ -80,8 +84,6 @@ def approvals(**changes) -> Operational:
 
 class FakeBackend:
     """The four endpoints, in process. Records every call it is asked to make."""
-
-    fixture_transport = True  # in process: nothing here can reach a network
 
     def __init__(self, folder, *, responses=None, evidence_error=False, cycle_error=False):
         self.folder = folder
@@ -295,38 +297,23 @@ class UrlGuardTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(self.backend(url).base_url, url)
 
-    def test_a_redirect_is_refused_and_no_token_is_leaked(self):
-        moved = []
+    def test_no_opener_is_consulted_and_no_token_is_leaked(self):
+        """A valid target is still never contacted, so redirects cannot arise."""
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("the transport was consulted")
 
-        class Moved(BaseHTTPRequestHandler):
-            def log_message(self, *_args):
-                return
-
-            def do_POST(self):  # noqa: N802
-                moved.append(self.headers.get("Authorization"))
-                self.send_response(302)
-                self.send_header("Location", "http://evil.example/api/local/gold/challenge")
-                self.end_headers()
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Moved)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 5)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
         backend = Backend(
-            f"http://127.0.0.1:{server.server_address[1]}{ROUTE}",
+            f"http://127.0.0.1:8000{ROUTE}",
             bridge_token=BRIDGE_TOKEN,
             owner_token=OWNER_TOKEN,
-            opener=fixture_opener(),
+            opener=refuse,
             timeout=5,
         )
         with self.assertRaises(BackendError) as refused:
             backend.challenge()
-        # One refusal, naming the route and nothing else.
+        self.assertEqual(str(refused.exception), TRANSPORT_DISABLED)
         self.assertNotIn(BRIDGE_TOKEN, str(refused.exception))
         self.assertNotIn(OWNER_TOKEN, str(refused.exception))
-        self.assertEqual(moved, [f"Bearer {BRIDGE_TOKEN}"])  # the first hop only
 
 
 class InjectionGuardTests(RunnerTestCase):
@@ -378,10 +365,11 @@ class InjectionGuardTests(RunnerTestCase):
 
 
 class ActivationGuardTests(RunnerTestCase):
-    """A real-network transport sends nothing in W1, whatever is approved.
+    """The production transport sends nothing in W1, whatever it was handed.
 
-    The stub below is a real socket the default opener would reach; every test
-    here asserts it was never touched.
+    The server below is a real socket a working transport would reach. Every
+    test here asserts it was never touched — including the cases that hand the
+    backend a network-capable opener and turn the cycle path on.
     """
 
     def setUp(self):
@@ -406,68 +394,74 @@ class ActivationGuardTests(RunnerTestCase):
         self.addCleanup(thread.join, 5)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        # The default opener: exactly what an unauthorized operational run
-        # would hold.
-        self.backend = Backend(
-            f"http://127.0.0.1:{self.server.server_address[1]}{ROUTE}",
-            bridge_token=BRIDGE_TOKEN,
-            owner_token=OWNER_TOKEN,
-            timeout=5,
-        )
+        url = f"http://127.0.0.1:{self.server.server_address[1]}{ROUTE}"
 
-    def test_a_real_transport_is_refused_before_the_first_challenge(self):
+        def backend(**extra):
+            return Backend(
+                url, bridge_token=BRIDGE_TOKEN, owner_token=OWNER_TOKEN, timeout=5, **extra
+            )
+
+        # The default opener, and one a caller injected that really can reach
+        # the socket above. Neither is a permission.
+        self.backends = {
+            "default opener": backend(),
+            "injected network opener": backend(opener=network_opener()),
+        }
+
+    def test_a_real_backend_is_refused_before_the_first_challenge(self):
         self.write(tick=TICK, challenge="a" * 32)
-        for unbound in (False, True):
-            with self.subTest(allow_unbound_cycle=unbound):
-                with self.assertRaises(ValueError) as refused:
-                    run(
-                        self.folder,
-                        windows=1,
-                        clock=HostClock(),
-                        backend=self.backend,
-                        operational=approvals(),
-                        allow_unbound_cycle=unbound,
-                        poll_attempts=1,
-                        sleep=lambda _seconds: None,
-                    )
-                self.assertIn("not authorized (G6)", str(refused.exception))
+        for name, backend in self.backends.items():
+            for unbound in (False, True):
+                with self.subTest(transport=name, allow_unbound_cycle=unbound):
+                    with self.assertRaises(ValueError) as refused:
+                        run(
+                            self.folder,
+                            windows=1,
+                            clock=HostClock(),
+                            backend=backend,
+                            operational=approvals(),
+                            allow_unbound_cycle=unbound,
+                            poll_attempts=1,
+                            sleep=lambda _seconds: None,
+                        )
+                    self.assertIn("authorized (G6)", str(refused.exception))
         self.assertEqual(self.hits, [])  # nothing reached the socket
 
-    def test_every_endpoint_refuses_itself_on_a_real_transport(self):
-        for call in (
-            self.backend.challenge,
-            lambda: self.backend.evidence({"capture_challenge": "a" * 32}),
-            lambda: self.backend.failure("SOURCE_UNAVAILABLE"),
-            self.backend.cycle,
-        ):
-            with self.subTest(call=call), self.assertRaises(BackendError) as refused:
-                call()
-            self.assertEqual(str(refused.exception), FIXTURE_TRANSPORT_REQUIRED)
+    def test_every_endpoint_refuses_itself_on_a_real_backend(self):
+        for name, backend in self.backends.items():
+            for call in (
+                backend.challenge,
+                lambda backend=backend: backend.evidence({"capture_challenge": "a" * 32}),
+                lambda backend=backend: backend.failure("SOURCE_UNAVAILABLE"),
+                backend.cycle,
+            ):
+                with self.subTest(transport=name, call=call):
+                    with self.assertRaises(BackendError) as refused:
+                        call()
+                    self.assertEqual(str(refused.exception), TRANSPORT_DISABLED)
         self.assertEqual(self.hits, [])
 
-    def test_an_unknown_backend_object_is_not_taken_for_a_fixture(self):
-        class Anything:
-            challenge = staticmethod(lambda: "a" * 32)
+    def test_a_subclass_of_the_production_backend_is_refused_too(self):
+        """The refusal is by type, so re-enabling the transport is not enough."""
+        class Reenabled(Backend):
+            def _post(self, path, token, payload):
+                raise AssertionError("a request was built")
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as refused:
             run(
                 self.folder,
                 windows=1,
                 clock=HostClock(),
-                backend=Anything(),
+                backend=Reenabled(
+                    f"http://127.0.0.1:{self.server.server_address[1]}{ROUTE}",
+                    bridge_token=BRIDGE_TOKEN,
+                    owner_token=OWNER_TOKEN,
+                ),
                 operational=approvals(),
+                allow_unbound_cycle=True,
             )
-
-    def test_an_injected_transport_is_what_makes_a_fixture_run(self):
-        self.assertFalse(self.backend.fixture_transport)
-        injected = Backend(
-            self.backend.base_url,
-            bridge_token=BRIDGE_TOKEN,
-            owner_token=OWNER_TOKEN,
-            opener=fixture_opener(),
-            timeout=5,
-        )
-        self.assertTrue(injected.fixture_transport)
+        self.assertIn("authorized (G6)", str(refused.exception))
+        self.assertEqual(self.hits, [])
 
 
 class WiringTests(RunnerTestCase):
@@ -638,13 +632,15 @@ class ApprovalGateTests(RunnerTestCase):
                 run(self.folder, windows=1, clock=Clock(), **kwargs)
 
 
-class StubBackend(ThreadingHTTPServer):
-    """A loopback stand-in with the engine's own refusals, and nothing else."""
+class StubEngine:
+    """The engine's own refusals, in process: one nonce once, one bar once.
 
-    allow_reuse_address = True
+    It stands where an HTTP stub used to: the transport is not under test —
+    `Backend` sends nothing in W1 — so this fake answers the four calls
+    directly and the flow touches no socket.
+    """
 
     def __init__(self):
-        super().__init__(("127.0.0.1", 0), StubHandler)
         self.challenges: set[str] = set()
         self.used: set[str] = set()
         self.bars: set[str] = set()
@@ -652,86 +648,49 @@ class StubBackend(ThreadingHTTPServer):
         self.counter = 0
         self.last_bar = ""
 
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.server_address[1]}{ROUTE}"
+    def challenge(self) -> str:
+        self.counter += 1
+        nonce = f"{self.counter:032x}"
+        self.challenges.add(nonce)
+        return nonce
+
+    def evidence(self, payload: dict) -> dict:
+        nonce = payload.get("capture_challenge")
+        if nonce not in self.challenges or nonce in self.used:
+            raise BackendError("/evidence refused: 409")  # unusable challenge
+        self.used.add(nonce)
+        bar = payload.get("closed_open_server")
+        if bar in self.bars:
+            raise BackendError("/evidence refused: 409")  # duplicate evidence
+        self.bars.add(bar)
+        self.last_bar = str(bar)
+        return {"verification": "VERIFIED", "alert": "SUPPRESSED",
+                "consent": False, "delivery": "DISABLED"}
+
+    def cycle(self) -> dict:
+        self.cycles.append("RECORDED")
+        # The engine names the candle it processed; the runner checks it.
+        return {"cycle": "RECORDED", "verification": "VERIFIED",
+                "bar_open_utc": f"{self.last_bar}+00:00",
+                "alert": "SUPPRESSED", "delivery": "DISABLED"}
+
+    def failure(self, reason: str) -> dict:
+        if reason not in ("INVALID_SNAPSHOT", "SOURCE_UNAVAILABLE"):
+            raise BackendError("/failure refused: 422")
+        return {"verification": "UNAVAILABLE"}
 
 
-class StubHandler(BaseHTTPRequestHandler):
-    def log_message(self, *_args):  # noqa: D102 - keep the test output quiet
-        return
-
-    def reply(self, status: int, body: dict) -> None:
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-    def do_POST(self):  # noqa: N802 - BaseHTTPRequestHandler's own spelling
-        server = self.server
-        route = self.path.removeprefix(ROUTE)
-        token = self.headers.get("Authorization", "")
-        wanted = OWNER_TOKEN if route == "/cycle" else BRIDGE_TOKEN
-        if token != f"Bearer {wanted}":
-            return self.reply(401, {"error": "local authorization required"})
-        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        body = json.loads(raw or b"{}")
-        if route == "/challenge":
-            server.counter += 1
-            nonce = f"{server.counter:032x}"
-            server.challenges.add(nonce)
-            return self.reply(200, {"challenge": nonce, "issued_at_utc": "2026-10-29T10:45:00Z"})
-        if route == "/evidence":
-            nonce = body.get("capture_challenge")
-            if nonce not in server.challenges or nonce in server.used:
-                return self.reply(409, {"error": "capture challenge unusable"})
-            server.used.add(nonce)
-            bar = body.get("closed_open_server")
-            if bar in server.bars:
-                return self.reply(409, {"error": "duplicate broker evidence"})
-            server.bars.add(bar)
-            server.last_bar = bar
-            return self.reply(200, {"verification": "VERIFIED", "alert": "SUPPRESSED",
-                                    "consent": False, "delivery": "DISABLED"})
-        if route == "/cycle":
-            server.cycles.append("RECORDED")
-            # The engine names the candle it processed; the runner checks it.
-            return self.reply(200, {"cycle": "RECORDED", "verification": "VERIFIED",
-                                    "bar_open_utc": f"{server.last_bar}+00:00",
-                                    "alert": "SUPPRESSED", "delivery": "DISABLED"})
-        if route == "/failure":
-            if body.get("reason") not in ("INVALID_SNAPSHOT", "SOURCE_UNAVAILABLE"):
-                return self.reply(422, {"error": "invalid source failure"})
-            return self.reply(200, {"verification": "UNAVAILABLE"})
-        return self.reply(404, {"error": "unavailable"})
-
-
-class LoopbackTests(RunnerTestCase):
-    """The same flow over HTTP, against a stub that answers like the engine."""
+class StubEngineTests(RunnerTestCase):
+    """The same flow end to end, against a fake that refuses like the engine."""
 
     def setUp(self):
         super().setUp()
-        self.stub = StubBackend()
-        thread = threading.Thread(target=self.stub.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 5)
-        self.addCleanup(self.stub.server_close)
-        self.addCleanup(self.stub.shutdown)
-        # Injected explicitly: W1 refuses the default real-network transport,
-        # so even this loopback stub is reached through a fixture opener.
-        self.backend = Backend(
-            self.stub.url,
-            bridge_token=BRIDGE_TOKEN,
-            owner_token=OWNER_TOKEN,
-            opener=fixture_opener(),
-            timeout=5,
-        )
+        self.stub = StubEngine()
+        self.backend = self.stub
 
     def publishing(self, *, echo=None, bars=None):
         """The EA's part: one capture per issued nonce, published after it."""
-        issue = self.backend.challenge
+        issue = self.stub.challenge
         state = {"index": 0}
 
         def challenge() -> str:
@@ -747,8 +706,8 @@ class LoopbackTests(RunnerTestCase):
             )
             return nonce
 
-        self.backend.challenge = challenge  # type: ignore[method-assign]
-        return self.backend
+        self.stub.challenge = challenge  # type: ignore[method-assign]
+        return self.stub
 
     def execute(self, **kwargs):
         clock = kwargs.setdefault("clock", HostClock())
@@ -757,7 +716,7 @@ class LoopbackTests(RunnerTestCase):
         kwargs.setdefault("allow_unbound_cycle", True)
         return run(
             self.folder,
-            backend=self.backend,
+            backend=self.stub,
             operational=approvals(),
             **kwargs,
         )
@@ -776,23 +735,12 @@ class LoopbackTests(RunnerTestCase):
         self.assertEqual(self.stub.cycles, [])
         self.assertIn("CHALLENGE_MISMATCH", report["details"])
 
-    def test_a_wrong_token_is_one_refusal_not_a_crash(self):
-        backend = Backend(
-            self.stub.url,
-            bridge_token=OWNER_TOKEN[::-1],
-            owner_token=OWNER_TOKEN,
-            opener=fixture_opener(),
-            timeout=5,
-        )
-        with self.assertRaises(BackendError):
-            backend.challenge()
-
     def test_failure_reports_use_the_backend_contract(self):
         self.assertEqual(
-            self.backend.failure("SOURCE_UNAVAILABLE")["verification"], "UNAVAILABLE"
+            self.stub.failure("SOURCE_UNAVAILABLE")["verification"], "UNAVAILABLE"
         )
         with self.assertRaises(BackendError):
-            self.backend.failure("SOMETHING_ELSE")
+            self.stub.failure("SOMETHING_ELSE")
 
     def test_restart_fails_closed_on_a_challenge_it_did_not_write(self):
         self.publishing()
