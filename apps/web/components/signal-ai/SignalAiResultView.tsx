@@ -1,5 +1,6 @@
 "use client";
 
+import { DecisionHeader } from "../ui/DecisionHeader";
 import { Notice } from "../ui/Notice";
 import { StateCard } from "../ui/StateCard";
 import { DefinitionRow, Metric, Stat } from "../ui/Stat";
@@ -23,6 +24,8 @@ import {
 import type { DecisionSupportAnalysisV3 } from "../../lib/contracts/analysisV3";
 import type { PublicExplanationResult } from "../../lib/contracts/explanation";
 import { ExplanationResultView } from "../analysis/ExplanationPanel";
+import { WhySignal, type EvidenceItem } from "../analysis/WhySignal";
+import { classifyNewsCheck } from "../../lib/product/newsStatus";
 import { Skeleton } from "../ui/Skeleton";
 import { Button } from "../ui/Button";
 
@@ -86,10 +89,14 @@ export function SignalAiResultView({
   const newsProviderStatus =
     strategy.status === "AVAILABLE" ? "AVAILABLE" : "UNAVAILABLE";
 
-  const newsRelevant =
-    wasAuto ||
+  // A manual technical strategy never consults news, so a News card on
+  // that result is pure noise -- and an empty one invites the reader to
+  // assume a check happened. Only AUTO (which really does consult the
+  // provider while routing) and NEWS itself get the card.
+  const isNewsStrategy =
     analysis.requested_strategy_family === "NEWS" ||
     analysis.selected_strategy_family === "NEWS";
+  const showNewsCard = wasAuto || isNewsStrategy;
 
   const riskDecision = risk.status === "AVAILABLE" ? risk.decision : null;
   // The accepted contract's first target. Never averaged, never the
@@ -98,8 +105,22 @@ export function SignalAiResultView({
     riskDecision?.targets.find((target) => target.level === 1) ?? null;
   // A directional risk plan is the only thing that may be presented as a
   // usable setup. `NO_TRADE` here means the risk engine rejected the plan.
+  // P0 guard. The engine can only publish a risk direction equal to the
+  // strategy direction or NO_TRADE (`app/multi_strategy/risk.py`), so a
+  // directional risk plan that disagrees with the strategy is a broken
+  // artifact, not a trade. Presenting it as an actionable setup would
+  // show "Final Trade Decision BUY" beside a SELL technical direction and
+  // let the reader act on the contradiction. The UI refuses to resolve
+  // it: no levels are shown and the disagreement is stated.
+  const directionsDisagree =
+    riskDecision !== null &&
+    decision != null &&
+    riskDecision.direction !== "NO_TRADE" &&
+    riskDecision.direction !== decision.direction;
   const setupUsable =
-    riskDecision !== null && riskDecision.direction !== "NO_TRADE";
+    riskDecision !== null &&
+    riskDecision.direction !== "NO_TRADE" &&
+    !directionsDisagree;
   // Market Bias is the sign of the strategy score, exactly as the
   // cross-asset view derives it, so the two surfaces never disagree on
   // the same underlying evidence. A scoreless strategy (NEWS) has no
@@ -121,10 +142,13 @@ export function SignalAiResultView({
   // is stronger evidence than one of +1. `sort` is stable, so ties keep
   // contract order and the line stays deterministic. No score is
   // changed, recomputed or summed.
-  const topContributions = decision
+  // Every scored rule, heaviest first. `sort` is stable, so ties keep
+  // contract order and the list stays deterministic. No score is changed,
+  // recomputed or summed.
+  const evidenceItems: EvidenceItem[] = decision
     ? [...decision.contributions]
         .sort((a, b) => Math.abs(b.score) - Math.abs(a.score))
-        .slice(0, 3)
+        .map((item) => ({ id: item.rule_id, score: item.score }))
     : [];
   // One short sentence for why the final decision is what it is. The
   // most specific available cause wins, so a risk veto is never hidden
@@ -144,203 +168,29 @@ export function SignalAiResultView({
                 : "The strategy threshold was met and the risk plan is valid."
               : "No trade setup passed the strategy and risk rules.";
 
+  // The decision the page concludes with, restated at the top. Taken from
+  // the same `riskDecision` the risk card renders -- never recomputed, and
+  // never substituted when the risk engine produced nothing.
+  // An inconsistent artifact has no final decision to announce, so the
+  // header says so rather than picking one of the two disagreeing sides.
+  const finalDecision =
+    riskDecision && !directionsDisagree ? riskDecision.direction : null;
+
   return (
     <div className="vs-stack">
-      {/* A. Market context */}
-      <section className="vs-card" aria-labelledby="v3-market-heading">
-        <h2 id="v3-market-heading" className="vs-card__title">
-          Market Overview
-        </h2>
-        <div className="vs-grid">
-          <Stat
-            label="Symbol"
-            value={SYMBOL_DISPLAY_LABEL[overview.symbol] ?? overview.symbol}
-          />
-          <Stat label="Timeframe" value={overview.timeframe} />
-          <Stat label="Provider" value={overview.market_data_provider} />
-          <Stat
-            label="Trading Style"
-            value={
-              TRADING_STYLE_LABEL[analysis.trading_style as TradingStyle] ??
-              analysis.trading_style
-            }
-          />
-          <Stat
-            label="Candle Close"
-            value={formatDecimalOrDash(overview.latest_closed_candle.close)}
-          />
-        </div>
-        <div className="vs-meta">
-          <span className="vs-meta__item">
-            Last Closed Candle:{" "}
-            <b>
-              {formatUtcTimestamp(overview.latest_closed_candle.close_time)}
-            </b>
-          </span>
-          <span className="vs-meta__item">
-            Market Data As Of:{" "}
-            <b>{formatUtcTimestamp(overview.market_data_as_of)}</b>
-          </span>
-          <span className="vs-meta__item">
-            Candle Open:{" "}
-            <b>{formatUtcTimestamp(overview.latest_closed_candle.open_time)}</b>
-          </span>
-        </div>
-      </section>
-
-      {/* B. Strategy / routing */}
-      <section className="vs-card" aria-labelledby="v3-strategy-heading">
-        <h2 id="v3-strategy-heading" className="vs-card__title">
-          Strategy
-        </h2>
-        <div className="vs-grid">
-          <Stat
-            label="Requested Strategy"
-            value={
-              <span data-testid="requested-family">
-                {familyLabel(analysis.requested_strategy_family)}
-              </span>
-            }
-          />
-          <Stat
-            label="Selected Strategy"
-            value={
-              <span data-testid="selected-family">
-                {familyLabel(analysis.selected_strategy_family)}
-              </span>
-            }
-          />
-        </div>
-
-        {!wasAuto && (
-          <Notice tone="warning">
-            Alternative strategy result:{" "}
-            {familyLabel(analysis.selected_strategy_family)}. Compare only with
-            the same strategy and candle snapshot.
-          </Notice>
-        )}
-
-        {mode === "advanced" && wasAuto && audit && (
-          <>
-            <p data-testid="auto-selected-line" className="vs-setup">
-              <span className="vs-setup__label">Auto selected</span>
-              <span className="vs-setup__value">
-                {familyLabel(analysis.selected_strategy_family)}
-              </span>
-            </p>
-            <div className="vs-defs">
-              <DefinitionRow
-                label="Selection Reason"
-                value={autoSelectionReasonCopy(audit.selection_reason)}
-              />
-              <DefinitionRow
-                label="News Status During Routing"
-                value={audit.news_status}
-              />
-              {audit.news_degradation_reason && (
-                <DefinitionRow
-                  label="News Provider Limitation"
-                  value={newsStateCopy(audit.news_degradation_reason)}
-                />
-              )}
-            </div>
-          </>
-        )}
-      </section>
-
-      {/* C. Signal */}
-      <section className="vs-card" aria-labelledby="v3-signal-heading">
-        <h2 id="v3-signal-heading" className="vs-card__title">
-          Technical Signal
-        </h2>
-
-        {strategy.status === "AVAILABLE" && decision ? (
-          <>
-            <div className="vs-setup">
-              <span className="vs-setup__group">
-                <span className="vs-setup__label">
-                  {decision.strategy_family === "NEWS"
-                    ? "News Reaction Direction"
-                    : "Technical Direction"}
-                </span>
-                <span
-                  className="vs-badge"
-                  data-direction={decision.direction}
-                  data-testid="signal-direction"
-                >
-                  {decision.direction}
-                </span>
-              </span>
-              {decision.signal_strength !== null && (
-                <span className="vs-setup__group">
-                  <span className="vs-setup__label">Signal Strength</span>
-                  <span
-                    className="vs-setup__value"
-                    data-testid="signal-strength"
-                  >
-                    {decision.signal_strength} / 100
-                  </span>
-                </span>
-              )}
-            </div>
-
-            <div className="vs-defs">
-              <DefinitionRow label="Market Bias" value={marketBias} />
-              <DefinitionRow
-                label="Strategy Threshold"
-                value={
-                  decision.strategy_family === "NEWS"
-                    ? "Not applicable — NEWS has no technical score."
-                    : "BUY ≥ +4 · SELL ≤ −4"
-                }
-              />
-              {decision.signal_strength === null && (
-                <DefinitionRow
-                  label="Signal Strength"
-                  value={
-                    <span data-testid="signal-strength-not-applicable">
-                      {decision.strategy_family === "NEWS"
-                        ? "Not applicable — the NEWS strategy does not use a score."
-                        : "Unavailable for this result."}
-                    </span>
-                  }
-                />
-              )}
-              {decision.strategy_score !== null &&
-                decision.max_abs_strategy_score !== null && (
-                  <DefinitionRow
-                    label="Strategy Score"
-                    value={`${decision.strategy_score} (scale ±${decision.max_abs_strategy_score})`}
-                  />
-                )}
-            </div>
-
-            <p
-              className="vs-disclosure"
-              data-testid="signal-strength-disclosure"
-            >
-              {SIGNAL_STRENGTH_DISCLOSURE}
-            </p>
-          </>
-        ) : (
-          <div data-testid="strategy-unavailable">
-            <div className="vs-defs">
-              <DefinitionRow label="Market Bias" value="Unavailable" />
-              <DefinitionRow label="Technical Direction" value="Unavailable" />
-              <DefinitionRow
-                label="Strategy Score / Threshold"
-                value="Unavailable"
-              />
-            </div>
-            <Notice tone="warning">
-              Strategy analysis is unavailable for this request
-              {strategy.unavailable_reason
-                ? `: ${newsStateCopy(strategy.unavailable_reason)}`
-                : "."}
-            </Notice>
-          </div>
-        )}
-      </section>
+      <DecisionHeader
+        testIdPrefix="v3-decision-header"
+        symbol={SYMBOL_DISPLAY_LABEL[overview.symbol] ?? overview.symbol}
+        decision={finalDecision}
+        meta={[
+          overview.timeframe,
+          TRADING_STYLE_LABEL[analysis.trading_style as TradingStyle] ??
+            analysis.trading_style,
+          familyLabel(analysis.selected_strategy_family),
+        ]}
+        freshnessLabel="Market Data As Of"
+        freshness={formatUtcTimestamp(overview.market_data_as_of)}
+      />
 
       {/* D. Risk scenario */}
       <section className="vs-card" aria-labelledby="v3-risk-heading">
@@ -394,15 +244,32 @@ export function SignalAiResultView({
                   value={
                     firstTarget ? formatDecimalOrDash(firstTarget.price) : "—"
                   }
-                  note={firstTarget ? `${firstTarget.rr}R` : undefined}
                   testId="risk-target-value"
+                />
+                {/*
+                  Risk/Reward is the contract's own `rr` on the accepted
+                  target -- never computed here from entry/stop/target, so
+                  the page cannot publish a ratio the risk engine did not.
+                */}
+                <Metric
+                  label="Risk / Reward"
+                  value={firstTarget ? `1 : ${firstTarget.rr}` : "—"}
+                  testId="risk-rr-value"
                 />
               </div>
             ) : (
               <>
                 <Notice tone="warning">
-                  The risk plan did not produce an actionable setup. The values
-                  below are diagnostic, not an entry recommendation.
+                  {directionsDisagree ? (
+                    <span data-testid="direction-conflict">
+                      This result is inconsistent: the strategy direction is{" "}
+                      {decision?.direction} while the risk plan is{" "}
+                      {riskDecision.direction}. No trade setup is shown,
+                      because the two cannot both be acted on.
+                    </span>
+                  ) : (
+                    "The risk plan did not produce an actionable setup. The values below are diagnostic, not an entry recommendation."
+                  )}
                 </Notice>
                 {/*
                   The same three named levels the actionable branch shows,
@@ -501,128 +368,403 @@ export function SignalAiResultView({
         )}
       </section>
 
-      <section className="vs-card" aria-labelledby="v3-evidence-heading">
-        <h2 id="v3-evidence-heading" className="vs-card__title">
-          Technical Evidence
-        </h2>
-        {/*
-          The heaviest scoring rules, named with their own signed
-          contribution. Both modes show it: it is the shortest honest
-          answer to "what produced this score", and it quotes the
-          contract rather than summarising it.
-
-          With no contributions the card must still say something. An
-          empty card reads as missing data; a scoreless NEWS decision is
-          not missing anything, so the two cases are stated separately
-          and neither invents a rule or a score.
-        */}
-        {topContributions.length > 0 ? (
-          <p className="vs-disclosure" data-testid="rule-evidence">
-            Strongest rule contributions:{" "}
-            {topContributions
-              .map(
-                (item) =>
-                  `${item.rule_id} ${item.score > 0 ? "+" : ""}${item.score}`,
-              )
-              .join(" · ")}
-          </p>
-        ) : (
-          <p className="vs-empty-note" data-testid="rule-evidence-unavailable">
-            {isNews
-              ? strategy.news_evidence
-                ? "Not applicable — the NEWS strategy has no technical rule contributions. Its evidence is the news event shown under News Context."
-                : "Not applicable — the NEWS strategy has no technical rule contributions, and no news event evidence was recorded for this result."
-              : "No scored rule contributions are available for this result."}
-          </p>
-        )}
-        {/* The note list itself is diagnostic detail -- advanced only. */}
-        {mode === "advanced" &&
-          (decision && decision.quality_reasons.length > 0 ? (
-            <ul className="vs-list" data-testid="technical-evidence">
-              {decision.quality_reasons
+      {/*
+        Why This Signal? -- the same `contributions` the contract carries,
+        presented for a reader who does not know the rule vocabulary.
+        Raw rule IDs and quality notes stay under Advanced Details.
+      */}
+      <WhySignal
+        headingId="v3-evidence-heading"
+        testId="why-signal"
+        /*
+          The decision whose evidence this is, so the card can say which
+          sign supports it. A NO_TRADE anywhere in the chain -- strategy
+          or risk -- means nothing is supported.
+        */
+        outcome={
+          riskDecision?.direction === "NO_TRADE" ||
+          decision == null ||
+          decision.direction === "NO_TRADE"
+            ? "NO_TRADE"
+            : decision.direction
+        }
+        items={evidenceItems}
+        emptyNote={
+          isNews
+            ? strategy.news_evidence
+              ? "Not applicable — the NEWS strategy has no technical rule contributions. Its evidence is the news event shown under News Context."
+              : "Not applicable — the NEWS strategy has no technical rule contributions, and no news event evidence was recorded for this result."
+            : "No scored rule contributions are available for this result."
+        }
+        advanced={
+          decision
+            ? decision.quality_reasons
                 .filter((code) => qualityNoteCopy(code) !== decisionReason)
-                .map((code) => (
-                  <li key={code}>{qualityNoteCopy(code)}</li>
-                ))}
-            </ul>
-          ) : (
-            <p className="vs-empty-note">
-              No additional technical evidence notes are available for this
-              result.
-            </p>
-          ))}
-      </section>
+                .map((code) => qualityNoteCopy(code))
+            : []
+        }
+      />
 
-      {/* E. NEWS */}
-      <section className="vs-card" aria-labelledby="v3-news-heading">
+      {/*
+        E. NEWS. Rendered only when news was actually part of this result:
+        AUTO consults the provider while routing, and NEWS is built on it.
+        A manual technical strategy never consults news, so no card is
+        shown at all rather than an empty one that implies a check.
+
+        "Checked, nothing relevant" and "the provider could not be reached"
+        are different facts and are never rendered alike.
+      */}
+      {showNewsCard && (
+        <section className="vs-card" aria-labelledby="v3-news-heading">
           <h2 id="v3-news-heading" className="vs-card__title">
             News Context
           </h2>
-          {newsRelevant ? (
-            <>
-          <div className="vs-defs">
-            <DefinitionRow
-              label="News Provider Status"
-              value={
-                <span data-testid="news-status">
-                  {audit ? audit.news_status : newsProviderStatus}
+
+          {(() => {
+            const reason =
+              audit?.news_degradation_reason ??
+              (strategy.status === "UNAVAILABLE"
+                ? strategy.unavailable_reason
+                : null);
+            const check = classifyNewsCheck({
+              routingStatus: audit ? audit.news_status : newsProviderStatus,
+              degradationReason: reason,
+              /*
+                The NEWS decision, not the evidence, says whether a
+                direction was confirmed: `evaluate_news` attaches an event
+                on three separate NO_TRADE paths.
+
+                And only a NEWS decision may answer that. Under AUTO the
+                decision on screen is whichever family the router picked,
+                so passing it here let a BREAKOUT BUY stand in as NEWS
+                confirmation for an event the NEWS evaluation had in fact
+                left unconfirmed. A technical decision says nothing about
+                news; withholding it leaves the event correctly
+                unconfirmed, or CHECK_UNRECORDED when nothing was
+                recorded at all.
+              */
+              decisionDirection: isNews ? decision.direction : null,
+              qualityReasons: isNews ? decision.quality_reasons : [],
+              hasEvent: strategy.news_evidence != null,
+              hasMeasuredReaction:
+                strategy.news_evidence?.news_reaction_return != null,
+            });
+            return (
+              <>
+                <p
+                  className="vs-news-line"
+                  data-tone={check.tone}
+                  data-testid="news-check-line"
+                >
+                  <span className="vs-news-line__state" data-testid="news-check-state">
+                    {check.state}
+                  </span>
+                  {reason && (
+                    <span className="vs-news-line__detail">
+                      {newsStateCopy(reason)}
+                    </span>
+                  )}
+                </p>
+
+                {strategy.news_evidence ? (
+                  <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
+                    <DefinitionRow
+                      label="Headline"
+                      value={strategy.news_evidence.event.title}
+                    />
+                    <DefinitionRow
+                      label="Source"
+                      value={strategy.news_evidence.event.source}
+                    />
+                    <DefinitionRow
+                      label="Published At"
+                      value={formatUtcTimestamp(
+                        strategy.news_evidence.event.published_at,
+                      )}
+                    />
+                    {/*
+                      `reaction_anchor_close_time` is the last candle that
+                      closed BEFORE the event (`_find_reaction_anchor`
+                      takes `close_time <= published_at`), i.e. the price
+                      the reaction is measured FROM. "Reaction Confirmation
+                      Candle" read as if it were a timestamp confirming the
+                      reaction, which the contract never carries.
+                    */}
+                    <DefinitionRow
+                      label="Pre-Event Reference Candle"
+                      value={formatUtcTimestamp(
+                        strategy.news_evidence.reaction_anchor_close_time,
+                      )}
+                    />
+                  </div>
+                ) : (
+                  /*
+                    No headline is ever invented. When the strategy is NEWS
+                    and no event was recorded, that absence is stated
+                    plainly. AUTO normally needs nothing further -- except
+                    when the artifact does not record what the check found,
+                    where a bare "Checked" would invite the reader to
+                    assume it found nothing.
+                  */
+                  (isNewsStrategy || check.kind === "CHECK_UNRECORDED") && (
+                    <p
+                      style={{ marginTop: "var(--s3)", marginBottom: 0 }}
+                      data-testid="news-no-evidence"
+                    >
+                      {check.kind === "NOT_CONFIGURED"
+                        ? "The news provider is not set up on this server, so no news check was attempted. This is a configuration state, not a finding about the market."
+                        : check.kind === "FETCH_FAILED"
+                          ? "The news check was attempted but could not complete, so no event is shown. This is not the same as finding no relevant news."
+                          : check.kind === "EVENT_UNCONFIRMED"
+                            ? "A news event was found, but the market reaction could not confirm a direction."
+                            : check.kind === "CHECK_UNRECORDED"
+                              ? "A news check ran for this request. This result does not record what it found, so nothing more is claimed here."
+                              : "The provider was checked and no event met the freshness and relevance rules."}
+                    </p>
+                  )
+                )}
+
+                {/* Provider diagnostics are secondary -- advanced only. */}
+                {mode === "advanced" && (
+                  <details className="vs-advanced" data-testid="news-advanced">
+                    <summary className="vs-advanced__summary">
+                      Advanced Details
+                    </summary>
+                    <div className="vs-advanced__body">
+                      <div className="vs-defs">
+                        <DefinitionRow
+                          label="News Provider Status"
+                          value={
+                            <span data-testid="news-status">
+                              {audit ? audit.news_status : newsProviderStatus}
+                            </span>
+                          }
+                        />
+                        {reason && (
+                          <DefinitionRow
+                            label="Limitations"
+                            value={newsStateCopy(reason)}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </details>
+                )}
+
+                {/*
+                  Only meaningful once an event actually informed a
+                  direction. With nothing checked there is no direction to
+                  qualify, and the sentence just adds noise to a failure.
+                */}
+                {isNewsStrategy && strategy.news_evidence && (
+                  <p className="vs-disclosure">
+                    Signal direction is based on the post-publication market
+                    reaction, not provider sentiment.
+                  </p>
+                )}
+              </>
+            );
+          })()}
+        </section>
+      )}
+
+      {/*
+        Secondary deterministic detail. It sits below the decision and the
+        plain-language evidence, but deliberately ABOVE the AI Explanation:
+        `docs/PRODUCT_UX_CONTENT_GUIDE.md` §5.3 forbids positioning AI text
+        more prominently than the Technical Bias and Risk Scenario it
+        accompanies, so AI stays last among the result sections.
+      */}
+      {/* C. Signal */}
+      <section className="vs-card" aria-labelledby="v3-signal-heading">
+        <h2 id="v3-signal-heading" className="vs-card__title">
+          Technical Signal
+        </h2>
+
+        {strategy.status === "AVAILABLE" && decision ? (
+          <>
+            <div className="vs-setup">
+              <span className="vs-setup__group">
+                <span className="vs-setup__label">
+                  {decision.strategy_family === "NEWS"
+                    ? "News Reaction Direction"
+                    : "Technical Direction"}
                 </span>
-              }
-            />
-            {audit?.news_degradation_reason && (
+                <span
+                  className="vs-badge"
+                  data-direction={decision.direction}
+                  data-testid="signal-direction"
+                >
+                  {decision.direction}
+                </span>
+              </span>
+              {decision.signal_strength !== null && (
+                <span className="vs-setup__group">
+                  <span className="vs-setup__label">Signal Strength</span>
+                  <span
+                    className="vs-setup__value"
+                    data-testid="signal-strength"
+                  >
+                    {decision.signal_strength} / 100
+                  </span>
+                </span>
+              )}
+            </div>
+
+            <div className="vs-defs">
+              <DefinitionRow label="Market Bias" value={marketBias} />
               <DefinitionRow
-                label="Limitations"
-                value={newsStateCopy(audit.news_degradation_reason)}
+                label="Strategy Threshold"
+                value={
+                  decision.strategy_family === "NEWS"
+                    ? "Not applicable — NEWS has no technical score."
+                    : "BUY ≥ +4 · SELL ≤ −4"
+                }
               />
-            )}
-            {strategy.status === "UNAVAILABLE" &&
-              strategy.unavailable_reason && (
+              {decision.signal_strength === null && (
                 <DefinitionRow
-                  label="Limitations"
-                  value={newsStateCopy(strategy.unavailable_reason)}
+                  label="Signal Strength"
+                  value={
+                    <span data-testid="signal-strength-not-applicable">
+                      {decision.strategy_family === "NEWS"
+                        ? "Not applicable — the NEWS strategy does not use a score."
+                        : "Unavailable for this result."}
+                    </span>
+                  }
                 />
               )}
-          </div>
+              {decision.strategy_score !== null &&
+                decision.max_abs_strategy_score !== null && (
+                  <DefinitionRow
+                    label="Strategy Score"
+                    value={`${decision.strategy_score} (scale ±${decision.max_abs_strategy_score})`}
+                  />
+                )}
+            </div>
 
-          {strategy.news_evidence ? (
-            <div className="vs-defs" style={{ marginTop: "var(--s3)" }}>
+            <p
+              className="vs-disclosure"
+              data-testid="signal-strength-disclosure"
+            >
+              {SIGNAL_STRENGTH_DISCLOSURE}
+            </p>
+          </>
+        ) : (
+          <div data-testid="strategy-unavailable">
+            <div className="vs-defs">
+              <DefinitionRow label="Market Bias" value="Unavailable" />
+              <DefinitionRow label="Technical Direction" value="Unavailable" />
               <DefinitionRow
-                label="News Source"
-                value={strategy.news_evidence.event.source}
-              />
-              <DefinitionRow
-                label="Headline"
-                value={strategy.news_evidence.event.title}
-              />
-              <DefinitionRow
-                label="Published At"
-                value={formatUtcTimestamp(
-                  strategy.news_evidence.event.published_at,
-                )}
-              />
-              <DefinitionRow
-                label="Reaction Confirmation Candle"
-                value={formatUtcTimestamp(
-                  strategy.news_evidence.reaction_anchor_close_time,
-                )}
+                label="Strategy Score / Threshold"
+                value="Unavailable"
               />
             </div>
-          ) : (
-            <p style={{ marginTop: "var(--s3)", marginBottom: 0 }}>
-              No news evidence was used for this result.
-            </p>
-          )}
+            <Notice tone="warning">
+              Strategy analysis is unavailable for this request
+              {strategy.unavailable_reason
+                ? `: ${newsStateCopy(strategy.unavailable_reason)}`
+                : "."}
+            </Notice>
+          </div>
+        )}
+      </section>
 
-          <p className="vs-disclosure">
-            Signal direction is based on the post-publication market reaction,
-            not provider sentiment.
-          </p>
-            </>
-          ) : (
-            <p style={{ marginBottom: 0 }}>
-              No news evidence was used for this result.
+      {/* B. Strategy / routing */}
+      <section className="vs-card" aria-labelledby="v3-strategy-heading">
+        <h2 id="v3-strategy-heading" className="vs-card__title">
+          Strategy
+        </h2>
+        <div className="vs-grid">
+          <Stat
+            label="Requested Strategy"
+            value={
+              <span data-testid="requested-family">
+                {familyLabel(analysis.requested_strategy_family)}
+              </span>
+            }
+          />
+          <Stat
+            label="Selected Strategy"
+            value={
+              <span data-testid="selected-family">
+                {familyLabel(analysis.selected_strategy_family)}
+              </span>
+            }
+          />
+        </div>
+
+        {!wasAuto && (
+          <Notice tone="warning">
+            Alternative strategy result:{" "}
+            {familyLabel(analysis.selected_strategy_family)}. Compare only with
+            the same strategy and candle snapshot.
+          </Notice>
+        )}
+
+        {mode === "advanced" && wasAuto && audit && (
+          <>
+            <p data-testid="auto-selected-line" className="vs-setup">
+              <span className="vs-setup__label">Auto selected</span>
+              <span className="vs-setup__value">
+                {familyLabel(analysis.selected_strategy_family)}
+              </span>
             </p>
-          )}
+            <div className="vs-defs">
+              <DefinitionRow
+                label="Selection Reason"
+                value={autoSelectionReasonCopy(audit.selection_reason)}
+              />
+              <DefinitionRow
+                label="News Status During Routing"
+                value={audit.news_status}
+              />
+              {audit.news_degradation_reason && (
+                <DefinitionRow
+                  label="News Provider Limitation"
+                  value={newsStateCopy(audit.news_degradation_reason)}
+                />
+              )}
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* A. Market context */}
+      <section className="vs-card" aria-labelledby="v3-market-heading">
+        <h2 id="v3-market-heading" className="vs-card__title">
+          Market Overview
+        </h2>
+        <div className="vs-grid">
+          <Stat
+            label="Symbol"
+            value={SYMBOL_DISPLAY_LABEL[overview.symbol] ?? overview.symbol}
+          />
+          <Stat label="Timeframe" value={overview.timeframe} />
+          <Stat label="Provider" value={overview.market_data_provider} />
+          <Stat
+            label="Trading Style"
+            value={
+              TRADING_STYLE_LABEL[analysis.trading_style as TradingStyle] ??
+              analysis.trading_style
+            }
+          />
+          <Stat
+            label="Candle Close"
+            value={formatDecimalOrDash(overview.latest_closed_candle.close)}
+          />
+        </div>
+        <div className="vs-meta">
+          <span className="vs-meta__item">
+            Last Closed Candle:{" "}
+            <b>
+              {formatUtcTimestamp(overview.latest_closed_candle.close_time)}
+            </b>
+          </span>
+          <span className="vs-meta__item">
+            Candle Open:{" "}
+            <b>{formatUtcTimestamp(overview.latest_closed_candle.open_time)}</b>
+          </span>
+        </div>
       </section>
 
       <section className="vs-card" aria-labelledby="v3-explanation-heading">

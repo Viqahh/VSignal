@@ -5,9 +5,11 @@ import { formatDecimalOrDash } from "../../lib/format/decimal";
 import { formatUtcTimestamp } from "../../lib/format/datetime";
 import { crossAssetProviderLabel } from "../../lib/product/crossAssetCopy";
 import { STRATEGY_FAMILY_LABEL, TRADING_STYLE_LABEL } from "../../lib/product/v3Constants";
+import { DecisionHeader } from "../ui/DecisionHeader";
 import { Notice } from "../ui/Notice";
 import { DefinitionRow, Metric, Stat } from "../ui/Stat";
 import { StructuredExplanationSectionsView } from "../analysis/ExplanationPanel";
+import { WhySignal, type EvidenceItem } from "../analysis/WhySignal";
 import { Button } from "../ui/Button";
 import { Skeleton } from "../ui/Skeleton";
 
@@ -128,6 +130,21 @@ export function CrossAssetResultView({
     )
     .map((item) => fallbackSentence(item.indicator, item.bias));
   const referenceOnly = analysis.data_shape === "DAILY_REFERENCE";
+  // The same indicator rows the card already rendered, normalised for the
+  // shared "Why This Signal?" presentation. Label and value come from this
+  // surface's existing vocabulary; the score is the contract's own.
+  const evidenceItems: EvidenceItem[] = analysis.indicators.map((item) => ({
+    id: item.indicator,
+    score: item.score,
+    label: INDICATOR_LABEL[item.indicator] ?? item.indicator,
+    // No detail sentence here on purpose. `fallbackSentence` already
+    // supplies exactly these words to the deterministic-fallback AI
+    // explanation below, and printing them in both places put the same
+    // sentence on the page twice. The indicator's readable name, its
+    // group (supports / argues against) and its signed score carry the
+    // meaning without the repetition.
+    diagnostic: `${indicatorValue(analysis, item.indicator, item.value)} · ${BIAS_LABEL[item.bias]} · score ${item.score}`,
+  }));
   const unsafeReferenceClaim = /OHLC|ATR|wick|candle|candlestick|breakout/i;
   const safeText = (value: string | undefined) =>
     value && (!referenceOnly || !unsafeReferenceClaim.test(value)) ? value : undefined;
@@ -176,53 +193,26 @@ export function CrossAssetResultView({
 
   return (
     <div className="vs-stack" data-testid="cross-asset-analysis-result">
-      <section className="vs-card" aria-labelledby="cross-market-heading">
-        <h2 id="cross-market-heading" className="vs-card__title">Market Overview</h2>
-        <div className="vs-grid">
-          <Stat label="Instrument" value={analysis.instrument} />
-          <Stat label="Asset Class" value={analysis.asset_class} />
-          <Stat label="Data Interval" value={dataLabel} />
-          <Stat label="Data Provider" value={crossAssetProviderLabel(analysis.provider)} />
-          <Stat label="Trading Style" value={TRADING_STYLE_LABEL[analysis.style]} />
-          <Stat label="Market State" value={analysis.market_state} />
-        </div>
-        {analysis.strategy_requested !== "AUTO" && (
-          <Notice tone="warning">
-            Alternative strategy result:{" "}
-            {STRATEGY_FAMILY_LABEL[analysis.strategy_used]}. Compare only with
-            the same strategy and observation date.
-          </Notice>
-        )}
-        <div className="vs-meta">
-          <span className="vs-meta__item">{referenceOnly ? "Latest Reference Date" : "Last Closed Bar (Open Time, UTC)"}: <b data-testid="cross-data-observation">{observation}</b></span>
-        </div>
-      </section>
-
-      {mode === "advanced" ? (
-        <section className="vs-card" aria-labelledby="cross-strategy-heading">
-          <h2 id="cross-strategy-heading" className="vs-card__title">Strategy</h2>
-          <div className="vs-defs">
-            <DefinitionRow label="Requested Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]} />
-            <DefinitionRow label="Selected Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_used]} />
-          </div>
-        </section>
-      ) : (
-        <section className="vs-card" aria-labelledby="cross-technical-heading">
-          <h2 id="cross-technical-heading" className="vs-card__title">Technical Analysis</h2>
-          <div className="vs-defs">
-            <DefinitionRow label="Requested Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]} />
-            <DefinitionRow label="Selected Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_used]} />
-          </div>
-          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} referenceOnly={referenceOnly} />
-        </section>
-      )}
-
-      {mode === "advanced" && (
-        <section className="vs-card" aria-labelledby="cross-signal-heading">
-          <h2 id="cross-signal-heading" className="vs-card__title">Technical Signal</h2>
-          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} referenceOnly={referenceOnly} />
-        </section>
-      )}
+      {/*
+        The same decision the risk card below states, restated at the top.
+        No price is repeated here: the cross-asset contract carries no
+        risk/reward ratio, so none is shown rather than derived.
+      */}
+      <DecisionHeader
+        testIdPrefix="cross-decision-header"
+        symbol={analysis.instrument}
+        decision={analysis.direction}
+        meta={[
+          dataLabel,
+          TRADING_STYLE_LABEL[analysis.style],
+          STRATEGY_FAMILY_LABEL[analysis.strategy_used],
+        ]}
+        freshnessLabel={
+          referenceOnly ? "Latest Reference Date" : "Last Closed Bar (Open Time, UTC)"
+        }
+        freshness={observation}
+        freshnessValueTestId="cross-data-observation"
+      />
 
       <section className="vs-card" aria-labelledby="cross-risk-heading">
         <h2 id="cross-risk-heading" className="vs-card__title">
@@ -275,36 +265,68 @@ export function CrossAssetResultView({
         <p className="vs-disclosure">Reference analysis only; not an executable order.</p>
       </section>
 
-      <section className="vs-card" aria-labelledby="cross-evidence-heading">
-        <h2 id="cross-evidence-heading" className="vs-card__title">Technical Evidence</h2>
-        {/* The shortest honest summary of the indicator set; both modes. */}
-        <p className="vs-disclosure" data-testid="cross-rule-evidence">
-          {analysis.indicators
-            .slice(0, 3)
-            .map(
-              (item) =>
-                `${INDICATOR_LABEL[item.indicator] ?? item.indicator}: ${BIAS_LABEL[item.bias]}`,
-            )
-            .join(" · ")}
-        </p>
-        {/* Per-indicator values are diagnostic detail -- advanced only. */}
-        {mode === "advanced" && (
-          <div className="vs-defs">
-            {analysis.indicators.map((item) => (
-              <DefinitionRow
-                key={item.indicator}
-                label={INDICATOR_LABEL[item.indicator] ?? item.indicator}
-                value={`${indicatorValue(analysis, item.indicator, item.value)} · ${BIAS_LABEL[item.bias]} · score ${item.score}`}
-              />
-            ))}
-          </div>
+      <WhySignal
+        headingId="cross-evidence-heading"
+        testId="cross-why-signal"
+        outcome={analysis.direction}
+        items={evidenceItems}
+        emptyNote="No scored indicators are available for this result."
+      />
+
+      {/*
+        No News card at all for cross-asset markets. This surface has no
+        news integration, so even a card saying "not available" invites
+        the reader to believe a check was attempted. Nothing was checked,
+        so nothing is claimed.
+      */}
+
+      {/*
+        Secondary deterministic detail: below the decision and the
+        plain-language evidence, and deliberately above the AI Explanation
+        (`PRODUCT_UX_CONTENT_GUIDE.md` §5.3).
+      */}
+      <section className="vs-card" aria-labelledby="cross-market-heading">
+        <h2 id="cross-market-heading" className="vs-card__title">Market Overview</h2>
+        <div className="vs-grid">
+          <Stat label="Instrument" value={analysis.instrument} />
+          <Stat label="Asset Class" value={analysis.asset_class} />
+          <Stat label="Data Interval" value={dataLabel} />
+          <Stat label="Data Provider" value={crossAssetProviderLabel(analysis.provider)} />
+          <Stat label="Trading Style" value={TRADING_STYLE_LABEL[analysis.style]} />
+          <Stat label="Market State" value={analysis.market_state} />
+        </div>
+        {analysis.strategy_requested !== "AUTO" && (
+          <Notice tone="warning">
+            Alternative strategy result:{" "}
+            {STRATEGY_FAMILY_LABEL[analysis.strategy_used]}. Compare only with
+            the same strategy and observation date.
+          </Notice>
         )}
       </section>
 
+      {mode === "advanced" ? (
+        <section className="vs-card" aria-labelledby="cross-strategy-heading">
+          <h2 id="cross-strategy-heading" className="vs-card__title">Strategy</h2>
+          <div className="vs-defs">
+            <DefinitionRow label="Requested Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]} />
+            <DefinitionRow label="Selected Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_used]} />
+          </div>
+        </section>
+      ) : (
+        <section className="vs-card" aria-labelledby="cross-technical-heading">
+          <h2 id="cross-technical-heading" className="vs-card__title">Technical Analysis</h2>
+          <div className="vs-defs">
+            <DefinitionRow label="Requested Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_requested]} />
+            <DefinitionRow label="Selected Strategy" value={STRATEGY_FAMILY_LABEL[analysis.strategy_used]} />
+          </div>
+          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} referenceOnly={referenceOnly} />
+        </section>
+      )}
+
       {mode === "advanced" && (
-        <section className="vs-card" aria-labelledby="cross-news-heading">
-          <h2 id="cross-news-heading" className="vs-card__title">News Context</h2>
-          <Notice>News context is not available for this market. This result does not use news evidence.</Notice>
+        <section className="vs-card" aria-labelledby="cross-signal-heading">
+          <h2 id="cross-signal-heading" className="vs-card__title">Technical Signal</h2>
+          <TechnicalSignal score={score} direction={technicalDirection} bias={marketBias} referenceOnly={referenceOnly} />
         </section>
       )}
 
@@ -327,7 +349,12 @@ export function CrossAssetResultView({
         )}
         <StructuredExplanationSectionsView sections={explanationSections} />
         {explanationState === "error" && onRetryExplanation && (
-          <Button type="button" variant="secondary" onClick={onRetryExplanation}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onRetryExplanation}
+            style={{ marginTop: "var(--s4)" }}
+          >
             Try Again
           </Button>
         )}

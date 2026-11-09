@@ -15,6 +15,7 @@ from .context import AnalysisContext, ContextAlignmentError, RiskContext, build_
 from .facts import build_fact_catalog
 from .models import (
     ANALYSIS_CONTEXT_VERSION,
+    CRYPTO_V3_EXPLANATION_PROMPT_VERSION,
     EXPLANATION_CONTRACT_VERSION,
     EXPLANATION_PROMPT_VERSION,
     EXPLANATION_SCHEMA_VERSION,
@@ -34,6 +35,7 @@ from .service import ExplanationService
 __all__ = [
     "ANALYSIS_CONTEXT_VERSION",
     "EXPLANATION_CONTRACT_VERSION",
+    "CRYPTO_V3_EXPLANATION_PROMPT_VERSION",
     "EXPLANATION_PROMPT_VERSION",
     "EXPLANATION_SCHEMA_VERSION",
     "AnalysisContext",

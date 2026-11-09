@@ -83,7 +83,14 @@ export function Metric({
       <span
         className={cn(
           "mt-1 block text-lg font-bold tabular-nums",
-          empty || !role ? "text-muted-foreground" : METRIC_ROLES[role],
+          // Muted is reserved for an ABSENT value. A present metric with no
+          // directional meaning of its own (Risk/Reward) is still a real
+          // number and must not read as missing.
+          empty
+            ? "text-muted-foreground"
+            : role
+              ? METRIC_ROLES[role]
+              : "text-foreground",
         )}
         data-testid={testId}
       >

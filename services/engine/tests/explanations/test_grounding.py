@@ -3,6 +3,8 @@ equivalence, identifier false-positive avoidance, and percent rejection."""
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+
 from app.explanations.facts import build_fact_catalog
 from app.explanations.grounding import validate_fact_references, validate_numeric_grounding
 from app.explanations.models import Fact, ProviderExplanationOutput
@@ -212,3 +214,83 @@ def test_scientific_notation_does_not_break_identifier_exclusions():
         )
     )
     assert validate_numeric_grounding(output, catalog)
+
+
+# --------------------------------------------------------------------------- #
+# Accepted limitation: per-rule contribution facts widen the numeric pool with
+# small signed integers. Documented in `grounding.py`; these pin the bound.
+# --------------------------------------------------------------------------- #
+
+def _v3_output(**overrides) -> ProviderExplanationOutput:
+    """`_output`, minus the v1-only "technical score of 5" prose.
+
+    That default sentence is grounded against the v1 fixture's catalog,
+    not the v3 one, so it would fail these tests for the wrong reason.
+    """
+    return _output(
+        why_technical_bias_exists="The rule stack favours the upside.", **overrides
+    )
+
+
+def _v3_catalog():
+    """The v3 fact catalog, reusing `test_v3`'s own artifact builder."""
+    from app.explanations.v3 import build_v3_explanation_input
+
+    from .test_v3 import _build
+
+    facts, _ = build_v3_explanation_input(_build())
+    return facts
+
+
+def test_contribution_scores_widen_the_pool_but_only_with_engine_values():
+    """The pool grows by the engine's own rule scores -- and nothing else.
+
+    A bare small integer that IS a contribution score now grounds, which is
+    the point of publishing the facts. A small integer the engine never
+    produced must still be rejected, or the widening would be unbounded.
+    """
+    catalog = _v3_catalog()
+    scores = {
+        fact.value for fact in catalog if fact.fact_id.startswith("technical.contribution.")
+    }
+    assert scores, "v3 fixture must publish contribution facts"
+
+    grounded = sorted(Decimal(value) for value in scores)[0]
+    assert validate_numeric_grounding(
+        _v3_output(market_context=f"One rule contributes {grounded}."), catalog
+    )
+
+    # A value absent from the whole catalog is still a grounding failure.
+    pool = set()
+    for fact in catalog:
+        try:
+            pool.add(Decimal(fact.value))
+        except InvalidOperation:
+            continue
+    ungrounded = next(
+        Decimal(n) for n in range(101, 100_000) if Decimal(n) not in pool
+    )
+    assert not validate_numeric_grounding(
+        _v3_output(market_context=f"One rule contributes {ungrounded}."), catalog
+    )
+
+
+def test_a_groundable_small_integer_cannot_smuggle_a_prohibited_claim():
+    """Grounding is set membership, never provenance or claim safety.
+
+    So the bound on the widened pool is not grounding itself: `claims.py`
+    still rejects the prohibited shape even when every number in the
+    sentence is perfectly groundable.
+    """
+    from app.explanations.claims import validate_claims
+
+    catalog = _v3_catalog()
+    score = sorted(
+        fact.value for fact in catalog if fact.fact_id.startswith("technical.contribution.")
+    )[0]
+    output = _v3_output(
+        market_context=f"A contribution of {score} gives a guaranteed profit.",
+    )
+    assert validate_numeric_grounding(output, catalog)
+    # `validate_claims` returns the offending phrase, or None when clean.
+    assert validate_claims(output) is not None

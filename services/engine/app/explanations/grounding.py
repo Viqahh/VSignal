@@ -3,13 +3,47 @@
 Two independent checks, both required for ``AVAILABLE``:
 
 1. Fact-reference grounding — every ``fact_refs`` entry on a structured
-   evidence item must exist in the supplied fact catalog.
+   evidence item must exist in the supplied fact catalog. This is
+   **membership, not semantic verification**: it proves the cited id is
+   real, never that the statement beside it is what that fact says. A
+   model may cite ``technical.contribution.RSI_BULL_ZONE`` on a sentence
+   about ADX and pass. Claim-to-fact correspondence is not mechanically
+   checked anywhere in this module, by design — the prompt constrains it
+   and ``claims.py`` rejects prohibited shapes, but neither establishes
+   that a given sentence is true of its cited fact.
 2. Numeric grounding — every standalone number appearing anywhere in the
    provider's free-text prose must equal a numeric value already present in
    the fact catalog.
 
 Neither check silently drops or auto-corrects an unknown reference/number —
 both fail the whole result as ``GROUNDING_FAILURE``.
+
+Known limitation — the small-integer pool
+-----------------------------------------
+Numeric grounding is set membership, not provenance: a number passes if it
+equals *any* value in the catalog, regardless of which fact it came from or
+what the sentence claims it is. Publishing one ``technical.contribution.*``
+fact per rule (``v3.py``) therefore widens the pool with small signed
+integers such as -1, 1, 2 and 3, and a bare "2" in prose that previously
+failed can now pass.
+
+This is accepted, and it is bounded rather than unbounded:
+
+* The added values are the rule scores the deterministic engine actually
+  produced for this very analysis, so they are server-authoritative, not
+  provider-supplied.
+* The pool only ever grows by values already in the artifact. A number the
+  engine did not produce is still rejected.
+* Grounding was never the control against a *misattributed* number. Set
+  membership cannot tell "ADX contributes 2" from "RSI contributes 2".
+  ``validate_fact_references`` is what binds an evidence item to its fact,
+  and ``claims.py`` is what rejects prohibited claim shapes; a groundable
+  integer buys a provider nothing against either.
+
+Widening it further — especially with large or unbounded value sets — needs
+the same scrutiny. See ``tests/explanations/test_grounding.py``
+(``test_contribution_scores_widen_the_pool_but_only_with_engine_values``,
+``test_a_groundable_small_integer_cannot_smuggle_a_prohibited_claim``).
 """
 
 from __future__ import annotations

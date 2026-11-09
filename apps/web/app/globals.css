@@ -1226,3 +1226,335 @@ label[for="chart-file-input"]:active {
 .vs-data-status[data-status="PROVIDER_NOT_AVAILABLE"] {
   color: var(--unavailable);
 }
+
+/* ---------------------------------------------------------------------
+ * GATE A: decision header.
+ *
+ * The decision, its instrument, its timeframe and its freshness, stated
+ * once at the top. Type is large because the content is the page's
+ * conclusion -- not because a billboard is wanted; prices stay in the
+ * risk card at their existing size, so this never out-weighs the levels
+ * it summarises.
+ * ------------------------------------------------------------------ */
+.vs-decision__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3) var(--s4);
+}
+
+.vs-decision__symbol {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.vs-decision__verdict {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.vs-decision__verdict-label {
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* The badge is the page's conclusion, so it reads a step above the
+   inline badges that repeat it further down. */
+.vs-badge--lg {
+  padding: 6px 16px;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+
+.vs-decision__meta {
+  margin: var(--s3) 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.vs-decision__freshness {
+  margin: var(--s3) 0 0;
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+  font-size: var(--t-label);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.vs-decision__freshness b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* At phone width the verdict sits under the symbol rather than being
+   squeezed beside it, and stays left-aligned with everything else. */
+@media (max-width: 480px) {
+  .vs-decision__symbol {
+    font-size: 24px;
+  }
+
+  .vs-decision__verdict {
+    align-items: flex-start;
+  }
+}
+
+/* ---------------------------------------------------------------------
+ * GATE A: AI explanation sections.
+ *
+ * Previously each heading carried its own inline font-size and the
+ * evidence items were rendered as full notice boxes, which turned a short
+ * list into a stack of panels. One quiet heading style, a capped measure
+ * and plain rules between evidence items keep it readable as prose.
+ * ------------------------------------------------------------------ */
+.vs-ai-section + .vs-ai-section {
+  margin-top: var(--s4);
+}
+
+.vs-ai-section__title {
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 var(--s2);
+}
+
+.vs-ai-section__body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  max-width: 72ch;
+}
+
+.vs-ai-evidence {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 72ch;
+}
+
+.vs-ai-evidence > li {
+  font-size: 14px;
+  line-height: 1.6;
+  padding: var(--s2) 0 var(--s2) var(--s4);
+  border-bottom: 1px solid var(--border);
+  position: relative;
+}
+
+.vs-ai-evidence > li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.vs-ai-evidence > li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  /* Centre the dash on the first line: the li's own top padding plus
+     half the 1.6 line box. A bare `em` offset ignores the padding and
+     leaves the marker floating above the text. */
+  top: calc(var(--s2) + 0.8em);
+  width: 6px;
+  height: 1px;
+  background: var(--muted);
+}
+
+/* ---------------------------------------------------------------------
+ * Pass 2: "Why This Signal?" -- deterministic rule evidence, readable by
+ * someone who does not know the rule vocabulary.
+ *
+ * The score column is tabular and sign-coloured, but the sign is also
+ * spelled out in the value itself ("+3" / "-1"), so colour is never the
+ * only carrier of meaning.
+ * ------------------------------------------------------------------ */
+.vs-why__group + .vs-why__group {
+  margin-top: var(--s4);
+}
+
+.vs-why__group-title {
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin: 0 0 var(--s2);
+  color: var(--muted);
+}
+
+.vs-why__group[data-tone="positive"] .vs-why__group-title {
+  color: var(--buy);
+}
+
+.vs-why__group[data-tone="negative"] .vs-why__group-title {
+  color: var(--sell);
+}
+
+.vs-why__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vs-why__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.vs-why__row:last-child {
+  border-bottom: 0;
+}
+
+.vs-why__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vs-why__label {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.vs-why__detail {
+  font-size: var(--t-label);
+  color: var(--muted);
+  line-height: 1.5;
+  max-width: 64ch;
+  overflow-wrap: anywhere;
+}
+
+.vs-why__score {
+  flex: none;
+  font-size: var(--t-meta);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.vs-why__score[data-sign="positive"] {
+  color: var(--buy);
+}
+
+.vs-why__score[data-sign="negative"] {
+  color: var(--sell);
+}
+
+/* ---------------------------------------------------------------------
+ * Pass 2: progressive disclosure. Native <details> -- keyboard operable
+ * and screen-reader announced without any JavaScript or focus handling.
+ * ------------------------------------------------------------------ */
+.vs-advanced {
+  margin-top: var(--s4);
+  border-top: 1px solid var(--border);
+  padding-top: var(--s3);
+}
+
+.vs-advanced__summary {
+  cursor: pointer;
+  font-size: var(--t-label);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+}
+
+.vs-advanced__summary::-webkit-details-marker {
+  display: none;
+}
+
+.vs-advanced__summary::before {
+  content: "+";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.vs-advanced[open] > .vs-advanced__summary::before {
+  content: "−";
+}
+
+.vs-advanced__summary:hover {
+  color: var(--text);
+}
+
+.vs-advanced__summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+}
+
+.vs-advanced__body {
+  margin-top: var(--s3);
+}
+
+/* ---------------------------------------------------------------------
+ * Pass 2: news-check status. A one-line result for AUTO, with the
+ * provider detail kept in Advanced. The tone distinguishes "checked,
+ * nothing relevant found" from "the provider could not be reached" --
+ * those are different facts and must never read alike.
+ * ------------------------------------------------------------------ */
+.vs-news-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s3);
+  margin: 0;
+  font-size: var(--t-meta);
+}
+
+.vs-news-line__state {
+  font-weight: 700;
+}
+
+.vs-news-line[data-tone="degraded"] .vs-news-line__state {
+  color: var(--warning);
+}
+
+.vs-news-line__detail {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The one-line lead that explains a NO_TRADE outcome before its evidence. */
+.vs-why__lead {
+  margin: 0 0 var(--s4);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 72ch;
+}

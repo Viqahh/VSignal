@@ -29,7 +29,7 @@ test.describe("Analysis workbench", () => {
     await expect(page.getByText("Market Overview")).toBeVisible();
     await expect(page.getByText("BUY", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Trade Decision & Risk")).toBeVisible();
-    await expect(page.getByText("Technical Evidence")).toBeVisible();
+    await expect(page.getByText("Why This Signal?")).toBeVisible();
     // The mandatory disclosure is page furniture, not part of a result.
     await expect(page.getByTestId("analysis-disclosure")).toBeVisible();
   });
@@ -45,7 +45,7 @@ test.describe("Analysis workbench", () => {
     // The decision and the short account of what produced it.
     await expect(page.getByTestId("signal-direction")).toBeVisible();
     await expect(page.getByTestId("risk-direction")).toBeVisible();
-    await expect(page.getByTestId("rule-evidence")).toBeVisible();
+    await expect(page.getByTestId("why-signal")).toBeVisible();
 
     // The diagnostics belong to /signal-ai.
     await expect(page.getByTestId("auto-selected-line")).toHaveCount(0);

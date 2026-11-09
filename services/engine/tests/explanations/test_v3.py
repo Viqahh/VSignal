@@ -91,9 +91,7 @@ def test_v3_uses_existing_grounded_service_and_reports_actual_model():
     assert public.model == "gemini-3.5-flash-lite"
     assert len(provider.calls) == 1
     assert provider.calls[0].positioning_constraints == CRYPTO_V3_PROMPT_CONSTRAINTS
-    assert provider.calls[0].positioning_constraints[0].endswith(
-        "clear professional English"
-    )
+    assert provider.calls[0].positioning_constraints[0].endswith("clear professional English")
 
 
 def test_v3_claim_rejection_preserves_fail_closed_validation():
@@ -107,3 +105,72 @@ def test_v3_claim_rejection_preserves_fail_closed_validation():
     assert result.status is ExplanationStatus.INVALID_RESPONSE
     assert result.sections is None
     assert len(provider.calls) == 1
+
+
+def test_v3_catalog_carries_per_rule_contributions_matching_the_artifact():
+    """Rule-level evidence must be groundable on the v3 surface.
+
+    Without a `technical.contribution.*` fact per rule, any sentence naming
+    a rule's score fails numeric grounding, so the model can only restate
+    the total -- which is why v3 explanations read more generically than
+    the v1 ones. The facts must equal the artifact's own contributions
+    exactly: no rule invented, none dropped, no score transformed.
+    """
+    build = _build()
+    facts, _ = build_v3_explanation_input(build)
+    by_id = {fact.fact_id: fact.value for fact in facts}
+
+    contributions = build.analysis.strategy_analysis.decision.contributions
+    assert contributions, "fixture must produce scored contributions"
+
+    for contribution in contributions:
+        fact_id = f"technical.contribution.{contribution.rule_id}"
+        assert by_id[fact_id] == str(contribution.score)
+
+    # Nothing beyond the artifact's own rules is published.
+    published = {k for k in by_id if k.startswith("technical.contribution.")}
+    assert published == {f"technical.contribution.{item.rule_id}" for item in contributions}
+
+
+def test_v3_contribution_facts_are_in_the_allowlist_sent_to_the_provider():
+    """A fact the model may cite must be in `allowed_fact_ids`, or a correct
+    citation would be rejected by fact-reference grounding."""
+    from app.explanations.prompt import build_provider_request
+
+    build = _build()
+    facts, _ = build_v3_explanation_input(build)
+    request = build_provider_request(facts)
+
+    contributions = build.analysis.strategy_analysis.decision.contributions
+    for contribution in contributions:
+        assert f"technical.contribution.{contribution.rule_id}" in request.allowed_fact_ids
+
+
+def test_v3_provenance_names_the_crypto_v3_prompt_identity():
+    """A stored v3 explanation must name the constraints it was generated
+    under. It was previously attributed to the v1 identity while being sent
+    a strictly larger constraint set."""
+    from app.explanations.models import (
+        CRYPTO_V3_EXPLANATION_PROMPT_VERSION,
+        EXPLANATION_PROMPT_VERSION,
+    )
+
+    _, provenance = build_v3_explanation_input(_build())
+    assert provenance.prompt_version == CRYPTO_V3_EXPLANATION_PROMPT_VERSION
+    assert provenance.prompt_version != EXPLANATION_PROMPT_VERSION
+
+
+def test_crypto_v3_service_request_matches_the_stored_provenance_identity():
+    """Request and provenance must agree, or an audit cannot tell which
+    prompt produced a stored answer."""
+    facts, provenance = build_v3_explanation_input(_build())
+    provider = CapturingProvider()
+    asyncio.run(
+        ExplanationService(provider, surface="CRYPTO_V3").explain_facts(
+            facts=facts, provenance=provenance
+        )
+    )
+
+    assert len(provider.calls) == 1
+    assert provider.calls[0].prompt_version == provenance.prompt_version
+    assert provider.calls[0].positioning_constraints == CRYPTO_V3_PROMPT_CONSTRAINTS
