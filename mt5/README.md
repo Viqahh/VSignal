@@ -36,7 +36,7 @@ seconds and establishes no UTC offset or DST rule.
 
 The script cannot establish the quote's age against trusted UTC time or the broker's timezone/DST rule. Those require separate evidence before any same-bar comparison. Its `session.*` values are raw broker session seconds, and `M15/H1.running_open_server` is recorded solely to show which bar was excluded.
 
-## MVP2-B2 W1: the offline runner (`local_gold_runner.py`)
+## MVP2-B2 W1/W2: the offline runner (`local_gold_runner.py`)
 
 `monitor()` always issued one challenge per M15 window and bound one capture
 to it; nothing passed it an issuer, a submitter or a cycle trigger, so no
@@ -66,18 +66,32 @@ scheduler: one run watches the bounded number of windows it was given and
 exits. A crashed run leaves its challenge behind; the next run refuses to
 overwrite a challenge it did not write, and the owner clears it first.
 
-Two contracts must change before W1 could ever become an operational run, and
-neither is changed here:
+W2 closed the two contracts W1 reported, and neither closure enables
+anything:
 
-1. **Host-observed evidence.** The monitor loop submits what `collect` read,
-   which carries no host observation window and no terminal capture claim the
-   engine will trust. Against the real `/evidence` handler that capture is
-   accepted and then judged `UNAVAILABLE`, so no cycle can follow. MVP 1's
-   `--watch` path uses `observe`, which witnesses the file's arrival; the
-   monitor path would need the same evidence before anything could verify.
-2. **Bar-scoped `/cycle`.** The endpoint takes no candle: it reads the
-   engine's own clock and processes whatever bar is complete then, so the
-   binding to the candle just accepted cannot be guaranteed by the contract,
-   only checked afterwards against the `bar_open_utc` it reports. The cycle
-   path is therefore disabled by default and a fixture that enables it also
-   requires the window not to have moved.
+1. **Host-observed evidence.** Given a host clock, the monitor loop now
+   witnesses the arrival of the capture it accepts, as MVP 1's `observe` does
+   for a manual one. The lower bound is read before this window's nonce
+   exists, so a file echoing that nonce cannot predate it; the upper bound is
+   read after the file is parsed; the elapsed time comes from a monotonic
+   source, which is what lets the backend bound host clock drift. Nothing is
+   invented: with no host clock nothing is witnessed, and a clock that did not
+   move forward yields `HOST_CLOCK_UNUSABLE` rather than a claim it cannot
+   support. Verification still needs the owner's **separately approved host
+   clock policy** (`host_clock_proof_id` with its interval and drift bounds),
+   which does not exist today, and still needs the challenge this backend
+   issued: a witnessed file with no challenge binding stays `UNAVAILABLE`.
+2. **Bar-scoped `/cycle`.** The endpoint now accepts the candle the caller
+   means. The bar processed is still the engine's own, derived from the
+   engine's clock; a request naming any other candle is refused with 409
+   **before the claim**, so no row, no watermark move and no evaluation
+   happens for either candle. The body stays optional, so the existing
+   unnamed call is unchanged — it is weaker only in what the caller can
+   prove, never in what the engine will verify, because the evidence candle,
+   the engine candle and the deduplication watermark all still have to agree.
+
+The runner therefore names the candle its accepted evidence was about, under
+the approved offset, and `allow_unbound_cycle` is gone with the gap it
+guarded. None of this makes W1's disabled transport operational: accepting
+mode is still a library path driven by in-process fakes, and G6 is still NOT
+GRANTED.

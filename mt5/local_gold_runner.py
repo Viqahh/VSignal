@@ -33,12 +33,12 @@ observes and nothing else; an approvals file is refused there, because a file
 states what was approved and never grants the authorization to act on it.
 Accepting mode is a library path that offline fixtures drive.
 
-One gap is reported rather than papered over: `/cycle` takes no candle and
-reads the engine's own clock, so this contract cannot *guarantee* that the
-cycle is about the candle just accepted. That execution path is therefore
-disabled by default (`allow_unbound_cycle`), and even when a fixture enables
-it the window must not have moved and the bar the engine reports must match.
-A bar-scoped `/cycle` is the backend change that would close it.
+W2 closes the two contracts W1 reported. `/cycle` now takes the candle the
+caller means, so the cycle this runner asks for is refused by the engine
+unless it is about the candle whose evidence was just verified, before
+anything is claimed. And the monitor loop witnesses the arrival of the capture
+it accepts, so the evidence it submits carries a host observation the backend
+can check — the runner passes its own host clock in and invents nothing.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ ROUTE = "/api/local/gold"
 # seams (clock, sleep, poll_attempts) and never these: an observing run that
 # could be handed an issuer, a submitter or a bound would not be observing.
 OPERATIONAL_KWARGS = ("issue", "submit", "report", "expected", "bounds", "calendar",
-                      "offset_seconds")
+                      "offset_seconds", "host_clock")
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -222,8 +222,9 @@ class Backend:
     def failure(self, reason: str) -> dict:
         return self._post("/failure", self._bridge, {"reason": reason})
 
-    def cycle(self) -> dict:
-        return self._post("/cycle", self._owner, None)
+    def cycle(self, bar_open_utc: datetime) -> dict:
+        """Ask for one cycle, naming the candle the accepted evidence was about."""
+        return self._post("/cycle", self._owner, {"bar_open_utc": bar_open_utc.isoformat()})
 
 
 def run(
@@ -233,7 +234,6 @@ def run(
     clock: Callable[[], datetime],
     backend: object | None = None,
     operational: Operational | None = None,
-    allow_unbound_cycle: bool = False,
     **monitor_kwargs: object,
 ) -> dict:
     """Watch `windows` M15 windows, then stop. Accepting mode needs both parts.
@@ -290,29 +290,27 @@ def run(
     def cycle_for(bar: str, window: datetime) -> dict:
         """Run the one cycle this accepted candle earns, or say why it did not.
 
-        `/cycle` takes no candle: it reads the engine's own clock and processes
-        whatever bar is complete *then*. So the binding to the candle just
-        accepted cannot be guaranteed by this contract, only checked after the
-        fact. The execution path is therefore off by default
-        (`allow_unbound_cycle`), and even when a fixture turns it on the
-        window must not have moved before the call and the bar the engine
-        reports must be the one that was accepted.
+        The request names the candle, under the approved offset, so the engine
+        refuses it outright if that candle is not the one it is completing. The
+        window is checked here first, so a boundary that moved while the
+        evidence was in flight is reported as what it is rather than sent as a
+        request that cannot succeed, and the bar the engine reports is checked
+        again afterwards.
         """
         expected_utc = (
             datetime.fromisoformat(bar) - timedelta(seconds=operational.offset_seconds)
         ).replace(tzinfo=UTC)
-        if not allow_unbound_cycle:
-            return {"bar_server": bar, "cycle": "NOT_RUN", "reason": "CYCLE_NOT_BAR_SCOPED"}
         if window_open(clock()) != window:
             # The candle boundary moved while the evidence was in flight, so a
             # cycle now would be about a different candle.
             return {"bar_server": bar, "cycle": "NOT_RUN", "reason": "BOUNDARY_MOVED"}
         try:
-            outcome = backend.cycle()
+            outcome = backend.cycle(expected_utc)
         except BackendError as refusal:
             return {"bar_server": bar, "cycle": "UNAVAILABLE", "error": str(refusal)}
         processed = str(outcome.get("bar_open_utc") or "")
         if processed != expected_utc.isoformat():
+            # The engine answered about another candle: it is not this cycle.
             return {
                 "bar_server": bar,
                 "cycle": "UNBOUND",
@@ -345,6 +343,7 @@ def run(
         windows=windows,
         clock=tick,
         issue=backend.challenge,
+        host_clock=clock,
         submit=submit,
         report=report,
         expected=expected,

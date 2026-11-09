@@ -46,20 +46,60 @@ EVALUATION_FAILED_REASON = "Offline cycle evaluation unavailable"
 UNEVALUATED_REASON = "No offline comparison recorded for this candle"
 # The string `compare` uses when the broker candle is not the reference candle.
 CANDLE_MISMATCH_REASON = "Completed candle interval differs"
+# A caller may name the candle it means. These refusals happen before the claim,
+# so a request about any other candle writes nothing and evaluates nothing.
+UNALIGNED_REASON = "Requested candle is not a UTC M15 boundary"
+STALE_REQUEST_REASON = "Requested candle is not the completed candle: already past"
+FUTURE_REQUEST_REASON = "Requested candle is not the completed candle: not complete yet"
+
+
+class CandleMismatch(ValueError):
+    """A cycle request that names a candle this engine is not completing now.
+
+    Refused before the claim, so nothing is written, nothing is evaluated and
+    no retry can be mistaken for a cycle of the requested candle.
+    """
+
+    def __init__(self, reason: str, requested: datetime, completed: datetime):
+        super().__init__(reason)
+        self.reason = reason
+        self.requested = requested
+        self.completed = completed
 
 
 def run_cycle(
-    journal: Journal, policy_source: PolicySource, *, clock: Clock | None = None
+    journal: Journal,
+    policy_source: PolicySource,
+    *,
+    clock: Clock | None = None,
+    bar_open_utc: datetime | None = None,
 ) -> dict:
     """Run at most one cycle for the latest completed M15 candle.
 
     `clock` exists for offline tests of bar boundaries, gaps, expiry and
     restart. It is a keyword-only argument of this function alone: no HTTP
     request can reach it.
+
+    `bar_open_utc` is the candle the caller means. The bar is still the
+    engine's own — it is derived from the engine's clock and never from the
+    request — but a caller that names a different candle is refused here,
+    before the claim, instead of discovering afterwards that the cycle was
+    about another bar. Omitting it keeps the original contract.
     """
     tick = clock or (lambda: datetime.now(UTC))
     now = tick()
     bar_open = completed_bar(now)
+    if bar_open_utc is not None and bar_open_utc != bar_open:
+        # Before the claim: no row, no watermark move, no evaluation.
+        raise CandleMismatch(
+            UNALIGNED_REASON
+            if bar_open_utc != completed_bar(bar_open_utc + timedelta(minutes=15))
+            else STALE_REQUEST_REASON
+            if bar_open_utc < bar_open
+            else FUTURE_REQUEST_REASON,
+            bar_open_utc,
+            bar_open,
+        )
     claim, row_id = journal.claim_cycle(bar_open, now)
     if claim != "CLAIMED" or row_id is None:
         # Refused before any evaluation and with nothing else written.

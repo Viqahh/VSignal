@@ -22,7 +22,7 @@ from urllib.request import build_opener
 
 from test_offline_bridge_monitor import BAR, BARS, NOW, TICK, WEEKDAYS, Clock, snapshot_text
 
-from mt5.local_gold_bridge import CHALLENGE_FILE, Bounds
+from mt5.local_gold_bridge import CHALLENGE_FILE, Bounds, monitor
 from mt5.local_gold_runner import (
     ROUTE,
     TRANSPORT_DISABLED,
@@ -47,21 +47,36 @@ def network_opener():
 
 
 class HostClock:
-    """What a wall clock gives: the same instant until time actually passes.
+    """A wall clock: it creeps forward on every read and jumps where a run waits.
 
-    A scripted clock that jumped on every read could never show whether the
-    candle boundary moved between accepting evidence and running a cycle, so
-    this one advances only where a real run waits — in `sleep`.
+    The creep is what a host clock actually does, and the witnessing needs it:
+    an observation whose two bounds are the same instant proves nothing. It is
+    one second per read, far inside a 15 minute window, so the candle boundary
+    still moves only where the run sleeps — which is what the boundary-race
+    tests depend on. `monotonic` mirrors it exactly, so a fixture carries no
+    clock drift of its own.
     """
 
-    def __init__(self, start=NOW):
+    def __init__(self, start=NOW, step=timedelta(seconds=1)):
         self.now = start
+        self.step = step
 
     def __call__(self):
+        self.now += self.step
         return self.now
+
+    def monotonic(self):
+        return int(self.now.timestamp() * 1_000_000_000)
 
     def advance(self, minutes=15):
         self.now += timedelta(minutes=minutes)
+
+
+class StuckClock(HostClock):
+    """A host clock that never moves: it can witness nothing."""
+
+    def __init__(self, start=NOW):
+        super().__init__(start, step=timedelta(0))
 
 
 def approvals(**changes) -> Operational:
@@ -97,6 +112,7 @@ class FakeBackend:
         self.publish = None
         # What the engine's clock would say it completed, in UTC.
         self.processed_bar: str | None = None
+        self.requested: list[str] = []
 
     def challenge(self) -> str:
         nonce = chr(ord("a") + len(self.issued)) * 32
@@ -111,7 +127,8 @@ class FakeBackend:
         self.submitted.append(payload)
         return self.responses.pop(0) if self.responses else dict(VERIFIED)
 
-    def cycle(self) -> dict:
+    def cycle(self, bar_open_utc) -> dict:
+        self.requested.append(bar_open_utc.isoformat())
         if self.cycle_error:
             raise BackendError("/cycle refused: 503")
         self.cycles += 1
@@ -164,9 +181,7 @@ class RunnerTestCase(unittest.TestCase):
         clock = kwargs.setdefault("clock", HostClock())
         kwargs.setdefault("poll_attempts", 1)
         kwargs.setdefault("sleep", lambda _seconds: clock.advance())
-        # The cycle path is off by default because `/cycle` is not bar-scoped;
-        # a fixture turns it on to exercise the wiring, and authorizes nothing.
-        kwargs.setdefault("allow_unbound_cycle", True)
+        kwargs.setdefault("monotonic", clock.monotonic)
         return run(
             self.folder,
             windows=windows,
@@ -331,6 +346,9 @@ class InjectionGuardTests(RunnerTestCase):
             )},
             {"calendar": WEEKDAYS},
             {"offset_seconds": 0},
+            # The witness clock is the run's own: an injected one would let a
+            # caller choose what the observation claims.
+            {"host_clock": lambda: NOW},
         ):
             for mode in ({}, {"backend": backend, "operational": approvals()}):
                 with self.subTest(kwarg=sorted(kwarg), accepting=bool(mode)):
@@ -411,20 +429,18 @@ class ActivationGuardTests(RunnerTestCase):
     def test_a_real_backend_is_refused_before_the_first_challenge(self):
         self.write(tick=TICK, challenge="a" * 32)
         for name, backend in self.backends.items():
-            for unbound in (False, True):
-                with self.subTest(transport=name, allow_unbound_cycle=unbound):
-                    with self.assertRaises(ValueError) as refused:
-                        run(
-                            self.folder,
-                            windows=1,
-                            clock=HostClock(),
-                            backend=backend,
-                            operational=approvals(),
-                            allow_unbound_cycle=unbound,
-                            poll_attempts=1,
-                            sleep=lambda _seconds: None,
-                        )
-                    self.assertIn("authorized (G6)", str(refused.exception))
+            with self.subTest(transport=name):
+                with self.assertRaises(ValueError) as refused:
+                    run(
+                        self.folder,
+                        windows=1,
+                        clock=HostClock(),
+                        backend=backend,
+                        operational=approvals(),
+                        poll_attempts=1,
+                        sleep=lambda _seconds: None,
+                    )
+                self.assertIn("authorized (G6)", str(refused.exception))
         self.assertEqual(self.hits, [])  # nothing reached the socket
 
     def test_every_endpoint_refuses_itself_on_a_real_backend(self):
@@ -433,7 +449,7 @@ class ActivationGuardTests(RunnerTestCase):
                 backend.challenge,
                 lambda backend=backend: backend.evidence({"capture_challenge": "a" * 32}),
                 lambda backend=backend: backend.failure("SOURCE_UNAVAILABLE"),
-                backend.cycle,
+                lambda backend=backend: backend.cycle(NOW),
             ):
                 with self.subTest(transport=name, call=call):
                     with self.assertRaises(BackendError) as refused:
@@ -458,7 +474,6 @@ class ActivationGuardTests(RunnerTestCase):
                     owner_token=OWNER_TOKEN,
                 ),
                 operational=approvals(),
-                allow_unbound_cycle=True,
             )
         self.assertIn("authorized (G6)", str(refused.exception))
         self.assertEqual(self.hits, [])
@@ -560,16 +575,6 @@ class WiringTests(RunnerTestCase):
         self.assertEqual(report["stop_reason"], "MAX_MISSED_BARS")
         self.assertTrue(report["bounds_enforced"])
 
-    def test_the_cycle_path_is_disabled_by_default(self):
-        # `/cycle` is not bar-scoped, so the runner does not call it unless a
-        # fixture explicitly accepts that gap.
-        backend = self.observer(FakeBackend(self.folder))
-        report = self.execute(backend, allow_unbound_cycle=False)
-        self.assertEqual(backend.cycles, 0)
-        self.assertEqual(len(backend.submitted), 1)
-        self.assertEqual(report["cycles_run"], 0)
-        self.assertEqual(report["cycles"][0]["reason"], "CYCLE_NOT_BAR_SCOPED")
-
     def test_a_boundary_crossed_during_submission_runs_no_cycle(self):
         clock = HostClock()
         backend = self.observer(FakeBackend(self.folder))
@@ -588,7 +593,7 @@ class WiringTests(RunnerTestCase):
 
     def test_a_cycle_about_another_candle_is_not_counted(self):
         backend = self.observer(FakeBackend(self.folder))
-        backend.cycle = lambda: {  # type: ignore[method-assign]
+        backend.cycle = lambda _bar: {  # type: ignore[method-assign]
             "cycle": "RECORDED",
             "bar_open_utc": "2026-10-29T12:00:00+00:00",  # not the accepted candle
             "verification": "VERIFIED",
@@ -607,6 +612,131 @@ class WiringTests(RunnerTestCase):
         self.assertEqual(len(backend.submitted), 1)
         self.assertEqual(backend.submitted[0]["closed_open_server"], BARS[0].isoformat())
         self.assertEqual(report["cycles_run"], 1)
+
+
+class HostObservationTests(RunnerTestCase):
+    """The monitor path witnesses the capture it accepts (W2 contract one)."""
+
+    def test_accepted_evidence_carries_a_host_observation(self):
+        backend = self.observer(FakeBackend(self.folder))
+        self.execute(backend)
+        evidence = backend.submitted[0]
+        before = datetime.fromisoformat(evidence["host_observed_before_utc"])
+        after = datetime.fromisoformat(evidence["host_observed_after_utc"])
+        read_before = datetime.fromisoformat(evidence["bridge_read_before_utc"])
+        read_after = datetime.fromisoformat(evidence["bridge_read_after_utc"])
+        # The order the backend's own model requires, and a positive elapsed.
+        self.assertLess(before, after)
+        self.assertLessEqual(before, read_before)
+        # Strict: the read's own two stamps are taken on either side of the
+        # file I/O, so they can never be the same instant on a moving clock.
+        self.assertLess(read_before, read_after)
+        self.assertLessEqual(read_after, after)
+        self.assertGreater(evidence["host_monotonic_elapsed_ns"], 0)
+        # The lower bound predates the nonce this capture echoes, so it is a
+        # real bound on the file's arrival and not a restatement of the read.
+        self.assertEqual(evidence["capture_challenge"], backend.issued[0])
+        self.assertLess(before, read_before)
+
+    def test_the_wall_and_monotonic_bounds_agree(self):
+        backend = self.observer(FakeBackend(self.folder))
+        self.execute(backend)
+        evidence = backend.submitted[0]
+        wall = (datetime.fromisoformat(evidence["host_observed_after_utc"])
+                - datetime.fromisoformat(evidence["host_observed_before_utc"]))
+        # The backend compares these two to bound host clock drift.
+        self.assertEqual(
+            evidence["host_monotonic_elapsed_ns"], int(wall.total_seconds() * 1_000_000_000)
+        )
+
+    def test_an_unobserved_run_submits_no_observation_at_all(self):
+        """Legacy: with no host clock the bridge invents nothing (MVP 1 path)."""
+        backend = self.observer(FakeBackend(self.folder))
+        clock = HostClock()
+        monitor_report = monitor(
+            self.folder,
+            windows=1,
+            clock=clock,
+            poll_attempts=1,
+            sleep=lambda _seconds: clock.advance(),
+            issue=backend.challenge,
+            submit=backend.evidence,
+            bounds=approvals().bounds,
+        )
+        self.assertEqual(monitor_report["observed"], 1)
+        for field in ("host_observed_before_utc", "host_observed_after_utc",
+                      "host_monotonic_elapsed_ns"):
+            self.assertNotIn(field, backend.submitted[0])
+
+    def test_a_host_clock_that_never_moves_witnesses_nothing(self):
+        backend = self.observer(FakeBackend(self.folder))
+        clock = StuckClock()
+        report = self.execute(
+            backend, clock=clock, sleep=lambda _seconds: None, monotonic=clock.monotonic
+        )
+        # Fail closed: no claim is made, nothing is submitted and nothing cycles.
+        self.assertEqual(backend.submitted, [])
+        self.assertEqual(backend.cycles, 0)
+        self.assertIn("HOST_CLOCK_UNUSABLE", report["details"])
+
+    def test_a_backwards_host_clock_witnesses_nothing(self):
+        backend = self.observer(FakeBackend(self.folder))
+        clock = HostClock(step=timedelta(seconds=-1))
+        report = self.execute(
+            backend, clock=clock, sleep=lambda _seconds: None, monotonic=clock.monotonic
+        )
+        self.assertEqual(backend.submitted, [])
+        self.assertIn("HOST_CLOCK_UNUSABLE", report["details"])
+
+
+class BarScopedCycleTests(RunnerTestCase):
+    """The cycle request names the candle its evidence was about (contract two)."""
+
+    def test_the_request_names_the_accepted_candle(self):
+        backend = self.observer(FakeBackend(self.folder))
+        report = self.execute(backend, windows=2)
+        # Offset zero in these approvals, so the requested UTC candle is the
+        # raw bar of the capture that was just accepted — per window.
+        self.assertEqual(
+            backend.requested,
+            [bar.replace(tzinfo=UTC).isoformat() for bar in BARS[:2]],
+        )
+        self.assertEqual(report["cycles_run"], 2)
+
+    def test_the_request_is_shifted_by_the_approved_offset(self):
+        backend = FakeBackend(self.folder)
+
+        def publish(nonce, index):
+            bar = BARS[index] + timedelta(hours=2)  # broker time, two hours ahead
+            backend.processed_bar = BARS[index].replace(tzinfo=UTC).isoformat()
+            self.write(
+                tick=TICK + 900_000 * index,
+                challenge=nonce,
+                bar=bar.strftime("%Y.%m.%d %H:%M:%S"),
+                tick_time_server=(bar + timedelta(minutes=20)).strftime("%Y.%m.%d %H:%M:%S"),
+            )
+
+        backend.publish = publish
+        report = self.execute(backend, operational=approvals(offset_seconds=7200))
+        # The candle named is UTC: the raw broker bar less the approved offset.
+        self.assertEqual(backend.requested, [BARS[0].replace(tzinfo=UTC).isoformat()])
+        self.assertEqual(report["cycles_run"], 1)
+
+    def test_an_engine_that_refuses_the_named_candle_runs_no_cycle(self):
+        backend = self.observer(FakeBackend(self.folder))
+        backend.cycle_error = True  # what a 409 from the real handler looks like
+        report = self.execute(backend)
+        self.assertEqual(backend.cycles, 0)
+        self.assertEqual(report["cycles"][0]["cycle"], "UNAVAILABLE")
+        self.assertEqual(report["cycles_run"], 0)
+
+    def test_a_refused_cycle_is_never_retried_for_the_same_candle(self):
+        backend = self.observer(FakeBackend(self.folder, cycle_error=True))
+        report = self.execute(backend, windows=2)
+        # One request per accepted candle, and no second attempt at either.
+        self.assertEqual(len(backend.requested), 2)
+        self.assertEqual(len(set(backend.requested)), 2)
+        self.assertEqual(report["cycles_run"], 0)
 
 
 class ApprovalGateTests(RunnerTestCase):
@@ -647,6 +777,7 @@ class StubEngine:
         self.cycles: list[str] = []
         self.counter = 0
         self.last_bar = ""
+        self.requested: list[str] = []
 
     def challenge(self) -> str:
         self.counter += 1
@@ -667,11 +798,17 @@ class StubEngine:
         return {"verification": "VERIFIED", "alert": "SUPPRESSED",
                 "consent": False, "delivery": "DISABLED"}
 
-    def cycle(self) -> dict:
+    def cycle(self, bar_open_utc) -> dict:
+        # The engine's own W2 refusal: a request about another candle is 409 and
+        # claims nothing. Here the offset is zero, so the candle it completes is
+        # the raw bar of the evidence it just accepted.
+        completed = f"{self.last_bar}+00:00"
+        self.requested.append(bar_open_utc.isoformat())
+        if bar_open_utc.isoformat() != completed:
+            raise BackendError("/cycle refused: 409")
         self.cycles.append("RECORDED")
-        # The engine names the candle it processed; the runner checks it.
         return {"cycle": "RECORDED", "verification": "VERIFIED",
-                "bar_open_utc": f"{self.last_bar}+00:00",
+                "bar_open_utc": completed,
                 "alert": "SUPPRESSED", "delivery": "DISABLED"}
 
     def failure(self, reason: str) -> dict:
@@ -713,7 +850,7 @@ class StubEngineTests(RunnerTestCase):
         clock = kwargs.setdefault("clock", HostClock())
         kwargs.setdefault("poll_attempts", 1)
         kwargs.setdefault("sleep", lambda _seconds: clock.advance())
-        kwargs.setdefault("allow_unbound_cycle", True)
+        kwargs.setdefault("monotonic", clock.monotonic)
         return run(
             self.folder,
             backend=self.stub,
