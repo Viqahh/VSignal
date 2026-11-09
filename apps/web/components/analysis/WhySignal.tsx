@@ -15,8 +15,12 @@
  *   score, and no invented explanation;
  * - no AI text appears here. This card is deterministic evidence only.
  *
- * Supporting and opposing are split by the SIGN of the contract's score,
- * which is the engine's own classification -- not an interpretation.
+ * Supporting and opposing are split by whether a contribution's sign
+ * AGREES with the decision, not by the sign alone. On a SELL, a negative
+ * (bearish) contribution is what supports the decision and a positive one
+ * argues against it; grouping by raw sign told a short seller that every
+ * bearish rule opposed their trade. The scores themselves are never
+ * touched -- only which heading they sit under.
  */
 
 import { ruleCopy } from "../../lib/product/evidenceLabels";
@@ -62,7 +66,7 @@ export function WhySignal({
   items,
   emptyNote,
   advanced,
-  outcome = "DIRECTIONAL",
+  outcome = "BUY",
   headingId = "why-signal-heading",
   testId = "why-signal",
 }: {
@@ -72,18 +76,24 @@ export function WhySignal({
   /** Extra diagnostic rows for the collapsible section. */
   advanced?: readonly string[];
   /**
-   * What the engine actually concluded. A NO_TRADE result still has
-   * evidence, but that evidence did not produce a direction -- so the
-   * card must not head it "supports this direction".
+   * What the engine actually concluded. The direction decides which sign
+   * supports it. A NO_TRADE result still has evidence, but that evidence
+   * produced no direction -- so the card neither heads it "supports this
+   * direction" nor picks a supporting sign, and groups bullish/bearish.
    */
-  outcome?: "DIRECTIONAL" | "NO_TRADE";
+  outcome?: "BUY" | "SELL" | "NO_TRADE";
   headingId?: string;
   testId?: string;
 }) {
-  const supporting = items.filter((item) => item.score > 0);
-  const opposing = items.filter((item) => item.score < 0);
-  const neutral = items.filter((item) => item.score === 0);
   const noTrade = outcome === "NO_TRADE";
+  // On a SELL the decision is bearish, so a negative score is the one
+  // that argues FOR it. NO_TRADE supports nothing, so it keeps the
+  // neutral bullish/bearish split.
+  const agrees = (item: EvidenceItem) =>
+    outcome === "SELL" ? item.score < 0 : item.score > 0;
+  const supporting = items.filter((item) => item.score !== 0 && agrees(item));
+  const opposing = items.filter((item) => item.score !== 0 && !agrees(item));
+  const neutral = items.filter((item) => item.score === 0);
 
   return (
     <section className="vs-card" aria-labelledby={headingId} data-testid={testId}>

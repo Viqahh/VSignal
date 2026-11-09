@@ -376,11 +376,17 @@ export function SignalAiResultView({
       <WhySignal
         headingId="v3-evidence-heading"
         testId="why-signal"
+        /*
+          The decision whose evidence this is, so the card can say which
+          sign supports it. A NO_TRADE anywhere in the chain -- strategy
+          or risk -- means nothing is supported.
+        */
         outcome={
           riskDecision?.direction === "NO_TRADE" ||
-          decision?.direction === "NO_TRADE"
+          decision == null ||
+          decision.direction === "NO_TRADE"
             ? "NO_TRADE"
-            : "DIRECTIONAL"
+            : decision.direction
         }
         items={evidenceItems}
         emptyNote={
@@ -420,11 +426,18 @@ export function SignalAiResultView({
               (strategy.status === "UNAVAILABLE"
                 ? strategy.unavailable_reason
                 : null);
-            const check = classifyNewsCheck(
-              audit ? audit.news_status : newsProviderStatus,
-              reason,
-              strategy.news_evidence != null,
-            );
+            const check = classifyNewsCheck({
+              routingStatus: audit ? audit.news_status : newsProviderStatus,
+              degradationReason: reason,
+              // The decision, not the evidence, says whether a direction
+              // was confirmed: `evaluate_news` attaches an event on three
+              // separate NO_TRADE paths.
+              decisionDirection: decision?.direction ?? null,
+              qualityReasons: decision?.quality_reasons ?? [],
+              hasEvent: strategy.news_evidence != null,
+              hasMeasuredReaction:
+                strategy.news_evidence?.news_reaction_return != null,
+            });
             return (
               <>
                 <p
@@ -477,10 +490,12 @@ export function SignalAiResultView({
                   /*
                     No headline is ever invented. When the strategy is NEWS
                     and no event was recorded, that absence is stated
-                    plainly; for AUTO the one-line status above already
-                    says it, so nothing further is added.
+                    plainly. AUTO normally needs nothing further -- except
+                    when the artifact does not record what the check found,
+                    where a bare "Checked" would invite the reader to
+                    assume it found nothing.
                   */
-                  isNewsStrategy && (
+                  (isNewsStrategy || check.kind === "CHECK_UNRECORDED") && (
                     <p
                       style={{ marginTop: "var(--s3)", marginBottom: 0 }}
                       data-testid="news-no-evidence"
@@ -491,7 +506,9 @@ export function SignalAiResultView({
                           ? "The news check was attempted but could not complete, so no event is shown. This is not the same as finding no relevant news."
                           : check.kind === "EVENT_UNCONFIRMED"
                             ? "A news event was found, but the market reaction could not confirm a direction."
-                            : "The provider was checked and no event met the freshness and relevance rules."}
+                            : check.kind === "CHECK_UNRECORDED"
+                              ? "A news check ran for this request. This result does not record what it found, so nothing more is claimed here."
+                              : "The provider was checked and no event met the freshness and relevance rules."}
                     </p>
                   )
                 )}

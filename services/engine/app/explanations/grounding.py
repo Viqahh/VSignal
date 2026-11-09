@@ -3,7 +3,14 @@
 Two independent checks, both required for ``AVAILABLE``:
 
 1. Fact-reference grounding — every ``fact_refs`` entry on a structured
-   evidence item must exist in the supplied fact catalog.
+   evidence item must exist in the supplied fact catalog. This is
+   **membership, not semantic verification**: it proves the cited id is
+   real, never that the statement beside it is what that fact says. A
+   model may cite ``technical.contribution.RSI_BULL_ZONE`` on a sentence
+   about ADX and pass. Claim-to-fact correspondence is not mechanically
+   checked anywhere in this module, by design — the prompt constrains it
+   and ``claims.py`` rejects prohibited shapes, but neither establishes
+   that a given sentence is true of its cited fact.
 2. Numeric grounding — every standalone number appearing anywhere in the
    provider's free-text prose must equal a numeric value already present in
    the fact catalog.

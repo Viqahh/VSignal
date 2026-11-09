@@ -268,7 +268,7 @@ export function CrossAssetResultView({
       <WhySignal
         headingId="cross-evidence-heading"
         testId="cross-why-signal"
-        outcome={analysis.direction === "NO_TRADE" ? "NO_TRADE" : "DIRECTIONAL"}
+        outcome={analysis.direction}
         items={evidenceItems}
         emptyNote="No scored indicators are available for this result."
       />

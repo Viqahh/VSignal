@@ -363,7 +363,10 @@ describe("/signal-ai result rendering", () => {
     );
     expect(screen.getByText("auto-router-v0.1")).toBeInTheDocument();
     expect(screen.getByText(/breakout characteristics/i)).toBeInTheDocument();
-    expect(screen.getByTestId("news-status")).toHaveTextContent("UNAVAILABLE");
+    // A news check that found nothing is routing-AVAILABLE with no
+    // degradation reason (`_available_evaluation`); NO_FRESH_RELEVANT_NEWS
+    // is a quality reason on the NEWS decision, not a routing failure.
+    expect(screen.getByTestId("news-status")).toHaveTextContent("AVAILABLE");
   });
 
   it("never renders a fabricated 0 for a scoreless NEWS result", async () => {
@@ -863,11 +866,20 @@ describe("/signal-ai Why This Signal? and News Context", () => {
     render(<SignalAiPage />);
     await analyze();
 
-    // AUTO really does consult the provider while routing, so the card
-    // appears -- and this fixture found nothing relevant, which is a
-    // completed check, not a failure.
+    /*
+      AUTO really does consult the provider while routing, so the card
+      appears. But an AUTO result that routed to BREAKOUT carries the
+      routing status only -- it has no NEWS decision and therefore no
+      quality reasons -- so the artifact does not say what the check
+      found. "Checked" is the most the UI may claim here; "no relevant
+      event" would be more specific than the data supports.
+    */
     const state = await screen.findByTestId("news-check-state");
-    expect(state).toHaveTextContent("Checked — no relevant event");
+    expect(state).toHaveTextContent("Checked");
+    expect(state).not.toHaveTextContent("no relevant event");
+    expect(screen.getByTestId("news-no-evidence")).toHaveTextContent(
+      /does not record what it found/i,
+    );
     expect(screen.getByTestId("news-check-line")).toHaveAttribute(
       "data-tone",
       "checked",

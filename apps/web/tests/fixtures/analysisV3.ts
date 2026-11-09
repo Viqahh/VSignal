@@ -198,11 +198,24 @@ export function buildAutoRoutedV3Fixture(): DecisionSupportAnalysisV3 {
         ],
       },
       unavailable_reason: null,
+      /*
+        A successful news check that found nothing is routing-AVAILABLE
+        with NO degradation reason: `_available_evaluation` in
+        `app/multi_strategy/news.py` always reports
+        `status=AVAILABLE, degradation_reason=None`, and
+        `NO_FRESH_RELEVANT_NEWS` is a quality reason on the NEWS
+        *decision*, never a routing degradation. The old
+        `UNAVAILABLE` + `NO_FRESH_RELEVANT_NEWS` pair conflated a healthy
+        provider with a broken one, and the UI copy was then written
+        around that impossible pair. NEWS simply was not eligible for AUTO
+        (`eligible_for_auto` is false on a NO_TRADE news decision), which
+        the selection reason already records.
+      */
       routing_audit: {
         router_version: "auto-router-v0.1",
         selection_reason: "BREAKOUT_REGIME",
-        news_status: "UNAVAILABLE",
-        news_degradation_reason: "NO_FRESH_RELEVANT_NEWS",
+        news_status: "AVAILABLE",
+        news_degradation_reason: null,
       },
       news_evidence: null,
     },
