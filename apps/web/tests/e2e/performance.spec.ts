@@ -223,14 +223,21 @@ test.describe("Performance page", () => {
       // The mandatory disclosures deny these claims; stripping them
       // first keeps the scan aimed at copy that makes one.
       const raw = (await page.locator("body").textContent()) ?? "";
+      const outside = await page.locator("body").evaluate((body) => {
+        const copy = body.cloneNode(true) as HTMLElement;
+        copy.querySelector("[data-testid='simulated-trade-win-rate']")?.remove();
+        copy.querySelectorAll("script, style").forEach((node) => node.remove());
+        return copy.textContent ?? "";
+      });
       const text = DENIALS.reduce(
         (body, denial) => body.split(denial).join(" "),
-        raw,
+        outside,
       ).toLowerCase();
       for (const denial of DENIALS) {
         expect(raw, `missing disclosure on ${url}`).toContain(denial);
       }
       for (const forbidden of [
+        "win rate",
         "accuracy",
         "profitable",
         "sharpe",

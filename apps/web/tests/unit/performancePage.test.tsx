@@ -695,7 +695,7 @@ describe("the breakdown table", () => {
 });
 
 describe("forbidden claims", () => {
-  it("renders no numeric Win Rate, accuracy, profitability or predictive claim", async () => {
+  it("renders no Win Rate, accuracy, profitability or predictive claim outside WR3", async () => {
     for (const params of [{}, { evidence: "forward" }]) {
       cleanup();
       await renderPage(params as Params);
@@ -711,19 +711,22 @@ describe("forbidden claims", () => {
       ]) {
         expect(document.body.textContent).toContain(disclosure);
       }
+      const outside = document.body.cloneNode(true) as HTMLElement;
+      outside.querySelector("[data-testid='simulated-trade-win-rate']")?.remove();
       const text = [
         PERFORMANCE_DISCLOSURE,
         PERFORMANCE_NO_CLAIM_DISCLOSURE,
         PERFORMANCE_MISSING_EVIDENCE_DISCLOSURE,
       ].reduce(
         (body, disclosure) => body.split(disclosure).join(" "),
-        document.body.textContent ?? "",
+        outside.textContent ?? "",
       );
       // A naive word ban would fail the mandatory disclosure itself,
       // which must say "not a profitability result" and "not a
       // forecast". These are the forbidden *affirmative* claims only --
       // the same distinction the A4 copy-regression suite draws.
       for (const forbidden of [
+        "win rate",
         "winrate",
         "accuracy",
         "profitable",
