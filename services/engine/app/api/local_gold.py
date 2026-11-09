@@ -30,7 +30,7 @@ from app.local_gold import (
     quote_eligibility,
     reference_freshness,
 )
-from app.local_gold_cycle import run_cycle
+from app.local_gold_cycle import CandleMismatch, run_cycle
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
 
@@ -395,18 +395,47 @@ async def check_now(request: Request) -> dict:
     return {**result, **_monitor(journal)}
 
 
+class CycleRequest(BaseModel):
+    """The candle a caller means, if it means to name one."""
+
+    model_config = ConfigDict(extra="forbid")
+    bar_open_utc: datetime
+
+
 @router.post("/cycle")
 async def cycle(request: Request) -> dict:
     """One offline monitoring cycle for the latest completed M15 candle.
 
-    Takes no input: the bar comes from the engine's own clock, so nothing a
-    caller sends can move the bar, the clock or the deduplication watermark.
+    The bar is still the engine's own: it comes from the engine's clock, and
+    nothing a caller sends can move the bar, the clock or the deduplication
+    watermark. A caller may now *name* the candle it means — the candle its
+    verified evidence was about — and a request naming any other candle is
+    refused with 409 before the claim, so a boundary that moved between
+    accepting evidence and asking for a cycle can no longer be discovered only
+    after the fact. The body stays optional, so existing callers are unchanged.
+
     MVP2-A acquires no market data and reserves no alert, so this handler
-    passes the cycle nothing but the journal and the approved policy reader.
+    passes the cycle nothing but the journal, the approved policy reader and
+    the candle the caller named.
     """
     _guard(request)
+    raw = await request.body()
+    wanted: datetime | None = None
+    if raw.strip():
+        if len(raw) > 4096:
+            raise HTTPException(413, "oversized cycle request")
+        try:
+            wanted = CycleRequest.model_validate_json(raw).bar_open_utc
+        except (ValidationError, ValueError) as exc:
+            raise HTTPException(422, "invalid cycle request") from exc
+        if wanted.tzinfo is None or wanted.utcoffset() != timedelta(0):
+            raise HTTPException(422, "cycle request must name a UTC candle")
     journal = _journal()
-    result = await run_in_threadpool(run_cycle, journal, _policy)
+    try:
+        result = await run_in_threadpool(run_cycle, journal, _policy, bar_open_utc=wanted)
+    except CandleMismatch as refusal:
+        # Nothing was claimed, evaluated or recorded for either candle.
+        raise HTTPException(409, refusal.reason) from refusal
     return {**result, **_monitor(journal)}
 
 
