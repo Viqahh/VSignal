@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from app.api import local_gold as gold_api
+from app.api import local_gold_exec as gold_exec_api
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal
 
@@ -99,6 +100,7 @@ def create_demo(db_path: Path) -> FastAPI:
     )
     app = FastAPI(title="VSignal SYNTHETIC local Gold demo")
     app.include_router(gold_api.router)
+    app.include_router(gold_exec_api.router)
     return app
 
 
