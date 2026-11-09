@@ -32,6 +32,7 @@ import type { PublicExplanationResult } from "../../lib/contracts/explanation";
 import {
   buildAnalysisV3Fixture,
   buildAutoRoutedV3Fixture,
+  buildAutoTechnicalWithUnconfirmedNewsV3Fixture,
   buildNewsUnavailableV3Fixture,
   buildNewsNoFreshEventV3Fixture,
   buildNewsV3Fixture,
@@ -888,6 +889,30 @@ describe("/signal-ai Why This Signal? and News Context", () => {
     expect(screen.getByTestId("news-advanced")).toHaveTextContent(
       "News Provider Status",
     );
+  });
+
+  it("never reads a routed technical direction as NEWS confirmation", async () => {
+    /*
+      P0 regression. AUTO can route to BREAKOUT (BUY) precisely BECAUSE
+      the NEWS evaluation returned NO_TRADE -- here with a reaction it
+      measured but could not confirm. The artifact then carries a
+      directional BREAKOUT decision beside NEWS evidence, and passing
+      that decision's direction into the news classifier reported
+      "Event confirmed" for an event the news engine had explicitly left
+      unconfirmed.
+    */
+    fetchAnalysisV3Mock.mockResolvedValue(
+      buildAutoTechnicalWithUnconfirmedNewsV3Fixture(),
+    );
+    render(<SignalAiPage />);
+    await analyze();
+
+    // The technical decision is still BUY, and still shown as such.
+    expect(screen.getByTestId("signal-direction")).toHaveTextContent("BUY");
+
+    const state = await screen.findByTestId("news-check-state");
+    expect(state).not.toHaveTextContent("Event confirmed");
+    expect(state).toHaveTextContent(/unconfirmed/i);
   });
 
   it("distinguishes an unreachable provider from no relevant news", async () => {

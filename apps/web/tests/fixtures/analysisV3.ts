@@ -234,6 +234,31 @@ export function buildAutoRoutedV3Fixture(): DecisionSupportAnalysisV3 {
  * decision -- `strategy_score`/`max_abs_strategy_score`/`signal_strength`
  * are all `null` by accepted contract.
  */
+/**
+ * AUTO routed to a TECHNICAL family while the NEWS evaluation had found
+ * an event it could not confirm.
+ *
+ * `evaluate_news` ran, measured a reaction, and returned NO_TRADE with
+ * `NEWS_WITHOUT_MARKET_REACTION_CONFIRMATION`; NEWS was therefore not
+ * eligible for AUTO and the router picked BREAKOUT, whose own decision is
+ * BUY. The artifact carries the BREAKOUT decision and the NEWS evidence
+ * side by side -- and the BREAKOUT direction says nothing whatever about
+ * the news event. Reading it as one produced "Event confirmed" for an
+ * event the news engine had explicitly left unconfirmed.
+ */
+export function buildAutoTechnicalWithUnconfirmedNewsV3Fixture(): DecisionSupportAnalysisV3 {
+  const auto = buildAutoRoutedV3Fixture();
+  const news = buildNewsV3Fixture();
+  return {
+    ...auto,
+    strategy_analysis: {
+      ...auto.strategy_analysis,
+      // The selected decision is BREAKOUT's, and it is directional.
+      news_evidence: news.strategy_analysis.news_evidence,
+    },
+  };
+}
+
 export function buildNewsV3Fixture(): DecisionSupportAnalysisV3 {
   return buildAnalysisV3Fixture({
     requested_strategy_family: "NEWS",

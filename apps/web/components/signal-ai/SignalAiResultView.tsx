@@ -429,11 +429,22 @@ export function SignalAiResultView({
             const check = classifyNewsCheck({
               routingStatus: audit ? audit.news_status : newsProviderStatus,
               degradationReason: reason,
-              // The decision, not the evidence, says whether a direction
-              // was confirmed: `evaluate_news` attaches an event on three
-              // separate NO_TRADE paths.
-              decisionDirection: decision?.direction ?? null,
-              qualityReasons: decision?.quality_reasons ?? [],
+              /*
+                The NEWS decision, not the evidence, says whether a
+                direction was confirmed: `evaluate_news` attaches an event
+                on three separate NO_TRADE paths.
+
+                And only a NEWS decision may answer that. Under AUTO the
+                decision on screen is whichever family the router picked,
+                so passing it here let a BREAKOUT BUY stand in as NEWS
+                confirmation for an event the NEWS evaluation had in fact
+                left unconfirmed. A technical decision says nothing about
+                news; withholding it leaves the event correctly
+                unconfirmed, or CHECK_UNRECORDED when nothing was
+                recorded at all.
+              */
+              decisionDirection: isNews ? decision.direction : null,
+              qualityReasons: isNews ? decision.quality_reasons : [],
               hasEvent: strategy.news_evidence != null,
               hasMeasuredReaction:
                 strategy.news_evidence?.news_reaction_return != null,
