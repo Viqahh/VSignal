@@ -156,7 +156,7 @@ def test_only_the_simulated_clock_can_be_stepped(client: TestClient):
                        json={"bars": 1}).status_code == 409
     client.post("/api/local/gold/exec/connect", headers=OWNER, json={"kind": "SIMULATED"})
     state = client.post("/api/local/gold/exec/step", headers=OWNER, json={"bars": 4}).json()
-    assert state["clock"]["offset_bars"] == 4
+    assert state["clock"]["replay_bars"] == 4
 
 
 def test_reset_clears_the_simulated_ledger(client: TestClient):
@@ -166,4 +166,4 @@ def test_reset_clears_the_simulated_ledger(client: TestClient):
     assert client.get("/api/local/gold/exec", headers=OWNER).json()["orders"]
     state = client.post("/api/local/gold/exec/reset", headers=OWNER).json()
     assert state["orders"] == []
-    assert state["clock"]["offset_bars"] == 0
+    assert state["clock"]["replay_bars"] == 0

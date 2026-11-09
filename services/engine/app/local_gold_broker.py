@@ -141,6 +141,22 @@ class BrokerDeal:
 
 
 @dataclass(frozen=True)
+class OrderEvidence:
+    """What a broker can definitively state about one order intent.
+
+    `ABSENT` is a *positive* statement that the broker holds a complete
+    order and deal history and this intent is not in it. A broker that
+    cannot enumerate that history answers `UNKNOWN`, and the engine keeps
+    the intent uncertain rather than deciding it was never placed.
+    """
+
+    state: Literal["OPEN", "CLOSED", "ABSENT", "UNKNOWN"]
+    position: BrokerPosition | None = None
+    deal: BrokerDeal | None = None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
 class BrokerAck:
     accepted: bool
     retcode: str
@@ -161,6 +177,8 @@ class BrokerAdapter(Protocol):
     def candles(self, count: int) -> tuple[Candle, ...]: ...
 
     def positions(self) -> tuple[BrokerPosition, ...]: ...
+
+    def order_evidence(self, intent_id: str) -> OrderEvidence: ...
 
     def order_send(
         self,
@@ -251,10 +269,21 @@ class SimulatedBroker:
         self.store = store
         self._now = now or datetime.now(UTC)
 
-    # Simulated time is the owner's real clock plus whole bars they stepped
-    # forward, so a TP, an SL and a cooldown are observable in one sitting.
     def clock(self) -> datetime:
-        return self._now + BAR * self.store.offset_bars()
+        """The owner's real clock. The replay offset never moves it.
+
+        Timestamps this broker records -- opens, closes, reads -- are real,
+        so one clock governs freshness, cooldown and the trading day. What
+        the owner steps is the synthetic *price path*, nothing else.
+        """
+        return self._now
+
+    def replay_offset(self) -> int:
+        """How many synthetic M15 bars of price the owner has stepped."""
+        return self.store.offset_bars()
+
+    def _price_at(self, offset: int, count: int = 1) -> tuple[Candle, ...]:
+        return synthetic_candles(self._now + BAR * offset, count)
 
     def account(self) -> AccountSnapshot:
         realized = self.store.realized()
@@ -283,11 +312,11 @@ class SimulatedBroker:
         return SIMULATED_SPEC
 
     def quote(self) -> Quote:
-        close = synthetic_candles(self.clock(), 1)[-1].close
-        return Quote(bid=close, ask=close + SIMULATED_SPREAD, at_utc=self.clock())
+        close = self._price_at(self.replay_offset())[-1].close
+        return Quote(bid=close, ask=close + SIMULATED_SPREAD, at_utc=self._now)
 
     def candles(self, count: int) -> tuple[Candle, ...]:
-        return synthetic_candles(self.clock(), count)
+        return self._price_at(self.replay_offset(), count)
 
     def positions(self) -> tuple[BrokerPosition, ...]:
         return self.store.positions()
@@ -338,26 +367,27 @@ class SimulatedBroker:
             entry=fill,
             sl=sl,
             tp=tp,
-            opened_utc=self.clock(),
+            opened_utc=self._now,
+            opened_offset=self.replay_offset(),
         )
         return BrokerAck(True, "TRADE_RETCODE_DONE", ticket, fill)
 
     def settle(self) -> tuple[BrokerDeal, ...]:
-        """Close positions whose TP or SL the simulated series has touched.
+        """Close positions whose stop or target the replayed prices touched.
 
-        Candles are walked in time order from each position's open. When one
-        candle contains both levels the stop is assumed first: the pessimistic
-        reading is the only honest one without tick data.
+        Only the synthetic bars that elapsed since a position opened are
+        considered, in order. When one bar contains both levels the stop is
+        assumed first: the pessimistic reading is the only honest one
+        without tick data. Closing times are real clock times, because the
+        replay moves prices and never the clock.
         """
         deals: list[BrokerDeal] = []
-        now = self.clock()
-        for position in self.positions():
-            series = [
-                candle
-                for candle in synthetic_candles(now, 400)
-                if candle.open_utc >= bar_open(position.opened_utc)
-            ]
-            for candle in series:
+        current = self.replay_offset()
+        for position, opened_offset in self.store.positions_with_offset():
+            elapsed = current - opened_offset
+            if elapsed < 1:
+                continue
+            for candle in self._price_at(current, elapsed):
                 hit_sl = (
                     candle.low <= position.sl
                     if position.direction == "BUY"
@@ -389,7 +419,7 @@ class SimulatedBroker:
                     intent_id=position.intent_id,
                     exit_price=exit_price,
                     exit_reason=reason,
-                    closed_utc=candle.open_utc + BAR,
+                    closed_utc=self._now,
                     gross=gross,
                     fees=fees,
                 )
@@ -397,6 +427,15 @@ class SimulatedBroker:
                 deals.append(deal)
                 break
         return tuple(deals)
+
+    def order_evidence(self, intent_id: str) -> OrderEvidence:
+        """What this broker can definitively say about one intent.
+
+        It keeps its whole book, open and closed, so absence here is an
+        authoritative absence. A broker that cannot enumerate its own order
+        history must answer `UNKNOWN` instead.
+        """
+        return self.store.evidence(intent_id)
 
 
 class Mt5LocalReadOnlyBroker:
@@ -512,6 +551,21 @@ class Mt5LocalReadOnlyBroker:
                 raise BrokerUnavailable("invalid MT5 position row") from exc
         return tuple(result)
 
+    def order_evidence(self, intent_id: str) -> OrderEvidence:
+        """A read-only account export carries open positions, not history.
+
+        An intent that is not among them may still have been filled and
+        closed, so absence here is never authoritative.
+        """
+        found = next((item for item in self.positions() if item.intent_id == intent_id), None)
+        if found is not None:
+            return OrderEvidence("OPEN", position=found)
+        return OrderEvidence(
+            "UNKNOWN",
+            detail="This export lists open positions only. It cannot show whether an order "
+                   "was filled and already closed, so the outcome stays unknown.",
+        )
+
     def order_send(self, **_kwargs: object) -> BrokerAck:
         raise ExecutionNotAuthorized(
             "MT5 demo order sending is not authorized. This adapter is read-only until a "
@@ -536,11 +590,65 @@ class SimulatedBook:
                     intent_id TEXT UNIQUE NOT NULL,
                     direction TEXT NOT NULL, lot TEXT NOT NULL, entry TEXT NOT NULL,
                     sl TEXT NOT NULL, tp TEXT NOT NULL, opened TEXT NOT NULL,
+                    opened_offset INTEGER NOT NULL DEFAULT 0,
                     closed TEXT, exit_price TEXT, exit_reason TEXT,
                     gross TEXT, fees TEXT);
                 CREATE TABLE IF NOT EXISTS sim_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 """
             )
+
+    def _row(self, intent_id: str) -> tuple | None:
+        with self._connect() as db:
+            return db.execute(
+                "SELECT ticket, intent_id, direction, lot, entry, sl, tp, opened, closed, "
+                "exit_price, exit_reason, gross, fees FROM sim_book WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()
+
+    def evidence(self, intent_id: str) -> OrderEvidence:
+        row = self._row(intent_id)
+        if row is None:
+            return OrderEvidence(
+                "ABSENT",
+                detail="The simulated broker holds its complete order and deal history and "
+                       "has no record of this intent.",
+            )
+        position = BrokerPosition(
+            ticket=row[0], intent_id=row[1], direction="BUY" if row[2] == "BUY" else "SELL",
+            lot=Decimal(row[3]), entry=Decimal(row[4]), sl=Decimal(row[5]), tp=Decimal(row[6]),
+            opened_utc=datetime.fromisoformat(row[7]),
+        )
+        if row[8] is None:
+            return OrderEvidence("OPEN", position=position)
+        return OrderEvidence(
+            "CLOSED",
+            position=position,
+            deal=BrokerDeal(
+                ticket=row[0], intent_id=row[1], exit_price=Decimal(row[9]),
+                exit_reason=row[10] if row[10] in ("TP", "SL", "AMBIGUOUS_SL_ASSUMED") else "SL",
+                closed_utc=datetime.fromisoformat(row[8]),
+                gross=Decimal(row[11]), fees=Decimal(row[12]),
+            ),
+        )
+
+    def positions_with_offset(self) -> tuple[tuple[BrokerPosition, int], ...]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT ticket, intent_id, direction, lot, entry, sl, tp, opened, opened_offset "
+                "FROM sim_book WHERE closed IS NULL ORDER BY opened"
+            ).fetchall()
+        return tuple(
+            (
+                BrokerPosition(
+                    ticket=row[0], intent_id=row[1],
+                    direction="BUY" if row[2] == "BUY" else "SELL",
+                    lot=Decimal(row[3]), entry=Decimal(row[4]), sl=Decimal(row[5]),
+                    tp=Decimal(row[6]), opened_utc=datetime.fromisoformat(row[7]),
+                ),
+                int(row[8]),
+            )
+            for row in rows
+        )
 
     def _state(self, key: str, default: str) -> str:
         with self._connect() as db:
@@ -611,14 +719,16 @@ class SimulatedBook:
         sl: Decimal,
         tp: Decimal,
         opened_utc: datetime,
+        opened_offset: int = 0,
     ) -> str:
         ticket = f"SIM-{hashlib.sha256(intent_id.encode()).hexdigest()[:10].upper()}"
         with self._connect() as db:
             db.execute(
-                "INSERT INTO sim_book (ticket, intent_id, direction, lot, entry, sl, tp, opened) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO sim_book "
+                "(ticket, intent_id, direction, lot, entry, sl, tp, opened, opened_offset) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (ticket, intent_id, direction, str(lot), str(entry), str(sl), str(tp),
-                 opened_utc.isoformat()),
+                 opened_utc.isoformat(), int(opened_offset)),
             )
         return ticket
 

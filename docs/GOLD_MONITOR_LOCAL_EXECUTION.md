@@ -59,10 +59,25 @@ them blocks the entry, and a blocked attempt is recorded with its reasons:
 - kill switch; execution mode; demo account; symbol tradable;
 - canonical direction under the owner's direction filter;
 - broker/reference verification `VERIFIED`;
-- decision-bar freshness (two M15 bars); a stale or replayed bar is refused;
-- trading session — custom Asia/Jakarta hours, or broker hours, which means
-  every hour the market is actually open, never forced 24/7;
-- concurrent positions and entries per trading day (Asia/Jakarta);
+- decision-bar freshness, two-sided: older than two M15 bars is stale, and a
+  bar dated more than 90 seconds in the future is refused as a clock
+  disagreement or a fabricated timestamp;
+- decision identity: the evidence nonce is required, and it is spent exactly
+  once. Identity is the nonce alone, never the timestamp, so a decision
+  re-presented under a later bar is refused rather than traded twice. The
+  simulated replay offset moves synthetic *prices* only: the clock,
+  `opened_utc` and `closed_utc` all stay on the owner's real clock, so one
+  clock governs freshness, cooldown and the trading day;
+- trading session — custom Asia/Jakarta hours, or broker hours. Offline there
+  is no verified session calendar, so broker-hours mode enforces the weekend
+  close only and says so in the UI and in every refusal; holidays and session
+  breaks are not known and are not claimed;
+- exit policy: `MANUAL` distances are the only implemented policy. `DYNAMIC`
+  is reported `UNAVAILABLE` and blocks every entry rather than quietly
+  serving the manual distances under a dynamic label;
+- concurrent positions and entries per trading day (Asia/Jakarta). An intent
+  that is reserved or of unknown outcome counts against the concurrency
+  limit, because an order the broker may be holding is not free capacity;
 - daily loss limit and daily profit target, both as a percentage of the
   equity anchored at the first evaluation of that day; both stop **new
   entries** and neither closes an open position;
@@ -74,8 +89,12 @@ them blocks the entry, and a blocked attempt is recorded with its reasons:
   broker volume step, capped at the broker maximum. A result below the
   broker minimum **blocks the order** — the lot is never raised to reach
   the minimum;
-- risk budget: the volume is reduced, or the entry refused, so a stop-out
-  stays inside the remaining daily cash budget;
+- risk budget, aggregate: the daily cash ceiling is charged with the stop-out
+  cost of every live intent (fees included) as well as realized losses, so
+  two concurrent positions cannot each claim the whole budget. The volume is
+  reduced, or the entry refused, to stay inside what is left. The ceiling is
+  re-checked inside the reservation's `BEGIN IMMEDIATE` transaction, so two
+  requests racing each other cannot both pass it;
 - a broker-side protective stop is always placed; there is no mode without
   one;
 - margin against the account's free margin.
@@ -83,8 +102,14 @@ them blocks the entry, and a blocked attempt is recorded with its reasons:
 Order lifecycle: validate → reserve a durable unique intent (account mode,
 direction and decision bar) → send once → **confirm against the broker's
 own book** → reconcile. A send whose outcome is unknown is recorded
-`UNCERTAIN` and resolved by reading the broker back, so an order is never
-assumed to have succeeded because it was submitted. The simulated broker
+`UNCERTAIN` and resolved only by definitive evidence about the order itself.
+Absence from the open-position book is not that evidence: an accepted order
+may already have closed, and a read-only adapter cannot see order history at
+all. `Mt5LocalReadOnlyBroker.order_evidence` therefore answers `UNKNOWN` on
+absence and the intent stays `UNCERTAIN`, with the reason recorded; only a
+broker that holds its complete order and deal history may state `ABSENT`, and
+only that resolves an intent to `NOT_PLACED`. An order found closed resolves
+to `CLOSED` with its deal. The simulated broker
 keeps its own position book in the journal, which is what makes
 reconciliation, idempotent retry and restart recovery real rather than
 asserted.
@@ -112,9 +137,10 @@ Open `http://127.0.0.1:3000/gold` and enter the synthetic key above, then:
    lot, the order preview and the pre-trade checklist all update.
 4. **Submit simulated entry** — the ledger records the intent, the broker
    ticket and the retcode.
-5. **Step 12 bars** — the simulated clock advances, the position settles at
-   its target or stop, and the realized P/L, cooldown and re-entry gates
-   change accordingly.
+5. **Step 12 bars** — the synthetic price path advances, the position settles
+   at its target or stop, and the realized P/L, cooldown and re-entry gates
+   change accordingly. The clock does not move, so the next entry needs a
+   fresh **Check Now**: the same decision is never tradable twice.
 6. **Trade History** — the trade, the refusals and the signal-to-order
    audit trail, with the win rate labelled by sample size and never mixed
    across account modes.

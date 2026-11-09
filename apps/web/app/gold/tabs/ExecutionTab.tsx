@@ -136,6 +136,12 @@ export function ExecutionTab({ exec, busy, run }: {
             <Number_ label="SL distance (price units)" value={draft.sl_distance} step="0.1"
               onChange={(value) => set("sl_distance", value)} />
           </div>
+          {exec.exit_policy.status === "UNAVAILABLE" ? (
+            <p className="mt-3 rounded-md border border-destructive/60 bg-destructive/10 px-3 py-2 text-xs">
+              <span className="font-semibold">Strategy-derived exits are UNAVAILABLE.</span>{" "}
+              {exec.exit_policy.detail} Every entry is refused while this mode is selected.
+            </p>
+          ) : null}
           <p className="mt-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs">
             Distances are price units, not cash. A broker-side protective stop is always placed;
             there is no mode without one.
@@ -159,8 +165,9 @@ export function ExecutionTab({ exec, busy, run }: {
         <Card title="Session filter and daily limits">
           <Choice label="Session" value={draft.session_mode}
             onChange={(mode) => set("session_mode", mode)}
-            options={[{ id: "BROKER_HOURS", label: "Broker market hours" },
+            options={[{ id: "BROKER_HOURS", label: "Broker market hours (weekend close only)" },
               { id: "CUSTOM", label: "Custom hours (Jakarta)" }]} />
+          <p className="mt-2 text-xs text-muted-foreground">{exec.session_policy.detail}</p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             {draft.session_mode === "CUSTOM" && <>
               <div>
@@ -258,12 +265,15 @@ export function ExecutionTab({ exec, busy, run }: {
           </p>
         </Card>
 
-        <Card title="Simulation clock"
-          aside={<Badge kind="warn">+{exec.clock.offset_bars} bars</Badge>}>
+        <Card title="Synthetic price replay"
+          aside={<Badge kind="warn">+{exec.clock.replay_bars} bars</Badge>}>
           <p className="text-sm text-muted-foreground">
-            Steps the simulated market forward in whole M15 bars so an entry, a target, a stop and
-            a cooldown are observable in one sitting. It moves nothing real.
+            Steps the SIMULATED price path forward in whole M15 bars so an entry, a target, a
+            stop and a cooldown are observable in one sitting. It moves nothing real, and it does
+            not move the clock: freshness, cooldown and the trading day stay on the real one, so a
+            past decision can never be replayed into the fresh window.
           </p>
+          <p className="mt-2 text-xs text-muted-foreground">{exec.clock.replay_label}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {[1, 4, 12].map((bars) => <button key={bars} type="button"
               disabled={busy || !exec.simulated} onClick={() => run("exec-step", { bars })}

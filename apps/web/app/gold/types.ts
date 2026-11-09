@@ -124,7 +124,10 @@ export type ExecView = {
     win_rate: string | null; sample_note: string }>;
   day: { trade_day: string; entries: number; closed: number; blocked: number; targets: number;
     stops: number; realized: string; last_target_close: string | null };
-  clock: { now_utc: string; offset_bars: number; trade_day_jakarta: string; in_session: boolean };
+  clock: { now_utc: string; replay_bars: number; replay_label: string;
+    trade_day_jakarta: string; in_session: boolean };
+  exit_policy: { mode: "MANUAL" | "DYNAMIC"; status: "AVAILABLE" | "UNAVAILABLE"; detail: string };
+  session_policy: { mode: "BROKER_HOURS" | "CUSTOM"; calendar: string; detail: string };
   notice: string;
 };
 

@@ -63,13 +63,19 @@ def broker(connect) -> SimulatedBroker:
     return SimulatedBroker(book, now=NOW)
 
 
-def signal(direction: str = "BUY", *, bar: datetime | None = None, verified: bool = True):
+def signal(
+    direction: str = "BUY",
+    *,
+    bar: datetime | None = None,
+    verified: bool = True,
+    nonce: str | None = "nonce-1",
+):
     return ExecSignal(
         direction=direction,
         bar_open_utc=bar if bar is not None else NOW - timedelta(minutes=15),
         entry=Decimal("2700"),
         verification="VERIFIED" if verified else "STALE",
-        nonce="nonce-1",
+        nonce=nonce,
     )
 
 
@@ -224,9 +230,10 @@ def test_an_uncertain_send_is_reconciled_against_the_broker(store, broker, conne
 
     flaky = Flaky(SimulatedBook(connect), now=NOW)
     outcome = submit(store=store, broker=flaky, settings=enabled(), signal=signal(), now=NOW)
-    # The send is reported as uncertain, then reconciliation finds the real
-    # position the broker is in fact holding and the row becomes OPEN.
-    assert outcome["status"] == "UNCERTAIN"
+    # The send's own outcome was unknown. Reconciliation then reads the
+    # broker's definitive evidence, which holds the position, so the row and
+    # the reported status both settle on OPEN rather than on a guess.
+    assert outcome["status"] == "OPEN"
     assert store.orders()[0]["status"] == "OPEN"
 
 
@@ -234,7 +241,10 @@ def test_reconcile_marks_an_intent_the_broker_never_took(store, broker):
     store.mark  # noqa: B018 - documents the ledger surface used below
     plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
                       now=NOW, positions=())
-    intent = store.reserve_intent(signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED")
+    intent, _ = store.reserve_intent(
+        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget,
+    )
     store.mark(intent, status="UNCERTAIN")
     assert reconcile(store=store, broker=broker)
     assert store.orders()[0]["status"] == "NOT_PLACED"
@@ -424,3 +434,264 @@ def test_clearing_the_ledger_never_releases_the_kill_switch(store):
     store.clear()
     assert store.killed() is True
     assert store.state("day_anchor:2026-09-23") == ""
+
+
+# --- signal provenance -------------------------------------------------------
+
+
+def test_the_price_replay_never_moves_the_clock_or_a_decision_bar(broker, connect):
+    """Stepping the synthetic price path is not a clock change.
+
+    One clock governs freshness, cooldown and the trading day. If a replay
+    moved it, an old decision would be re-dated into the fresh window.
+    """
+    before = broker.quote().bid
+    SimulatedBook(connect).step(8)
+    later = SimulatedBroker(SimulatedBook(connect), now=NOW)
+    assert later.clock() == NOW
+    assert later.replay_offset() == 8
+    # Only the price path moved.
+    assert later.quote().bid != before
+
+
+def test_the_same_nonce_is_refused_however_far_its_bar_is_shifted(store, broker, connect):
+    """A replayed decision keeps its nonce, so a shifted bar does not disguise it."""
+    assert submit(
+        store=store, broker=broker, settings=enabled(), signal=signal(), now=NOW
+    )["status"] == "OPEN"
+    policy = enabled(max_concurrent=5, max_trades_per_day=10)
+    for step in (1, 2, 3):
+        SimulatedBook(connect).step(1)
+        later = SimulatedBroker(SimulatedBook(connect), now=NOW)
+        clock = NOW + BAR * step
+        outcome = submit(
+            store=store, broker=later, settings=policy,
+            # Same decision, same nonce, bar dragged into the fresh window.
+            signal=signal(bar=clock - timedelta(minutes=5)), now=clock,
+        )
+        assert outcome["status"] == "BLOCKED"
+        assert any("already been acted on" in reason for reason in store.orders()[0]["refusals"])
+    assert sum(1 for row in store.orders() if row["status"] == "OPEN") == 1
+
+
+def test_an_unidentifiable_decision_is_refused(store, broker):
+    outcome = submit(
+        store=store, broker=broker, settings=enabled(), signal=signal(nonce=None), now=NOW
+    )
+    assert outcome["status"] == "BLOCKED"
+    assert any("no evidence nonce" in reason for reason in store.orders()[0]["refusals"])
+
+
+def test_a_new_nonce_on_the_same_bar_is_a_new_decision(store, broker):
+    assert submit(
+        store=store, broker=broker, settings=enabled(), signal=signal(), now=NOW
+    )["status"] == "OPEN"
+    outcome = submit(
+        store=store, broker=broker,
+        settings=enabled(max_concurrent=5, max_trades_per_day=5, lot_mode="MANUAL",
+                         manual_lot=Decimal("0.01")),
+        signal=signal(nonce="nonce-2"), now=NOW,
+    )
+    # Genuinely new evidence is not blocked by identity; the duplicate-intent
+    # rule still holds it to one order per bar and direction.
+    assert outcome["status"] == "DUPLICATE"
+    assert "decision bar already exists" in outcome["reason"]
+
+
+def test_a_future_dated_decision_is_refused(store, broker):
+    plan = plan_entry(
+        store=store, broker=broker, settings=enabled(),
+        signal=signal(bar=NOW + timedelta(minutes=30)), now=NOW, positions=(),
+    )
+    assert not plan.allowed
+    assert any("in the future" in reason for reason in plan.refusals)
+
+
+def test_a_marginal_clock_skew_is_tolerated(store, broker):
+    plan = plan_entry(
+        store=store, broker=broker, settings=enabled(),
+        signal=signal(bar=NOW + timedelta(seconds=30)), now=NOW, positions=(),
+    )
+    freshness = next(gate for gate in plan.gates if gate.name == "Signal freshness")
+    assert freshness.state == "PASS"
+
+
+# --- aggregate risk ----------------------------------------------------------
+
+
+def _risk_gate(plan):
+    return next(gate for gate in plan.gates if gate.name == "Risk budget")
+
+
+def test_open_stop_loss_exposure_is_charged_against_the_daily_budget(store, broker):
+    """The second entry sees the first one's stop-out, not only realized losses."""
+    policy = enabled(max_concurrent=4, max_trades_per_day=4, lot_mode="MANUAL",
+                     manual_lot=Decimal("0.01"))
+    before = _risk_gate(
+        plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
+                   now=NOW, positions=())
+    )
+    assert submit(store=store, broker=broker, settings=policy, signal=signal(),
+                  now=NOW)["status"] == "OPEN"
+    after = _risk_gate(
+        plan_entry(store=store, broker=broker, settings=policy,
+                   signal=signal(nonce="nonce-2"), now=NOW, positions=broker.positions())
+    )
+    assert "0 is committed to 0 live intent(s)" in before.detail
+    assert "4.07 is committed to 1 live intent(s)" in after.detail
+    # The 4.07 stop-out of the open position has left the 20.00 daily budget.
+    assert "leaving 15.93" in after.detail
+
+
+def test_committed_open_risk_blocks_the_next_entry_when_the_budget_is_spent(store, broker):
+    # A 0.5% daily budget on a 1,000 equity day funds one 0.01 lot stop-out
+    # and no more, so the second entry must be refused outright.
+    policy = enabled(
+        lot_mode="MANUAL", manual_lot=Decimal("0.01"), daily_loss_limit_pct=Decimal("0.5"),
+        max_concurrent=4, max_trades_per_day=4,
+    )
+    assert submit(store=store, broker=broker, settings=policy, signal=signal(),
+                  now=NOW)["status"] == "OPEN"
+    plan = plan_entry(store=store, broker=broker, settings=policy,
+                      signal=signal(nonce="nonce-2"), now=NOW, positions=broker.positions())
+    assert not plan.allowed
+    assert any("cannot fund one" in reason for reason in plan.refusals)
+
+
+def test_an_unresolved_intent_counts_against_the_concurrency_limit(store, broker, connect):
+    """An order of unknown outcome is not free capacity."""
+    plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
+                      now=NOW, positions=())
+    intent, _ = store.reserve_intent(
+        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget,
+    )
+    store.mark(intent, status="UNCERTAIN")
+    later = plan_entry(store=store, broker=broker, settings=enabled(),
+                       signal=signal(nonce="nonce-2"), now=NOW, positions=())
+    concurrency = next(gate for gate in later.gates if gate.name == "Concurrent positions")
+    assert concurrency.state == "BLOCK"
+    assert "1 unresolved intent(s)" in concurrency.detail
+
+
+def test_two_concurrent_reservations_cannot_both_claim_the_budget(store, broker):
+    """The ceiling is re-checked under the reservation lock, not before it.
+
+    Both callers plan against the same empty book, so only the transaction
+    that commits first may reserve; the second must see it and be refused.
+    """
+    policy = enabled(
+        lot_mode="MANUAL", manual_lot=Decimal("0.01"), daily_loss_limit_pct=Decimal("0.5"),
+        max_concurrent=4, max_trades_per_day=4,
+    )
+    first = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
+                       now=NOW, positions=())
+    second = plan_entry(store=store, broker=broker, settings=policy,
+                        signal=signal("SELL", nonce="nonce-2"), now=NOW, positions=())
+    assert first.allowed and second.allowed
+    one, _ = store.reserve_intent(signal=signal(), plan=first, now=NOW,
+                                  account_mode="SIMULATED", spec=broker.spec(),
+                                  risk_budget=first.risk_budget)
+    two, reason = store.reserve_intent(signal=signal("SELL", nonce="nonce-2"), plan=second,
+                                       now=NOW, account_mode="SIMULATED", spec=broker.spec(),
+                                       risk_budget=second.risk_budget)
+    assert one is not None
+    assert two is None
+    assert "Aggregate risk ceiling" in reason
+
+
+# --- unknown order outcome ---------------------------------------------------
+
+
+class _NoHistory(SimulatedBroker):
+    """A broker that holds open positions but cannot enumerate order history."""
+
+    def order_evidence(self, intent_id: str):
+        from app.local_gold_broker import OrderEvidence
+
+        found = next((item for item in self.positions() if item.intent_id == intent_id), None)
+        if found is not None:
+            return OrderEvidence("OPEN", position=found)
+        return OrderEvidence("UNKNOWN", detail="This adapter cannot read order history.")
+
+
+def test_absence_from_the_open_book_alone_never_resolves_an_uncertain_order(store, connect):
+    broker = _NoHistory(SimulatedBook(connect), now=NOW)
+    broker.store.reset(Decimal("1000.00"))
+    plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
+                      now=NOW, positions=())
+    intent, _ = store.reserve_intent(
+        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget,
+    )
+    store.mark(intent, status="UNCERTAIN")
+    reconcile(store=store, broker=broker)
+    row = store.orders()[0]
+    assert row["status"] == "UNCERTAIN"
+    assert any("cannot read order history" in reason for reason in row["refusals"])
+
+
+def test_an_accepted_order_that_already_closed_is_recorded_as_closed(store, broker, connect):
+    """Absence can mean "filled and already closed", so it is read as a deal."""
+    assert submit(store=store, broker=broker, settings=enabled(), signal=signal(),
+                  now=NOW)["status"] == "OPEN"
+    intent = store.orders()[0]["intent_id"]
+    store.mark(intent, status="UNCERTAIN", closed=None, exit_price=None, exit_reason=None,
+               gross=None, fees=None, net=None)
+    for _ in range(60):
+        SimulatedBook(connect).step(1)
+        later = SimulatedBroker(SimulatedBook(connect), now=NOW)
+        later.settle()
+        if not later.positions():
+            break
+    assert reconcile(store=store, broker=SimulatedBroker(SimulatedBook(connect), now=NOW))
+    row = store.orders()[0]
+    assert row["status"] == "CLOSED"
+    assert row["exit_reason"] in ("TP", "SL", "AMBIGUOUS_SL_ASSUMED")
+    assert Decimal(row["net"]) == Decimal(row["gross"]) - Decimal(row["fees"])
+
+
+def test_a_delayed_confirmation_resolves_once_the_broker_can_state_it(store, connect):
+    broker = _NoHistory(SimulatedBook(connect), now=NOW)
+    broker.store.reset(Decimal("1000.00"))
+    plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
+                      now=NOW, positions=())
+    intent, _ = store.reserve_intent(
+        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget,
+    )
+    store.mark(intent, status="UNCERTAIN")
+    reconcile(store=store, broker=broker)
+    assert store.orders()[0]["status"] == "UNCERTAIN"
+    # The fill lands later. The same unresolved row now confirms open.
+    SimulatedBroker.order_send(
+        broker, intent_id=intent, direction="BUY", lot=plan.lot, sl=plan.sl, tp=plan.tp,
+    )
+    reconcile(store=store, broker=broker)
+    assert store.orders()[0]["status"] == "OPEN"
+
+
+# --- exit policy and session honesty ----------------------------------------
+
+
+def test_dynamic_exits_fail_closed_instead_of_using_manual_distances(store, broker):
+    plan = plan_entry(store=store, broker=broker, settings=enabled(exit_mode="DYNAMIC"),
+                      signal=signal(), now=NOW, positions=())
+    assert not plan.allowed
+    assert plan.sl is None and plan.tp is None
+    assert any("UNAVAILABLE" in reason for reason in plan.refusals)
+
+
+def test_a_dynamic_submit_is_blocked_and_sends_nothing(store, broker):
+    outcome = submit(store=store, broker=broker, settings=enabled(exit_mode="DYNAMIC"),
+                     signal=signal(), now=NOW)
+    assert outcome["status"] == "BLOCKED"
+    assert broker.positions() == ()
+
+
+def test_broker_hours_mode_says_it_has_no_session_calendar(store, broker):
+    plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
+                      now=NOW, positions=())
+    session = next(gate for gate in plan.gates if gate.name == "Trading session")
+    assert "No verified session calendar" in session.detail
+    assert "holidays and session breaks are not known" in session.detail

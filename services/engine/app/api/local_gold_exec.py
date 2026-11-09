@@ -18,13 +18,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.local_gold import _guard, _journal
 from app.local_gold_broker import (
-    BAR,
     BrokerUnavailable,
     Mt5LocalReadOnlyBroker,
     SimulatedBook,
     SimulatedBroker,
 )
 from app.local_gold_exec import (
+    BROKER_HOURS_NOTICE,
     ExecSettings,
     ExecSignal,
     ExecStore,
@@ -63,8 +63,14 @@ def _broker(store: ExecStore, journal):
     return None
 
 
-def _signal(journal, offset_bars: int) -> ExecSignal:
-    """The last canonical decision this engine recorded. Never invented here."""
+def _signal(journal) -> ExecSignal:
+    """The last canonical decision this engine recorded. Never invented here.
+
+    The decision's own bar timestamp and evidence nonce are passed through
+    exactly as recorded. Nothing here re-dates a decision: the simulated
+    replay offset moves synthetic *prices* only, so an old decision can never
+    be presented to the gates as a fresh one.
+    """
     view = journal.last_view() or {}
     decision = view.get("decision") or {}
     bar = None
@@ -72,10 +78,6 @@ def _signal(journal, offset_bars: int) -> ExecSignal:
     if raw:
         try:
             bar = datetime.fromisoformat(str(raw).replace("Z", "+00:00")).astimezone(UTC)
-            # The owner may step the simulated clock forward. The decision bar
-            # moves with it by the same amount, so freshness is measured
-            # against one consistent clock instead of two.
-            bar += BAR * offset_bars
         except ValueError:
             bar = None
     entry = decision.get("entry")
@@ -123,8 +125,8 @@ def _state() -> dict:
         except BrokerUnavailable as exc:
             broker, broker_error = None, str(exc)
 
-    now = datetime.now(UTC) + BAR * offset
-    signal = _signal(journal, offset)
+    now = datetime.now(UTC)
+    signal = _signal(journal)
     plan = None
     if broker is not None:
         plan = plan_entry(
@@ -176,9 +178,29 @@ def _state() -> dict:
         "day": day_summary(store, now),
         "clock": {
             "now_utc": now.isoformat(),
-            "offset_bars": offset,
+            "replay_bars": offset,
+            "replay_label": (
+                f"{offset} synthetic M15 bar(s) of SIMULATED price replay. The clock above is "
+                "the real one: replay never re-dates a decision or a trading day."
+            ) if offset else "No synthetic price replay.",
             "trade_day_jakarta": trading_day(now).isoformat(),
             "in_session": _in_session(now, settings),
+        },
+        "exit_policy": {
+            "mode": settings.exit_mode,
+            "status": "AVAILABLE" if settings.exit_mode == "MANUAL" else "UNAVAILABLE",
+            "detail": (
+                f"Manual distances: stop {settings.sl_distance}, target {settings.tp_distance}."
+                if settings.exit_mode == "MANUAL" else
+                "No grounded dynamic stop/target policy is implemented in this phase, so "
+                "DYNAMIC mode blocks every entry instead of silently using manual distances."
+            ),
+        },
+        "session_policy": {
+            "mode": settings.session_mode,
+            "calendar": "NONE",
+            "detail": BROKER_HOURS_NOTICE if settings.session_mode == "BROKER_HOURS"
+            else f"Custom window {settings.session_start}-{settings.session_end} Asia/Jakarta.",
         },
         "notice": "All execution on this page is SIMULATED. No broker order is sent.",
     }
@@ -242,11 +264,9 @@ def submit_entry(request: Request) -> dict:
         raise HTTPException(503, str(exc)) from exc
     if broker is None:
         raise HTTPException(409, "connect an account before attempting an entry")
-    offset = broker.store.offset_bars() if isinstance(broker, SimulatedBroker) else 0
-    now = datetime.now(UTC) + BAR * offset
     outcome = submit(
         store=store, broker=broker, settings=store.settings(),
-        signal=_signal(journal, offset), now=now,
+        signal=_signal(journal), now=datetime.now(UTC),
     )
     return {"outcome": outcome, **_state()}
 

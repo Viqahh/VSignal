@@ -65,7 +65,11 @@ const exec: ExecView = {
     win_rate: "100.0", sample_note: "1 closed SIMULATED trade(s). Too small to describe as performance." } },
   day: { trade_day: "2026-09-23", entries: 1, closed: 1, blocked: 1, targets: 1, stops: 0,
     realized: "5.93", last_target_close: "2026-09-23T13:00:00+00:00" },
-  clock: { now_utc: "2026-09-23T12:00:00+00:00", offset_bars: 0,
+  exit_policy: { mode: "MANUAL", status: "AVAILABLE",
+    detail: "Manual distances: stop 4, target 6." },
+  session_policy: { mode: "BROKER_HOURS", calendar: "NONE",
+    detail: "Broker-hours mode. No verified session calendar is available offline, so only the weekend close is enforced; holidays and session breaks are not known." },
+  clock: { now_utc: "2026-09-23T12:00:00+00:00", replay_bars: 0, replay_label: "No synthetic price replay.",
     trade_day_jakarta: "2026-09-23", in_session: true },
   notice: "All execution on this page is SIMULATED. No broker order is sent.",
 };
@@ -200,11 +204,35 @@ describe("Gold Monitor five-tab interface", () => {
     expect(screen.getByText(/never closes an open position behind your back/)).toBeInTheDocument();
   });
 
+  it("says the price replay does not move the clock", async () => {
+    await open();
+    tab("Auto Execution");
+    expect(await screen.findByText("Synthetic price replay")).toBeInTheDocument();
+    expect(screen.getByText(/does not move the clock/)).toBeInTheDocument();
+  });
+
+  it("says strategy-derived exits are unavailable rather than pretending", async () => {
+    await open();
+    tab("Auto Execution");
+    expect(screen.queryByText(/UNAVAILABLE/)).not.toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(json({ ...exec,
+      exit_policy: { mode: "DYNAMIC", status: "UNAVAILABLE",
+        detail: "No grounded dynamic stop/target policy is implemented in this phase." } }));
+    fireEvent.click(screen.getByRole("button", { name: "Save execution settings" }));
+    expect(await screen.findByText(/Strategy-derived exits are UNAVAILABLE/)).toBeInTheDocument();
+  });
+
+  it("admits that broker hours has no session calendar", async () => {
+    await open();
+    tab("Auto Execution");
+    expect(await screen.findByText(/No verified session calendar/)).toBeInTheDocument();
+  });
+
   it("steps the simulated clock and reports what settled", async () => {
     await open();
     tab("Auto Execution");
     fetchMock.mockResolvedValueOnce(json({ ...exec, events: ["SIM-ABCDEF0123 closed TP net 5.93"],
-      clock: { ...exec.clock, offset_bars: 4 } }));
+      clock: { ...exec.clock, replay_bars: 4 } }));
     fireEvent.click(await screen.findByRole("button", { name: "Step 4 bars" }));
     expect(await screen.findByText(/closed TP net 5.93/)).toBeInTheDocument();
     expect(screen.getByText("+4 bars")).toBeInTheDocument();
