@@ -281,6 +281,8 @@ def monitor(
     poll_interval: float = POLL_SECONDS,
     submit: Callable[[dict], dict] | None = None,
     issue: Callable[[], str] | None = None,
+    host_clock: Callable[[], datetime] | None = None,
+    monotonic: Callable[[], int] = time.monotonic_ns,
     expected: Callable[[], datetime | None] | None = None,
     report: Callable[[str], None] | None = None,
     bounds: Bounds | None = None,
@@ -322,6 +324,17 @@ def monitor(
 
     Backpressure: the newest unconsumed snapshot wins and the older unconsumed
     ones are accounted as skipped gaps, never back-filled.
+
+    Host observation: with a `host_clock` the loop witnesses the arrival of the
+    capture it accepts, the way MVP 1's `observe` witnesses a manual one. The
+    lower bound is read **before this window's nonce exists**, so a file that
+    echoes that nonce demonstrably arrived after it; the upper bound is read
+    after the file has been parsed, and the elapsed time is measured on the
+    monotonic source so the backend can check the wall clock against it. No
+    timestamp is invented: without a `host_clock` nothing is witnessed and the
+    evidence carries no observation, exactly as before. A host clock that did
+    not move forward across the window makes the capture unusable rather than
+    producing a claim it cannot support.
 
     Recovery: an unreadable snapshot, a failed submission and a verdict that is
     not `VERIFIED` all end that window only; the run continues. A file that
@@ -380,6 +393,9 @@ def monitor(
             break
         waits.clear()
         served = opened
+        # Read before the nonce exists: a capture echoing it cannot predate this.
+        witnessed_from = host_clock() if host_clock is not None else None
+        witnessed_ns = monotonic() if host_clock is not None else 0
         if issue is not None:
             fresh = issue()
             rotate_challenge(directory, fresh, nonce)
@@ -397,7 +413,9 @@ def monitor(
                     consumed.add(skipped.name)
                     record(opened, "BACKPRESSURE_SKIP", "NOT_BACK_FILLED")
                 consumed.add(newest.name)
-                detail, evidence = _assess(newest, nonce, last_bar, wanted)
+                detail, evidence = _assess(
+                    newest, nonce, last_bar, wanted, host_clock=host_clock
+                )
                 if detail is None:
                     break
                 seen = True
@@ -415,6 +433,13 @@ def monitor(
                 sleep(poll_interval)  # The observer may not have published yet.
         if stopped:
             break
+        if evidence is not None and witnessed_from is not None:
+            witness = _witness(evidence, witnessed_from, host_clock, monotonic, witnessed_ns)
+            if witness is None:
+                evidence, seen = None, True
+                record(opened, INVALID_SNAPSHOT, "HOST_CLOCK_UNUSABLE")
+            else:
+                evidence = witness
         if evidence is None:
             if not seen:
                 state = silent_state(opened, calendar, offset_seconds)
@@ -469,22 +494,67 @@ def monitor(
     }
 
 
+def _witness(
+    evidence: dict,
+    started: datetime,
+    host_clock: Callable[[], datetime] | None,
+    monotonic: Callable[[], int],
+    started_ns: int,
+) -> dict | None:
+    """Bound the arrival of this capture between two host readings.
+
+    `started` was read before the nonce this capture echoes existed, so it is a
+    genuine lower bound on the file's arrival. The upper bound is read now,
+    after the file has been read and parsed. Both must enclose the bridge read
+    the snapshot carries and the host clock must have moved forward, or the
+    observation is refused: an unusable clock yields no claim at all.
+    """
+    assert host_clock is not None
+    finished = host_clock()
+    elapsed = monotonic() - started_ns
+    if finished <= started or elapsed <= 0:
+        return None
+    if not (
+        started
+        <= datetime.fromisoformat(evidence["bridge_read_before_utc"])
+        <= datetime.fromisoformat(evidence["bridge_read_after_utc"])
+        <= finished
+    ):
+        return None
+    return {
+        **evidence,
+        "host_observed_before_utc": started.isoformat(),
+        "host_observed_after_utc": finished.isoformat(),
+        "host_monotonic_elapsed_ns": elapsed,
+    }
+
+
 def _assess(
     path: Path,
     nonce: str | None,
     last_bar: datetime | None,
     wanted: datetime | None = None,
+    host_clock: Callable[[], datetime] | None = None,
 ) -> tuple[str | None, dict | None]:
     """Why this snapshot cannot be an automatic observation, and the evidence.
 
     `wanted` is the expected raw broker candle when a fixture injects one.
+
+    `host_clock` is the same host UTC clock the witnessing uses, so the read
+    this function stamps falls inside the observation window the caller is
+    about to record. Without one the read is stamped from the wall clock, as
+    the one-shot relay has always done.
 
     The reason is None when it may be accepted, and the snapshot is parsed once
     so the caller never re-reads it. The checks are ordered so that a file
     which simply will not parse is never reported as another broker.
     """
     try:
-        evidence = collect(path)
+        evidence = (
+            collect(path, before=host_clock(), after=host_clock())
+            if host_clock is not None
+            else collect(path)
+        )
     except (OSError, UnicodeError, ValueError):
         return ("FOREIGN_IDENTITY" if foreign_identity(path) else "UNPARSEABLE", None)
     echoed = evidence.get("capture_challenge")

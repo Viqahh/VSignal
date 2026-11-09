@@ -40,8 +40,12 @@ from app.local_gold_cycle import (
     CORRUPT_REASON,
     DUPLICATE_REASON,
     EVALUATION_FAILED_REASON,
+    FUTURE_REQUEST_REASON,
     LOST_CLAIM_REASON,
+    STALE_REQUEST_REASON,
+    UNALIGNED_REASON,
     UNEVALUATED_REASON,
+    CandleMismatch,
     offline_verdict,
     run_cycle,
 )
@@ -712,9 +716,18 @@ def test_the_clock_cannot_be_reached_from_the_http_surface(monkeypatch, tmp_path
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
     client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
 
-    response = client.post(
+    # W2 parses the body, so a caller that sends anything but the candle it
+    # means is refused outright rather than having its keys ignored.
+    refused = client.post(
         "/api/local/gold/cycle",
         json={"clock": "2020-01-01T00:00:00+00:00", "now": "2020-01-01T00:00:00+00:00"},
+        headers={"authorization": f"Bearer {'o' * 32}"},
+    )
+
+    assert refused.status_code == 422
+
+    response = client.post(
+        "/api/local/gold/cycle",
         headers={"authorization": f"Bearer {'o' * 32}"},
     )
 
@@ -791,3 +804,260 @@ def test_a_journal_written_before_mvp2a_opens_unchanged(tmp_path: Path):
     assert journal.last_processed_bar() is None
     assert cycles(journal) == []
     assert journal.claim_cycle(BAR, NOW)[0] == "CLAIMED"
+
+
+# ------------------------------------------------- W2: bar-scoped cycle
+
+
+def bound_client(monkeypatch, tmp_path: Path, journal: Journal | None = None) -> TestClient:
+    """The real cycle route over loopback, on this journal and policy."""
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_DB", str(tmp_path / "gold.db"))
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", "o" * 32)
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
+    monkeypatch.setattr(gold_api, "_policy", lambda: None)
+    assert journal is None or journal.path.name == "gold.db"
+    return TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345))
+
+
+def ask(client: TestClient, bar: datetime | None = None, **kwargs):
+    headers = {"authorization": f"Bearer {'o' * 32}"}
+    if bar is not None:
+        kwargs["json"] = {"bar_open_utc": bar.isoformat()}
+    return client.post("/api/local/gold/cycle", headers=headers, **kwargs)
+
+
+def test_a_named_candle_that_is_the_completed_one_cycles_exactly_as_before(
+    monkeypatch, tmp_path: Path
+):
+    client = bound_client(monkeypatch, tmp_path)
+
+    answer = ask(client, completed_bar(datetime.now(UTC)))
+
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["cycle"] == "RECORDED"
+    assert body["bar_open_utc"] == completed_bar(datetime.now(UTC)).isoformat()
+    # Still the engine's own verdict: naming a candle grants nothing.
+    assert body["verification"] == "UNAVAILABLE"
+    assert body["delivery"] == "DISABLED"
+
+
+@pytest.mark.parametrize(
+    ("shift", "reason"),
+    [
+        (timedelta(minutes=-15), STALE_REQUEST_REASON),
+        (timedelta(minutes=-900), STALE_REQUEST_REASON),
+        (timedelta(minutes=15), FUTURE_REQUEST_REASON),
+        (timedelta(minutes=30), FUTURE_REQUEST_REASON),
+        (timedelta(minutes=5), UNALIGNED_REASON),
+        (timedelta(seconds=1), UNALIGNED_REASON),
+    ],
+)
+def test_a_candle_this_engine_is_not_completing_is_refused_before_the_claim(
+    monkeypatch, tmp_path: Path, shift: timedelta, reason: str
+):
+    client = bound_client(monkeypatch, tmp_path)
+    journal = Journal(tmp_path / "gold.db")
+
+    answer = ask(client, completed_bar(datetime.now(UTC)) + shift)
+
+    assert answer.status_code == 409
+    assert answer.json()["detail"] == reason
+    # Nothing claimed, nothing recorded, and the watermark never moved.
+    assert cycles(journal) == []
+    assert journal.last_processed_bar() is None
+    assert claim(journal) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"bar_open_utc": "2026-10-29T10:45:00"},  # no timezone
+        {"bar_open_utc": "2026-10-29T10:45:00+02:00"},  # not UTC
+        {"bar_open_utc": "not-a-time"},
+        {"bar_open_utc": None},
+        {"bar_open_utc": completed_bar(datetime.now(UTC)).isoformat(), "clock": "now"},
+        {"bar": completed_bar(datetime.now(UTC)).isoformat()},
+        {},
+    ],
+)
+def test_a_malformed_or_padded_cycle_request_is_refused(
+    monkeypatch, tmp_path: Path, body: dict
+):
+    client = bound_client(monkeypatch, tmp_path)
+
+    answer = ask(client, json=body)
+
+    assert answer.status_code == 422
+    assert cycles(Journal(tmp_path / "gold.db")) == []
+
+
+def test_an_oversized_cycle_request_is_refused_unread(monkeypatch, tmp_path: Path):
+    client = bound_client(monkeypatch, tmp_path)
+
+    answer = ask(client, content=b'{"bar_open_utc":"' + b"9" * 5000 + b'"}')
+
+    assert answer.status_code == 413
+    assert cycles(Journal(tmp_path / "gold.db")) == []
+
+
+def test_the_named_candle_cannot_move_the_bar_the_engine_processes(
+    monkeypatch, tmp_path: Path
+):
+    """The request names a candle; it never supplies one."""
+    client = bound_client(monkeypatch, tmp_path)
+    bar = completed_bar(datetime.now(UTC))
+
+    body = ask(client, bar).json()
+
+    assert body["bar_open_utc"] == bar.isoformat()
+    # And the only candle it will accept is the engine's own.
+    assert ask(client, bar - timedelta(minutes=15)).status_code == 409
+
+
+def test_a_retried_request_for_the_same_candle_is_a_duplicate_not_a_second_cycle(
+    tmp_path: Path
+):
+    journal = armed(tmp_path)
+    checked(journal)
+    clock = lambda: NOW  # noqa: E731 - the injected simulated clock
+
+    first = run_cycle(journal, alert_policy, clock=clock, bar_open_utc=BAR)
+    second = run_cycle(journal, alert_policy, clock=clock, bar_open_utc=BAR)
+
+    assert first["cycle"] == "RECORDED"
+    assert first["verification"] == "VERIFIED"
+    assert second["cycle"] == "DUPLICATE"
+    assert second["reason"] == DUPLICATE_REASON
+    assert len(cycles(journal)) == 1
+    # The durable watermark is still the only deduplication authority.
+    assert journal.last_processed_bar() == BAR
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
+
+
+def test_naming_the_wrong_candle_evaluates_nothing_at_all(monkeypatch, tmp_path: Path):
+    """Refused before the claim: no evaluation, no provider, no row."""
+    journal = armed(tmp_path)
+    checked(journal)
+    seen, evaluate = counted()
+    monkeypatch.setattr(cycle_module, "offline_verdict", evaluate)
+
+    with pytest.raises(CandleMismatch) as refused:
+        run_cycle(
+            journal, alert_policy, clock=lambda: NOW, bar_open_utc=BAR - timedelta(minutes=15)
+        )
+
+    assert refused.value.reason == STALE_REQUEST_REASON
+    assert refused.value.completed == BAR
+    assert seen == []  # the evaluation was never reached
+    assert cycles(journal) == []
+    assert claim(journal) is None
+    assert journal.last_processed_bar() is None
+
+
+def test_the_binding_is_checked_before_and_after_the_evaluation(tmp_path: Path):
+    """A boundary that moves mid-cycle still fails closed, as in MVP2-A."""
+    journal = armed(tmp_path)
+    checked(journal)
+    readings = iter([NOW, NOW + timedelta(minutes=15), NOW + timedelta(minutes=15)])
+
+    outcome = run_cycle(
+        journal, alert_policy, clock=lambda: next(readings), bar_open_utc=BAR
+    )
+
+    assert outcome["cycle"] == "RECORDED"
+    assert outcome["bar_open_utc"] == BAR.isoformat()
+    assert outcome["verification"] == "UNAVAILABLE"
+    assert outcome["reason"] == BOUNDARY_REASON
+    assert outcome["alert"] == "NONE"
+
+
+def test_an_unnamed_cycle_keeps_the_original_contract(tmp_path: Path):
+    """Backward compatibility: no body, no change in behaviour."""
+    journal = armed(tmp_path)
+    checked(journal)
+
+    outcome = run_cycle(journal, alert_policy, clock=lambda: NOW)
+
+    assert outcome["cycle"] == "RECORDED"
+    assert outcome["bar_open_utc"] == BAR.isoformat()
+    assert outcome["verification"] == "VERIFIED"
+
+
+def test_the_named_candle_must_also_be_the_candle_of_the_verified_evidence(
+    tmp_path: Path
+):
+    """Three-way binding: request, engine clock and evidence must agree.
+
+    Naming the engine's own candle is not enough. The verdict still comes from
+    the evidence, so a request for the completed candle while the evidence is
+    about another one records the mismatch and never verifies or reserves.
+    """
+    earlier = evidence(
+        closed_open_server=(BAR - timedelta(minutes=15)).replace(tzinfo=None),
+        running_open_server=BAR.replace(tzinfo=None),
+        tick_time_server=(BAR + timedelta(minutes=1)).replace(tzinfo=None),
+    )
+    journal = armed(tmp_path, earlier)
+    checked(journal, earlier, bar=BAR)
+
+    outcome = run_cycle(journal, alert_policy, clock=lambda: NOW, bar_open_utc=BAR)
+
+    assert outcome["cycle"] == "RECORDED"
+    assert outcome["bar_open_utc"] == BAR.isoformat()
+    assert outcome["verification"] == "UNAVAILABLE"
+    assert outcome["reason"] == CANDLE_MISMATCH_REASON
+    assert outcome["direction"] == "NONE"
+    assert outcome["alert"] == "NONE"
+    assert alerts(journal) == []
+
+
+def test_two_concurrent_named_requests_evaluate_once_and_record_once(
+    monkeypatch, tmp_path: Path
+):
+    journal = armed(tmp_path)
+    checked(journal)
+    seen, evaluate = counted()
+    monkeypatch.setattr(cycle_module, "offline_verdict", evaluate)
+    start = threading.Barrier(2)
+    outcomes: list = []
+
+    def worker():
+        start.wait(timeout=10)
+        outcomes.append(
+            run_cycle(journal, alert_policy, clock=lambda: NOW, bar_open_utc=BAR)
+        )
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive()
+
+    assert sorted(outcome["cycle"] for outcome in outcomes) == ["DUPLICATE", "RECORDED"]
+    assert len(seen) == 1  # naming the candle adds no second evaluation
+    assert len(cycles(journal)) == 1
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
+
+
+def test_the_unnamed_path_cannot_verify_a_candle_its_evidence_is_not_about(
+    tmp_path: Path
+):
+    """The legacy call is weaker only in what the caller can prove, not in what
+    the engine will verify: every binding behind it is unchanged."""
+    earlier = evidence(
+        closed_open_server=(BAR - timedelta(minutes=15)).replace(tzinfo=None),
+        running_open_server=BAR.replace(tzinfo=None),
+        tick_time_server=(BAR + timedelta(minutes=1)).replace(tzinfo=None),
+    )
+    journal = armed(tmp_path, earlier)
+    checked(journal, earlier, bar=BAR)
+
+    outcome = run_cycle(journal, alert_policy, clock=lambda: NOW)
+
+    assert outcome["verification"] == "UNAVAILABLE"
+    assert outcome["reason"] == CANDLE_MISMATCH_REASON
+    assert alerts(journal) == []
+    assert journal.last_processed_bar() == BAR  # the watermark still advanced
