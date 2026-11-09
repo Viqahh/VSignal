@@ -71,6 +71,21 @@ async function horizontalOverflow(page: Page): Promise<number> {
 }
 
 test.describe("Performance page", () => {
+  test("trade Win Rate stays N/A on historical and forward views", async ({ page }) => {
+    for (const [query, evidenceClass] of [
+      ["", "HISTORICAL_SIMULATED"],
+      ["?evidence=forward", "FORWARD_OBSERVED"],
+    ]) {
+      await page.goto(`/performance${query}`);
+      const section = page.getByRole("region", { name: "Simulated Trade Win Rate" });
+      await expect(section).toHaveAttribute("data-evidence-class", evidenceClass);
+      await expect(section.getByTestId("trade-win-rate-status")).toHaveText(
+        "N/A — execution and cost evidence not independently validated",
+      );
+      expect(await section.textContent()).not.toMatch(/\d|%/);
+    }
+  });
+
   test("navigation reaches the page and marks it current", async ({ page }) => {
     await page.goto("/");
     const link = page
@@ -216,7 +231,6 @@ test.describe("Performance page", () => {
         expect(raw, `missing disclosure on ${url}`).toContain(denial);
       }
       for (const forbidden of [
-        "win rate",
         "accuracy",
         "profitable",
         "sharpe",

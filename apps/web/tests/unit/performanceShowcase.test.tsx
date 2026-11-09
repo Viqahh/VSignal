@@ -301,7 +301,6 @@ describe("what the preview shows", () => {
     await renderPage();
     const text = (document.body.textContent ?? "").toLowerCase();
     for (const forbidden of [
-      "win rate",
       "accuracy",
       "profitable",
       "sharpe",

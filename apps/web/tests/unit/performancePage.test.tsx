@@ -77,6 +77,25 @@ describe("the /performance gate", () => {
 });
 
 describe("evidence separation", () => {
+  it("keeps simulated trade readiness unavailable in each evidence class", async () => {
+    for (const [selection, evidenceClass] of [
+      ["historical", "HISTORICAL_SIMULATED"],
+      ["forward", "FORWARD_OBSERVED"],
+    ] as const) {
+      cleanup();
+      await renderPage({ evidence: selection });
+      const section = screen.getByRole("region", { name: "Simulated Trade Win Rate" });
+      expect(section).toHaveAttribute("data-evidence-class", evidenceClass);
+      expect(within(section).getByTestId("trade-win-rate-status")).toHaveTextContent(
+        "N/A — execution and cost evidence not independently validated",
+      );
+      expect(section.textContent).not.toMatch(/\d|%/);
+      if (selection === "forward") {
+        expect(section).toHaveTextContent("Forward trade Win Rate remains unavailable");
+      }
+    }
+  });
+
   it("renders the historical population alone by default", async () => {
     await renderPage();
     expect(
@@ -676,7 +695,7 @@ describe("the breakdown table", () => {
 });
 
 describe("forbidden claims", () => {
-  it("renders no win rate, accuracy, profitability or predictive claim", async () => {
+  it("renders no numeric Win Rate, accuracy, profitability or predictive claim", async () => {
     for (const params of [{}, { evidence: "forward" }]) {
       cleanup();
       await renderPage(params as Params);
@@ -705,7 +724,6 @@ describe("forbidden claims", () => {
       // forecast". These are the forbidden *affirmative* claims only --
       // the same distinction the A4 copy-regression suite draws.
       for (const forbidden of [
-        "win rate",
         "winrate",
         "accuracy",
         "profitable",
