@@ -272,6 +272,8 @@ class ApprovedPolicy(BaseModel):
 
 
 CYCLE_HISTORY_LIMIT = 1000
+# What the status view carries: six hours of M15 audit, not the whole table.
+CYCLE_VIEW_LIMIT = 24
 INTERRUPTED_REASON = "Cycle interrupted before its verdict was recorded"
 
 
@@ -294,6 +296,33 @@ def _claimed_row(raw: str) -> int | None:
     except (ValueError, TypeError, KeyError):
         return None
     return claimed if isinstance(claimed, int) else None
+
+
+def alert_bar_key(analysis: CrossAssetAnalysis) -> str:
+    """The one-alert-per-candle identity, shared by reservation and withdrawal."""
+    return hashlib.sha256(
+        json.dumps(
+            [analysis.instrument, analysis.timeframe, analysis.latest_observation]
+        ).encode()
+    ).hexdigest()
+
+
+def view_binding(view: dict | None) -> str | None:
+    """What a saved decision must be bound to: the very view it came from."""
+    if not view:
+        return None
+    decision = view.get("decision") or {}
+    return hashlib.sha256(
+        json.dumps(
+            [
+                view.get("evidence_nonce"),
+                view.get("policy_fingerprint"),
+                view.get("checked_at_utc"),
+                decision.get("latest_observation"),
+                decision.get("generated_at"),
+            ]
+        ).encode()
+    ).hexdigest()
 
 
 def policy_fingerprint(policy: ApprovedPolicy) -> str:
@@ -724,7 +753,11 @@ class Journal:
 
     def device_bound(self) -> bool:
         with self.open() as db:
-            row = db.execute("SELECT value FROM state WHERE key='device_binding'").fetchone()
+            return self._device_bound(db)
+
+    @staticmethod
+    def _device_bound(db: sqlite3.Connection) -> bool:
+        row = db.execute("SELECT value FROM state WHERE key='device_binding'").fetchone()
         if row is None:
             return False
         try:
@@ -753,7 +786,9 @@ class Journal:
 
     def clear_view(self) -> None:
         with self.open() as db:
-            db.execute("DELETE FROM state WHERE key='last_view'")
+            db.execute(
+                "DELETE FROM state WHERE key IN ('last_view','last_analysis')"
+            )
 
     def cancel_pending(self) -> None:
         with self.open() as db:
@@ -805,7 +840,9 @@ class Journal:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR REPLACE INTO state VALUES ('source_invalid', '1')")
             db.execute("INSERT OR REPLACE INTO state VALUES ('running', '0')")
-            db.execute("DELETE FROM state WHERE key='last_view'")
+            db.execute(
+                "DELETE FROM state WHERE key IN ('last_view','last_analysis')"
+            )
             self._cancel_pending(db)
 
     def source_invalid(self) -> bool:
@@ -823,6 +860,194 @@ class Journal:
             return BrokerEvidence.model_validate_json(row[0]) if row else None
         except ValidationError:
             return None
+
+    def cycle_history(self, limit: int = CYCLE_VIEW_LIMIT) -> list[dict]:
+        """The most recent audit rows, newest first, for the status view."""
+        with self.open() as db:
+            rows = db.execute(
+                "SELECT bar_open,recorded,verification,reason,direction,alert,session "
+                "FROM cycles ORDER BY id DESC LIMIT ?",
+                (max(0, min(limit, CYCLE_HISTORY_LIMIT)),),
+            ).fetchall()
+        return [
+            {
+                "bar_open_utc": row[0],
+                "recorded_utc": row[1],
+                "verification": row[2],
+                "reason": row[3],
+                "direction": row[4],
+                "alert": row[5],
+                "session": row[6],
+            }
+            for row in rows
+        ]
+
+    def save_checked(self, view: dict, analysis: CrossAssetAnalysis) -> None:
+        """Store a completed check's view and its canonical decision as one unit.
+
+        Both rows are written in one transaction and the decision carries the
+        binding of the view it came from, so a reader can never pair an older
+        decision with a newer view, nor see one of the two half-written.
+        """
+        payload = json.dumps(
+            {"binding": view_binding(view), "analysis": analysis.model_dump_json()}
+        )
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR REPLACE INTO state VALUES ('last_view', ?)", (json.dumps(view),))
+            db.execute("INSERT OR REPLACE INTO state VALUES ('last_analysis', ?)", (payload,))
+
+    def last_analysis(self) -> CrossAssetAnalysis | None:
+        """The decision of the current view, or nothing at all.
+
+        View and decision are read in one transaction and the binding must
+        match, so a decision left over from an earlier check — or one whose
+        view has since been invalidated — is never reservable.
+        """
+        with self.open() as db:
+            db.execute("BEGIN")
+            return self._bound_analysis(db)
+
+    @classmethod
+    def _bound_analysis(cls, db: sqlite3.Connection) -> CrossAssetAnalysis | None:
+        """The decision of the view that is current in this transaction."""
+        view = cls._stored_view(db)
+        row = db.execute("SELECT value FROM state WHERE key='last_analysis'").fetchone()
+        if row is None or view is None:
+            return None
+        try:
+            stored = json.loads(row[0])
+            if stored.get("binding") != view_binding(view):
+                return None
+            return CrossAssetAnalysis.model_validate_json(stored["analysis"])
+        except (ValidationError, ValueError, TypeError, KeyError, AttributeError):
+            return None
+
+    @staticmethod
+    def _stored_view(db: sqlite3.Connection) -> dict | None:
+        row = db.execute("SELECT value FROM state WHERE key='last_view'").fetchone()
+        try:
+            return json.loads(row[0]) if row else None
+        except (ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def _latest_evidence(db: sqlite3.Connection) -> BrokerEvidence | None:
+        invalid = db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone()
+        if invalid == ("1",):
+            return None
+        row = db.execute("SELECT payload FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
+        try:
+            return BrokerEvidence.model_validate_json(row[0]) if row else None
+        except ValidationError:
+            return None
+
+    def finalize_cycle(
+        self,
+        row_id: int,
+        verification: str,
+        reason: str,
+        direction: str,
+        *,
+        policy: ApprovedPolicy | None,
+        bar_open: datetime,
+        now: datetime,
+    ) -> tuple[bool, str]:
+        """Record this cycle's verdict and, if every gate allows, its alert.
+
+        One transaction, so there is no window in which a reservation exists
+        without the cycle that claims it: a crash, a takeover or a restart in
+        the middle rolls both back, leaving the row `CLAIMED` for the next
+        claim to mark `INTERRUPTED` and no reservable or exportable alert.
+
+        The reservation is revalidated here, against the state this
+        transaction sees: the claim must still be ours, the current view must
+        still be the VERIFIED one this candle was judged on, its decision must
+        still be bound to it, the evidence must still be the one it verified,
+        and the policy must still be the one it was verified under. MVP 1's own
+        gates then decide, at this moment, whether an alert may exist.
+
+        Returns `(resolved, alert state)`.
+        """
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not self._holds_claim(db, row_id):
+                return False, "NONE"
+            alert = self._cycle_alert(db, verification, direction, policy, bar_open, now)
+            self._record_verdict(db, row_id, verification, reason, direction, alert)
+        return True, alert
+
+    def _cycle_alert(
+        self,
+        db: sqlite3.Connection,
+        verification: str,
+        direction: str,
+        policy: ApprovedPolicy | None,
+        bar_open: datetime,
+        now: datetime,
+    ) -> str:
+        if direction not in ("BUY", "SELL"):
+            return "NONE"
+        if verification != "VERIFIED" or policy is None:
+            return "SUPPRESSED"
+        view = self._stored_view(db)
+        analysis = self._bound_analysis(db)
+        evidence = self._latest_evidence(db)
+        if (
+            view is None
+            or analysis is None
+            or evidence is None
+            # The same check, start to finish: this candle's verdict came from
+            # a VERIFIED view, and that is still the view, decision, evidence
+            # and policy in force now.
+            or view.get("verification") != "VERIFIED"
+            or view.get("evidence_nonce") != evidence.nonce
+            or view.get("policy_fingerprint") != policy_fingerprint(policy)
+            or analysis.direction.value != direction
+            or analysis.latest_observation != bar_open.isoformat().replace("+00:00", "Z")
+            or not self._reservable(analysis, evidence, policy, now)
+            # An unapproved monitor is silence, not a refused duplicate: no
+            # device binding, no consent or no live session suppresses.
+            or not self._device_bound(db)
+            or self._state(db, "consent") != "1"
+            or session_started(self._state(db, "running"), now) is None
+        ):
+            return "SUPPRESSED"
+        return "RESERVED_DISABLED" if self._reserve(db, analysis, evidence, policy, now) else (
+            "DUPLICATE_OR_COOLDOWN"
+        )
+
+    @staticmethod
+    def _state(db: sqlite3.Connection, key: str) -> str | None:
+        row = db.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    @staticmethod
+    def _holds_claim(db: sqlite3.Connection, row_id: int) -> bool:
+        row = db.execute("SELECT value FROM state WHERE key='cycle_claim'").fetchone()
+        try:
+            held = json.loads(row[0]) if row else None
+        except (ValueError, TypeError):
+            return False
+        return isinstance(held, dict) and held.get("row_id") == row_id and (
+            held.get("run_id") == RUN_ID
+        )
+
+    @staticmethod
+    def _record_verdict(
+        db: sqlite3.Connection,
+        row_id: int,
+        verification: str,
+        reason: str,
+        direction: str,
+        alert: str,
+    ) -> None:
+        db.execute(
+            "UPDATE cycles SET verification=?, reason=?, direction=?, alert=? "
+            "WHERE id=? AND verification='CLAIMED'",
+            (verification, reason, direction, alert, row_id),
+        )
+        db.execute("DELETE FROM state WHERE key='cycle_claim'")
 
     def last_processed_bar(self) -> datetime | None:
         """The deduplication watermark, or None before the first cycle.
@@ -908,7 +1133,7 @@ class Journal:
     def resolve_cycle(
         self, row_id: int, verification: str, reason: str, direction: str, alert: str
     ) -> bool:
-        """Record the verdict for a claim this process still holds.
+        """Record a verdict for a claim this process still holds, reserving nothing.
 
         A claim another cycle has already taken over, or one from a previous
         process, is never resolved: its row keeps the `INTERRUPTED` verdict
@@ -916,21 +1141,9 @@ class Journal:
         """
         with self.open() as db:
             db.execute("BEGIN IMMEDIATE")
-            claim = db.execute("SELECT value FROM state WHERE key='cycle_claim'").fetchone()
-            try:
-                held = json.loads(claim[0]) if claim else None
-            except (ValueError, TypeError):
-                held = None
-            if not isinstance(held, dict) or held.get("row_id") != row_id or (
-                held.get("run_id") != RUN_ID
-            ):
+            if not self._holds_claim(db, row_id):
                 return False
-            db.execute(
-                "UPDATE cycles SET verification=?, reason=?, direction=?, alert=? "
-                "WHERE id=? AND verification='CLAIMED'",
-                (verification, reason, direction, alert, row_id),
-            )
-            db.execute("DELETE FROM state WHERE key='cycle_claim'")
+            self._record_verdict(db, row_id, verification, reason, direction, alert)
         return True
 
     def reserve_alert(
@@ -940,7 +1153,21 @@ class Journal:
         policy: ApprovedPolicy,
         now: datetime,
     ) -> bool:
-        if not self.device_bound() or (
+        if not self._reservable(analysis, evidence, policy, now):
+            return False
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return self._reserve(db, analysis, evidence, policy, now)
+
+    @staticmethod
+    def _reservable(
+        analysis: CrossAssetAnalysis,
+        evidence: BrokerEvidence,
+        policy: ApprovedPolicy,
+        now: datetime,
+    ) -> bool:
+        """MVP 1's own approval, scope, freshness, identity and expiry gates."""
+        if (
             analysis.direction.value not in ("BUY", "SELL")
             or analysis.instrument != "XAUUSD"
             or analysis.timeframe != "M15"
@@ -963,12 +1190,24 @@ class Journal:
             or quote_eligibility(evidence, analysis.entry, policy) != "ELIGIBLE"
         ):
             return False
-        if (
-            not bar_open
-            <= now
-            <= bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
-        ):
-            return False
+        return bool(
+            bar_open <= now <= bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
+        )
+
+    def _reserve(
+        self,
+        db: sqlite3.Connection,
+        analysis: CrossAssetAnalysis,
+        evidence: BrokerEvidence,
+        policy: ApprovedPolicy,
+        now: datetime,
+    ) -> bool:
+        """The durable half: session, consent, binding, cooldown and one per candle.
+
+        It runs inside the caller's transaction, so a cycle can write the alert
+        and its own audit verdict together or not at all.
+        """
+        bar_open = datetime.fromisoformat(analysis.latest_observation.replace("Z", "+00:00"))
         event_key = hashlib.sha256(
             json.dumps(
                 [
@@ -987,55 +1226,51 @@ class Journal:
                 ]
             ).encode()
         ).hexdigest()
-        bar_key = hashlib.sha256(
-            json.dumps(
-                [analysis.instrument, analysis.timeframe, analysis.latest_observation]
-            ).encode()
-        ).hexdigest()
+        bar_key = alert_bar_key(analysis)
         expires = bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
-        with self.open() as db:
-            db.execute("BEGIN IMMEDIATE")
-            running = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
-            latest = db.execute("SELECT nonce FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
-            invalid = db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone()
-            started = session_started(running[0] if running else None, now)
-            capture_lower = evidence.terminal_capture_utc or evidence.host_observed_before_utc
-            if (
-                started is None
-                or capture_lower is None
-                or capture_lower < started
-                or latest != (evidence.nonce,)
-                or invalid == ("1",)
-            ):
-                return False
+        if not self._device_bound(db):
+            return False
+        running = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
+        latest = db.execute("SELECT nonce FROM evidence ORDER BY id DESC LIMIT 1").fetchone()
+        invalid = db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone()
+        started = session_started(running[0] if running else None, now)
+        capture_lower = evidence.terminal_capture_utc or evidence.host_observed_before_utc
+        if (
+            started is None
+            or capture_lower is None
+            or capture_lower < started
+            or latest != (evidence.nonce,)
+            or invalid == ("1",)
+        ):
+            return False
+        db.execute(
+            "DELETE FROM alerts WHERE created < ?", ((now - timedelta(days=30)).isoformat(),)
+        )
+        consent = db.execute("SELECT value FROM state WHERE key='consent'").fetchone()
+        if consent != ("1",):
+            return False
+        last = db.execute("SELECT created FROM alerts ORDER BY created DESC LIMIT 1").fetchone()
+        if last and now - datetime.fromisoformat(last[0]) < timedelta(
+            seconds=policy.cooldown_seconds
+        ):
+            return False
+        try:
             db.execute(
-                "DELETE FROM alerts WHERE created < ?", ((now - timedelta(days=30)).isoformat(),)
+                "INSERT INTO alerts VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    event_key,
+                    bar_key,
+                    policy.approval_id,
+                    hashlib.sha256(policy.model_dump_json().encode()).hexdigest(),
+                    now.isoformat(),
+                    expires.isoformat(),
+                    analysis.model_dump_json(),
+                    evidence.model_dump_json(),
+                    "DISABLED",
+                ),
             )
-            consent = db.execute("SELECT value FROM state WHERE key='consent'").fetchone()
-            if consent != ("1",):
-                return False
-            last = db.execute("SELECT created FROM alerts ORDER BY created DESC LIMIT 1").fetchone()
-            if last and now - datetime.fromisoformat(last[0]) < timedelta(
-                seconds=policy.cooldown_seconds
-            ):
-                return False
-            try:
-                db.execute(
-                    "INSERT INTO alerts VALUES (?,?,?,?,?,?,?,?,?)",
-                    (
-                        event_key,
-                        bar_key,
-                        policy.approval_id,
-                        hashlib.sha256(policy.model_dump_json().encode()).hexdigest(),
-                        now.isoformat(),
-                        expires.isoformat(),
-                        analysis.model_dump_json(),
-                        evidence.model_dump_json(),
-                        "DISABLED",
-                    ),
-                )
-            except sqlite3.IntegrityError:
-                return False
+        except sqlite3.IntegrityError:
+            return False
         return True
 
     def export_one(self, path: Path, policy: ApprovedPolicy, now: datetime) -> bool:

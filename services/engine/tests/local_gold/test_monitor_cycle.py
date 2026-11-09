@@ -132,7 +132,9 @@ def checked(journal: Journal, broker=None, *, bar: datetime | None = None) -> di
         "evidence_nonce": broker.nonce,
         "policy_fingerprint": policy_fingerprint(alert_policy()),
     }
-    journal.save_view(view)
+    # What the real Check Now leaves behind: the view and the canonical
+    # decision bound to it, written as one unit.
+    journal.save_checked(view, analysis)
     return view
 
 
@@ -180,10 +182,10 @@ def test_one_cycle_per_bar_and_a_second_request_is_refused(tmp_path: Path):
     assert first["bar_open_utc"] == BAR.isoformat()
     assert first["verification"] == "VERIFIED"
     assert first["direction"] == "BUY"
-    assert first["alert"] == "SUPPRESSED"
+    assert first["alert"] == "RESERVED_DISABLED"
     assert first["delivery"] == "DISABLED"
     assert cycles(journal) == [
-        (BAR.isoformat(), "VERIFIED", VERIFIED_REASON, "BUY", "SUPPRESSED", "LIVE")
+        (BAR.isoformat(), "VERIFIED", VERIFIED_REASON, "BUY", "RESERVED_DISABLED", "LIVE")
     ]
     assert journal.last_processed_bar() == BAR
     assert claim(journal) is None
@@ -193,7 +195,8 @@ def test_one_cycle_per_bar_and_a_second_request_is_refused(tmp_path: Path):
     assert second["cycle"] == "DUPLICATE"
     assert second["reason"] == DUPLICATE_REASON
     assert len(cycles(journal)) == 1
-    assert alerts(journal) == []
+    # The refused duplicate reserves nothing: still the one alert.
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
 
 
 def test_the_next_bar_is_a_new_cycle_and_a_replayed_clock_is_a_duplicate(
@@ -256,9 +259,10 @@ def test_a_comparison_from_other_evidence_or_another_policy_is_not_this_candles(
 def test_a_candle_boundary_crossed_mid_cycle_fails_closed(tmp_path: Path):
     journal = armed(tmp_path)
     checked(journal)
-    readings = iter([NOW, NOW + timedelta(minutes=15)])
+    readings = iter([NOW])
+    rolled = NOW + timedelta(minutes=15)
 
-    outcome = run_cycle(journal, alert_policy, clock=lambda: next(readings))
+    outcome = run_cycle(journal, alert_policy, clock=lambda: next(readings, rolled))
 
     assert outcome["cycle"] == "RECORDED"
     assert outcome["bar_open_utc"] == BAR.isoformat()
@@ -282,7 +286,7 @@ def test_a_cycle_acquires_nothing_even_with_a_valid_policy_and_fresh_comparison(
     # The autouse fixture makes the gateway and the analysis service explode if
     # a cycle reaches them, and nothing in the cycle's import graph can.
     assert outcome["verification"] == "VERIFIED"
-    assert alerts(journal) == []
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
     # Structurally, not just by patching: the cycle module names no gateway or
     # analysis service at all, and imports nothing from the HTTP layer that
     # could reach one.
@@ -343,7 +347,7 @@ def test_a_no_trade_verdict_is_recorded_and_stays_silent(tmp_path: Path):
     assert alerts(journal) == []
 
 
-def test_a_verified_buy_reserves_nothing_and_leaves_delivery_disabled(
+def test_a_verified_buy_reserves_one_alert_and_leaves_delivery_disabled(
     tmp_path: Path
 ):
     journal = armed(tmp_path)
@@ -352,10 +356,10 @@ def test_a_verified_buy_reserves_nothing_and_leaves_delivery_disabled(
     outcome = run_cycle(journal, alert_policy, clock=lambda: NOW)
 
     assert outcome["direction"] == "BUY"
-    assert outcome["alert"] == "SUPPRESSED"
+    assert outcome["alert"] == "RESERVED_DISABLED"
     assert outcome["delivery"] == "DISABLED"
-    # Reservation is MVP2-C's: no alert row, no handoff file, no export.
-    assert alerts(journal) == []
+    # Reserved, never delivered: one row, no handoff file, no export.
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
     assert sorted(path.name for path in tmp_path.iterdir()) == ["gold.db"]
 
 
@@ -473,9 +477,10 @@ def test_two_concurrent_requests_evaluate_once_and_record_once(
     # interleaving: the watermark is taken before any evaluation runs.
     assert len(seen) == 1
     assert cycles(journal) == [
-        (BAR.isoformat(), "VERIFIED", VERIFIED_REASON, "BUY", "SUPPRESSED", "LIVE")
+        (BAR.isoformat(), "VERIFIED", VERIFIED_REASON, "BUY", "RESERVED_DISABLED", "LIVE")
     ]
-    assert alerts(journal) == []
+    # One evaluation, and therefore exactly one reserved alert.
+    assert [row[1] for row in alerts(journal)] == ["DISABLED"]
     assert claim(journal) is None
 
 
@@ -573,7 +578,10 @@ def test_a_lost_claim_is_reported_not_silently_recorded(
     monkeypatch, tmp_path: Path
 ):
     journal = armed(tmp_path)
-    monkeypatch.setattr(Journal, "resolve_cycle", lambda *_args, **_kwargs: False)
+    # A claim that is no longer ours: the journal refuses to finalize it.
+    monkeypatch.setattr(
+        Journal, "finalize_cycle", lambda *_args, **_kwargs: (False, "NONE")
+    )
 
     outcome = run_cycle(journal, alert_policy, clock=lambda: NOW)
 
