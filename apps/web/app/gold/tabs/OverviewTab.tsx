@@ -44,8 +44,9 @@ export function OverviewTab({ view, exec, go }: {
 
     <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
       <Card title={`${exec?.symbol_spec?.symbol ?? "XAUUSD.m"} — M15`}
-        aside={<Badge kind={simulated ? "warn" : "flat"}>
-          {simulated ? "SIMULATED SERIES" : "NO LIVE FEED"}
+        aside={<Badge kind={simulated && (exec?.candles.length ?? 0) > 0 ? "warn" : "flat"}>
+          {(exec?.candles.length ?? 0) === 0 ? "NO LIVE FEED"
+            : simulated ? "SIMULATED SERIES" : "BROKER SERIES"}
         </Badge>}>
         <CandleChart candles={exec?.candles ?? []}
           label={simulated ? "Simulated XAUUSD.m M15 series" : "XAUUSD.m M15"} />

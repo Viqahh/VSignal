@@ -14,7 +14,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -151,7 +151,8 @@ def auto_lot(equity: Decimal, divisor: int, spec: SymbolSpec) -> tuple[Decimal |
     stepped = round_down_to_step(raw, spec.volume_step)
     if stepped < spec.volume_min:
         return None, (
-            f"Equity {equity} / {divisor} = {raw.quantize(Decimal('0.0001'))} lot, which rounds "
+            f"Equity {equity} / {divisor} = "
+            f"{raw.quantize(Decimal('0.0001'), rounding=ROUND_DOWN)} lot, which rounds "
             f"down to {stepped} — below the broker minimum {spec.volume_min}. The order is "
             f"blocked. Raising the lot to the minimum would increase risk beyond the setting, "
             f"so it is never done automatically."
@@ -331,9 +332,21 @@ class ExecStore:
             )
         return intent_id
 
+    # The only columns a lifecycle step may rewrite. `mark` interpolates the
+    # column names into SQL, so the set is closed here rather than trusted
+    # from a caller: a future caller passing a name through would otherwise
+    # be writing SQL.
+    MUTABLE = frozenset({
+        "status", "retcode", "ticket", "refusals", "entry", "lot", "sl", "tp",
+        "closed", "exit_price", "exit_reason", "gross", "fees", "net",
+    })
+
     def mark(self, intent_id: str, **fields: str | None) -> None:
         if not fields:
             return
+        unknown = set(fields) - self.MUTABLE
+        if unknown:
+            raise ValueError(f"not a mutable order column: {sorted(unknown)}")
         assignment = ", ".join(f"{key}=?" for key in fields)
         with self._connect() as db:
             db.execute(
@@ -366,9 +379,17 @@ class ExecStore:
         return [row for row in self.orders(500) if row["trade_day"] == day.isoformat()]
 
     def clear(self) -> None:
+        """Drop the ledger and the day anchors.
+
+        Settings, the connection and the kill switch survive: a safety state
+        the owner engaged is never released by a data operation.
+        """
         with self._connect() as db:
             db.execute("DELETE FROM exec_orders")
-            db.execute("DELETE FROM exec_state WHERE key NOT IN ('settings', 'connection')")
+            db.execute(
+                "DELETE FROM exec_state "
+                "WHERE key NOT IN ('settings', 'connection', 'kill_switch')"
+            )
 
 
 # --- gates --------------------------------------------------------------------

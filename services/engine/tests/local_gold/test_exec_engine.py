@@ -405,3 +405,22 @@ def test_mt5_adapter_refuses_a_snapshot_carrying_a_credential(tmp_path: Path):
 def test_mt5_adapter_refuses_a_missing_file(tmp_path: Path):
     with pytest.raises(BrokerUnavailable):
         Mt5LocalReadOnlyBroker(tmp_path / "absent.json")
+
+
+# --- safety of the ledger itself ---------------------------------------------
+
+
+def test_mark_refuses_a_column_outside_the_mutable_set(store, broker):
+    submit(store=store, broker=broker, settings=enabled(), signal=signal(), now=NOW)
+    intent = store.orders()[0]["intent_id"]
+    with pytest.raises(ValueError):
+        store.mark(intent, **{"status='X' WHERE 1=1 --": "y"})
+    assert store.orders()[0]["status"] == "OPEN"
+
+
+def test_clearing_the_ledger_never_releases_the_kill_switch(store):
+    store.set_killed(True)
+    store.set_state("day_anchor:2026-09-23", "1000")
+    store.clear()
+    assert store.killed() is True
+    assert store.state("day_anchor:2026-09-23") == ""

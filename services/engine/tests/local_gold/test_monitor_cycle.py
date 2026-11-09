@@ -757,11 +757,14 @@ def test_the_web_app_cannot_reach_the_cycle_endpoint(tmp_path: Path):
     route = (
         Path(__file__).parents[4] / "apps/web/app/api/local-gold/[action]/route.ts"
     )
-    allowlist = next(
-        line for line in route.read_text().splitlines() if line.startswith("const actions")
-    )
+    text = route.read_text()
+    table = text[text.index("const ROUTES") : text.index("const MAX_BODY")]
 
-    assert "cycle" not in allowlist
+    # The BFF forwards only the actions named in its own table, and the
+    # per-candle cycle is deliberately not one of them: a cycle is run by the
+    # owner-local engine, never by a browser.
+    assert "cycle" not in table
+    assert "/cycle" not in text
 
 
 # --------------------------------------------------------- journal estate

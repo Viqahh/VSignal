@@ -78,7 +78,7 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
     }
     if (upstream.httpStatus === 409 || upstream.httpStatus === 503) {
       const detail = (upstream.json as { detail?: unknown } | null)?.detail;
-      return reply({ error: typeof detail === "string" ? detail : "local engine unavailable" },
+      return reply({ error: typeof detail === "string" ? detail.slice(0, 300) : "local engine unavailable" },
         upstream.httpStatus);
     }
     if (upstream.httpStatus === 422) return reply({ error: "invalid settings" }, 422);

@@ -105,8 +105,8 @@ export function ExecutionTab({ exec, busy, run }: {
               <p className="text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
                 Validated lot
               </p>
-              <p className="mt-2 text-2xl font-semibold tabular-nums">{plan?.lot ?? "0.00"}
-                <span className="ml-1 text-sm font-normal text-muted-foreground">lot</span></p>
+              <p className="mt-2 text-2xl font-semibold tabular-nums">{plan?.lot ?? "0.00"}{" "}
+                <span className="text-sm font-normal text-muted-foreground">lot</span></p>
             </div>
           </div>
           {spec && <dl className="mt-4 space-y-1 text-sm">

@@ -15,8 +15,9 @@ export function CandleChart({ candles, label }: { candles: Candle[]; label: stri
   if (candles.length === 0) {
     return <p className="rounded-md border border-dashed border-border px-3 py-10 text-center
       text-sm text-muted-foreground">
-      No candle series is available from this source. A read-only account export carries account
-      numbers, not a price history, so nothing is drawn rather than drawing an invented series.
+      No candle series is available. A read-only account export carries account numbers, not a
+      price history, and no account is a source of one until it is connected — so nothing is
+      drawn rather than drawing an invented series.
     </p>;
   }
   const highs = candles.map((candle) => Number(candle.high));

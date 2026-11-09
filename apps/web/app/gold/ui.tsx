@@ -56,7 +56,6 @@ export function GateList({ gates }: { gates: Gate[] }) {
           : gate.state === "PASS" ? "bg-positive" : "bg-warning"}`} />
       <span className="min-w-0">
         <span className="font-medium">{gate.name}</span>
-        <span className="sr-only">: {gate.state}</span>
         <span className="ml-2 text-xs uppercase tracking-wider text-muted-foreground">
           {gate.state}
         </span>
