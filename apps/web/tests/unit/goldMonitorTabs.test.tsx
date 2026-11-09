@@ -1,0 +1,362 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { GET, POST } from "../../app/api/local-gold/[action]/route";
+import { GoldMonitor } from "../../app/gold/GoldMonitor";
+import type { ExecView, View } from "../../app/gold/types";
+
+const token = "o".repeat(32);
+const context = (action: string) => ({ params: Promise.resolve({ action }) });
+
+const view: View = {
+  running: false, consent: false, device_bound: false, verification: "VERIFIED",
+  reason: "Approved M15 broker comparison passed",
+  broker: { server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2700.00", ask: "2700.30",
+    closed_open_server: "2026-09-23T09:45:00" },
+  reference: null,
+  decision: { direction: "BUY", generated_at: "2026-09-23T12:00:00+00:00",
+    latest_observation: "2026-09-23T11:45:00+00:00", entry: "2700.10" },
+  alert: "SUPPRESSED", delivery: "DISABLED", simulated: true,
+};
+
+const exec: ExecView = {
+  simulated: true,
+  execution_authorization: { simulated: "AVAILABLE", mt5_demo: "NOT_AUTHORIZED", live: "LOCKED" },
+  connection: { kind: "SIMULATED", state: "CONNECTED", error: null },
+  account: { login_masked: "SIM-****0001", server: "VSIGNAL-Simulated", currency: "USD",
+    is_demo: true, balance: "1000.00", equity: "1000.00", free_margin: "970.00", leverage: 100,
+    provenance: "SIMULATED", read_at_utc: "2026-09-23T12:00:00+00:00" },
+  symbol_spec: { symbol: "XAUUSD.m", volume_min: "0.01", volume_step: "0.01", volume_max: "50.00",
+    contract_size: "100", digits: 2, commission_per_lot: "7.00", trade_allowed: true },
+  quote: { bid: "2700.00", ask: "2700.30", at_utc: "2026-09-23T12:00:00+00:00" },
+  candles: [
+    { open_utc: "2026-09-23T11:30:00+00:00", open: "2698.00", high: "2702.00", low: "2697.00", close: "2701.00" },
+    { open_utc: "2026-09-23T11:45:00+00:00", open: "2701.00", high: "2703.00", low: "2699.00", close: "2700.00" },
+  ],
+  positions: [],
+  settings: { mode: "SIMULATED", direction: "BOTH", lot_mode: "AUTO_COMPOUND",
+    manual_lot: "0.01", equity_divisor: 100000, exit_mode: "MANUAL", tp_distance: "6",
+    sl_distance: "4", session_mode: "BROKER_HOURS", session_start: "08:00", session_end: "22:00",
+    daily_profit_target_pct: "3", daily_loss_limit_pct: "2", max_trades_per_day: 2,
+    max_concurrent: 1, cooldown_minutes_after_tp: 60, max_reentry_after_sl: 1 },
+  kill_switch: false,
+  plan: { allowed: true, lot: "0.01", sl: "2696.30", tp: "2706.30", reference_price: "2700.30",
+    gates: [
+      { name: "Kill switch", state: "PASS", detail: "Released." },
+      { name: "Volume rules", state: "PASS", detail: "Equity 1000.00 / 100000 rounded down." },
+    ] },
+  signal: { direction: "BUY", bar_open_utc: "2026-09-23T11:45:00+00:00", entry: "2700.10",
+    verification: "VERIFIED" },
+  orders: [
+    { intent_id: "SIMULATED:BUY:2026-09-23T11:45:00+00:00", created: "2026-09-23T12:00:00+00:00",
+      trade_day: "2026-09-23", account_mode: "SIMULATED", direction: "BUY", lot: "0.01",
+      entry: "2700.30", sl: "2696.30", tp: "2706.30", status: "CLOSED",
+      retcode: "TRADE_RETCODE_DONE", ticket: "SIM-ABCDEF0123", refusals: [],
+      signal_bar: "2026-09-23T11:45:00+00:00", signal_nonce: "nonce-1",
+      closed: "2026-09-23T13:00:00+00:00", exit_price: "2706.30", exit_reason: "TP",
+      gross: "6.00", fees: "0.07", net: "5.93" },
+    { intent_id: "blocked-1", created: "2026-09-23T11:00:00+00:00", trade_day: "2026-09-23",
+      account_mode: "SIMULATED", direction: "BUY", lot: "0", entry: null, sl: null, tp: null,
+      status: "BLOCKED", retcode: null, ticket: null,
+      refusals: ["Equity 500 / 100000 rounds down to 0.00 — below the broker minimum 0.01"],
+      signal_bar: "2026-09-23T10:45:00+00:00", signal_nonce: "nonce-0", closed: null,
+      exit_price: null, exit_reason: null, gross: null, fees: null, net: null },
+  ],
+  performance: { SIMULATED: { closed_trades: 1, wins: 1, losses: 0, net: "5.93",
+    win_rate: "100.0", sample_note: "1 closed SIMULATED trade(s). Too small to describe as performance." } },
+  day: { trade_day: "2026-09-23", entries: 1, closed: 1, blocked: 1, targets: 1, stops: 0,
+    realized: "5.93", last_target_close: "2026-09-23T13:00:00+00:00" },
+  clock: { now_utc: "2026-09-23T12:00:00+00:00", offset_bars: 0,
+    trade_day_jakarta: "2026-09-23", in_session: true },
+  notice: "All execution on this page is SIMULATED. No broker order is sent.",
+};
+
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+describe("Gold Monitor five-tab interface", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    process.env.VSIGNAL_LOCAL_GOLD_ENABLED = "true";
+    process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN = token;
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+    // The tab is deep-linked through the hash, which jsdom keeps between tests.
+    window.history.replaceState(null, "", "/gold");
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
+    delete process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN;
+  });
+
+  async function open(execView: ExecView | null = exec, monitorView: View = view) {
+    fetchMock.mockResolvedValueOnce(json(monitorView));
+    if (execView) fetchMock.mockResolvedValueOnce(json(execView));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await screen.findByRole("tab", { name: "Overview" });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(execView ? 2 : 1));
+  }
+
+  const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
+
+  it("renders all five tabs and switches between them", async () => {
+    await open();
+    for (const name of ["Overview", "Monitoring", "Auto Execution", "Trade History", "Settings"]) {
+      expect(screen.getByRole("tab", { name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    tab("Auto Execution");
+    expect(await screen.findByText("Execution mode and direction")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Auto Execution" }))
+      .toHaveAttribute("aria-selected", "true");
+    tab("Trade History");
+    expect(await screen.findByText("Signal-to-order ledger")).toBeInTheDocument();
+    tab("Settings");
+    expect(await screen.findByText("Account and terminal connection")).toBeInTheDocument();
+    tab("Monitoring");
+    expect(await screen.findByText("Last completed-bar verification")).toBeInTheDocument();
+  });
+
+  it("keeps the arrow keys on the tab list", async () => {
+    await open();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Overview" }), { key: "ArrowRight" });
+    expect(await screen.findByRole("tab", { name: "Monitoring" }))
+      .toHaveAttribute("aria-selected", "true");
+  });
+
+  it("shows account, signal and simulated provenance on Overview", async () => {
+    await open();
+    expect(screen.getByText("Account equity")).toBeInTheDocument();
+    expect(screen.getByText("USD 1000.00")).toBeInTheDocument();
+    expect(screen.getAllByText("SIMULATED").length).toBeGreaterThan(0);
+    expect(screen.getByText("SIMULATED SERIES")).toBeInTheDocument();
+    expect(screen.getAllByText("BUY").length).toBeGreaterThan(0);
+    expect(screen.getByText(/A signal is not permission to place an order/)).toBeInTheDocument();
+    expect(screen.getByText("Live execution locked")).toBeInTheDocument();
+  });
+
+  it("says plainly when no candle series exists rather than drawing one", async () => {
+    await open({ ...exec, simulated: false, candles: [],
+      connection: { kind: "MT5_LOCAL", state: "CONNECTED", error: null },
+      account: { ...exec.account!, provenance: "MT5_LOCAL_READ_ONLY" } },
+      { ...view, simulated: false });
+    expect(screen.getByText(/rather than drawing an invented series/)).toBeInTheDocument();
+    expect(screen.getByText("NO LIVE FEED")).toBeInTheDocument();
+  });
+
+  it("shows the validated lot, broker volume rules and order preview", async () => {
+    await open();
+    tab("Auto Execution");
+    expect(await screen.findByText("Validated lot")).toBeInTheDocument();
+    expect(screen.getByText("Validated lot").parentElement)
+      .toHaveTextContent(/^Validated lot0\.01\s*lot$/);
+    expect(screen.getByText("0.01 / 0.01 / 50.00")).toBeInTheDocument();
+    expect(screen.getByText(/never raised to reach the minimum/)).toBeInTheDocument();
+    // 4 price units * 100 contract * 0.01 lot + 7.00 * 0.01 commission
+    expect(screen.getByText("4.07")).toBeInTheDocument();
+    expect(screen.getByText("WOULD SUBMIT")).toBeInTheDocument();
+  });
+
+  it("shows every refusal in the pre-trade checklist and still allows the attempt", async () => {
+    await open({ ...exec, plan: { ...exec.plan!, allowed: false, lot: null, gates: [
+      { name: "Volume rules", state: "BLOCK",
+        detail: "Equity 500 / 100000 rounds down to 0.00 — below the broker minimum 0.01." },
+      { name: "Cooldown after target", state: "BLOCK", detail: "Cooldown until 14:00." },
+    ] } });
+    tab("Auto Execution");
+    expect(await screen.findByText("BLOCKED")).toBeInTheDocument();
+    expect(screen.getByText(/below the broker minimum 0.01/)).toBeInTheDocument();
+    expect(screen.getByText("Attempt entry (2 blocks)")).toBeInTheDocument();
+    expect(screen.getByText(/A blocked attempt is still recorded/)).toBeInTheDocument();
+  });
+
+  it("sends validated settings to the engine and marks unsaved edits", async () => {
+    await open();
+    tab("Auto Execution");
+    fireEvent.click(await screen.findByRole("button", { name: "Sell only" }));
+    expect(screen.getByText(/Unsaved changes/)).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(json({ ...exec,
+      settings: { ...exec.settings, direction: "SELL_ONLY" } }));
+    fireEvent.click(screen.getByRole("button", { name: "Save execution settings" }));
+    await waitFor(() => expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument());
+    const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
+    expect(url).toBe("/api/local-gold/exec-settings");
+    expect(JSON.parse((init as RequestInit).body as string).direction).toBe("SELL_ONLY");
+  });
+
+  it("engages the kill switch through the engine", async () => {
+    await open();
+    tab("Auto Execution");
+    fetchMock.mockResolvedValueOnce(json({ ...exec, kill_switch: true,
+      settings: { ...exec.settings, mode: "DISABLED" } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Engage kill switch" }));
+    expect(await screen.findByRole("button", { name: "Release kill switch" })).toBeInTheDocument();
+    const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
+    expect(url).toBe("/api/local-gold/exec-kill");
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({ engaged: true });
+    expect(screen.getByText(/never closes an open position behind your back/)).toBeInTheDocument();
+  });
+
+  it("steps the simulated clock and reports what settled", async () => {
+    await open();
+    tab("Auto Execution");
+    fetchMock.mockResolvedValueOnce(json({ ...exec, events: ["SIM-ABCDEF0123 closed TP net 5.93"],
+      clock: { ...exec.clock, offset_bars: 4 } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Step 4 bars" }));
+    expect(await screen.findByText(/closed TP net 5.93/)).toBeInTheDocument();
+    expect(screen.getByText("+4 bars")).toBeInTheDocument();
+  });
+
+  it("filters the ledger and keeps refused attempts out of the trade rows", async () => {
+    await open();
+    tab("Trade History");
+    const table = within(await screen.findByRole("table"));
+    expect(table.getAllByRole("row")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Trades only" }));
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Blocked only" }));
+    const blocked = within(screen.getByRole("table"));
+    expect(blocked.getAllByRole("row")).toHaveLength(2);
+    expect(blocked.getByText("BLOCKED")).toBeInTheDocument();
+  });
+
+  it("labels the win-rate sample and never merges account modes", async () => {
+    await open({ ...exec, performance: {
+      SIMULATED: exec.performance.SIMULATED,
+      MT5_LOCAL_READ_ONLY: { closed_trades: 2, wins: 1, losses: 1, net: "-1.00",
+        win_rate: "50.0", sample_note: "2 closed MT5_LOCAL_READ_ONLY trade(s). Too small to describe as performance." },
+    } });
+    tab("Trade History");
+    expect(await screen.findByText("Outcomes — SIMULATED")).toBeInTheDocument();
+    expect(screen.getByText("Outcomes — MT5_LOCAL_READ_ONLY")).toBeInTheDocument();
+    expect(screen.getByText(/never combined into one figure/)).toBeInTheDocument();
+  });
+
+  it("shows the signal-to-order audit trail for a selected row", async () => {
+    await open();
+    tab("Trade History");
+    fireEvent.click(await screen.findByRole("button", { name: "23 Sep 2026, 11:00:00 UTC" }));
+    expect(screen.getByText("Refusal reasons")).toBeInTheDocument();
+    expect(screen.getByText(/below the broker minimum 0.01/)).toBeInTheDocument();
+    expect(screen.getByText("CrossAssetAnalysisService")).toBeInTheDocument();
+  });
+
+  it("connects and disconnects an account from Settings", async () => {
+    await open({ ...exec, connection: { kind: null, state: "DISCONNECTED", error: null },
+      account: null, symbol_spec: null, quote: null, candles: [] });
+    tab("Settings");
+    expect(await screen.findByText("DISCONNECTED")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(json(exec));
+    fireEvent.click(screen.getByRole("button", { name: "Connect simulated demo" }));
+    expect(await screen.findByText("SIM-****0001")).toBeInTheDocument();
+    const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
+    expect(url).toBe("/api/local-gold/exec-connect");
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({ kind: "SIMULATED" });
+  });
+
+  it("reports honestly when no local MT5 export exists", async () => {
+    await open({ ...exec, connection: { kind: null, state: "DISCONNECTED",
+      error: "No local MT5 account export is configured." }, account: null });
+    tab("Settings");
+    expect(await screen.findByRole("alert"))
+      .toHaveTextContent(/No local MT5 account export is configured/);
+  });
+
+  it("states every execution authorization as locked except the simulator", async () => {
+    await open();
+    tab("Settings");
+    expect(await screen.findByText("NOT_AUTHORIZED")).toBeInTheDocument();
+    expect(screen.getByText("LOCKED")).toBeInTheDocument();
+    const gates = within(screen.getByRole("region", { name: "Safety gates and approval status" }));
+    expect(gates.getAllByText("NOT GRANTED")).toHaveLength(7);
+    expect(screen.getByText(/disabled button in the browser\s+authorizes nothing/)).toBeInTheDocument();
+  });
+});
+
+describe("Gold execution BFF", () => {
+  const fetchMock = vi.fn();
+  const request = (action: string, method: "GET" | "POST", body?: unknown) =>
+    new Request(`http://localhost/api/local-gold/${action}`, {
+      method,
+      headers: { "x-local-owner-token": token,
+        ...(method === "POST" ? { origin: "http://localhost" } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+
+  beforeEach(() => {
+    process.env.VSIGNAL_LOCAL_GOLD_ENABLED = "true";
+    process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN = token;
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
+    delete process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN;
+  });
+
+  it("refuses an action that is not in the allow-list", async () => {
+    expect((await POST(request("exec-fire-everything", "POST"), context("exec-fire-everything")))
+      .status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a cross-origin execution mutation before reaching the engine", async () => {
+    const forged = new Request("http://localhost/api/local-gold/exec-kill", {
+      method: "POST",
+      headers: { "x-local-owner-token": token, origin: "http://evil.test" },
+      body: JSON.stringify({ engaged: true }),
+    });
+    expect((await POST(forged, context("exec-kill"))).status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unauthenticated execution read", async () => {
+    const anonymous = new Request("http://localhost/api/local-gold/exec", { method: "GET" });
+    expect((await GET(anonymous, context("exec"))).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("maps each flat action onto its engine route", async () => {
+    fetchMock.mockResolvedValue(json(exec));
+    await POST(request("exec-step", "POST", { bars: 2 }), context("exec-step"));
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/api/local/gold/exec/step");
+    await GET(request("exec", "GET"), context("exec"));
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/api/local/gold/exec");
+  });
+
+  it("rejects a non-object or oversized body without calling the engine", async () => {
+    expect((await POST(request("exec-kill", "POST", [1, 2]), context("exec-kill"))).status)
+      .toBe(400);
+    const big = new Request("http://localhost/api/local-gold/exec-settings", {
+      method: "POST",
+      headers: { "x-local-owner-token": token, origin: "http://localhost" },
+      body: JSON.stringify({ pad: "x".repeat(5000) }),
+    });
+    expect((await POST(big, context("exec-settings"))).status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an engine reply that is not an execution view", async () => {
+    fetchMock.mockResolvedValueOnce(json({ anything: true }));
+    expect((await GET(request("exec", "GET"), context("exec"))).status).toBe(502);
+  });
+
+  it("passes the engine's refusal text through for a 503 or 409", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(
+      JSON.stringify({ detail: "No local MT5 account export is configured." }), { status: 503 }));
+    const response = await POST(request("exec-connect", "POST", { kind: "MT5_LOCAL" }),
+      context("exec-connect"));
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toContain("MT5 account export");
+  });
+
+  it("is absent when the owner-local Gold monitor is switched off", async () => {
+    delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
+    expect((await GET(request("exec", "GET"), context("exec"))).status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
