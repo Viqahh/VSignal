@@ -58,10 +58,10 @@
  * responsibility**, and is recorded as the open item rather than
  * presented as solved here.
  *
- * Hiding the nav link is cosmetic and is *not* the boundary: the page
- * itself calls `notFound()`, so every path under `/performance` is a
- * framework 404 with no handler behind it to reach by guessing. The page
- * is `force-dynamic`, so its check runs on every request; the root
+ * Hiding the nav link is cosmetic and is *not* the boundary: proxy.ts
+ * returns HTTP 404 before streaming, and the page also calls `notFound()`
+ * before any evidence read. The page is `force-dynamic`, so its check runs
+ * on every request; the root
  * layout, which decides whether the nav link exists, is prerendered, so
  * the link reflects the value present when the app was built. Both
  * directions fail safe.
