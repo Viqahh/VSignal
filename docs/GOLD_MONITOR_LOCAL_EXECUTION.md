@@ -101,7 +101,19 @@ them blocks the entry, and a blocked attempt is recorded with its reasons:
 
 Order lifecycle: validate → reserve a durable unique intent (account mode,
 direction and decision bar) → send once → **confirm against the broker's
-own book** → reconcile. A send whose outcome is unknown is recorded
+own book** → reconcile.
+
+Every rule whose answer another caller could change between the pre-trade
+evaluation and the order is decided again inside the reservation's
+`BEGIN IMMEDIATE` transaction, against the persisted state: the kill switch,
+the saved policy, duplicate suppression, decision reuse, the
+concurrent-position cap, the daily entry cap and the aggregate risk ceiling.
+The gate list the owner sees is a preview; the reservation is the decision.
+A plan built against a policy that has since been saved differently is stale
+and is refused rather than sent, and the kill switch is read once more
+immediately before the send, so a switch engaged after the claim releases the
+intent instead of letting a pending order through. The daily cap counts an
+entry as soon as it is claimed, not once it is confirmed. A send whose outcome is unknown is recorded
 `UNCERTAIN` and resolved only by definitive evidence about the order itself.
 Absence from the open-position book is not that evidence: an accepted order
 may already have closed, and a read-only adapter cannot see order history at

@@ -191,6 +191,10 @@ def risk_cap(remaining_budget: Decimal, sl_distance: Decimal, spec: SymbolSpec) 
 
 
 UNRESOLVED = ("RESERVED", "OPEN", "UNCERTAIN")
+# An entry counts against the day as soon as it is claimed, not once it is
+# confirmed: a reservation the broker may already be holding has spent the
+# day's allowance whatever its outcome turns out to be.
+DAY_ENTRIES = (*UNRESOLVED, "CLOSED")
 
 
 def order_risk(
@@ -226,6 +230,11 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
             committed += order_risk(Decimal(lot), Decimal(entry), Decimal(stop), spec)
         except (ArithmeticError, TypeError, ValueError):
             continue
+    (day_entries,) = db.execute(
+        f"SELECT COUNT(*) FROM exec_orders WHERE trade_day=? AND status IN "  # noqa: S608
+        f"({', '.join('?' * len(DAY_ENTRIES))})",
+        (day, *DAY_ENTRIES),
+    ).fetchone()
     realized = Decimal("0")
     for net, in db.execute(
         "SELECT net FROM exec_orders WHERE trade_day=? AND status='CLOSED' AND net IS NOT NULL",
@@ -238,6 +247,7 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
     return {
         "committed": committed,
         "live_intents": live,
+        "day_entries": day_entries,
         "realized": realized,
         "used": committed + max(-realized, Decimal("0")),
     }
@@ -402,20 +412,56 @@ class ExecStore:
         account_mode: str,
         spec: SymbolSpec,
         risk_budget: Decimal,
+        settings: ExecSettings,
     ) -> tuple[str | None, str]:
         """Claim a durable, unique intent for one decision before anything is sent.
 
-        Duplicate suppression, decision reuse and the aggregate risk ceiling
-        are all decided inside one immediate transaction, so two requests
-        racing each other cannot both pass a check that only one of them
-        should: whichever commits first is the one the other then sees.
+        Every check whose answer another caller could change -- the kill
+        switch, the saved policy, duplicate suppression, decision reuse, the
+        concurrent-position cap, the daily entry cap and the aggregate risk
+        ceiling -- is decided inside one immediate transaction against the
+        persisted state, so two requests racing each other cannot both pass a
+        check only one of them should: whichever commits first is the one the
+        other then sees. `plan_entry` evaluates the same rules beforehand so
+        the owner can see them, but that evaluation is a preview; this is the
+        decision.
+
+        `settings` is the policy the plan was made against. If the saved
+        policy has moved on, the plan is stale and the reservation fails
+        closed rather than sending an order the current policy never sized.
         """
         bar = signal.bar_open_utc.isoformat() if signal.bar_open_utc else now.isoformat()
         intent_id = f"{account_mode}:{signal.direction}:{bar}"
         assert plan.lot is not None and plan.sl is not None and plan.reference_price is not None
         risk = order_risk(plan.lot, plan.reference_price, plan.sl, spec)
+        day = trading_day(now).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            kill = db.execute(
+                "SELECT value FROM exec_state WHERE key='kill_switch'"
+            ).fetchone()
+            if kill is not None and kill[0] == "1":
+                return None, (
+                    "The kill switch is engaged. It was read under the reservation lock, so an "
+                    "entry planned a moment earlier is refused rather than sent."
+                )
+            saved = db.execute("SELECT value FROM exec_state WHERE key='settings'").fetchone()
+            try:
+                live = ExecSettings.model_validate_json(saved[0]) if saved else ExecSettings()
+            except ValueError:
+                # An unreadable policy row must not widen risk, so it reads as
+                # the default, which is DISABLED and refuses below.
+                live = ExecSettings()
+            if live.mode != "SIMULATED":
+                return None, (
+                    f"The saved execution policy is {live.mode}. No order is placed."
+                )
+            if live.model_dump_json() != settings.model_dump_json():
+                return None, (
+                    "The saved execution policy changed after this entry was planned. The plan "
+                    "is stale, so it is refused rather than sent under a policy that never "
+                    "sized it. Plan again."
+                )
             if db.execute(
                 "SELECT 1 FROM exec_orders WHERE intent_id=?", (intent_id,)
             ).fetchone():
@@ -426,7 +472,19 @@ class ExecStore:
                 (signal.nonce,),
             ).fetchone():
                 return None, "This decision has already been acted on."
-            exposure = _exposure(db, spec, trading_day(now).isoformat())
+            exposure = _exposure(db, spec, day)
+            if exposure["live_intents"] >= live.max_concurrent:
+                return None, (
+                    f"{exposure['live_intents']} unresolved intent(s) already hold the "
+                    f"{live.max_concurrent} concurrent-position slot(s). An order the broker may "
+                    "be holding is not free capacity, so this one is refused."
+                )
+            if exposure["day_entries"] >= live.max_trades_per_day:
+                return None, (
+                    f"{exposure['day_entries']} of {live.max_trades_per_day} entries for "
+                    f"{day} (Asia/Jakarta) are already claimed. The daily cap counts a claimed "
+                    "entry, not only a confirmed one, so this one is refused."
+                )
             if exposure["used"] + risk > risk_budget:
                 return None, (
                     f"Aggregate risk ceiling: {exposure['committed']} already committed to "
@@ -656,9 +714,10 @@ def plan_entry(
              f"intent(s), against a limit of {settings.max_concurrent}.")
     )
     gates.append(
-        Gate("Trades today", "PASS" if stats["entries"] < settings.max_trades_per_day else "BLOCK",
-             f"{stats['entries']} of {settings.max_trades_per_day} entries used today "
-             "(Asia/Jakarta).")
+        Gate("Trades today",
+             "PASS" if exposure["day_entries"] < settings.max_trades_per_day else "BLOCK",
+             f"{exposure['day_entries']} of {settings.max_trades_per_day} entries claimed today "
+             "(Asia/Jakarta), counting any still unresolved.")
     )
 
     anchor_raw = store.state(f"day_anchor:{trading_day(now).isoformat()}")
@@ -862,13 +921,23 @@ def submit(
 
     intent_id, reason = store.reserve_intent(
         signal=signal, plan=plan, now=now, account_mode=account_mode,
-        spec=broker.spec(), risk_budget=plan.risk_budget,
+        spec=broker.spec(), risk_budget=plan.risk_budget, settings=settings,
     )
     if intent_id is None:
         return {
             "status": "DUPLICATE", "intent_id": None, "reason": reason,
             "plan": plan.as_dict(),
         }
+
+    # The reservation is the commit point, but the send is a separate step.
+    # A kill switch engaged in between must stop the pending send, so it is
+    # read once more and the claimed intent is released instead of sent.
+    if store.killed():
+        store.mark(intent_id, status="BLOCKED", retcode="KILL_SWITCH", refusals=json.dumps(
+            ["The kill switch was engaged before this reserved entry was sent. Nothing was sent."]
+        ))
+        return {"status": "BLOCKED", "intent_id": intent_id, "plan": plan.as_dict(),
+                "reason": "The kill switch was engaged before the send."}
 
     try:
         ack = broker.order_send(

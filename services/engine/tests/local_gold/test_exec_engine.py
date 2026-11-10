@@ -34,8 +34,8 @@ from app.local_gold_exec import (
     risk_cap,
     round_down_to_step,
     settle_closures,
-    submit,
 )
+from app.local_gold_exec import submit as _submit
 
 # A Wednesday inside the default Jakarta window.
 NOW = datetime(2026, 9, 23, 6, 0, tzinfo=UTC)
@@ -81,6 +81,27 @@ def signal(
 
 def enabled(**overrides) -> ExecSettings:
     return ExecSettings(mode="SIMULATED", **overrides)
+
+
+def submit(*, store: ExecStore, broker, settings: ExecSettings, signal, now):
+    """Save the policy, then submit, exactly as the owner's HTTP flow does.
+
+    The reservation reads the saved policy under its own lock, so a submit
+    with a policy that was never saved is refused by design. Persisting it
+    here keeps every test on the same path the API takes.
+    """
+    store.save_settings(settings)
+    return _submit(store=store, broker=broker, settings=settings, signal=signal, now=now)
+
+
+def reserve(store: ExecStore, broker, plan, sig, *, settings: ExecSettings | None = None):
+    """Reserve one intent under a saved policy, as `submit` does."""
+    policy = settings or enabled()
+    store.save_settings(policy)
+    return store.reserve_intent(
+        signal=sig, plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget, settings=policy,
+    )
 
 
 # --- position sizing ---------------------------------------------------------
@@ -241,10 +262,7 @@ def test_reconcile_marks_an_intent_the_broker_never_took(store, broker):
     store.mark  # noqa: B018 - documents the ledger surface used below
     plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
                       now=NOW, positions=())
-    intent, _ = store.reserve_intent(
-        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
-        spec=broker.spec(), risk_budget=plan.risk_budget,
-    )
+    intent, _ = reserve(store, broker, plan, signal())
     store.mark(intent, status="UNCERTAIN")
     assert reconcile(store=store, broker=broker)
     assert store.orders()[0]["status"] == "NOT_PLACED"
@@ -562,10 +580,7 @@ def test_an_unresolved_intent_counts_against_the_concurrency_limit(store, broker
     """An order of unknown outcome is not free capacity."""
     plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
                       now=NOW, positions=())
-    intent, _ = store.reserve_intent(
-        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
-        spec=broker.spec(), risk_budget=plan.risk_budget,
-    )
+    intent, _ = reserve(store, broker, plan, signal())
     store.mark(intent, status="UNCERTAIN")
     later = plan_entry(store=store, broker=broker, settings=enabled(),
                        signal=signal(nonce="nonce-2"), now=NOW, positions=())
@@ -589,12 +604,9 @@ def test_two_concurrent_reservations_cannot_both_claim_the_budget(store, broker)
     second = plan_entry(store=store, broker=broker, settings=policy,
                         signal=signal("SELL", nonce="nonce-2"), now=NOW, positions=())
     assert first.allowed and second.allowed
-    one, _ = store.reserve_intent(signal=signal(), plan=first, now=NOW,
-                                  account_mode="SIMULATED", spec=broker.spec(),
-                                  risk_budget=first.risk_budget)
-    two, reason = store.reserve_intent(signal=signal("SELL", nonce="nonce-2"), plan=second,
-                                       now=NOW, account_mode="SIMULATED", spec=broker.spec(),
-                                       risk_budget=second.risk_budget)
+    one, _ = reserve(store, broker, first, signal(), settings=policy)
+    two, reason = reserve(store, broker, second, signal("SELL", nonce="nonce-2"),
+                          settings=policy)
     assert one is not None
     assert two is None
     assert "Aggregate risk ceiling" in reason
@@ -620,10 +632,7 @@ def test_absence_from_the_open_book_alone_never_resolves_an_uncertain_order(stor
     broker.store.reset(Decimal("1000.00"))
     plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
                       now=NOW, positions=())
-    intent, _ = store.reserve_intent(
-        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
-        spec=broker.spec(), risk_budget=plan.risk_budget,
-    )
+    intent, _ = reserve(store, broker, plan, signal())
     store.mark(intent, status="UNCERTAIN")
     reconcile(store=store, broker=broker)
     row = store.orders()[0]
@@ -656,10 +665,7 @@ def test_a_delayed_confirmation_resolves_once_the_broker_can_state_it(store, con
     broker.store.reset(Decimal("1000.00"))
     plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
                       now=NOW, positions=())
-    intent, _ = store.reserve_intent(
-        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
-        spec=broker.spec(), risk_budget=plan.risk_budget,
-    )
+    intent, _ = reserve(store, broker, plan, signal())
     store.mark(intent, status="UNCERTAIN")
     reconcile(store=store, broker=broker)
     assert store.orders()[0]["status"] == "UNCERTAIN"
@@ -695,3 +701,140 @@ def test_broker_hours_mode_says_it_has_no_session_calendar(store, broker):
     session = next(gate for gate in plan.gates if gate.name == "Trading session")
     assert "No verified session calendar" in session.detail
     assert "holidays and session breaks are not known" in session.detail
+
+
+# --- reservation-time concurrency guards -------------------------------------
+#
+# `plan_entry` evaluates every rule so the owner can see it, but between that
+# evaluation and the reservation another caller may have taken the slot, used
+# the day's last entry, engaged the kill switch or changed the policy. These
+# exercise that window directly: both callers plan against the same state,
+# then race for the reservation.
+
+
+def _two_plans(store, broker, policy):
+    """Two distinct decisions, each planned while the book is still empty."""
+    first = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
+                       now=NOW, positions=())
+    second = plan_entry(store=store, broker=broker, settings=policy,
+                        signal=signal("SELL", nonce="nonce-2"), now=NOW, positions=())
+    assert first.allowed and second.allowed
+    return first, second
+
+
+def test_two_decisions_cannot_both_take_the_one_position_slot(store, broker):
+    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"), max_concurrent=1,
+                     max_trades_per_day=5)
+    first, second = _two_plans(store, broker, policy)
+    one, _ = reserve(store, broker, first, signal(), settings=policy)
+    two, reason = reserve(store, broker, second, signal("SELL", nonce="nonce-2"),
+                          settings=policy)
+    assert one is not None
+    assert two is None
+    assert "concurrent-position slot" in reason
+    assert sum(1 for row in store.orders() if row["status"] == "RESERVED") == 1
+
+
+def test_the_daily_entry_cap_is_decided_under_the_reservation_lock(store, broker):
+    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"), max_concurrent=5,
+                     max_trades_per_day=1)
+    first, second = _two_plans(store, broker, policy)
+    one, _ = reserve(store, broker, first, signal(), settings=policy)
+    two, reason = reserve(store, broker, second, signal("SELL", nonce="nonce-2"),
+                          settings=policy)
+    assert one is not None
+    assert two is None
+    assert "entries for" in reason and "already claimed" in reason
+
+
+def test_a_claimed_entry_counts_against_the_day_before_it_is_confirmed(store, broker):
+    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"), max_concurrent=5,
+                     max_trades_per_day=1)
+    first, second = _two_plans(store, broker, policy)
+    intent, _ = reserve(store, broker, first, signal(), settings=policy)
+    # Outcome unknown, not confirmed. The allowance is still spent.
+    store.mark(intent, status="UNCERTAIN")
+    two, reason = reserve(store, broker, second, signal("SELL", nonce="nonce-2"),
+                          settings=policy)
+    assert two is None
+    assert "1 of 1 entries" in reason
+
+
+def test_a_kill_switch_engaged_after_planning_refuses_the_reservation(store, broker):
+    policy = enabled()
+    plan = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
+                      now=NOW, positions=())
+    assert plan.allowed
+    store.set_killed(True)
+    intent, reason = reserve(store, broker, plan, signal(), settings=policy)
+    assert intent is None
+    assert "kill switch is engaged" in reason
+    assert store.orders() == []
+
+
+def test_a_kill_switch_engaged_between_reservation_and_send_stops_the_send(store, broker):
+    """The send is a separate step, so the switch is read again before it."""
+    class Killing(SimulatedBroker):
+        def order_send(self, **kwargs):  # pragma: no cover - must never run
+            raise AssertionError("an order was sent after the kill switch was engaged")
+
+    policy = enabled()
+    store.save_settings(policy)
+
+    class Watched(ExecStore):
+        def reserve_intent(self, **kwargs):
+            outcome = ExecStore.reserve_intent(self, **kwargs)
+            # The owner hits the switch in the instant after the claim.
+            self.set_killed(True)
+            return outcome
+
+    watched = Watched(store._connect)  # noqa: SLF001 - same journal, same tables
+    killing = Killing(broker.store, now=NOW)
+    outcome = _submit(store=watched, broker=killing, settings=policy, signal=signal(), now=NOW)
+    assert outcome["status"] == "BLOCKED"
+    assert killing.positions() == ()
+    row = watched.orders()[0]
+    assert row["retcode"] == "KILL_SWITCH"
+    assert any("before this reserved entry was sent" in r for r in row["refusals"])
+
+
+def test_a_policy_change_after_planning_fails_closed(store, broker):
+    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"))
+    plan = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
+                      now=NOW, positions=())
+    assert plan.allowed
+    # The owner widens the stop after the plan was sized. The saved policy no
+    # longer matches the one the plan was built from.
+    store.save_settings(policy.model_copy(update={"sl_distance": Decimal("20")}))
+    intent, reason = store.reserve_intent(
+        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget, settings=policy,
+    )
+    assert intent is None
+    assert "policy changed after this entry was planned" in reason
+
+
+def test_an_unsaved_or_disabled_policy_can_never_reserve(store, broker):
+    policy = enabled()
+    plan = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
+                      now=NOW, positions=())
+    # Nothing saved: the authoritative policy is the DISABLED default.
+    intent, reason = store.reserve_intent(
+        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget, settings=policy,
+    )
+    assert intent is None
+    assert "saved execution policy is DISABLED" in reason
+
+
+def test_an_unreadable_saved_policy_refuses_rather_than_widening_risk(store, broker):
+    policy = enabled()
+    plan = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
+                      now=NOW, positions=())
+    store.set_state("settings", "{not json")
+    intent, reason = store.reserve_intent(
+        signal=signal(), plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget, settings=policy,
+    )
+    assert intent is None
+    assert "DISABLED" in reason
