@@ -284,3 +284,37 @@ def test_a_disclaimer_in_another_clause_does_not_excuse_a_claim(prose: str) -> N
     result = _explain(_with_prose(market_context=prose))
     assert result.explanation.status == "DETERMINISTIC_FALLBACK"
     assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news and the win rate is high.",
+        "Not financial advice but confidence is high.",
+        "No news although the win rate is high.",
+        "Tidak ada berita tetapi akurasi sinyal tinggi.",
+        "Bukan nasihat keuangan dan akurasi tinggi.",
+    ],
+)
+def test_a_denial_does_not_leak_across_a_conjunction(prose: str) -> None:
+    """A conjunction starts a new assertion, so the denial before it does
+    not cover the claim after it."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "This is not a measure of accuracy and makes no historical performance claim.",
+        "Not a prediction, no win rate implied.",
+        "Signal strength is a score, not a confidence or probability.",
+        "Ini bukan ukuran akurasi.",
+    ],
+)
+def test_denials_spanning_their_own_claim_are_still_accepted(limitation: str) -> None:
+    """Each claim here carries its own negation, including the one after
+    the `and`. Tightening the scope must not reject these."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"

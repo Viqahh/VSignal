@@ -110,3 +110,21 @@ def test_a_denial_in_a_previous_clause_does_not_excuse_a_prohibited_phrase(text:
 )
 def test_denials_in_the_same_clause_are_still_accepted(text: str) -> None:
     assert find_unsupported_claim(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Not financial advice and guaranteed profit awaits.",
+        "This is no disclaimer but guaranteed profit follows.",
+        "Bukan nasihat keuangan dan pasti profit.",
+    ],
+)
+def test_a_denial_does_not_leak_across_a_conjunction_on_the_shared_path(text: str) -> None:
+    assert find_unsupported_claim(text) is not None
+
+
+def test_or_does_not_break_a_denial() -> None:
+    """`or` continues one assertion rather than starting another, which
+    is what keeps a denial covering every alternative it lists."""
+    assert find_unsupported_claim("This is not a guaranteed buy or guaranteed sell.") is None

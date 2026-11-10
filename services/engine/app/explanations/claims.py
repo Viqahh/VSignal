@@ -48,17 +48,26 @@ _NEGATION_PATTERN = re.compile(r"\b(?:not|never|no|bukan|tidak)\b", re.IGNORECAS
 #: negation word — a short, local lookback, not whole-text scanning.
 _NEGATION_LOOKBACK_CHARS = 24
 
-#: Punctuation that ends the clause a negation can apply to. Proximity
-#: alone is not scope: "No news; the win rate is high" denies the news,
-#: not the win rate, and "Not financial advice; confidence is high" is an
-#: affirmative confidence claim wearing a disclaimer as a prefix. The
-#: lookback therefore stops at the nearest preceding boundary, so a
-#: negation only counts while it sits in the same clause as the match.
-#: A comma counts: the denial-shaped wording this handles
-#: ("a score, not a confidence") keeps its negation after the comma, so
-#: nothing safe depends on reading across one, and an ambiguous claim is
-#: rejected rather than excused.
-_CLAUSE_BOUNDARY_PATTERN = re.compile(r"[.;:!?,\n]")
+#: Where the scope of a negation ends. Proximity is not scope: "No news;
+#: the win rate is high" denies the news, not the win rate, and "No news
+#: and the win rate is high" does the same across a conjunction. The
+#: lookback therefore stops at the nearest preceding break, so a negation
+#: counts only while nothing separates it from the match.
+#:
+#: Punctuation (a comma included) and the coordinating/contrastive
+#: conjunctions that start a new assertion, English and Indonesian. "or"
+#: is deliberately absent: it continues one assertion rather than
+#: starting another, which is what keeps "not a confidence or
+#: probability" a denial of both. A comma counts for the same reason the
+#: rest do — the denial wording this exists for keeps its negation after
+#: the comma ("a score, not a confidence"), so nothing safe reads across
+#: one, and an ambiguous claim is rejected rather than excused.
+_SCOPE_BREAK_PATTERN = re.compile(
+    r"[.;:!?,\n]"
+    r"|\b(?:and|but|although|though|however|whereas|while|yet"
+    r"|dan|tetapi|tapi|namun|walaupun|meskipun|sedangkan)\b",
+    re.IGNORECASE,
+)
 
 
 def find_affirmative_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> str | None:
@@ -74,9 +83,9 @@ def find_affirmative_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> 
         for match in pattern.finditer(text):
             window_start = max(0, match.start() - _NEGATION_LOOKBACK_CHARS)
             preceding = text[window_start : match.start()]
-            boundaries = list(_CLAUSE_BOUNDARY_PATTERN.finditer(preceding))
-            if boundaries:
-                preceding = preceding[boundaries[-1].end() :]
+            breaks = list(_SCOPE_BREAK_PATTERN.finditer(preceding))
+            if breaks:
+                preceding = preceding[breaks[-1].end() :]
             if _NEGATION_PATTERN.search(preceding):
                 continue
             return pattern.pattern
