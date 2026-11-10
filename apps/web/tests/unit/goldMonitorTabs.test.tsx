@@ -8,6 +8,7 @@ const token = "o".repeat(32);
 const context = (action: string) => ({ params: Promise.resolve({ action }) });
 
 const view: View = {
+  timeframe: "M15",
   running: false, consent: false, device_bound: false, verification: "VERIFIED",
   reason: "Approved M15 broker comparison passed",
   broker: { server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2700.00", ask: "2700.30",

@@ -27,6 +27,15 @@ function failure(status: number, detail = ""): string {
   return "Local monitor unavailable";
 }
 
+/** A refused call, with the HTTP status that refused it (0 when there was none). */
+class LocalFailure extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+const reason = (cause: unknown) => cause instanceof Error ? cause.message : "Local monitor unavailable";
+
 const focusPanel =
   "rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -76,7 +85,7 @@ export function GoldMonitor() {
       } catch {
         // No body: the status alone says what failed.
       }
-      throw new Error(failure(response.status, detail));
+      throw new LocalFailure(failure(response.status, detail), response.status);
     }
     return response.json();
   }
@@ -93,44 +102,78 @@ export function GoldMonitor() {
       action === "consent" ? { enabled } : undefined,
       frame,
     ) as View;
-    // A view naming another timeframe would be that timeframe's journal.
-    if (result.timeframe !== undefined && result.timeframe !== frame) {
-      throw new Error(failure(502));
-    }
+    // Exactly the timeframe asked for. A view naming another timeframe, or
+    // none at all (an engine from before H1), could be M15's journal.
+    if (result?.timeframe !== frame) throw new LocalFailure(failure(502), 502);
     setFor(frame, result, "");
+  }
+
+  /** One timeframe's status at open. Its failure is recorded as its own. */
+  async function attempt(frame: Timeframe): Promise<{ status: number; message: string }> {
+    try {
+      await load("status", frame);
+      return { status: 200, message: "" };
+    } catch (cause) {
+      setFor(frame, null, reason(cause));
+      return { status: cause instanceof LocalFailure ? cause.status : 0, message: reason(cause) };
+    }
+  }
+
+  async function open() {
+    // Either timeframe may be the one that works: each is read on its own,
+    // and the monitor opens if at least one of them answered.
+    const outcomes: Partial<Record<Timeframe, { status: number; message: string }>> = {};
+    outcomes.M15 = await attempt("M15");
+    // The execution view reads the M15 journal.
+    try {
+      setExec(await call("exec", "GET") as ExecView);
+    } catch {
+      setExec(null);
+    }
+    for (const other of TIMEFRAMES.filter((frame) => frame !== "M15")) {
+      outcomes[other] = await attempt(other);
+    }
+    const codes = TIMEFRAMES.map((frame) => outcomes[frame]?.status);
+    const available = TIMEFRAMES.filter((frame) => outcomes[frame]?.status === 200);
+    if (codes.includes(401) || available.length === 0) {
+      // A rejected key is never access, whatever else answered: nothing is
+      // kept on screen and the monitor stays closed.
+      setViews(EMPTY);
+      setExec(null);
+      setFailures(NO_ERRORS);
+      setError(codes.includes(401) ? failure(401)
+        : TIMEFRAMES.map((frame) => `${frame}: ${outcomes[frame]?.message}`).join(" · "));
+      return;
+    }
+    setTimeframe(available.includes(timeframe) ? timeframe : available[0]);
+    // Deep link: #execution opens straight onto that tab. Read once, on the
+    // click that opens the monitor, so no effect writes state.
+    const hash = window.location.hash.replace("#", "");
+    if (isTab(hash)) setTab(hash);
+    setOpened(true);
   }
 
   async function run(action: MonitorAction, enabled?: boolean, frame: Timeframe = timeframe) {
     setBusy(true);
     setError("");
     try {
+      if (!opened) {
+        await open();
+        return;
+      }
       await load(action, frame, enabled);
       // The execution view reads the M15 journal, so it is refreshed with it.
-      if (frame === "M15" || !opened) {
+      if (frame === "M15") {
         try {
           setExec(await call("exec", "GET") as ExecView);
         } catch {
           setExec(null);
         }
       }
-      if (!opened) {
-        // Both timeframes are summarized side by side, so the other one is
-        // read too. Its failure is its own: it never hides this one.
-        await Promise.all(TIMEFRAMES.filter((other) => other !== frame).map((other) =>
-          load("status", other).catch((cause: unknown) =>
-            setFor(other, null, cause instanceof Error ? cause.message : "Local monitor unavailable"))));
-        // Deep link: #execution opens straight onto that tab. Read once, on
-        // the click that opens the monitor, so no effect writes state.
-        const hash = window.location.hash.replace("#", "");
-        if (isTab(hash)) setTab(hash);
-        setOpened(true);
-      }
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Local monitor unavailable";
       // A stale verification never sits on screen beside a failure.
-      setFor(frame, null, message);
-      if (opened) setError(`${frame}: ${message}`);
-      else setError(message);
+      setFor(frame, null, reason(cause));
+      setError(`${frame}: ${reason(cause)}`);
     } finally {
       setBusy(false);
     }

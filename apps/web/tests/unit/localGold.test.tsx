@@ -10,7 +10,7 @@ async function openMonitoringTab() {
   fireEvent.click(await screen.findByRole("tab", { name: "Monitoring" }));
 }
 const token = "o".repeat(32);
-const view = { running: false, consent: false, device_bound: false,
+const view = { timeframe: "M15", running: false, consent: false, device_bound: false,
   verification: "UNAVAILABLE", reason: "UTC/DST unverified", broker: null,
   reference: null, decision: null, alert: "NONE", delivery: "DISABLED" };
 
@@ -475,5 +475,102 @@ describe("owner-local Gold BFF", () => {
     // The stale H1 verification is dropped; M15's view is still there.
     expect(screen.queryByText("Last completed H1 candle verification")).not.toBeInTheDocument();
     expect(screen.getAllByRole("radio")[0]).toHaveTextContent("Verification: UNAVAILABLE");
+  });
+
+  // ------------------------------------------- PM review: availability and identity
+
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  /** The same view as an engine from before H1 sends it: no timeframe field. */
+  const unlabel = (body: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(body).filter(([key]) => key !== "timeframe"));
+
+  async function openWith(m15Status: Response, h1Status: Response) {
+    fetchMock.mockResolvedValueOnce(m15Status);
+    fetchMock.mockResolvedValueOnce(reply({ error: "local engine unavailable" }, 503)); // exec
+    fetchMock.mockResolvedValueOnce(h1Status);
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  }
+
+  it("opens on a valid H1 journal when M15 is unavailable", async () => {
+    await openWith(reply({ error: "local journal unavailable" }, 503), reply(h1));
+    await openMonitoringTab();
+    const [first, second] = screen.getAllByRole("radio");
+    expect(second).toHaveAttribute("aria-checked", "true"); // the timeframe that answered
+    expect(second).toHaveTextContent("Verification: VERIFIED");
+    expect(first).toHaveTextContent("NO STATUS");
+    expect(first).toHaveTextContent(/No local journal is configured for this timeframe/);
+    expect(screen.getByText("H1 manual session: STOPPED")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start H1 monitoring" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // M15 stays closed: switching to it shows its own failure and no controls act.
+    fireEvent.click(first);
+    expect(screen.getByRole("button", { name: "Start M15 monitoring" })).toBeDisabled();
+    expect(screen.queryByText("Last completed M15 candle verification")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["M15", () => reply({ error: "authorization required" }, 401), () => reply(h1)],
+    ["H1", () => reply(m15), () => reply({ error: "authorization required" }, 401)],
+  ] as const)("never opens when the key is rejected for %s, whatever else answered", async (_frame, a, b) => {
+    await openWith(a(), b());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Local owner key rejected");
+    expect(screen.queryByRole("tab", { name: "Monitoring" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByText(/manual session/)).not.toBeInTheDocument();
+  });
+
+  it("stays closed and names each failure when neither timeframe answers", async () => {
+    await openWith(reply({ error: "local engine unavailable" }, 503),
+      reply({ error: "local journal unavailable" }, 503));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/^M15: No local engine on loopback/);
+    expect(alert).toHaveTextContent(/H1: No local journal is configured/);
+    expect(screen.queryByRole("tab", { name: "Monitoring" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["missing (an engine from before H1)", unlabel],
+    ["lower-case", (body: Record<string, unknown>) => ({ ...body, timeframe: "h1" })],
+    ["not a string", (body: Record<string, unknown>) => ({ ...body, timeframe: 60 })],
+    ["null", (body: Record<string, unknown>) => ({ ...body, timeframe: null })],
+  ])("the BFF refuses a monitoring view whose timeframe is %s", async (_label, mangle) => {
+    for (const [path, body] of [["status", m15], ["status?timeframe=H1", h1]] as const) {
+      fetchMock.mockResolvedValueOnce(reply(mangle(body)));
+      expect((await GET(requestTo(path, "GET"), context("status"))).status).toBe(502);
+    }
+    fetchMock.mockResolvedValueOnce(reply(mangle(h1)));
+    expect((await POST(requestTo("check?timeframe=H1", "POST"), context("check"))).status).toBe(502);
+  });
+
+  it("keeps M15-only execution views unchanged: no timeframe is required there", async () => {
+    fetchMock.mockResolvedValueOnce(reply({ connection: { state: "DISCONNECTED" }, settings: {} }));
+    expect((await GET(requestTo("exec", "GET"), context("exec"))).status).toBe(200);
+  });
+
+  it("never renders an M15 or unlabelled view as H1 in the page", async () => {
+    const unlabelled = unlabel(h1);
+    await openWith(reply(m15), reply(unlabelled));
+    await openMonitoringTab();
+    const [, second] = screen.getAllByRole("radio");
+    expect(second).toHaveTextContent("NO STATUS");
+    expect(second).toHaveTextContent(/will not trust/);
+    fireEvent.click(second);
+    expect(screen.queryByText("H1 manual session: STOPPED")).not.toBeInTheDocument();
+    // An H1 action answered with M15's journal is dropped, not shown as H1.
+    fetchMock.mockResolvedValueOnce(reply(m15));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^H1: The local engine answered with data this page will not trust/);
+    expect(screen.queryByText("H1 manual session: STOPPED")).not.toBeInTheDocument();
+    expect(screen.queryByText("Last completed H1 candle verification")).not.toBeInTheDocument();
+  });
+
+  it("stays closed when the only view is unlabelled, as an old engine would send", async () => {
+    const unlabelled = unlabel(m15);
+    await openWith(reply(unlabelled), reply({ error: "local journal unavailable" }, 503));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^M15: The local engine answered with data this page will not trust/);
+    expect(screen.queryByRole("tab", { name: "Monitoring" })).not.toBeInTheDocument();
   });
 });

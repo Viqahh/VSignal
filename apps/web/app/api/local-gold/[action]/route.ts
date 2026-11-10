@@ -105,8 +105,9 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
     if (!["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"].includes(String(data.verification))) {
       return reply({ error: "invalid local engine response" }, 502);
     }
-    // A view about another timeframe's journal is never shown as this one.
-    if (data.timeframe !== undefined && data.timeframe !== requested) {
+    // Exactly the timeframe requested. Another timeframe, a malformed value or
+    // none at all (an engine from before H1) could be M15's journal shown as H1.
+    if (data.timeframe !== requested) {
       return reply({ error: "invalid local engine response" }, 502);
     }
     return reply(process.env.VSIGNAL_LOCAL_GOLD_DEMO === "true" ? { ...data, simulated: true } : data, 200);
