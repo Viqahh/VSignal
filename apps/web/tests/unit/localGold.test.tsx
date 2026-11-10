@@ -88,14 +88,14 @@ describe("owner-local Gold BFF", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await openMonitoringTab();
-    expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
+    expect(await screen.findByText("M15 manual session: STOPPED")).toBeInTheDocument();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...checked, running: true }), { status: 200 }));
-    fireEvent.click(screen.getByRole("button", { name: "Start manual monitoring" }));
-    expect(await screen.findByText("Manual session: ACTIVE")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start M15 monitoring" }));
+    expect(await screen.findByText("M15 manual session: ACTIVE")).toBeInTheDocument();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(checked), { status: 200 }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
-    expect(screen.getByText("Last completed-bar verification")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop M15" }));
+    expect(await screen.findByText("M15 manual session: STOPPED")).toBeInTheDocument();
+    expect(screen.getByText("Last completed M15 candle verification")).toBeInTheDocument();
     expect(screen.getByText("VERIFIED")).toBeInTheDocument();
     expect(screen.getByText("Checked: 23 Sep 2026, 12:00:00 UTC")).toBeInTheDocument();
     expect(screen.getByText(/not an active session/i)).toBeInTheDocument();
@@ -207,25 +207,25 @@ describe("owner-local Gold BFF", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await openMonitoringTab();
-    expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
+    expect(await screen.findByText("M15 manual session: STOPPED")).toBeInTheDocument();
     fetchMock.mockResolvedValueOnce(new Response("{}", { status }));
-    fireEvent.click(screen.getByRole("button", { name: "Check Now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check Now M15" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
-    expect(screen.getByRole("button", { name: "Check Now" })).toBeEnabled();
-    expect(screen.queryByText("Last completed-bar verification")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check Now M15" })).toBeEnabled();
+    expect(screen.queryByText("Last completed M15 candle verification")).not.toBeInTheDocument();
   });
 
   it.each(["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"] as const)(
     "shows %s and keeps live delivery clearly disabled", async (verification) => {
     render(<GoldMonitor />);
     expect(screen.getByText(/Notification delivery is disabled/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Check Now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check Now M15" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification }), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await openMonitoringTab();
     expect(await screen.findByText(verification)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check Now" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Check Now M15" })).toBeEnabled();
     expect(screen.getByText(/Device: not verified/i)).toBeInTheDocument();
   });
 
@@ -252,14 +252,14 @@ describe("owner-local Gold BFF", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await openMonitoringTab();
-    await screen.findByText("Per-candle cycle audit");
+    await screen.findByText("M15 per-candle cycle audit");
   }
 
   it("never claims an observer while no scheduler runs", async () => {
     await open({ ...monitored, running: true });
     // The manual session is a session, not an observer: with scheduler NONE
     // nothing on the page may say anything is observing or polling.
-    expect(screen.getByText("Manual session: ACTIVE")).toBeInTheDocument();
+    expect(screen.getByText("M15 manual session: ACTIVE")).toBeInTheDocument();
     expect(screen.getByText(/no automatic scheduler runs here/)).toBeInTheDocument();
     expect(screen.queryByText(/OBSERVING/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Observing new local broker snapshots/)).not.toBeInTheDocument();
@@ -298,7 +298,7 @@ describe("owner-local Gold BFF", () => {
     await open({ ...monitored, running: false, cycles: [{ ...cycle, session: "STOPPED" }],
       monitor: { ...monitored.monitor, manual_session: "STOPPED",
         latest: { ...cycle, session: "STOPPED" } } });
-    expect(screen.getByText("Manual session: STOPPED")).toBeInTheDocument();
+    expect(screen.getByText("M15 manual session: STOPPED")).toBeInTheDocument();
     expect(screen.getByText(/so no alert can be reserved/)).toBeInTheDocument();
     expect(screen.getByText(/can still record its own verification result in this audit/)).toBeInTheDocument();
     expect(screen.getByText(/cannot do is reserve an alert until the session is started again/)).toBeInTheDocument();
@@ -329,8 +329,8 @@ describe("owner-local Gold BFF", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await openMonitoringTab();
-    expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
-    expect(screen.queryByText("Per-candle cycle audit")).not.toBeInTheDocument();
+    expect(await screen.findByText("M15 manual session: STOPPED")).toBeInTheDocument();
+    expect(screen.queryByText("M15 per-candle cycle audit")).not.toBeInTheDocument();
   });
 
   it("passes the engine's cycle audit through the BFF untouched", async () => {
@@ -348,10 +348,10 @@ describe("owner-local Gold BFF", () => {
   it("keeps Start unavailable until the comparison is VERIFIED", async () => {
     await open({ ...monitored, running: false, verification: "STALE",
       monitor: { ...monitored.monitor, manual_session: "STOPPED" } });
-    expect(screen.getByRole("button", { name: "Start manual monitoring" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start M15 monitoring" })).toBeDisabled();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...monitored, running: false }), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Start manual monitoring" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start M15 monitoring" })).toBeEnabled());
   });
 
   it("keeps the consent checkbox from shrinking beside its label", async () => {
@@ -359,5 +359,121 @@ describe("owner-local Gold BFF", () => {
     const checkbox = screen.getByRole("checkbox");
     expect(checkbox.className).toContain("size-6");
     expect(checkbox.className).toContain("shrink-0");
+  });
+
+  // ------------------------------------------------- G3–G5: M15 and H1
+
+  const engineUrl = (call: number) => String(fetchMock.mock.calls[call][0]);
+  const asked = (call: number) => {
+    const url = String(fetchMock.mock.calls[call][0]);
+    return url.slice(url.indexOf("/api/local-gold/"));
+  };
+  const h1Cycle = { bar_open_utc: "2026-09-23T11:00:00+00:00", recorded_utc: "2026-09-23T12:00:05+00:00",
+    verification: "VERIFIED", reason: "Approved H1 broker comparison passed", direction: "BUY",
+    alert: "RESERVED_DISABLED", session: "LIVE" };
+  const h1 = { ...view, timeframe: "H1", verification: "VERIFIED", running: false,
+    reason: "Approved H1 broker comparison passed", alert: "SUPPRESSED",
+    cycles: [h1Cycle], monitor: { last_processed_bar_utc: "2026-09-23T11:00:00+00:00", latest: h1Cycle,
+      cycles_recorded: 1, missed: 2, gaps: 2, interrupted: 0,
+      last_cycle_utc: "2026-09-23T12:00:05+00:00", manual_session: "STOPPED",
+      scheduler: "NONE", provenance: "UNVERIFIED", notification: "DISABLED" } };
+  const m15 = { ...view, timeframe: "M15" };
+
+  function requestTo(path: string, method: "GET" | "POST") {
+    return new Request(`http://localhost/api/local-gold/${path}`, { method,
+      headers: { "x-local-owner-token": token, ...(method === "POST" ? { origin: "http://localhost" } : {}) } });
+  }
+
+  it("forwards an allow-listed timeframe to that timeframe's engine journal", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(h1), { status: 200 }));
+    const response = await POST(requestTo("check?timeframe=H1", "POST"), context("check"));
+    expect(response.status).toBe(200);
+    expect(engineUrl(0)).toMatch(/\/api\/local\/gold\/check\?timeframe=H1$/);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(m15), { status: 200 }));
+    await GET(requestTo("status", "GET"), context("status"));
+    expect(engineUrl(1)).toMatch(/\/api\/local\/gold$/);
+  });
+
+  it("refuses an unknown timeframe and an H1 execution call before the engine", async () => {
+    expect((await GET(requestTo("status?timeframe=D1", "GET"), context("status"))).status).toBe(400);
+    expect((await GET(requestTo("status?timeframe=h1", "GET"), context("status"))).status).toBe(400);
+    expect((await GET(requestTo("exec?timeframe=H1", "GET"), context("exec"))).status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("never passes another timeframe's view off as the one requested", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(m15), { status: 200 }));
+    expect((await GET(requestTo("status?timeframe=H1", "GET"), context("status"))).status).toBe(502);
+  });
+
+  it("summarizes M15 and H1 side by side and runs H1 controls on H1 only", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(m15), { status: 200 }));
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 503 })); // exec
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(h1), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
+    expect(asked(2)).toBe("/api/local-gold/status?timeframe=H1");
+    const choices = screen.getAllByRole("radio");
+    expect(choices).toHaveLength(2);
+    expect(choices[0]).toHaveTextContent(/^XAU\/USD M15STOPPED/);
+    expect(choices[1]).toHaveTextContent(/^XAU\/USD H1STOPPED/);
+    expect(choices[1]).toHaveTextContent("Verification: VERIFIED");
+    expect(choices[1]).toHaveTextContent("Last completed candle: 23 Sep 2026, 11:00:00 UTC");
+    // The summary reports the latest cycle's alert, not an older Check Now view's.
+    expect(choices[1]).toHaveTextContent("Missed candles: 2 · Last cycle alert: RESERVED_DISABLED");
+    expect(choices[0]).toHaveTextContent("Alert: NONE");
+    fireEvent.click(choices[1]);
+    expect(choices[1]).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("H1 manual session: STOPPED")).toBeInTheDocument();
+    expect(screen.getByText("Last completed H1 candle verification")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...h1, running: true }), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Start H1 monitoring" }));
+    expect(await screen.findByText("H1 manual session: ACTIVE")).toBeInTheDocument();
+    expect(asked(3)).toBe("/api/local-gold/start?timeframe=H1");
+    expect(fetchMock).toHaveBeenCalledTimes(4); // H1 never refreshes the M15 execution view
+    // M15 is untouched by H1's Start.
+    expect(choices[0]).toHaveTextContent("STOPPED");
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(h1), { status: 200 }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop H1" }));
+    expect(await screen.findByText("H1 manual session: STOPPED")).toBeInTheDocument();
+    expect(asked(4)).toBe("/api/local-gold/stop?timeframe=H1");
+  });
+
+  it("explains an unconfigured H1 journal without hiding M15", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(m15), { status: 200 }));
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 503 })); // exec
+    fetchMock.mockResolvedValueOnce(new Response(
+      JSON.stringify({ error: "local journal unavailable" }), { status: 503 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
+    const [first, second] = screen.getAllByRole("radio");
+    expect(first).toHaveTextContent("Verification: UNAVAILABLE");
+    expect(second).toHaveTextContent("NO STATUS");
+    expect(second).toHaveTextContent(/No local journal is configured for this timeframe/);
+    fireEvent.click(second);
+    expect(screen.getByRole("button", { name: "Start H1 monitoring" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop H1" })).toBeDisabled();
+    expect(screen.queryByText("Last completed H1 candle verification")).not.toBeInTheDocument();
+  });
+
+  it("shows a timeframe's failed action against that timeframe only", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(m15), { status: 200 }));
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 503 }));
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(h1), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
+    fireEvent.click(screen.getAllByRole("radio")[1]);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: "fresh verified comparison required before Start" }), { status: 409 }));
+    fireEvent.click(screen.getByRole("button", { name: "Start H1 monitoring" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^H1: Run Check Now/);
+    // The stale H1 verification is dropped; M15's view is still there.
+    expect(screen.queryByText("Last completed H1 candle verification")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("radio")[0]).toHaveTextContent("Verification: UNAVAILABLE");
   });
 });

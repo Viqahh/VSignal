@@ -24,6 +24,9 @@ const ROUTES: Record<string, { path: string; method: "GET" | "POST"; body?: bool
 };
 
 const MAX_BODY = 4096;
+// Each monitored timeframe is its own engine journal, selected by the engine's
+// own `?timeframe=` query. M15 is the bare route; execution is M15-only.
+const TIMEFRAMES = ["M15", "H1"] as const;
 
 const reply = (body: unknown, status: number) => NextResponse.json(body, {
   status, headers: { "Cache-Control": "no-store" },
@@ -50,6 +53,12 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
     return reply({ error: "authorization required" }, 401);
   }
   if (route.method !== method) return reply({ error: "wrong method" }, 405);
+  const requested = new URL(request.url).searchParams.get("timeframe") ?? "M15";
+  if (!(TIMEFRAMES as readonly string[]).includes(requested)
+    || (action.startsWith("exec") && requested !== "M15")) {
+    return reply({ error: "invalid timeframe" }, 400);
+  }
+  const query = requested === "M15" ? "" : `?timeframe=${requested}`;
   let body: string | undefined;
   if (route.body) {
     const raw = await request.text();
@@ -67,7 +76,7 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
     }
   }
   try {
-    const upstream = await callEngine(`/api/local/gold${route.path}`, {
+    const upstream = await callEngine(`/api/local/gold${route.path}${query}`, {
       method,
       headers: { Authorization: `Bearer ${expected}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       body,
@@ -94,6 +103,10 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
       return reply(data, 200);
     }
     if (!["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"].includes(String(data.verification))) {
+      return reply({ error: "invalid local engine response" }, 502);
+    }
+    // A view about another timeframe's journal is never shown as this one.
+    if (data.timeframe !== undefined && data.timeframe !== requested) {
       return reply({ error: "invalid local engine response" }, 502);
     }
     return reply(process.env.VSIGNAL_LOCAL_GOLD_DEMO === "true" ? { ...data, simulated: true } : data, 200);

@@ -101,7 +101,8 @@ describe("Gold Monitor five-tab interface", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await screen.findByRole("tab", { name: "Overview" });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(execView ? 2 : 1));
+    // Then the H1 summary, which this file does not configure: its failure is its own.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(execView ? 3 : 2));
   }
 
   const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
@@ -121,7 +122,7 @@ describe("Gold Monitor five-tab interface", () => {
     tab("Settings");
     expect(await screen.findByText("Account and terminal connection")).toBeInTheDocument();
     tab("Monitoring");
-    expect(await screen.findByText("Last completed-bar verification")).toBeInTheDocument();
+    expect(await screen.findByText("Last completed M15 candle verification")).toBeInTheDocument();
   });
 
   it("keeps the arrow keys on the tab list", async () => {

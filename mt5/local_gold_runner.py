@@ -52,7 +52,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from mt5.local_gold_bridge import WINDOW_SECONDS, Bounds, monitor, window_open
+from mt5.local_gold_bridge import WINDOWS, Bounds, monitor, window_open
 
 # The only backend this runner will speak to, matching the bridge's own rule.
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
@@ -105,8 +105,13 @@ class Operational:
     session_calendar_id: str
     monitoring_bounds_id: str
     monitoring_window_id: str
+    # The one timeframe these approvals cover. M15 keeps existing files valid;
+    # an M15 approval never drives an H1 run (MVP2-E: no implicit reuse).
+    timeframe: str = "M15"
 
     def __post_init__(self) -> None:
+        if self.timeframe not in WINDOWS:
+            raise ValueError("approved timeframe required")
         if not isinstance(self.bounds, Bounds):
             raise ValueError("approved monitoring bounds (D5) required")
         if not isinstance(self.calendar, dict) or not self.calendar:
@@ -161,6 +166,7 @@ class Backend:
         owner_token: str,
         opener: Callable[[Request], object] = _OPENER,
         timeout: float = 10.0,
+        timeframe: str = "M15",
     ) -> None:
         # Parsed, never sliced: `http://127.0.0.1:80@evil.example/api/local/gold`
         # reads as loopback to a string test and resolves to another host.
@@ -181,6 +187,12 @@ class Backend:
             raise ValueError("loopback owner-local backend required") from cause
         if len(bridge_token) < 32 or len(owner_token) < 32 or bridge_token == owner_token:
             raise ValueError("two distinct local tokens required")
+        if timeframe not in WINDOWS:
+            raise ValueError("unmonitored timeframe")
+        # Each timeframe is its own journal behind the same routes, selected by
+        # the engine's own `?timeframe=` query. M15 keeps the bare route.
+        self.timeframe = timeframe
+        self._query = "" if timeframe == "M15" else f"?timeframe={timeframe}"
         self.base_url = base_url
         self._bridge = bridge_token
         self._owner = owner_token
@@ -193,7 +205,7 @@ class Backend:
         # request a G6-authorized run would send, kept for review only.
         raise BackendError(TRANSPORT_DISABLED)
         request = Request(
-            f"{self.base_url}{path}",
+            f"{self.base_url}{path}{self._query}",
             data=json.dumps(payload or {}).encode() if payload is not None else b"",
             method="POST",
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -234,9 +246,14 @@ def run(
     clock: Callable[[], datetime],
     backend: object | None = None,
     operational: Operational | None = None,
+    timeframe: str = "M15",
     **monitor_kwargs: object,
 ) -> dict:
-    """Watch `windows` M15 windows, then stop. Accepting mode needs both parts.
+    """Watch `windows` windows of `timeframe`, then stop. Accepting mode needs both parts.
+
+    Each timeframe is an independent run: its own snapshot names, challenge
+    file, window, journal and approvals. A backend or approvals naming another
+    timeframe are refused before anything is issued.
 
     Observing mode (no backend, no approvals) is what the bridge already did:
     nothing is issued, so nothing can be bound and nothing is sent.
@@ -258,6 +275,12 @@ def run(
         # Approvals are the only way into accepting behaviour: an injected
         # issuer, submitter or bound would be one around them.
         raise ValueError(f"operational arguments are not injectable: {', '.join(forbidden)}")
+    if timeframe not in WINDOWS:
+        raise ValueError("unmonitored timeframe")
+    if operational is not None and operational.timeframe != timeframe:
+        raise ValueError("approvals cover another timeframe")
+    if getattr(backend, "timeframe", timeframe) != timeframe:
+        raise ValueError("backend serves another timeframe")
     if isinstance(backend, Backend):
         # Refused by type, before the first challenge: approvals in a file,
         # synthetic or not, never add up to the authorization a real run
@@ -265,7 +288,10 @@ def run(
         # driven by in-process fakes.
         raise ValueError(TRANSPORT_DISABLED)
     if backend is None or operational is None:
-        return monitor(directory, windows=windows, clock=clock, **monitor_kwargs)  # type: ignore[arg-type]
+        observed = monitor(  # type: ignore[arg-type]
+            directory, windows=windows, clock=clock, timeframe=timeframe, **monitor_kwargs
+        )
+        return {**observed, "timeframe": timeframe}
 
     cycles: list[dict] = []
     refusals: list[str] = []
@@ -280,10 +306,10 @@ def run(
 
     def expected() -> datetime:
         """The one candle this window may carry, under the approved offset."""
-        opened = window_open(state["now"])  # type: ignore[arg-type]
+        opened = window_open(state["now"], timeframe)  # type: ignore[arg-type]
         return (
             opened
-            - timedelta(seconds=WINDOW_SECONDS)
+            - timedelta(seconds=WINDOWS[timeframe])
             + timedelta(seconds=operational.offset_seconds)
         ).replace(tzinfo=None)
 
@@ -300,7 +326,7 @@ def run(
         expected_utc = (
             datetime.fromisoformat(bar) - timedelta(seconds=operational.offset_seconds)
         ).replace(tzinfo=UTC)
-        if window_open(clock()) != window:
+        if window_open(clock(), timeframe) != window:
             # The candle boundary moved while the evidence was in flight, so a
             # cycle now would be about a different candle.
             return {"bar_server": bar, "cycle": "NOT_RUN", "reason": "BOUNDARY_MOVED"}
@@ -322,7 +348,7 @@ def run(
     def submit(evidence: dict) -> dict:
         # A refusal here raises, and `monitor` accounts the window as unusable:
         # nothing is cycled for evidence the backend did not accept.
-        window = window_open(state["now"])  # type: ignore[arg-type]
+        window = window_open(state["now"], timeframe)  # type: ignore[arg-type]
         response = backend.evidence(evidence)
         bar = str(evidence["closed_open_server"])
         if str(response.get("verification")) == "VERIFIED" and state["cycled"] != bar:
@@ -350,10 +376,12 @@ def run(
         bounds=operational.bounds,
         calendar=operational.calendar,
         offset_seconds=operational.offset_seconds,
+        timeframe=timeframe,
         **monitor_kwargs,  # type: ignore[arg-type]
     )
     return {
         **outcome,
+        "timeframe": timeframe,
         "cycles": cycles,
         "cycles_run": sum(1 for entry in cycles if entry.get("cycle") == "RECORDED"),
         "cycles_attempted": len(cycles),
@@ -368,6 +396,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="terminal-local MQL5/Files folder")
     parser.add_argument("--windows", type=int, required=True, help="bounded window count")
+    parser.add_argument(
+        "--timeframe", choices=sorted(WINDOWS), default="M15",
+        help="the one timeframe this run observes; run M15 and H1 as separate processes",
+    )
     parser.add_argument(
         "--approvals",
         type=Path,
@@ -391,6 +423,7 @@ def main() -> int:
             args.directory,
             windows=args.windows,
             clock=lambda: datetime.now(UTC),
+            timeframe=args.timeframe,
         )
     except (OSError, ValueError) as cause:
         print(json.dumps({"result": "unavailable", "reason": str(cause)}))

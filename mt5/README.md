@@ -122,6 +122,28 @@ as `MISSED` audit rows and are never caught up. The H1-filter-for-M15 rule
 exists only as an unwired veto contract (`app/local_gold_veto.py`, `ENABLED =
 False`). Mobile delivery stays `DISABLED`.
 
+### G3–G5: runner, Gold Monitor UI and Smart Alerts per timeframe (offline)
+
+- **Runner.** `local_gold_runner.run(..., timeframe="H1")` (CLI: `--timeframe
+  H1`) watches H1 windows with the H1 challenge, snapshots and expected
+  candle. Run M15 and H1 as separate processes. `Operational` approvals name
+  one `timeframe` (default `M15`); approvals or a backend for another
+  timeframe are refused before any challenge is issued. `Backend(...,
+  timeframe="H1")` targets `?timeframe=H1` but still sends nothing (G6).
+- **UI.** `/api/local-gold/<action>?timeframe=H1` forwards only `M15`/`H1`
+  (execution stays M15-only) and refuses a view naming another timeframe. The
+  Monitoring tab summarizes both timeframes side by side — session, last
+  completed candle, missed candles, verification, latest cycle alert or the
+  reason a timeframe is unavailable — and Check Now / Start / Stop / consent
+  act on the selected timeframe only.
+- **Alerts.** Both timeframes use the same `reserve_alert` gates (consent,
+  device binding, quote policy, expiry, cooldown, deduplication) on their own
+  ledger. `services/engine/tests/local_gold/test_offline_end_to_end.py` drives
+  synthetic file → runner → real handlers → status view → eligible or
+  suppressed alert for each timeframe, plus the fail-closed cases.
+- **Demo.** `demo_server` now configures an H1 journal and a synthetic H1
+  approval file beside the M15 one.
+
 ## Monex-Demo read-only account export (PM review pending)
 
 `VSigMonexAccount.mq5` is a separate one-shot **Script** that reads the

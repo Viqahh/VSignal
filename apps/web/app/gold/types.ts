@@ -1,5 +1,9 @@
 /** Shapes the owner-local engine returns. Everything here is read-only to the page. */
 
+/** Each is its own engine journal, session, approval and alert ledger. */
+export const TIMEFRAMES = ["M15", "H1"] as const;
+export type Timeframe = (typeof TIMEFRAMES)[number];
+
 export type Cycle = {
   bar_open_utc: string;
   recorded_utc: string;
@@ -12,6 +16,7 @@ export type Cycle = {
 
 export type View = {
   simulated?: boolean;
+  timeframe?: Timeframe;
   running: boolean;
   consent: boolean;
   device_bound: boolean;
@@ -40,6 +45,7 @@ export type View = {
     last_processed_bar_utc: string | null;
     latest: Cycle | null;
     cycles_recorded: number;
+    missed?: number;
     gaps: number;
     interrupted: number;
     last_cycle_utc: string | null;

@@ -7,12 +7,17 @@ import { HistoryTab } from "./tabs/HistoryTab";
 import { MonitoringTab } from "./tabs/MonitoringTab";
 import { OverviewTab } from "./tabs/OverviewTab";
 import { SettingsTab } from "./tabs/SettingsTab";
-import { TABS, type ExecAction, type ExecView, type TabId, type View } from "./types";
+import {
+  TABS, TIMEFRAMES, type ExecAction, type ExecView, type TabId, type Timeframe, type View,
+} from "./types";
 import { Badge, control } from "./ui";
 
 // Each message names what the owner can do about it. None of them implies the
 // monitor verified anything.
-function failure(status: number): string {
+function failure(status: number, detail = ""): string {
+  if (detail === "local journal unavailable") return "No local journal is configured for this timeframe, so it cannot be monitored";
+  if (detail === "local journal shared between timeframes") return "M15 and H1 point at the same journal file; each timeframe needs its own";
+  if (detail === "invalid timeframe") return "That timeframe is not monitored here";
   if (status === 401) return "Local owner key rejected";
   if (status === 403) return "Open this page from loopback (localhost or 127.0.0.1) in a local browser";
   if (status === 404) return "The local Gold monitor is switched off in this environment";
@@ -27,9 +32,17 @@ const focusPanel =
 
 const isTab = (value: string): value is TabId => TABS.some((tab) => tab.id === value);
 
+type MonitorAction = "status" | "check" | "start" | "stop" | "consent";
+const EMPTY: Record<Timeframe, View | null> = { M15: null, H1: null };
+const NO_ERRORS: Record<Timeframe, string> = { M15: "", H1: "" };
+
 export function GoldMonitor() {
   const [token, setToken] = useState("");
-  const [view, setView] = useState<View | null>(null);
+  // One view per timeframe: each is its own journal, so neither is ever shown
+  // in place of, or merged with, the other.
+  const [views, setViews] = useState<Record<Timeframe, View | null>>(EMPTY);
+  const [failures, setFailures] = useState<Record<Timeframe, string>>(NO_ERRORS);
+  const [timeframe, setTimeframe] = useState<Timeframe>("M15");
   const [exec, setExec] = useState<ExecView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -45,44 +58,79 @@ export function GoldMonitor() {
     if (typeof window !== "undefined") window.history.replaceState(null, "", `#${next}`);
   }, []);
 
-  async function call(action: string, method: "GET" | "POST", body?: unknown) {
-    const response = await fetch(`/api/local-gold/${action}`, {
+  async function call(action: string, method: "GET" | "POST", body?: unknown,
+    frame: Timeframe = "M15") {
+    const query = frame === "M15" ? "" : `?timeframe=${frame}`;
+    const response = await fetch(`/api/local-gold/${action}${query}`, {
       method,
       headers: { "x-local-owner-token": token,
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
     });
-    if (!response.ok) throw new Error(failure(response.status));
+    if (!response.ok) {
+      let detail = "";
+      try {
+        const reply = await response.json() as { error?: unknown };
+        if (typeof reply.error === "string") detail = reply.error;
+      } catch {
+        // No body: the status alone says what failed.
+      }
+      throw new Error(failure(response.status, detail));
+    }
     return response.json();
   }
 
-  async function run(action: "status" | "check" | "start" | "stop" | "consent", enabled?: boolean) {
+  const setFor = (frame: Timeframe, next: View | null, problem: string) => {
+    setViews((current) => ({ ...current, [frame]: next }));
+    setFailures((current) => ({ ...current, [frame]: problem }));
+  };
+
+  async function load(action: MonitorAction, frame: Timeframe, enabled?: boolean) {
+    const result = await call(
+      action,
+      action === "status" ? "GET" : "POST",
+      action === "consent" ? { enabled } : undefined,
+      frame,
+    ) as View;
+    // A view naming another timeframe would be that timeframe's journal.
+    if (result.timeframe !== undefined && result.timeframe !== frame) {
+      throw new Error(failure(502));
+    }
+    setFor(frame, result, "");
+  }
+
+  async function run(action: MonitorAction, enabled?: boolean, frame: Timeframe = timeframe) {
     setBusy(true);
     setError("");
     try {
-      const result = await call(
-        action,
-        action === "status" ? "GET" : "POST",
-        action === "consent" ? { enabled } : undefined,
-      ) as View;
-      setView(result);
+      await load(action, frame, enabled);
+      // The execution view reads the M15 journal, so it is refreshed with it.
+      if (frame === "M15" || !opened) {
+        try {
+          setExec(await call("exec", "GET") as ExecView);
+        } catch {
+          setExec(null);
+        }
+      }
       if (!opened) {
+        // Both timeframes are summarized side by side, so the other one is
+        // read too. Its failure is its own: it never hides this one.
+        await Promise.all(TIMEFRAMES.filter((other) => other !== frame).map((other) =>
+          load("status", other).catch((cause: unknown) =>
+            setFor(other, null, cause instanceof Error ? cause.message : "Local monitor unavailable"))));
         // Deep link: #execution opens straight onto that tab. Read once, on
         // the click that opens the monitor, so no effect writes state.
         const hash = window.location.hash.replace("#", "");
         if (isTab(hash)) setTab(hash);
         setOpened(true);
       }
-      // The execution view reads the same journal, so it is refreshed with it.
-      try {
-        setExec(await call("exec", "GET") as ExecView);
-      } catch {
-        setExec(null);
-      }
     } catch (cause) {
-      setView(null);
-      setError(cause instanceof Error ? cause.message : "Local monitor unavailable");
+      const message = cause instanceof Error ? cause.message : "Local monitor unavailable";
+      // A stale verification never sits on screen beside a failure.
+      setFor(frame, null, message);
+      if (opened) setError(`${frame}: ${message}`);
+      else setError(message);
     } finally {
       setBusy(false);
     }
@@ -105,11 +153,11 @@ export function GoldMonitor() {
     }
   }
 
-  const simulated = Boolean(view?.simulated || exec?.simulated);
+  const simulated = Boolean(views.M15?.simulated || views.H1?.simulated || exec?.simulated);
 
   return <div className="vs-stack">
     <PageHeader title="Gold Monitor"
-      lead="Owner-local XAU/USD M15 monitoring, alerts and simulated execution."
+      lead="Owner-local XAU/USD M15 and H1 monitoring, alerts and simulated execution."
       action={<div className="flex flex-wrap gap-2">
         {simulated && <Badge kind="warn">SIMULATED</Badge>}
         <Badge kind={exec?.connection.state === "CONNECTED" ? "good" : "flat"}>
@@ -125,7 +173,7 @@ export function GoldMonitor() {
     <form className="rounded-lg border border-border bg-card p-4" onSubmit={(event) => { event.preventDefault(); void run("status"); }}>
       <label htmlFor="owner-key" className="block text-sm font-medium">Local owner key</label>
       <div className="mt-2 flex flex-wrap gap-2">
-        <input id="owner-key" type="password" autoComplete="off" value={token} onChange={(event) => { setToken(event.target.value); setView(null); setExec(null); setOpened(false); }}
+        <input id="owner-key" type="password" autoComplete="off" value={token} onChange={(event) => { setToken(event.target.value); setViews(EMPTY); setFailures(NO_ERRORS); setExec(null); setOpened(false); }}
           className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
         <button type="submit" disabled={busy || token.length < 32} className={`${control} bg-primary text-primary-foreground`}>Open local monitor</button>
       </div>
@@ -152,11 +200,13 @@ export function GoldMonitor() {
       </div>
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={0}
         className={focusPanel}>
-        {tab === "overview" && <OverviewTab view={view} exec={exec} go={go} />}
-        {tab === "monitoring" && <MonitoringTab view={view} busy={busy} run={(action, enabled) => void run(action, enabled)} />}
+        {tab === "overview" && <OverviewTab view={views.M15} exec={exec} go={go} />}
+        {tab === "monitoring" && <MonitoringTab views={views} failures={failures}
+          timeframe={timeframe} select={setTimeframe} busy={busy}
+          run={(action, enabled) => void run(action, enabled)} />}
         {tab === "execution" && <ExecutionTab exec={exec} busy={busy} run={(action, body) => void runExec(action, body)} />}
         {tab === "history" && <HistoryTab exec={exec} />}
-        {tab === "settings" && <SettingsTab view={view} exec={exec} busy={busy} run={(action, body) => void runExec(action, body)} />}
+        {tab === "settings" && <SettingsTab view={views.M15} exec={exec} busy={busy} run={(action, body) => void runExec(action, body)} />}
       </div>
     </>}
   </div>;
