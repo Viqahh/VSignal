@@ -10,7 +10,8 @@
  * **Default off, failing closed.** `isPerformanceUiEnabled()` is false
  * unless the operator sets the gate in the process environment of an
  * access-restricted environment, and a disabled surface is a framework
- * `404` from `notFound()` -- not a hidden link, not an empty page, and
+ * `404` from the pre-stream proxy and `notFound()` -- not a hidden link,
+ * not an empty page, and
  * not a handler that decides per request whether to answer. Nothing
  * under `/performance` resolves, so no path variant reaches a renderer.
  * See `lib/server/performanceGate.ts`; A13 owns access control and the
