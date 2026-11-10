@@ -13,18 +13,26 @@ import pytest
 from app.ai_failures import AiProviderFailureReason
 from app.ai_schema import build_strict_openai_schema
 from app.explanations.facts import build_fact_catalog
-from app.explanations.gemini_prompt import GEMINI_SYSTEM_INSTRUCTION, build_gemini_input
+from app.explanations.gemini_prompt import (
+    GEMINI_PROMPT_VERSION,
+    GEMINI_SYSTEM_INSTRUCTION,
+    build_gemini_input,
+)
 from app.explanations.models import ProviderExplanationOutput
 from app.explanations.openai_config import (
+    OPENAI_CITATION_INSTRUCTION,
+    OPENAI_INSTRUCTION_VERSION,
     OPENAI_MAX_OUTPUT_TOKENS,
     OPENAI_MODEL,
     OPENAI_MODEL_SEQUENCE,
+    OPENAI_PROVIDER_VERSION,
     OPENAI_REASONING_EFFORT,
     OPENAI_RESPONSE_SCHEMA_NAME,
     OPENAI_STORE_RESPONSE,
     OpenAiSettings,
 )
 from app.explanations.openai_provider import (
+    OPENAI_SYSTEM_INSTRUCTION,
     OpenAiExplanationProvider,
     build_openai_provider,
 )
@@ -117,12 +125,57 @@ def test_max_output_tokens_exact():
     assert resource.calls[0]["max_output_tokens"] == OPENAI_MAX_OUTPUT_TOKENS == 4096
 
 
-def test_instructions_are_the_shared_system_instruction():
-    """Byte-identical to Gemini's: the prompt is provider-neutral and is
-    deliberately not re-authored for OpenAI."""
+def test_instructions_open_with_the_shared_system_instruction_unmodified():
+    """The shared, provider-neutral prompt is never re-authored for
+    OpenAI: it is sent byte-identically, as the prefix. Only the
+    OpenAI-only citation-placement block follows it."""
     resource = _ok()
     run(_provider(resource).generate(_request()))
-    assert resource.calls[0]["instructions"] == GEMINI_SYSTEM_INSTRUCTION
+    sent = resource.calls[0]["instructions"]
+    assert sent.startswith(GEMINI_SYSTEM_INSTRUCTION)
+    assert sent == OPENAI_SYSTEM_INSTRUCTION
+
+
+def test_the_citation_block_is_the_only_openai_specific_addition():
+    """Phase 3 Gate C (R5): every live OpenAI explanation repeated the
+    fact ids inline in prose, and once used the brackets for free
+    commentary. The correction is OpenAI-only, because Gemini is
+    production and no Gemini baseline was run."""
+    resource = _ok()
+    run(_provider(resource).generate(_request()))
+    sent = resource.calls[0]["instructions"]
+    assert sent.removeprefix(GEMINI_SYSTEM_INSTRUCTION).strip() == (
+        OPENAI_CITATION_INSTRUCTION.strip()
+    )
+    lowered = OPENAI_CITATION_INSTRUCTION.lower()
+    assert "cite facts only in the fact_refs field" in lowered
+    assert "bracketed list of fact identifiers" in lowered
+    assert "never put commentary of any kind inside square brackets" in lowered
+
+
+def test_gemini_instruction_and_prompt_version_are_untouched():
+    """Gemini is the production provider. Its accepted instruction must
+    carry no citation-placement text and keep its own version, or this
+    correction has leaked across the provider seam."""
+    assert GEMINI_PROMPT_VERSION == "gemini-explanation-prompt-v0.1"
+    lowered = GEMINI_SYSTEM_INSTRUCTION.lower()
+    assert "citation placement" not in lowered
+    assert "fact_refs field of an evidence item" not in lowered
+
+
+def test_the_openai_instruction_version_moved_with_the_text():
+    """Provider-specific identity stays truthful: the OpenAI surface no
+    longer sends what v0.1 sent."""
+    assert OPENAI_INSTRUCTION_VERSION == "openai-explanation-instruction-v0.1"
+    assert OPENAI_PROVIDER_VERSION == "openai-responses-v0.2"
+
+
+def test_fact_refs_remains_required_by_the_strict_schema():
+    """The citation block is presentation only. Structured citations are
+    still mandatory, so the correction cannot quietly remove them."""
+    schema = build_strict_openai_schema(ProviderExplanationOutput.model_json_schema())
+    item = schema["$defs"]["EvidenceItem"]
+    assert "fact_refs" in item["required"]
 
 
 def test_input_is_the_shared_canonical_serialization():
