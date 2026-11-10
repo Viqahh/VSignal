@@ -21,11 +21,13 @@ const ROUTES: Record<string, { path: string; method: "GET" | "POST"; body?: bool
   "exec-step": { path: "/exec/step", method: "POST", body: true },
   "exec-kill": { path: "/exec/kill", method: "POST", body: true },
   "exec-reset": { path: "/exec/reset", method: "POST" },
+  "exec-auto": { path: "/exec/auto", method: "POST" },
 };
 
 const MAX_BODY = 4096;
 // Each monitored timeframe is its own engine journal, selected by the engine's
-// own `?timeframe=` query. M15 is the bare route; execution is M15-only.
+// own `?timeframe=` query. M15 is the bare route. Execution routes take no
+// timeframe: the engine's automatic pass covers M15 and H1 itself.
 const TIMEFRAMES = ["M15", "H1"] as const;
 
 const reply = (body: unknown, status: number) => NextResponse.json(body, {

@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.local_gold import period
 from app.local_gold_broker import (
     BAR,
     BrokerAdapter,
@@ -32,6 +33,14 @@ JAKARTA = ZoneInfo("Asia/Jakarta")
 # A decision may only be acted on inside the bar after the one it was cut
 # from. Anything older is a stale signal and is refused, not re-used.
 MAX_SIGNAL_AGE = BAR * 2
+EXEC_TIMEFRAMES = ("M15", "H1")
+# A quote older than this is not a price an order may be planned against.
+MAX_QUOTE_AGE = timedelta(seconds=60)
+
+
+def signal_window(timeframe: str) -> timedelta:
+    """The freshness window of a decision on its own timeframe: two of its bars."""
+    return period(timeframe) * 2
 # A decision bar may sit marginally ahead of the local clock without being a
 # forgery; beyond this it is refused rather than explained away.
 SIGNAL_CLOCK_SKEW = timedelta(seconds=90)
@@ -65,6 +74,15 @@ class ExecSettings(BaseModel):
     max_concurrent: int = Field(default=1, ge=1, le=10)
     cooldown_minutes_after_tp: int = Field(default=60, ge=0, le=1440)
     max_reentry_after_sl: int = Field(default=1, ge=0, le=10)
+    # Broker-quote and exposure limits, enforced in the plan and again under
+    # the reservation lock.
+    max_spread: Decimal = Field(default=Decimal("0.50"), gt=0, le=50)
+    max_exposure_lots: Decimal = Field(default=Decimal("1.00"), gt=0, le=100)
+    # G6 automatic SIMULATED execution. Off by default; when on, it acts only
+    # on completed-bar cycles of the timeframes named here, one account-wide
+    # ledger and risk budget across all of them.
+    auto_execute: bool = False
+    auto_timeframes: tuple[Literal["M15", "H1"], ...] = ("M15",)
 
     @field_validator("session_start", "session_end")
     @classmethod
@@ -83,6 +101,10 @@ class ExecSettings(BaseModel):
         # the target would make every trade a guaranteed loss on noise.
         if self.sl_distance >= self.tp_distance * 5:
             raise ValueError("stop distance is implausibly wide against the target")
+        if not self.auto_timeframes or len(set(self.auto_timeframes)) != len(
+            self.auto_timeframes
+        ):
+            raise ValueError("automatic timeframes must be a non-empty set")
         return self
 
     def as_dict(self) -> dict:
@@ -98,6 +120,10 @@ class ExecSignal:
     entry: Decimal | None
     verification: str
     nonce: str | None
+    # The timeframe whose completed bar produced this decision. It sets the
+    # freshness window and is part of the intent identity, so an M15 and an
+    # H1 decision on the same timestamp are never the same order.
+    timeframe: str = "M15"
 
 
 @dataclass(frozen=True)
@@ -191,6 +217,10 @@ def risk_cap(remaining_budget: Decimal, sl_distance: Decimal, spec: SymbolSpec) 
 
 
 UNRESOLVED = ("RESERVED", "OPEN", "UNCERTAIN")
+# A RESERVED intent younger than this may still have its send in flight in
+# another process, so reconciliation leaves it alone: asking the broker about
+# it now would find it absent and release a claim that is about to be filled.
+RESERVATION_GRACE = timedelta(seconds=30)
 # An entry counts against the day as soon as it is claimed, not once it is
 # confirmed: a reservation the broker may already be holding has spent the
 # day's allowance whatever its outcome turns out to be.
@@ -216,20 +246,24 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
     """
     committed = Decimal("0")
     live = 0
-    for lot, entry, stop in db.execute(
-        f"SELECT lot, entry, sl FROM exec_orders WHERE status IN "  # noqa: S608
+    lots = Decimal("0")
+    unpriced = 0
+    directions: set[str] = set()
+    for lot, entry, stop, direction in db.execute(
+        f"SELECT lot, entry, sl, direction FROM exec_orders WHERE status IN "  # noqa: S608
         f"({', '.join('?' * len(UNRESOLVED))})",
         UNRESOLVED,
     ).fetchall():
         live += 1
-        if entry is None or stop is None:
-            # An unconfirmed fill has no entry price yet. Charge the stop
-            # distance against the planned stop so it is never free.
-            continue
+        directions.add(direction)
         try:
+            lots += Decimal(lot)
             committed += order_risk(Decimal(lot), Decimal(entry), Decimal(stop), spec)
         except (ArithmeticError, TypeError, ValueError):
-            continue
+            # A live intent whose risk cannot be computed is not free risk.
+            # It is counted so the reservation can refuse rather than treat
+            # the unknown as zero.
+            unpriced += 1
     (day_entries,) = db.execute(
         f"SELECT COUNT(*) FROM exec_orders WHERE trade_day=? AND status IN "  # noqa: S608
         f"({', '.join('?' * len(DAY_ENTRIES))})",
@@ -247,10 +281,42 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
     return {
         "committed": committed,
         "live_intents": live,
+        "live_lots": lots,
+        "live_directions": directions,
+        "unpriced": unpriced,
         "day_entries": day_entries,
         "realized": realized,
         "used": committed + max(-realized, Decimal("0")),
     }
+
+
+def external_positions(
+    store: ExecStore, positions: tuple[BrokerPosition, ...]
+) -> tuple[BrokerPosition, ...]:
+    """Broker positions this ledger did not open or no longer tracks as live.
+
+    They are real exposure on the same account all the same: they count
+    against concurrency, volume and the risk budget, and one without a
+    protective stop has unbounded risk, so it blocks every new entry.
+    """
+    live = store.live_intent_ids()
+    return tuple(item for item in positions if item.intent_id not in live)
+
+
+def external_risk(
+    positions: tuple[BrokerPosition, ...], spec: SymbolSpec
+) -> tuple[Decimal, Decimal, int]:
+    """Stop-out cost and volume of positions outside the ledger, and how many have no stop."""
+    risk = Decimal("0")
+    lots = Decimal("0")
+    unbounded = 0
+    for item in positions:
+        lots += item.lot
+        if item.sl <= 0:
+            unbounded += 1
+            continue
+        risk += order_risk(item.lot, item.entry, item.sl, spec)
+    return risk, lots, unbounded
 
 
 def required_margin(lot: Decimal, price: Decimal, spec: SymbolSpec, leverage: int) -> Decimal:
@@ -310,8 +376,22 @@ class ExecStore:
                     signal_bar TEXT, signal_nonce TEXT,
                     closed TEXT, exit_price TEXT, exit_reason TEXT,
                     gross TEXT, fees TEXT, net TEXT);
+                CREATE TABLE IF NOT EXISTS exec_auto_attempts (
+                    timeframe TEXT NOT NULL, bar_open TEXT NOT NULL,
+                    nonce TEXT NOT NULL, direction TEXT NOT NULL,
+                    claimed TEXT NOT NULL, outcome TEXT, intent_id TEXT, detail TEXT,
+                    PRIMARY KEY (timeframe, bar_open));
                 """
             )
+            # Ledgers written before G6 carry no timeframe or origin. Every row
+            # they hold was an M15, owner-submitted entry.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(exec_orders)")}
+            if "timeframe" not in columns:
+                db.execute("ALTER TABLE exec_orders ADD COLUMN timeframe TEXT NOT NULL "
+                           "DEFAULT 'M15'")
+            if "origin" not in columns:
+                db.execute("ALTER TABLE exec_orders ADD COLUMN origin TEXT NOT NULL "
+                           "DEFAULT 'MANUAL'")
 
     def state(self, key: str, default: str = "") -> str:
         with self._connect() as db:
@@ -354,14 +434,14 @@ class ExecStore:
 
     def record_block(
         self, *, signal: ExecSignal, settings: ExecSettings, plan: Plan, now: datetime,
-        account_mode: str,
+        account_mode: str, origin: str = "MANUAL",
     ) -> str:
         intent_id = f"blocked-{uuid.uuid4().hex}"
         with self._connect() as db:
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
-                " lot, entry, sl, tp, status, refusals, signal_bar, signal_nonce)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?)",
+                " lot, entry, sl, tp, status, refusals, signal_bar, signal_nonce, timeframe,"
+                " origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot or Decimal("0")),
@@ -369,7 +449,7 @@ class ExecStore:
                     str(plan.sl) if plan.sl else None, str(plan.tp) if plan.tp else None,
                     json.dumps(list(plan.refusals)),
                     signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
-                    signal.nonce,
+                    signal.nonce, signal.timeframe, origin,
                 ),
             )
         _ = settings
@@ -393,6 +473,72 @@ class ExecStore:
             ).fetchone()
         return row is not None
 
+    def live_intent_ids(self) -> set[str]:
+        with self._connect() as db:
+            rows = db.execute(
+                f"SELECT intent_id FROM exec_orders WHERE status IN "  # noqa: S608
+                f"({', '.join('?' * len(UNRESOLVED))})",
+                UNRESOLVED,
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    # --- automatic execution attempts (G6) ----------------------------------
+
+    def claim_auto(
+        self, *, timeframe: str, bar_open: datetime, nonce: str, direction: str, now: datetime
+    ) -> bool:
+        """Claim the one automatic attempt a completed bar of a timeframe may have.
+
+        Durable and atomic: a restart, a retry or a second concurrent loop
+        finds the claim and does nothing. A claim left without an outcome by
+        a crash is never retried -- a missed simulated entry is safe, a
+        doubled one is not -- and any intent it reserved is resolved by
+        reconciliation, not by a second attempt.
+        """
+        with self._connect() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO exec_auto_attempts "
+                "(timeframe, bar_open, nonce, direction, claimed) VALUES (?, ?, ?, ?, ?)",
+                (timeframe, bar_open.isoformat(), nonce, direction, now.isoformat()),
+            )
+            return cursor.rowcount == 1
+
+    def auto_claimed(self, timeframe: str, bar_open: datetime) -> bool:
+        with self._connect() as db:
+            return db.execute(
+                "SELECT 1 FROM exec_auto_attempts WHERE timeframe=? AND bar_open=?",
+                (timeframe, bar_open.isoformat()),
+            ).fetchone() is not None
+
+    def finish_auto(
+        self, *, timeframe: str, bar_open: datetime, outcome: str,
+        intent_id: str | None, detail: str,
+    ) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE exec_auto_attempts SET outcome=?, intent_id=?, detail=? "
+                "WHERE timeframe=? AND bar_open=? AND outcome IS NULL",
+                (outcome, intent_id, detail[:600], timeframe, bar_open.isoformat()),
+            )
+
+    def auto_attempts(self, limit: int = 20) -> list[dict]:
+        columns = ("timeframe", "bar_open", "nonce", "direction", "claimed", "outcome",
+                   "intent_id", "detail")
+        with self._connect() as db:
+            rows = db.execute(
+                f"SELECT {', '.join(columns)} FROM exec_auto_attempts "  # noqa: S608
+                "ORDER BY claimed DESC, timeframe LIMIT ?",
+                (limit,),
+            ).fetchall()
+        result = []
+        for row in rows:
+            record = dict(zip(columns, row, strict=True))
+            record["nonce"] = (record["nonce"] or "")[:12]
+            # A claim with no outcome was interrupted before it finished.
+            record["outcome"] = record["outcome"] or "INTERRUPTED"
+            result.append(record)
+        return result
+
     def exposure(self, spec: SymbolSpec, now: datetime) -> dict:
         """Committed stop-out risk and realized P/L, read outside a transaction.
 
@@ -413,6 +559,8 @@ class ExecStore:
         spec: SymbolSpec,
         risk_budget: Decimal,
         settings: ExecSettings,
+        external: tuple[BrokerPosition, ...] = (),
+        origin: str = "MANUAL",
     ) -> tuple[str | None, str]:
         """Claim a durable, unique intent for one decision before anything is sent.
 
@@ -431,9 +579,10 @@ class ExecStore:
         closed rather than sending an order the current policy never sized.
         """
         bar = signal.bar_open_utc.isoformat() if signal.bar_open_utc else now.isoformat()
-        intent_id = f"{account_mode}:{signal.direction}:{bar}"
+        intent_id = f"{account_mode}:{signal.timeframe}:{signal.direction}:{bar}"
         assert plan.lot is not None and plan.sl is not None and plan.reference_price is not None
         risk = order_risk(plan.lot, plan.reference_price, plan.sl, spec)
+        outside_risk, outside_lots, unbounded = external_risk(external, spec)
         day = trading_day(now).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -473,11 +622,24 @@ class ExecStore:
             ).fetchone():
                 return None, "This decision has already been acted on."
             exposure = _exposure(db, spec, day)
-            if exposure["live_intents"] >= live.max_concurrent:
+            if exposure["unpriced"] or unbounded:
                 return None, (
-                    f"{exposure['live_intents']} unresolved intent(s) already hold the "
-                    f"{live.max_concurrent} concurrent-position slot(s). An order the broker may "
-                    "be holding is not free capacity, so this one is refused."
+                    "Committed risk cannot be computed: a live intent or a broker position has no "
+                    "price or no protective stop. Unknown exposure is never treated as zero."
+                )
+            occupied = exposure["live_intents"] + len(external)
+            if occupied >= live.max_concurrent:
+                return None, (
+                    f"{occupied} unresolved intent(s) or broker position(s) already hold the "
+                    f"{live.max_concurrent} concurrent-position slot(s), across every timeframe. "
+                    "An order the broker may be holding is not free capacity, so this one is "
+                    "refused."
+                )
+            if exposure["live_lots"] + outside_lots + plan.lot > live.max_exposure_lots:
+                return None, (
+                    f"Maximum exposure: {exposure['live_lots'] + outside_lots} lot already "
+                    f"live, so a further {plan.lot} would exceed the "
+                    f"{live.max_exposure_lots} lot limit."
                 )
             if exposure["day_entries"] >= live.max_trades_per_day:
                 return None, (
@@ -485,22 +647,31 @@ class ExecStore:
                     f"{day} (Asia/Jakarta) are already claimed. The daily cap counts a claimed "
                     "entry, not only a confirmed one, so this one is refused."
                 )
-            if exposure["used"] + risk > risk_budget:
+            if exposure["used"] + outside_risk + risk > risk_budget:
                 return None, (
-                    f"Aggregate risk ceiling: {exposure['committed']} already committed to "
-                    f"live intents and {max(-exposure['realized'], Decimal('0'))} realized loss, "
+                    f"Aggregate risk ceiling: {exposure['committed'] + outside_risk} already "
+                    f"committed to live intents and positions and "
+                    f"{max(-exposure['realized'], Decimal('0'))} realized loss, "
                     f"so a further {risk} would exceed the {risk_budget} daily budget."
+                )
+            opposite = {"BUY": "SELL", "SELL": "BUY"}.get(signal.direction)
+            if opposite in exposure["live_directions"] or any(
+                item.direction == opposite for item in external
+            ):
+                return None, (
+                    f"A live {opposite} position or intent exists on this account. An opposite "
+                    "entry from another timeframe would hedge rather than trade, so it is refused."
                 )
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
-                " lot, entry, sl, tp, status, signal_bar, signal_nonce)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?)",
+                " lot, entry, sl, tp, status, signal_bar, signal_nonce, timeframe, origin)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot), str(plan.reference_price),
                     str(plan.sl), str(plan.tp),
                     signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
-                    signal.nonce,
+                    signal.nonce, signal.timeframe, origin,
                 ),
             )
         return intent_id, "Reserved."
@@ -531,7 +702,7 @@ class ExecStore:
         columns = (
             "intent_id", "created", "trade_day", "account_mode", "direction", "lot", "entry",
             "sl", "tp", "status", "retcode", "ticket", "refusals", "signal_bar", "signal_nonce",
-            "closed", "exit_price", "exit_reason", "gross", "fees", "net",
+            "closed", "exit_price", "exit_reason", "gross", "fees", "net", "timeframe", "origin",
         )
         with self._connect() as db:
             rows = db.execute(
@@ -559,6 +730,7 @@ class ExecStore:
         """
         with self._connect() as db:
             db.execute("DELETE FROM exec_orders")
+            db.execute("DELETE FROM exec_auto_attempts")
             db.execute(
                 "DELETE FROM exec_state "
                 "WHERE key NOT IN ('settings', 'connection', 'kill_switch')"
@@ -634,6 +806,23 @@ def plan_entry(
              else f"Broker reports trading not permitted on {spec.symbol}.")
     )
 
+    spread = quote.ask - quote.bid
+    quote_age = now - quote.at_utc
+    quote_ok = quote.bid > 0 and spread >= 0 and -SIGNAL_CLOCK_SKEW <= quote_age <= MAX_QUOTE_AGE
+    gates.append(
+        Gate("Broker quote", "PASS" if quote_ok else "BLOCK",
+             f"Bid {quote.bid} / ask {quote.ask}, read {quote.at_utc.isoformat()}."
+             if quote_ok else
+             f"The broker quote (bid {quote.bid}, ask {quote.ask}, read "
+             f"{quote.at_utc.isoformat()}) is missing, inverted or older than "
+             f"{int(MAX_QUOTE_AGE.total_seconds())} seconds. No order is planned on it.")
+    )
+    gates.append(
+        Gate("Spread", "PASS" if 0 <= spread <= settings.max_spread else "BLOCK",
+             f"Spread {spread} against a {settings.max_spread} limit."
+             + ("" if 0 <= spread <= settings.max_spread else " Too wide. Refused."))
+    )
+
     direction_ok = signal.direction in ("BUY", "SELL") and (
         settings.direction == "BOTH"
         or (settings.direction == "BUY_ONLY" and signal.direction == "BUY")
@@ -653,7 +842,16 @@ def plan_entry(
 
     # Freshness is two-sided. A bar dated in the future is not "very fresh":
     # it is a clock disagreement or a fabricated timestamp, and either way it
-    # cannot have been cut from a candle that has closed.
+    # cannot have been cut from a candle that has closed. The window is two
+    # bars of the decision's own timeframe.
+    if signal.timeframe not in EXEC_TIMEFRAMES:
+        gates.append(Gate("Decision timeframe", "BLOCK",
+                          f"Timeframe {signal.timeframe} is not an execution timeframe."))
+        window = MAX_SIGNAL_AGE
+    else:
+        gates.append(Gate("Decision timeframe", "PASS",
+                          f"{signal.timeframe} completed-bar decision."))
+        window = signal_window(signal.timeframe)
     age = None if signal.bar_open_utc is None else now - signal.bar_open_utc
     if age is None:
         age_state, age_detail = "BLOCK", "No decision bar. Nothing to act on."
@@ -662,16 +860,16 @@ def plan_entry(
             f"Decision bar {signal.bar_open_utc.isoformat()} is dated "
             f"{abs(age)} in the future. A future-dated decision is refused."
         )
-    elif age > MAX_SIGNAL_AGE:
+    elif age > window:
         age_state, age_detail = "BLOCK", (
             f"Decision bar {signal.bar_open_utc.isoformat()} is {age} old, past the "
-            f"{int(MAX_SIGNAL_AGE.total_seconds() // 60)} minute window. A stale or "
+            f"{int(window.total_seconds() // 60)} minute window. A stale or "
             "replayed candle is refused."
         )
     else:
         age_state, age_detail = "PASS", (
             f"Decision bar {signal.bar_open_utc.isoformat()} is inside the "
-            f"{int(MAX_SIGNAL_AGE.total_seconds() // 60)} minute window."
+            f"{int(window.total_seconds() // 60)} minute window."
         )
     gates.append(Gate("Signal freshness", age_state, age_detail))
 
@@ -707,11 +905,30 @@ def plan_entry(
     # even before its fill is confirmed; otherwise a send of unknown outcome
     # would let a second position through on the grounds that it is invisible.
     exposure = store.exposure(spec, now)
-    live = max(len(positions), exposure["live_intents"])
+    outside = external_positions(store, positions)
+    outside_risk, outside_lots, unbounded = external_risk(outside, spec)
+    live = exposure["live_intents"] + len(outside)
     gates.append(
         Gate("Concurrent positions", "PASS" if live < settings.max_concurrent else "BLOCK",
              f"{len(positions)} confirmed open and {exposure['live_intents']} unresolved "
-             f"intent(s), against a limit of {settings.max_concurrent}.")
+             f"intent(s) across every timeframe, against a limit of {settings.max_concurrent}.")
+    )
+    known = not exposure["unpriced"] and not unbounded
+    gates.append(
+        Gate("Account exposure known", "PASS" if known else "BLOCK",
+             f"{len(outside)} broker position(s) outside this ledger, all with a protective stop."
+             if known else
+             "A live intent or broker position has no price or no protective stop, so the "
+             "account's exposure cannot be stated. It is never assumed to be zero.")
+    )
+    opposite = {"BUY": "SELL", "SELL": "BUY"}.get(signal.direction)
+    hedged = opposite in exposure["live_directions"] or any(
+        item.direction == opposite for item in outside
+    )
+    gates.append(
+        Gate("No opposing exposure", "BLOCK" if hedged else "PASS",
+             f"A live {opposite} exists. An opposite entry would hedge rather than trade."
+             if hedged else "No live position or intent in the opposite direction.")
     )
     gates.append(
         Gate("Trades today",
@@ -819,7 +1036,7 @@ def plan_entry(
     # The day's budget is spent by realized losses *and* by the stop-out cost
     # of every intent still live. Counting only realized losses would let two
     # concurrent positions each claim the whole remaining budget.
-    committed = exposure["committed"]
+    committed = exposure["committed"] + outside_risk
     remaining_budget = loss_budget - committed + min(realized, Decimal("0"))
     cap = risk_cap(remaining_budget, settings.sl_distance, spec)
     spent = (
@@ -869,6 +1086,20 @@ def plan_entry(
         if not placeable:
             sl = tp = None
 
+    held = exposure["live_lots"] + outside_lots
+    if lot is not None:
+        room = settings.max_exposure_lots - held
+        if room < lot:
+            gates.append(Gate("Maximum exposure", "BLOCK",
+                              f"{held} lot already live; a further {lot} would exceed the "
+                              f"{settings.max_exposure_lots} lot limit."))
+        else:
+            gates.append(Gate("Maximum exposure", "PASS",
+                              f"{held} lot live + {lot} within the "
+                              f"{settings.max_exposure_lots} lot limit."))
+    else:
+        gates.append(Gate("Maximum exposure", "INFO", "Not evaluated: no valid volume."))
+
     if lot is not None:
         margin = required_margin(lot, quote.ask, spec, account.leverage)
         margin_ok = margin <= account.free_margin
@@ -901,6 +1132,7 @@ def submit(
     settings: ExecSettings,
     signal: ExecSignal,
     now: datetime,
+    origin: str = "MANUAL",
 ) -> dict:
     """Validate, reserve, send once, then reconcile against the broker's book.
 
@@ -916,12 +1148,14 @@ def submit(
     if not plan.allowed or plan.lot is None or plan.sl is None or plan.tp is None:
         intent_id = store.record_block(
             signal=signal, settings=settings, plan=plan, now=now, account_mode=account_mode,
+            origin=origin,
         )
         return {"status": "BLOCKED", "intent_id": intent_id, "plan": plan.as_dict()}
 
     intent_id, reason = store.reserve_intent(
         signal=signal, plan=plan, now=now, account_mode=account_mode,
         spec=broker.spec(), risk_budget=plan.risk_budget, settings=settings,
+        external=external_positions(store, positions), origin=origin,
     )
     if intent_id is None:
         return {
@@ -964,7 +1198,8 @@ def submit(
         return {"status": "REJECTED", "intent_id": intent_id, "plan": plan.as_dict()}
 
     # An acknowledgement is not a fill. The row only leaves `RESERVED` once
-    # the broker's own evidence says what happened to the order.
+    # the broker's own evidence says what happened to the order; until then
+    # the send is done and its outcome is uncertain.
     store.mark(intent_id, retcode=ack.retcode)
     evidence = broker.order_evidence(intent_id)
     if evidence.state == "OPEN" and evidence.position is not None:
@@ -973,6 +1208,7 @@ def submit(
                    entry=str(confirmed.entry), lot=str(confirmed.lot))
         return {"status": "OPEN", "intent_id": intent_id, "ticket": confirmed.ticket,
                 "plan": plan.as_dict()}
+    store.mark(intent_id, status="UNCERTAIN")
     notes = reconcile(store=store, broker=broker)
     status = next(
         (row["status"] for row in store.orders(500) if row["intent_id"] == intent_id),
@@ -986,7 +1222,9 @@ def submit(
     return {"status": status, "intent_id": intent_id, "plan": plan.as_dict(), "notes": notes}
 
 
-def reconcile(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:
+def reconcile(
+    *, store: ExecStore, broker: BrokerAdapter, now: datetime | None = None
+) -> list[str]:
     """Bring the ledger back in step with the broker's own book.
 
     Resolution requires definitive evidence about the order itself. Absence
@@ -998,10 +1236,19 @@ def reconcile(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:
     because an unresolved order is a risk the owner must still be shown.
     """
     notes: list[str] = []
+    now = now or datetime.now(UTC)
     for row in store.orders(500):
         if row["status"] not in ("RESERVED", "UNCERTAIN"):
             continue
         intent = row["intent_id"]
+        if row["status"] == "RESERVED":
+            try:
+                young = now - datetime.fromisoformat(row["created"]) < RESERVATION_GRACE
+            except (TypeError, ValueError):
+                young = False
+            if young:
+                notes.append(f"{intent} reserved moments ago; its send may be in flight")
+                continue
         try:
             evidence = broker.order_evidence(intent)
         except Exception as exc:  # noqa: BLE001 - an unreadable broker is reported, not fatal

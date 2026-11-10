@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { ExecutionTab } from "./tabs/ExecutionTab";
 import { HistoryTab } from "./tabs/HistoryTab";
@@ -8,7 +8,8 @@ import { MonitoringTab } from "./tabs/MonitoringTab";
 import { OverviewTab } from "./tabs/OverviewTab";
 import { SettingsTab } from "./tabs/SettingsTab";
 import {
-  TABS, TIMEFRAMES, type ExecAction, type ExecView, type TabId, type Timeframe, type View,
+  TABS, TIMEFRAMES, type AutoResult, type ExecAction, type ExecView, type TabId, type Timeframe,
+  type View,
 } from "./types";
 import { Badge, control } from "./ui";
 
@@ -179,22 +180,50 @@ export function GoldMonitor() {
     }
   }
 
-  async function runExec(action: ExecAction, body?: unknown) {
-    setBusy(true);
-    setError("");
-    setNotice("");
+  // `quiet` is the in-page automatic loop: it never toggles the busy state,
+  // so the owner's own controls are not disabled every 30 seconds.
+  async function runExec(action: ExecAction, body?: unknown, quiet = false) {
+    if (!quiet) {
+      setBusy(true);
+      setError("");
+      setNotice("");
+    }
     try {
       const result = await call(action, action === "exec" ? "GET" : "POST", body) as ExecView
-        & { outcome?: { status: string }; events?: string[] };
+        & { outcome?: { status: string }; events?: string[]; auto_result?: AutoResult };
       setExec(result);
       if (result.outcome) setNotice(`Entry attempt: ${result.outcome.status}`);
+      if (result.auto_result) {
+        const frames = Object.entries(result.auto_result.timeframes)
+          .filter(([, entry]) => entry && entry.state !== "NOT_ENABLED");
+        const attempted = frames.some(([, entry]) => entry?.state === "ATTEMPTED");
+        if (!quiet || attempted) {
+          const parts = frames.map(([frame, entry]) => `${frame} ${entry?.outcome ?? entry?.state}`);
+          setNotice(`Automatic pass: ${result.auto_result.state}${parts.length
+            ? ` · ${parts.join(" · ")}` : ""}`);
+        }
+      }
       if (result.events?.length) setNotice(result.events.join(" · "));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Local execution unavailable");
     } finally {
-      setBusy(false);
+      if (!quiet) setBusy(false);
     }
   }
+
+  // The simulated automatic loop runs while the owner has it on and this page
+  // is open. The engine claims each completed bar once, so an extra pass —
+  // from a second tab, a restart or this timer — can never trade twice.
+  const autoPass = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    autoPass.current = () => void runExec("exec-auto", undefined, true);
+  });
+  const autoOn = Boolean(exec?.auto?.enabled);
+  useEffect(() => {
+    if (!autoOn) return undefined;
+    const timer = window.setInterval(() => autoPass.current(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [autoOn]);
 
   const simulated = Boolean(views.M15?.simulated || views.H1?.simulated || exec?.simulated);
 

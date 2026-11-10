@@ -1,0 +1,192 @@
+"""G6: automatic SIMULATED execution of completed-bar monitoring decisions.
+
+Off by default. When the owner turns it on, one pass (`auto_tick`) does, in
+order:
+
+1. position management — the broker's own closes and the reconciliation of
+   every unresolved intent, so cooldown, realized loss and live exposure are
+   current before anything new is considered;
+2. for each enabled timeframe, in a fixed order (M15, then H1), reads the
+   monitoring journal's own latest cycle record and current view, and acts
+   only on a decision that is:
+   - the cycle of the timeframe's *current* completed bar (freshness),
+   - recorded `VERIFIED` with a BUY or SELL direction by the cycle,
+   - the same bar, direction and verification in the stored view the
+     canonical `CrossAssetAnalysisService` produced, with its evidence nonce;
+3. claims one durable attempt per (timeframe, completed bar) and submits it
+   through the existing `submit` lifecycle, which re-decides every gate under
+   the reservation lock against one account-wide ledger.
+
+What it never does: produce, flip or re-derive a direction; read market data;
+apply the unapproved H1-filter-for-M15 veto (`local_gold_veto` stays unwired);
+retry an attempt; or act through any adapter other than the simulator.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from app.local_gold import Journal, completed_bar
+from app.local_gold_broker import BrokerAdapter, BrokerUnavailable
+from app.local_gold_exec import (
+    EXEC_TIMEFRAMES,
+    ExecSignal,
+    ExecStore,
+    reconcile,
+    settle_closures,
+    submit,
+)
+
+AUTO_PROVENANCE = "SIMULATED"
+
+
+def candidate(
+    journal: Journal | None, timeframe: str, now: datetime
+) -> tuple[ExecSignal | None, str, str]:
+    """The decision a timeframe offers for automatic execution now, if any.
+
+    Returns `(signal, state, detail)`. Read-only: nothing is written.
+    """
+    if journal is None:
+        return None, "NO_JOURNAL", f"No {timeframe} monitoring journal is configured."
+    if journal.timeframe != timeframe:
+        return None, "NO_JOURNAL", f"The journal belongs to {journal.timeframe}."
+    bar = completed_bar(now, timeframe)
+    history = journal.cycle_history(1)
+    if not history:
+        return None, "NO_CYCLE", f"No {timeframe} cycle has been recorded."
+    cycle = history[0]
+    try:
+        cycle_bar = datetime.fromisoformat(cycle["bar_open_utc"]).astimezone(UTC)
+    except (TypeError, ValueError):
+        return None, "NO_CYCLE", "The latest cycle record is unreadable."
+    if cycle_bar != bar:
+        return None, "NOT_CURRENT", (
+            f"The latest {timeframe} cycle is for {cycle_bar.isoformat()}, not the current "
+            f"completed bar {bar.isoformat()}. Only the current completed bar is executable."
+        )
+    if cycle["verification"] != "VERIFIED":
+        return None, "NOT_VERIFIED", (
+            f"The {timeframe} cycle for {bar.isoformat()} is {cycle['verification']}: "
+            f"{cycle['reason']}"
+        )
+    if cycle["direction"] not in ("BUY", "SELL"):
+        return None, "NO_DIRECTION", (
+            f"The {timeframe} cycle for {bar.isoformat()} carries {cycle['direction']}. "
+            "NO_TRADE is never turned into an order."
+        )
+    view = journal.last_view() or {}
+    decision = view.get("decision") or {}
+    observed = str(decision.get("latest_observation") or "")
+    nonce = view.get("evidence_nonce")
+    if (
+        observed.replace("Z", "+00:00") != bar.isoformat()
+        or view.get("verification") != "VERIFIED"
+        or decision.get("direction") != cycle["direction"]
+        or not nonce
+    ):
+        return None, "VIEW_MISMATCH", (
+            f"The stored {timeframe} decision is not the one the cycle verified for "
+            f"{bar.isoformat()} (bar, direction, verification or evidence nonce differ). "
+            "Nothing is executed on a decision the cycle did not verify."
+        )
+    return (
+        ExecSignal(
+            direction=cycle["direction"],
+            bar_open_utc=bar,
+            entry=None,
+            verification="VERIFIED",
+            nonce=str(nonce),
+            timeframe=timeframe,
+        ),
+        "ELIGIBLE",
+        f"{timeframe} {cycle['direction']} on the completed bar {bar.isoformat()}.",
+    )
+
+
+def preview(store: ExecStore, journal: Journal | None, timeframe: str, now: datetime) -> dict:
+    """What the next pass would do for one timeframe. Read-only."""
+    signal, state, detail = candidate(journal, timeframe, now)
+    if signal is not None and signal.bar_open_utc is not None and store.auto_claimed(
+        timeframe, signal.bar_open_utc
+    ):
+        state = "ALREADY_ATTEMPTED"
+        detail = f"The {timeframe} bar {signal.bar_open_utc.isoformat()} already had its attempt."
+    return {"state": state, "detail": detail}
+
+
+def auto_tick(
+    *,
+    store: ExecStore,
+    broker: BrokerAdapter | None,
+    journals: dict[str, Journal | None],
+    now: datetime,
+) -> dict:
+    """One automatic pass. Safe to call any number of times, from any process."""
+    settings = store.settings()
+    result: dict = {"state": "DISABLED", "events": [], "timeframes": {}}
+    if not settings.auto_execute or settings.mode != "SIMULATED":
+        result["detail"] = "Automatic execution is off, or execution mode is not SIMULATED."
+        return result
+    if store.killed():
+        result["state"], result["detail"] = "KILLED", "The kill switch is engaged."
+        return result
+    if broker is None:
+        result["state"], result["detail"] = "NO_BROKER", "No account is connected."
+        return result
+    if broker.provenance != AUTO_PROVENANCE:
+        result["state"], result["detail"] = "REFUSED", (
+            f"Automatic execution runs on the SIMULATED account only, not {broker.provenance}."
+        )
+        return result
+    try:
+        result["events"] = settle_closures(store=store, broker=broker)
+        result["events"] += reconcile(store=store, broker=broker, now=now)
+    except BrokerUnavailable as exc:
+        # Position management could not read the book, so nothing new is
+        # considered against an exposure that is not known.
+        result["state"], result["detail"] = "BROKER_UNAVAILABLE", str(exc)[:300]
+        return result
+    result["state"] = "RAN"
+    for timeframe in EXEC_TIMEFRAMES:
+        if timeframe not in settings.auto_timeframes:
+            result["timeframes"][timeframe] = {"state": "NOT_ENABLED"}
+            continue
+        signal, state, detail = candidate(journals.get(timeframe), timeframe, now)
+        entry: dict = {"state": state, "detail": detail}
+        result["timeframes"][timeframe] = entry
+        if signal is None:
+            continue
+        assert signal.bar_open_utc is not None and signal.nonce is not None
+        if not store.claim_auto(
+            timeframe=timeframe, bar_open=signal.bar_open_utc, nonce=signal.nonce,
+            direction=signal.direction, now=now,
+        ):
+            entry["state"] = "ALREADY_ATTEMPTED"
+            entry["detail"] = (
+                f"The {timeframe} bar {signal.bar_open_utc.isoformat()} already had its one "
+                "automatic attempt."
+            )
+            continue
+        try:
+            outcome = submit(
+                store=store, broker=broker, settings=settings, signal=signal, now=now,
+                origin="AUTO",
+            )
+        except BrokerUnavailable as exc:
+            outcome = {"status": "BROKER_UNAVAILABLE", "intent_id": None, "reason": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - recorded, never retried
+            outcome = {"status": "FAILED", "intent_id": None, "reason": type(exc).__name__}
+        refusals = (outcome.get("plan") or {}).get("gates") or []
+        detail = outcome.get("reason") or "; ".join(
+            gate["detail"] for gate in refusals if gate["state"] == "BLOCK"
+        ) or outcome["status"]
+        store.finish_auto(
+            timeframe=timeframe, bar_open=signal.bar_open_utc, outcome=outcome["status"],
+            intent_id=outcome.get("intent_id"), detail=detail,
+        )
+        entry["state"] = "ATTEMPTED"
+        entry["outcome"] = outcome["status"]
+        entry["intent_id"] = outcome.get("intent_id")
+        entry["detail"] = detail
+    return result

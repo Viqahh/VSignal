@@ -536,7 +536,14 @@ class Mt5LocalReadOnlyBroker:
         unavailable = self._data.get("positions_unavailable")
         if unavailable:
             raise BrokerUnavailable(str(unavailable)[:400])
-        rows = self._data.get("positions", [])
+        if "positions" not in self._data:
+            # An export that says nothing about positions has not said there
+            # are none. Silence is unknown exposure, not zero exposure.
+            raise BrokerUnavailable(
+                "MT5 snapshot does not state its open positions; exposure is unknown, "
+                "never assumed to be zero"
+            )
+        rows = self._data["positions"]
         if not isinstance(rows, list):
             raise BrokerUnavailable("invalid MT5 positions")
         result = []

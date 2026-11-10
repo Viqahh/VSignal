@@ -79,6 +79,7 @@ export function HistoryTab({ exec }: { exec: ExecView | null }) {
               <thead className="text-xs uppercase tracking-wider text-secondary-foreground">
                 <tr>
                   <th scope="col" className="py-2 pr-3">Opened (UTC)</th>
+                  <th scope="col" className="py-2 pr-3">Source</th>
                   <th scope="col" className="py-2 pr-3">Direction</th>
                   <th scope="col" className="py-2 pr-3">Lot</th>
                   <th scope="col" className="py-2 pr-3">Entry</th>
@@ -96,6 +97,7 @@ export function HistoryTab({ exec }: { exec: ExecView | null }) {
                       {formatUtcTimestamp(order.created, true)}
                     </button>
                   </th>
+                  <td className="py-2 pr-3">{`${order.timeframe ?? "M15"} · ${order.origin ?? "MANUAL"}`}</td>
                   <td className="py-2 pr-3">{order.direction}</td>
                   <td className="py-2 pr-3 tabular-nums">{order.lot}</td>
                   <td className="py-2 pr-3 tabular-nums">{order.entry ?? "—"}</td>
@@ -120,6 +122,8 @@ export function HistoryTab({ exec }: { exec: ExecView | null }) {
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex justify-between gap-3"><dt>Account mode</dt>
               <dd>{chosen.account_mode}</dd></div>
+            <div className="flex justify-between gap-3"><dt>Timeframe / origin</dt>
+              <dd>{`${chosen.timeframe ?? "M15"} · ${chosen.origin ?? "MANUAL"}`}</dd></div>
             <div className="flex justify-between gap-3"><dt>Signal authority</dt>
               <dd>CrossAssetAnalysisService</dd></div>
             <div className="flex justify-between gap-3"><dt>Decision bar</dt>

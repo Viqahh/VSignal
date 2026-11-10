@@ -304,6 +304,56 @@ describe("Gold Monitor five-tab interface", () => {
     expect(gates.getAllByText("NOT GRANTED")).toHaveLength(7);
     expect(screen.getByText(/disabled button in the browser\s+authorizes nothing/)).toBeInTheDocument();
   });
+  it("shows automatic execution off, its timeframes and the inactive H1 filter", async () => {
+    await open({ ...exec, auto: {
+      enabled: false, timeframes: ["M15"], h1_filter_for_m15: "INACTIVE",
+      candidates: { M15: { state: "ELIGIBLE", detail: "M15 BUY on the completed bar." },
+        H1: { state: "NO_JOURNAL", detail: "No H1 monitoring journal is configured." } },
+      attempts: [], detail: "All timeframes share one ledger, one risk budget and one set of limits.",
+    } });
+    tab("Auto Execution");
+    expect(await screen.findByText("AUTO OFF")).toBeInTheDocument();
+    expect(screen.getByText("ELIGIBLE")).toBeInTheDocument();
+    expect(screen.getByText("NO_JOURNAL")).toBeInTheDocument();
+    expect(screen.getByText("INACTIVE")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run automatic pass now" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "H1" }));
+    fireEvent.click(screen.getByRole("button", { name: "On (simulated)" }));
+    fetchMock.mockResolvedValueOnce(json(exec));
+    fireEvent.click(screen.getByRole("button", { name: "Save execution settings" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const body = JSON.parse((fetchMock.mock.calls[2][1] as RequestInit).body as string);
+    expect(body.auto_execute).toBe(true);
+    expect(body.auto_timeframes).toEqual(["M15", "H1"]);
+  });
+
+  it("runs an automatic pass through the engine and reports what it did", async () => {
+    const autoOn = { ...exec, auto: {
+      enabled: true, timeframes: ["M15" as const], h1_filter_for_m15: "INACTIVE" as const,
+      candidates: { M15: { state: "ELIGIBLE", detail: "" }, H1: { state: "NOT_ENABLED", detail: "" } },
+      attempts: [{ timeframe: "M15" as const, bar_open: "2026-09-23T11:45:00+00:00", nonce: "n",
+        direction: "BUY", claimed: "2026-09-23T12:00:01+00:00", outcome: "OPEN",
+        intent_id: "SIMULATED:M15:BUY:2026-09-23T11:45:00+00:00", detail: "OPEN" }],
+      detail: "" } };
+    await open(autoOn);
+    tab("Auto Execution");
+    expect(await screen.findByText("AUTO ON")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(json({ ...autoOn, auto_result: { state: "RAN", events: [],
+      timeframes: { M15: { state: "ATTEMPTED", outcome: "OPEN" }, H1: { state: "NOT_ENABLED" } } } }));
+    fireEvent.click(screen.getByRole("button", { name: "Run automatic pass now" }));
+    expect(await screen.findByText("Automatic pass: RAN · M15 OPEN")).toBeInTheDocument();
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/local-gold/exec-auto");
+    expect((fetchMock.mock.calls[2][1] as RequestInit).method).toBe("POST");
+  });
+
+  it("labels each ledger row with its timeframe and origin", async () => {
+    await open({ ...exec, orders: [{ ...exec.orders[0], timeframe: "H1", origin: "AUTO" },
+      exec.orders[1]] });
+    tab("Trade History");
+    expect((await screen.findAllByText("H1 · AUTO")).length).toBeGreaterThan(0);
+    // A row from before G6 is shown as what it was: M15, owner-submitted.
+    expect(screen.getAllByText("M15 · MANUAL").length).toBeGreaterThan(0);
+  });
 });
 
 describe("Gold execution BFF", () => {
@@ -326,6 +376,20 @@ describe("Gold execution BFF", () => {
     vi.unstubAllGlobals();
     delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
     delete process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN;
+  });
+
+  it("forwards the automatic pass only as an owner POST from this origin", async () => {
+    fetchMock.mockResolvedValueOnce(json({ ...exec, auto_result: { state: "DISABLED",
+      events: [], timeframes: {} } }));
+    const response = await POST(request("exec-auto", "POST"), context("exec-auto"));
+    expect(response.status).toBe(200);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/api/local/gold/exec/auto");
+    expect((await GET(request("exec-auto", "GET"), context("exec-auto"))).status).toBe(405);
+    const forged = new Request("http://localhost/api/local-gold/exec-auto", {
+      method: "POST", headers: { "x-local-owner-token": token, origin: "http://evil.test" },
+    });
+    expect((await POST(forged, context("exec-auto"))).status).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("refuses an action that is not in the allow-list", async () => {
