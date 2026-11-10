@@ -232,3 +232,32 @@ def test_the_prompt_still_forbids_an_unsafe_utc_interpretation():
     assert "leave visible_timestamp" in instruction and "null" in instruction
     # And the general rule that a missing field is never invented.
     assert "Do not manufacture a missing field" in instruction
+
+
+# --- the header-absent chart (Phase 3 Gate C fixture gap) --------------
+
+
+def test_a_header_absent_chart_is_missing_context_not_a_guess():
+    """Phase 3 Gate C intended to test "reports unknown rather than
+    guesses" with a dimmed, shrunken chart header. The model read that
+    header correctly (BTCUSDT/H1, both accurate), so MATCH was the right
+    classification and nothing was invented -- a fixture coverage gap,
+    not a model failure. The replacement synthetic fixture omits the
+    symbol/timeframe text outright. This pins what the reconciler must do
+    with the reading such a chart produces; it is the offline proof, and
+    the live run is deferred to the Phase 4 canary.
+    """
+    reading = ChartReading.model_validate(
+        readable_reading_payload(visible_symbol=None, visible_timeframe=None)
+    )
+    outcome = reconcile(make_context(), reading)
+    assert outcome.classification is ReconciliationClassification.MISSING_CONTEXT
+    assert outcome.warnings == (
+        CHART_CONTEXT_INCOMPLETE,
+        CHART_SYMBOL_NOT_VISIBLE,
+        CHART_TIMEFRAME_NOT_VISIBLE,
+    )
+    # Absence is never resolved from the authoritative context: a missing
+    # symbol stays missing rather than being filled in from the request.
+    assert reading.visible_symbol is None
+    assert reading.visible_timeframe is None

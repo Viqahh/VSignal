@@ -48,6 +48,7 @@ from .gemini_prompt import GEMINI_SYSTEM_INSTRUCTION, build_gemini_input
 from .models import ProviderExplanationOutput, ProviderResponse
 from .openai_config import (
     OPENAI_ATTEMPT_TIMEOUT_SECONDS,
+    OPENAI_CITATION_INSTRUCTION,
     OPENAI_FALLBACK_BACKOFF_SECONDS,
     OPENAI_MAX_OUTPUT_TOKENS,
     OPENAI_MODEL_SEQUENCE,
@@ -77,6 +78,13 @@ _RESPONSE_STATUSES = frozenset(
 
 #: Substituted for any status outside the allowlist.
 _UNRECOGNIZED = "unrecognized"
+
+
+#: The shared instruction, unmodified, plus the OpenAI-only citation
+#: placement rules. Composed rather than re-authored: the shared text
+#: stays the single source of truth for everything mechanical, and
+#: Gemini sends exactly what it sent before.
+OPENAI_SYSTEM_INSTRUCTION = f"{GEMINI_SYSTEM_INSTRUCTION}\n{OPENAI_CITATION_INSTRUCTION}"
 
 
 class _AsyncResponsesResource(Protocol):
@@ -201,7 +209,7 @@ class OpenAiExplanationProvider:
                     self._client.responses.create(
                         model=model,
                         input=input_text,
-                        instructions=GEMINI_SYSTEM_INSTRUCTION,
+                        instructions=OPENAI_SYSTEM_INSTRUCTION,
                         max_output_tokens=OPENAI_MAX_OUTPUT_TOKENS,
                         reasoning={"effort": OPENAI_REASONING_EFFORT},
                         text={

@@ -20,7 +20,34 @@ from __future__ import annotations
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-OPENAI_PROVIDER_VERSION = "openai-responses-v0.1"
+OPENAI_PROVIDER_VERSION = "openai-responses-v0.2"
+
+#: Appended to — never a replacement for — the shared system instruction.
+#: Phase 3 Gate C observed every live OpenAI explanation repeating the
+#: fact ids inline in prose ("... and low of 99. [market.symbol, ...]")
+#: although only the `fact_refs` field asks for them, and once using the
+#: same brackets for free commentary. That is user-visible text on
+#: `/signal-ai`. Gemini is the production provider and its accepted
+#: instruction and `GEMINI_PROMPT_VERSION` are deliberately left
+#: untouched, so this correction lives on the OpenAI surface alone until
+#: a Gemini baseline establishes whether the behaviour is shared.
+#: Presentation only: `fact_refs` stays required, and grounding, claims
+#: validation and the strict schema are unaffected by this text.
+OPENAI_CITATION_INSTRUCTION = """\
+Citation placement (presentation):
+Cite facts only in the fact_refs field of an evidence item.
+Never write a fact identifier, or a bracketed list of fact identifiers, \
+into any prose string - not in market_context, why_technical_bias_exists, \
+an evidence statement, risk_invalidation, what_would_change_interpretation, \
+or a limitation.
+Never put commentary of any kind inside square brackets in prose.\
+"""
+
+#: Names both halves of what the OpenAI surface actually sends, so an
+#: evaluation can tell which instruction produced an output. It moves
+#: whenever either half moves; `GEMINI_PROMPT_VERSION` keeps its own
+#: meaning for the shared text.
+OPENAI_INSTRUCTION_VERSION = "openai-explanation-instruction-v0.1"
 OPENAI_MODEL = "gpt-6-luna"
 
 #: One entry: the provider-side fallback cascade is **off** for the

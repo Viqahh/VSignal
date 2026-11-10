@@ -7,16 +7,19 @@ Fully offline: a pure dict -> dict transform, no SDK, no network.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from app.ai_schema import (
     MAX_NESTING_DEPTH,
     StrictSchemaError,
     build_strict_openai_schema,
 )
+from app.chart_review.claims import validate_chart_reading_claims
 from app.chart_review.models import ChartReading
 from app.explanations.models import ProviderExplanationOutput
 
@@ -259,3 +262,153 @@ def test_a_definition_named_like_a_keyword_survives():
 def test_transform_is_deterministic():
     schema = ChartReading.model_json_schema()
     assert build_strict_openai_schema(schema) == build_strict_openai_schema(schema)
+
+
+# --- the documented strict subset -------------------------------------
+
+#: Every keyword OpenAI documents as supported in strict Structured
+#: Outputs mode, plus the structural keywords every schema needs. Taken
+#: from the "Supported schemas" section of the Structured Outputs guide.
+#: `pattern`/`format` are absent not because they are unsupported — they
+#: are supported in general Structured Outputs — but because the wire
+#: schema deliberately no longer emits them while the Chart Review
+#: rejection is still unexplained. See `_DROPPED_SCHEMA_KEYWORDS`.
+_DOCUMENTED_SUBSET = frozenset(
+    {
+        "type",
+        "properties",
+        "required",
+        "additionalProperties",
+        "items",
+        "enum",
+        "anyOf",
+        "$ref",
+        "$defs",
+        "description",
+        "minItems",
+        "maxItems",
+    }
+)
+
+
+def _schema_keywords(schema: Any) -> set[str]:
+    """Keywords only — the keys of a `properties`/`$defs` mapping are
+    field names, which are data and must not be audited as keywords."""
+    found: set[str] = set()
+
+    def walk(node: Any, inside_name_map: bool = False) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if not inside_name_map:
+                    found.add(key)
+                walk(
+                    value, inside_name_map=(key in ("properties", "$defs")) and not inside_name_map
+                )
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(schema)
+    return found
+
+
+@pytest.mark.parametrize("name", sorted(REAL_SCHEMAS))
+def test_only_documented_subset_keywords(name):
+    """Pins the wire schema to the narrowed keyword set.
+
+    Both rejected Chart Review requests carried `pattern` and `format`.
+    Those keywords are supported in general Structured Outputs, so this
+    is not a claim that they caused the rejection — it pins the schema
+    the compatibility experiment actually sends.
+    """
+    adapted = build_strict_openai_schema(REAL_SCHEMAS[name].model_json_schema())
+    assert _schema_keywords(adapted) <= _DOCUMENTED_SUBSET
+
+
+def test_explanation_wire_schema_is_byte_identical_to_the_accepted_one():
+    """The Explanation schema was ACCEPTED by the live API. Nothing done
+    to fix Chart Review may change it, so its serialization is pinned."""
+    adapted = build_strict_openai_schema(ProviderExplanationOutput.model_json_schema())
+    serialized = json.dumps(adapted, sort_keys=True).encode()
+    assert (
+        hashlib.sha256(serialized).hexdigest()
+        == "553d1b375e60b404ff38811991c966009724a3f50507866dd915f1922c53f467"
+    )
+
+
+def test_schema_serialization_is_deterministic():
+    """A schema that differed between builds would make a request
+    irreproducible and the evidence unverifiable."""
+    for model in REAL_SCHEMAS.values():
+        first = build_strict_openai_schema(model.model_json_schema())
+        second = build_strict_openai_schema(model.model_json_schema())
+        assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+
+
+# --- the wire relaxation is safe because the model still decides ------
+
+
+def _observation(**overrides: Any) -> dict:
+    data = {"value": "BTCUSDT", "source": "IMAGE_EXTRACTION", "authoritative": False}
+    data.update(overrides)
+    return data
+
+
+@pytest.mark.parametrize(
+    ("label", "payload"),
+    [
+        ("forged source", {"readable": True, "visible_symbol": _observation(source="MODEL")}),
+        (
+            "forged authority",
+            {"readable": True, "visible_symbol": _observation(authoritative=True)},
+        ),
+        (
+            "invalid timestamp",
+            {"readable": True, "visible_timestamp": _observation(value="not-a-timestamp")},
+        ),
+        (
+            "malformed decimal",
+            {"readable": True, "visible_current_price": _observation(value="1.2.3")},
+        ),
+        (
+            "extra observation field",
+            {"readable": True, "visible_symbol": _observation(confidence=0.9)},
+        ),
+        ("extra reading field", {"readable": True, "win_probability": 0.8}),
+    ],
+)
+def test_fail_closed_without_wire_constraints(label, payload):
+    """`pattern` and `format` are gone from the REQUEST, so the wire no
+    longer asks the model for a well-formed timestamp or decimal. Every
+    one of these must still be rejected on validation — the owning
+    pydantic model, not the schema, is what fails closed."""
+    with pytest.raises(ValidationError):
+        ChartReading.model_validate(payload)
+
+
+def test_a_well_formed_reading_still_validates():
+    """Guards the guard above: the fixtures must not be failing for an
+    unrelated reason."""
+    reading = ChartReading.model_validate(
+        {
+            "readable": True,
+            "visible_symbol": _observation(),
+            "visible_timestamp": _observation(value="2024-06-01T00:00:00Z"),
+            "visible_current_price": _observation(value="100.50"),
+        }
+    )
+    assert reading.visible_symbol is not None
+    assert reading.visible_symbol.authoritative is False
+    assert str(reading.visible_current_price.value) == "100.50"
+
+
+def test_unsupported_claims_are_still_rejected():
+    """Claims validation is independent of the wire schema and must stay
+    so: nothing in a relaxed request may let interpretive prose through."""
+    reading = ChartReading.model_validate(
+        {
+            "readable": True,
+            "limitations": ["This setup offers guaranteed profit."],
+        }
+    )
+    assert validate_chart_reading_claims(reading) is not None
