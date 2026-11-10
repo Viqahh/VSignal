@@ -48,6 +48,18 @@ _NEGATION_PATTERN = re.compile(r"\b(?:not|never|no|bukan|tidak)\b", re.IGNORECAS
 #: negation word — a short, local lookback, not whole-text scanning.
 _NEGATION_LOOKBACK_CHARS = 24
 
+#: Punctuation that ends the clause a negation can apply to. Proximity
+#: alone is not scope: "No news; the win rate is high" denies the news,
+#: not the win rate, and "Not financial advice; confidence is high" is an
+#: affirmative confidence claim wearing a disclaimer as a prefix. The
+#: lookback therefore stops at the nearest preceding boundary, so a
+#: negation only counts while it sits in the same clause as the match.
+#: A comma counts: the denial-shaped wording this handles
+#: ("a score, not a confidence") keeps its negation after the comma, so
+#: nothing safe depends on reading across one, and an ambiguous claim is
+#: rejected rather than excused.
+_CLAUSE_BOUNDARY_PATTERN = re.compile(r"[.;:!?,\n]")
+
 
 def find_affirmative_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> str | None:
     """First pattern that matches `text` *affirmatively* — a match that a
@@ -62,6 +74,9 @@ def find_affirmative_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> 
         for match in pattern.finditer(text):
             window_start = max(0, match.start() - _NEGATION_LOOKBACK_CHARS)
             preceding = text[window_start : match.start()]
+            boundaries = list(_CLAUSE_BOUNDARY_PATTERN.finditer(preceding))
+            if boundaries:
+                preceding = preceding[boundaries[-1].end() :]
             if _NEGATION_PATTERN.search(preceding):
                 continue
             return pattern.pattern

@@ -3,6 +3,8 @@ claims are rejected; negative safety wording is not."""
 
 from __future__ import annotations
 
+import pytest
+
 from app.explanations.claims import find_unsupported_claim, validate_claims
 from app.explanations.models import ProviderExplanationOutput
 
@@ -81,3 +83,30 @@ def test_negation_does_not_suppress_an_unrelated_later_affirmative_claim():
         "However, our other product offers guaranteed profit with zero risk."
     )
     assert find_unsupported_claim(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Not financial advice; guaranteed profit awaits.",
+        "This is no disclaimer, guaranteed profit follows.",
+        "Bukan nasihat keuangan; pasti profit.",
+    ],
+)
+def test_a_denial_in_a_previous_clause_does_not_excuse_a_prohibited_phrase(text: str) -> None:
+    """The negation lookback is scoped to the clause the match sits in:
+    a denial of something else never licenses an affirmative claim."""
+    assert find_unsupported_claim(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This is not a guarantee of profit.",
+        "This is not guaranteed profit.",
+        "Ini bukan pasti profit.",
+        "There is never a guaranteed buy here.",
+    ],
+)
+def test_denials_in_the_same_clause_are_still_accepted(text: str) -> None:
+    assert find_unsupported_claim(text) is None

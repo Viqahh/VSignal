@@ -265,3 +265,22 @@ def test_grounding_and_fact_references_still_gate_before_claims() -> None:
     result = _explain(_with_prose(market_context="The supplied close is 9.9999."))
     assert result.explanation.status == "DETERMINISTIC_FALLBACK"
     assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news; the win rate is high.",
+        "Not financial advice; confidence is high.",
+        "No caveat; win rate is high.",
+        "No news, the win rate is high.",
+        "Tidak ada berita; akurasi tinggi.",
+    ],
+)
+def test_a_disclaimer_in_another_clause_does_not_excuse_a_claim(prose: str) -> None:
+    """Proximity is not scope. A denial ends at its clause boundary, so a
+    disclaimer worn as a prefix cannot smuggle an affirmative claim past
+    the validator."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
