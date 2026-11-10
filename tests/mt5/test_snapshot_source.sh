@@ -136,4 +136,58 @@ for guard in 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChal
   [ "$guard_line" -lt "$file_line" ]
 done
 
+# --- Monex-Demo read-only account export, reviewed source only ----------------
+# This script is the only MT5 source that reads the account's own financial
+# state, so the whole security boundary for that read lives in these checks:
+# demo-only, masked login, aggregate positions, no trading and no networking.
+source_file=mt5/VSigMonexAccount.mq5
+
+require 'ACCOUNT_TRADE_MODE_DEMO'
+require 'AccountInfoString(ACCOUNT_SERVER) != "Monex-Demo"'
+require '_Symbol != SYMBOL_NAME'
+require 'TERMINAL_CONNECTED'
+require 'quote_freshness=UNVERIFIED'
+require 'UTC offset and DST UNVERIFIED'
+require 'trading_capability=NONE; read-only observation'
+require 'credentials=NONE'
+
+# The raw login is read once, inside the masking helper, and only the masked
+# string is ever written.
+require 'string MaskedLogin()'
+require 'if(length <= MASK_KEEP)'
+require 'return masked + StringSubstr(digits, length - MASK_KEEP);'
+require '"masked_login=" + masked_login'
+require 'masked_login == ""'
+count 'ACCOUNT_LOGIN' 1
+forbid '"login=|account_login|IntegerToString\(AccountInfoInteger\(ACCOUNT_LOGIN\)\) *\+'
+
+# Positions are aggregates. Volume and side are the only per-position reads, so
+# no other account's or EA's individual orders are copied into the file.
+require 'PositionGetSymbol(index) != SYMBOL_NAME'
+require 'PositionGetDouble(POSITION_VOLUME)'
+require 'PositionGetInteger(POSITION_TYPE)'
+count 'PositionGetDouble(' 1
+count 'PositionGetInteger(' 1
+forbid 'POSITION_(TICKET|MAGIC|IDENTIFIER|PRICE_OPEN|PRICE_CURRENT|SL|TP|PROFIT|SWAP|COMMENT|TIME|REASON)'
+forbid 'PositionSelect[A-Za-z]*|PositionModify|PositionClose|OrdersTotal|OrderGet[A-Za-z]*|OrderSelect'
+
+# Account state is read through the validating wrapper, never raw.
+require 'bool ReadAccountDouble(ENUM_ACCOUNT_INFO_DOUBLE property, double &value)'
+count 'AccountInfoDouble(' 1
+
+# No trading, no networking, no shared folder, no tester or event entry point.
+forbid 'OrderSend|CTrade|WebRequest|Socket[A-Za-z]*|#import|FILE_COMMON|History[A-Za-z]*'
+forbid 'OnTick|OnTimer|EventSetTimer|OnTrade[A-Za-z]*|OnTester[A-Za-z]*|OnBookEvent|OnInit'
+forbid 'CopyRates|CopyTicks|iCustom'
+
+# One write path, refusing an existing file, and every refusal precedes it.
+count 'FileOpen(' 1
+count 'FileWriteString(' 1
+require 'if(FileIsExist(filename))'
+file_line=$(grep -nF 'FileOpen(filename' "$source_file" | cut -d: -f1)
+for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'masked_login == ""' '!ReadAccountDouble(ACCOUNT_BALANCE, balance)' 'SymbolInfoTick(SYMBOL_NAME, tick)' 'implausible position count' 'invalid open position' 'if(FileIsExist(filename))'; do
+  guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
+  [ "$guard_line" -lt "$file_line" ]
+done
+
 echo 'MT5 static checks passed'
