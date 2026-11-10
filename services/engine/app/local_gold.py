@@ -28,6 +28,25 @@ def utc(value: datetime) -> datetime:
     return value
 
 
+# Monitored timeframes (G3/G4). Each one is monitored on its own: shared code,
+# never shared runtime state (MVP2-E, design section 12).
+Timeframe = Literal["M15", "H1"]
+TIMEFRAMES: dict[str, timedelta] = {"M15": timedelta(minutes=15), "H1": timedelta(hours=1)}
+
+
+def period(timeframe: str) -> timedelta:
+    """The candle length of a monitored timeframe; anything else is refused."""
+    if timeframe not in TIMEFRAMES:
+        raise ValueError("unmonitored timeframe")
+    return TIMEFRAMES[timeframe]
+
+
+def aligned(value: datetime, timeframe: str) -> bool:
+    """Whether a candle open sits on this timeframe's boundary."""
+    step = int(period(timeframe).total_seconds())
+    return (value.hour * 3600 + value.minute * 60 + value.second) % step == 0
+
+
 def session_started(raw: str | None, now: datetime) -> datetime | None:
     if not raw or raw == "0":
         return None
@@ -74,8 +93,9 @@ def scheduled_gap(
     closed_open: datetime,
     running_open: datetime,
     sessions: dict[str, list[tuple[int, int]]] | None,
+    timeframe: str = "M15",
 ) -> bool:
-    """True only when the broker's own schedule shuts every missing M15 candle whole.
+    """True only when the broker's own schedule shuts every missing candle whole.
 
     Both inputs are raw broker chart times and the schedule is raw broker session
     seconds, so this establishes no UTC offset or DST rule. A gap the schedule does
@@ -83,13 +103,14 @@ def scheduled_gap(
     """
     if not sessions:
         return False
-    moment = closed_open + timedelta(minutes=15)
+    step = period(timeframe)
+    moment = closed_open + step
     if running_open - moment > MAX_SESSION_GAP:
         return False
     while moment < running_open:
-        if _overlaps_session(moment, moment + timedelta(minutes=15), sessions):
+        if _overlaps_session(moment, moment + step, sessions):
             return False
-        moment += timedelta(minutes=15)
+        moment += step
     return True
 
 
@@ -99,7 +120,7 @@ class BrokerEvidence(BaseModel):
     account_mode: str = "DEMO"
     server: str = "Monex-Demo"
     symbol: str = "XAUUSD.m"
-    timeframe: str = "M15"
+    timeframe: Timeframe = "M15"
     chart_price_basis: Literal["BID", "LAST"] | None = None
     nonce: str = Field(min_length=16, max_length=64, pattern=r"^[a-f0-9]+$")
     tick_time_msc_raw: int = Field(gt=0, le=9223372036854775807)
@@ -127,12 +148,11 @@ class BrokerEvidence(BaseModel):
 
     @model_validator(mode="after")
     def valid(self) -> BrokerEvidence:
-        if (self.source, self.account_mode, self.server, self.symbol, self.timeframe) != (
+        if (self.source, self.account_mode, self.server, self.symbol) != (
             "VSigMonexSnapshot",
             "DEMO",
             "Monex-Demo",
             "XAUUSD.m",
-            "M15",
         ):
             raise ValueError("wrong broker source identity")
         for value in (
@@ -167,12 +187,13 @@ class BrokerEvidence(BaseModel):
         for value in (self.tick_time_server, self.closed_open_server, self.running_open_server):
             if value.tzinfo is not None:
                 raise ValueError("broker time must remain raw")
-        if any(
-            value.second or value.minute % 15
+        step = period(self.timeframe)
+        if not all(
+            aligned(value, self.timeframe)
             for value in (self.closed_open_server, self.running_open_server)
         ):
             raise ValueError("off-boundary candle")
-        if self.closed_open_server + timedelta(minutes=15) > self.running_open_server:
+        if self.closed_open_server + step > self.running_open_server:
             raise ValueError("missing or incomplete candle")
         if self.sessions is not None and (
             not self.sessions
@@ -187,14 +208,14 @@ class BrokerEvidence(BaseModel):
         ):
             raise ValueError("invalid broker session schedule")
         if self.session_gap and not scheduled_gap(
-            self.closed_open_server, self.running_open_server, self.sessions
+            self.closed_open_server, self.running_open_server, self.sessions, self.timeframe
         ):
             raise ValueError("unscheduled missing candles between closed and running")
         if not (
             self.running_open_server <= self.tick_time_server
-            < self.running_open_server + timedelta(minutes=15)
+            < self.running_open_server + step
         ):
-            raise ValueError("tick outside running M15 candle")
+            raise ValueError("tick outside running candle")
         if any(
             v <= 0 or not v.is_finite()
             for v in (self.bid, self.ask, self.open, self.high, self.low, self.close)
@@ -210,7 +231,7 @@ class BrokerEvidence(BaseModel):
     @property
     def session_gap(self) -> bool:
         """The chart series skipped candles between the completed and running bar."""
-        return self.closed_open_server + timedelta(minutes=15) != self.running_open_server
+        return self.closed_open_server + period(self.timeframe) != self.running_open_server
 
 
 class ApprovedPolicy(BaseModel):
@@ -223,7 +244,10 @@ class ApprovedPolicy(BaseModel):
     valid_until_utc: datetime
     server: str = "Monex-Demo"
     symbol: str = "XAUUSD.m"
-    timeframe: str = "M15"
+    # An approval authorizes exactly one timeframe. The M15 default keeps
+    # existing approvals valid; it never reaches H1, because an H1 journal only
+    # accepts a policy that names H1 (MVP2-E: no implicit policy reuse).
+    timeframe: Timeframe = "M15"
     chart_price_basis: Literal["BID", "LAST"]
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     utc_dst_proof_id: str = Field(min_length=1, max_length=128)
@@ -244,7 +268,7 @@ class ApprovedPolicy(BaseModel):
 
     @model_validator(mode="after")
     def fixed_scope(self) -> ApprovedPolicy:
-        if (self.server, self.symbol, self.timeframe) != ("Monex-Demo", "XAUUSD.m", "M15"):
+        if (self.server, self.symbol) != ("Monex-Demo", "XAUUSD.m"):
             raise ValueError("policy has wrong broker scope")
         if utc(self.valid_from_utc) >= utc(self.valid_until_utc):
             raise ValueError("invalid approval window")
@@ -275,6 +299,9 @@ CYCLE_HISTORY_LIMIT = 1000
 # What the status view carries: six hours of M15 audit, not the whole table.
 CYCLE_VIEW_LIMIT = 24
 INTERRUPTED_REASON = "Cycle interrupted before its verdict was recorded"
+MISSED_REASON = "No cycle ran for this candle"
+# A long outage is recorded as its most recent candles, not an unbounded burst.
+MISSED_ROW_LIMIT = 96
 
 
 class CorruptWatermark(ValueError):
@@ -329,22 +356,24 @@ def policy_fingerprint(policy: ApprovedPolicy) -> str:
     return hashlib.sha256(policy.model_dump_json().encode()).hexdigest()
 
 
-def completed_bar(now: datetime) -> datetime:
-    """The latest M15 candle the clock says is finished.
+def completed_bar(now: datetime, timeframe: str = "M15") -> datetime:
+    """The latest candle of `timeframe` the clock says is finished.
 
     The same rule `reference_freshness` applies to the canonical reference, so a
     verified cycle is always about this candle. It needs no policy and no broker
     offset, which is what lets a cycle run — and record `UNAVAILABLE` — with
     nothing approved.
     """
-    return utc(now).replace(
-        minute=now.minute // 15 * 15, second=0, microsecond=0
-    ) - timedelta(minutes=15)
+    step = period(timeframe)
+    midnight = utc(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight + (now - midnight) // step * step - step
 
 
 UNBOUND_CAPTURE_REASON = "Capture provenance unbound: no server-issued challenge"
+TIMEFRAME_REASON = "Broker timeframe differs from approved policy"
 UNAVAILABLE_BROKER_REASONS = (
     UNBOUND_CAPTURE_REASON,
+    TIMEFRAME_REASON,
     "Host observation interval or clock drift unapproved",
     "Broker candle price basis missing or differs from approved policy",
     GAP_REASON,
@@ -353,6 +382,8 @@ UNAVAILABLE_BROKER_REASONS = (
 
 def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: datetime) -> str | None:
     utc(now)
+    if evidence.timeframe != policy.timeframe:
+        return TIMEFRAME_REASON
     if evidence.chart_price_basis != policy.chart_price_basis:
         return "Broker candle price basis missing or differs from approved policy"
     if evidence.session_gap:
@@ -409,9 +440,10 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
     bar_utc = (
         evidence.closed_open_server - timedelta(seconds=policy.broker_utc_offset_seconds)
     ).replace(tzinfo=UTC)
-    if bar_utc + timedelta(minutes=15) > now or now - (
-        bar_utc + timedelta(minutes=15)
-    ) > timedelta(seconds=policy.max_bar_age_seconds):
+    step = period(policy.timeframe)
+    if bar_utc + step > now or now - (bar_utc + step) > timedelta(
+        seconds=policy.max_bar_age_seconds
+    ):
         return "Broker candle stale or incomplete"
     return None
 
@@ -419,18 +451,16 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
 def reference_freshness(
     generated_at: datetime, open_utc: datetime, policy: ApprovedPolicy, now: datetime
 ) -> str | None:
-    latest_open = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0) - timedelta(
-        minutes=15
-    )
-    if open_utc != latest_open:
-        return "Reference is not the latest completed M15 candle"
+    if open_utc != completed_bar(now, policy.timeframe):
+        return f"Reference is not the latest completed {policy.timeframe} candle"
     if generated_at > now or now - generated_at > timedelta(
         seconds=policy.max_reference_age_seconds
     ):
         return "Canonical decision expired or future dated"
-    if open_utc + timedelta(minutes=15) > now or now - (
-        open_utc + timedelta(minutes=15)
-    ) > timedelta(seconds=policy.max_reference_age_seconds):
+    step = period(policy.timeframe)
+    if open_utc + step > now or now - (open_utc + step) > timedelta(
+        seconds=policy.max_reference_age_seconds
+    ):
         return "Reference candle stale or incomplete"
     return None
 
@@ -518,14 +548,14 @@ def compare(
         return "STALE", reference_stale, details
     if (
         analysis.instrument != "XAUUSD"
-        or analysis.timeframe != "M15"
+        or analysis.timeframe != policy.timeframe
         or analysis.provider != "TWELVE_DATA"
     ):
         return "MISMATCH", "Wrong final decision source", details
     if (
         reference.provider.value != "TWELVE_DATA"
         or reference.instrument != "XAUUSD"
-        or reference.timeframe != "M15"
+        or reference.timeframe != policy.timeframe
         or not reference.is_closed
     ):
         return "MISMATCH", "Wrong reference candle identity", details
@@ -552,12 +582,23 @@ def compare(
     }
     if any(value > policy.max_price_delta for value in differences.values()):
         return "MISMATCH", "Broker/reference price difference exceeds approved bound", details
-    return "VERIFIED", "Approved M15 broker comparison passed", details
+    return "VERIFIED", f"Approved {policy.timeframe} broker comparison passed", details
 
 
 class Journal:
-    def __init__(self, path: Path):
+    """One journal per monitored timeframe.
+
+    Every piece of runtime state — watermark, claim, session, consent, view,
+    evidence, alert ledger and cooldown — lives in this file, so giving each
+    timeframe its own file is what keeps M15 and H1 from ever suppressing,
+    unblocking or deduplicating each other. The file records the timeframe it
+    belongs to and refuses to open as any other.
+    """
+
+    def __init__(self, path: Path, timeframe: str = "M15"):
+        period(timeframe)
         self.path = path
+        self.timeframe = timeframe
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -583,6 +624,20 @@ class Journal:
                     verification TEXT NOT NULL, reason TEXT NOT NULL, direction TEXT NOT NULL,
                     alert TEXT NOT NULL, session TEXT NOT NULL);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            held = db.execute("SELECT value FROM state WHERE key='timeframe'").fetchone()
+            if held is None:
+                # A journal from before timeframes existed is an M15 journal, so
+                # only an empty file may be adopted as any other timeframe.
+                used = db.execute(
+                    "SELECT 1 FROM state UNION ALL SELECT 1 FROM evidence "
+                    "UNION ALL SELECT 1 FROM alerts UNION ALL SELECT 1 FROM cycles LIMIT 1"
+                ).fetchone()
+                if used is not None and timeframe != "M15":
+                    raise ValueError("journal belongs to another timeframe")
+                db.execute("INSERT INTO state VALUES ('timeframe', ?)", (timeframe,))
+            elif held[0] != timeframe:
+                raise ValueError("journal belongs to another timeframe")
 
     def open(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=5)
@@ -800,6 +855,8 @@ class Journal:
         return json.loads(row[0]) if row else None
 
     def ingest(self, evidence: BrokerEvidence) -> bool:
+        if evidence.timeframe != self.timeframe:
+            return False
         payload = evidence.model_dump_json()
         digest = hashlib.sha256(payload.encode()).hexdigest()
         with self.open() as db:
@@ -1106,6 +1163,22 @@ class Journal:
             session = (
                 "LIVE" if active_session(running[0] if running else None, now) else "STOPPED"
             )
+            if watermark is not None:
+                # Missed bars are audited, never caught up: each one is a
+                # recorded gap with no verdict, no direction and no alert.
+                step = period(self.timeframe)
+                missed = (bar_open - watermark) // step - 1
+                first = max(1, missed - MISSED_ROW_LIMIT + 1)
+                db.executemany(
+                    "INSERT INTO cycles "
+                    "(bar_open,recorded,verification,reason,direction,alert,session) "
+                    "VALUES (?,?,'MISSED',?,'NONE','NONE',?)",
+                    [
+                        ((watermark + step * index).isoformat(), now.isoformat(),
+                         MISSED_REASON, session)
+                        for index in range(first, missed + 1)
+                    ],
+                )
             cursor = db.execute(
                 "INSERT INTO cycles "
                 "(bar_open,recorded,verification,reason,direction,alert,session) "
@@ -1170,7 +1243,7 @@ class Journal:
         if (
             analysis.direction.value not in ("BUY", "SELL")
             or analysis.instrument != "XAUUSD"
-            or analysis.timeframe != "M15"
+            or analysis.timeframe != policy.timeframe
             or analysis.provider != "TWELVE_DATA"
             or (evidence.server, evidence.symbol, evidence.timeframe)
             != (policy.server, policy.symbol, policy.timeframe)
@@ -1191,7 +1264,9 @@ class Journal:
         ):
             return False
         return bool(
-            bar_open <= now <= bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
+            bar_open
+            <= now
+            <= bar_open + period(policy.timeframe) + timedelta(seconds=policy.alert_expiry_seconds)
         )
 
     def _reserve(
@@ -1227,7 +1302,9 @@ class Journal:
             ).encode()
         ).hexdigest()
         bar_key = alert_bar_key(analysis)
-        expires = bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds)
+        expires = bar_open + period(policy.timeframe) + timedelta(
+            seconds=policy.alert_expiry_seconds
+        )
         if not self._device_bound(db):
             return False
         running = db.execute("SELECT value FROM state WHERE key='running'").fetchone()
@@ -1329,7 +1406,7 @@ class Journal:
                 return value.isoformat().replace("+00:00", "Z")
 
             message = (
-                f"VSignal decision support {decision.direction.value} XAU/USD M15 "
+                f"VSignal decision support {decision.direction.value} XAU/USD {decision.timeframe} "
                 f"{decision.provider} bar={decision.latest_observation} "
                 f"gen={short_time(decision.generated_at)} broker=Monex-Demo/XAUUSD.m "
                 f"VERIFIED bid={broker.bid} ask={broker.ask} "

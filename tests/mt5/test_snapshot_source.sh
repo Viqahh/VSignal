@@ -90,12 +90,12 @@ require 'FileOpen(CHALLENGE_FILE, FILE_READ|FILE_TXT|FILE_ANSI'
 # One file per completed bar, across a restart: the claim is in the folder, is
 # read before the write, refuses a bar that moves backwards, and is written
 # before the snapshot so a crash costs a bar instead of duplicating one.
-require 'const string BAR_CLAIM_FILE'
+require 'string BAR_CLAIM_FILE'
 require 'FileOpen(BAR_CLAIM_FILE, FILE_READ|FILE_TXT|FILE_ANSI'
 require 'FileOpen(BAR_CLAIM_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI'
-require 'if(claimed == (long)m15.time)'
-require 'if(claimed > (long)m15.time)'
-require '!ClaimBar(m15.time)'
+require 'if(claimed == (long)bar.time)'
+require 'if(claimed > (long)bar.time)'
+require '!ClaimBar(bar.time)'
 # Published by rename, so a half-written snapshot is never visible.
 require 'FileOpen(SNAPSHOT_PART_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI'
 require 'FileMove(SNAPSHOT_PART_FILE, 0, filename, 0)'
@@ -104,13 +104,19 @@ require 'if(challenge == "")'
 # Nothing in-memory may stand in for the durable claim.
 forbid 'g_written_open'
 
-# One deduplicated timeframe: M15. The H1 section only keeps the accepted
-# MT5-2A file format parseable, so no H1 state or H1 bar key may appear.
+# G3/G4: one deduplicated timeframe per instance, M15 or H1, chosen by the
+# chart period and refused otherwise. Only the observed bar is claimed; the
+# other section only keeps the accepted MT5-2A format parseable.
+require 'SNAPSHOT_PERIOD != PERIOD_M15 && SNAPSHOT_PERIOD != PERIOD_H1'
+require 'CHALLENGE_FILE = "VSignal_MT5_2A_H1_challenge.txt"'
+require 'BAR_CLAIM_FILE = "VSignal_MT5_2A_H1_bar.claim"'
+require 'SNAPSHOT_PART_FILE = "VSignal_MT5_2A_H1_snapshot.part"'
+require 'observed_timeframe='
 count 'CopyRates(' 1
 # grep -Fc counts matching lines: the definition plus the one call line.
 count 'ReadBars(' 2
-require '!ReadBars(PERIOD_H1'
-forbid 'ReadClaim\(h1|ClaimBar\(h1|h1\.time *== *claimed'
+require '!ReadBars(PERIOD_M15, m15, m15_running) || !ReadBars(PERIOD_H1, h1, h1_running)'
+forbid 'ReadClaim\(h1|ClaimBar\(h1|ClaimBar\(m15|h1\.time *== *claimed|m15\.time *== *claimed'
 # The observer reads the challenge and never writes, deletes or replaces it.
 forbid 'FileOpen\(CHALLENGE_FILE, *FILE_(WRITE|BIN)|FileDelete\(CHALLENGE_FILE'
 count 'FileOpen(CHALLENGE_FILE' 1
@@ -131,7 +137,7 @@ for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'MQLInfoInteger(MQL_TESTER)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$timer_line" ]
 done
-for guard in 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChallenge(challenge)' 'if(challenge == "")' '!ReadClaim(claimed)' 'if(claimed == (long)m15.time)' 'if(claimed > (long)m15.time)' 'if(FileIsExist(filename))' '!ClaimBar(m15.time)'; do
+for guard in 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChallenge(challenge)' 'if(challenge == "")' '!ReadClaim(claimed)' 'if(claimed == (long)bar.time)' 'if(claimed > (long)bar.time)' 'if(FileIsExist(filename))' '!ClaimBar(bar.time)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$file_line" ]
 done
