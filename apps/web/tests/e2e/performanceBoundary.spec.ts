@@ -88,7 +88,9 @@ test("the page makes no analytics request of any kind from the browser", async (
     const url = new URL(request.url());
     // Anything that looks like it is fetching evidence rather than
     // loading the document and its assets.
-    if (/performance|analytics/i.test(url.pathname) && url.pathname !== "/performance") {
+    if (/performance|analytics/i.test(url.pathname) &&
+        url.pathname !== "/performance" &&
+        !url.pathname.startsWith("/_next/static/")) {
       analytics.push(url.pathname);
     }
   });

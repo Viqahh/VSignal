@@ -71,6 +71,21 @@ async function horizontalOverflow(page: Page): Promise<number> {
 }
 
 test.describe("Performance page", () => {
+  test("trade Win Rate stays N/A on historical and forward views", async ({ page }) => {
+    for (const [query, evidenceClass] of [
+      ["", "HISTORICAL_SIMULATED"],
+      ["?evidence=forward", "FORWARD_OBSERVED"],
+    ]) {
+      await page.goto(`/performance${query}`);
+      const section = page.getByRole("region", { name: "Simulated Trade Win Rate" });
+      await expect(section).toHaveAttribute("data-evidence-class", evidenceClass);
+      await expect(section.getByTestId("trade-win-rate-status")).toHaveText(
+        "N/A — execution and cost evidence not independently validated",
+      );
+      expect(await section.textContent()).not.toMatch(/\d|%/);
+    }
+  });
+
   test("navigation reaches the page and marks it current", async ({ page }) => {
     await page.goto("/");
     const link = page
@@ -208,9 +223,15 @@ test.describe("Performance page", () => {
       // The mandatory disclosures deny these claims; stripping them
       // first keeps the scan aimed at copy that makes one.
       const raw = (await page.locator("body").textContent()) ?? "";
+      const outside = await page.locator("body").evaluate((body) => {
+        const copy = body.cloneNode(true) as HTMLElement;
+        copy.querySelector("[data-testid='simulated-trade-win-rate']")?.remove();
+        copy.querySelectorAll("script, style").forEach((node) => node.remove());
+        return copy.textContent ?? "";
+      });
       const text = DENIALS.reduce(
         (body, denial) => body.split(denial).join(" "),
-        raw,
+        outside,
       ).toLowerCase();
       for (const denial of DENIALS) {
         expect(raw, `missing disclosure on ${url}`).toContain(denial);

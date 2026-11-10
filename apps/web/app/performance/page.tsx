@@ -28,6 +28,7 @@ import { ForwardEvidenceSection } from "../../components/performance/ForwardEvid
 import { HistoricalEvidenceSection } from "../../components/performance/HistoricalEvidenceSection";
 import { PerformanceControls } from "../../components/performance/PerformanceControls";
 import { PerformanceShowcase } from "../../components/performance/PerformanceShowcase";
+import { SimulatedTradeWinRate } from "../../components/performance/SimulatedTradeWinRate";
 import { PERFORMANCE_DISCLOSURE } from "../../lib/product/disclosures";
 import {
   breakdownKeyLabel,
@@ -196,6 +197,7 @@ export default async function PerformancePage({
           )}
         </>
       )}
+      <SimulatedTradeWinRate evidence={evidence} />
     </div>
   );
 }
