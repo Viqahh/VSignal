@@ -16,7 +16,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.local_gold import _guard, _journal
+from app.api.local_gold import _guard, _journal, _policy_for
 from app.local_gold_auto import auto_tick, preview
 from app.local_gold_broker import (
     BrokerUnavailable,
@@ -158,7 +158,8 @@ def _state() -> dict:
         "timeframes": list(settings.auto_timeframes),
         "h1_filter_for_m15": "INACTIVE",
         "candidates": {
-            timeframe: preview(store, journals[timeframe], timeframe, now)
+            timeframe: preview(store, journals[timeframe], timeframe, now,
+                               _policy_for(timeframe))
             for timeframe in ("M15", "H1")
         },
         "attempts": store.auto_attempts(20),
@@ -330,6 +331,7 @@ def auto(request: Request) -> dict:
                   "timeframes": {}}
     else:
         result = auto_tick(store=store, broker=broker, journals=_journals(),
+                           policies={tf: _policy_for(tf) for tf in ("M15", "H1")},
                            now=datetime.now(UTC))
     return {"auto_result": result, "events": result.get("events", []), **_state()}
 

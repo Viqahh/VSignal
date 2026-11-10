@@ -8,6 +8,7 @@ monitoring code. Nothing here opens a socket, reaches MT5 or sends an order.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import sqlite3
@@ -20,7 +21,14 @@ import pytest
 
 import app.local_gold_auto as auto_module
 import app.local_gold_exec as exec_module
-from app.local_gold import Journal, completed_bar
+from app.local_gold import (
+    ApprovedPolicy,
+    BrokerEvidence,
+    Journal,
+    completed_bar,
+    period,
+    policy_fingerprint,
+)
 from app.local_gold_auto import auto_tick, candidate, preview
 from app.local_gold_broker import (
     BrokerPosition,
@@ -32,8 +40,8 @@ from app.local_gold_broker import (
 )
 from app.local_gold_exec import ExecSettings, ExecSignal, ExecStore, plan_entry, submit
 
-# A Wednesday, on an H1 boundary, inside the default session.
-NOW = datetime(2026, 9, 23, 6, 0, tzinfo=UTC)
+# A Wednesday, two minutes past an H1 boundary, inside the default session.
+NOW = datetime(2026, 9, 23, 6, 2, tzinfo=UTC)
 M15_BAR = completed_bar(NOW, "M15")  # 05:45
 H1_BAR = completed_bar(NOW, "H1")  # 05:00
 
@@ -56,6 +64,44 @@ def broker(journals) -> SimulatedBroker:
     return SimulatedBroker(book, now=NOW)
 
 
+def approval(timeframe: str = "M15", **overrides) -> ApprovedPolicy:
+    """A synthetic approval. It names no real approval and authorizes nothing real."""
+    base = {
+        "approval_id": "SYNTHETIC-ONLY", "source_rights_id": "SYNTHETIC-ONLY",
+        "utc_dst_proof_id": "SYNTHETIC-ONLY", "timeframe": timeframe,
+        "chart_price_basis": "BID", "broker_utc_offset_seconds": 0,
+        "valid_from_utc": NOW - timedelta(hours=1), "valid_until_utc": NOW + timedelta(hours=1),
+        "max_bridge_lag_seconds": 10, "max_quote_age_seconds": 600,
+        "max_bar_age_seconds": 900, "max_reference_age_seconds": 900,
+        "max_price_delta": Decimal("0"), "alert_expiry_seconds": 60, "cooldown_seconds": 0,
+        "max_monitor_gap_seconds": 600,
+    }
+    return ApprovedPolicy(**{**base, **overrides})
+
+
+POLICIES = {"M15": approval("M15"), "H1": approval("H1")}
+
+
+def evidence(timeframe: str, bar: datetime, *, at: datetime = NOW) -> BrokerEvidence:
+    """Broker evidence for `bar`, captured shortly before `at`, terminal-timestamped."""
+    tick = at - timedelta(seconds=30)
+    nonce = hashlib.sha256(f"{timeframe}{bar}{at}".encode()).hexdigest()[:32]
+    return BrokerEvidence(
+        timeframe=timeframe, chart_price_basis="BID", nonce=nonce,
+        tick_time_msc_raw=int(tick.timestamp() * 1000),
+        snapshot_sha256=hashlib.sha256(nonce.encode()).hexdigest(),
+        bridge_read_before_utc=at - timedelta(seconds=15),
+        bridge_read_after_utc=at - timedelta(seconds=10),
+        file_modified_utc=at - timedelta(seconds=12),
+        terminal_capture_utc=at - timedelta(seconds=20),
+        tick_time_server=tick.replace(tzinfo=None),
+        closed_open_server=bar.replace(tzinfo=None),
+        running_open_server=(bar + period(timeframe)).replace(tzinfo=None),
+        bid=Decimal("2700.00"), ask=Decimal("2700.30"), open=Decimal("2699"),
+        high=Decimal("2701"), low=Decimal("2698"), close=Decimal("2700.00"),
+    )
+
+
 def record(
     journal: Journal,
     *,
@@ -65,9 +111,22 @@ def record(
     nonce: str | None = None,
     view_direction: str | None = None,
     view_bar: datetime | None = None,
+    policy: ApprovedPolicy | None = None,
 ) -> str:
-    """What a monitoring cycle leaves: its audit row and the checked view."""
-    nonce = nonce if nonce is not None else f"{journal.timeframe}-{bar.isoformat()}"
+    """What a check and a cycle leave: broker evidence, the checked view, the cycle row.
+
+    The view is bound to the evidence nonce and the policy fingerprint exactly
+    as a real Check Now binds it, so the executor's revalidation runs against
+    the monitoring engine's own read-only rules.
+    """
+    policy = policy or POLICIES[journal.timeframe]
+    held = journal.latest()
+    if held is None:
+        # Captured just after the bar closed, never later than the test clock.
+        held = evidence(journal.timeframe, bar,
+                        at=min(NOW, bar + period(journal.timeframe) + timedelta(minutes=2)))
+        assert journal.ingest(held)
+    nonce = nonce if nonce is not None else held.nonce
     with journal.open() as db:
         db.execute(
             "INSERT INTO cycles (bar_open,recorded,verification,reason,direction,alert,session)"
@@ -79,9 +138,10 @@ def record(
         "verification": verification,
         "reason": "synthetic",
         "evidence_nonce": nonce or None,
+        "policy_fingerprint": policy_fingerprint(policy),
         "decision": {
             "direction": view_direction or direction,
-            "generated_at": NOW.isoformat(),
+            "generated_at": (NOW - timedelta(seconds=5)).isoformat(),
             "latest_observation": (view_bar or bar).isoformat().replace("+00:00", "Z"),
             "entry": None,
         },
@@ -95,8 +155,9 @@ def on(**overrides) -> ExecSettings:
     return ExecSettings(**{**base, **overrides})
 
 
-def tick(store, broker, journals, now=NOW):
-    return auto_tick(store=store, broker=broker, journals=journals, now=now)
+def tick(store, broker, journals, now=NOW, policies=None):
+    return auto_tick(store=store, broker=broker, journals=journals,
+                     policies=POLICIES if policies is None else policies, now=now)
 
 
 def orders(store: ExecStore) -> list[dict]:
@@ -148,7 +209,8 @@ def test_the_same_completed_bar_is_never_executed_twice(store, broker, journals)
     tick(store, broker, journals)
     again = tick(store, broker, journals)
     assert again["timeframes"]["M15"]["state"] == "ALREADY_ATTEMPTED"
-    assert preview(store, journals["M15"], "M15", NOW)["state"] == "ALREADY_ATTEMPTED"
+    assert preview(store, journals["M15"], "M15", NOW, POLICIES["M15"])["state"] == \
+        "ALREADY_ATTEMPTED"
     assert len(orders(store)) == 1 and len(store.auto_attempts()) == 1
 
 
@@ -241,7 +303,7 @@ def test_the_view_must_be_the_decision_the_cycle_verified(store, broker, journal
 
 def test_a_journal_of_another_timeframe_is_never_read_as_this_one(journals):
     record(journals["H1"], bar=H1_BAR)
-    signal, state, _ = candidate(journals["H1"], "M15", NOW)
+    signal, state, _ = candidate(journals["H1"], "M15", NOW, POLICIES["M15"])
     assert signal is None and state == "NO_JOURNAL"
 
 
@@ -657,3 +719,81 @@ def test_a_real_check_and_cycle_drive_one_automatic_simulated_entry(
     else:
         assert m15["state"] == "NO_DIRECTION"
         assert second["orders"] == []
+
+
+# --- revalidation against current approval and evidence (PM audit blocker) --------
+
+
+@pytest.mark.parametrize(
+    ("policies", "state"),
+    [
+        # The approval expired while the candle is still current.
+        ({"M15": approval(valid_from_utc=NOW - timedelta(hours=2),
+                          valid_until_utc=NOW - timedelta(minutes=1))}, "NOT_REVALIDATED"),
+        # The approval was replaced: the stored view's fingerprint no longer matches.
+        ({"M15": approval(approval_id="REPLACED")}, "NOT_REVALIDATED"),
+        # Tightened bounds the stored comparison no longer satisfies.
+        ({"M15": approval(max_quote_age_seconds=5)}, "NOT_REVALIDATED"),
+        # No approval at all, or one for another timeframe.
+        ({"M15": None}, "NOT_APPROVED"),
+        ({}, "NOT_APPROVED"),
+        ({"M15": approval("H1")}, "NOT_APPROVED"),
+    ],
+)
+def test_a_verified_decision_is_not_executable_once_its_approval_no_longer_holds(
+    store, broker, journals, policies, state
+):
+    store.save_settings(on())
+    record(journals["M15"], bar=M15_BAR)  # VERIFIED under the original approval
+    result = tick(store, broker, journals, policies=policies)
+    assert result["timeframes"]["M15"]["state"] == state, result
+    assert store.orders() == [] and store.auto_attempts() == []
+    assert preview(store, journals["M15"], "M15", NOW, policies.get("M15"))["state"] == state
+
+
+def test_invalidated_broker_evidence_cannot_qualify(store, broker, journals):
+    store.save_settings(on())
+    record(journals["M15"], bar=M15_BAR)
+    view = journals["M15"].last_view()
+    # The monitoring engine's own invalidation also withdraws the view.
+    journals["M15"].invalidate_source()
+    assert tick(store, broker, journals)["timeframes"]["M15"]["state"] == "VIEW_MISMATCH"
+    # Even a view that survived the invalidation is refused by revalidation.
+    journals["M15"].save_view(view)
+    with journals["M15"].open() as db:
+        db.execute("INSERT OR REPLACE INTO state VALUES ('source_invalid', '1')")
+    result = tick(store, broker, journals)
+    assert result["timeframes"]["M15"]["state"] == "NOT_REVALIDATED"
+    assert "invalid or unavailable" in result["timeframes"]["M15"]["detail"]
+    assert store.orders() == [] and store.auto_attempts() == []
+
+
+def test_newer_evidence_than_the_verified_view_cannot_qualify(store, broker, journals):
+    """The view was verified on older evidence; the latest evidence was never compared."""
+    store.save_settings(on())
+    record(journals["M15"], bar=M15_BAR)
+    assert journals["M15"].ingest(evidence("M15", M15_BAR, at=NOW + timedelta(seconds=30)))
+    result = tick(store, broker, journals, now=NOW + timedelta(seconds=40))
+    assert result["timeframes"]["M15"]["state"] == "NOT_REVALIDATED"
+    assert store.orders() == []
+
+
+def test_stale_evidence_on_a_still_current_bar_cannot_qualify(store, broker, journals):
+    store.save_settings(on())
+    record(journals["M15"], bar=M15_BAR)
+    later = NOW + timedelta(minutes=11)  # same completed bar, capture now 11 minutes old
+    assert completed_bar(later, "M15") == M15_BAR
+    result = tick(store, SimulatedBroker(broker.store, now=later), journals, now=later)
+    assert result["timeframes"]["M15"]["state"] == "NOT_REVALIDATED"
+    assert "stale" in result["timeframes"]["M15"]["detail"].lower()
+    assert store.orders() == []
+
+
+def test_h1_is_revalidated_against_its_own_approval_only(store, broker, journals):
+    store.save_settings(on(auto_timeframes=("M15", "H1"), max_concurrent=2))
+    record(journals["M15"], bar=M15_BAR)
+    record(journals["H1"], bar=H1_BAR)
+    result = tick(store, broker, journals,
+                  policies={"M15": POLICIES["M15"], "H1": approval("H1", approval_id="X")})
+    assert result["timeframes"]["M15"]["outcome"] == "OPEN"
+    assert result["timeframes"]["H1"]["state"] == "NOT_REVALIDATED"

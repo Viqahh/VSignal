@@ -13,6 +13,11 @@ order:
    - recorded `VERIFIED` with a BUY or SELL direction by the cycle,
    - the same bar, direction and verification in the stored view the
      canonical `CrossAssetAnalysisService` produced, with its evidence nonce;
+   - **still** `VERIFIED` now, re-judged by the monitoring engine's own
+     read-only `offline_verdict` against the timeframe's current approval and
+     latest broker evidence: approval window, policy fingerprint, evidence
+     nonce, broker and reference freshness. A stored VERIFIED is history, not
+     authority; nothing is acquired and no comparison is re-run;
 3. claims one durable attempt per (timeframe, completed bar) and submits it
    through the existing `submit` lifecycle, which re-decides every gate under
    the reservation lock against one account-wide ledger.
@@ -26,8 +31,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.local_gold import Journal, completed_bar
+from app.local_gold import ApprovedPolicy, Journal, completed_bar
 from app.local_gold_broker import BrokerAdapter, BrokerUnavailable
+from app.local_gold_cycle import offline_verdict
 from app.local_gold_exec import (
     EXEC_TIMEFRAMES,
     ExecSignal,
@@ -41,7 +47,7 @@ AUTO_PROVENANCE = "SIMULATED"
 
 
 def candidate(
-    journal: Journal | None, timeframe: str, now: datetime
+    journal: Journal | None, timeframe: str, now: datetime, policy: ApprovedPolicy | None
 ) -> tuple[ExecSignal | None, str, str]:
     """The decision a timeframe offers for automatic execution now, if any.
 
@@ -90,6 +96,20 @@ def candidate(
             f"{bar.isoformat()} (bar, direction, verification or evidence nonce differ). "
             "Nothing is executed on a decision the cycle did not verify."
         )
+    if policy is None or policy.timeframe != timeframe:
+        return None, "NOT_APPROVED", (
+            f"No current {timeframe} approval. A decision verified under an approval that is "
+            "no longer in force is not executable."
+        )
+    try:
+        verdict, reason, direction = offline_verdict(journal, policy, bar, now)
+    except Exception:  # noqa: BLE001 - a revalidation that cannot run fails closed
+        verdict, reason, direction = "UNAVAILABLE", "Revalidation unavailable", "NONE"
+    if verdict != "VERIFIED" or direction != cycle["direction"]:
+        return None, "NOT_REVALIDATED", (
+            f"The {timeframe} decision for {bar.isoformat()} no longer verifies against the "
+            f"current approval and broker evidence ({verdict}: {reason})."
+        )
     return (
         ExecSignal(
             direction=cycle["direction"],
@@ -104,9 +124,12 @@ def candidate(
     )
 
 
-def preview(store: ExecStore, journal: Journal | None, timeframe: str, now: datetime) -> dict:
+def preview(
+    store: ExecStore, journal: Journal | None, timeframe: str, now: datetime,
+    policy: ApprovedPolicy | None,
+) -> dict:
     """What the next pass would do for one timeframe. Read-only."""
-    signal, state, detail = candidate(journal, timeframe, now)
+    signal, state, detail = candidate(journal, timeframe, now, policy)
     if signal is not None and signal.bar_open_utc is not None and store.auto_claimed(
         timeframe, signal.bar_open_utc
     ):
@@ -120,6 +143,7 @@ def auto_tick(
     store: ExecStore,
     broker: BrokerAdapter | None,
     journals: dict[str, Journal | None],
+    policies: dict[str, ApprovedPolicy | None],
     now: datetime,
 ) -> dict:
     """One automatic pass. Safe to call any number of times, from any process."""
@@ -152,7 +176,9 @@ def auto_tick(
         if timeframe not in settings.auto_timeframes:
             result["timeframes"][timeframe] = {"state": "NOT_ENABLED"}
             continue
-        signal, state, detail = candidate(journals.get(timeframe), timeframe, now)
+        signal, state, detail = candidate(
+            journals.get(timeframe), timeframe, now, policies.get(timeframe)
+        )
         entry: dict = {"state": state, "detail": detail}
         result["timeframes"][timeframe] = entry
         if signal is None:
