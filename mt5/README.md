@@ -95,3 +95,46 @@ the approved offset, and `allow_unbound_cycle` is gone with the gap it
 guarded. None of this makes W1's disabled transport operational: accepting
 mode is still a library path driven by in-process fakes, and G6 is still NOT
 GRANTED.
+
+## Monex-Demo read-only account export (PM review pending)
+
+`VSigMonexAccount.mq5` is a separate one-shot **Script** that reads the
+account's own state — balance, equity, free margin, used margin, margin level,
+floating profit, leverage, account currency, a **masked** login keeping only the
+last three digits, the `XAUUSD.m` specification, one Bid/Ask tick, and open
+positions as **aggregates only** (counts and summed long/short volume, never a
+ticket, magic number, entry price, stop, target or per-order profit). It refuses
+anything but a connected `Monex-Demo` demo account on an `XAUUSD.m` chart, and
+it neither trades nor networks: no `OrderSend`, no trade class, no HTTP request,
+no DLL import, no timer, enforced by the third section of
+`tests/mt5/test_snapshot_source.sh`.
+
+`account_export.py` validates one such file offline: closed-allowlist parsing,
+demo-only identity, masked-login shape, account arithmetic reconciliation, and a
+host-observed freshness bound against the host's UTC clock. Broker timestamps
+stay raw — the broker UTC offset and DST rule remain `UNVERIFIED` — and the
+report always states `trade_readiness: NOT_ASSESSED` and
+`execution_authorization: NONE`. It opens no socket.
+
+`broker_snapshot()` converts a validated observation into the JSON snapshot
+`app.local_gold_broker.Mt5LocalReadOnlyBroker` reads, and `--broker-json PATH`
+writes it owner-only (mode 0600, set in the create call) with an exclusive
+create, refusing a relative path, a missing or symlinked parent and a symlink
+at the target. The bridge invents nothing: candles,
+commission per lot, order history and per-position detail are not exported, and
+`trade_allowed` is false, so the engine's "Symbol tradable" gate blocks. An
+export reporting any open position emits `positions_unavailable` instead of an
+empty book, and the adapter then refuses — exposure is unknown, never assumed
+zero.
+
+The export is terminal-local and host-local. It is never transmitted, never
+attached to W2 evidence and never published, and it does not change the MT5-2A
+snapshot, bridge, runner or evidence contracts. Real-terminal UAT is **on
+hold**: reading account financials and position counts extends the read surface
+authorized by `docs/MT5_MONEX_DEMO_READINESS.md`, and PM review of PR #72 holds
+both off a terminal until that scope is formally resolved.
+`docs/MT5_MONEX_DEMO_ACCOUNT_READONLY.md` has the approvals required, the
+integration contract, the exact macOS commands and the held UAT steps.
+
+Run the focused offline check with
+`python3 -B -m unittest discover -s tests/mt5 -p 'test_offline_*.py'`.
