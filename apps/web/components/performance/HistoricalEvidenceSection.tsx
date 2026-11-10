@@ -33,6 +33,7 @@ import {
   TargetMetricGroup,
 } from "./PerformanceMetrics";
 import { Panel, TwoColumn } from "./Panel";
+import { HistoricalRateChart } from "./HistoricalRateChart";
 
 export function HistoricalEvidenceSection({
   response,
@@ -145,6 +146,13 @@ export function HistoricalEvidenceSection({
         </Panel>
       )}
 
+      <HistoricalRateChart
+        response={response}
+        dimension={response.dimension}
+        dimensionLabel={dimensionLabel}
+        selectedKey={row?.key}
+      />
+
       <TwoColumn
         left={
           <Panel
@@ -154,6 +162,7 @@ export function HistoricalEvidenceSection({
             <HistoricalBreakdownTable
               response={response}
               dimensionLabel={dimensionLabel}
+              selectedKey={row?.key}
             />
           </Panel>
         }

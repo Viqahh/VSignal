@@ -31,6 +31,7 @@ import { EvidenceBadge, RateCard } from "./PerformanceMetrics";
 import { OutcomeDistribution } from "./OutcomeDistribution";
 import { Panel, TwoColumn } from "./Panel";
 import { PerformanceControls } from "./PerformanceControls";
+import { HistoricalRateChart } from "./HistoricalRateChart";
 import type {
   EvidenceClassId,
   HistoricalDimensionId,
@@ -46,7 +47,7 @@ function ShowcaseMetrics() {
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <RateCard label="Signal Coverage" rate={undefined} absentNote={ABSENT}
         testId="metric-signal-coverage" />
-      <RateCard label="TP-vs-SL" rate={undefined} absentNote={ABSENT}
+      <RateCard label="TP Hit Rate (TP-vs-SL)" rate={undefined} absentNote={ABSENT}
         testId="metric-tp-vs-sl" />
       <RateCard label="Resolution Rate" rate={undefined} absentNote={ABSENT}
         testId="metric-resolution-rate" />
@@ -202,6 +203,14 @@ export function PerformanceShowcase({
         </div>
 
         <ShowcaseMetrics />
+
+        {!forward && (
+          <HistoricalRateChart
+            response={null}
+            dimension={dimension}
+            dimensionLabel={dimensionLabel}
+          />
+        )}
 
         <TwoColumn
           left={

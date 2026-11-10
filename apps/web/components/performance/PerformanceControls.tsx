@@ -229,6 +229,13 @@ export function PerformanceControls({
         multi-dimensional filter, and no market, timeframe or strategy
         filter is applied.
       </p>
+      {evidence === "forward" && (
+        <p className="mt-2 text-xs text-secondary-foreground">
+          Forward instrument and timeframe breakdowns are unavailable under
+          the current disclosure restrictions; only the target population
+          can be selected.
+        </p>
+      )}
     </form>
   );
 }

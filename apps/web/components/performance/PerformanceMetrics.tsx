@@ -64,7 +64,7 @@ export function EvidenceBadge({
 }
 
 const CARD =
-  "flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-4 shadow-sm shadow-black/20";
+  "flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-5 shadow-sm shadow-black/20";
 
 /**
  * One metric card.
@@ -122,7 +122,7 @@ export function RateCard({
       ) : (
         <>
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-3xl font-bold tabular-nums leading-none text-foreground">
+            <span className="text-3xl font-bold tabular-nums leading-none tracking-tight text-foreground">
               {formatRateStringAsPercent(rate.value)}
             </span>
             <span className="font-mono text-xs text-secondary-foreground">
@@ -212,7 +212,7 @@ export function TargetMetricGroup({
         testId="metric-signal-coverage"
       />
       <RateCard
-        label="TP-vs-SL"
+        label="TP Hit Rate (TP-vs-SL)"
         rate={metrics.tp_vs_sl}
         testId="metric-tp-vs-sl"
       />

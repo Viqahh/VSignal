@@ -121,7 +121,7 @@ export default async function PerformancePage({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            <h1 className="text-3xl font-bold tracking-tight text-foreground">
               Performance
             </h1>
             {/*
@@ -133,7 +133,7 @@ export default async function PerformancePage({
               {mode === "showcase" ? "UI preview" : "Internal preview"}
             </span>
           </div>
-          <p className="mt-1 max-w-3xl text-sm text-secondary-foreground">
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-secondary-foreground">
             Recorded evaluation outcomes against a frozen target policy.
             Historical simulated and forward observed evidence are always
             reported separately, never combined.
