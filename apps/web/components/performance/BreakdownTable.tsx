@@ -54,6 +54,9 @@ function RateCell({ rate }: { rate: RatePayload | null | undefined }) {
         <span className="block font-mono text-[11px] text-secondary-foreground">
           {rate.numerator} / {rate.denominator}
         </span>
+        <span className="block text-[11px] text-secondary-foreground">
+          Sample size {rate.sample_size}
+        </span>
       </span>
     );
   }
@@ -64,6 +67,9 @@ function RateCell({ rate }: { rate: RatePayload | null | undefined }) {
       </span>
       <span className="block font-mono text-[11px] text-secondary-foreground">
         {rate.numerator} / {rate.denominator}
+      </span>
+      <span className="block text-[11px] text-secondary-foreground">
+        Sample size {rate.sample_size}
       </span>
     </span>
   );
