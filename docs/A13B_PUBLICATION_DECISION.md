@@ -1,6 +1,6 @@
 # A13B — Historical analytics publication decision
 
-**Decision: PUBLICATION BLOCKED.** A10B5 is accepted historical evidence; neither that acceptance nor the private PERF-DATA smoke establishes public display rights or owner approval. This document proposes one release for review. It authorizes no public activation. A13C may be implemented only after the decisions below are recorded; deployment requires a separate release approval.
+**Decision: PUBLICATION BLOCKED.** A10B5 is accepted historical evidence; neither that acceptance nor the private PERF-DATA smoke establishes public display rights or owner approval. This document proposes one release for review. It authorizes no public activation. A13C may be implemented only after **Approval to Implement** below; public activation separately requires **Approval to Publish**.
 
 ## Evidence and claim boundary
 
@@ -10,7 +10,7 @@ Only `HISTORICAL_SIMULATED` A12 values from `[2022-01-01T00:00:00Z, 2025-01-01T0
 
 ## Recommended first allowlist
 
-**One immutable cell:** A12 `population = risk-v0.3/TP1`, `dimension = asset_class`, `key = CRYPTO`. This is one named crypto TP1 population for the full accepted window, with no public selector. The public artifact may contain only:
+**One immutable aggregate cell:** A12 `population = risk-v0.3/TP1`, `dimension = asset_class`, `key = CRYPTO`. This is one named crypto TP1 population for the full accepted window, with no public selector, instrument/timeframe charts or forward metrics. The public artifact may contain only:
 
 | Field | Release rule |
 | --- | --- |
@@ -20,7 +20,7 @@ Only `HISTORICAL_SIMULATED` A12 values from `[2022-01-01T00:00:00Z, 2025-01-01T0
 | Warnings | Only applicable A12 warning labels and required explanatory copy, including the M1 weighting caveat. A suppression or missing rate displays unavailable, never a reconstructed number. |
 | Provenance | Public release ID, release hash, evidence class, accepted contract/policy versions and a human-readable “verified sealed A10B5 evaluation” label. |
 
-The **private approval manifest** binds the report file/core hashes, source contract/version, exact cell identity, exact public bytes/hash, rights evidence IDs, approved UI copy, approvers and revocation contact. Source hashes belong in the private build/approval record, not the public payload. The artifact contains no raw report, local path, source-unit ID, provider credential or protected endpoint URL.
+After the exporter exists, the **private publication manifest** binds the report file/core hashes, source contract/version, exact cell identity, exact public bytes/hash, rights evidence IDs, approved UI copy, approvers and revocation contact. It is an Approval-to-Publish input, not an Approval-to-Implement prerequisite. Source hashes belong in the private build/approval record, not the public payload. The artifact contains no raw report, local path, source-unit ID, provider credential or protected endpoint URL.
 
 Resolution Rate and TP-vs-SL must be released together or neither. The resolved denominator is the TP-vs-SL sample size; do not substitute `settled` or candidate count. This initial scope omits Signal Coverage because it needs a separate candidate denominator and funnel explanation. It omits expiry/ambiguity/insufficient-data counts, all other target levels, year rows, instrument rows and timeframe rows. An explicit “breakdowns unavailable in this public release” state is acceptable; do not imply a filter exists. A13C should leave the existing restricted dashboard and Showcase intact and add only a fixed public historical card if approved.
 
@@ -30,13 +30,17 @@ Instrument **or** timeframe breakdowns are A12-published separately and could be
 
 The source lineage includes Binance Spot crypto and Twelve Data, Massive and FMP cross-asset material (`DATA_SOURCES.md`, A10B3C). Restricting the first cell to crypto does **not** prove Binance-derived aggregates may be publicly displayed. Public API access is not a redistribution grant. Current provider guidance reinforces that rights depend on the agreement and use: [Twelve Data's commercial-use guidance](https://support.twelvedata.com/en/articles/5332349-commercial-and-personal-usage), [Massive's redistribution guidance](https://massive.com/knowledge-base/article/how-can-i-redistribute-massives-market-data), and [FMP's public-app guidance](https://site.financialmodelingprep.com/insights/platform/can-you-use-fmp-data-in-a-public-app-website-or-client-dashboard). These are research pointers, not VSignal's executed licenses or legal approval. The Binance agreement applicable to the acquired crypto candles and this proposed derived public display has not been produced here. Rights for cross-asset cells also remain unverified. Terms can change; evaluate executed terms and upstream exchange restrictions at approval time.
 
-**Owner decisions required before A13C implementation:**
+### Approval to Implement — required before A13C code
 
 - [ ] Name the legal entity, intended public site/audience, commercial use, geography, retention and exact display/download format.
 - [ ] Obtain the applicable executed Binance terms or written permission covering historical derived TP-vs-SL and Resolution aggregates, public web display, counts, and attribution. Record document/version, effective date, permitted scope and any exchange or downstream restrictions. For any later cross-asset cell, repeat separately for Twelve Data, Massive, FMP and relevant upstream licensors.
 - [ ] Have the accountable rights reviewer (owner's counsel or delegated licensing authority) record `PERMITTED` for the exact allowlist and copy, or `BLOCKED` with reason. Silence and an internal research license mean `BLOCKED`.
-- [ ] Have the product owner approve the single cell, mandatory A10 claim wording and exclusions; have the security owner approve the disclosure review and protected-endpoint boundary. Record identities, date, evidence IDs, artifact SHA-256 and approval expiry/review trigger in a private, immutable approval record.
-- [ ] Name the on-call release owner and revocation contact; approve the stop procedure: disable the public release pointer, purge/invalidate caches and CDN, revert the deployment if needed, verify public absence while preserving Showcase and protected gate-off behavior, and record the incident/withdrawal. Withdrawal or expired rights blocks the next deploy and triggers immediate removal.
-- [ ] Separately authorize production activation after A13C tests, production-like preview, release-hash match and reachability review. A13B acceptance alone is not activation.
+- [ ] Have the product owner approve the exact single cell/fields, mandatory A10 wording and exclusions; have the security owner approve the `PUBLIC_HISTORICAL_RELEASE` architecture and disclosure boundary. Record responsible approvers, identities, date, rights evidence IDs and review trigger in a private, immutable implementation approval. **No final artifact hash is required at this stage.**
 
-If any item is missing, contradictory or withdrawn, **PUBLICATION BLOCKED** and Showcase remains the safe public state. No release may be inferred from an enabled A12 flag, the accepted report, or a screenshot.
+### Approval to Publish — required after A13C implementation
+
+- [ ] Produce and independently approve the private manifest binding the verified source, exact final artifact SHA-256/bytes, approved cell/fields and copy, rights evidence IDs and responsible approvers.
+- [ ] Pass exact A12 reconciliation, disclosure and security tests, and production-like deployment/reachability review. Confirm the protected A12 endpoint remains unreachable publicly and Showcase remains zero-fetch.
+- [ ] Have the release owner record explicit authorization for this exact release ID/hash and deployment. Name the on-call revocation contact and approve the stop procedure: disable the public release pointer, purge/invalidate caches and CDN, revert if needed, verify public absence, and record withdrawal. Withdrawal or expired rights triggers immediate removal.
+
+Missing rights block **implementation**. Missing, contradictory or withdrawn publication approval keeps **PUBLICATION BLOCKED** and Showcase safe. No release may be inferred from an enabled A12 flag, the accepted report, or a screenshot.
