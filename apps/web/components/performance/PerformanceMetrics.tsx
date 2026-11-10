@@ -9,10 +9,8 @@
  *    evidence", "zero" and "pending" are three different states.
  * 2. A rate is never rendered without its denominator and sample size
  *    adjacent, so a ratio can never be read as a standalone claim.
- * 3. TP-vs-SL is only rendered by `TargetMetricGroup`, which also
- *    renders Resolution Rate and the sample size. The pairing cannot be
- *    broken by a later layout change because there is no component that
- *    renders TP-vs-SL alone.
+ * 3. TP-vs-SL is paired with Resolution Rate and sample size by
+ *    `TargetMetricGroup` and the fixed `HistoricalReleaseSection`.
  * 4. **Nothing here computes a figure.** Every percentage shown is one
  *    the engine published; no share, ratio or total is derived from
  *    counts in the browser. That is why TP-vs-SL stays the published

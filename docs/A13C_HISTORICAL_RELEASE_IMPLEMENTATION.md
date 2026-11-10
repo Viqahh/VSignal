@@ -40,3 +40,7 @@ No database, public API, provider, dynamic filter, feature-gate bypass or produc
 | Presentation and operations | Mandatory `HISTORICAL_SIMULATED`, target, window, paired rate/resolution/sample/denominator, M1 caveat, warning and unavailable text are accessible at mobile/desktop widths. Production-like isolated preview, full web/engine CI and hash attestation pass before separate activation approval. Revocation disables public content and purges cache while Showcase remains safe. |
 
 Failure at any gate blocks publication. A successful implementation PR, CI run or A10 verification does not by itself approve activation.
+
+## Proposed local preview path — NOT ACCEPTED
+
+The proposed A13B exception above would permit an offline, private `ENGINEERING_PREVIEW` artifact and a process-controlled `LOCAL_HISTORICAL_PREVIEW` state bound to `127.0.0.1`, solely to test exact A12 reconciliation and the fixed presentation before licensing clearance. It would not weaken the `PUBLIC_HISTORICAL_RELEASE` gate: that state must refuse preview manifests and remain unavailable until an independently approved manifest and exact pinned hashes exist. Missing, corrupt or revoked material falls back to zero-fetch Showcase or 404. Neither a query/header nor an environment variable alone is release approval. This is a proposed development procedure, not an accepted amendment or publication authorization.

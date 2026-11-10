@@ -73,11 +73,6 @@ import { join } from "node:path";
 export const PERFORMANCE_UI_GATE_ENV_VAR = "VSIGNAL_PERFORMANCE_UI_ENABLED";
 
 /** `VAR=`, `VAR =`, `export VAR=` -- any declaration, whatever the value. */
-const DECLARATION = new RegExp(
-  `^\\s*(?:export\\s+)?${PERFORMANCE_UI_GATE_ENV_VAR}\\s*=`,
-  "m",
-);
-
 export type GateProvenance = "absent" | "declared" | "unverifiable";
 
 /**
@@ -92,7 +87,11 @@ export type GateProvenance = "absent" | "declared" | "unverifiable";
  * page is not worth a staleness bug. Cache by root if it ever shows up
  * in a profile.
  */
-export function gateProvenance(root: string = process.cwd()): GateProvenance {
+export function gateProvenance(
+  root: string = process.cwd(),
+  variable = PERFORMANCE_UI_GATE_ENV_VAR,
+): GateProvenance {
+  const declaration = new RegExp(`^\\s*(?:export\\s+)?${variable}\\s*=`, "m");
   let entries: string[];
   try {
     entries = readdirSync(root).filter((name) => name.startsWith(".env"));
@@ -107,7 +106,7 @@ export function gateProvenance(root: string = process.cwd()): GateProvenance {
       // A `.env*` that exists but cannot be read could declare it.
       return "unverifiable";
     }
-    if (DECLARATION.test(contents)) return "declared";
+    if (declaration.test(contents)) return "declared";
   }
   return "absent";
 }
@@ -118,6 +117,8 @@ export function isPerformanceUiEnabled(root?: string): boolean {
 }
 
 export const PERFORMANCE_SHOWCASE_ENV_VAR = "VSIGNAL_PERFORMANCE_SHOWCASE";
+export const LOCAL_RELEASE_PREVIEW_ENV_VAR = "VSIGNAL_LOCAL_HISTORICAL_PREVIEW";
+export const PUBLIC_RELEASE_ENV_VAR = "VSIGNAL_PUBLIC_HISTORICAL_RELEASE";
 
 /**
  * How `/performance` should answer this request.
@@ -132,18 +133,24 @@ export const PERFORMANCE_SHOWCASE_ENV_VAR = "VSIGNAL_PERFORMANCE_SHOWCASE";
  *   discloses nothing, because the mode's defining property is that it
  *   fetches nothing.
  * - `"off"` — the default, and a framework 404.
+ * - `"local_historical_preview"` — one verified aggregate from private
+ *   files, for a process actually bound to loopback.
+ * - `"public_historical_release"` — a separately approved fixed release;
+ *   the reader currently has no approved hash and returns Showcase.
  *
- * **Both flags set is refused, not resolved.** The two answer the same
- * question differently — "serve real evidence" and "serve no evidence"
- * — and guessing which an operator meant is how a preview deployment
- * ends up serving the real thing. An ambiguous configuration gets the
- * safe answer: nothing.
+ * **Conflicting flags are refused, not resolved.** An ambiguous
+ * configuration gets the safe answer: nothing.
  *
  * The mode is decided here, from the process environment, and **never
  * from the request**. No query parameter, header or path can select or
  * leave showcase mode.
  */
-export type PerformanceMode = "authorized" | "showcase" | "off";
+export type PerformanceMode =
+  | "authorized"
+  | "showcase"
+  | "local_historical_preview"
+  | "public_historical_release"
+  | "off";
 
 export function isPerformanceShowcaseEnabled(): boolean {
   return process.env[PERFORMANCE_SHOWCASE_ENV_VAR] === "true";
@@ -167,7 +174,24 @@ export function performanceMode(root?: string): PerformanceMode {
   const showcaseRequested = isPerformanceShowcaseEnabled();
   const authorizedRequested =
     process.env[PERFORMANCE_UI_GATE_ENV_VAR] === "true";
-  if (showcaseRequested && authorizedRequested) return "off";
+  const localRequested = process.env[LOCAL_RELEASE_PREVIEW_ENV_VAR] === "true";
+  const publicRequested = process.env[PUBLIC_RELEASE_ENV_VAR] === "true";
+  if ([showcaseRequested, authorizedRequested, localRequested, publicRequested].filter(Boolean).length > 1) return "off";
+  if (localRequested) {
+    return process.env.VERCEL !== "1" &&
+      process.env.VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS === "127.0.0.1" &&
+      [
+        LOCAL_RELEASE_PREVIEW_ENV_VAR,
+        "VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS",
+        "VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH",
+        "VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH",
+      ].every((variable) => gateProvenance(root, variable) === "absent")
+      ? "local_historical_preview" : "off";
+  }
+  if (publicRequested) {
+    return gateProvenance(root, PUBLIC_RELEASE_ENV_VAR) === "absent"
+      ? "public_historical_release" : "off";
+  }
   if (isPerformanceUiEnabled(root)) return "authorized";
   return showcaseRequested ? "showcase" : "off";
 }
