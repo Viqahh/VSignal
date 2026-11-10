@@ -529,6 +529,13 @@ class Mt5LocalReadOnlyBroker:
         return ()
 
     def positions(self) -> tuple[BrokerPosition, ...]:
+        # An export that can count open positions but not enumerate them says
+        # so here. Refusing is the only honest answer: an empty tuple would be
+        # read as "no exposure", and sizing an entry against unknown exposure
+        # is exactly what this boundary exists to prevent.
+        unavailable = self._data.get("positions_unavailable")
+        if unavailable:
+            raise BrokerUnavailable(str(unavailable)[:400])
         rows = self._data.get("positions", [])
         if not isinstance(rows, list):
             raise BrokerUnavailable("invalid MT5 positions")
@@ -555,7 +562,9 @@ class Mt5LocalReadOnlyBroker:
         """A read-only account export carries open positions, not history.
 
         An intent that is not among them may still have been filled and
-        closed, so absence here is never authoritative.
+        closed, so absence here is never authoritative. An export that cannot
+        enumerate positions at all raises `BrokerUnavailable` from
+        `positions()` rather than answering about an intent it cannot see.
         """
         found = next((item for item in self.positions() if item.intent_id == intent_id), None)
         if found is not None:

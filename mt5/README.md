@@ -116,13 +116,23 @@ stay raw — the broker UTC offset and DST rule remain `UNVERIFIED` — and the
 report always states `trade_readiness: NOT_ASSESSED` and
 `execution_authorization: NONE`. It opens no socket.
 
+`broker_snapshot()` converts a validated observation into the JSON snapshot
+`app.local_gold_broker.Mt5LocalReadOnlyBroker` reads, and `--broker-json PATH`
+writes it with an exclusive create. The bridge invents nothing: candles,
+commission per lot, order history and per-position detail are not exported, and
+`trade_allowed` is false, so the engine's "Symbol tradable" gate blocks. An
+export reporting any open position emits `positions_unavailable` instead of an
+empty book, and the adapter then refuses — exposure is unknown, never assumed
+zero.
+
 The export is terminal-local and host-local. It is never transmitted, never
 attached to W2 evidence and never published, and it does not change the MT5-2A
-snapshot, bridge, runner or evidence contracts. Reading account financials and
-position counts extends the read surface authorized by
-`docs/MT5_MONEX_DEMO_READINESS.md`, so no terminal run is authorized yet.
-`docs/MT5_MONEX_DEMO_ACCOUNT_READONLY.md` has the two approvals required, the
-exact macOS commands and the owner-operated UAT steps.
+snapshot, bridge, runner or evidence contracts. Real-terminal UAT is **on
+hold**: reading account financials and position counts extends the read surface
+authorized by `docs/MT5_MONEX_DEMO_READINESS.md`, and PM review of PR #72 holds
+both off a terminal until that scope is formally resolved.
+`docs/MT5_MONEX_DEMO_ACCOUNT_READONLY.md` has the approvals required, the
+integration contract, the exact macOS commands and the held UAT steps.
 
 Run the focused offline check with
 `python3 -B -m unittest discover -s tests/mt5 -p 'test_offline_*.py'`.

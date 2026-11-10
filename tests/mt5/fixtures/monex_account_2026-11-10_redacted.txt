@@ -30,6 +30,7 @@ tick_value=1
 contract_size=100
 volume_min=0.01
 volume_step=0.01
+volume_max=50.00
 spread_mode=FLOATING
 spread_points=20
 stops_level_points=0

@@ -171,6 +171,12 @@ count 'PositionGetInteger(' 1
 forbid 'POSITION_(TICKET|MAGIC|IDENTIFIER|PRICE_OPEN|PRICE_CURRENT|SL|TP|PROFIT|SWAP|COMMENT|TIME|REASON)'
 forbid 'PositionSelect[A-Za-z]*|PositionModify|PositionClose|OrdersTotal|OrderGet[A-Za-z]*|OrderSelect'
 
+# The adapter's sizing cap must be the broker's own maximum volume, never a
+# default, so it is read and range-checked like the other specification fields.
+require 'ReadDouble(SYMBOL_VOLUME_MAX, volume_max)'
+require 'volume_max < volume_min'
+require '"volume_max=" + StringFormat'
+
 # Account state is read through the validating wrapper, never raw.
 require 'bool ReadAccountDouble(ENUM_ACCOUNT_INFO_DOUBLE property, double &value)'
 count 'AccountInfoDouble(' 1

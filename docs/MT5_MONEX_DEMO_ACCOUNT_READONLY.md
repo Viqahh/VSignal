@@ -1,10 +1,16 @@
 # Monex-Demo MT5 read-only account export (PM review pending)
 
-**Status: offline implementation only. `NOT APPROVED` for a terminal run.**
+**Status: offline implementation only. Real-terminal UAT is `ON HOLD`.**
 Nothing here connects to a broker, sends an order, calls a provider, or changes
-any deployed configuration. The engine, the web app and the W2 evidence
-contracts are untouched; `mt5/offline_compare.py`, `mt5/local_gold_bridge.py`
-and `mt5/local_gold_runner.py` are not modified by this milestone.
+any deployed configuration. `mt5/offline_compare.py`,
+`mt5/local_gold_bridge.py`, `mt5/local_gold_runner.py` and the W2 evidence
+contracts are not modified by this milestone.
+
+Per PM review of PR #72, **account financials and any StarEA-related position
+observation stay off real-terminal UAT until their authorization scope is
+formally resolved.** No MT5 terminal run and no trading is authorized. The UAT
+steps below are written for that later decision and must not be executed now;
+everything that can be verified today is verified offline against fixtures.
 
 ## What this milestone adds
 
@@ -112,6 +118,63 @@ Also unapproved and unchanged by this milestone: broker UTC offset and DST rule
 (G3), host clock policy (`host_clock_proof_id`), approved bounds (D5), session
 calendar (D4) and the authorized send window (G6).
 
+## Integration with the existing `Mt5LocalReadOnlyBroker`
+
+`services/engine/app/local_gold_broker.Mt5LocalReadOnlyBroker` (PR #69) reads a
+**JSON** snapshot; this exporter writes **key=value**, because that is what an
+MQL5 Script can emit safely. `broker_snapshot()` in `mt5/account_export.py` is
+the whole bridge, and it only ever converts an observation that already passed
+every validation above.
+
+Field mapping: `balance`, `equity`, `free_margin`, `leverage`, `login_masked`,
+`server`, `currency`, `bid`, `ask` and the `symbol_spec` block
+(`symbol`, `volume_min`, `volume_step`, `volume_max`, `contract_size`,
+`digits`) are carried across unchanged. `read_at_utc` is the host clock the
+exporter witnessed — never a broker UTC claim. `is_demo` is true only because
+`account_mode=DEMO` was validated. `trade_allowed` is **false**, which makes the
+engine's "Symbol tradable" gate `BLOCK`: no MT5 send is authorized.
+
+`volume_max` was added to the MQL5 export for this (`SYMBOL_VOLUME_MAX`),
+because the engine caps sizing against it and a default would be a fabricated
+broker limit.
+
+### What the bridge refuses to invent
+
+| Field | Treatment |
+| --- | --- |
+| Candle series | Not exported. The adapter already returns none for this provenance and the UI says so. |
+| Commission per lot | Not exported — no MQL5 `SymbolInfo` property carries it. The adapter's documented `0` default applies, and `trade_allowed: false` means it can never price a trade. |
+| Order/deal history | Not exported. `order_evidence` answers `UNKNOWN`, never `ABSENT`. |
+| Per-position detail | Not exported. This export reads aggregates only. |
+
+**Open positions are never assumed flat.** When the export reports
+`positions_total=0` the bridge emits `positions: []`, because an empty book is
+then the terminal's own positive statement. When it reports any open position,
+the bridge emits `positions_unavailable` with the counts and the words
+"Exposure is unknown, not zero", and `Mt5LocalReadOnlyBroker.positions()`
+raises `BrokerUnavailable`. `/api/local/gold/exec` then reports the broker as
+`DISCONNECTED` with that reason and plans nothing — the fail-closed outcome,
+since sizing an entry against unknown exposure is exactly what this boundary
+exists to prevent.
+
+Everything the bridge cannot establish is carried under
+`mt5_export_unverified` for the owner only; the adapter never reads it. It
+holds `broker_time_utc_rule: UNVERIFIED`, `quote_freshness: UNVERIFIED`,
+`trade_readiness: NOT_ASSESSED`, `execution_authorization: NONE`, the raw
+`tick_time_server`, the used margin, margin level, floating profit and the
+position volume aggregates.
+
+### Two source changes this required
+
+1. `Mt5LocalReadOnlyBroker.positions()` now raises `BrokerUnavailable` when the
+   snapshot carries `positions_unavailable`. Six lines, and the only way to
+   state "countable but not enumerable" without returning a misleading empty
+   tuple.
+2. `app/api/local_gold_exec._state()` now clears `account`, `symbol_spec`,
+   `quote`, `candles` and `positions` when any part of a broker read raises.
+   Previously a half-read broker reported `DISCONNECTED` beside a populated
+   account and an empty position list, which reads as "no exposure".
+
 ## Exact macOS setup and run commands
 
 Python side, from the repository root. No install, no dependency, Python 3.12+:
@@ -141,14 +204,32 @@ python3 -m mt5.account_export "$HOME/path/to/MQL5/Files/VSignal_MT5_ACCT_<time_m
 python3 -m mt5.account_export --max-age-seconds 300 "$HOME/path/to/VSignal_MT5_ACCT_<time_msc>.txt"
 ```
 
+Validate and also write the engine adapter's JSON snapshot in one step. The
+write is an exclusive create, so it never overwrites a snapshot the engine may
+be reading:
+
+```bash
+python3 -m mt5.account_export --broker-json "$HOME/vsignal/mt5_account.json" "$HOME/path/to/VSignal_MT5_ACCT_<time_msc>.txt"
+```
+
+Point the engine at that file (loopback-only Gold routes, owner token, both
+already required):
+
+```bash
+export VSIGNAL_LOCAL_GOLD_MT5_ACCOUNT_FILE="$HOME/vsignal/mt5_account.json"
+```
+
 Exit codes: `0` with a JSON observation, `2` with
-`{"status": "INVALID_EXPORT", ...}`.
+`{"status": "INVALID_EXPORT", ...}` or
+`{"status": "BROKER_JSON_NOT_WRITTEN", ...}`. A refused export writes no JSON.
 
-## Owner-operated read-only UAT (do not automate)
+## Owner-operated read-only UAT — `ON HOLD`, do not run
 
-Run only after PM approval of the two extensions above. **Claude must not enter
+**Held by PM review of PR #72 until the authorization scope for account
+financials and StarEA-related position observation is formally resolved.** Not
+to be run now. Recorded here so the eventual run is reviewable. **Claude must not enter
 the MT5 login, password or investor password, and must not drive the terminal.**
-The owner performs every step.
+The owner performs every step, and only after the hold is lifted.
 
 1. In the already-running MT5 terminal, confirm the server is exactly
    `Monex-Demo`, the account is **Demo**, and `XAUUSD.m` is available. Leave SAS

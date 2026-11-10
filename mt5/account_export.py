@@ -46,7 +46,8 @@ MONEY = ("balance", "equity", "free_margin", "used_margin", "margin_level_percen
 VOLUMES = ("positions_symbol_long_volume", "positions_symbol_short_volume")
 COUNTS = ("leverage", "positions_total", "positions_symbol_count", "digits",
           "spread_points", "stops_level_points", "freeze_level_points", "tick_time_msc_raw")
-SPEC = ("point", "tick_size", "tick_value", "contract_size", "volume_min", "volume_step")
+SPEC = ("point", "tick_size", "tick_value", "contract_size", "volume_min", "volume_step",
+        "volume_max")
 PRICES = ("bid", "ask")
 TEXT = ("masked_login", "account_currency", "spread_mode", "chart_price_basis",
         "profit_currency", "tick_time_server")
@@ -138,9 +139,9 @@ def parse_export(text: str) -> dict:
 
     money = {key: _decimal(fields[key], SIGNED) for key in MONEY}
     volumes = {key: _decimal(fields[key], SIGNED) for key in VOLUMES}
-    for key in SPEC:
-        if _decimal(fields[key], POSITIVE_NUMBER) <= 0:
-            raise InvalidInput("invalid specification")
+    spec = {key: _decimal(fields[key], POSITIVE_NUMBER) for key in SPEC}
+    if any(value <= 0 for value in spec.values()) or spec["volume_max"] < spec["volume_min"]:
+        raise InvalidInput("invalid specification")
     prices = {key: _decimal(fields[key], POSITIVE_NUMBER) for key in PRICES}
     if prices["bid"] <= 0 or prices["ask"] < prices["bid"]:
         raise InvalidInput("invalid quote")
@@ -155,7 +156,7 @@ def parse_export(text: str) -> dict:
     _check_margin_level(money)
     _check_positions(counts, money, volumes)
     return {"fields": fields, "money": money, "volumes": volumes, "counts": counts,
-            "prices": prices}
+            "prices": prices, "spec": spec}
 
 
 def _check_margin_level(money: dict) -> None:
@@ -224,19 +225,119 @@ def observe(path: Path, *, now: datetime, max_age_seconds: int = MAX_AGE_SECONDS
     }
 
 
+# --- bridge to the engine's existing read-only broker adapter ----------------
+#
+# `app.local_gold_broker.Mt5LocalReadOnlyBroker` reads JSON; this exporter
+# writes key=value, because that is what an MQL5 Script can emit safely. The
+# conversion below is the whole bridge. It adds no field the terminal did not
+# report and it is deliberately not total: what this export cannot establish is
+# marked unavailable so the adapter fails closed rather than reading a default
+# as a fact.
+#
+# Not exported, and why:
+#   * candle series - the adapter already returns none for this provenance.
+#   * commission per lot - no MQL5 `SymbolInfo` property carries it, so the
+#     adapter's documented "0" default applies. `trade_allowed` is false, so
+#     every entry gate blocks and that default can never price a trade.
+#   * per-position detail (ticket, entry, stop, target, open time) - this
+#     export reads aggregates only, by design. See `positions_unavailable`.
+NO_POSITION_DETAIL = (
+    "This MT5 export reads open positions as aggregates only (counts and summed "
+    "volume), so individual positions cannot be enumerated. {count} open position(s) "
+    "are reported on the account, {symbol_count} on XAUUSD.m. Exposure is unknown, "
+    "not zero."
+)
+
+
+def broker_snapshot(observation: dict) -> dict:
+    """Convert one `observe()` result into the adapter's JSON snapshot.
+
+    `read_at_utc` is the host clock at read time, which is what `observe`
+    witnessed. It is never a broker UTC claim: the broker's own offset and DST
+    rule stay unverified, so `tick_time_server` is not converted and is carried
+    through unchanged under `mt5_export_unverified`.
+    """
+    if observation.get("status") != "ACCOUNT_OBSERVED":
+        raise InvalidInput("only a validated observation may be converted")
+    account, spec = observation["account"], observation["symbol_specification"]
+    positions = observation["positions"]
+    snapshot = {
+        "is_demo": True,
+        "login_masked": observation["masked_login"],
+        "server": observation["server"],
+        "currency": observation["account_currency"],
+        "balance": account["balance"],
+        "equity": account["equity"],
+        "free_margin": account["free_margin"],
+        "leverage": observation["leverage"],
+        "read_at_utc": observation["host_observed_at_utc"],
+        "bid": observation["quote"]["bid"],
+        "ask": observation["quote"]["ask"],
+        "symbol_spec": {
+            "symbol": observation["symbol"],
+            "volume_min": spec["volume_min"],
+            "volume_step": spec["volume_step"],
+            "volume_max": spec["volume_max"],
+            "contract_size": spec["contract_size"],
+            "digits": int(spec["digits"]),
+            # Read-only observation. The engine's "Symbol tradable" gate blocks
+            # on this, which is the intended state: no MT5 send is authorized.
+            "trade_allowed": False,
+        },
+        # Carried for the owner, never read by the adapter. Everything here is
+        # explicitly unverified or explicitly unsupported.
+        "mt5_export_unverified": {
+            "broker_time_utc_rule": observation["broker_time_utc_rule"],
+            "quote_freshness": observation["quote_freshness"],
+            "tick_time_server": observation["broker_timestamps_raw"]["tick_time_server"],
+            "host_observed_age_seconds": observation["host_observed_age_seconds"],
+            "used_margin": account["used_margin"],
+            "margin_level_percent": account["margin_level_percent"],
+            "floating_profit": account["floating_profit"],
+            "positions_symbol_long_volume": positions["symbol_long_volume"],
+            "positions_symbol_short_volume": positions["symbol_short_volume"],
+            "commission_per_lot": "NOT_EXPORTED",
+            "candles": "NOT_EXPORTED",
+            "order_history": "NOT_EXPORTED",
+            "trade_readiness": observation["trade_readiness"],
+            "execution_authorization": observation["execution_authorization"],
+        },
+    }
+    if positions["total"] == 0:
+        # The terminal's own count, not an assumption: an empty book is a
+        # positive statement here, so the adapter may enumerate it.
+        snapshot["positions"] = []
+    else:
+        snapshot["positions_unavailable"] = NO_POSITION_DETAIL.format(
+            count=positions["total"], symbol_count=positions["symbol_count"])
+    return snapshot
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("export", type=Path)
     parser.add_argument("--max-age-seconds", type=int, default=MAX_AGE_SECONDS)
+    parser.add_argument("--broker-json", type=Path, default=None,
+                        help="also write the engine adapter's JSON snapshot to this path")
     args = parser.parse_args(argv)
     if args.max_age_seconds <= 0:
         parser.error("--max-age-seconds must be positive")
     try:
         result = observe(args.export, now=datetime.now(UTC),
                          max_age_seconds=args.max_age_seconds)
+        snapshot = broker_snapshot(result) if args.broker_json else None
     except InvalidInput as exc:
         print(json.dumps({"status": "INVALID_EXPORT", "reason": str(exc)}))
         return 2
+    if snapshot is not None:
+        # Exclusive create: never overwrite a snapshot the engine may be reading.
+        try:
+            with open(args.broker_json, "x", encoding="utf-8") as handle:
+                json.dump(snapshot, handle, indent=2, sort_keys=True)
+        except OSError as exc:
+            print(json.dumps({"status": "BROKER_JSON_NOT_WRITTEN", "reason": str(exc)}))
+            return 2
+        result = {**result, "broker_json_written": str(args.broker_json)}
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 

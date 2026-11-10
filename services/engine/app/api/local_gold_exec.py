@@ -123,7 +123,13 @@ def _state() -> dict:
             candles = broker.candles(CHART_BARS)
             positions = broker.positions()
         except BrokerUnavailable as exc:
+            # A broker that cannot complete its own read is reported as
+            # unavailable with the reason, and nothing partial is kept. An
+            # account beside an empty position list would read as "no
+            # exposure" when the truth is that the exposure is unknown.
             broker, broker_error = None, str(exc)
+            account = spec = quote = None
+            candles = positions = ()
 
     now = datetime.now(UTC)
     signal = _signal(journal)

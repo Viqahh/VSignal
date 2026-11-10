@@ -90,7 +90,7 @@ void OnStart()
    }
 
    long digits, spread_float, spread_points, stops, freeze, chart_mode;
-   double point, tick_size, tick_value, contract_size, volume_min, volume_step;
+   double point, tick_size, tick_value, contract_size, volume_min, volume_step, volume_max;
    string profit_currency;
    if(!ReadInteger(SYMBOL_DIGITS, digits) || !ReadInteger(SYMBOL_SPREAD_FLOAT, spread_float)
       || !ReadInteger(SYMBOL_SPREAD, spread_points)
@@ -103,10 +103,12 @@ void OnStart()
       || !ReadDouble(SYMBOL_TRADE_CONTRACT_SIZE, contract_size)
       || !ReadDouble(SYMBOL_VOLUME_MIN, volume_min)
       || !ReadDouble(SYMBOL_VOLUME_STEP, volume_step)
+      || !ReadDouble(SYMBOL_VOLUME_MAX, volume_max)
       || !SymbolInfoString(SYMBOL_NAME, SYMBOL_CURRENCY_PROFIT, profit_currency)
       || digits < 0 || digits > 12 || point <= 0 || tick_size <= 0
       || tick_value <= 0 || contract_size <= 0 || volume_min <= 0
-      || volume_step <= 0 || spread_points < 0 || stops < 0 || freeze < 0
+      || volume_step <= 0 || volume_max < volume_min
+      || spread_points < 0 || stops < 0 || freeze < 0
       || StringLen(profit_currency) != 3
       || (chart_mode != SYMBOL_CHART_MODE_BID && chart_mode != SYMBOL_CHART_MODE_LAST))
    {
@@ -182,6 +184,7 @@ void OnStart()
       + "contract_size=" + StringFormat("%.16g", contract_size) + "\r\n"
       + "volume_min=" + StringFormat("%.16g", volume_min) + "\r\n"
       + "volume_step=" + StringFormat("%.16g", volume_step) + "\r\n"
+      + "volume_max=" + StringFormat("%.16g", volume_max) + "\r\n"
       + "spread_mode=" + (spread_float != 0 ? "FLOATING" : "FIXED") + "\r\n"
       + "spread_points=" + IntegerToString(spread_points) + "\r\n"
       + "stops_level_points=" + IntegerToString(stops) + "\r\n"

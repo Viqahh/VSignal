@@ -9,6 +9,7 @@ from pathlib import Path
 
 from mt5.account_export import (
     MAX_AGE_SECONDS,
+    broker_snapshot,
     main,
     observe,
     parse_export,
@@ -33,7 +34,8 @@ BASE = {
     "tick_time_server": "2026.11.10 10:50:29", "tick_time_msc_raw": "1794826229990",
     "bid": "4027.91", "ask": "4028.11", "digits": "2", "point": "0.01",
     "tick_size": "0.01", "tick_value": "1", "contract_size": "100",
-    "volume_min": "0.01", "volume_step": "0.01", "spread_mode": "FLOATING",
+    "volume_min": "0.01", "volume_step": "0.01", "volume_max": "50.00",
+    "spread_mode": "FLOATING",
     "spread_points": "20", "stops_level_points": "0", "freeze_level_points": "0",
     "chart_price_basis": "BID", "profit_currency": "USD",
 }
@@ -125,6 +127,11 @@ class ParseTest(unittest.TestCase):
                 self.assertTrue(parse_export(export(margin_level_percent=level)))
         with self.assertRaises(InvalidInput):
             parse_export(export(margin_level_percent="4705.00"))
+
+    def test_rejects_a_maximum_volume_below_the_minimum(self):
+        with self.assertRaises(InvalidInput):
+            parse_export(export(volume_max="0.001"))
+        self.assertTrue(parse_export(export(volume_max="0.01")))
 
     def test_rejects_invalid_quote_specification_or_integers(self):
         for changes in ({"ask": "4027.90"}, {"bid": "0"}, {"digits": "13"},
@@ -222,6 +229,84 @@ class CommandTest(unittest.TestCase):
             path.write_bytes(export().encode())
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 main([str(path), "--max-age-seconds", "0"])
+
+
+class BridgeTest(unittest.TestCase):
+    """The key=value -> JSON conversion the engine's adapter consumes."""
+
+    def _observed(self, directory, **changes):
+        path = Path(directory) / "VSignal_MT5_ACCT_1794826229990.txt"
+        path.write_bytes(export(**changes).encode())
+        return observe(path, now=datetime.now(UTC))
+
+    def test_a_flat_account_converts_with_an_enumerable_empty_book(self):
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = broker_snapshot(self._observed(directory, **FLAT))
+        self.assertEqual(snapshot["positions"], [])
+        self.assertNotIn("positions_unavailable", snapshot)
+        self.assertIs(snapshot["is_demo"], True)
+        self.assertIs(snapshot["symbol_spec"]["trade_allowed"], False)
+        self.assertEqual(snapshot["symbol_spec"]["volume_max"], "50.00")
+        self.assertEqual(snapshot["symbol_spec"]["digits"], 2)
+        self.assertEqual(snapshot["login_masked"], "*****123")
+        self.assertEqual(snapshot["balance"], "10000.00")
+
+    def test_open_positions_become_explicitly_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = broker_snapshot(self._observed(directory))
+        self.assertNotIn("positions", snapshot)
+        self.assertIn("aggregates only", snapshot["positions_unavailable"])
+        self.assertIn("not zero", snapshot["positions_unavailable"])
+        self.assertIn("1 open position(s)", snapshot["positions_unavailable"])
+
+    def test_the_snapshot_carries_no_credential_key_and_no_trade_readiness(self):
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = broker_snapshot(self._observed(directory, **FLAT))
+        # The adapter refuses these keys outright; the bridge never emits them.
+        for secret in ("password", "investor_password", "login", "token"):
+            self.assertNotIn(secret, snapshot)
+        self.assertNotIn("123456789", json.dumps(snapshot))
+        unverified = snapshot["mt5_export_unverified"]
+        self.assertEqual(unverified["broker_time_utc_rule"], "UNVERIFIED")
+        self.assertEqual(unverified["trade_readiness"], "NOT_ASSESSED")
+        self.assertEqual(unverified["execution_authorization"], "NONE")
+        self.assertEqual(unverified["commission_per_lot"], "NOT_EXPORTED")
+        self.assertEqual(unverified["candles"], "NOT_EXPORTED")
+        self.assertEqual(unverified["order_history"], "NOT_EXPORTED")
+        self.assertEqual(unverified["tick_time_server"], "2026.11.10 10:50:29")
+
+    def test_only_a_validated_observation_converts(self):
+        for payload in ({"status": "INVALID_EXPORT"}, {}, {"status": "ACCOUNT_UNKNOWN"}):
+            with self.subTest(payload=payload), self.assertRaises(InvalidInput):
+                broker_snapshot(payload)
+
+    def test_the_command_writes_the_broker_json_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "VSignal_MT5_ACCT_1794826229990.txt"
+            source.write_bytes(export(**FLAT).encode())
+            target = Path(directory) / "mt5_account.json"
+            stream = io.StringIO()
+            with redirect_stdout(stream):
+                code = main([str(source), "--broker-json", str(target)])
+            self.assertEqual(code, 0)
+            payload = json.loads(stream.getvalue())
+            self.assertEqual(payload["broker_json_written"], str(target))
+            self.assertEqual(json.loads(target.read_text())["server"], "Monex-Demo")
+            # Never overwrite a snapshot the engine may already be reading.
+            stream = io.StringIO()
+            with redirect_stdout(stream):
+                self.assertEqual(main([str(source), "--broker-json", str(target)]), 2)
+            self.assertEqual(json.loads(stream.getvalue())["status"],
+                             "BROKER_JSON_NOT_WRITTEN")
+
+    def test_a_refused_export_writes_no_broker_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "VSignal_MT5_ACCT_1794826229990.txt"
+            source.write_bytes(export(server="Monex-Live").encode())
+            target = Path(directory) / "mt5_account.json"
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main([str(source), "--broker-json", str(target)]), 2)
+            self.assertFalse(target.exists())
 
 
 if __name__ == "__main__":
