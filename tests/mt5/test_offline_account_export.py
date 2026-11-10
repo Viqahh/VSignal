@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import stat
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -14,6 +15,7 @@ from mt5.account_export import (
     observe,
     parse_export,
     read_export,
+    write_owner_only,
 )
 from mt5.offline_compare import InvalidInput
 
@@ -291,6 +293,7 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(code, 0)
             payload = json.loads(stream.getvalue())
             self.assertEqual(payload["broker_json_written"], str(target))
+            self.assertEqual(payload["broker_json_mode"], "0600")
             self.assertEqual(json.loads(target.read_text())["server"], "Monex-Demo")
             # Never overwrite a snapshot the engine may already be reading.
             stream = io.StringIO()
@@ -307,6 +310,79 @@ class BridgeTest(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(main([str(source), "--broker-json", str(target)]), 2)
             self.assertFalse(target.exists())
+
+
+
+
+class BrokerJsonPermissionTest(unittest.TestCase):
+    """The broker JSON carries account financials, so it is owner-only."""
+
+    def _snapshot(self, directory):
+        path = Path(directory) / "VSignal_MT5_ACCT_1794826229990.txt"
+        path.write_bytes(export(**FLAT).encode())
+        return broker_snapshot(observe(path, now=datetime.now(UTC)))
+
+    def test_the_file_is_created_owner_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "mt5_account.json"
+            write_owner_only(target, self._snapshot(directory))
+            mode = stat.S_IMODE(target.stat().st_mode)
+            self.assertEqual(oct(mode), "0o600")
+            self.assertEqual(json.loads(target.read_text())["server"], "Monex-Demo")
+
+    def test_a_permissive_umask_cannot_widen_the_mode(self):
+        previous = os.umask(0o000)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "mt5_account.json"
+                write_owner_only(target, self._snapshot(directory))
+                self.assertEqual(oct(stat.S_IMODE(target.stat().st_mode)), "0o600")
+        finally:
+            os.umask(previous)
+
+    def test_the_command_writes_an_owner_only_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "VSignal_MT5_ACCT_1794826229990.txt"
+            source.write_bytes(export(**FLAT).encode())
+            target = Path(directory) / "mt5_account.json"
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main([str(source), "--broker-json", str(target)]), 0)
+            self.assertEqual(oct(stat.S_IMODE(target.stat().st_mode)), "0o600")
+
+    def test_the_create_stays_exclusive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "mt5_account.json"
+            snapshot = self._snapshot(directory)
+            write_owner_only(target, snapshot)
+            with self.assertRaises(FileExistsError):
+                write_owner_only(target, snapshot)
+
+    def test_unsafe_paths_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            snapshot = self._snapshot(root)
+            # Relative: the engine reads this file by an absolute path.
+            with self.assertRaises(InvalidInput):
+                write_owner_only(Path("mt5_account.json"), snapshot)
+            # A missing or non-directory parent.
+            with self.assertRaises(InvalidInput):
+                write_owner_only(root / "missing" / "mt5_account.json", snapshot)
+            plain = root / "a_file"
+            plain.write_text("x")
+            with self.assertRaises(InvalidInput):
+                write_owner_only(plain / "mt5_account.json", snapshot)
+            # A symlinked parent directory.
+            (root / "real").mkdir()
+            (root / "link").symlink_to(root / "real")
+            with self.assertRaises(InvalidInput):
+                write_owner_only(root / "link" / "mt5_account.json", snapshot)
+            # A symlink planted at the target itself: refused, never followed.
+            victim = root / "victim.json"
+            trap = root / "trap.json"
+            trap.symlink_to(victim)
+            with self.assertRaises(OSError):
+                write_owner_only(trap, snapshot)
+            self.assertFalse(victim.exists())
 
 
 if __name__ == "__main__":

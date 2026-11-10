@@ -155,7 +155,9 @@ the bridge emits `positions_unavailable` with the counts and the words
 raises `BrokerUnavailable`. `/api/local/gold/exec` then reports the broker as
 `DISCONNECTED` with that reason and plans nothing — the fail-closed outcome,
 since sizing an entry against unknown exposure is exactly what this boundary
-exists to prevent.
+exists to prevent. `/api/local/gold/exec/submit` answers **503** with the same
+reason: `submit` reads the position book before it plans, reserves or sends
+anything, so nothing is claimed and no order row exists.
 
 Everything the bridge cannot establish is carried under
 `mt5_export_unverified` for the owner only; the adapter never reads it. It
@@ -174,6 +176,10 @@ position volume aggregates.
    `quote`, `candles` and `positions` when any part of a broker read raises.
    Previously a half-read broker reported `DISCONNECTED` beside a populated
    account and an empty position list, which reads as "no exposure".
+3. `app/api/local_gold_exec.submit_entry()` now catches `BrokerUnavailable`
+   raised inside `submit()` and answers 503. The position-book read happens
+   before any plan, reservation or send, so the refusal is controlled and
+   nothing reached the adapter; previously it escaped as an HTTP 500.
 
 ## Exact macOS setup and run commands
 
@@ -205,8 +211,12 @@ python3 -m mt5.account_export --max-age-seconds 300 "$HOME/path/to/VSignal_MT5_A
 ```
 
 Validate and also write the engine adapter's JSON snapshot in one step. The
-write is an exclusive create, so it never overwrites a snapshot the engine may
-be reading:
+file carries account financials, so it is created with mode **0600** in the
+create call itself — before any byte is written, and a permissive umask cannot
+widen it. The create stays exclusive, so a snapshot the engine may be reading
+is never overwritten, and a relative path, a missing or symlinked parent
+directory, or a symlink planted at the target is refused rather than written
+through:
 
 ```bash
 python3 -m mt5.account_export --broker-json "$HOME/vsignal/mt5_account.json" "$HOME/path/to/VSignal_MT5_ACCT_<time_msc>.txt"

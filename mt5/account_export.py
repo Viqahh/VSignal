@@ -313,6 +313,36 @@ def broker_snapshot(observation: dict) -> dict:
     return snapshot
 
 
+def write_owner_only(path: Path, payload: dict) -> None:
+    """Create `path` with mode 0600 and write `payload` as JSON.
+
+    This file carries account financials, so it is owner-only from the moment
+    it exists: the mode is set in the create call, before any byte is written,
+    rather than relaxed and tightened afterwards. The create stays exclusive,
+    so a snapshot the engine may already be reading is never overwritten, and
+    `O_NOFOLLOW` means a symlink planted at the target is a refusal rather than
+    a write through it.
+    """
+    if not path.is_absolute():
+        raise InvalidInput("broker JSON path must be absolute")
+    parent = path.parent
+    if parent.is_symlink() or not parent.is_dir():
+        raise InvalidInput("broker JSON parent directory is missing or a symlink")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        # The umask can only clear bits from the create mode, never add them, so
+        # this is what makes the mode exactly 0600 rather than at most 0600.
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise InvalidInput("broker JSON target is not a fresh regular file")
+        os.write(fd, json.dumps(payload, indent=2, sort_keys=True).encode())
+    finally:
+        os.close(fd)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("export", type=Path)
@@ -330,14 +360,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "INVALID_EXPORT", "reason": str(exc)}))
         return 2
     if snapshot is not None:
-        # Exclusive create: never overwrite a snapshot the engine may be reading.
         try:
-            with open(args.broker_json, "x", encoding="utf-8") as handle:
-                json.dump(snapshot, handle, indent=2, sort_keys=True)
-        except OSError as exc:
+            write_owner_only(args.broker_json, snapshot)
+        except (OSError, InvalidInput) as exc:
             print(json.dumps({"status": "BROKER_JSON_NOT_WRITTEN", "reason": str(exc)}))
             return 2
-        result = {**result, "broker_json_written": str(args.broker_json)}
+        result = {**result, "broker_json_written": str(args.broker_json),
+                  "broker_json_mode": "0600"}
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 

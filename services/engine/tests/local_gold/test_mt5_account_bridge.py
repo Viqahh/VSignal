@@ -231,6 +231,24 @@ class TestApiContract:
         # No order ever reached the adapter, so nothing was sent.
         assert "ticket" not in json.dumps(outcome)
 
+    def test_submitting_with_unknown_position_details_refuses_without_a_500(
+        self, client: TestClient, monkeypatch, tmp_path: Path
+    ):
+        # BASE reports one open position the export cannot enumerate. `submit`
+        # reads the position book first, so this used to escape as an HTTP 500.
+        self._connect(client, monkeypatch, bridge(tmp_path))
+        response = client.post("/api/local/gold/exec/submit", headers=OWNER)
+        assert response.status_code == 503
+        detail = response.json()["detail"]
+        assert "aggregates only" in detail
+        assert "not zero" in detail
+        # Nothing was planned, claimed or sent: no order row exists at all, so
+        # no intent reached the adapter whose `order_send` would have raised.
+        state = client.get("/api/local/gold/exec", headers=OWNER).json()
+        assert state["orders"] == []
+        assert state["plan"] is None
+        assert state["account"] is None
+
     def test_a_non_demo_export_is_refused_at_the_api(
         self, client: TestClient, monkeypatch, tmp_path: Path
     ):

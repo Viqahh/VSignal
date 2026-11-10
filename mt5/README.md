@@ -118,7 +118,9 @@ report always states `trade_readiness: NOT_ASSESSED` and
 
 `broker_snapshot()` converts a validated observation into the JSON snapshot
 `app.local_gold_broker.Mt5LocalReadOnlyBroker` reads, and `--broker-json PATH`
-writes it with an exclusive create. The bridge invents nothing: candles,
+writes it owner-only (mode 0600, set in the create call) with an exclusive
+create, refusing a relative path, a missing or symlinked parent and a symlink
+at the target. The bridge invents nothing: candles,
 commission per lot, order history and per-position detail are not exported, and
 `trade_allowed` is false, so the engine's "Symbol tradable" gate blocks. An
 export reporting any open position emits `positions_unavailable` instead of an

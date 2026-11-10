@@ -270,10 +270,17 @@ def submit_entry(request: Request) -> dict:
         raise HTTPException(503, str(exc)) from exc
     if broker is None:
         raise HTTPException(409, "connect an account before attempting an entry")
-    outcome = submit(
-        store=store, broker=broker, settings=store.settings(),
-        signal=_signal(journal), now=datetime.now(UTC),
-    )
+    try:
+        outcome = submit(
+            store=store, broker=broker, settings=store.settings(),
+            signal=_signal(journal), now=datetime.now(UTC),
+        )
+    except BrokerUnavailable as exc:
+        # `submit` reads the broker's own position book before it plans, reserves
+        # or sends anything, so a broker that cannot complete that read refuses
+        # here with nothing claimed and nothing sent. A 500 would say the engine
+        # failed; the truth is that the broker could not answer.
+        raise HTTPException(503, str(exc)) from exc
     return {"outcome": outcome, **_state()}
 
 
