@@ -153,6 +153,49 @@ describe("evidence separation", () => {
 });
 
 describe("metric presentation", () => {
+  it("charts only published TP-vs-SL values with their resolution context", async () => {
+    await renderPage({ dimension: "requested_strategy", row: "TREND_FOLLOWING" });
+    const chart = screen.getByTestId("tp-hit-chart");
+    const published = chart.querySelector('[data-key="MEAN_REVERSION"]') as HTMLElement;
+    const absent = chart.querySelector('[data-key="NEWS"]') as HTMLElement;
+    const selected = chart.querySelector('[data-key="TREND_FOLLOWING"]') as HTMLElement;
+    expect(within(published).getByTestId("tp-hit-bar")).toHaveAttribute(
+      "style",
+      expect.stringContaining("52.1333"),
+    );
+    expect(published).toHaveTextContent("TP 7820 / resolved 15000");
+    expect(published).toHaveTextContent("Resolution Rate 96.0%");
+    expect(absent).toHaveTextContent("Not published");
+    expect(within(absent).queryByTestId("tp-hit-bar")).not.toBeInTheDocument();
+    expect(selected).toHaveAttribute("data-selected", "true");
+    expect(selected).toHaveTextContent("Fewer than 10,000 resolved outcomes");
+    expect(screen.getByTestId("historical-breakdown").querySelector('[data-key="TREND_FOLLOWING"]')?.closest("tr")).toHaveAttribute("data-selected", "true");
+  });
+
+  it("uses only the selected published dimension and refuses invalid year rows", async () => {
+    for (const [dimension, key] of [["instrument", "BTCUSDT"], ["timeframe", "M5"], ["year", "2022"]] as const) {
+      cleanup();
+      loadHistoricalEvidence.mockResolvedValue({
+        ok: true,
+        data: { ...HISTORICAL, dimension, breakdowns: [{ ...HISTORICAL.breakdowns[0], key }] },
+      });
+      await renderPage({ dimension });
+      const chart = screen.getByTestId("tp-hit-chart");
+      expect(chart.querySelectorAll("[data-key]")).toHaveLength(1);
+      expect(chart.querySelector("[data-key]")).toHaveAttribute("data-key", key);
+      expect(within(chart).getByTestId("tp-hit-bar")).toBeInTheDocument();
+    }
+    cleanup();
+    loadHistoricalEvidence.mockResolvedValue({
+      ok: true,
+      data: { ...HISTORICAL, dimension: "year" },
+    });
+    await renderPage({ dimension: "year" });
+    const chart = screen.getByTestId("tp-hit-chart");
+    expect(chart).toHaveTextContent("Year comparison unavailable");
+    expect(within(chart).queryByTestId("tp-hit-bar")).not.toBeInTheDocument();
+  });
+
   it("shows a published rate with its numerator, denominator and sample size", async () => {
     await renderPage({ evidence: "forward" });
     const card = screen.getByTestId("metric-resolution-rate");

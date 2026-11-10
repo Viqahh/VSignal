@@ -4,6 +4,11 @@ import { GET, POST } from "../../app/api/local-gold/[action]/route";
 import { GoldMonitor } from "../../app/gold/GoldMonitor";
 
 const context = (action: string) => ({ params: Promise.resolve({ action }) });
+
+/** Overview is the default tab; these assertions are about Monitoring. */
+async function openMonitoringTab() {
+  fireEvent.click(await screen.findByRole("tab", { name: "Monitoring" }));
+}
 const token = "o".repeat(32);
 const view = { running: false, consent: false, device_bound: false,
   verification: "UNAVAILABLE", reason: "UTC/DST unverified", broker: null,
@@ -70,6 +75,7 @@ describe("owner-local Gold BFF", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification: "VERIFIED", simulated: true }), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByText("SIMULATED VERIFIED")).toBeInTheDocument();
     expect(screen.getByText(/not Monex or Twelve Data verification/i)).toBeInTheDocument();
     delete process.env.VSIGNAL_LOCAL_GOLD_DEMO;
@@ -81,6 +87,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...checked, running: true }), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Start manual monitoring" }));
@@ -106,6 +113,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByText("Terminal capture UTC")).toBeInTheDocument();
     expect(screen.getByText("File modified UTC")).toBeInTheDocument();
     expect(screen.getByText("Bridge read UTC")).toBeInTheDocument();
@@ -131,6 +139,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByText(basis ?? "UNKNOWN / UNVERIFIED")).toBeInTheDocument();
     expect(screen.getByText("MID")).toBeInTheDocument();
     expect(screen.getByText("close: -0.60")).toBeInTheDocument();
@@ -144,6 +153,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not be removed/);
     expect(screen.getByRole("alert")).toHaveTextContent(/VSignalGoldAlert\.txt/);
     // A clean withdrawal leaves no warning behind.
@@ -166,6 +176,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByText("Capture binding")).toBeInTheDocument();
     expect(screen.getByText(/Ran after 23 Sep 2026, 07:02:30 UTC/)).toBeInTheDocument();
     expect(screen.getByText(/Proves script execution order only/)).toBeInTheDocument();
@@ -195,6 +206,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
     fetchMock.mockResolvedValueOnce(new Response("{}", { status }));
     fireEvent.click(screen.getByRole("button", { name: "Check Now" }));
@@ -211,6 +223,7 @@ describe("owner-local Gold BFF", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view, verification }), { status: 200 }));
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByText(verification)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check Now" })).toBeEnabled();
     expect(screen.getByText(/Device: not verified/i)).toBeInTheDocument();
@@ -238,6 +251,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     await screen.findByText("Per-candle cycle audit");
   }
 
@@ -314,6 +328,7 @@ describe("owner-local Gold BFF", () => {
     render(<GoldMonitor />);
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
     expect(await screen.findByText("Manual session: STOPPED")).toBeInTheDocument();
     expect(screen.queryByText("Per-candle cycle audit")).not.toBeInTheDocument();
   });

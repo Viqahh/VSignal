@@ -1,0 +1,152 @@
+/** Shapes the owner-local engine returns. Everything here is read-only to the page. */
+
+export type Cycle = {
+  bar_open_utc: string;
+  recorded_utc: string;
+  verification: string;
+  reason: string;
+  direction: string;
+  alert: string;
+  session: string;
+};
+
+export type View = {
+  simulated?: boolean;
+  running: boolean;
+  consent: boolean;
+  device_bound: boolean;
+  verification: "VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
+  reason: string;
+  broker: null | { server: string; symbol: string; bid: string; ask: string;
+    chart_price_basis?: "BID" | "LAST" | null;
+    bridge_read_at_utc?: string; file_modified_utc?: string; terminal_capture_utc?: string | null;
+    host_observed_before_utc?: string | null; host_observed_after_utc?: string | null;
+    closed_open_server: string; closed_open_utc?: string;
+    running_open_server?: string; session_gap?: boolean;
+    capture_after_utc?: string | null };
+  reference: null | { provider: string; symbol: string; open_utc: string; close: string;
+    price_basis?: "MID" };
+  decision: null | { direction: string; generated_at: string; latest_observation: string;
+    entry: string | null };
+  differences?: Record<string, string>;
+  signed_differences?: Record<string, string>;
+  alert: string;
+  quote_eligibility?: "ELIGIBLE" | "UNAPPROVED" | "UNVERIFIED" | "MISMATCH" | "STALE";
+  delivery: string;
+  handoff_withdrawal_failed?: string | null;
+  checked_at_utc?: string;
+  cycles?: Cycle[];
+  monitor?: {
+    last_processed_bar_utc: string | null;
+    latest: Cycle | null;
+    cycles_recorded: number;
+    gaps: number;
+    interrupted: number;
+    last_cycle_utc: string | null;
+    manual_session: string;
+    scheduler: string;
+    provenance: string;
+    notification: string;
+  };
+};
+
+export type Gate = { name: string; state: "PASS" | "BLOCK" | "INFO"; detail: string };
+
+export type Candle = { open_utc: string; open: string; high: string; low: string; close: string };
+
+export type Order = {
+  intent_id: string;
+  created: string;
+  trade_day: string;
+  account_mode: string;
+  direction: string;
+  lot: string;
+  entry: string | null;
+  sl: string | null;
+  tp: string | null;
+  status: string;
+  retcode: string | null;
+  ticket: string | null;
+  refusals: string[];
+  signal_bar: string | null;
+  signal_nonce: string | null;
+  closed: string | null;
+  exit_price: string | null;
+  exit_reason: string | null;
+  gross: string | null;
+  fees: string | null;
+  net: string | null;
+};
+
+export type ExecSettings = {
+  mode: "DISABLED" | "SIMULATED";
+  direction: "BOTH" | "BUY_ONLY" | "SELL_ONLY";
+  lot_mode: "AUTO_COMPOUND" | "MANUAL";
+  manual_lot: string;
+  equity_divisor: number;
+  exit_mode: "MANUAL" | "DYNAMIC";
+  tp_distance: string;
+  sl_distance: string;
+  session_mode: "BROKER_HOURS" | "CUSTOM";
+  session_start: string;
+  session_end: string;
+  daily_profit_target_pct: string;
+  daily_loss_limit_pct: string;
+  max_trades_per_day: number;
+  max_concurrent: number;
+  cooldown_minutes_after_tp: number;
+  max_reentry_after_sl: number;
+};
+
+export type ExecView = {
+  simulated: boolean;
+  execution_authorization: { simulated: string; mt5_demo: string; live: string };
+  connection: { kind: string | null; state: "CONNECTED" | "DISCONNECTED"; error: string | null;
+    connected_at_utc?: string };
+  account: null | { login_masked: string; server: string; currency: string; is_demo: boolean;
+    balance: string; equity: string; free_margin: string; leverage: number; provenance: string;
+    read_at_utc: string };
+  symbol_spec: null | { symbol: string; volume_min: string; volume_step: string;
+    volume_max: string; contract_size: string; digits: number; commission_per_lot: string;
+    trade_allowed: boolean };
+  quote: null | { bid: string; ask: string; at_utc: string };
+  candles: Candle[];
+  positions: { ticket: string; intent_id: string; direction: string; lot: string; entry: string;
+    sl: string; tp: string; opened_utc: string }[];
+  settings: ExecSettings;
+  kill_switch: boolean;
+  plan: null | { allowed: boolean; gates: Gate[]; lot: string | null; sl: string | null;
+    tp: string | null; reference_price: string | null };
+  signal: { direction: string; bar_open_utc: string | null; entry: string | null;
+    verification: string };
+  orders: Order[];
+  performance: Record<string, { closed_trades: number; wins: number; losses: number; net: string;
+    win_rate: string | null; sample_note: string }>;
+  day: { trade_day: string; entries: number; closed: number; blocked: number; targets: number;
+    stops: number; realized: string; last_target_close: string | null };
+  clock: { now_utc: string; replay_bars: number; replay_label: string;
+    trade_day_jakarta: string; in_session: boolean };
+  exit_policy: { mode: "MANUAL" | "DYNAMIC"; status: "AVAILABLE" | "UNAVAILABLE"; detail: string };
+  session_policy: { mode: "BROKER_HOURS" | "CUSTOM"; calendar: string; detail: string };
+  notice: string;
+};
+
+export type ExecAction =
+  | "exec"
+  | "exec-connect"
+  | "exec-disconnect"
+  | "exec-settings"
+  | "exec-submit"
+  | "exec-step"
+  | "exec-kill"
+  | "exec-reset";
+
+export const TABS = [
+  { id: "overview", label: "Overview" },
+  { id: "monitoring", label: "Monitoring" },
+  { id: "execution", label: "Auto Execution" },
+  { id: "history", label: "Trade History" },
+  { id: "settings", label: "Settings" },
+] as const;
+
+export type TabId = (typeof TABS)[number]["id"];

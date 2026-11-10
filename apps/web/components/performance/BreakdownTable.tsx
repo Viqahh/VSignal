@@ -106,9 +106,11 @@ function WarningCell({ warnings }: { warnings: readonly string[] }) {
 export function HistoricalBreakdownTable({
   response,
   dimensionLabel,
+  selectedKey,
 }: {
   response: HistoricalAnalyticsResponse;
   dimensionLabel: string;
+  selectedKey?: string;
 }) {
   // Signal Coverage is a property of a candidate population. On a
   // dimension whose candidate denominator mixes asset families the
@@ -143,7 +145,12 @@ export function HistoricalBreakdownTable({
         </thead>
         <tbody>
           {response.breakdowns.map((row) => (
-            <tr key={row.key}>
+            <tr
+              key={row.key}
+              data-selected={row.key === selectedKey}
+              aria-current={row.key === selectedKey ? "true" : undefined}
+              className={row.key === selectedKey ? "bg-primary/5" : undefined}
+            >
               {/* The label reads as words; the published key stays on
                   the element and in its tooltip, so the evidence's own
                   vocabulary is never lost. */}

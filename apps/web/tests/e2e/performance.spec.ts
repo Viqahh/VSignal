@@ -71,6 +71,17 @@ async function horizontalOverflow(page: Page): Promise<number> {
 }
 
 test.describe("Performance page", () => {
+  test("published historical chart keeps rate context and selected row", async ({ page }) => {
+    await page.goto("/performance?dimension=requested_strategy&row=TREND_FOLLOWING");
+    const chart = page.getByTestId("tp-hit-chart");
+    await expect(page.getByRole("heading", { name: "TP Hit Rate (TP-vs-SL) by Requested strategy" })).toBeVisible();
+    const selected = chart.locator('[data-key="TREND_FOLLOWING"]');
+    await expect(selected).toHaveAttribute("data-selected", "true");
+    await expect(selected).toContainText("Resolution Rate");
+    await expect(chart.locator('[data-key="NEWS"]')).not.toContainText("0.0%");
+    await expect(chart.locator('[data-key="NEWS"]').getByTestId("tp-hit-bar")).toHaveCount(0);
+  });
+
   test("trade Win Rate stays N/A on historical and forward views", async ({ page }) => {
     for (const [query, evidenceClass] of [
       ["", "HISTORICAL_SIMULATED"],

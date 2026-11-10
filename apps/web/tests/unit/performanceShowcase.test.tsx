@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import {
   PERFORMANCE_SHOWCASE_ENV_VAR,
   PERFORMANCE_UI_GATE_ENV_VAR,
@@ -147,6 +147,9 @@ describe("what the preview shows", () => {
 
   it("renders the accepted layout with every value absent", async () => {
     await renderPage();
+    const chart = screen.getByTestId("tp-hit-chart");
+    expect(chart).toHaveTextContent("No chart values are loaded in this preview");
+    expect(within(chart).queryByTestId("tp-hit-bar")).not.toBeInTheDocument();
     for (const id of [
       "metric-signal-coverage",
       "metric-tp-vs-sl",
