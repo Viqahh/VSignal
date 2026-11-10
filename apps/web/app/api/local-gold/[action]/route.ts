@@ -4,13 +4,34 @@ import { BffError, callEngine, localEngineOnly } from "../../../../lib/server/en
 
 export const dynamic = "force-dynamic";
 
-const actions = new Set(["status", "check", "start", "stop", "consent"]);
+// One flat action name per upstream route. A flat name keeps the single
+// dynamic segment, and the table is the allow-list: an action that is not
+// named here never reaches the engine.
+const ROUTES: Record<string, { path: string; method: "GET" | "POST"; body?: boolean }> = {
+  status: { path: "", method: "GET" },
+  check: { path: "/check", method: "POST" },
+  start: { path: "/start", method: "POST" },
+  stop: { path: "/stop", method: "POST" },
+  consent: { path: "/consent", method: "POST", body: true },
+  exec: { path: "/exec", method: "GET" },
+  "exec-connect": { path: "/exec/connect", method: "POST", body: true },
+  "exec-disconnect": { path: "/exec/disconnect", method: "POST" },
+  "exec-settings": { path: "/exec/settings", method: "POST", body: true },
+  "exec-submit": { path: "/exec/submit", method: "POST" },
+  "exec-step": { path: "/exec/step", method: "POST", body: true },
+  "exec-kill": { path: "/exec/kill", method: "POST", body: true },
+  "exec-reset": { path: "/exec/reset", method: "POST" },
+};
+
+const MAX_BODY = 4096;
+
 const reply = (body: unknown, status: number) => NextResponse.json(body, {
   status, headers: { "Cache-Control": "no-store" },
 });
 
 async function handle(request: Request, action: string, method: "GET" | "POST") {
-  if (process.env.VSIGNAL_LOCAL_GOLD_ENABLED !== "true" || !actions.has(action)) {
+  const route = ROUTES[action];
+  if (process.env.VSIGNAL_LOCAL_GOLD_ENABLED !== "true" || !route) {
     return reply({ error: "unavailable" }, 404);
   }
   const host = request.headers.get("host") ?? new URL(request.url).host;
@@ -28,21 +49,25 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
   if (a.length < 32 || a.length !== b.length || !timingSafeEqual(a, b)) {
     return reply({ error: "authorization required" }, 401);
   }
-  if ((action === "status") !== (method === "GET")) return reply({ error: "wrong method" }, 405);
+  if (route.method !== method) return reply({ error: "wrong method" }, 405);
   let body: string | undefined;
-  if (action === "consent") {
+  if (route.body) {
+    const raw = await request.text();
+    // The engine validates every field with `extra="forbid"`; this stage only
+    // refuses what should never be forwarded at all.
+    if (raw.length > MAX_BODY) return reply({ error: "oversized request" }, 413);
     try {
-      const data = await request.json();
-      if (typeof data !== "object" || data === null || Object.keys(data).length !== 1 || typeof data.enabled !== "boolean") {
-        return reply({ error: "invalid consent" }, 400);
+      const data = JSON.parse(raw);
+      if (typeof data !== "object" || data === null || Array.isArray(data)) {
+        return reply({ error: "invalid request" }, 400);
       }
       body = JSON.stringify(data);
     } catch {
-      return reply({ error: "invalid consent" }, 400);
+      return reply({ error: "invalid request" }, 400);
     }
   }
   try {
-    const upstream = await callEngine(`/api/local/gold${action === "status" ? "" : `/${action}`}`, {
+    const upstream = await callEngine(`/api/local/gold${route.path}`, {
       method,
       headers: { Authorization: `Bearer ${expected}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       body,
@@ -51,9 +76,24 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
     if (upstream.httpStatus === 409 && action === "start") {
       return reply({ error: "fresh verified comparison required before Start" }, 409);
     }
+    if (upstream.httpStatus === 409 || upstream.httpStatus === 503) {
+      const detail = (upstream.json as { detail?: unknown } | null)?.detail;
+      return reply({ error: typeof detail === "string" ? detail.slice(0, 300) : "local engine unavailable" },
+        upstream.httpStatus);
+    }
+    if (upstream.httpStatus === 422) return reply({ error: "invalid settings" }, 422);
     if (upstream.httpStatus !== 200) return reply({ error: "local engine unavailable" }, 503);
     const data = upstream.json as Record<string, unknown>;
-    if (!data || !["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"].includes(String(data.verification))) {
+    if (!data) return reply({ error: "invalid local engine response" }, 502);
+    if (action.startsWith("exec")) {
+      // An execution view must carry its own connection and authorization
+      // state, or the page would have nothing honest to render.
+      if (typeof data.connection !== "object" || typeof data.settings !== "object") {
+        return reply({ error: "invalid local engine response" }, 502);
+      }
+      return reply(data, 200);
+    }
+    if (!["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"].includes(String(data.verification))) {
       return reply({ error: "invalid local engine response" }, 502);
     }
     return reply(process.env.VSIGNAL_LOCAL_GOLD_DEMO === "true" ? { ...data, simulated: true } : data, 200);
