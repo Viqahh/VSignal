@@ -49,8 +49,16 @@ _NEGATION_PATTERN = re.compile(r"\b(?:not|never|no|bukan|tidak)\b", re.IGNORECAS
 _NEGATION_LOOKBACK_CHARS = 24
 
 
-def find_unsupported_claim(text: str) -> str | None:
-    for pattern in _PROHIBITED_PATTERNS:
+def find_affirmative_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> str | None:
+    """First pattern that matches `text` *affirmatively* — a match that a
+    negation word immediately precedes is a denial and is skipped.
+
+    Shared so that a surface with its own prohibited vocabulary gets the
+    same denial handling rather than a second, subtly different copy of
+    it. The lookback is the same short, local, deterministic one
+    described in the module docstring.
+    """
+    for pattern in patterns:
         for match in pattern.finditer(text):
             window_start = max(0, match.start() - _NEGATION_LOOKBACK_CHARS)
             preceding = text[window_start : match.start()]
@@ -58,6 +66,10 @@ def find_unsupported_claim(text: str) -> str | None:
                 continue
             return pattern.pattern
     return None
+
+
+def find_unsupported_claim(text: str) -> str | None:
+    return find_affirmative_match(text, _PROHIBITED_PATTERNS)
 
 
 def validate_claims(output: ProviderExplanationOutput) -> str | None:

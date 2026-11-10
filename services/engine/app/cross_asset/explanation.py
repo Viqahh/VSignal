@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from pydantic import ValidationError
 
-from app.explanations.claims import validate_claims
+from app.explanations.claims import find_affirmative_match, validate_claims
 from app.explanations.grounding import validate_fact_references, validate_numeric_grounding
 from app.explanations.models import Fact, ProviderExplanationOutput, ProviderResponse
 from app.explanations.observability import (
@@ -22,9 +22,23 @@ from app.explanations.service import MAX_ATTEMPTS, TIMEOUT_SECONDS
 
 from .runtime import CrossAssetAnalysis, CrossAssetExplanation, ExplanationStatus
 
-_UNSUPPORTED_CLAIM = re.compile(
-    r"\b(?:news|berita|probability|probabilitas|confidence|win\s*rate|accuracy|akurasi|historical\s+performance|kinerja\s+historis)\b",
-    re.IGNORECASE,
+#: Cross-Asset-only vocabulary, on top of the shared prohibited phrases:
+#: this surface has no news facts, no probability model and no performance
+#: record, so affirmatively raising any of these topics is unsupported.
+#:
+#: Matched through `find_affirmative_match`, not directly: these are bare
+#: topic words, and the prompt asks the model for exactly the disclaimers
+#: that contain them ("No news facts were supplied", "a score, not a
+#: confidence or probability"). Rejecting those denials sent every
+#: Cross-Asset explanation to the deterministic fallback with
+#: `CLAIM_VALIDATION_FAILURE` even though the output was safe. An
+#: affirmative use ("the win rate is high") is still rejected.
+_UNSUPPORTED_CLAIM_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?:news|berita|probability|probabilitas|confidence|win\s*rate"
+        r"|accuracy|akurasi|historical\s+performance|kinerja\s+historis)\b",
+        re.IGNORECASE,
+    ),
 )
 
 
@@ -162,7 +176,10 @@ class CrossAssetExplanationService:
                     "CROSS_ASSET", ExplanationOutcome.CLAIM_VALIDATION_FAILURE
                 )
                 return analysis
-            if any(_UNSUPPORTED_CLAIM.search(text) for text in sections.prose_fields()):
+            if any(
+                find_affirmative_match(text, _UNSUPPORTED_CLAIM_PATTERNS) is not None
+                for text in sections.prose_fields()
+            ):
                 log_explanation_outcome(
                     "CROSS_ASSET", ExplanationOutcome.CLAIM_VALIDATION_FAILURE
                 )

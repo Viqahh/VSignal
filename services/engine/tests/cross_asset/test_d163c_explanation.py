@@ -189,3 +189,79 @@ def test_timeout_falls_back_without_changing_levels() -> None:
         baseline.take_profit,
     )
     assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+# --- claim validation: denials are not affirmative claims ---------------
+
+
+def _with_prose(**overrides) -> dict[str, object]:
+    output = _output()
+    output.update(overrides)
+    return output
+
+
+def _explain(output: dict[str, object]):
+    return asyncio.run(CrossAssetExplanationService(lambda: Provider(output)).explain(_analysis()))
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "No news facts were supplied.",
+        "Signal strength is a score, not a confidence or probability.",
+        "This is not a measure of accuracy and makes no historical performance claim.",
+        "The supplied facts do not establish a win rate.",
+        "Tidak ada berita yang disediakan.",
+    ],
+)
+def test_safe_disclaimers_are_not_rejected_as_unsupported_claims(limitation: str) -> None:
+    """Production regression: the Cross-Asset vocabulary is bare topic
+    words, and the prompt asks for exactly the disclaimers that contain
+    them. Rejecting those denials sent every Cross-Asset explanation to
+    the deterministic fallback with CLAIM_VALIDATION_FAILURE although the
+    output was safe."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
+    assert result.explanation.sections is not None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "The win rate is high.",
+        "Recent news confirms the move.",
+        "This reflects the model's confidence.",
+        "Historical performance supports the direction.",
+        "Akurasi sinyal ini tinggi.",
+    ],
+)
+def test_affirmative_unsupported_claims_still_fail_closed(prose: str) -> None:
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+def test_a_denial_does_not_license_a_later_affirmative_claim() -> None:
+    """The negation lookback is short and local by design: a denial early
+    in a field must not excuse an affirmative claim further along it."""
+    result = _explain(
+        _with_prose(
+            market_context="This is not a probability statement. The supplied win rate is high."
+        )
+    )
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+def test_the_shared_prohibited_phrases_still_apply_to_cross_asset() -> None:
+    """The surface-specific vocabulary is additive: `validate_claims` is
+    still the first gate, and this correction does not widen it."""
+    result = _explain(_with_prose(risk_invalidation="This is a guaranteed profit."))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+def test_grounding_and_fact_references_still_gate_before_claims() -> None:
+    """Fail-closed ordering is unchanged: an ungrounded number is
+    rejected whatever the claim validators say."""
+    result = _explain(_with_prose(market_context="The supplied close is 9.9999."))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
