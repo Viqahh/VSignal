@@ -1,4 +1,7 @@
-"""One owner-local monitoring cycle per completed M15 candle (MVP2-A).
+"""One owner-local monitoring cycle per completed candle, per timeframe (MVP2-A, G3/G4).
+
+The timeframe is the journal's own: an M15 journal runs M15 cycles and an H1
+journal runs H1 cycles, each with its own watermark, claim and alert ledger.
 
 Engine-only, offline and synthetic. A cycle **acquires nothing and decides
 nothing**: it records, for one completed candle, the verdict the engine has
@@ -30,6 +33,7 @@ from app.local_gold import (
     Journal,
     broker_freshness,
     completed_bar,
+    period,
     policy_fingerprint,
     reference_freshness,
 )
@@ -43,12 +47,13 @@ CORRUPT_REASON = "Deduplication watermark unreadable: no candle may be processed
 LOST_CLAIM_REASON = "Cycle claim no longer held"
 BOUNDARY_REASON = "Candle boundary crossed during the cycle"
 EVALUATION_FAILED_REASON = "Offline cycle evaluation unavailable"
+POLICY_TIMEFRAME_REASON = "Approved policy is for another timeframe"
 UNEVALUATED_REASON = "No offline comparison recorded for this candle"
 # The string `compare` uses when the broker candle is not the reference candle.
 CANDLE_MISMATCH_REASON = "Completed candle interval differs"
 # A caller may name the candle it means. These refusals happen before the claim,
 # so a request about any other candle writes nothing and evaluates nothing.
-UNALIGNED_REASON = "Requested candle is not a UTC M15 boundary"
+UNALIGNED_REASON = "Requested candle is not a UTC boundary of this timeframe"
 STALE_REQUEST_REASON = "Requested candle is not the completed candle: already past"
 FUTURE_REQUEST_REASON = "Requested candle is not the completed candle: not complete yet"
 
@@ -74,7 +79,7 @@ def run_cycle(
     clock: Clock | None = None,
     bar_open_utc: datetime | None = None,
 ) -> dict:
-    """Run at most one cycle for the latest completed M15 candle.
+    """Run at most one cycle for the journal timeframe's latest completed candle.
 
     `clock` exists for offline tests of bar boundaries, gaps, expiry and
     restart. It is a keyword-only argument of this function alone: no HTTP
@@ -87,13 +92,14 @@ def run_cycle(
     about another bar. Omitting it keeps the original contract.
     """
     tick = clock or (lambda: datetime.now(UTC))
+    timeframe = journal.timeframe
     now = tick()
-    bar_open = completed_bar(now)
+    bar_open = completed_bar(now, timeframe)
     if bar_open_utc is not None and bar_open_utc != bar_open:
         # Before the claim: no row, no watermark move, no evaluation.
         raise CandleMismatch(
             UNALIGNED_REASON
-            if bar_open_utc != completed_bar(bar_open_utc + timedelta(minutes=15))
+            if bar_open_utc != completed_bar(bar_open_utc + period(timeframe), timeframe)
             else STALE_REQUEST_REASON
             if bar_open_utc < bar_open
             else FUTURE_REQUEST_REASON,
@@ -115,8 +121,14 @@ def run_cycle(
         # Inside the handler: a policy that cannot be read after the claim must
         # resolve the claimed row as UNAVAILABLE, never leave it CLAIMED.
         policy = policy_source()
-        verification, reason, direction = offline_verdict(journal, policy, bar_open, now)
-        if completed_bar(tick()) != bar_open:
+        if policy is not None and policy.timeframe != timeframe:
+            # An approval for another timeframe authorizes nothing here, and
+            # it must not reach the alert gates either.
+            policy = None
+            verification, reason, direction = "UNAVAILABLE", POLICY_TIMEFRAME_REASON, "NONE"
+        else:
+            verification, reason, direction = offline_verdict(journal, policy, bar_open, now)
+        if completed_bar(tick(), timeframe) != bar_open:
             # The candle rolled over while this cycle ran, so the verdict is
             # about a candle that is no longer the one being claimed.
             verification, reason, direction = "UNAVAILABLE", BOUNDARY_REASON, "NONE"
@@ -202,7 +214,7 @@ def offline_verdict(
             str(view.get("reason") or UNEVALUATED_REASON),
             direction,
         )
-    return "VERIFIED", "Approved M15 broker comparison passed", direction
+    return "VERIFIED", f"Approved {policy.timeframe} broker comparison passed", direction
 
 
 def _outcome(

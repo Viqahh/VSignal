@@ -698,7 +698,9 @@ def test_a_restarted_backend_cycles_stopped_and_never_resumes_the_session(
 
 
 def test_the_clock_cannot_be_reached_from_the_http_surface(monkeypatch, tmp_path: Path):
-    assert inspect.signature(gold_api.cycle).parameters.keys() == {"request"}
+    # G3/G4 adds one validated selector, the timeframe; it names a journal and
+    # can never carry a clock, a bar or a watermark.
+    assert inspect.signature(gold_api.cycle).parameters.keys() == {"request", "timeframe"}
     assert (
         inspect.signature(run_cycle).parameters["clock"].kind
         is inspect.Parameter.KEYWORD_ONLY

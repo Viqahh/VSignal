@@ -9,6 +9,7 @@ import os
 import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -27,6 +28,7 @@ from app.local_gold import (
     Journal,
     broker_freshness,
     compare,
+    period,
     quote_eligibility,
     reference_freshness,
 )
@@ -56,15 +58,49 @@ def _guard(request: Request, role: str = "owner") -> None:
         raise HTTPException(401, "local authorization required")
 
 
-def _journal() -> Journal:
-    path = os.environ.get("VSIGNAL_LOCAL_GOLD_DB", "")
+# Each timeframe has its own journal and its own approval. H1 has no default:
+# unset, its routes are unavailable and its policy is absent, exactly as M15 is
+# without one. Nothing M15 carries over to H1 (MVP2-E).
+Timeframe = Literal["M15", "H1"]
+JOURNAL_ENV = {"M15": "VSIGNAL_LOCAL_GOLD_DB", "H1": "VSIGNAL_LOCAL_GOLD_H1_DB"}
+POLICY_ENV = {
+    "M15": "VSIGNAL_LOCAL_GOLD_APPROVED_POLICY",
+    "H1": "VSIGNAL_LOCAL_GOLD_H1_APPROVED_POLICY",
+}
+
+
+def _journal(timeframe: str = "M15") -> Journal:
+    path = os.environ.get(JOURNAL_ENV[timeframe], "")
     if not path or not Path(path).is_absolute():
         raise HTTPException(503, "local journal unavailable")
-    return Journal(Path(path))
+    others = {
+        os.environ.get(env, "") for name, env in JOURNAL_ENV.items() if name != timeframe
+    }
+    if any(other and Path(other).resolve() == Path(path).resolve() for other in others):
+        # Two timeframes sharing one file would share every piece of state.
+        raise HTTPException(503, "local journal shared between timeframes")
+    try:
+        return Journal(Path(path), timeframe)
+    except ValueError as refusal:
+        raise HTTPException(503, "local journal unavailable") from refusal
 
 
 def _policy() -> ApprovedPolicy | None:
-    path = os.environ.get("VSIGNAL_LOCAL_GOLD_APPROVED_POLICY", "")
+    """The M15 approval, exactly as before G3/G4."""
+    return _read_policy("M15")
+
+
+def _h1_policy() -> ApprovedPolicy | None:
+    """The H1 approval: its own file, never the M15 one."""
+    return _read_policy("H1")
+
+
+def _policy_for(timeframe: str) -> ApprovedPolicy | None:
+    return _policy() if timeframe == "M15" else _h1_policy()
+
+
+def _read_policy(timeframe: str) -> ApprovedPolicy | None:
+    path = os.environ.get(POLICY_ENV[timeframe], "")
     if not path:
         return None
     try:
@@ -76,9 +112,11 @@ def _policy() -> ApprovedPolicy | None:
             raw = os.read(fd, 4097)
         finally:
             os.close(fd)
-        return ApprovedPolicy.model_validate_json(raw)
+        policy = ApprovedPolicy.model_validate_json(raw)
     except (OSError, ValidationError, ValueError):
         return None
+    # An approval for another timeframe is no approval for this one.
+    return policy if policy.timeframe == timeframe else None
 
 
 def _monitor(journal: Journal, now: datetime | None = None) -> dict:
@@ -104,11 +142,15 @@ def _monitor(journal: Journal, now: datetime | None = None) -> dict:
     except CorruptWatermark:
         watermark = "UNREADABLE"
     return {
+        "timeframe": journal.timeframe,
         "cycles": history,
         "monitor": {
             "last_processed_bar_utc": watermark,
             "latest": history[0] if history else None,
-            "cycles_recorded": sum(1 for row in history if row["verification"] != "CLAIMED"),
+            "cycles_recorded": sum(
+                1 for row in history if row["verification"] not in ("CLAIMED", "MISSED")
+            ),
+            "missed": sum(1 for row in history if row["verification"] == "MISSED"),
             "gaps": sum(1 for row in history if row["verification"] != "VERIFIED"),
             "interrupted": sum(1 for row in history if row["verification"] == "INTERRUPTED"),
             "last_cycle_utc": history[0]["recorded_utc"] if history else None,
@@ -131,7 +173,7 @@ def _view(journal: Journal, now: datetime | None = None) -> dict:
     stuck = journal.withdrawal_failure()
     evidence = journal.latest()
     previous = journal.last_view()
-    policy = _policy()
+    policy = _policy_for(journal.timeframe)
     now = now or datetime.now(UTC)
     policy_fingerprint = (
         hashlib.sha256(policy.model_dump_json().encode()).hexdigest() if policy else None
@@ -237,18 +279,18 @@ def _view(journal: Journal, now: datetime | None = None) -> dict:
 
 
 @router.get("")
-def status(request: Request) -> dict:
+def status(request: Request, timeframe: Timeframe = "M15") -> dict:
     _guard(request)
-    return _status(_journal())
+    return _status(_journal(timeframe))
 
 
 @router.post("/start")
-def start(request: Request) -> dict:
+def start(request: Request, timeframe: Timeframe = "M15") -> dict:
     _guard(request)
-    journal = _journal()
+    journal = _journal(timeframe)
     now = datetime.now(UTC)
     current = _status(journal, now)
-    policy = _policy()
+    policy = _policy_for(timeframe)
     if current["running"] or current["verification"] != "VERIFIED" or policy is None:
         raise HTTPException(409, "fresh verified broker comparison required before Start")
     journal.set_running(True, now, policy.max_monitor_gap_seconds)
@@ -260,9 +302,9 @@ def start(request: Request) -> dict:
 
 
 @router.post("/stop")
-def stop(request: Request) -> dict:
+def stop(request: Request, timeframe: Timeframe = "M15") -> dict:
     _guard(request)
-    journal = _journal()
+    journal = _journal(timeframe)
     journal.set_running(False)
     return _status(journal)
 
@@ -273,9 +315,9 @@ class ConsentRequest(BaseModel):
 
 
 @router.post("/consent")
-def consent(request: Request, body: ConsentRequest) -> dict:
+def consent(request: Request, body: ConsentRequest, timeframe: Timeframe = "M15") -> dict:
     _guard(request)
-    journal = _journal()
+    journal = _journal(timeframe)
     journal.set_consent(body.enabled)
     return _status(journal)
 
@@ -283,7 +325,7 @@ def consent(request: Request, body: ConsentRequest) -> dict:
 def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
     now = datetime.now(UTC)
     evidence = journal.latest()
-    policy = _policy()
+    policy = _policy_for(journal.timeframe)
     if (
         evidence is None
         or policy is None
@@ -300,7 +342,7 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
             LiveCrossAssetMarketDataGateway(), clock=lambda: now
         ).build(
             instrument="XAUUSD",
-            timeframe="M15",
+            timeframe=journal.timeframe,
             style=TradingStyle.DAY_TRADE,
             strategy=StrategyFamily.TREND_FOLLOWING,
         )
@@ -339,7 +381,9 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
             bar_open = datetime.fromisoformat(
                 build.analysis.latest_observation.replace("Z", "+00:00")
             )
-            if now <= bar_open + timedelta(minutes=15, seconds=policy.alert_expiry_seconds):
+            if now <= bar_open + period(policy.timeframe) + timedelta(
+                seconds=policy.alert_expiry_seconds
+            ):
                 alert = (
                     "RESERVED_DISABLED"
                     if journal.reserve_alert(build.analysis, evidence, policy, now)
@@ -388,9 +432,9 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
 
 
 @router.post("/check")
-async def check_now(request: Request) -> dict:
+async def check_now(request: Request, timeframe: Timeframe = "M15") -> dict:
     _guard(request)
-    journal = _journal()
+    journal = _journal(timeframe)
     result = await run_in_threadpool(check, journal)
     return {**result, **_monitor(journal)}
 
@@ -403,8 +447,8 @@ class CycleRequest(BaseModel):
 
 
 @router.post("/cycle")
-async def cycle(request: Request) -> dict:
-    """One offline monitoring cycle for the latest completed M15 candle.
+async def cycle(request: Request, timeframe: Timeframe = "M15") -> dict:
+    """One offline monitoring cycle for the timeframe's latest completed candle.
 
     The bar is still the engine's own: it comes from the engine's clock, and
     nothing a caller sends can move the bar, the clock or the deduplication
@@ -430,9 +474,11 @@ async def cycle(request: Request) -> dict:
             raise HTTPException(422, "invalid cycle request") from exc
         if wanted.tzinfo is None or wanted.utcoffset() != timedelta(0):
             raise HTTPException(422, "cycle request must name a UTC candle")
-    journal = _journal()
+    journal = _journal(timeframe)
     try:
-        result = await run_in_threadpool(run_cycle, journal, _policy, bar_open_utc=wanted)
+        result = await run_in_threadpool(
+            run_cycle, journal, lambda: _policy_for(timeframe), bar_open_utc=wanted
+        )
     except CandleMismatch as refusal:
         # Nothing was claimed, evaluated or recorded for either candle.
         raise HTTPException(409, refusal.reason) from refusal
@@ -440,18 +486,18 @@ async def cycle(request: Request) -> dict:
 
 
 @router.post("/challenge")
-def issue_capture_challenge(request: Request) -> dict:
+def issue_capture_challenge(request: Request, timeframe: Timeframe = "M15") -> dict:
     """Single-use nonce for the next capture. Proves script execution order only."""
     _guard(request, "bridge")
-    journal = _journal()
+    journal = _journal(timeframe)
     now = datetime.now(UTC)
     return {"challenge": journal.issue_challenge(now), "issued_at_utc": now.isoformat()}
 
 
 @router.post("/evidence")
-async def ingest(request: Request) -> dict:
+async def ingest(request: Request, timeframe: Timeframe = "M15") -> dict:
     _guard(request, "bridge")
-    journal = _journal()
+    journal = _journal(timeframe)
     raw = await request.body()
     if len(raw) > 32768:
         journal.invalidate_source()
@@ -472,6 +518,9 @@ async def ingest(request: Request) -> dict:
         if evidence.capture_after_utc is not None:
             # Only this backend may state what its own challenge proves.
             raise ValueError("untrusted capture binding claim")
+        if evidence.timeframe != timeframe:
+            # Evidence for one timeframe never lands in another's journal.
+            raise ValueError("evidence timeframe differs from route")
     except (ValidationError, ValueError, UnicodeError) as exc:
         journal.invalidate_source()
         raise HTTPException(422, "invalid broker evidence") from exc
@@ -490,7 +539,7 @@ async def ingest(request: Request) -> dict:
             journal.invalidate_source()
             raise HTTPException(422, "invalid capture binding") from exc
     now = datetime.now(UTC)
-    policy = _policy()
+    policy = _policy_for(timeframe)
     previous = journal.latest()
     if not journal.ingest(evidence):
         journal.invalidate_source()
@@ -523,10 +572,12 @@ class FailureRequest(BaseModel):
 
 
 @router.post("/failure")
-def source_failure(request: Request, body: FailureRequest) -> dict:
+def source_failure(
+    request: Request, body: FailureRequest, timeframe: Timeframe = "M15"
+) -> dict:
     _guard(request, "bridge")
     if body.reason not in ("INVALID_SNAPSHOT", "SOURCE_UNAVAILABLE"):
         raise HTTPException(422, "invalid source failure")
-    journal = _journal()
+    journal = _journal(timeframe)
     journal.invalidate_source()
     return _status(journal)

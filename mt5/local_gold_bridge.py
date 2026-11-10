@@ -26,6 +26,7 @@ from mt5.offline_compare import parse_snapshot
 def collect(
     path: Path,
     *,
+    timeframe: str = "M15",
     before: datetime | None = None,
     after: datetime | None = None,
     clock: Callable[[], datetime] | None = None,
@@ -57,20 +58,24 @@ def collect(
     # raw session schedule accounts for the missing candles, and never verifies a gap.
     parsed = parse_snapshot(raw, require_adjacent=False)
     fields = dict(line.split("=", 1) for line in raw.splitlines()[1:])
-    if path.name != f"VSignal_MT5_2A_XAUUSD_m_{fields['tick_time_msc_raw']}.txt":
+    if path.name != f"{SNAPSHOT_PREFIX[timeframe]}{fields['tick_time_msc_raw']}.txt":
         raise ValueError("snapshot filename does not match tick identity")
+    # The observer names the timeframe it observed. A file without the field is
+    # a legacy M15 capture; H1 is never inferred from a missing field.
+    if fields.get("observed_timeframe", "M15") != timeframe:
+        raise ValueError("snapshot observed another timeframe")
     sessions: dict[str, list[list[int]]] = {}
     for key, value in fields.items():
         if key.startswith("session."):
             start, end = (int(part) for part in value.split(","))
             sessions.setdefault(key.split(".")[1], []).append([start, end])
-    candle = parsed["M15"]
+    candle = parsed[timeframe]
     return {
         "source": "VSigMonexSnapshot",
         "account_mode": "DEMO",
         "server": "Monex-Demo",
         "symbol": "XAUUSD.m",
-        "timeframe": "M15",
+        "timeframe": timeframe,
         "chart_price_basis": fields["chart_price_basis"],
         "nonce": secrets.token_hex(16),
         "tick_time_msc_raw": int(fields["tick_time_msc_raw"]),
@@ -133,6 +138,12 @@ def observe(directory: Path, timeout_seconds: int = 120) -> dict:
 CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt"
 SNAPSHOT_GLOB = "VSignal_MT5_2A_XAUUSD_m_*.txt"
 WINDOW_SECONDS = 900
+# Per timeframe (G3/G4): its own observer instance, challenge file, snapshot
+# names and window, so neither timeframe can consume, rotate or bind the
+# other's capture. M15 keeps the accepted MT5-2A names unchanged.
+CHALLENGE_FILES = {"M15": CHALLENGE_FILE, "H1": "VSignal_MT5_2A_H1_challenge.txt"}
+SNAPSHOT_PREFIX = {"M15": "VSignal_MT5_2A_XAUUSD_m_", "H1": "VSignal_MT5_2A_H1_XAUUSD_m_"}
+WINDOWS = {"M15": WINDOW_SECONDS, "H1": 3600}
 # D2's approved design baseline is a 5 second observer timer, so the bridge
 # looks again on the same cadence, bounded to one window's worth of attempts.
 POLL_SECONDS = 5.0
@@ -149,7 +160,7 @@ REPORTABLE = (SOURCE_UNAVAILABLE, INVALID_SNAPSHOT)
 MQL_DAYS = ("SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY")
 
 
-def write_challenge(directory: Path, challenge: str) -> Path:
+def write_challenge(directory: Path, challenge: str, timeframe: str = "M15") -> Path:
     """Place one single-use nonce for the next manual script run.
 
     This is the only write this tool makes into the terminal-local folder, and
@@ -158,7 +169,7 @@ def write_challenge(directory: Path, challenge: str) -> Path:
     """
     if len(challenge) != 32 or any(c not in "0123456789abcdef" for c in challenge):
         raise ValueError("invalid challenge")
-    path = directory / CHALLENGE_FILE
+    path = directory / CHALLENGE_FILES[timeframe]
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         os.write(fd, challenge.encode("ascii"))
@@ -168,11 +179,13 @@ def write_challenge(directory: Path, challenge: str) -> Path:
     return path
 
 
-def window_open(now: datetime) -> datetime:
-    """The host-UTC 15-minute slot `now` falls in. Never a broker time."""
+def window_open(now: datetime, timeframe: str = "M15") -> datetime:
+    """The host-UTC slot of this timeframe `now` falls in. Never a broker time."""
     if now.tzinfo is None or now.utcoffset() != timedelta(0):
         raise ValueError("UTC timestamp required")
-    return now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
+    step = timedelta(seconds=WINDOWS[timeframe])
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight + (now - midnight) // step * step
 
 
 def _session_overlap(start: datetime, end: datetime, calendar: dict) -> bool:
@@ -195,7 +208,10 @@ def _session_overlap(start: datetime, end: datetime, calendar: dict) -> bool:
 
 
 def silent_state(
-    opened: datetime, calendar: dict | None, offset_seconds: int | None
+    opened: datetime,
+    calendar: dict | None,
+    offset_seconds: int | None,
+    timeframe: str = "M15",
 ) -> str:
     """Why no snapshot arrived for this window.
 
@@ -209,7 +225,7 @@ def silent_state(
         return SOURCE_UNAVAILABLE
     broker_open = (opened + timedelta(seconds=offset_seconds)).replace(tzinfo=None)
     closed = not _session_overlap(
-        broker_open, broker_open + timedelta(seconds=WINDOW_SECONDS), calendar
+        broker_open, broker_open + timedelta(seconds=WINDOWS[timeframe]), calendar
     )
     return SESSION_CLOSED if closed else SOURCE_UNAVAILABLE
 
@@ -266,14 +282,16 @@ class Bounds:
                 raise ValueError(f"unapproved monitoring bound: {name}")
 
 
-def rotate_challenge(directory: Path, challenge: str, previous: str | None) -> Path:
+def rotate_challenge(
+    directory: Path, challenge: str, previous: str | None, timeframe: str = "M15"
+) -> Path:
     """Replace the challenge this monitor itself wrote, and nothing else.
 
     The previous nonce has to match byte for byte before the file is removed, so
     a challenge the owner placed by hand, or one left by another process, is
     never silently deleted.
     """
-    path = directory / CHALLENGE_FILE
+    path = directory / CHALLENGE_FILES[timeframe]
     if previous is not None and path.exists():
         try:
             held = path.read_text(encoding="ascii").strip()
@@ -282,7 +300,7 @@ def rotate_challenge(directory: Path, challenge: str, previous: str | None) -> P
         if held != previous:
             raise ValueError("challenge file was replaced by another writer")
         path.unlink()
-    return write_challenge(directory, challenge)
+    return write_challenge(directory, challenge, timeframe)
 
 
 def monitor(
@@ -302,6 +320,7 @@ def monitor(
     bounds: Bounds | None = None,
     calendar: dict | None = None,
     offset_seconds: int | None = None,
+    timeframe: str = "M15",
 ) -> dict:
     """Watch the terminal-local folder for one bound snapshot per completed candle.
 
@@ -317,7 +336,7 @@ def monitor(
     taken for an automatic observation. With no `issue`, nothing can be bound
     and nothing is accepted; the run only reports what it saw.
 
-    One cycle and one challenge per distinct M15 host window: if the clock has
+    One cycle and one challenge per distinct host window of `timeframe`: if the clock has
     not left the slot already served, the loop waits a bounded number of
     attempts for it to and otherwise stops, so an early capture never buys a
     second cycle in the same window and the wait is never a busy loop.
@@ -360,8 +379,11 @@ def monitor(
         raise ValueError("bounded publication poll required")
     if submit is not None and bounds is None:
         raise ValueError("approved monitoring bounds required before submitting")
+    if timeframe not in WINDOWS:
+        raise ValueError("unmonitored timeframe")
+    glob = f"{SNAPSHOT_PREFIX[timeframe]}*.txt"
     # Pre-existing files are another capture's, so this run never reads them.
-    consumed: set[str] = {path.name for path in directory.glob(SNAPSHOT_GLOB)}
+    consumed: set[str] = {path.name for path in directory.glob(glob)}
     served: datetime | None = None
     last_bar: datetime | None = None
     nonce: str | None = None
@@ -393,7 +415,7 @@ def monitor(
         return None
 
     for _ in range(windows):
-        opened = window_open(clock())
+        opened = window_open(clock(), timeframe)
         while opened == served:
             # One cycle per distinct window: wait for the clock to leave this
             # slot, bounded and sleeping, rather than spinning on it.
@@ -402,7 +424,7 @@ def monitor(
                 break
             waits.append(opened.isoformat())
             sleep(poll_interval)
-            opened = window_open(clock())
+            opened = window_open(clock(), timeframe)
         if stopped:
             break
         waits.clear()
@@ -412,14 +434,14 @@ def monitor(
         witnessed_ns = monotonic() if host_clock is not None else 0
         if issue is not None:
             fresh = issue()
-            rotate_challenge(directory, fresh, nonce)
+            rotate_challenge(directory, fresh, nonce, timeframe)
             nonce = fresh
         wanted = expected() if expected is not None else None
         evidence: dict | None = None
         seen = False
         for attempt in range(poll_attempts):
             candidates = sorted(
-                path for path in directory.glob(SNAPSHOT_GLOB) if path.name not in consumed
+                path for path in directory.glob(glob) if path.name not in consumed
             )
             if candidates:
                 newest = candidates[-1]
@@ -428,7 +450,8 @@ def monitor(
                     record(opened, "BACKPRESSURE_SKIP", "NOT_BACK_FILLED")
                 consumed.add(newest.name)
                 detail, evidence = _assess(
-                    newest, nonce, last_bar, wanted, host_clock=host_clock
+                    newest, nonce, last_bar, wanted, host_clock=host_clock,
+                    timeframe=timeframe,
                 )
                 if detail is None:
                     break
@@ -456,7 +479,7 @@ def monitor(
                 evidence = witness
         if evidence is None:
             if not seen:
-                state = silent_state(opened, calendar, offset_seconds)
+                state = silent_state(opened, calendar, offset_seconds, timeframe)
                 record(opened, state, None if state == SESSION_CLOSED else "NO_SNAPSHOT")
             stopped = exhausted(opened)
             if stopped:
@@ -549,6 +572,7 @@ def _assess(
     last_bar: datetime | None,
     wanted: datetime | None = None,
     host_clock: Callable[[], datetime] | None = None,
+    timeframe: str = "M15",
 ) -> tuple[str | None, dict | None]:
     """Why this snapshot cannot be an automatic observation, and the evidence.
 
@@ -567,7 +591,7 @@ def _assess(
         # The clock itself is passed, never two readings taken here: a reading
         # evaluated before the read would stamp the read as finishing before
         # it began.
-        evidence = collect(path, clock=host_clock)
+        evidence = collect(path, timeframe=timeframe, clock=host_clock)
     except (OSError, UnicodeError, ValueError):
         return ("FOREIGN_IDENTITY" if foreign_identity(path) else "UNPARSEABLE", None)
     echoed = evidence.get("capture_challenge")

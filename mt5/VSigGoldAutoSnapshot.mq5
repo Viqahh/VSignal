@@ -2,8 +2,10 @@
 
 // Reviewed source only. NOT COMPILED, NOT INSTALLED, NEVER ATTACHED TO A CHART.
 //
-// Automatic per-candle observation of XAUUSD.m M15 for the owner's own local
-// monitoring. It is an Expert Advisor only because an MT5 *script* runs once
+// Automatic per-candle observation of XAUUSD.m M15 or H1 for the owner's own
+// local monitoring. One instance per timeframe, each on its own chart of that
+// period (G3/G4): the H1 instance has its own challenge, claim and snapshot
+// file names, so neither instance can bind, claim or overwrite the other's. It is an Expert Advisor only because an MT5 *script* runs once
 // and exits; nothing here can trade. It contains no trading, order, position,
 // history, networking, socket, import or account-identity call of any kind —
 // the static gate proves their absence by name — so enabling it changes
@@ -16,21 +18,25 @@
 // D2 as approved (PM, 2026-11-05): a 5 second timer as the design baseline —
 // not a proven latency — one file per completed bar, and never an overwrite.
 const string SYMBOL_NAME = "XAUUSD.m";
-const ENUM_TIMEFRAMES SNAPSHOT_PERIOD = PERIOD_M15;
+// M15 or H1 only; OnInit refuses anything else. It must match the chart.
+input ENUM_TIMEFRAMES SNAPSHOT_PERIOD = PERIOD_M15;
 const int TIMER_SECONDS = 5;
+// M15 keeps the accepted MT5-2A names; OnInit switches all four for H1.
+string TIMEFRAME_LABEL = "M15";
+string SNAPSHOT_PREFIX = "VSignal_MT5_2A_XAUUSD_m_";
 // Written by the owner's local bridge, one nonce per candle. Echoing it proves
 // this EA ran after that nonce was issued. It proves nothing about the broker's
 // UTC offset, the quote's age or the terminal's identity.
-const string CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt";
+string CHALLENGE_FILE = "VSignal_MT5_2A_challenge.txt";
 // One completed bar yields one snapshot, and that has to hold across a
 // terminal restart, so the claim lives in the folder rather than in memory:
 // the file records the raw broker open of the last bar claimed. It is written
 // *before* the snapshot, so a crash in between leaves a claimed bar with no
 // file — a gap the bridge reports — never a second file for the same bar.
-const string BAR_CLAIM_FILE = "VSignal_MT5_2A_bar.claim";
+string BAR_CLAIM_FILE = "VSignal_MT5_2A_bar.claim";
 // The snapshot is built under a name the bridge does not watch and moved into
 // place once complete, so a partially written file is never visible to it.
-const string SNAPSHOT_PART_FILE = "VSignal_MT5_2A_snapshot.part";
+string SNAPSHOT_PART_FILE = "VSignal_MT5_2A_snapshot.part";
 
 bool ReadClaim(long &claimed)
 {
@@ -139,6 +145,19 @@ string BarLine(const string label, const MqlRates &bar, const datetime running_o
 
 int OnInit()
 {
+   if(SNAPSHOT_PERIOD != PERIOD_M15 && SNAPSHOT_PERIOD != PERIOD_H1)
+   {
+      Print("VSignal auto snapshot refused: only M15 or H1 is monitored");
+      return INIT_FAILED;
+   }
+   if(SNAPSHOT_PERIOD == PERIOD_H1)
+   {
+      TIMEFRAME_LABEL = "H1";
+      SNAPSHOT_PREFIX = "VSignal_MT5_2A_H1_XAUUSD_m_";
+      CHALLENGE_FILE = "VSignal_MT5_2A_H1_challenge.txt";
+      BAR_CLAIM_FILE = "VSignal_MT5_2A_H1_bar.claim";
+      SNAPSHOT_PART_FILE = "VSignal_MT5_2A_H1_snapshot.part";
+   }
    ResetLastError();
    const long mode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
    if(GetLastError() != 0 || mode != ACCOUNT_TRADE_MODE_DEMO
@@ -160,7 +179,7 @@ int OnInit()
       Print("VSignal auto snapshot refused: timer could not be set");
       return INIT_FAILED;
    }
-   Print("VSignal auto snapshot observing XAUUSD.m M15 every ", TIMER_SECONDS, " seconds");
+   Print("VSignal auto snapshot observing XAUUSD.m ", TIMEFRAME_LABEL, " every ", TIMER_SECONDS, " seconds");
    return INIT_SUCCEEDED;
 }
 
@@ -216,14 +235,20 @@ void OnTimer()
       }
    }
 
-   // The H1 section exists only so the file stays the accepted MT5-2A format
-   // the bridge and the engine already parse. It is never acted on: this
-   // observer has no H1 state, no H1 identity and no H1 deduplication, and H1
-   // monitoring stays behind its own decision and phase (D8, MVP2-E).
+   // Both sections keep the accepted MT5-2A format. Only the observed
+   // timeframe's bar is claimed, deduplicated and bounds the tick; the other
+   // section is carried, never acted on.
    MqlRates m15, h1;
    datetime m15_running, h1_running;
-   if(!ReadBars(SNAPSHOT_PERIOD, m15, m15_running) || !ReadBars(PERIOD_H1, h1, h1_running))
+   if(!ReadBars(PERIOD_M15, m15, m15_running) || !ReadBars(PERIOD_H1, h1, h1_running))
       return;  // No completed bar yet, or an invalid one. Silence, not a write.
+   MqlRates bar = m15;
+   datetime bar_running = m15_running;
+   if(SNAPSHOT_PERIOD == PERIOD_H1)
+   {
+      bar = h1;
+      bar_running = h1_running;
+   }
 
    long claimed;
    if(!ReadClaim(claimed))
@@ -231,9 +256,9 @@ void OnTimer()
       Print("VSignal auto snapshot refused: malformed or unreadable bar claim");
       return;
    }
-   if(claimed == (long)m15.time)
-      return;  // One file per completed M15 bar: this one is already claimed.
-   if(claimed > (long)m15.time)
+   if(claimed == (long)bar.time)
+      return;  // One file per completed bar: this one is already claimed.
+   if(claimed > (long)bar.time)
    {
       // The chart series moved backwards. Bars only ever move forward, so this
       // is not an older bar to catch up on; it is a reason to stop.
@@ -263,7 +288,7 @@ void OnTimer()
       Print("VSignal auto snapshot refused: invalid or missing Bid/Ask tick");
       return;
    }
-   if(!(tick.time >= m15_running && tick.time < m15_running + PeriodSeconds(SNAPSHOT_PERIOD)))
+   if(!(tick.time >= bar_running && tick.time < bar_running + PeriodSeconds(SNAPSHOT_PERIOD)))
    {
       Print("VSignal auto snapshot refused: tick outside the running candle");
       return;
@@ -299,6 +324,7 @@ void OnTimer()
       + "account_mode=DEMO\r\nserver=Monex-Demo\r\nsymbol=XAUUSD.m\r\n"
       + "timestamp_basis=broker/server chart time; UTC offset and DST UNVERIFIED\r\n"
       + "quote_freshness=UNVERIFIED\r\n"
+      + "observed_timeframe=" + TIMEFRAME_LABEL + "\r\n"
       + (challenge != "" ? "capture_challenge=" + challenge + "\r\n" : "")
       + "tick_time_server=" + TimeToString(tick.time, TIME_DATE|TIME_SECONDS) + "\r\n"
       + "tick_time_msc_raw=" + StringFormat("%I64d", tick.time_msc) + "\r\n"
@@ -321,7 +347,7 @@ void OnTimer()
       + sessions + BarLine("M15", m15, m15_running, (int)digits)
       + BarLine("H1", h1, h1_running, (int)digits);
 
-   const string filename = "VSignal_MT5_2A_XAUUSD_m_" + StringFormat("%I64d", tick.time_msc) + ".txt";
+   const string filename = SNAPSHOT_PREFIX + StringFormat("%I64d", tick.time_msc) + ".txt";
    if(FileIsExist(filename))
    {
       // Never overwrite a file the bridge may not have consumed yet.
@@ -331,7 +357,7 @@ void OnTimer()
    // Claim the bar before writing it. A crash after this point costs one
    // snapshot, which the bridge sees as a gap; without it, a restart inside
    // the same bar would write a second file for that bar.
-   if(!ClaimBar(m15.time))
+   if(!ClaimBar(bar.time))
    {
       Print("VSignal auto snapshot refused: bar claim could not be written");
       return;

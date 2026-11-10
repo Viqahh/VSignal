@@ -96,6 +96,32 @@ guarded. None of this makes W1's disabled transport operational: accepting
 mode is still a library path driven by in-process fakes, and G6 is still NOT
 GRANTED.
 
+## G3/G4: M15 and H1 as two independent monitors (offline, PM review pending)
+
+Each timeframe is monitored on its own, with no state shared between them.
+`VSigGoldAutoSnapshot.mq5` refuses any period except M15 or H1, and its
+`SNAPSHOT_PERIOD` input must match the chart. An H1 instance would run on an
+H1 chart of its own. It is still reviewed source only, never compiled or
+attached (G1, G2).
+
+| | M15 (unchanged) | H1 |
+|---|---|---|
+| Challenge file | `VSignal_MT5_2A_challenge.txt` | `VSignal_MT5_2A_H1_challenge.txt` |
+| Bar claim | `VSignal_MT5_2A_bar.claim` | `VSignal_MT5_2A_H1_bar.claim` |
+| Snapshots | `VSignal_MT5_2A_XAUUSD_m_<tick>.txt` | `VSignal_MT5_2A_H1_XAUUSD_m_<tick>.txt` |
+| Journal | `VSIGNAL_LOCAL_GOLD_DB` | `VSIGNAL_LOCAL_GOLD_H1_DB` (a different file) |
+| Approval | `VSIGNAL_LOCAL_GOLD_APPROVED_POLICY` | `VSIGNAL_LOCAL_GOLD_H1_APPROVED_POLICY` (`"timeframe": "H1"`) |
+| Routes | `/api/local/gold/*` | `/api/local/gold/*?timeframe=H1` |
+
+Snapshots now carry `observed_timeframe=`. A file without that field is a
+legacy M15 capture and is never read as H1. A journal records its timeframe
+on first open and refuses to open as the other one. An M15 approval never
+authorizes H1. With no H1 journal configured, H1 routes return 503, and with
+no H1 approval, every H1 cycle is `UNAVAILABLE`. Missed candles are recorded
+as `MISSED` audit rows and are never caught up. The H1-filter-for-M15 rule
+exists only as an unwired veto contract (`app/local_gold_veto.py`, `ENABLED =
+False`). Mobile delivery stays `DISABLED`.
+
 ## Monex-Demo read-only account export (PM review pending)
 
 `VSigMonexAccount.mq5` is a separate one-shot **Script** that reads the
