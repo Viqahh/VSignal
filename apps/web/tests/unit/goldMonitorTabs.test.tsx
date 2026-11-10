@@ -321,8 +321,11 @@ describe("Gold Monitor five-tab interface", () => {
     fireEvent.click(screen.getByRole("button", { name: "On (simulated)" }));
     fetchMock.mockResolvedValueOnce(json(exec));
     fireEvent.click(screen.getByRole("button", { name: "Save execution settings" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
-    const body = JSON.parse((fetchMock.mock.calls[2][1] as RequestInit).body as string);
+    // open() made three calls (both timeframe summaries and the execution view); Save is the fourth.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    const [saveUrl, saveInit] = fetchMock.mock.calls[3];
+    expect(saveUrl).toBe("/api/local-gold/exec-settings");
+    const body = JSON.parse((saveInit as RequestInit).body as string);
     expect(body.auto_execute).toBe(true);
     expect(body.auto_timeframes).toEqual(["M15", "H1"]);
   });
@@ -342,8 +345,42 @@ describe("Gold Monitor five-tab interface", () => {
       timeframes: { M15: { state: "ATTEMPTED", outcome: "OPEN" }, H1: { state: "NOT_ENABLED" } } } }));
     fireEvent.click(screen.getByRole("button", { name: "Run automatic pass now" }));
     expect(await screen.findByText("Automatic pass: RAN · M15 OPEN")).toBeInTheDocument();
-    expect(fetchMock.mock.calls[2][0]).toBe("/api/local-gold/exec-auto");
-    expect((fetchMock.mock.calls[2][1] as RequestInit).method).toBe("POST");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const [url, init] = fetchMock.mock.calls[3];
+    expect(url).toBe("/api/local-gold/exec-auto");
+    expect((init as RequestInit).method).toBe("POST");
+  });
+
+  it("runs the 30-second automatic pass only while auto is on, beside both timeframes", async () => {
+    const interval = vi.spyOn(window, "setInterval");
+    try {
+      await open();
+      expect(interval.mock.calls.some(([, delay]) => delay === 30_000)).toBe(false);
+      cleanup();
+      fetchMock.mockReset();
+      const autoOn = { ...exec, auto: {
+        enabled: true, timeframes: ["M15" as const, "H1" as const],
+        h1_filter_for_m15: "INACTIVE" as const,
+        candidates: { M15: { state: "ELIGIBLE", detail: "" }, H1: { state: "ELIGIBLE", detail: "" } },
+        attempts: [], detail: "" } };
+      await open(autoOn);
+      const timer = interval.mock.calls.find(([, delay]) => delay === 30_000);
+      expect(timer).toBeDefined();
+      fetchMock.mockResolvedValueOnce(json({ ...autoOn, auto_result: { state: "RAN", events: [],
+        timeframes: { M15: { state: "NO_NEW_BAR" }, H1: { state: "NO_NEW_BAR" } } } }));
+      (timer![0] as () => void)();
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+      const [url, init] = fetchMock.mock.calls[3];
+      expect(url).toBe("/api/local-gold/exec-auto");
+      expect((init as RequestInit).method).toBe("POST");
+      // Quiet: a pass that attempted nothing leaves no notice and never locks the controls.
+      expect(screen.queryByText(/Automatic pass:/)).not.toBeInTheDocument();
+      tab("Monitoring");
+      expect(screen.getByRole("radio", { name: /XAU\/USD H1/ })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Check Now M15" })).toBeEnabled();
+    } finally {
+      interval.mockRestore();
+    }
   });
 
   it("labels each ledger row with its timeframe and origin", async () => {

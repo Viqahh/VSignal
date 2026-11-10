@@ -63,7 +63,7 @@ export function HistoryTab({ exec }: { exec: ExecView | null }) {
           </p>}
         </div>}
 
-    <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[2fr_1fr]">
       <Card title="Signal-to-order ledger" aside={<div className="flex flex-wrap gap-2">
         {FILTERS.map((option) => <button key={option.id} type="button"
           aria-pressed={filter === option.id} onClick={() => setFilter(option.id)}
