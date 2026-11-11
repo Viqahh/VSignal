@@ -4,6 +4,10 @@ constraints."""
 from __future__ import annotations
 
 from app.explanations.facts import build_fact_catalog
+from app.explanations.gemini_prompt import (
+    GEMINI_PROMPT_VERSION,
+    GEMINI_SYSTEM_INSTRUCTION,
+)
 from app.explanations.models import (
     CRYPTO_V3_EXPLANATION_PROMPT_VERSION,
     EXPLANATION_CONTRACT_VERSION,
@@ -117,6 +121,7 @@ def test_v3_constraints_steer_rule_level_evidence_without_loosening_grounding():
 # prompts would otherwise be attributable to one version string.
 # --------------------------------------------------------------------------- #
 
+
 def test_legacy_v1_prompt_identity_is_unchanged():
     """Stored v1 artifacts and their validators are pinned to this string."""
     assert EXPLANATION_PROMPT_VERSION == "decision-support-explanation-v0.1"
@@ -145,3 +150,60 @@ def test_request_prompt_version_follows_the_constraint_set():
         )
         assert request.positioning_constraints == constraints
         assert request.prompt_version == version
+
+
+# --------------------------------------------------------------------------- #
+# Shared system instruction: the language and textual-fidelity requirements.
+# --------------------------------------------------------------------------- #
+
+
+def test_the_shared_instruction_requires_natural_english() -> None:
+    """Prose is user-facing on `/signal-ai` whichever provider produced
+    it, so the language belongs to the shared instruction both providers
+    compose from, not to one adapter."""
+    assert "natural, clear English" in GEMINI_SYSTEM_INSTRUCTION
+    assert GEMINI_PROMPT_VERSION == "gemini-explanation-prompt-v0.2"
+
+
+def test_the_instruction_forbids_the_reproduced_grounding_failures() -> None:
+    """Each line here answers a failure class reproduced against the real
+    `validate_numeric_grounding`: "63,250.75" scans as 63, a comma
+    decimal scans as two numbers, a rounded price matches no fact, and a
+    date alone defeats exact-literal masking of an ISO timestamp. The
+    validator compares byte-for-byte, so every one of these is an
+    ungrounded number, and the instruction is where they are stopped."""
+    for rule in (
+        "Never insert a thousands separator",
+        "never 63,250.75",
+        "Never use a comma as a decimal separator.",
+        "Never round, truncate, or drop or add a digit.",
+        "Never append a unit, a currency symbol, or any other suffix to a number.",
+        "never write a part of it such as the date alone",
+    ):
+        assert rule in GEMINI_SYSTEM_INSTRUCTION
+
+
+def test_the_accepted_safety_rules_survive_the_addition() -> None:
+    """Both requirements are additive. Every rule the accepted
+    instruction carried is still present."""
+    for rule in (
+        "Use only the supplied authoritative facts.",
+        "Do not predict future price.",
+        "Do not claim profitability.",
+        "Do not output confidence/win probability.",
+        "Do not invent or modify market/risk numbers.",
+        "Use exact fact identifiers from allowed_fact_ids; never invent a reference.",
+        "Never convert a fraction or ratio into a percentage.",
+        "If risk.status is not AVAILABLE, do not invent risk levels.",
+        "Always address contradicting evidence.",
+        "Return only the requested structured JSON.",
+    ):
+        assert rule in GEMINI_SYSTEM_INSTRUCTION
+
+
+def test_the_citation_block_has_not_leaked_into_the_shared_instruction() -> None:
+    """The citation correction stays OpenAI-only: the shared text gains a
+    language rule, not a provider-specific presentation rule."""
+    lowered = GEMINI_SYSTEM_INSTRUCTION.lower()
+    assert "citation placement" not in lowered
+    assert "fact_refs field of an evidence item" not in lowered

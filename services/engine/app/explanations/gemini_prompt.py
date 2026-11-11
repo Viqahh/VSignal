@@ -12,7 +12,7 @@ import json
 
 from .prompt import ExplanationProviderRequest
 
-GEMINI_PROMPT_VERSION = "gemini-explanation-prompt-v0.1"
+GEMINI_PROMPT_VERSION = "gemini-explanation-prompt-v0.2"
 
 #: Reinforces, but does not replace, A1A's mechanical validation
 #: (grounding/claims checks still run on every response regardless of what
@@ -66,6 +66,22 @@ qualitatively instead, citing the relevant fact_id.
 Do not invent period lengths, percentages, ratios, prices, thresholds, or \
 any other numeric interpretation from an identifier or fact name that is \
 not itself a supplied numeric fact value.
+Reproduce the exact textual representation the fact catalog gives: \
+character for character, the same digits in the same order.
+Never insert a thousands separator - a five-digit price is written 63250.75, \
+never 63,250.75 and never 63 250.75.
+Never use a comma as a decimal separator.
+Never round, truncate, or drop or add a digit.
+Never append a unit, a currency symbol, or any other suffix to a number.
+Cite a timestamp fact in full, exactly as supplied, or describe it \
+qualitatively instead - never write a part of it such as the date alone.
+
+Language:
+Write every prose string in natural, clear English. Keep it specific and \
+readable: explain what the supplied facts mean and why they matter, rather \
+than restating identifiers.
+The JSON field names and the fact identifiers themselves stay exactly as \
+given, in every case.
 
 Return only the requested structured JSON.\
 """

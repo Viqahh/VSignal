@@ -47,7 +47,11 @@ Never put commentary of any kind inside square brackets in prose.\
 #: evaluation can tell which instruction produced an output. It moves
 #: whenever either half moves; `GEMINI_PROMPT_VERSION` keeps its own
 #: meaning for the shared text.
-OPENAI_INSTRUCTION_VERSION = "openai-explanation-instruction-v0.1"
+#: v0.2: the shared half moved to `gemini-explanation-prompt-v0.2`, which
+#: added the English requirement and the textual-fidelity rules for cited
+#: numbers and timestamps. The citation block below is unchanged, but what
+#: this surface sends is no longer what v0.1 sent.
+OPENAI_INSTRUCTION_VERSION = "openai-explanation-instruction-v0.2"
 OPENAI_MODEL = "gpt-6-luna"
 
 #: One entry: the provider-side fallback cascade is **off** for the
