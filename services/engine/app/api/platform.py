@@ -111,6 +111,10 @@ def _agent(request: Request) -> tuple[Store, Principal]:
         raise HTTPException(401, "agent authorization required")
     if not store.spend(principal.user_id, "agent", AGENT_BUDGET, HOUR, now):
         raise HTTPException(429, "agent request budget exhausted for this account")
+    assert principal.agent_id is not None
+    # An authenticated request is evidence the agent is alive, so liveness does
+    # not depend on a separate heartbeat arriving as well.
+    store.seen(principal.agent_id, now)
     return store, principal
 
 

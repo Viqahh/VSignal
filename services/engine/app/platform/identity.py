@@ -343,6 +343,19 @@ class Store:
             user_id=row[1], kind="AGENT", email=row[4], agent_id=row[0], device_id=row[2]
         )
 
+    def seen(self, agent_id: str, now: datetime) -> None:
+        """An authenticated agent request is itself evidence the agent is alive.
+
+        Only the timestamp moves: the status the agent last reported about
+        itself is its own statement and is not overwritten by the fact that it
+        made a request.
+        """
+        with self.open() as db:
+            db.execute(
+                "UPDATE agents SET last_seen=? WHERE id=? AND revoked=0",
+                (now.isoformat(), agent_id),
+            )
+
     def heartbeat(self, agent_id: str, status: str, now: datetime) -> None:
         with self.open() as db:
             db.execute(

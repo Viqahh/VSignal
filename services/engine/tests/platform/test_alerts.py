@@ -1,0 +1,198 @@
+"""Smart alerts: opt-in, one event one alert, and a failure that is recorded."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from app.platform.alerts import KINDS, OUTBOX, Outbox, RecordOnlyChannel, opted_in
+from app.platform.identity import Store
+
+
+@pytest.fixture
+def outbox(tmp_path: Path) -> Outbox:
+    return Outbox(Store(tmp_path / "platform.db").open)
+
+
+class Failing:
+    """A channel that cannot deliver. Its reason must not reach the record."""
+
+    name = "WEBHOOK"
+
+    def __init__(self) -> None:
+        self.attempts = 0
+
+    def send(self, alert: dict) -> None:
+        self.attempts += 1
+        raise ConnectionError("https://hook.example.test/secret-path?token=abcdef")
+
+
+class Sending:
+    name = "WEBHOOK"
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    def send(self, alert: dict) -> None:
+        self.sent.append(alert)
+
+
+def _record(outbox: Outbox, **overrides) -> int | None:
+    body = {
+        "user_id": "u1",
+        "kind": "SIGNAL_ELIGIBLE",
+        "dedupe_key": "signal:M15:2026-01-01T00:00:00+00:00",
+        "subject": "M15 BUY verified",
+        "detail": "A verified BUY was recorded.",
+        "now": datetime.now(UTC),
+    }
+    return outbox.record(**{**body, **overrides})
+
+
+def test_an_unknown_kind_cannot_be_written(outbox: Outbox):
+    with pytest.raises(ValueError, match="unknown alert kind"):
+        _record(outbox, kind="SOMETHING_ELSE")
+
+
+def test_the_same_event_recorded_twice_is_one_alert(outbox: Outbox):
+    assert _record(outbox) is not None
+    assert _record(outbox) is None
+    assert outbox.summary("u1")["total"] == 1
+
+
+def test_the_same_key_for_a_different_account_is_a_different_alert(outbox: Outbox):
+    assert _record(outbox) is not None
+    assert _record(outbox, user_id="u2") is not None
+    assert outbox.summary("u1")["total"] == 1
+    assert outbox.summary("u2")["total"] == 1
+
+
+def test_the_default_channel_records_and_sends_nothing(outbox: Outbox):
+    alert_id = _record(outbox)
+    assert alert_id is not None
+    assert outbox.deliver(alert_id, RecordOnlyChannel()) == "RECORDED"
+    stored = outbox.list("u1")[0]
+    assert stored["channel"] == OUTBOX
+    assert stored["delivery"] == "RECORDED"
+    assert stored["attempts"] == 1
+    assert stored["last_error"] is None
+
+
+def test_a_delivery_failure_is_recorded_rather_than_raised(outbox: Outbox):
+    alert_id = _record(outbox)
+    assert alert_id is not None
+    channel = Failing()
+    assert outbox.deliver(alert_id, channel) == "FAILED"
+    stored = outbox.list("u1")[0]
+    assert stored["delivery"] == "FAILED"
+    assert stored["attempts"] == 1
+    # The type, never the message: a message can carry a URL or a token.
+    assert stored["last_error"] == "ConnectionError"
+    assert "hook.example.test" not in str(stored)
+    assert "abcdef" not in str(stored)
+    assert outbox.summary("u1")["failed"] == 1
+
+
+def test_a_failed_alert_can_be_retried_and_the_attempts_accumulate(outbox: Outbox):
+    alert_id = _record(outbox)
+    assert alert_id is not None
+    outbox.deliver(alert_id, Failing())
+    assert outbox.deliver(alert_id, Failing()) == "FAILED"
+    assert outbox.list("u1")[0]["attempts"] == 2
+    sending = Sending()
+    assert outbox.deliver(alert_id, sending) == "DELIVERED"
+    assert outbox.list("u1")[0]["attempts"] == 3
+    assert sending.sent[0]["subject"] == "M15 BUY verified"
+    # Delivered is terminal: a later attempt does nothing.
+    assert outbox.deliver(alert_id, sending) == "NOT_PENDING"
+    assert len(sending.sent) == 1
+
+
+def test_an_alert_carries_only_what_was_recorded(outbox: Outbox):
+    alert_id = _record(outbox, context={"bar_open_utc": "2026-01-01T00:00:00+00:00"})
+    assert alert_id is not None
+    outbox.deliver(alert_id, RecordOnlyChannel())
+    stored = outbox.list("u1")[0]
+    assert stored["kind"] == "SIGNAL_ELIGIBLE"
+    assert stored["severity"] == KINDS["SIGNAL_ELIGIBLE"]
+    assert stored["context"] == {"bar_open_utc": "2026-01-01T00:00:00+00:00"}
+
+
+def test_nothing_is_opted_in_by_default(outbox: Outbox):
+    assert not any(opted_in({}, kind) for kind in KINDS)
+    assert not opted_in({"alert:SIGNAL_ELIGIBLE": "on"}, "SIGNAL_ELIGIBLE")
+    assert opted_in({"alert:SIGNAL_ELIGIBLE": "ON"}, "SIGNAL_ELIGIBLE")
+
+
+def test_alerts_older_than_the_retention_window_are_pruned(outbox: Outbox):
+    old = datetime.now(UTC) - timedelta(days=40)
+    assert _record(outbox, now=old) is not None
+    assert _record(outbox, dedupe_key="recent") is not None
+    assert outbox.prune(datetime.now(UTC)) == 1
+    assert outbox.summary("u1")["total"] == 1
+
+
+# --- through the live platform ------------------------------------------------
+
+
+def test_an_alert_the_user_did_not_opt_into_is_never_recorded(account):
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    account.arm_execution()
+    result = account.observe().json()
+    assert result["state"] == "OBSERVED"
+    assert result["alerts"] == []
+    assert account.dashboard()["alerts"]["summary"]["total"] == 0
+
+
+def test_opting_in_records_the_signal_and_the_entry(account):
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    account.opt_in("SIGNAL_ELIGIBLE", "EXECUTION_FILLED")
+    account.arm_execution()
+    account.observe()
+    listed = account.get("/alerts").json()
+    kinds = {alert["kind"] for alert in listed["alerts"]}
+    assert kinds == {"SIGNAL_ELIGIBLE", "EXECUTION_FILLED"}
+    assert all(alert["delivery"] == "RECORDED" for alert in listed["alerts"])
+    assert listed["opted_in"] == ["EXECUTION_FILLED", "SIGNAL_ELIGIBLE"]
+
+
+def test_the_dashboard_states_that_no_sending_channel_is_enabled(account):
+    delivery = account.dashboard()["alerts"]["delivery"]
+    assert delivery["channel"] == OUTBOX
+    assert delivery["state"] == "RECORD_ONLY"
+    assert "No push, email or webhook delivery is enabled" in delivery["detail"]
+
+
+def test_an_unknown_alert_kind_cannot_be_opted_into(account):
+    assert account.post(
+        "/alerts/opt", {"kind": "ANYTHING", "enabled": True}
+    ).status_code == 422
+
+
+def test_a_source_failure_reported_by_the_agent_is_recorded_and_fails_closed(account):
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    account.opt_in("MONITORING_DEGRADED")
+    reported = account.client.post(
+        "/api/platform/agent/failure",
+        json={"reason": "SOURCE_UNAVAILABLE", "timeframe": "M15"},
+        headers=account.agent_headers(),
+    )
+    assert reported.status_code == 200, reported.text
+    alerts = account.get("/alerts").json()["alerts"]
+    assert {alert["kind"] for alert in alerts} == {"MONITORING_DEGRADED"}
+    assert "SOURCE_UNAVAILABLE" in alerts[0]["detail"]
+    # Reporting the same failure again is the same event, so it is one alert.
+    assert account.client.post(
+        "/api/platform/agent/failure",
+        json={"reason": "SOURCE_UNAVAILABLE", "timeframe": "M15"},
+        headers=account.agent_headers(),
+    ).status_code == 200
+    assert len(account.get("/alerts").json()["alerts"]) == 1
