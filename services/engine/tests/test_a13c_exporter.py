@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.performance import historical
+from app.performance.contracts import HistoricalAnalyticsResponse
 from scripts import export_historical_release as exporter
 
 
@@ -173,3 +174,78 @@ def test_private_output_location_required(sealed_fixture, monkeypatch, location)
         output.chmod(0o755)
     assert export(monkeypatch, source, output) == 1
     assert list(output.iterdir()) == []
+
+
+def interactive_response(population: str, dimension: str):
+    rate = {
+        "value": "0.123456789012", "numerator": 1, "denominator": 8,
+        "sample_size": 8, "suppressed": False,
+        "suppression_reason": None, "min_required": None,
+    }
+    return HistoricalAnalyticsResponse.model_validate({
+        "evidence_class": "HISTORICAL_SIMULATED",
+        "population": population, "dimension": dimension, "asset_class": None,
+        "window": {"start": historical.WINDOW_START, "end": historical.WINDOW_END},
+        "provenance": {
+            "report_hash": exporter.REPORT_CORE_SHA256,
+            "report_file_sha256": exporter.REPORT_FILE_SHA256,
+            "dataset_version": "fixture-only",
+            "aggregation_contract_version": "a10b5-full-replay-aggregation-v0.1",
+            "outcome_policy_version": "historical-outcome-policy-v0.2",
+        },
+        "metrics": None, "context_counts": None,
+        "candidate_counts": None, "target_counts": None,
+        "breakdowns": [{
+            "key": "FIXTURE", "metrics": {
+                "signal_coverage": rate if dimension == "instrument" else None,
+                **{name: rate for name in (
+                    "tp_vs_sl", "resolution_rate", "expired_rate", "ambiguous_rate",
+                )},
+            },
+            "candidate_counts": {"private_extra": 99},
+            "target_counts": {
+                "tp_hit": 1, "sl_hit": 1, "expired": 1, "ambiguous": 1,
+                "insufficient_data": 0, "open": 0,
+            },
+            "warnings": ["LOW_SAMPLE"],
+        }],
+        "warnings": ["LOW_SAMPLE"],
+    })
+
+
+def test_interactive_exact_eight_slices_and_private_manifest(sealed_fixture, monkeypatch):
+    source, output = sealed_fixture
+    monkeypatch.setattr(
+        exporter, "historical_slice",
+        lambda _core, *, population, dimension: interactive_response(population, dimension),
+    )
+    monkeypatch.setattr(sys, "argv", [
+        "export", "--report", str(source), "--output-dir", str(output), "--interactive",
+    ])
+    assert exporter.main() == 0
+    artifact = json.loads((output / exporter.INTERACTIVE_ARTIFACT_NAME).read_bytes())
+    manifest = json.loads((output / exporter.INTERACTIVE_MANIFEST_NAME).read_bytes())
+    assert len(artifact["slices"]) == 8
+    assert [
+        (item["population"], item["dimension"]) for item in artifact["slices"]
+    ] == list(exporter.INTERACTIVE_SLICES)
+    assert all(
+        item["breakdowns"][0]["metrics"]["tp_vs_sl"]["value"] == "0.123456789012"
+        for item in artifact["slices"]
+    )
+    assert all(item["breakdowns"][0]["candidate_counts"] is None for item in artifact["slices"])
+    assert manifest["status"] == "ENGINEERING_PREVIEW"
+    assert len(manifest["cells"]) == 8
+    assert manifest["artifact_sha256"] == hashlib.sha256(
+        (output / exporter.INTERACTIVE_ARTIFACT_NAME).read_bytes()
+    ).hexdigest()
+    assert exporter.main() == 1  # immutable overwrite refusal
+
+
+def test_interactive_wrong_slice_refused(monkeypatch):
+    monkeypatch.setattr(
+        exporter, "historical_slice",
+        lambda _core, *, population, dimension: interactive_response("wrong-population", dimension),
+    )
+    with pytest.raises(ValueError):
+        exporter.project_interactive({})

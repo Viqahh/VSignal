@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { performanceMode } from "../../lib/server/performanceGate";
 
 class NotFound extends Error {}
@@ -8,7 +10,9 @@ const loadHistoricalEvidence = vi.hoisted(() => vi.fn());
 const loadForwardEvidence = vi.hoisted(() => vi.fn());
 const readHistoricalRelease = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/server/performanceEvidence", () => ({ loadHistoricalEvidence, loadForwardEvidence }));
-vi.mock("../../lib/server/publicHistoricalRelease", () => ({ readHistoricalRelease }));
+vi.mock("../../lib/server/publicHistoricalRelease", async (original) => ({
+  ...await original<typeof import("../../lib/server/publicHistoricalRelease")>(), readHistoricalRelease,
+}));
 vi.mock("../../lib/server/performanceGate", async (original) => ({
   ...await original<typeof import("../../lib/server/performanceGate")>(),
   performanceMode: vi.fn(),
@@ -29,6 +33,7 @@ const released = {
     warnings: [],
   },
 };
+const historical = JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "performance.json"), "utf8")).historical;
 
 async function page(params: Record<string, string> = {}) {
   const { default: PerformancePage } = await import("../../app/performance/page");
@@ -76,5 +81,53 @@ describe("historical release page", () => {
     expect(screen.getByText(/Interactive UI Preview — No analytics data loaded/)).toBeInTheDocument();
     expect(loadHistoricalEvidence).not.toHaveBeenCalled();
     expect(loadForwardEvidence).not.toHaveBeenCalled();
+  });
+
+  it("renders the finite interactive preview from artifact rows without an engine read", async () => {
+    readHistoricalRelease.mockReturnValue({
+      artifactSha256: "a".repeat(64),
+      release: {
+        schema_version: "a13c-historical-interactive-v2",
+        release_id: "a10b5-historical-interactive-2022-2024-v2",
+        slices: [{ ...historical, population: "risk-v0.3/TP2", dimension: "instrument" }],
+      },
+    });
+    await page({ target: "CRYPTO_TP2", dimension: "instrument", row: "TREND_FOLLOWING" });
+    expect(screen.getByTestId("metric-evidence-status")).toHaveTextContent("risk-v0.3/TP2 · TREND_FOLLOWING");
+    expect(screen.getByTestId("historical-breakdown").querySelector('[data-key="TREND_FOLLOWING"]')?.closest("tr")).toHaveAttribute("data-selected", "true");
+    expect(loadHistoricalEvidence).not.toHaveBeenCalled();
+    expect(loadForwardEvidence).not.toHaveBeenCalled();
+    cleanup();
+    await page({ target: "CRYPTO_TP2", dimension: "year" });
+    expect(screen.getByTestId("performance-unavailable")).toHaveTextContent("instrument and timeframe rows only");
+    cleanup();
+    vi.mocked(performanceMode).mockReturnValue("public_historical_release");
+    await page({ target: "CRYPTO_TP2", dimension: "instrument" });
+    expect(screen.getByText(/Interactive UI Preview — No analytics data loaded/)).toBeInTheDocument();
+    expect(loadHistoricalEvidence).not.toHaveBeenCalled();
+  });
+
+  it("renders only an approved public row without private provenance or A12 reads", async () => {
+    vi.mocked(performanceMode).mockReturnValue("public_historical_release");
+    readHistoricalRelease.mockReturnValue({ artifactSha256: "a".repeat(64), release: {
+      schema_version: "a13c-historical-public-v2", release_id: "a13c-historical-public-fixture",
+      slices: [{ evidence_class: "HISTORICAL_SIMULATED", population: "risk-v0.3/TP2",
+        dimension: "instrument", window: historical.window,
+        provenance: { aggregation_contract_version: historical.provenance.aggregation_contract_version,
+          outcome_policy_version: historical.provenance.outcome_policy_version },
+        breakdowns: [{ key: "TREND_FOLLOWING", metrics: historical.breakdowns[0].metrics, warnings: [] }],
+      }],
+    } });
+    await page({ target: "CRYPTO_TP2", dimension: "instrument", row: "TREND_FOLLOWING" });
+    expect(screen.getByTestId("metric-evidence-status")).toHaveTextContent("risk-v0.3/TP2 · TREND_FOLLOWING");
+    expect(screen.getByText("Release SHA-256")).toBeInTheDocument();
+    expect(screen.queryByText("Report hash")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dataset version")).not.toBeInTheDocument();
+    expect(loadHistoricalEvidence).not.toHaveBeenCalled();
+    expect(loadForwardEvidence).not.toHaveBeenCalled();
+    cleanup();
+    await page({ target: "CRYPTO_TP3", dimension: "instrument" });
+    expect(screen.getByTestId("performance-unavailable")).toHaveTextContent("explicitly approved");
+    expect(screen.queryByTestId("metric-tp-vs-sl")).not.toBeInTheDocument();
   });
 });
