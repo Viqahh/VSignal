@@ -23,7 +23,7 @@ loopback-only owner boundary as monitoring:
 | `services/engine/app/local_gold_exec.py` | Validated settings, risk gates, order lifecycle, durable ledger |
 | `services/engine/app/api/local_gold_exec.py` | `/api/local/gold/exec*`, under the existing owner guard |
 | `apps/web/app/gold/` | The five tabs, the inline SVG chart, shared view types |
-| `mt5/local_gold_scheduler.py` | G8A: independent M15/H1 completed-bar scheduling, durable state, lifecycle, the `/cycle` client |
+| `mt5/local_gold_scheduler.py` | G8A: independent M15/H1 completed-bar scheduling, durable state, lifecycle, the `/cycle` client. G8B1: sleep/wake clock recovery and backend-outage reporting |
 | `services/engine/app/local_gold_scheduler_status.py` | G8A: read-only scheduler health for the status view |
 
 ## What is authoritative, and what is not
@@ -261,7 +261,7 @@ established for that candle.
 | Boundary | How it holds |
 |---|---|
 | Evidence transport | Untouched. `local_gold_runner.Backend` — the transport that would carry a real terminal capture — stays disabled, and the scheduler neither imports nor replaces it. The scheduler's `CycleClient` speaks one route, `/cycle`, over loopback, with the owner token read from the environment so it never appears in `ps`. |
-| Real monitoring | The CLI has no real mode. `run` without `--synthetic-backend` prints what is still outstanding and exits 2. The flag only states the operator's intent: before **every** cycle request the scheduler asks the target itself for `GET /api/local/gold/synthetic-demo`, a route served by the synthetic demo fixture and present in no engine router. A normal owner-local engine answers 404 and is `BLOCKED` with `BACKEND_NOT_SYNTHETIC` before any cycle is requested, however loopback, owner-authorized and otherwise valid it is. Unreachable, non-200, a non-object body or any other marker is refused the same way. |
+| Real monitoring | The CLI has no real mode. `run` without `--synthetic-backend` prints what is still outstanding and exits 2. The flag only states the operator's intent: before **every** cycle request the scheduler asks the target itself for `GET /api/local/gold/synthetic-demo`, a route served by the synthetic demo fixture and present in no engine router. A normal owner-local engine answers 404 and is `BLOCKED` with `BACKEND_NOT_SYNTHETIC` before any cycle is requested, however loopback, owner-authorized and otherwise valid it is. A non-200, a non-object body or any other marker is refused the same way, because each of those is the target *answering*. G8B1 separates the case where nothing answered at all — unreachable, refused, reset or too late — which proves nothing about what the target is and is `DEGRADED` with `BACKEND_UNAVAILABLE`; no cycle is requested either way. |
 | Execution | Simulated auto execution is not wired to this loop and stays off by default. No order, notification, provider request or terminal read happens anywhere in it. |
 | Invented data | A candle nobody cycled stays missed: counted, reported, never back-filled. Replaying a past candle's decision would misstate when it was made. |
 | Duplicates | One attempt per `(timeframe, completed bar)`. The claim is written durably **before** the attempt, so a crash mid-cycle is reported `INTERRUPTED` and is **never** retried — a missed cycle is safe, a doubled one is not. The engine's own watermark remains the durable authority. |
@@ -313,8 +313,10 @@ the owner's manual session. The process health is the worst of its timeframes'.
 | Missed candles, or a recovered interrupted claim | `DEGRADED` | current bar only |
 | Verdict not `VERIFIED` (`STALE`, `UNAVAILABLE`, `MISMATCH`, `MISSED`) | `DEGRADED` | yes, and it counts as a fault |
 | Backend unavailable, attempt failed, attempt timed out | `DEGRADED` | attempted, not retried |
+| Backend unreachable at the identity gate (`BACKEND_UNAVAILABLE`) | `DEGRADED` | no, and nothing is claimed |
+| Backend answered and is not the synthetic demo (`BACKEND_NOT_SYNTHETIC`) | `BLOCKED` | no |
 | Policy absent, unreadable, expired, not yet valid, or for another timeframe | `BLOCKED` | no |
-| Host clock moved backwards, or drifted from the monotonic source | `BLOCKED` for that tick | no |
+| Host clock moved backwards, or drifted from the monotonic source | `BLOCKED` for that tick, cleared by the next trustworthy reading | no |
 | Not ticking | `STOPPED` | no |
 
 A verdict that is not `VERIFIED` is no evidence that monitoring is healthy, so
@@ -385,15 +387,68 @@ each one keeps it `BLOCKED` rather than guessing:
    notification stays `DISABLED`.
 9. A final CI run on the exact merge SHA.
 
+## G8B1 — sleep/wake and backend recovery (offline, synthetic backend only)
+
+**Status: IMPLEMENTED / OFFLINE ONLY / PM REVIEW PENDING.** A bounded
+reliability patch on the G8A scheduler, not a monitoring subsystem of its own.
+G8A's design is unchanged: same boundaries, same durable claim, same
+zero-retry-per-bar policy, same single instance, same identity check, and no
+new background loop, request or provider call.
+
+Two things were wrong, and both were reproduced as failing tests before
+anything was changed.
+
+**A clock refusal outlived the reading that caused it.** A host that sleeps
+leaves the wall clock ahead of a monotonic source that stopped counting, so the
+first tick after waking cannot name a candle and is refused — which is
+correct, and stays. But the refusal was written into the same latch that holds
+a *verification* outcome, so it survived every later tick until some cycle
+happened to succeed. A five-minute nap therefore left the owner's dashboard
+reporting `BLOCKED` until the next boundary — most of an hour on H1 — while the
+scheduler was in fact healthy and would cycle the next candle. The clock gate
+is per-tick, so a reading that agrees with the monotonic source again now
+clears it. Only the clock's own two reasons are cleared: a latched
+verification outcome, a missed candle and a recovered interruption are facts
+about a candle, and a sleep/wake cannot launder them.
+
+**Transport unavailability was reported as a proven real engine.** The identity
+gate refused every failure as `BACKEND_NOT_SYNTHETIC` → `BLOCKED`, including a
+backend that was merely unreachable, refused, reset mid-read or too late. Those
+two cases need opposite handling and could not be told apart: a target that
+never answered has said nothing about what it is, so it is a recoverable
+outage, while one that *answered* and is not the demo fixture has proven itself
+and must stay refused. A transport failure is now `BACKEND_UNAVAILABLE` →
+`DEGRADED`; an answered non-200, a non-object body or a wrong marker is still
+`BACKEND_NOT_SYNTHETIC` → `BLOCKED`. Fail-closed is unchanged in both: no cycle
+is requested, nothing is claimed and no real engine is called.
+
+What was already right, and is now proven by test rather than assumed: missed
+completed bars are counted and never back-filled; only the candle that is
+current now is ever cycled; a candle claimed before a sleep settles as
+`INTERRUPTED` and is never retried or upgraded to a verification nothing
+performed; a rewound clock cannot re-ask for a handled candle, because every
+bar it can name is at or before the durable watermark; M15 and H1 keep separate
+bookkeeping, health and reason across a sleep; a restart preserves the
+no-replay guarantee; and recovery does not clear a failed verification merely
+because the process is alive. A candle that was never claimed is not a replay,
+so a backend that recovers while that candle is still current may still cycle
+it.
+
+Twenty scheduler tests cover these, with a fake clock and simulated backend
+failures throughout — no test sleeps a Mac or waits for a real boundary. The
+sleep cases run twice, once for a monotonic source that counted the suspend and
+once for one that did not, because which of those a host shows is a platform
+detail the scheduler must not depend on.
+
 ### Remaining G8B reliability work
 
 Named here, deliberately not built: owner-visible alerting when the scheduler
-itself stops or blocks (needs D6); sleep/wake and network-loss behaviour on a
-real laptop across long runs; a bounded retry policy for a backend that is
-briefly unavailable (today one attempt per bar, never retried, which is the
-safe direction but loses a recoverable cycle); log rotation and a bounded
-on-disk history of scheduler transitions; a supervised restart budget so a
-crash loop is visible rather than silent; and the first real end-to-end run
+itself stops or blocks (G8B3, needs D6); a launchd crash-loop and restart-budget
+policy so a crash loop is visible rather than silent (G8B2); log rotation and a
+bounded on-disk history of scheduler transitions (G8B2); a bounded retry policy
+for a backend that is briefly unavailable (still one attempt per claimed bar,
+never retried — the safe direction, and it still loses a recoverable cycle);
+observation of a real laptop across long runs; and the first real end-to-end run
 once the gates above are granted.
 
 ## Remaining prerequisites before any MT5 demo order may be sent

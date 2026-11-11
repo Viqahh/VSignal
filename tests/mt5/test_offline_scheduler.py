@@ -29,6 +29,8 @@ from mt5.local_gold_scheduler import (
     BACKEND_UNAVAILABLE,
     BAR_ALREADY_HANDLED,
     BLOCKED,
+    CLOCK_DRIFT,
+    CLOCK_WENT_BACKWARDS,
     CYCLE_REFUSED,
     CYCLE_TIMEOUT,
     DEGRADED,
@@ -914,7 +916,10 @@ class SyntheticEnforcement(SchedulerCase):
 
         outcome = scheduler.tick()
 
-        self.assertEqual(outcome["M15"]["reason"], BACKEND_NOT_SYNTHETIC)
+        # G8B1: still refused before any cycle, but a target that never
+        # answered has proven nothing about what it is, so the reason is the
+        # transport being down and not a verdict on the backend's identity.
+        self.assertEqual(outcome["M15"]["reason"], BACKEND_UNAVAILABLE)
         self.assertEqual(Counter.requests, [])
 
     def test_the_backend_is_re_confirmed_for_every_cycle_it_is_asked_for(self):
@@ -943,6 +948,504 @@ class SyntheticEnforcement(SchedulerCase):
 
         self.assertEqual(outcome["M15"]["reason"], BACKEND_NOT_SYNTHETIC)
         self.assertEqual(len(Counter.requests), 1)  # no second cycle request
+
+
+class SleepWake(SchedulerCase):
+    """G8B1: a host that slept, and a clock that cannot be taken on trust.
+
+    macOS sleep is simulated in both directions, because which one a host shows
+    is a platform detail this scheduler must not depend on. A monotonic source
+    that *stopped* while the host slept leaves the wall clock racing ahead of
+    it, so the first tick after waking is refused as drift; one that *kept
+    counting* agrees with the wall clock, so that tick proceeds and the gap
+    shows up as missed candles. Both must be safe, and neither may replay a
+    decision or invent a candle.
+
+    No test here sleeps a Mac or waits for a boundary: the clock is a value a
+    test moves on purpose.
+    """
+
+    def sleeping(self, timeframes=("M15",), *, monotonic_counts_sleep, **kwargs):
+        """A scheduler plus a `sleep_host` that moves the clock like a suspend.
+
+        The monotonic fake tracks the wall clock minus however long the host
+        has been suspended, so ordinary ticks always agree and only a simulated
+        sleep can introduce a disagreement.
+        """
+        clock = Clock()
+        slept = {"seconds": 0.0}
+
+        def monotonic():
+            lost = 0.0 if monotonic_counts_sleep else slept["seconds"]
+            return clock.now.timestamp() - lost
+
+        scheduler, cycles = self.build(
+            timeframes, clock=clock, monotonic=monotonic, **kwargs
+        )
+
+        def sleep_host(**delta):
+            lost = timedelta(**delta).total_seconds()
+            slept["seconds"] += lost
+            clock.advance(**delta)
+
+        return scheduler, cycles, clock, sleep_host
+
+    # -- 1. ordinary progression -------------------------------------------- #
+
+    def test_ordinary_clock_progression_cycles_each_bar_once(self):
+        for counts_sleep in (True, False):
+            self.state_path = self.directory / f"ordinary-{counts_sleep}.json"
+            scheduler, cycles, clock, _sleep = self.sleeping(
+                monotonic_counts_sleep=counts_sleep,
+                policies={"M15": policy_file(self.directory, "M15", hours=72)},
+            )
+            for _ in range(3):
+                scheduler.tick()
+                clock.advance(minutes=15)
+            frame = scheduler.state.frame("M15")
+            self.assertEqual(cycles.bars, [
+                datetime(2026, 11, 11, 11, 45, tzinfo=UTC),
+                datetime(2026, 11, 11, 12, 0, tzinfo=UTC),
+                datetime(2026, 11, 11, 12, 15, tzinfo=UTC),
+            ], counts_sleep)
+            self.assertEqual(frame["health"], RUNNING, counts_sleep)
+            self.assertEqual(frame["missed_bars"], 0, counts_sleep)
+
+    # -- 2. a short sleep inside one bar ------------------------------------ #
+
+    def test_a_short_sleep_crossing_no_boundary_cycles_nothing_new(self):
+        """Five minutes asleep, no boundary crossed: nothing is due on waking."""
+        for counts_sleep in (True, False):
+            self.state_path = self.directory / f"short-{counts_sleep}.json"
+            scheduler, cycles, _clock, sleep_host = self.sleeping(
+                monotonic_counts_sleep=counts_sleep,
+            )
+            scheduler.tick()
+            sleep_host(minutes=5)
+            scheduler.tick()
+            frame = scheduler.state.frame("M15")
+            # The 11:45 candle was cycled before the sleep and is not cycled again.
+            self.assertEqual(cycles.bars, [datetime(2026, 11, 11, 11, 45, tzinfo=UTC)])
+            self.assertEqual(frame["missed_bars"], 0, counts_sleep)
+            self.assertIsNone(frame["in_flight_bar_utc"], counts_sleep)
+
+    def test_a_spent_clock_refusal_does_not_outlive_the_tick_that_caused_it(self):
+        """G8B1 finding 2: a woken host whose clock is trustworthy again.
+
+        The drifting tick is refused, which is right. But the refusal is about
+        one clock *reading*, not about a candle, so once the wall clock and the
+        monotonic source agree again the timeframe must stop reporting
+        `BLOCKED` — otherwise a five-minute nap leaves the owner's dashboard
+        claiming monitoring is blocked until the next boundary, which for H1 is
+        most of an hour, while the scheduler is in fact healthy and will cycle
+        the next candle.
+        """
+        scheduler, cycles, clock, sleep_host = self.sleeping(
+            monotonic_counts_sleep=False,
+        )
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["health"], RUNNING)
+
+        sleep_host(minutes=5)
+        outcome = scheduler.tick()
+        # Fail closed on the reading itself: refused, and no candle named.
+        self.assertEqual(outcome["M15"]["action"], BLOCKED)
+        self.assertEqual(scheduler.state.frame("M15")["reason"], CLOCK_DRIFT)
+
+        clock.advance(seconds=5)  # the two sources agree again
+        outcome = scheduler.tick()
+
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(frame["health"], RUNNING)
+        self.assertEqual(frame["reason"], BAR_ALREADY_HANDLED)
+        self.assertEqual(outcome["M15"]["action"], "SKIPPED")
+        # Clearing the spent refusal cycles nothing and invents nothing.
+        self.assertEqual(cycles.bars, [datetime(2026, 11, 11, 11, 45, tzinfo=UTC)])
+        self.assertEqual(frame["missed_bars"], 0)
+
+    def test_clearing_a_clock_refusal_never_clears_a_real_fault(self):
+        """A latched verification outcome is a fact about a candle; it survives.
+
+        Only the clock's own two reasons are spent by a trustworthy reading. A
+        failed cycle, a missed candle or a recovered interruption must still
+        read as `DEGRADED` after a sleep/wake, or the nap would launder it.
+        """
+        cycles = Cycles(answers={"M15": {"verification": "MISMATCH"}})
+        scheduler, _c, clock, sleep_host = self.sleeping(
+            monotonic_counts_sleep=False, cycles=cycles,
+        )
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["health"], DEGRADED)
+
+        sleep_host(minutes=5)
+        scheduler.tick()              # refused as drift
+        clock.advance(seconds=5)
+        scheduler.tick()              # trustworthy again
+
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(frame["health"], DEGRADED)
+        self.assertEqual(frame["reason"], "MISMATCH")
+
+    # -- 3. one and many missed boundaries ---------------------------------- #
+
+    def test_a_sleep_across_one_m15_boundary_reports_it_and_cycles_only_now(self):
+        for counts_sleep in (True, False):
+            self.state_path = self.directory / f"one-{counts_sleep}.json"
+            scheduler, cycles, clock, sleep_host = self.sleeping(
+                monotonic_counts_sleep=counts_sleep,
+            )
+            scheduler.tick()                       # cycles 11:45
+            sleep_host(minutes=20)                 # 12:20:30 -> 12:00 completed
+            scheduler.tick()
+            clock.advance(seconds=5)
+            scheduler.tick()
+            frame = scheduler.state.frame("M15")
+            self.assertEqual(cycles.bars, [
+                datetime(2026, 11, 11, 11, 45, tzinfo=UTC),
+                datetime(2026, 11, 11, 12, 0, tzinfo=UTC),
+            ], counts_sleep)
+            # 12:00 was the next bar in sequence, so nothing was skipped.
+            self.assertEqual(frame["missed_bars"], 0, counts_sleep)
+            self.assertEqual(frame["last_outcome"], "VERIFIED", counts_sleep)
+
+    def test_a_sleep_across_many_m15_boundaries_counts_them_and_back_fills_none(self):
+        for counts_sleep in (True, False):
+            self.state_path = self.directory / f"many-{counts_sleep}.json"
+            scheduler, cycles, clock, sleep_host = self.sleeping(
+                monotonic_counts_sleep=counts_sleep,
+                policies={"M15": policy_file(self.directory, "M15", hours=72)},
+            )
+            scheduler.tick()                       # cycles 11:45
+            sleep_host(hours=2)                    # 14:00:30 -> 13:45 completed
+            scheduler.tick()
+            clock.advance(seconds=5)
+            scheduler.tick()
+            frame = scheduler.state.frame("M15")
+            # Only the candle that is current now. The eight in between are
+            # counted as missed and never cycled: a decision about a candle
+            # that has passed would be a lie about when it was made.
+            self.assertEqual(cycles.bars, [
+                datetime(2026, 11, 11, 11, 45, tzinfo=UTC),
+                datetime(2026, 11, 11, 13, 45, tzinfo=UTC),
+            ], counts_sleep)
+            self.assertEqual(frame["missed_bars"], 7, counts_sleep)
+            self.assertEqual(frame["health"], DEGRADED, counts_sleep)
+            self.assertTrue(frame["reason"].startswith(MISSED_BARS), counts_sleep)
+
+    # -- 4. H1 independence ------------------------------------------------- #
+
+    def test_a_sleep_across_an_h1_boundary_keeps_the_two_timeframes_independent(self):
+        for counts_sleep in (True, False):
+            self.state_path = self.directory / f"h1-{counts_sleep}.json"
+            scheduler, cycles, clock, sleep_host = self.sleeping(
+                ("M15", "H1"),
+                monotonic_counts_sleep=counts_sleep,
+                policies={
+                    "M15": policy_file(self.directory, "M15", hours=72),
+                    "H1": policy_file(self.directory, "H1", hours=72),
+                },
+            )
+            scheduler.tick()                       # M15 11:45, H1 11:00
+            sleep_host(hours=1, minutes=30)        # 13:30:30
+            scheduler.tick()
+            clock.advance(seconds=5)
+            scheduler.tick()
+
+            by_frame = {}
+            for timeframe, bar in cycles.asked:
+                by_frame.setdefault(timeframe, []).append(bar)
+            # Each timeframe keeps its own bookkeeping: M15 skipped five
+            # candles, H1 skipped one, and neither number is borrowed.
+            self.assertEqual(by_frame["M15"], [
+                datetime(2026, 11, 11, 11, 45, tzinfo=UTC),
+                datetime(2026, 11, 11, 13, 15, tzinfo=UTC),
+            ], counts_sleep)
+            self.assertEqual(by_frame["H1"], [
+                datetime(2026, 11, 11, 11, 0, tzinfo=UTC),
+                datetime(2026, 11, 11, 12, 0, tzinfo=UTC),
+            ], counts_sleep)
+            self.assertEqual(scheduler.state.frame("M15")["missed_bars"], 5, counts_sleep)
+            self.assertEqual(scheduler.state.frame("H1")["missed_bars"], 0, counts_sleep)
+
+    def test_one_timeframes_clock_recovery_does_not_speak_for_the_other(self):
+        """A blocked H1 policy stays blocked while M15 recovers from the nap."""
+        scheduler, _cycles, clock, sleep_host = self.sleeping(
+            ("M15", "H1"),
+            monotonic_counts_sleep=False,
+            policies={"M15": policy_file(self.directory, "M15", hours=72), "H1": None},
+        )
+        scheduler.tick()
+        sleep_host(minutes=5)
+        scheduler.tick()
+        clock.advance(seconds=5)
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["health"], RUNNING)
+        self.assertEqual(scheduler.state.frame("H1")["health"], BLOCKED)
+        self.assertTrue(scheduler.state.frame("H1")["reason"].startswith(POLICY_ABSENT))
+
+    # -- 5. a clock that moved backwards ------------------------------------ #
+
+    def test_a_backward_clock_is_detected_and_replays_nothing_when_it_resumes(self):
+        """A wall clock behind the monotonic source cannot name a candle.
+
+        The tick is refused, and — the part that matters — the durable
+        watermark means the rewound clock cannot re-ask for a candle that was
+        already cycled, because every bar it can name is at or before the one
+        on disk.
+        """
+        scheduler, cycles, clock, _sleep = self.sleeping(
+            monotonic_counts_sleep=True,
+            policies={"M15": policy_file(self.directory, "M15", hours=72)},
+        )
+        scheduler.tick()                           # cycles 11:45
+        clock.advance(minutes=-40)                 # 11:20:30
+        outcome = scheduler.tick()
+        self.assertEqual(outcome["M15"]["action"], BLOCKED)
+        self.assertEqual(scheduler.state.frame("M15")["reason"], CLOCK_WENT_BACKWARDS)
+
+        # The clock keeps running from where it was rewound to, so readings now
+        # agree with the monotonic source and are trusted again.
+        for _ in range(4):
+            clock.advance(minutes=5)
+            scheduler.tick()
+
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(cycles.bars, [datetime(2026, 11, 11, 11, 45, tzinfo=UTC)])
+        self.assertEqual(frame["last_bar_utc"], "2026-11-11T11:45:00+00:00")
+        self.assertEqual(frame["cycles_attempted"], 1)
+        self.assertEqual(frame["missed_bars"], 0)
+
+    # -- 6. a claim that was in flight when the host slept ------------------ #
+
+    def test_a_candle_claimed_before_the_sleep_is_never_verified_after_it(self):
+        """A pre-sleep claim settles as interrupted; it is not a fresh verdict.
+
+        This is the stale-candle case: the attempt for 11:45 never reported, so
+        on waking it is closed out as `INTERRUPTED` and the bar stays handled.
+        It is never re-asked, and its outcome is never upgraded to a
+        verification that nothing performed.
+        """
+        for counts_sleep in (True, False):
+            self.state_path = self.directory / f"inflight-{counts_sleep}.json"
+            scheduler, cycles, clock, sleep_host = self.sleeping(
+                monotonic_counts_sleep=counts_sleep,
+                policies={"M15": policy_file(self.directory, "M15", hours=72)},
+            )
+            claimed = datetime(2026, 11, 11, 11, 45, tzinfo=UTC)
+            frame = scheduler.state.frame("M15")
+            frame["in_flight_bar_utc"] = claimed.isoformat()
+            frame["cycles_attempted"] = 1
+            scheduler.state.save()
+
+            sleep_host(minutes=40)                 # 12:40:30 -> 12:15 completed
+            scheduler.tick()
+            clock.advance(seconds=5)
+            scheduler.tick()
+
+            frame = scheduler.state.frame("M15")
+            self.assertNotIn(claimed, cycles.bars, counts_sleep)
+            self.assertIsNone(frame["in_flight_bar_utc"], counts_sleep)
+            self.assertEqual(frame["health"], DEGRADED, counts_sleep)
+            self.assertEqual(frame["reason"], INTERRUPTED, counts_sleep)
+            self.assertEqual(cycles.bars, [datetime(2026, 11, 11, 12, 15, tzinfo=UTC)],
+                             counts_sleep)
+
+
+class BackendOutage(SchedulerCase):
+    """G8B1: a local backend that goes away, and one that is proven wrong.
+
+    The distinction this class exists for: a backend that never answered has
+    said nothing about what it is, so it is a recoverable outage (`DEGRADED`);
+    a backend that *did* answer and is not the synthetic demo has proven
+    itself, and stays refused (`BLOCKED`) however long it stays up. Conflating
+    them either hides an outage or permanently blocks on a blip.
+    """
+
+    def failing(self, reason, detail="injected"):
+        def confirm():
+            raise CycleUnavailable(reason, detail)
+        return confirm
+
+    # -- 7/8. unreachable, and too late ------------------------------------- #
+
+    def test_an_unreachable_backend_degrades_and_calls_no_engine(self):
+        asked = []
+        scheduler, _cycles = self.build(
+            cycles=lambda frame, bar: asked.append((frame, bar)),
+            confirm=self.failing(BACKEND_UNAVAILABLE, "URLError:ConnectionRefusedError"),
+        )
+
+        outcome = scheduler.tick()
+
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(outcome["M15"]["reason"], BACKEND_UNAVAILABLE)
+        self.assertEqual(frame["health"], DEGRADED)
+        self.assertTrue(frame["reason"].startswith(BACKEND_UNAVAILABLE))
+        # Truthfully degraded without calling a real engine: no cycle request,
+        # nothing claimed, nothing counted, and the bar is not marked handled.
+        self.assertEqual(asked, [])
+        self.assertEqual(frame["cycles_attempted"], 0)
+        self.assertIsNone(frame["last_bar_utc"])
+        self.assertIsNone(frame["in_flight_bar_utc"])
+
+    def test_a_backend_that_answers_too_late_degrades_rather_than_blocking(self):
+        scheduler, _cycles = self.build(
+            confirm=self.failing(BACKEND_UNAVAILABLE, "URLError:TimeoutError"),
+        )
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["health"], DEGRADED)
+
+    def test_a_cycle_that_disconnects_mid_flight_degrades_and_is_not_retried(self):
+        cycles = Cycles(error=CycleUnavailable(BACKEND_UNAVAILABLE, "URLError:ConnectionReset"))
+        scheduler, _ = self.build(cycles=cycles)
+
+        scheduler.tick()
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(frame["health"], DEGRADED)
+        self.assertEqual(frame["last_outcome"], BACKEND_UNAVAILABLE)
+        # Claimed before the attempt, so the bar is spent: one attempt per bar.
+        self.assertEqual(frame["last_bar_utc"], "2026-11-11T11:45:00+00:00")
+        self.assertIsNone(frame["in_flight_bar_utc"])
+
+        for _ in range(3):
+            scheduler.tick()
+        self.assertEqual(len(cycles.asked), 1)
+
+    def test_a_transport_failure_is_told_apart_from_a_proven_real_backend(self):
+        """The two must not share a reason code, or a blip reads as a real engine."""
+        outcomes = {}
+        for reason in (BACKEND_UNAVAILABLE, BACKEND_NOT_SYNTHETIC):
+            self.state_path = self.directory / f"distinct-{reason}.json"
+            scheduler, _cycles = self.build(confirm=self.failing(reason))
+            outcome = scheduler.tick()
+            outcomes[reason] = (outcome["M15"]["action"],
+                                scheduler.state.frame("M15")["health"])
+        self.assertEqual(outcomes[BACKEND_UNAVAILABLE], (DEGRADED, DEGRADED))
+        self.assertEqual(outcomes[BACKEND_NOT_SYNTHETIC], (BLOCKED, BLOCKED))
+
+    # -- 9. recovery -------------------------------------------------------- #
+
+    def test_a_backend_restored_for_the_next_eligible_bar_is_cycled(self):
+        """An outage spans one candle; the next eligible one is cycled normally."""
+        reachable = {"value": False}
+
+        def confirm():
+            if not reachable["value"]:
+                raise CycleUnavailable(BACKEND_UNAVAILABLE, "URLError")
+
+        scheduler, cycles = self.build(
+            confirm=confirm,
+            policies={"M15": policy_file(self.directory, "M15", hours=72)},
+        )
+        scheduler.tick()                           # 11:45 lost to the outage
+        self.assertEqual(cycles.asked, [])
+        self.assertEqual(scheduler.state.frame("M15")["health"], DEGRADED)
+
+        reachable["value"] = True
+        self.clock.advance(minutes=15)             # 12:15:30 -> 12:00 completed
+        scheduler.tick()
+
+        frame = scheduler.state.frame("M15")
+        # The candle that was current during the outage is counted as missed
+        # and never back-filled; the one that is current now is cycled.
+        self.assertEqual(cycles.bars, [datetime(2026, 11, 11, 12, 0, tzinfo=UTC)])
+        self.assertEqual(frame["last_outcome"], "VERIFIED")
+        self.assertEqual(frame["cycles_recorded"], 1)
+
+    def test_recovery_does_not_clear_a_failed_verification_while_nothing_is_due(self):
+        """Being up again is not being verified, and a restart is not a verdict."""
+        cycles = Cycles(answers={"M15": {"verification": "STALE"}})
+        scheduler, _ = self.build(cycles=cycles)
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["last_outcome"], "STALE")
+
+        # A fresh process over the same durable state, nothing new due.
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        again.tick()
+
+        frame = again.state.frame("M15")
+        self.assertEqual(frame["health"], DEGRADED)
+        self.assertEqual(frame["reason"], "STALE")
+        self.assertEqual(more.asked, [])
+
+    def test_an_outage_degrades_every_tick_without_any_extra_request(self):
+        """No background retry loop: at most the one identity probe per tick."""
+        probes = {"count": 0}
+
+        def confirm():
+            probes["count"] += 1
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, "URLError")
+
+        scheduler, cycles = self.build(confirm=confirm)
+        for _ in range(4):
+            scheduler.tick()
+        self.assertEqual(probes["count"], 4)
+        self.assertEqual(cycles.asked, [])
+        self.assertEqual(scheduler.state.frame("M15")["cycles_attempted"], 0)
+
+    # -- 10. a proven non-synthetic backend --------------------------------- #
+
+    def test_a_proven_non_synthetic_backend_stays_blocked_and_is_never_cycled(self):
+        scheduler, cycles = self.build(
+            confirm=self.failing(BACKEND_NOT_SYNTHETIC, "identity status 404"),
+            policies={"M15": policy_file(self.directory, "M15", hours=72)},
+        )
+        for _ in range(3):
+            scheduler.tick()
+            self.clock.advance(minutes=15)
+
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(frame["health"], BLOCKED)
+        self.assertTrue(frame["reason"].startswith(BACKEND_NOT_SYNTHETIC))
+        self.assertEqual(cycles.asked, [])
+        self.assertEqual(frame["cycles_attempted"], 0)
+
+        # A restart is not an appeal: the refusal is re-derived, not inherited.
+        again, more = self.build(
+            state=State(self.state_path, ("M15",)),
+            confirm=self.failing(BACKEND_NOT_SYNTHETIC, "identity status 404"),
+            policies={"M15": policy_file(self.directory, "M15", hours=72)},
+        )
+        again.tick()
+        self.assertEqual(again.state.frame("M15")["health"], BLOCKED)
+        self.assertEqual(more.asked, [])
+
+    # -- 11. the durable no-replay guarantee across a restart --------------- #
+
+    def test_a_restart_during_an_outage_still_never_replays_an_attempted_bar(self):
+        """The watermark is on disk, so a new process cannot re-ask for a bar."""
+        cycles = Cycles(error=CycleUnavailable(BACKEND_UNAVAILABLE, "URLError"))
+        scheduler, _ = self.build(cycles=cycles)
+        scheduler.tick()                           # 11:45 attempted, failed
+        self.assertEqual(scheduler.state.frame("M15")["last_bar_utc"],
+                         "2026-11-11T11:45:00+00:00")
+
+        # Backend healthy again, but the attempted candle is spent for good.
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        outcome = again.tick()
+
+        self.assertEqual(outcome["M15"]["action"], "SKIPPED")
+        self.assertEqual(outcome["M15"]["reason"], BAR_ALREADY_HANDLED)
+        self.assertEqual(more.asked, [])
+        # And the failed outcome is still what health reports.
+        self.assertEqual(again.state.frame("M15")["health"], DEGRADED)
+        self.assertEqual(again.state.frame("M15")["reason"], BACKEND_UNAVAILABLE)
+
+    def test_an_outage_that_spans_a_restart_leaves_the_bar_unclaimed(self):
+        """An outage before any claim must not fabricate one across a restart."""
+        scheduler, _cycles = self.build(
+            confirm=self.failing(BACKEND_UNAVAILABLE, "URLError"),
+        )
+        scheduler.tick()
+        self.assertIsNone(scheduler.state.frame("M15")["in_flight_bar_utc"])
+        self.assertIsNone(scheduler.state.frame("M15")["last_bar_utc"])
+
+        # The same candle is still current and was never attempted, so a
+        # recovered process may cycle it: that is not a replay.
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        again.tick()
+        self.assertEqual(more.bars, [datetime(2026, 11, 11, 11, 45, tzinfo=UTC)])
+        self.assertEqual(again.state.frame("M15")["health"], RUNNING)
 
 
 class CommandLine(unittest.TestCase):

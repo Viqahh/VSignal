@@ -57,7 +57,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -77,6 +77,10 @@ POLICY_NOT_YET_VALID = "POLICY_NOT_YET_VALID"
 POLICY_TIMEFRAME = "POLICY_TIMEFRAME"
 CLOCK_WENT_BACKWARDS = "CLOCK_WENT_BACKWARDS"
 CLOCK_DRIFT = "CLOCK_DRIFT"
+# The clock gate refuses one tick; it is not a verdict about a candle. Once a
+# reading agrees with the monotonic source again the refusal is spent, so these
+# two reasons are the only ones a later trustworthy tick may clear.
+CLOCK_ANOMALIES = (CLOCK_WENT_BACKWARDS, CLOCK_DRIFT)
 BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
 BACKEND_NOT_SYNTHETIC = "BACKEND_NOT_SYNTHETIC"
 SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
@@ -539,6 +543,15 @@ class Scheduler:
                 self._set(frame, BLOCKED, anomaly)
                 outcomes[timeframe] = {"action": "BLOCKED", "reason": anomaly}
                 continue
+            if frame["health"] == BLOCKED and frame["reason"] in CLOCK_ANOMALIES:
+                # G8B1: after a sleep/wake this reading agrees with the
+                # monotonic source again, so the candle it names can be trusted
+                # and the spent refusal must not keep reading as a live block.
+                # Only the clock's own reasons are cleared: a latched
+                # verification outcome, a missed candle or a recovered
+                # interruption is a fact about a candle and survives, because
+                # `_idle` re-derives health from them a moment later.
+                self._set(frame, RUNNING, "")
             outcomes[timeframe] = self._advance(timeframe, frame, now)
         self._heartbeat(now, self._process_health(), anomaly)
         return outcomes
@@ -583,8 +596,14 @@ class Scheduler:
             # claimed, counted or recorded if the answer is not the demo's.
             self._confirm()
         except CycleUnavailable as refusal:
-            self._set(frame, BLOCKED, f"{refusal.reason}: {refusal.detail}".strip(": "))
-            return {"action": "BLOCKED", "reason": refusal.reason}
+            # G8B1: a backend that never answered proved nothing. Transport
+            # unavailability is a recoverable gap in monitoring — `DEGRADED`,
+            # the bar simply missed, no cycle requested and no real engine
+            # called. A backend that *did* answer and is not the synthetic demo
+            # is proven, and stays `BLOCKED` however long it stays up.
+            health = DEGRADED if refusal.reason == BACKEND_UNAVAILABLE else BLOCKED
+            self._set(frame, health, f"{refusal.reason}: {refusal.detail}".strip(": "))
+            return {"action": health, "reason": refusal.reason}
         missed = self._account_missed(frame, timeframe, bar, handled)
         outcome = self._attempt(timeframe, frame, bar)
         if interrupted or missed:
@@ -802,6 +821,20 @@ def report(path: Path, now: datetime, *, lock_held: bool | None = None) -> dict:
 # --------------------------------------------------------------------------- #
 
 
+def _transport(cause: BaseException) -> str:
+    """Name a transport failure by its type, and by nothing else.
+
+    `URLError` wraps the real failure, and the distinction the owner needs is
+    which one it was: refused, unreachable, reset or timed out. Only type names
+    are reported — a URL or a message could carry the host or the token, and a
+    reason code is read by a dashboard, not debugged from.
+    """
+    inner = getattr(cause, "reason", None)
+    if isinstance(inner, BaseException):
+        return f"{type(cause).__name__}:{type(inner).__name__}"
+    return type(cause).__name__
+
+
 class _NoRedirect(HTTPRedirectHandler):
     """A redirect is never followed: the next hop is not the owner's backend."""
 
@@ -880,12 +913,21 @@ class CycleClient:
                     )
                 answer = json.loads(response.read(4096) or b"{}")
         except HTTPError as refusal:
+            # An answer, so the target is proven not to be the demo fixture.
             raise CycleUnavailable(
                 BACKEND_NOT_SYNTHETIC, f"identity status {refusal.code}"
             ) from refusal
         except CycleUnavailable:
             raise
+        except (URLError, OSError) as cause:
+            # G8B1: no answer at all — refused, unreachable, reset mid-read or
+            # too late. Nothing identified itself either way, so this is the
+            # transport being down and not evidence of a real engine. Still
+            # fail-closed: no cycle is requested. `URLError` is listed first
+            # for the reader; `HTTPError` is a subclass and is caught above.
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, _transport(cause)) from cause
         except Exception as cause:  # noqa: BLE001 - unproven is refused, whatever went wrong
+            # An answer this module could not make sense of: proven unsuitable.
             raise CycleUnavailable(BACKEND_NOT_SYNTHETIC, type(cause).__name__) from cause
         if not isinstance(answer, dict) or answer.get("environment") != SYNTHETIC_MARKER:
             raise CycleUnavailable(
