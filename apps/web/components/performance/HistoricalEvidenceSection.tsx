@@ -40,11 +40,13 @@ export function HistoricalEvidenceSection({
   dimensionLabel,
   selectedKey,
   target,
+  publicRelease,
 }: {
   response: HistoricalAnalyticsResponse;
   dimensionLabel: string;
   selectedKey: string | null;
   target: string;
+  publicRelease?: { id: string; sha256: string };
 }) {
   const row =
     response.breakdowns.find((candidate) => candidate.key === selectedKey) ??
@@ -221,8 +223,9 @@ export function HistoricalEvidenceSection({
               />
             ) : (
               <p className="vs-empty-note">
-                This row publishes candidate counts only; it carries no target
-                outcomes by design.
+                {publicRelease
+                  ? "Outcome counts are not included in this public release."
+                  : "This row publishes candidate counts only; it carries no target outcomes by design."}
               </p>
             )}
           </Panel>
@@ -238,9 +241,14 @@ export function HistoricalEvidenceSection({
                 ["Population", response.population],
                 ["Window start", response.window.start],
                 ["Window end", response.window.end],
-                ["Report hash", response.provenance.report_hash],
-                ["Report file SHA-256", response.provenance.report_file_sha256],
-                ["Dataset version", response.provenance.dataset_version],
+                ...(publicRelease ? ([
+                  ["Release ID", publicRelease.id],
+                  ["Release SHA-256", publicRelease.sha256],
+                ] as [string, string][]) : ([
+                  ["Report hash", response.provenance.report_hash],
+                  ["Report file SHA-256", response.provenance.report_file_sha256],
+                  ["Dataset version", response.provenance.dataset_version],
+                ] as [string, string][])),
                 [
                   "Aggregation contract",
                   response.provenance.aggregation_contract_version,

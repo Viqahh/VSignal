@@ -103,12 +103,16 @@ const targetCounts = z.object({
   expired: z.number().int().nonnegative(), ambiguous: z.number().int().nonnegative(),
   insufficient_data: z.number().int().nonnegative(), open: z.number().int().nonnegative(),
 }).strict();
+const interactiveWindow = z.object({
+  start: z.literal("2022-01-01T00:00:00+00:00"),
+  end: z.literal("2025-01-01T00:00:00+00:00"),
+}).strict();
 const interactiveSlice = z.object({
   evidence_class: z.literal("HISTORICAL_SIMULATED"),
   population: z.enum(["risk-v0.3/TP1", "risk-v0.3/TP2", "risk-v0.3/TP3", "CROSS_ASSET_PRIMARY_TARGET/PRIMARY"]),
   dimension: z.enum(["instrument", "timeframe"]),
   asset_class: z.null(),
-  window: z.object({ start: z.literal("2022-01-01T00:00:00+00:00"), end: z.literal("2025-01-01T00:00:00+00:00") }).strict(),
+  window: interactiveWindow,
   provenance: z.object({
     report_hash: sha256, report_file_sha256: sha256,
     dataset_version: z.string().min(1),
@@ -144,6 +148,57 @@ const cell = z.object({
   key: z.string().min(1).max(128),
 }).strict();
 
+export const publicFieldIds = [
+  "window", "policy_versions", "tp_vs_sl", "resolution_rate", "warnings",
+  "signal_coverage", "expired_rate", "ambiguous_rate",
+] as const;
+const publicField = z.enum(publicFieldIds);
+const approvedCell = cell.extend({
+  fields: z.array(publicField).min(5).max(publicFieldIds.length)
+    .refine((fields) => new Set(fields).size === fields.length),
+}).strict();
+
+const publicMetrics = z.object({
+  tp_vs_sl: interactiveRate,
+  resolution_rate: interactiveRate,
+  signal_coverage: interactiveRate.optional(),
+  expired_rate: interactiveRate.optional(),
+  ambiguous_rate: interactiveRate.optional(),
+}).strict();
+const publicSlice = z.object({
+  evidence_class: z.literal("HISTORICAL_SIMULATED"),
+  population: cell.shape.population,
+  dimension: cell.shape.dimension,
+  window: interactiveWindow,
+  provenance: z.object({
+    aggregation_contract_version: z.literal("a10b5-full-replay-aggregation-v0.1"),
+    outcome_policy_version: z.literal("historical-outcome-policy-v0.2"),
+  }).strict(),
+  breakdowns: z.array(z.object({
+    key: cell.shape.key,
+    metrics: publicMetrics,
+    warnings: z.array(interactiveWarning),
+  }).strict()).min(1),
+}).strict().refine((slice) => new Set(slice.breakdowns.map((row) => row.key)).size === slice.breakdowns.length);
+
+/** Public bytes omit report hashes, dataset version, paths and all unapproved rows. */
+export const interactivePublicReleaseSchema = z.object({
+  schema_version: z.literal("a13c-historical-public-v2"),
+  release_id: z.string().regex(/^a13c-historical-public-[a-z0-9-]{1,64}$/),
+  slices: z.array(publicSlice).min(1).max(interactiveSliceIds.length),
+}).strict().refine((release) => {
+  const ids = release.slices.map((slice) => `${slice.population}|${slice.dimension}`);
+  return new Set(ids).size === ids.length && ids.every((id) => interactiveSliceIds.some(([p, d]) => id === `${p}|${d}`));
+});
+export type InteractivePublicRelease = z.infer<typeof interactivePublicReleaseSchema>;
+
+export function publicRowFields(row: InteractivePublicRelease["slices"][number]["breakdowns"][number]) {
+  return publicFieldIds.filter((field) =>
+    field === "window" || field === "policy_versions" || field === "warnings" ||
+    field in row.metrics,
+  );
+}
+
 export const interactivePreviewManifestSchema = z.object({
   schema_version: z.literal("a13c-interactive-preview-manifest-v2"),
   status: z.literal("ENGINEERING_PREVIEW"),
@@ -159,7 +214,7 @@ export const interactivePublicationManifestSchema = z.object({
   artifact_sha256: sha256,
   source_file_sha256: sha256,
   source_core_sha256: sha256,
-  approved_cells: z.array(cell).min(1).max(256),
+  approved_cells: z.array(approvedCell).min(1).max(46),
   rights_evidence_id: z.string().min(1).max(128),
   product_approval_id: z.string().min(1).max(128),
   security_approval_id: z.string().min(1).max(128),
