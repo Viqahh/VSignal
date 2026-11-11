@@ -119,8 +119,41 @@ def _agent(request: Request) -> tuple[Store, Principal]:
     assert principal.agent_id is not None
     # An authenticated request is evidence the agent is alive, so liveness does
     # not depend on a separate heartbeat arriving as well.
-    store.seen(principal.agent_id, now)
+    previous = store.seen(principal.agent_id, now)
+    _silence_alert(store, principal, previous, now)
     return store, principal
+
+
+def _silence_alert(
+    store: Store, principal: Principal, previous: datetime | None, now: datetime
+) -> None:
+    """Record that this host had stopped reporting, once it reports again.
+
+    The gap is a fact the account holder cannot see afterwards: the page only
+    ever shows the agent's state right now. Nothing here claims the host is
+    down at this moment -- it has just spoken -- and no poller exists on the
+    backend, so a host that is still silent shows as NOT_REPORTING on the page
+    rather than as an alert.
+    """
+    if previous is None or now - previous <= AGENT_HEARTBEAT_TTL:
+        return
+    settings = store.settings(principal.user_id)
+    if not any(monitoring_enabled(settings, frame) for frame in TIMEFRAMES):
+        return
+    minutes = int((now - previous).total_seconds() // 60)
+    pipeline.record(
+        alerting.Outbox(store.open),
+        user_id=principal.user_id,
+        settings=settings,
+        kind="AGENT_NOT_REPORTING",
+        dedupe_key=f"silence:{principal.agent_id}:{previous.isoformat()}",
+        subject="A host stopped reporting and has come back",
+        detail=(
+            f"This account's host sent nothing for about {minutes} minute(s). No candle "
+            "was observed in that window, so nothing was verified and nothing was entered."
+        ),
+        now=now,
+    )
 
 
 def _workspace(principal: Principal) -> Workspace:
@@ -227,6 +260,21 @@ def set_monitoring(request: Request, body: MonitoringRequest) -> dict:
             workspace.journal(body.timeframe).set_running(False)
         except WorkspaceError:
             pass
+        now = _now()
+        pipeline.record(
+            alerting.Outbox(store.open),
+            user_id=principal.user_id,
+            settings=store.settings(principal.user_id),
+            kind="MONITORING_STOPPED",
+            dedupe_key=f"stopped:{body.timeframe}:{now.isoformat()}",
+            subject=f"{body.timeframe} monitoring stopped",
+            detail=(
+                f"Automatic {body.timeframe} monitoring was switched off for this account. "
+                "No candle will be observed and no entry will be considered until it is "
+                "switched on again."
+            ),
+            now=now,
+        )
     return _dashboard(store, principal, workspace)
 
 
@@ -556,20 +604,20 @@ def agent_failure(request: Request, body: AgentFailureRequest) -> dict:
         workspace.journal(body.timeframe).invalidate_source()
     except WorkspaceError as exc:
         raise HTTPException(503, "workspace unavailable") from exc
-    settings = store.settings(principal.user_id)
-    outbox = alerting.Outbox(store.open)
     now = _now()
-    if alerting.opted_in(settings, "MONITORING_DEGRADED"):
-        alert_id = outbox.record(
-            user_id=principal.user_id, kind="MONITORING_DEGRADED",
-            dedupe_key=f"source:{body.timeframe}:{body.reason}:{now.date().isoformat()}",
-            subject=f"{body.timeframe} source unavailable",
-            detail=f"The agent reported {body.reason}. No candle can be verified until it "
-                   "reads its source again.",
-            now=now,
-        )
-        if alert_id is not None:
-            outbox.deliver(alert_id, alerting.RecordOnlyChannel())
+    pipeline.record(
+        alerting.Outbox(store.open),
+        user_id=principal.user_id,
+        settings=store.settings(principal.user_id),
+        kind="MONITORING_DEGRADED",
+        dedupe_key=f"source:{body.timeframe}:{body.reason}:{now.date().isoformat()}",
+        subject=f"{body.timeframe} source unavailable",
+        detail=(
+            f"The agent reported {body.reason}. No candle can be verified until it reads "
+            "its source again."
+        ),
+        now=now,
+    )
     return {"state": "RECORDED", "reason": body.reason, "timeframe": body.timeframe}
 
 

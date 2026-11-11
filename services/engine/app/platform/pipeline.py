@@ -122,7 +122,7 @@ def broker_for(workspace: Workspace, store: ExecStore, journal: Journal) -> Brok
     return None
 
 
-def _record(
+def record(
     outbox: alerting.Outbox,
     *,
     user_id: str,
@@ -174,7 +174,7 @@ def _closure_alerts(
             continue
         target = row["exit_reason"] == "TP"
         kind = "POSITION_CLOSED_TARGET" if target else "POSITION_CLOSED_STOP"
-        _record(
+        record(
             outbox,
             user_id=user_id,
             settings=settings,
@@ -239,7 +239,7 @@ def observe(
             f"No current {timeframe} approval for this account. UTC/DST, source rights, "
             "freshness and price policy are unapproved, so no candle may be verified."
         )
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
             dedupe_key=f"unapproved:{timeframe}:{completed_bar(moment, timeframe).isoformat()}",
             subject=f"{timeframe} monitoring is blocked",
@@ -254,7 +254,7 @@ def observe(
         result["state"] = "EVIDENCE_REFUSED"
         result["status"] = refusal.status
         result["detail"] = refusal.reason
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
             dedupe_key=f"refused:{timeframe}:{moment.isoformat()}",
             subject=f"{timeframe} capture refused",
@@ -269,7 +269,7 @@ def observe(
         journal.set_running(False)
         result["state"] = "EVIDENCE_NOT_FRESH"
         result["detail"] = stale or "Capture observation unbound"
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
             dedupe_key=f"stale:{timeframe}:{evidence.closed_open_server.isoformat()}",
             subject=f"{timeframe} capture is not fresh",
@@ -312,7 +312,7 @@ def observe(
     result["cycle"] = cycle
 
     if cycle["verification"] != "VERIFIED":
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
             dedupe_key=f"cycle:{timeframe}:{bar.isoformat()}:{cycle['verification']}",
             subject=f"{timeframe} cycle is {cycle['verification']}",
@@ -320,7 +320,7 @@ def observe(
             context={"bar_open_utc": bar.isoformat()}, recorded=recorded,
         )
     elif cycle["direction"] in ("BUY", "SELL"):
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings, kind="SIGNAL_ELIGIBLE",
             dedupe_key=f"signal:{timeframe}:{bar.isoformat()}",
             subject=f"{timeframe} {cycle['direction']} verified",
@@ -397,7 +397,7 @@ def _execute(
     )
     _ = policy
     if store.killed():
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings, kind="KILL_SWITCH_ENGAGED",
             dedupe_key=f"kill:{now.date().isoformat()}",
             subject="The kill switch is engaged",
@@ -412,7 +412,7 @@ def _execute(
         # the adapter, or an outcome that is not yet known -- is a rejection
         # as far as the account holder is concerned, and is reported as one.
         opened = frame.get("outcome") == "OPEN"
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings,
             kind="EXECUTION_FILLED" if opened else "EXECUTION_REJECTED",
             dedupe_key=f"exec:{frame.get('intent_id') or timeframe}:{frame.get('outcome')}",
@@ -447,7 +447,7 @@ def _risk_alerts(
     realized = Decimal(summary["realized"])
     day = trading_day(now).isoformat()
     if summary["entries"] >= exec_settings.max_trades_per_day:
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings, kind="RISK_LIMIT_REACHED",
             dedupe_key=f"risk:trades:{day}",
             subject="The daily entry limit is reached",
@@ -458,7 +458,7 @@ def _risk_alerts(
             now=now, context={"trade_day": day}, recorded=recorded,
         )
     if realized < 0:
-        _record(
+        record(
             outbox, user_id=user_id, settings=settings, kind="RISK_LIMIT_REACHED",
             dedupe_key=f"risk:loss:{day}",
             subject="The account is down on the day",

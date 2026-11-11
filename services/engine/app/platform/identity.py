@@ -343,18 +343,25 @@ class Store:
             user_id=row[1], kind="AGENT", email=row[4], agent_id=row[0], device_id=row[2]
         )
 
-    def seen(self, agent_id: str, now: datetime) -> None:
+    def seen(self, agent_id: str, now: datetime) -> datetime | None:
         """An authenticated agent request is itself evidence the agent is alive.
 
         Only the timestamp moves: the status the agent last reported about
         itself is its own statement and is not overwritten by the fact that it
-        made a request.
+        made a request. Returns when the agent was last seen *before* this
+        request, so a caller can tell how long it had been silent.
         """
         with self.open() as db:
+            row = db.execute(
+                "SELECT last_seen FROM agents WHERE id=? AND revoked=0", (agent_id,)
+            ).fetchone()
             db.execute(
                 "UPDATE agents SET last_seen=? WHERE id=? AND revoked=0",
                 (now.isoformat(), agent_id),
             )
+        if row is None or not row[0]:
+            return None
+        return datetime.fromisoformat(row[0])
 
     def heartbeat(self, agent_id: str, status: str, now: datetime) -> None:
         with self.open() as db:

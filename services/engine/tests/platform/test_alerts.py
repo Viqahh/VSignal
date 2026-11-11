@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -196,3 +197,53 @@ def test_a_source_failure_reported_by_the_agent_is_recorded_and_fails_closed(acc
         headers=account.agent_headers(),
     ).status_code == 200
     assert len(account.get("/alerts").json()["alerts"]) == 1
+
+
+def test_stopping_monitoring_is_itself_an_alert(account):
+    account.approve("M15")
+    account.monitor("M15")
+    account.opt_in("MONITORING_STOPPED")
+    account.monitor("M15", enabled=False)
+    alerts = account.get("/alerts").json()["alerts"]
+    assert [alert["kind"] for alert in alerts] == ["MONITORING_STOPPED"]
+    assert "M15" in alerts[0]["subject"]
+    assert "no entry will be considered" in alerts[0]["detail"].lower()
+
+
+def test_a_host_that_went_silent_is_recorded_when_it_reports_again(account, deployment):
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    account.opt_in("AGENT_NOT_REPORTING")
+    # The host is seen, then says nothing for far longer than the heartbeat
+    # window. Nothing observes that silence as it happens; the gap is a fact
+    # only the next request can establish.
+    assert account.heartbeat().status_code == 200
+    silent_since = datetime.now(UTC) - timedelta(hours=3)
+    store = Store(Path(os.environ["VSIGNAL_PLATFORM_DB"]))
+    with store.open() as db:
+        db.execute("UPDATE agents SET last_seen=?", (silent_since.isoformat(),))
+
+    assert account.heartbeat().status_code == 200
+    alerts = account.get("/alerts").json()["alerts"]
+    assert [alert["kind"] for alert in alerts] == ["AGENT_NOT_REPORTING"]
+    assert "nothing was entered" in alerts[0]["detail"]
+    # The same gap reported twice is one alert, and a prompt report is none.
+    assert account.heartbeat().status_code == 200
+    assert len(account.get("/alerts").json()["alerts"]) == 1
+
+
+def test_a_silent_host_raises_nothing_while_the_account_is_not_monitoring(account, deployment):
+    account.enroll_agent()
+    account.opt_in("AGENT_NOT_REPORTING")
+    assert account.heartbeat().status_code == 200
+    store = Store(Path(os.environ["VSIGNAL_PLATFORM_DB"]))
+    with store.open() as db:
+        db.execute(
+            "UPDATE agents SET last_seen=?",
+            ((datetime.now(UTC) - timedelta(hours=3)).isoformat(),),
+        )
+    assert account.heartbeat().status_code == 200
+    # Monitoring is off: the host was not meant to be observing anything, so
+    # its silence is not a failure.
+    assert account.get("/alerts").json()["alerts"] == []
