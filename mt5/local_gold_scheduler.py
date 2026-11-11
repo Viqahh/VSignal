@@ -1,0 +1,1145 @@
+"""G8A: the owner-local monitoring scheduler. Independent M15 and H1 boundaries.
+
+What was missing was not another protocol but the *caller that keeps calling*.
+`local_gold_runner.run` watches a bounded number of windows and exits; the
+engine runs a cycle only when something asks for one; and the Gold Monitor page
+asks only while a browser tab is open. So nothing in the system crossed a
+candle boundary on its own, and the status view said so honestly
+(`scheduler: NONE`).
+
+This module is that caller. It adds no monitoring rule, no comparison, no
+threshold and no decision: every verdict still comes from the engine's own
+`/cycle`, and every bound it enforces is either the candle boundary itself or a
+bound stated here as an engineering limit (how often to wake, how long to grace
+a boundary, how long one attempt may take).
+
+Scope, deliberately narrow:
+
+* **It never produces or carries evidence.** `local_gold_runner.Backend` — the
+  transport that would carry a real terminal capture — stays disabled exactly
+  as it is; nothing here imports, re-enables or replaces it. The scheduler's
+  own client speaks one route, `/cycle`, which acquires nothing and decides
+  nothing: it records the verdict the engine already established for a candle.
+* **It never sends an order, a notification or a provider request.** Simulated
+  auto execution stays off by default and is not wired to this loop.
+* **It invents no candle.** A bar nobody cycled stays missed: it is counted and
+  reported, never back-filled, because a trading decision about a candle that
+  has passed is a stale decision and replaying it would be a lie about when it
+  was made.
+* **One attempt per (timeframe, completed bar).** The claim is written durably
+  *before* the attempt, so a crash mid-cycle is reported `INTERRUPTED` and is
+  never retried. A missed cycle is safe; a duplicated one is not.
+
+Health is one of `RUNNING`, `STOPPED`, `DEGRADED` or `BLOCKED`, and it is the
+scheduler's own state — never the owner's manual session. An open manual
+session is not monitoring, and a scheduler that has not ticked is not running,
+whatever its last written state said.
+
+Fail-closed, in every case without a cycle and without a guess: an absent,
+unreadable, expired, not-yet-valid or wrong-timeframe policy is `BLOCKED`; a
+clock that moved backwards or drifted away from the monotonic source is
+`BLOCKED` for that tick, because the candle it would name cannot be trusted; an
+unavailable backend, an unavailable source, a stale quote, a failed attempt and
+a timed-out attempt are `DEGRADED` — the loop keeps its boundaries and the bar
+is not retried.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import signal
+import stat
+import threading
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from mt5.local_gold_bridge import WINDOWS, window_open
+
+# Health, exactly as the owner's dashboard reports it.
+RUNNING = "RUNNING"
+STOPPED = "STOPPED"
+DEGRADED = "DEGRADED"
+BLOCKED = "BLOCKED"
+
+# Why. Each is reported verbatim, so a reader never has to infer the cause.
+POLICY_ABSENT = "POLICY_ABSENT"
+POLICY_UNREADABLE = "POLICY_UNREADABLE"
+POLICY_EXPIRED = "POLICY_EXPIRED"
+POLICY_NOT_YET_VALID = "POLICY_NOT_YET_VALID"
+POLICY_TIMEFRAME = "POLICY_TIMEFRAME"
+CLOCK_WENT_BACKWARDS = "CLOCK_WENT_BACKWARDS"
+CLOCK_DRIFT = "CLOCK_DRIFT"
+BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
+BACKEND_NOT_SYNTHETIC = "BACKEND_NOT_SYNTHETIC"
+SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
+CYCLE_TIMEOUT = "CYCLE_TIMEOUT"
+CYCLE_FAILED = "CYCLE_FAILED"
+CYCLE_REFUSED = "CYCLE_REFUSED"
+MISSED_BARS = "MISSED_BARS"
+INTERRUPTED = "INTERRUPTED"
+WAITING_FOR_BOUNDARY = "WAITING_FOR_BOUNDARY"
+BAR_ALREADY_HANDLED = "BAR_ALREADY_HANDLED"
+NO_BAR_YET = "NO_BAR_YET"
+SHUTDOWN_SIGNAL = "SHUTDOWN_SIGNAL"
+HEARTBEAT_STALE = "HEARTBEAT_STALE"
+STATE_UNREADABLE = "STATE_UNREADABLE"
+
+# A verdict that is not VERIFIED is no evidence that monitoring is healthy, so
+# it degrades rather than passing for a good cycle. `MISSED` is the engine's own
+# word for a candle no cycle ran for, and it is not this scheduler claiming one.
+HEALTHY_VERIFICATIONS = ("VERIFIED",)
+
+STATE_VERSION = 1
+MAX_STATE_BYTES = 65536
+MAX_POLICY_BYTES = 4096
+# A policy file states a window; these are the only fields this module reads,
+# and it reads them to decide whether to run at all, never to compare prices.
+POLICY_FIELDS = ("approval_id", "timeframe", "valid_from_utc", "valid_until_utc")
+
+LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+CYCLE_ROUTE = "/api/local/gold"
+# The backend must say what it is, and the engine's own router cannot say it.
+# This path exists only on the synthetic demo fixture
+# (`tests/local_gold/demo_server.py`), so a normal owner-local engine answers
+# 404 and is refused. A command-line flag is the operator's intent; this is the
+# target's own answer, which is the only thing that can settle the question.
+SYNTHETIC_PATH = "/synthetic-demo"
+SYNTHETIC_ROUTE = f"{CYCLE_ROUTE}{SYNTHETIC_PATH}"
+SYNTHETIC_MARKER = "SYNTHETIC_DEMO"
+
+
+class SchedulerError(RuntimeError):
+    """A condition the owner must resolve. Never retried in a loop."""
+
+
+class CycleUnavailable(RuntimeError):
+    """One attempt did not produce a verdict. Carries the reason code."""
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(detail or reason)
+        self.reason = reason
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Engineering bounds. Not approvals, and every one of them is finite.
+
+    `tick_seconds` is how often the loop looks at the clock; `grace_seconds` is
+    how long after a boundary a cycle waits, so the engine has settled on the
+    same completed candle; `cycle_timeout_seconds` bounds one attempt;
+    `max_clock_drift_seconds` is how far the wall clock may disagree with the
+    monotonic source across one tick before the tick is refused.
+    """
+
+    tick_seconds: float = 5.0
+    grace_seconds: int = 20
+    cycle_timeout_seconds: int = 60
+    max_clock_drift_seconds: int = 60
+    shutdown_seconds: float = 10.0
+
+    def __post_init__(self) -> None:
+        if not 0 < self.tick_seconds <= 300:
+            raise ValueError("bounded tick interval required")
+        if not 0 <= self.grace_seconds <= 300:
+            raise ValueError("bounded boundary grace required")
+        if not 0 < self.cycle_timeout_seconds <= 600:
+            raise ValueError("bounded cycle timeout required")
+        if not 0 < self.max_clock_drift_seconds <= 3600:
+            raise ValueError("bounded clock drift tolerance required")
+        if not 0 < self.shutdown_seconds <= 120:
+            raise ValueError("bounded shutdown wait required")
+
+
+@dataclass(frozen=True)
+class PolicyWindow:
+    """The part of an approved policy that decides whether to run at all."""
+
+    approval_id: str
+    timeframe: str
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+
+
+def read_policy_window(path: Path | None, timeframe: str) -> PolicyWindow:
+    """Read one approved-policy file, or say exactly why it is unusable.
+
+    Defensive on purpose and identical in spirit to the engine's own reader: a
+    symlink, a non-regular file, an oversized file, malformed JSON, a missing
+    field, an inverted window or an approval for another timeframe are all
+    refusals, never defaults. Nothing here is inferred from a file's absence.
+    """
+    if path is None:
+        raise CycleUnavailable(POLICY_ABSENT, f"no approved policy configured for {timeframe}")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as cause:
+        raise CycleUnavailable(POLICY_ABSENT, str(cause)) from cause
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_POLICY_BYTES:
+            raise CycleUnavailable(POLICY_UNREADABLE, "policy file is not a small regular file")
+        raw = os.read(fd, MAX_POLICY_BYTES + 1)
+    except OSError as cause:
+        raise CycleUnavailable(POLICY_UNREADABLE, str(cause)) from cause
+    finally:
+        os.close(fd)
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("policy file must be an object")
+        fields = {name: data[name] for name in POLICY_FIELDS}
+        window = PolicyWindow(
+            approval_id=str(fields["approval_id"]),
+            timeframe=str(fields["timeframe"]),
+            valid_from_utc=_utc(datetime.fromisoformat(str(fields["valid_from_utc"]))),
+            valid_until_utc=_utc(datetime.fromisoformat(str(fields["valid_until_utc"]))),
+        )
+    except (KeyError, TypeError, ValueError, UnicodeError) as cause:
+        raise CycleUnavailable(POLICY_UNREADABLE, str(cause)) from cause
+    if not window.approval_id.strip():
+        raise CycleUnavailable(POLICY_UNREADABLE, "policy names no approval")
+    if window.valid_from_utc >= window.valid_until_utc:
+        raise CycleUnavailable(POLICY_UNREADABLE, "policy window is inverted or empty")
+    if window.timeframe != timeframe:
+        # An approval for one timeframe authorizes nothing for another.
+        raise CycleUnavailable(POLICY_TIMEFRAME, f"policy covers {window.timeframe}")
+    return window
+
+
+def _utc(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() != timedelta(0):
+        raise ValueError("UTC timestamp required")
+    return value
+
+
+def period(timeframe: str) -> timedelta:
+    if timeframe not in WINDOWS:
+        raise ValueError("unmonitored timeframe")
+    return timedelta(seconds=WINDOWS[timeframe])
+
+
+def completed_bar(now: datetime, timeframe: str) -> datetime:
+    """The latest candle of `timeframe` this host clock says is finished.
+
+    The engine's own rule, reached through the bridge's `window_open`, so the
+    bar this scheduler names is the bar the engine is completing. Host UTC
+    only: no broker offset is read, inferred or needed here.
+    """
+    return window_open(_utc(now), timeframe) - period(timeframe)
+
+
+# --------------------------------------------------------------------------- #
+# Durable state
+# --------------------------------------------------------------------------- #
+
+
+def _blank(timeframe: str) -> dict:
+    return {
+        "timeframe": timeframe,
+        "health": STOPPED,
+        "reason": "",
+        "last_bar_utc": None,
+        "last_cycle_utc": None,
+        "last_outcome": None,
+        "in_flight_bar_utc": None,
+        "missed_bars": 0,
+        "cycles_attempted": 0,
+        "cycles_recorded": 0,
+    }
+
+
+class State:
+    """One small JSON file, replaced atomically, holding everything to recover.
+
+    SQLite would buy transactions this has no use for: there is one writer, the
+    document is a few hundred bytes and every transition is a whole-document
+    replacement. What recovery actually needs is that a reader never sees a
+    torn document and that a claim is on disk before the attempt it claims —
+    `os.replace` after `fsync` gives both, and the engine's status reader needs
+    nothing but `json.load`.
+    """
+
+    def __init__(self, path: Path, timeframes: Iterable[str] = ()):
+        self.path = Path(path)
+        if not self.path.is_absolute():
+            raise SchedulerError("absolute scheduler state path required")
+        self.document = self._load()
+        for timeframe in timeframes:
+            if timeframe not in WINDOWS:
+                raise SchedulerError(f"unmonitored timeframe: {timeframe}")
+            self.document["timeframes"].setdefault(timeframe, _blank(timeframe))
+
+    def _load(self) -> dict:
+        try:
+            raw = self.path.read_bytes()
+        except OSError:
+            return {"version": STATE_VERSION, "timeframes": {}}
+        if len(raw) > MAX_STATE_BYTES:
+            raise SchedulerError("scheduler state file is oversized")
+        try:
+            document = json.loads(raw)
+        except (ValueError, UnicodeError) as cause:
+            raise SchedulerError("scheduler state file is unreadable") from cause
+        if not isinstance(document, dict) or document.get("version") != STATE_VERSION:
+            raise SchedulerError("scheduler state file is not this version")
+        frames = document.get("timeframes")
+        if not isinstance(frames, dict):
+            raise SchedulerError("scheduler state file is malformed")
+        return document
+
+    def frame(self, timeframe: str) -> dict:
+        return self.document["timeframes"][timeframe]
+
+    def save(self) -> None:
+        """Replace the document atomically. A reader sees one version or the other."""
+        payload = json.dumps(self.document, sort_keys=True).encode()
+        if len(payload) > MAX_STATE_BYTES:
+            raise SchedulerError("scheduler state grew past its bound")
+        temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, self.path)
+        directory = os.open(self.path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)  # The rename itself must survive a power loss.
+        finally:
+            os.close(directory)
+
+
+class SingleInstance:
+    """An advisory lock so two schedulers never drive the same state.
+
+    `flock` is the native POSIX answer and releases itself when the process
+    dies, however it dies — which is exactly what a crashed scheduler needs,
+    since a pid file alone cannot tell a dead pid from a recycled one.
+
+    The holder also writes its own pid into the lock file, immediately after
+    acquiring the lock and therefore under it. That makes the lock the one
+    authority on *who* is running: the state document is written a moment later
+    by the first tick, so between a restart and that tick the document still
+    names the process that was replaced. `Stop` cross-checks the two and
+    refuses when they disagree, which is the only way to be sure a signal goes
+    to this scheduler and not to whatever now holds a recycled pid.
+    """
+
+    def __init__(self, path: Path):
+        self.path = Path(f"{path}.lock")
+        self.pid: int | None = None
+        self._fd: int | None = None
+
+    def __enter__(self) -> SingleInstance:
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as cause:
+            os.close(fd)
+            raise SchedulerError("another scheduler already holds this state file") from cause
+        self.pid = os.getpid()
+        # Under the lock, so a reader that finds the lock held is reading the
+        # pid of the process that holds it and of no other.
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f"{self.pid}\n".encode("ascii"), 0)
+        os.fsync(fd)
+        self._fd = fd
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._fd is not None:
+            # The pid is cleared before the lock is released: a free lock file
+            # must never name anybody.
+            try:
+                os.ftruncate(self._fd, 0)
+                os.fsync(self._fd)
+            except OSError:
+                pass  # Releasing the lock matters more than tidying the file.
+            fcntl.flock(self._fd, fcntl.LOCK_UN)
+            os.close(self._fd)
+            self._fd = None
+        self.pid = None
+
+    @staticmethod
+    def inspect(path: Path) -> tuple[bool, int | None]:
+        """Whether some process holds the lock, and which pid it recorded.
+
+        Probed without taking the lock for keeps. `(True, None)` means a
+        scheduler is running but has not recorded a usable pid — an ambiguous
+        identity, which callers must refuse rather than guess at.
+        """
+        lock = Path(f"{path}.lock")
+        try:
+            fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
+        except OSError:
+            return False, None
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                recorded = os.pread(fd, 32, 0).decode("ascii", "replace").strip()
+                return True, int(recorded) if recorded.isdigit() else None
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False, None
+        finally:
+            os.close(fd)
+
+    @classmethod
+    def held(cls, path: Path) -> bool:
+        """Whether some process holds the lock."""
+        return cls.inspect(path)[0]
+    # The probe takes and releases the lock, so it must not run inside the
+    # scheduler process that already holds it.
+
+
+# --------------------------------------------------------------------------- #
+# The scheduler
+# --------------------------------------------------------------------------- #
+
+
+Cycle = Callable[[str, datetime], dict]
+
+
+class Scheduler:
+    """Independent completed-bar scheduling for each timeframe it is given.
+
+    `cycle(timeframe, bar_open_utc)` is the only outward call: it must ask the
+    owner-local engine for one cycle of exactly that candle and return the
+    engine's own answer. It may raise `CycleUnavailable` with a reason code.
+    Nothing else about it is this class's business, which is what keeps the
+    disabled evidence transport out of the loop entirely.
+    """
+
+    def __init__(
+        self,
+        state: State,
+        timeframes: Iterable[str],
+        *,
+        cycle: Cycle,
+        confirm_synthetic: Callable[[], None],
+        policies: dict[str, Path | None],
+        limits: Limits | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self.timeframes = tuple(timeframes)
+        if not self.timeframes or any(frame not in WINDOWS for frame in self.timeframes):
+            raise SchedulerError("one or more monitored timeframes required")
+        if len(set(self.timeframes)) != len(self.timeframes):
+            raise SchedulerError("a timeframe is scheduled twice")
+        self.state = state
+        self.limits = limits or Limits()
+        self._cycle = cycle
+        # Required, with no default: whether the target is the synthetic demo
+        # is not something this class may assume, and not something a caller
+        # may leave out. It is asked again before every cycle request.
+        self._confirm = confirm_synthetic
+        self._policies = {frame: policies.get(frame) for frame in self.timeframes}
+        self._clock = clock
+        self._monotonic = monotonic
+        self._sleep = sleep
+        self._previous: tuple[datetime, float] | None = None
+        self.stopping = ""
+        for frame in self.timeframes:
+            self.state.document["timeframes"].setdefault(frame, _blank(frame))
+
+    # -- health ----------------------------------------------------------- #
+
+    def _set(self, frame: dict, health: str, reason: str) -> None:
+        frame["health"], frame["reason"] = health, reason
+
+    def _idle(self, frame: dict, reason: str) -> tuple[str, str]:
+        """Health while nothing is due. Liveness never upgrades a verdict.
+
+        A process that came back is running; the candle it last cycled is still
+        whatever it was. So a `last_outcome` that is not a verified comparison
+        keeps the timeframe `DEGRADED` with that outcome as the reason, however
+        many times the process restarts and however long its last bar has been
+        handled — otherwise a failed cycle would hide behind a restart and the
+        status view would call a stale monitor healthy.
+
+        A fault already latched on this timeframe (missed candles, say) is kept
+        too. `RUNNING` is reached only when the last thing that actually
+        happened was a good cycle, or nothing has happened yet.
+        """
+        outcome = frame.get("last_outcome")
+        if isinstance(outcome, str) and outcome and outcome not in HEALTHY_VERIFICATIONS:
+            return DEGRADED, outcome
+        if frame["health"] in (DEGRADED, BLOCKED):
+            return str(frame["health"]), str(frame["reason"])
+        return RUNNING, reason
+
+    def _process_health(self) -> str:
+        """The worst of what the timeframes report. Never better than any of them."""
+        states = [self.state.frame(frame)["health"] for frame in self.timeframes]
+        for health in (BLOCKED, DEGRADED, STOPPED):
+            if health in states:
+                return health
+        return RUNNING
+
+    def _heartbeat(self, now: datetime, health: str, reason: str = "") -> None:
+        document = self.state.document
+        document["pid"] = os.getpid()
+        document["health"] = health
+        document["reason"] = reason
+        document["heartbeat_utc"] = now.isoformat()
+        # A reader must be able to tell a running scheduler from a stale file
+        # without guessing an interval, so the expiry is written down.
+        document["heartbeat_expires_utc"] = (
+            now + timedelta(seconds=max(3 * self.limits.tick_seconds, 30.0))
+        ).isoformat()
+        document.setdefault("started_utc", now.isoformat())
+        document["timeframes_monitored"] = list(self.timeframes)
+        self.state.save()
+
+    # -- clock ------------------------------------------------------------ #
+
+    def _clock_anomaly(self, now: datetime) -> str:
+        """Whether this tick's clock reading can be trusted to name a candle."""
+        mono = self._monotonic()
+        previous = self._previous
+        self._previous = (now, mono)
+        if previous is None:
+            return ""
+        wall = (now - previous[0]).total_seconds()
+        if wall < 0:
+            return CLOCK_WENT_BACKWARDS
+        if abs(wall - (mono - previous[1])) > self.limits.max_clock_drift_seconds:
+            return CLOCK_DRIFT
+        return ""
+
+    # -- one pass --------------------------------------------------------- #
+
+    def tick(self) -> dict[str, dict]:
+        """Look at the clock once and act on every timeframe that is due.
+
+        Each timeframe is judged, gated and recorded on its own: one blocked or
+        degraded timeframe neither stops nor speeds up the other, and the two
+        share nothing but this host clock.
+        """
+        now = self._clock()
+        anomaly = self._clock_anomaly(now)
+        outcomes: dict[str, dict] = {}
+        for timeframe in self.timeframes:
+            frame = self.state.frame(timeframe)
+            if anomaly:
+                # Fail closed for this tick: a clock that jumped cannot name the
+                # candle, so no cycle is asked for and no bar is marked handled.
+                self._set(frame, BLOCKED, anomaly)
+                outcomes[timeframe] = {"action": "BLOCKED", "reason": anomaly}
+                continue
+            outcomes[timeframe] = self._advance(timeframe, frame, now)
+        self._heartbeat(now, self._process_health(), anomaly)
+        return outcomes
+
+    def _advance(self, timeframe: str, frame: dict, now: datetime) -> dict:
+        bar = completed_bar(now, timeframe)
+        interrupted = self._settle_interrupted(frame, bar)
+        if interrupted:
+            # Reported the moment it is discovered, whether or not a bar is due
+            # now: an interrupted cycle is a gap in monitoring on its own.
+            self._set(frame, DEGRADED, INTERRUPTED)
+        try:
+            policy = read_policy_window(self._policies[timeframe], timeframe)
+        except CycleUnavailable as refusal:
+            self._set(frame, BLOCKED, f"{refusal.reason}: {refusal.detail}".strip(": "))
+            return {"action": "BLOCKED", "reason": refusal.reason}
+        if now < policy.valid_from_utc:
+            self._set(frame, BLOCKED, POLICY_NOT_YET_VALID)
+            return {"action": "BLOCKED", "reason": POLICY_NOT_YET_VALID}
+        if now > policy.valid_until_utc:
+            # The G2 diagnostic policy expired; an expired approval is no
+            # approval, and nothing here extends, renews or reuses one.
+            self._set(frame, BLOCKED, POLICY_EXPIRED)
+            return {"action": "BLOCKED", "reason": POLICY_EXPIRED}
+        handled = _parse(frame.get("last_bar_utc"))
+        if handled is not None and bar <= handled:
+            # One cycle per completed bar, durably: a restart, a second tick or
+            # an early wake never asks twice for the same candle.
+            self._set(frame, *self._idle(frame, BAR_ALREADY_HANDLED))
+            return {"action": "SKIPPED", "reason": BAR_ALREADY_HANDLED}
+        due_at = bar + period(timeframe) + timedelta(seconds=self.limits.grace_seconds)
+        if now < due_at:
+            self._set(frame, *self._idle(frame, WAITING_FOR_BOUNDARY))
+            return {
+                "action": "WAITING", "reason": WAITING_FOR_BOUNDARY,
+                "due_utc": due_at.isoformat(),
+            }
+        try:
+            # Asked for every cycle, not cached for the run: the process that
+            # owns that port can change between one bar and the next, and a
+            # cycle request is the thing being authorized here. Nothing is
+            # claimed, counted or recorded if the answer is not the demo's.
+            self._confirm()
+        except CycleUnavailable as refusal:
+            self._set(frame, BLOCKED, f"{refusal.reason}: {refusal.detail}".strip(": "))
+            return {"action": "BLOCKED", "reason": refusal.reason}
+        missed = self._account_missed(frame, timeframe, bar, handled)
+        outcome = self._attempt(timeframe, frame, bar)
+        if interrupted or missed:
+            # A recovered interruption or a missed candle is still a gap in
+            # monitoring, so a good cycle after one does not erase it.
+            detail = INTERRUPTED if interrupted else f"{MISSED_BARS}:{missed}"
+            self._set(frame, DEGRADED, detail)
+            outcome["degraded"] = detail
+        return outcome
+
+    def _settle_interrupted(self, frame: dict, bar: datetime) -> bool:
+        """Close out a claim whose attempt never reported. Never retried."""
+        claimed = _parse(frame.get("in_flight_bar_utc"))
+        if claimed is None:
+            return False
+        frame["in_flight_bar_utc"] = None
+        frame["last_outcome"] = INTERRUPTED
+        # The bar stays handled: a trading decision for a candle that has since
+        # passed is stale, and a second attempt could duplicate the first.
+        handled = _parse(frame.get("last_bar_utc")) or claimed
+        frame["last_bar_utc"] = max(claimed, handled).isoformat()
+        return True
+
+    def _account_missed(
+        self, frame: dict, timeframe: str, bar: datetime, handled: datetime | None
+    ) -> int:
+        """Count the candles nobody cycled. They are never back-filled."""
+        if handled is None:
+            return 0
+        gap = int((bar - handled) / period(timeframe)) - 1
+        if gap <= 0:
+            return 0
+        frame["missed_bars"] = int(frame.get("missed_bars", 0)) + gap
+        return gap
+
+    def _attempt(self, timeframe: str, frame: dict, bar: datetime) -> dict:
+        """Claim the bar, ask for its cycle under a bound, record what came back."""
+        frame["in_flight_bar_utc"] = bar.isoformat()
+        frame["cycles_attempted"] = int(frame.get("cycles_attempted", 0)) + 1
+        self.state.save()  # The claim is on disk before the attempt it claims.
+        try:
+            response = self._bounded(timeframe, bar)
+        except CycleUnavailable as refusal:
+            frame["in_flight_bar_utc"] = None
+            frame["last_bar_utc"] = bar.isoformat()
+            frame["last_outcome"] = refusal.reason
+            frame["last_cycle_utc"] = self._clock().isoformat()
+            self._set(frame, DEGRADED, f"{refusal.reason}: {refusal.detail}".strip(": "))
+            return {
+                "action": "ATTEMPTED", "bar_utc": bar.isoformat(), "reason": refusal.reason,
+            }
+        verification = str(response.get("verification") or "UNKNOWN")
+        frame["in_flight_bar_utc"] = None
+        frame["last_bar_utc"] = bar.isoformat()
+        frame["last_outcome"] = verification
+        frame["last_cycle_utc"] = self._clock().isoformat()
+        if verification in HEALTHY_VERIFICATIONS:
+            frame["cycles_recorded"] = int(frame.get("cycles_recorded", 0)) + 1
+            self._set(frame, RUNNING, "")
+        else:
+            self._set(frame, DEGRADED, verification)
+        return {"action": "CYCLED", "bar_utc": bar.isoformat(), "verification": verification}
+
+    def _bounded(self, timeframe: str, bar: datetime) -> dict:
+        """One attempt, with a finite wait and no retry of any kind.
+
+        The call runs on its own thread so a backend that never answers cannot
+        hold the loop past its bound. A thread that is still running when the
+        bound expires is left to finish and its answer is discarded: the bar is
+        already recorded as attempted, so a late answer can neither be counted
+        twice nor turn a timed-out attempt into a verdict.
+        """
+        box: dict[str, object] = {}
+
+        def call() -> None:
+            try:
+                box["response"] = self._cycle(timeframe, bar)
+            except BaseException as cause:  # noqa: BLE001 - reported, never raised here
+                box["error"] = cause
+
+        worker = threading.Thread(target=call, name=f"cycle-{timeframe}", daemon=True)
+        worker.start()
+        worker.join(self.limits.cycle_timeout_seconds)
+        if worker.is_alive():
+            raise CycleUnavailable(
+                CYCLE_TIMEOUT, f"no answer within {self.limits.cycle_timeout_seconds}s",
+            )
+        error = box.get("error")
+        if isinstance(error, CycleUnavailable):
+            raise error
+        if error is not None:
+            raise CycleUnavailable(CYCLE_FAILED, type(error).__name__)
+        response = box.get("response")
+        if not isinstance(response, dict):
+            raise CycleUnavailable(CYCLE_FAILED, "cycle returned no verdict")
+        return response
+
+    # -- lifecycle -------------------------------------------------------- #
+
+    def run(self, *, ticks: int | None = None) -> dict:
+        """Tick until asked to stop, or for a bounded number of ticks in a test.
+
+        Shutdown is graceful by construction: the stop flag is read between
+        ticks, so a tick either happens whole or not at all, and the last thing
+        written is `STOPPED` with the reason it stopped.
+        """
+        remaining = ticks
+        while not self.stopping and (remaining is None or remaining > 0):
+            self.tick()
+            if remaining is not None:
+                remaining -= 1
+            if self.stopping or remaining == 0:
+                break
+            self._sleep(self._until_next())
+        now = self._clock()
+        for timeframe in self.timeframes:
+            frame = self.state.frame(timeframe)
+            if frame["health"] != BLOCKED:
+                self._set(frame, STOPPED, self.stopping or "")
+        self._heartbeat(now, STOPPED, self.stopping or "")
+        return {"result": STOPPED, "reason": self.stopping, "ticks": ticks}
+
+    def _until_next(self) -> float:
+        """Sleep to the next boundary of any monitored timeframe, capped by the tick.
+
+        Capped, not replaced: the tick interval is what makes a clock jump, a
+        policy expiry and a shutdown signal visible within a bounded time even
+        when the next boundary is an hour away.
+        """
+        now = self._clock()
+        soonest = min(
+            (
+                completed_bar(now, timeframe)
+                + 2 * period(timeframe)
+                + timedelta(seconds=self.limits.grace_seconds)
+                - now
+            ).total_seconds()
+            for timeframe in self.timeframes
+        )
+        return max(0.0, min(self.limits.tick_seconds, soonest))
+
+    def install_signals(self) -> None:
+        """SIGTERM and SIGINT ask for a graceful stop; neither kills a tick."""
+
+        def handler(number: int, _frame: object) -> None:
+            self.stopping = f"{SHUTDOWN_SIGNAL}:{signal.Signals(number).name}"
+
+        signal.signal(signal.SIGTERM, handler)
+        signal.signal(signal.SIGINT, handler)
+
+
+def _parse(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return _utc(datetime.fromisoformat(value))
+    except ValueError:
+        return None
+
+
+# --------------------------------------------------------------------------- #
+# Reporting
+# --------------------------------------------------------------------------- #
+
+
+def report(path: Path, now: datetime, *, lock_held: bool | None = None) -> dict:
+    """What a reader may truthfully say about the scheduler from its state file.
+
+    Written state is a claim about the past, so it is never taken as proof of a
+    running process: a `RUNNING` document whose heartbeat has expired reports
+    `STOPPED`, and a document nobody can read reports `STOPPED` too. Nothing
+    here reports `RUNNING` because a manual session is open — that is the
+    owner's own session and lives in its own field.
+    """
+    try:
+        document = State(path).document
+    except (SchedulerError, OSError):
+        return {"state": STOPPED, "reason": STATE_UNREADABLE, "timeframes": {}}
+    health = str(document.get("health") or STOPPED)
+    reason = str(document.get("reason") or "")
+    expires = _parse(document.get("heartbeat_expires_utc"))
+    stale = expires is None or now > expires
+    if health != STOPPED and (lock_held is False or stale):
+        # A scheduler that stopped on purpose already wrote why, so its own
+        # reason is kept; this only covers a document nobody is maintaining.
+        health, reason = STOPPED, HEARTBEAT_STALE if stale else "NOT_RUNNING"
+    frames = {
+        name: {
+            "health": STOPPED if health == STOPPED else str(frame.get("health") or STOPPED),
+            "reason": str(frame.get("reason") or "") if health != STOPPED else reason,
+            "last_bar_utc": frame.get("last_bar_utc"),
+            "last_cycle_utc": frame.get("last_cycle_utc"),
+            "last_outcome": frame.get("last_outcome"),
+            "in_flight_bar_utc": frame.get("in_flight_bar_utc"),
+            "missed_bars": int(frame.get("missed_bars", 0) or 0),
+            "cycles_attempted": int(frame.get("cycles_attempted", 0) or 0),
+            "cycles_recorded": int(frame.get("cycles_recorded", 0) or 0),
+        }
+        for name, frame in document["timeframes"].items()
+        if isinstance(frame, dict)
+    }
+    return {
+        "state": health,
+        "reason": reason,
+        "pid": document.get("pid"),
+        "started_utc": document.get("started_utc"),
+        "heartbeat_utc": document.get("heartbeat_utc"),
+        "heartbeat_expires_utc": document.get("heartbeat_expires_utc"),
+        "timeframes": frames,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# The one outward call: `/cycle`, and nothing else
+# --------------------------------------------------------------------------- #
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    """A redirect is never followed: the next hop is not the owner's backend."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102, ARG002
+        return None
+
+
+class CycleClient:
+    """Asks the owner-local engine for one cycle of one named candle.
+
+    This is **not** the evidence transport. It never issues a challenge, never
+    carries a capture and never reports a source failure, so
+    `local_gold_runner.Backend` — which does all three and is disabled until
+    real monitoring is authorized — is untouched and unreachable from here. The
+    engine's `/cycle` acquires no market data and decides nothing: it records,
+    for the candle it is completing, the verdict already established for that
+    candle. With no approved policy it records `UNAVAILABLE`, which is why this
+    scheduler is safe to point at a synthetic backend and at nothing else.
+
+    The owner token is read from the environment, never from a command line,
+    so it does not appear in `ps` output.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        owner_token: str,
+        opener: Callable[..., object] | None = None,
+        timeout: float = 10.0,
+    ):
+        parts = urlsplit(base_url)
+        if (
+            parts.scheme != "http"
+            or parts.username is not None
+            or parts.password is not None
+            or parts.query
+            or parts.fragment
+            or parts.path != CYCLE_ROUTE
+            or (parts.hostname or "") not in LOOPBACK_HOSTS
+        ):
+            raise SchedulerError("loopback owner-local backend required")
+        try:
+            parts.port  # noqa: B018 - raises on a malformed or out-of-range port
+        except ValueError as cause:
+            raise SchedulerError("loopback owner-local backend required") from cause
+        if len(owner_token) < 32:
+            raise SchedulerError("local owner token required")
+        self.base_url = base_url
+        self._token = owner_token
+        self._opener = opener or build_opener(_NoRedirect).open
+        self._timeout = timeout
+
+    def confirm_synthetic(self) -> None:
+        """Make the backend state that it is the synthetic demo, or refuse it.
+
+        `SYNTHETIC_PATH` is served by the demo fixture and is in no engine
+        router, so a normal owner-local engine answers 404 here however valid,
+        loopback and owner-authorized it is. Fail-closed in every other
+        direction too: an unreachable target, a non-200, a body that is not an
+        object, and any marker but the exact expected one are all refusals.
+
+        The scheduler calls this before every cycle request, so this is what
+        decides whether a request is built at all.
+        """
+        request = Request(
+            f"{self.base_url}{SYNTHETIC_PATH}",
+            method="GET",
+            headers={"Authorization": f"Bearer {self._token}"},
+        )
+        try:
+            with self._opener(request, timeout=self._timeout) as response:  # type: ignore[operator]
+                if response.status != 200:
+                    raise CycleUnavailable(
+                        BACKEND_NOT_SYNTHETIC, f"identity status {response.status}"
+                    )
+                answer = json.loads(response.read(4096) or b"{}")
+        except HTTPError as refusal:
+            raise CycleUnavailable(
+                BACKEND_NOT_SYNTHETIC, f"identity status {refusal.code}"
+            ) from refusal
+        except CycleUnavailable:
+            raise
+        except Exception as cause:  # noqa: BLE001 - unproven is refused, whatever went wrong
+            raise CycleUnavailable(BACKEND_NOT_SYNTHETIC, type(cause).__name__) from cause
+        if not isinstance(answer, dict) or answer.get("environment") != SYNTHETIC_MARKER:
+            raise CycleUnavailable(
+                BACKEND_NOT_SYNTHETIC, "backend does not identify as the synthetic demo"
+            )
+
+    def __call__(self, timeframe: str, bar_open_utc: datetime) -> dict:
+        query = "" if timeframe == "M15" else f"?timeframe={timeframe}"
+        request = Request(
+            f"{self.base_url}/cycle{query}",
+            data=json.dumps({"bar_open_utc": bar_open_utc.isoformat()}).encode(),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self._token}",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with self._opener(request, timeout=self._timeout) as response:  # type: ignore[operator]
+                if response.status != 200:
+                    raise CycleUnavailable(BACKEND_UNAVAILABLE, f"status {response.status}")
+                answer = json.loads(response.read(262144) or b"{}")
+        except HTTPError as refusal:
+            # 409 is the engine refusing this candle (a boundary that moved, a
+            # duplicate): a refusal, not an outage, and never retried.
+            raise CycleUnavailable(
+                CYCLE_REFUSED if refusal.code == 409 else BACKEND_UNAVAILABLE,
+                f"status {refusal.code}",
+            ) from refusal
+        except CycleUnavailable:
+            raise
+        except Exception as cause:  # noqa: BLE001 - every transport failure is one reason
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, type(cause).__name__) from cause
+        if not isinstance(answer, dict):
+            raise CycleUnavailable(SOURCE_UNAVAILABLE, "engine returned no verdict")
+        processed = str(answer.get("bar_open_utc") or "")
+        if processed != bar_open_utc.isoformat():
+            # The engine answered about another candle, so this is not the cycle
+            # that was asked for and it is not recorded as one.
+            raise CycleUnavailable(CYCLE_REFUSED, f"engine cycled {processed or 'nothing'}")
+        return answer
+
+
+# --------------------------------------------------------------------------- #
+# Command line
+# --------------------------------------------------------------------------- #
+
+# G8A demonstrates the scheduler against a synthetic backend only. Real
+# read-only monitoring needs the approvals that are still outstanding, so the
+# flag below is not a convenience: without it there is no mode to run at all,
+# and with it the owner has said in the command what the run is.
+SYNTHETIC_REQUIRED = (
+    "G8A runs against a synthetic backend only: pass --synthetic-backend."
+    " The flag states intent and is not the check: the backend must itself"
+    " answer as the synthetic demo before any cycle is requested, and a normal"
+    " owner-local engine is refused. Real read-only monitoring is not"
+    " authorized yet (broker UTC/DST proof, source rights, comparison bounds,"
+    " session calendar and an authorized monitoring window are all"
+    " outstanding)."
+)
+TOKEN_ENV = "VSIGNAL_LOCAL_GOLD_OWNER_TOKEN"
+
+# The plist deliberately carries no owner token: a secret in a file launchd
+# reads is a secret on disk in plain text. The owner adds
+# VSIGNAL_LOCAL_GOLD_OWNER_TOKEN to EnvironmentVariables in a plist only they
+# can read; without it the run refuses rather than cycling unauthenticated.
+LAUNCHD_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Add VSIGNAL_LOCAL_GOLD_OWNER_TOKEN to EnvironmentVariables below, in a
+     plist only you can read (chmod 600). It is not printed here on purpose. -->
+<dict>
+  <key>Label</key><string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>
+{arguments}  </array>
+  <key>WorkingDirectory</key><string>{directory}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key><string>{directory}</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>{log}.out</string>
+  <key>StandardErrorPath</key><string>{log}.err</string>
+</dict>
+</plist>
+"""
+
+
+def _pairs(values: list[str]) -> dict[str, Path | None]:
+    """`M15=/abs/path` arguments. An absolute path, or the run is refused."""
+    policies: dict[str, Path | None] = {}
+    for item in values:
+        timeframe, _, raw = item.partition("=")
+        if timeframe not in WINDOWS or not raw:
+            raise SchedulerError(f"--policy expects TIMEFRAME=PATH, got {item!r}")
+        path = Path(raw)
+        if not path.is_absolute():
+            raise SchedulerError("--policy needs an absolute path")
+        policies[timeframe] = path
+    return policies
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Owner-local Gold monitoring scheduler (G8A)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run_parser = sub.add_parser("run", help="tick until stopped; launchd supervises it")
+    run_parser.add_argument("--state", type=Path, required=True, help="absolute state file path")
+    run_parser.add_argument(
+        "--timeframe", action="append", choices=sorted(WINDOWS), default=None,
+        help="repeatable; each timeframe is scheduled independently (default M15)",
+    )
+    run_parser.add_argument(
+        "--policy", action="append", default=[], metavar="TIMEFRAME=PATH",
+        help="the approved policy file for one timeframe; absent means BLOCKED",
+    )
+    run_parser.add_argument(
+        "--engine", default=f"http://127.0.0.1:8000{CYCLE_ROUTE}",
+        help="loopback owner-local engine base route",
+    )
+    run_parser.add_argument(
+        "--synthetic-backend", action="store_true",
+        help="required; states intent. The backend must also identify itself as"
+             " the synthetic demo, or every cycle is refused BACKEND_NOT_SYNTHETIC.",
+    )
+    run_parser.add_argument("--ticks", type=int, default=None, help="bounded tick count")
+    run_parser.add_argument("--tick-seconds", type=float, default=Limits.tick_seconds)
+    run_parser.add_argument("--grace-seconds", type=int, default=Limits.grace_seconds)
+    run_parser.add_argument(
+        "--cycle-timeout-seconds", type=int, default=Limits.cycle_timeout_seconds,
+    )
+
+    status_parser = sub.add_parser("status", help="what the state file truthfully supports")
+    status_parser.add_argument("--state", type=Path, required=True)
+
+    stop_parser = sub.add_parser("stop", help="ask a running scheduler to stop gracefully")
+    stop_parser.add_argument("--state", type=Path, required=True)
+
+    plist_parser = sub.add_parser("launchd", help="print a launchd plist for this Mac")
+    plist_parser.add_argument("--state", type=Path, required=True)
+    plist_parser.add_argument("--label", default="com.vsignal.gold.scheduler")
+    plist_parser.add_argument("--python", type=Path, required=True, help="interpreter to run")
+    plist_parser.add_argument("--directory", type=Path, required=True, help="repository root")
+    plist_parser.add_argument("--log", type=Path, required=True, help="log path prefix")
+    plist_parser.add_argument(
+        "--argument", action="append", default=[], help="extra `run` argument",
+    )
+
+    args = parser.parse_args(argv)
+    try:
+        return _dispatch(args)
+    except SchedulerError as refusal:
+        print(json.dumps({"result": "unavailable", "reason": str(refusal)}))
+        return 2
+
+
+def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
+    if args.command == "status":
+        print(json.dumps(
+            report(args.state, datetime.now(UTC), lock_held=SingleInstance.held(args.state)),
+            sort_keys=True,
+        ))
+        return 0
+    if args.command == "stop":
+        return _stop(args.state)
+    if args.command == "launchd":
+        arguments = [
+            str(args.python), "-m", "mt5.local_gold_scheduler", "run",
+            "--state", str(args.state), *args.argument,
+        ]
+        print(LAUNCHD_PLIST.format(
+            label=args.label,
+            arguments="".join(f"    <string>{item}</string>\n" for item in arguments),
+            directory=args.directory,
+            log=args.log,
+        ), end="")
+        return 0
+    if not args.synthetic_backend:
+        print(json.dumps({"result": "unavailable", "reason": SYNTHETIC_REQUIRED}))
+        return 2
+    token = os.environ.get(TOKEN_ENV, "")
+    if len(token) < 32:
+        raise SchedulerError(f"{TOKEN_ENV} must hold the local owner token")
+    timeframes = tuple(args.timeframe or ("M15",))
+    limits = Limits(
+        tick_seconds=args.tick_seconds,
+        grace_seconds=args.grace_seconds,
+        cycle_timeout_seconds=args.cycle_timeout_seconds,
+    )
+    client = CycleClient(args.engine, owner_token=token)
+    with SingleInstance(args.state):
+        scheduler = Scheduler(
+            State(args.state, timeframes),
+            timeframes,
+            cycle=client,
+            # The flag above is the operator saying what this run is; this is
+            # the backend itself having to agree, before any cycle request.
+            confirm_synthetic=client.confirm_synthetic,
+            policies=_pairs(args.policy),
+            limits=limits,
+        )
+        scheduler.install_signals()
+        outcome = scheduler.run(ticks=args.ticks)
+    print(json.dumps({**outcome, "state": str(args.state)}))
+    return 0
+
+
+def _stop(path: Path) -> int:
+    """SIGTERM this scheduler, once its identity is established twice over.
+
+    Three things must agree before a signal is sent, because a signal sent to
+    the wrong pid is sent to an unrelated process:
+
+    1. the lock must be held, which is the only proof that anything is running
+       — a pid alone cannot tell a live scheduler from a recycled number;
+    2. the lock file must name its holder, written by that holder under the
+       lock;
+    3. the state document must name the same pid.
+
+    (2) and (3) disagree exactly when the document is stale — a scheduler was
+    restarted and has not written its first heartbeat yet — so that case is
+    refused as ambiguous rather than resolved by guessing. A free lock means
+    nothing is running and nobody is signalled.
+    """
+    held, holder = SingleInstance.inspect(path)
+    if not held:
+        print(json.dumps({"result": STOPPED, "reason": "no scheduler holds this state file"}))
+        return 0
+    if holder is None or holder <= 0:
+        raise SchedulerError("a scheduler holds the lock but recorded no usable pid")
+    recorded = report(path, datetime.now(UTC)).get("pid")
+    if not isinstance(recorded, int) or recorded <= 0:
+        raise SchedulerError("state file names no scheduler process")
+    if recorded != holder:
+        # The lock holder is not the process the state names, so neither can be
+        # signalled safely: the recorded pid may now belong to anything.
+        raise SchedulerError(
+            f"ambiguous scheduler identity: the lock is held by {holder}"
+            f" but the state names {recorded}; retry once it has ticked"
+        )
+    try:
+        # The lock is the liveness proof, so no separate signal-0 probe.
+        os.kill(holder, signal.SIGTERM)
+    except OSError as cause:
+        raise SchedulerError(f"could not signal {holder}: {cause}") from cause
+    print(json.dumps({"result": "SIGTERM", "pid": holder}))
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover - owner-run entry point
+    raise SystemExit(main())

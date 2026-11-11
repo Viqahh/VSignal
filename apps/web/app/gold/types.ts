@@ -14,6 +14,26 @@ export type Cycle = {
   session: string;
 };
 
+/**
+ * What the owner-local scheduler process wrote about one timeframe. The engine
+ * reads it to report and never to decide, and it reports `STOPPED` once the
+ * scheduler's own heartbeat has expired, so a dead process is never shown as
+ * monitoring. `NONE` means no scheduler is configured at all.
+ */
+export type SchedulerDetail = {
+  state: "NONE" | "RUNNING" | "STOPPED" | "DEGRADED" | "BLOCKED";
+  reason: string;
+  last_bar_utc: string | null;
+  last_cycle_utc: string | null;
+  last_outcome: string | null;
+  in_flight_bar_utc: string | null;
+  missed_bars: number;
+  cycles_attempted: number;
+  cycles_recorded: number;
+  heartbeat_utc: string | null;
+  pid: number | null;
+};
+
 export type View = {
   simulated?: boolean;
   timeframe?: Timeframe;
@@ -50,7 +70,9 @@ export type View = {
     interrupted: number;
     last_cycle_utc: string | null;
     manual_session: string;
+    /** The local scheduler's own state, or NONE where none is configured (G8A). */
     scheduler: string;
+    scheduler_detail?: SchedulerDetail;
     provenance: string;
     notification: string;
   };

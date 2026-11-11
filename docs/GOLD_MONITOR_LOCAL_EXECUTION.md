@@ -23,6 +23,8 @@ loopback-only owner boundary as monitoring:
 | `services/engine/app/local_gold_exec.py` | Validated settings, risk gates, order lifecycle, durable ledger |
 | `services/engine/app/api/local_gold_exec.py` | `/api/local/gold/exec*`, under the existing owner guard |
 | `apps/web/app/gold/` | The five tabs, the inline SVG chart, shared view types |
+| `mt5/local_gold_scheduler.py` | G8A: independent M15/H1 completed-bar scheduling, durable state, lifecycle, the `/cycle` client |
+| `services/engine/app/local_gold_scheduler_status.py` | G8A: read-only scheduler health for the status view |
 
 ## What is authoritative, and what is not
 
@@ -237,6 +239,162 @@ page is open):
   exposure still fails closed), validates the request it would send, then
   raises `ExecutionNotAuthorized`. `DEMO_SEND_AUTHORIZED = False` is a code
   constant with no environment or settings override.
+
+## G8A — owner-local monitoring scheduler (offline, synthetic backend only)
+
+**Status: IMPLEMENTED / OFFLINE ONLY / PM REVIEW PENDING.** "G8A" names this
+workstream's own stage, not a `LOCAL_GOLD_MVP2_DESIGN.md` §11.3 gate.
+
+Before G8A nothing in the system crossed a candle boundary on its own: the
+runner watches a bounded number of windows and exits, the engine runs a cycle
+only when asked, and the page asks only while a browser tab is open. The status
+view said so honestly (`scheduler: NONE`). `mt5/local_gold_scheduler.py` is the
+caller that keeps calling, and nothing more.
+
+It adds no monitoring rule, comparison, threshold or decision. Every verdict is
+still the engine's own, through `/cycle`, which acquires nothing and decides
+nothing — it records, for the candle it is completing, the verdict already
+established for that candle.
+
+### What it is not allowed to do
+
+| Boundary | How it holds |
+|---|---|
+| Evidence transport | Untouched. `local_gold_runner.Backend` — the transport that would carry a real terminal capture — stays disabled, and the scheduler neither imports nor replaces it. The scheduler's `CycleClient` speaks one route, `/cycle`, over loopback, with the owner token read from the environment so it never appears in `ps`. |
+| Real monitoring | The CLI has no real mode. `run` without `--synthetic-backend` prints what is still outstanding and exits 2. The flag only states the operator's intent: before **every** cycle request the scheduler asks the target itself for `GET /api/local/gold/synthetic-demo`, a route served by the synthetic demo fixture and present in no engine router. A normal owner-local engine answers 404 and is `BLOCKED` with `BACKEND_NOT_SYNTHETIC` before any cycle is requested, however loopback, owner-authorized and otherwise valid it is. Unreachable, non-200, a non-object body or any other marker is refused the same way. |
+| Execution | Simulated auto execution is not wired to this loop and stays off by default. No order, notification, provider request or terminal read happens anywhere in it. |
+| Invented data | A candle nobody cycled stays missed: counted, reported, never back-filled. Replaying a past candle's decision would misstate when it was made. |
+| Duplicates | One attempt per `(timeframe, completed bar)`. The claim is written durably **before** the attempt, so a crash mid-cycle is reported `INTERRUPTED` and is **never** retried — a missed cycle is safe, a doubled one is not. The engine's own watermark remains the durable authority. |
+
+### Scheduling and lifecycle
+
+- **Independent timeframes.** M15 and H1 each keep their own completed-bar
+  bookkeeping, policy, health and reason. One blocked or degraded timeframe
+  neither stops nor hurries the other; they share only the host clock.
+- **The bar is the engine's rule.** `completed_bar` goes through the bridge's
+  own `window_open`, in host UTC, with no broker offset read or inferred.
+- **Waking.** The loop sleeps to the next boundary of any monitored timeframe,
+  capped by the tick interval, so a clock jump, a policy expiry or a shutdown
+  signal is seen within a bounded time even when the next H1 boundary is an
+  hour away. `--grace-seconds` is how long after a boundary a cycle waits.
+- **Durable state.** One small JSON document, `fsync`ed and then `os.replace`d,
+  so a reader never sees a torn file and a claim is on disk before the attempt
+  it claims. It is what recovery reads after a restart or a crash.
+- **One instance.** An advisory `flock` beside the state file. It releases
+  itself however the process dies, which a pid file cannot do.
+- **Graceful stop.** `SIGTERM`/`SIGINT` set a flag read between ticks, so a
+  tick either happens whole or not at all; the last write is `STOPPED` with the
+  reason. `scheduler stop` signals a pid only when three things agree: the lock
+  is held, the lock file names its holder (written by that holder, under the
+  lock), and the state document names the same pid. A held lock whose recorded
+  pid is obsolete — a scheduler restarted but not yet ticked — is an ambiguous
+  identity and is refused with exit 2, because that pid may by then belong to
+  an unrelated process. A free lock means nothing is running and nobody is
+  signalled.
+- **Supervision.** `scheduler launchd` prints a launchd plist (`RunAtLoad`,
+  `KeepAlive` on unsuccessful exit, `ThrottleInterval`, `ProcessType
+  Background`) for the owner to install. launchd is the Mac's own supervisor;
+  nothing here re-implements one. The plist carries **no owner token** on
+  purpose — a secret in a file launchd reads is a secret in plain text on disk;
+  the owner adds `VSIGNAL_LOCAL_GOLD_OWNER_TOKEN` to `EnvironmentVariables` in
+  a plist only they can read, and without it the run refuses rather than
+  cycling unauthenticated.
+
+### Health, and what each state means
+
+`RUNNING`, `STOPPED`, `DEGRADED`, `BLOCKED` — the scheduler's own state, never
+the owner's manual session. The process health is the worst of its timeframes'.
+
+| Condition | State | Cycle run? |
+|---|---|---|
+| Cycling, last verdict `VERIFIED` | `RUNNING` | yes |
+| Nothing due yet, or the bar is already handled, after a healthy last cycle | `RUNNING` | no |
+| Nothing due yet, or the bar is already handled, after a failed last cycle | `DEGRADED`, carrying that outcome | no |
+| Missed candles, or a recovered interrupted claim | `DEGRADED` | current bar only |
+| Verdict not `VERIFIED` (`STALE`, `UNAVAILABLE`, `MISMATCH`, `MISSED`) | `DEGRADED` | yes, and it counts as a fault |
+| Backend unavailable, attempt failed, attempt timed out | `DEGRADED` | attempted, not retried |
+| Policy absent, unreadable, expired, not yet valid, or for another timeframe | `BLOCKED` | no |
+| Host clock moved backwards, or drifted from the monotonic source | `BLOCKED` for that tick | no |
+| Not ticking | `STOPPED` | no |
+
+A verdict that is not `VERIFIED` is no evidence that monitoring is healthy, so
+it degrades rather than passing for a good cycle — and restarting the process
+does not change that. Process liveness and verification health are separate
+facts: a timeframe whose last outcome was `UNAVAILABLE`, `STALE`, `MISMATCH`,
+`CYCLE_TIMEOUT` or `INTERRUPTED` stays `DEGRADED`, carrying that outcome as its
+reason, until a cycle actually succeeds. A restart with no new candle to cycle
+leaves it exactly where it was; being up is not being verified. An expired approval is no
+approval: nothing here renews, extends or reuses one, the expired G2 diagnostic
+policy included.
+
+### What the engine and the page may say
+
+`app/local_gold_scheduler_status.py` reads the state document — read-only, and
+only to report. It is pointed at one by `VSIGNAL_LOCAL_GOLD_SCHEDULER_STATE`;
+unset, the status view keeps reporting `scheduler: NONE` exactly as before G8A.
+
+- A written word is never proof of a running process: once the heartbeat the
+  scheduler itself wrote has expired, the answer is `STOPPED`, however healthy
+  the file looks. A killed process cannot write its own epitaph.
+- An unreadable, foreign-version or malformed document is `STOPPED`, never a
+  default. A timeframe the scheduler was not asked to watch is `NOT_SCHEDULED`,
+  never borrowed from the other.
+- Scheduler health is never derived from the manual session, and the Monitoring
+  tab now shows monitoring state (the scheduler's) and the manual session as
+  two separate things. Nothing is called `ACTIVE` because a session was left
+  open.
+
+### Running it locally
+
+Start the synthetic demo engine, which now also writes the scheduler's policy
+windows and tells the engine which state file to report:
+
+```bash
+cd services/engine && VSIGNAL_LOCAL_GOLD_DEMO_DIR=/tmp/vsignal-g8a PYTHONPATH=. ../../services/engine/.venv/bin/python -m tests.local_gold.demo_server
+```
+
+Then, from the repository root and with no browser open:
+
+```bash
+VSIGNAL_LOCAL_GOLD_OWNER_TOKEN=synthetic-owner-key-for-local-ui-only-0001 PYTHONPATH=. python3 -m mt5.local_gold_scheduler run --state /tmp/vsignal-g8a/scheduler.json --timeframe M15 --timeframe H1 --policy M15=/tmp/vsignal-g8a/scheduler-policy-M15.json --policy H1=/tmp/vsignal-g8a/scheduler-policy-H1.json --synthetic-backend
+```
+
+`scheduler status --state ...` prints what the state file truthfully supports;
+`scheduler stop --state ...` asks it to stop; `scheduler launchd --state ...
+--python ... --directory ... --log ...` prints the plist.
+
+### Remaining gates before real read-only monitoring may be activated
+
+The scheduler is ready; its inputs are not. All of these are outstanding, and
+each one keeps it `BLOCKED` rather than guessing:
+
+1. Broker UTC/DST proof for the account in question (G3), and the host-clock
+   proof the host-observed evidence contract depends on.
+2. An approved session calendar (D4), so a silent window can be told from an
+   outage instead of staying `SOURCE_UNAVAILABLE`.
+3. Approved monitoring bounds (D5) and comparison bounds (D3).
+4. Monex data/source rights, which remain **UNVERIFIED**.
+5. A non-expired, scoped owner approval naming the authorized monitoring
+   window — the G2 diagnostic policy is expired and must not be reused.
+6. W2 acceptance, so the evidence contract the gates depend on is settled.
+7. Re-enabling the evidence transport (`local_gold_runner.Backend`) under its
+   own review, together with a real challenge-bound capture path. The
+   scheduler drives cycles; it does not produce evidence, so real monitoring
+   needs both halves.
+8. D6, so a stopped-for-cause monitor can reach the owner at all. Local
+   notification stays `DISABLED`.
+9. A final CI run on the exact merge SHA.
+
+### Remaining G8B reliability work
+
+Named here, deliberately not built: owner-visible alerting when the scheduler
+itself stops or blocks (needs D6); sleep/wake and network-loss behaviour on a
+real laptop across long runs; a bounded retry policy for a backend that is
+briefly unavailable (today one attempt per bar, never retried, which is the
+safe direction but loses a recoverable cycle); log rotation and a bounded
+on-disk history of scheduler transitions; a supervised restart budget so a
+crash loop is visible rather than silent; and the first real end-to-end run
+once the gates above are granted.
 
 ## Remaining prerequisites before any MT5 demo order may be sent
 

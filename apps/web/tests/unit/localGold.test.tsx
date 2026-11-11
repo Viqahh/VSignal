@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GET, POST } from "../../app/api/local-gold/[action]/route";
 import { GoldMonitor } from "../../app/gold/GoldMonitor";
+import type { SchedulerDetail } from "../../app/gold/types";
 
 const context = (action: string) => ({ params: Promise.resolve({ action }) });
 
@@ -306,6 +307,68 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByText(/approval for it is pending/)).toBeInTheDocument();
   });
 
+  // ------------------------------------------------- G8A: the local scheduler
+
+  const schedulerDetail: SchedulerDetail = {
+    state: "RUNNING", reason: "", last_bar_utc: "2026-09-23T11:45:00+00:00",
+    last_cycle_utc: "2026-09-23T12:00:05+00:00", last_outcome: "VERIFIED",
+    in_flight_bar_utc: null, missed_bars: 0, cycles_attempted: 4, cycles_recorded: 4,
+    heartbeat_utc: "2026-09-23T12:00:10+00:00", pid: 4242,
+  };
+  const scheduled = (detail: Partial<SchedulerDetail>) => ({
+    ...monitored,
+    monitor: { ...monitored.monitor, scheduler: detail.state ?? schedulerDetail.state,
+      scheduler_detail: { ...schedulerDetail, ...detail } },
+  });
+
+  it("reports a running scheduler as the monitoring state, beside the manual session", async () => {
+    await open(scheduled({}));
+    expect(screen.getByText("M15 monitoring scheduler")).toBeInTheDocument();
+    expect(screen.getByText("RUNNING", { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByText(/running and cycling this timeframe/)).toBeInTheDocument();
+    // The summary names both, and never one as the other.
+    expect(screen.getByText(/Monitoring: RUNNING · Manual session: ACTIVE/)).toBeInTheDocument();
+    expect(screen.getByText("M15 manual session: ACTIVE")).toBeInTheDocument();
+    expect(screen.getByText(/An open session is not monitoring/)).toBeInTheDocument();
+    expect(screen.queryByText(/no automatic scheduler runs here/)).not.toBeInTheDocument();
+    expect(screen.getByText(/a gap in this list is a gap in monitoring/)).toBeInTheDocument();
+    expect(screen.getByText("Cycles attempted")).toBeInTheDocument();
+  });
+
+  it("never calls monitoring active because the manual session is open", async () => {
+    // The owner's session was left open; the scheduler's heartbeat has expired.
+    await open(scheduled({ state: "STOPPED", reason: "HEARTBEAT_STALE" }));
+    expect(screen.getByText("M15 manual session: ACTIVE")).toBeInTheDocument();
+    expect(screen.getByText("STOPPED", { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByText(/HEARTBEAT_STALE/)).toBeInTheDocument();
+    expect(screen.getByText(/not back-filled/)).toBeInTheDocument();
+    expect(screen.getByText(/Monitoring: STOPPED · Manual session: ACTIVE/)).toBeInTheDocument();
+  });
+
+  it("shows a blocked scheduler with the prerequisite it is refusing on", async () => {
+    await open(scheduled({ state: "BLOCKED", reason: "POLICY_EXPIRED" }));
+    expect(screen.getByText("BLOCKED", { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByText(/refuses to cycle: POLICY_EXPIRED/)).toBeInTheDocument();
+    expect(screen.getByText(/fails closed/)).toBeInTheDocument();
+  });
+
+  it("shows a degraded scheduler and the candles it missed", async () => {
+    await open(scheduled({ state: "DEGRADED", reason: "MISSED_BARS:2", missed_bars: 2,
+      cycles_recorded: 2 }));
+    expect(screen.getByText("DEGRADED", { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByText(/Cycles are running with a fault: MISSED_BARS:2/)).toBeInTheDocument();
+    expect(screen.getByText("Missed candles (scheduler)")).toBeInTheDocument();
+    expect(screen.getByText("2", { selector: "dd" })).toBeInTheDocument();
+  });
+
+  it("says plainly when no scheduler is configured at all", async () => {
+    await open(monitored);
+    expect(screen.getAllByText("NO SCHEDULER").length).toBeGreaterThan(0);
+    expect(screen.getByText(/No local scheduler is configured for this timeframe/))
+      .toBeInTheDocument();
+    expect(screen.queryByText("Cycles attempted")).not.toBeInTheDocument();
+  });
+
   it("counts unusable candles and reports an unreadable watermark", async () => {
     await open({ ...monitored, cycles: [{ ...cycle, verification: "UNAVAILABLE",
       reason: "No broker evidence", direction: "NONE", alert: "NONE" }],
@@ -417,8 +480,11 @@ describe("owner-local Gold BFF", () => {
     expect(asked(2)).toBe("/api/local-gold/status?timeframe=H1");
     const choices = screen.getAllByRole("radio");
     expect(choices).toHaveLength(2);
-    expect(choices[0]).toHaveTextContent(/^XAU\/USD M15STOPPED/);
-    expect(choices[1]).toHaveTextContent(/^XAU\/USD H1STOPPED/);
+    // The badge is the monitoring state, which is the scheduler's; the manual
+    // session is named separately and never stands in for it.
+    expect(choices[0]).toHaveTextContent(/^XAU\/USD M15NO SCHEDULER/);
+    expect(choices[1]).toHaveTextContent(/^XAU\/USD H1NO SCHEDULER/);
+    expect(choices[1]).toHaveTextContent("Monitoring: NO SCHEDULER · Manual session: STOPPED");
     expect(choices[1]).toHaveTextContent("Verification: VERIFIED");
     expect(choices[1]).toHaveTextContent("Last completed candle: 23 Sep 2026, 11:00:00 UTC");
     // The summary reports the latest cycle's alert, not an older Check Now view's.

@@ -1,0 +1,1070 @@
+"""G8A: the owner-local monitoring scheduler, offline and synthetic throughout.
+
+Nothing here reaches a terminal, a broker, a provider or a socket. Every cycle
+is an in-process fake that records what it was asked for, so what these tests
+check is the scheduling itself: which candle, how often, what happens after a
+crash, and what the scheduler refuses to do when something it depends on is
+absent, expired or impossible.
+
+The one real socket in this file is a counting HTTP server, and it exists to
+prove the `/cycle` client sends exactly one request to exactly one route.
+"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+from urllib.error import URLError
+
+from mt5.local_gold_scheduler import (
+    BACKEND_NOT_SYNTHETIC,
+    BACKEND_UNAVAILABLE,
+    BAR_ALREADY_HANDLED,
+    BLOCKED,
+    CYCLE_REFUSED,
+    CYCLE_TIMEOUT,
+    DEGRADED,
+    HEARTBEAT_STALE,
+    INTERRUPTED,
+    MISSED_BARS,
+    POLICY_ABSENT,
+    POLICY_EXPIRED,
+    POLICY_NOT_YET_VALID,
+    POLICY_TIMEFRAME,
+    POLICY_UNREADABLE,
+    RUNNING,
+    STATE_UNREADABLE,
+    STOPPED,
+    SYNTHETIC_MARKER,
+    SYNTHETIC_REQUIRED,
+    SYNTHETIC_ROUTE,
+    CycleClient,
+    CycleUnavailable,
+    Limits,
+    Scheduler,
+    SchedulerError,
+    SingleInstance,
+    State,
+    completed_bar,
+    main,
+    read_policy_window,
+    report,
+)
+
+OWNER_TOKEN = "synthetic-owner-token-for-offline-tests-02"
+# 12:00:30 UTC: the M15 candle 11:45 and the H1 candle 11:00 are both complete
+# and both past their grace, which is what lets one test show two timeframes
+# acting on the same tick and another show them diverging.
+NOW = datetime(2026, 11, 11, 12, 0, 30, tzinfo=UTC)
+VERIFIED = {"verification": "VERIFIED"}
+
+
+class Clock:
+    """A wall clock a test moves on purpose. It never moves by itself."""
+
+    def __init__(self, start=NOW):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, **delta):
+        self.now += timedelta(**delta)
+        return self.now
+
+
+class Cycles:
+    """An in-process cycle. Records every ask; answers what the test told it to."""
+
+    def __init__(self, answers=None, error=None, block=None):
+        self.asked: list[tuple[str, datetime]] = []
+        self._answers = dict(answers or {})
+        self._error = error
+        self._block = block
+
+    def __call__(self, timeframe, bar):
+        self.asked.append((timeframe, bar))
+        if self._block is not None:
+            self._block.wait(5)
+        if self._error is not None:
+            raise self._error
+        return self._answers.get(timeframe, VERIFIED)
+
+    @property
+    def bars(self):
+        return [bar for _frame, bar in self.asked]
+
+
+def policy_file(directory: Path, timeframe="M15", *, now=NOW, hours=1, approval="SYNTHETIC-ONLY"):
+    """A synthetic approved-policy window. Names no real approval, authorizes nothing."""
+    path = directory / f"policy-{timeframe}-{approval}.json"
+    path.write_text(json.dumps({
+        "approval_id": approval,
+        "timeframe": timeframe,
+        "valid_from_utc": (now - timedelta(hours=hours)).isoformat(),
+        "valid_until_utc": (now + timedelta(hours=hours)).isoformat(),
+    }))
+    return path
+
+
+class SchedulerCase(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="vsignal-g8a-"))
+        self.state_path = self.directory / "scheduler.json"
+        self.clock = Clock()
+
+    def build(self, timeframes=("M15",), *, cycles=None, policies=None, limits=None, clock=None,
+              monotonic=None, state=None, confirm=None):
+        clock = clock or self.clock
+        cycles = cycles if cycles is not None else Cycles()
+        if policies is None:
+            policies = {frame: policy_file(self.directory, frame) for frame in timeframes}
+        counter = {"value": 0.0}
+
+        def default_monotonic():
+            # Mirrors the test clock exactly, so a fixture carries no drift of
+            # its own and a drift test has to introduce it deliberately.
+            counter["value"] = clock().timestamp()
+            return counter["value"]
+
+        scheduler = Scheduler(
+            state or State(self.state_path, timeframes),
+            timeframes,
+            cycle=cycles,
+            # In-process fakes are the synthetic backend here: there is no
+            # engine to interrogate. The HTTP path is covered by `Client`.
+            confirm_synthetic=confirm or (lambda: None),
+            policies=policies,
+            limits=limits or Limits(),
+            clock=clock,
+            monotonic=monotonic or default_monotonic,
+            sleep=lambda _seconds: None,
+        )
+        return scheduler, cycles
+
+
+class CompletedBar(SchedulerCase):
+    def test_bar_is_the_engines_own_rule(self):
+        self.assertEqual(completed_bar(NOW, "M15"), datetime(2026, 11, 11, 11, 45, tzinfo=UTC))
+        self.assertEqual(completed_bar(NOW, "H1"), datetime(2026, 11, 11, 11, 0, tzinfo=UTC))
+
+    def test_naive_clock_is_refused(self):
+        with self.assertRaises(ValueError):
+            completed_bar(NOW.replace(tzinfo=None), "M15")
+
+
+class Timing(SchedulerCase):
+    def test_cycles_the_completed_bar_once_past_its_grace(self):
+        scheduler, cycles = self.build()
+        scheduler.tick()
+        self.assertEqual(cycles.bars, [datetime(2026, 11, 11, 11, 45, tzinfo=UTC)])
+        self.assertEqual(scheduler.state.frame("M15")["health"], RUNNING)
+
+    def test_nothing_runs_inside_the_grace(self):
+        # 12:00:10 is past the boundary but inside the 20 second grace.
+        scheduler, cycles = self.build(clock=Clock(NOW.replace(second=10)))
+        outcome = scheduler.tick()
+        self.assertEqual(cycles.asked, [])
+        self.assertEqual(outcome["M15"]["action"], "WAITING")
+        self.assertEqual(scheduler.state.frame("M15")["health"], RUNNING)
+
+    def test_one_cycle_per_bar_however_often_it_ticks(self):
+        scheduler, cycles = self.build()
+        for _ in range(5):
+            scheduler.tick()
+            self.clock.advance(seconds=30)
+        self.assertEqual(cycles.bars, [datetime(2026, 11, 11, 11, 45, tzinfo=UTC)])
+
+    def test_each_new_bar_gets_its_own_cycle(self):
+        scheduler, cycles = self.build()
+        scheduler.tick()
+        self.clock.advance(minutes=15)
+        scheduler.tick()
+        self.assertEqual(cycles.bars, [
+            datetime(2026, 11, 11, 11, 45, tzinfo=UTC),
+            datetime(2026, 11, 11, 12, 0, tzinfo=UTC),
+        ])
+
+
+class Independence(SchedulerCase):
+    def test_both_timeframes_act_on_their_own_bars(self):
+        scheduler, cycles = self.build(("M15", "H1"))
+        scheduler.tick()
+        self.assertEqual(cycles.asked, [
+            ("M15", datetime(2026, 11, 11, 11, 45, tzinfo=UTC)),
+            ("H1", datetime(2026, 11, 11, 11, 0, tzinfo=UTC)),
+        ])
+
+    def test_m15_advances_while_h1_waits_for_its_own_boundary(self):
+        scheduler, cycles = self.build(("M15", "H1"))
+        scheduler.tick()
+        for _ in range(3):
+            self.clock.advance(minutes=15)
+            scheduler.tick()
+        self.assertEqual([frame for frame, _bar in cycles.asked].count("H1"), 1)
+        self.assertEqual([frame for frame, _bar in cycles.asked].count("M15"), 4)
+        self.clock.advance(minutes=15)  # 13:00:30 — the H1 boundary has passed
+        scheduler.tick()
+        self.assertEqual(cycles.asked[-1], ("H1", datetime(2026, 11, 11, 12, 0, tzinfo=UTC)))
+
+    def test_a_blocked_timeframe_does_not_stop_the_other(self):
+        scheduler, cycles = self.build(
+            ("M15", "H1"),
+            policies={"M15": policy_file(self.directory, "M15"), "H1": None},
+        )
+        outcome = scheduler.tick()
+        self.assertEqual(outcome["H1"]["reason"], POLICY_ABSENT)
+        self.assertEqual(scheduler.state.frame("H1")["health"], BLOCKED)
+        self.assertEqual(scheduler.state.frame("M15")["health"], RUNNING)
+        self.assertEqual([frame for frame, _bar in cycles.asked], ["M15"])
+        # The process is only as healthy as its worst timeframe.
+        self.assertEqual(scheduler.state.document["health"], BLOCKED)
+
+    def test_an_h1_policy_never_drives_m15(self):
+        scheduler, cycles = self.build(
+            ("M15",), policies={"M15": policy_file(self.directory, "H1")},
+        )
+        outcome = scheduler.tick()
+        self.assertEqual(outcome["M15"]["reason"], POLICY_TIMEFRAME)
+        self.assertEqual(cycles.asked, [])
+
+    def test_a_timeframe_cannot_be_scheduled_twice(self):
+        with self.assertRaises(SchedulerError):
+            self.build(("M15", "M15"))
+
+    def test_an_unmonitored_timeframe_is_refused(self):
+        with self.assertRaises(SchedulerError):
+            self.build(("M5",), policies={"M5": None})
+
+
+class Policies(SchedulerCase):
+    def test_absent_policy_blocks_and_cycles_nothing(self):
+        scheduler, cycles = self.build(policies={"M15": None})
+        self.assertEqual(scheduler.tick()["M15"]["reason"], POLICY_ABSENT)
+        self.assertEqual(cycles.asked, [])
+
+    def test_missing_file_blocks(self):
+        scheduler, cycles = self.build(policies={"M15": self.directory / "absent.json"})
+        self.assertEqual(scheduler.tick()["M15"]["reason"], POLICY_ABSENT)
+        self.assertEqual(cycles.asked, [])
+
+    def test_expired_policy_blocks_and_is_never_reused(self):
+        # An expired diagnostic approval is no approval: nothing renews it here.
+        expired = policy_file(self.directory, "M15", now=NOW - timedelta(days=2))
+        scheduler, cycles = self.build(policies={"M15": expired})
+        self.assertEqual(scheduler.tick()["M15"]["reason"], POLICY_EXPIRED)
+        self.assertEqual(cycles.asked, [])
+        self.assertEqual(scheduler.state.frame("M15")["health"], BLOCKED)
+
+    def test_not_yet_valid_policy_blocks(self):
+        future = policy_file(self.directory, "M15", now=NOW + timedelta(days=2))
+        scheduler, cycles = self.build(policies={"M15": future})
+        self.assertEqual(scheduler.tick()["M15"]["reason"], POLICY_NOT_YET_VALID)
+        self.assertEqual(cycles.asked, [])
+
+    def test_malformed_policy_blocks_rather_than_defaulting(self):
+        for raw in ("", "[]", "{}", '{"approval_id": "x"}', "{not json"):
+            path = self.directory / "bad.json"
+            path.write_text(raw)
+            state = State(self.directory / f"s{len(raw)}.json", ("M15",))
+            scheduler, cycles = self.build(policies={"M15": path}, state=state)
+            self.assertEqual(scheduler.tick()["M15"]["reason"], POLICY_UNREADABLE, raw)
+            self.assertEqual(cycles.asked, [])
+
+    def test_inverted_window_is_refused(self):
+        path = self.directory / "inverted.json"
+        path.write_text(json.dumps({
+            "approval_id": "SYNTHETIC-ONLY", "timeframe": "M15",
+            "valid_from_utc": NOW.isoformat(),
+            "valid_until_utc": (NOW - timedelta(hours=1)).isoformat(),
+        }))
+        with self.assertRaises(CycleUnavailable) as refusal:
+            read_policy_window(path, "M15")
+        self.assertEqual(refusal.exception.reason, POLICY_UNREADABLE)
+
+    def test_a_directory_is_not_a_policy(self):
+        with self.assertRaises(CycleUnavailable) as refusal:
+            read_policy_window(self.directory, "M15")
+        self.assertIn(refusal.exception.reason, (POLICY_UNREADABLE, POLICY_ABSENT))
+
+    def test_policy_expiring_mid_run_stops_the_cycles(self):
+        path = policy_file(self.directory, "M15", hours=1)
+        scheduler, cycles = self.build(policies={"M15": path})
+        scheduler.tick()
+        self.assertEqual(len(cycles.asked), 1)
+        self.clock.advance(hours=2)
+        self.assertEqual(scheduler.tick()["M15"]["reason"], POLICY_EXPIRED)
+        self.assertEqual(len(cycles.asked), 1)
+
+
+class Clocks(SchedulerCase):
+    def test_a_clock_that_moved_backwards_blocks_the_tick(self):
+        scheduler, cycles = self.build()
+        scheduler.tick()
+        self.clock.advance(minutes=-30)
+        outcome = scheduler.tick()
+        self.assertEqual(outcome["M15"]["action"], BLOCKED)
+        self.assertEqual(len(cycles.asked), 1)
+        self.assertEqual(scheduler.state.frame("M15")["health"], BLOCKED)
+
+    def test_wall_clock_jumping_away_from_the_monotonic_source_blocks(self):
+        frozen = {"value": 0.0}
+        scheduler, cycles = self.build(monotonic=lambda: frozen["value"])
+        scheduler.tick()
+        self.clock.advance(minutes=30)  # the monotonic source did not move
+        outcome = scheduler.tick()
+        self.assertEqual(outcome["M15"]["action"], BLOCKED)
+        self.assertEqual(len(cycles.asked), 1)
+
+    def test_a_blocked_clock_recovers_without_back_filling(self):
+        frozen = {"value": 0.0}
+        scheduler, cycles = self.build(monotonic=lambda: frozen["value"])
+        scheduler.tick()
+        self.clock.advance(minutes=45)
+        scheduler.tick()  # BLOCKED: the reading cannot name a candle
+        self.clock.advance(seconds=5)
+        frozen["value"] += 5  # the two sources agree again
+        scheduler.tick()
+        # Only the bar that is current now, and the skipped ones are counted.
+        self.assertEqual(cycles.bars[-1], datetime(2026, 11, 11, 12, 30, tzinfo=UTC))
+        self.assertEqual(scheduler.state.frame("M15")["missed_bars"], 2)
+
+
+class MissedBars(SchedulerCase):
+    def test_missed_candles_are_counted_and_never_back_filled(self):
+        scheduler, cycles = self.build()
+        scheduler.tick()
+        self.clock.advance(minutes=45)
+        scheduler.tick()
+        self.assertEqual(cycles.bars, [
+            datetime(2026, 11, 11, 11, 45, tzinfo=UTC),
+            datetime(2026, 11, 11, 12, 30, tzinfo=UTC),
+        ])
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(frame["missed_bars"], 2)
+        self.assertEqual(frame["health"], DEGRADED)
+        self.assertTrue(frame["reason"].startswith(MISSED_BARS))
+
+    def test_a_long_outage_never_replays_a_stale_decision(self):
+        # A window wide enough that expiry is not what stops the cycles here.
+        scheduler, cycles = self.build(
+            policies={"M15": policy_file(self.directory, "M15", hours=72)},
+        )
+        scheduler.tick()
+        self.clock.advance(days=2)
+        scheduler.tick()
+        self.assertEqual(len(cycles.bars), 2)
+        self.assertEqual(cycles.bars[-1], completed_bar(self.clock.now, "M15"))
+        self.assertEqual(scheduler.state.frame("M15")["missed_bars"], 191)
+
+
+class Restart(SchedulerCase):
+    def test_state_survives_a_restart_and_the_bar_is_not_cycled_twice(self):
+        scheduler, cycles = self.build()
+        scheduler.tick()
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        outcome = again.tick()
+        self.assertEqual(outcome["M15"]["action"], "SKIPPED")
+        self.assertEqual(more.asked, [])
+        self.assertEqual(len(cycles.asked), 1)
+
+    def test_an_interrupted_claim_is_reported_and_never_retried(self):
+        scheduler, cycles = self.build()
+        scheduler.tick()
+        # A crash between the claim and the verdict leaves the claim on disk.
+        state = State(self.state_path, ("M15",))
+        bar = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
+        state.frame("M15")["in_flight_bar_utc"] = bar.isoformat()
+        state.frame("M15")["last_bar_utc"] = None
+        state.save()
+        # 12:30:30, so the completed candle is 12:15 and the claimed 12:00 is past.
+        self.clock.advance(minutes=30)
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        again.tick()
+        frame = again.state.frame("M15")
+        self.assertEqual(frame["health"], DEGRADED)
+        self.assertEqual(frame["reason"], INTERRUPTED)
+        self.assertIsNone(frame["in_flight_bar_utc"])
+        self.assertNotIn(bar, more.bars)  # the interrupted candle is never retried
+        self.assertEqual(more.bars, [datetime(2026, 11, 11, 12, 15, tzinfo=UTC)])
+        self.assertEqual(again.state.frame("M15")["missed_bars"], 0)
+
+    def test_an_interruption_is_reported_even_when_no_bar_is_due(self):
+        scheduler, _cycles = self.build()
+        scheduler.tick()
+        state = State(self.state_path, ("M15",))
+        state.frame("M15")["in_flight_bar_utc"] = "2026-11-11T11:45:00+00:00"
+        state.save()
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        again.tick()
+        self.assertEqual(again.state.frame("M15")["reason"], INTERRUPTED)
+        self.assertEqual(more.asked, [])
+
+    def test_a_claim_is_on_disk_before_the_attempt_it_claims(self):
+        seen = {}
+
+        def record(timeframe, bar):
+            seen["claim"] = State(self.state_path).frame(timeframe)["in_flight_bar_utc"]
+            return VERIFIED
+
+        scheduler, _cycles = self.build(cycles=record)
+        scheduler.tick()
+        self.assertEqual(seen["claim"], "2026-11-11T11:45:00+00:00")
+        self.assertIsNone(scheduler.state.frame("M15")["in_flight_bar_utc"])
+
+
+class HealthAfterRestart(SchedulerCase):
+    """PM finding 1: a restart is liveness, never a verification verdict.
+
+    A process that came back is running; the candle it last cycled is still
+    whatever it was. Reporting `RUNNING` because the previous bar happens to be
+    handled would hide a failed cycle behind a restart, so the last outcome
+    governs health until a newer cycle replaces it.
+    """
+
+    FAILED = ("UNAVAILABLE", "STALE", "MISMATCH", "MISSED")
+
+    def failed_then_restarted(self, verification):
+        cycles = Cycles(answers={"M15": {"verification": verification}})
+        scheduler, _ = self.build(cycles=cycles)
+        scheduler.run(ticks=1)  # cycles the bar, then stops gracefully
+        self.assertEqual(State(self.state_path).frame("M15")["last_outcome"], verification)
+        return self.build(state=State(self.state_path, ("M15",)))
+
+    def test_a_failed_verdict_is_not_healed_by_a_stop_and_a_restart(self):
+        for verification in self.FAILED:
+            self.setUp()
+            again, more = self.failed_then_restarted(verification)
+
+            outcome = again.tick()  # same bar: nothing new is due
+
+            self.assertEqual(outcome["M15"]["action"], "SKIPPED", verification)
+            self.assertEqual(more.asked, [], verification)  # durable dedup intact
+            frame = again.state.frame("M15")
+            self.assertEqual(frame["health"], DEGRADED, verification)
+            self.assertEqual(frame["reason"], verification)
+            self.assertEqual(again.state.document["health"], DEGRADED, verification)
+
+    def test_a_timed_out_cycle_is_not_healed_by_a_restart(self):
+        gate = threading.Event()
+        scheduler, _ = self.build(cycles=Cycles(block=gate),
+                                  limits=Limits(cycle_timeout_seconds=1))
+        try:
+            scheduler.run(ticks=1)
+        finally:
+            gate.set()
+        self.assertEqual(State(self.state_path).frame("M15")["last_outcome"], CYCLE_TIMEOUT)
+
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        again.tick()
+
+        self.assertEqual(again.state.frame("M15")["health"], DEGRADED)
+        self.assertEqual(again.state.frame("M15")["reason"], CYCLE_TIMEOUT)
+        self.assertEqual(more.asked, [])
+
+    def test_an_unavailable_backend_is_not_healed_by_a_restart(self):
+        cycles = Cycles(error=CycleUnavailable(BACKEND_UNAVAILABLE, "URLError"))
+        scheduler, _ = self.build(cycles=cycles)
+        scheduler.run(ticks=1)
+
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        again.tick()
+
+        self.assertEqual(again.state.frame("M15")["health"], DEGRADED)
+        self.assertEqual(again.state.frame("M15")["reason"], BACKEND_UNAVAILABLE)
+        self.assertEqual(more.asked, [])
+
+    def test_an_interrupted_claim_is_not_healed_by_a_later_restart(self):
+        scheduler, _ = self.build()
+        scheduler.run(ticks=1)
+        state = State(self.state_path, ("M15",))
+        state.frame("M15")["in_flight_bar_utc"] = "2026-11-11T11:45:00+00:00"
+        state.save()
+
+        first, _more = self.build(state=State(self.state_path, ("M15",)))
+        first.tick()  # discovers and settles the interruption
+        self.assertEqual(first.state.frame("M15")["reason"], INTERRUPTED)
+        second, more = self.build(state=State(self.state_path, ("M15",)))
+        second.tick()  # a further restart, still nothing new due
+
+        self.assertEqual(second.state.frame("M15")["health"], DEGRADED)
+        self.assertEqual(second.state.frame("M15")["reason"], INTERRUPTED)
+        self.assertEqual(more.asked, [])
+
+    def test_a_verified_verdict_does_read_as_running_after_a_restart(self):
+        scheduler, _ = self.build()
+        scheduler.run(ticks=1)
+        self.assertEqual(State(self.state_path).frame("M15")["last_outcome"], "VERIFIED")
+
+        again, more = self.build(state=State(self.state_path, ("M15",)))
+        again.tick()
+
+        # The control: liveness may report RUNNING when the last verdict was
+        # good, so the rule above is not simply latching DEGRADED forever.
+        self.assertEqual(again.state.frame("M15")["health"], RUNNING)
+        self.assertEqual(again.state.frame("M15")["reason"], BAR_ALREADY_HANDLED)
+        self.assertEqual(more.asked, [])
+
+    def test_a_new_good_cycle_clears_a_failure_carried_across_a_restart(self):
+        again, more = self.failed_then_restarted("UNAVAILABLE")
+        again.tick()
+        self.assertEqual(again.state.frame("M15")["health"], DEGRADED)
+
+        self.clock.advance(minutes=15)
+        again.tick()  # a new bar, and this one verifies
+
+        self.assertEqual(more.bars, [datetime(2026, 11, 11, 12, 0, tzinfo=UTC)])
+        self.assertEqual(again.state.frame("M15")["health"], RUNNING)
+
+    def test_the_failure_is_per_timeframe_after_a_restart(self):
+        cycles = Cycles(answers={"M15": {"verification": "UNAVAILABLE"}})
+        scheduler, _ = self.build(("M15", "H1"), cycles=cycles)
+        scheduler.run(ticks=1)
+
+        again, _more = self.build(("M15", "H1"), state=State(self.state_path, ("M15", "H1")))
+        again.tick()
+
+        self.assertEqual(again.state.frame("M15")["health"], DEGRADED)
+        self.assertEqual(again.state.frame("H1")["health"], RUNNING)
+        self.assertEqual(again.state.frame("H1")["last_outcome"], "VERIFIED")
+
+
+class Failures(SchedulerCase):
+    def test_an_unavailable_backend_degrades_and_does_not_retry_the_bar(self):
+        cycles = Cycles(error=CycleUnavailable(BACKEND_UNAVAILABLE, "URLError"))
+        scheduler, _ = self.build(cycles=cycles)
+        scheduler.tick()
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(frame["health"], DEGRADED)
+        self.assertEqual(frame["last_outcome"], BACKEND_UNAVAILABLE)
+        scheduler.tick()
+        self.assertEqual(len(cycles.asked), 1)
+
+    def test_an_unexpected_error_is_a_degraded_cycle_not_a_crash(self):
+        cycles = Cycles(error=RuntimeError("boom"))
+        scheduler, _ = self.build(cycles=cycles)
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["health"], DEGRADED)
+
+    def test_a_cycle_that_never_answers_is_bounded(self):
+        gate = threading.Event()
+        cycles = Cycles(block=gate)
+        scheduler, _ = self.build(cycles=cycles, limits=Limits(cycle_timeout_seconds=1))
+        try:
+            scheduler.tick()
+            frame = scheduler.state.frame("M15")
+            self.assertEqual(frame["last_outcome"], CYCLE_TIMEOUT)
+            self.assertEqual(frame["health"], DEGRADED)
+            self.assertIsNone(frame["in_flight_bar_utc"])
+        finally:
+            gate.set()
+
+    def test_a_verdict_that_is_not_verified_never_reads_as_running(self):
+        for verification in ("STALE", "UNAVAILABLE", "MISMATCH", "MISSED"):
+            cycles = Cycles(answers={"M15": {"verification": verification}})
+            scheduler, _ = self.build(
+                cycles=cycles, state=State(self.directory / f"{verification}.json", ("M15",)),
+            )
+            scheduler.tick()
+            frame = scheduler.state.frame("M15")
+            self.assertEqual(frame["health"], DEGRADED, verification)
+            self.assertEqual(frame["reason"], verification)
+            self.assertEqual(frame["cycles_recorded"], 0)
+
+    def test_a_cycle_without_a_verdict_is_a_failure(self):
+        scheduler, _ = self.build(cycles=lambda _frame, _bar: None)
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["health"], DEGRADED)
+
+
+class Lifecycle(SchedulerCase):
+    def test_run_stops_gracefully_and_writes_why(self):
+        scheduler, cycles = self.build()
+
+        def stop_after_one(timeframe, bar):
+            scheduler.stopping = "SHUTDOWN_SIGNAL:SIGTERM"
+            return VERIFIED
+
+        scheduler._cycle = stop_after_one
+        outcome = scheduler.run()
+        self.assertEqual(outcome["result"], STOPPED)
+        document = State(self.state_path).document
+        self.assertEqual(document["health"], STOPPED)
+        self.assertEqual(document["reason"], "SHUTDOWN_SIGNAL:SIGTERM")
+
+    def test_a_bounded_run_ticks_exactly_that_often(self):
+        scheduler, cycles = self.build()
+        scheduler.run(ticks=3)
+        self.assertEqual(scheduler.state.frame("M15")["cycles_attempted"], 1)
+        self.assertEqual(State(self.state_path).document["health"], STOPPED)
+
+    def test_a_blocked_timeframe_stays_blocked_after_a_stop(self):
+        scheduler, _cycles = self.build(policies={"M15": None})
+        scheduler.run(ticks=1)
+        self.assertEqual(State(self.state_path).frame("M15")["health"], BLOCKED)
+
+    def test_only_one_scheduler_may_hold_the_state(self):
+        with SingleInstance(self.state_path):
+            self.assertTrue(SingleInstance.held(self.state_path))
+            with self.assertRaises(SchedulerError):
+                with SingleInstance(self.state_path):
+                    pass
+        self.assertFalse(SingleInstance.held(self.state_path))
+
+    def test_signals_ask_for_a_graceful_stop(self):
+        scheduler, _cycles = self.build()
+        previous = signal.getsignal(signal.SIGTERM)
+        try:
+            scheduler.install_signals()
+            os.kill(os.getpid(), signal.SIGTERM)
+            self.assertTrue(scheduler.stopping.endswith("SIGTERM"))
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+
+class Durability(SchedulerCase):
+    def test_state_is_a_private_readable_document_after_every_save(self):
+        scheduler, _cycles = self.build(("M15", "H1"))
+        scheduler.tick()
+        self.assertEqual(oct(self.state_path.stat().st_mode & 0o777), "0o600")
+        document = json.loads(self.state_path.read_text())
+        self.assertEqual(document["version"], 1)
+        self.assertEqual(sorted(document["timeframes"]), ["H1", "M15"])
+        self.assertEqual(document["pid"], os.getpid())
+        self.assertFalse(list(self.directory.glob(".*tmp")))
+
+    def test_a_relative_state_path_is_refused(self):
+        with self.assertRaises(SchedulerError):
+            State(Path("scheduler.json"))
+
+    def test_a_foreign_state_document_is_refused_rather_than_overwritten(self):
+        for raw in ('{"version": 99}', "[]", "{not json", '{"version": 1}'):
+            self.state_path.write_text(raw)
+            with self.assertRaises(SchedulerError):
+                State(self.state_path, ("M15",))
+
+
+class Reporting(SchedulerCase):
+    def test_a_fresh_heartbeat_reports_what_the_scheduler_wrote(self):
+        scheduler, _cycles = self.build(("M15", "H1"))
+        scheduler.tick()
+        view = report(self.state_path, self.clock.now)
+        self.assertEqual(view["state"], RUNNING)
+        self.assertEqual(view["timeframes"]["M15"]["last_outcome"], "VERIFIED")
+        self.assertEqual(view["timeframes"]["H1"]["last_bar_utc"], "2026-11-11T11:00:00+00:00")
+
+    def test_an_expired_heartbeat_reports_stopped_whatever_the_file_claims(self):
+        scheduler, _cycles = self.build()
+        scheduler.tick()
+        view = report(self.state_path, self.clock.now + timedelta(hours=1))
+        self.assertEqual(view["state"], STOPPED)
+        self.assertEqual(view["reason"], HEARTBEAT_STALE)
+        self.assertEqual(view["timeframes"]["M15"]["health"], STOPPED)
+
+    def test_a_scheduler_that_stopped_on_purpose_keeps_its_own_reason(self):
+        scheduler, _cycles = self.build()
+        scheduler.stopping = "SHUTDOWN_SIGNAL:SIGTERM"
+        scheduler.run()
+
+        view = report(self.state_path, self.clock.now, lock_held=False)
+
+        self.assertEqual(view["state"], STOPPED)
+        self.assertEqual(view["reason"], "SHUTDOWN_SIGNAL:SIGTERM")
+        self.assertEqual(view["timeframes"]["M15"]["reason"], "SHUTDOWN_SIGNAL:SIGTERM")
+
+    def test_a_free_lock_reports_stopped_even_with_a_fresh_heartbeat(self):
+        scheduler, _cycles = self.build()
+        scheduler.tick()
+        view = report(self.state_path, self.clock.now, lock_held=False)
+        self.assertEqual(view["state"], STOPPED)
+
+    def test_an_unreadable_state_file_reports_stopped(self):
+        self.state_path.write_text("{not json")
+        view = report(self.state_path, NOW)
+        self.assertEqual(view, {"state": STOPPED, "reason": STATE_UNREADABLE, "timeframes": {}})
+
+    def test_an_absent_state_file_reports_stopped(self):
+        self.assertEqual(report(self.directory / "none.json", NOW)["state"], STOPPED)
+
+    def test_a_blocked_scheduler_reports_blocked_with_its_reason(self):
+        scheduler, _cycles = self.build(policies={"M15": None})
+        scheduler.tick()
+        view = report(self.state_path, self.clock.now)
+        self.assertEqual(view["state"], BLOCKED)
+        self.assertIn(POLICY_ABSENT, view["timeframes"]["M15"]["reason"])
+
+
+class Counter(BaseHTTPRequestHandler):
+    """Counts what reached it and answers like the owner-local engine.
+
+    `identity` and `identity_status` stand in for the synthetic-demo marker the
+    demo fixture serves and a normal owner-local engine does not, so a test can
+    be a real loopback engine of either kind.
+    """
+
+    requests: list[tuple[str, str, bytes]] = []
+    gets: list[tuple[str, str]] = []
+    answer: dict = {}
+    status: int = 200
+    identity: dict = {"environment": SYNTHETIC_MARKER}
+    identity_status: int = 200
+
+    def _reply(self, status: int, body: dict) -> None:
+        payload = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):  # noqa: N802
+        Counter.gets.append((self.path, self.headers.get("authorization", "")))
+        self._reply(Counter.identity_status, Counter.identity)
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("content-length") or 0)
+        body = self.rfile.read(length)
+        Counter.requests.append((self.path, self.headers.get("authorization", ""), body))
+        self._reply(Counter.status, Counter.answer)
+
+    def log_message(self, *_args):  # noqa: D102
+        return
+
+
+class Client(unittest.TestCase):
+    """The one outward call. It is `/cycle` and nothing else."""
+
+    def setUp(self):
+        Counter.requests = []
+        Counter.gets = []
+        Counter.answer = {}
+        Counter.status = 200
+        Counter.identity = {"environment": SYNTHETIC_MARKER}
+        Counter.identity_status = 200
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Counter)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}/api/local/gold"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_one_request_naming_the_candle(self):
+        bar = datetime(2026, 11, 11, 11, 45, tzinfo=UTC)
+        Counter.answer = {"bar_open_utc": bar.isoformat(), "verification": "VERIFIED"}
+        client = CycleClient(self.base, owner_token=OWNER_TOKEN)
+        self.assertEqual(client("M15", bar)["verification"], "VERIFIED")
+        self.assertEqual(len(Counter.requests), 1)
+        path, authorization, body = Counter.requests[0]
+        self.assertEqual(path, "/api/local/gold/cycle")
+        self.assertEqual(authorization, f"Bearer {OWNER_TOKEN}")
+        self.assertEqual(json.loads(body), {"bar_open_utc": bar.isoformat()})
+
+    def test_h1_goes_to_the_h1_journal(self):
+        bar = datetime(2026, 11, 11, 11, 0, tzinfo=UTC)
+        Counter.answer = {"bar_open_utc": bar.isoformat()}
+        CycleClient(self.base, owner_token=OWNER_TOKEN)("H1", bar)
+        self.assertEqual(Counter.requests[0][0], "/api/local/gold/cycle?timeframe=H1")
+
+    def test_a_verdict_about_another_candle_is_refused(self):
+        bar = datetime(2026, 11, 11, 11, 45, tzinfo=UTC)
+        Counter.answer = {"bar_open_utc": (bar - timedelta(minutes=15)).isoformat()}
+        with self.assertRaises(CycleUnavailable) as refusal:
+            CycleClient(self.base, owner_token=OWNER_TOKEN)("M15", bar)
+        self.assertEqual(refusal.exception.reason, CYCLE_REFUSED)
+
+    def test_a_refused_candle_is_not_an_outage(self):
+        Counter.status = 409
+        with self.assertRaises(CycleUnavailable) as refusal:
+            CycleClient(self.base, owner_token=OWNER_TOKEN)("M15", NOW.replace(minute=45, second=0))
+        self.assertEqual(refusal.exception.reason, CYCLE_REFUSED)
+
+    def test_an_engine_error_is_an_unavailable_backend(self):
+        Counter.status = 500
+        with self.assertRaises(CycleUnavailable) as refusal:
+            CycleClient(self.base, owner_token=OWNER_TOKEN)("M15", NOW.replace(minute=45, second=0))
+        self.assertEqual(refusal.exception.reason, BACKEND_UNAVAILABLE)
+
+    def test_a_transport_that_cannot_connect_is_an_unavailable_backend(self):
+        def refuse(*_args, **_kwargs):
+            raise URLError("connection refused")
+
+        with self.assertRaises(CycleUnavailable) as refusal:
+            CycleClient(self.base, owner_token=OWNER_TOKEN, opener=refuse)(
+                "M15", NOW.replace(minute=45, second=0)
+            )
+        self.assertEqual(refusal.exception.reason, BACKEND_UNAVAILABLE)
+        self.assertEqual(Counter.requests, [])
+
+    def test_only_a_loopback_owner_route_is_accepted(self):
+        for url in (
+            "https://127.0.0.1/api/local/gold",
+            "http://example.com/api/local/gold",
+            "http://127.0.0.1:80@evil.example/api/local/gold",
+            "http://127.0.0.1:8000/api/local/gold/cycle",
+            "http://127.0.0.1:8000/api/local/gold?timeframe=H1",
+            "http://user:pass@127.0.0.1:8000/api/local/gold",
+            "http://127.0.0.1:99999/api/local/gold",
+        ):
+            with self.assertRaises(SchedulerError, msg=url):
+                CycleClient(url, owner_token=OWNER_TOKEN)
+
+    def test_a_short_token_is_refused(self):
+        with self.assertRaises(SchedulerError):
+            CycleClient(self.base, owner_token="short")
+
+
+class SyntheticEnforcement(SchedulerCase):
+    """PM finding 2: the flag is intent; the backend itself must prove it.
+
+    A real loopback server stands in for the engine, because the point of this
+    finding is that only the server can settle the question. The marker route
+    exists on the synthetic demo fixture and nowhere in the engine's own
+    router, so a normal owner-local engine answers 404 and is refused before
+    any cycle request is built.
+    """
+
+    def setUp(self):
+        super().setUp()
+        Counter.requests = []
+        Counter.gets = []
+        Counter.answer = {"bar_open_utc": "2026-11-11T11:45:00+00:00",
+                          "verification": "VERIFIED"}
+        Counter.status = 200
+        Counter.identity = {"environment": SYNTHETIC_MARKER}
+        Counter.identity_status = 200
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Counter)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}/api/local/gold"
+        self.client = CycleClient(self.base, owner_token=OWNER_TOKEN, timeout=5)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def scheduler(self):
+        scheduler, _cycles = self.build(cycles=self.client,
+                                        confirm=self.client.confirm_synthetic)
+        return scheduler
+
+    def test_a_synthetic_demo_backend_is_confirmed_and_cycled(self):
+        scheduler = self.scheduler()
+
+        outcome = scheduler.tick()
+
+        self.assertEqual([path for path, _auth in Counter.gets], [SYNTHETIC_ROUTE])
+        self.assertEqual(Counter.gets[0][1], f"Bearer {OWNER_TOKEN}")
+        self.assertEqual([path for path, _a, _b in Counter.requests],
+                         ["/api/local/gold/cycle"])
+        self.assertEqual(outcome["M15"]["verification"], "VERIFIED")
+        self.assertEqual(scheduler.state.frame("M15")["health"], RUNNING)
+
+    def test_an_engine_without_the_marker_route_is_refused_before_any_cycle(self):
+        # What a normal owner-local engine answers: the route is not in its
+        # router at all.
+        Counter.identity_status = 404
+        Counter.identity = {"detail": "Not Found"}
+        scheduler = self.scheduler()
+
+        outcome = scheduler.tick()
+
+        self.assertEqual(outcome["M15"]["reason"], BACKEND_NOT_SYNTHETIC)
+        self.assertEqual(scheduler.state.frame("M15")["health"], BLOCKED)
+        # The refusal happens before a cycle request exists, so nothing was
+        # claimed, sent or recorded.
+        self.assertEqual(Counter.requests, [])
+        self.assertEqual(scheduler.state.frame("M15")["cycles_attempted"], 0)
+        self.assertIsNone(scheduler.state.frame("M15")["last_bar_utc"])
+        self.assertIsNone(scheduler.state.frame("M15")["in_flight_bar_utc"])
+
+    def test_a_wrong_or_missing_marker_is_refused(self):
+        for identity in ({"environment": "PRODUCTION"}, {"environment": ""}, {},
+                         {"environment": SYNTHETIC_MARKER.lower()}, [], "SYNTHETIC_DEMO"):
+            Counter.requests = []
+            Counter.identity = identity
+            self.state_path = self.directory / f"state-{len(Counter.gets)}.json"
+            scheduler = self.scheduler()
+
+            outcome = scheduler.tick()
+
+            self.assertEqual(outcome["M15"]["reason"], BACKEND_NOT_SYNTHETIC, identity)
+            self.assertEqual(Counter.requests, [], identity)
+
+    def test_an_unreachable_engine_is_refused_before_any_cycle(self):
+        # An injected transport failure rather than a closed port: connecting
+        # to a port that was just closed can block for the whole TCP timeout,
+        # and the behaviour under test is the refusal, not the socket.
+        def unreachable(*_args, **_kwargs):
+            raise URLError("connection refused")
+
+        unreachable_client = CycleClient(
+            self.base, owner_token=OWNER_TOKEN, opener=unreachable, timeout=5
+        )
+        scheduler, _cycles = self.build(
+            cycles=unreachable_client, confirm=unreachable_client.confirm_synthetic
+        )
+
+        outcome = scheduler.tick()
+
+        self.assertEqual(outcome["M15"]["reason"], BACKEND_NOT_SYNTHETIC)
+        self.assertEqual(Counter.requests, [])
+
+    def test_the_backend_is_re_confirmed_for_every_cycle_it_is_asked_for(self):
+        scheduler = self.scheduler()
+        scheduler.tick()
+        self.assertEqual(len(Counter.gets), 1)
+
+        # A different process could own the port by the next bar, so the
+        # question is asked again rather than cached for the run.
+        self.clock.advance(minutes=15)
+        Counter.answer = {"bar_open_utc": "2026-11-11T12:00:00+00:00",
+                          "verification": "VERIFIED"}
+        scheduler.tick()
+
+        self.assertEqual(len(Counter.gets), 2)
+        self.assertEqual(len(Counter.requests), 2)
+
+    def test_a_backend_that_stops_being_synthetic_stops_being_cycled(self):
+        scheduler = self.scheduler()
+        scheduler.tick()
+        self.assertEqual(len(Counter.requests), 1)
+
+        Counter.identity_status = 404
+        self.clock.advance(minutes=15)
+        outcome = scheduler.tick()
+
+        self.assertEqual(outcome["M15"]["reason"], BACKEND_NOT_SYNTHETIC)
+        self.assertEqual(len(Counter.requests), 1)  # no second cycle request
+
+
+class CommandLine(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="vsignal-g8a-cli-"))
+        self.state_path = self.directory / "scheduler.json"
+        os.environ["VSIGNAL_LOCAL_GOLD_OWNER_TOKEN"] = OWNER_TOKEN
+
+    def test_a_run_without_the_synthetic_flag_does_nothing(self):
+        code = main(["run", "--state", str(self.state_path)])
+        self.assertEqual(code, 2)
+        self.assertFalse(self.state_path.exists())
+
+    def test_the_refusal_names_what_is_outstanding(self):
+        self.assertIn("not authorized", SYNTHETIC_REQUIRED)
+
+    def test_a_run_without_an_owner_token_is_refused(self):
+        previous = os.environ.pop("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", None)
+        try:
+            code = main(["run", "--state", str(self.state_path), "--synthetic-backend"])
+        finally:
+            if previous is not None:
+                os.environ["VSIGNAL_LOCAL_GOLD_OWNER_TOKEN"] = previous
+        self.assertEqual(code, 2)
+
+    def test_status_reports_a_stopped_scheduler(self):
+        self.assertEqual(main(["status", "--state", str(self.state_path)]), 0)
+
+    def test_stop_signals_nobody_when_no_scheduler_holds_the_state(self):
+        self.assertEqual(main(["stop", "--state", str(self.state_path)]), 0)
+
+    def test_the_launchd_plist_supervises_the_run_command(self):
+        plist = subprocess.run(
+            [sys.executable, "-B", "-m", "mt5.local_gold_scheduler", "launchd",
+             "--state", str(self.state_path), "--python", sys.executable,
+             "--directory", str(self.directory), "--log", str(self.directory / "sched")],
+            capture_output=True, text=True, check=True,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+        ).stdout
+        self.assertIn("<key>KeepAlive</key>", plist)
+        self.assertIn("mt5.local_gold_scheduler", plist)
+        self.assertIn("<string>run</string>", plist)
+        self.assertIn(str(self.state_path), plist)
+
+    # ---------------------------------------------------- PM finding 3: Stop
+
+    def test_stop_refuses_a_held_lock_whose_recorded_pid_is_obsolete(self):
+        """The lock may belong to a scheduler that has not written its pid yet.
+
+        A restarted instance holds the lock while the document still names the
+        process it replaced. Signalling the recorded pid would then signal
+        whatever now owns that number, which may be any process on the machine.
+        """
+        obsolete = 999_999
+        with SingleInstance(self.state_path) as holder:
+            state = State(self.state_path, ("M15",))
+            state.document.update(
+                pid=obsolete, health="RUNNING", reason="",
+                heartbeat_utc=NOW.isoformat(),
+                heartbeat_expires_utc=(NOW + timedelta(hours=1)).isoformat(),
+            )
+            state.save()
+            self.assertTrue(SingleInstance.held(self.state_path))
+            self.assertEqual(holder.pid, os.getpid())
+
+            with mock.patch("mt5.local_gold_scheduler.os.kill") as kill:
+                code = main(["stop", "--state", str(self.state_path)])
+
+        self.assertEqual(code, 2)
+        kill.assert_not_called()  # no process, related or not, was signalled
+
+    def test_stop_signals_the_verified_lock_holder(self):
+        with SingleInstance(self.state_path):
+            state = State(self.state_path, ("M15",))
+            state.document.update(
+                pid=os.getpid(), health="RUNNING", reason="",
+                heartbeat_utc=NOW.isoformat(),
+                heartbeat_expires_utc=(NOW + timedelta(hours=1)).isoformat(),
+            )
+            state.save()
+
+            with mock.patch("mt5.local_gold_scheduler.os.kill") as kill:
+                code = main(["stop", "--state", str(self.state_path)])
+
+        self.assertEqual(code, 0)
+        kill.assert_called_once_with(os.getpid(), signal.SIGTERM)
+
+    def test_stop_refuses_a_held_lock_with_no_recorded_pid(self):
+        with SingleInstance(self.state_path):
+            with mock.patch("mt5.local_gold_scheduler.os.kill") as kill:
+                code = main(["stop", "--state", str(self.state_path)])
+
+        self.assertEqual(code, 2)
+        kill.assert_not_called()
+
+    def test_stop_signals_nobody_when_the_lock_is_free(self):
+        state = State(self.state_path, ("M15",))
+        state.document.update(pid=999_999, health="RUNNING")
+        state.save()
+
+        with mock.patch("mt5.local_gold_scheduler.os.kill") as kill:
+            code = main(["stop", "--state", str(self.state_path)])
+
+        self.assertEqual(code, 0)
+        kill.assert_not_called()
+
+    def test_the_lock_file_names_its_holder_and_only_while_it_is_held(self):
+        self.assertEqual(SingleInstance.inspect(self.state_path), (False, None))
+        with SingleInstance(self.state_path):
+            self.assertEqual(SingleInstance.inspect(self.state_path), (True, os.getpid()))
+        held, pid = SingleInstance.inspect(self.state_path)
+        self.assertFalse(held)
+        self.assertIsNone(pid)
+
+    def test_a_relative_policy_path_is_refused(self):
+        os.environ["VSIGNAL_LOCAL_GOLD_OWNER_TOKEN"] = OWNER_TOKEN
+        code = main([
+            "run", "--state", str(self.state_path), "--synthetic-backend",
+            "--policy", "M15=relative.json", "--ticks", "1",
+        ])
+        self.assertEqual(code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

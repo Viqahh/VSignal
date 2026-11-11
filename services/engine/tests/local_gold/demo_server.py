@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.api import local_gold as gold_api
 from app.api import local_gold_exec as gold_exec_api
@@ -131,7 +131,54 @@ def create_demo(db_path: Path, h1_db_path: Path | None = None) -> FastAPI:
     app = FastAPI(title="VSignal SYNTHETIC local Gold demo")
     app.include_router(gold_api.router)
     app.include_router(gold_exec_api.router)
+
+    @app.get(f"{gold_api.router.prefix}/synthetic-demo")
+    def synthetic_demo(request: Request) -> dict:
+        """Say, server-side, that this is the synthetic demo and not an engine.
+
+        The G8A scheduler refuses to request a cycle from a backend that cannot
+        answer this, so the marker must come from the target itself rather than
+        from a flag on the scheduler's command line. It lives here, on the test
+        fixture, and deliberately **not** in `app/api/local_gold.py`: a real
+        owner-local engine has no such route and answers 404, which is what
+        makes the distinction real.
+
+        It is behind the same owner guard as every other route and discloses
+        nothing: no price, approval, token or account, only what kind of
+        environment this is. `SYNTHETIC_DEMO` is
+        `mt5.local_gold_scheduler.SYNTHETIC_MARKER`, repeated as a literal
+        because this fixture must not import from `mt5/` — the documented run
+        command puts only `services/engine` on the path.
+        """
+        gold_api._guard(request)
+        return {
+            "environment": "SYNTHETIC_DEMO",
+            "prices": "SYNTHETIC",
+            "broker": "NONE",
+            "provider": "NONE",
+            "orders": "NONE",
+        }
+
     return app
+
+
+def scheduler_files(directory: Path, now: datetime) -> dict[str, Path]:
+    """The files the G8A scheduler needs beside this demo, all synthetic.
+
+    The scheduler is a separate process: it reads an approved-policy *window*
+    to decide whether it may cycle at all, and it writes its own state file,
+    which this engine then reads to report scheduler health. Both are written
+    here so one command line can start a demo the scheduler can drive, and
+    neither names a real approval.
+    """
+    paths = {"state": directory / "scheduler.json"}
+    for timeframe in ("M15", "H1"):
+        path = directory / f"scheduler-policy-{timeframe}.json"
+        path.write_text(synthetic_policy(now, timeframe).model_dump_json())
+        paths[timeframe] = path
+    # The engine reports the scheduler it is pointed at, and nothing else.
+    os.environ["VSIGNAL_LOCAL_GOLD_SCHEDULER_STATE"] = str(paths["state"])
+    return paths
 
 
 if __name__ == "__main__":
@@ -139,7 +186,19 @@ if __name__ == "__main__":
 
     import uvicorn
 
-    with tempfile.TemporaryDirectory(prefix="vsignal-synthetic-gold-") as directory:
+    # An explicit directory keeps the demo's files where the owner can read
+    # them after a run; without one they live in a temporary directory.
+    requested = os.environ.get("VSIGNAL_LOCAL_GOLD_DEMO_DIR", "")
+    holder = None if requested else tempfile.TemporaryDirectory(prefix="vsignal-synthetic-gold-")
+    directory = Path(requested) if requested else Path(holder.name)  # type: ignore[union-attr]
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
         print("SYNTHETIC DEMO ONLY: no MT5, provider, notification or approved broker proof")
-        app = create_demo(Path(directory) / "gold.db", Path(directory) / "gold-h1.db")
+        app = create_demo(directory / "gold.db", directory / "gold-h1.db")
+        files = scheduler_files(directory, datetime.now(UTC))
+        print(f"scheduler state: {files['state']}")
+        print(f"scheduler policy: M15={files['M15']} H1={files['H1']}")
         uvicorn.run(app, host="127.0.0.1", port=8000)
+    finally:
+        if holder is not None:
+            holder.cleanup()
