@@ -20,14 +20,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from app.local_gold_scheduler_status import (  # noqa: E402
-    BLOCKED,
-    DEGRADED,
-    RUNNING,
-    STOPPED,
-    scheduler_status,
-)
-
 from mt5.local_gold_scheduler import (  # noqa: E402
     CRASH_LOOP_HALTED,
     CRASH_RECOVERED,
@@ -38,6 +30,14 @@ from mt5.local_gold_scheduler import (  # noqa: E402
     close_session,
     open_session,
     recover,
+)
+
+from app.local_gold_scheduler_status import (  # noqa: E402
+    BLOCKED,
+    DEGRADED,
+    RUNNING,
+    STOPPED,
+    scheduler_status,
 )
 
 NOW = datetime(2026, 11, 11, 12, 0, 30, tzinfo=UTC)

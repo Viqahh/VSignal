@@ -57,6 +57,11 @@ REGISTRATION_ENV = "VSIGNAL_PLATFORM_REGISTRATION"
 LOOPBACK_ENV = "VSIGNAL_PLATFORM_LOOPBACK_ONLY"
 DEVICE_HEADER = "x-vsignal-device"
 MAX_EVIDENCE_BYTES = 32768
+# What a deployment says about itself to an agent. An agent compares this with
+# its own capture source and refuses a mismatch, so a synthetic capture can
+# never be submitted to a real deployment and a real one never to a synthetic.
+SYNTHETIC_DEPLOYMENT = "SYNTHETIC_DEMO"
+REAL_DEPLOYMENT = "REAL"
 # Per-account request budgets, per hour. They bound what one account can cost
 # the deployment, in provider requests and in work.
 LOGIN_BUDGET = 20
@@ -448,8 +453,8 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
     store, principal = _agent(request)
     assert principal.agent_id is not None
     store.heartbeat(principal.agent_id, body.status, _now())
+    workspace = _workspace(principal)
     if body.scheduler is not None:
-        workspace = _workspace(principal)
         try:
             workspace.write_scheduler_state(body.scheduler)
         except (OSError, ValueError, TypeError) as exc:
@@ -457,10 +462,35 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
     settings = store.settings(principal.user_id)
     return {
         "state": "ACKNOWLEDGED",
+        # The deployment saying, server-side, what it is. An agent whose
+        # capture source is synthetic refuses to run against anything else,
+        # and an agent with a real capture source refuses to run against this.
+        "deployment": SYNTHETIC_DEPLOYMENT if config.synthetic() else REAL_DEPLOYMENT,
         "monitoring": {
             timeframe: monitoring_enabled(settings, timeframe) for timeframe in TIMEFRAMES
         },
+        # The approval *window* only -- the identifier and the two timestamps.
+        # It is what the agent's loop needs to refuse to run outside an
+        # approval, and it carries none of the policy's bounds, proofs or
+        # rights: the comparison that uses those stays server-side. An absent
+        # approval is reported as absent, so the agent blocks rather than
+        # keeping a window it was once told about.
+        "approvals": {
+            timeframe: _approval_window(workspace, timeframe) for timeframe in TIMEFRAMES
+        },
         "heartbeat_ttl_seconds": int(AGENT_HEARTBEAT_TTL.total_seconds()),
+    }
+
+
+def _approval_window(workspace: Workspace, timeframe: str) -> dict | None:
+    policy = workspace.policy(timeframe)
+    if policy is None:
+        return None
+    return {
+        "approval_id": policy.approval_id,
+        "timeframe": policy.timeframe,
+        "valid_from_utc": policy.valid_from_utc.isoformat(),
+        "valid_until_utc": policy.valid_until_utc.isoformat(),
     }
 
 

@@ -521,6 +521,7 @@ class Scheduler:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        observer: Callable[[dict], None] | None = None,
     ):
         self.timeframes = tuple(timeframes)
         if not self.timeframes or any(frame not in WINDOWS for frame in self.timeframes):
@@ -539,6 +540,12 @@ class Scheduler:
         self._monotonic = monotonic
         self._sleep = sleep
         self._previous: tuple[datetime, float] | None = None
+        # A reporting hook, called with this process's own state document after
+        # each tick's heartbeat. It cannot influence scheduling: it is called
+        # after every decision of the tick is made and written, and anything it
+        # raises is discarded here, because a reporting failure must not be able
+        # to stop monitoring. Recording its own failures is its business.
+        self._observer = observer
         self.stopping = ""
         for frame in self.timeframes:
             self.state.document["timeframes"].setdefault(frame, _blank(frame))
@@ -662,7 +669,17 @@ class Scheduler:
                 self._set(frame, RUNNING, "")
             outcomes[timeframe] = self._advance(timeframe, frame, now)
         self._heartbeat(now, self._process_health(), anomaly)
+        self._report()
         return outcomes
+
+    def _report(self) -> None:
+        """Hand this tick's state to the reporting hook, if there is one."""
+        if self._observer is None:
+            return
+        try:
+            self._observer(self.state.document)
+        except Exception:  # noqa: BLE001 - reporting never stops monitoring
+            return
 
     def _advance(self, timeframe: str, frame: dict, now: datetime) -> dict:
         bar = completed_bar(now, timeframe)
