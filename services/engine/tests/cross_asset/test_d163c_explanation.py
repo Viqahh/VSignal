@@ -396,3 +396,17 @@ def test_a_chained_denial_ends_only_at_a_sentence_terminator(prose: str) -> None
     result = _explain(_with_prose(market_context=prose))
     assert result.explanation.status == "DETERMINISTIC_FALLBACK"
     assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "The supplied facts do not establish profitability or historical performance.",
+        "Signal strength is a score; neither is a probability nor a confidence.",
+    ],
+)
+def test_denials_recorded_from_live_output_are_accepted(limitation: str) -> None:
+    """Both shapes came out of Phase 3 live output and were sending safe
+    explanations to the deterministic fallback."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"

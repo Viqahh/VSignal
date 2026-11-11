@@ -43,7 +43,10 @@ _PROHIBITED_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
 )
 
 #: Words that turn a following prohibited phrase into a denial of it.
-_NEGATION_WORDS = frozenset({"not", "never", "no", "bukan", "tidak"})
+#: "neither"/"nor" are here on the evidence of recorded output — "neither
+#: is a probability or prediction" is a denial and was being rejected as
+#: a claim.
+_NEGATION_WORDS = frozenset({"not", "never", "no", "neither", "nor", "bukan", "tidak"})
 
 #: The only words allowed to stand between a negation and the phrase it
 #: denies. A denial of a claim is a short, recognisable construction — the
@@ -70,10 +73,19 @@ _DENIAL_BRIDGE_WORDS = frozenset(
 
 #: "or"/"atau" continues one denial over a second claim term ("not a
 #: confidence or probability"), so after crossing one, the claim
-#: vocabulary itself may also be bridged. Without an "or", a claim word
+#: vocabulary itself may also be bridged, as may ONE further word of any
+#: kind — recorded output denies "profitability or historical
+#: performance", and the first item of a real denied list is often an
+#: ordinary noun. One, because a chained denial must also close its
+#: clause (`_CHAINED_DENIAL_END`), which is what keeps "no news or
+#: confidence is high" rejected; the allowance widens which lists are
+#: recognised, not what may follow them. Without an "or", a claim word
 #: never bridges — "No news probability is high" is ambiguous and is
 #: rejected.
 _DENIAL_CHAIN_WORDS = frozenset({"or", "atau"})
+
+#: How many words outside every set a chained denial may bridge.
+_MAX_CHAINED_FREE_WORDS = 1
 
 #: What a chained denial has to be followed by. Reaching the negation
 #: through an "or" is not enough on its own: "no news or confidence is
@@ -110,6 +122,7 @@ def _is_denied(before: str, after: str, vocabulary: frozenset[str]) -> bool:
     words only, and, where it reaches it through an "or" chain, `after`
     shows the match closing its clause rather than being asserted."""
     crossed_chain = False
+    free_words = 0
     for _ in range(_MAX_DENIAL_BRIDGE_WORDS + 1):
         match = _TRAILING_WORD.search(before)
         if match is None:
@@ -120,7 +133,9 @@ def _is_denied(before: str, after: str, vocabulary: frozenset[str]) -> bool:
         if word in _DENIAL_CHAIN_WORDS:
             crossed_chain = True
         elif word not in _DENIAL_BRIDGE_WORDS and not (crossed_chain and word in vocabulary):
-            return False
+            free_words += 1
+            if not crossed_chain or free_words > _MAX_CHAINED_FREE_WORDS:
+                return False
         before = before[: match.start(1)]
     return False
 

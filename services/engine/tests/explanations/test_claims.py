@@ -190,3 +190,24 @@ def test_a_chained_denial_ends_only_at_a_sentence_terminator(text: str) -> None:
     """A colon or a semicolon introduces the assertion rather than
     closing the list, so neither ends a chained denial."""
     assert find_unsupported_claim(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Both recorded verbatim from Phase 3 live output, where they were
+        # rejected although each is a denial.
+        "The supplied facts do not establish profitability or historical performance.",
+        "The deterministic score is 5, and signal strength is 62 as a score;"
+        " neither is a probability or prediction.",
+    ],
+)
+def test_denials_recorded_from_live_output_are_accepted(text: str) -> None:
+    assert find_unsupported_claim(text) is None
+
+
+def test_a_chain_bridges_one_free_word_not_two() -> None:
+    """A real denied list opens with an ordinary noun, so one unlisted
+    word may bridge an `or`. Two is not a list, it is a sentence."""
+    assert find_unsupported_claim("No disclaimer or guaranteed profit.") is None
+    assert find_unsupported_claim("No news or XYZ blah guaranteed profit.") is not None
