@@ -1,9 +1,10 @@
 name: CI
 
+# Automatic CI temporarily paused due to GitHub Actions billing/spending limit.
+# Re-enable push/pull_request triggers deliberately when the account is ready.
+# Local tests remain mandatory for code reviews while Actions is paused.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   mt5-static:
