@@ -47,10 +47,7 @@ const dashboard = (over: Partial<Dashboard> = {}): Dashboard => ({
     orders: [],
     day: { entries: 0, realized: "0.00" },
     session_notice: null,
-    live_send: {
-      state: "LIVE SENDING DISABLED",
-      detail: "No order leaves this deployment for a broker.",
-    },
+    live_send: { state: "DISABLED", detail: "No order leaves this deployment for a broker." },
   },
   performance: {
     by_timeframe: { M15: figures, H1: figures },
@@ -61,7 +58,7 @@ const dashboard = (over: Partial<Dashboard> = {}): Dashboard => ({
     recent: [],
     summary: {},
     opted_in: ["SIGNAL_ELIGIBLE"],
-    delivery: { channel: "RECORD_ONLY", state: "RECORD ONLY", detail: "Nothing is sent." },
+    delivery: { channel: "OUTBOX", state: "RECORD_ONLY", detail: "Nothing is sent." },
   },
   ...over,
 });
@@ -124,8 +121,8 @@ describe("account console", () => {
     render(<AccountConsole />);
     await screen.findByText("My VSignal account");
     expect(screen.getByText(/Synthetic deployment\./)).toBeTruthy();
-    expect(screen.getByText("LIVE SENDING DISABLED.")).toBeTruthy();
-    expect(screen.getByText("RECORD ONLY.")).toBeTruthy();
+    expect(screen.getByText("DISABLED.")).toBeTruthy();
+    expect(screen.getByText("RECORD_ONLY.")).toBeTruthy();
     expect(
       screen.getByText(/Forward outcomes are kept apart from historical backtests/),
     ).toBeTruthy();
