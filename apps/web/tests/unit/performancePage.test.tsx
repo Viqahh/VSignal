@@ -650,6 +650,18 @@ describe("unavailable and withheld states", () => {
 });
 
 describe("the breakdown table", () => {
+  it("labels each published rate with its own sample size", async () => {
+    await renderPage({ dimension: "requested_strategy" });
+    const table = screen.getByTestId("historical-breakdown");
+    const row = table.querySelector('[data-key="MEAN_REVERSION"]')?.closest("tr");
+    expect(row?.querySelector('[data-label="TP-vs-SL"]')).toHaveTextContent(
+      "Sample size 15000",
+    );
+    expect(row?.querySelector('[data-label="Resolution Rate"]')).toHaveTextContent(
+      "Sample size 15620",
+    );
+  });
+
   it("is a real table with scope'd headers and a population caption", async () => {
     await renderPage({ dimension: "requested_strategy" });
     const table = screen.getByTestId("historical-breakdown");

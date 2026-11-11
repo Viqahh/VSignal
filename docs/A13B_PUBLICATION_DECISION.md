@@ -1,6 +1,6 @@
 # A13B — Historical analytics publication decision
 
-**Decision: PUBLICATION BLOCKED.** A10B5 is accepted historical evidence; neither that acceptance nor the private PERF-DATA smoke establishes public display rights or owner approval. This document proposes one release for review. It authorizes no public activation. A13C may be implemented only after **Approval to Implement** below; public activation separately requires **Approval to Publish**.
+**Decision: PUBLICATION BLOCKED.** A10B5 is accepted historical evidence; neither that acceptance nor the private PERF-DATA smoke establishes public display rights or publication approval. This document proposes one release for review. It authorizes no public activation. Publication-bound A13C work requires **Approval to Implement** below; the owner-authorized local-only engineering exception is recorded at the end. Public activation separately requires **Approval to Publish**.
 
 ## Evidence and claim boundary
 
@@ -30,7 +30,7 @@ Instrument **or** timeframe breakdowns are A12-published separately and could be
 
 The source lineage includes Binance Spot crypto and Twelve Data, Massive and FMP cross-asset material (`DATA_SOURCES.md`, A10B3C). Restricting the first cell to crypto does **not** prove Binance-derived aggregates may be publicly displayed. Public API access is not a redistribution grant. Current provider guidance reinforces that rights depend on the agreement and use: [Twelve Data's commercial-use guidance](https://support.twelvedata.com/en/articles/5332349-commercial-and-personal-usage), [Massive's redistribution guidance](https://massive.com/knowledge-base/article/how-can-i-redistribute-massives-market-data), and [FMP's public-app guidance](https://site.financialmodelingprep.com/insights/platform/can-you-use-fmp-data-in-a-public-app-website-or-client-dashboard). These are research pointers, not VSignal's executed licenses or legal approval. The Binance agreement applicable to the acquired crypto candles and this proposed derived public display has not been produced here. Rights for cross-asset cells also remain unverified. Terms can change; evaluate executed terms and upstream exchange restrictions at approval time.
 
-### Approval to Implement — required before A13C code
+### Approval to Implement — required before publication-bound A13C work
 
 - [ ] Name the legal entity, intended public site/audience, commercial use, geography, retention and exact display/download format.
 - [ ] Obtain the applicable executed Binance terms or written permission covering historical derived TP-vs-SL and Resolution aggregates, public web display, counts, and attribution. Record document/version, effective date, permitted scope and any exchange or downstream restrictions. For any later cross-asset cell, repeat separately for Twelve Data, Massive, FMP and relevant upstream licensors.
@@ -43,4 +43,10 @@ The source lineage includes Binance Spot crypto and Twelve Data, Massive and FMP
 - [ ] Pass exact A12 reconciliation, disclosure and security tests, and production-like deployment/reachability review. Confirm the protected A12 endpoint remains unreachable publicly and Showcase remains zero-fetch.
 - [ ] Have the release owner record explicit authorization for this exact release ID/hash and deployment. Name the on-call revocation contact and approve the stop procedure: disable the public release pointer, purge/invalidate caches and CDN, revert if needed, verify public absence, and record withdrawal. Withdrawal or expired rights triggers immediate removal.
 
-Missing rights block **implementation**. Missing, contradictory or withdrawn publication approval keeps **PUBLICATION BLOCKED** and Showcase safe. No release may be inferred from an enabled A12 flag, the accepted report, or a screenshot.
+Missing rights block **publication-bound implementation** under the accepted policy. Missing, contradictory or withdrawn publication approval keeps **PUBLICATION BLOCKED** and Showcase safe. No release may be inferred from an enabled A12 flag, the accepted report, or a screenshot.
+
+## Owner-authorized local engineering exception — LOCAL ONLY
+
+**Owner decision recorded 2026-11-11 in the task instruction:** local, non-public A13C engineering and testing may proceed before licensing clearance. This permits the fixed crypto TP1 exporter, private preview artifact/manifest, strict reader and disabled-by-default release mode **only in an isolated, loopback-bound local process**. The preview manifest must say `ENGINEERING_PREVIEW`, cannot satisfy publication approval, and must remain outside Git, public assets and review bundles. No provider request, new metric, public endpoint or production flag is authorized. This records the owner's limited authorization only; it does not assert a signature, rights determination, product approval or security approval from another responsible party.
+
+This exception does **not** authorize a final `APPROVED` manifest, public artifact distribution, public-mode activation, deployment, or any real-data exposure beyond the local loopback preview. Verified rights, product/security Approval to Implement for release use, exact artifact reconciliation, independently controlled manifest and separate Approval to Publish remain mandatory. **PUBLICATION BLOCKED** remains in force.

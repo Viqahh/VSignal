@@ -29,6 +29,7 @@ import { ForwardEvidenceSection } from "../../components/performance/ForwardEvid
 import { HistoricalEvidenceSection } from "../../components/performance/HistoricalEvidenceSection";
 import { PerformanceControls } from "../../components/performance/PerformanceControls";
 import { PerformanceShowcase } from "../../components/performance/PerformanceShowcase";
+import { HistoricalReleaseSection } from "../../components/performance/HistoricalReleaseSection";
 import { SimulatedTradeWinRate } from "../../components/performance/SimulatedTradeWinRate";
 import { PERFORMANCE_DISCLOSURE } from "../../lib/product/disclosures";
 import {
@@ -42,6 +43,7 @@ import {
   resolveTarget,
 } from "../../lib/contracts/performance";
 import { performanceMode } from "../../lib/server/performanceGate";
+import { readHistoricalRelease } from "../../lib/server/publicHistoricalRelease";
 import {
   loadForwardEvidence,
   loadHistoricalEvidence,
@@ -72,6 +74,10 @@ export default async function PerformancePage({
   // query parameter, header or path can select a mode or leave one.
   const mode = performanceMode();
   if (mode === "off") notFound();
+  const releaseMode = mode === "local_historical_preview" || mode === "public_historical_release";
+  const released = releaseMode
+    ? readHistoricalRelease(mode === "local_historical_preview" ? "local_preview" : "public")
+    : null;
 
   const params = (await searchParams) ?? {};
   const rawEvidence = first(params.evidence);
@@ -94,7 +100,7 @@ export default async function PerformancePage({
     no request for a parameter or a crafted route to influence.
   */
   const result =
-    mode === "showcase"
+    mode === "showcase" || releaseMode
       ? null
       : evidence === "historical"
         ? await loadHistoricalEvidence({
@@ -131,7 +137,13 @@ export default async function PerformancePage({
               and it issues no write of any kind.
             */}
             <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
-              {mode === "showcase" ? "UI preview" : "Internal preview"}
+              {mode === "local_historical_preview"
+                ? "Private release preview"
+                : mode === "public_historical_release" && released
+                  ? "Historical release"
+                  : mode === "showcase" || releaseMode
+                    ? "UI preview"
+                    : "Internal preview"}
             </span>
           </div>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-secondary-foreground">
@@ -147,13 +159,19 @@ export default async function PerformancePage({
 
       <Notice>{PERFORMANCE_DISCLOSURE}</Notice>
 
-      {mode === "showcase" || result === null ? (
+      {releaseMode && released ? (
+        <HistoricalReleaseSection
+          release={released.release}
+          artifactSha256={released.artifactSha256}
+          localPreview={mode === "local_historical_preview"}
+        />
+      ) : mode === "showcase" || releaseMode || result === null ? (
         <PerformanceShowcase
-          evidence={evidence}
-          target={target.id}
-          targetLabel={target.label}
-          dimension={dimension}
-          dimensionLabel={dimensionLabel}
+          evidence={releaseMode ? "historical" : evidence}
+          target={releaseMode ? "CRYPTO_TP1" : target.id}
+          targetLabel={releaseMode ? "Crypto TP1" : target.label}
+          dimension={releaseMode ? "asset_class" : dimension}
+          dimensionLabel={releaseMode ? "Asset class" : dimensionLabel}
         />
       ) : (
         <>
@@ -198,7 +216,7 @@ export default async function PerformancePage({
           )}
         </>
       )}
-      <SimulatedTradeWinRate evidence={evidence} />
+      <SimulatedTradeWinRate evidence={releaseMode ? "historical" : evidence} />
     </div>
   );
 }

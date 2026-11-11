@@ -1,6 +1,6 @@
 # A13C — Historical release implementation contract
 
-**Status: implementation contract only; PUBLICATION BLOCKED.** Implement only after A13B **Approval to Implement** records verified rights, exact allowed cell/fields, product wording, security architecture and responsible approvers. The final artifact hash is created during A13C and belongs to the later **Approval to Publish**, not the implementation approval. This does not change A10/A11/A12 calculations, the private PERF-DATA workflow, forward analytics, Gold Monitoring or production flags.
+**Status: local engineering authorized; PUBLICATION BLOCKED.** The A13B owner exception permits only isolated, non-public engineering and testing. Publication-bound work still requires **Approval to Implement** recording verified rights, exact allowed cell/fields, product wording, security architecture and responsible approvers. The final artifact hash belongs to the later **Approval to Publish**, not the implementation approval. This does not change A10/A11/A12 calculations, the private PERF-DATA workflow, forward analytics, Gold Monitoring or production flags.
 
 ## Trust boundary and artifact
 
@@ -12,7 +12,7 @@
 
 The public artifact is immutable; never overwrite a release ID. Any proposed replacement gets a new ID/hash, full rights and disclosure review, exact numeric reconciliation and approval. Default release cadence is **none**. Check overlapping dimensions and successive snapshots, including total-minus-partition and 30+1 examples, before allowing more cells. If a released cell becomes disallowed, remove the release pointer, invalidate cached pages/CDN and revert as needed; verify public absence and retain the approval/withdrawal audit trail. Cache invalidation is part of revocation, not proof by itself.
 
-## Minimal file plan (subject to accepted A13B record)
+## Minimal file plan (publication subject to separate A13B approvals)
 
 | File or surface | Change |
 | --- | --- |
@@ -30,7 +30,7 @@ No database, public API, provider, dynamic filter, feature-gate bypass or produc
 
 | Gate | Required proof |
 | --- | --- |
-| Rights and owner approval | Missing/expired/revoked rights or absent product/security **Approval to Implement** blocks A13C work. **Approval to Publish** later binds the final artifact hash, private manifest, reconciliation, deployment/reachability evidence and explicit release authorization; without it, rendering remains blocked. |
+| Rights and owner approval | Missing/expired/revoked rights or absent product/security **Approval to Implement** blocks publication-bound A13C work; only the owner-authorized local engineering exception below applies. **Approval to Publish** later binds the final artifact hash, private manifest, reconciliation, deployment/reachability evidence and explicit release authorization; without it, public rendering remains blocked. |
 | Source identity | Wrong source byte length, file/core hash, `COMPLETE` state, class, version, window or reconciliation fails before extraction. No fixture fallback. |
 | Artifact integrity | Missing, corrupted or modified bytes; wrong hash/version/ID; unknown field; extra row; changed population/window; numeric value in suppressed rate; unpaired rate all fail closed. Manifest and deployed hash are independently pinned. |
 | Disclosure | Only one approved cell and fields reach public HTML/RSC. Reject raw report, source units, provider credentials, local/private URLs, A12 payloads and error details. Enumerate routes and bundled assets. |
@@ -40,3 +40,9 @@ No database, public API, provider, dynamic filter, feature-gate bypass or produc
 | Presentation and operations | Mandatory `HISTORICAL_SIMULATED`, target, window, paired rate/resolution/sample/denominator, M1 caveat, warning and unavailable text are accessible at mobile/desktop widths. Production-like isolated preview, full web/engine CI and hash attestation pass before separate activation approval. Revocation disables public content and purges cache while Showcase remains safe. |
 
 Failure at any gate blocks publication. A successful implementation PR, CI run or A10 verification does not by itself approve activation.
+
+## Owner-authorized local preview path — LOCAL ONLY
+
+The owner's 2026-11-11 task instruction authorizes an offline, private `ENGINEERING_PREVIEW` artifact and a process-controlled `LOCAL_HISTORICAL_PREVIEW` state bound to `127.0.0.1`, solely to test exact A12 reconciliation and the fixed presentation before licensing clearance. It does not weaken the `PUBLIC_HISTORICAL_RELEASE` gate: that state must refuse preview manifests and remain unavailable until an independently approved manifest and exact pinned hashes exist. Missing, corrupt or revoked material falls back to zero-fetch Showcase or 404. Neither a query/header nor an environment variable alone is release approval. No licensing, third-party approval or publication authorization is inferred from this local decision.
+
+The local launcher must bind Next to IPv4 loopback and verify its actual listening socket; the request gate must refuse preview if socket inspection fails or finds any non-loopback listener. A bind-address environment string is not isolation evidence. Known deployment runtimes must be rejected, and external reverse proxies remain outside the process-level proof.
