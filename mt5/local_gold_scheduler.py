@@ -49,6 +49,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import signal
 import stat
 import threading
@@ -114,6 +115,38 @@ MAX_STATE_BYTES = 65536
 # Crash timestamps are kept, never pruned away by a recovery, so the history
 # stays readable; the bound is what keeps the state document small.
 MAX_CRASH_HISTORY = 32
+
+# G8B2B. The transition ring. 64 entries, because a transition is written only
+# when a health or reason actually changes — not once per tick — so ordinary
+# operation produces a handful a day and 64 covers several days, while the
+# whole document (both timeframes, 32 crash stamps and a full ring of
+# worst-case entries) stays an order of magnitude inside MAX_STATE_BYTES. A
+# bigger ring would buy history this file is not the right place for; that is
+# what the launchd logs are for.
+MAX_HISTORY = 64
+MAX_REASON_CHARS = 64
+# A reason is a code by construction, but `read_policy_window` puts `str(OSError)`
+# into one, and that carries a filesystem path — an account name with it. So a
+# detail is kept only when it looks like a code or a chain of exception type
+# names, and is dropped otherwise. An allowlist, so an unforeseen detail fails
+# closed and is simply absent rather than durably recorded.
+SAFE_DETAIL = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,47}\Z")
+
+# What a transition entry can be. `STATE` is one timeframe's health changing;
+# the rest are the process's own lifecycle and carry no timeframe.
+EVENT_STARTED = "STARTED"
+EVENT_STATE = "STATE"
+EVENT_CRASH = "CRASH_RECOVERED"
+EVENT_HALTED = "CRASH_LOOP_HALTED"
+EVENT_RECOVERED = "RECOVERED"
+EVENT_STOPPED = "STOPPED"
+EVENT_LOG_TRIMMED = "LOG_TRIMMED"
+
+# Reasons that mean "nothing is due", which is the steady state of a healthy
+# scheduler and not a transition. Without this the ring would fill with the
+# churn between them — three entries a candle, the whole ring spent in an
+# afternoon — and the faults worth keeping would be pushed out by it.
+IDLE_REASONS = (WAITING_FOR_BOUNDARY, BAR_ALREADY_HANDLED, NO_BAR_YET)
 MAX_POLICY_BYTES = 4096
 # A policy file states a window; these are the only fields this module reads,
 # and it reads them to decide whether to run at all, never to compare prices.
@@ -485,7 +518,30 @@ class Scheduler:
     # -- health ----------------------------------------------------------- #
 
     def _set(self, frame: dict, health: str, reason: str) -> None:
+        """Set one timeframe's health, and record it if it actually changed.
+
+        Every health write in this class goes through here, which is what makes
+        the G8B2B history complete without a second bookkeeping path — and the
+        comparison is what keeps a heartbeat every five seconds from writing a
+        thousand identical entries.
+
+        Two things are recorded: the health changing, and a *fault* reason
+        changing under an unchanged health — `DEGRADED/CYCLE_TIMEOUT` and
+        `DEGRADED/MISSED_BARS:2` are different facts about different candles.
+        The idle reasons are not, however often they churn: "waiting for the
+        boundary" and "that bar is handled" are what a healthy scheduler says
+        all day, and recording them would spend the ring on nothing.
+        """
+        before, before_reason = frame.get("health", ""), frame.get("reason", "")
         frame["health"], frame["reason"] = health, reason
+        explained = reason != before_reason and reason and reason not in IDLE_REASONS
+        if health == before and not explained:
+            return
+        record(
+            self.state.document, self._clock(), EVENT_STATE,
+            timeframe=str(frame.get("timeframe") or ""),
+            before=str(before), after=health, reason=reason,
+        )
 
     def _idle(self, frame: dict, reason: str) -> tuple[str, str]:
         """Health while nothing is due. Liveness never upgrades a verdict.
@@ -747,6 +803,7 @@ class Scheduler:
             frame = self.state.frame(timeframe)
             if frame["health"] != BLOCKED:
                 self._set(frame, STOPPED, self.stopping or "")
+        record(self.state.document, now, EVENT_STOPPED, reason=self.stopping or "")
         self._heartbeat(now, STOPPED, self.stopping or "")
         return {"result": STOPPED, "reason": self.stopping, "ticks": ticks}
 
@@ -786,6 +843,177 @@ def _parse(value: object) -> datetime | None:
         return _utc(datetime.fromisoformat(value))
     except ValueError:
         return None
+
+
+# --------------------------------------------------------------------------- #
+# G8B2B: bounding the launchd logs
+# --------------------------------------------------------------------------- #
+#
+# `StandardOutPath` and `StandardErrorPath` grow for ever. They are the only
+# place a hard crash leaves a traceback, so they cannot simply be pointed at
+# /dev/null, and they are not this process's to reopen: **launchd** opens them,
+# with `O_APPEND`, and holds those descriptors for the life of the job.
+#
+# That is why the usual rotation is wrong here, and wrong in a way that lies.
+# Rename the file and launchd's descriptor follows the inode, so the job keeps
+# writing to the renamed file and the "current" log stays empty for ever.
+# Unlink it and the inode survives, unreachable, until the descriptor closes —
+# the bytes are still on the disk, invisible to `du` and to the operator, and
+# the "rotation" has bounded nothing at all. Neither can be fixed without
+# making launchd reopen the file, which needs the job restarted.
+#
+# `O_APPEND` is also what makes the correct answer small: every write goes to
+# the *current* end of the file, whatever that is, so truncating the file in
+# place genuinely reclaims the space and launchd simply carries on at the new
+# end. No descriptor is invalidated, no inode is orphaned, nothing is renamed,
+# no helper process and no dependency. The tail is written back first, so the
+# most recent diagnostics — the part worth having — survive the trim.
+#
+# The bound is applied at the session boundary, which is where the log actually
+# grows: `run` prints once, at exit, and a crash writes one traceback, so the
+# growth that matters is across restarts, and a crash loop is now itself
+# bounded by G8B2A. The limitation that follows is stated in
+# `docs/GOLD_MONITOR_LOCAL_EXECUTION.md` rather than papered over.
+
+MAX_LOG_BYTES = 1_048_576
+LOG_KEEP_BYTES = 131_072
+
+
+def trim_log(
+    path: Path, *, max_bytes: int = MAX_LOG_BYTES, keep_bytes: int = LOG_KEEP_BYTES
+) -> int:
+    """Bound one launchd log in place, keeping its tail. Returns the bytes dropped.
+
+    In place, and deliberately: see the note above on why a rename or an unlink
+    would bound nothing while launchd holds the descriptor. `O_NOFOLLOW` because
+    a log path that has become a symlink is not a log this process will write
+    through, and a non-regular file is left alone entirely.
+    """
+    if keep_bytes >= max_bytes:
+        raise SchedulerError("a trimmed log must be smaller than its bound")
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    except OSError:
+        return 0  # No log, or not one this process may touch. Not an error.
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= max_bytes:
+            return 0
+        tail = os.pread(fd, keep_bytes, info.st_size - keep_bytes)
+        # Truncate first, then write the tail back at the front. launchd's
+        # descriptor is O_APPEND, so its next write lands after the tail
+        # rather than at the offset the file used to have.
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, tail, 0)
+        os.fsync(fd)
+        return info.st_size - len(tail)
+    except OSError as cause:
+        raise SchedulerError(f"could not bound the log at {path.name}: {cause}") from cause
+    finally:
+        os.close(fd)
+
+
+def trim_logs(prefix: Path | None, document: dict, now: datetime) -> dict[str, int]:
+    """Bound both of a job's streams, and record it when anything was dropped."""
+    if prefix is None:
+        return {}
+    dropped = {
+        suffix: trim_log(Path(f"{prefix}{suffix}")) for suffix in (".out", ".err")
+    }
+    total = sum(dropped.values())
+    if total:
+        record(document, now, EVENT_LOG_TRIMMED, reason=f"BYTES:{total}")
+    return {suffix: count for suffix, count in dropped.items() if count}
+
+
+# --------------------------------------------------------------------------- #
+# G8B2B: the bounded transition history
+# --------------------------------------------------------------------------- #
+#
+# `frame["health"]` says what a timeframe is now; it has never said how it got
+# there. A scheduler that is `DEGRADED` this morning and was `DEGRADED` last
+# night may have been steady throughout or may have flapped forty times, and
+# the state document could not tell the two apart — which is exactly the
+# question an operator asks first.
+#
+# So each change is appended to a bounded ring in the same document, under the
+# same atomic replace, written only when a health or a reason actually changes.
+# That last part is what keeps a tick from spamming it: the scheduler's health
+# is written every tick, but `_set` compares before it records, so a thousand
+# identical heartbeats add nothing.
+#
+# It is a history of *transitions*, not of cycles, prices or verdicts. No quote,
+# no price, no account, no token and no path goes into it: the reason is reduced
+# to its code, and a detail survives only if it looks like one.
+
+
+def sanitize_reason(reason: object) -> str:
+    """A reason fit for a durable record: its code, and a detail only if it is safe.
+
+    The code is the part before the first `": "`, which is how every compound
+    reason in this module is built. The detail after it is kept only when it
+    matches `SAFE_DETAIL` — a chain of exception type names does, an `OSError`
+    string carrying a path does not, and anything unforeseen does not either.
+    """
+    if not isinstance(reason, str) or not reason:
+        return ""
+    code, separator, detail = reason.partition(": ")
+    code = code.strip()[:MAX_REASON_CHARS]
+    if separator and SAFE_DETAIL.fullmatch(detail.strip()):
+        return f"{code}: {detail.strip()}"[:MAX_REASON_CHARS]
+    return code
+
+
+def _ring(document: dict) -> list:
+    """The ring, defensive about a document written by an older or broken build."""
+    history = document.get("history")
+    if not isinstance(history, list):
+        history = []
+        document["history"] = history
+    return history
+
+
+def history(document: dict) -> list[dict]:
+    """The transition entries, oldest first. Only well-formed ones are returned."""
+    return [entry for entry in _ring(document) if isinstance(entry, dict)]
+
+
+def record(
+    document: dict,
+    now: datetime,
+    event: str,
+    *,
+    timeframe: str = "",
+    before: str = "",
+    after: str = "",
+    reason: object = "",
+) -> dict:
+    """Append one entry to the ring. Returns what was added.
+
+    Deliberately unconditional. Whether something is a repeat worth dropping is
+    a question only the caller can answer: two `STARTED` entries are two real
+    starts and must both be kept, while a health written again unchanged is not
+    a transition at all — and that one call site, `Scheduler._set`, compares
+    before it records. A dedup here could not tell those apart.
+
+    The ring is trimmed here rather than at save time, so the document can
+    never grow past `MAX_STATE_BYTES` on the strength of its own history and
+    `State.save` can never be the thing that fails because of it.
+    """
+    entry = {"at": now.isoformat(), "event": event}
+    if timeframe:
+        entry["timeframe"] = timeframe
+    if before:
+        entry["from"] = before
+    if after:
+        entry["to"] = after
+    cleaned = sanitize_reason(reason)
+    if cleaned:
+        entry["reason"] = cleaned
+    ring = _ring(document)
+    ring.append(entry)
+    del ring[:-MAX_HISTORY]
+    return entry
 
 
 # --------------------------------------------------------------------------- #
@@ -882,11 +1110,19 @@ def open_session(
     document["started_utc"] = now.isoformat()
     if len(counted) >= limits.restart_budget:
         return _halt(state, timeframes, now, f"{CRASH_LOOP_HALTED}:{len(counted)}")
+    record(document, now, EVENT_STARTED)
     if crashed:
         reason = f"{CRASH_RECOVERED}:{len(counted)}"
+        # Recorded per timeframe, because the gap is per timeframe: each one
+        # lost whatever it was in the middle of, and the ring must say which.
         for timeframe in timeframes:
             frame = document["timeframes"].setdefault(timeframe, _blank(timeframe))
+            before = str(frame.get("health") or "")
             frame["health"], frame["reason"] = DEGRADED, reason
+            record(
+                document, now, EVENT_CRASH, timeframe=timeframe,
+                before=before, after=DEGRADED, reason=reason,
+            )
     state.save()
     return ""
 
@@ -908,9 +1144,15 @@ def _halt(state: State, timeframes: tuple[str, ...], now: datetime, reason: str)
     # This process does exit cleanly; it is the scheduler that is halted, and
     # the halt itself is what the next start reads, not an unclosed session.
     block["clean_exit"] = True
+    record(document, now, EVENT_HALTED, reason=reason)
     for timeframe in timeframes:
         frame = document["timeframes"].setdefault(timeframe, _blank(timeframe))
+        before = str(frame.get("health") or "")
         frame["health"], frame["reason"] = BLOCKED, reason
+        record(
+            document, now, EVENT_HALTED, timeframe=timeframe,
+            before=before, after=BLOCKED, reason=reason,
+        )
     document["pid"] = os.getpid()
     document["health"] = STOPPED
     document["reason"] = reason
@@ -944,9 +1186,15 @@ def recover(state: State, now: datetime) -> dict:
     block["recoveries"] = int(block.get("recoveries") or 0) + 1
     block["last_halt"] = halted
     block["clean_exit"] = True
-    for frame in state.document["timeframes"].values():
+    for name, frame in state.document["timeframes"].items():
         if isinstance(frame, dict) and frame.get("reason") == halted:
             frame["health"], frame["reason"] = STOPPED, ""
+            record(
+                state.document, now, EVENT_RECOVERED, timeframe=name,
+                before=BLOCKED, after=STOPPED, reason=halted,
+            )
+    # The recovery itself, so the ring says an operator did this and when.
+    record(state.document, now, EVENT_RECOVERED, reason=halted)
     state.document["health"] = STOPPED
     state.document["reason"] = ""
     state.save()
@@ -1015,6 +1263,8 @@ def report(path: Path, now: datetime, *, lock_held: bool | None = None) -> dict:
         "halted": supervision.get("halted") if isinstance(supervision.get("halted"), str) else "",
         "crashes": len(crashes) if isinstance(crashes, list) else 0,
         "recoveries": int(supervision.get("recoveries") or 0),
+        # G8B2B. How the scheduler got here, oldest first and already bounded.
+        "history": history(document),
         "timeframes": frames,
     }
 
@@ -1291,6 +1541,11 @@ def main(argv: list[str] | None = None) -> int:
         help="required; states intent. The backend must also identify itself as"
              " the synthetic demo, or every cycle is refused BACKEND_NOT_SYNTHETIC.",
     )
+    run_parser.add_argument(
+        "--log", type=Path, default=None, metavar="PREFIX",
+        help="the launchd log prefix, so PREFIX.out and PREFIX.err are bounded at"
+             " every start; `launchd` passes this through for you",
+    )
     run_parser.add_argument("--ticks", type=int, default=None, help="bounded tick count")
     run_parser.add_argument("--tick-seconds", type=float, default=Limits.tick_seconds)
     run_parser.add_argument("--grace-seconds", type=int, default=Limits.grace_seconds)
@@ -1345,7 +1600,12 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
     if args.command == "launchd":
         arguments = [
             str(args.python), "-m", "mt5.local_gold_scheduler", "run",
-            "--state", str(args.state), *args.argument,
+            "--state", str(args.state),
+            # The job bounds its own streams, so the printed plist wires the
+            # prefix it names into the command it supervises. An operator who
+            # installs this plist gets the bound with no extra step.
+            "--log", str(args.log),
+            *args.argument,
         ]
         print(LAUNCHD_PLIST.format(
             label=args.label,
@@ -1369,12 +1629,20 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
     client = CycleClient(args.engine, owner_token=token)
     with SingleInstance(args.state):
         state = State(args.state, timeframes)
+        # G8B2B, under the lock and before this process writes a line of its
+        # own: bound what the last sessions left behind. Done here because
+        # across restarts is where these files actually grow.
+        dropped = trim_logs(args.log, state.document, datetime.now(UTC))
         # G8B2A, before anything ticks and under the lock: record this start,
         # and refuse to run at all if a crash loop has spent the budget.
         halt = open_session(state, timeframes, datetime.now(UTC), limits)
         if halt:
+            # A halted start writes nothing to the document — the halt is
+            # already there and must not be edited by a process that will not
+            # run — so what the trim dropped is reported here instead.
             print(json.dumps({
                 "result": "HALTED", "reason": halt, "state": str(args.state),
+                "log_bytes_dropped": dropped,
                 "recover": "scheduler recover --state <path> --confirm",
             }))
             # 0 on purpose: `KeepAlive {SuccessfulExit: false}` relaunches only
@@ -1396,7 +1664,9 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
         outcome = scheduler.run(ticks=args.ticks)
         # Reached only by a graceful stop or a bounded run, so the next start
         # knows this process did not crash.
-        close_session(state, datetime.now(UTC))
+        now = datetime.now(UTC)
+        trim_logs(args.log, state.document, now)
+        close_session(state, now)
     print(json.dumps({**outcome, "state": str(args.state)}))
     return 0
 

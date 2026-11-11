@@ -23,7 +23,7 @@ loopback-only owner boundary as monitoring:
 | `services/engine/app/local_gold_exec.py` | Validated settings, risk gates, order lifecycle, durable ledger |
 | `services/engine/app/api/local_gold_exec.py` | `/api/local/gold/exec*`, under the existing owner guard |
 | `apps/web/app/gold/` | The five tabs, the inline SVG chart, shared view types |
-| `mt5/local_gold_scheduler.py` | G8A: independent M15/H1 completed-bar scheduling, durable state, lifecycle, the `/cycle` client. G8B1: sleep/wake clock recovery and backend-outage reporting. G8B2A: crash-loop detection, a finite restart budget and operator recovery |
+| `mt5/local_gold_scheduler.py` | G8A: independent M15/H1 completed-bar scheduling, durable state, lifecycle, the `/cycle` client. G8B1: sleep/wake clock recovery and backend-outage reporting. G8B2A: crash-loop detection, a finite restart budget and operator recovery. G8B2B: a bounded transition history and bounded launchd logs |
 | `services/engine/app/local_gold_scheduler_status.py` | G8A: read-only scheduler health for the status view |
 
 ## What is authoritative, and what is not
@@ -363,8 +363,9 @@ VSIGNAL_LOCAL_GOLD_OWNER_TOKEN=synthetic-owner-key-for-local-ui-only-0001 PYTHON
 ```
 
 `scheduler status --state ...` prints what the state file truthfully supports,
-including the crash count, any crash-loop halt and how many times it has been
-recovered; `scheduler stop --state ...` asks it to stop; `scheduler launchd
+including the crash count, any crash-loop halt, how many times it has been
+recovered and the bounded transition history (G8B2B); `scheduler stop --state
+...` asks it to stop; `scheduler launchd
 --state ... --python ... --directory ... --log ...` prints the plist.
 
 **If `status` reports `CRASH_LOOP_HALTED`** the scheduler has stopped letting
@@ -536,13 +537,133 @@ candle cycled twice across a crash or a crash loop; and G8B1's clock recovery,
 backend-outage degradation and per-timeframe independence still holding across
 a crash.
 
+## G8B2B — bounded logs and a transition history (offline, synthetic only)
+
+**Status: IMPLEMENTED / OFFLINE ONLY / PM REVIEW PENDING.** The last two G8B2
+gaps. No boundary, claim, retry policy, instance rule, identity check or
+trading decision is changed, and no launchd agent was installed or activated.
+
+### Task A — the bounded transition history
+
+**The gap.** `frame["health"]` said what a timeframe *is* and never how it got
+there. A scheduler `DEGRADED` this morning and `DEGRADED` last night may have
+been steady throughout or may have flapped forty times, and the state document
+could not tell the two apart — which is the first question an operator asks.
+
+Each change is now appended to a bounded ring in the same document, under the
+same atomic replace, so it is durable exactly as the rest of the state is. It
+records `STARTED`, every `STATE` change per timeframe, `CRASH_RECOVERED`,
+`CRASH_LOOP_HALTED`, `RECOVERED`, `STOPPED` and `LOG_TRIMMED`, each with a UTC
+timestamp, the timeframe where one applies, the prior and new state, and a
+sanitized reason. `scheduler status` prints it.
+
+**Three things it deliberately does not do.**
+
+*It does not record a tick.* Every health write in the scheduler goes through
+one chokepoint, `_set`, which compares before it records — so a thousand
+identical heartbeats add nothing. A *fault* reason changing under an unchanged
+health is still recorded, because `DEGRADED/CYCLE_TIMEOUT` and
+`DEGRADED/MISSED_BARS:2` are different facts about different candles.
+
+*It does not record idle bookkeeping.* `WAITING_FOR_BOUNDARY`,
+`BAR_ALREADY_HANDLED` and `NO_BAR_YET` are what a healthy scheduler says all
+day, and they churn between each other three times a candle. Recording them
+would have spent the whole ring in an afternoon and pushed out the faults worth
+keeping. This was found by test, not by inspection.
+
+*It does not record a reason verbatim.* `read_policy_window` puts
+`str(OSError)` into a reason, and that carries a filesystem path — an account
+name with it — which is already true of `frame["reason"]` today and must not be
+copied into a durable history. So a reason is reduced to its code, and the
+detail after it survives only when it matches an allowlist that a chain of
+exception type names passes (`BACKEND_UNAVAILABLE: URLError:ConnectionRefusedError`)
+and an `OSError` string, a path, a quoted message or anything unforeseen does
+not. Fail-closed: an unrecognised detail is simply absent. No quote, price,
+account, token or path reaches the ring, and a reason is capped at 64
+characters.
+
+**The capacity is 64 entries, and that is the justification:** a transition is
+written only when something actually changes, so a measured day of 1440 ticks
+across M15 and H1 — including an hour of failing verdicts and its recovery —
+produces **seven** entries and a 1727-byte state file, 2.6% of the 64 KB cap. 64
+entries is therefore weeks of ordinary operation, and a worst-case full ring
+with 32 crash stamps and both timeframes still saves an order of magnitude
+inside the cap, which a test asserts. The ring is trimmed when an entry is
+appended rather than at save time, so the history can never be the thing that
+makes `State.save` fail. The `history` key is additive and the document version
+is unchanged, so an older state file is read and extended rather than rejected.
+
+### Task B — bounding the launchd logs
+
+**The gap.** `StandardOutPath` and `StandardErrorPath` grew without bound.
+
+**Why the obvious rotation would have been a lie.** launchd opens both files
+itself, with `O_APPEND`, and holds those descriptors for the life of the job.
+Rename the file and the descriptor follows the inode: the job keeps writing to
+the renamed file and the "current" log stays empty for ever. Unlink it and the
+inode survives, unreachable and uncounted by `du`, until the descriptor closes
+— the bytes are still on the disk and the "rotation" has bounded nothing.
+Neither can be fixed without making launchd reopen the file, which requires
+restarting the job. A naive rename/unlink rotation would therefore have claimed
+a guarantee it does not deliver, which is why none was implemented.
+
+**`O_APPEND` is also what makes the correct answer small.** Every write goes to
+the *current* end of the file, so truncating it in place genuinely reclaims the
+space and launchd simply carries on at the new end — no descriptor invalidated,
+no inode orphaned, nothing renamed, no helper process, no dependency and no
+root. The tail is written back at the front first, so the most recent
+diagnostics survive the trim. `scheduler run` takes the log prefix and bounds
+`PREFIX.out` and `PREFIX.err` at every start and at a graceful exit; the plist
+`scheduler launchd` prints passes that prefix into the command it supervises,
+so installing it wires the bound with no extra operator step. `O_NOFOLLOW`
+refuses a log path that has become a symlink, and a non-regular file is left
+alone.
+
+**What is guaranteed:** at every session boundary each stream is at most 1 MiB,
+trimmed to its last 128 KiB — so at most ~2 MiB across both streams for the
+scheduler's logs, with no root and no new dependency. The plist still carries no
+owner token, and the token never passes through argv, so it cannot reach a log
+that way.
+
+**What is not guaranteed, stated rather than papered over:**
+
+1. The bound is applied at session boundaries, not continuously. A single run
+   that printed continuously would not be bounded until its next start. In
+   practice `run` prints once, at exit, and a crash writes one traceback — and
+   a crash loop is itself bounded by G8B2A.
+2. A trim can lose bytes appended between reading the tail and the truncate. At
+   a session boundary this process has not yet written and launchd is not
+   writing, so the window is empty in practice, but it is not closed by a lock.
+3. Nothing is bounded if the operator hand-edits the plist to point the streams
+   somewhere other than the prefix passed to `run`, or drops `--log`. The
+   printed plist is consistent; an edited one may not be.
+4. A halted start trims the logs but records nothing, because a process that
+   will not run must not edit the halt. The bytes dropped are printed instead.
+5. launchd's own job logs under `/var/log/com.apple.xpc.launchd/` are the
+   system's and are not touched.
+
+### Tests
+
+Forty-six new scheduler tests (185 in the file, 341 across the offline MT5
+suite, all passing), with the same fake clock and temporary files as the rest:
+nothing sleeps, no real process is started and no launchd agent is installed.
+They cover the transitions recorded; a hundred identical ticks adding nothing;
+idle churn adding nothing; the ring staying bounded and the document staying
+inside its cap over 200 ticks; survival across a restart; an older document
+without the key; a junk history replaced rather than trusted; the crash-loop
+halt and the manual recovery both appearing in order; per-timeframe
+attribution; a path, a token and a price shaped reason all failing to reach the
+ring; a small log left alone; an oversized one trimmed to its tail; the inode
+preserved and a descriptor opened *before* the trim still appending to the live
+file afterwards — the property the whole approach rests on; a symlinked log
+refused; both streams bounded through the real `run` command; and the G8B2A,
+sleep/wake and no-replay contracts all still holding.
+
 ### Remaining G8B reliability work
 
 Named here, deliberately not built: owner-visible alerting when the scheduler
-itself stops or blocks (G8B3, needs D6); log rotation and a bounded on-disk
-history of scheduler transitions (G8B2B — the crash *count* is durable now, the
-transition history is not, and `StandardOutPath`/`StandardErrorPath` still grow
-without bound); a bounded retry policy for a backend that is briefly unavailable
+itself stops or blocks (G8B3, needs D6); a bounded retry policy for a backend
+that is briefly unavailable
 (still one attempt per claimed bar, never retried — the safe direction, and it
 still loses a recoverable cycle); observation of a real laptop across long runs,
 including a real launchd agent and a real crash loop on hardware, which no test
