@@ -114,6 +114,11 @@ Enabling a real channel is a separate owner decision.
 | 9 | Relevant local tests, build and security checks pass | recorded in the progress file with commands |
 | 10 | Remaining external approvals are listed explicitly | §6 below |
 
+Criteria 1-3 and 5-7 are walked in one pass by
+`services/engine/tests/platform/test_mvp_acceptance.py`; 4 and 8 by the focused
+gate, restart and crash tests beside it; 9 is recorded in the progress file;
+10 is §6 below.
+
 Synthetic acceptance does **not** imply real Demo or public-release approval.
 
 ## 6. External gates that remain outstanding
