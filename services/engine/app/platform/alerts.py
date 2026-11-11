@@ -1,0 +1,238 @@
+"""Per-user smart alerts: a durable outbox, explicit opt-in, no silent sending.
+
+An alert is a **record of something that happened**, written in the same pass
+that observed it. Nothing here invents an event, and nothing is sent anywhere
+unless the user has opted a channel in and the deployment has enabled outbound
+delivery. The default channel records and does not send, so turning the feature
+on costs nothing and leaks nothing.
+
+Deduplication is a unique key per user: the same event observed twice — by a
+retry, a restart or two timeframes — produces one row. A delivery that fails is
+recorded as failed with its attempt count and its last error, and is never
+retried silently inside a request.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Protocol
+
+# Every kind an alert may be, and the default severity each carries. A kind
+# that is not listed here cannot be written: an unknown event is a bug, not a
+# notification.
+KINDS: dict[str, str] = {
+    "SIGNAL_ELIGIBLE": "INFO",
+    "MONITORING_DEGRADED": "WARNING",
+    "MONITORING_STOPPED": "WARNING",
+    "AGENT_NOT_REPORTING": "WARNING",
+    "EXECUTION_FILLED": "INFO",
+    "EXECUTION_REJECTED": "WARNING",
+    "POSITION_CLOSED_TARGET": "INFO",
+    "POSITION_CLOSED_STOP": "WARNING",
+    "RISK_LIMIT_REACHED": "WARNING",
+    "KILL_SWITCH_ENGAGED": "CRITICAL",
+}
+# Alert kinds a user may opt a channel into. "OUTBOX" is not opt-in: it is the
+# record itself, and it never leaves the host.
+OUTBOX = "OUTBOX"
+RETENTION = timedelta(days=30)
+MAX_LIST = 100
+
+
+class DeliveryFailed(RuntimeError):
+    """A channel could not deliver. Recorded against the alert, never raised on."""
+
+
+class Channel(Protocol):
+    """How an opted-in alert reaches a user. Implementations may fail."""
+
+    name: str
+
+    def send(self, alert: dict) -> None:  # pragma: no cover - protocol
+        ...
+
+
+@dataclass(frozen=True)
+class RecordOnlyChannel:
+    """The default: the alert is already durable, and nothing is sent.
+
+    This is what keeps push delivery disabled. Replacing it is a separate,
+    explicit decision — not a side effect of enabling alerts.
+    """
+
+    name: str = OUTBOX
+
+    def send(self, alert: dict) -> None:
+        return None
+
+
+class Outbox:
+    """One user's alerts, in the platform database."""
+
+    def __init__(self, connect) -> None:
+        self._connect = connect
+        with self._connect() as db:
+            db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS alert_outbox (
+                    id INTEGER PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    created TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    dedupe_key TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    detail TEXT NOT NULL,
+                    context TEXT NOT NULL DEFAULT '{}',
+                    channel TEXT NOT NULL,
+                    delivery TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    UNIQUE (user_id, dedupe_key));
+                CREATE INDEX IF NOT EXISTS alert_outbox_user
+                    ON alert_outbox (user_id, id DESC);
+                """
+            )
+
+    def record(
+        self,
+        *,
+        user_id: str,
+        kind: str,
+        dedupe_key: str,
+        subject: str,
+        detail: str,
+        now: datetime,
+        context: dict | None = None,
+        channel: str = OUTBOX,
+    ) -> int | None:
+        """Write one alert. Returns its id, or None when it is a duplicate."""
+        if kind not in KINDS:
+            raise ValueError(f"unknown alert kind: {kind}")
+        with self._connect() as db:
+            try:
+                cursor = db.execute(
+                    "INSERT INTO alert_outbox (user_id, created, kind, severity, dedupe_key,"
+                    " subject, detail, context, channel, delivery)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')",
+                    (
+                        user_id,
+                        now.isoformat(),
+                        kind,
+                        KINDS[kind],
+                        dedupe_key[:200],
+                        subject[:200],
+                        detail[:500],
+                        json.dumps(context or {}, separators=(",", ":"))[:1000],
+                        channel,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                # The same event, already recorded. One event, one alert.
+                return None
+            return int(cursor.lastrowid or 0)
+
+    def deliver(self, alert_id: int, channel: Channel) -> str:
+        """Attempt one delivery and record what happened, success or not.
+
+        A failure is a recorded fact with its reason, not an exception thrown
+        at whatever observed the event. The alert stays `FAILED` so the user
+        and the dashboard can see that it did not reach them.
+        """
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT user_id, kind, severity, subject, detail, context, attempts"
+                " FROM alert_outbox WHERE id=? AND delivery IN ('PENDING','FAILED')",
+                (alert_id,),
+            ).fetchone()
+        if row is None:
+            return "NOT_PENDING"
+        payload = {
+            "id": alert_id,
+            "kind": row[1],
+            "severity": row[2],
+            "subject": row[3],
+            "detail": row[4],
+            "context": json.loads(row[5] or "{}"),
+        }
+        attempts = int(row[6]) + 1
+        try:
+            channel.send(payload)
+        except Exception as failure:  # noqa: BLE001 - recorded, never propagated
+            # The type, not the message: a message can carry a URL, a token or
+            # a provider's own echo of the request.
+            with self._connect() as db:
+                db.execute(
+                    "UPDATE alert_outbox SET delivery='FAILED', attempts=?, last_error=?,"
+                    " channel=? WHERE id=?",
+                    (attempts, type(failure).__name__[:64], channel.name, alert_id),
+                )
+            return "FAILED"
+        with self._connect() as db:
+            db.execute(
+                "UPDATE alert_outbox SET delivery=?, attempts=?, last_error=NULL, channel=?"
+                " WHERE id=?",
+                ("RECORDED" if channel.name == OUTBOX else "DELIVERED",
+                 attempts, channel.name, alert_id),
+            )
+        return "RECORDED" if channel.name == OUTBOX else "DELIVERED"
+
+    def list(self, user_id: str, limit: int = 50) -> list[dict]:
+        bounded = max(1, min(int(limit), MAX_LIST))
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, created, kind, severity, subject, detail, context, channel,"
+                " delivery, attempts, last_error FROM alert_outbox WHERE user_id=?"
+                " ORDER BY id DESC LIMIT ?",
+                (user_id, bounded),
+            ).fetchall()
+        return [
+            {
+                "id": row[0],
+                "created_utc": row[1],
+                "kind": row[2],
+                "severity": row[3],
+                "subject": row[4],
+                "detail": row[5],
+                "context": json.loads(row[6] or "{}"),
+                "channel": row[7],
+                "delivery": row[8],
+                "attempts": row[9],
+                "last_error": row[10],
+            }
+            for row in rows
+        ]
+
+    def summary(self, user_id: str) -> dict:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT delivery, COUNT(*) FROM alert_outbox WHERE user_id=? GROUP BY delivery",
+                (user_id,),
+            ).fetchall()
+        counts = {row[0]: row[1] for row in rows}
+        return {
+            "total": sum(counts.values()),
+            "pending": counts.get("PENDING", 0),
+            "recorded": counts.get("RECORDED", 0),
+            "delivered": counts.get("DELIVERED", 0),
+            "failed": counts.get("FAILED", 0),
+        }
+
+    def prune(self, now: datetime) -> int:
+        with self._connect() as db:
+            return db.execute(
+                "DELETE FROM alert_outbox WHERE created < ?",
+                ((now - RETENTION).isoformat(),),
+            ).rowcount
+
+
+def opted_in(settings: dict[str, str], kind: str) -> bool:
+    """Has the user opted this kind of alert in? Absent means no."""
+    return settings.get(f"alert:{kind}") == "ON"
+
+
+def now_utc() -> datetime:
+    return datetime.now(UTC)

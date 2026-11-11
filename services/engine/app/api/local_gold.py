@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import stat
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -23,7 +23,6 @@ from app.cross_asset.providers import CrossAssetCandle
 from app.local_gold import (
     UNAVAILABLE_BROKER_REASONS,
     ApprovedPolicy,
-    BrokerEvidence,
     CorruptWatermark,
     Journal,
     broker_freshness,
@@ -33,6 +32,8 @@ from app.local_gold import (
     reference_freshness,
 )
 from app.local_gold_cycle import CandleMismatch, run_cycle
+from app.local_gold_evidence import EvidenceRefused, capture_lower_bound
+from app.local_gold_evidence import accept as accept_evidence
 from app.local_gold_scheduler_status import scheduler_status
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
@@ -330,10 +331,25 @@ def consent(request: Request, body: ConsentRequest, timeframe: Timeframe = "M15"
     return _status(journal)
 
 
-def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
+def check(
+    journal: Journal,
+    *,
+    new_candle_event: bool = False,
+    policy_source: Callable[[], ApprovedPolicy | None] | None = None,
+    gateway: object | None = None,
+) -> dict:
+    """One canonical comparison for this journal's timeframe.
+
+    `policy_source` and `gateway` exist so a caller that owns its own approval
+    and its own market-data gateway — the multi-user platform, where neither
+    comes from this process's environment — can reuse this exact comparison
+    instead of a second copy of it. Omitting both keeps the owner-local
+    contract unchanged: the approval is read from the environment and the live
+    gateway is constructed here.
+    """
     now = datetime.now(UTC)
     evidence = journal.latest()
-    policy = _policy_for(journal.timeframe)
+    policy = (policy_source or (lambda: _policy_for(journal.timeframe)))()
     if (
         evidence is None
         or policy is None
@@ -347,7 +363,8 @@ def check(journal: Journal, *, new_candle_event: bool = False) -> dict:
         return _status(journal)
     try:
         build = CrossAssetAnalysisService(
-            LiveCrossAssetMarketDataGateway(), clock=lambda: now
+            gateway if gateway is not None else LiveCrossAssetMarketDataGateway(),
+            clock=lambda: now,
         ).build(
             instrument="XAUUSD",
             timeframe=journal.timeframe,
@@ -507,52 +524,13 @@ async def ingest(request: Request, timeframe: Timeframe = "M15") -> dict:
     _guard(request, "bridge")
     journal = _journal(timeframe)
     raw = await request.body()
-    if len(raw) > 32768:
-        journal.invalidate_source()
-        raise HTTPException(413, "oversized broker evidence")
     try:
-
-        def unique(pairs):
-            result = {}
-            for key, value in pairs:
-                if key in result:
-                    raise ValueError("duplicate JSON key")
-                result[key] = value
-            return result
-
-        evidence = BrokerEvidence.model_validate(json.loads(raw, object_pairs_hook=unique))
-        if evidence.terminal_capture_utc is not None:
-            raise ValueError("untrusted terminal capture claim")
-        if evidence.capture_after_utc is not None:
-            # Only this backend may state what its own challenge proves.
-            raise ValueError("untrusted capture binding claim")
-        if evidence.timeframe != timeframe:
-            # Evidence for one timeframe never lands in another's journal.
-            raise ValueError("evidence timeframe differs from route")
-    except (ValidationError, ValueError, UnicodeError) as exc:
-        journal.invalidate_source()
-        raise HTTPException(422, "invalid broker evidence") from exc
-    accepted, issued_at = journal.consume_challenge(evidence.capture_challenge)
-    if not accepted:
-        journal.invalidate_source()
-        raise HTTPException(409, "capture challenge missing, unsolicited, wrong or already used")
-    if issued_at is not None:
-        # Revalidate the whole model: the binding must satisfy every ordering
-        # rule, and model_copy would otherwise install it unchecked.
-        try:
-            evidence = BrokerEvidence.model_validate(
-                {**evidence.model_dump(mode="json"), "capture_after_utc": issued_at.isoformat()}
-            )
-        except (ValidationError, ValueError) as exc:
-            journal.invalidate_source()
-            raise HTTPException(422, "invalid capture binding") from exc
+        evidence, previous = accept_evidence(journal, raw, timeframe)
+    except EvidenceRefused as refusal:
+        raise HTTPException(refusal.status, refusal.reason) from refusal
     now = datetime.now(UTC)
     policy = _policy_for(timeframe)
-    previous = journal.latest()
-    if not journal.ingest(evidence):
-        journal.invalidate_source()
-        raise HTTPException(409, "duplicate or out-of-order broker evidence")
-    capture_lower = evidence.terminal_capture_utc or evidence.host_observed_before_utc
+    capture_lower = capture_lower_bound(evidence)
     if policy is None or capture_lower is None or broker_freshness(evidence, policy, now):
         journal.set_running(False)
         return _status(journal)

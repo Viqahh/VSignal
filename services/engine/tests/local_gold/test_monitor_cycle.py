@@ -705,11 +705,23 @@ def test_the_clock_cannot_be_reached_from_the_http_surface(monkeypatch, tmp_path
         inspect.signature(run_cycle).parameters["clock"].kind
         is inspect.Parameter.KEYWORD_ONLY
     )
-    # Check Now keeps exactly the MVP 1 signature: no clock, no cycle coupling.
-    assert set(inspect.signature(gold_api.check).parameters) == {
+    # Check Now still carries no clock and no cycle coupling. It now accepts
+    # the approval and the market-data gateway, so the multi-user platform —
+    # where neither comes from this process's environment — reuses this exact
+    # comparison instead of a second copy of it. Both are keyword-only, and
+    # neither can carry a clock, a bar or a watermark: the comparison still
+    # reads `datetime.now(UTC)` itself.
+    check_parameters = inspect.signature(gold_api.check).parameters
+    assert set(check_parameters) == {
         "journal",
         "new_candle_event",
+        "policy_source",
+        "gateway",
     }
+    assert all(
+        check_parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("new_candle_event", "policy_source", "gateway")
+    )
 
     monkeypatch.setattr(gold_api, "_policy", lambda: None)
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")

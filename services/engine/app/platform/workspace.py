@@ -1,0 +1,170 @@
+"""One user's own monitoring and execution state, on disk, isolated by path.
+
+A workspace is a directory named by the user id, holding that user's journals,
+approvals and nothing else. `Journal` and `ExecStore` already take a path and a
+connection factory, so every accepted monitoring, comparison, cycle, risk and
+order rule is reused here unchanged — the only new thing is *whose* state it is.
+
+The directory is derived from a `Principal` the identity layer resolved. It is
+never built from a request field, and the id is re-validated against its
+alphabet before it is joined to a path, so a traversal has no component to
+travel in.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from app.local_gold import ApprovedPolicy, Journal
+from app.local_gold_exec import ExecStore
+from app.platform import config
+from app.platform.identity import USER_ID, Principal
+
+TIMEFRAMES = ("M15", "H1")
+MAX_POLICY_BYTES = 4096
+# Monitoring is off until the user turns it on from the website, per timeframe.
+MONITORING_KEY = "monitoring"
+
+
+class WorkspaceError(RuntimeError):
+    """The workspace cannot be opened, and nothing was read or written."""
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """Paths for one user. Holding one is already proof of authorization."""
+
+    user_id: str
+    root: Path
+
+    @classmethod
+    def of(cls, principal: Principal) -> Workspace:
+        if not USER_ID.match(principal.user_id):
+            raise WorkspaceError("unsafe user id")
+        root = config.workspaces() / principal.user_id
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = root.stat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise WorkspaceError("unsafe workspace directory")
+        os.chmod(root, 0o700)
+        return cls(user_id=principal.user_id, root=root)
+
+    # --- monitoring state ---------------------------------------------------
+
+    def journal_path(self, timeframe: str) -> Path:
+        if timeframe not in TIMEFRAMES:
+            raise WorkspaceError("unsupported timeframe")
+        return self.root / f"journal-{timeframe}.db"
+
+    def journal(self, timeframe: str) -> Journal:
+        try:
+            return Journal(self.journal_path(timeframe), timeframe)
+        except ValueError as exc:
+            raise WorkspaceError("journal unavailable") from exc
+
+    def journals(self) -> dict[str, Journal | None]:
+        found: dict[str, Journal | None] = {}
+        for timeframe in TIMEFRAMES:
+            try:
+                found[timeframe] = self.journal(timeframe)
+            except WorkspaceError:
+                found[timeframe] = None
+        return found
+
+    def store(self) -> ExecStore:
+        """One execution ledger per user, account-wide across timeframes."""
+        return ExecStore(self.journal("M15").open)
+
+    # --- approvals ----------------------------------------------------------
+
+    def policy_path(self, timeframe: str) -> Path:
+        if timeframe not in TIMEFRAMES:
+            raise WorkspaceError("unsupported timeframe")
+        return self.root / f"approval-{timeframe}.json"
+
+    def policy(self, timeframe: str) -> ApprovedPolicy | None:
+        """This user's approval for one timeframe, or nothing.
+
+        Read the same way the owner-local boundary reads its own: no symlink,
+        a regular file, a bounded size, and an approval naming another
+        timeframe is no approval for this one.
+        """
+        path = self.policy_path(timeframe)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_POLICY_BYTES:
+                    return None
+                raw = os.read(fd, MAX_POLICY_BYTES + 1)
+            finally:
+                os.close(fd)
+            policy = ApprovedPolicy.model_validate_json(raw)
+        except (OSError, ValidationError, ValueError):
+            return None
+        return policy if policy.timeframe == timeframe else None
+
+    def policies(self) -> dict[str, ApprovedPolicy | None]:
+        return {timeframe: self.policy(timeframe) for timeframe in TIMEFRAMES}
+
+    def install_policy(self, policy: ApprovedPolicy) -> None:
+        """Write an approval into this workspace.
+
+        An approval is an owner/broker gate, not a user preference, so this is
+        refused unless the deployment declares itself synthetic in its own
+        environment. On a real deployment the operator places the file.
+        """
+        if not config.synthetic():
+            raise WorkspaceError(
+                "an approval may only be installed through this route on a synthetic deployment"
+            )
+        path = self.policy_path(policy.timeframe)
+        temporary = path.with_suffix(".json.tmp")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, policy.model_dump_json().encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, path)
+
+    # --- the agent's own view of this workspace -----------------------------
+
+    def mt5_account_path(self) -> Path:
+        """Where this user's agent writes its read-only MT5 account export."""
+        return self.root / "mt5-account.json"
+
+    def scheduler_state_path(self) -> Path:
+        """Where this user's agent reports its scheduler state, for the UI."""
+        return self.root / "scheduler.json"
+
+    def write_scheduler_state(self, document: dict) -> None:
+        path = self.scheduler_state_path()
+        temporary = path.with_suffix(".json.tmp")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, json.dumps(document, separators=(",", ":")).encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, path)
+
+
+def monitoring_enabled(settings: dict[str, str], timeframe: str) -> bool:
+    """Has the user switched automatic monitoring on for this timeframe?
+
+    Absent means off. A stored value that is not exactly the enabled marker
+    means off, so a corrupted setting never widens what runs by itself.
+    """
+    return settings.get(f"{MONITORING_KEY}:{timeframe}") == "ON"
+
+
+def now_utc() -> datetime:
+    return datetime.now(UTC)
