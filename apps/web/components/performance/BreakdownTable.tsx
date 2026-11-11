@@ -113,10 +113,12 @@ export function HistoricalBreakdownTable({
   response,
   dimensionLabel,
   selectedKey,
+  rowHref,
 }: {
   response: HistoricalAnalyticsResponse;
   dimensionLabel: string;
   selectedKey?: string;
+  rowHref: (key: string) => string;
 }) {
   // Signal Coverage is a property of a candidate population. On a
   // dimension whose candidate denominator mixes asset families the
@@ -167,7 +169,9 @@ export function HistoricalBreakdownTable({
                 data-key={row.key}
                 title={row.key}
               >
-                {breakdownKeyLabel(response.dimension, row.key)}
+                <a href={rowHref(row.key)} aria-label={`View ${breakdownKeyLabel(response.dimension, row.key)} published slice`} aria-current={row.key === selectedKey ? "true" : undefined} className="underline decoration-primary/40 underline-offset-4 hover:decoration-primary focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {breakdownKeyLabel(response.dimension, row.key)}
+                </a>
               </th>
               {hasCoverage && (
                 <td data-label="Signal Coverage">

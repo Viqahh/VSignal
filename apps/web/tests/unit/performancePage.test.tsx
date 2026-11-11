@@ -153,6 +153,21 @@ describe("evidence separation", () => {
 });
 
 describe("metric presentation", () => {
+  it("links chart bars and table rows to the same published slice", async () => {
+    await renderPage({ target: "CRYPTO_TP2", dimension: "requested_strategy" });
+    const href = "/performance?evidence=historical&target=CRYPTO_TP2&dimension=requested_strategy&row=MEAN_REVERSION";
+    const chartRow = screen.getByTestId("tp-hit-chart").querySelector('[data-key="MEAN_REVERSION"]') as HTMLElement;
+    expect(within(chartRow).getByRole("link", { name: "View Mean Reversion published slice" })).toHaveAttribute("href", href);
+    expect(within(chartRow).getByTestId("tp-hit-bar").closest("a")).toHaveAttribute("href", href);
+    expect(screen.getByTestId("historical-breakdown").querySelector('[data-key="MEAN_REVERSION"] a')).toHaveAttribute("href", href);
+  });
+
+  it("explains a stale row after changing population or dimension", async () => {
+    await renderPage({ dimension: "requested_strategy", row: "NOT_PUBLISHED" });
+    expect(screen.getByText(/requested row is not published/)).toBeInTheDocument();
+    expect(screen.getByTestId("metric-evidence-status")).toHaveTextContent("MEAN_REVERSION");
+  });
+
   it("charts only published TP-vs-SL values with their resolution context", async () => {
     await renderPage({ dimension: "requested_strategy", row: "TREND_FOLLOWING" });
     const chart = screen.getByTestId("tp-hit-chart");
