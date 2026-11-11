@@ -9,6 +9,7 @@ import {
   LOCAL_RELEASE_PREVIEW_ENV_VAR,
   PUBLIC_RELEASE_ENV_VAR,
   PERFORMANCE_SHOWCASE_ENV_VAR,
+  onlyLoopbackTcpListeners,
   performanceMode,
 } from "../../lib/server/performanceGate";
 
@@ -48,7 +49,7 @@ function privateFixture(artifact: unknown = release, manifestChanges: Record<str
 }
 
 afterEach(() => {
-  for (const key of ["VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH", "VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH", "VSIGNAL_HISTORICAL_RELEASE_REVOKED", LOCAL_RELEASE_PREVIEW_ENV_VAR, PUBLIC_RELEASE_ENV_VAR, PERFORMANCE_SHOWCASE_ENV_VAR, "VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS", "VERCEL"]) {
+  for (const key of ["VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH", "VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH", "VSIGNAL_HISTORICAL_RELEASE_REVOKED", LOCAL_RELEASE_PREVIEW_ENV_VAR, PUBLIC_RELEASE_ENV_VAR, PERFORMANCE_SHOWCASE_ENV_VAR, "VERCEL", "CI"]) {
     if (original[key] === undefined) delete process.env[key];
     else process.env[key] = original[key];
   }
@@ -86,16 +87,13 @@ describe("fixed historical release boundary", () => {
 
   it("keeps modes process-only and mutually exclusive", () => {
     process.env[LOCAL_RELEASE_PREVIEW_ENV_VAR] = "true";
-    process.env.VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS = "127.0.0.1";
-    expect(performanceMode()).toBe("local_historical_preview");
+    expect(performanceMode()).toBe("off"); // Vitest owns no loopback listener.
     process.env[PERFORMANCE_SHOWCASE_ENV_VAR] = "true";
     expect(performanceMode()).toBe("off");
     delete process.env[PERFORMANCE_SHOWCASE_ENV_VAR];
     process.env.VERCEL = "1";
     expect(performanceMode()).toBe("off");
     delete process.env.VERCEL;
-    delete process.env.VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS;
-    expect(performanceMode()).toBe("off");
     delete process.env[LOCAL_RELEASE_PREVIEW_ENV_VAR];
     process.env[PUBLIC_RELEASE_ENV_VAR] = "true";
     expect(performanceMode()).toBe("public_historical_release");
@@ -107,7 +105,6 @@ describe("fixed historical release boundary", () => {
     dirs.push(root);
     writeFileSync(join(root, ".env"), `${LOCAL_RELEASE_PREVIEW_ENV_VAR}=true\n`);
     process.env[LOCAL_RELEASE_PREVIEW_ENV_VAR] = "true";
-    process.env.VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS = "127.0.0.1";
     expect(performanceMode(root)).toBe("off");
   });
 
@@ -116,7 +113,13 @@ describe("fixed historical release boundary", () => {
     dirs.push(root);
     writeFileSync(join(root, ".env.local"), "VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH=/private/tmp/example\n");
     process.env[LOCAL_RELEASE_PREVIEW_ENV_VAR] = "true";
-    process.env.VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS = "127.0.0.1";
     expect(performanceMode(root)).toBe("off");
+  });
+
+  it("rejects wildcard, IPv6, mixed and missing listener evidence", () => {
+    expect(onlyLoopbackTcpListeners("p1\nf12\nn127.0.0.1:3168\n")).toBe(true);
+    for (const output of ["", "p1\nf12\n", "n*:3168\n", "n0.0.0.0:3168\n", "n[::1]:3168\n", "n127.0.0.1:3168\nn*:3170\n"]) {
+      expect(onlyLoopbackTcpListeners(output)).toBe(false);
+    }
   });
 });

@@ -67,6 +67,7 @@
  * directions fail safe.
  */
 
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -119,6 +120,25 @@ export function isPerformanceUiEnabled(root?: string): boolean {
 export const PERFORMANCE_SHOWCASE_ENV_VAR = "VSIGNAL_PERFORMANCE_SHOWCASE";
 export const LOCAL_RELEASE_PREVIEW_ENV_VAR = "VSIGNAL_LOCAL_HISTORICAL_PREVIEW";
 export const PUBLIC_RELEASE_ENV_VAR = "VSIGNAL_PUBLIC_HISTORICAL_RELEASE";
+
+export function onlyLoopbackTcpListeners(output: string): boolean {
+  const sockets = output.split("\n").filter((line) => line.startsWith("n"));
+  return sockets.length > 0 && sockets.every((line) => /^n127\.0\.0\.1:\d+$/.test(line));
+}
+
+/** shortcut: macOS lsof limits this preview to local Macs; add OS-specific inspection if needed. */
+export function localPreviewListenerIsLoopback(): boolean {
+  try {
+    const output = execFileSync(
+      "/usr/sbin/lsof",
+      ["-nP", "-F", "n", "-a", "-p", String(process.pid), "-iTCP", "-sTCP:LISTEN"],
+      { encoding: "utf8", timeout: 1000, maxBuffer: 4096 },
+    );
+    return onlyLoopbackTcpListeners(output);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * How `/performance` should answer this request.
@@ -178,14 +198,16 @@ export function performanceMode(root?: string): PerformanceMode {
   const publicRequested = process.env[PUBLIC_RELEASE_ENV_VAR] === "true";
   if ([showcaseRequested, authorizedRequested, localRequested, publicRequested].filter(Boolean).length > 1) return "off";
   if (localRequested) {
-    return process.env.VERCEL !== "1" &&
-      process.env.VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS === "127.0.0.1" &&
+    return process.platform === "darwin" && process.env.NODE_ENV === "production" && ![
+      "VERCEL", "CI", "NETLIFY", "K_SERVICE", "AWS_LAMBDA_FUNCTION_NAME",
+      "FLY_APP_NAME", "RENDER", "DYNO",
+    ].some((variable) => process.env[variable]) &&
       [
         LOCAL_RELEASE_PREVIEW_ENV_VAR,
-        "VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS",
         "VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH",
         "VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH",
-      ].every((variable) => gateProvenance(root, variable) === "absent")
+      ].every((variable) => gateProvenance(root, variable) === "absent") &&
+      localPreviewListenerIsLoopback()
       ? "local_historical_preview" : "off";
   }
   if (publicRequested) {

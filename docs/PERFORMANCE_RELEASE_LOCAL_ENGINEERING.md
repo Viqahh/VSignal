@@ -5,10 +5,12 @@
 ## Local preview workflow
 
 1. In a private directory outside this repository, run `services/engine/scripts/export_historical_release.py --report <mounted sealed A10B5 report> --output-dir <empty private directory>` with the engine environment and `PYTHONPATH=services/engine`. It uses the existing size, dual-SHA and contract verification, then calls the accepted A12 historical slice for exactly `risk-v0.3/TP1` / `asset_class` / `CRYPTO`. It writes new, read-only artifact and `ENGINEERING_PREVIEW` manifest files, never overwrites them, and prints no evidence values.
-2. Build the web app locally. Start `next start -H 127.0.0.1` with process-exported `VSIGNAL_LOCAL_HISTORICAL_PREVIEW=true`, `VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS=127.0.0.1`, and absolute `VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH` / `VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH` pointing to those private files. Leave the authorized, Showcase and public flags unset. The bind address environment value is an operator assertion; the `-H 127.0.0.1` launch argument is the actual network boundary and must be verified at smoke time.
+2. Build the web app locally on macOS. With process-exported absolute `VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH` / `VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH` pointing to those private files, run `node scripts/start-historical-preview.mjs 3168` from `apps/web`. Leave the authorized, Showcase and public flags unset. The launcher passes `-H 127.0.0.1` to Next and verifies the child process's actual listening socket with macOS `lsof`. The production-mode request gate independently checks that its own process owns only IPv4 loopback TCP listeners; missing socket evidence, a wildcard/IPv6 listener, or a detected deployment environment returns 404 before evidence is read. A direct misconfigured `next start` cannot activate preview by setting an environment string.
 3. Visit the local `/performance` URL. The page reads only the two private aggregate files, validates exact hashes and schema, and renders the one fixed historical cell. It does not call the engine or expose a JSON route. Query parameters do not select cells or modes. Missing, changed or revoked files fall back to zero-fetch Showcase.
 
 The output directory, sealed source, preview manifest and real-data screenshots must remain outside Git, public assets, logs and review bundles. Re-running the exporter requires a new empty private directory.
+
+The launcher and gate fail closed on platforms without the required socket inspection tool. Loopback binding does not establish the absence of an external reverse proxy; the operator must keep this preview on an isolated developer machine.
 
 ## Metric availability
 

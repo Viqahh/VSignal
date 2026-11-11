@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { LOCAL_RELEASE_PREVIEW_ENV_VAR, PUBLIC_RELEASE_ENV_VAR } from "../../lib/server/performanceGate";
+import { performanceMode } from "../../lib/server/performanceGate";
 
 class NotFound extends Error {}
 vi.mock("next/navigation", () => ({ notFound: () => { throw new NotFound("NEXT_NOT_FOUND"); } }));
@@ -9,6 +9,10 @@ const loadForwardEvidence = vi.hoisted(() => vi.fn());
 const readHistoricalRelease = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/server/performanceEvidence", () => ({ loadHistoricalEvidence, loadForwardEvidence }));
 vi.mock("../../lib/server/publicHistoricalRelease", () => ({ readHistoricalRelease }));
+vi.mock("../../lib/server/performanceGate", async (original) => ({
+  ...await original<typeof import("../../lib/server/performanceGate")>(),
+  performanceMode: vi.fn(),
+}));
 
 const rate = { value: "0.5", numerator: 1, denominator: 2, sample_size: 2, suppressed: false, suppression_reason: null };
 const released = {
@@ -35,18 +39,13 @@ beforeEach(() => {
   loadHistoricalEvidence.mockReset();
   loadForwardEvidence.mockReset();
   readHistoricalRelease.mockReset();
-  delete process.env.VSIGNAL_PERFORMANCE_UI_ENABLED;
-  delete process.env.VSIGNAL_PERFORMANCE_SHOWCASE;
-  process.env[LOCAL_RELEASE_PREVIEW_ENV_VAR] = "true";
-  process.env.VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS = "127.0.0.1";
+  vi.mocked(performanceMode).mockReturnValue("local_historical_preview");
   readHistoricalRelease.mockReturnValue(released);
 });
 
 afterEach(() => {
   cleanup();
-  delete process.env[LOCAL_RELEASE_PREVIEW_ENV_VAR];
-  delete process.env[PUBLIC_RELEASE_ENV_VAR];
-  delete process.env.VSIGNAL_LOCAL_RELEASE_BIND_ADDRESS;
+  vi.mocked(performanceMode).mockReset();
 });
 
 describe("historical release page", () => {
@@ -71,8 +70,7 @@ describe("historical release page", () => {
     expect(loadHistoricalEvidence).not.toHaveBeenCalled();
     expect(loadForwardEvidence).not.toHaveBeenCalled();
     cleanup();
-    delete process.env[LOCAL_RELEASE_PREVIEW_ENV_VAR];
-    process.env[PUBLIC_RELEASE_ENV_VAR] = "true";
+    vi.mocked(performanceMode).mockReturnValue("public_historical_release");
     await page({ evidence: "forward" });
     expect(readHistoricalRelease).toHaveBeenCalledWith("public");
     expect(screen.getByText(/Interactive UI Preview — No analytics data loaded/)).toBeInTheDocument();

@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 
 from app.performance.historical import (
@@ -88,10 +89,14 @@ def project(core: dict) -> dict:
 
 def write_new(path: Path, data: bytes) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def main() -> int:
@@ -101,7 +106,13 @@ def main() -> int:
     args = parser.parse_args()
     try:
         output_dir = Path(args.output_dir).resolve(strict=True)
-        if not output_dir.is_dir() or output_dir.is_relative_to(REPO_ROOT):
+        info = output_dir.stat()
+        if (
+            not output_dir.is_dir()
+            or output_dir.is_relative_to(REPO_ROOT)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) & 0o077
+        ):
             raise ValueError("private output directory required")
         artifact_path = output_dir / ARTIFACT_NAME
         manifest_path = output_dir / MANIFEST_NAME
