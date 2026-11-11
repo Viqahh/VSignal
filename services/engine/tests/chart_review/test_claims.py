@@ -180,3 +180,14 @@ def test_an_asserted_or_chain_in_a_limitation_is_rejected() -> None:
         limitations=("No guaranteed buy or guaranteed profit awaits.",),
     )
     assert validate_chart_reading_claims(reading) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No win probability or probability of profit: high.",
+        "No guaranteed buy or guaranteed profit; assured.",
+    ],
+)
+def test_a_chained_denial_ends_only_at_a_sentence_terminator(text: str) -> None:
+    assert find_unsupported_claim(text) is not None

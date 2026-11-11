@@ -82,11 +82,13 @@ _DENIAL_CHAIN_WORDS = frozenset({"or", "atau"})
 #: ends where its last item ends, so a chained term must close its
 #: clause — end of text, or a sentence-ending mark. Anything that
 #: follows it is a new assertion about that term and leaves the claim
-#: affirmative. A comma is deliberately not an ending here: "or
-#: confidence, which is high" is ambiguous, and ambiguity is rejected.
-#: This constrains only the chained case; a term denied directly
-#: ("no win probability is implied") is unaffected.
-_CHAINED_DENIAL_END = re.compile(r"[\s\"\')\]\u201d\u2019]*(?:[.;:!?\n]|$)")
+#: affirmative. Only a full stop ends a sentence: a comma, a semicolon
+#: and a colon are all deliberately excluded, because "or confidence,
+#: which is high", "or confidence; high" and "or confidence: high" each
+#: continue to assert the term they appear to deny. Ambiguity is
+#: rejected. This constrains only the chained case; a term denied
+#: directly ("no win probability is implied") is unaffected.
+_CHAINED_DENIAL_END = re.compile(r"[\s\"\')\]\u201d\u2019]*(?:[.!?\n]|$)")
 
 #: A denial is short. Past this many bridge words the construction is not
 #: one this policy recognises, and it fails closed.

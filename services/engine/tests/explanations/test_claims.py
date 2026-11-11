@@ -177,3 +177,16 @@ def test_an_or_chain_does_not_excuse_an_asserted_claim(text: str) -> None:
 )
 def test_an_or_chain_that_closes_its_clause_is_still_a_denial(text: str) -> None:
     assert find_unsupported_claim(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No guaranteed buy or guaranteed profit: assured.",
+        "No guaranteed buy or guaranteed profit; assured.",
+    ],
+)
+def test_a_chained_denial_ends_only_at_a_sentence_terminator(text: str) -> None:
+    """A colon or a semicolon introduces the assertion rather than
+    closing the list, so neither ends a chained denial."""
+    assert find_unsupported_claim(text) is not None
