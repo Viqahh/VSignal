@@ -261,7 +261,7 @@ established for that candle.
 | Boundary | How it holds |
 |---|---|
 | Evidence transport | Untouched. `local_gold_runner.Backend` — the transport that would carry a real terminal capture — stays disabled, and the scheduler neither imports nor replaces it. The scheduler's `CycleClient` speaks one route, `/cycle`, over loopback, with the owner token read from the environment so it never appears in `ps`. |
-| Real monitoring | The CLI has no real mode. `run` without `--synthetic-backend` prints what is still outstanding and exits 2. |
+| Real monitoring | The CLI has no real mode. `run` without `--synthetic-backend` prints what is still outstanding and exits 2. The flag only states the operator's intent: before **every** cycle request the scheduler asks the target itself for `GET /api/local/gold/synthetic-demo`, a route served by the synthetic demo fixture and present in no engine router. A normal owner-local engine answers 404 and is `BLOCKED` with `BACKEND_NOT_SYNTHETIC` before any cycle is requested, however loopback, owner-authorized and otherwise valid it is. Unreachable, non-200, a non-object body or any other marker is refused the same way. |
 | Execution | Simulated auto execution is not wired to this loop and stays off by default. No order, notification, provider request or terminal read happens anywhere in it. |
 | Invented data | A candle nobody cycled stays missed: counted, reported, never back-filled. Replaying a past candle's decision would misstate when it was made. |
 | Duplicates | One attempt per `(timeframe, completed bar)`. The claim is written durably **before** the attempt, so a crash mid-cycle is reported `INTERRUPTED` and is **never** retried — a missed cycle is safe, a doubled one is not. The engine's own watermark remains the durable authority. |
@@ -284,8 +284,13 @@ established for that candle.
   itself however the process dies, which a pid file cannot do.
 - **Graceful stop.** `SIGTERM`/`SIGINT` set a flag read between ticks, so a
   tick either happens whole or not at all; the last write is `STOPPED` with the
-  reason. `scheduler stop` signals the recorded pid **only** while the lock is
-  held, so a recycled pid is never signalled.
+  reason. `scheduler stop` signals a pid only when three things agree: the lock
+  is held, the lock file names its holder (written by that holder, under the
+  lock), and the state document names the same pid. A held lock whose recorded
+  pid is obsolete — a scheduler restarted but not yet ticked — is an ambiguous
+  identity and is refused with exit 2, because that pid may by then belong to
+  an unrelated process. A free lock means nothing is running and nobody is
+  signalled.
 - **Supervision.** `scheduler launchd` prints a launchd plist (`RunAtLoad`,
   `KeepAlive` on unsuccessful exit, `ThrottleInterval`, `ProcessType
   Background`) for the owner to install. launchd is the Mac's own supervisor;
@@ -303,7 +308,8 @@ the owner's manual session. The process health is the worst of its timeframes'.
 | Condition | State | Cycle run? |
 |---|---|---|
 | Cycling, last verdict `VERIFIED` | `RUNNING` | yes |
-| Nothing due yet, or the bar is already handled | `RUNNING` | no |
+| Nothing due yet, or the bar is already handled, after a healthy last cycle | `RUNNING` | no |
+| Nothing due yet, or the bar is already handled, after a failed last cycle | `DEGRADED`, carrying that outcome | no |
 | Missed candles, or a recovered interrupted claim | `DEGRADED` | current bar only |
 | Verdict not `VERIFIED` (`STALE`, `UNAVAILABLE`, `MISMATCH`, `MISSED`) | `DEGRADED` | yes, and it counts as a fault |
 | Backend unavailable, attempt failed, attempt timed out | `DEGRADED` | attempted, not retried |
@@ -312,7 +318,12 @@ the owner's manual session. The process health is the worst of its timeframes'.
 | Not ticking | `STOPPED` | no |
 
 A verdict that is not `VERIFIED` is no evidence that monitoring is healthy, so
-it degrades rather than passing for a good cycle. An expired approval is no
+it degrades rather than passing for a good cycle — and restarting the process
+does not change that. Process liveness and verification health are separate
+facts: a timeframe whose last outcome was `UNAVAILABLE`, `STALE`, `MISMATCH`,
+`CYCLE_TIMEOUT` or `INTERRUPTED` stays `DEGRADED`, carrying that outcome as its
+reason, until a cycle actually succeeds. A restart with no new candle to cycle
+leaves it exactly where it was; being up is not being verified. An expired approval is no
 approval: nothing here renews, extends or reuses one, the expired G2 diagnostic
 policy included.
 

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.api import local_gold as gold_api
 from app.api import local_gold_exec as gold_exec_api
@@ -131,6 +131,34 @@ def create_demo(db_path: Path, h1_db_path: Path | None = None) -> FastAPI:
     app = FastAPI(title="VSignal SYNTHETIC local Gold demo")
     app.include_router(gold_api.router)
     app.include_router(gold_exec_api.router)
+
+    @app.get(f"{gold_api.router.prefix}/synthetic-demo")
+    def synthetic_demo(request: Request) -> dict:
+        """Say, server-side, that this is the synthetic demo and not an engine.
+
+        The G8A scheduler refuses to request a cycle from a backend that cannot
+        answer this, so the marker must come from the target itself rather than
+        from a flag on the scheduler's command line. It lives here, on the test
+        fixture, and deliberately **not** in `app/api/local_gold.py`: a real
+        owner-local engine has no such route and answers 404, which is what
+        makes the distinction real.
+
+        It is behind the same owner guard as every other route and discloses
+        nothing: no price, approval, token or account, only what kind of
+        environment this is. `SYNTHETIC_DEMO` is
+        `mt5.local_gold_scheduler.SYNTHETIC_MARKER`, repeated as a literal
+        because this fixture must not import from `mt5/` — the documented run
+        command puts only `services/engine` on the path.
+        """
+        gold_api._guard(request)
+        return {
+            "environment": "SYNTHETIC_DEMO",
+            "prices": "SYNTHETIC",
+            "broker": "NONE",
+            "provider": "NONE",
+            "orders": "NONE",
+        }
+
     return app
 
 

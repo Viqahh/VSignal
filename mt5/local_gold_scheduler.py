@@ -78,6 +78,7 @@ POLICY_TIMEFRAME = "POLICY_TIMEFRAME"
 CLOCK_WENT_BACKWARDS = "CLOCK_WENT_BACKWARDS"
 CLOCK_DRIFT = "CLOCK_DRIFT"
 BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
+BACKEND_NOT_SYNTHETIC = "BACKEND_NOT_SYNTHETIC"
 SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
 CYCLE_TIMEOUT = "CYCLE_TIMEOUT"
 CYCLE_FAILED = "CYCLE_FAILED"
@@ -105,6 +106,14 @@ POLICY_FIELDS = ("approval_id", "timeframe", "valid_from_utc", "valid_until_utc"
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 CYCLE_ROUTE = "/api/local/gold"
+# The backend must say what it is, and the engine's own router cannot say it.
+# This path exists only on the synthetic demo fixture
+# (`tests/local_gold/demo_server.py`), so a normal owner-local engine answers
+# 404 and is refused. A command-line flag is the operator's intent; this is the
+# target's own answer, which is the only thing that can settle the question.
+SYNTHETIC_PATH = "/synthetic-demo"
+SYNTHETIC_ROUTE = f"{CYCLE_ROUTE}{SYNTHETIC_PATH}"
+SYNTHETIC_MARKER = "SYNTHETIC_DEMO"
 
 
 class SchedulerError(RuntimeError):
@@ -316,10 +325,19 @@ class SingleInstance:
     `flock` is the native POSIX answer and releases itself when the process
     dies, however it dies — which is exactly what a crashed scheduler needs,
     since a pid file alone cannot tell a dead pid from a recycled one.
+
+    The holder also writes its own pid into the lock file, immediately after
+    acquiring the lock and therefore under it. That makes the lock the one
+    authority on *who* is running: the state document is written a moment later
+    by the first tick, so between a restart and that tick the document still
+    names the process that was replaced. `Stop` cross-checks the two and
+    refuses when they disagree, which is the only way to be sure a signal goes
+    to this scheduler and not to whatever now holds a recycled pid.
     """
 
     def __init__(self, path: Path):
         self.path = Path(f"{path}.lock")
+        self.pid: int | None = None
         self._fd: int | None = None
 
     def __enter__(self) -> SingleInstance:
@@ -329,29 +347,57 @@ class SingleInstance:
         except OSError as cause:
             os.close(fd)
             raise SchedulerError("another scheduler already holds this state file") from cause
+        self.pid = os.getpid()
+        # Under the lock, so a reader that finds the lock held is reading the
+        # pid of the process that holds it and of no other.
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f"{self.pid}\n".encode("ascii"), 0)
+        os.fsync(fd)
         self._fd = fd
         return self
 
     def __exit__(self, *_exc: object) -> None:
         if self._fd is not None:
+            # The pid is cleared before the lock is released: a free lock file
+            # must never name anybody.
+            try:
+                os.ftruncate(self._fd, 0)
+                os.fsync(self._fd)
+            except OSError:
+                pass  # Releasing the lock matters more than tidying the file.
             fcntl.flock(self._fd, fcntl.LOCK_UN)
             os.close(self._fd)
             self._fd = None
+        self.pid = None
 
     @staticmethod
-    def held(path: Path) -> bool:
-        """Whether some process holds the lock. Probed without taking it for keeps."""
+    def inspect(path: Path) -> tuple[bool, int | None]:
+        """Whether some process holds the lock, and which pid it recorded.
+
+        Probed without taking the lock for keeps. `(True, None)` means a
+        scheduler is running but has not recorded a usable pid — an ambiguous
+        identity, which callers must refuse rather than guess at.
+        """
         lock = Path(f"{path}.lock")
         try:
             fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
         except OSError:
-            return False
+            return False, None
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        return False
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                recorded = os.pread(fd, 32, 0).decode("ascii", "replace").strip()
+                return True, int(recorded) if recorded.isdigit() else None
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False, None
+        finally:
+            os.close(fd)
+
+    @classmethod
+    def held(cls, path: Path) -> bool:
+        """Whether some process holds the lock."""
+        return cls.inspect(path)[0]
     # The probe takes and releases the lock, so it must not run inside the
     # scheduler process that already holds it.
 
@@ -380,6 +426,7 @@ class Scheduler:
         timeframes: Iterable[str],
         *,
         cycle: Cycle,
+        confirm_synthetic: Callable[[], None],
         policies: dict[str, Path | None],
         limits: Limits | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -394,6 +441,10 @@ class Scheduler:
         self.state = state
         self.limits = limits or Limits()
         self._cycle = cycle
+        # Required, with no default: whether the target is the synthetic demo
+        # is not something this class may assume, and not something a caller
+        # may leave out. It is asked again before every cycle request.
+        self._confirm = confirm_synthetic
         self._policies = {frame: policies.get(frame) for frame in self.timeframes}
         self._clock = clock
         self._monotonic = monotonic
@@ -407,6 +458,27 @@ class Scheduler:
 
     def _set(self, frame: dict, health: str, reason: str) -> None:
         frame["health"], frame["reason"] = health, reason
+
+    def _idle(self, frame: dict, reason: str) -> tuple[str, str]:
+        """Health while nothing is due. Liveness never upgrades a verdict.
+
+        A process that came back is running; the candle it last cycled is still
+        whatever it was. So a `last_outcome` that is not a verified comparison
+        keeps the timeframe `DEGRADED` with that outcome as the reason, however
+        many times the process restarts and however long its last bar has been
+        handled — otherwise a failed cycle would hide behind a restart and the
+        status view would call a stale monitor healthy.
+
+        A fault already latched on this timeframe (missed candles, say) is kept
+        too. `RUNNING` is reached only when the last thing that actually
+        happened was a good cycle, or nothing has happened yet.
+        """
+        outcome = frame.get("last_outcome")
+        if isinstance(outcome, str) and outcome and outcome not in HEALTHY_VERIFICATIONS:
+            return DEGRADED, outcome
+        if frame["health"] in (DEGRADED, BLOCKED):
+            return str(frame["health"]), str(frame["reason"])
+        return RUNNING, reason
 
     def _process_health(self) -> str:
         """The worst of what the timeframes report. Never better than any of them."""
@@ -495,17 +567,24 @@ class Scheduler:
         if handled is not None and bar <= handled:
             # One cycle per completed bar, durably: a restart, a second tick or
             # an early wake never asks twice for the same candle.
-            if frame["health"] == STOPPED:
-                self._set(frame, RUNNING, BAR_ALREADY_HANDLED)
+            self._set(frame, *self._idle(frame, BAR_ALREADY_HANDLED))
             return {"action": "SKIPPED", "reason": BAR_ALREADY_HANDLED}
         due_at = bar + period(timeframe) + timedelta(seconds=self.limits.grace_seconds)
         if now < due_at:
-            if frame["health"] == STOPPED:
-                self._set(frame, RUNNING, WAITING_FOR_BOUNDARY)
+            self._set(frame, *self._idle(frame, WAITING_FOR_BOUNDARY))
             return {
                 "action": "WAITING", "reason": WAITING_FOR_BOUNDARY,
                 "due_utc": due_at.isoformat(),
             }
+        try:
+            # Asked for every cycle, not cached for the run: the process that
+            # owns that port can change between one bar and the next, and a
+            # cycle request is the thing being authorized here. Nothing is
+            # claimed, counted or recorded if the answer is not the demo's.
+            self._confirm()
+        except CycleUnavailable as refusal:
+            self._set(frame, BLOCKED, f"{refusal.reason}: {refusal.detail}".strip(": "))
+            return {"action": "BLOCKED", "reason": refusal.reason}
         missed = self._account_missed(frame, timeframe, bar, handled)
         outcome = self._attempt(timeframe, frame, bar)
         if interrupted or missed:
@@ -776,6 +855,43 @@ class CycleClient:
         self._opener = opener or build_opener(_NoRedirect).open
         self._timeout = timeout
 
+    def confirm_synthetic(self) -> None:
+        """Make the backend state that it is the synthetic demo, or refuse it.
+
+        `SYNTHETIC_PATH` is served by the demo fixture and is in no engine
+        router, so a normal owner-local engine answers 404 here however valid,
+        loopback and owner-authorized it is. Fail-closed in every other
+        direction too: an unreachable target, a non-200, a body that is not an
+        object, and any marker but the exact expected one are all refusals.
+
+        The scheduler calls this before every cycle request, so this is what
+        decides whether a request is built at all.
+        """
+        request = Request(
+            f"{self.base_url}{SYNTHETIC_PATH}",
+            method="GET",
+            headers={"Authorization": f"Bearer {self._token}"},
+        )
+        try:
+            with self._opener(request, timeout=self._timeout) as response:  # type: ignore[operator]
+                if response.status != 200:
+                    raise CycleUnavailable(
+                        BACKEND_NOT_SYNTHETIC, f"identity status {response.status}"
+                    )
+                answer = json.loads(response.read(4096) or b"{}")
+        except HTTPError as refusal:
+            raise CycleUnavailable(
+                BACKEND_NOT_SYNTHETIC, f"identity status {refusal.code}"
+            ) from refusal
+        except CycleUnavailable:
+            raise
+        except Exception as cause:  # noqa: BLE001 - unproven is refused, whatever went wrong
+            raise CycleUnavailable(BACKEND_NOT_SYNTHETIC, type(cause).__name__) from cause
+        if not isinstance(answer, dict) or answer.get("environment") != SYNTHETIC_MARKER:
+            raise CycleUnavailable(
+                BACKEND_NOT_SYNTHETIC, "backend does not identify as the synthetic demo"
+            )
+
     def __call__(self, timeframe: str, bar_open_utc: datetime) -> dict:
         query = "" if timeframe == "M15" else f"?timeframe={timeframe}"
         request = Request(
@@ -823,9 +939,12 @@ class CycleClient:
 # and with it the owner has said in the command what the run is.
 SYNTHETIC_REQUIRED = (
     "G8A runs against a synthetic backend only: pass --synthetic-backend."
-    " Real read-only monitoring is not authorized yet (broker UTC/DST proof,"
-    " source rights, comparison bounds, session calendar and an authorized"
-    " monitoring window are all outstanding)."
+    " The flag states intent and is not the check: the backend must itself"
+    " answer as the synthetic demo before any cycle is requested, and a normal"
+    " owner-local engine is refused. Real read-only monitoring is not"
+    " authorized yet (broker UTC/DST proof, source rights, comparison bounds,"
+    " session calendar and an authorized monitoring window are all"
+    " outstanding)."
 )
 TOKEN_ENV = "VSIGNAL_LOCAL_GOLD_OWNER_TOKEN"
 
@@ -893,7 +1012,11 @@ def main(argv: list[str] | None = None) -> int:
         "--engine", default=f"http://127.0.0.1:8000{CYCLE_ROUTE}",
         help="loopback owner-local engine base route",
     )
-    run_parser.add_argument("--synthetic-backend", action="store_true", help=SYNTHETIC_REQUIRED)
+    run_parser.add_argument(
+        "--synthetic-backend", action="store_true",
+        help="required; states intent. The backend must also identify itself as"
+             " the synthetic demo, or every cycle is refused BACKEND_NOT_SYNTHETIC.",
+    )
     run_parser.add_argument("--ticks", type=int, default=None, help="bounded tick count")
     run_parser.add_argument("--tick-seconds", type=float, default=Limits.tick_seconds)
     run_parser.add_argument("--grace-seconds", type=int, default=Limits.grace_seconds)
@@ -958,11 +1081,15 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
         grace_seconds=args.grace_seconds,
         cycle_timeout_seconds=args.cycle_timeout_seconds,
     )
+    client = CycleClient(args.engine, owner_token=token)
     with SingleInstance(args.state):
         scheduler = Scheduler(
             State(args.state, timeframes),
             timeframes,
-            cycle=CycleClient(args.engine, owner_token=token),
+            cycle=client,
+            # The flag above is the operator saying what this run is; this is
+            # the backend itself having to agree, before any cycle request.
+            confirm_synthetic=client.confirm_synthetic,
             policies=_pairs(args.policy),
             limits=limits,
         )
@@ -973,23 +1100,44 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
 
 
 def _stop(path: Path) -> int:
-    """SIGTERM the recorded pid, and only while a scheduler holds the lock.
+    """SIGTERM this scheduler, once its identity is established twice over.
 
-    The lock is the proof that something is running: a pid alone cannot tell a
-    live scheduler from a pid the system has since reused, so a state file
-    whose lock is free is reported stopped and no signal is sent to anyone.
+    Three things must agree before a signal is sent, because a signal sent to
+    the wrong pid is sent to an unrelated process:
+
+    1. the lock must be held, which is the only proof that anything is running
+       — a pid alone cannot tell a live scheduler from a recycled number;
+    2. the lock file must name its holder, written by that holder under the
+       lock;
+    3. the state document must name the same pid.
+
+    (2) and (3) disagree exactly when the document is stale — a scheduler was
+    restarted and has not written its first heartbeat yet — so that case is
+    refused as ambiguous rather than resolved by guessing. A free lock means
+    nothing is running and nobody is signalled.
     """
-    if not SingleInstance.held(path):
+    held, holder = SingleInstance.inspect(path)
+    if not held:
         print(json.dumps({"result": STOPPED, "reason": "no scheduler holds this state file"}))
         return 0
-    pid = report(path, datetime.now(UTC)).get("pid")
-    if not isinstance(pid, int) or pid <= 0:
+    if holder is None or holder <= 0:
+        raise SchedulerError("a scheduler holds the lock but recorded no usable pid")
+    recorded = report(path, datetime.now(UTC)).get("pid")
+    if not isinstance(recorded, int) or recorded <= 0:
         raise SchedulerError("state file names no scheduler process")
+    if recorded != holder:
+        # The lock holder is not the process the state names, so neither can be
+        # signalled safely: the recorded pid may now belong to anything.
+        raise SchedulerError(
+            f"ambiguous scheduler identity: the lock is held by {holder}"
+            f" but the state names {recorded}; retry once it has ticked"
+        )
     try:
-        os.kill(pid, signal.SIGTERM)
+        # The lock is the liveness proof, so no separate signal-0 probe.
+        os.kill(holder, signal.SIGTERM)
     except OSError as cause:
-        raise SchedulerError(f"could not signal {pid}: {cause}") from cause
-    print(json.dumps({"result": "SIGTERM", "pid": pid}))
+        raise SchedulerError(f"could not signal {holder}: {cause}") from cause
+    print(json.dumps({"result": "SIGTERM", "pid": holder}))
     return 0
 
 

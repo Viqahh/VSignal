@@ -267,6 +267,10 @@ def scheduler_for(journal: Journal, tmp_path: Path, policy_path: Path, *, timefr
         State(state_path, (timeframe,)),
         (timeframe,),
         cycle=cycle,
+        # The cycle above runs in this process against synthetic journal data,
+        # so there is no HTTP backend to interrogate: the identity check is
+        # satisfied here and exercised over HTTP in the mt5 scheduler tests.
+        confirm_synthetic=lambda: None,
         policies={timeframe: policy_path},
         # Grace zero so the assertion is about the boundary itself and not
         # about how long after it this fixture waited.
