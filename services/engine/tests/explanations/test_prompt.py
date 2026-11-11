@@ -4,10 +4,6 @@ constraints."""
 from __future__ import annotations
 
 from app.explanations.facts import build_fact_catalog
-from app.explanations.gemini_prompt import (
-    GEMINI_PROMPT_VERSION,
-    GEMINI_SYSTEM_INSTRUCTION,
-)
 from app.explanations.models import (
     CRYPTO_V3_EXPLANATION_PROMPT_VERSION,
     EXPLANATION_CONTRACT_VERSION,
@@ -121,7 +117,6 @@ def test_v3_constraints_steer_rule_level_evidence_without_loosening_grounding():
 # prompts would otherwise be attributable to one version string.
 # --------------------------------------------------------------------------- #
 
-
 def test_legacy_v1_prompt_identity_is_unchanged():
     """Stored v1 artifacts and their validators are pinned to this string."""
     assert EXPLANATION_PROMPT_VERSION == "decision-support-explanation-v0.1"
@@ -150,42 +145,3 @@ def test_request_prompt_version_follows_the_constraint_set():
         )
         assert request.positioning_constraints == constraints
         assert request.prompt_version == version
-
-
-def test_the_shared_instruction_requires_indonesian_prose() -> None:
-    """Prose is user-facing on `/signal-ai`, so the language is a surface
-    requirement and belongs to the shared instruction both providers
-    compose from, not to one adapter."""
-    lowered = GEMINI_SYSTEM_INSTRUCTION.lower()
-    assert "indonesian" in lowered
-    assert "bahasa indonesia" in lowered
-    assert GEMINI_PROMPT_VERSION == "gemini-explanation-prompt-v0.2"
-
-
-def test_indonesian_prose_may_not_reformat_a_number_or_an_identifier() -> None:
-    """Indonesian writes 100,5 for 100.5 and 1.000 for 1000. Numeric
-    grounding compares byte-for-byte, so a localized number is an
-    ungrounded number — and a translated direction or timeframe breaks
-    the verbatim-preservation rule. Both must be forbidden explicitly."""
-    instruction = GEMINI_SYSTEM_INSTRUCTION.lower()
-    assert "comma as a decimal separator" in instruction
-    assert "thousands separator" in instruction
-    for token in ("m15/h1/h4", "ema20", "buy, sell, no_trade"):
-        assert token in instruction
-    assert "field names themselves stay exactly" in instruction
-
-
-def test_the_safety_rules_survive_the_language_requirement() -> None:
-    """The language block is additive: every rule the accepted
-    instruction carried is still there, in order."""
-    for rule in (
-        "Use only the supplied authoritative facts.",
-        "Do not predict future price.",
-        "Do not claim profitability.",
-        "Do not output confidence/win probability.",
-        "Do not invent or modify market/risk numbers.",
-        "Use exact fact identifiers from allowed_fact_ids; never invent a reference.",
-        "If risk.status is not AVAILABLE, do not invent risk levels.",
-        "Return only the requested structured JSON.",
-    ):
-        assert rule in GEMINI_SYSTEM_INSTRUCTION

@@ -12,7 +12,7 @@ import json
 
 from .prompt import ExplanationProviderRequest
 
-GEMINI_PROMPT_VERSION = "gemini-explanation-prompt-v0.2"
+GEMINI_PROMPT_VERSION = "gemini-explanation-prompt-v0.1"
 
 #: Reinforces, but does not replace, A1A's mechanical validation
 #: (grounding/claims checks still run on every response regardless of what
@@ -66,19 +66,6 @@ qualitatively instead, citing the relevant fact_id.
 Do not invent period lengths, percentages, ratios, prices, thresholds, or \
 any other numeric interpretation from an identifier or fact name that is \
 not itself a supplied numeric fact value.
-
-Language:
-Write every prose string in Indonesian (Bahasa Indonesia).
-Keep every supplied identifier and enum value exactly as given, never \
-translated and never localized: instrument and symbol names, timeframes \
-(M15/H1/H4), indicator identifiers (EMA20, RSI14), direction and strategy \
-values (BUY, SELL, NO_TRADE), status values, and every fact identifier.
-Write every number exactly as supplied, in the same digits and the same \
-form. Never use a comma as a decimal separator and never use a dot or a \
-space as a thousands separator, whatever Indonesian convention would be \
-- the numeric rendering rules above apply unchanged, and a reformatted \
-number is an ungrounded number.
-The JSON field names themselves stay exactly as the schema defines them.
 
 Return only the requested structured JSON.\
 """
