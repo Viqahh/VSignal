@@ -156,3 +156,27 @@ def test_a_leaked_denial_in_a_limitation_is_rejected() -> None:
         limitations=("No timestamp was visible and guaranteed profit awaits.",),
     )
     assert validate_chart_reading_claims(reading) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No guaranteed buy or guaranteed profit awaits.",
+        "No win probability or probability of profit is high.",
+        "Bukan pasti naik atau pasti profit menanti.",
+    ],
+)
+def test_an_or_chain_does_not_excuse_an_asserted_claim(text: str) -> None:
+    assert find_unsupported_claim(text) is not None
+
+
+def test_an_or_chain_that_closes_its_clause_is_still_a_denial() -> None:
+    assert find_unsupported_claim("Ini bukan pasti naik atau pasti turun.") is None
+
+
+def test_an_asserted_or_chain_in_a_limitation_is_rejected() -> None:
+    reading = ChartReading(
+        readable=True,
+        limitations=("No guaranteed buy or guaranteed profit awaits.",),
+    )
+    assert validate_chart_reading_claims(reading) is not None

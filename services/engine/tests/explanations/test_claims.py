@@ -151,3 +151,29 @@ def test_a_denial_reaches_only_the_claim_it_denies_on_the_shared_path(text: str)
 )
 def test_recognised_denial_constructions_are_accepted_on_the_shared_path(text: str) -> None:
     assert find_unsupported_claim(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No guaranteed buy or guaranteed profit awaits.",
+        "No win probability or probability of profit is high.",
+        "Bukan pasti naik atau pasti profit menanti.",
+    ],
+)
+def test_an_or_chain_does_not_excuse_an_asserted_claim(text: str) -> None:
+    """Reaching the negation through an `or` is not enough: a denied list
+    ends where its last item ends, so a chained term that is then
+    asserted is an affirmative claim."""
+    assert find_unsupported_claim(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This is not a guaranteed buy or guaranteed sell.",
+        "Ini bukan pasti naik atau pasti turun.",
+    ],
+)
+def test_an_or_chain_that_closes_its_clause_is_still_a_denial(text: str) -> None:
+    assert find_unsupported_claim(text) is None

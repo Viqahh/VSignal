@@ -75,6 +75,19 @@ _DENIAL_BRIDGE_WORDS = frozenset(
 #: rejected.
 _DENIAL_CHAIN_WORDS = frozenset({"or", "atau"})
 
+#: What a chained denial has to be followed by. Reaching the negation
+#: through an "or" is not enough on its own: "no news or confidence is
+#: high" reaches it exactly as "not a confidence or probability." does,
+#: and only what comes *after* the term separates them. A denied list
+#: ends where its last item ends, so a chained term must close its
+#: clause — end of text, or a sentence-ending mark. Anything that
+#: follows it is a new assertion about that term and leaves the claim
+#: affirmative. A comma is deliberately not an ending here: "or
+#: confidence, which is high" is ambiguous, and ambiguity is rejected.
+#: This constrains only the chained case; a term denied directly
+#: ("no win probability is implied") is unaffected.
+_CHAINED_DENIAL_END = re.compile(r"[\s\"\')\]\u201d\u2019]*(?:[.;:!?\n]|$)")
+
 #: A denial is short. Past this many bridge words the construction is not
 #: one this policy recognises, and it fails closed.
 _MAX_DENIAL_BRIDGE_WORDS = 6
@@ -89,10 +102,11 @@ def _claim_vocabulary(patterns: tuple[re.Pattern[str], ...]) -> frozenset[str]:
     return frozenset(w for p in patterns for w in _WORD.findall(p.pattern.lower()))
 
 
-def _is_denied(before: str, vocabulary: frozenset[str]) -> bool:
+def _is_denied(before: str, after: str, vocabulary: frozenset[str]) -> bool:
     """True when `before` — the text immediately preceding a matched
     phrase — ends in a negation that reaches the match through bridge
-    words only."""
+    words only, and, where it reaches it through an "or" chain, `after`
+    shows the match closing its clause rather than being asserted."""
     crossed_chain = False
     for _ in range(_MAX_DENIAL_BRIDGE_WORDS + 1):
         match = _TRAILING_WORD.search(before)
@@ -100,7 +114,7 @@ def _is_denied(before: str, vocabulary: frozenset[str]) -> bool:
             return False
         word = match.group(1).lower()
         if word in _NEGATION_WORDS:
-            return True
+            return not crossed_chain or _CHAINED_DENIAL_END.match(after) is not None
         if word in _DENIAL_CHAIN_WORDS:
             crossed_chain = True
         elif word not in _DENIAL_BRIDGE_WORDS and not (crossed_chain and word in vocabulary):
@@ -120,7 +134,7 @@ def find_affirmative_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> 
     vocabulary = _claim_vocabulary(patterns)
     for pattern in patterns:
         for match in pattern.finditer(text):
-            if _is_denied(text[: match.start()], vocabulary):
+            if _is_denied(text[: match.start()], text[match.end() :], vocabulary):
                 continue
             return pattern.pattern
     return None

@@ -354,3 +354,31 @@ def test_recognised_denial_constructions_are_accepted(limitation: str) -> None:
     verb of denial is a denial, in English and Indonesian."""
     result = _explain(_with_prose(limitations=[limitation]))
     assert result.explanation.status == "GENERATED"
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news or confidence is high.",
+        "No news or win rate is high.",
+        "Tidak ada berita atau akurasi sinyal tinggi.",
+    ],
+)
+def test_an_or_chain_does_not_excuse_an_asserted_claim(prose: str) -> None:
+    """`or` carries a denial over a list of claim terms, not over a new
+    assertion about the last one."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "Signal strength is a score, not a confidence or probability.",
+        "This is not a confidence or a win rate.",
+    ],
+)
+def test_an_or_chain_that_closes_its_clause_is_still_a_denial(limitation: str) -> None:
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
