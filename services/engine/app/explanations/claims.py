@@ -9,16 +9,19 @@ of profit") already fail to match any pattern below, since each pattern
 requires the specific affirmative phrase, not the bare word. The remaining
 case — a denial whose wording happens to contain the affirmative phrase as
 a literal substring (e.g. "this is not guaranteed profit" contains
-"guaranteed profit") — is handled by a small, local negation check: a match
-immediately preceded by a negation word ("not"/"never"/"no"/"bukan"/
-"tidak") within a short character window is treated as a denial, not an
-affirmative claim, and is not rejected. This is a narrow, deterministic
-lookback, not general negation/NLP handling.
+"guaranteed profit") — is handled by an explicit denial policy rather than
+by proximity: the negation must reach the match through nothing but a
+closed set of bridge words (see `_DENIAL_BRIDGE_WORDS`). Anything else
+between them — a conjunction, a verb outside the set, punctuation, a
+second clause — leaves the claim affirmative and it is rejected. Proximity
+is not scope, and an unrecognised construction fails closed.
 """
 
 from __future__ import annotations
 
 import re
+
+from app.ai_claim_denials import find_affirmative_match
 
 from .models import ProviderExplanationOutput
 
@@ -41,23 +44,13 @@ _PROHIBITED_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(phrase, re.IGNORECASE) for phrase in _PROHIBITED_PHRASES
 )
 
-#: A negation word immediately before a matched affirmative phrase turns it
-#: into a denial (e.g. "not guaranteed profit"), not an affirmative claim.
-_NEGATION_PATTERN = re.compile(r"\b(?:not|never|no|bukan|tidak)\b", re.IGNORECASE)
-#: How many characters immediately before a match are inspected for a
-#: negation word — a short, local lookback, not whole-text scanning.
-_NEGATION_LOOKBACK_CHARS = 24
+#: Re-exported: `app.cross_asset` and other callers import the shared
+#: matcher from here, and that stays true after the move.
+__all__ = ["find_affirmative_match", "find_unsupported_claim", "validate_claims"]
 
 
 def find_unsupported_claim(text: str) -> str | None:
-    for pattern in _PROHIBITED_PATTERNS:
-        for match in pattern.finditer(text):
-            window_start = max(0, match.start() - _NEGATION_LOOKBACK_CHARS)
-            preceding = text[window_start : match.start()]
-            if _NEGATION_PATTERN.search(preceding):
-                continue
-            return pattern.pattern
-    return None
+    return find_affirmative_match(text, _PROHIBITED_PATTERNS)
 
 
 def validate_claims(output: ProviderExplanationOutput) -> str | None:

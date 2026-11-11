@@ -157,7 +157,7 @@ def test_gemini_instruction_and_prompt_version_are_untouched():
     """Gemini is the production provider. Its accepted instruction must
     carry no citation-placement text and keep its own version, or this
     correction has leaked across the provider seam."""
-    assert GEMINI_PROMPT_VERSION == "gemini-explanation-prompt-v0.1"
+    assert GEMINI_PROMPT_VERSION == "gemini-explanation-prompt-v0.2"
     lowered = GEMINI_SYSTEM_INSTRUCTION.lower()
     assert "citation placement" not in lowered
     assert "fact_refs field of an evidence item" not in lowered
@@ -166,7 +166,7 @@ def test_gemini_instruction_and_prompt_version_are_untouched():
 def test_the_openai_instruction_version_moved_with_the_text():
     """Provider-specific identity stays truthful: the OpenAI surface no
     longer sends what v0.1 sent."""
-    assert OPENAI_INSTRUCTION_VERSION == "openai-explanation-instruction-v0.1"
+    assert OPENAI_INSTRUCTION_VERSION == "openai-explanation-instruction-v0.2"
     assert OPENAI_PROVIDER_VERSION == "openai-responses-v0.2"
 
 
