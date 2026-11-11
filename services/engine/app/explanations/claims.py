@@ -9,11 +9,12 @@ of profit") already fail to match any pattern below, since each pattern
 requires the specific affirmative phrase, not the bare word. The remaining
 case — a denial whose wording happens to contain the affirmative phrase as
 a literal substring (e.g. "this is not guaranteed profit" contains
-"guaranteed profit") — is handled by a small, local negation check: a match
-immediately preceded by a negation word ("not"/"never"/"no"/"bukan"/
-"tidak") within a short character window is treated as a denial, not an
-affirmative claim, and is not rejected. This is a narrow, deterministic
-lookback, not general negation/NLP handling.
+"guaranteed profit") — is handled by an explicit denial policy rather than
+by proximity: the negation must reach the match through nothing but a
+closed set of bridge words (see `_DENIAL_BRIDGE_WORDS`). Anything else
+between them — a conjunction, a verb outside the set, punctuation, a
+second clause — leaves the claim affirmative and it is rejected. Proximity
+is not scope, and an unrecognised construction fails closed.
 """
 
 from __future__ import annotations
@@ -41,52 +42,85 @@ _PROHIBITED_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(phrase, re.IGNORECASE) for phrase in _PROHIBITED_PHRASES
 )
 
-#: A negation word immediately before a matched affirmative phrase turns it
-#: into a denial (e.g. "not guaranteed profit"), not an affirmative claim.
-_NEGATION_PATTERN = re.compile(r"\b(?:not|never|no|bukan|tidak)\b", re.IGNORECASE)
-#: How many characters immediately before a match are inspected for a
-#: negation word — a short, local lookback, not whole-text scanning.
-_NEGATION_LOOKBACK_CHARS = 24
+#: Words that turn a following prohibited phrase into a denial of it.
+_NEGATION_WORDS = frozenset({"not", "never", "no", "bukan", "tidak"})
 
-#: Where the scope of a negation ends. Proximity is not scope: "No news;
-#: the win rate is high" denies the news, not the win rate, and "No news
-#: and the win rate is high" does the same across a conjunction. The
-#: lookback therefore stops at the nearest preceding break, so a negation
-#: counts only while nothing separates it from the match.
-#:
-#: Punctuation (a comma included) and the coordinating/contrastive
-#: conjunctions that start a new assertion, English and Indonesian. "or"
-#: is deliberately absent: it continues one assertion rather than
-#: starting another, which is what keeps "not a confidence or
-#: probability" a denial of both. A comma counts for the same reason the
-#: rest do — the denial wording this exists for keeps its negation after
-#: the comma ("a score, not a confidence"), so nothing safe reads across
-#: one, and an ambiguous claim is rejected rather than excused.
-_SCOPE_BREAK_PATTERN = re.compile(
-    r"[.;:!?,\n]"
-    r"|\b(?:and|but|although|though|however|whereas|while|yet"
-    r"|dan|tetapi|tapi|namun|walaupun|meskipun|sedangkan)\b",
-    re.IGNORECASE,
+#: The only words allowed to stand between a negation and the phrase it
+#: denies. A denial of a claim is a short, recognisable construction — the
+#: negation, optionally an article or a copula, optionally one verb of
+#: denial, then the claim ("is not a measure of accuracy", "do not
+#: establish a win rate", "tidak ada berita"). Everything outside this set
+#: ends the denial, so "No news plus the win rate is high" and "No news
+#: because the win rate is high" are affirmative claims about the win rate
+#: and are rejected. Adding a word here widens what passes, so the set is
+#: closed deliberately and an unlisted construction fails closed.
+_DENIAL_BRIDGE_WORDS = frozenset(
+    (
+        # articles, determiners, copulas, light prepositions
+        "a an the any of is are was were be"
+        " ada adalah suatu sebuah yang itu dari"
+        # verbs a denial uses to reject the claim itself
+        " establish establishes establishing imply implies implied"
+        " indicate indicates measure measures mean means prove proves"
+        " support supports constitute constitutes provide provides"
+        " show shows make makes claim claims state states"
+        " ukuran menunjukkan menyatakan membuktikan mengukur"
+    ).split()
 )
+
+#: "or"/"atau" continues one denial over a second claim term ("not a
+#: confidence or probability"), so after crossing one, the claim
+#: vocabulary itself may also be bridged. Without an "or", a claim word
+#: never bridges — "No news probability is high" is ambiguous and is
+#: rejected.
+_DENIAL_CHAIN_WORDS = frozenset({"or", "atau"})
+
+#: A denial is short. Past this many bridge words the construction is not
+#: one this policy recognises, and it fails closed.
+_MAX_DENIAL_BRIDGE_WORDS = 6
+
+_TRAILING_WORD = re.compile(r"([^\W\d_]+)\s*$")
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _claim_vocabulary(patterns: tuple[re.Pattern[str], ...]) -> frozenset[str]:
+    """Words appearing in the prohibited phrases themselves, so a denial
+    chained over two of them stays one denial."""
+    return frozenset(w for p in patterns for w in _WORD.findall(p.pattern.lower()))
+
+
+def _is_denied(before: str, vocabulary: frozenset[str]) -> bool:
+    """True when `before` — the text immediately preceding a matched
+    phrase — ends in a negation that reaches the match through bridge
+    words only."""
+    crossed_chain = False
+    for _ in range(_MAX_DENIAL_BRIDGE_WORDS + 1):
+        match = _TRAILING_WORD.search(before)
+        if match is None:
+            return False
+        word = match.group(1).lower()
+        if word in _NEGATION_WORDS:
+            return True
+        if word in _DENIAL_CHAIN_WORDS:
+            crossed_chain = True
+        elif word not in _DENIAL_BRIDGE_WORDS and not (crossed_chain and word in vocabulary):
+            return False
+        before = before[: match.start(1)]
+    return False
 
 
 def find_affirmative_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> str | None:
-    """First pattern that matches `text` *affirmatively* — a match that a
-    negation word immediately precedes is a denial and is skipped.
+    """First pattern that matches `text` *affirmatively* — a match the
+    denial policy recognises as denied is skipped.
 
     Shared so that a surface with its own prohibited vocabulary gets the
     same denial handling rather than a second, subtly different copy of
-    it. The lookback is the same short, local, deterministic one
-    described in the module docstring.
+    it.
     """
+    vocabulary = _claim_vocabulary(patterns)
     for pattern in patterns:
         for match in pattern.finditer(text):
-            window_start = max(0, match.start() - _NEGATION_LOOKBACK_CHARS)
-            preceding = text[window_start : match.start()]
-            breaks = list(_SCOPE_BREAK_PATTERN.finditer(preceding))
-            if breaks:
-                preceding = preceding[breaks[-1].end() :]
-            if _NEGATION_PATTERN.search(preceding):
+            if _is_denied(text[: match.start()], vocabulary):
                 continue
             return pattern.pattern
     return None

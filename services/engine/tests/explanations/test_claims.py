@@ -128,3 +128,26 @@ def test_or_does_not_break_a_denial() -> None:
     """`or` continues one assertion rather than starting another, which
     is what keeps a denial covering every alternative it lists."""
     assert find_unsupported_claim("This is not a guaranteed buy or guaranteed sell.") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No disclaimer plus guaranteed profit awaits.",
+        "No disclaimer because guaranteed profit awaits.",
+        "Tidak ada penafian sehingga pasti profit.",
+    ],
+)
+def test_a_denial_reaches_only_the_claim_it_denies_on_the_shared_path(text: str) -> None:
+    assert find_unsupported_claim(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The facts do not establish a win probability.",
+        "This is not a validated confidence.",
+    ],
+)
+def test_recognised_denial_constructions_are_accepted_on_the_shared_path(text: str) -> None:
+    assert find_unsupported_claim(text) is None

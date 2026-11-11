@@ -318,3 +318,39 @@ def test_denials_spanning_their_own_claim_are_still_accepted(limitation: str) ->
     the `and`. Tightening the scope must not reject these."""
     result = _explain(_with_prose(limitations=[limitation]))
     assert result.explanation.status == "GENERATED"
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news plus the win rate is high.",
+        "No news because the win rate is high.",
+        "No news so the win rate is high.",
+        "Tidak ada berita sehingga akurasi sinyal tinggi.",
+        "No news probability is high.",
+    ],
+)
+def test_a_denial_reaches_only_the_claim_it_denies(prose: str) -> None:
+    """The denial policy is a closed set of bridge words, not a distance.
+    Any other word between the negation and the claim — a conjunction, a
+    preposition, a verb outside the set — leaves the claim affirmative,
+    and an ambiguous run-on is rejected rather than excused."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "The supplied facts do not establish a win rate.",
+        "No news facts were supplied.",
+        "No probability of profit is implied.",
+        "Tidak ada berita yang disediakan.",
+    ],
+)
+def test_recognised_denial_constructions_are_accepted(limitation: str) -> None:
+    """A negation linked to its claim by an article, a copula or a single
+    verb of denial is a denial, in English and Indonesian."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
