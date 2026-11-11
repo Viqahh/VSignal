@@ -167,10 +167,13 @@ def capture(
         ).hexdigest(),
         # The witnessing order the evidence contract requires:
         # host_before <= bridge_before <= bridge_after <= host_after.
+        # The read ends at `now` rather than before it, because the backend
+        # binds the capture to the challenge it issued just beforehand and a
+        # read that ended before issuance would be refused as future dated.
         host_observed_before_utc=now - timedelta(seconds=2),
-        bridge_read_before_utc=now - timedelta(milliseconds=1500),
-        file_modified_utc=now - timedelta(milliseconds=1600),
-        bridge_read_after_utc=now - timedelta(milliseconds=500),
+        bridge_read_before_utc=now - timedelta(seconds=1),
+        file_modified_utc=now - timedelta(seconds=1),
+        bridge_read_after_utc=now,
         host_observed_after_utc=now,
         # Exactly the wall interval above, so the approved drift bound is met
         # rather than approximated.

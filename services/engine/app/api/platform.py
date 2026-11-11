@@ -1,0 +1,772 @@
+"""The multi-user platform boundary: authenticated, per-user, disabled by default.
+
+Two credentials reach this router and they are not interchangeable. A browser
+presents a **session** token and may read and configure its own account. An
+authorized host presents an **agent** token together with the device
+fingerprint it enrolled with, and may submit captures and drive the automatic
+pipeline — nothing else.
+
+No route takes a user identifier. Every path, journal, ledger, approval and
+alert is resolved from the principal the identity layer returned, so a request
+has no field in which to name another account.
+
+Disabled by default: without `VSIGNAL_PLATFORM_ENABLED=true` every route here
+answers 404, exactly as the owner-local Gold boundary does. Unless the
+deployment explicitly says otherwise it also refuses anything but loopback, so
+turning it on does not by itself expose it.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.local_gold_exec import (
+    BROKER_HOURS_NOTICE,
+    ExecSettings,
+    day_summary,
+    performance,
+)
+from app.platform import alerts as alerting
+from app.platform import config, pipeline
+from app.platform import synthetic as synthetic_env
+from app.platform.identity import (
+    AGENT_HEARTBEAT_TTL,
+    Conflict,
+    IdentityError,
+    Principal,
+    Store,
+)
+from app.platform.workspace import (
+    MONITORING_KEY,
+    TIMEFRAMES,
+    Workspace,
+    WorkspaceError,
+    monitoring_enabled,
+)
+
+router = APIRouter(prefix="/api/platform", tags=["platform"])
+
+Timeframe = Literal["M15", "H1"]
+REGISTRATION_ENV = "VSIGNAL_PLATFORM_REGISTRATION"
+LOOPBACK_ENV = "VSIGNAL_PLATFORM_LOOPBACK_ONLY"
+DEVICE_HEADER = "x-vsignal-device"
+MAX_EVIDENCE_BYTES = 32768
+# Per-account request budgets, per hour. They bound what one account can cost
+# the deployment, in provider requests and in work.
+LOGIN_BUDGET = 20
+AGENT_BUDGET = 600
+HOUR = timedelta(hours=1)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _available(request: Request) -> None:
+    if not config.enabled():
+        raise HTTPException(404, "platform disabled")
+    if os.environ.get(LOOPBACK_ENV, "true") == "true" and (
+        request.client is None or request.client.host not in ("127.0.0.1", "::1")
+    ):
+        raise HTTPException(403, "loopback access required")
+
+
+def _store() -> Store:
+    try:
+        return Store(config.database())
+    except (config.Unavailable, IdentityError) as exc:
+        raise HTTPException(503, "platform storage unavailable") from exc
+
+
+def _bearer(request: Request) -> str:
+    presented = request.headers.get("authorization", "")
+    return presented[7:] if presented.startswith("Bearer ") else ""
+
+
+def _session(request: Request) -> tuple[Store, Principal]:
+    """A browser principal, or 401. Never an agent token."""
+    _available(request)
+    store = _store()
+    principal = store.session_principal(_bearer(request), _now())
+    if principal is None:
+        raise HTTPException(401, "sign in required")
+    return store, principal
+
+
+def _agent(request: Request) -> tuple[Store, Principal]:
+    """An agent principal: the token and the device it enrolled with, together."""
+    _available(request)
+    store = _store()
+    now = _now()
+    principal = store.agent_principal(
+        _bearer(request), request.headers.get(DEVICE_HEADER, ""), now
+    )
+    if principal is None:
+        raise HTTPException(401, "agent authorization required")
+    if not store.spend(principal.user_id, "agent", AGENT_BUDGET, HOUR, now):
+        raise HTTPException(429, "agent request budget exhausted for this account")
+    return store, principal
+
+
+def _workspace(principal: Principal) -> Workspace:
+    try:
+        return Workspace.of(principal)
+    except (WorkspaceError, config.Unavailable) as exc:
+        raise HTTPException(503, "workspace unavailable") from exc
+
+
+# --- authentication ----------------------------------------------------------
+
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/auth/register")
+def register(request: Request, body: Credentials) -> dict:
+    """Create an account, when this deployment is open to registration.
+
+    A private beta is the default: registration is refused unless the
+    deployment's own environment opens it.
+    """
+    _available(request)
+    if os.environ.get(REGISTRATION_ENV) != "open":
+        raise HTTPException(403, "registration is closed on this deployment")
+    store = _store()
+    now = _now()
+    try:
+        user_id = store.create_user(body.email, body.password, now)
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except IdentityError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    token = store.issue_session(user_id, now)
+    # The workspace exists from the first moment the account does, so nothing
+    # later has to decide whether to create one.
+    _workspace(Principal(user_id=user_id, kind="SESSION", email=body.email.strip().lower()))
+    return {"session_token": token, "email": body.email.strip().lower()}
+
+
+@router.post("/auth/login")
+def login(request: Request, body: Credentials) -> dict:
+    _available(request)
+    store = _store()
+    now = _now()
+    try:
+        token = store.login(body.email, body.password, now)
+    except IdentityError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    principal = store.session_principal(token, now)
+    assert principal is not None
+    if not store.spend(principal.user_id, "login", LOGIN_BUDGET, HOUR, now):
+        store.revoke_session(token)
+        raise HTTPException(429, "too many sign-ins for this account")
+    return {"session_token": token, "email": principal.email}
+
+
+@router.post("/auth/logout")
+def logout(request: Request) -> dict:
+    _available(request)
+    store = _store()
+    # Revoking an unknown token is a no-op, and says nothing about whether it
+    # was ever valid.
+    store.revoke_session(_bearer(request))
+    return {"state": "SIGNED_OUT"}
+
+
+@router.post("/auth/revoke-all")
+def revoke_all(request: Request) -> dict:
+    """End every session of the caller's own account, including this one."""
+    store, principal = _session(request)
+    return {"revoked": store.revoke_all_sessions(principal.user_id)}
+
+
+# --- user configuration ------------------------------------------------------
+
+
+class MonitoringRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    timeframe: Timeframe
+    enabled: bool
+
+
+@router.post("/monitoring")
+def set_monitoring(request: Request, body: MonitoringRequest) -> dict:
+    """Start or stop automatic monitoring for one timeframe.
+
+    This switch is the authorization the automatic pipeline requires. Turning
+    it on starts nothing by itself: the account's own agent is what observes,
+    and it is refused while this is off.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    store.set_setting(
+        principal.user_id, f"{MONITORING_KEY}:{body.timeframe}", "ON" if body.enabled else "OFF"
+    )
+    if not body.enabled:
+        # An account that is no longer observing must not keep a session open
+        # behind which an alert could still be reserved.
+        try:
+            workspace.journal(body.timeframe).set_running(False)
+        except WorkspaceError:
+            pass
+    return _dashboard(store, principal, workspace)
+
+
+class AlertOptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(min_length=1, max_length=64)
+    enabled: bool
+
+
+@router.post("/alerts/opt")
+def opt_alert(request: Request, body: AlertOptRequest) -> dict:
+    """Opt one kind of alert in or out. Absent is out; nothing is on by default."""
+    store, principal = _session(request)
+    if body.kind not in alerting.KINDS:
+        raise HTTPException(422, "unknown alert kind")
+    store.set_setting(
+        principal.user_id, f"alert:{body.kind}", "ON" if body.enabled else "OFF"
+    )
+    return {"kind": body.kind, "enabled": body.enabled, "channel": alerting.OUTBOX,
+            "delivery_note": (
+                "Alerts are recorded in this account's outbox. No push, email or webhook "
+                "delivery is enabled on this deployment."
+            )}
+
+
+@router.get("/alerts")
+def list_alerts(request: Request, limit: int = 50) -> dict:
+    store, principal = _session(request)
+    outbox = alerting.Outbox(store.open)
+    return {
+        "alerts": outbox.list(principal.user_id, limit),
+        "summary": outbox.summary(principal.user_id),
+        "kinds": sorted(alerting.KINDS),
+        "opted_in": sorted(
+            kind for kind in alerting.KINDS
+            if alerting.opted_in(store.settings(principal.user_id), kind)
+        ),
+    }
+
+
+@router.post("/exec/settings")
+def save_exec_settings(request: Request, body: ExecSettings) -> dict:
+    """Store this account's execution policy. Rejected outright if inconsistent.
+
+    `mode` may reach `SIMULATED` here. It may never reach a live-money mode:
+    `ExecSettings` has no such value, and the only adapters wired in are the
+    simulator and a read-only MT5 reader that refuses to send.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    if ledger.killed() and body.mode != "DISABLED":
+        raise HTTPException(
+            409,
+            "the kill switch is engaged; release it before enabling execution",
+        )
+    ledger.save_settings(body)
+    return _dashboard(store, principal, workspace)
+
+
+class ConnectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["SIMULATED", "MT5_LOCAL"]
+
+
+@router.post("/exec/connect")
+def connect(request: Request, body: ConnectRequest) -> dict:
+    """Connect this account's own trading account.
+
+    `SIMULATED` is the offline simulator. `MT5_LOCAL` is this account's own
+    read-only MT5 export, written into its own workspace by its own agent: it
+    is never shared with another account and it cannot send an order.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    workspace.store().set_connection({"kind": body.kind, "connected_utc": _now().isoformat()})
+    return _dashboard(store, principal, workspace)
+
+
+@router.post("/exec/disconnect")
+def disconnect(request: Request) -> dict:
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    ledger.set_connection(None)
+    # Disconnecting a broker must not leave automatic execution armed against
+    # an account that is no longer there.
+    ledger.save_settings(ledger.settings().model_copy(update={"auto_execute": False}))
+    return _dashboard(store, principal, workspace)
+
+
+class KillRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    engaged: bool
+
+
+@router.post("/exec/kill")
+def kill(request: Request, body: KillRequest) -> dict:
+    """Engage or release this account's kill switch.
+
+    Engaging it stops new entries and disables execution. It never closes an
+    open position: a close can slip or fail, and no hidden close is allowed.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    ledger.set_killed(body.engaged)
+    if body.engaged:
+        ledger.save_settings(
+            ledger.settings().model_copy(update={"mode": "DISABLED", "auto_execute": False})
+        )
+    return _dashboard(store, principal, workspace)
+
+
+class SyntheticApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    timeframe: Timeframe
+
+
+@router.post("/approval/synthetic")
+def install_synthetic_approval(request: Request, body: SyntheticApprovalRequest) -> dict:
+    """Install a labelled synthetic approval for one timeframe.
+
+    Refused unless the deployment declares itself synthetic. A real approval is
+    an owner and broker gate: it is placed in the workspace by the operator and
+    never requested by a user.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    now = _now()
+    try:
+        workspace.install_policy(synthetic_env.approval(now, body.timeframe))
+    except (synthetic_env.NotSynthetic, WorkspaceError) as exc:
+        raise HTTPException(403, str(exc)[:200]) from exc
+    return _dashboard(store, principal, workspace)
+
+
+# --- agents ------------------------------------------------------------------
+
+
+class EnrollRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(default="agent", max_length=48)
+
+
+@router.post("/agents/enroll")
+def enroll(request: Request, body: EnrollRequest) -> dict:
+    """Issue a short-lived, single-use enrollment code for one host.
+
+    The agent's long-lived token is never shown here: the agent redeems the
+    code on the host itself, binding the token to that host's fingerprint.
+    """
+    store, principal = _session(request)
+    try:
+        code = store.create_enrollment(principal.user_id, body.label, _now())
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {
+        "enrollment_code": code,
+        "expires_in_seconds": 900,
+        "note": (
+            "Run the agent on your own host with this code. It is single use and the token "
+            "it returns is bound to that host."
+        ),
+    }
+
+
+@router.get("/agents")
+def list_agents(request: Request) -> dict:
+    store, principal = _session(request)
+    return {"agents": store.agents(principal.user_id, _now())}
+
+
+class RevokeAgentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/agents/revoke")
+def revoke_agent(request: Request, body: RevokeAgentRequest) -> dict:
+    """Revoke one of the caller's own agents. Immediate, and not reversible."""
+    store, principal = _session(request)
+    if not store.revoke_agent(principal.user_id, body.agent_id):
+        raise HTTPException(404, "no such live agent on this account")
+    return {"agents": store.agents(principal.user_id, _now())}
+
+
+class RedeemRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enrollment_code: str = Field(min_length=8, max_length=200)
+    device_id: str = Field(min_length=16, max_length=128)
+    label: str | None = Field(default=None, max_length=48)
+
+
+@router.post("/agent/enroll")
+def redeem(request: Request, body: RedeemRequest) -> dict:
+    """Exchange an enrollment code for one device-bound agent token."""
+    _available(request)
+    store = _store()
+    try:
+        issued = store.redeem_enrollment(body.enrollment_code, body.device_id, _now())
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except IdentityError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    return issued
+
+
+class HeartbeatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str = Field(min_length=1, max_length=64)
+    scheduler: dict | None = None
+
+
+@router.post("/agent/heartbeat")
+def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
+    """The agent says it is alive, and what its scheduler state is.
+
+    A heartbeat is a report, never an authorization: it cannot start
+    monitoring, change a setting or make a decision. The dashboard reports an
+    agent as `NOT_REPORTING` once its heartbeat has expired, whatever the last
+    status said.
+    """
+    store, principal = _agent(request)
+    assert principal.agent_id is not None
+    store.heartbeat(principal.agent_id, body.status, _now())
+    if body.scheduler is not None:
+        workspace = _workspace(principal)
+        try:
+            workspace.write_scheduler_state(body.scheduler)
+        except (OSError, ValueError, TypeError) as exc:
+            raise HTTPException(422, "unreadable scheduler state") from exc
+    settings = store.settings(principal.user_id)
+    return {
+        "state": "ACKNOWLEDGED",
+        "monitoring": {
+            timeframe: monitoring_enabled(settings, timeframe) for timeframe in TIMEFRAMES
+        },
+        "heartbeat_ttl_seconds": int(AGENT_HEARTBEAT_TTL.total_seconds()),
+    }
+
+
+@router.post("/agent/challenge")
+def agent_challenge(request: Request, timeframe: Timeframe = "M15") -> dict:
+    """A single-use nonce for this account's next capture of one timeframe."""
+    store, principal = _agent(request)
+    workspace = _workspace(principal)
+    settings = store.settings(principal.user_id)
+    if not monitoring_enabled(settings, timeframe):
+        raise HTTPException(409, f"automatic {timeframe} monitoring is switched off")
+    now = _now()
+    try:
+        journal = workspace.journal(timeframe)
+    except WorkspaceError as exc:
+        raise HTTPException(503, "workspace unavailable") from exc
+    return {"challenge": journal.issue_challenge(now), "issued_at_utc": now.isoformat()}
+
+
+@router.post("/agent/observation")
+async def agent_observation(request: Request, timeframe: Timeframe = "M15") -> dict:
+    """Submit one capture and get back what the backend decided about it.
+
+    This is the whole automatic pass: the capture is accepted through the
+    accepted evidence contract, the canonical comparison runs, the cycle is
+    recorded once for that completed candle, and the automatic execution pass
+    re-decides every risk gate. The agent carries no verdict and is told one.
+    """
+    store, principal = _agent(request)
+    workspace = _workspace(principal)
+    raw = await request.body()
+    if len(raw) > MAX_EVIDENCE_BYTES:
+        raise HTTPException(413, "oversized broker evidence")
+    try:
+        source = pipeline.market_data()
+    except pipeline.MarketDataUnavailable as exc:
+        raise HTTPException(503, str(exc)[:200]) from exc
+    try:
+        return pipeline.observe(
+            platform=store,
+            workspace=workspace,
+            timeframe=timeframe,
+            raw_evidence=raw,
+            source=source,
+            now=_now(),
+        )
+    except WorkspaceError as exc:
+        raise HTTPException(503, "workspace unavailable") from exc
+
+
+class AgentFailureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Literal["INVALID_SNAPSHOT", "SOURCE_UNAVAILABLE"]
+    timeframe: Timeframe = "M15"
+
+
+@router.post("/agent/failure")
+def agent_failure(request: Request, body: AgentFailureRequest) -> dict:
+    """The agent reports that its source could not be read. Fails closed."""
+    store, principal = _agent(request)
+    workspace = _workspace(principal)
+    try:
+        workspace.journal(body.timeframe).invalidate_source()
+    except WorkspaceError as exc:
+        raise HTTPException(503, "workspace unavailable") from exc
+    settings = store.settings(principal.user_id)
+    outbox = alerting.Outbox(store.open)
+    now = _now()
+    if alerting.opted_in(settings, "MONITORING_DEGRADED"):
+        alert_id = outbox.record(
+            user_id=principal.user_id, kind="MONITORING_DEGRADED",
+            dedupe_key=f"source:{body.timeframe}:{body.reason}:{now.date().isoformat()}",
+            subject=f"{body.timeframe} source unavailable",
+            detail=f"The agent reported {body.reason}. No candle can be verified until it "
+                   "reads its source again.",
+            now=now,
+        )
+        if alert_id is not None:
+            outbox.deliver(alert_id, alerting.RecordOnlyChannel())
+    return {"state": "RECORDED", "reason": body.reason, "timeframe": body.timeframe}
+
+
+# --- reading the account -----------------------------------------------------
+
+
+@router.get("/me")
+def me(request: Request) -> dict:
+    store, principal = _session(request)
+    return {
+        "email": principal.email,
+        "agents": store.agents(principal.user_id, _now()),
+        "synthetic_deployment": config.synthetic(),
+    }
+
+
+@router.get("")
+def dashboard(request: Request) -> dict:
+    store, principal = _session(request)
+    return _dashboard(store, principal, _workspace(principal))
+
+
+def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict:
+    """Everything the website needs, for this account only.
+
+    Read-only: it decides nothing, acquires nothing and reserves nothing. Every
+    unavailable feature carries the reason it is unavailable, so the page never
+    has to guess or stay silent.
+    """
+    now = _now()
+    settings = store.settings(principal.user_id)
+    ledger = workspace.store()
+    exec_settings = ledger.settings()
+    connection = ledger.connection()
+    agents = store.agents(principal.user_id, now)
+    monitoring: dict[str, dict] = {}
+    for timeframe in TIMEFRAMES:
+        policy = workspace.policy(timeframe)
+        enabled = monitoring_enabled(settings, timeframe)
+        try:
+            journal = workspace.journal(timeframe)
+        except WorkspaceError:
+            monitoring[timeframe] = {
+                "enabled": enabled, "state": "UNAVAILABLE",
+                "detail": "This account's journal could not be opened.",
+            }
+            continue
+        view = journal.last_view() or {}
+        history = journal.cycle_history()
+        approved = policy is not None and policy.valid_from_utc <= now <= policy.valid_until_utc
+        if not enabled:
+            state, detail = "STOPPED", "Automatic monitoring is switched off."
+        elif not approved:
+            state, detail = "BLOCKED", (
+                "No current approval for this timeframe. UTC/DST, source rights, freshness "
+                "and price policy are unapproved."
+            )
+        elif not any(agent["state"] == "LIVE" for agent in agents):
+            state, detail = "DEGRADED", (
+                "No agent is reporting for this account, so nothing is observing."
+            )
+        elif history and history[0]["verification"] != "VERIFIED":
+            state, detail = "DEGRADED", (
+                f"The last {timeframe} cycle was {history[0]['verification']}: "
+                f"{history[0]['reason']}"
+            )
+        elif not history:
+            state, detail = "RUNNING", "No candle has been cycled yet."
+        else:
+            state, detail = "RUNNING", "The last cycle verified."
+        monitoring[timeframe] = {
+            "enabled": enabled,
+            "state": state,
+            "detail": detail,
+            "approval": {
+                "approval_id": policy.approval_id if policy else None,
+                "valid_until_utc": policy.valid_until_utc.isoformat() if policy else None,
+                "active": approved,
+            },
+            "decision": {
+                "verification": view.get("verification"),
+                "reason": view.get("reason"),
+                "direction": (view.get("decision") or {}).get("direction"),
+                "entry": (view.get("decision") or {}).get("entry"),
+                "bar_open_utc": (view.get("decision") or {}).get("latest_observation"),
+                "quote_eligibility": view.get("quote_eligibility"),
+                "checked_at_utc": view.get("checked_at_utc"),
+            },
+            "cycles": history,
+            "counts": {
+                "recorded": sum(
+                    1 for row in history
+                    if row["verification"] not in ("CLAIMED", "MISSED")
+                ),
+                "missed": sum(1 for row in history if row["verification"] == "MISSED"),
+                "verified": sum(1 for row in history if row["verification"] == "VERIFIED"),
+            },
+        }
+    try:
+        broker = pipeline.broker_for(workspace, ledger, workspace.journal("M15"))
+        broker_detail = None
+    except Exception as exc:  # noqa: BLE001 - reported, never fatal to a read
+        broker, broker_detail = None, str(exc)[:300]
+    account = None
+    positions: list[dict] = []
+    if broker is not None:
+        try:
+            account = broker.account().as_dict()
+            positions = [position.as_dict() for position in broker.positions()]
+        except Exception as exc:  # noqa: BLE001 - reported as unavailable
+            broker_detail = str(exc)[:300]
+    outbox = alerting.Outbox(store.open)
+    return {
+        "email": principal.email,
+        "synthetic_deployment": config.synthetic(),
+        "market_data": _market_data_state(),
+        "monitoring": monitoring,
+        "agents": agents,
+        "execution": {
+            "settings": exec_settings.as_dict(),
+            "connection": connection,
+            "kill_switch": ledger.killed(),
+            "account": account,
+            "positions": positions,
+            "unavailable_detail": broker_detail,
+            "orders": ledger.orders(50),
+            "day": day_summary(ledger, now),
+            "session_notice": (
+                BROKER_HOURS_NOTICE if exec_settings.session_mode == "BROKER_HOURS" else None
+            ),
+            "live_send": {
+                "state": "DISABLED",
+                "detail": (
+                    "Real broker order sending is disabled on this deployment. Only the "
+                    "offline simulator can be executed against, and the MT5 adapter is "
+                    "read-only by construction."
+                ),
+            },
+        },
+        "performance": _performance(workspace),
+        "alerts": {
+            "recent": outbox.list(principal.user_id, 20),
+            "summary": outbox.summary(principal.user_id),
+            "opted_in": sorted(
+                kind for kind in alerting.KINDS if alerting.opted_in(settings, kind)
+            ),
+            "delivery": {
+                "channel": alerting.OUTBOX,
+                "state": "RECORD_ONLY",
+                "detail": (
+                    "Alerts are recorded in this account's outbox. No push, email or webhook "
+                    "delivery is enabled on this deployment."
+                ),
+            },
+        },
+    }
+
+
+def _market_data_state() -> dict:
+    try:
+        source = pipeline.market_data()
+    except pipeline.MarketDataUnavailable as exc:
+        return {"state": "UNAVAILABLE", "detail": str(exc)[:200], "provenance": None}
+    return {"state": "AVAILABLE", "detail": None, "provenance": source.provenance}
+
+
+@router.get("/performance")
+def account_performance(request: Request) -> dict:
+    _, principal = _session(request)
+    return _performance(_workspace(principal))
+
+
+def _performance(workspace: Workspace) -> dict:
+    """Forward, per-timeframe results from this account's own recorded outcomes.
+
+    Derived from closed orders and recorded cycles, never from a backtest and
+    never from an estimate. Where there is nothing recorded, the answer is that
+    there is nothing recorded.
+    """
+    ledger = workspace.store()
+    orders = ledger.orders(500)
+    per_timeframe: dict[str, dict] = {}
+    for timeframe in TIMEFRAMES:
+        rows = [row for row in orders if row["timeframe"] == timeframe]
+        closed = [row for row in rows if row["status"] == "CLOSED" and row["net"]]
+        wins = sum(1 for row in closed if Decimal(row["net"]) > 0)
+        net = sum((Decimal(row["net"]) for row in closed), Decimal("0"))
+        try:
+            journal = workspace.journal(timeframe)
+            history = journal.cycle_history()
+        except WorkspaceError:
+            history = []
+        per_timeframe[timeframe] = {
+            "intents": len(rows),
+            "blocked": sum(1 for row in rows if row["status"] == "BLOCKED"),
+            "closed_trades": len(closed),
+            "wins": wins,
+            "losses": len(closed) - wins,
+            "targets": sum(1 for row in closed if row["exit_reason"] == "TP"),
+            "stops": sum(
+                1 for row in closed
+                if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")
+            ),
+            "net": str(net.quantize(Decimal("0.01"))),
+            "win_rate": (
+                str((Decimal(wins) / Decimal(len(closed)) * 100).quantize(Decimal("0.1")))
+                if closed else None
+            ),
+            "coverage": {
+                "cycles_recorded": sum(
+                    1 for row in history
+                    if row["verification"] not in ("CLAIMED", "MISSED")
+                ),
+                "verified": sum(1 for row in history if row["verification"] == "VERIFIED"),
+                "missed": sum(1 for row in history if row["verification"] == "MISSED"),
+                "window": "the most recent recorded cycles only",
+            },
+            "limitations": (
+                f"{len(closed)} closed trade(s) on {timeframe}. Too small a sample to "
+                "describe as performance." if len(closed) < 30 else
+                f"{len(closed)} closed {timeframe} trades."
+            ),
+        }
+    return {
+        "by_timeframe": per_timeframe,
+        "by_account_mode": performance(ledger),
+        "boundary": (
+            "Forward and simulated outcomes only, recorded by this account's own execution "
+            "ledger. Historical backtest results are reported separately and are never "
+            "mixed in here."
+        ),
+    }
+
+
