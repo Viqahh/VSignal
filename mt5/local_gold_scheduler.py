@@ -46,6 +46,7 @@ is not retried.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -230,6 +231,27 @@ class PolicyWindow:
     valid_until_utc: datetime
 
 
+def _policy_cause(cause: BaseException) -> str:
+    """Name a policy failure by its type, and never by its message.
+
+    `str(OSError)` carries the path it failed on — and an owner-local path
+    carries the account name — while a `ValueError` from a date parse carries
+    the file's own contents. Both of those reach `frame["reason"]`, which is
+    durable and is read by the engine's status API, so only the type is
+    reported: the same rule `_transport` already applies to transport
+    failures, applied at the one place that was still exempt from it.
+
+    `errno` is kept where there is one, because which refusal the OS gave is
+    the diagnosis — `ELOOP` for a symlinked policy, `ENOTDIR` for a path whose
+    parent is a file — and the subclass alone does not always say. Both are
+    fixed constants, so neither can carry a path.
+    """
+    code = getattr(cause, "errno", None)
+    if isinstance(code, int):
+        return f"{type(cause).__name__}:{errno.errorcode.get(code, code)}"
+    return type(cause).__name__
+
+
 def read_policy_window(path: Path | None, timeframe: str) -> PolicyWindow:
     """Read one approved-policy file, or say exactly why it is unusable.
 
@@ -243,14 +265,14 @@ def read_policy_window(path: Path | None, timeframe: str) -> PolicyWindow:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as cause:
-        raise CycleUnavailable(POLICY_ABSENT, str(cause)) from cause
+        raise CycleUnavailable(POLICY_ABSENT, _policy_cause(cause)) from cause
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_POLICY_BYTES:
             raise CycleUnavailable(POLICY_UNREADABLE, "policy file is not a small regular file")
         raw = os.read(fd, MAX_POLICY_BYTES + 1)
     except OSError as cause:
-        raise CycleUnavailable(POLICY_UNREADABLE, str(cause)) from cause
+        raise CycleUnavailable(POLICY_UNREADABLE, _policy_cause(cause)) from cause
     finally:
         os.close(fd)
     try:
@@ -265,14 +287,20 @@ def read_policy_window(path: Path | None, timeframe: str) -> PolicyWindow:
             valid_until_utc=_utc(datetime.fromisoformat(str(fields["valid_until_utc"]))),
         )
     except (KeyError, TypeError, ValueError, UnicodeError) as cause:
-        raise CycleUnavailable(POLICY_UNREADABLE, str(cause)) from cause
+        # The message would quote the file's own contents back; the type says
+        # what kind of malformed it was, which is what a reader can act on.
+        raise CycleUnavailable(POLICY_UNREADABLE, _policy_cause(cause)) from cause
     if not window.approval_id.strip():
         raise CycleUnavailable(POLICY_UNREADABLE, "policy names no approval")
     if window.valid_from_utc >= window.valid_until_utc:
         raise CycleUnavailable(POLICY_UNREADABLE, "policy window is inverted or empty")
     if window.timeframe != timeframe:
         # An approval for one timeframe authorizes nothing for another.
-        raise CycleUnavailable(POLICY_TIMEFRAME, f"policy covers {window.timeframe}")
+        # Named only when it is a timeframe this module knows. The field is
+        # the file's own content, and an unbounded echo of it would reach the
+        # status API and the 64 KB state cap alike.
+        covers = window.timeframe if window.timeframe in WINDOWS else "another timeframe"
+        raise CycleUnavailable(POLICY_TIMEFRAME, f"policy covers {covers}")
     return window
 
 
@@ -1444,7 +1472,12 @@ class CycleClient:
         if processed != bar_open_utc.isoformat():
             # The engine answered about another candle, so this is not the cycle
             # that was asked for and it is not recorded as one.
-            raise CycleUnavailable(CYCLE_REFUSED, f"engine cycled {processed or 'nothing'}")
+            # Bounded: this is the engine's own answer, read up to 256 KB,
+            # and a reason is written into a document capped at 64 KB. An
+            # unbounded echo would make `State.save` the thing that fails.
+            raise CycleUnavailable(
+                CYCLE_REFUSED, f"engine cycled {processed[:32] or 'nothing'}",
+            )
         return answer
 
 

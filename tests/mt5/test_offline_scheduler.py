@@ -2255,14 +2255,26 @@ class TransitionHistory(SchedulerCase):
     # -- sanitization ------------------------------------------------------ #
 
     def test_a_reason_carrying_a_filesystem_path_is_reduced_to_its_code(self):
-        """`read_policy_window` puts `str(OSError)` into a reason, path and all."""
+        """No path reaches the ring.
+
+        G8B2B enforced this in the ring alone, because `read_policy_window`
+        still reported `str(OSError)` — path and all — into the reason itself.
+        That source is sanitized now (see `SanitizedReasons`), so the detail
+        arriving here is already a safe cause and the ring keeps it: the
+        allowlist passes it rather than stripping it. The guarantee the test
+        exists for is unchanged, and it is the one asserted below.
+        """
         missing = self.directory / "absent" / "policy.json"
         scheduler, _cycles = self.build(policies={"M15": missing})
         scheduler.tick()
         entry = self.events(event=EVENT_STATE)[-1]
-        self.assertEqual(entry["reason"], POLICY_ABSENT)
-        self.assertNotIn(str(missing), json.dumps(self.events()))
-        self.assertNotIn("Errno", json.dumps(self.events()))
+        self.assertTrue(entry["reason"].startswith(POLICY_ABSENT))
+        dumped = json.dumps(self.events())
+        self.assertNotIn(str(missing), dumped)
+        self.assertNotIn(str(self.directory), dumped)
+        self.assertNotIn("No such file", dumped)
+        # A raw `[Errno 2]` string is still refused; the constant name is not one.
+        self.assertNotIn("[Errno", dumped)
 
     def test_a_safe_detail_is_kept_because_it_is_diagnostic(self):
         self.assertEqual(
@@ -2329,6 +2341,115 @@ class TransitionHistory(SchedulerCase):
         self.clock.advance(minutes=20)
         scheduler.tick()  # trustworthy again: the refusal is spent
         self.assertNotEqual(scheduler.state.frame("M15")["reason"], CLOCK_DRIFT)
+
+
+class SanitizedReasons(SchedulerCase):
+    """G8B final: a reason is durable and status-visible, so it carries no path.
+
+    `read_policy_window` reported `str(OSError)`, which names the path it failed
+    on — and an owner-local path names the account. G8B2B kept that out of the
+    transition history; this keeps it out of the reason itself, which is where
+    the engine's status API reads it from.
+    """
+
+    SENTINEL = "identifying-owner-name-9f3a"
+
+    def missing_policy(self):
+        """An absent policy whose path carries a sentinel we can search for."""
+        directory = self.directory / self.SENTINEL
+        directory.mkdir()
+        return directory / f"{self.SENTINEL}-policy.json"
+
+    def test_a_missing_policy_path_never_reaches_the_state_or_the_status(self):
+        path = self.missing_policy()
+        scheduler, cycles = self.build(policies={"M15": path})
+        scheduler.tick()
+
+        frame = scheduler.state.frame("M15")
+        self.assertEqual(frame["health"], BLOCKED)
+        self.assertTrue(frame["reason"].startswith(POLICY_ABSENT))
+        self.assertEqual(cycles.asked, [])  # fail-closed is unchanged
+
+        # Everything a reader can see: the document on disk, the scheduler's
+        # own status answer, and the transition history inside it.
+        answer = report(self.state_path, NOW, lock_held=True)
+        for place in (self.state_path.read_text(), json.dumps(answer)):
+            self.assertNotIn(self.SENTINEL, place)
+            self.assertNotIn(str(path), place)
+            self.assertNotIn(str(self.directory), place)
+            self.assertNotIn("No such file", place)
+        self.assertEqual(answer["timeframes"]["M15"]["reason"],
+                         f"{POLICY_ABSENT}: FileNotFoundError:ENOENT")
+
+    def test_the_reason_code_and_a_safe_cause_are_both_preserved(self):
+        """Sanitizing is not silencing: the diagnosis must survive it."""
+        unreadable = self.directory / "unreadable.json"
+        unreadable.write_text("{ not json")
+        scheduler, _cycles = self.build(policies={"M15": unreadable})
+        scheduler.tick()
+        reason = scheduler.state.frame("M15")["reason"]
+        self.assertEqual(reason, f"{POLICY_UNREADABLE}: JSONDecodeError")
+
+    def test_a_symlinked_policy_is_still_told_apart_from_an_absent_one(self):
+        loop = self.directory / "loop.json"
+        loop.symlink_to(loop)
+        scheduler, _cycles = self.build(policies={"M15": loop})
+        scheduler.tick()
+        # `errno` is kept because the subclass alone does not say which refusal
+        # it was, and both are fixed constants that cannot carry a path.
+        self.assertEqual(scheduler.state.frame("M15")["reason"],
+                         f"{POLICY_ABSENT}: OSError:ELOOP")
+
+    def test_the_sanitized_history_still_records_the_transition(self):
+        path = self.missing_policy()
+        scheduler, _cycles = self.build(policies={"M15": path})
+        scheduler.tick()
+        entries = [entry for entry in history(State(self.state_path).document)
+                   if entry["event"] == EVENT_STATE]
+        self.assertEqual(entries[-1]["to"], BLOCKED)
+        # The code survives into the ring, and so does the safe cause.
+        self.assertEqual(entries[-1]["reason"], f"{POLICY_ABSENT}: FileNotFoundError:ENOENT")
+        self.assertNotIn(self.SENTINEL, json.dumps(entries))
+
+    def test_a_policy_for_another_timeframe_echoes_no_file_content(self):
+        """The timeframe field is the file's own content, so it is not echoed raw."""
+        path = self.directory / "foreign.json"
+        path.write_text(json.dumps({
+            "approval_id": "SYNTHETIC-ONLY",
+            "timeframe": f"../../{self.SENTINEL}",
+            "valid_from_utc": (NOW - timedelta(hours=1)).isoformat(),
+            "valid_until_utc": (NOW + timedelta(hours=1)).isoformat(),
+        }))
+        scheduler, cycles = self.build(policies={"M15": path})
+        scheduler.tick()
+        reason = scheduler.state.frame("M15")["reason"]
+        self.assertTrue(reason.startswith(POLICY_TIMEFRAME))
+        self.assertNotIn(self.SENTINEL, reason)
+        self.assertEqual(cycles.asked, [])
+
+    def test_a_known_timeframe_is_still_named(self):
+        path = policy_file(self.directory, "H1")
+        scheduler, _cycles = self.build(policies={"M15": path})
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["reason"],
+                         f"{POLICY_TIMEFRAME}: policy covers H1")
+
+    def test_an_engine_answering_about_another_candle_is_bounded(self):
+        """A 256 KB echo in a reason would make `State.save` the thing that fails."""
+        client = CycleClient("http://127.0.0.1:8000/api/local/gold", owner_token=OWNER_TOKEN)
+        opened = datetime(2026, 11, 11, 11, 45, tzinfo=UTC)
+
+        class Answer:
+            status = 200
+            def read(self, _n): return json.dumps({"bar_open_utc": "9" * 300_000}).encode()
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+
+        client._opener = lambda *_a, **_k: Answer()
+        with self.assertRaises(CycleUnavailable) as refused:
+            client("M15", opened)
+        self.assertEqual(refused.exception.reason, CYCLE_REFUSED)
+        self.assertLess(len(refused.exception.detail), 64)
 
 
 class BoundedLogs(SchedulerCase):

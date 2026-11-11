@@ -659,6 +659,46 @@ file afterwards — the property the whole approach rests on; a symlinked log
 refused; both streams bounded through the real `run` command; and the G8B2A,
 sleep/wake and no-replay contracts all still holding.
 
+## G8B final — sanitized reasons at their source
+
+**Status: IMPLEMENTED / OFFLINE ONLY / PM REVIEW PENDING.** One targeted
+security correction, closing the gap G8B2B had only contained.
+
+G8B2B kept paths out of the transition ring, but the leak was upstream of it:
+`read_policy_window` reported `str(cause)` for an absent or unreadable policy
+file, and `str(OSError)` names the path it failed on — an owner-local path
+names the account. That reason is durable in `frame["reason"]` and is served by
+the engine's read-only status API, so the ring was the second place it
+appeared, not the first.
+
+Reasons are now named by type, which is the rule `_transport` already applied
+to transport failures, extended to the one function still exempt from it:
+`POLICY_ABSENT: FileNotFoundError:ENOENT` rather than `POLICY_ABSENT: [Errno 2]
+No such file or directory: '/Users/<name>/...'`. The `errno` constant is kept
+because which refusal the OS gave is the diagnosis and the subclass alone does
+not always say it — `OSError:ELOOP` for a symlinked policy, `OSError:ENOTDIR`
+for a parent that is a file — and both halves are fixed constants that cannot
+carry a path. A malformed file reports `POLICY_UNREADABLE: JSONDecodeError`
+rather than quoting its own contents back. Every reason code and the
+fail-closed behaviour are unchanged: no cycle is requested, nothing is claimed,
+and the timeframe is `BLOCKED` exactly as before.
+
+Two further interpolations of foreign data into a durable reason were found
+while auditing that function and bounded in passing:
+
+- `POLICY_TIMEFRAME` echoed the policy file's own `timeframe` field. It is
+  named now only when it is a timeframe this module knows.
+- `CYCLE_REFUSED` echoed the engine's `bar_open_utc` answer, read from a
+  response of up to 256 KB, into a reason written to a document capped at
+  64 KB. That was an availability bug rather than a disclosure one — a
+  malformed answer from the loopback engine could make `State.save` raise and
+  so crash the scheduler, which G8B2A would then have crash-loop halted. It is
+  truncated to 32 characters.
+
+The transition ring's allowlist is unchanged and still the second line of
+defence: it now passes these details rather than stripping them, because they
+are safe by construction at the point they are built.
+
 ### Remaining G8B reliability work
 
 Named here, deliberately not built: owner-visible alerting when the scheduler
