@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { historicalReleaseSchema } from "../../lib/contracts/publicHistoricalRelease";
-import { readHistoricalRelease } from "../../lib/server/publicHistoricalRelease";
+import { gzipSync } from "node:zlib";
+import { historicalReleaseSchema, interactivePublicationManifestSchema, interactiveSliceIds } from "../../lib/contracts/publicHistoricalRelease";
+import { decodePublicArtifact, decodePublicBytes, readHistoricalRelease } from "../../lib/server/publicHistoricalRelease";
 import {
   LOCAL_RELEASE_PREVIEW_ENV_VAR,
   PUBLIC_RELEASE_ENV_VAR,
@@ -48,8 +49,48 @@ function privateFixture(artifact: unknown = release, manifestChanges: Record<str
   process.env.VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH = manifestPath;
 }
 
+function interactiveFixture() {
+  const dir = mkdtempSync(join(tmpdir(), "a13c-interactive-"));
+  dirs.push(dir);
+  const artifactPath = join(dir, "artifact.json");
+  const manifestPath = join(dir, "manifest.json");
+  const historicalRate = { ...rate, min_required: null };
+  const slices = interactiveSliceIds.map(([population, dimension]) => ({
+    evidence_class: "HISTORICAL_SIMULATED", population, dimension, asset_class: null,
+    window: release.window,
+    provenance: {
+      report_hash: "bcb7d477dd09154f94e097efc4c7cdbd0039560771fd01cec5722504a0ea8973",
+      report_file_sha256: "6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c",
+      dataset_version: "fixture-only", ...release.provenance,
+    },
+    metrics: null, context_counts: null, candidate_counts: null, target_counts: null,
+    breakdowns: [{ key: "FIXTURE", metrics: {
+      ...(dimension === "instrument" ? { signal_coverage: historicalRate } : {}),
+      tp_vs_sl: historicalRate, resolution_rate: historicalRate,
+      expired_rate: historicalRate, ambiguous_rate: historicalRate,
+    }, candidate_counts: null, target_counts: {
+      tp_hit: 1, sl_hit: 1, expired: 1, ambiguous: 1, insufficient_data: 0, open: 0,
+    }, warnings: [] }],
+    warnings: [],
+  }));
+  const artifact = { schema_version: "a13c-historical-interactive-v2", release_id: "a10b5-historical-interactive-2022-2024-v2", slices };
+  const bytes = JSON.stringify(artifact);
+  const manifest = {
+    schema_version: "a13c-interactive-preview-manifest-v2", status: "ENGINEERING_PREVIEW",
+    artifact_sha256: sha(bytes),
+    source_file_sha256: "6c362468c130a0d4201b9fc8717b5b5f1b07e531131e795ef9ef5c091d912a8c",
+    source_core_sha256: "bcb7d477dd09154f94e097efc4c7cdbd0039560771fd01cec5722504a0ea8973",
+    cells: slices.map((slice) => ({ population: slice.population, dimension: slice.dimension, key: "FIXTURE" })),
+  };
+  writeFileSync(artifactPath, bytes);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  process.env.VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH = artifactPath;
+  process.env.VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH = manifestPath;
+  return { artifact, manifest, artifactPath, manifestPath };
+}
+
 afterEach(() => {
-  for (const key of ["VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH", "VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH", "VSIGNAL_HISTORICAL_RELEASE_REVOKED", LOCAL_RELEASE_PREVIEW_ENV_VAR, PUBLIC_RELEASE_ENV_VAR, PERFORMANCE_SHOWCASE_ENV_VAR, "VERCEL", "CI"]) {
+  for (const key of ["VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_PATH", "VSIGNAL_HISTORICAL_RELEASE_MANIFEST_PATH", "VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_GZIP_BASE64", "VSIGNAL_HISTORICAL_RELEASE_MANIFEST_BASE64", "VSIGNAL_HISTORICAL_RELEASE_REVOKED", LOCAL_RELEASE_PREVIEW_ENV_VAR, PUBLIC_RELEASE_ENV_VAR, PERFORMANCE_SHOWCASE_ENV_VAR, "VERCEL", "CI"]) {
     if (original[key] === undefined) delete process.env[key];
     else process.env[key] = original[key];
   }
@@ -121,5 +162,59 @@ describe("fixed historical release boundary", () => {
     for (const output of ["", "p1\nf12\n", "n*:3168\n", "n0.0.0.0:3168\n", "n[::1]:3168\n", "n127.0.0.1:3168\nn*:3170\n"]) {
       expect(onlyLoopbackTcpListeners(output)).toBe(false);
     }
+  });
+
+  it("accepts only exact finite preview cells and never publishes them", () => {
+    const { artifact, manifest, artifactPath, manifestPath } = interactiveFixture();
+    expect(readHistoricalRelease("local_preview")?.release).toEqual(artifact);
+    expect(readHistoricalRelease("public")).toBeNull();
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, cells: manifest.cells.slice(1) }));
+    expect(readHistoricalRelease("local_preview")).toBeNull();
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const injected = JSON.stringify({ ...artifact, slices: artifact.slices.map((slice, index) => index === 0 ? { ...slice, secret: 1 } : slice) });
+    writeFileSync(artifactPath, injected);
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, artifact_sha256: sha(injected) }));
+    expect(readHistoricalRelease("local_preview")).toBeNull();
+  });
+
+  it("refuses missing, corrupt, revoked and reordered interactive releases", () => {
+    const { artifact, manifest, artifactPath, manifestPath } = interactiveFixture();
+    process.env.VSIGNAL_HISTORICAL_RELEASE_REVOKED = "true";
+    expect(readHistoricalRelease("local_preview")).toBeNull();
+    delete process.env.VSIGNAL_HISTORICAL_RELEASE_REVOKED;
+    writeFileSync(artifactPath, JSON.stringify({ ...artifact, slices: [...artifact.slices].reverse() }));
+    const changed = readFileSync(artifactPath);
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, artifact_sha256: sha(changed.toString()) }));
+    expect(readHistoricalRelease("local_preview")).toBeNull();
+    rmSync(artifactPath);
+    expect(readHistoricalRelease("local_preview")).toBeNull();
+  });
+
+  it("defines a separate strict publication manifest but refuses it without approval", () => {
+    const { manifest } = interactiveFixture();
+    const { cells: _previewCells, ...shared } = manifest;
+    void _previewCells;
+    const approved = { ...shared, schema_version: "a13c-interactive-publication-manifest-v2",
+      status: "APPROVED", approved_cells: [manifest.cells[0]],
+      rights_evidence_id: "fixture", product_approval_id: "fixture", security_approval_id: "fixture",
+      release_authorization_id: "fixture", revocation_contact: "fixture" };
+    expect(interactivePublicationManifestSchema.safeParse(approved).success).toBe(true);
+    expect(interactivePublicationManifestSchema.safeParse({ ...approved, unapproved_field: true }).success).toBe(false);
+    expect(readHistoricalRelease("public")).toBeNull(); // code pin remains absent
+  });
+
+  it("decodes only bounded canonical server-only provisioning bytes", () => {
+    expect(decodePublicBytes(Buffer.from("fixture").toString("base64"), 16).toString()).toBe("fixture");
+    for (const encoded of [undefined, "", "###", "Zml4dHVyZQ", "Zml4dHVyZQ== "]) {
+      expect(() => decodePublicBytes(encoded, 16)).toThrow();
+    }
+    expect(() => decodePublicBytes(Buffer.from("fixture").toString("base64"), 2)).toThrow();
+    const compressed = gzipSync(Buffer.from("fixture"));
+    expect(decodePublicArtifact(compressed.toString("base64")).toString()).toBe("fixture");
+    expect(() => decodePublicArtifact(Buffer.from("fixture").toString("base64"))).toThrow();
+    interactiveFixture();
+    process.env.VSIGNAL_HISTORICAL_RELEASE_ARTIFACT_GZIP_BASE64 = compressed.toString("base64");
+    process.env.VSIGNAL_HISTORICAL_RELEASE_MANIFEST_BASE64 = Buffer.from("fixture").toString("base64");
+    expect(readHistoricalRelease("public")).toBeNull();
   });
 });
