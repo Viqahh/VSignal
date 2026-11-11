@@ -44,6 +44,7 @@ function RateValue({ rate }: { rate: RatePayload }) {
         <span className="ml-1 font-mono text-[11px] text-secondary-foreground">
           ({rate.numerator} / {rate.denominator})
         </span>
+        <span className="ml-1 text-[11px] text-secondary-foreground">Sample size {rate.sample_size}</span>
       </span>
     );
   }
@@ -55,6 +56,7 @@ function RateValue({ rate }: { rate: RatePayload }) {
       <span className="ml-1 font-mono text-[11px] text-secondary-foreground">
         {rate.numerator} / {rate.denominator}
       </span>
+      <span className="ml-1 text-[11px] text-secondary-foreground">Sample size {rate.sample_size}</span>
     </span>
   );
 }

@@ -39,10 +39,12 @@ export function HistoricalEvidenceSection({
   response,
   dimensionLabel,
   selectedKey,
+  target,
 }: {
   response: HistoricalAnalyticsResponse;
   dimensionLabel: string;
   selectedKey: string | null;
+  target: string;
 }) {
   const row =
     response.breakdowns.find((candidate) => candidate.key === selectedKey) ??
@@ -62,6 +64,7 @@ export function HistoricalEvidenceSection({
   const coverageDefined = coverageIsDefinedFor(response.dimension);
   const rowLabel = row ? breakdownKeyLabel(response.dimension, row.key) : null;
   const counts = row?.target_counts;
+  const rowHref = (key: string) => `/performance?${new URLSearchParams({ evidence: "historical", target, dimension: response.dimension, row: key })}`;
 
   return (
     <section className="vs-stack" aria-labelledby="historical-evidence">
@@ -98,6 +101,10 @@ export function HistoricalEvidenceSection({
         <Notice tone="warning">
           {HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE}
         </Notice>
+      )}
+
+      {selectedKey && !response.breakdowns.some((candidate) => candidate.key === selectedKey) && (
+        <Notice tone="warning">The requested row is not published for this population and dimension. Showing the first published row.</Notice>
       )}
 
       {rowWarnings.length > 0 && (
@@ -151,6 +158,7 @@ export function HistoricalEvidenceSection({
         dimension={response.dimension}
         dimensionLabel={dimensionLabel}
         selectedKey={row?.key}
+        rowHref={rowHref}
       />
 
       <TwoColumn
@@ -163,6 +171,7 @@ export function HistoricalEvidenceSection({
               response={response}
               dimensionLabel={dimensionLabel}
               selectedKey={row?.key}
+              rowHref={rowHref}
             />
           </Panel>
         }

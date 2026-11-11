@@ -8,11 +8,13 @@ export function HistoricalRateChart({
   dimension,
   dimensionLabel,
   selectedKey,
+  rowHref,
 }: {
   response: HistoricalAnalyticsResponse | null;
   dimension: string;
   dimensionLabel: string;
   selectedKey?: string;
+  rowHref?: (key: string) => string;
 }) {
   const rows = response?.breakdowns ?? [];
   const validYears = dimension !== "year" || rows.every((row) => /^\d{4}$/.test(row.key));
@@ -56,10 +58,14 @@ export function HistoricalRateChart({
                   className={`min-w-0 rounded-lg border p-3 ${row.key === selectedKey ? "border-primary/40 bg-primary/5" : "border-border bg-background/40"}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                    <span className="min-w-0 break-all font-semibold text-foreground">
-                      {breakdownKeyLabel(dimension, row.key)}
-                      {row.key === selectedKey && <span className="ml-2 text-xs text-primary">Selected</span>}
-                    </span>
+                    {rowHref ? (
+                      <a href={rowHref(row.key)} aria-label={`View ${breakdownKeyLabel(dimension, row.key)} published slice`} className="min-w-0 break-all font-semibold text-foreground underline decoration-primary/40 underline-offset-4 hover:decoration-primary focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-current={row.key === selectedKey ? "true" : undefined}>
+                        {breakdownKeyLabel(dimension, row.key)}
+                        {row.key === selectedKey && <span className="ml-2 text-xs text-primary">Selected</span>}
+                      </a>
+                    ) : (
+                      <span className="min-w-0 break-all font-semibold text-foreground">{breakdownKeyLabel(dimension, row.key)}</span>
+                    )}
                     <span className="font-semibold tabular-nums text-foreground">
                       {rate?.suppressed
                         ? suppressionCopy(rate.suppression_reason)
@@ -69,9 +75,17 @@ export function HistoricalRateChart({
                     </span>
                   </div>
                   {position !== null && (
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
-                      <div className="h-full rounded-full bg-primary" data-testid="tp-hit-bar" style={{ width: position }} />
-                    </div>
+                    rowHref ? (
+                      <a href={rowHref(row.key)} aria-label={`Select ${breakdownKeyLabel(dimension, row.key)} chart bar`} className="mt-2 block rounded-full p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <span className="block h-2 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+                          <span className="block h-full rounded-full bg-primary" data-testid="tp-hit-bar" style={{ width: position }} />
+                        </span>
+                      </a>
+                    ) : (
+                      <div className="mt-2 h-2 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+                        <div className="h-full rounded-full bg-primary" data-testid="tp-hit-bar" style={{ width: position }} />
+                      </div>
+                    )
                   )}
                   <p className="mt-2 text-xs leading-relaxed text-secondary-foreground">
                     {rate ? `TP ${rate.numerator} / resolved ${rate.denominator} · Sample size ${rate.sample_size}` : "No TP-vs-SL denominator published"}

@@ -210,6 +210,7 @@ export default async function PerformancePage({
               response={result!.data}
               dimensionLabel={dimensionLabel}
               selectedKey={row}
+              target={target.id}
             />
           ) : (
             <ForwardEvidenceSection response={result!.data} />
