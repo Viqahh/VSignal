@@ -95,6 +95,14 @@ NO_BAR_YET = "NO_BAR_YET"
 SHUTDOWN_SIGNAL = "SHUTDOWN_SIGNAL"
 HEARTBEAT_STALE = "HEARTBEAT_STALE"
 STATE_UNREADABLE = "STATE_UNREADABLE"
+# G8B2A. A process that died without writing its own exit crashed, and a start
+# that finds the previous session unclosed is the only evidence of it there can
+# be. `CRASH_RECOVERED` is the gap that crash left in monitoring, carried on the
+# timeframes exactly like an interrupted claim; `CRASH_LOOP_HALTED` is the
+# restart budget spent, after which this scheduler refuses to run until an
+# operator recovers it by hand.
+CRASH_RECOVERED = "CRASH_RECOVERED"
+CRASH_LOOP_HALTED = "CRASH_LOOP_HALTED"
 
 # A verdict that is not VERIFIED is no evidence that monitoring is healthy, so
 # it degrades rather than passing for a good cycle. `MISSED` is the engine's own
@@ -103,6 +111,9 @@ HEALTHY_VERIFICATIONS = ("VERIFIED",)
 
 STATE_VERSION = 1
 MAX_STATE_BYTES = 65536
+# Crash timestamps are kept, never pruned away by a recovery, so the history
+# stays readable; the bound is what keeps the state document small.
+MAX_CRASH_HISTORY = 32
 MAX_POLICY_BYTES = 4096
 # A policy file states a window; these are the only fields this module reads,
 # and it reads them to decide whether to run at all, never to compare prices.
@@ -142,6 +153,12 @@ class Limits:
     same completed candle; `cycle_timeout_seconds` bounds one attempt;
     `max_clock_drift_seconds` is how far the wall clock may disagree with the
     monotonic source across one tick before the tick is refused.
+
+    `restart_budget` and `crash_window_seconds` are the G8B2A crash-loop bound:
+    how many crashes may be observed inside one window before this scheduler
+    stops letting itself be relaunched. launchd's own `ThrottleInterval` is 30s,
+    so a budget of 3 inside 15 minutes is reached by a process that dies on
+    start and by nothing a working scheduler does.
     """
 
     tick_seconds: float = 5.0
@@ -149,6 +166,8 @@ class Limits:
     cycle_timeout_seconds: int = 60
     max_clock_drift_seconds: int = 60
     shutdown_seconds: float = 10.0
+    restart_budget: int = 3
+    crash_window_seconds: int = 900
 
     def __post_init__(self) -> None:
         if not 0 < self.tick_seconds <= 300:
@@ -161,6 +180,11 @@ class Limits:
             raise ValueError("bounded clock drift tolerance required")
         if not 0 < self.shutdown_seconds <= 120:
             raise ValueError("bounded shutdown wait required")
+        if not 0 < self.restart_budget <= 100:
+            # Finite, and never zero: one crash must still be recoverable.
+            raise ValueError("finite restart budget required")
+        if not 0 < self.crash_window_seconds <= 86400:
+            raise ValueError("bounded crash observation window required")
 
 
 @dataclass(frozen=True)
@@ -765,6 +789,176 @@ def _parse(value: object) -> datetime | None:
 
 
 # --------------------------------------------------------------------------- #
+# G8B2A: crash-loop protection
+# --------------------------------------------------------------------------- #
+#
+# launchd is still the supervisor, and nothing here re-implements one. What it
+# cannot do is tell a scheduler that keeps dying from one that is working: with
+# `KeepAlive {SuccessfulExit: false}` it relaunches every unsuccessful exit for
+# ever, `ThrottleInterval` only spacing the attempts 30s apart. A crash loop was
+# therefore silent, unbounded, and invisible in the state file.
+#
+# The bound is in this process, because it is the only party that knows what
+# happened. A session opens by writing `clean_exit: false` and closes by writing
+# `clean_exit: true`; a start that finds the previous session still open is the
+# evidence — the only evidence there can be — that the process before it died
+# without an exit path. Those crashes are timestamped and kept, the budget
+# counts the ones inside the observation window, and once it is spent the
+# scheduler halts: it records why, durably, and **exits 0**.
+#
+# Exit 0 is the whole launchd mechanism and not a claim of success: under
+# `SuccessfulExit: false` a successful exit is precisely the one launchd does
+# not relaunch. So the loop stops without a new plist key, without
+# `launchctl unload`, and without this module retrying anything. `RunAtLoad` may
+# start the process again at the next login; it reads the halt, says so and
+# exits 0 again, which is one start and not a loop.
+
+
+def _supervision(document: dict) -> dict:
+    """The session block, defensive about a document written by an older build."""
+    block = document.get("supervision")
+    if not isinstance(block, dict):
+        block = {}
+        document["supervision"] = block
+    if not isinstance(block.get("crashes"), list):
+        block["crashes"] = []
+    return block
+
+
+def _crashes(block: dict) -> list[datetime]:
+    """Every crash the history can vouch for, in order. Unparseable entries drop."""
+    moments = [_parse(entry) for entry in block["crashes"]]
+    return sorted(moment for moment in moments if moment is not None)
+
+
+def halted_reason(state: State) -> str:
+    """The durable halt a previous session recorded, or `""`."""
+    halt = _supervision(state.document).get("halted")
+    return halt if isinstance(halt, str) else ""
+
+
+def open_session(
+    state: State, timeframes: Iterable[str], now: datetime, limits: Limits
+) -> str:
+    """Record this start and say whether it may run. Returns the halt reason, or `""`.
+
+    Called once per process, under the single-instance lock, before any tick.
+    Three outcomes:
+
+    * **Already halted.** A previous session spent the budget. Nothing is
+      counted (so a relaunch cannot inflate the history), nothing is cleared,
+      and the reason it recorded is returned unchanged until an operator
+      recovers it by hand.
+    * **Budget spent now.** The crashes inside the window reach the budget. The
+      halt is written durably, every monitored timeframe is `BLOCKED` with it,
+      and the caller must not tick.
+    * **May run.** The start is recorded. If the previous session crashed, the
+      timeframes carry `CRASH_RECOVERED` — a gap in monitoring, latched exactly
+      like an interrupted claim, so liveness alone never reads as healthy and
+      only a later good cycle clears it.
+    """
+    timeframes = tuple(timeframes)
+    document = state.document
+    block = _supervision(document)
+    halted = halted_reason(state)
+    if halted:
+        return halted
+    history = _crashes(block)
+    crashed = block.get("clean_exit") is False
+    if crashed:
+        history.append(now)
+    # The window bounds the budget; recovery moves the floor forward. Neither
+    # drops an entry, so `crashes` stays a truthful record of every crash the
+    # file has seen, bounded only by its own size limit.
+    floor = now - timedelta(seconds=limits.crash_window_seconds)
+    since = _parse(block.get("budget_from_utc"))
+    if since is not None and since > floor:
+        floor = since
+    counted = [moment for moment in history if moment >= floor]
+    block["crashes"] = [moment.isoformat() for moment in history[-MAX_CRASH_HISTORY:]]
+    block["clean_exit"] = False
+    block["last_start_utc"] = now.isoformat()
+    # This process started now, whatever the one it replaced wrote.
+    document["started_utc"] = now.isoformat()
+    if len(counted) >= limits.restart_budget:
+        return _halt(state, timeframes, now, f"{CRASH_LOOP_HALTED}:{len(counted)}")
+    if crashed:
+        reason = f"{CRASH_RECOVERED}:{len(counted)}"
+        for timeframe in timeframes:
+            frame = document["timeframes"].setdefault(timeframe, _blank(timeframe))
+            frame["health"], frame["reason"] = DEGRADED, reason
+    state.save()
+    return ""
+
+
+def close_session(state: State, now: datetime) -> None:
+    """Close the session cleanly. The next start then knows this was no crash."""
+    block = _supervision(state.document)
+    block["clean_exit"] = True
+    block["last_exit_utc"] = now.isoformat()
+    state.save()
+
+
+def _halt(state: State, timeframes: tuple[str, ...], now: datetime, reason: str) -> str:
+    """Write the halt so every reader sees it, and so no reader sees a live process."""
+    document = state.document
+    block = _supervision(document)
+    block["halted"] = reason
+    block["halted_utc"] = now.isoformat()
+    # This process does exit cleanly; it is the scheduler that is halted, and
+    # the halt itself is what the next start reads, not an unclosed session.
+    block["clean_exit"] = True
+    for timeframe in timeframes:
+        frame = document["timeframes"].setdefault(timeframe, _blank(timeframe))
+        frame["health"], frame["reason"] = BLOCKED, reason
+    document["pid"] = os.getpid()
+    document["health"] = STOPPED
+    document["reason"] = reason
+    document["heartbeat_utc"] = now.isoformat()
+    # Expired as it is written: nothing is ticking, so no reader may read this
+    # document as a live scheduler, and the reason it reads is the halt.
+    document["heartbeat_expires_utc"] = now.isoformat()
+    document["timeframes_monitored"] = list(timeframes)
+    state.save()
+    return reason
+
+
+def recover(state: State, now: datetime) -> dict:
+    """Clear a halt so the scheduler may run again. Explicit, and no history is lost.
+
+    The crash timestamps are kept; what moves is `budget_from_utc`, the floor
+    the budget counts from. So a recovery is visible in the file forever, it
+    cannot be mistaken for a scheduler that never crashed, and a scheduler that
+    starts crashing again spends a fresh budget rather than inheriting a spent
+    one. The halted frames are returned to `STOPPED` so the next tick derives
+    health from what actually happened on each timeframe — a failed verification
+    or a missed candle is a fact about a candle and survives this.
+    """
+    block = _supervision(state.document)
+    halted = halted_reason(state)
+    if not halted:
+        return {"result": "NOT_HALTED", "reason": ""}
+    block["halted"] = ""
+    block["budget_from_utc"] = now.isoformat()
+    block["recovered_utc"] = now.isoformat()
+    block["recoveries"] = int(block.get("recoveries") or 0) + 1
+    block["last_halt"] = halted
+    block["clean_exit"] = True
+    for frame in state.document["timeframes"].values():
+        if isinstance(frame, dict) and frame.get("reason") == halted:
+            frame["health"], frame["reason"] = STOPPED, ""
+    state.document["health"] = STOPPED
+    state.document["reason"] = ""
+    state.save()
+    return {
+        "result": "RECOVERED",
+        "cleared": halted,
+        "crashes_on_record": len(block["crashes"]),
+        "recoveries": block["recoveries"],
+    }
+
+
+# --------------------------------------------------------------------------- #
 # Reporting
 # --------------------------------------------------------------------------- #
 
@@ -805,6 +999,9 @@ def report(path: Path, now: datetime, *, lock_held: bool | None = None) -> dict:
         for name, frame in document["timeframes"].items()
         if isinstance(frame, dict)
     }
+    supervision = document.get("supervision")
+    supervision = supervision if isinstance(supervision, dict) else {}
+    crashes = supervision.get("crashes")
     return {
         "state": health,
         "reason": reason,
@@ -812,6 +1009,12 @@ def report(path: Path, now: datetime, *, lock_held: bool | None = None) -> dict:
         "started_utc": document.get("started_utc"),
         "heartbeat_utc": document.get("heartbeat_utc"),
         "heartbeat_expires_utc": document.get("heartbeat_expires_utc"),
+        # G8B2A. Reported whatever the health is: a crash loop that halted is
+        # not running, and the reader must be able to see why without being
+        # told to go and read a log.
+        "halted": supervision.get("halted") if isinstance(supervision.get("halted"), str) else "",
+        "crashes": len(crashes) if isinstance(crashes, list) else 0,
+        "recoveries": int(supervision.get("recoveries") or 0),
         "timeframes": frames,
     }
 
@@ -1034,6 +1237,11 @@ LAUNCHD_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <key>PYTHONPATH</key><string>{directory}</string>
   </dict>
   <key>RunAtLoad</key><true/>
+  <!-- Relaunch only an unsuccessful exit, no sooner than 30s apart. The
+       crash-loop bound lives in the scheduler, which halts by exiting 0: under
+       SuccessfulExit=false that is the one exit launchd does not relaunch, so
+       no extra key is needed and `launchctl unload` is not required to stop a
+       crash loop. Recover with `scheduler recover --state ... --confirm`. -->
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>30</integer>
   <key>ProcessType</key><string>Background</string>
@@ -1096,6 +1304,15 @@ def main(argv: list[str] | None = None) -> int:
     stop_parser = sub.add_parser("stop", help="ask a running scheduler to stop gracefully")
     stop_parser.add_argument("--state", type=Path, required=True)
 
+    recover_parser = sub.add_parser(
+        "recover", help="clear a crash-loop halt so the scheduler may run again",
+    )
+    recover_parser.add_argument("--state", type=Path, required=True)
+    recover_parser.add_argument(
+        "--confirm", action="store_true",
+        help="required: recovery is an operator decision, never automatic",
+    )
+
     plist_parser = sub.add_parser("launchd", help="print a launchd plist for this Mac")
     plist_parser.add_argument("--state", type=Path, required=True)
     plist_parser.add_argument("--label", default="com.vsignal.gold.scheduler")
@@ -1123,6 +1340,8 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
         return 0
     if args.command == "stop":
         return _stop(args.state)
+    if args.command == "recover":
+        return _recover(args.state, confirm=args.confirm)
     if args.command == "launchd":
         arguments = [
             str(args.python), "-m", "mt5.local_gold_scheduler", "run",
@@ -1149,8 +1368,22 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
     )
     client = CycleClient(args.engine, owner_token=token)
     with SingleInstance(args.state):
+        state = State(args.state, timeframes)
+        # G8B2A, before anything ticks and under the lock: record this start,
+        # and refuse to run at all if a crash loop has spent the budget.
+        halt = open_session(state, timeframes, datetime.now(UTC), limits)
+        if halt:
+            print(json.dumps({
+                "result": "HALTED", "reason": halt, "state": str(args.state),
+                "recover": "scheduler recover --state <path> --confirm",
+            }))
+            # 0 on purpose: `KeepAlive {SuccessfulExit: false}` relaunches only
+            # an unsuccessful exit, so this is what ends the loop. It is not a
+            # claim that the scheduler is healthy — the state file says
+            # STOPPED with the halt reason, and the status view reads that.
+            return 0
         scheduler = Scheduler(
-            State(args.state, timeframes),
+            state,
             timeframes,
             cycle=client,
             # The flag above is the operator saying what this run is; this is
@@ -1161,7 +1394,35 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
         )
         scheduler.install_signals()
         outcome = scheduler.run(ticks=args.ticks)
+        # Reached only by a graceful stop or a bounded run, so the next start
+        # knows this process did not crash.
+        close_session(state, datetime.now(UTC))
     print(json.dumps({**outcome, "state": str(args.state)}))
+    return 0
+
+
+def _recover(path: Path, *, confirm: bool) -> int:
+    """Clear a halt by hand. Refused while a scheduler holds the state file.
+
+    No process is signalled and no pid is read: a halt is cleared in a file, so
+    the only thing that must be true is that nobody is ticking against it. The
+    lock is that proof, and it is the same lock a scheduler takes — never a pid
+    comparison, so this command can never reach an unrelated process.
+    """
+    if SingleInstance.held(path):
+        raise SchedulerError("a scheduler holds this state file; stop it before recovering")
+    state = State(path)
+    if not halted_reason(state):
+        print(json.dumps({"result": "NOT_HALTED", "reason": "no crash-loop halt to clear"}))
+        return 0
+    if not confirm:
+        raise SchedulerError(
+            "a crash-loop halt is recorded; re-run with --confirm to clear it."
+            " Read `scheduler status` first: the crash history is kept and the"
+            " scheduler will halt again if the cause is still there"
+        )
+    outcome = recover(state, datetime.now(UTC))
+    print(json.dumps(outcome, sort_keys=True))
     return 0
 
 

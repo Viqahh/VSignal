@@ -23,7 +23,7 @@ loopback-only owner boundary as monitoring:
 | `services/engine/app/local_gold_exec.py` | Validated settings, risk gates, order lifecycle, durable ledger |
 | `services/engine/app/api/local_gold_exec.py` | `/api/local/gold/exec*`, under the existing owner guard |
 | `apps/web/app/gold/` | The five tabs, the inline SVG chart, shared view types |
-| `mt5/local_gold_scheduler.py` | G8A: independent M15/H1 completed-bar scheduling, durable state, lifecycle, the `/cycle` client. G8B1: sleep/wake clock recovery and backend-outage reporting |
+| `mt5/local_gold_scheduler.py` | G8A: independent M15/H1 completed-bar scheduling, durable state, lifecycle, the `/cycle` client. G8B1: sleep/wake clock recovery and backend-outage reporting. G8B2A: crash-loop detection, a finite restart budget and operator recovery |
 | `services/engine/app/local_gold_scheduler_status.py` | G8A: read-only scheduler health for the status view |
 
 ## What is authoritative, and what is not
@@ -294,7 +294,8 @@ established for that candle.
 - **Supervision.** `scheduler launchd` prints a launchd plist (`RunAtLoad`,
   `KeepAlive` on unsuccessful exit, `ThrottleInterval`, `ProcessType
   Background`) for the owner to install. launchd is the Mac's own supervisor;
-  nothing here re-implements one. The plist carries **no owner token** on
+  nothing here re-implements one — G8B2A below only bounds how often it may
+  relaunch a scheduler that keeps dying, and does it by exiting 0. The plist carries **no owner token** on
   purpose — a secret in a file launchd reads is a secret in plain text on disk;
   the owner adds `VSIGNAL_LOCAL_GOLD_OWNER_TOKEN` to `EnvironmentVariables` in
   a plist only they can read, and without it the run refuses rather than
@@ -361,9 +362,24 @@ Then, from the repository root and with no browser open:
 VSIGNAL_LOCAL_GOLD_OWNER_TOKEN=synthetic-owner-key-for-local-ui-only-0001 PYTHONPATH=. python3 -m mt5.local_gold_scheduler run --state /tmp/vsignal-g8a/scheduler.json --timeframe M15 --timeframe H1 --policy M15=/tmp/vsignal-g8a/scheduler-policy-M15.json --policy H1=/tmp/vsignal-g8a/scheduler-policy-H1.json --synthetic-backend
 ```
 
-`scheduler status --state ...` prints what the state file truthfully supports;
-`scheduler stop --state ...` asks it to stop; `scheduler launchd --state ...
---python ... --directory ... --log ...` prints the plist.
+`scheduler status --state ...` prints what the state file truthfully supports,
+including the crash count, any crash-loop halt and how many times it has been
+recovered; `scheduler stop --state ...` asks it to stop; `scheduler launchd
+--state ... --python ... --directory ... --log ...` prints the plist.
+
+**If `status` reports `CRASH_LOOP_HALTED`** the scheduler has stopped letting
+itself be relaunched, and the operator procedure is deliberately manual:
+
+1. Read `status`, and the `StandardErrorPath` log the plist names, to find out
+   *why* it was crashing. The halt is the symptom; nothing here diagnoses it.
+2. Fix the cause.
+3. `scheduler recover --state ... --confirm`. Without `--confirm` it refuses and
+   says so; while anything holds the lock it refuses; the crash history is kept
+   either way, and only the budget's floor moves.
+4. Start the scheduler again (or let `RunAtLoad` do it at the next login).
+
+If the cause is still there, it crashes again and halts again, which is the
+intended outcome and not a regression.
 
 ### Remaining gates before real read-only monitoring may be activated
 
@@ -452,16 +468,86 @@ sleep cases run twice, once for a monotonic source that counted the suspend and
 once for one that did not, because which of those a host shows is a platform
 detail the scheduler must not depend on.
 
+## G8B2A — crash-loop protection (offline, synthetic backend only)
+
+**Status: IMPLEMENTED / OFFLINE ONLY / PM REVIEW PENDING.** A second bounded
+reliability patch on the same scheduler. No boundary, claim, retry policy,
+instance rule or identity check is changed, and no launchd agent was installed
+or activated to build it.
+
+**What was missing.** launchd is the supervisor and stays the supervisor, but
+`KeepAlive {SuccessfulExit: false}` relaunches *every* unsuccessful exit, for
+ever; `ThrottleInterval` only spaces the attempts 30 seconds apart. So a
+scheduler that died immediately on start was relaunched for ever, and the state
+file held no evidence of it: no crash count, no restart history, nothing. A
+reproduction at the baseline confirmed all three gaps — three processes that
+each ticked once and died left an empty crash record, a fourth was free to
+start, and `started_utc` still named the *first* process, because it was written
+with `setdefault` and never refreshed.
+
+**The bound is in the scheduler, because only it knows.** A session opens by
+writing `clean_exit: false` under the single-instance lock and closes by writing
+`clean_exit: true`; a start that finds the previous session still open is the
+only evidence a crash can leave. Crashes are timestamped and kept; the budget
+counts the ones inside the observation window (`restart_budget` 3,
+`crash_window_seconds` 900 — reachable by a process that dies on start, and by
+nothing a working scheduler does).
+
+**One crash is a gap in monitoring, not a failure of the system.** The
+supervisor's own restart is allowed, and the timeframes carry
+`CRASH_RECOVERED:<n>` — latched exactly like an interrupted claim, so liveness
+alone never reads as healthy and only a later good cycle clears it. The crash
+stays on record either way.
+
+**The budget spent is a halt.** `CRASH_LOOP_HALTED:<n>` is written durably, every
+monitored timeframe is `BLOCKED` with it, the document's heartbeat is written
+already expired so no reader can read it as a live scheduler, and the process
+**exits 0**. That exit code is the whole launchd mechanism and not a claim of
+success: under `SuccessfulExit: false`, a successful exit is precisely the one
+launchd does not relaunch. The loop therefore stops with no new plist key, no
+`launchctl unload` and no retry loop anywhere in this module. `RunAtLoad` may
+start the process again at the next login; it reads the halt, says so and exits
+0 again, which is one start and not a loop. The engine's read-only status view
+needed no change to report it truthfully — the halted document is `STOPPED` with
+the halt as its reason, which is what that reader already passes through.
+
+**Recovery is the operator's, and it loses nothing.** `scheduler recover --state
+... --confirm` clears a halt. It is refused without `--confirm`, refused while
+anything holds the lock, and signals no process at all — there is no pid
+comparison in it, so it cannot reach an unrelated process. The crash timestamps
+are *kept*; what moves is `budget_from_utc`, the floor the budget counts from,
+and `recoveries`, `last_halt` and `recovered_utc` are recorded. So a recovery is
+visible in the file for ever, cannot be mistaken for a scheduler that never
+crashed, and a scheduler that starts crashing again spends a fresh budget rather
+than inheriting a spent one. Recovery clears the halt and nothing else: a failed
+verification, a missed candle or an interrupted claim is a fact about a candle
+and survives it.
+
+Thirty-four new scheduler tests cover these, on top of the 105 that were already
+there (139 in the file, 295 across the offline MT5 suite, all passing). A crash
+is a session opened and never closed, which is exactly what one is on disk, so
+no test starts a real process, installs an agent, or sleeps. They cover normal
+startup; one crash and its restart; several crashes inside the window; crashes
+outside it not spending the budget; the budget exhausted; a halt refusing every
+later start without inflating the record; the exit-0 contract through the CLI;
+recovery, its confirmation, its lock refusal and that it signals nothing;
+recovery not resetting history and a recovered scheduler halting again; no
+candle cycled twice across a crash or a crash loop; and G8B1's clock recovery,
+backend-outage degradation and per-timeframe independence still holding across
+a crash.
+
 ### Remaining G8B reliability work
 
 Named here, deliberately not built: owner-visible alerting when the scheduler
-itself stops or blocks (G8B3, needs D6); a launchd crash-loop and restart-budget
-policy so a crash loop is visible rather than silent (G8B2); log rotation and a
-bounded on-disk history of scheduler transitions (G8B2); a bounded retry policy
-for a backend that is briefly unavailable (still one attempt per claimed bar,
-never retried — the safe direction, and it still loses a recoverable cycle);
-observation of a real laptop across long runs; and the first real end-to-end run
-once the gates above are granted.
+itself stops or blocks (G8B3, needs D6); log rotation and a bounded on-disk
+history of scheduler transitions (G8B2B — the crash *count* is durable now, the
+transition history is not, and `StandardOutPath`/`StandardErrorPath` still grow
+without bound); a bounded retry policy for a backend that is briefly unavailable
+(still one attempt per claimed bar, never retried — the safe direction, and it
+still loses a recoverable cycle); observation of a real laptop across long runs,
+including a real launchd agent and a real crash loop on hardware, which no test
+here substitutes for; and the first real end-to-end run once the gates above are
+granted.
 
 ## Remaining prerequisites before any MT5 demo order may be sent
 
