@@ -49,6 +49,16 @@ _DENIAL_BRIDGE_WORDS = frozenset(
         " indicate indicates measure measures mean means prove proves"
         " support supports constitute constitutes provide provides"
         " show shows make makes claim claims state states"
+        # Verbs recorded in live output that the original set omitted, so a
+        # real denial could not reach its own claim: "does not include
+        # news", "does not represent a probability", "does not reflect
+        # historical performance". Each only lets an existing negation
+        # reach further; none creates one.
+        " include includes including represent represents"
+        " reflect reflects consider considers considered"
+        " evaluate evaluates assess assesses express expresses expressed"
+        " track tracks tracked contain contains estimate estimates"
+        " report reports"
         " ukuran menunjukkan menyatakan membuktikan mengukur"
     ).split()
 )
@@ -91,6 +101,50 @@ _MAX_DENIAL_BRIDGE_WORDS = 6
 _TRAILING_WORD = re.compile(r"([^\W\d_]+)\s*$")
 _WORD = re.compile(r"[^\W\d_]+")
 
+#: Where the clause holding a matched term ends. A subject-position denial
+#: is a property of that clause only, so the search never reads past a
+#: comma, semicolon, colon, dash or sentence terminator — "No news; the
+#: win rate is high" must stay affirmative about the win rate.
+_CLAUSE_END = re.compile(r"[,;:.!?\n\u2013\u2014-]")
+
+
+def _is_subject_denied(after: str, vocabulary: frozenset[str]) -> bool:
+    """True when the clause continuing after a matched term negates the
+    predicate governing it — "win rate is not tracked", "confidence is
+    never produced", "accuracy and historical performance are not
+    evaluated".
+
+    Needed only where the prohibited patterns are **bare topic nouns**
+    rather than affirmative phrases (`app.cross_asset.explanation`). A
+    bare noun is routinely denied by what follows it, and a lookback-only
+    policy cannot see that, so genuine disclaimers the prompt itself asks
+    for failed closed. The negation must be reached inside the same
+    clause, through bridge words, claim vocabulary and at most
+    `_MAX_CHAINED_FREE_WORDS` other words — the same allowances the
+    backward direction already makes — so an affirmative predicate ("the
+    win rate is high", "accuracy is around 70 percent") is still
+    rejected.
+
+    Known limitation, deliberately accepted: a negated predicate is read
+    as a denial of the term, not understood. "Confidence is not low"
+    denies nothing and would pass. This is the same shape-not-semantics
+    limitation the backward policy already carries, and the prompt
+    forbids producing a confidence at all.
+    """
+    clause = _CLAUSE_END.split(after, 1)[0]
+    free_words = 0
+    for word in _WORD.findall(clause.lower())[:_MAX_DENIAL_BRIDGE_WORDS]:
+        if word in _NEGATION_WORDS:
+            return True
+        if word in _DENIAL_BRIDGE_WORDS or word in _DENIAL_CHAIN_WORDS:
+            continue
+        if word in vocabulary:
+            continue
+        free_words += 1
+        if free_words > _MAX_CHAINED_FREE_WORDS:
+            return False
+    return False
+
 
 def _claim_vocabulary(patterns: tuple[re.Pattern[str], ...]) -> frozenset[str]:
     """Words appearing in the prohibited phrases themselves, so a denial
@@ -122,18 +176,32 @@ def _is_denied(before: str, after: str, vocabulary: frozenset[str]) -> bool:
     return False
 
 
-def find_affirmative_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> str | None:
+def find_affirmative_match(
+    text: str,
+    patterns: tuple[re.Pattern[str], ...],
+    *,
+    subject_denial: bool = False,
+) -> str | None:
     """First pattern that matches `text` *affirmatively* — a match the
     denial policy recognises as denied is skipped.
 
     Shared so that a surface with its own prohibited vocabulary gets the
     same denial handling rather than a second, subtly different copy of
     it.
+
+    `subject_denial` additionally recognises a denial expressed *after*
+    the match ("win rate is not tracked"). It is off by default and is
+    opted into only where the patterns are bare topic nouns, because a
+    multiword affirmative phrase ("guaranteed profit") is not denied by
+    its own predicate.
     """
     vocabulary = _claim_vocabulary(patterns)
     for pattern in patterns:
         for match in pattern.finditer(text):
-            if _is_denied(text[: match.start()], text[match.end() :], vocabulary):
+            before, after = text[: match.start()], text[match.end() :]
+            if _is_denied(before, after, vocabulary):
+                continue
+            if subject_denial and _is_subject_denied(after, vocabulary):
                 continue
             return pattern.pattern
     return None

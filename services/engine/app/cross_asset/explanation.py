@@ -33,6 +33,14 @@ from .runtime import CrossAssetAnalysis, CrossAssetExplanation, ExplanationStatu
 #: Cross-Asset explanation to the deterministic fallback with
 #: `CLAIM_VALIDATION_FAILURE` even though the output was safe. An
 #: affirmative use ("the win rate is high") is still rejected.
+#:
+#: Matched with `subject_denial=True`, because these are bare nouns: a
+#: topic noun is as often denied by what follows it ("win rate is not
+#: tracked", "accuracy and historical performance are not evaluated") as
+#: by what precedes it, and the lookback-only policy alone rejected those
+#: genuine disclaimers. The shared affirmative-phrase list
+#: (`validate_claims`) does not opt in — "guaranteed profit" is not
+#: denied by its own predicate.
 _UNSUPPORTED_CLAIM_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\b(?:news|berita|probability|probabilitas|confidence|win\s*rate"
@@ -177,7 +185,10 @@ class CrossAssetExplanationService:
                 )
                 return analysis
             if any(
-                find_affirmative_match(text, _UNSUPPORTED_CLAIM_PATTERNS) is not None
+                find_affirmative_match(
+                    text, _UNSUPPORTED_CLAIM_PATTERNS, subject_denial=True
+                )
+                is not None
                 for text in sections.prose_fields()
             ):
                 log_explanation_outcome(

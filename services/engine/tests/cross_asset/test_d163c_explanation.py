@@ -410,3 +410,63 @@ def test_denials_recorded_from_live_output_are_accepted(limitation: str) -> None
     explanations to the deterministic fallback."""
     result = _explain(_with_prose(limitations=[limitation]))
     assert result.explanation.status == "GENERATED"
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        # Denied by the predicate that follows the term (subject position),
+        # which a lookback-only policy cannot see at all.
+        "Win rate is not tracked by this system.",
+        "Confidence is not expressed as a number.",
+        "Probability is never estimated by the rule engine.",
+        "Accuracy and historical performance are not evaluated here.",
+        "News flow is not considered because no news facts were supplied.",
+        # Denied by a preceding negation reaching the term through a denial
+        # verb the original bridge set omitted.
+        "This explanation does not include news analysis.",
+        "Signal strength does not represent a probability.",
+        "The score does not reflect historical performance.",
+        "This analysis does not consider news.",
+        "The engine does not evaluate accuracy.",
+    ],
+)
+def test_a_denial_after_the_term_is_accepted(limitation: str) -> None:
+    """The Cross-Asset vocabulary is bare topic nouns, and a bare noun is
+    as often denied by what follows it as by what precedes it. With only
+    the lookback policy, every shape here failed closed as
+    CLAIM_VALIDATION_FAILURE even though the prompt asks for exactly
+    these disclaimers — which is why one request returned AVAILABLE and
+    another did not, on the same surface and the same provider."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
+    assert result.explanation.sections is not None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        # A clause boundary ends the subject-denial search, so a negation
+        # in the next clause never licenses the term.
+        "No news; the win rate is high.",
+        "No news, the win rate is high.",
+        "The win rate is high and not disclosed elsewhere.",
+        "Accuracy is around 70 percent, not that it is guaranteed.",
+        # An affirmative predicate stays affirmative.
+        "The supplied win rate is high.",
+        "Historical performance supports this setup.",
+        "Confidence is strong on this instrument.",
+    ],
+)
+def test_a_subject_position_denial_does_not_cross_its_clause(prose: str) -> None:
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+def test_subject_denial_is_not_applied_to_the_shared_phrase_list() -> None:
+    """`validate_claims` runs without `subject_denial`: a multiword
+    affirmative phrase is not denied by its own predicate, so widening it
+    there would accept "guaranteed profit is likely"."""
+    result = _explain(_with_prose(risk_invalidation="Guaranteed profit is not unusual here."))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
