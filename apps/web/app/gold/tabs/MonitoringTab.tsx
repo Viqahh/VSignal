@@ -1,7 +1,7 @@
 "use client";
 
 import { formatUtcTimestamp } from "../../../lib/format/datetime";
-import type { View } from "../types";
+import { TIMEFRAMES, type Timeframe, type View } from "../types";
 import { control, focusRing } from "../ui";
 
 const tone: Record<View["verification"], string> = {
@@ -16,31 +16,69 @@ const tone: Record<View["verification"], string> = {
 // stopped session is never described twice in two vocabularies.
 export const sessionLabel = (session: string) => (session === "LIVE" ? "ACTIVE" : session);
 
-export function MonitoringTab({ view, busy, run }: {
-  view: View | null;
+const candle = (value: string | null | undefined) =>
+  !value ? "None processed" : value === "UNREADABLE" ? "UNREADABLE" : formatUtcTimestamp(value, true);
+
+/** One timeframe at a glance. Each is its own journal, session and approval. */
+function Summary({ frame, view, failure, selected, select }: {
+  frame: Timeframe; view: View | null; failure: string; selected: boolean;
+  select: (frame: Timeframe) => void;
+}) {
+  const verification = view ? (view.simulated ? `SIMULATED ${view.verification}` : view.verification) : null;
+  return <button type="button" role="radio" aria-checked={selected} onClick={() => select(frame)}
+    className={`min-w-0 flex-1 rounded-lg border p-3 text-left text-sm ${focusRing} ${selected
+      ? "border-primary bg-primary/10" : "border-border bg-card hover:border-foreground/40"}`}>
+    <span className="flex flex-wrap items-baseline justify-between gap-2">
+      <span className="text-base font-semibold">XAU/USD {frame}</span>
+      <span className="text-xs font-semibold uppercase tracking-wider">
+        {view ? (view.running ? "ACTIVE" : "STOPPED") : "NO STATUS"}
+      </span>
+    </span>
+    {view ? <span className="mt-2 block space-y-1 break-words">
+      <span className="block font-medium">{`Verification: ${verification}`}</span>
+      <span className="block">{`Last completed candle: ${candle(view.monitor?.last_processed_bar_utc)}`}</span>
+      <span className="block">{`Missed candles: ${view.monitor?.missed ?? 0} · ${view.monitor?.latest
+        ? `Last cycle alert: ${view.monitor.latest.alert}` : `Alert: ${view.alert}`}`}</span>
+    </span> : <span className="mt-2 block break-words text-red-200">{failure || "Not loaded"}</span>}
+  </button>;
+}
+
+export function MonitoringTab({ views, failures, timeframe, select, busy, run }: {
+  views: Record<Timeframe, View | null>;
+  failures: Record<Timeframe, string>;
+  timeframe: Timeframe;
+  select: (frame: Timeframe) => void;
   busy: boolean;
   run: (action: "status" | "check" | "start" | "stop" | "consent", enabled?: boolean) => void;
 }) {
+  const view = views[timeframe];
+  const failure = failures[timeframe];
   return <div className="vs-stack">
+    <div role="radiogroup" aria-label="Monitored timeframe" className="flex flex-col gap-2 sm:flex-row">
+      {TIMEFRAMES.map((frame) => <Summary key={frame} frame={frame} view={views[frame]}
+        failure={failures[frame]} selected={frame === timeframe} select={select} />)}
+    </div>
+    <p className="text-xs text-muted-foreground">M15 and H1 are monitored independently: each has its own journal, session, approval, cooldown and alert ledger, and neither filters the other. The controls below act on {timeframe} only.</p>
     <div className="flex flex-wrap gap-2">
       <button type="button" disabled={busy} onClick={() => run("status")}
         className={`${control} border border-border`}>Refresh status</button>
       <button type="button" disabled={busy} onClick={() => run("check")}
-        className={`${control} bg-primary text-primary-foreground`}>Check Now</button>
+        className={`${control} bg-primary text-primary-foreground`}>Check Now {timeframe}</button>
       <button type="button"
         disabled={busy || !view || view.running || view.verification !== "VERIFIED"}
         onClick={() => run("start")}
-        className={`${control} border border-border`}>Start manual monitoring</button>
+        className={`${control} border border-border`}>Start {timeframe} monitoring</button>
       <button type="button" disabled={busy || !view || !view.running} onClick={() => run("stop")}
-        className={`${control} border border-border`}>Stop</button>
+        className={`${control} border border-border`}>Stop {timeframe}</button>
     </div>
+    {!view && failure && <p className="rounded-md border border-red-500 p-3 text-sm text-red-200">{timeframe} unavailable: {failure}</p>}
     {view && <>
       <div className="rounded-lg border border-border bg-card p-4" role="status" aria-live="polite">
-        <p className="font-semibold">Manual session: {view.running ? "ACTIVE" : "STOPPED"}</p>
+        <p className="font-semibold">{timeframe} manual session: {view.running ? "ACTIVE" : "STOPPED"}</p>
         <p className="mt-1 text-sm text-muted-foreground">{view.running ? "The owner's manual session is open, so an eligible alert may be reserved. Nothing observes or polls on its own: no automatic scheduler runs here." : "The manual session is stopped, so no alert can be reserved. The verification below is the last check, not an active session."}</p>
       </div>
       <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
-        <p className="text-sm font-medium">Last completed-bar verification</p>
+        <p className="text-sm font-medium">Last completed {timeframe} candle verification</p>
         <p className="text-lg font-semibold">{view.simulated ? `SIMULATED ${view.verification}` : view.verification}</p><p>{view.reason}</p>
         {view.simulated && <p className="mt-1 text-sm font-semibold">Synthetic prices and UTC mapping. This is not Monex or Twelve Data verification.</p>}
         {view.checked_at_utc && <p className="mt-1 text-xs">Checked: {formatUtcTimestamp(view.checked_at_utc, true)}</p>}
@@ -52,8 +90,8 @@ export function MonitoringTab({ view, busy, run }: {
             <dt>Source</dt><dd className="break-words">{view.broker.server} / {view.broker.symbol}</dd>
             <dt>Candle price basis</dt><dd>{view.broker.chart_price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
             <dt>Bid / Ask</dt><dd className="break-words">{view.broker.bid} / {view.broker.ask}</dd>
-            <dt>Closed M15 (server)</dt><dd className="break-words">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
-            <dt>Running M15 (server)</dt><dd className="break-words">{view.broker.running_open_server ? `${view.broker.running_open_server.replace("T", " ")} broker time${view.broker.session_gap ? " — candles skipped by a broker session gap; the closed candle above is not the current interval" : ""}` : "Unknown"}</dd>
+            <dt>Closed {timeframe} (server)</dt><dd className="break-words">{view.broker.closed_open_server.replace("T", " ")} broker time</dd>
+            <dt>Running {timeframe} (server)</dt><dd className="break-words">{view.broker.running_open_server ? `${view.broker.running_open_server.replace("T", " ")} broker time${view.broker.session_gap ? " — candles skipped by a broker session gap; the closed candle above is not the current interval" : ""}` : "Unknown"}</dd>
             <dt>Mapped UTC</dt><dd className="break-words">{view.broker.closed_open_utc ? formatUtcTimestamp(view.broker.closed_open_utc, true) : "Unverified"}</dd>
             <dt>Capture binding</dt><dd className="break-words">{view.broker.capture_after_utc
               ? <>Ran after {formatUtcTimestamp(view.broker.capture_after_utc, true)}
@@ -74,7 +112,7 @@ export function MonitoringTab({ view, busy, run }: {
           {view.reference ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
             <dt>Source</dt><dd className="break-words">{view.reference.provider} / {view.reference.symbol}</dd>
             <dt>Reference price basis</dt><dd>{view.reference.price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
-            <dt>Closed M15 UTC</dt><dd className="break-words">{formatUtcTimestamp(view.reference.open_utc, true)}</dd>
+            <dt>Closed {timeframe} UTC</dt><dd className="break-words">{formatUtcTimestamp(view.reference.open_utc, true)}</dd>
             <dt>Close</dt><dd className="break-words">{view.reference.close}</dd>
             <dt>Absolute OHLC differences</dt><dd className="break-words">{view.differences ? Object.entries(view.differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
             <dt>Signed OHLC (broker − MID)</dt><dd className="break-words">{view.signed_differences ? Object.entries(view.signed_differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
@@ -92,10 +130,10 @@ export function MonitoringTab({ view, busy, run }: {
           <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => run("consent", event.target.checked)} className={`mt-0.5 size-6 shrink-0 ${focusRing}`} />
           Enable eligible BUY/SELL notifications after a verified device binding and controlled live authorization.
         </label>
-        <p className="mt-2 text-xs text-muted-foreground">NO_TRADE stays silent. Verification never changes the canonical direction. Send status is not handset receipt.</p>
+        <p className="mt-2 text-xs text-muted-foreground">NO_TRADE stays silent. Verification never changes the canonical direction. Send status is not handset receipt. Consent applies to {timeframe} alerts only. The H1 filter for M15 is prepared but disabled pending approval.</p>
       </section>
       {view.monitor && <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="monitor-heading">
-        <h2 id="monitor-heading" className="font-semibold">Per-candle cycle audit</h2>
+        <h2 id="monitor-heading" className="font-semibold">{timeframe} per-candle cycle audit</h2>
         <p className="mt-1 text-xs text-muted-foreground">Cycles the owner-local engine recorded when it was asked for one. {view.monitor.scheduler === "NONE" ? "No scheduler runs cycles, so this list is not a heartbeat and silence here is not an outage." : "Scheduler state unverified."} Capture provenance is {view.monitor.provenance}{view.simulated ? ", and this environment is a local simulation" : ""}: the engine cannot attest whether any capture was real or synthetic.</p>
         <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
           <div><dt className="text-muted-foreground">Manual session</dt><dd className="font-semibold">{sessionLabel(view.monitor.manual_session)}</dd></div>
@@ -103,6 +141,7 @@ export function MonitoringTab({ view, busy, run }: {
           <div><dt className="text-muted-foreground">Latest candle</dt><dd className="break-words">{view.monitor.latest ? formatUtcTimestamp(view.monitor.latest.bar_open_utc, true) : "None processed"}</dd></div>
           <div><dt className="text-muted-foreground">Watermark</dt><dd className="break-words">{view.monitor.last_processed_bar_utc && view.monitor.last_processed_bar_utc !== "UNREADABLE" ? formatUtcTimestamp(view.monitor.last_processed_bar_utc, true) : view.monitor.last_processed_bar_utc ?? "None"}</dd></div>
           <div><dt className="text-muted-foreground">Cycles</dt><dd>{view.monitor.cycles_recorded}</dd></div>
+          <div><dt className="text-muted-foreground">Missed candles</dt><dd>{view.monitor.missed ?? 0}</dd></div>
           <div><dt className="text-muted-foreground">Unusable candles</dt><dd>{view.monitor.gaps}</dd></div>
           <div><dt className="text-muted-foreground">Interrupted</dt><dd>{view.monitor.interrupted}</dd></div>
         </dl>

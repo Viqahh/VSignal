@@ -8,6 +8,7 @@ const token = "o".repeat(32);
 const context = (action: string) => ({ params: Promise.resolve({ action }) });
 
 const view: View = {
+  timeframe: "M15",
   running: false, consent: false, device_bound: false, verification: "VERIFIED",
   reason: "Approved M15 broker comparison passed",
   broker: { server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2700.00", ask: "2700.30",
@@ -101,7 +102,8 @@ describe("Gold Monitor five-tab interface", () => {
     fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await screen.findByRole("tab", { name: "Overview" });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(execView ? 2 : 1));
+    // Then the H1 summary, which this file does not configure: its failure is its own.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(execView ? 3 : 2));
   }
 
   const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
@@ -121,7 +123,7 @@ describe("Gold Monitor five-tab interface", () => {
     tab("Settings");
     expect(await screen.findByText("Account and terminal connection")).toBeInTheDocument();
     tab("Monitoring");
-    expect(await screen.findByText("Last completed-bar verification")).toBeInTheDocument();
+    expect(await screen.findByText("Last completed M15 candle verification")).toBeInTheDocument();
   });
 
   it("keeps the arrow keys on the tab list", async () => {
@@ -302,6 +304,93 @@ describe("Gold Monitor five-tab interface", () => {
     expect(gates.getAllByText("NOT GRANTED")).toHaveLength(7);
     expect(screen.getByText(/disabled button in the browser\s+authorizes nothing/)).toBeInTheDocument();
   });
+  it("shows automatic execution off, its timeframes and the inactive H1 filter", async () => {
+    await open({ ...exec, auto: {
+      enabled: false, timeframes: ["M15"], h1_filter_for_m15: "INACTIVE",
+      candidates: { M15: { state: "ELIGIBLE", detail: "M15 BUY on the completed bar." },
+        H1: { state: "NO_JOURNAL", detail: "No H1 monitoring journal is configured." } },
+      attempts: [], detail: "All timeframes share one ledger, one risk budget and one set of limits.",
+    } });
+    tab("Auto Execution");
+    expect(await screen.findByText("AUTO OFF")).toBeInTheDocument();
+    expect(screen.getByText("ELIGIBLE")).toBeInTheDocument();
+    expect(screen.getByText("NO_JOURNAL")).toBeInTheDocument();
+    expect(screen.getByText("INACTIVE")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run automatic pass now" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "H1" }));
+    fireEvent.click(screen.getByRole("button", { name: "On (simulated)" }));
+    fetchMock.mockResolvedValueOnce(json(exec));
+    fireEvent.click(screen.getByRole("button", { name: "Save execution settings" }));
+    // open() made three calls (both timeframe summaries and the execution view); Save is the fourth.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    const [saveUrl, saveInit] = fetchMock.mock.calls[3];
+    expect(saveUrl).toBe("/api/local-gold/exec-settings");
+    const body = JSON.parse((saveInit as RequestInit).body as string);
+    expect(body.auto_execute).toBe(true);
+    expect(body.auto_timeframes).toEqual(["M15", "H1"]);
+  });
+
+  it("runs an automatic pass through the engine and reports what it did", async () => {
+    const autoOn = { ...exec, auto: {
+      enabled: true, timeframes: ["M15" as const], h1_filter_for_m15: "INACTIVE" as const,
+      candidates: { M15: { state: "ELIGIBLE", detail: "" }, H1: { state: "NOT_ENABLED", detail: "" } },
+      attempts: [{ timeframe: "M15" as const, bar_open: "2026-09-23T11:45:00+00:00", nonce: "n",
+        direction: "BUY", claimed: "2026-09-23T12:00:01+00:00", outcome: "OPEN",
+        intent_id: "SIMULATED:M15:BUY:2026-09-23T11:45:00+00:00", detail: "OPEN" }],
+      detail: "" } };
+    await open(autoOn);
+    tab("Auto Execution");
+    expect(await screen.findByText("AUTO ON")).toBeInTheDocument();
+    fetchMock.mockResolvedValueOnce(json({ ...autoOn, auto_result: { state: "RAN", events: [],
+      timeframes: { M15: { state: "ATTEMPTED", outcome: "OPEN" }, H1: { state: "NOT_ENABLED" } } } }));
+    fireEvent.click(screen.getByRole("button", { name: "Run automatic pass now" }));
+    expect(await screen.findByText("Automatic pass: RAN · M15 OPEN")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const [url, init] = fetchMock.mock.calls[3];
+    expect(url).toBe("/api/local-gold/exec-auto");
+    expect((init as RequestInit).method).toBe("POST");
+  });
+
+  it("runs the 30-second automatic pass only while auto is on, beside both timeframes", async () => {
+    const interval = vi.spyOn(window, "setInterval");
+    try {
+      await open();
+      expect(interval.mock.calls.some(([, delay]) => delay === 30_000)).toBe(false);
+      cleanup();
+      fetchMock.mockReset();
+      const autoOn = { ...exec, auto: {
+        enabled: true, timeframes: ["M15" as const, "H1" as const],
+        h1_filter_for_m15: "INACTIVE" as const,
+        candidates: { M15: { state: "ELIGIBLE", detail: "" }, H1: { state: "ELIGIBLE", detail: "" } },
+        attempts: [], detail: "" } };
+      await open(autoOn);
+      const timer = interval.mock.calls.find(([, delay]) => delay === 30_000);
+      expect(timer).toBeDefined();
+      fetchMock.mockResolvedValueOnce(json({ ...autoOn, auto_result: { state: "RAN", events: [],
+        timeframes: { M15: { state: "NO_NEW_BAR" }, H1: { state: "NO_NEW_BAR" } } } }));
+      (timer![0] as () => void)();
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+      const [url, init] = fetchMock.mock.calls[3];
+      expect(url).toBe("/api/local-gold/exec-auto");
+      expect((init as RequestInit).method).toBe("POST");
+      // Quiet: a pass that attempted nothing leaves no notice and never locks the controls.
+      expect(screen.queryByText(/Automatic pass:/)).not.toBeInTheDocument();
+      tab("Monitoring");
+      expect(screen.getByRole("radio", { name: /XAU\/USD H1/ })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Check Now M15" })).toBeEnabled();
+    } finally {
+      interval.mockRestore();
+    }
+  });
+
+  it("labels each ledger row with its timeframe and origin", async () => {
+    await open({ ...exec, orders: [{ ...exec.orders[0], timeframe: "H1", origin: "AUTO" },
+      exec.orders[1]] });
+    tab("Trade History");
+    expect((await screen.findAllByText("H1 · AUTO")).length).toBeGreaterThan(0);
+    // A row from before G6 is shown as what it was: M15, owner-submitted.
+    expect(screen.getAllByText("M15 · MANUAL").length).toBeGreaterThan(0);
+  });
 });
 
 describe("Gold execution BFF", () => {
@@ -324,6 +413,20 @@ describe("Gold execution BFF", () => {
     vi.unstubAllGlobals();
     delete process.env.VSIGNAL_LOCAL_GOLD_ENABLED;
     delete process.env.VSIGNAL_LOCAL_GOLD_OWNER_TOKEN;
+  });
+
+  it("forwards the automatic pass only as an owner POST from this origin", async () => {
+    fetchMock.mockResolvedValueOnce(json({ ...exec, auto_result: { state: "DISABLED",
+      events: [], timeframes: {} } }));
+    const response = await POST(request("exec-auto", "POST"), context("exec-auto"));
+    expect(response.status).toBe(200);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/api/local/gold/exec/auto");
+    expect((await GET(request("exec-auto", "GET"), context("exec-auto"))).status).toBe(405);
+    const forged = new Request("http://localhost/api/local-gold/exec-auto", {
+      method: "POST", headers: { "x-local-owner-token": token, origin: "http://evil.test" },
+    });
+    expect((await POST(forged, context("exec-auto"))).status).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("refuses an action that is not in the allow-list", async () => {

@@ -1,5 +1,9 @@
 /** Shapes the owner-local engine returns. Everything here is read-only to the page. */
 
+/** Each is its own engine journal, session, approval and alert ledger. */
+export const TIMEFRAMES = ["M15", "H1"] as const;
+export type Timeframe = (typeof TIMEFRAMES)[number];
+
 export type Cycle = {
   bar_open_utc: string;
   recorded_utc: string;
@@ -12,6 +16,7 @@ export type Cycle = {
 
 export type View = {
   simulated?: boolean;
+  timeframe?: Timeframe;
   running: boolean;
   consent: boolean;
   device_bound: boolean;
@@ -40,6 +45,7 @@ export type View = {
     last_processed_bar_utc: string | null;
     latest: Cycle | null;
     cycles_recorded: number;
+    missed?: number;
     gaps: number;
     interrupted: number;
     last_cycle_utc: string | null;
@@ -76,6 +82,38 @@ export type Order = {
   gross: string | null;
   fees: string | null;
   net: string | null;
+  /** Absent on ledgers written before G6, which were all M15 and manual. */
+  timeframe?: "M15" | "H1";
+  origin?: "MANUAL" | "AUTO";
+};
+
+export type AutoTimeframe = "M15" | "H1";
+
+export type AutoAttempt = {
+  timeframe: AutoTimeframe;
+  bar_open: string;
+  nonce: string;
+  direction: string;
+  claimed: string;
+  outcome: string;
+  intent_id: string | null;
+  detail: string | null;
+};
+
+export type AutoView = {
+  enabled: boolean;
+  timeframes: AutoTimeframe[];
+  h1_filter_for_m15: "INACTIVE";
+  candidates: Record<AutoTimeframe, { state: string; detail: string }>;
+  attempts: AutoAttempt[];
+  detail: string;
+};
+
+export type AutoResult = {
+  state: string;
+  detail?: string;
+  events: string[];
+  timeframes: Partial<Record<AutoTimeframe, { state: string; detail?: string; outcome?: string }>>;
 };
 
 export type ExecSettings = {
@@ -96,9 +134,14 @@ export type ExecSettings = {
   max_concurrent: number;
   cooldown_minutes_after_tp: number;
   max_reentry_after_sl: number;
+  max_spread?: string;
+  max_exposure_lots?: string;
+  auto_execute?: boolean;
+  auto_timeframes?: AutoTimeframe[];
 };
 
 export type ExecView = {
+  auto?: AutoView;
   simulated: boolean;
   execution_authorization: { simulated: string; mt5_demo: string; live: string };
   connection: { kind: string | null; state: "CONNECTED" | "DISCONNECTED"; error: string | null;
@@ -118,7 +161,7 @@ export type ExecView = {
   plan: null | { allowed: boolean; gates: Gate[]; lot: string | null; sl: string | null;
     tp: string | null; reference_price: string | null };
   signal: { direction: string; bar_open_utc: string | null; entry: string | null;
-    verification: string };
+    verification: string; timeframe?: AutoTimeframe };
   orders: Order[];
   performance: Record<string, { closed_trades: number; wins: number; losses: number; net: string;
     win_rate: string | null; sample_note: string }>;
@@ -139,7 +182,8 @@ export type ExecAction =
   | "exec-submit"
   | "exec-step"
   | "exec-kill"
-  | "exec-reset";
+  | "exec-reset"
+  | "exec-auto";
 
 export const TABS = [
   { id: "overview", label: "Overview" },

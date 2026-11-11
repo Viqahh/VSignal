@@ -21,9 +21,14 @@ const ROUTES: Record<string, { path: string; method: "GET" | "POST"; body?: bool
   "exec-step": { path: "/exec/step", method: "POST", body: true },
   "exec-kill": { path: "/exec/kill", method: "POST", body: true },
   "exec-reset": { path: "/exec/reset", method: "POST" },
+  "exec-auto": { path: "/exec/auto", method: "POST" },
 };
 
 const MAX_BODY = 4096;
+// Each monitored timeframe is its own engine journal, selected by the engine's
+// own `?timeframe=` query. M15 is the bare route. Execution routes take no
+// timeframe: the engine's automatic pass covers M15 and H1 itself.
+const TIMEFRAMES = ["M15", "H1"] as const;
 
 const reply = (body: unknown, status: number) => NextResponse.json(body, {
   status, headers: { "Cache-Control": "no-store" },
@@ -50,6 +55,12 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
     return reply({ error: "authorization required" }, 401);
   }
   if (route.method !== method) return reply({ error: "wrong method" }, 405);
+  const requested = new URL(request.url).searchParams.get("timeframe") ?? "M15";
+  if (!(TIMEFRAMES as readonly string[]).includes(requested)
+    || (action.startsWith("exec") && requested !== "M15")) {
+    return reply({ error: "invalid timeframe" }, 400);
+  }
+  const query = requested === "M15" ? "" : `?timeframe=${requested}`;
   let body: string | undefined;
   if (route.body) {
     const raw = await request.text();
@@ -67,7 +78,7 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
     }
   }
   try {
-    const upstream = await callEngine(`/api/local/gold${route.path}`, {
+    const upstream = await callEngine(`/api/local/gold${route.path}${query}`, {
       method,
       headers: { Authorization: `Bearer ${expected}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       body,
@@ -94,6 +105,11 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
       return reply(data, 200);
     }
     if (!["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"].includes(String(data.verification))) {
+      return reply({ error: "invalid local engine response" }, 502);
+    }
+    // Exactly the timeframe requested. Another timeframe, a malformed value or
+    // none at all (an engine from before H1) could be M15's journal shown as H1.
+    if (data.timeframe !== requested) {
       return reply({ error: "invalid local engine response" }, 502);
     }
     return reply(process.env.VSIGNAL_LOCAL_GOLD_DEMO === "true" ? { ...data, simulated: true } : data, 200);

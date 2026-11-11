@@ -601,12 +601,13 @@ def test_two_concurrent_reservations_cannot_both_claim_the_budget(store, broker)
     )
     first = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
                        now=NOW, positions=())
+    # Same direction on another bar: an opposite one is refused earlier, as a hedge.
+    other = signal(nonce="nonce-2", bar=NOW - timedelta(minutes=30))
     second = plan_entry(store=store, broker=broker, settings=policy,
-                        signal=signal("SELL", nonce="nonce-2"), now=NOW, positions=())
+                        signal=other, now=NOW, positions=())
     assert first.allowed and second.allowed
     one, _ = reserve(store, broker, first, signal(), settings=policy)
-    two, reason = reserve(store, broker, second, signal("SELL", nonce="nonce-2"),
-                          settings=policy)
+    two, reason = reserve(store, broker, second, other, settings=policy)
     assert one is not None
     assert two is None
     assert "Aggregate risk ceiling" in reason

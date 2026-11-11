@@ -93,7 +93,7 @@ def test_mt5_connection_reads_a_local_export_without_credentials(
         "login_masked": "MT5-****1234", "server": "Monex-Demo", "currency": "USD",
         "is_demo": True, "balance": "1000", "equity": "1000", "free_margin": "950",
         "leverage": 100, "read_at_utc": datetime.now(UTC).isoformat(),
-        "bid": "2700", "ask": "2700.30",
+        "bid": "2700", "ask": "2700.30", "positions": [],
         "symbol_spec": {"symbol": "XAUUSD.m", "volume_min": "0.01", "volume_step": "0.01",
                         "volume_max": "20", "contract_size": "100", "digits": 2,
                         "trade_allowed": True},

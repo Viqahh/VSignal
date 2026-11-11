@@ -16,7 +16,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.local_gold import _guard, _journal
+from app.api.local_gold import _guard, _journal, _policy_for
+from app.local_gold_auto import auto_tick, preview
 from app.local_gold_broker import (
     BrokerUnavailable,
     Mt5LocalReadOnlyBroker,
@@ -41,6 +42,17 @@ from app.local_gold_exec import (
 )
 
 router = APIRouter(prefix="/api/local/gold/exec", tags=["local-gold-exec"])
+
+
+def _journals() -> dict:
+    """Each timeframe's own monitoring journal, or None where it is not configured."""
+    found = {}
+    for timeframe in ("M15", "H1"):
+        try:
+            found[timeframe] = _journal(timeframe)
+        except HTTPException:
+            found[timeframe] = None
+    return found
 
 CHART_BARS = 60
 MT5_ACCOUNT_FILE = "VSIGNAL_LOCAL_GOLD_MT5_ACCOUNT_FILE"
@@ -140,7 +152,27 @@ def _state() -> dict:
             positions=positions,
         ).as_dict()
 
+    journals = _journals()
+    auto = {
+        "enabled": settings.auto_execute and settings.mode == "SIMULATED",
+        "timeframes": list(settings.auto_timeframes),
+        "h1_filter_for_m15": "INACTIVE",
+        "candidates": {
+            timeframe: preview(store, journals[timeframe], timeframe, now,
+                               _policy_for(timeframe))
+            for timeframe in ("M15", "H1")
+        },
+        "attempts": store.auto_attempts(20),
+        "detail": (
+            "Each pass settles and reconciles the SIMULATED book, then acts at most once per "
+            "completed bar of each enabled timeframe on the decision its monitoring cycle "
+            "verified. All timeframes share one ledger, one risk budget and one set of limits. "
+            "The H1 filter for M15 is not approved and is not applied."
+        ),
+    }
+
     return {
+        "auto": auto,
         "simulated": connection.get("kind") == "SIMULATED",
         "execution_authorization": {
             "simulated": "AVAILABLE",
@@ -178,6 +210,7 @@ def _state() -> dict:
             "bar_open_utc": signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
             "entry": str(signal.entry) if signal.entry else None,
             "verification": signal.verification,
+            "timeframe": signal.timeframe,
         },
         "orders": store.orders(200),
         "performance": performance(store),
@@ -282,6 +315,25 @@ def submit_entry(request: Request) -> dict:
         # failed; the truth is that the broker could not answer.
         raise HTTPException(503, str(exc)) from exc
     return {"outcome": outcome, **_state()}
+
+
+@router.post("/auto")
+def auto(request: Request) -> dict:
+    """Run one automatic SIMULATED execution pass. Idempotent per completed bar."""
+    _guard(request)
+    journal = _journal()
+    store = ExecStore(journal.open)
+    try:
+        broker = _broker(store, journal)
+    except BrokerUnavailable as exc:
+        broker = None
+        result = {"state": "BROKER_UNAVAILABLE", "detail": str(exc)[:300], "events": [],
+                  "timeframes": {}}
+    else:
+        result = auto_tick(store=store, broker=broker, journals=_journals(),
+                           policies={tf: _policy_for(tf) for tf in ("M15", "H1")},
+                           now=datetime.now(UTC))
+    return {"auto_result": result, "events": result.get("events", []), **_state()}
 
 
 class StepRequest(BaseModel):

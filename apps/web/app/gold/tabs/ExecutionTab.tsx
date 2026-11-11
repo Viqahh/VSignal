@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { ExecAction, ExecSettings, ExecView } from "../types";
+import type { AutoTimeframe, ExecAction, ExecSettings, ExecView } from "../types";
 import { Badge, Card, Empty, GateList, control, focusRing } from "../ui";
 
 const field = `min-h-11 w-full rounded-md border border-border bg-background px-3 text-sm
@@ -60,6 +60,14 @@ export function ExecutionTab({ exec, busy, run }: {
   const plan = exec.plan;
   const spec = exec.symbol_spec;
   const blocked = plan?.gates.filter((gate) => gate.state === "BLOCK") ?? [];
+  const auto = exec.auto;
+  const autoFrames: AutoTimeframe[] = draft.auto_timeframes ?? ["M15"];
+  const toggleFrame = (frame: AutoTimeframe) => {
+    const next = autoFrames.includes(frame)
+      ? autoFrames.filter((item) => item !== frame) : [...autoFrames, frame];
+    // At least one timeframe stays selected; the engine refuses an empty set.
+    if (next.length) set("auto_timeframes", (["M15", "H1"] as const).filter((item) => next.includes(item)));
+  };
 
   return <div className="vs-stack">
     <div role="note" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
@@ -88,6 +96,66 @@ export function ExecutionTab({ exec, busy, run }: {
           {!connected && <p className="mt-3 text-sm text-muted-foreground">
             Connect an account on the Settings tab before enabling a mode.
           </p>}
+        </Card>
+
+        <Card title="Automatic execution (SIMULATED)"
+          aside={<Badge kind={auto?.enabled ? "warn" : "flat"}>
+            {auto?.enabled ? "AUTO ON" : "AUTO OFF"}
+          </Badge>}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Choice label="Automatic entries" value={draft.auto_execute ? "ON" : "OFF"}
+              disabled={!connected || !exec.simulated}
+              onChange={(next) => set("auto_execute", next === "ON")}
+              options={[{ id: "OFF", label: "Off" }, { id: "ON", label: "On (simulated)" }]} />
+            <fieldset className="min-w-0">
+              <legend className="text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
+                Timeframes acted on
+              </legend>
+              <div className="mt-2 flex flex-wrap gap-2" role="group">
+                {(["M15", "H1"] as const).map((frame) => <button key={frame} type="button"
+                  aria-pressed={autoFrames.includes(frame)} onClick={() => toggleFrame(frame)}
+                  className={`${control} border ${autoFrames.includes(frame)
+                    ? "border-primary bg-primary text-primary-foreground font-semibold"
+                    : "border-border text-foreground"}`}>{frame}</button>)}
+              </div>
+            </fieldset>
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            {auto?.detail ?? "Automatic execution acts once per completed bar on the decision the monitoring cycle verified."}
+          </p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            H1 filter for M15: <span className="font-semibold">{auto?.h1_filter_for_m15 ?? "INACTIVE"}</span>{" "}
+            (not approved, never applied). Each timeframe trades only its own verified decision.
+          </p>
+          {auto && <dl className="mt-3 space-y-2 text-sm">
+            {(["M15", "H1"] as const).map((frame) => <div key={frame}
+              className="flex flex-wrap justify-between gap-x-3">
+              <dt className="font-semibold">{frame}</dt>
+              <dd className="text-right"><Badge kind={auto.candidates[frame]?.state === "ELIGIBLE"
+                ? "good" : "flat"}>{auto.candidates[frame]?.state ?? "—"}</Badge></dd>
+              <dd className="w-full text-xs text-muted-foreground">{auto.candidates[frame]?.detail}</dd>
+            </div>)}
+          </dl>}
+          <button type="button" disabled={busy || !connected || !auto?.enabled}
+            onClick={() => run("exec-auto")}
+            className={`${control} mt-3 border border-border`}>Run automatic pass now</button>
+          <p className="mt-2 text-xs text-muted-foreground">
+            While automatic entries are on and this page is open, a pass also runs every 30
+            seconds. A pass never trades the same completed bar twice, so running it again is safe.
+          </p>
+          {auto && auto.attempts.length > 0 && <div className="mt-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-secondary-foreground">
+              Recent automatic attempts
+            </p>
+            <ul className="mt-2 space-y-1 text-xs">
+              {auto.attempts.slice(0, 6).map((attempt) => <li key={`${attempt.timeframe}-${attempt.bar_open}`}>
+                <span className="font-semibold">{attempt.timeframe}</span> {attempt.direction} ·
+                bar {attempt.bar_open} · <span className="font-semibold">{attempt.outcome}</span>
+                {attempt.detail && attempt.detail !== attempt.outcome
+                  ? <span className="text-muted-foreground"> — {attempt.detail}</span> : null}
+              </li>)}
+            </ul>
+          </div>}
         </Card>
 
         <Card title="Lot management">
@@ -196,7 +264,13 @@ export function ExecutionTab({ exec, busy, run }: {
             <Number_ label="Maximum trades per day" value={draft.max_trades_per_day}
               onChange={(value) => set("max_trades_per_day", Number(value) || 0)} />
             <Number_ label="Maximum concurrent positions" value={draft.max_concurrent}
-              onChange={(value) => set("max_concurrent", Number(value) || 0)} />
+              onChange={(value) => set("max_concurrent", Number(value) || 0)}
+              hint="Shared by M15 and H1 and by manual entries." />
+            <Number_ label="Maximum spread (price units)" value={draft.max_spread ?? "0.50"}
+              step="0.01" onChange={(value) => set("max_spread", value)} />
+            <Number_ label="Maximum exposure (lots)" value={draft.max_exposure_lots ?? "1.00"}
+              step="0.01" onChange={(value) => set("max_exposure_lots", value)}
+              hint="Total live volume across every timeframe, broker positions included." />
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
             24-hour eligibility means every hour the market is actually open and every gate passes,
@@ -226,7 +300,8 @@ export function ExecutionTab({ exec, busy, run }: {
           </Badge>}>
           {plan ? <dl className="space-y-2 text-sm">
             <div className="flex justify-between gap-3"><dt>Direction</dt>
-              <dd className="font-semibold">{exec.signal.direction}</dd></div>
+              <dd className="font-semibold">{exec.signal.direction}
+                {exec.signal.timeframe ? ` · ${exec.signal.timeframe}` : ""}</dd></div>
             <div className="flex justify-between gap-3"><dt>Volume</dt>
               <dd className="tabular-nums">{plan.lot ?? "—"}</dd></div>
             <div className="flex justify-between gap-3"><dt>Reference price</dt>
