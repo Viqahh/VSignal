@@ -108,34 +108,100 @@ _WORD = re.compile(r"[^\W\d_]+")
 _CLAUSE_END = re.compile(r"[,;:.!?\n\u2013\u2014-]")
 
 
+#: What a negated predicate may deny for the denial to be recognised: the
+#: **factual absence** of the term - that it is not provided, not
+#: tracked, not calculated, not available. This is the only
+#: subject-position shape that denies a bare topic noun instead of
+#: asserting something about it. A negated *value or quality*
+#: ("confidence is not low", "win rate is not poor") is an unsupported
+#: assessment of the very thing this surface has no basis for, so it is
+#: not here and is rejected. Adding a word here widens what passes, so
+#: the set is closed deliberately and an unlisted predicate fails closed.
+_ABSENCE_WORDS = frozenset(
+    (
+        "available applicable provided supplied tracked calculated computed"
+        " evaluated estimated measured produced reported considered included"
+        " expressed assessed disclosed derived claimed implied established"
+        " known determined quantified published recorded predicted forecast"
+        " forecasted verified validated given observed collected generated"
+        " offered shown indicated stated modelled modeled exist exists"
+        # Indonesian equivalents, matching the Indonesian claim vocabulary.
+        " tersedia disediakan dihitung dilacak diukur diklaim diketahui"
+    ).split()
+)
+
+#: The only words that may stand between a negation and its absence
+#: predicate - articles, copulas and light adverbs ("is not yet tracked",
+#: "is not currently available"). Anything else ends the search and fails
+#: closed, so "is not something we publish" is not recognised.
+_ABSENCE_SKIP_WORDS = frozenset(
+    (
+        "a an the any be been being is are was were it this that our"
+        " yet currently directly explicitly actually ever independently"
+        " akan sedang ini itu secara"
+    ).split()
+)
+
+#: A contrast re-asserts what the clause before it denied - "win rate is
+#: not tracked but is high" denies nothing. A subject-position denial is
+#: therefore refused when its sentence also carries one of these, because
+#: this policy reads shapes, not meaning, and cannot judge what the
+#: contrasting clause asserts.
+_CONTRAST_WORDS = frozenset(
+    {"but", "although", "though", "however", "whereas", "while", "tetapi", "namun"}
+)
+
+#: Where the sentence holding a matched term ends. The contrast check
+#: reads the whole sentence, not just the clause, because a contrast is
+#: expressed in a *following* clause.
+_SENTENCE_END = re.compile(r"[.!?\n]")
+
+
+def _denies_absence(words: list[str]) -> bool:
+    """True when the words following a negation deny that the term is
+    available at all, rather than asserting a value or quality for it."""
+    for word in words[:_MAX_DENIAL_BRIDGE_WORDS]:
+        if word in _ABSENCE_WORDS:
+            return True
+        if word in _ABSENCE_SKIP_WORDS:
+            continue
+        return False
+    return False
+
+
+def _asserts_contrast(after: str) -> bool:
+    sentence = _SENTENCE_END.split(after, 1)[0]
+    return any(word in _CONTRAST_WORDS for word in _WORD.findall(sentence.lower()))
+
+
 def _is_subject_denied(after: str, vocabulary: frozenset[str]) -> bool:
-    """True when the clause continuing after a matched term negates the
-    predicate governing it — "win rate is not tracked", "confidence is
-    never produced", "accuracy and historical performance are not
-    evaluated".
+    """True when the clause continuing after a matched term denies that
+    the term exists at all: "win rate is not tracked", "confidence is not
+    available", "accuracy and historical performance are not evaluated".
 
     Needed only where the prohibited patterns are **bare topic nouns**
     rather than affirmative phrases (`app.cross_asset.explanation`). A
     bare noun is routinely denied by what follows it, and a lookback-only
     policy cannot see that, so genuine disclaimers the prompt itself asks
-    for failed closed. The negation must be reached inside the same
-    clause, through bridge words, claim vocabulary and at most
-    `_MAX_CHAINED_FREE_WORDS` other words — the same allowances the
-    backward direction already makes — so an affirmative predicate ("the
-    win rate is high", "accuracy is around 70 percent") is still
-    rejected.
+    for failed closed.
 
-    Known limitation, deliberately accepted: a negated predicate is read
-    as a denial of the term, not understood. "Confidence is not low"
-    denies nothing and would pass. This is the same shape-not-semantics
-    limitation the backward policy already carries, and the prompt
-    forbids producing a confidence at all.
+    Three conditions, all required. The negation must be reached inside
+    the same clause, through bridge words, claim vocabulary and at most
+    `_MAX_CHAINED_FREE_WORDS` other words - the same allowances the
+    backward direction already makes - so an affirmative predicate ("the
+    win rate is high") is rejected. What the negation denies must be the
+    term's **factual absence** (`_ABSENCE_WORDS`), never a value or
+    quality: "confidence is not low" asserts a confidence assessment as
+    surely as "confidence is high" does, and both are rejected. And the
+    sentence must carry no contrast (`_CONTRAST_WORDS`), which would
+    re-assert what the denial appeared to withdraw.
     """
     clause = _CLAUSE_END.split(after, 1)[0]
+    words = _WORD.findall(clause.lower())
     free_words = 0
-    for word in _WORD.findall(clause.lower())[:_MAX_DENIAL_BRIDGE_WORDS]:
+    for index, word in enumerate(words[:_MAX_DENIAL_BRIDGE_WORDS]):
         if word in _NEGATION_WORDS:
-            return True
+            return _denies_absence(words[index + 1 :]) and not _asserts_contrast(after)
         if word in _DENIAL_BRIDGE_WORDS or word in _DENIAL_CHAIN_WORDS:
             continue
         if word in vocabulary:

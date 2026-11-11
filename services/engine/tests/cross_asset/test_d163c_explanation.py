@@ -470,3 +470,88 @@ def test_subject_denial_is_not_applied_to_the_shared_phrase_list() -> None:
     there would accept "guaranteed profit is likely"."""
     result = _explain(_with_prose(risk_invalidation="Guaranteed profit is not unusual here."))
     assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "Win rate is not provided.",
+        "Confidence is not available.",
+        "Probability is not calculated by the deterministic engine.",
+        "Accuracy is not measured on this surface.",
+        "Historical performance is not recorded.",
+        "Win rate is not yet tracked.",
+        "Confidence is not currently available.",
+        "Akurasi tidak tersedia.",
+        "Probabilitas tidak dihitung.",
+    ],
+)
+def test_a_factual_absence_disclaimer_is_accepted(limitation: str) -> None:
+    """The only subject-position shape that denies a bare topic noun is
+    one saying the term is absent - not provided, not tracked, not
+    calculated, not available."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
+    assert result.explanation.sections is not None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        # A negated value or quality asserts an assessment of the very
+        # thing this surface has no basis for. "Confidence is not low"
+        # claims a confidence as surely as "confidence is high" does.
+        "Confidence is not low.",
+        "Win rate is not low.",
+        "Accuracy is not poor.",
+        "Confidence is not weak.",
+        "Probability is not small.",
+        "Win rate is not below average.",
+        "Accuracy is not 70 percent.",
+        "Historical performance is not bad.",
+        "Confidence is not negligible.",
+        "Win rate is not unimpressive.",
+        # An unlisted predicate is not a recognised absence denial and
+        # fails closed rather than being guessed at.
+        "Win rate is not something we publish.",
+    ],
+)
+def test_a_negated_value_is_not_a_denial(prose: str) -> None:
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        # A contrast re-asserts what the denial appeared to withdraw, and
+        # this policy cannot judge what the contrasting clause says.
+        "Win rate is not tracked but is high.",
+        "Confidence is not available, although it is strong.",
+        "Accuracy is not measured, however the setup looks reliable.",
+        "Historical performance is not recorded though it is favourable.",
+    ],
+)
+def test_an_absence_denial_followed_by_a_contrast_fails_closed(prose: str) -> None:
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No historical performance or accuracy is claimed.",
+        "No news or probability facts were supplied.",
+        "This is not a confidence or a win rate figure.",
+        "No attempt is made to compute a win rate.",
+    ],
+)
+def test_the_chained_denial_safeguard_is_unchanged(prose: str) -> None:
+    """These four are safe prose that still fails closed. Narrowing the
+    subject-position check must not have quietly accepted them: the
+    chained-denial end rule and the bridge-word ceiling are untouched,
+    and loosening either needs its own demonstrably safe correction."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
