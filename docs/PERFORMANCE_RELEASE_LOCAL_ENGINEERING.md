@@ -1,6 +1,6 @@
 # Historical release: local engineering inventory
 
-**Status: engineering preview only; A13B exception PROPOSED, not accepted; PUBLICATION BLOCKED.** This branch does not record rights, product/security approval, a final publication manifest or an approved artifact pin. The public reader therefore refuses every artifact and falls back to zero-fetch Showcase.
+**Status: owner-authorized local engineering preview only; PUBLICATION BLOCKED.** The 2026-11-11 owner decision accepts the narrow A13B local exception. This branch does not record rights, product/security approval, a final publication manifest or an approved artifact pin. The public reader therefore refuses every artifact and falls back to zero-fetch Showcase.
 
 ## Local preview workflow
 
@@ -25,4 +25,4 @@ The fixed aggregate is candidate-weighted and dominated by M1. It is not an inst
 
 ## Remaining approval gates
 
-The accepted A13B rule still prohibits A13C implementation before verified Binance derived-aggregate display rights and recorded product/security Approval to Implement; the proposed local exception needs explicit owner acceptance. Approval to Publish additionally requires an independently controlled private manifest, exact final artifact SHA-256 pin, reconciliation, reachability review and release authorization. None is present in this branch. Public mode intentionally cannot render the local preview.
+The owner-authorized A13B exception permits only isolated local engineering. Publication-bound A13C work still needs verified Binance derived-aggregate display rights and recorded product/security Approval to Implement. Approval to Publish additionally requires an independently controlled private manifest, exact final artifact SHA-256 pin, reconciliation, reachability review and release authorization. None is present in this branch. Public mode intentionally cannot render the local preview.
