@@ -226,3 +226,48 @@ def test_an_approval_cannot_be_installed_on_a_deployment_that_is_not_synthetic(
     monkeypatch.delenv(config.SYNTHETIC_ENV, raising=False)
     refused = account.post("/approval/synthetic", {"timeframe": "M15"})
     assert refused.status_code == 403
+
+
+def test_the_concurrency_limit_counts_positions_from_every_timeframe(account):
+    """One account, one broker book: an H1 position occupies the same slot.
+
+    The ledger is account-wide, so the position book has to be as well --
+    otherwise each timeframe would get its own allowance and `max_concurrent`
+    would mean nothing.
+    """
+    for timeframe in ("M15", "H1"):
+        account.approve(timeframe)
+        account.monitor(timeframe)
+    account.enroll_agent()
+    account.arm_execution(auto_timeframes=["M15", "H1"], max_concurrent=1)
+
+    first = account.observe("M15").json()
+    assert first["execution"]["timeframes"]["M15"]["outcome"] == "OPEN", first
+
+    second = account.observe("H1").json()
+    frame = second["execution"]["timeframes"].get("H1", {})
+    assert frame.get("outcome") != "OPEN", second
+    view = account.dashboard()["execution"]
+    opened = [row for row in view["orders"] if row["status"] == "OPEN"]
+    assert len(opened) == 1, opened
+    # And the page shows that one position, whichever timeframe opened it.
+    assert len(view["positions"]) == 1
+
+
+def test_every_timeframe_opens_into_the_same_position_book(account):
+    """A position is the account's, so the page shows it whoever opened it."""
+    for timeframe in ("M15", "H1"):
+        account.approve(timeframe)
+        account.monitor(timeframe)
+    account.enroll_agent()
+    account.arm_execution(auto_timeframes=["M15", "H1"], max_concurrent=2)
+
+    assert account.observe("M15").json()["execution"]["timeframes"]["M15"]["outcome"] == "OPEN"
+    assert account.observe("H1").json()["execution"]["timeframes"]["H1"]["outcome"] == "OPEN"
+
+    view = account.dashboard()["execution"]
+    assert view["unavailable_detail"] is None, view["unavailable_detail"]
+    assert len([row for row in view["orders"] if row["status"] == "OPEN"]) == 2
+    # Both are in one book: the account's exposure is not split per timeframe.
+    assert len(view["positions"]) == 2
+    assert {item["intent_id"].split(":")[1] for item in view["positions"]} == {"M15", "H1"}

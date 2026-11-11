@@ -385,7 +385,9 @@ def _execute(
     """One automatic execution pass for this account, and the alerts it earns."""
     store = workspace.store()
     try:
-        broker = broker_for(workspace, store, journal)
+        # The account's own book, not the observed timeframe's: exposure,
+        # concurrency and settlement are account-wide.
+        broker = broker_for(workspace, store, workspace.ledger_journal())
     except BrokerUnavailable as exc:
         return {"state": "BROKER_UNAVAILABLE", "detail": str(exc)[:300], "timeframes": {}}
     outcome = auto_tick(

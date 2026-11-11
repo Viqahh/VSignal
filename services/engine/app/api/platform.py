@@ -65,6 +65,9 @@ REAL_DEPLOYMENT = "REAL"
 # Per-account request budgets, per hour. They bound what one account can cost
 # the deployment, in provider requests and in work.
 LOGIN_BUDGET = 20
+# Every sign-in attempt for one address, right or wrong. Without this a wrong
+# password costs nothing and password guessing is bounded only by hashing cost.
+ATTEMPT_BUDGET = 20
 AGENT_BUDGET = 600
 HOUR = timedelta(hours=1)
 
@@ -202,6 +205,8 @@ def login(request: Request, body: Credentials) -> dict:
     _available(request)
     store = _store()
     now = _now()
+    if not store.attempt_budget(body.email, ATTEMPT_BUDGET, HOUR, now):
+        raise HTTPException(429, "too many sign-in attempts; try again later")
     try:
         token = store.login(body.email, body.password, now)
     except IdentityError as exc:
@@ -717,7 +722,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             },
         }
     try:
-        broker = pipeline.broker_for(workspace, ledger, workspace.journal("M15"))
+        broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal())
         broker_detail = None
     except Exception as exc:  # noqa: BLE001 - reported, never fatal to a read
         broker, broker_detail = None, str(exc)[:300]
@@ -726,7 +731,22 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
     if broker is not None:
         try:
             account = broker.account().as_dict()
-            positions = [position.as_dict() for position in broker.positions()]
+            # A broker position is a frozen dataclass of Decimals and a
+            # datetime; it is rendered the same way the owner route renders it,
+            # as strings, so the page never has to parse a Python repr.
+            positions = [
+                {
+                    "ticket": item.ticket,
+                    "intent_id": item.intent_id,
+                    "direction": item.direction,
+                    "lot": str(item.lot),
+                    "entry": str(item.entry),
+                    "sl": str(item.sl),
+                    "tp": str(item.tp),
+                    "opened_utc": item.opened_utc.isoformat(),
+                }
+                for item in broker.positions()
+            ]
         except Exception as exc:  # noqa: BLE001 - reported as unavailable
             broker_detail = str(exc)[:300]
     outbox = alerting.Outbox(store.open)

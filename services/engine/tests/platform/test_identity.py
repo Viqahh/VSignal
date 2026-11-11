@@ -205,3 +205,30 @@ def test_a_user_id_outside_its_alphabet_resolves_to_nothing(store: Store):
     assert store.user("../../etc") is None
     assert store.user("") is None
     assert store.user("Z" * 32) is None
+
+
+def test_sign_in_attempts_are_bounded_for_an_address_that_does_not_exist(client):
+    """A wrong password must cost the attacker what a right one costs."""
+    credentials = {"email": "nobody@example.test", "password": "guess-guess-guess"}
+    refusals = set()
+    for _ in range(25):
+        refusals.add(client.post("/api/platform/auth/login", json=credentials).status_code)
+    # Guessing is refused as unauthorized until the budget is spent, and then
+    # the attempts themselves are refused.
+    assert refusals == {401, 429}
+
+
+def test_the_attempt_budget_does_not_say_whether_an_account_exists(client, account):
+    other = {"email": "unknown@example.test", "password": "x" * 12}
+    wrong = {"email": account.email, "password": "y" * 12}
+    assert client.post("/api/platform/auth/login", json=other).status_code == 401
+    assert client.post("/api/platform/auth/login", json=wrong).status_code == 401
+
+
+def test_a_correct_password_still_signs_in_within_the_budget(client, account):
+    answer = client.post(
+        "/api/platform/auth/login",
+        json={"email": account.email, "password": "correct-horse-battery"},
+    )
+    assert answer.status_code == 200
+    assert answer.json()["email"] == account.email

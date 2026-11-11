@@ -302,6 +302,11 @@ export function AccountConsole() {
             </tbody>
           </table>
         )}
+        {(monitoring.cycles ?? []).length === 0 && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            No cycle has been recorded for this timeframe yet.
+          </p>
+        )}
       </Card>
 
       <Card
@@ -482,6 +487,11 @@ export function AccountConsole() {
               ))}
             </tbody>
           </table>
+        )}
+        {execution.orders.length === 0 && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            No order intent has been recorded on this account.
+          </p>
         )}
       </Card>
 

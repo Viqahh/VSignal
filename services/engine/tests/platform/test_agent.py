@@ -8,6 +8,7 @@ uses is the accepted G8A/G8B scheduler, not a copy of one.
 
 from __future__ import annotations
 
+import json
 import socket
 import threading
 import time
@@ -256,3 +257,24 @@ def test_the_run_refuses_without_a_token_in_the_environment(monkeypatch, tmp_pat
                 "--timeframe", "M15", "--synthetic-capture",
             ]
         )
+
+
+def test_the_loop_refuses_at_startup_when_this_host_cannot_build_a_capture(
+    monkeypatch, tmp_path: Path, capsys
+):
+    """The flag says what the run is; the engine's guard has to agree here."""
+    monkeypatch.delenv(config.SYNTHETIC_ENV, raising=False)
+    monkeypatch.setenv("VSIGNAL_AGENT_TOKEN", "t" * 48)
+    code = main(
+        [
+            "--backend", "http://127.0.0.1:1", "run",
+            "--state", str(tmp_path / "agent.json"),
+            "--timeframe", "M15", "--synthetic-capture", "--ticks", "1",
+        ]
+    )
+    assert code == 2
+    printed = json.loads(capsys.readouterr().out.strip())
+    assert printed["reason"] == "SYNTHETIC_CAPTURE_REFUSED"
+    assert config.SYNTHETIC_ENV in printed["detail"]
+    # Nothing was written: no state file, no request, no capture.
+    assert not (tmp_path / "agent.json").exists()

@@ -123,27 +123,33 @@ def test_the_product_contract_holds_for_two_accounts_in_one_pass(account, second
     closed = [
         row for row in first.dashboard()["execution"]["orders"] if row["status"] == "CLOSED"
     ]
-    assert len(closed) == 1, closed
-    assert closed[0]["exit_reason"] in ("TP", "SL", "AMBIGUOUS_SL_ASSUMED")
-    assert closed[0]["net"]
+    # Both entries are in one book -- the account's -- so the broker closed
+    # both against the same price path, and each is settled under its own
+    # timeframe in the ledger.
+    assert len(closed) == 2, closed
+    assert {row["timeframe"] for row in closed} == set(TIMEFRAMES)
+    assert all(row["exit_reason"] in ("TP", "SL", "AMBIGUOUS_SL_ASSUMED") for row in closed)
+    assert all(row["net"] for row in closed)
+    by_timeframe = {row["timeframe"]: row for row in closed}
 
     figures = first.get("/performance").json()
-    m15 = figures["by_timeframe"]["M15"]
-    assert m15["intents"] == 1
-    assert m15["closed_trades"] == 1
-    assert m15["wins"] + m15["losses"] == 1
-    assert Decimal(m15["net"]) == Decimal(closed[0]["net"])
-    assert m15["coverage"]["cycles_recorded"] == 1
-    assert m15["coverage"]["verified"] == 1
-    # H1 opened an entry that has not closed, so it reports no win rate at all
-    # rather than a flattering one.
-    assert figures["by_timeframe"]["H1"]["closed_trades"] == 0
-    assert figures["by_timeframe"]["H1"]["win_rate"] is None
+    for timeframe in TIMEFRAMES:
+        row = figures["by_timeframe"][timeframe]
+        assert row["intents"] == 1
+        assert row["closed_trades"] == 1
+        assert row["wins"] + row["losses"] == 1
+        assert Decimal(row["net"]) == Decimal(by_timeframe[timeframe]["net"])
+        assert row["coverage"]["cycles_recorded"] == 1
+        assert row["coverage"]["verified"] == 1
     assert set(figures["by_account_mode"]) <= {"SIMULATED"}
     assert "backtest" in figures["boundary"].lower()
 
-    # The second account's figures know nothing about the first's trade.
-    assert second.get("/performance").json()["by_timeframe"]["M15"]["closed_trades"] == 0
+    # The second account's figures know nothing about the first's trades, and
+    # a timeframe with no closed trade reports no win rate at all rather than
+    # a flattering one.
+    other = second.get("/performance").json()["by_timeframe"]["M15"]
+    assert other["closed_trades"] == 0
+    assert other["win_rate"] is None
 
     # 7. Every alert is a recorded event, and nothing was sent anywhere.
     alerts = first.get("/alerts").json()["alerts"]

@@ -61,11 +61,19 @@ token in the environment of the host, never in a file the website reads:
 
 ```bash
 export VSIGNAL_AGENT_TOKEN=<printed token>
-PYTHONPATH="$PWD:$PWD/services/engine" services/engine/.venv/bin/python -m mt5.vsignal_agent run --synthetic-capture --timeframes M15,H1
+export VSIGNAL_PLATFORM_SYNTHETIC=true   # this host builds labelled synthetic captures
+PYTHONPATH="$PWD:$PWD/services/engine" services/engine/.venv/bin/python -m mt5.vsignal_agent \
+  run --state "$HOME/.vsignal/agent.json" --synthetic-capture --timeframe M15 --timeframe H1
 ```
 
 Without `--synthetic-capture` the agent prints the outstanding external gates
-and exits 2: there is no real capture mode in this build, by design.
+and exits 2: there is no real capture mode in this build, by design. With the
+flag but without `VSIGNAL_PLATFORM_SYNTHETIC=true` in **this host's** own
+environment it refuses at startup with `SYNTHETIC_CAPTURE_REFUSED`, because the
+engine will not produce labelled synthetic data in a process that has not said
+it is a synthetic one. The flag is the operator's intent; this is the guard
+agreeing, and before every cycle the backend must itself answer that it is the
+synthetic demo.
 
 The loop is the accepted G8A/G8B scheduler. It observes completed candles
 only, refuses to run on a clock anomaly, keeps one durable claim per candle,

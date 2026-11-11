@@ -222,6 +222,23 @@ class SyntheticCapture:
 
     source = SYNTHETIC_DEPLOYMENT
 
+    @staticmethod
+    def refusal() -> str:
+        """Why this host cannot build a synthetic capture, or "".
+
+        The engine refuses to produce labelled synthetic data unless the
+        process it runs in says it is a synthetic one, and that guard is not
+        relaxed here. Asking before the loop starts turns what would be a
+        silent per-candle failure into one legible refusal at startup.
+        """
+        try:
+            from app.platform import config
+        except ImportError:  # pragma: no cover - import path problem
+            return "engine.unavailable"
+        if not config.synthetic():
+            return f"{config.SYNTHETIC_ENV}=true is required in this host's environment"
+        return ""
+
     def __call__(self, timeframe: str, challenge: str) -> bytes:
         try:
             from app.platform.synthetic import capture
@@ -428,6 +445,20 @@ def main(argv: list[str] | None = None) -> int:
     token = os.environ.get(TOKEN_ENV, "")
     if len(token) < 32:
         raise AgentError(f"{TOKEN_ENV} must hold this agent's token")
+    refusal = SyntheticCapture.refusal()
+    if refusal:
+        # The flag says what this run is; the engine's own guard has to agree,
+        # in this process, before a single candle is attempted.
+        print(
+            json.dumps(
+                {
+                    "result": "unavailable",
+                    "reason": "SYNTHETIC_CAPTURE_REFUSED",
+                    "detail": refusal,
+                }
+            )
+        )
+        return 2
     timeframes = tuple(args.timeframe or ("M15",))
     limits = Limits(
         tick_seconds=args.tick_seconds,

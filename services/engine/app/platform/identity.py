@@ -44,6 +44,8 @@ AGENT_HEARTBEAT_TTL = timedelta(minutes=5)
 SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
 MAX_AGENTS_PER_USER = 4
 MAX_USERS = 64
+# Sign-in attempts are charged per address, successful or not.
+ATTEMPT_BUCKET = "login_attempt"
 
 
 class IdentityError(RuntimeError):
@@ -429,6 +431,29 @@ class Store:
                 "SELECT key, value FROM user_settings WHERE user_id=?", (user_id,)
             ).fetchall()
         return {row[0]: row[1] for row in rows}
+
+    def attempt_budget(self, email: str, limit: int, window: timedelta,
+                       now: datetime) -> bool:
+        """Charge one sign-in attempt against the address it names.
+
+        Keyed by a digest of the address rather than by a user id, so guessing
+        at an account that does not exist is bounded too -- and the key itself
+        says nothing about whether that account exists. Charged before the
+        password is checked, so a failure costs the attacker the same as a
+        success. Stale keys are dropped as they are passed.
+        """
+        try:
+            address = _normalize_email(email)
+        except IdentityError:
+            address = ""
+        with self.open() as db:
+            db.execute(
+                "DELETE FROM quota WHERE bucket=? AND window_start < ?",
+                (ATTEMPT_BUCKET, (now - window).isoformat()),
+            )
+        return self.spend(
+            f"attempt:{_digest(address)[:32]}", ATTEMPT_BUCKET, limit, window, now
+        )
 
     def spend(self, user_id: str, bucket: str, limit: int, window: timedelta,
               now: datetime) -> bool:

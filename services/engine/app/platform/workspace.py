@@ -31,6 +31,8 @@ TIMEFRAMES = ("M15", "H1")
 MAX_POLICY_BYTES = 4096
 # Monitoring is off until the user turns it on from the website, per timeframe.
 MONITORING_KEY = "monitoring"
+# The journal that carries the account-wide ledger and position book.
+LEDGER_TIMEFRAME = "M15"
 
 
 class WorkspaceError(RuntimeError):
@@ -78,9 +80,20 @@ class Workspace:
                 found[timeframe] = None
         return found
 
+    def ledger_journal(self) -> Journal:
+        """The journal that holds this account's account-wide state.
+
+        The execution ledger and the simulated broker's position book are the
+        account's, not a timeframe's: an entry opened on an H1 candle and one
+        opened on an M15 candle are the same account's exposure, and must be
+        counted, reconciled and settled together. Both therefore live on one
+        journal connection, and this names it.
+        """
+        return self.journal(LEDGER_TIMEFRAME)
+
     def store(self) -> ExecStore:
         """One execution ledger per user, account-wide across timeframes."""
-        return ExecStore(self.journal("M15").open)
+        return ExecStore(self.ledger_journal().open)
 
     # --- approvals ----------------------------------------------------------
 
