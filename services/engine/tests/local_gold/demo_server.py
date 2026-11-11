@@ -134,12 +134,43 @@ def create_demo(db_path: Path, h1_db_path: Path | None = None) -> FastAPI:
     return app
 
 
+def scheduler_files(directory: Path, now: datetime) -> dict[str, Path]:
+    """The files the G8A scheduler needs beside this demo, all synthetic.
+
+    The scheduler is a separate process: it reads an approved-policy *window*
+    to decide whether it may cycle at all, and it writes its own state file,
+    which this engine then reads to report scheduler health. Both are written
+    here so one command line can start a demo the scheduler can drive, and
+    neither names a real approval.
+    """
+    paths = {"state": directory / "scheduler.json"}
+    for timeframe in ("M15", "H1"):
+        path = directory / f"scheduler-policy-{timeframe}.json"
+        path.write_text(synthetic_policy(now, timeframe).model_dump_json())
+        paths[timeframe] = path
+    # The engine reports the scheduler it is pointed at, and nothing else.
+    os.environ["VSIGNAL_LOCAL_GOLD_SCHEDULER_STATE"] = str(paths["state"])
+    return paths
+
+
 if __name__ == "__main__":
     import tempfile
 
     import uvicorn
 
-    with tempfile.TemporaryDirectory(prefix="vsignal-synthetic-gold-") as directory:
+    # An explicit directory keeps the demo's files where the owner can read
+    # them after a run; without one they live in a temporary directory.
+    requested = os.environ.get("VSIGNAL_LOCAL_GOLD_DEMO_DIR", "")
+    holder = None if requested else tempfile.TemporaryDirectory(prefix="vsignal-synthetic-gold-")
+    directory = Path(requested) if requested else Path(holder.name)  # type: ignore[union-attr]
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
         print("SYNTHETIC DEMO ONLY: no MT5, provider, notification or approved broker proof")
-        app = create_demo(Path(directory) / "gold.db", Path(directory) / "gold-h1.db")
+        app = create_demo(directory / "gold.db", directory / "gold-h1.db")
+        files = scheduler_files(directory, datetime.now(UTC))
+        print(f"scheduler state: {files['state']}")
+        print(f"scheduler policy: M15={files['M15']} H1={files['H1']}")
         uvicorn.run(app, host="127.0.0.1", port=8000)
+    finally:
+        if holder is not None:
+            holder.cleanup()

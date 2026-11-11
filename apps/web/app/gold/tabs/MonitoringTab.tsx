@@ -16,6 +16,19 @@ const tone: Record<View["verification"], string> = {
 // stopped session is never described twice in two vocabularies.
 export const sessionLabel = (session: string) => (session === "LIVE" ? "ACTIVE" : session);
 
+// Monitoring is the scheduler's state, never the manual session's: an open
+// session only means an eligible alert could be reserved. `NONE` is not a
+// health word — it says no scheduler is configured here at all.
+export const schedulerLabel = (state: string | undefined) =>
+  !state || state === "NONE" ? "NO SCHEDULER" : state;
+
+const schedulerTone: Record<string, string> = {
+  RUNNING: "border-emerald-500 bg-emerald-500/10 text-emerald-200",
+  DEGRADED: "border-amber-500 bg-amber-500/10 text-amber-200",
+  BLOCKED: "border-red-500 bg-red-500/10 text-red-200",
+  STOPPED: "border-border bg-muted text-foreground",
+};
+
 const candle = (value: string | null | undefined) =>
   !value ? "None processed" : value === "UNREADABLE" ? "UNREADABLE" : formatUtcTimestamp(value, true);
 
@@ -31,11 +44,12 @@ function Summary({ frame, view, failure, selected, select }: {
     <span className="flex flex-wrap items-baseline justify-between gap-2">
       <span className="text-base font-semibold">XAU/USD {frame}</span>
       <span className="text-xs font-semibold uppercase tracking-wider">
-        {view ? (view.running ? "ACTIVE" : "STOPPED") : "NO STATUS"}
+        {view ? schedulerLabel(view.monitor?.scheduler) : "NO STATUS"}
       </span>
     </span>
     {view ? <span className="mt-2 block space-y-1 break-words">
       <span className="block font-medium">{`Verification: ${verification}`}</span>
+      <span className="block">{`Monitoring: ${schedulerLabel(view.monitor?.scheduler)} · Manual session: ${view.running ? "ACTIVE" : "STOPPED"}`}</span>
       <span className="block">{`Last completed candle: ${candle(view.monitor?.last_processed_bar_utc)}`}</span>
       <span className="block">{`Missed candles: ${view.monitor?.missed ?? 0} · ${view.monitor?.latest
         ? `Last cycle alert: ${view.monitor.latest.alert}` : `Alert: ${view.alert}`}`}</span>
@@ -53,6 +67,8 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
 }) {
   const view = views[timeframe];
   const failure = failures[timeframe];
+  const detail = view?.monitor?.scheduler_detail;
+  const scheduler = view?.monitor?.scheduler ?? "NONE";
   return <div className="vs-stack">
     <div role="radiogroup" aria-label="Monitored timeframe" className="flex flex-col gap-2 sm:flex-row">
       {TIMEFRAMES.map((frame) => <Summary key={frame} frame={frame} view={views[frame]}
@@ -75,7 +91,31 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
     {view && <>
       <div className="rounded-lg border border-border bg-card p-4" role="status" aria-live="polite">
         <p className="font-semibold">{timeframe} manual session: {view.running ? "ACTIVE" : "STOPPED"}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{view.running ? "The owner's manual session is open, so an eligible alert may be reserved. Nothing observes or polls on its own: no automatic scheduler runs here." : "The manual session is stopped, so no alert can be reserved. The verification below is the last check, not an active session."}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{view.running
+          ? `The owner's manual session is open, so an eligible alert may be reserved. ${scheduler === "NONE" ? "Nothing observes or polls on its own: no automatic scheduler runs here." : "An open session is not monitoring: whether anything runs a cycle is the scheduler's state below."}`
+          : "The manual session is stopped, so no alert can be reserved. The verification below is the last check, not an active session."}</p>
+      </div>
+      <div className={`rounded-lg border-l-4 p-4 ${schedulerTone[scheduler] ?? "border-border bg-muted text-foreground"}`}
+        role="status" aria-live="polite">
+        <p className="text-sm font-medium">{timeframe} monitoring scheduler</p>
+        <p className="text-lg font-semibold">{schedulerLabel(scheduler)}</p>
+        <p className="text-sm">{scheduler === "NONE"
+          ? "No local scheduler is configured for this timeframe, so no cycle runs unless this engine is asked for one. Nothing here is a heartbeat."
+          : scheduler === "STOPPED"
+            ? `The scheduler is not running${detail?.reason ? ` (${detail.reason})` : ""}. No completed candle is being cycled, and a candle that passes while it is stopped is not back-filled.`
+            : scheduler === "BLOCKED"
+              ? `The scheduler is running but refuses to cycle: ${detail?.reason || "a prerequisite is absent or expired"}. It fails closed — nothing is assumed, inferred or replayed.`
+              : scheduler === "DEGRADED"
+                ? `Cycles are running with a fault: ${detail?.reason || "the last cycle did not verify"}. Verification below is still per candle; a degraded scheduler verifies nothing by itself.`
+                : "The scheduler is running and cycling this timeframe's completed candles. A recorded cycle is an audit row, not a delivered alert."}</p>
+        {detail && scheduler !== "NONE" && <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+          <div><dt className="text-muted-foreground">Scheduler candle</dt><dd className="break-words">{detail.last_bar_utc ? formatUtcTimestamp(detail.last_bar_utc, true) : "None"}</dd></div>
+          <div><dt className="text-muted-foreground">Scheduler cycle</dt><dd className="break-words">{detail.last_cycle_utc ? formatUtcTimestamp(detail.last_cycle_utc, true) : "Never"}</dd></div>
+          <div><dt className="text-muted-foreground">Last outcome</dt><dd className="break-words">{detail.last_outcome ?? "None"}</dd></div>
+          <div><dt className="text-muted-foreground">Missed candles (scheduler)</dt><dd>{detail.missed_bars}</dd></div>
+          <div><dt className="text-muted-foreground">Cycles attempted</dt><dd>{detail.cycles_attempted}</dd></div>
+          <div><dt className="text-muted-foreground">Heartbeat</dt><dd className="break-words">{detail.heartbeat_utc ? formatUtcTimestamp(detail.heartbeat_utc, true) : "None"}</dd></div>
+        </dl>}
       </div>
       <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
         <p className="text-sm font-medium">Last completed {timeframe} candle verification</p>
@@ -134,7 +174,7 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
       </section>
       {view.monitor && <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="monitor-heading">
         <h2 id="monitor-heading" className="font-semibold">{timeframe} per-candle cycle audit</h2>
-        <p className="mt-1 text-xs text-muted-foreground">Cycles the owner-local engine recorded when it was asked for one. {view.monitor.scheduler === "NONE" ? "No scheduler runs cycles, so this list is not a heartbeat and silence here is not an outage." : "Scheduler state unverified."} Capture provenance is {view.monitor.provenance}{view.simulated ? ", and this environment is a local simulation" : ""}: the engine cannot attest whether any capture was real or synthetic.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Cycles the owner-local engine recorded when it was asked for one. {view.monitor.scheduler === "NONE" ? "No scheduler runs cycles, so this list is not a heartbeat and silence here is not an outage." : `The local scheduler is ${view.monitor.scheduler}, so a gap in this list is a gap in monitoring and not a quiet market. A candle it missed is counted above and never back-filled.`} Capture provenance is {view.monitor.provenance}{view.simulated ? ", and this environment is a local simulation" : ""}: the engine cannot attest whether any capture was real or synthetic.</p>
         <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
           <div><dt className="text-muted-foreground">Manual session</dt><dd className="font-semibold">{sessionLabel(view.monitor.manual_session)}</dd></div>
           <div><dt className="text-muted-foreground">Last cycle</dt><dd className="break-words">{view.monitor.last_cycle_utc ? formatUtcTimestamp(view.monitor.last_cycle_utc, true) : "Never"}</dd></div>

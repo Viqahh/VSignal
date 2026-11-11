@@ -33,6 +33,7 @@ from app.local_gold import (
     reference_freshness,
 )
 from app.local_gold_cycle import CandleMismatch, run_cycle
+from app.local_gold_scheduler_status import scheduler_status
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
 
@@ -126,14 +127,20 @@ def _monitor(journal: Journal, now: datetime | None = None) -> dict:
     view and never decides anything.
 
     It claims no more than the engine can support. `manual_session` is the
-    owner's manual session and nothing else: it is not a heartbeat, because
-    `scheduler` is `NONE` — a cycle runs only when this engine is asked for
-    one. Capture provenance stays `UNVERIFIED`, since the engine cannot attest
-    whether a capture was synthetic or real; only the local demo environment
-    may label a run simulated. `notification` stays `DISABLED` because D6 is
-    unanswered, so a stopped-for-cause monitor is shown here and nowhere else.
+    owner's manual session and nothing else, and it is never a heartbeat: an
+    open session means an eligible alert could be reserved, never that anything
+    is observing. `scheduler` is the owner-local scheduler's own state, read
+    from the state file it writes (G8A) and `NONE` where no scheduler is
+    configured; it reports `STOPPED` rather than whatever the file claims once
+    the scheduler's own heartbeat has expired, so a dead process is never shown
+    as monitoring. Capture provenance stays `UNVERIFIED`, since the engine
+    cannot attest whether a capture was synthetic or real; only the local demo
+    environment may label a run simulated. `notification` stays `DISABLED`
+    because D6 is unanswered, so a stopped-for-cause monitor is shown here and
+    nowhere else.
     """
     now = now or datetime.now(UTC)
+    scheduler = scheduler_status(journal.timeframe, now)
     history = journal.cycle_history()
     watermark = None
     try:
@@ -155,7 +162,8 @@ def _monitor(journal: Journal, now: datetime | None = None) -> dict:
             "interrupted": sum(1 for row in history if row["verification"] == "INTERRUPTED"),
             "last_cycle_utc": history[0]["recorded_utc"] if history else None,
             "manual_session": "LIVE" if journal.running(now) else "STOPPED",
-            "scheduler": "NONE",
+            "scheduler": scheduler["state"],
+            "scheduler_detail": scheduler,
             "provenance": "UNVERIFIED",
             "notification": "DISABLED",
         },
