@@ -189,3 +189,224 @@ def test_timeout_falls_back_without_changing_levels() -> None:
         baseline.take_profit,
     )
     assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+# --- claim validation: denials are not affirmative claims ---------------
+
+
+def _with_prose(**overrides) -> dict[str, object]:
+    output = _output()
+    output.update(overrides)
+    return output
+
+
+def _explain(output: dict[str, object]):
+    return asyncio.run(CrossAssetExplanationService(lambda: Provider(output)).explain(_analysis()))
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "No news facts were supplied.",
+        "Signal strength is a score, not a confidence or probability.",
+        "This is not a measure of accuracy and makes no historical performance claim.",
+        "The supplied facts do not establish a win rate.",
+        "Tidak ada berita yang disediakan.",
+    ],
+)
+def test_safe_disclaimers_are_not_rejected_as_unsupported_claims(limitation: str) -> None:
+    """Production regression: the Cross-Asset vocabulary is bare topic
+    words, and the prompt asks for exactly the disclaimers that contain
+    them. Rejecting those denials sent every Cross-Asset explanation to
+    the deterministic fallback with CLAIM_VALIDATION_FAILURE although the
+    output was safe."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
+    assert result.explanation.sections is not None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "The win rate is high.",
+        "Recent news confirms the move.",
+        "This reflects the model's confidence.",
+        "Historical performance supports the direction.",
+        "Akurasi sinyal ini tinggi.",
+    ],
+)
+def test_affirmative_unsupported_claims_still_fail_closed(prose: str) -> None:
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+def test_a_denial_does_not_license_a_later_affirmative_claim() -> None:
+    """The negation lookback is short and local by design: a denial early
+    in a field must not excuse an affirmative claim further along it."""
+    result = _explain(
+        _with_prose(
+            market_context="This is not a probability statement. The supplied win rate is high."
+        )
+    )
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+def test_the_shared_prohibited_phrases_still_apply_to_cross_asset() -> None:
+    """The surface-specific vocabulary is additive: `validate_claims` is
+    still the first gate, and this correction does not widen it."""
+    result = _explain(_with_prose(risk_invalidation="This is a guaranteed profit."))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+
+
+def test_grounding_and_fact_references_still_gate_before_claims() -> None:
+    """Fail-closed ordering is unchanged: an ungrounded number is
+    rejected whatever the claim validators say."""
+    result = _explain(_with_prose(market_context="The supplied close is 9.9999."))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news; the win rate is high.",
+        "Not financial advice; confidence is high.",
+        "No caveat; win rate is high.",
+        "No news, the win rate is high.",
+        "Tidak ada berita; akurasi tinggi.",
+    ],
+)
+def test_a_disclaimer_in_another_clause_does_not_excuse_a_claim(prose: str) -> None:
+    """Proximity is not scope. A denial ends at its clause boundary, so a
+    disclaimer worn as a prefix cannot smuggle an affirmative claim past
+    the validator."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news and the win rate is high.",
+        "Not financial advice but confidence is high.",
+        "No news although the win rate is high.",
+        "Tidak ada berita tetapi akurasi sinyal tinggi.",
+        "Bukan nasihat keuangan dan akurasi tinggi.",
+    ],
+)
+def test_a_denial_does_not_leak_across_a_conjunction(prose: str) -> None:
+    """A conjunction starts a new assertion, so the denial before it does
+    not cover the claim after it."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "This is not a measure of accuracy and makes no historical performance claim.",
+        "Not a prediction, no win rate implied.",
+        "Signal strength is a score, not a confidence or probability.",
+        "Ini bukan ukuran akurasi.",
+    ],
+)
+def test_denials_spanning_their_own_claim_are_still_accepted(limitation: str) -> None:
+    """Each claim here carries its own negation, including the one after
+    the `and`. Tightening the scope must not reject these."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news plus the win rate is high.",
+        "No news because the win rate is high.",
+        "No news so the win rate is high.",
+        "Tidak ada berita sehingga akurasi sinyal tinggi.",
+        "No news probability is high.",
+    ],
+)
+def test_a_denial_reaches_only_the_claim_it_denies(prose: str) -> None:
+    """The denial policy is a closed set of bridge words, not a distance.
+    Any other word between the negation and the claim — a conjunction, a
+    preposition, a verb outside the set — leaves the claim affirmative,
+    and an ambiguous run-on is rejected rather than excused."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "The supplied facts do not establish a win rate.",
+        "No news facts were supplied.",
+        "No probability of profit is implied.",
+        "Tidak ada berita yang disediakan.",
+    ],
+)
+def test_recognised_denial_constructions_are_accepted(limitation: str) -> None:
+    """A negation linked to its claim by an article, a copula or a single
+    verb of denial is a denial, in English and Indonesian."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news or confidence is high.",
+        "No news or win rate is high.",
+        "Tidak ada berita atau akurasi sinyal tinggi.",
+    ],
+)
+def test_an_or_chain_does_not_excuse_an_asserted_claim(prose: str) -> None:
+    """`or` carries a denial over a list of claim terms, not over a new
+    assertion about the last one."""
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "Signal strength is a score, not a confidence or probability.",
+        "This is not a confidence or a win rate.",
+    ],
+)
+def test_an_or_chain_that_closes_its_clause_is_still_a_denial(limitation: str) -> None:
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "No news or confidence: high.",
+        "No news or confidence; high.",
+        "No news or win rate: 70 percent.",
+    ],
+)
+def test_a_chained_denial_ends_only_at_a_sentence_terminator(prose: str) -> None:
+    result = _explain(_with_prose(market_context=prose))
+    assert result.explanation.status == "DETERMINISTIC_FALLBACK"
+    assert result.explanation.sections is None
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "The supplied facts do not establish profitability or historical performance.",
+        "Signal strength is a score; neither is a probability nor a confidence.",
+    ],
+)
+def test_denials_recorded_from_live_output_are_accepted(limitation: str) -> None:
+    """Both shapes came out of Phase 3 live output and were sending safe
+    explanations to the deterministic fallback."""
+    result = _explain(_with_prose(limitations=[limitation]))
+    assert result.explanation.status == "GENERATED"

@@ -3,14 +3,21 @@ predictive/profit claims in a Chart Review provider's own interpretive
 prose.
 
 Deliberately narrow — a fixed set of literal phrase patterns, not a general
-financial-advice classifier. Self-contained (no import from
-`app.explanations`): A2 has its own distinct provider-neutral contract and
-prohibited-phrase list, separate from A1's.
+financial-advice classifier. A2 keeps its own distinct provider-neutral
+contract and prohibited-phrase list, separate from A1's: the list below is
+this surface's and is not shared.
 
 Negative safety language that *denies* a guarantee must never be rejected
-merely for containing a word like "guarantee"/"jaminan"/"pasti" — a match
-immediately preceded by a negation word within a short lookback window is
-treated as a denial, not an affirmative claim.
+merely for containing a word like "guarantee"/"jaminan"/"pasti". Deciding
+when a negation actually denies a match is a property of negation, not of
+either surface's vocabulary, so the fail-closed denial policy itself is
+taken from `app.ai_claim_denials.find_affirmative_match`, which is
+given this surface's patterns. That module sits outside both packages,
+so this surface stays independent of `app.explanations`.
+
+A proximity lookback lived here in duplicate and drifted: it accepted
+"No annotation plus guaranteed profit awaits" and "Not a forecast and
+guaranteed profit follows" as denials. One policy, two vocabularies.
 
 **Scope, corrected after external review**: only the provider's own
 interpretive judgment fields (`trend_structure`, `limitations`) are
@@ -34,6 +41,8 @@ from __future__ import annotations
 
 import re
 
+from app.ai_claim_denials import find_affirmative_match
+
 from .models import ChartReading
 
 _PROHIBITED_PHRASES: tuple[str, ...] = (
@@ -53,19 +62,9 @@ _PROHIBITED_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(phrase, re.IGNORECASE) for phrase in _PROHIBITED_PHRASES
 )
 
-_NEGATION_PATTERN = re.compile(r"\b(?:not|never|no|bukan|tidak)\b", re.IGNORECASE)
-_NEGATION_LOOKBACK_CHARS = 24
-
 
 def find_unsupported_claim(text: str) -> str | None:
-    for pattern in _PROHIBITED_PATTERNS:
-        for match in pattern.finditer(text):
-            window_start = max(0, match.start() - _NEGATION_LOOKBACK_CHARS)
-            preceding = text[window_start : match.start()]
-            if _NEGATION_PATTERN.search(preceding):
-                continue
-            return pattern.pattern
-    return None
+    return find_affirmative_match(text, _PROHIBITED_PATTERNS)
 
 
 def validate_chart_reading_claims(reading: ChartReading) -> str | None:
