@@ -821,6 +821,21 @@ def report(path: Path, now: datetime, *, lock_held: bool | None = None) -> dict:
 # --------------------------------------------------------------------------- #
 
 
+def _identity_reason(status: int) -> str:
+    """Which refusal an answered identity status is.
+
+    A `5xx` is the service failing, not an identity: a loopback target that
+    answers 503 has told us its dependency is down, and nothing at all about
+    whether it is the demo fixture. So it joins the transport failures as
+    recoverable. Every other answered status — 404 from an engine with no such
+    route, 401, 403, a redirect — is the target answering about *itself*, which
+    settles the question against it. The whole 5xx class is treated alike
+    rather than a list of codes, because a proxy in front of the engine may
+    pick any of them.
+    """
+    return BACKEND_UNAVAILABLE if 500 <= status <= 599 else BACKEND_NOT_SYNTHETIC
+
+
 def _transport(cause: BaseException) -> str:
     """Name a transport failure by its type, and by nothing else.
 
@@ -897,6 +912,12 @@ class CycleClient:
         direction too: an unreachable target, a non-200, a body that is not an
         object, and any marker but the exact expected one are all refusals.
 
+        What the refusal is called depends on whether the target answered about
+        itself. A 404, a wrong marker or an unreadable body is proof it is not
+        the demo fixture (`BACKEND_NOT_SYNTHETIC`, blocked). A `5xx`, or no
+        answer at all, proves nothing either way and is a recoverable outage
+        (`BACKEND_UNAVAILABLE`, degraded). No cycle is requested in any case.
+
         The scheduler calls this before every cycle request, so this is what
         decides whether a request is built at all.
         """
@@ -909,13 +930,16 @@ class CycleClient:
             with self._opener(request, timeout=self._timeout) as response:  # type: ignore[operator]
                 if response.status != 200:
                     raise CycleUnavailable(
-                        BACKEND_NOT_SYNTHETIC, f"identity status {response.status}"
+                        _identity_reason(response.status),
+                        f"identity status {response.status}",
                     )
                 answer = json.loads(response.read(4096) or b"{}")
         except HTTPError as refusal:
-            # An answer, so the target is proven not to be the demo fixture.
+            # An answer. A `5xx` says the service is failing and settles
+            # nothing about identity, so it is recoverable; any other status is
+            # the target answering about itself, which refuses it for good.
             raise CycleUnavailable(
-                BACKEND_NOT_SYNTHETIC, f"identity status {refusal.code}"
+                _identity_reason(refusal.code), f"identity status {refusal.code}"
             ) from refusal
         except CycleUnavailable:
             raise

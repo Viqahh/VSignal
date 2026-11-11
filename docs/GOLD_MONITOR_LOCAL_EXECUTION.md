@@ -261,7 +261,7 @@ established for that candle.
 | Boundary | How it holds |
 |---|---|
 | Evidence transport | Untouched. `local_gold_runner.Backend` — the transport that would carry a real terminal capture — stays disabled, and the scheduler neither imports nor replaces it. The scheduler's `CycleClient` speaks one route, `/cycle`, over loopback, with the owner token read from the environment so it never appears in `ps`. |
-| Real monitoring | The CLI has no real mode. `run` without `--synthetic-backend` prints what is still outstanding and exits 2. The flag only states the operator's intent: before **every** cycle request the scheduler asks the target itself for `GET /api/local/gold/synthetic-demo`, a route served by the synthetic demo fixture and present in no engine router. A normal owner-local engine answers 404 and is `BLOCKED` with `BACKEND_NOT_SYNTHETIC` before any cycle is requested, however loopback, owner-authorized and otherwise valid it is. A non-200, a non-object body or any other marker is refused the same way, because each of those is the target *answering*. G8B1 separates the case where nothing answered at all — unreachable, refused, reset or too late — which proves nothing about what the target is and is `DEGRADED` with `BACKEND_UNAVAILABLE`; no cycle is requested either way. |
+| Real monitoring | The CLI has no real mode. `run` without `--synthetic-backend` prints what is still outstanding and exits 2. The flag only states the operator's intent: before **every** cycle request the scheduler asks the target itself for `GET /api/local/gold/synthetic-demo`, a route served by the synthetic demo fixture and present in no engine router. A normal owner-local engine answers 404 and is `BLOCKED` with `BACKEND_NOT_SYNTHETIC` before any cycle is requested, however loopback, owner-authorized and otherwise valid it is. A wrong marker, a non-object body and any other answered status are refused the same way, because each of those is the target answering about *itself*. G8B1 separates the cases that settle nothing about identity — no answer at all (unreachable, refused, reset or too late) and a `5xx`, where the target has only said that it is broken — which are `DEGRADED` with `BACKEND_UNAVAILABLE`. No cycle is requested in any case. |
 | Execution | Simulated auto execution is not wired to this loop and stays off by default. No order, notification, provider request or terminal read happens anywhere in it. |
 | Invented data | A candle nobody cycled stays missed: counted, reported, never back-filled. Replaying a past candle's decision would misstate when it was made. |
 | Duplicates | One attempt per `(timeframe, completed bar)`. The claim is written durably **before** the attempt, so a crash mid-cycle is reported `INTERRUPTED` and is **never** retried — a missed cycle is safe, a doubled one is not. The engine's own watermark remains the durable authority. |
@@ -313,8 +313,8 @@ the owner's manual session. The process health is the worst of its timeframes'.
 | Missed candles, or a recovered interrupted claim | `DEGRADED` | current bar only |
 | Verdict not `VERIFIED` (`STALE`, `UNAVAILABLE`, `MISMATCH`, `MISSED`) | `DEGRADED` | yes, and it counts as a fault |
 | Backend unavailable, attempt failed, attempt timed out | `DEGRADED` | attempted, not retried |
-| Backend unreachable at the identity gate (`BACKEND_UNAVAILABLE`) | `DEGRADED` | no, and nothing is claimed |
-| Backend answered and is not the synthetic demo (`BACKEND_NOT_SYNTHETIC`) | `BLOCKED` | no |
+| Identity gate unreachable, or answered `5xx` (`BACKEND_UNAVAILABLE`) | `DEGRADED` | no, and nothing is claimed |
+| Identity gate answered `404`, another non-`5xx`, or a wrong marker (`BACKEND_NOT_SYNTHETIC`) | `BLOCKED` | no |
 | Policy absent, unreadable, expired, not yet valid, or for another timeframe | `BLOCKED` | no |
 | Host clock moved backwards, or drifted from the monotonic source | `BLOCKED` for that tick, cleared by the next trustworthy reading | no |
 | Not ticking | `STOPPED` | no |
@@ -418,9 +418,21 @@ two cases need opposite handling and could not be told apart: a target that
 never answered has said nothing about what it is, so it is a recoverable
 outage, while one that *answered* and is not the demo fixture has proven itself
 and must stay refused. A transport failure is now `BACKEND_UNAVAILABLE` →
-`DEGRADED`; an answered non-200, a non-object body or a wrong marker is still
+`DEGRADED`; an answered non-object body or wrong marker is still
 `BACKEND_NOT_SYNTHETIC` → `BLOCKED`. Fail-closed is unchanged in both: no cycle
 is requested, nothing is claimed and no real engine is called.
+
+The dividing line is **who the answer describes**, which is what decides an
+answered HTTP status. A `5xx` is the target saying that *it* is broken: it has
+settled nothing about whether it is the demo fixture, so it joins the transport
+failures as a recoverable outage. A `404` — an owner-local engine with no such
+route in its router at all — a `401`, a `403` or any other non-`5xx` status is
+the target answering about *itself*, which proves it is not the fixture and
+blocks it for good. The whole `5xx` class is treated alike rather than a list of
+codes, because a proxy in front of the engine may pick any of them. Degrading
+rather than blocking is not a way past the check: a `5xx` target never said it
+was the demo fixture, so it is never cycled, and that boundary is held by its
+own test.
 
 What was already right, and is now proven by test rather than assumed: missed
 completed bars are counted and never back-filled; only the candle that is

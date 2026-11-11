@@ -922,6 +922,99 @@ class SyntheticEnforcement(SchedulerCase):
         self.assertEqual(outcome["M15"]["reason"], BACKEND_UNAVAILABLE)
         self.assertEqual(Counter.requests, [])
 
+    def test_an_answered_identity_status_is_classified_by_who_it_describes(self):
+        """A failing service is not a wrong identity, over a real socket.
+
+        The two halves of the identity gate, locked together so neither can
+        drift into the other. A `5xx` is the target saying *it* is broken: it
+        has settled nothing about whether it is the demo fixture, so monitoring
+        is degraded and may recover. Every other answered status is the target
+        answering about *itself* — a 404 is an engine with no such route at all
+        — which proves it is not the fixture and blocks it.
+        """
+        cases = {
+            500: (BACKEND_UNAVAILABLE, DEGRADED),
+            502: (BACKEND_UNAVAILABLE, DEGRADED),
+            503: (BACKEND_UNAVAILABLE, DEGRADED),
+            504: (BACKEND_UNAVAILABLE, DEGRADED),
+            404: (BACKEND_NOT_SYNTHETIC, BLOCKED),
+            401: (BACKEND_NOT_SYNTHETIC, BLOCKED),
+            403: (BACKEND_NOT_SYNTHETIC, BLOCKED),
+        }
+        for status, (reason, health) in cases.items():
+            with self.subTest(status=status):
+                Counter.requests = []
+                Counter.identity_status = status
+                Counter.identity = {"detail": "injected"}
+                self.state_path = self.directory / f"identity-{status}.json"
+
+                scheduler = self.scheduler()
+                outcome = scheduler.tick()
+
+                frame = scheduler.state.frame("M15")
+                self.assertEqual(outcome["M15"]["reason"], reason)
+                self.assertEqual(frame["health"], health)
+                self.assertTrue(frame["reason"].startswith(reason))
+                self.assertIn(f"identity status {status}", frame["reason"])
+                # Fail-closed either way: the refusal happens before a cycle
+                # request exists, so nothing is sent, claimed or counted.
+                self.assertEqual(Counter.requests, [])
+                self.assertEqual(frame["cycles_attempted"], 0)
+                self.assertIsNone(frame["last_bar_utc"])
+                self.assertIsNone(frame["in_flight_bar_utc"])
+
+    def test_a_service_failure_never_retries_and_recovers_on_the_next_bar(self):
+        """503 for one candle, then the service returns: no retry, no replay."""
+        Counter.identity_status = 503
+        Counter.identity = {"detail": "service unavailable"}
+        scheduler = self.scheduler()
+
+        scheduler.tick()
+        self.assertEqual(scheduler.state.frame("M15")["health"], DEGRADED)
+        self.assertEqual(Counter.requests, [])
+        probes = len(Counter.gets)
+
+        # Still down, still degraded, and at most the one identity probe per
+        # tick: no background retry loop and no extra provider request.
+        scheduler.tick()
+        self.assertEqual(len(Counter.gets), probes + 1)
+        self.assertEqual(Counter.requests, [])
+
+        Counter.identity_status = 200
+        Counter.identity = {"environment": SYNTHETIC_MARKER}
+        Counter.answer = {"bar_open_utc": "2026-11-11T12:00:00+00:00",
+                          "verification": "VERIFIED"}
+        self.clock.advance(minutes=15)
+        scheduler.tick()
+
+        frame = scheduler.state.frame("M15")
+        # Only the candle that is current now; the one lost to the outage is
+        # never back-filled.
+        self.assertEqual([path for path, _a, _b in Counter.requests],
+                         ["/api/local/gold/cycle"])
+        self.assertEqual(frame["last_bar_utc"], "2026-11-11T12:00:00+00:00")
+        self.assertEqual(frame["health"], RUNNING)
+        self.assertEqual(frame["cycles_recorded"], 1)
+
+    def test_a_failing_service_is_still_never_cycled(self):
+        """The security boundary is unchanged: a 5xx is degraded, not trusted.
+
+        Degrading rather than blocking must not become a way past the identity
+        check. The target never said it was the demo fixture, so it is never
+        cycled, however many bars go by.
+        """
+        Counter.identity_status = 503
+        Counter.identity = {"environment": SYNTHETIC_MARKER}  # unread on a 5xx
+        scheduler = self.scheduler()
+
+        for _ in range(3):
+            scheduler.tick()
+            self.clock.advance(minutes=15)
+
+        self.assertEqual(Counter.requests, [])
+        self.assertEqual(scheduler.state.frame("M15")["cycles_attempted"], 0)
+        self.assertEqual(scheduler.state.frame("M15")["cycles_recorded"], 0)
+
     def test_the_backend_is_re_confirmed_for_every_cycle_it_is_asked_for(self):
         scheduler = self.scheduler()
         scheduler.tick()
