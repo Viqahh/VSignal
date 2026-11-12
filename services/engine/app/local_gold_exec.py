@@ -1238,7 +1238,7 @@ def reconcile(
     notes: list[str] = []
     now = now or datetime.now(UTC)
     for row in store.orders(500):
-        if row["status"] not in ("RESERVED", "UNCERTAIN"):
+        if row["status"] not in ("RESERVED", "UNCERTAIN", "OPEN"):
             continue
         intent = row["intent_id"]
         if row["status"] == "RESERVED":

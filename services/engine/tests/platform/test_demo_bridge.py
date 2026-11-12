@@ -11,7 +11,7 @@ from mt5 import demo_terminal
 
 from app.local_gold import completed_bar
 from app.local_gold_broker import BrokerUnavailable
-from app.local_gold_exec import ExecSettings, ExecSignal, ExecStore, reconcile, submit
+from app.local_gold_exec import ExecSettings, ExecSignal, ExecStore, performance, reconcile, submit
 from app.local_gold_mt5_exec import VSIGNAL_MAGIC, intent_comment
 from app.platform import config, demo_bridge
 from app.platform.alerts import mobile_id_record
@@ -238,6 +238,16 @@ def test_existing_risk_ledger_queues_once_and_recovers_after_restart(tmp_path, m
     notes = reconcile(store=ledger, broker=restarted, now=NOW())
     assert any("confirmed open" in note for note in notes)
     assert ledger.orders(1)[0]["ticket"] == "98765"
+
+    closed = {"position_id": "98765", "intent_comment": intent_comment(intent),
+              "magic": VSIGNAL_MAGIC, "exit_price": "2706.20", "volume": "0.02",
+              "exit_reason": "TP", "closed_utc": NOW().isoformat(),
+              "gross": "12.00", "fees": "0.10"}
+    book.write_text(json.dumps(state(NOW(), closed_deals=[closed])))
+    settled = Mt5DemoBroker(book, commands, approval, approval.device_id, NOW())
+    reconcile(store=ledger, broker=settled, now=NOW())
+    assert ledger.orders(1)[0]["status"] == "CLOSED"
+    assert performance(ledger)["MT5_DEMO"]["net"] == "11.90"
 
 
 def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monkeypatch):
