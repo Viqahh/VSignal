@@ -49,19 +49,38 @@ _DENIAL_BRIDGE_WORDS = frozenset(
         " indicate indicates measure measures mean means prove proves"
         " support supports constitute constitutes provide provides"
         " show shows make makes claim claims state states"
-        # Verbs recorded in live output that the original set omitted, so a
-        # real denial could not reach its own claim: "does not include
-        # news", "does not represent a probability", "does not reflect
-        # historical performance". Each only lets an existing negation
-        # reach further; none creates one.
-        " include includes including represent represents"
+        " ukuran menunjukkan menyatakan membuktikan mengukur"
+    ).split()
+)
+
+#: Bridge verbs recorded in live output that the shared set above omits,
+#: so a real denial could not reach its own claim: "does not include
+#: news", "does not represent a probability", "does not reflect
+#: historical performance". Each only lets an existing negation reach
+#: further; none creates one.
+#:
+#: Scoped to the **bare-noun** callers only (`bare_noun_patterns=True`,
+#: today `app.cross_asset.explanation` alone) and deliberately NOT added
+#: to `_DENIAL_BRIDGE_WORDS`. The shared affirmative-phrase surfaces
+#: (`app.explanations.claims`, `app.chart_review.claims`) keep the
+#: narrower set they were accepted with, because widening a bridge there
+#: widens what passes for a *multiword guarantee*: "this does not include
+#: guaranteed profit" must stay rejected, since this policy reads shapes
+#: and cannot tell that reading from one asserting the guarantee.
+_BARE_NOUN_EXTRA_BRIDGE_WORDS = frozenset(
+    (
+        "include includes including represent represents"
         " reflect reflects consider considers considered"
         " evaluate evaluates assess assesses express expresses expressed"
         " track tracks tracked contain contains estimate estimates"
         " report reports"
-        " ukuran menunjukkan menyatakan membuktikan mengukur"
     ).split()
 )
+
+#: The bridge set for a bare-noun surface: the shared one plus the verbs
+#: above. Nothing is removed, so every denial the shared set recognises is
+#: still recognised here.
+_BARE_NOUN_BRIDGE_WORDS = _DENIAL_BRIDGE_WORDS | _BARE_NOUN_EXTRA_BRIDGE_WORDS
 
 #: "or"/"atau" continues one denial over a second claim term ("not a
 #: confidence or probability"), so after crossing one, the claim
@@ -174,7 +193,9 @@ def _asserts_contrast(after: str) -> bool:
     return any(word in _CONTRAST_WORDS for word in _WORD.findall(sentence.lower()))
 
 
-def _is_subject_denied(after: str, vocabulary: frozenset[str]) -> bool:
+def _is_subject_denied(
+    after: str, vocabulary: frozenset[str], bridge_words: frozenset[str]
+) -> bool:
     """True when the clause continuing after a matched term denies that
     the term exists at all: "win rate is not tracked", "confidence is not
     available", "accuracy and historical performance are not evaluated".
@@ -202,7 +223,7 @@ def _is_subject_denied(after: str, vocabulary: frozenset[str]) -> bool:
     for index, word in enumerate(words[:_MAX_DENIAL_BRIDGE_WORDS]):
         if word in _NEGATION_WORDS:
             return _denies_absence(words[index + 1 :]) and not _asserts_contrast(after)
-        if word in _DENIAL_BRIDGE_WORDS or word in _DENIAL_CHAIN_WORDS:
+        if word in bridge_words or word in _DENIAL_CHAIN_WORDS:
             continue
         if word in vocabulary:
             continue
@@ -218,7 +239,9 @@ def _claim_vocabulary(patterns: tuple[re.Pattern[str], ...]) -> frozenset[str]:
     return frozenset(w for p in patterns for w in _WORD.findall(p.pattern.lower()))
 
 
-def _is_denied(before: str, after: str, vocabulary: frozenset[str]) -> bool:
+def _is_denied(
+    before: str, after: str, vocabulary: frozenset[str], bridge_words: frozenset[str]
+) -> bool:
     """True when `before` — the text immediately preceding a matched
     phrase — ends in a negation that reaches the match through bridge
     words only, and, where it reaches it through an "or" chain, `after`
@@ -234,7 +257,7 @@ def _is_denied(before: str, after: str, vocabulary: frozenset[str]) -> bool:
             return not crossed_chain or _CHAINED_DENIAL_END.match(after) is not None
         if word in _DENIAL_CHAIN_WORDS:
             crossed_chain = True
-        elif word not in _DENIAL_BRIDGE_WORDS and not (crossed_chain and word in vocabulary):
+        elif word not in bridge_words and not (crossed_chain and word in vocabulary):
             free_words += 1
             if not crossed_chain or free_words > _MAX_CHAINED_FREE_WORDS:
                 return False
@@ -246,7 +269,7 @@ def find_affirmative_match(
     text: str,
     patterns: tuple[re.Pattern[str], ...],
     *,
-    subject_denial: bool = False,
+    bare_noun_patterns: bool = False,
 ) -> str | None:
     """First pattern that matches `text` *affirmatively* — a match the
     denial policy recognises as denied is skipped.
@@ -255,19 +278,31 @@ def find_affirmative_match(
     same denial handling rather than a second, subtly different copy of
     it.
 
-    `subject_denial` additionally recognises a denial expressed *after*
-    the match ("win rate is not tracked"). It is off by default and is
-    opted into only where the patterns are bare topic nouns, because a
-    multiword affirmative phrase ("guaranteed profit") is not denied by
-    its own predicate.
+    `bare_noun_patterns` declares that `patterns` are **bare topic
+    nouns** rather than affirmative phrases (today
+    `app.cross_asset.explanation` alone). A bare noun is as often denied
+    by what follows it as by what precedes it, and it cannot be asserted
+    by a denial verb standing in front of it, so that surface alone gets
+    two widenings:
+
+    * the backward policy bridges `_BARE_NOUN_EXTRA_BRIDGE_WORDS` as
+      well ("does not include news");
+    * a denial expressed *after* the match is recognised
+      (`_is_subject_denied`: "win rate is not tracked").
+
+    Both are off by default, so an affirmative-phrase surface keeps
+    exactly the behaviour it was accepted with: "guaranteed profit" is
+    neither denied by its own predicate nor reachable through the extra
+    verbs.
     """
+    bridge_words = _BARE_NOUN_BRIDGE_WORDS if bare_noun_patterns else _DENIAL_BRIDGE_WORDS
     vocabulary = _claim_vocabulary(patterns)
     for pattern in patterns:
         for match in pattern.finditer(text):
             before, after = text[: match.start()], text[match.end() :]
-            if _is_denied(before, after, vocabulary):
+            if _is_denied(before, after, vocabulary, bridge_words):
                 continue
-            if subject_denial and _is_subject_denied(after, vocabulary):
+            if bare_noun_patterns and _is_subject_denied(after, vocabulary, bridge_words):
                 continue
             return pattern.pattern
     return None

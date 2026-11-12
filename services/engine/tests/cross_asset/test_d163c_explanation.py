@@ -465,9 +465,11 @@ def test_a_subject_position_denial_does_not_cross_its_clause(prose: str) -> None
 
 
 def test_subject_denial_is_not_applied_to_the_shared_phrase_list() -> None:
-    """`validate_claims` runs without `subject_denial`: a multiword
+    """`validate_claims` runs without `bare_noun_patterns`: a multiword
     affirmative phrase is not denied by its own predicate, so widening it
-    there would accept "guaranteed profit is likely"."""
+    there would accept "guaranteed profit is likely". The shared
+    surfaces' full boundary is proved in
+    `tests/test_ai_claim_denial_scope.py`."""
     result = _explain(_with_prose(risk_invalidation="Guaranteed profit is not unusual here."))
     assert result.explanation.status == "DETERMINISTIC_FALLBACK"
 

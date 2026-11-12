@@ -34,13 +34,16 @@ from .runtime import CrossAssetAnalysis, CrossAssetExplanation, ExplanationStatu
 #: `CLAIM_VALIDATION_FAILURE` even though the output was safe. An
 #: affirmative use ("the win rate is high") is still rejected.
 #:
-#: Matched with `subject_denial=True`, because these are bare nouns: a
-#: topic noun is as often denied by what follows it ("win rate is not
+#: Matched with `bare_noun_patterns=True`, because these are bare nouns:
+#: a topic noun is as often denied by what follows it ("win rate is not
 #: tracked", "accuracy and historical performance are not evaluated") as
 #: by what precedes it, and the lookback-only policy alone rejected those
-#: genuine disclaimers. The shared affirmative-phrase list
-#: (`validate_claims`) does not opt in — "guaranteed profit" is not
-#: denied by its own predicate.
+#: genuine disclaimers. That flag is what scopes both the extra bridge
+#: verbs and the subject-position check to this list. The shared
+#: affirmative-phrase list (`validate_claims`) and Chart Review do not
+#: opt in and keep the main-branch backward policy unchanged —
+#: "guaranteed profit" is not denied by its own predicate, nor by a
+#: denial verb in front of it.
 _UNSUPPORTED_CLAIM_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\b(?:news|berita|probability|probabilitas|confidence|win\s*rate"
@@ -185,9 +188,7 @@ class CrossAssetExplanationService:
                 )
                 return analysis
             if any(
-                find_affirmative_match(
-                    text, _UNSUPPORTED_CLAIM_PATTERNS, subject_denial=True
-                )
+                find_affirmative_match(text, _UNSUPPORTED_CLAIM_PATTERNS, bare_noun_patterns=True)
                 is not None
                 for text in sections.prose_fields()
             ):
