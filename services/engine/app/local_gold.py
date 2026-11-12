@@ -505,9 +505,12 @@ def compare(
     reference: CrossAssetCandle | None,
     policy: ApprovedPolicy | None,
     now: datetime,
+    *,
+    capture_checked_at: datetime | None = None,
 ) -> tuple[str, str, dict]:
     """Pure fail-closed comparison. No policy is inferred from data."""
     utc(now)
+    capture_checked_at = utc(capture_checked_at) if capture_checked_at else now
     if evidence is None or analysis is None or reference is None:
         return "UNAVAILABLE", "Missing broker or canonical evidence", {}
     details = {
@@ -576,7 +579,10 @@ def compare(
     offset = timedelta(seconds=policy.broker_utc_offset_seconds)
     bar_utc = (evidence.closed_open_server - offset).replace(tzinfo=UTC)
     details["broker"]["closed_open_utc"] = bar_utc.isoformat()
-    broker_stale = broker_freshness(evidence, policy, now)
+    broker_stale = (
+        "Capture check is future dated" if capture_checked_at > now
+        else broker_freshness(evidence, policy, capture_checked_at)
+    )
     if broker_stale:
         state = "UNAVAILABLE" if broker_stale in UNAVAILABLE_BROKER_REASONS else "STALE"
         return state, broker_stale, details

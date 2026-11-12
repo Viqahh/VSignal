@@ -255,13 +255,14 @@ def test_each_timeframe_reports_its_own_scheduler_state(tmp_path: Path, monkeypa
 # ----------------------------------------------------- synthetic end to end
 
 
-def scheduler_for(journal: Journal, tmp_path: Path, policy_path: Path, *, timeframe="M15"):
+def scheduler_for(journal: Journal, tmp_path: Path, policy_path: Path, *, timeframe="M15",
+                  grace_seconds=0, clock=CLOCK):
     """The real scheduler, calling the engine's real cycle in process."""
     state_path = tmp_path / "scheduler.json"
 
     def cycle(frame: str, bar: datetime) -> dict:
         assert frame == journal.timeframe
-        return run_cycle(journal, alert_policy, clock=CLOCK, bar_open_utc=bar)
+        return run_cycle(journal, alert_policy, clock=clock, bar_open_utc=bar)
 
     scheduler = Scheduler(
         State(state_path, (timeframe,)),
@@ -274,9 +275,9 @@ def scheduler_for(journal: Journal, tmp_path: Path, policy_path: Path, *, timefr
         policies={timeframe: policy_path},
         # Grace zero so the assertion is about the boundary itself and not
         # about how long after it this fixture waited.
-        limits=Limits(grace_seconds=0, tick_seconds=1.0),
-        clock=CLOCK,
-        monotonic=lambda: NOW.timestamp(),
+        limits=Limits(grace_seconds=grace_seconds, tick_seconds=1.0),
+        clock=clock,
+        monotonic=lambda: clock().timestamp(),
         sleep=lambda _seconds: None,
     )
     return scheduler, state_path
@@ -339,6 +340,28 @@ def test_a_restarted_scheduler_resumes_without_recycling_the_bar(tmp_path: Path)
     assert resumed.tick()["M15"]["action"] == "SKIPPED"
     assert len(cycles(journal)) == 1
     assert scheduler_report(state_path, NOW)["timeframes"]["M15"]["last_outcome"] == "VERIFIED"
+
+
+def test_agent_due_one_second_after_boundary_survives_restart(tmp_path: Path):
+    from mt5.vsignal_agent import _parser
+
+    assert _parser().parse_args(["run", "--state", str(tmp_path / "state.json"),
+                                 "--mt5-files", str(tmp_path)]).grace_seconds == 1
+    moment = [NOW + timedelta(milliseconds=500)]
+    clock = lambda: moment[0]
+    journal = armed(tmp_path)
+    checked(journal)
+    policy_path = policy_window(tmp_path)
+    scheduler, _state = scheduler_for(journal, tmp_path, policy_path,
+                                      grace_seconds=1, clock=clock)
+    assert scheduler.tick()["M15"]["action"] == "WAITING"
+    assert cycles(journal) == []
+    moment[0] = NOW + timedelta(milliseconds=1100)
+    assert scheduler.tick()["M15"]["action"] == "CYCLED"
+    restarted, _state = scheduler_for(journal, tmp_path, policy_path,
+                                      grace_seconds=1, clock=clock)
+    assert restarted.tick()["M15"]["action"] == "SKIPPED"
+    assert len(cycles(journal)) == 1
 
 
 def test_an_unverified_cycle_degrades_the_scheduler_rather_than_reading_as_healthy(

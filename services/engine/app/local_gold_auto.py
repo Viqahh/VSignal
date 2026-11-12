@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.local_gold import ApprovedPolicy, Journal, completed_bar
+from app.local_gold import ApprovedPolicy, Journal, broker_freshness, completed_bar
 from app.local_gold_broker import BrokerAdapter, BrokerUnavailable
 from app.local_gold_cycle import offline_verdict
 from app.local_gold_exec import (
@@ -110,6 +110,9 @@ def candidate(
             f"The {timeframe} decision for {bar.isoformat()} no longer verifies against the "
             f"current approval and broker evidence ({verdict}: {reason})."
         )
+    evidence = journal.latest()
+    if evidence is None or broker_freshness(evidence, policy, now):
+        return None, "QUOTE_STALE", "The captured broker quote is no longer fresh for entry."
     return (
         ExecSignal(
             direction=cycle["direction"],

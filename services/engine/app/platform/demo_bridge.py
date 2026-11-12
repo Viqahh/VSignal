@@ -285,15 +285,19 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
 
     def order_send(self, *, intent_id: str, direction: str, lot: Decimal,
                    sl: Decimal, tp: Decimal) -> BrokerAck:
-        if not DEMO_SEND_AUTHORIZED or not self.approval.current(datetime.now(UTC)):
+        now = datetime.now(UTC)
+        if not DEMO_SEND_AUTHORIZED or not self.approval.current(now):
             raise ExecutionNotAuthorized("Demo sending is not authorized")
         if lot > self.approval.max_lot:
             raise ExecutionNotAuthorized("lot exceeds Demo approval")
+        quote = self.quote()
+        if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
+            raise ExecutionNotAuthorized("Demo quote is older than five seconds")
         request = build_order_request(
             intent_id=intent_id, direction=direction, lot=lot, sl=sl, tp=tp,
-            quote=self.quote(), spec=self.spec(),
+            quote=quote, spec=self.spec(),
         )
-        command_id = self.commands.queue(intent_id, request.as_dict(), datetime.now(UTC))
+        command_id = self.commands.queue(intent_id, request.as_dict(), now)
         return BrokerAck(accepted=True, retcode="QUEUED_UNCONFIRMED", ticket=command_id)
 
     def quote(self):

@@ -15,12 +15,12 @@
 // GRANTED. It must have a chart of its own and must never be attached to the
 // SAS StarEA chart.
 //
-// D2 as approved (PM, 2026-11-05): a 5 second timer as the design baseline —
-// not a proven latency — one file per completed bar, and never an overwrite.
+// One-second polling bounds challenge-to-capture delay under the five-second
+// quote-age policy; one file per completed bar, never an overwrite.
 const string SYMBOL_NAME = "XAUUSD.m";
 // M15 or H1 only; OnInit refuses anything else. It must match the chart.
 input ENUM_TIMEFRAMES SNAPSHOT_PERIOD = PERIOD_M15;
-const int TIMER_SECONDS = 5;
+const int TIMER_SECONDS = 1;
 // M15 keeps the accepted MT5-2A names; OnInit switches all four for H1.
 string TIMEFRAME_LABEL = "M15";
 string SNAPSHOT_PREFIX = "VSignal_MT5_2A_XAUUSD_m_";

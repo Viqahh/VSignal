@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 from app.api import local_gold as gold_api
 from app.api.cross_asset_analysis_service import CrossAssetAnalysisService
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
-from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare, quote_eligibility
+from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare, completed_bar, quote_eligibility
+from app.local_gold_auto import candidate
+from app.local_gold_cycle import offline_verdict, run_cycle
 from app.main import app
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
@@ -318,6 +320,73 @@ def test_candle_rollover_invalidates_cached_comparison_and_export(monkeypatch, t
     assert gold_api._status(journal, boundary)["verification"] == "STALE"
     assert not journal.reserve_alert(build()[0], broker, approved, boundary)
     assert not journal.export_one(tmp_path / "old.txt", approved, boundary)
+
+
+@pytest.mark.parametrize("timeframe", ["M15", "H1"])
+def test_delayed_reference_verifies_capture_but_cannot_authorize_entry(
+    monkeypatch, tmp_path: Path, timeframe: str
+):
+    capture_checked_at = NOW + timedelta(seconds=2)
+    decision_at = NOW + timedelta(seconds=8)
+    bar = completed_bar(capture_checked_at, timeframe)
+
+    class Clock(datetime):
+        calls = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.calls += 1
+            return capture_checked_at if cls.calls == 1 else decision_at
+
+    class DelayedGateway:
+        def fetch(self, *_args, **_kwargs):
+            step = timedelta(minutes=15) if timeframe == "M15" else timedelta(hours=1)
+            start = bar - step * 59
+            return tuple(
+                CrossAssetCandle(
+                    provider=CrossAssetProviderId.TWELVE_DATA,
+                    instrument="XAUUSD", asset_class="METAL", timeframe=timeframe,
+                    open_time=start + step * index,
+                    open=Decimal("2500") + index,
+                    high=Decimal("2503") + index,
+                    low=Decimal("2499") + index,
+                    close=Decimal("2502") + index,
+                    volume=None, is_closed=True,
+                ) for index in range(60)
+            )
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    approved = alert_policy(
+        timeframe=timeframe, max_quote_age_seconds=5, max_bar_age_seconds=120,
+        max_reference_age_seconds=120,
+    )
+    broker = evidence(
+        timeframe=timeframe,
+        tick_time_server=(NOW + timedelta(seconds=1)).replace(tzinfo=None),
+        terminal_capture_utc=NOW + timedelta(seconds=1),
+        bridge_read_before_utc=NOW + timedelta(milliseconds=900),
+        bridge_read_after_utc=NOW + timedelta(seconds=1),
+        file_modified_utc=NOW + timedelta(milliseconds=900),
+        closed_open_server=bar.replace(tzinfo=None),
+        running_open_server=NOW.replace(tzinfo=None),
+    )
+    journal = Journal(tmp_path / f"{timeframe}.db", timeframe)
+    assert journal.ingest(broker)
+    view = gold_api.check(journal, policy_source=lambda: approved, gateway=DelayedGateway())
+    assert view["verification"] == "VERIFIED", view
+    assert view["quote_eligibility"] == "STALE"
+    assert view["capture_checked_at_utc"] == capture_checked_at.isoformat()
+    assert set(view["latency_ms"]) == {
+        "broker_capture", "agent_relay", "provider", "analysis", "verification"
+    }
+    restarted = Journal(journal.path, timeframe)
+    assert offline_verdict(restarted, approved, bar, decision_at)[0] == "VERIFIED"
+    expired = approved.model_copy(update={"valid_until_utc": decision_at - timedelta(seconds=1)})
+    assert offline_verdict(restarted, expired, bar, decision_at) == (
+        "UNAVAILABLE", "Broker approval window inactive", "NONE"
+    )
+    assert run_cycle(restarted, lambda: approved, clock=lambda: decision_at)["verification"] == "VERIFIED"
+    assert candidate(restarted, timeframe, decision_at, approved)[1] == "QUOTE_STALE"
 
 
 def test_quote_is_separate_from_bar_verification_and_requires_approval(

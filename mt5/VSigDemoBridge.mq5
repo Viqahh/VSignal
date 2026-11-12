@@ -237,7 +237,7 @@ void ProcessCommand()
    MqlTick tick;
    if(!SymbolInfoTick(SYMBOL_NAME,tick) || tick.bid <= 0 || tick.ask < tick.bid
       || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) < 0
-      || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) > 30) return;
+      || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) > 5) return;
    double point = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_POINT);
    double step = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_STEP);
    double price = buy ? tick.ask : tick.bid;

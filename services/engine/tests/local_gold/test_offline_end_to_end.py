@@ -60,7 +60,7 @@ class ClientBackend:
 
     def challenge(self) -> str:
         nonce = self._post("/challenge", BRIDGE, None)["challenge"]
-        # The observer's 5 second timer: read the challenge, then capture. A
+        # The observer's timer: read the challenge, then capture. A
         # broker tick has whole-second resolution, so wait past issuance.
         time.sleep(1.2)
         write_capture(self.folder, self.timeframe, nonce, datetime.now(UTC))

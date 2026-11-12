@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import os
 import stat
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -348,6 +349,7 @@ def check(
     gateway is constructed here.
     """
     now = datetime.now(UTC)
+    capture_checked_at = now
     evidence = journal.latest()
     policy = (policy_source or (lambda: _policy_for(journal.timeframe)))()
     if (
@@ -362,6 +364,7 @@ def check(
         journal.set_running(False)
         return _status(journal)
     try:
+        analysis_started = time.monotonic_ns()
         build = CrossAssetAnalysisService(
             gateway if gateway is not None else LiveCrossAssetMarketDataGateway(),
             clock=lambda: now,
@@ -371,6 +374,7 @@ def check(
             style=TradingStyle.DAY_TRADE,
             strategy=StrategyFamily.TREND_FOLLOWING,
         )
+        analysis_ms = (time.monotonic_ns() - analysis_started) // 1_000_000
         reference = next(
             (
                 bar
@@ -383,15 +387,23 @@ def check(
         if evaluated_at < now:
             raise ValueError("Clock moved backwards during acquisition")
         now = evaluated_at
-        verification, reason, details = compare(evidence, build.analysis, reference, policy, now)
+        verification_started = time.monotonic_ns()
+        verification, reason, details = compare(
+            evidence, build.analysis, reference, policy, now, capture_checked_at=capture_checked_at
+        )
+        verification_ms = (time.monotonic_ns() - verification_started) // 1_000_000
         if verification != "VERIFIED":
             journal.set_running(False)
         if verification != "VERIFIED" or build.analysis.direction.value == "NO_TRADE":
             journal.cancel_pending()
         alert = "SUPPRESSED"
-        quote_status = (quote_eligibility(evidence, build.analysis.entry, policy)
-                        if verification == "VERIFIED" else
-                        "STALE" if verification == "STALE" else "UNVERIFIED")
+        if verification == "VERIFIED":
+            quote_status = (
+                "STALE" if broker_freshness(evidence, policy, now)
+                else quote_eligibility(evidence, build.analysis.entry, policy)
+            )
+        else:
+            quote_status = "STALE" if verification == "STALE" else "UNVERIFIED"
         # New-bar and expiry are checked here; duplicate and cooldown are durable in SQLite.
         if (
             new_candle_event
@@ -436,6 +448,17 @@ def check(
             "quote_eligibility": quote_status,
             "delivery": "DISABLED",
             "checked_at_utc": now.isoformat(),
+            "capture_checked_at_utc": capture_checked_at.isoformat(),
+            "latency_ms": {
+                "broker_capture": (evidence.host_monotonic_elapsed_ns // 1_000_000
+                                   if evidence.host_monotonic_elapsed_ns is not None else None),
+                "agent_relay": int((capture_checked_at - (
+                    evidence.host_observed_after_utc or evidence.bridge_read_after_utc
+                )).total_seconds() * 1000),
+                "provider": build.market_data_elapsed_ns // 1_000_000,
+                "analysis": max(0, analysis_ms - build.market_data_elapsed_ns // 1_000_000),
+                "verification": verification_ms,
+            },
             "evidence_nonce": evidence.nonce,
             "policy_fingerprint": hashlib.sha256(policy.model_dump_json().encode()).hexdigest()
             if policy

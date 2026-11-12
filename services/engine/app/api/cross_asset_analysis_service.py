@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -37,6 +38,7 @@ class CrossAssetAnalysisBuildResult:
     analysis: CrossAssetAnalysis
     capability: RuntimeCapability
     observations: tuple[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint, ...]
+    market_data_elapsed_ns: int
 
 
 def default_clock() -> datetime:
@@ -199,6 +201,7 @@ class CrossAssetAnalysisService:
 
         validate_compatibility(capability=capability, style=style, strategy=strategy)
         reference_time = self._clock()
+        market_data_started = time.monotonic_ns()
         observations = tuple(
             self._gateway.fetch(
                 capability,
@@ -207,6 +210,7 @@ class CrossAssetAnalysisService:
                 reference_time=reference_time,
             )
         )
+        market_data_elapsed_ns = time.monotonic_ns() - market_data_started
         analysis = analyze_cross_asset(
             instrument=canonical,
             capability=capability,
@@ -219,6 +223,7 @@ class CrossAssetAnalysisService:
             analysis=analysis,
             capability=capability,
             observations=observations,
+            market_data_elapsed_ns=market_data_elapsed_ns,
         )
 
 

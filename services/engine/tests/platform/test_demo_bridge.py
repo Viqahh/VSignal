@@ -10,7 +10,7 @@ import pytest
 from mt5 import demo_terminal
 
 from app.local_gold import completed_bar
-from app.local_gold_broker import BrokerUnavailable
+from app.local_gold_broker import BrokerUnavailable, ExecutionNotAuthorized
 from app.local_gold_exec import ExecSettings, ExecSignal, ExecStore, performance, reconcile, submit
 from app.local_gold_mt5_exec import VSIGNAL_MAGIC, intent_comment
 from app.platform import config, demo_bridge
@@ -72,6 +72,22 @@ def test_demo_routes_are_closed_by_default(account):
                                            "mode": "MT5_DEMO"}).status_code == 403
     assert account.client.get("/api/platform/agent/demo/commands",
                               headers=account.agent_headers()).status_code == 403
+
+
+def test_stale_demo_quote_cannot_queue_order(account, deployment, monkeypatch):
+    store, workspace, approval = setup(account, deployment, monkeypatch)
+    now = NOW()
+    workspace.demo_state_path().write_text(json.dumps(state(
+        now, tick_at_utc=(now - timedelta(seconds=6)).isoformat()
+    )))
+    commands = DemoCommands(store.open, workspace.user_id)
+    broker = Mt5DemoBroker(workspace.demo_state_path(), commands, approval,
+                           account.device, now)
+    intent = "MT5_DEMO:M15:BUY:stale-quote"
+    with pytest.raises(ExecutionNotAuthorized, match="older than five seconds"):
+        broker.order_send(intent_id=intent, direction="BUY", lot=Decimal("0.01"),
+                          sl=Decimal("2696"), tp=Decimal("2706"))
+    assert commands.for_intent(intent) is None
 
 
 def test_command_receipt_book_and_two_user_isolation(client, account, deployment, monkeypatch):

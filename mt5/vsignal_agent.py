@@ -536,7 +536,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--mt5-files", type=Path, help="owner-approved terminal MQL5/Files directory")
     run.add_argument("--demo-bridge", action="store_true", help="separately approved Demo bridge")
     run.add_argument("--tick-seconds", type=float, default=5.0)
-    run.add_argument("--grace-seconds", type=int, default=20)
+    run.add_argument("--grace-seconds", type=int, default=1)
     run.add_argument("--cycle-timeout-seconds", type=int, default=60)
     run.add_argument("--log", type=Path, default=None, help="log path prefix to bound")
     run.add_argument("--ticks", type=int, default=None, help="bounded run, for tests")
