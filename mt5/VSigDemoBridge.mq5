@@ -8,6 +8,7 @@ input long ApprovedAccountLogin = 0;    // exact Demo login, never sent to the w
 input int BrokerUtcOffsetSeconds = 0;   // reviewed server-minus-UTC offset; expire before DST
 input double ApprovedCommissionPerLot = -1; // reviewed broker commission; -1 refuses trading
 input bool ReadOnlyOnly = true;
+input bool EnableFullBookExport = false;
 input bool EnableMobileSend = false;
 
 const string SYMBOL_NAME = "XAUUSD.m";
@@ -319,5 +320,10 @@ int OnInit()
    return INIT_SUCCEEDED;
 }
 
-void OnTimer() { ExportState(); ProcessCommand(); ProcessMobile(); }
+void OnTimer()
+{
+   if(EnableFullBookExport) ExportState();
+   ProcessCommand();
+   ProcessMobile();
+}
 void OnDeinit(const int reason) { EventKillTimer(); }

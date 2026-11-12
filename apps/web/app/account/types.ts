@@ -29,6 +29,14 @@ export type Monitoring = {
     quote_eligibility: string | null;
     checked_at_utc: string | null;
   };
+  capture?: {
+    closed_open_server: string;
+    tick_time_server: string;
+    chart_price_basis: "BID" | "LAST" | null;
+    spread: string;
+    host_observed_after_utc: string | null;
+    verification: "UNVERIFIED";
+  } | null;
   cycles?: Cycle[];
   counts?: { recorded: number; missed: number; verified: number };
 };

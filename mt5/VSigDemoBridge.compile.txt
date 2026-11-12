@@ -19,3 +19,14 @@ Second compile (after renaming the reserved parameter):
 
 Compilation verifies MQL5 syntax/code generation only. No terminal was launched,
 no broker connection was made, and no EA was attached to a chart.
+
+Read-only UAT build (same date, isolated IP-network-denied compiler prefix):
+  VSigDemoBridge.mq5 source SHA-256: 8f0db41e4acf65194ebdc407be8b3ec5b55123e874369de0bdb400b4f7afe151
+  Change: EnableFullBookExport=false by default; both send macros still undefined.
+  Result: 0 errors, 0 warnings, 1857 ms elapsed, cpu='X64 Regular'
+  VSigDemoBridge.ex5: 33268 bytes, SHA-256 48c86107ceb9d76b05af5cbd9eed161fd264c6ec9da3c4aed94852e8982ebf24
+  VSigGoldAutoSnapshot.mq5 source SHA-256: 2cd2f8510c7b396db75444e10b765924091b8fa0c1772993ee8e3114a581c375
+  Result: 0 errors, 0 warnings, 1386 ms elapsed, cpu='X64 Regular'
+  VSigGoldAutoSnapshot.ex5: 33694 bytes, SHA-256 c599af4c33cddaaa425359b75c7380d5f8c79e389eec7bef48a963694b367a9e
+  Both EX5 files were copied to the isolated Demo terminal's Experts folder,
+  but neither was attached or run by the compiler process.

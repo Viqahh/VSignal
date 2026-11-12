@@ -215,10 +215,21 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
         aside={<Badge kind={badge(monitoring.state)}>{monitoring.state}</Badge>}
       >
         <p className="text-sm text-muted-foreground">{monitoring.detail}</p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Host: {dashboard.agents.some((agent) => agent.state === "LIVE") ? "melapor" : "tidak melapor"}.
+        </p>
         {monitoring.state === "DEGRADED" && <p role="status" className="mt-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
-          {dashboard.agents.some((agent) => agent.state === "LIVE")
+          {monitoring.capture
+            ? "Candle broker sudah diterima secara lokal. Pemetaan waktu broker dan pembanding belum diverifikasi; tidak ada keputusan atau entri otomatis."
+            : dashboard.agents.some((agent) => agent.state === "LIVE")
             ? "Host saat ini melapor. Status ini berasal dari siklus verifikasi terakhir yang gagal; periksa waktu dan alasannya di riwayat. Verifikasi baru diperlukan sebelum entri otomatis."
             : "Tidak ada host yang melapor dalam 5 menit terakhir. Pemantauan tidak menerima pengamatan baru; periksa agen pada halaman Akun & Host."}
+        </p>}
+        {monitoring.capture && <p className="mt-3 text-sm text-muted-foreground">
+          Candle selesai (waktu broker): {monitoring.capture.closed_open_server}. Tick: {monitoring.capture.tick_time_server}.
+          Basis harga: {monitoring.capture.chart_price_basis ?? "belum diketahui"}. Spread: {monitoring.capture.spread}.
+          Diterima host: {monitoring.capture.host_observed_after_utc ?? "belum diketahui"}.
+          Kesegaran tick terhadap UTC: belum terverifikasi.
         </p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button
@@ -284,7 +295,7 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
             note={monitoring.decision?.bar_open_utc ?? "Belum ada candle"}
           />
           <Tile
-            label="Data pasar"
+            label={monitoring.capture ? "Data pembanding" : "Data pasar"}
             value={dashboard.market_data.provenance ?? dashboard.market_data.state}
             note={dashboard.market_data.detail ?? "Setiap keputusan mencatat asal data"}
             tone={dashboard.market_data.state === "AVAILABLE" ? undefined : "warning"}

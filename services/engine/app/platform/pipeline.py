@@ -61,10 +61,33 @@ LIVE = "LIVE"
 ANALYSIS_BUDGET = 120
 ANALYSIS_BUCKET = "analysis"
 ANALYSIS_WINDOW = timedelta(hours=1)
+READ_ONLY_CANDLE_UAT = "VSIGNAL_PLATFORM_CANDLE_UAT"
 
 
 class MarketDataUnavailable(RuntimeError):
     """No authorized market-data source, so no decision may be produced."""
+
+
+def capture_only(*, workspace: Workspace, timeframe: str, raw_evidence: bytes) -> dict:
+    """Accept a challenged broker candle locally without comparison or execution."""
+    journal = workspace.journal(timeframe)
+    try:
+        evidence, _ = accept_evidence(journal, raw_evidence, timeframe)
+    except EvidenceRefused as refusal:
+        return {"state": "EVIDENCE_REFUSED", "status": refusal.status,
+                "detail": refusal.reason, "verification": "UNVERIFIED"}
+    return {
+        "state": "CAPTURED_UNVERIFIED", "verification": "UNVERIFIED",
+        "timeframe": timeframe, "closed_open_server": evidence.closed_open_server.isoformat(),
+        "running_open_server": evidence.running_open_server.isoformat(),
+        "tick_time_server": evidence.tick_time_server.isoformat(),
+        "chart_price_basis": evidence.chart_price_basis,
+        "bid": str(evidence.bid), "ask": str(evidence.ask),
+        "spread": str(evidence.ask - evidence.bid),
+        "host_observed_after_utc": evidence.host_observed_after_utc.isoformat()
+        if evidence.host_observed_after_utc else None,
+        "detail": "Broker candle observed; UTC/DST and reference comparison remain unverified.",
+    }
 
 
 @dataclass(frozen=True)

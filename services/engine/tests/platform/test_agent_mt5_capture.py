@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from mt5.local_gold_bridge import CHALLENGE_FILES, SNAPSHOT_PREFIX
-from mt5.vsignal_agent import Mt5FileCapture, main
+from mt5.vsignal_agent import Mt5FileCapture, Pipeline, main
 
 FIXTURE = Path(__file__).resolve().parents[4] / "tests/mt5/fixtures/monex_2026-10-29_redacted.txt"
 
@@ -46,3 +46,21 @@ def test_real_capture_cli_stays_disabled_before_approval(tmp_path: Path, capsys)
     assert main(["run", "--state", str(state), "--mt5-files", str(tmp_path)]) == 2
     assert json.loads(capsys.readouterr().out)["reason"] == "REAL_CAPTURE_NOT_AUTHORIZED"
     assert not state.exists()
+
+
+def test_agent_records_readonly_capture_without_a_decision():
+    class Backend:
+        def challenge(self, timeframe):
+            return {"challenge": "a" * 32}
+
+        def observe(self, timeframe, capture):
+            assert timeframe == "M15" and capture == b"broker-candle"
+            return {"state": "CAPTURED_UNVERIFIED", "closed_open_server": "2026-11-12T12:00:00"}
+
+    result = Pipeline(Backend(), lambda timeframe, challenge: b"broker-candle")(
+        "M15", None,
+    )
+    assert result == {
+        "verification": "UNVERIFIED", "direction": None,
+        "bar_open_utc": None, "execution": None,
+    }

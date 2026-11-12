@@ -64,6 +64,22 @@ MAX_EVIDENCE_BYTES = 32768
 # never be submitted to a real deployment and a real one never to a synthetic.
 SYNTHETIC_DEPLOYMENT = "SYNTHETIC_DEMO"
 REAL_DEPLOYMENT = "REAL"
+def _candle_uat() -> bool:
+    return (not config.synthetic()
+            and os.environ.get(LOOPBACK_ENV, "true") == "true"
+            and os.environ.get(pipeline.READ_ONLY_CANDLE_UAT) == "LOCAL_READ_ONLY")
+
+
+def _uat_until() -> datetime:
+    try:
+        until = datetime.fromisoformat(os.environ["VSIGNAL_PLATFORM_CANDLE_UAT_UNTIL"])
+        if until.utcoffset() == timedelta(0):
+            return until
+    except (KeyError, ValueError):
+        pass
+    return datetime(1970, 1, 1, tzinfo=UTC)
+
+
 # Per-account request budgets, per hour. They bound what one account can cost
 # the deployment, in provider requests and in work.
 LOGIN_BUDGET = 20
@@ -774,7 +790,8 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
         # approval is reported as absent, so the agent blocks rather than
         # keeping a window it was once told about.
         "approvals": {
-            timeframe: _approval_window(workspace, timeframe) for timeframe in TIMEFRAMES
+            timeframe: _approval_window(workspace, timeframe) if monitoring_enabled(settings, timeframe) else None
+            for timeframe in TIMEFRAMES
         },
         "heartbeat_ttl_seconds": int(AGENT_HEARTBEAT_TTL.total_seconds()),
     }
@@ -783,6 +800,14 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
 def _approval_window(workspace: Workspace, timeframe: str) -> dict | None:
     policy = workspace.policy(timeframe)
     if policy is None:
+        if _candle_uat() and _now() < _uat_until():
+            return {
+                # This permits a local capture only; it is not an evidence policy.
+                "approval_id": "LOCAL_READ_ONLY_UAT",
+                "timeframe": timeframe,
+                "valid_from_utc": (_uat_until() - timedelta(hours=2)).isoformat(),
+                "valid_until_utc": _uat_until().isoformat(),
+            }
         return None
     return {
         "approval_id": policy.approval_id,
@@ -800,6 +825,8 @@ def agent_challenge(request: Request, timeframe: Timeframe = "M15") -> dict:
     settings = store.settings(principal.user_id)
     if not monitoring_enabled(settings, timeframe):
         raise HTTPException(409, f"automatic {timeframe} monitoring is switched off")
+    if _candle_uat() and _now() >= _uat_until():
+        raise HTTPException(409, "local read-only UAT window expired")
     now = _now()
     try:
         journal = workspace.journal(timeframe)
@@ -822,6 +849,17 @@ async def agent_observation(request: Request, timeframe: Timeframe = "M15") -> d
     raw = await request.body()
     if len(raw) > MAX_EVIDENCE_BYTES:
         raise HTTPException(413, "oversized broker evidence")
+    if _candle_uat():
+        if _now() >= _uat_until():
+            raise HTTPException(409, "local read-only UAT window expired")
+        if not monitoring_enabled(store.settings(principal.user_id), timeframe):
+            raise HTTPException(409, "monitoring is switched off")
+        try:
+            return pipeline.capture_only(
+                workspace=workspace, timeframe=timeframe, raw_evidence=raw,
+            )
+        except WorkspaceError as exc:
+            raise HTTPException(503, "workspace unavailable") from exc
     try:
         source = pipeline.market_data()
     except pipeline.MarketDataUnavailable as exc:
@@ -917,9 +955,21 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             continue
         view = journal.last_view() or {}
         history = journal.cycle_history()
+        capture = (journal.latest() if _candle_uat()
+                   else None)
         approved = policy is not None and policy.valid_from_utc <= now <= policy.valid_until_utc
         if not enabled:
             state, detail = "STOPPED", "Automatic monitoring is switched off."
+        elif not approved and capture is not None and now >= _uat_until():
+            state, detail = "BLOCKED", (
+                "Jendela uji baca lokal berakhir. Candle terakhir tetap belum terverifikasi; "
+                "tidak ada keputusan atau order."
+            )
+        elif not approved and capture is not None:
+            state, detail = "DEGRADED", (
+                "Candle broker diterima secara lokal; UTC/DST dan data pembanding belum "
+                "terverifikasi. Tidak ada keputusan atau order yang diizinkan."
+            )
         elif not approved:
             state, detail = "BLOCKED", (
                 "No current approval for this timeframe. UTC/DST, source rights, freshness "
@@ -956,6 +1006,15 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
                 "quote_eligibility": view.get("quote_eligibility"),
                 "checked_at_utc": view.get("checked_at_utc"),
             },
+            "capture": ({
+                "closed_open_server": capture.closed_open_server.isoformat(),
+                "tick_time_server": capture.tick_time_server.isoformat(),
+                "chart_price_basis": capture.chart_price_basis,
+                "spread": str(capture.ask - capture.bid),
+                "host_observed_after_utc": capture.host_observed_after_utc.isoformat()
+                if capture.host_observed_after_utc else None,
+                "verification": "UNVERIFIED",
+            } if capture is not None else None),
             "cycles": history,
             "counts": {
                 "recorded": sum(

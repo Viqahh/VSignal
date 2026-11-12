@@ -59,7 +59,8 @@ DEFAULT_BACKEND = "http://127.0.0.1:8000"
 AGENT_ROUTE = "/api/platform/agent"
 SYNTHETIC_DEPLOYMENT = "SYNTHETIC_DEMO"
 REAL_DEPLOYMENT = "REAL"
-REAL_CAPTURE_AUTHORIZED = False
+REAL_CAPTURE_AUTHORIZED = os.environ.get("VSIGNAL_MT5_CANDLE_UAT") == "LOCAL_READ_ONLY"
+REAL_ACCOUNT_EXPORT_AUTHORIZED = False
 # Reasons this agent gives the loop. Each one is a fact about this attempt, and
 # none of them is a verdict about a candle.
 BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
@@ -457,6 +458,9 @@ class Pipeline:
             raise CycleUnavailable(OBSERVATION_REFUSED, "challenge.malformed")
         observed = self.backend.observe(timeframe, self.capture(timeframe, challenge))
         state = str(observed.get("state") or "")
+        if state == "CAPTURED_UNVERIFIED":
+            return {"verification": "UNVERIFIED", "direction": None,
+                    "bar_open_utc": None, "execution": None}
         if state != "OBSERVED":
             # The backend refused, and said why. The loop records the refusal
             # against this candle and does not retry it.
@@ -584,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "account-readonly":
-        if not REAL_CAPTURE_AUTHORIZED:
+        if not REAL_ACCOUNT_EXPORT_AUTHORIZED:
             print(json.dumps({"result": "unavailable", "reason": "REAL_CAPTURE_NOT_AUTHORIZED"}))
             return 2
         from mt5.account_export import broker_snapshot, observe
@@ -601,7 +605,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.mt5_files is not None and not REAL_CAPTURE_AUTHORIZED:
         print(json.dumps({"result": "unavailable", "reason": "REAL_CAPTURE_NOT_AUTHORIZED"}))
         return 2
-    if args.demo_bridge and (args.mt5_files is None or not REAL_CAPTURE_AUTHORIZED):
+    if args.demo_bridge and (args.mt5_files is None or not REAL_ACCOUNT_EXPORT_AUTHORIZED):
         print(json.dumps({"result": "unavailable", "reason": "DEMO_BRIDGE_NOT_AUTHORIZED"}))
         return 2
     if not args.synthetic_capture and args.mt5_files is None:
