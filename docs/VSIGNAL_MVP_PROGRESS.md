@@ -10,9 +10,9 @@ without redesign.
 |---|---|
 | Branch | `claude/heuristic-jemison-918949` |
 | Started from | `5c37ed5` (G8B final local HEAD) merged with `4235ec6` (`origin/main`) |
-| HEAD | `d342e35` plus this doc commit |
+| HEAD | the release candidate; see `VSIGNAL_MVP_RELEASE_CANDIDATE.md` |
 | Milestones | M1–M5 complete on a synthetic deployment |
-| State | Synthetic MVP implemented and tested locally. Not pushed, not deployed, not validated against a real broker. |
+| State | Synthetic MVP implemented, browser-tested and reviewed locally; one local release candidate prepared. Not pushed, not deployed, not validated against a real broker. |
 
 ## What already existed and is verified by its own tests
 
@@ -147,7 +147,19 @@ Not run, and why:
   environment artifact of the worktree, not a code change.
 - Playwright was not run (no browser-driven behaviour was changed).
 
-## Remaining work before a release candidate
+### 2026-11-12 — local release candidate
+- Full engine regression once: 6790 passed, 312 skipped.
+- New browser E2E suite (`apps/web/tests/e2e-platform`, its own Playwright
+  config) against a real engine, the real proxy and the real agent CLI: 6
+  tests, all passing.
+- Focused security review; one real weakness fixed (unbounded password
+  guessing) and three accepted for a local beta. Three reproducible product
+  defects found by the browser run and fixed.
+- Screenshots of the running instance in `docs/evidence/`.
+- Verdict, evidence and the PR #82 integration plan:
+  `docs/VSIGNAL_MVP_RELEASE_CANDIDATE.md`.
+
+## Remaining work after this release candidate
 
 1. A consolidated release candidate incorporating PR #82 and the approved
    `origin/main` changes, prepared without discarding either side. The merge

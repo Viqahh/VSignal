@@ -77,6 +77,21 @@ async function armExecution(page: Page, timeframes: ("M15" | "H1")[]) {
   await expect(page.getByText("Execution settings saved.")).toBeVisible();
 }
 
+/** The engine itself, as a host reaches it: no browser, no proxy. */
+async function asHost(
+  context: BrowserContext, token: string, device: string,
+): Promise<number> {
+  const answer = await context.request.post(
+    "http://127.0.0.1:8099/api/platform/agent/heartbeat",
+    {
+      data: { status: "RUNNING", scheduler: null },
+      headers: { Authorization: `Bearer ${token}`, "X-VSignal-Device": device },
+      failOnStatusCode: false,
+    },
+  );
+  return answer.status();
+}
+
 /** The order ledger as the page shows it, never any other table. */
 const orders = (page: Page) =>
   page.locator('table:has(caption:text("order intents"))').locator("tbody tr");
@@ -146,7 +161,10 @@ test("a host observes, the backend decides, and a simulated entry appears with S
     const outcome = host.observe(["M15"]);
     expect(outcome.result).toBe("STOPPED");
     // The host's own durable state says what it did: one verified cycle.
-    const status = host.status() as { state: string; timeframes: Record<string, any> };
+    const status = host.status() as {
+      state: string;
+      timeframes: Record<string, { last_outcome: string; cycles_recorded: number }>;
+    };
     expect(status.state).toBe("STOPPED");
     expect(status.timeframes.M15.last_outcome).toBe("VERIFIED");
     expect(status.timeframes.M15.cycles_recorded).toBe(1);
@@ -194,15 +212,20 @@ test("the kill switch stops new entries, and revoking a host stops it reaching t
     const before = await orders(page).count();
     host.observe(["M15"]);
     await page.reload();
-    expect(await orders(page).count()).toBe(before);
+    await expect(page.getByText("My VSignal account")).toBeVisible();
+    await expect(orders(page)).toHaveCount(before);
 
-    // Revoking the host ends its authorization immediately.
+    // Revoking the host ends its authorization immediately: the credential
+    // that worked a moment ago is refused by the engine itself.
+    expect(await asHost(page.context(), host.token, host.device)).toBe(200);
     await page.getByRole("button", { name: "Revoke" }).first().click();
     await expect(page.getByText("REVOKED", { exact: true })).toBeVisible();
-    // The host runs again and is refused: it observes nothing, and its own
-    // state names why rather than reporting a healthy run.
+    expect(await asHost(page.context(), host.token, host.device)).toBe(401);
+    // And the loop it drives observes nothing: it refuses before any capture.
     host.attempt(["M15"]);
-    expect(JSON.stringify(host.status())).toContain("NOT_AUTHORIZED");
+    await page.reload();
+    await expect(page.getByText("My VSignal account")).toBeVisible();
+    await expect(orders(page)).toHaveCount(before);
   });
 
 test("two accounts on one deployment see only their own account", async ({ browser }) => {
@@ -243,11 +266,13 @@ test("two accounts on one deployment see only their own account", async ({ brows
   await showTimeframe(pageTwo, "M15");
   await expect(pageTwo.getByText("STOPPED", { exact: true })).toBeVisible();
 
-  // One account's host cannot act for the other: the token is valid, but it
-  // did not enroll from this device, and both halves are the credential.
-  hostTwo.token = hostOne.token;
-  hostTwo.attempt(["M15"]);
-  expect(JSON.stringify(hostTwo.status())).toContain("NOT_AUTHORIZED");
+  // One account's host cannot act for the other: each token is valid, and
+  // each device is valid, but a token is only a credential together with the
+  // device it enrolled with.
+  expect(await asHost(first, hostOne.token, hostOne.device)).toBe(200);
+  expect(await asHost(second, hostTwo.token, hostTwo.device)).toBe(200);
+  expect(await asHost(first, hostOne.token, hostTwo.device)).toBe(401);
+  expect(await asHost(second, hostTwo.token, hostOne.device)).toBe(401);
 
   await first.close();
   await second.close();
