@@ -72,9 +72,17 @@ with exactly `function=NEWS_SENTIMENT`, `tickers=<mapped ticker>`,
 HTTP `429` → `NEWS_PROVIDER_RATE_LIMITED`; HTTP `5xx`/any other non-200 →
 `NEWS_PROVIDER_UNAVAILABLE`; invalid JSON, a non-object payload, a
 missing/non-list `feed`, or a non-empty `feed` with zero normalizable
-items → `NEWS_PROVIDER_INVALID_RESPONSE`; a top-level `"Note"` →
-`NEWS_PROVIDER_RATE_LIMITED`; `"Information"`/`"Error Message"` →
-`NEWS_PROVIDER_UNAVAILABLE`. An empty `feed` is a valid `AVAILABLE`
+items → `NEWS_PROVIDER_INVALID_RESPONSE`. A top-level `"Note"`,
+`"Information"` or `"Error Message"` is an in-band HTTP 200 refusal and is
+classified by the vendor's own wording: a quota/frequency marker (`rate
+limit`, `call frequency`, `higher api call volume`), or a `"Note"` at all,
+→ `NEWS_PROVIDER_RATE_LIMITED`; any other in-band refusal →
+`NEWS_PROVIDER_UNAVAILABLE`. The marker set is the one the accepted
+cross-asset Alpha Vantage adapter already matches. Rationale: the standard
+25-requests/day quota (A9 §13) is refused in-band under `"Information"`,
+and reporting that as `NEWS_PROVIDER_UNAVAILABLE` made an exhausted quota
+indistinguishable from a provider outage. The vendor message itself is
+never surfaced. An empty `feed` is a valid `AVAILABLE`
 result with zero events. No raw provider message, response body, or API
 key is ever surfaced in a `NewsProviderError`'s public `reason`.
 

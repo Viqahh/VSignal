@@ -38,6 +38,15 @@ __all__ = ["AlphaVantageNewsProvider"]
 _TIME_FORMAT = "%Y%m%dT%H%M"
 _TIME_PUBLISHED_FORMAT = "%Y%m%dT%H%M%S"
 
+#: Alpha Vantage refuses under HTTP 200 with a short message instead of a
+#: feed. These are the keys it uses and the quota wordings it puts in them
+#: -- the same markers the accepted cross-asset adapter matches
+#: (`app.cross_asset.alpha_vantage`), restated here rather than imported so
+#: neither package depends on the other. Matched case-insensitively against
+#: the vendor's short message only; the body never leaves `_raise_for_inband_refusal`.
+_INBAND_REFUSAL_KEYS = ("Note", "Information", "Error Message")
+_RATE_LIMIT_MARKERS = ("rate limit", "call frequency", "higher api call volume")
+
 
 class AlphaVantageNewsProvider:
     """Stateless per instance beyond the shared `httpx.Client` -- no
@@ -128,18 +137,7 @@ class AlphaVantageNewsProvider:
             raise NewsProviderError(
                 "Alpha Vantage payload is not an object", reason=NEWS_PROVIDER_INVALID_RESPONSE
             )
-        if "Note" in payload:
-            raise NewsProviderError(
-                "Alpha Vantage returned a rate-limit Note", reason=NEWS_PROVIDER_RATE_LIMITED
-            )
-        if "Information" in payload:
-            raise NewsProviderError(
-                "Alpha Vantage returned an Information message", reason=NEWS_PROVIDER_UNAVAILABLE
-            )
-        if "Error Message" in payload:
-            raise NewsProviderError(
-                "Alpha Vantage returned an Error Message", reason=NEWS_PROVIDER_UNAVAILABLE
-            )
+        _raise_for_inband_refusal(payload)
 
         feed = payload.get("feed")
         if not isinstance(feed, list):
@@ -171,6 +169,38 @@ class AlphaVantageNewsProvider:
 
         return tuple(
             sorted(events_by_id.values(), key=lambda event: (event.published_at, event.event_id))
+        )
+
+
+def _raise_for_inband_refusal(payload: dict[str, object]) -> None:
+    """Classify an HTTP 200 in-band refusal into a stable reason code.
+
+    The daily request quota is spent in-band: Alpha Vantage answers 200
+    with a quota message under `Information` (the legacy per-minute
+    carrier is `Note`) and no `feed`. Reporting that as
+    `NEWS_PROVIDER_UNAVAILABLE` makes an exhausted quota indistinguishable
+    from a provider outage, which are different operator facts with
+    different remedies, so the vendor's own wording decides. Only the
+    short message is inspected and only the reason code leaves this
+    function -- never the body, which may be echoed vendor input.
+    """
+    for key in _INBAND_REFUSAL_KEYS:
+        if key not in payload:
+            continue
+        # The key's presence is the refusal -- as before this classification
+        # existed -- so an empty or non-string message still fails closed
+        # instead of falling through to the `feed` parser. The message only
+        # chooses between the two degradation classes.
+        message = payload.get(key)
+        lowered = message.lower() if isinstance(message, str) else ""
+        if key == "Note" or any(marker in lowered for marker in _RATE_LIMIT_MARKERS):
+            raise NewsProviderError(
+                f"Alpha Vantage rate-limited the request in-band ({key})",
+                reason=NEWS_PROVIDER_RATE_LIMITED,
+            )
+        raise NewsProviderError(
+            f"Alpha Vantage refused the request in-band ({key})",
+            reason=NEWS_PROVIDER_UNAVAILABLE,
         )
 
 

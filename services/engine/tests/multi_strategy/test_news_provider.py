@@ -119,6 +119,56 @@ def test_top_level_information_is_unavailable():
     assert "maintenance" not in str(exc_info.value)
 
 
+def test_information_quota_message_is_rate_limited():
+    """The daily request quota is refused in-band under HTTP 200 with the
+    vendor's rate-limit wording in `Information`. Classifying that as
+    UNAVAILABLE made an exhausted quota look like a provider outage."""
+    body = {
+        "Information": (
+            "Thank you for using Alpha Vantage! Our standard API rate limit is "
+            "25 requests per day."
+        )
+    }
+    provider = _provider(lambda request: httpx.Response(200, json=body))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_RATE_LIMITED
+    assert "25 requests per day" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "marker",
+    ["rate limit", "call frequency", "higher API call volume"],
+)
+def test_inband_quota_markers_are_rate_limited(marker):
+    body = {"Error Message": f"please upgrade: {marker} reached"}
+    provider = _provider(lambda request: httpx.Response(200, json=body))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_RATE_LIMITED
+
+
+def test_inband_refusal_key_fails_closed_without_a_usable_message():
+    """The key's presence is the refusal. An empty or non-string message
+    must not fall through to the feed parser."""
+    body = {"Information": "", "feed": [{"title": "x", "url": "https://e.com/a",
+            "source": "S", "time_published": "20240601T100000"}]}
+    provider = _provider(lambda request: httpx.Response(200, json=body))
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert exc_info.value.reason == NEWS_PROVIDER_UNAVAILABLE
+
+
+def test_inband_refusal_never_echoes_the_vendor_body():
+    secret_ish = "apikey=SHOULD-NOT-APPEAR rate limit"
+    provider = _provider(
+        lambda request: httpx.Response(200, json={"Information": secret_ish})
+    )
+    with pytest.raises(NewsProviderError) as exc_info:
+        provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert "SHOULD-NOT-APPEAR" not in str(exc_info.value)
+
+
 def test_top_level_error_message_is_unavailable():
     provider = _provider(lambda request: httpx.Response(200, json={"Error Message": "bad request"}))
     with pytest.raises(NewsProviderError) as exc_info:
