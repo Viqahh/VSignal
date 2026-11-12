@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Badge, Card, Tile, control } from "../gold/ui";
 import {
@@ -11,14 +12,14 @@ import {
 // them implies anything was verified.
 function failure(status: number, detail: string): string {
   if (detail) return detail;
-  if (status === 401) return "Sign in to continue";
-  if (status === 403) return "This deployment refused the request";
-  if (status === 404) return "The account platform is switched off in this environment";
-  if (status === 409) return "That change conflicts with the account's current state";
-  if (status === 422) return "Those settings were refused as inconsistent";
-  if (status === 429) return "This account has reached a request budget; try again shortly";
-  if (status === 503) return "The engine is unavailable: start it and retry";
-  return "The request was refused";
+  if (status === 401) return "Masuk untuk melanjutkan";
+  if (status === 403) return "Lingkungan ini menolak permintaan";
+  if (status === 404) return "Platform akun tidak aktif di lingkungan ini";
+  if (status === 409) return "Perubahan bertentangan dengan status akun saat ini";
+  if (status === 422) return "Pengaturan ditolak karena tidak konsisten";
+  if (status === 429) return "Batas permintaan tercapai; coba lagi sebentar lagi";
+  if (status === 503) return "Mesin tidak tersedia; jalankan lalu coba lagi";
+  return "Permintaan ditolak";
 }
 
 class Refused extends Error {
@@ -58,7 +59,7 @@ const BADGE_FOR: Record<string, "good" | "bad" | "warn" | "flat"> = {
 };
 const badge = (value: string | null | undefined) => BADGE_FOR[value ?? ""] ?? "flat";
 
-export function AccountConsole() {
+export function AccountConsole({ accountOnly = false, localEnabled = false }: { accountOnly?: boolean; localEnabled?: boolean }) {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,7 +74,7 @@ export function AccountConsole() {
     try {
       await work();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The request was refused");
+      setError(cause instanceof Error ? cause.message : "Permintaan ditolak");
       if (cause instanceof Refused && cause.status === 401) {
         setSignedIn(false);
         setDashboard(null);
@@ -126,7 +127,7 @@ export function AccountConsole() {
   if (!dashboard) {
     return (
       <main className="mx-auto max-w-5xl p-4">
-        <p className="text-sm text-muted-foreground">Loading this account…</p>
+        <p className="text-sm text-muted-foreground">Memuat akun…</p>
       </main>
     );
   }
@@ -148,14 +149,18 @@ export function AccountConsole() {
   return (
     <main className="mx-auto flex max-w-5xl flex-col gap-4 p-4">
       <PageHeader
-        title="My VSignal account"
-        lead={`Signed in as ${dashboard.email}.`}
+        title={accountOnly ? "Akun VSignal" : "Ruang Kerja Emas"}
+        lead={accountOnly ? `Masuk sebagai ${dashboard.email}. Kelola akses host di sini.` : "Pantau XAU/USD M15 dan H1, eksekusi simulasi, peringatan, dan kinerja dalam satu tempat."}
       />
+      <nav aria-label="Navigasi ruang kerja" className="flex flex-wrap gap-2 text-sm">
+        <Link href="/gold" aria-current={!accountOnly ? "page" : undefined} className={`${control} border ${!accountOnly ? "border-primary text-primary" : "border-border"}`}>Ruang Kerja Emas</Link>
+        <Link href="/account" aria-current={accountOnly ? "page" : undefined} className={`${control} border ${accountOnly ? "border-primary text-primary" : "border-border"}`}>Akun &amp; Host</Link>
+        {localEnabled && <Link href="/gold/local" className={`${control} border border-border`}>Monitor lokal</Link>}
+      </nav>
       {dashboard.synthetic_deployment && (
         <p className="rounded-md border border-amber-500 bg-amber-500/10 p-3 text-sm">
-          <strong>Synthetic deployment.</strong> The market data and the approval on this
-          deployment are synthetic and labelled as such. Nothing here is an observation of a
-          real market, and no real broker order can be sent.
+          <strong>Lingkungan sintetis.</strong> Data pasar dan persetujuan di sini hanya untuk simulasi.
+          Tidak ada pengamatan pasar nyata atau order yang dikirim ke broker.
         </p>
       )}
       {error && (
@@ -170,7 +175,8 @@ export function AccountConsole() {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm text-secondary-foreground">Timeframe</span>
+        {!accountOnly && <>
+        <span className="text-sm text-secondary-foreground">Kerangka waktu</span>
         {TIMEFRAMES.map((frame) => (
           <button
             key={frame}
@@ -184,29 +190,35 @@ export function AccountConsole() {
             {frame}
           </button>
         ))}
+        </>}
         <button
           type="button"
           className={`${control} ml-auto border border-border`}
           disabled={busy}
           onClick={() => void run(refresh)}
         >
-          Refresh
+          Muat ulang
         </button>
         <button
           type="button"
           className={`${control} border border-border`}
           disabled={busy}
-          onClick={() => void act("logout", {}, "Signed out.")}
+          onClick={() => void act("logout", {}, "Sesi diakhiri.")}
         >
-          Sign out
+          Keluar
         </button>
       </div>
 
-      <Card
-        title={`${timeframe} monitoring`}
+      {!accountOnly && <><Card
+        title={`Pemantauan ${timeframe}`}
         aside={<Badge kind={badge(monitoring.state)}>{monitoring.state}</Badge>}
       >
         <p className="text-sm text-muted-foreground">{monitoring.detail}</p>
+        {monitoring.state === "DEGRADED" && <p role="status" className="mt-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+          {dashboard.agents.some((agent) => agent.state === "LIVE")
+            ? "Host saat ini melapor. Status ini berasal dari siklus verifikasi terakhir yang gagal; periksa waktu dan alasannya di riwayat. Verifikasi baru diperlukan sebelum entri otomatis."
+            : "Tidak ada host yang melapor dalam 5 menit terakhir. Pemantauan tidak menerima pengamatan baru; periksa agen pada halaman Akun & Host."}
+        </p>}
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
@@ -216,11 +228,11 @@ export function AccountConsole() {
               void act(
                 "monitoring",
                 { timeframe, enabled: true },
-                `Automatic ${timeframe} monitoring is on. Your own agent is what observes.`,
+                `Pemantauan otomatis ${timeframe} aktif. Agen pada host Anda melakukan pengamatan.`,
               )
             }
           >
-            Start automatic monitoring
+            Mulai pemantauan otomatis
           </button>
           <button
             type="button"
@@ -230,11 +242,11 @@ export function AccountConsole() {
               void act(
                 "monitoring",
                 { timeframe, enabled: false },
-                `Automatic ${timeframe} monitoring is off.`,
+                `Pemantauan otomatis ${timeframe} nonaktif.`,
               )
             }
           >
-            Stop
+            Hentikan
           </button>
           {dashboard.synthetic_deployment && !monitoring.approval?.active && (
             <button
@@ -245,47 +257,47 @@ export function AccountConsole() {
                 void act(
                   "approval-synthetic",
                   { timeframe },
-                  `A labelled synthetic ${timeframe} approval is installed.`,
+                  `Persetujuan sintetis berlabel untuk ${timeframe} terpasang.`,
                 )
               }
             >
-              Install synthetic approval
+              Pasang persetujuan sintetis
             </button>
           )}
         </div>
         <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Tile
-            label="Approval"
-            value={monitoring.approval?.active ? "Active" : "None"}
-            note={monitoring.approval?.approval_id ?? "No approval for this timeframe"}
+            label="Persetujuan"
+            value={monitoring.approval?.active ? "Aktif" : "Tidak ada"}
+            note={monitoring.approval?.approval_id ?? "Belum ada persetujuan untuk timeframe ini"}
             tone={monitoring.approval?.active ? "positive" : "warning"}
           />
           <Tile
-            label="Last decision"
+            label="Keputusan terakhir"
             value={monitoring.decision?.direction ?? "—"}
-            note={monitoring.decision?.reason ?? "No decision recorded"}
+            note={monitoring.decision?.reason ?? "Belum ada keputusan"}
           />
           <Tile
-            label="Verification"
+            label="Verifikasi"
             value={monitoring.decision?.verification ?? "—"}
-            note={monitoring.decision?.bar_open_utc ?? "No candle recorded"}
+            note={monitoring.decision?.bar_open_utc ?? "Belum ada candle"}
           />
           <Tile
-            label="Market data"
+            label="Data pasar"
             value={dashboard.market_data.provenance ?? dashboard.market_data.state}
-            note={dashboard.market_data.detail ?? "Every decision carries this provenance"}
+            note={dashboard.market_data.detail ?? "Setiap keputusan mencatat asal data"}
             tone={dashboard.market_data.state === "AVAILABLE" ? undefined : "warning"}
           />
         </dl>
         {monitoring.cycles && monitoring.cycles.length > 0 && (
           <table className="mt-4 w-full text-left text-sm">
-            <caption className="sr-only">Recorded monitoring cycles</caption>
+            <caption className="sr-only">Siklus pemantauan tercatat</caption>
             <thead className="text-xs uppercase tracking-wider text-secondary-foreground">
               <tr>
                 <th scope="col" className="py-1">Candle</th>
-                <th scope="col" className="py-1">Verification</th>
-                <th scope="col" className="py-1">Direction</th>
-                <th scope="col" className="py-1">Reason</th>
+                <th scope="col" className="py-1">Verifikasi</th>
+                <th scope="col" className="py-1">Arah</th>
+                <th scope="col" className="py-1">Alasan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -304,21 +316,20 @@ export function AccountConsole() {
         )}
         {(monitoring.cycles ?? []).length === 0 && (
           <p className="mt-4 text-sm text-muted-foreground">
-            No cycle has been recorded for this timeframe yet.
+            Belum ada siklus yang tercatat untuk timeframe ini.
           </p>
         )}
-      </Card>
+      </Card></>}
 
-      <Card
-        title="This account's hosts"
+      {accountOnly && <Card
+        title="Host akun ini"
         aside={<Badge kind={dashboard.agents.some((a) => a.state === "LIVE") ? "good" : "warn"}>
-          {dashboard.agents.filter((a) => a.state === "LIVE").length} reporting
+          {dashboard.agents.filter((a) => a.state === "LIVE").length} melapor
         </Badge>}
       >
         <p className="text-sm text-muted-foreground">
-          Monitoring runs on your own host, not in this browser. Enroll it once; it then
-          observes whether or not this page is open. Its authorization is bound to that host
-          and you can revoke it here at any time.
+          Pemantauan berjalan pada host Anda meski halaman ini ditutup. Daftarkan host sekali;
+          aksesnya terikat pada perangkat tersebut dan dapat dicabut di sini.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
@@ -331,23 +342,22 @@ export function AccountConsole() {
                   label: "my host",
                 });
                 setEnrollment(issued.enrollment_code);
-                setNotice("Single-use code issued. It expires in 15 minutes.");
+                setNotice("Kode sekali pakai diterbitkan dan berlaku 15 menit.");
                 await refresh();
               })
             }
           >
-            Enroll a host
+            Daftarkan host
           </button>
         </div>
         {enrollment && (
           <div className="mt-3 rounded-md border border-border bg-muted p-3 text-sm">
-            <p className="font-semibold">Run this on your own host:</p>
+            <p className="font-semibold">Jalankan di host Anda:</p>
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all text-xs">
 {`python -m mt5.vsignal_agent enroll --code ${enrollment}`}
             </pre>
             <p className="mt-2 text-xs text-muted-foreground">
-              The code is single use. The agent token it returns never passes through this
-              page: the agent prints it on your host, for your own environment.
+              Kode hanya dapat digunakan sekali. Token agen muncul di host Anda dan tidak melewati halaman ini.
             </p>
           </div>
         )}
@@ -357,9 +367,10 @@ export function AccountConsole() {
               <Badge kind={badge(agent.state)}>{agent.state}</Badge>
               <span className="font-medium">{agent.label}</span>
               <span className="text-xs text-muted-foreground">
-                host {agent.device}… · last seen {agent.last_seen_utc ?? "never"}
+                host {agent.device}… · terakhir terlihat {agent.last_seen_utc ?? "belum pernah"}
                 {agent.last_status ? ` · ${agent.last_status}` : ""}
               </span>
+              {agent.state === "NOT_REPORTING" && <span className="text-xs text-amber-200">{agent.last_seen_utc ? "Tidak melapor lebih dari 5 menit; periksa proses agen dan koneksi host." : "Belum pernah melapor; jalankan agen di host."}</span>}
               {agent.state !== "REVOKED" && (
                 <button
                   type="button"
@@ -369,23 +380,23 @@ export function AccountConsole() {
                     void act(
                       "agents-revoke",
                       { agent_id: agent.agent_id },
-                      "That host's authorization is revoked.",
+                      "Akses host dicabut.",
                     )
                   }
                 >
-                  Revoke
+                  Cabut akses
                 </button>
               )}
             </li>
           ))}
           {dashboard.agents.length === 0 && (
-            <li className="py-2 text-muted-foreground">No host is enrolled on this account.</li>
+            <li className="py-2 text-muted-foreground">Belum ada host yang terdaftar.</li>
           )}
         </ul>
-      </Card>
+      </Card>}
 
-      <Card
-        title="Automatic entry"
+      {!accountOnly && <><Card
+        title="Entri otomatis"
         aside={<Badge kind={execution.kill_switch ? "bad" : badge(execution.settings.mode)}>
           {execution.kill_switch ? "KILL SWITCH" : execution.settings.mode}
         </Badge>}
@@ -393,24 +404,25 @@ export function AccountConsole() {
         <p className="rounded-md border border-border bg-muted p-3 text-sm">
           <strong>{execution.live_send.state}.</strong> {execution.live_send.detail}
         </p>
+        <p className="mt-2 text-sm text-amber-200">Order MT5 Demo nyata belum diizinkan. Persetujuan data broker, waktu, bukti verifikasi, dan UAT Demo diperlukan sebelum pengiriman order dapat diaktifkan.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
             className={`${control} border border-border`}
             disabled={busy || execution.connection.kind === "SIMULATED"}
             onClick={() =>
-              void act("exec-connect", { kind: "SIMULATED" }, "The simulated account is connected.")
+              void act("exec-connect", { kind: "SIMULATED" }, "Akun simulasi terhubung.")
             }
           >
-            Connect simulated account
+            Hubungkan akun simulasi
           </button>
           <button
             type="button"
             className={`${control} border border-border`}
             disabled={busy || !execution.connection.kind}
-            onClick={() => void act("exec-disconnect", {}, "Disconnected, and automation is off.")}
+            onClick={() => void act("exec-disconnect", {}, "Koneksi terputus dan otomasi nonaktif.")}
           >
-            Disconnect
+            Putuskan
           </button>
           <button
             type="button"
@@ -423,18 +435,18 @@ export function AccountConsole() {
                 "exec-kill",
                 { engaged: !execution.kill_switch },
                 execution.kill_switch
-                  ? "The kill switch is released. Execution stays disabled until you enable it."
-                  : "The kill switch is engaged. No new entry will be sent; nothing was closed.",
+                  ? "Penghentian darurat dilepas. Eksekusi tetap nonaktif sampai Anda mengaktifkannya."
+                  : "Penghentian darurat aktif. Tidak ada entri baru; posisi tidak ditutup.",
               )
             }
           >
-            {execution.kill_switch ? "Release kill switch" : "Engage kill switch"}
+            {execution.kill_switch ? "Lepas penghentian darurat" : "Aktifkan penghentian darurat"}
           </button>
         </div>
         <Settings
           settings={execution.settings}
           busy={busy || execution.kill_switch}
-          onSave={(next) => void act("exec-settings", next, "Execution settings saved.")}
+          onSave={(next) => void act("exec-settings", next, "Pengaturan eksekusi disimpan.")}
         />
         {execution.session_notice && (
           <p className="mt-3 text-xs text-muted-foreground">{execution.session_notice}</p>
@@ -445,23 +457,23 @@ export function AccountConsole() {
           </p>
         )}
         <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Tile label="Open positions" value={execution.positions.length} />
-          <Tile label="Entries today" value={String(execution.day.entries ?? 0)} />
-          <Tile label="Realized today" value={String(execution.day.realized ?? "0.00")} />
+          <Tile label="Posisi terbuka" value={execution.positions.length} />
+          <Tile label="Entri hari ini" value={String(execution.day.entries ?? 0)} />
+          <Tile label="Hasil hari ini" value={String(execution.day.realized ?? "0.00")} />
           <Tile
-            label="Balance"
+            label="Saldo"
             value={execution.account?.balance ?? "—"}
-            note={execution.account ? `${execution.account.mode ?? ""}` : "No account connected"}
+            note={execution.account ? `${execution.account.mode ?? ""}` : "Belum ada akun terhubung"}
           />
         </dl>
         {execution.orders.length > 0 && (
           <table className="mt-4 w-full text-left text-sm">
-            <caption className="sr-only">This account&apos;s order intents</caption>
+            <caption className="sr-only">Niat order akun ini</caption>
             <thead className="text-xs uppercase tracking-wider text-secondary-foreground">
               <tr>
-                <th scope="col" className="py-1">When</th>
+                <th scope="col" className="py-1">Waktu</th>
                 <th scope="col" className="py-1">TF</th>
-                <th scope="col" className="py-1">Side</th>
+                <th scope="col" className="py-1">Arah</th>
                 <th scope="col" className="py-1">Lot</th>
                 <th scope="col" className="py-1">SL / TP</th>
                 <th scope="col" className="py-1">Status</th>
@@ -490,12 +502,12 @@ export function AccountConsole() {
         )}
         {execution.orders.length === 0 && (
           <p className="mt-4 text-sm text-muted-foreground">
-            No order intent has been recorded on this account.
+            Belum ada niat order yang tercatat pada akun ini.
           </p>
         )}
       </Card>
 
-      <Card title="Performance">
+      <Card title="Kinerja">
         <p className="text-sm text-muted-foreground">{dashboard.performance.boundary}</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {TIMEFRAMES.map((frame) => {
@@ -504,18 +516,18 @@ export function AccountConsole() {
               <div key={frame} className="rounded-lg border border-border p-3">
                 <h3 className="font-semibold">{frame}</h3>
                 <dl className="mt-2 grid grid-cols-2 gap-2 text-sm">
-                  <Figure label="Closed trades" value={row.closed_trades} />
-                  <Figure label="Wins / losses" value={`${row.wins} / ${row.losses}`} />
-                  <Figure label="Targets / stops" value={`${row.targets} / ${row.stops}`} />
+                  <Figure label="Transaksi selesai" value={row.closed_trades} />
+                  <Figure label="Menang / kalah" value={`${row.wins} / ${row.losses}`} />
+                  <Figure label="Target / stop" value={`${row.targets} / ${row.stops}`} />
                   <Figure label="Net" value={row.net} />
-                  <Figure label="Win rate" value={row.win_rate ?? "—"} />
-                  <Figure label="Blocked intents" value={row.blocked} />
-                  <Figure label="Cycles recorded" value={row.coverage.cycles_recorded} />
-                  <Figure label="Verified" value={row.coverage.verified} />
+                  <Figure label="Rasio menang" value={row.win_rate ?? "—"} />
+                  <Figure label="Niat terblokir" value={row.blocked} />
+                  <Figure label="Siklus tercatat" value={row.coverage.cycles_recorded} />
+                  <Figure label="Terverifikasi" value={row.coverage.verified} />
                 </dl>
                 <p className="mt-2 text-xs text-muted-foreground">{row.limitations}</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Coverage: {row.coverage.window}; {row.coverage.missed} missed candle(s).
+                  Cakupan: {row.coverage.window}; {row.coverage.missed} candle terlewat.
                 </p>
               </div>
             );
@@ -523,12 +535,12 @@ export function AccountConsole() {
         </div>
       </Card>
 
-      <Card title="Alerts">
+      <Card title="Peringatan pintar">
         <p className="rounded-md border border-border bg-muted p-3 text-sm">
           <strong>{dashboard.alerts.delivery.state}.</strong> {dashboard.alerts.delivery.detail}
         </p>
         <fieldset className="mt-3">
-          <legend className="text-sm font-semibold">What to record</legend>
+          <legend className="text-sm font-semibold">Jenis peringatan yang dicatat</legend>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             {ALERT_KINDS.map((kind) => {
               const on = dashboard.alerts.opted_in.includes(kind);
@@ -569,11 +581,11 @@ export function AccountConsole() {
           ))}
           {dashboard.alerts.recent.length === 0 && (
             <li className="py-2 text-muted-foreground">
-              Nothing recorded yet. Alerts are off until you turn one on.
+              Belum ada peringatan. Aktifkan jenis peringatan yang ingin dicatat.
             </li>
           )}
         </ul>
-      </Card>
+      </Card></>}
     </main>
   );
 }
@@ -605,9 +617,9 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
     try {
       await call(mode, { email, password });
       setPassword("");
-      onDone(mode === "register" ? "Account created and signed in." : "Signed in.");
+      onDone(mode === "register" ? "Akun dibuat dan sesi dimulai." : "Berhasil masuk.");
     } catch (cause) {
-      onError(cause instanceof Error ? cause.message : "Sign-in was refused");
+      onError(cause instanceof Error ? cause.message : "Upaya masuk ditolak");
     } finally {
       setBusy(false);
     }
@@ -617,7 +629,7 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
     <main className="mx-auto max-w-md p-4">
       <PageHeader
         title="VSignal"
-        lead="Sign in to your own account, its hosts, its settings and its journal."
+        lead="Masuk ke akun, host, pengaturan, dan jurnal Anda."
       />
       {error && (
         <p role="alert" className="mt-4 rounded-md border border-red-500 bg-red-500/10 p-3 text-sm">
@@ -637,7 +649,7 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
           />
         </label>
         <label className="flex flex-col gap-1 text-sm">
-          <span>Password</span>
+          <span>Kata sandi</span>
           <input
             type="password"
             autoComplete={mode === "register" ? "new-password" : "current-password"}
@@ -648,7 +660,7 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
             className={`${control} border border-border bg-background`}
           />
           {mode === "register" && (
-            <span className="text-xs text-muted-foreground">At least 12 characters.</span>
+            <span className="text-xs text-muted-foreground">Minimal 12 karakter.</span>
           )}
         </label>
         <button
@@ -656,14 +668,14 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
           disabled={busy}
           className={`${control} border border-ring bg-muted font-semibold`}
         >
-          {mode === "register" ? "Create account" : "Sign in"}
+          {mode === "register" ? "Buat akun" : "Masuk"}
         </button>
         <button
           type="button"
           className={`${control} border border-border`}
           onClick={() => setMode(mode === "login" ? "register" : "login")}
         >
-          {mode === "login" ? "I need an account" : "I already have an account"}
+          {mode === "login" ? "Buat akun baru" : "Saya sudah punya akun"}
         </button>
       </form>
     </main>
@@ -671,18 +683,18 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
 }
 
 const NUMBERS: { key: keyof ExecSettings; label: string; step?: string }[] = [
-  { key: "manual_lot", label: "Manual lot", step: "0.01" },
-  { key: "tp_distance", label: "Take profit distance", step: "0.1" },
-  { key: "sl_distance", label: "Stop loss distance", step: "0.1" },
-  { key: "daily_profit_target_pct", label: "Daily profit target %", step: "0.1" },
-  { key: "daily_loss_limit_pct", label: "Daily loss limit %", step: "0.1" },
-  { key: "max_trades_per_day", label: "Max entries per day", step: "1" },
-  { key: "max_concurrent", label: "Max concurrent positions", step: "1" },
-  { key: "cooldown_minutes_after_tp", label: "Cooldown after target (minutes)", step: "1" },
-  { key: "max_reentry_after_sl", label: "Re-entries after a stop", step: "1" },
-  { key: "max_spread", label: "Max spread", step: "0.01" },
-  { key: "max_exposure_lots", label: "Max exposure (lots)", step: "0.01" },
-  { key: "equity_divisor", label: "Equity divisor (auto lot)", step: "1000" },
+  { key: "manual_lot", label: "Lot manual", step: "0.01" },
+  { key: "tp_distance", label: "Jarak take profit", step: "0.1" },
+  { key: "sl_distance", label: "Jarak stop loss", step: "0.1" },
+  { key: "daily_profit_target_pct", label: "Target laba harian %", step: "0.1" },
+  { key: "daily_loss_limit_pct", label: "Batas rugi harian %", step: "0.1" },
+  { key: "max_trades_per_day", label: "Batas entri per hari", step: "1" },
+  { key: "max_concurrent", label: "Batas posisi bersamaan", step: "1" },
+  { key: "cooldown_minutes_after_tp", label: "Jeda setelah target (menit)", step: "1" },
+  { key: "max_reentry_after_sl", label: "Entri ulang setelah stop", step: "1" },
+  { key: "max_spread", label: "Batas spread", step: "0.01" },
+  { key: "max_exposure_lots", label: "Batas eksposur (lot)", step: "0.01" },
+  { key: "equity_divisor", label: "Pembagi ekuitas (lot otomatis)", step: "1000" },
 ];
 
 function Settings({ settings, busy, onSave }: {
@@ -712,21 +724,21 @@ function Settings({ settings, busy, onSave }: {
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <Choice label="Execution" value={draft.mode} options={["DISABLED", "SIMULATED"]}
+        <Choice label="Eksekusi" value={draft.mode} options={["DISABLED", "SIMULATED"]}
           onChange={(value) => set("mode", value as ExecSettings["mode"])} />
-        <Choice label="Sides allowed" value={draft.direction}
+        <Choice label="Arah yang diizinkan" value={draft.direction}
           options={["BOTH", "BUY_ONLY", "SELL_ONLY"]}
           onChange={(value) => set("direction", value as ExecSettings["direction"])} />
-        <Choice label="Lot sizing" value={draft.lot_mode}
+        <Choice label="Ukuran lot" value={draft.lot_mode}
           options={["MANUAL", "AUTO_COMPOUND"]}
           onChange={(value) => set("lot_mode", value as ExecSettings["lot_mode"])} />
-        <Choice label="Exits" value={draft.exit_mode} options={["MANUAL", "DYNAMIC"]}
+        <Choice label="Aturan keluar" value={draft.exit_mode} options={["MANUAL", "DYNAMIC"]}
           onChange={(value) => set("exit_mode", value as ExecSettings["exit_mode"])} />
-        <Choice label="Trading session" value={draft.session_mode}
+        <Choice label="Sesi perdagangan" value={draft.session_mode}
           options={["BROKER_HOURS", "CUSTOM"]}
           onChange={(value) => set("session_mode", value as ExecSettings["session_mode"])} />
         <label className="flex flex-col gap-1 text-sm">
-          <span>Session window (Asia/Jakarta)</span>
+          <span>Jendela sesi (Asia/Jakarta)</span>
           <span className="flex gap-2">
             <input type="time" value={draft.session_start}
               onChange={(event) => set("session_start", event.target.value)}
@@ -757,11 +769,11 @@ function Settings({ settings, busy, onSave }: {
         ))}
       </div>
       <fieldset>
-        <legend className="text-sm font-semibold">Automatic entry</legend>
+        <legend className="text-sm font-semibold">Entri otomatis</legend>
         <label className="mt-2 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={draft.auto_execute}
             onChange={(event) => set("auto_execute", event.target.checked)} />
-          <span>Enter automatically when a decision and every risk gate allow it</span>
+          <span>Entri otomatis jika keputusan dan seluruh batas risiko mengizinkan</span>
         </label>
         <div className="mt-2 flex flex-wrap gap-3">
           {TIMEFRAMES.map((frame) => (
@@ -785,7 +797,7 @@ function Settings({ settings, busy, onSave }: {
       </fieldset>
       <button type="submit" disabled={busy}
         className={`${control} self-start border border-ring bg-muted font-semibold`}>
-        Save execution settings
+        Simpan pengaturan eksekusi
       </button>
     </form>
   );

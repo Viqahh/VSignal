@@ -32,8 +32,10 @@ cd apps/web
 VSIGNAL_PLATFORM_ENABLED=true VSIGNAL_ENGINE_BASE_URL=http://127.0.0.1:8000 pnpm dev
 ```
 
-Open <http://localhost:3000/account>. Without the flag that page is a real
-404 and the proxy answers 404 for every platform route.
+Open <http://localhost:3000/account> to register or sign in, then use
+<http://localhost:3000/gold> for monitoring, simulated auto entry, alerts and
+performance. Host enrollment and revocation remain on `/account`. Without the
+flag these pages are 404 unless the separate owner-local Gold gate is enabled.
 
 Register an account (password ≥ 12 characters), then, per timeframe:
 
@@ -83,7 +85,7 @@ changes nothing.
 
 ## 4. What to watch
 
-- `/account` → the timeframe's monitoring card: state, approval, verification,
+- `/gold` → the timeframe's monitoring card: state, approval, verification,
   last decision, recorded cycles.
 - *Automatic entry* → the order intents, each with `AUTO` origin, a stop, a
   target and the account mode that produced it.

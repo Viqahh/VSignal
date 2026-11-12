@@ -15,41 +15,46 @@ const address = (name: string) => `e2e-${name}-${Date.now()}-${serial++}@example
 
 async function register(page: Page, email: string) {
   await page.goto("/account");
-  await page.getByRole("button", { name: "I need an account" }).click();
+  await page.getByRole("button", { name: "Buat akun baru" }).click();
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(PASSWORD);
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByText("My VSignal account")).toBeVisible();
-  await expect(page.getByText(`Signed in as ${email}`)).toBeVisible();
+  await page.getByRole("button", { name: "Buat akun" }).click();
+  await expect(page.getByRole("heading", { name: "Akun VSignal" })).toBeVisible();
+  await expect(page.getByText(`Masuk sebagai ${email}. Kelola akses host di sini.`)).toBeVisible();
+  await page.goto("/gold");
+  await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
 }
 
 async function signIn(page: Page, email: string) {
   await page.goto("/account");
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText("My VSignal account")).toBeVisible();
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Akun VSignal" })).toBeVisible();
+  await page.goto("/gold");
+  await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
 }
 
 /** The timeframe switch at the top of the console. */
 async function showTimeframe(page: Page, timeframe: "M15" | "H1") {
   await page.getByRole("button", { name: timeframe, exact: true }).first().click();
-  await expect(page.getByText(`${timeframe} monitoring`)).toBeVisible();
+  await expect(page.getByText(`Pemantauan ${timeframe}`)).toBeVisible();
 }
 
 async function approveAndMonitor(page: Page, timeframe: "M15" | "H1") {
   await showTimeframe(page, timeframe);
-  await page.getByRole("button", { name: "Install synthetic approval" }).click();
-  await expect(page.getByText(`A labelled synthetic ${timeframe} approval is installed.`))
+  await page.getByRole("button", { name: "Pasang persetujuan sintetis" }).click();
+  await expect(page.getByText(`Persetujuan sintetis berlabel untuk ${timeframe} terpasang.`))
     .toBeVisible();
-  await page.getByRole("button", { name: "Start automatic monitoring" }).click();
-  await expect(page.getByText(`Automatic ${timeframe} monitoring is on`, { exact: false }))
+  await page.getByRole("button", { name: "Mulai pemantauan otomatis" }).click();
+  await expect(page.getByText(`Pemantauan otomatis ${timeframe} aktif`, { exact: false }))
     .toBeVisible();
 }
 
 /** Enroll the host the way an account holder does: from the page. */
 async function enrollHost(page: Page, host: Host) {
-  await page.getByRole("button", { name: "Enroll a host" }).click();
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Daftarkan host" }).click();
   const printed = await page.getByText(/python -m mt5\.vsignal_agent enroll --code/).innerText();
   const code = printed.split("--code").at(-1)!.trim();
   expect(code.length).toBeGreaterThan(8);
@@ -57,24 +62,25 @@ async function enrollHost(page: Page, host: Host) {
   expect(issued.result).toBe("ENROLLED");
   // The token the host now holds never appeared in the browser.
   expect(await page.content()).not.toContain(issued.agent_token);
+  await page.goto("/gold");
   return issued;
 }
 
 async function armExecution(page: Page, timeframes: ("M15" | "H1")[]) {
-  await page.getByRole("button", { name: "Connect simulated account" }).click();
-  await expect(page.getByText("The simulated account is connected.")).toBeVisible();
-  const automatic = page.getByRole("group", { name: "Automatic entry" });
-  await page.getByRole("combobox", { name: "Execution" }).selectOption("SIMULATED");
+  await page.getByRole("button", { name: "Hubungkan akun simulasi" }).click();
+  await expect(page.getByText("Akun simulasi terhubung.")).toBeVisible();
+  const automatic = page.getByRole("group", { name: "Entri otomatis" });
+  await page.getByRole("combobox", { name: "Eksekusi" }).selectOption("SIMULATED");
   await automatic
     .getByRole("checkbox", {
-      name: "Enter automatically when a decision and every risk gate allow it",
+      name: "Entri otomatis jika keputusan dan seluruh batas risiko mengizinkan",
     })
     .check();
   for (const frame of timeframes) {
     await automatic.getByRole("checkbox", { name: frame, exact: true }).check();
   }
-  await page.getByRole("button", { name: "Save execution settings" }).click();
-  await expect(page.getByText("Execution settings saved.")).toBeVisible();
+  await page.getByRole("button", { name: "Simpan pengaturan eksekusi" }).click();
+  await expect(page.getByText("Pengaturan eksekusi disimpan.")).toBeVisible();
 }
 
 /** The engine itself, as a host reaches it: no browser, no proxy. */
@@ -94,7 +100,7 @@ async function asHost(
 
 /** The order ledger as the page shows it, never any other table. */
 const orders = (page: Page) =>
-  page.locator('table:has(caption:text("order intents"))').locator("tbody tr");
+  page.locator('table:has(caption:text("Niat order akun ini"))').locator("tbody tr");
 
 /** What the browser can reach without the page: the proxy's own answers. */
 async function proxy(context: BrowserContext, path: string, method = "GET") {
@@ -111,6 +117,15 @@ test("registration, a session that survives a refresh, sign-out and sign-in", as
 }) => {
   const email = address("identity");
   await register(page, email);
+  await expect(page.getByRole("link", { name: "Akun & Host" })).toBeVisible();
+  await page.goto("/account");
+  await expect(page.getByRole("heading", { name: "Akun VSignal" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mulai pemantauan otomatis" })).toHaveCount(0);
+  await page.goto("/gold");
+  await expect(page.getByRole("button", { name: "Daftarkan host" })).toHaveCount(0);
+  await page.goto("/gold/local");
+  await expect(page.getByText("404")).toBeVisible();
+  await page.goto("/gold");
 
   // The session is a cookie the page cannot read, and no token is stored.
   const [cookie] = (await context.cookies()).filter((item) => item.name === "vsignal_session");
@@ -120,26 +135,26 @@ test("registration, a session that survives a refresh, sign-out and sign-in", as
   expect(await page.evaluate(() => document.cookie)).not.toContain("vsignal_session");
 
   await page.reload();
-  await expect(page.getByText("My VSignal account")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Keluar" }).click();
+  await expect(page.getByRole("button", { name: "Masuk", exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Masuk", exact: true })).toBeVisible();
 
   await signIn(page, email);
-  await expect(page.getByText("My VSignal account")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
 });
 
 test("a wrong password is refused without saying which part was wrong", async ({ page }) => {
   const email = address("wrong");
   await register(page, email);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Keluar" }).click();
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill("not-the-password-at-all");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "Masuk", exact: true }).click();
   await expect(page.getByRole("alert")).toBeVisible();
-  await expect(page.getByText("My VSignal account")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toHaveCount(0);
 });
 
 test("a host observes, the backend decides, and a simulated entry appears with SL and TP",
@@ -147,7 +162,7 @@ test("a host observes, the backend decides, and a simulated entry appears with S
     const email = address("pipeline");
     const host = new Host("pipeline");
     await register(page, email);
-    await expect(page.getByText(/Synthetic deployment/)).toBeVisible();
+    await expect(page.getByText(/Lingkungan sintetis/)).toBeVisible();
 
     await approveAndMonitor(page, "M15");
     await enrollHost(page, host);
@@ -155,7 +170,7 @@ test("a host observes, the backend decides, and a simulated entry appears with S
 
     // Nothing has observed yet: the page says so rather than inventing a state.
     await showTimeframe(page, "M15");
-    await expect(page.getByText("No cycle has been recorded")).toBeVisible();
+    await expect(page.getByText("Belum ada siklus yang tercatat")).toBeVisible();
 
     // The host runs. The browser is not involved in any of it.
     const outcome = host.observe(["M15"]);
@@ -203,28 +218,29 @@ test("the kill switch stops new entries, and revoking a host stops it reaching t
     host.observe(["M15"]);
 
     await page.reload();
-    await page.getByRole("button", { name: "Engage kill switch" }).click();
-    await expect(page.getByRole("button", { name: "Release kill switch" })).toBeVisible();
-    // Execution cannot be re-armed while it is engaged.
-    await expect(page.getByRole("button", { name: "Save execution settings" })).toBeDisabled();
+    await page.getByRole("button", { name: "Aktifkan penghentian darurat" }).click();
+    await expect(page.getByRole("button", { name: "Lepas penghentian darurat" })).toBeVisible();
+    // Eksekusi cannot be re-armed while it is engaged.
+    await expect(page.getByRole("button", { name: "Simpan pengaturan eksekusi" })).toBeDisabled();
 
     // Another observation is still recorded; no new entry is attempted.
     const before = await orders(page).count();
     host.observe(["M15"]);
     await page.reload();
-    await expect(page.getByText("My VSignal account")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
     await expect(orders(page)).toHaveCount(before);
 
     // Revoking the host ends its authorization immediately: the credential
     // that worked a moment ago is refused by the engine itself.
     expect(await asHost(page.context(), host.token, host.device)).toBe(200);
-    await page.getByRole("button", { name: "Revoke" }).first().click();
+    await page.goto("/account");
+    await page.getByRole("button", { name: "Cabut akses" }).first().click();
     await expect(page.getByText("REVOKED", { exact: true })).toBeVisible();
     expect(await asHost(page.context(), host.token, host.device)).toBe(401);
     // And the loop it drives observes nothing: it refuses before any capture.
     host.attempt(["M15"]);
-    await page.reload();
-    await expect(page.getByText("My VSignal account")).toBeVisible();
+    await page.goto("/gold");
+    await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
     await expect(orders(page)).toHaveCount(before);
   });
 
@@ -252,14 +268,14 @@ test("two accounts on one deployment see only their own account", async ({ brows
   hostTwo.observe(["H1"]);
 
   await pageOne.reload();
-  await expect(pageOne.getByText(`Signed in as ${emailOne}`)).toBeVisible();
+  await expect(pageOne.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
   await expect(pageOne.getByText(emailTwo)).toHaveCount(0);
   await expect(orders(pageOne).first()).toContainText("AUTO");
 
   await pageTwo.reload();
-  await expect(pageTwo.getByText(`Signed in as ${emailTwo}`)).toBeVisible();
+  await expect(pageTwo.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
   await expect(pageTwo.getByText(emailOne)).toHaveCount(0);
-  await expect(pageTwo.getByText("No order intent has been recorded")).toBeVisible();
+  await expect(pageTwo.getByText("Belum ada niat order yang tercatat")).toBeVisible();
   // Its own H1 observation is there; the other account's M15 one is not.
   await showTimeframe(pageTwo, "H1");
   await expect(pageTwo.getByText("RUNNING", { exact: true })).toBeVisible();
@@ -296,7 +312,7 @@ test("an invalid session, no session and the agent routes reach nothing", async 
     },
   ]);
   await page.goto("/account");
-  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Masuk", exact: true })).toBeVisible();
 
   const anonymous = await page.context().browser()!.newContext();
   expect(await proxy(anonymous, "dashboard")).toBe(401);

@@ -60,7 +60,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="id" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body>
         {/*
           The A12C gate is read here, on the server, and passed down: the
@@ -69,7 +69,7 @@ export default function RootLayout({
           unless an operator enabled the surface in this process's
           environment.
         */}
-        <AppShell performanceEnabled={performanceMode() !== "off"} goldEnabled={process.env.VSIGNAL_LOCAL_GOLD_ENABLED === "true"}>
+        <AppShell performanceEnabled={performanceMode() !== "off"} goldEnabled={process.env.VSIGNAL_LOCAL_GOLD_ENABLED === "true" || process.env.VSIGNAL_PLATFORM_ENABLED === "true"} platformEnabled={process.env.VSIGNAL_PLATFORM_ENABLED === "true"}>
           {children}
         </AppShell>
       </body>

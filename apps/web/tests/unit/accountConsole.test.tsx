@@ -6,7 +6,7 @@ import type { Dashboard, Monitoring, PerTimeframePerformance } from "../../app/a
 const monitoring = (over: Partial<Monitoring> = {}): Monitoring => ({
   enabled: false,
   state: "STOPPED",
-  detail: "Automatic monitoring is off for this timeframe.",
+  detail: "Pemantauan otomatis monitoring is off for this timeframe.",
   approval: { approval_id: null, valid_until_utc: null, active: false },
   decision: {
     verification: null, reason: null, direction: null, entry: null,
@@ -88,7 +88,7 @@ describe("account console", () => {
   it("asks for a sign-in when the cookie session is gone, and never holds a token itself", async () => {
     fetchMock.mockImplementation(() => answer({ error: "sign in required" }, 401));
     render(<AccountConsole />);
-    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Masuk" })).toBeTruthy();
     // The page asked the server; it did not read a token from storage.
     expect(urls()).toEqual(["/api/platform/dashboard"]);
     expect(document.body.textContent).not.toContain("Bearer");
@@ -105,22 +105,22 @@ describe("account console", () => {
     render(<AccountConsole />);
     const email = await screen.findByLabelText("Email");
     fireEvent.change(email, { target: { value: "person@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a".repeat(12) } });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.change(screen.getByLabelText("Kata sandi"), { target: { value: "a".repeat(12) } });
+    fireEvent.click(screen.getByRole("button", { name: "Masuk" }));
 
-    expect(await screen.findByText("My VSignal account")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Ruang Kerja Emas" })).toBeTruthy();
     expect(bodyOf("/api/platform/login")).toEqual({
       email: "person@example.test",
       password: "a".repeat(12),
     });
-    expect(screen.getByText(/Signed in as person@example.test/)).toBeTruthy();
+    expect(screen.getByText(/Pantau XAU\/USD M15 dan H1/)).toBeTruthy();
   });
 
   it("says plainly that the deployment is synthetic and that no order is sent", async () => {
     fetchMock.mockImplementation(() => answer(dashboard()));
     render(<AccountConsole />);
-    await screen.findByText("My VSignal account");
-    expect(screen.getByText(/Synthetic deployment\./)).toBeTruthy();
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    expect(screen.getByText(/Lingkungan sintetis\./)).toBeTruthy();
     expect(screen.getByText("DISABLED.")).toBeTruthy();
     expect(screen.getByText("RECORD_ONLY.")).toBeTruthy();
     expect(
@@ -135,13 +135,13 @@ describe("account console", () => {
         : answer(dashboard()),
     );
     render(<AccountConsole />);
-    await screen.findByText("My VSignal account");
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
     fireEvent.click(screen.getByRole("button", { name: "H1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Start automatic monitoring" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mulai pemantauan otomatis" }));
 
     await waitFor(() => expect(screen.getByText("RUNNING")).toBeTruthy());
     expect(bodyOf("/api/platform/monitoring")).toEqual({ timeframe: "H1", enabled: true });
-    expect(screen.getByText(/observes whether or not this page is open/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Akun & Host" })).toBeTruthy();
   });
 
   it("shows the enrollment command without ever showing an agent token", async () => {
@@ -150,14 +150,38 @@ describe("account console", () => {
         ? answer({ enrollment_code: "CODE-123" })
         : answer(dashboard()),
     );
-    render(<AccountConsole />);
-    await screen.findByText("My VSignal account");
-    fireEvent.click(screen.getByRole("button", { name: "Enroll a host" }));
+    render(<AccountConsole accountOnly />);
+    await screen.findByText("Akun VSignal");
+    fireEvent.click(screen.getByRole("button", { name: "Daftarkan host" }));
 
     expect(
       await screen.findByText("python -m mt5.vsignal_agent enroll --code CODE-123"),
     ).toBeTruthy();
-    expect(screen.getByText(/never passes through this\s+page/)).toBeTruthy();
+    expect(screen.getByText(/tidak melewati halaman ini/)).toBeTruthy();
+  });
+
+  it("keeps account management off the monitoring workspace", async () => {
+    fetchMock.mockImplementation(() => answer(dashboard()));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    expect(screen.queryByRole("button", { name: "Daftarkan host" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Akun & Host" })).toBeTruthy();
+  });
+
+  it("distinguishes a silent host from a failed historical cycle", async () => {
+    fetchMock.mockImplementation(() => answer(dashboard({
+      monitoring: { M15: monitoring({ enabled: true, state: "DEGRADED", detail: "last cycle failed" }), H1: monitoring() },
+      agents: [{ agent_id: "a", label: "host", device: "device", created_utc: "2026-01-01", last_seen_utc: "2026-01-01", last_status: "RUNNING", state: "NOT_REPORTING" }],
+    })));
+    const view = render(<AccountConsole />);
+    expect(await screen.findByText(/Tidak ada host yang melapor dalam 5 menit terakhir/)).toBeTruthy();
+    view.unmount();
+    fetchMock.mockImplementation(() => answer(dashboard({
+      monitoring: { M15: monitoring({ enabled: true, state: "DEGRADED", detail: "last cycle failed" }), H1: monitoring() },
+      agents: [{ agent_id: "a", label: "host", device: "device", created_utc: "2026-01-01", last_seen_utc: "2026-01-01", last_status: "RUNNING", state: "LIVE" }],
+    })));
+    render(<AccountConsole />);
+    expect(await screen.findByText(/Status ini berasal dari siklus verifikasi terakhir/)).toBeTruthy();
   });
 
   it("engages the kill switch and locks the settings form behind it", async () => {
@@ -167,14 +191,14 @@ describe("account console", () => {
         : answer(dashboard()),
     );
     render(<AccountConsole />);
-    await screen.findByText("My VSignal account");
-    fireEvent.click(screen.getByRole("button", { name: "Engage kill switch" }));
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    fireEvent.click(screen.getByRole("button", { name: "Aktifkan penghentian darurat" }));
 
-    expect(await screen.findByRole("button", { name: "Release kill switch" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Lepas penghentian darurat" })).toBeTruthy();
     expect(bodyOf("/api/platform/exec-kill")).toEqual({ engaged: true });
     // The engine refuses a settings change while the switch is engaged; the
     // page does not offer to send one.
-    expect(screen.getByRole("button", { name: "Save execution settings" })).toHaveProperty(
+    expect(screen.getByRole("button", { name: "Simpan pengaturan eksekusi" })).toHaveProperty(
       "disabled",
       true,
     );
@@ -183,7 +207,7 @@ describe("account console", () => {
   it("records an alert kind only when the account holder opts in", async () => {
     fetchMock.mockImplementation(() => answer(dashboard()));
     render(<AccountConsole />);
-    await screen.findByText("My VSignal account");
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
     const stopped = screen.getByRole("checkbox", { name: "monitoring stopped" });
     expect(stopped).toHaveProperty("checked", false);
     expect(screen.getByRole("checkbox", { name: "signal eligible" })).toHaveProperty(
@@ -209,9 +233,9 @@ describe("account console", () => {
       return signedIn ? answer(dashboard()) : answer({ error: "sign in required" }, 401);
     });
     render(<AccountConsole />);
-    await screen.findByText("My VSignal account");
-    fireEvent.click(screen.getByRole("button", { name: "Connect simulated account" }));
-    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    fireEvent.click(screen.getByRole("button", { name: "Hubungkan akun simulasi" }));
+    expect(await screen.findByRole("button", { name: "Masuk" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("sign in required");
   });
 
@@ -222,10 +246,10 @@ describe("account console", () => {
     render(<AccountConsole />);
     const email = await screen.findByLabelText("Email");
     fireEvent.change(email, { target: { value: "person@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a".repeat(12) } });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.change(screen.getByLabelText("Kata sandi"), { target: { value: "a".repeat(12) } });
+    fireEvent.click(screen.getByRole("button", { name: "Masuk" }));
     expect(
-      await screen.findByText("The account platform is switched off in this environment"),
+      await screen.findByText("Platform akun tidak aktif di lingkungan ini"),
     ).toBeTruthy();
   });
 });
