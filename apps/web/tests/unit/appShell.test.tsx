@@ -27,6 +27,17 @@ function nav(): HTMLElement {
 }
 
 describe("AppShell", () => {
+  it("uses Indonesian for the workspace and account without relabeling English pages", () => {
+    const view = renderShell("/gold");
+    expect(document.documentElement.lang).toBe("id");
+    view.unmount();
+    renderShell("/account");
+    expect(document.documentElement.lang).toBe("id");
+    cleanup();
+    renderShell("/scanner");
+    expect(document.documentElement.lang).toBe("en");
+  });
+
   it("keeps every accepted destination in one navigation", () => {
     renderShell("/");
     expect(

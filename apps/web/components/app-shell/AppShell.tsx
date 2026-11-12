@@ -88,6 +88,9 @@ export function AppShell({
   platformEnabled?: boolean;
 }) {
   const pathname = usePathname();
+  useEffect(() => {
+    document.documentElement.lang = pathname === "/account" || pathname === "/gold" ? "id" : "en";
+  }, [pathname]);
   const navItems = useMemo(
     () =>
       [...NAV_ITEMS, ...(goldEnabled ? [GOLD_NAV_ITEM] : []), ...(performanceEnabled ? [PERFORMANCE_NAV_ITEM] : []), ...(platformEnabled ? [ACCOUNT_NAV_ITEM] : [])],
