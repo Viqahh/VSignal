@@ -72,7 +72,7 @@ class AccountSnapshot:
     equity: Decimal
     free_margin: Decimal
     leverage: int
-    provenance: Literal["SIMULATED", "MT5_LOCAL_READ_ONLY"]
+    provenance: Literal["SIMULATED", "MT5_LOCAL_READ_ONLY", "MT5_DEMO"]
     read_at_utc: datetime
 
     def as_dict(self) -> dict:

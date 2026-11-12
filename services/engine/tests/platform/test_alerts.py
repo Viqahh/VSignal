@@ -12,10 +12,12 @@ from app.platform.alerts import (
     KINDS,
     OUTBOX,
     DeliveryFailed,
+    MobileOutbox,
     Mt5MobileChannel,
     Outbox,
     RecordOnlyChannel,
     mobile_id_record,
+    mobile_message,
     opted_in,
 )
 from app.platform.identity import Store
@@ -165,6 +167,64 @@ def test_mobile_id_is_per_account_and_never_returned(account, deployment):
     assert invalid.status_code == 422
     assert account.post("/alerts/mobile", {"enabled": False}).status_code == 200
     assert account.dashboard()["alerts"]["mobile"]["id_suffix"] is None
+
+
+def test_mobile_preparation_deduplicates_and_limits_without_sending(outbox: Outbox):
+    queue = MobileOutbox(outbox._connect)
+    now = datetime.now(UTC)
+    assert mobile_message("SIGNAL_ELIGIBLE", "M15 BUY verified\n") == (
+        "VSignal · SIGNAL ELIGIBLE · M15 BUY verified"
+    )
+    assert queue.prepare("u1", 1, "SIGNAL_ELIGIBLE", "M15 BUY verified", now) == "HELD"
+    assert queue.prepare("u1", 1, "SIGNAL_ELIGIBLE", "M15 BUY verified", now) == "ALREADY_PREPARED"
+    assert [queue.prepare("u1", i, "SIGNAL_ELIGIBLE", "M15 BUY verified", now)
+            for i in range(2, 12)] == ["HELD"] * 9 + ["RATE_LIMITED"]
+    assert queue.prepare("u2", 1, "SIGNAL_ELIGIBLE", "H1 SELL verified", now) == "HELD"
+    with outbox._connect() as db:
+        held = db.execute("SELECT COUNT(*) FROM mobile_prepared WHERE state='HELD'").fetchone()[0]
+        assert held == 11
+
+
+def test_mobile_preparation_failure_cannot_repeat_a_trade(account, monkeypatch):
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    account.arm_execution()
+    account.opt_in("EXECUTION_FILLED")
+    enabled = account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": "ABCD1234"})
+    assert enabled.status_code == 200
+    monkeypatch.setattr(MobileOutbox, "prepare", lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        RuntimeError("offline mobile failure")))
+    assert account.observe().status_code == 200
+    assert len([row for row in account.dashboard()["execution"]["orders"]
+                if row["status"] == "OPEN"]) == 1
+
+
+def test_mobile_terminal_failure_is_recorded_once_without_order_retry(account, monkeypatch):
+    from app.platform import alerts as mobile
+
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    account.arm_execution()
+    account.opt_in("SIGNAL_ELIGIBLE")
+    account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": "ABCD1234"})
+    assert account.observe().status_code == 200
+    monkeypatch.setattr(mobile, "MOBILE_SEND_AUTHORIZED", True)
+    pending = account.client.get("/api/platform/agent/mobile/pending",
+                                 headers=account.agent_headers()).json()
+    assert pending["state"] == "READY" and len(pending["alerts"]) == 1
+    alert_id = pending["alerts"][0]["alert_id"]
+    receipt = {"alert_id": alert_id, "accepted": False}
+    first = account.client.post("/api/platform/agent/mobile/receipt", json=receipt,
+                                headers=account.agent_headers())
+    assert first.json()["state"] == "FAILED_NO_RETRY"
+    assert account.client.post("/api/platform/agent/mobile/receipt", json=receipt,
+                               headers=account.agent_headers()).status_code == 200
+    assert account.client.get("/api/platform/agent/mobile/pending",
+                              headers=account.agent_headers()).json()["alerts"] == []
+    assert len([row for row in account.dashboard()["execution"]["orders"]
+                if row["status"] == "OPEN"]) == 1
 
 
 def test_alerts_older_than_the_retention_window_are_pruned(outbox: Outbox):

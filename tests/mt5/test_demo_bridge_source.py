@@ -1,0 +1,30 @@
+"""Source contract checks only; MetaEditor compilation is a separate UAT gate."""
+
+from pathlib import Path
+
+from mt5.demo_terminal import COMMAND_FILE, MOBILE_FILE, RECEIPT_PREFIX, STATE_FILE
+
+SOURCE = (Path(__file__).resolve().parents[2] / "mt5/VSigDemoBridge.mq5").read_text()
+
+
+def test_terminal_file_names_match_host_and_order_send_is_compile_gated():
+    for name in (COMMAND_FILE, STATE_FILE, MOBILE_FILE, RECEIPT_PREFIX):
+        assert name in SOURCE
+    order_gate = SOURCE.index("#ifndef VSIGNAL_DEMO_ORDER_SEND")
+    send = SOURCE.index("OrderSend(request,result)")
+    end = SOURCE.index("#endif", order_gate)
+    assert order_gate < send < end
+    mobile_gate = SOURCE.index("#ifndef VSIGNAL_DEMO_MOBILE_SEND")
+    notification = SOURCE.index("SendNotification(message)")
+    assert mobile_gate < notification < SOURCE.index("#endif", mobile_gate)
+    assert "input bool ReadOnlyOnly = true" in SOURCE
+    assert "input bool EnableMobileSend = false" in SOURCE
+    assert "StarEA" not in SOURCE[SOURCE.index("void ExportState()"):]
+
+
+def test_terminal_exports_fields_needed_for_broker_reconciliation():
+    for field in ("account_binding", "broker_utc_offset_seconds", "tick_at_utc",
+                  "positions_total", "history_complete", "history_from_utc",
+                  "history_through_utc", "closed_deals", "order_ticket", "deal_ticket",
+                  "position_id", "intent_comment", "magic", "sl", "tp"):
+        assert field in SOURCE

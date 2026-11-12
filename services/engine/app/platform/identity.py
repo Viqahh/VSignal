@@ -398,6 +398,16 @@ class Store:
             )
         return found
 
+    def agent_bound(self, user_id: str, device_id: str, now: datetime) -> bool:
+        """Authorization checks use the full fingerprint, never its display prefix."""
+        with self.open() as db:
+            row = db.execute(
+                "SELECT last_seen FROM agents WHERE user_id=? AND device_id=? AND revoked=0",
+                (user_id, device_id),
+            ).fetchone()
+        seen = _parse(row[0]) if row else None
+        return seen is not None and now - seen <= AGENT_HEARTBEAT_TTL
+
     def revoke_agent(self, user_id: str, agent_id: str) -> bool:
         """Revocation is immediate and is scoped to the caller's own agents."""
         with self.open() as db:

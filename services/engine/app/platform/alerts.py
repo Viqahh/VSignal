@@ -46,6 +46,7 @@ MOBILE_SEND_AUTHORIZED = False
 MOBILE_ID = re.compile(r"[A-Za-z0-9]{6,64}\Z")
 RETENTION = timedelta(days=30)
 MAX_LIST = 100
+MOBILE_HOURLY_LIMIT = 10
 
 
 class DeliveryFailed(RuntimeError):
@@ -110,6 +111,75 @@ class Mt5MobileChannel:
         if not MOBILE_SEND_AUTHORIZED:
             raise DeliveryFailed("MT5 Mobile delivery requires separate approval")
         raise DeliveryFailed("no terminal delivery transport is authorized")
+
+
+def mobile_message(kind: str, subject: str) -> str:
+    """An alert summary for a handset, without account or order credentials."""
+    if kind not in KINDS:
+        raise ValueError("unknown mobile alert kind")
+    cleaned = " ".join(subject.split())
+    if not cleaned or any(ord(char) < 32 for char in cleaned):
+        raise ValueError("invalid mobile alert subject")
+    return f"VSignal · {kind.replace('_', ' ')} · {cleaned}"[:160]
+
+
+class MobileOutbox:
+    """Durable opt-in preparation. No terminal delivery is made by this class."""
+
+    def __init__(self, connect) -> None:
+        self.connect = connect
+        with connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mobile_prepared (
+                    user_id TEXT NOT NULL, alert_id INTEGER NOT NULL,
+                    created_utc TEXT NOT NULL, message TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    PRIMARY KEY(user_id, alert_id))
+            """)
+
+    def prepare(self, user_id: str, alert_id: int, kind: str, subject: str,
+                now: datetime) -> str:
+        message = mobile_message(kind, subject)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                "SELECT 1 FROM mobile_prepared WHERE user_id=? AND alert_id=?",
+                (user_id, alert_id),
+            ).fetchone():
+                return "ALREADY_PREPARED"
+            count = db.execute(
+                "SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND created_utc>=? "
+                "AND state='HELD'", (user_id, (now - timedelta(hours=1)).isoformat()),
+            ).fetchone()[0]
+            state = "HELD" if count < MOBILE_HOURLY_LIMIT else "RATE_LIMITED"
+            db.execute("INSERT INTO mobile_prepared VALUES (?, ?, ?, ?, ?)",
+                       (user_id, alert_id, now.isoformat(), message, state))
+        return state
+
+    def pending(self, user_id: str) -> list[dict]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT alert_id, message FROM mobile_prepared "
+                "WHERE user_id=? AND state='HELD' ORDER BY alert_id LIMIT 10", (user_id,),
+            ).fetchall()
+        return [{"alert_id": row[0], "message": row[1]} for row in rows]
+
+    def receipt(self, user_id: str, alert_id: int, accepted: bool) -> str:
+        outcome = "TERMINAL_ACCEPTED_UNVERIFIED" if accepted else "FAILED_NO_RETRY"
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT state FROM mobile_prepared WHERE user_id=? AND alert_id=?",
+                (user_id, alert_id),
+            ).fetchone()
+            if row is None or row[0] not in ("HELD", outcome):
+                raise ValueError("unknown or conflicting mobile receipt")
+            if row[0] == "HELD":
+                db.execute(
+                    "UPDATE mobile_prepared SET state=? WHERE user_id=? AND alert_id=?",
+                    (outcome, user_id, alert_id),
+                )
+        return outcome
 
 
 class Outbox:

@@ -149,8 +149,8 @@ def auto_tick(
     """One automatic pass. Safe to call any number of times, from any process."""
     settings = store.settings()
     result: dict = {"state": "DISABLED", "events": [], "timeframes": {}}
-    if not settings.auto_execute or settings.mode != "SIMULATED":
-        result["detail"] = "Automatic execution is off, or execution mode is not SIMULATED."
+    if not settings.auto_execute or settings.mode not in ("SIMULATED", "MT5_DEMO"):
+        result["detail"] = "Automatic execution is off."
         return result
     if store.killed():
         result["state"], result["detail"] = "KILLED", "The kill switch is engaged."
@@ -158,9 +158,9 @@ def auto_tick(
     if broker is None:
         result["state"], result["detail"] = "NO_BROKER", "No account is connected."
         return result
-    if broker.provenance != AUTO_PROVENANCE:
+    if broker.provenance != settings.mode:
         result["state"], result["detail"] = "REFUSED", (
-            f"Automatic execution runs on the SIMULATED account only, not {broker.provenance}."
+            f"Execution mode {settings.mode} does not match broker {broker.provenance}."
         )
         return result
     try:

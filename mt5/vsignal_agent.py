@@ -164,11 +164,20 @@ class Backend:
         request.add_header("X-VSignal-Device", self.device)
         try:
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as answer:
-                return json.loads(answer.read(MAX_RESPONSE_BYTES))
+                raw = answer.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as failure:
             raise _refusal(failure.code, "") from failure
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as failure:
             raise CycleUnavailable(BACKEND_UNAVAILABLE, type(failure).__name__) from failure
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, "oversized answer")
+        try:
+            document = json.loads(raw)
+        except ValueError as failure:
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, "unreadable answer") from failure
+        if not isinstance(document, dict):
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, "unexpected answer")
+        return document
 
     # --- routes ----------------------------------------------------------
 
@@ -197,6 +206,43 @@ class Backend:
 
     def account_readonly(self, snapshot: dict) -> dict:
         return self._call(f"{AGENT_ROUTE}/account-readonly", snapshot)
+
+    def _get(self, path: str) -> dict:
+        request = urllib.request.Request(f"{self.base}{AGENT_ROUTE}/{path}", method="GET")
+        request.add_header("Authorization", f"Bearer {self._token}")
+        request.add_header("X-VSignal-Device", self.device)
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as answer:
+                raw = answer.read(MAX_RESPONSE_BYTES + 1)
+        except urllib.error.HTTPError as failure:
+            raise _refusal(failure.code, "") from failure
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as failure:
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, type(failure).__name__) from failure
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, "oversized answer")
+        try:
+            document = json.loads(raw)
+        except ValueError as failure:
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, "unreadable answer") from failure
+        if not isinstance(document, dict):
+            raise CycleUnavailable(BACKEND_UNAVAILABLE, "unexpected answer")
+        return document
+
+    def demo_commands(self) -> dict:
+        return self._get("demo/commands")
+
+    def demo_receipt(self, document: dict) -> dict:
+        return self._call(f"{AGENT_ROUTE}/demo/receipt", document)
+
+    def demo_state(self, raw: bytes) -> dict:
+        return self._send(f"{AGENT_ROUTE}/demo/state", raw)
+
+    def mobile_pending(self) -> dict:
+        return self._get("mobile/pending")
+
+    def mobile_receipt(self, alert_id: int, accepted: bool) -> dict:
+        return self._call(f"{AGENT_ROUTE}/mobile/receipt",
+                          {"alert_id": alert_id, "accepted": accepted})
 
 
 def _refusal(status: int, detail: str) -> CycleUnavailable:
@@ -374,10 +420,12 @@ class Pipeline:
     def __init__(
         self, backend: Backend, capture: SyntheticCapture | Mt5FileCapture,
         approvals: ApprovalMirror | None = None,
+        terminal_bridge=None,
     ) -> None:
         self.backend = backend
         self.capture = capture
         self.approvals = approvals
+        self.terminal_bridge = terminal_bridge
         self._last_report = 0.0
 
     def sync(self, status: str = "STARTING") -> dict:
@@ -431,6 +479,13 @@ class Pipeline:
         """
         import time
 
+        if self.terminal_bridge is not None:
+            try:
+                self.terminal_bridge.tick()
+            except (CycleUnavailable, AgentError, OSError, ValueError) as failure:
+                print(json.dumps({"bridge": "DEGRADED", "reason": type(failure).__name__}),
+                      file=sys.stderr)
+
         if time.monotonic() - self._last_report < REPORT_SECONDS:
             return
         self._last_report = time.monotonic()
@@ -475,6 +530,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--timeframe", action="append", choices=("M15", "H1"))
     run.add_argument("--synthetic-capture", action="store_true")
     run.add_argument("--mt5-files", type=Path, help="owner-approved terminal MQL5/Files directory")
+    run.add_argument("--demo-bridge", action="store_true", help="separately approved Demo bridge")
     run.add_argument("--tick-seconds", type=float, default=5.0)
     run.add_argument("--grace-seconds", type=int, default=20)
     run.add_argument("--cycle-timeout-seconds", type=int, default=60)
@@ -545,6 +601,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.mt5_files is not None and not REAL_CAPTURE_AUTHORIZED:
         print(json.dumps({"result": "unavailable", "reason": "REAL_CAPTURE_NOT_AUTHORIZED"}))
         return 2
+    if args.demo_bridge and (args.mt5_files is None or not REAL_CAPTURE_AUTHORIZED):
+        print(json.dumps({"result": "unavailable", "reason": "DEMO_BRIDGE_NOT_AUTHORIZED"}))
+        return 2
     if not args.synthetic_capture and args.mt5_files is None:
         print(json.dumps({"result": "unavailable", "reason": SYNTHETIC_REQUIRED}))
         return 2
@@ -572,9 +631,20 @@ def main(argv: list[str] | None = None) -> int:
         cycle_timeout_seconds=args.cycle_timeout_seconds,
     )
     mirror = ApprovalMirror(args.state.parent / "approvals", timeframes)
+    backend = Backend(args.backend, token=token, device=device)
+    terminal_bridge = None
+    if args.demo_bridge:
+        from mt5.demo_terminal import TerminalBridge
+
+        binding = os.environ.get("VSIGNAL_MT5_DEMO_BINDING", "")
+        login = os.environ.get("VSIGNAL_MT5_DEMO_LOGIN", "")
+        terminal_bridge = TerminalBridge(
+            backend, args.mt5_files, binding, login,
+            mobile_id=os.environ.get("VSIGNAL_MT5_MOBILE_ID", ""),
+        )
     pipeline = Pipeline(
-        Backend(args.backend, token=token, device=device),
-        SyntheticCapture() if args.synthetic_capture else Mt5FileCapture(args.mt5_files), mirror
+        backend, SyntheticCapture() if args.synthetic_capture else Mt5FileCapture(args.mt5_files),
+        mirror, terminal_bridge,
     )
     with SingleInstance(args.state):
         state = State(args.state, timeframes)

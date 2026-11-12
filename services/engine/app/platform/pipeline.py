@@ -102,7 +102,9 @@ def market_data(clock=None) -> Source:
     )
 
 
-def broker_for(workspace: Workspace, store: ExecStore, journal: Journal) -> BrokerAdapter | None:
+def broker_for(
+    workspace: Workspace, store: ExecStore, journal: Journal, platform: Store | None = None,
+) -> BrokerAdapter | None:
     """The adapter this user connected, or nothing.
 
     `MT5_LOCAL` reads the user's own read-only account export from their own
@@ -112,6 +114,18 @@ def broker_for(workspace: Workspace, store: ExecStore, journal: Journal) -> Brok
     if kind == "SIMULATED":
         return SimulatedBroker(SimulatedBook(journal.open))
     if kind == "MT5_LOCAL":
+        if store.settings().mode == "MT5_DEMO":
+            from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+
+            approval = workspace.demo_approval()
+            if platform is None or approval is None:
+                raise BrokerUnavailable("No current Demo execution authorization")
+            if not platform.agent_bound(workspace.user_id, approval.device_id, datetime.now(UTC)):
+                raise BrokerUnavailable("Approved Demo host is not reporting")
+            return Mt5DemoBroker(
+                workspace.demo_state_path(), DemoCommands(platform.open, workspace.user_id),
+                approval, approval.device_id, datetime.now(UTC),
+            )
         path = workspace.mt5_account_path()
         if not path.exists():
             raise BrokerUnavailable(
@@ -150,6 +164,13 @@ def record(
     if alert_id is None:
         return
     delivery = outbox.deliver(alert_id, alerting.RecordOnlyChannel())
+    if settings.get("mobile:opted_in") == "ON" and settings.get("mobile:id_hash"):
+        try:
+            alerting.MobileOutbox(outbox._connect).prepare(
+                user_id, alert_id, kind, subject, now,
+            )
+        except Exception:  # noqa: BLE001 - push preparation never changes a trading outcome
+            pass
     if recorded is not None:
         recorded.append({"id": alert_id, "kind": kind, "delivery": delivery})
 
@@ -387,7 +408,7 @@ def _execute(
     try:
         # The account's own book, not the observed timeframe's: exposure,
         # concurrency and settlement are account-wide.
-        broker = broker_for(workspace, store, workspace.ledger_journal())
+        broker = broker_for(workspace, store, workspace.ledger_journal(), platform)
     except BrokerUnavailable as exc:
         return {"state": "BROKER_UNAVAILABLE", "detail": str(exc)[:300], "timeframes": {}}
     outcome = auto_tick(

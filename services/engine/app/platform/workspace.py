@@ -154,6 +154,42 @@ class Workspace:
         """Where this user's agent writes its read-only MT5 account export."""
         return self.root / "mt5-account.json"
 
+    def demo_approval_path(self) -> Path:
+        return self.root / "demo-execution-approval.json"
+
+    def demo_approval(self):
+        """Read the operator's bounded Demo authorization; never create it here."""
+        from app.platform.demo_bridge import DemoApproval
+
+        try:
+            fd = os.open(self.demo_approval_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 2048:
+                    return None
+                approval = DemoApproval.model_validate_json(os.read(fd, 2049))
+            finally:
+                os.close(fd)
+        except (OSError, ValidationError, ValueError):
+            return None
+        return approval if approval.user_id == self.user_id else None
+
+    def demo_state_path(self) -> Path:
+        return self.root / "mt5-demo-state.json"
+
+    def write_demo_state(self, document: dict) -> None:
+        """One device-bound terminal book, atomically replaced for this user."""
+        path = self.demo_state_path()
+        temporary = path.with_suffix(".json.tmp")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, json.dumps(document, separators=(",", ":")).encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, path)
+
     def write_mt5_account_snapshot(self, document: dict) -> None:
         """Publish one validated read-only account view within this user's workspace."""
         path = self.mt5_account_path()

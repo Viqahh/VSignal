@@ -202,6 +202,28 @@ describe("account console", () => {
     expect(screen.queryByText("ABCD1234")).toBeNull();
   });
 
+  it("shows broker ticket and Demo mode only for an approved connection", async () => {
+    const base = dashboard();
+    fetchMock.mockImplementation(() => answer(dashboard({
+      synthetic_deployment: false,
+      execution: {
+        ...base.execution,
+        connection: { kind: "MT5_LOCAL" },
+        live_send: { state: "READY", detail: "Demo bridge approved." },
+        orders: [{
+          intent_id: "demo-one", created: "2026-11-12T03:00:00+00:00", direction: "BUY",
+          lot: "0.02", entry: "2700.20", sl: "2696.20", tp: "2706.20",
+          status: "OPEN", ticket: "98765", timeframe: "M15", origin: "AUTO",
+          exit_reason: null, net: null, refusals: [],
+        }],
+      },
+    })));
+    render(<AccountConsole />);
+    expect(await screen.findByText("98765")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "MT5_DEMO" })).toBeTruthy();
+    expect(screen.getByText(/Koneksi Demo siap/)).toBeTruthy();
+  });
+
   it("engages the kill switch and locks the settings form behind it", async () => {
     fetchMock.mockImplementation((url: string) =>
       url.endsWith("/exec-kill")

@@ -52,6 +52,8 @@ export type Order = {
   sl: string | null;
   tp: string | null;
   status: string;
+  ticket?: string | null;
+  retcode?: string | null;
   exit_reason: string | null;
   net: string | null;
   timeframe: string;
@@ -60,7 +62,7 @@ export type Order = {
 };
 
 export type ExecSettings = {
-  mode: "DISABLED" | "SIMULATED";
+  mode: "DISABLED" | "SIMULATED" | "MT5_DEMO";
   direction: "BOTH" | "BUY_ONLY" | "SELL_ONLY";
   lot_mode: "AUTO_COMPOUND" | "MANUAL";
   manual_lot: string;

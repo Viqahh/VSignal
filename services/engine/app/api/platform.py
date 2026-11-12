@@ -25,8 +25,9 @@ from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.local_gold_broker import BrokerUnavailable, ExecutionNotAuthorized
 from app.local_gold_exec import (
     BROKER_HOURS_NOTICE,
     ExecSettings,
@@ -358,6 +359,23 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
     store, principal = _session(request)
     workspace = _workspace(principal)
     ledger = workspace.store()
+    if body.mode == "MT5_DEMO":
+        from app.platform import demo_bridge
+
+        approval = workspace.demo_approval()
+        if (config.synthetic() or not demo_bridge.DEMO_SEND_AUTHORIZED or approval is None
+            or not approval.current(_now())
+            or not store.agent_bound(principal.user_id, approval.device_id, _now())
+            or ledger.connection().get("kind") != "MT5_LOCAL"):
+            raise HTTPException(403, "Demo execution needs current operator and device approval")
+        try:
+            demo_bridge.Mt5DemoBroker(
+                workspace.demo_state_path(),
+                demo_bridge.DemoCommands(store.open, principal.user_id),
+                approval, approval.device_id, _now(),
+            )
+        except (BrokerUnavailable, ValueError, OSError) as exc:
+            raise HTTPException(409, "fresh full Demo terminal book required") from exc
     if ledger.killed() and body.mode != "DISABLED":
         raise HTTPException(
             409,
@@ -599,6 +617,128 @@ async def agent_account_readonly(request: Request) -> dict:
     return {"state": "READ_ONLY_OBSERVED", "read_at_utc": document["read_at_utc"]}
 
 
+def _demo_agent(request: Request, *, sending: bool = False):
+    """A real, bound device may relay broker facts; only the operator can arm sends."""
+    from app.platform import demo_bridge
+
+    store, principal = _agent(request)
+    if config.synthetic() or (sending and not demo_bridge.DEMO_SEND_AUTHORIZED):
+        raise HTTPException(403, "Demo terminal bridge disabled")
+    workspace = _workspace(principal)
+    approval = workspace.demo_approval()
+    if approval is None or approval.device_id != principal.device_id:
+        raise HTTPException(403, "Demo device is not approved")
+    return store, principal, workspace, approval
+
+
+@router.get("/agent/demo/commands")
+def agent_demo_commands(request: Request) -> dict:
+    from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+
+    store, principal, workspace, approval = _demo_agent(request, sending=True)
+    ledger = workspace.store()
+    if (not approval.current(_now()) or ledger.killed()
+        or ledger.settings().mode != "MT5_DEMO" or not ledger.settings().auto_execute):
+        return {"commands": [], "state": "NOT_AUTHORIZED"}
+    try:
+        Mt5DemoBroker(workspace.demo_state_path(), DemoCommands(store.open, principal.user_id),
+                      approval, approval.device_id, _now())
+    except (BrokerUnavailable, ValueError, OSError):
+        return {"commands": [], "state": "BROKER_UNAVAILABLE"}
+    return {"commands": DemoCommands(store.open, principal.user_id).pending(_now()),
+            "state": "READY"}
+
+
+@router.post("/agent/demo/receipt")
+async def agent_demo_receipt(request: Request) -> dict:
+    from app.platform.demo_bridge import DemoCommands
+
+    store, principal, _, _ = _demo_agent(request)
+    raw = await request.body()
+    if len(raw) > 2048:
+        raise HTTPException(413, "oversized terminal receipt")
+    try:
+        import json
+
+        from app.local_gold_evidence import _unique
+
+        receipt = json.loads(raw, object_pairs_hook=_unique)
+        if not isinstance(receipt, dict):
+            raise ValueError("invalid receipt")
+        DemoCommands(store.open, principal.user_id).receipt(receipt["command_id"], receipt)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(422, "invalid terminal receipt") from exc
+    return {"state": "RECORDED_UNRECONCILED", "command_id": receipt["command_id"]}
+
+
+@router.post("/agent/demo/state")
+async def agent_demo_state(request: Request) -> dict:
+    from app.platform.demo_bridge import DemoState
+
+    store, _, workspace, approval = _demo_agent(request)
+    if not approval.current(_now()):
+        raise HTTPException(403, "Demo terminal observation approval expired")
+    raw = await request.body()
+    if len(raw) > 65536:
+        raise HTTPException(413, "oversized terminal book")
+    try:
+        state = DemoState.model_validate_json(raw)
+        if (state.account_binding != approval.account_binding
+            or state.broker_utc_offset_seconds != approval.broker_utc_offset_seconds
+            or not timedelta(0) <= _now() - state.read_at_utc <= timedelta(seconds=30)
+            or not timedelta(0) <= _now() - state.tick_at_utc <= timedelta(seconds=30)):
+            raise ValueError("stale or wrong Demo terminal book")
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise HTTPException(422, "invalid terminal book") from exc
+    workspace.write_demo_state(state.model_dump(mode="json"))
+    if not state.symbol_spec.trade_allowed:
+        return {"state": "READ_ONLY_OBSERVED", "notes": []}
+    from app.local_gold_exec import reconcile, settle_closures
+    from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+
+    # A broker book is evidence, not an instruction; reconciliation never sends.
+    try:
+        broker = Mt5DemoBroker(
+            workspace.demo_state_path(), DemoCommands(store.open, workspace.user_id),
+            approval, approval.device_id, _now(),
+        )
+    except (BrokerUnavailable, ExecutionNotAuthorized, ValueError, OSError) as exc:
+        raise HTTPException(422, "unusable terminal book; execution remains blocked") from exc
+    ledger = workspace.store()
+    notes = settle_closures(store=ledger, broker=broker)
+    notes += reconcile(store=ledger, broker=broker)
+    return {"state": "RECONCILED", "notes": notes[:20]}
+
+
+@router.get("/agent/mobile/pending")
+def agent_mobile_pending(request: Request) -> dict:
+    store, principal = _agent(request)
+    settings = store.settings(principal.user_id)
+    if (not alerting.MOBILE_SEND_AUTHORIZED or settings.get("mobile:opted_in") != "ON"
+        or not settings.get("mobile:id_hash")):
+        return {"state": "DISABLED", "alerts": []}
+    return {"state": "READY", "id_hash": settings["mobile:id_hash"],
+            "alerts": alerting.MobileOutbox(store.open).pending(principal.user_id)}
+
+
+class MobileReceiptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alert_id: int = Field(gt=0)
+    accepted: bool
+
+
+@router.post("/agent/mobile/receipt")
+def agent_mobile_receipt(request: Request, body: MobileReceiptRequest) -> dict:
+    store, principal = _agent(request)
+    try:
+        state = alerting.MobileOutbox(store.open).receipt(
+            principal.user_id, body.alert_id, body.accepted,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, "invalid mobile receipt") from exc
+    return {"state": state, "handset_confirmed": False}
+
+
 @router.post("/agent/heartbeat")
 def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
     """The agent says it is alive, and what its scheduler state is.
@@ -827,7 +967,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             },
         }
     try:
-        broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal())
+        broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
         broker_detail = None
     except Exception as exc:  # noqa: BLE001 - reported, never fatal to a read
         broker, broker_detail = None, str(exc)[:300]
@@ -855,6 +995,24 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         except Exception as exc:  # noqa: BLE001 - reported as unavailable
             broker_detail = str(exc)[:300]
     outbox = alerting.Outbox(store.open)
+    from app.platform import demo_bridge
+
+    approval = workspace.demo_approval()
+    demo_ready = (
+        not config.synthetic() and demo_bridge.DEMO_SEND_AUTHORIZED
+        and approval is not None and approval.current(now)
+        and store.agent_bound(principal.user_id, approval.device_id, now)
+        and connection.get("kind") == "MT5_LOCAL"
+    )
+    if demo_ready:
+        try:
+            demo_bridge.Mt5DemoBroker(
+                workspace.demo_state_path(),
+                demo_bridge.DemoCommands(store.open, principal.user_id),
+                approval, approval.device_id, now,
+            )
+        except (BrokerUnavailable, ValueError, OSError):
+            demo_ready = False
     return {
         "email": principal.email,
         "synthetic_deployment": config.synthetic(),
@@ -874,11 +1032,13 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
                 BROKER_HOURS_NOTICE if exec_settings.session_mode == "BROKER_HOURS" else None
             ),
             "live_send": {
-                "state": "DISABLED",
+                "state": "READY" if demo_ready else "DISABLED",
                 "detail": (
-                    "Real broker order sending is disabled on this deployment. Only the "
-                    "offline simulator can be executed against, and the MT5 adapter is "
-                    "read-only by construction."
+                    "Demo execution has current operator and device approval. Each entry "
+                    "still requires the risk gates and terminal validation."
+                    if demo_ready else
+                    "Demo order sending remains disabled until operator approval, a bound "
+                    "host and a verified terminal book are present."
                 ),
             },
         },

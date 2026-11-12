@@ -92,6 +92,26 @@ test("MT5 Mobile can be prepared without sending or exposing the ID", async ({ p
   expect(await page.locator("body").innerText()).not.toContain("ABCD1234");
 });
 
+test("Gold workspace shows a reconciled Demo broker ticket", async ({ page }) => {
+  await register(page, address("demo-receipt"));
+  await page.route("**/api/platform/dashboard", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.execution.live_send = { state: "READY", detail: "Demo bridge approved." };
+    body.execution.orders = [{
+      intent_id: "demo-one", created: "2026-11-12T03:00:00+00:00", direction: "BUY",
+      lot: "0.02", entry: "2700.20", sl: "2696.20", tp: "2706.20",
+      status: "OPEN", ticket: "98765", timeframe: "M15", origin: "AUTO",
+      exit_reason: null, net: null, refusals: [],
+    }];
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
+  await expect(page.getByText("98765")).toBeVisible();
+  await expect(page.getByText(/Koneksi Demo siap/)).toBeVisible();
+});
+
 /** The engine itself, as a host reaches it: no browser, no proxy. */
 async function asHost(
   context: BrowserContext, token: string, device: string,

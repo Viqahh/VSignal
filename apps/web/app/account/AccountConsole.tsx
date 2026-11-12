@@ -405,7 +405,9 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
         <p className="rounded-md border border-border bg-muted p-3 text-sm">
           <strong>{execution.live_send.state}.</strong> {execution.live_send.detail}
         </p>
-        <p className="mt-2 text-sm text-amber-200">Order MT5 Demo nyata belum diizinkan. Persetujuan data broker, waktu, bukti verifikasi, dan UAT Demo diperlukan sebelum pengiriman order dapat diaktifkan.</p>
+        <p className="mt-2 text-sm text-amber-200">{execution.live_send.state === "READY"
+          ? "Koneksi Demo siap. Setiap entri tetap memerlukan keputusan terverifikasi, batas risiko, dan pemeriksaan terminal."
+          : "Order MT5 Demo belum diizinkan. Persetujuan broker, waktu, dan uji penerimaan masih diperlukan."}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
@@ -452,6 +454,7 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
         </div>
         <Settings
           settings={execution.settings}
+          demoReady={execution.live_send.state === "READY"}
           busy={busy || execution.kill_switch}
           onSave={(next) => void act("exec-settings", next, "Pengaturan eksekusi disimpan.")}
         />
@@ -484,6 +487,7 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
                 <th scope="col" className="py-1">Lot</th>
                 <th scope="col" className="py-1">SL / TP</th>
                 <th scope="col" className="py-1">Status</th>
+                <th scope="col" className="py-1">Tiket broker</th>
                 <th scope="col" className="py-1">Net</th>
               </tr>
             </thead>
@@ -501,6 +505,7 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
                     <Badge kind={badge(order.status)}>{order.status}</Badge>
                     <span className="ml-2 text-xs text-muted-foreground">{order.origin}</span>
                   </td>
+                  <td className="py-1 tabular-nums">{order.ticket ?? "—"}</td>
                   <td className="py-1 tabular-nums">{order.net ?? "—"}</td>
                 </tr>
               ))}
@@ -734,9 +739,10 @@ const NUMBERS: { key: keyof ExecSettings; label: string; step?: string }[] = [
   { key: "equity_divisor", label: "Pembagi ekuitas (lot otomatis)", step: "1000" },
 ];
 
-function Settings({ settings, busy, onSave }: {
+function Settings({ settings, busy, demoReady, onSave }: {
   settings: ExecSettings;
   busy: boolean;
+  demoReady: boolean;
   onSave: (next: ExecSettings) => void;
 }) {
   // The form is a draft of the saved settings. When the saved settings change
@@ -761,7 +767,9 @@ function Settings({ settings, busy, onSave }: {
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <Choice label="Eksekusi" value={draft.mode} options={["DISABLED", "SIMULATED"]}
+        <Choice label="Eksekusi" value={draft.mode}
+          options={demoReady || draft.mode === "MT5_DEMO"
+            ? ["DISABLED", "SIMULATED", "MT5_DEMO"] : ["DISABLED", "SIMULATED"]}
           onChange={(value) => set("mode", value as ExecSettings["mode"])} />
         <Choice label="Arah yang diizinkan" value={draft.direction}
           options={["BOTH", "BUY_ONLY", "SELL_ONLY"]}

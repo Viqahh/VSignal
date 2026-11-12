@@ -186,3 +186,11 @@ integration contract, the exact macOS commands and the held UAT steps.
 
 Run the focused offline check with
 `python3 -B -m unittest discover -s tests/mt5 -p 'test_offline_*.py'`.
+
+## VSignal-owned Demo terminal bridge (local source, disabled)
+
+`VSigDemoBridge.mq5` is a separate EA for its own `XAUUSD.m` chart. It does not read or change StarEA. Copy it to the owner's terminal **MQL5/Experts** folder through MetaTrader's **File → Open Data Folder**, open it in MetaEditor and compile there. Attach only to a separately approved `Monex-Demo` chart. Its default inputs are `ReadOnlyOnly=true`, `EnableMobileSend=false`, `ApprovedCommissionPerLot=-1`; the order and notification calls are also excluded by undefined compile macros `VSIGNAL_DEMO_ORDER_SEND` and `VSIGNAL_DEMO_MOBILE_SEND`. No send-enabled build is authorized by this repository.
+
+The EA reads `VSignalDemoCommand.txt` in terminal-local `MQL5/Files`, claims its 64-hex command ID before `OrderSend`, writes `VSignalDemoReceipt_<id>.txt` with retcode and broker order/deal/position IDs, and publishes `VSignalDemoState.json` atomically with full account positions and a bounded seven-day deal-history window. A terminal restart never retries a claimed command. A missing receipt remains uncertain; a later broker position or deal can confirm it. The host's `mt5.demo_terminal.TerminalBridge` publishes commands atomically and relays receipts and state through the already device-bound outbound agent token. It never calls a broker API itself.
+
+Install `VSigGoldAutoSnapshot.mq5` independently on M15 and H1 for the existing G2 challenge-bound completed candles. Use the approved broker server-minus-UTC offset in both the EA input and the operator's Demo approval; expire the approval before a DST change. The full [read-only connection UAT](../docs/MT5_DEMO_READONLY_UAT.md) and separately gated [automatic-order UAT](../docs/MT5_DEMO_ORDER_UAT.md) give exact checks and stop conditions. The old one-shot account-export paragraph above records its original scope; the new agent relay is a separate, disabled-by-default platform path.

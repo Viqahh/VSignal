@@ -57,7 +57,7 @@ class ExecSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    mode: Literal["DISABLED", "SIMULATED"] = "DISABLED"
+    mode: Literal["DISABLED", "SIMULATED", "MT5_DEMO"] = "DISABLED"
     direction: Literal["BOTH", "BUY_ONLY", "SELL_ONLY"] = "BOTH"
     lot_mode: Literal["AUTO_COMPOUND", "MANUAL"] = "AUTO_COMPOUND"
     manual_lot: Decimal = Field(default=Decimal("0.01"), gt=0, le=50)
@@ -601,7 +601,7 @@ class ExecStore:
                 # An unreadable policy row must not widen risk, so it reads as
                 # the default, which is DISABLED and refuses below.
                 live = ExecSettings()
-            if live.mode != "SIMULATED":
+            if live.mode not in ("SIMULATED", "MT5_DEMO"):
                 return None, (
                     f"The saved execution policy is {live.mode}. No order is placed."
                 )
@@ -789,10 +789,10 @@ def plan_entry(
              if store.killed() else "Released.")
     )
     gates.append(
-        Gate("Execution mode", "PASS" if settings.mode == "SIMULATED" else "BLOCK",
-             f"Mode {settings.mode}. Simulated execution only; MT5 demo and live sending are "
-             "not authorized." if settings.mode == "SIMULATED"
-             else "Execution is DISABLED. No order may be placed.")
+        Gate("Execution mode", "PASS" if (
+            (settings.mode == "SIMULATED" and broker.provenance == "SIMULATED") or
+            (settings.mode == "MT5_DEMO" and broker.provenance == "MT5_DEMO")
+        ) else "BLOCK", f"Mode {settings.mode}; broker {broker.provenance}.")
     )
     gates.append(
         Gate("Demo account", "PASS" if account.is_demo else "BLOCK",

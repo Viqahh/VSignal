@@ -1,0 +1,323 @@
+// VSignal-owned Demo terminal bridge. Install on its own XAUUSD.m chart.
+// OrderSend is absent from the compiled EA unless VSIGNAL_DEMO_ORDER_SEND is defined.
+// ReadOnlyOnly remains true by default even in an approved send build.
+#property strict
+
+input string AccountBinding = "";       // 32 random lowercase hex characters, owner-local
+input long ApprovedAccountLogin = 0;    // exact Demo login, never sent to the website
+input int BrokerUtcOffsetSeconds = 0;   // reviewed server-minus-UTC offset; expire before DST
+input double ApprovedCommissionPerLot = -1; // reviewed broker commission; -1 refuses trading
+input bool ReadOnlyOnly = true;
+input bool EnableMobileSend = false;
+
+const string SYMBOL_NAME = "XAUUSD.m";
+const long VSIGNAL_MAGIC = 26092023;
+const string COMMAND_FILE = "VSignalDemoCommand.txt";
+const string STATE_FILE = "VSignalDemoState.json";
+
+string UtcText(datetime value)
+{
+   string text = TimeToString(value, TIME_DATE|TIME_SECONDS);
+   StringReplace(text, ".", "-");
+   StringReplace(text, " ", "T");
+   return text + "+00:00";
+}
+
+bool Hex(const string value, const int length)
+{
+   if(StringLen(value) != length) return false;
+   for(int i=0; i<length; i++)
+   {
+      ushort c = StringGetCharacter(value, i);
+      if(!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+   }
+   return true;
+}
+
+bool SafeComment(const string value)
+{
+   return StringLen(value) == 20 && StringSubstr(value, 0, 4) == "VSG:"
+          && Hex(StringSubstr(value, 4), 16);
+}
+
+bool Identity()
+{
+   return Hex(AccountBinding, 32) && ApprovedAccountLogin >= 1000
+          && AccountInfoInteger(ACCOUNT_LOGIN) == ApprovedAccountLogin
+          && AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO
+          && AccountInfoString(ACCOUNT_SERVER) == "Monex-Demo"
+          && AccountInfoString(ACCOUNT_CURRENCY) == "USD"
+          && _Symbol == SYMBOL_NAME && TerminalInfoInteger(TERMINAL_CONNECTED)
+          && !MQLInfoInteger(MQL_TESTER) && !MQLInfoInteger(MQL_OPTIMIZATION)
+          && !MQLInfoInteger(MQL_VISUAL_MODE);
+}
+
+bool Publish(const string temporary, const string final, const string body,
+             const bool overwrite=true)
+{
+   int file = FileOpen(temporary, FILE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(file == INVALID_HANDLE) return false;
+   uint written = FileWriteString(file, body);
+   FileFlush(file);
+   FileClose(file);
+   if(written != StringLen(body)) { FileDelete(temporary); return false; }
+   if(!FileMove(temporary, 0, final, overwrite ? FILE_REWRITE : 0))
+   { FileDelete(temporary); return false; }
+   return true;
+}
+
+string Number(const double value, const int digits=8)
+{
+   return DoubleToString(value, digits);
+}
+
+string EntryComment(const ulong position)
+{
+   for(int i=0; i<HistoryDealsTotal(); i++)
+   {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetInteger(deal, DEAL_POSITION_ID) != (long)position
+         || HistoryDealGetInteger(deal, DEAL_ENTRY) != DEAL_ENTRY_IN
+         || HistoryDealGetInteger(deal, DEAL_MAGIC) != VSIGNAL_MAGIC) continue;
+      string comment = HistoryDealGetString(deal, DEAL_COMMENT);
+      if(SafeComment(comment)) return comment;
+      ulong order = (ulong)HistoryDealGetInteger(deal, DEAL_ORDER);
+      comment = HistoryOrderGetString(order, ORDER_COMMENT);
+      if(SafeComment(comment)) return comment;
+   }
+   return "";
+}
+
+void ExportState()
+{
+   if(!Identity()) return;
+   MqlTick tick;
+   if(!SymbolInfoTick(SYMBOL_NAME, tick) || tick.bid <= 0 || tick.ask < tick.bid) return;
+   int positions_total = PositionsTotal();
+   datetime from = TimeCurrent() - 7*86400;
+   datetime through = TimeCurrent() + 60;
+   if(positions_total > 100 || !HistorySelect(from, through)
+      || HistoryOrdersTotal() > 500 || HistoryDealsTotal() > 500) return;
+   int digits = (int)SymbolInfoInteger(SYMBOL_NAME, SYMBOL_DIGITS);
+   double volume_min = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_VOLUME_MIN);
+   double volume_step = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_VOLUME_STEP);
+   double volume_max = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_VOLUME_MAX);
+   double contract = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_TRADE_CONTRACT_SIZE);
+   bool tradable = ApprovedCommissionPerLot >= 0
+       && SymbolInfoInteger(SYMBOL_NAME, SYMBOL_TRADE_MODE) == SYMBOL_TRADE_MODE_FULL;
+   if(digits < 1 || digits > 8 || volume_min <= 0 || volume_step <= 0
+      || volume_max < volume_min || contract <= 0) return;
+   string login = IntegerToString(ApprovedAccountLogin);
+   string masked = "****" + StringSubstr(login, StringLen(login)-3);
+   string state = "{\"account_binding\":\""+AccountBinding+"\","
+      +"\"broker_utc_offset_seconds\":"+IntegerToString(BrokerUtcOffsetSeconds)+","
+      +"\"is_demo\":true,"
+      +"\"server\":\"Monex-Demo\",\"login_masked\":\""+masked+"\","
+      +"\"currency\":\""+AccountInfoString(ACCOUNT_CURRENCY)+"\","
+      +"\"balance\":\""+Number(AccountInfoDouble(ACCOUNT_BALANCE),2)+"\","
+      +"\"equity\":\""+Number(AccountInfoDouble(ACCOUNT_EQUITY),2)+"\","
+      +"\"free_margin\":\""+Number(AccountInfoDouble(ACCOUNT_MARGIN_FREE),2)+"\","
+      +"\"leverage\":"+IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE))+","
+      +"\"read_at_utc\":\""+UtcText(TimeGMT())+"\","
+      +"\"tick_at_utc\":\""+UtcText(tick.time-BrokerUtcOffsetSeconds)+"\","
+      +"\"bid\":\""+Number(tick.bid,digits)+"\","
+      +"\"ask\":\""+Number(tick.ask,digits)+"\","
+      +"\"symbol_spec\":{\"symbol\":\"XAUUSD.m\","
+      +"\"volume_min\":\""+Number(volume_min)+"\","
+      +"\"volume_step\":\""+Number(volume_step)+"\","
+      +"\"volume_max\":\""+Number(volume_max)+"\","
+      +"\"contract_size\":\""+Number(contract)+"\","
+      +"\"digits\":"+IntegerToString(digits)+","
+      +"\"commission_per_lot\":\""+Number(MathMax(0,ApprovedCommissionPerLot),2)+"\","
+      +"\"trade_allowed\":"+(tradable ? "true" : "false")+"},"
+      +"\"positions_total\":"+IntegerToString(positions_total)+",\"positions\":[";
+   for(int i=0; i<positions_total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PositionSelectByTicket(ticket)) return;
+      string comment = PositionGetString(POSITION_COMMENT);
+      if(!SafeComment(comment)) comment = "";
+      if(i > 0) state += ",";
+      state += "{\"ticket\":\""+IntegerToString(ticket)+"\",\"intent_comment\":\""+comment+"\","
+         +"\"magic\":"+IntegerToString(PositionGetInteger(POSITION_MAGIC))+","
+         +"\"direction\":\""+(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY ? "BUY" : "SELL")+"\","
+         +"\"lot\":\""+Number(PositionGetDouble(POSITION_VOLUME))+"\","
+         +"\"entry\":\""+Number(PositionGetDouble(POSITION_PRICE_OPEN),digits)+"\","
+         +"\"sl\":\""+Number(PositionGetDouble(POSITION_SL),digits)+"\","
+         +"\"tp\":\""+Number(PositionGetDouble(POSITION_TP),digits)+"\","
+         +"\"opened_utc\":\""+UtcText((datetime)PositionGetInteger(POSITION_TIME)-BrokerUtcOffsetSeconds)+"\"}";
+   }
+   state += "],\"history_complete\":true,\"history_from_utc\":\""
+      +UtcText(from-BrokerUtcOffsetSeconds)+"\",\"history_through_utc\":\""
+      +UtcText(through-BrokerUtcOffsetSeconds)+"\",\"closed_deals\":[";
+   int exported = 0;
+   for(int i=0; i<HistoryDealsTotal(); i++)
+   {
+      ulong ticket = HistoryDealGetTicket(i);
+      if(ticket == 0 || HistoryDealGetInteger(ticket, DEAL_ENTRY) != DEAL_ENTRY_OUT
+         || HistoryDealGetInteger(ticket, DEAL_MAGIC) != VSIGNAL_MAGIC) continue;
+      string comment = EntryComment((ulong)HistoryDealGetInteger(ticket, DEAL_POSITION_ID));
+      if(!SafeComment(comment)) continue;
+      long reason = HistoryDealGetInteger(ticket, DEAL_REASON);
+      if(exported++ > 0) state += ",";
+      state += "{\"position_id\":\""+IntegerToString(HistoryDealGetInteger(ticket, DEAL_POSITION_ID))+"\","
+         +"\"intent_comment\":\""+comment+"\",\"magic\":"+IntegerToString(VSIGNAL_MAGIC)+","
+         +"\"exit_price\":\""+Number(HistoryDealGetDouble(ticket, DEAL_PRICE),digits)+"\","
+         +"\"volume\":\""+Number(HistoryDealGetDouble(ticket, DEAL_VOLUME))+"\","
+         +"\"exit_reason\":\""+(reason==DEAL_REASON_TP ? "TP" :
+             (reason==DEAL_REASON_SL ? "SL" : "AMBIGUOUS_SL_ASSUMED"))+"\","
+         +"\"closed_utc\":\""+UtcText((datetime)HistoryDealGetInteger(ticket,DEAL_TIME)-BrokerUtcOffsetSeconds)+"\","
+         +"\"gross\":\""+Number(HistoryDealGetDouble(ticket,DEAL_PROFIT),2)+"\","
+         +"\"fees\":\""+Number(-HistoryDealGetDouble(ticket,DEAL_COMMISSION)
+                                   -HistoryDealGetDouble(ticket,DEAL_SWAP),2)+"\"}";
+   }
+   state += "]}";
+   Publish("VSignalDemoState.part", STATE_FILE, state);
+}
+
+string Field(const string body, const string name)
+{
+   string lines[];
+   int count = StringSplit(body, '\n', lines);
+   string found = "";
+   for(int i=0; i<count; i++)
+   {
+      string line = lines[i];
+      StringTrimRight(line);
+      if(StringFind(line, name+"=") == 0)
+      {
+         if(found != "") return ""; // duplicate is invalid
+         found = StringSubstr(line, StringLen(name)+1);
+      }
+   }
+   return found;
+}
+
+void Receipt(const string id, const uint retcode, const ulong order,
+             const ulong deal, const ulong position)
+{
+   string body = "command_id="+id+"\r\nretcode="+IntegerToString(retcode)
+      +"\r\norder_ticket="+(order>0 ? IntegerToString(order) : "")
+      +"\r\ndeal_ticket="+(deal>0 ? IntegerToString(deal) : "")
+      +"\r\nposition_id="+(position>0 ? IntegerToString(position) : "")+"\r\n";
+   Publish("VSignalDemoReceipt.part", "VSignalDemoReceipt_"+id+".txt", body);
+}
+
+void ProcessCommand()
+{
+#ifndef VSIGNAL_DEMO_ORDER_SEND
+   return;
+#else
+   if(ReadOnlyOnly || !Identity() || ApprovedCommissionPerLot < 0
+      || !FileIsExist(COMMAND_FILE)) return;
+   int file = FileOpen(COMMAND_FILE, FILE_READ|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(file == INVALID_HANDLE) return;
+   string body = "";
+   while(!FileIsEnding(file)) body += FileReadString(file)+"\n";
+   FileClose(file);
+   string id = Field(body,"command_id");
+   if(!Hex(id,64) || Field(body,"account_binding") != AccountBinding
+      || (long)StringToInteger(Field(body,"account_login")) != ApprovedAccountLogin
+      || Field(body,"symbol") != SYMBOL_NAME
+      || Field(body,"action") != "TRADE_ACTION_DEAL"
+      || Field(body,"magic") != IntegerToString(VSIGNAL_MAGIC)
+      || !SafeComment(Field(body,"comment"))
+      || Field(body,"type_time") != "ORDER_TIME_GTC"
+      || TimeGMT() > (datetime)StringToInteger(Field(body,"expires_epoch"))
+      || (datetime)StringToInteger(Field(body,"expires_epoch")) > TimeGMT()+45) return;
+   string claim = "VSignalDemoClaim_"+id+".txt";
+   if(FileIsExist(claim) || FileIsExist("VSignalDemoReceipt_"+id+".txt")) return;
+   bool buy = Field(body,"type") == "ORDER_TYPE_BUY";
+   if(!buy && Field(body,"type") != "ORDER_TYPE_SELL") return;
+   double lot = StringToDouble(Field(body,"volume"));
+   double sl = StringToDouble(Field(body,"sl"));
+   double tp = StringToDouble(Field(body,"tp"));
+   double requested = StringToDouble(Field(body,"price"));
+   MqlTick tick;
+   if(!SymbolInfoTick(SYMBOL_NAME,tick) || tick.bid <= 0 || tick.ask < tick.bid
+      || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) < 0
+      || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) > 30) return;
+   double point = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_POINT);
+   double step = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_STEP);
+   double price = buy ? tick.ask : tick.bid;
+   int deviation = (int)StringToInteger(Field(body,"deviation"));
+   double minimum_stop = SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_STOPS_LEVEL)*point;
+   if(SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_MODE) != SYMBOL_TRADE_MODE_FULL
+      || lot < SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_MIN)
+      || lot > SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_MAX)
+      || step <= 0 || MathAbs(lot/step-MathRound(lot/step)) > 0.000001
+      || deviation < 0 || deviation > 1000 || MathAbs(price-requested) > deviation*point
+      || !MathIsValidNumber(lot) || !MathIsValidNumber(sl)
+      || !MathIsValidNumber(tp) || !MathIsValidNumber(requested)
+      || sl <= 0 || tp <= 0 ||
+         (buy && !(sl < tick.bid-minimum_stop && tp > tick.bid+minimum_stop)) ||
+         (!buy && !(tp < tick.ask-minimum_stop && sl > tick.ask+minimum_stop))) return;
+   string fill = Field(body,"type_filling");
+   int modes = (int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_FILLING_MODE);
+   if((fill == "ORDER_FILLING_IOC" && (modes & SYMBOL_FILLING_IOC)==0)
+      || (fill == "ORDER_FILLING_FOK" && (modes & SYMBOL_FILLING_FOK)==0)) return;
+   if(fill != "ORDER_FILLING_IOC" && fill != "ORDER_FILLING_FOK") return;
+   // Claim before broker call. A crash can strand one intent, never replay it.
+   if(!Publish("VSignalDemoClaim.part", claim, id, false)) return;
+   MqlTradeRequest request = {};
+   MqlTradeResult result = {};
+   request.action = TRADE_ACTION_DEAL;
+   request.symbol = SYMBOL_NAME;
+   request.type = buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   request.volume = lot;
+   request.price = price;
+   request.sl = sl;
+   request.tp = tp;
+   request.deviation = deviation;
+   request.magic = VSIGNAL_MAGIC;
+   request.comment = Field(body,"comment");
+   request.type_filling = fill=="ORDER_FILLING_IOC" ? ORDER_FILLING_IOC : ORDER_FILLING_FOK;
+   request.type_time = ORDER_TIME_GTC;
+   MqlTradeCheckResult checked = {};
+   if(!OrderCheck(request,checked) || checked.retcode != 0)
+   {
+      Receipt(id, checked.retcode>0 ? checked.retcode : 10013, 0, 0, 0);
+      return;
+   }
+   bool sent = OrderSend(request,result);
+   ulong position = 0;
+   if(result.deal > 0 && HistoryDealSelect(result.deal))
+      position = (ulong)HistoryDealGetInteger(result.deal, DEAL_POSITION_ID);
+   Receipt(id, sent ? result.retcode : (result.retcode>0 ? result.retcode : 10011),
+           result.order, result.deal, position);
+#endif
+}
+
+void ProcessMobile()
+{
+#ifndef VSIGNAL_DEMO_MOBILE_SEND
+   return;
+#else
+   if(!EnableMobileSend || !Identity() || !FileIsExist("VSignalDemoMobileAlert.txt")) return;
+   int file = FileOpen("VSignalDemoMobileAlert.txt", FILE_READ|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(file == INVALID_HANDLE) return;
+   string body = "";
+   while(!FileIsEnding(file)) body += FileReadString(file)+"\n";
+   FileClose(file);
+   string id = Field(body,"alert_id");
+   string message = Field(body,"message");
+   if(StringLen(id) < 1 || StringLen(id) > 12 || (long)StringToInteger(id) <= 0
+      || StringLen(message) < 1 || StringLen(message) > 160
+      || StringFind(message,"VSignal") != 0) return;
+   string claim = "VSignalDemoMobileClaim_"+id+".txt";
+   if(FileIsExist(claim) || FileIsExist("VSignalDemoMobileReceipt_"+id+".txt")) return;
+   if(!Publish("VSignalDemoMobileClaim.part", claim, id, false)) return;
+   bool accepted = SendNotification(message);
+   string receipt = "alert_id="+id+"\r\naccepted="+(accepted ? "1" : "0")+"\r\n";
+   Publish("VSignalDemoMobileReceipt.part", "VSignalDemoMobileReceipt_"+id+".txt", receipt);
+#endif
+}
+
+int OnInit()
+{
+   if(!Identity() || !EventSetTimer(5)) return INIT_FAILED;
+   return INIT_SUCCEEDED;
+}
+
+void OnTimer() { ExportState(); ProcessCommand(); ProcessMobile(); }
+void OnDeinit(const int reason) { EventKillTimer(); }

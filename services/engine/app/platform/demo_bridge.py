@@ -1,0 +1,370 @@
+"""Durable outbound Demo commands and broker evidence, with sending off by default."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.local_gold_broker import (
+    BrokerAck,
+    BrokerDeal,
+    BrokerPosition,
+    BrokerUnavailable,
+    ExecutionNotAuthorized,
+    Mt5LocalReadOnlyBroker,
+    OrderEvidence,
+)
+from app.local_gold_mt5_exec import (
+    VSIGNAL_MAGIC,
+    build_order_request,
+    classify_retcode,
+    intent_comment,
+)
+
+DEMO_SEND_AUTHORIZED = False
+COMMAND_LIFETIME = timedelta(seconds=45)
+MAX_STATE_AGE = timedelta(seconds=30)
+
+
+class DemoApproval(BaseModel):
+    """Operator-installed approval, bound to one account and one enrolled device."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
+    review_id: str = Field(min_length=8, max_length=128)
+    valid_until_utc: datetime
+    max_lot: Decimal = Field(gt=0, le=10)
+
+    def current(self, now: datetime) -> bool:
+        return self.valid_until_utc.tzinfo is not None and now <= self.valid_until_utc
+
+
+class DemoPosition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket: str = Field(pattern=r"^[0-9]+$")
+    intent_id: str = Field(default="", max_length=200)
+    intent_comment: str = Field(max_length=31)
+    magic: int
+    direction: str = Field(pattern=r"^(BUY|SELL)$")
+    lot: Decimal = Field(gt=0)
+    entry: Decimal = Field(gt=0)
+    sl: Decimal = Field(ge=0)
+    tp: Decimal = Field(ge=0)
+    opened_utc: datetime
+
+    @model_validator(mode="after")
+    def aware(self):
+        if self.opened_utc.tzinfo is None:
+            raise ValueError("position time must be UTC-aware")
+        return self
+
+
+class DemoClosedDeal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    position_id: str = Field(pattern=r"^[0-9]+$")
+    intent_comment: str = Field(pattern=r"^VSG:[0-9a-f]{16}$")
+    magic: int
+    exit_price: Decimal = Field(gt=0)
+    volume: Decimal = Field(gt=0)
+    exit_reason: str = Field(pattern=r"^(TP|SL|AMBIGUOUS_SL_ASSUMED)$")
+    closed_utc: datetime
+    gross: Decimal
+    fees: Decimal
+
+    @model_validator(mode="after")
+    def aware(self):
+        if self.closed_utc.tzinfo is None:
+            raise ValueError("deal time must be UTC-aware")
+        return self
+
+
+class DemoSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    symbol: Literal["XAUUSD.m"]
+    volume_min: Decimal = Field(gt=0)
+    volume_step: Decimal = Field(gt=0)
+    volume_max: Decimal = Field(gt=0)
+    contract_size: Decimal = Field(gt=0)
+    digits: int = Field(ge=1, le=8)
+    commission_per_lot: Decimal = Field(ge=0)
+    trade_allowed: bool
+
+    @model_validator(mode="after")
+    def range_is_valid(self):
+        if self.volume_max < self.volume_min:
+            raise ValueError("Demo volume range inverted")
+        return self
+
+
+class DemoState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
+    is_demo: bool
+    server: str
+    login_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    currency: str
+    balance: Decimal
+    equity: Decimal
+    free_margin: Decimal
+    leverage: int = Field(gt=0)
+    read_at_utc: datetime
+    tick_at_utc: datetime
+    bid: Decimal = Field(gt=0)
+    ask: Decimal = Field(gt=0)
+    symbol_spec: DemoSpec
+    positions_total: int = Field(ge=0)
+    positions: list[DemoPosition]
+    history_complete: bool
+    history_from_utc: datetime
+    history_through_utc: datetime
+    closed_deals: list[DemoClosedDeal]
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if (self.is_demo is not True or self.server != "Monex-Demo"
+            or self.currency != "USD" or self.ask < self.bid
+            or any(not value.is_finite() or value < 0
+                   for value in (self.balance, self.equity, self.free_margin))
+            or self.positions_total != len(self.positions)
+            or self.history_complete is not True
+            or any(value.tzinfo is None for value in (
+                self.read_at_utc, self.tick_at_utc,
+                self.history_from_utc, self.history_through_utc
+            )) or self.history_from_utc > self.history_through_utc):
+            raise ValueError("invalid Demo terminal state")
+        return self
+
+
+class DemoCommands:
+    """One account's immutable commands and terminal receipts in platform SQLite."""
+
+    def __init__(self, connect, user_id: str) -> None:
+        self.connect = connect
+        self.user_id = user_id
+        with connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS demo_commands (
+                    user_id TEXT NOT NULL, command_id TEXT NOT NULL, intent_id TEXT NOT NULL,
+                    created_utc TEXT NOT NULL, expires_utc TEXT NOT NULL,
+                    request_json TEXT NOT NULL, receipt_json TEXT,
+                    PRIMARY KEY(user_id, command_id), UNIQUE(user_id, intent_id))
+            """)
+
+    def queue(self, intent_id: str, request: dict, now: datetime) -> str:
+        command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
+        with self.connect() as db:
+            try:
+                db.execute(
+                    "INSERT INTO demo_commands VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                    (self.user_id, command_id, intent_id, now.isoformat(),
+                     (now + COMMAND_LIFETIME).isoformat(), json.dumps(request, sort_keys=True)),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise BrokerUnavailable("Demo command identity already exists") from exc
+        return command_id
+
+    def pending(self, now: datetime) -> list[dict]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT command_id, intent_id, created_utc, expires_utc, request_json "
+                "FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
+                "ORDER BY created_utc LIMIT 10", (self.user_id,),
+            ).fetchall()
+        return [dict(command_id=key, intent_id=intent, created_utc=created,
+                     expires_utc=expires, request=json.loads(raw))
+                for key, intent, created, expires, raw in rows
+                if datetime.fromisoformat(expires) >= now]
+
+    def row(self, command_id: str) -> dict | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT intent_id, created_utc, expires_utc, request_json, receipt_json "
+                "FROM demo_commands WHERE user_id=? AND command_id=?",
+                (self.user_id, command_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return dict(intent_id=row[0], created_utc=row[1], expires_utc=row[2],
+                    request=json.loads(row[3]), receipt=json.loads(row[4]) if row[4] else None)
+
+    def for_intent(self, intent_id: str) -> dict | None:
+        command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
+        return self.row(command_id)
+
+    def intent_for_comment(self, comment: str) -> str | None:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT intent_id FROM demo_commands WHERE user_id=?", (self.user_id,),
+            ).fetchall()
+        matches = [row[0] for row in rows if intent_comment(row[0]) == comment]
+        return matches[0] if len(matches) == 1 else None
+
+    def receipt(self, command_id: str, document: dict) -> None:
+        row = self.row(command_id)
+        if row is None or document.get("command_id") != command_id:
+            raise ValueError("unknown Demo command")
+        if row["receipt"] is not None:
+            if row["receipt"] != document:
+                raise ValueError("conflicting Demo receipt")
+            return
+        code = document.get("retcode")
+        if type(code) is not int:
+            raise ValueError("invalid broker retcode")
+        name, state = classify_retcode(code)
+        if document.get("state") != state or document.get("retcode_name") != name:
+            raise ValueError("receipt classification mismatch")
+        if not all(type(document.get(key)) is str and document[key].isdigit()
+                   for key in ("order_ticket", "deal_ticket", "position_id")
+                   if document.get(key) is not None):
+            raise ValueError("invalid broker identifier")
+        if set(document) != {"command_id", "state", "retcode", "retcode_name",
+                            "order_ticket", "deal_ticket", "position_id", "observed_utc"}:
+            raise ValueError("invalid broker receipt shape")
+        observed = datetime.fromisoformat(document["observed_utc"])
+        if (observed.tzinfo is None or observed < datetime.fromisoformat(row["created_utc"])
+            or observed > datetime.now(UTC) + timedelta(minutes=1)):
+            raise ValueError("receipt precedes command")
+        with self.connect() as db:
+            changed = db.execute(
+                "UPDATE demo_commands SET receipt_json=? WHERE user_id=? AND command_id=? "
+                "AND receipt_json IS NULL", (json.dumps(document, sort_keys=True),
+                                            self.user_id, command_id),
+            ).rowcount
+        if changed != 1 and self.row(command_id)["receipt"] != document:
+            raise ValueError("conflicting Demo receipt")
+
+
+@dataclass
+class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
+    """Read the terminal's full book, and enqueue one account-bound command."""
+
+    path: Path
+    commands: DemoCommands
+    approval: DemoApproval
+    device_id: str
+    now: datetime
+    provenance = "MT5_DEMO"
+
+    def __post_init__(self) -> None:
+        super().__init__(self.path)
+        if self.approval.device_id != self.device_id or (
+            self._data.get("account_binding") != self.approval.account_binding
+        ) or self._data.get("server") != "Monex-Demo" or (
+            self._data.get("broker_utc_offset_seconds") !=
+            self.approval.broker_utc_offset_seconds
+        ):
+            raise ExecutionNotAuthorized("Demo account or device binding mismatch")
+        observed = datetime.fromisoformat(str(self._data.get("read_at_utc")))
+        if observed.tzinfo is None or not timedelta(0) <= self.now - observed <= MAX_STATE_AGE:
+            raise BrokerUnavailable("Demo broker book is stale")
+        tick = datetime.fromisoformat(str(self._data.get("tick_at_utc")))
+        if tick.tzinfo is None or not timedelta(0) <= self.now - tick <= MAX_STATE_AGE:
+            raise BrokerUnavailable("Demo broker tick is stale")
+        if self._data.get("history_complete") is not True:
+            raise BrokerUnavailable("Demo order and deal history is incomplete")
+        if self._data.get("symbol_spec", {}).get("trade_allowed") is not True:
+            raise BrokerUnavailable("Demo symbol is read-only or commission is unreviewed")
+        for row in self._data.get("positions", []):
+            row["intent_id"] = (
+                self.commands.intent_for_comment(row.get("intent_comment", ""))
+                if row.get("magic") == VSIGNAL_MAGIC else ""
+            ) or ""
+        self.positions()  # Unknown exposure must fail before a command is possible.
+
+    def order_send(self, *, intent_id: str, direction: str, lot: Decimal,
+                   sl: Decimal, tp: Decimal) -> BrokerAck:
+        if not DEMO_SEND_AUTHORIZED or not self.approval.current(datetime.now(UTC)):
+            raise ExecutionNotAuthorized("Demo sending is not authorized")
+        if lot > self.approval.max_lot:
+            raise ExecutionNotAuthorized("lot exceeds Demo approval")
+        request = build_order_request(
+            intent_id=intent_id, direction=direction, lot=lot, sl=sl, tp=tp,
+            quote=self.quote(), spec=self.spec(),
+        )
+        command_id = self.commands.queue(intent_id, request.as_dict(), datetime.now(UTC))
+        return BrokerAck(accepted=True, retcode="QUEUED_UNCONFIRMED", ticket=command_id)
+
+    def quote(self):
+        from app.local_gold_broker import Quote
+
+        return Quote(self._decimal("bid"), self._decimal("ask"),
+                     datetime.fromisoformat(self._data["tick_at_utc"]))
+
+    def account(self):
+        return replace(super().account(), provenance="MT5_DEMO")
+
+    def order_evidence(self, intent_id: str) -> OrderEvidence:
+        command = self.commands.for_intent(intent_id)
+        if command is None:
+            return OrderEvidence("UNKNOWN", detail="No terminal command record")
+        receipt = command["receipt"]
+        comment = intent_comment(intent_id)
+        try:
+            positions = self.positions()
+            found = next((p for p in positions if p.intent_id == intent_id), None)
+            if found:
+                return OrderEvidence("OPEN", position=found)
+            deals = self._data.get("closed_deals", [])
+            if not isinstance(deals, list):
+                raise ValueError("invalid deal history")
+            matching = [raw for raw in deals if raw.get("magic") == VSIGNAL_MAGIC
+                        and raw.get("intent_comment") == comment]
+            if self.commands.intent_for_comment(comment) != intent_id:
+                return OrderEvidence("UNKNOWN", detail="broker comment identity is ambiguous")
+            if matching:
+                ids = {str(raw["position_id"]) for raw in matching}
+                if len(ids) != 1:
+                    return OrderEvidence("UNKNOWN", detail="conflicting broker position identities")
+                volume = sum(Decimal(str(raw["volume"])) for raw in matching)
+                if volume <= 0:
+                    return OrderEvidence("UNKNOWN", detail="invalid close volume")
+                deal = BrokerDeal(
+                    ticket=ids.pop(), intent_id=intent_id,
+                    exit_price=sum(Decimal(str(raw["exit_price"])) * Decimal(str(raw["volume"]))
+                                   for raw in matching) / volume,
+                    exit_reason="SL" if any(raw["exit_reason"] == "SL" for raw in matching)
+                                else "TP" if all(raw["exit_reason"] == "TP" for raw in matching)
+                                else "AMBIGUOUS_SL_ASSUMED",
+                    closed_utc=max(datetime.fromisoformat(raw["closed_utc"]) for raw in matching),
+                    gross=sum(Decimal(str(raw["gross"])) for raw in matching),
+                    fees=sum(Decimal(str(raw["fees"])) for raw in matching),
+                )
+                return OrderEvidence("CLOSED", deal=deal)
+            if receipt and receipt["state"] == "REJECTED" and self._history_covers(command):
+                return OrderEvidence("ABSENT", detail=f"Broker rejected: {receipt['retcode_name']}")
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            return OrderEvidence("UNKNOWN", detail="Broker book or deal history malformed")
+        return OrderEvidence(
+            "UNKNOWN", detail="No matching position or deal; outcome remains unknown"
+        )
+
+    def _history_covers(self, command: dict) -> bool:
+        try:
+            start = datetime.fromisoformat(self._data["history_from_utc"])
+            end = datetime.fromisoformat(self._data["history_through_utc"])
+            return (start.tzinfo is not None and end.tzinfo is not None and
+                    start <= datetime.fromisoformat(command["created_utc"]) <= end)
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    def positions(self) -> tuple[BrokerPosition, ...]:
+        positions = super().positions()
+        for raw, position in zip(self._data["positions"], positions, strict=True):
+            if raw.get("direction") not in ("BUY", "SELL") or (
+                raw.get("intent_id") and
+                raw.get("intent_comment") != intent_comment(raw["intent_id"])
+            ) or not position.lot.is_finite() or position.lot <= 0:
+                raise BrokerUnavailable("invalid Demo position identity or volume")
+        return positions
