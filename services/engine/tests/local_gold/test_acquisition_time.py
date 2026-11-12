@@ -65,7 +65,7 @@ def test_provider_delay_uses_completion_time(
         assert result["checked_at_utc"] == finished.isoformat()
         assert result["decision"]["generated_at"] == started.isoformat()
         assert result["broker"]["chart_price_basis"] == "BID"
-        assert result["reference"]["price_basis"] == "MID"
+        assert result["reference"]["price_basis"] == "UNSPECIFIED"
         assert result["alert"] == "RESERVED_DISABLED"
         assert journal.last_view()["checked_at_utc"] == finished.isoformat()
     else:

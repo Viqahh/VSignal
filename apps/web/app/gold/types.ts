@@ -50,7 +50,7 @@ export type View = {
     running_open_server?: string; session_gap?: boolean;
     capture_after_utc?: string | null };
   reference: null | { provider: string; symbol: string; open_utc: string; close: string;
-    price_basis?: "MID" };
+    price_basis?: "MID" | "UNSPECIFIED" };
   decision: null | { direction: string; generated_at: string; latest_observation: string;
     entry: string | null };
   differences?: Record<string, string>;

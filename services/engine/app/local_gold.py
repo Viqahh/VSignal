@@ -541,7 +541,7 @@ def compare(
             "provider": analysis.provider,
             "symbol": analysis.instrument,
             "timeframe": reference.timeframe,
-            "price_basis": "MID",
+            "price_basis": "UNSPECIFIED",
             "open_utc": reference.open_time.isoformat(),
             "close": str(reference.close),
             "ohlc": {name: str(getattr(reference, name))

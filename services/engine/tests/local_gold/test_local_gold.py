@@ -124,7 +124,7 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
     assert verified[2]["broker"]["bridge_read_at_utc"] == NOW.isoformat()
     assert verified[2]["broker"]["terminal_capture_utc"] == NOW.isoformat()
     assert verified[2]["broker"]["chart_price_basis"] == "BID"
-    assert verified[2]["reference"]["price_basis"] == "MID"
+    assert verified[2]["reference"]["price_basis"] == "UNSPECIFIED"
     wrong_offset = compare(broker, analysis, reference, policy(broker_utc_offset_seconds=3600), NOW)
     assert wrong_offset[0] != "VERIFIED"
     assert (
@@ -635,7 +635,7 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
     assert checked["broker"]["terminal_capture_utc"] is None
     assert checked["broker"]["chart_price_basis"] == basis
     assert Journal(tmp_path / "gold.db").latest().chart_price_basis == basis
-    assert checked["reference"]["price_basis"] == "MID"
+    assert checked["reference"]["price_basis"] == "UNSPECIFIED"
     assert checked["signed_differences"] == {key: "0" for key in ("open", "high", "low", "close")}
     assert checked["broker"]["host_observed_before_utc"] == NOW.isoformat()
     assert checked["alert"] == "SUPPRESSED"
