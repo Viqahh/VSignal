@@ -184,6 +184,24 @@ describe("account console", () => {
     expect(await screen.findByText(/Status ini berasal dari siklus verifikasi terakhir/)).toBeTruthy();
   });
 
+  it("prepares a private MT5 Mobile ID without claiming delivery", async () => {
+    fetchMock.mockImplementation((url: string) => url.endsWith("/alerts-mobile")
+      ? answer({ enabled: true, state: "PREPARED_DISABLED" })
+      : answer(dashboard({ alerts: {
+        ...dashboard().alerts,
+        mobile: { enabled: true, id_suffix: "1234", state: "PREPARED_DISABLED" },
+      } })));
+    render(<AccountConsole />);
+    const input = await screen.findByLabelText("MetaQuotes ID");
+    expect(input).toHaveAttribute("type", "password");
+    fireEvent.change(input, { target: { value: "ABCD1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "Siapkan ID" }));
+    await waitFor(() => expect(bodyOf("/api/platform/alerts-mobile"))
+      .toEqual({ enabled: true, metaquotes_id: "ABCD1234" }));
+    expect(await screen.findByText("MT5 Mobile disiapkan. Pengiriman tetap nonaktif.")).toBeTruthy();
+    expect(screen.queryByText("ABCD1234")).toBeNull();
+  });
+
   it("engages the kill switch and locks the settings form behind it", async () => {
     fetchMock.mockImplementation((url: string) =>
       url.endsWith("/exec-kill")

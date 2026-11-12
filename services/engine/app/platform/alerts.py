@@ -14,7 +14,11 @@ retried silently inside a request.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import re
+import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -38,6 +42,8 @@ KINDS: dict[str, str] = {
 # Alert kinds a user may opt a channel into. "OUTBOX" is not opt-in: it is the
 # record itself, and it never leaves the host.
 OUTBOX = "OUTBOX"
+MOBILE_SEND_AUTHORIZED = False
+MOBILE_ID = re.compile(r"[A-Za-z0-9]{6,64}\Z")
 RETENTION = timedelta(days=30)
 MAX_LIST = 100
 
@@ -67,6 +73,43 @@ class RecordOnlyChannel:
 
     def send(self, alert: dict) -> None:
         return None
+
+
+def mobile_id_record(metaquotes_id: str) -> tuple[str, str]:
+    """Store a salted fingerprint and a display suffix, never the handset ID."""
+    if not MOBILE_ID.fullmatch(metaquotes_id):
+        raise ValueError("invalid MetaQuotes ID")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(metaquotes_id.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"{salt.hex()}:{digest.hex()}", metaquotes_id[-4:]
+
+
+def mobile_id_matches(stored: str, presented: str) -> bool:
+    if not MOBILE_ID.fullmatch(presented):
+        return False
+    try:
+        salt, digest = stored.split(":", 1)
+        candidate = hashlib.scrypt(presented.encode(), salt=bytes.fromhex(salt),
+                                   n=2**14, r=8, p=1)
+        return hmac.compare_digest(candidate.hex(), digest)
+    except (ValueError, TypeError, MemoryError):
+        return False
+
+
+@dataclass(frozen=True)
+class Mt5MobileChannel:
+    """The user's terminal owns SendNotification; this channel is disabled."""
+
+    id_hash: str
+    host_metaquotes_id: str
+    name: str = "MT5_MOBILE"
+
+    def send(self, alert: dict) -> None:
+        if not mobile_id_matches(self.id_hash, self.host_metaquotes_id):
+            raise DeliveryFailed("MT5 Mobile ID does not match this account")
+        if not MOBILE_SEND_AUTHORIZED:
+            raise DeliveryFailed("MT5 Mobile delivery requires separate approval")
+        raise DeliveryFailed("no terminal delivery transport is authorized")
 
 
 class Outbox:

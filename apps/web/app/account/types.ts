@@ -138,6 +138,7 @@ export type Dashboard = {
     summary: Record<string, number>;
     opted_in: string[];
     delivery: { channel: string; state: string; detail: string };
+    mobile?: { enabled: boolean; id_suffix: string | null; state: string };
   };
 };
 

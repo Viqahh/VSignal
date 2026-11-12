@@ -19,6 +19,7 @@ turning it on does not by itself expose it.
 from __future__ import annotations
 
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -289,6 +290,32 @@ class AlertOptRequest(BaseModel):
     enabled: bool
 
 
+class MobileOptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+    metaquotes_id: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/alerts/mobile")
+def mobile_opt(request: Request, body: MobileOptRequest) -> dict:
+    """Prepare this user's own MT5 Mobile identity; delivery remains disabled."""
+    store, principal = _session(request)
+    if body.enabled:
+        if body.metaquotes_id is None:
+            raise HTTPException(422, "MetaQuotes ID required")
+        try:
+            fingerprint, suffix = alerting.mobile_id_record(body.metaquotes_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        store.set_setting(principal.user_id, "mobile:id_hash", fingerprint)
+        store.set_setting(principal.user_id, "mobile:id_suffix", suffix)
+    else:
+        store.set_setting(principal.user_id, "mobile:id_hash", "")
+        store.set_setting(principal.user_id, "mobile:id_suffix", "")
+    store.set_setting(principal.user_id, "mobile:opted_in", "ON" if body.enabled else "OFF")
+    return {"enabled": body.enabled, "state": "PREPARED_DISABLED" if body.enabled else "OFF"}
+
+
 @router.post("/alerts/opt")
 def opt_alert(request: Request, body: AlertOptRequest) -> dict:
     """Opt one kind of alert in or out. Absent is out; nothing is on by default."""
@@ -492,6 +519,84 @@ class HeartbeatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: str = Field(min_length=1, max_length=64)
     scheduler: dict | None = None
+
+
+@router.post("/agent/account-readonly")
+async def agent_account_readonly(request: Request) -> dict:
+    """Accept only this device-bound agent's non-trading MT5 account export."""
+    _, principal = _agent(request)
+    if config.synthetic():
+        raise HTTPException(403, "real account export refused on synthetic deployment")
+    raw = await request.body()
+    if len(raw) > 8192:
+        raise HTTPException(413, "oversized account export")
+    try:
+        import json
+
+        from app.local_gold_evidence import _unique
+
+        document = json.loads(raw, object_pairs_hook=_unique)
+        expected = {
+            "is_demo", "login_masked", "server", "currency", "balance", "equity",
+            "free_margin", "leverage", "read_at_utc", "bid", "ask", "symbol_spec",
+            "mt5_export_unverified",
+        }
+        if not isinstance(document, dict) or document.get("is_demo") is not True or (
+            document.get("server") != "Monex-Demo"
+        ) or (document.get("symbol_spec") or {}).get("symbol") != "XAUUSD.m" or (
+            document["symbol_spec"].get("trade_allowed") is not False
+        ) or set(document) not in (
+            expected | {"positions"}, expected | {"positions_unavailable"}
+        ) or (
+            "positions" in document and document["positions"] != []
+        ) or ("positions_unavailable" in document and not isinstance(
+            document["positions_unavailable"], str
+        )) or set(document["symbol_spec"]) != {
+            "symbol", "volume_min", "volume_step", "volume_max", "contract_size",
+            "digits", "trade_allowed",
+        } or set(document["mt5_export_unverified"]) != {
+            "broker_time_utc_rule", "quote_freshness", "tick_time_server",
+            "host_observed_age_seconds", "used_margin", "margin_level_percent",
+            "floating_profit", "positions_symbol_long_volume",
+            "positions_symbol_short_volume", "commission_per_lot", "candles",
+            "order_history", "trade_readiness", "execution_authorization",
+        } or any(document["mt5_export_unverified"].get(key) != value for key, value in {
+            "broker_time_utc_rule": "UNVERIFIED",
+            "quote_freshness": "UNVERIFIED",
+            "commission_per_lot": "NOT_EXPORTED",
+            "candles": "NOT_EXPORTED",
+            "order_history": "NOT_EXPORTED",
+            "trade_readiness": "NOT_ASSESSED",
+            "execution_authorization": "NONE",
+        }.items()):
+            raise ValueError("invalid read-only account export")
+        spec = document["symbol_spec"]
+        if (
+            not re.fullmatch(r"\*+[0-9]{3}", document["login_masked"])
+            or document["currency"] != "USD"
+            or type(document["leverage"]) is not int
+            or document["leverage"] <= 0
+            or any(not Decimal(str(document[key])).is_finite()
+                   for key in ("balance", "equity", "free_margin", "bid", "ask"))
+            or any(Decimal(str(document[key])) <= 0 for key in ("bid", "ask"))
+            or any(not Decimal(str(spec[key])).is_finite() or Decimal(str(spec[key])) <= 0
+                   for key in ("volume_min", "volume_step", "volume_max", "contract_size"))
+            or Decimal(str(document["bid"])) > Decimal(str(document["ask"]))
+            or type(spec["digits"]) is not int
+            or not 1 <= spec["digits"] <= 8
+        ):
+            raise ValueError("invalid account values")
+        from datetime import datetime
+
+        read_at = datetime.fromisoformat(document["read_at_utc"])
+        age = (_now() - read_at).total_seconds()
+        if read_at.tzinfo is None or not -1 <= age <= 120:
+            raise ValueError("account export is not fresh")
+    except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError) as exc:
+        raise HTTPException(422, "invalid or stale read-only account export") from exc
+    workspace = _workspace(principal)
+    workspace.write_mt5_account_snapshot(document)
+    return {"state": "READ_ONLY_OBSERVED", "read_at_utc": document["read_at_utc"]}
 
 
 @router.post("/agent/heartbeat")
@@ -784,6 +889,11 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             "opted_in": sorted(
                 kind for kind in alerting.KINDS if alerting.opted_in(settings, kind)
             ),
+            "mobile": {
+                "enabled": settings.get("mobile:opted_in") == "ON",
+                "id_suffix": settings.get("mobile:id_suffix") or None,
+                "state": "PREPARED_DISABLED" if settings.get("mobile:opted_in") == "ON" else "OFF",
+            },
             "delivery": {
                 "channel": alerting.OUTBOX,
                 "state": "RECORD_ONLY",

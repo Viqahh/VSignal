@@ -13,11 +13,10 @@ supplies that loop with one step function and a report hook, and nothing else.
 
 Capture sources
 ---------------
-`--synthetic-capture` builds a labelled synthetic capture, and is refused
-unless the backend says it is a synthetic deployment. There is no real capture
-mode: the real evidence transport stays disabled until its own review, so
-`run` without the flag prints what is outstanding and exits 2 — exactly as the
-scheduler's own `run` does.
+`--synthetic-capture` builds a labelled synthetic capture and requires a
+synthetic backend. `--mt5-files` prepares the existing G2 file capture for
+M15/H1, but its code gate remains closed until source rights, broker time and
+the evidence policy receive separate approval.
 
 Secrets
 -------
@@ -33,7 +32,9 @@ import json
 import os
 import platform
 import socket
+import stat
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime
@@ -57,6 +58,8 @@ DEVICE_ENV = "VSIGNAL_AGENT_DEVICE"
 DEFAULT_BACKEND = "http://127.0.0.1:8000"
 AGENT_ROUTE = "/api/platform/agent"
 SYNTHETIC_DEPLOYMENT = "SYNTHETIC_DEMO"
+REAL_DEPLOYMENT = "REAL"
+REAL_CAPTURE_AUTHORIZED = False
 # Reasons this agent gives the loop. Each one is a fact about this attempt, and
 # none of them is a verdict about a candle.
 BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
@@ -192,6 +195,9 @@ class Backend:
             f"{AGENT_ROUTE}/failure", {"timeframe": timeframe, "reason": reason}
         )
 
+    def account_readonly(self, snapshot: dict) -> dict:
+        return self._call(f"{AGENT_ROUTE}/account-readonly", snapshot)
+
 
 def _refusal(status: int, detail: str) -> CycleUnavailable:
     """What an answered status settles, and nothing more.
@@ -248,6 +254,84 @@ class SyntheticCapture:
         return evidence.model_dump_json(exclude_none=True).encode()
 
 
+class Mt5FileCapture:
+    """Read the existing G2 EA's next challenge-bound M15/H1 file on this host."""
+
+    source = REAL_DEPLOYMENT
+
+    def __init__(self, directory: Path, *, timeout_seconds: float = 30) -> None:
+        if directory.is_symlink() or not directory.is_dir() or timeout_seconds <= 0 or timeout_seconds > 60:
+            raise AgentError("MT5 Files directory or capture timeout is invalid")
+        self.directory = directory
+        self.timeout_seconds = timeout_seconds
+
+    def __call__(self, timeframe: str, challenge: str) -> bytes:
+        from mt5.local_gold_bridge import (
+            CHALLENGE_FILES,
+            SNAPSHOT_PREFIX,
+            collect,
+            write_challenge,
+        )
+
+        if timeframe not in CHALLENGE_FILES:
+            raise CycleUnavailable(CAPTURE_FAILED, "timeframe.invalid")
+        existing = {path.name for path in self.directory.glob(f"{SNAPSHOT_PREFIX[timeframe]}*.txt")}
+        before = datetime.now(UTC)
+        started = time.monotonic_ns()
+        try:
+            challenge_path = write_challenge(self.directory, challenge, timeframe)
+        except (OSError, ValueError) as failure:
+            raise CycleUnavailable(CAPTURE_FAILED, type(failure).__name__) from failure
+        try:
+            deadline = time.monotonic() + self.timeout_seconds
+            while time.monotonic() < deadline:
+                for path in sorted(self.directory.glob(f"{SNAPSHOT_PREFIX[timeframe]}*.txt")):
+                    if path.name in existing:
+                        continue
+                    existing.add(path.name)
+                    try:
+                        evidence = collect(path, timeframe=timeframe)
+                    except (OSError, UnicodeError, ValueError) as failure:
+                        raise CycleUnavailable(CAPTURE_FAILED, type(failure).__name__) from failure
+                    if evidence.get("capture_challenge") != challenge:
+                        continue
+                    after = datetime.now(UTC)
+                    elapsed = time.monotonic_ns() - started
+                    if after <= before or elapsed <= 0:
+                        raise CycleUnavailable(CAPTURE_FAILED, "host.clock_or_stale_file")
+                    evidence.update(
+                        host_observed_before_utc=before.isoformat(),
+                        host_observed_after_utc=after.isoformat(),
+                        host_monotonic_elapsed_ns=elapsed,
+                    )
+                    try:
+                        from app.local_gold import BrokerEvidence
+
+                        return BrokerEvidence.model_validate(evidence).model_dump_json(
+                            exclude_none=True
+                        ).encode()
+                    except ValueError as failure:
+                        raise CycleUnavailable(CAPTURE_FAILED, "evidence.invalid") from failure
+                time.sleep(0.1)
+            raise CycleUnavailable(CAPTURE_FAILED, "snapshot.timeout")
+        finally:
+            # shortcut: a crash may leave this nonce for manual cleanup; never erase a
+            # challenge another writer placed. Upgrade with a durable owner marker.
+            try:
+                fd = os.open(challenge_path, os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    info = os.fstat(fd)
+                    owned = stat.S_ISREG(info.st_mode) and info.st_size <= 64 and (
+                        os.read(fd, 65).decode("ascii").strip() == challenge
+                    )
+                finally:
+                    os.close(fd)
+                if owned:
+                    challenge_path.unlink()
+            except (OSError, UnicodeError):
+                pass
+
+
 class ApprovalMirror:
     """A local copy of the approval *window* this account's agent may run under.
 
@@ -288,7 +372,7 @@ class Pipeline:
     """
 
     def __init__(
-        self, backend: Backend, capture: SyntheticCapture,
+        self, backend: Backend, capture: SyntheticCapture | Mt5FileCapture,
         approvals: ApprovalMirror | None = None,
     ) -> None:
         self.backend = backend
@@ -314,7 +398,8 @@ class Pipeline:
         deployment = str(answer.get("deployment") or "")
         if deployment != self.capture.source:
             raise CycleUnavailable(
-                BACKEND_NOT_SYNTHETIC, f"deployment.{deployment or 'unknown'}"[:47]
+                BACKEND_NOT_SYNTHETIC if self.capture.source == SYNTHETIC_DEPLOYMENT
+                else NOT_AUTHORIZED, f"deployment.{deployment or 'unknown'}"[:47]
             )
 
     def __call__(self, timeframe: str, bar_open_utc: datetime) -> dict:
@@ -389,6 +474,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--state", type=Path, required=True, help="durable loop state file")
     run.add_argument("--timeframe", action="append", choices=("M15", "H1"))
     run.add_argument("--synthetic-capture", action="store_true")
+    run.add_argument("--mt5-files", type=Path, help="owner-approved terminal MQL5/Files directory")
     run.add_argument("--tick-seconds", type=float, default=5.0)
     run.add_argument("--grace-seconds", type=int, default=20)
     run.add_argument("--cycle-timeout-seconds", type=int, default=60)
@@ -400,6 +486,8 @@ def _parser() -> argparse.ArgumentParser:
 
     identity = commands.add_parser("device", help="print this host's fingerprint")
     _ = identity
+    account = commands.add_parser("account-readonly", help="submit a validated read-only MT5 export")
+    account.add_argument("--snapshot", type=Path, required=True)
     return parser
 
 
@@ -439,13 +527,31 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if not args.synthetic_capture:
+    if args.command == "account-readonly":
+        if not REAL_CAPTURE_AUTHORIZED:
+            print(json.dumps({"result": "unavailable", "reason": "REAL_CAPTURE_NOT_AUTHORIZED"}))
+            return 2
+        from mt5.account_export import broker_snapshot, observe
+
+        token = os.environ.get(TOKEN_ENV, "")
+        if len(token) < 32:
+            raise AgentError(f"{TOKEN_ENV} must hold this agent's token")
+        snapshot = broker_snapshot(observe(args.snapshot, now=datetime.now(UTC)))
+        print(json.dumps(Backend(args.backend, token=token, device=device).account_readonly(snapshot)))
+        return 0
+
+    if args.synthetic_capture and args.mt5_files is not None:
+        raise AgentError("choose exactly one capture source")
+    if args.mt5_files is not None and not REAL_CAPTURE_AUTHORIZED:
+        print(json.dumps({"result": "unavailable", "reason": "REAL_CAPTURE_NOT_AUTHORIZED"}))
+        return 2
+    if not args.synthetic_capture and args.mt5_files is None:
         print(json.dumps({"result": "unavailable", "reason": SYNTHETIC_REQUIRED}))
         return 2
     token = os.environ.get(TOKEN_ENV, "")
     if len(token) < 32:
         raise AgentError(f"{TOKEN_ENV} must hold this agent's token")
-    refusal = SyntheticCapture.refusal()
+    refusal = SyntheticCapture.refusal() if args.synthetic_capture else ""
     if refusal:
         # The flag says what this run is; the engine's own guard has to agree,
         # in this process, before a single candle is attempted.
@@ -459,7 +565,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 2
-    timeframes = tuple(args.timeframe or ("M15",))
+    timeframes = tuple(args.timeframe or (("M15", "H1") if args.mt5_files else ("M15",)))
     limits = Limits(
         tick_seconds=args.tick_seconds,
         grace_seconds=args.grace_seconds,
@@ -467,7 +573,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     mirror = ApprovalMirror(args.state.parent / "approvals", timeframes)
     pipeline = Pipeline(
-        Backend(args.backend, token=token, device=device), SyntheticCapture(), mirror
+        Backend(args.backend, token=token, device=device),
+        SyntheticCapture() if args.synthetic_capture else Mt5FileCapture(args.mt5_files), mirror
     )
     with SingleInstance(args.state):
         state = State(args.state, timeframes)

@@ -150,8 +150,15 @@ def build_order_request(
     """Validate and build one broker-native market entry. Raises `ValueError` on any defect."""
     if direction not in ("BUY", "SELL"):
         raise ValueError("direction must be BUY or SELL")
+    if spec.symbol != "XAUUSD.m":
+        raise ValueError("only Monex-Demo XAUUSD.m is prepared")
     if not spec.trade_allowed:
         raise ValueError(f"trading is not permitted on {spec.symbol}")
+    if any(not value.is_finite() for value in (
+        lot, sl, tp, quote.bid, quote.ask, spec.volume_min, spec.volume_step,
+        spec.volume_max, min_stop_distance,
+    )) or spec.volume_step <= 0 or spec.volume_min <= 0 or min_stop_distance < 0:
+        raise ValueError("order values or broker specification are invalid")
     if lot < spec.volume_min or lot > spec.volume_max:
         raise ValueError(f"volume {lot} outside [{spec.volume_min}, {spec.volume_max}]")
     if lot % spec.volume_step != 0:

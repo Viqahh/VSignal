@@ -83,6 +83,15 @@ async function armExecution(page: Page, timeframes: ("M15" | "H1")[]) {
   await expect(page.getByText("Pengaturan eksekusi disimpan.")).toBeVisible();
 }
 
+test("MT5 Mobile can be prepared without sending or exposing the ID", async ({ page }) => {
+  await register(page, address("mobile"));
+  await page.getByLabel("MetaQuotes ID").fill("ABCD1234");
+  await page.getByRole("button", { name: "Siapkan ID" }).click();
+  await expect(page.getByText("MT5 Mobile disiapkan. Pengiriman tetap nonaktif.")).toBeVisible();
+  await expect(page.getByText(/ID tersimpan: .*1234/)).toBeVisible();
+  expect(await page.locator("body").innerText()).not.toContain("ABCD1234");
+});
+
 /** The engine itself, as a host reaches it: no browser, no proxy. */
 async function asHost(
   context: BrowserContext, token: string, device: string,

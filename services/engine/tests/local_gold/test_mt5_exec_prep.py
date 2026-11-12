@@ -87,6 +87,9 @@ def test_prices_are_normalized_to_the_symbol_digits():
         ({"quote": Quote(bid=Decimal("2700.3"), ask=Decimal("2700"), at_utc=NOW)}, "inverted"),
         ({"spec": SymbolSpec(**{**SPEC.__dict__, "trade_allowed": False})}, "not permitted"),
         ({"deviation": -1}, "deviation"),
+        ({"lot": Decimal("NaN")}, "invalid"),
+        ({"spec": SymbolSpec(**{**SPEC.__dict__, "volume_step": Decimal("0")})}, "invalid"),
+        ({"spec": SymbolSpec(**{**SPEC.__dict__, "symbol": "XAUUSD"})}, "XAUUSD.m"),
     ],
 )
 def test_a_defective_request_is_refused_never_corrected(change, message):

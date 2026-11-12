@@ -8,7 +8,16 @@ from pathlib import Path
 
 import pytest
 
-from app.platform.alerts import KINDS, OUTBOX, Outbox, RecordOnlyChannel, opted_in
+from app.platform.alerts import (
+    KINDS,
+    OUTBOX,
+    DeliveryFailed,
+    Mt5MobileChannel,
+    Outbox,
+    RecordOnlyChannel,
+    mobile_id_record,
+    opted_in,
+)
 from app.platform.identity import Store
 
 
@@ -125,6 +134,37 @@ def test_nothing_is_opted_in_by_default(outbox: Outbox):
     assert not any(opted_in({}, kind) for kind in KINDS)
     assert not opted_in({"alert:SIGNAL_ELIGIBLE": "on"}, "SIGNAL_ELIGIBLE")
     assert opted_in({"alert:SIGNAL_ELIGIBLE": "ON"}, "SIGNAL_ELIGIBLE")
+
+
+def test_mobile_adapter_is_disabled_even_with_an_id():
+    digest, suffix = mobile_id_record("ABCD1234")
+    assert suffix == "1234" and "ABCD1234" not in digest
+    with pytest.raises(DeliveryFailed, match="does not match"):
+        Mt5MobileChannel(digest, "WRONG123").send({"subject": "M15 signal"})
+    with pytest.raises(DeliveryFailed, match="separate approval"):
+        Mt5MobileChannel(digest, "ABCD1234").send({"subject": "M15 signal"})
+
+
+def test_mobile_id_is_per_account_and_never_returned(account, deployment):
+    from conftest import Account
+
+    other = Account(account.client, "other-mobile@example.test")
+    response = account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": "ABCD1234"})
+    assert response.status_code == 200
+    dashboard = account.dashboard()
+    assert dashboard["alerts"]["mobile"] == {
+        "enabled": True, "id_suffix": "1234", "state": "PREPARED_DISABLED",
+    }
+    assert "ABCD1234" not in str(dashboard)
+    assert other.dashboard()["alerts"]["mobile"]["state"] == "OFF"
+    assert "ABCD1234" not in Path(os.environ["VSIGNAL_PLATFORM_DB"]).read_bytes().decode(
+        "latin1"
+    )
+    assert account.get("/alerts").json()["alerts"] == []
+    invalid = account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": "bad id"})
+    assert invalid.status_code == 422
+    assert account.post("/alerts/mobile", {"enabled": False}).status_code == 200
+    assert account.dashboard()["alerts"]["mobile"]["id_suffix"] is None
 
 
 def test_alerts_older_than_the_retention_window_are_pruned(outbox: Outbox):

@@ -154,6 +154,19 @@ class Workspace:
         """Where this user's agent writes its read-only MT5 account export."""
         return self.root / "mt5-account.json"
 
+    def write_mt5_account_snapshot(self, document: dict) -> None:
+        """Publish one validated read-only account view within this user's workspace."""
+        path = self.mt5_account_path()
+        temporary = path.with_suffix(".json.tmp")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, json.dumps(document, separators=(",", ":")).encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, path)
+
     def scheduler_state_path(self) -> Path:
         """Where this user's agent reports its scheduler state, for the UI."""
         return self.root / "scheduler.json"

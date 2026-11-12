@@ -1,0 +1,48 @@
+"""Offline G2 file capture checks. No terminal, provider, or broker calls."""
+
+import json
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from mt5.local_gold_bridge import CHALLENGE_FILES, SNAPSHOT_PREFIX
+from mt5.vsignal_agent import Mt5FileCapture, main
+
+FIXTURE = Path(__file__).resolve().parents[4] / "tests/mt5/fixtures/monex_2026-10-29_redacted.txt"
+
+
+@pytest.mark.parametrize("timeframe", ("M15", "H1"))
+def test_g2_capture_is_bound_to_its_own_timeframe_and_challenge(tmp_path: Path, timeframe: str):
+    challenge = "a" * 32
+
+    def publish() -> None:
+        path = tmp_path / CHALLENGE_FILES[timeframe]
+        until = time.monotonic() + 2
+        while not path.exists() and time.monotonic() < until:
+            time.sleep(0.01)
+        assert path.read_text() == challenge
+        text = FIXTURE.read_text().rstrip() + f"\ncapture_challenge={challenge}\n"
+        if timeframe == "H1":
+            text += "observed_timeframe=H1\n"
+        (tmp_path / f"{SNAPSHOT_PREFIX[timeframe]}1793271029990.txt").write_text(text)
+
+    worker = threading.Thread(target=publish)
+    worker.start()
+    try:
+        result = json.loads(Mt5FileCapture(tmp_path, timeout_seconds=2)(timeframe, challenge))
+    finally:
+        worker.join(timeout=2)
+    assert result["timeframe"] == timeframe
+    assert result["capture_challenge"] == challenge
+    assert result["host_monotonic_elapsed_ns"] > 0
+    assert "terminal_capture_utc" not in result
+    assert not (tmp_path / CHALLENGE_FILES[timeframe]).exists()
+    assert not (tmp_path / CHALLENGE_FILES["H1" if timeframe == "M15" else "M15"]).exists()
+
+
+def test_real_capture_cli_stays_disabled_before_approval(tmp_path: Path, capsys):
+    state = tmp_path / "state.json"
+    assert main(["run", "--state", str(state), "--mt5-files", str(tmp_path)]) == 2
+    assert json.loads(capsys.readouterr().out)["reason"] == "REAL_CAPTURE_NOT_AUTHORIZED"
+    assert not state.exists()

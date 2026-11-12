@@ -67,6 +67,7 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
   const [notice, setNotice] = useState("");
   const [timeframe, setTimeframe] = useState<Timeframe>("M15");
   const [enrollment, setEnrollment] = useState("");
+  const [mobileId, setMobileId] = useState("");
 
   const run = useCallback(async (work: () => Promise<void>) => {
     setBusy(true);
@@ -416,6 +417,12 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
           >
             Hubungkan akun simulasi
           </button>
+          {!dashboard.synthetic_deployment && <button type="button"
+            className={`${control} border border-border`}
+            disabled={busy || execution.connection.kind === "MT5_LOCAL"}
+            onClick={() => void act("exec-connect", { kind: "MT5_LOCAL" },
+              "Snapshot MT5 Demo tersambung untuk dibaca. Pengiriman order tetap nonaktif.")}
+          >Hubungkan MT5 Demo baca saja</button>}
           <button
             type="button"
             className={`${control} border border-border`}
@@ -539,6 +546,36 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
         <p className="rounded-md border border-border bg-muted p-3 text-sm">
           <strong>{dashboard.alerts.delivery.state}.</strong> {dashboard.alerts.delivery.detail}
         </p>
+        <div className="mt-3 rounded-md border border-border p-3 text-sm">
+          <p className="font-semibold">MT5 Mobile: {dashboard.alerts.mobile?.enabled
+            ? "Disiapkan, pengiriman nonaktif" : "Belum disiapkan"}</p>
+          <p className="mt-1 text-secondary-foreground">Siapkan MetaQuotes ID milik Anda untuk peringatan seluler. Pengiriman tetap nonaktif sampai persetujuan dan uji penerimaan pada perangkat.</p>
+          {dashboard.alerts.mobile?.id_suffix && <p className="mt-1">ID tersimpan: ••••{dashboard.alerts.mobile.id_suffix}</p>}
+          <label className="mt-3 flex flex-col gap-1">
+            <span>MetaQuotes ID</span>
+            <input type="password" autoComplete="off" value={mobileId}
+              onChange={(event) => setMobileId(event.target.value)}
+              className={`${control} border border-border bg-background`} />
+          </label>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className={`${control} border border-border`}
+              disabled={busy || mobileId.length < 6}
+              onClick={() => void run(async () => {
+                await call("alerts-mobile", { enabled: true, metaquotes_id: mobileId });
+                setMobileId("");
+                await refresh();
+                setNotice("MT5 Mobile disiapkan. Pengiriman tetap nonaktif.");
+              })}>Siapkan ID</button>
+            <button type="button" className={`${control} border border-border`}
+              disabled={busy || !dashboard.alerts.mobile?.enabled}
+              onClick={() => void run(async () => {
+                await call("alerts-mobile", { enabled: false });
+                setMobileId("");
+                await refresh();
+                setNotice("MT5 Mobile dinonaktifkan dan ID dihapus.");
+              })}>Hapus ID</button>
+          </div>
+        </div>
         <fieldset className="mt-3">
           <legend className="text-sm font-semibold">Jenis peringatan yang dicatat</legend>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
