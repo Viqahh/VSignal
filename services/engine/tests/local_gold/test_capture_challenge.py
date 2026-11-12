@@ -208,6 +208,31 @@ def test_challenge_narrows_capture_without_rescuing_a_stale_tick():
     )
 
 
+def test_millisecond_tick_inside_capture_is_not_rejected_by_second_truncation():
+    moment = NOW + timedelta(seconds=24)
+    server_tick = (moment + timedelta(hours=2, microseconds=-244_000)).replace(tzinfo=None)
+    evidence = witnessed(
+        host_observed_before_utc=moment - timedelta(milliseconds=600),
+        host_observed_after_utc=moment - timedelta(milliseconds=100),
+        host_monotonic_elapsed_ns=500_000_000,
+        bridge_read_before_utc=moment - timedelta(milliseconds=200),
+        bridge_read_after_utc=moment - timedelta(milliseconds=100),
+        file_modified_utc=moment - timedelta(milliseconds=200),
+        capture_challenge="c" * 32,
+        capture_after_utc=moment - timedelta(milliseconds=610),
+        tick_time_server=server_tick.replace(microsecond=0),
+        tick_time_msc_raw=int(server_tick.replace(tzinfo=UTC).timestamp() * 1000),
+        closed_open_server=(NOW + timedelta(hours=2, minutes=-15)).replace(tzinfo=None),
+        running_open_server=(NOW + timedelta(hours=2)).replace(tzinfo=None),
+    )
+    approved = policy(broker_utc_offset_seconds=7200, max_quote_age_seconds=5,
+                      max_bar_age_seconds=120)
+    assert broker_freshness(evidence, approved, moment) is None
+    assert broker_freshness(evidence.model_copy(update={
+        "tick_time_msc_raw": evidence.tick_time_msc_raw - 756,
+    }), approved, moment) == "Broker tick stale or future dated"
+
+
 def test_invalid_source_and_missing_policy_stay_fail_closed(monkeypatch, tmp_path: Path):
     client = environment(monkeypatch, tmp_path)
     journal = Journal(tmp_path / "gold.db")

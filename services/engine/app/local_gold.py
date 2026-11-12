@@ -427,9 +427,17 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
         seconds=policy.max_quote_age_seconds
     ):
         return "Capture observation stale or future dated"
-    tick_utc = (
-        evidence.tick_time_server - timedelta(seconds=policy.broker_utc_offset_seconds)
-    ).replace(tzinfo=UTC)
+    tick_server = evidence.tick_time_server
+    try:
+        tick_seconds, tick_milliseconds = divmod(evidence.tick_time_msc_raw, 1000)
+        precise_tick = datetime.fromtimestamp(tick_seconds, UTC).replace(
+            tzinfo=None, microsecond=tick_milliseconds * 1000
+        )
+        if precise_tick.replace(microsecond=0) == tick_server:
+            tick_server = precise_tick
+    except (OverflowError, OSError, ValueError):
+        pass
+    tick_utc = (tick_server - timedelta(seconds=policy.broker_utc_offset_seconds)).replace(tzinfo=UTC)
     tick_upper = evidence.terminal_capture_utc or evidence.host_observed_after_utc
     if (tick_upper is None or tick_utc > tick_upper or tick_utc > now
             or (evidence.terminal_capture_utc is None and tick_utc < capture_lower)
