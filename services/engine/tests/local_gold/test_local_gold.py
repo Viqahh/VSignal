@@ -257,6 +257,12 @@ def test_signed_residuals_preserve_bid_mid_prices_without_spread_conversion():
     assert details["price_differences"] == {
         "open": "0.10", "high": "0.20", "low": "0.30", "close": "0.40",
     }
+    assert details["broker"]["ohlc"] == {
+        "open": "2558.90", "high": "2562.20", "low": "2557.70", "close": "2560.60",
+    }
+    assert details["reference"]["ohlc"] == {
+        key: str(getattr(reference, key)) for key in ("open", "high", "low", "close")
+    }
     assert broker.model_dump() == original
     assert analysis == build()[0]
 

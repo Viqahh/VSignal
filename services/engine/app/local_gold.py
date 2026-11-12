@@ -506,9 +506,12 @@ def compare(
         "broker": {
             "server": evidence.server,
             "symbol": evidence.symbol,
+            "timeframe": evidence.timeframe,
             "chart_price_basis": evidence.chart_price_basis,
             "bid": str(evidence.bid),
             "ask": str(evidence.ask),
+            "ohlc": {name: str(getattr(evidence, name))
+                     for name in ("open", "high", "low", "close")},
             "closed_open_server": evidence.closed_open_server.isoformat(),
             "running_open_server": evidence.running_open_server.isoformat(),
             "session_gap": evidence.session_gap,
@@ -526,9 +529,12 @@ def compare(
         "reference": {
             "provider": analysis.provider,
             "symbol": analysis.instrument,
+            "timeframe": reference.timeframe,
             "price_basis": "MID",
             "open_utc": reference.open_time.isoformat(),
             "close": str(reference.close),
+            "ohlc": {name: str(getattr(reference, name))
+                     for name in ("open", "high", "low", "close")},
         },
     }
     if policy is None:
