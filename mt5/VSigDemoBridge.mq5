@@ -52,7 +52,7 @@ bool Identity()
           && !MQLInfoInteger(MQL_VISUAL_MODE);
 }
 
-bool Publish(const string temporary, const string final, const string body,
+bool Publish(const string temporary, const string destination, const string body,
              const bool overwrite=true)
 {
    int file = FileOpen(temporary, FILE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
@@ -61,7 +61,7 @@ bool Publish(const string temporary, const string final, const string body,
    FileFlush(file);
    FileClose(file);
    if(written != StringLen(body)) { FileDelete(temporary); return false; }
-   if(!FileMove(temporary, 0, final, overwrite ? FILE_REWRITE : 0))
+   if(!FileMove(temporary, 0, destination, overwrite ? FILE_REWRITE : 0))
    { FileDelete(temporary); return false; }
    return true;
 }

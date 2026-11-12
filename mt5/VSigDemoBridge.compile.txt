@@ -1,0 +1,21 @@
+VSignal Demo bridge compilation evidence — 2026-11-12
+
+Compiler: MetaEditor64.exe from installed MetaTrader 5 5.0.5834
+Host: macOS arm64, bundled Wine x86_64, isolated scratch prefix, IP network denied
+Source: VSigDemoBridge.mq5, SHA-256 31a4917ec3c74a7572ace46370da902dfb642c3f912d00004f9851adb83c79cc
+Build: default source; VSIGNAL_DEMO_ORDER_SEND and VSIGNAL_DEMO_MOBILE_SEND undefined
+
+First compile (before the source fix):
+  line 55: error 149: unexpected token
+  line 64: error 149: 'final' - unexpected token
+  line 64: error 149: ',' - unexpected token
+  line 64: error 199: wrong parameters count
+  Result: 4 errors, 0 warnings
+
+Second compile (after renaming the reserved parameter):
+  Result: 0 errors, 0 warnings, 1760 ms elapsed, cpu='X64 Regular'
+  Generated: VSigDemoBridge.ex5, 33710 bytes
+  EX5 SHA-256: c6518fa746a580e92bfa3b6d7cbaa8546d0e2f5fc6d58370b5ac60815c10d731
+
+Compilation verifies MQL5 syntax/code generation only. No terminal was launched,
+no broker connection was made, and no EA was attached to a chart.
