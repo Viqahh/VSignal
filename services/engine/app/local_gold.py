@@ -456,6 +456,18 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
     return None
 
 
+def broker_evidence_status(
+    evidence: BrokerEvidence | None, policy: ApprovedPolicy | None, now: datetime
+) -> str:
+    if evidence is None or policy is None or broker_freshness(evidence, policy, now):
+        return "UNVERIFIED"
+    bar_utc = (
+        evidence.closed_open_server - timedelta(seconds=policy.broker_utc_offset_seconds)
+    ).replace(tzinfo=UTC)
+    return ("BROKER_EVIDENCE_VALID" if bar_utc == completed_bar(now, policy.timeframe)
+            else "UNVERIFIED")
+
+
 def reference_freshness(
     generated_at: datetime, open_utc: datetime, policy: ApprovedPolicy, now: datetime
 ) -> str | None:
@@ -591,6 +603,7 @@ def compare(
         or analysis.latest_observation != reference.open_time.isoformat().replace("+00:00", "Z")
     ):
         return "MISMATCH", "Completed candle interval differs", details
+    details["broker_evidence_status"] = "BROKER_EVIDENCE_VALID"
     signed_differences = {
         name: getattr(evidence, name) - getattr(reference, name)
         for name in ("open", "high", "low", "close")
@@ -601,7 +614,9 @@ def compare(
         key: str(value) for key, value in signed_differences.items()
     }
     if any(value > policy.max_price_delta for value in differences.values()):
+        details["reference_status"] = "REFERENCE_MISMATCH"
         return "MISMATCH", "Broker/reference price difference exceeds approved bound", details
+    details["reference_status"] = "REFERENCE_AGREEMENT"
     return "VERIFIED", f"Approved {policy.timeframe} broker comparison passed", details
 
 

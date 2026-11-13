@@ -120,6 +120,7 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
       <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
         <p className="text-sm font-medium">Last completed {timeframe} candle verification</p>
         <p className="text-lg font-semibold">{view.simulated ? `SIMULATED ${view.verification}` : view.verification}</p><p>{view.reason}</p>
+        <p className="mt-1 text-sm">Bukti broker: {view.broker_evidence_status ?? "UNVERIFIED"} · Referensi: {view.reference_status ?? "UNVERIFIED"} · Kelayakan Demo: {view.trade_eligible === true ? "ELIGIBLE" : "BLOCKED"}</p>
         {view.simulated && <p className="mt-1 text-sm font-semibold">Synthetic prices and UTC mapping. This is not Monex or Twelve Data verification.</p>}
         {view.checked_at_utc && <p className="mt-1 text-xs">Checked: {formatUtcTimestamp(view.checked_at_utc, true)}</p>}
       </div>

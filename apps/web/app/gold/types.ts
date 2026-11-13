@@ -41,6 +41,9 @@ export type View = {
   consent: boolean;
   device_bound: boolean;
   verification: "VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
+  broker_evidence_status?: "BROKER_EVIDENCE_VALID" | "UNVERIFIED" | "STALE";
+  reference_status?: "REFERENCE_AGREEMENT" | "REFERENCE_MISMATCH" | "UNVERIFIED" | "STALE";
+  trade_eligible?: boolean;
   reason: string;
   broker: null | { server: string; symbol: string; bid: string; ask: string;
     chart_price_basis?: "BID" | "LAST" | null;

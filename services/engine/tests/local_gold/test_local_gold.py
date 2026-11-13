@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.api import local_gold as gold_api
 from app.api.cross_asset_analysis_service import CrossAssetAnalysisService
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
-from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare, completed_bar, quote_eligibility
+from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, broker_evidence_status, compare, completed_bar, quote_eligibility
 from app.local_gold_auto import candidate
 from app.local_gold_cycle import offline_verdict, run_cycle
 from app.main import app
@@ -125,8 +125,11 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
     assert verified[2]["broker"]["terminal_capture_utc"] == NOW.isoformat()
     assert verified[2]["broker"]["chart_price_basis"] == "BID"
     assert verified[2]["reference"]["price_basis"] == "UNSPECIFIED"
+    assert verified[2]["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
+    assert verified[2]["reference_status"] == "REFERENCE_AGREEMENT"
     wrong_offset = compare(broker, analysis, reference, policy(broker_utc_offset_seconds=3600), NOW)
     assert wrong_offset[0] != "VERIFIED"
+    assert "broker_evidence_status" not in wrong_offset[2]
     assert (
         compare(
             broker,
@@ -137,16 +140,13 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
         )[0]
         == "STALE"
     )
-    assert (
-        compare(
-            broker.model_copy(update={"close": broker.close + 1}),
-            analysis,
-            reference,
-            policy(),
-            NOW,
-        )[0]
-        == "MISMATCH"
+    mismatch = compare(
+        broker.model_copy(update={"close": broker.close + 1}),
+        analysis, reference, policy(), NOW,
     )
+    assert mismatch[0] == "MISMATCH"
+    assert mismatch[2]["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
+    assert mismatch[2]["reference_status"] == "REFERENCE_MISMATCH"
     # An older broker candle is never matched to the latest reference: with no broker
     # session schedule to explain the skipped candle it is not valid evidence at all.
     older = {"closed_open_server": OPEN.replace(tzinfo=None) - timedelta(minutes=15)}
@@ -162,6 +162,36 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
         )[0]
         == "UNAVAILABLE"
     )
+
+
+def test_price_mismatch_reports_valid_broker_evidence_without_trade_eligibility(
+    monkeypatch, tmp_path: Path
+):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
+    monkeypatch.setattr(gold_api, "_policy", policy)
+    journal = Journal(tmp_path / "mismatch.db")
+    assert journal.ingest(evidence(close="2562"))
+    checked = gold_api.check(journal)
+    assert checked["verification"] == "MISMATCH"
+    assert checked["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
+    assert checked["reference_status"] == "REFERENCE_MISMATCH"
+    assert checked["trade_eligible"] is False
+    assert checked["alert"] == "SUPPRESSED"
+    assert gold_api._status(journal, NOW)["trade_eligible"] is False
+
+
+def test_broker_status_does_not_depend_on_reference_availability():
+    broker = evidence()
+    assert broker_evidence_status(broker, policy(), NOW) == "BROKER_EVIDENCE_VALID"
+    assert broker_evidence_status(broker, None, NOW) == "UNVERIFIED"
+    assert broker_evidence_status(broker, policy(broker_utc_offset_seconds=3600), NOW) == "UNVERIFIED"
+    assert broker_evidence_status(broker, policy(), NOW + timedelta(seconds=31)) == "UNVERIFIED"
 
 
 def test_invalid_identity_time_quote_and_raw_broker_time():
@@ -636,6 +666,9 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
     assert checked["broker"]["chart_price_basis"] == basis
     assert Journal(tmp_path / "gold.db").latest().chart_price_basis == basis
     assert checked["reference"]["price_basis"] == "UNSPECIFIED"
+    assert checked["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
+    assert checked["reference_status"] == "REFERENCE_AGREEMENT"
+    assert checked["trade_eligible"] is False
     assert checked["signed_differences"] == {key: "0" for key in ("open", "high", "low", "close")}
     assert checked["broker"]["host_observed_before_utc"] == NOW.isoformat()
     assert checked["alert"] == "SUPPRESSED"

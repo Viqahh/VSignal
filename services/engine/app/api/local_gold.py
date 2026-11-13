@@ -26,6 +26,7 @@ from app.local_gold import (
     ApprovedPolicy,
     CorruptWatermark,
     Journal,
+    broker_evidence_status,
     broker_freshness,
     compare,
     period,
@@ -213,6 +214,9 @@ def _view(journal: Journal, now: datetime | None = None) -> dict:
             consent = journal.consent()
             return {
                 **previous,
+                "broker_evidence_status": previous.get("broker_evidence_status", "UNVERIFIED"),
+                "reference_status": previous.get("reference_status", "UNVERIFIED"),
+                "trade_eligible": False,
                 "running": running,
                 "consent": consent,
                 "device_bound": journal.device_bound(),
@@ -221,6 +225,9 @@ def _view(journal: Journal, now: datetime | None = None) -> dict:
             }
         return {
             **previous,
+            "broker_evidence_status": "STALE",
+            "reference_status": "STALE",
+            "trade_eligible": False,
             "running": journal.running(now),
             "consent": journal.consent(),
             "device_bound": journal.device_bound(),
@@ -257,6 +264,9 @@ def _view(journal: Journal, now: datetime | None = None) -> dict:
         "consent": journal.consent(),
         "device_bound": journal.device_bound(),
         "verification": status,
+        "broker_evidence_status": broker_evidence_status(evidence, policy, now),
+        "reference_status": "UNVERIFIED",
+        "trade_eligible": False,
         "reason": reason,
         "broker": {
             "server": evidence.server,
@@ -433,6 +443,9 @@ def check(
             "consent": journal.consent(),
             "device_bound": journal.device_bound(),
             "verification": verification,
+            "broker_evidence_status": broker_evidence_status(evidence, policy, capture_checked_at),
+            "reference_status": details.get("reference_status", "UNVERIFIED"),
+            "trade_eligible": False,
             "reason": reason,
             "broker": details.get("broker"),
             "reference": details.get("reference"),
