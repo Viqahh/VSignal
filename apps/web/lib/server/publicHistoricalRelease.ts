@@ -162,7 +162,7 @@ export function readHistoricalRelease(
       ? decodePublicArtifact(encodedArtifact)
       : privateBytes(process.env[ARTIFACT_PATH], 262_144);
     const manifestBytes = mode === "public"
-      ? decodePublicBytes(encodedManifest, 4_096)
+      ? decodePublicBytes(encodedManifest, 16_384)
       : privateBytes(process.env[MANIFEST_PATH], 32_768);
     if (mode === "public") return verifyPublicReleaseBytes(artifactBytes, manifestBytes, APPROVED_PUBLICATION!);
     const manifestJson: unknown = JSON.parse(manifestBytes.toString("utf8"));
