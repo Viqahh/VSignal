@@ -1,6 +1,7 @@
 """Offline G2 file capture checks. No terminal, provider, or broker calls."""
 
 import json
+import importlib
 import threading
 import time
 from pathlib import Path
@@ -46,6 +47,21 @@ def test_real_capture_cli_stays_disabled_before_approval(tmp_path: Path, capsys)
     assert main(["run", "--state", str(state), "--mt5-files", str(tmp_path)]) == 2
     assert json.loads(capsys.readouterr().out)["reason"] == "REAL_CAPTURE_NOT_AUTHORIZED"
     assert not state.exists()
+
+
+def test_demo_bridge_requires_separate_readonly_account_gate(tmp_path: Path, capsys, monkeypatch):
+    import mt5.vsignal_agent as agent
+
+    monkeypatch.setattr(agent, "REAL_CAPTURE_AUTHORIZED", True)
+    monkeypatch.setattr(agent, "REAL_ACCOUNT_EXPORT_AUTHORIZED", False)
+    assert main(["run", "--state", str(tmp_path / "state.json"),
+                 "--mt5-files", str(tmp_path), "--demo-bridge"]) == 2
+    assert json.loads(capsys.readouterr().out)["reason"] == "DEMO_BRIDGE_NOT_AUTHORIZED"
+
+    monkeypatch.setenv("VSIGNAL_MT5_ACCOUNT_UAT", "LOCAL_READ_ONLY")
+    assert importlib.reload(agent).REAL_ACCOUNT_EXPORT_AUTHORIZED
+    monkeypatch.setenv("VSIGNAL_MT5_ACCOUNT_UAT", "")
+    assert not importlib.reload(agent).REAL_ACCOUNT_EXPORT_AUTHORIZED
 
 
 def test_agent_records_readonly_capture_without_a_decision():

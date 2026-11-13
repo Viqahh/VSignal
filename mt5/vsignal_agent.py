@@ -60,7 +60,7 @@ AGENT_ROUTE = "/api/platform/agent"
 SYNTHETIC_DEPLOYMENT = "SYNTHETIC_DEMO"
 REAL_DEPLOYMENT = "REAL"
 REAL_CAPTURE_AUTHORIZED = os.environ.get("VSIGNAL_MT5_CANDLE_UAT") == "LOCAL_READ_ONLY"
-REAL_ACCOUNT_EXPORT_AUTHORIZED = False
+REAL_ACCOUNT_EXPORT_AUTHORIZED = os.environ.get("VSIGNAL_MT5_ACCOUNT_UAT") == "LOCAL_READ_ONLY"
 # Reasons this agent gives the loop. Each one is a fact about this attempt, and
 # none of them is a verdict about a candle.
 BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
