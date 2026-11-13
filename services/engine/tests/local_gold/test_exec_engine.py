@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +31,7 @@ from app.local_gold_exec import (
     in_session,
     performance,
     plan_entry,
+    order_risk,
     reconcile,
     risk_cap,
     round_down_to_step,
@@ -127,6 +129,16 @@ def test_auto_lot_caps_at_broker_maximum(broker: SimulatedBroker):
 
 def test_round_down_never_exceeds_the_request():
     assert round_down_to_step(Decimal("0.079"), Decimal("0.01")) == Decimal("0.07")
+
+
+def test_demo_side_rounded_fee_is_reserved_and_capped(broker: SimulatedBroker):
+    spec = replace(broker.spec(), commission_per_lot=Decimal("1.00"),
+                   commission_round_per_side=True)
+    assert spec.settled_commission(Decimal("0.01")) == Decimal("0.02")
+    assert spec.settled_commission(Decimal("0.05")) == Decimal("0.06")
+    assert order_risk(Decimal("0.01"), Decimal("2700"), Decimal("2696"), spec) == Decimal("4.02")
+    assert risk_cap(Decimal("4.01"), Decimal("4"), spec) == Decimal("0.00")
+    assert risk_cap(Decimal("4.02"), Decimal("4"), spec) == Decimal("0.01")
 
 
 def test_risk_cap_is_the_budget_divided_by_the_stop_cost(broker: SimulatedBroker):

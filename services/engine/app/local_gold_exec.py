@@ -213,7 +213,12 @@ def risk_cap(remaining_budget: Decimal, sl_distance: Decimal, spec: SymbolSpec) 
     per_lot = loss_per_lot(sl_distance, spec)
     if per_lot <= 0 or remaining_budget <= 0:
         return Decimal("0")
-    return round_down_to_step(remaining_budget / per_lot, spec.volume_step)
+    cap = min(round_down_to_step(remaining_budget / per_lot, spec.volume_step),
+              spec.volume_max)
+    while cap > 0 and (sl_distance * cap * spec.contract_size
+                       + spec.settled_commission(cap)) > remaining_budget:
+        cap -= spec.volume_step
+    return cap
 
 
 UNRESOLVED = ("RESERVED", "OPEN", "UNCERTAIN")
@@ -232,7 +237,7 @@ def order_risk(
 ) -> Decimal:
     """Cash this order loses if its protective stop is reached, fees included."""
     return (abs(entry - stop) * lot * spec.contract_size
-            + spec.commission_per_lot * lot).quantize(Decimal("0.01"))
+            + spec.settled_commission(lot)).quantize(Decimal("0.01"))
 
 
 def _exposure(db, spec: SymbolSpec, day: str) -> dict:
@@ -1054,7 +1059,7 @@ def plan_entry(
             gates.append(Gate("Risk budget", "BLOCK",
                               f"{spent}, which cannot fund one {spec.volume_min} lot at a "
                               f"{settings.sl_distance} stop "
-                              f"({loss_per_lot(settings.sl_distance, spec)} per lot)."))
+                              f"({(settings.sl_distance * spec.volume_min * spec.contract_size + spec.settled_commission(spec.volume_min)).quantize(Decimal('0.01'))} at minimum lot)."))
             lot = None
         elif cap < lot:
             gates.append(Gate("Risk budget", "PASS",
@@ -1064,7 +1069,7 @@ def plan_entry(
         else:
             gates.append(Gate("Risk budget", "PASS",
                               f"{spent}; this stop-out costs about "
-                              f"{(loss_per_lot(settings.sl_distance, spec) * lot)
+                              f"{(settings.sl_distance * lot * spec.contract_size + spec.settled_commission(lot))
                                  .quantize(Decimal('0.01'))}."))
     else:
         gates.append(Gate("Risk budget", "INFO", "Not evaluated: no valid volume."))

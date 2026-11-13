@@ -69,6 +69,16 @@ def receipt(command_id: str, code: int, now: datetime, **ids):
             "observed_utc": now.isoformat()}
 
 
+def test_standard_demo_commission_is_rounded_per_settled_side():
+    spec = DemoSpec.model_validate(state(NOW())["symbol_spec"] | {
+        "commission_per_lot": "1.00",
+    })
+    assert uat_planned_max_loss("BUY", Decimal("0.01"), Decimal("2700.20"),
+                                Decimal("2696.20"), spec) == Decimal("4.22")
+    assert uat_planned_max_loss("BUY", Decimal("0.05"), Decimal("2700.20"),
+                                Decimal("2696.20"), spec) == Decimal("21.06")
+
+
 def test_demo_routes_are_closed_by_default(account):
     account.enroll_agent()
     assert account.post("/exec/settings", {**account.dashboard()["execution"]["settings"],

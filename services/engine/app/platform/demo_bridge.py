@@ -21,6 +21,8 @@ from app.local_gold_broker import (
     ExecutionNotAuthorized,
     Mt5LocalReadOnlyBroker,
     OrderEvidence,
+    SymbolSpec,
+    settled_commission,
 )
 from app.local_gold_mt5_exec import (
     DEFAULT_DEVIATION_POINTS,
@@ -158,8 +160,9 @@ def uat_planned_max_loss(direction: str, lot: Decimal, entry: Decimal, sl: Decim
                          spec: DemoSpec, deviation: int = DEFAULT_DEVIATION_POINTS) -> Decimal:
     """Conservative stop-out estimate including the permitted entry deviation."""
     worst = entry + spec.point * deviation * (1 if direction == "BUY" else -1)
-    return (abs(worst - sl) * lot * spec.contract_size
-            + spec.commission_per_lot * lot).quantize(Decimal("0.01"), rounding=ROUND_UP)
+    fee = settled_commission(lot, spec.commission_per_lot, True)
+    return (abs(worst - sl) * lot * spec.contract_size + fee).quantize(
+        Decimal("0.01"), rounding=ROUND_UP)
 
 
 class DemoState(BaseModel):
@@ -325,6 +328,9 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
     now: datetime
     uat_approval: DemoUatApproval | None = None
     provenance = "MT5_DEMO"
+
+    def spec(self) -> SymbolSpec:
+        return replace(super().spec(), commission_round_per_side=True)
 
     def __post_init__(self) -> None:
         super().__init__(self.path)

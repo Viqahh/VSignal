@@ -21,7 +21,7 @@ import os
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -38,6 +38,13 @@ class BrokerUnavailable(RuntimeError):
     """Raised when the local broker source cannot be read."""
 
 
+def settled_commission(lot: Decimal, per_lot: Decimal, round_per_side: bool = False) -> Decimal:
+    if round_per_side:
+        side = (per_lot * lot / 2).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return side * 2
+    return per_lot * lot
+
+
 @dataclass(frozen=True)
 class SymbolSpec:
     symbol: str
@@ -48,6 +55,10 @@ class SymbolSpec:
     digits: int
     commission_per_lot: Decimal
     trade_allowed: bool
+    commission_round_per_side: bool = False
+
+    def settled_commission(self, lot: Decimal) -> Decimal:
+        return settled_commission(lot, self.commission_per_lot, self.commission_round_per_side)
 
     def as_dict(self) -> dict:
         return {
@@ -59,6 +70,7 @@ class SymbolSpec:
             "digits": self.digits,
             "commission_per_lot": str(self.commission_per_lot),
             "trade_allowed": self.trade_allowed,
+            "commission_round_per_side": self.commission_round_per_side,
         }
 
 
