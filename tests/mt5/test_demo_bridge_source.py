@@ -24,7 +24,8 @@ def test_terminal_file_names_match_host_and_order_send_is_compile_gated():
 
 def test_terminal_exports_fields_needed_for_broker_reconciliation():
     for field in ("account_binding", "broker_utc_offset_seconds", "tick_at_utc",
-                  "positions_total", "history_complete", "history_from_utc",
+                  "positions_total", "pending_orders_total", "point", "history_complete", "history_from_utc",
                   "history_through_utc", "closed_deals", "order_ticket", "deal_ticket",
                   "position_id", "intent_comment", "magic", "sl", "tp"):
         assert field in SOURCE
+    assert 'Field(body,"uat_only") == "1" && (PositionsTotal()!=0 || OrdersTotal()!=0)' in SOURCE

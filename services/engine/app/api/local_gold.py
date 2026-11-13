@@ -348,6 +348,7 @@ def check(
     new_candle_event: bool = False,
     policy_source: Callable[[], ApprovedPolicy | None] | None = None,
     gateway: object | None = None,
+    market_data_provenance: str = "UNVERIFIED",
 ) -> dict:
     """One canonical comparison for this journal's timeframe.
 
@@ -443,6 +444,7 @@ def check(
             "consent": journal.consent(),
             "device_bound": journal.device_bound(),
             "verification": verification,
+            "market_data_provenance": market_data_provenance,
             "broker_evidence_status": broker_evidence_status(evidence, policy, capture_checked_at),
             "reference_status": details.get("reference_status", "UNVERIFIED"),
             "trade_eligible": False,

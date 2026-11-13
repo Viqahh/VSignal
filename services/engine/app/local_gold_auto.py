@@ -31,7 +31,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.local_gold import ApprovedPolicy, Journal, broker_freshness, completed_bar
+from decimal import Decimal
+
+from app.local_gold import (
+    ApprovedPolicy, Journal, broker_evidence_status, broker_freshness,
+    completed_bar, policy_fingerprint, quote_eligibility,
+)
 from app.local_gold_broker import BrokerAdapter, BrokerUnavailable
 from app.local_gold_cycle import offline_verdict
 from app.local_gold_exec import (
@@ -125,6 +130,51 @@ def candidate(
         "ELIGIBLE",
         f"{timeframe} {cycle['direction']} on the completed bar {bar.isoformat()}.",
     )
+
+
+def demo_uat_candidate(
+    journal: Journal, timeframe: str, policy: ApprovedPolicy, broker: BrokerAdapter,
+    now: datetime,
+) -> tuple[ExecSignal | None, str]:
+    """Price-divergent Demo evidence may reach only the separate one-order UAT gate."""
+    if broker.provenance != "MT5_DEMO" or journal.timeframe != timeframe:
+        return None, "Demo broker or timeframe mismatch"
+    bar = completed_bar(now, timeframe)
+    view = journal.last_view() or {}
+    decision = journal.last_analysis()
+    cycle = journal.cycle_history(1)
+    evidence = journal.latest()
+    if (not cycle or evidence is None or decision is None
+        or cycle[0]["bar_open_utc"] != bar.isoformat()
+        or cycle[0]["verification"] != "MISMATCH"
+        or cycle[0]["reason"] != "Broker/reference price difference exceeds approved bound"
+        or view.get("verification") != "MISMATCH"
+        or view.get("reason") != cycle[0]["reason"]
+        or view.get("reference_status") != "REFERENCE_MISMATCH"
+        or view.get("market_data_provenance") != "LIVE"
+        or view.get("evidence_nonce") != evidence.nonce
+        or view.get("policy_fingerprint") != policy_fingerprint(policy)
+        or (view.get("reference") or {}).get("open_utc") != bar.isoformat()
+        or broker_evidence_status(evidence, policy, now) != "BROKER_EVIDENCE_VALID"
+        or decision.latest_observation.replace("Z", "+00:00") != bar.isoformat()
+        or decision.direction.value not in ("BUY", "SELL")
+        or cycle[0]["direction"] != decision.direction.value
+        or decision.entry is None
+        or quote_eligibility(evidence, decision.entry, policy) != "ELIGIBLE"
+        or abs(evidence.bid - decision.entry) > Decimal("0.50")
+        or abs(evidence.ask - decision.entry) > Decimal("0.50")):
+        return None, "Current bound price-mismatch decision is not UAT eligible"
+    quote = broker.quote()
+    if (not 0 <= (now - quote.at_utc).total_seconds() <= 5
+        or abs(quote.bid - decision.entry) > Decimal("0.50")
+        or abs(quote.ask - decision.entry) > Decimal("0.50")
+        or policy.max_spread is None
+        or not 0 <= quote.ask - quote.bid <= policy.max_spread):
+        return None, "Current executable Demo quote is stale or outside approved bounds"
+    return ExecSignal(
+        direction=decision.direction.value, bar_open_utc=bar, entry=decision.entry,
+        verification="MISMATCH", nonce=evidence.nonce, timeframe=timeframe,
+    ), "DEMO_ONLY_UAT"
 
 
 def preview(

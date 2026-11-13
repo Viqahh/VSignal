@@ -7,7 +7,7 @@ import json
 import sqlite3
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -23,6 +23,7 @@ from app.local_gold_broker import (
     OrderEvidence,
 )
 from app.local_gold_mt5_exec import (
+    DEFAULT_DEVIATION_POINTS,
     VSIGNAL_MAGIC,
     build_order_request,
     classify_retcode,
@@ -48,6 +49,51 @@ class DemoApproval(BaseModel):
 
     def current(self, now: datetime) -> bool:
         return self.valid_until_utc.tzinfo is not None and now <= self.valid_until_utc
+
+
+class DemoUatApproval(BaseModel):
+    """Owner-installed authorization for exactly one canonical Demo decision."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    timeframe: Literal["M15", "H1"]
+    bar_open_utc: datetime
+    evidence_nonce: str = Field(min_length=16, max_length=64, pattern=r"^[0-9a-f]+$")
+    policy_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    side: Literal["BUY", "SELL"]
+    canonical_entry: Decimal = Field(gt=0)
+    entry_quote: Decimal = Field(gt=0)
+    lot: Decimal = Field(gt=0)
+    sl: Decimal = Field(gt=0)
+    tp: Decimal = Field(gt=0)
+    max_cash_loss: Decimal = Field(gt=0)
+    max_exposure_lots: Decimal = Field(gt=0)
+    max_spread: Decimal = Field(ge=0)
+    issued_at_utc: datetime
+    valid_until_utc: datetime
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if any(value.tzinfo is None or value.utcoffset() != timedelta(0) for value in (
+            self.bar_open_utc, self.issued_at_utc, self.valid_until_utc
+        )) or not (self.issued_at_utc < self.valid_until_utc <=
+                    self.issued_at_utc + timedelta(minutes=5)):
+            raise ValueError("Demo UAT approval time is invalid")
+        if any(not value.is_finite() for value in (
+            self.canonical_entry, self.entry_quote, self.lot, self.sl, self.tp,
+            self.max_cash_loss, self.max_exposure_lots, self.max_spread,
+        )):
+            raise ValueError("Demo UAT approval amount is invalid")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.issued_at_utc <= now <= self.valid_until_utc
 
 
 class DemoPosition(BaseModel):
@@ -96,6 +142,7 @@ class DemoSpec(BaseModel):
     volume_step: Decimal = Field(gt=0)
     volume_max: Decimal = Field(gt=0)
     contract_size: Decimal = Field(gt=0)
+    point: Decimal = Field(gt=0)
     digits: int = Field(ge=1, le=8)
     commission_per_lot: Decimal = Field(ge=0)
     trade_allowed: bool
@@ -105,6 +152,14 @@ class DemoSpec(BaseModel):
         if self.volume_max < self.volume_min:
             raise ValueError("Demo volume range inverted")
         return self
+
+
+def uat_planned_max_loss(direction: str, lot: Decimal, entry: Decimal, sl: Decimal,
+                         spec: DemoSpec, deviation: int = DEFAULT_DEVIATION_POINTS) -> Decimal:
+    """Conservative stop-out estimate including the permitted entry deviation."""
+    worst = entry + spec.point * deviation * (1 if direction == "BUY" else -1)
+    return (abs(worst - sl) * lot * spec.contract_size
+            + spec.commission_per_lot * lot).quantize(Decimal("0.01"), rounding=ROUND_UP)
 
 
 class DemoState(BaseModel):
@@ -125,6 +180,7 @@ class DemoState(BaseModel):
     ask: Decimal = Field(gt=0)
     symbol_spec: DemoSpec
     positions_total: int = Field(ge=0)
+    pending_orders_total: int = Field(ge=0)
     positions: list[DemoPosition]
     history_complete: bool
     history_from_utc: datetime
@@ -162,17 +218,29 @@ class DemoCommands:
                     PRIMARY KEY(user_id, command_id), UNIQUE(user_id, intent_id))
             """)
 
-    def queue(self, intent_id: str, request: dict, now: datetime) -> str:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS demo_uat_claims (
+                    user_id TEXT PRIMARY KEY, review_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL)
+            """)
+
+    def queue(self, intent_id: str, request: dict, now: datetime,
+              review_id: str | None = None) -> str:
+        if (request.get("uat_only") == "1") != (review_id is not None):
+            raise BrokerUnavailable("Demo UAT command lacks a one-order claim")
         command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
         with self.connect() as db:
             try:
+                if review_id is not None:
+                    db.execute("INSERT INTO demo_uat_claims VALUES (?, ?, ?)",
+                               (self.user_id, review_id, intent_id))
                 db.execute(
                     "INSERT INTO demo_commands VALUES (?, ?, ?, ?, ?, ?, NULL)",
                     (self.user_id, command_id, intent_id, now.isoformat(),
                      (now + COMMAND_LIFETIME).isoformat(), json.dumps(request, sort_keys=True)),
                 )
             except sqlite3.IntegrityError as exc:
-                raise BrokerUnavailable("Demo command identity already exists") from exc
+                raise BrokerUnavailable("Demo command or one-order UAT claim already exists") from exc
         return command_id
 
     def pending(self, now: datetime) -> list[dict]:
@@ -255,6 +323,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
     approval: DemoApproval
     device_id: str
     now: datetime
+    uat_approval: DemoUatApproval | None = None
     provenance = "MT5_DEMO"
 
     def __post_init__(self) -> None:
@@ -282,6 +351,14 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                 if row.get("magic") == VSIGNAL_MAGIC else ""
             ) or ""
         self.positions()  # Unknown exposure must fail before a command is possible.
+        if self.uat_approval is not None:
+            if (self.uat_approval.user_id != self.commands.user_id
+                or self.uat_approval.device_id != self.device_id
+                or self.uat_approval.account_binding != self.approval.account_binding
+                or self.uat_approval.account_masked != self._data.get("login_masked")
+                or self._data.get("pending_orders_total") != 0
+                or self._data.get("positions_total") != 0):
+                raise ExecutionNotAuthorized("Demo UAT account is not bound and flat")
 
     def order_send(self, *, intent_id: str, direction: str, lot: Decimal,
                    sl: Decimal, tp: Decimal) -> BrokerAck:
@@ -297,7 +374,31 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             intent_id=intent_id, direction=direction, lot=lot, sl=sl, tp=tp,
             quote=quote, spec=self.spec(),
         )
-        command_id = self.commands.queue(intent_id, request.as_dict(), now)
+        payload = request.as_dict()
+        if self.uat_approval is not None:
+            approved = self.uat_approval
+            entry = quote.ask if direction == "BUY" else quote.bid
+            spec = self.spec()
+            cash_loss = uat_planned_max_loss(
+                direction, lot, entry, sl,
+                DemoSpec.model_validate(self._data["symbol_spec"]), request.deviation,
+            )
+            if (not approved.current(now) or approved.side != direction
+                or approved.server != "Monex-Demo" or approved.symbol != "XAUUSD.m"
+                or approved.lot != lot or approved.sl != sl or approved.tp != tp
+                or approved.entry_quote != entry
+                or abs(quote.bid - approved.canonical_entry) > Decimal("0.50")
+                or abs(quote.ask - approved.canonical_entry) > Decimal("0.50")
+                or quote.ask - quote.bid > approved.max_spread
+                or lot > approved.max_exposure_lots or cash_loss > approved.max_cash_loss
+                or intent_id != f"MT5_DEMO:{approved.timeframe}:{direction}:{approved.bar_open_utc.isoformat()}"):
+                raise ExecutionNotAuthorized("Demo UAT order differs from owner approval")
+            payload["uat_only"] = "1"
+            payload["uat_review_id"] = approved.review_id
+        command_id = self.commands.queue(
+            intent_id, payload, now,
+            review_id=self.uat_approval.review_id if self.uat_approval else None,
+        )
         return BrokerAck(accepted=True, retcode="QUEUED_UNCONFIRMED", ticket=command_id)
 
     def quote(self):

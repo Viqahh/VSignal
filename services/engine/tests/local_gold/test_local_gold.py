@@ -10,8 +10,10 @@ from fastapi.testclient import TestClient
 from app.api import local_gold as gold_api
 from app.api.cross_asset_analysis_service import CrossAssetAnalysisService
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
-from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, broker_evidence_status, compare, completed_bar, quote_eligibility
-from app.local_gold_auto import candidate
+from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, broker_evidence_status, compare, completed_bar, policy_fingerprint, quote_eligibility
+from app.local_gold_auto import candidate, demo_uat_candidate
+from app.local_gold_broker import Quote
+from app.signals.models import Direction
 from app.local_gold_cycle import offline_verdict, run_cycle
 from app.main import app
 from app.multi_strategy.domain import StrategyFamily
@@ -192,6 +194,49 @@ def test_broker_status_does_not_depend_on_reference_availability():
     assert broker_evidence_status(broker, None, NOW) == "UNVERIFIED"
     assert broker_evidence_status(broker, policy(broker_utc_offset_seconds=3600), NOW) == "UNVERIFIED"
     assert broker_evidence_status(broker, policy(), NOW + timedelta(seconds=31)) == "UNVERIFIED"
+
+
+def test_demo_only_candidate_keeps_reference_mismatch_and_requires_fresh_quote(tmp_path: Path):
+    journal = Journal(tmp_path / "uat.db")
+    analysis, reference = build()
+    analysis = analysis.model_copy(update={"direction": Direction.BUY,
+                                           "entry": Decimal("2560.10")})
+    broker_bar = evidence(close="2562", ask="2560.20")
+    approved = policy(quote_policy_id="uat-test", max_quote_entry_delta=Decimal("0.50"),
+                      max_spread=Decimal("0.30"))
+    verdict, reason, details = compare(broker_bar, analysis, reference, approved, NOW)
+    assert verdict == "MISMATCH"
+    assert journal.ingest(broker_bar)
+    journal.save_checked({
+        "verification": verdict, "reason": reason,
+        "broker_evidence_status": "BROKER_EVIDENCE_VALID",
+        "reference_status": details["reference_status"],
+        "market_data_provenance": "LIVE",
+        "reference": details["reference"],
+        "evidence_nonce": broker_bar.nonce,
+        "policy_fingerprint": policy_fingerprint(approved),
+        "decision": {"direction": "BUY", "latest_observation": OPEN.isoformat(),
+                     "generated_at": NOW.isoformat(), "entry": "2560.10"},
+        "checked_at_utc": NOW.isoformat(), "capture_checked_at_utc": NOW.isoformat(),
+    }, analysis)
+    with journal.open() as db:
+        db.execute("INSERT INTO cycles VALUES (?,?,?,?,?,?,?,?)", (
+            1, OPEN.isoformat(), NOW.isoformat(), verdict, reason, "BUY", "SUPPRESSED", "STOPPED"
+        ))
+
+    class DemoQuote:
+        provenance = "MT5_DEMO"
+
+        def quote(self):
+            return Quote(Decimal("2560.00"), Decimal("2560.20"), NOW)
+
+    signal, state = demo_uat_candidate(journal, "M15", approved, DemoQuote(), NOW)
+    assert state == "DEMO_ONLY_UAT" and signal.verification == "MISMATCH"
+    journal.save_checked({**journal.last_view(), "market_data_provenance": "SYNTHETIC"}, analysis)
+    assert demo_uat_candidate(journal, "M15", approved, DemoQuote(), NOW)[0] is None
+    journal.save_checked({**journal.last_view(), "market_data_provenance": "LIVE"}, analysis)
+    assert demo_uat_candidate(journal, "M15", approved, DemoQuote(),
+                              NOW + timedelta(seconds=6))[0] is None
 
 
 def test_invalid_identity_time_quote_and_raw_broker_time():

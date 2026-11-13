@@ -771,6 +771,7 @@ def plan_entry(
     signal: ExecSignal,
     now: datetime,
     positions: tuple[BrokerPosition, ...],
+    demo_uat: bool = False,
 ) -> Plan:
     """Every pre-trade check, evaluated together so the owner sees all of them.
 
@@ -834,11 +835,15 @@ def plan_entry(
              else f"{signal.direction} is not actionable under filter {settings.direction}. "
                   "NO_TRADE is never converted into an order.")
     )
-    gates.append(
-        Gate("Evidence verified", "PASS" if signal.verification == "VERIFIED" else "BLOCK",
-             f"Broker/reference verification is {signal.verification}."
-             + ("" if signal.verification == "VERIFIED" else " Entry refused."))
-    )
+    if demo_uat:
+        allowed = broker.provenance == "MT5_DEMO" and signal.verification == "MISMATCH"
+        gates.append(Gate("Demo-only UAT evidence", "PASS" if allowed else "BLOCK",
+                          "Separate owner approval required; reference remains MISMATCH."
+                          if allowed else "No price-mismatch Demo UAT evidence."))
+    else:
+        gates.append(Gate("Evidence verified", "PASS" if signal.verification == "VERIFIED"
+                          else "BLOCK", f"Broker/reference verification is {signal.verification}."
+                          + ("" if signal.verification == "VERIFIED" else " Entry refused.")))
 
     # Freshness is two-sided. A bar dated in the future is not "very fresh":
     # it is a clock disagreement or a fabricated timestamp, and either way it
@@ -1133,16 +1138,23 @@ def submit(
     signal: ExecSignal,
     now: datetime,
     origin: str = "MANUAL",
+    demo_uat: bool = False,
 ) -> dict:
     """Validate, reserve, send once, then reconcile against the broker's book.
 
     An order is never assumed to have succeeded because it was submitted: the
     row only becomes `OPEN` after the broker's book is read back.
     """
+    if demo_uat:
+        from app.platform.demo_bridge import Mt5DemoBroker
+
+        if (not isinstance(broker, Mt5DemoBroker) or broker.uat_approval is None
+            or not broker.uat_approval.current(now)):
+            raise ExecutionNotAuthorized("one-order Demo UAT approval required")
     positions = broker.positions()
     plan = plan_entry(
         store=store, broker=broker, settings=settings, signal=signal, now=now,
-        positions=positions,
+        positions=positions, demo_uat=demo_uat,
     )
     account_mode = broker.provenance
     if not plan.allowed or plan.lot is None or plan.sl is None or plan.tp is None:

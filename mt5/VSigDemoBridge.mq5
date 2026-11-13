@@ -95,18 +95,20 @@ void ExportState()
    MqlTick tick;
    if(!SymbolInfoTick(SYMBOL_NAME, tick) || tick.bid <= 0 || tick.ask < tick.bid) return;
    int positions_total = PositionsTotal();
+   int pending_orders_total = OrdersTotal();
    datetime from = TimeCurrent() - 7*86400;
    datetime through = TimeCurrent() + 60;
-   if(positions_total > 100 || !HistorySelect(from, through)
+   if(positions_total > 100 || pending_orders_total > 100 || !HistorySelect(from, through)
       || HistoryOrdersTotal() > 500 || HistoryDealsTotal() > 500) return;
    int digits = (int)SymbolInfoInteger(SYMBOL_NAME, SYMBOL_DIGITS);
+   double point = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_POINT);
    double volume_min = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_VOLUME_MIN);
    double volume_step = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_VOLUME_STEP);
    double volume_max = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_VOLUME_MAX);
    double contract = SymbolInfoDouble(SYMBOL_NAME, SYMBOL_TRADE_CONTRACT_SIZE);
    bool tradable = ApprovedCommissionPerLot >= 0
        && SymbolInfoInteger(SYMBOL_NAME, SYMBOL_TRADE_MODE) == SYMBOL_TRADE_MODE_FULL;
-   if(digits < 1 || digits > 8 || volume_min <= 0 || volume_step <= 0
+   if(digits < 1 || digits > 8 || point <= 0 || volume_min <= 0 || volume_step <= 0
       || volume_max < volume_min || contract <= 0) return;
    string login = IntegerToString(ApprovedAccountLogin);
    string masked = "****" + StringSubstr(login, StringLen(login)-3);
@@ -128,9 +130,11 @@ void ExportState()
       +"\"volume_step\":\""+Number(volume_step)+"\","
       +"\"volume_max\":\""+Number(volume_max)+"\","
       +"\"contract_size\":\""+Number(contract)+"\","
+      +"\"point\":\""+Number(point,digits)+"\","
       +"\"digits\":"+IntegerToString(digits)+","
       +"\"commission_per_lot\":\""+Number(MathMax(0,ApprovedCommissionPerLot),2)+"\","
       +"\"trade_allowed\":"+(tradable ? "true" : "false")+"},"
+      +"\"pending_orders_total\":"+IntegerToString(pending_orders_total)+","
       +"\"positions_total\":"+IntegerToString(positions_total)+",\"positions\":[";
    for(int i=0; i<positions_total; i++)
    {
@@ -226,6 +230,7 @@ void ProcessCommand()
       || Field(body,"type_time") != "ORDER_TIME_GTC"
       || TimeGMT() > (datetime)StringToInteger(Field(body,"expires_epoch"))
       || (datetime)StringToInteger(Field(body,"expires_epoch")) > TimeGMT()+45) return;
+   if(Field(body,"uat_only") == "1" && (PositionsTotal()!=0 || OrdersTotal()!=0)) return;
    string claim = "VSignalDemoClaim_"+id+".txt";
    if(FileIsExist(claim) || FileIsExist("VSignalDemoReceipt_"+id+".txt")) return;
    bool buy = Field(body,"type") == "ORDER_TYPE_BUY";

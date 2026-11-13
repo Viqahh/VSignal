@@ -21,18 +21,22 @@ from __future__ import annotations
 import os
 import re
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.local_gold_broker import BrokerUnavailable, ExecutionNotAuthorized
+from app.local_gold import policy_fingerprint
+from app.local_gold_auto import demo_uat_candidate
 from app.local_gold_exec import (
     BROKER_HOURS_NOTICE,
     ExecSettings,
     day_summary,
+    plan_entry,
     performance,
+    submit,
 )
 from app.platform import alerts as alerting
 from app.platform import config, pipeline
@@ -455,6 +459,117 @@ def kill(request: Request, body: KillRequest) -> dict:
     return _dashboard(store, principal, workspace)
 
 
+def _demo_uat_preview(store: Store, principal: Principal, workspace: Workspace, now: datetime):
+    """No provider call and no order: all values come from this user's bound journals/book."""
+    from app.platform.demo_bridge import DemoCommands, DemoSpec, Mt5DemoBroker, uat_planned_max_loss
+
+    if config.synthetic() or os.environ.get(pipeline.MARKET_DATA_ENV) != pipeline.LIVE:
+        raise HTTPException(403, "real Demo and live canonical source required")
+    ledger = workspace.store()
+    base = workspace.demo_approval()
+    if (base is None or not base.current(now)
+        or not store.agent_bound(principal.user_id, base.device_id, now)
+        or ledger.connection().get("kind") != "MT5_LOCAL" or ledger.killed()):
+        raise HTTPException(409, "bound Demo account, host and released kill switch required")
+    try:
+        broker = Mt5DemoBroker(workspace.demo_state_path(),
+                               DemoCommands(store.open, principal.user_id),
+                               base, base.device_id, now)
+        if broker._data.get("pending_orders_total") != 0 or broker.positions():
+            raise BrokerUnavailable("one-order Demo UAT requires no position or pending order")
+        if any(row["status"] in ("RESERVED", "OPEN", "UNCERTAIN") for row in ledger.orders(500)):
+            raise BrokerUnavailable("unresolved account exposure blocks one-order UAT")
+        for timeframe in TIMEFRAMES:
+            policy = workspace.policy(timeframe)
+            if policy is None:
+                continue
+            signal, _ = demo_uat_candidate(workspace.journal(timeframe), timeframe,
+                                            policy, broker, now)
+            if signal is None:
+                continue
+            prospective = ledger.settings().model_copy(update={
+                "mode": "MT5_DEMO", "auto_execute": False,
+            })
+            plan = plan_entry(store=ledger, broker=broker, settings=prospective,
+                              signal=signal, now=now, positions=(), demo_uat=True)
+            if plan.allowed and plan.lot is not None and plan.sl is not None and plan.tp is not None:
+                quote = broker.quote()
+                entry = quote.ask if signal.direction == "BUY" else quote.bid
+                worst_loss = uat_planned_max_loss(
+                    signal.direction, plan.lot, entry, plan.sl,
+                    DemoSpec.model_validate(broker._data["symbol_spec"]),
+                )
+                remaining = plan.risk_budget - ledger.exposure(broker.spec(), now)["used"]
+                if worst_loss > remaining:
+                    continue
+                return ledger, broker, signal, plan, {
+                    "account_masked": broker.account().login_masked,
+                    "server": "Monex-Demo",
+                    "account_binding": base.account_binding,
+                    "device_id": base.device_id,
+                    "user_id": principal.user_id,
+                    "symbol": "XAUUSD.m", "timeframe": timeframe,
+                    "bar_open_utc": signal.bar_open_utc.isoformat(),
+                    "evidence_nonce": signal.nonce, "side": signal.direction,
+                    "policy_fingerprint": policy_fingerprint(policy),
+                    "canonical_entry": str(signal.entry), "entry_quote": str(entry),
+                    "lot": str(plan.lot), "sl": str(plan.sl), "tp": str(plan.tp),
+                    "max_cash_loss": str(worst_loss),
+                    "cash_loss_basis": "planned stop-out including allowed entry deviation; market gaps can exceed it",
+                    "max_exposure_lots": str(plan.lot),
+                    "max_spread": str(policy.max_spread),
+                    "issued_at_utc": now.isoformat(),
+                    "valid_until_utc": (now + timedelta(minutes=5)).isoformat(),
+                    "reference_status": "REFERENCE_MISMATCH",
+                    "trade_eligible": False,
+                }
+    except (BrokerUnavailable, ExecutionNotAuthorized, ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)[:200]) from exc
+    raise HTTPException(409, "no fresh canonical BUY/SELL passes Demo UAT price and risk gates")
+
+
+@router.get("/exec/demo-uat/preview")
+def demo_uat_preview(request: Request) -> dict:
+    store, principal = _session(request)
+    _, _, _, _, payload = _demo_uat_preview(store, principal, _workspace(principal), _now())
+    return payload
+
+
+@router.post("/exec/demo-uat/submit")
+def demo_uat_submit(request: Request) -> dict:
+    """Separate owner-authorized one-order path; disabled by default in code."""
+    from app.platform import demo_bridge
+
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    now = _now()
+    if not demo_bridge.DEMO_SEND_AUTHORIZED:
+        raise HTTPException(403, "Demo sending disabled in code")
+    ledger, _, signal, plan, payload = _demo_uat_preview(store, principal, workspace, now)
+    approved = workspace.demo_uat_approval()
+    if approved is None or not approved.current(now) or not approved.review_id:
+        raise HTTPException(403, "current one-order owner approval required")
+    fields = ("user_id", "device_id", "account_binding", "account_masked", "server",
+              "symbol", "timeframe", "bar_open_utc",
+              "evidence_nonce", "policy_fingerprint", "side", "canonical_entry", "entry_quote", "lot",
+              "sl", "tp", "max_cash_loss", "max_exposure_lots", "max_spread")
+    approved_values = approved.model_dump(mode="python")
+    if any((approved_values[key].isoformat() if isinstance(approved_values[key], datetime)
+            else str(approved_values[key])) != str(payload[key]) for key in fields):
+        raise HTTPException(403, "one-order approval differs from current broker plan")
+    settings = ledger.settings()
+    if settings.mode != "MT5_DEMO" or settings.auto_execute:
+        raise HTTPException(409, "Demo UAT requires MT5_DEMO with ordinary auto-entry off")
+    broker = demo_bridge.Mt5DemoBroker(
+        workspace.demo_state_path(), demo_bridge.DemoCommands(store.open, principal.user_id),
+        workspace.demo_approval(), approved.device_id, now, approved,
+    )
+    outcome = submit(store=ledger, broker=broker, settings=settings,
+                     signal=signal, now=now, origin="DEMO_ONLY_UAT", demo_uat=True)
+    return {"uat": "ONE_ORDER", "reference_status": "REFERENCE_MISMATCH",
+            "outcome": outcome, "trade_eligible": False}
+
+
 class SyntheticApprovalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     timeframe: Timeframe
@@ -653,15 +768,45 @@ def agent_demo_commands(request: Request) -> dict:
 
     store, principal, workspace, approval = _demo_agent(request, sending=True)
     ledger = workspace.store()
-    if (not approval.current(_now()) or ledger.killed()
-        or ledger.settings().mode != "MT5_DEMO" or not ledger.settings().auto_execute):
+    now = _now()
+    if (not approval.current(now) or ledger.killed()
+        or ledger.settings().mode != "MT5_DEMO"):
+        return {"commands": [], "state": "NOT_AUTHORIZED"}
+    uat = workspace.demo_uat_approval()
+    uat_policy = workspace.policy(uat.timeframe) if uat else None
+    uat_current = bool(uat and uat.current(now) and uat.device_id == approval.device_id
+                       and uat.account_binding == approval.account_binding
+                       and uat_policy and uat_policy.valid_from_utc <= now <= uat_policy.valid_until_utc
+                       and uat.policy_fingerprint == policy_fingerprint(uat_policy))
+    if not ledger.settings().auto_execute and not uat_current:
         return {"commands": [], "state": "NOT_AUTHORIZED"}
     try:
-        Mt5DemoBroker(workspace.demo_state_path(), DemoCommands(store.open, principal.user_id),
-                      approval, approval.device_id, _now())
+        terminal = Mt5DemoBroker(
+            workspace.demo_state_path(), DemoCommands(store.open, principal.user_id),
+            approval, approval.device_id, now,
+        )
     except (BrokerUnavailable, ValueError, OSError):
         return {"commands": [], "state": "BROKER_UNAVAILABLE"}
-    return {"commands": DemoCommands(store.open, principal.user_id).pending(_now()),
+    commands = DemoCommands(store.open, principal.user_id).pending(now)
+    def permitted(row: dict) -> bool:
+        request = row["request"]
+        if request.get("uat_only") != "1":
+            return ledger.settings().auto_execute
+        if (not uat_current or terminal._data.get("positions_total") != 0
+            or terminal._data.get("pending_orders_total") != 0 or row["intent_id"] != (
+            f"MT5_DEMO:{uat.timeframe}:{uat.side}:{uat.bar_open_utc.isoformat()}"
+        ) or request.get("uat_review_id") != uat.review_id):
+            return False
+        try:
+            return all(Decimal(str(request.get(key))) == value for key, value in (
+                ("volume", uat.lot), ("price", uat.entry_quote),
+                ("sl", uat.sl), ("tp", uat.tp),
+            ))
+        except (InvalidOperation, TypeError, ValueError):
+            return False
+
+    commands = [row for row in commands if permitted(row)]
+    return {"commands": commands,
             "state": "READY"}
 
 

@@ -341,6 +341,7 @@ def observe(
         new_candle_event=new_candle,
         policy_source=lambda: policy,
         gateway=source.gateway,
+        market_data_provenance=source.provenance,
     )
     result["decision"] = _decision(view, source.provenance)
 
