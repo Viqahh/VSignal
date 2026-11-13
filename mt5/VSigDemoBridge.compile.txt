@@ -30,3 +30,13 @@ Read-only UAT build (same date, isolated IP-network-denied compiler prefix):
   VSigGoldAutoSnapshot.ex5: 33694 bytes, SHA-256 c599af4c33cddaaa425359b75c7380d5f8c79e389eec7bef48a963694b367a9e
   Both EX5 files were copied to the isolated Demo terminal's Experts folder,
   but neither was attached or run by the compiler process.
+
+Gate 4 read-only build — 2026-11-13, same isolated MetaEditor/Wine scratch setup:
+  Source SHA-256: 5d668e874209696b27a98dc9a33d8d7a1be1b75ac75a4c52d91a1b9c746271b7
+  Build: default source; order and mobile send macros undefined; ReadOnlyOnly=true.
+  MetaEditor log: 0 errors, 0 warnings, 2053 ms elapsed, cpu='X64 Regular'.
+  EX5: 35230 bytes, SHA-256 2f60efca1b8feb64ef745d550336a0437f73682fc26c1a976c842a38cb9b89e5.
+  Source and EX5 hashes match the copies placed in the isolated Demo terminal's Experts folder.
+  Wine wrapper exited 1 after MetaEditor wrote the successful compile log and EX5;
+  the log and artifact, rather than the wrapper status, establish compilation.
+  No Demo terminal, broker connection or order send was started by this compilation.

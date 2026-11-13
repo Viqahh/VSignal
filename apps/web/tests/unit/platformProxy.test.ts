@@ -136,6 +136,29 @@ describe("platform BFF", () => {
     expect(init.headers.Authorization).toBe(`Bearer ${SESSION}`);
   });
 
+  it("proxies Demo UAT preview only for the signed-in owner and keeps submit same-origin", async () => {
+    expect((await GET(request("demo-uat-preview", "GET"), context(["demo-uat-preview"]))).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockReturnValue(engineAnswer({ account_masked: "****1234", side: "BUY" }));
+    const preview = await GET(
+      request("demo-uat-preview", "GET", { cookie: `${SESSION_COOKIE}=${SESSION}` }),
+      context(["demo-uat-preview"]),
+    );
+    expect(preview.status).toBe(200);
+    expect(preview.headers.get("cache-control")).toBe("no-store");
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/platform/exec/demo-uat/preview");
+
+    const blocked = await POST(
+      request("demo-uat-submit", "POST", {
+        cookie: `${SESSION_COOKIE}=${SESSION}`, origin: "https://evil.example",
+      }),
+      context(["demo-uat-submit"]),
+    );
+    expect(blocked.status).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("clears the cookie when the engine says the session is gone", async () => {
     fetchMock.mockReturnValue(engineAnswer({ detail: "sign in required" }, 401));
     const answer = await GET(
