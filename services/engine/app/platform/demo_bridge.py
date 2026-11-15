@@ -33,6 +33,7 @@ from app.local_gold_mt5_exec import (
 )
 
 DEMO_SEND_AUTHORIZED = False
+DEMO_SMOKE_SEND_REVIEW_ID = ""
 COMMAND_LIFETIME = timedelta(seconds=45)
 MAX_STATE_AGE = timedelta(seconds=30)
 
@@ -92,6 +93,47 @@ class DemoUatApproval(BaseModel):
             self.max_cash_loss, self.max_exposure_lots, self.max_spread,
         )):
             raise ValueError("Demo UAT approval amount is invalid")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.issued_at_utc <= now <= self.valid_until_utc
+
+
+class DemoSmokeApproval(BaseModel):
+    """Owner's one-order, account-bound transport check; never an AI decision."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    preview_nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+    side: Literal["BUY", "SELL"]
+    entry_quote: Decimal = Field(gt=0)
+    lot: Decimal = Field(gt=0, le=Decimal("0.01"))
+    sl: Decimal = Field(gt=0)
+    tp: Decimal = Field(gt=0)
+    commission: Decimal = Field(ge=0)
+    max_cash_loss: Decimal = Field(gt=0, le=10)
+    max_spread: Decimal = Field(ge=0, le=Decimal("0.30"))
+    preview_issued_at_utc: datetime
+    issued_at_utc: datetime
+    valid_until_utc: datetime
+
+    @model_validator(mode="after")
+    def bounded(self):
+        times = (self.preview_issued_at_utc, self.issued_at_utc, self.valid_until_utc)
+        if (any(value.tzinfo is None or value.utcoffset() != timedelta(0) for value in times)
+            or not (self.preview_issued_at_utc <= self.issued_at_utc
+                    < self.valid_until_utc <= self.preview_issued_at_utc + timedelta(minutes=2))
+            or any(not value.is_finite() for value in (
+                self.entry_quote, self.lot, self.sl, self.tp, self.commission,
+                self.max_cash_loss, self.max_spread,
+            )) or self.commission != Decimal("0.02")):
+            raise ValueError("Demo smoke approval is unbounded or inconsistent")
         return self
 
     def current(self, now: datetime) -> bool:
@@ -228,7 +270,8 @@ class DemoCommands:
             """)
 
     def queue(self, intent_id: str, request: dict, now: datetime,
-              review_id: str | None = None) -> str:
+              review_id: str | None = None,
+              expires_at: datetime | None = None) -> str:
         if (request.get("uat_only") == "1") != (review_id is not None):
             raise BrokerUnavailable("Demo UAT command lacks a one-order claim")
         command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
@@ -240,7 +283,8 @@ class DemoCommands:
                 db.execute(
                     "INSERT INTO demo_commands VALUES (?, ?, ?, ?, ?, ?, NULL)",
                     (self.user_id, command_id, intent_id, now.isoformat(),
-                     (now + COMMAND_LIFETIME).isoformat(), json.dumps(request, sort_keys=True)),
+                     min(now + COMMAND_LIFETIME, expires_at or now + COMMAND_LIFETIME).isoformat(),
+                     json.dumps(request, sort_keys=True)),
                 )
             except sqlite3.IntegrityError as exc:
                 raise BrokerUnavailable("Demo command or one-order UAT claim already exists") from exc
@@ -327,6 +371,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
     device_id: str
     now: datetime
     uat_approval: DemoUatApproval | None = None
+    smoke_approval: DemoSmokeApproval | None = None
     provenance = "MT5_DEMO"
 
     def spec(self) -> SymbolSpec:
@@ -334,6 +379,8 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
 
     def __post_init__(self) -> None:
         super().__init__(self.path)
+        if self.uat_approval is not None and self.smoke_approval is not None:
+            raise ExecutionNotAuthorized("Demo execution approval types conflict")
         if self.approval.device_id != self.device_id or (
             self._data.get("account_binding") != self.approval.account_binding
         ) or self._data.get("server") != "Monex-Demo" or (
@@ -357,11 +404,12 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                 if row.get("magic") == VSIGNAL_MAGIC else ""
             ) or ""
         self.positions()  # Unknown exposure must fail before a command is possible.
-        if self.uat_approval is not None:
-            if (self.uat_approval.user_id != self.commands.user_id
-                or self.uat_approval.device_id != self.device_id
-                or self.uat_approval.account_binding != self.approval.account_binding
-                or self.uat_approval.account_masked != self._data.get("login_masked")
+        if self.uat_approval is not None or self.smoke_approval is not None:
+            approved = self.uat_approval or self.smoke_approval
+            if (approved.user_id != self.commands.user_id
+                or approved.device_id != self.device_id
+                or approved.account_binding != self.approval.account_binding
+                or approved.account_masked != self._data.get("login_masked")
                 or self._data.get("pending_orders_total") != 0
                 or self._data.get("positions_total") != 0):
                 raise ExecutionNotAuthorized("Demo UAT account is not bound and flat")
@@ -369,7 +417,10 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
     def order_send(self, *, intent_id: str, direction: str, lot: Decimal,
                    sl: Decimal, tp: Decimal) -> BrokerAck:
         now = datetime.now(UTC)
-        if not DEMO_SEND_AUTHORIZED or not self.approval.current(now):
+        send_enabled = (DEMO_SMOKE_SEND_REVIEW_ID == self.smoke_approval.review_id
+                        if self.smoke_approval is not None
+                        else DEMO_SEND_AUTHORIZED)
+        if not send_enabled or not self.approval.current(now):
             raise ExecutionNotAuthorized("Demo sending is not authorized")
         if lot > self.approval.max_lot:
             raise ExecutionNotAuthorized("lot exceeds Demo approval")
@@ -381,6 +432,22 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             quote=quote, spec=self.spec(),
         )
         payload = request.as_dict()
+        if self.smoke_approval is not None:
+            approved = self.smoke_approval
+            entry = quote.ask if direction == "BUY" else quote.bid
+            spec = DemoSpec.model_validate(self._data["symbol_spec"])
+            cash_loss = uat_planned_max_loss(direction, lot, entry, sl, spec,
+                                             request.deviation)
+            if (not approved.current(now) or approved.side != direction
+                or approved.lot != lot or lot != Decimal("0.01")
+                or approved.sl != sl or approved.tp != tp or approved.entry_quote != entry
+                or spec.commission_per_lot != Decimal("1.00")
+                or approved.commission != self.spec().settled_commission(lot)
+                or cash_loss > approved.max_cash_loss
+                or quote.ask - quote.bid > approved.max_spread
+                or intent_id != f"MT5_DEMO:SMOKE:{direction}:{approved.preview_issued_at_utc.isoformat()}"):
+                raise ExecutionNotAuthorized("Demo transport order differs from owner approval")
+            payload.update(uat_only="1", uat_review_id=approved.review_id, smoke_only="1")
         if self.uat_approval is not None:
             approved = self.uat_approval
             entry = quote.ask if direction == "BUY" else quote.bid
@@ -403,7 +470,9 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             payload["uat_review_id"] = approved.review_id
         command_id = self.commands.queue(
             intent_id, payload, now,
-            review_id=self.uat_approval.review_id if self.uat_approval else None,
+            review_id=(self.smoke_approval.review_id if self.smoke_approval else
+                       self.uat_approval.review_id if self.uat_approval else None),
+            expires_at=self.smoke_approval.valid_until_utc if self.smoke_approval else None,
         )
         return BrokerAck(accepted=True, retcode="QUEUED_UNCONFIRMED", ticket=command_id)
 

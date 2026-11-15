@@ -606,7 +606,9 @@ class ExecStore:
                 # An unreadable policy row must not widen risk, so it reads as
                 # the default, which is DISABLED and refuses below.
                 live = ExecSettings()
-            if live.mode not in ("SIMULATED", "MT5_DEMO"):
+            if (live.mode not in ("SIMULATED", "MT5_DEMO")
+                and not (origin == "DEMO_TRANSPORT_SMOKE" and live.mode == "DISABLED"
+                         and not live.auto_execute and account_mode == "MT5_DEMO")):
                 return None, (
                     f"The saved execution policy is {live.mode}. No order is placed."
                 )
@@ -777,6 +779,7 @@ def plan_entry(
     now: datetime,
     positions: tuple[BrokerPosition, ...],
     demo_uat: bool = False,
+    transport_smoke: bool = False,
 ) -> Plan:
     """Every pre-trade check, evaluated together so the owner sees all of them.
 
@@ -797,7 +800,9 @@ def plan_entry(
     gates.append(
         Gate("Execution mode", "PASS" if (
             (settings.mode == "SIMULATED" and broker.provenance == "SIMULATED") or
-            (settings.mode == "MT5_DEMO" and broker.provenance == "MT5_DEMO")
+            (settings.mode == "MT5_DEMO" and broker.provenance == "MT5_DEMO") or
+            (transport_smoke and settings.mode == "DISABLED" and not settings.auto_execute
+             and broker.provenance == "MT5_DEMO")
         ) else "BLOCK", f"Mode {settings.mode}; broker {broker.provenance}.")
     )
     gates.append(
@@ -835,12 +840,18 @@ def plan_entry(
         or (settings.direction == "SELL_ONLY" and signal.direction == "SELL")
     )
     gates.append(
-        Gate("Canonical decision", "PASS" if direction_ok else "BLOCK",
+        Gate("Owner-selected smoke side" if transport_smoke else "Canonical decision",
+             "PASS" if direction_ok else "BLOCK",
              f"{signal.direction} accepted under filter {settings.direction}." if direction_ok
              else f"{signal.direction} is not actionable under filter {settings.direction}. "
                   "NO_TRADE is never converted into an order.")
     )
-    if demo_uat:
+    if transport_smoke:
+        allowed = broker.provenance == "MT5_DEMO" and signal.verification == "TRANSPORT_SMOKE"
+        gates.append(Gate("Transport smoke isolation", "PASS" if allowed else "BLOCK",
+                          "Manual Demo transport check; no AI signal or reference verdict."
+                          if allowed else "Not an authorized Demo transport check."))
+    elif demo_uat:
         allowed = broker.provenance == "MT5_DEMO" and signal.verification == "MISMATCH"
         gates.append(Gate("Demo-only UAT evidence", "PASS" if allowed else "BLOCK",
                           "Separate owner approval required; reference remains MISMATCH."
@@ -854,7 +865,10 @@ def plan_entry(
     # it is a clock disagreement or a fabricated timestamp, and either way it
     # cannot have been cut from a candle that has closed. The window is two
     # bars of the decision's own timeframe.
-    if signal.timeframe not in EXEC_TIMEFRAMES:
+    if transport_smoke and signal.timeframe == "SMOKE":
+        gates.append(Gate("Smoke identity", "PASS", "One owner preview, not a candle signal."))
+        window = timedelta(minutes=2)
+    elif signal.timeframe not in EXEC_TIMEFRAMES:
         gates.append(Gate("Decision timeframe", "BLOCK",
                           f"Timeframe {signal.timeframe} is not an execution timeframe."))
         window = MAX_SIGNAL_AGE
@@ -864,7 +878,7 @@ def plan_entry(
         window = signal_window(signal.timeframe)
     age = None if signal.bar_open_utc is None else now - signal.bar_open_utc
     if age is None:
-        age_state, age_detail = "BLOCK", "No decision bar. Nothing to act on."
+        age_state, age_detail = "BLOCK", "No preview or decision time. Nothing to act on."
     elif age < -SIGNAL_CLOCK_SKEW:
         age_state, age_detail = "BLOCK", (
             f"Decision bar {signal.bar_open_utc.isoformat()} is dated "
@@ -881,7 +895,8 @@ def plan_entry(
             f"Decision bar {signal.bar_open_utc.isoformat()} is inside the "
             f"{int(window.total_seconds() // 60)} minute window."
         )
-    gates.append(Gate("Signal freshness", age_state, age_detail))
+    gates.append(Gate("Smoke preview freshness" if transport_smoke else "Signal freshness",
+                      age_state, age_detail))
 
     # Freshness alone cannot tell a new decision from an old one re-presented
     # under a new timestamp. The evidence nonce can, so it is required and is
@@ -1144,6 +1159,7 @@ def submit(
     now: datetime,
     origin: str = "MANUAL",
     demo_uat: bool = False,
+    transport_smoke: bool = False,
 ) -> dict:
     """Validate, reserve, send once, then reconcile against the broker's book.
 
@@ -1156,10 +1172,16 @@ def submit(
         if (not isinstance(broker, Mt5DemoBroker) or broker.uat_approval is None
             or not broker.uat_approval.current(now)):
             raise ExecutionNotAuthorized("one-order Demo UAT approval required")
+    if transport_smoke:
+        from app.platform.demo_bridge import Mt5DemoBroker
+
+        if (origin != "DEMO_TRANSPORT_SMOKE" or not isinstance(broker, Mt5DemoBroker)
+            or broker.smoke_approval is None or not broker.smoke_approval.current(now)):
+            raise ExecutionNotAuthorized("one-order Demo transport approval required")
     positions = broker.positions()
     plan = plan_entry(
         store=store, broker=broker, settings=settings, signal=signal, now=now,
-        positions=positions, demo_uat=demo_uat,
+        positions=positions, demo_uat=demo_uat, transport_smoke=transport_smoke,
     )
     account_mode = broker.provenance
     if not plan.allowed or plan.lot is None or plan.sl is None or plan.tp is None:
@@ -1329,7 +1351,8 @@ def performance(store: ExecStore) -> dict:
     """
     buckets: dict[str, list[dict]] = {}
     for row in store.orders(500):
-        if row["status"] == "CLOSED" and row["net"]:
+        if (row["origin"] != "DEMO_TRANSPORT_SMOKE"
+            and row["status"] == "CLOSED" and row["net"]):
             buckets.setdefault(row["account_mode"], []).append(row)
     result = {}
     for mode, rows in buckets.items():

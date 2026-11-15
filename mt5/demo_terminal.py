@@ -21,6 +21,7 @@ MOBILE_FILE = "VSignalDemoMobileAlert.txt"
 MOBILE_RECEIPT_PREFIX = "VSignalDemoMobileReceipt_"
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HOST_DEMO_COMMAND_AUTHORIZED = False
+HOST_DEMO_SMOKE_REVIEW_ID = ""
 HOST_MOBILE_SEND_AUTHORIZED = False
 
 
@@ -40,10 +41,17 @@ def _read(path: Path, limit: int) -> bytes:
 
 def write_command(directory: Path, command: dict, *, binding: str, login: str) -> Path:
     """Publish one immutable command. A restart never overwrites its terminal claim."""
-    if not HOST_DEMO_COMMAND_AUTHORIZED:
-        raise PermissionError("Demo terminal commands disabled in host code")
     key = command.get("command_id")
     request = command.get("request")
+    smoke = isinstance(request, dict) and request.get("smoke_only") == "1"
+    if smoke:
+        authorized = bool(HOST_DEMO_SMOKE_REVIEW_ID) and (
+            HOST_DEMO_SMOKE_REVIEW_ID == request.get("uat_review_id")
+        )
+    else:
+        authorized = HOST_DEMO_COMMAND_AUTHORIZED
+    if not authorized:
+        raise PermissionError("Demo terminal commands disabled in host code")
     if (not isinstance(key, str) or not HEX64.fullmatch(key)
         or not isinstance(request, dict) or not re.fullmatch(r"[0-9a-f]{32}", binding)
         or not re.fullmatch(r"[0-9]{4,16}", login)):
@@ -52,6 +60,8 @@ def write_command(directory: Path, command: dict, *, binding: str, login: str) -
                 "deviation", "magic", "comment", "type_filling", "type_time"}
     uat = request.get("uat_only") == "1"
     if (set(request) != expected | ({"uat_only", "uat_review_id"} if uat else set())
+        | ({"smoke_only"} if smoke else set())
+        or (smoke and not uat)
         or request["action"] != "TRADE_ACTION_DEAL"
         or request["symbol"] != "XAUUSD.m"
         or request["type"] not in ("ORDER_TYPE_BUY", "ORDER_TYPE_SELL")
@@ -164,7 +174,7 @@ class TerminalBridge:
             self.backend.demo_state(raw)
             self._state_mtime = state.stat().st_mtime_ns
         self._mobile()
-        if not HOST_DEMO_COMMAND_AUTHORIZED:
+        if not (HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID):
             return
         answer = self.backend.demo_commands()
         command_path = self.directory / COMMAND_FILE

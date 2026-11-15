@@ -160,6 +160,26 @@ class Workspace:
     def demo_uat_approval_path(self) -> Path:
         return self.root / "demo-one-order-approval.json"
 
+    def demo_smoke_approval_path(self) -> Path:
+        return self.root / "demo-transport-smoke-approval.json"
+
+    def demo_smoke_approval(self):
+        from app.platform.demo_bridge import DemoSmokeApproval
+
+        try:
+            fd = os.open(self.demo_smoke_approval_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 4096):
+                    return None
+                approval = DemoSmokeApproval.model_validate_json(os.read(fd, 4097))
+            finally:
+                os.close(fd)
+        except (OSError, ValidationError, ValueError):
+            return None
+        return approval if approval.user_id == self.user_id else None
+
     def demo_uat_approval(self):
         """A revocable owner file, bound to this user's private workspace."""
         from app.platform.demo_bridge import DemoUatApproval

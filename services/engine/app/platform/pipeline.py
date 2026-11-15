@@ -327,6 +327,25 @@ def observe(
     journal.set_running(True, moment, policy.max_monitor_gap_seconds)
     new_candle = previous is None or evidence.closed_open_server > previous.closed_open_server
 
+    if source.provenance == LIVE:
+        other = workspace.policy("H1" if timeframe == "M15" else "M15")
+        if (not policy.monitoring_session_id
+            or policy.max_session_provider_requests is None
+            or (other is not None and other.valid_from_utc <= moment <= other.valid_until_utc
+                and monitoring_enabled(settings, other.timeframe)
+                and (other.monitoring_session_id != policy.monitoring_session_id
+                     or other.max_session_provider_requests != policy.max_session_provider_requests))):
+            journal.set_running(False)
+            result["state"] = "SESSION_NOT_APPROVED"
+            result["detail"] = "No shared, bounded owner-approved M15/H1 provider session."
+            return result
+        if not platform.spend(user_id, f"monitor-session:{policy.monitoring_session_id}",
+                              policy.max_session_provider_requests, timedelta(hours=8), moment):
+            journal.set_running(False)
+            result["state"] = "SESSION_BUDGET_EXHAUSTED"
+            result["detail"] = "The total approved provider budget is spent; no request was made."
+            return result
+
     if not platform.spend(user_id, ANALYSIS_BUCKET, ANALYSIS_BUDGET, ANALYSIS_WINDOW, moment):
         journal.set_running(False)
         result["state"] = "BUDGET_EXHAUSTED"

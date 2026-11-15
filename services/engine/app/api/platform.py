@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Literal
@@ -33,6 +34,7 @@ from app.local_gold_auto import demo_uat_candidate
 from app.local_gold_exec import (
     BROKER_HOURS_NOTICE,
     ExecSettings,
+    ExecSignal,
     day_summary,
     plan_entry,
     performance,
@@ -570,6 +572,117 @@ def demo_uat_submit(request: Request) -> dict:
             "outcome": outcome, "trade_eligible": False}
 
 
+class SmokeSide(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    side: Literal["BUY", "SELL"]
+
+
+def _demo_smoke_preview(store: Store, principal: Principal, workspace: Workspace,
+                        side: str, now: datetime, issued: datetime, nonce: str):
+    """Owner-selected Demo transport check; never a canonical market decision."""
+    from app.platform.demo_bridge import DemoCommands, DemoSpec, Mt5DemoBroker, uat_planned_max_loss
+
+    if config.synthetic():
+        raise HTTPException(403, "real Demo terminal required")
+    ledger = workspace.store()
+    base = workspace.demo_approval()
+    settings = ledger.settings()
+    if (base is None or not base.current(now)
+        or not store.agent_bound(principal.user_id, base.device_id, now)
+        or ledger.connection().get("kind") != "MT5_LOCAL"
+        or settings.mode != "DISABLED" or settings.auto_execute):
+        raise HTTPException(409, "bound Demo host and disabled ordinary execution required")
+    try:
+        broker = Mt5DemoBroker(workspace.demo_state_path(),
+                               DemoCommands(store.open, principal.user_id),
+                               base, base.device_id, now)
+        spec = DemoSpec.model_validate(broker._data["symbol_spec"])
+        if (spec.commission_per_lot != Decimal("1.00")
+            or broker._data.get("positions_total") != 0
+            or broker._data.get("pending_orders_total") != 0
+            or any(row["status"] in ("RESERVED", "OPEN", "UNCERTAIN")
+                   for row in ledger.orders(500))):
+            raise BrokerUnavailable("reviewed fee and flat, resolved Demo book required")
+        signal = ExecSignal(side, issued, None, "TRANSPORT_SMOKE", nonce, "SMOKE")
+        plan = plan_entry(store=ledger, broker=broker, settings=settings,
+                          signal=signal, now=now, positions=(), transport_smoke=True)
+        quote = broker.quote()
+        entry = quote.ask if side == "BUY" else quote.bid
+        if plan.lot is None or plan.lot != Decimal("0.01") or plan.sl is None or plan.tp is None:
+            raise BrokerUnavailable("smoke lot or protective exits cannot be planned")
+        loss = uat_planned_max_loss(side, plan.lot, entry, plan.sl, spec)
+        if loss > Decimal("10") or loss > plan.risk_budget - ledger.exposure(broker.spec(), now)["used"]:
+            raise BrokerUnavailable("smoke planned loss exceeds the cash or daily risk cap")
+        payload = {
+            "origin": "DEMO_TRANSPORT_SMOKE", "ai_generated": False,
+            "account_masked": broker.account().login_masked, "server": "Monex-Demo",
+            "user_id": principal.user_id, "device_id": base.device_id,
+            "account_binding": base.account_binding,
+            "symbol": "XAUUSD.m", "side": side, "lot": str(plan.lot),
+            "entry_quote": str(entry), "sl": str(plan.sl), "tp": str(plan.tp),
+            "commission": str(broker.spec().settled_commission(plan.lot)),
+            "max_cash_loss": str(loss), "max_exposure_lots": "0.01",
+            "notional_exposure_usd": str((entry * plan.lot * spec.contract_size).quantize(
+                Decimal("0.01"))),
+            "risk_budget_usd": str(plan.risk_budget),
+            "max_spread": str(settings.max_spread),
+            "cash_loss_basis": "stop-out including allowed entry deviation; gaps may exceed it",
+            "preview_nonce": nonce, "preview_issued_at_utc": issued.isoformat(),
+            "approval_expires_no_later_than_utc": (issued + timedelta(minutes=2)).isoformat(),
+            "positions_total": 0, "pending_orders_total": 0,
+            "reference_status": "NOT_APPLICABLE_TRANSPORT_SMOKE",
+            "trade_eligible": False, "ready": plan.allowed,
+            "risk_gates": [gate.as_dict() for gate in plan.gates],
+        }
+        return ledger, broker, signal, plan, payload
+    except (BrokerUnavailable, ExecutionNotAuthorized, ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)[:200]) from exc
+
+
+@router.post("/exec/demo-smoke/preview")
+def demo_smoke_preview(request: Request, body: SmokeSide) -> dict:
+    store, principal = _session(request)
+    now = _now()
+    return _demo_smoke_preview(store, principal, _workspace(principal), body.side, now,
+                               now, secrets.token_hex(16))[4]
+
+
+@router.post("/exec/demo-smoke/submit")
+def demo_smoke_submit(request: Request) -> dict:
+    """One owner-approved Demo transport intent; no canonical signal or automatic entry."""
+    from app.platform import demo_bridge
+
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    now = _now()
+    approved = workspace.demo_smoke_approval()
+    if (approved is None or not approved.current(now)
+        or demo_bridge.DEMO_SMOKE_SEND_REVIEW_ID != approved.review_id):
+        raise HTTPException(403, "one-order Demo transport authorization is off")
+    ledger, _, signal, plan, payload = _demo_smoke_preview(
+        store, principal, workspace, approved.side, now,
+        approved.preview_issued_at_utc, approved.preview_nonce,
+    )
+    base = workspace.demo_approval()
+    if (not plan.allowed or approved.user_id != principal.user_id
+        or approved.device_id != base.device_id
+        or approved.account_binding != base.account_binding
+        or approved.account_masked != payload["account_masked"]
+        or any(str(getattr(approved, key)) != payload[key] for key in (
+            "side", "entry_quote", "lot", "sl", "tp", "commission", "max_cash_loss",
+        )) or approved.max_spread > ledger.settings().max_spread):
+        raise HTTPException(409, "smoke approval differs from fresh broker plan or risk gates")
+    broker = demo_bridge.Mt5DemoBroker(
+        workspace.demo_state_path(), demo_bridge.DemoCommands(store.open, principal.user_id),
+        base, base.device_id, now, smoke_approval=approved,
+    )
+    outcome = submit(store=ledger, broker=broker, settings=ledger.settings(),
+                     signal=signal, now=now, origin="DEMO_TRANSPORT_SMOKE",
+                     transport_smoke=True)
+    return {"origin": "DEMO_TRANSPORT_SMOKE", "ai_generated": False,
+            "outcome": outcome, "trade_eligible": False}
+
+
 class SyntheticApprovalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     timeframe: Timeframe
@@ -753,7 +866,9 @@ def _demo_agent(request: Request, *, sending: bool = False):
     from app.platform import demo_bridge
 
     store, principal = _agent(request)
-    if config.synthetic() or (sending and not demo_bridge.DEMO_SEND_AUTHORIZED):
+    if config.synthetic() or (sending and not (
+        demo_bridge.DEMO_SEND_AUTHORIZED or bool(demo_bridge.DEMO_SMOKE_SEND_REVIEW_ID)
+    )):
         raise HTTPException(403, "Demo terminal bridge disabled")
     workspace = _workspace(principal)
     approval = workspace.demo_approval()
@@ -764,13 +879,25 @@ def _demo_agent(request: Request, *, sending: bool = False):
 
 @router.get("/agent/demo/commands")
 def agent_demo_commands(request: Request) -> dict:
+    from app.platform import demo_bridge
     from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
 
     store, principal, workspace, approval = _demo_agent(request, sending=True)
     ledger = workspace.store()
     now = _now()
-    if (not approval.current(now) or ledger.killed()
-        or ledger.settings().mode != "MT5_DEMO"):
+    settings = ledger.settings()
+    if not approval.current(now) or ledger.killed():
+        return {"commands": [], "state": "NOT_AUTHORIZED"}
+    smoke = workspace.demo_smoke_approval()
+    smoke_current = bool(
+        smoke and smoke.current(now)
+        and demo_bridge.DEMO_SMOKE_SEND_REVIEW_ID == smoke.review_id
+        and smoke.user_id == principal.user_id and smoke.device_id == approval.device_id
+        and smoke.account_binding == approval.account_binding
+        and settings.mode == "DISABLED" and not settings.auto_execute
+    )
+    ordinary_current = demo_bridge.DEMO_SEND_AUTHORIZED and settings.mode == "MT5_DEMO"
+    if not smoke_current and not ordinary_current:
         return {"commands": [], "state": "NOT_AUTHORIZED"}
     uat = workspace.demo_uat_approval()
     uat_policy = workspace.policy(uat.timeframe) if uat else None
@@ -778,20 +905,45 @@ def agent_demo_commands(request: Request) -> dict:
                        and uat.account_binding == approval.account_binding
                        and uat_policy and uat_policy.valid_from_utc <= now <= uat_policy.valid_until_utc
                        and uat.policy_fingerprint == policy_fingerprint(uat_policy))
-    if not ledger.settings().auto_execute and not uat_current:
+    if not settings.auto_execute and not uat_current and not smoke_current:
         return {"commands": [], "state": "NOT_AUTHORIZED"}
     try:
         terminal = Mt5DemoBroker(
             workspace.demo_state_path(), DemoCommands(store.open, principal.user_id),
             approval, approval.device_id, now,
+            smoke_approval=smoke if smoke_current else None,
         )
     except (BrokerUnavailable, ValueError, OSError):
         return {"commands": [], "state": "BROKER_UNAVAILABLE"}
     commands = DemoCommands(store.open, principal.user_id).pending(now)
     def permitted(row: dict) -> bool:
         request = row["request"]
+        if request.get("smoke_only") == "1":
+            if (not smoke_current or terminal._data.get("positions_total") != 0
+                or terminal._data.get("pending_orders_total") != 0
+                or row["intent_id"] != (
+                    f"MT5_DEMO:SMOKE:{smoke.side}:{smoke.preview_issued_at_utc.isoformat()}"
+                ) or request.get("uat_only") != "1"
+                or request.get("uat_review_id") != smoke.review_id
+                or request.get("type") != f"ORDER_TYPE_{smoke.side}"):
+                return False
+            quote = terminal.quote()
+            entry = quote.ask if smoke.side == "BUY" else quote.bid
+            try:
+                return (timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
+                        and Decimal(terminal._data["symbol_spec"]["commission_per_lot"]) == Decimal("1.00")
+                        and entry == smoke.entry_quote
+                        and quote.ask - quote.bid <= smoke.max_spread
+                        and Decimal(request["volume"]) == smoke.lot
+                        and Decimal(request["price"]) == smoke.entry_quote
+                        and Decimal(request["sl"]) == smoke.sl
+                        and Decimal(request["tp"]) == smoke.tp)
+            except (KeyError, InvalidOperation, TypeError, ValueError):
+                return False
+        if not ordinary_current:
+            return False
         if request.get("uat_only") != "1":
-            return ledger.settings().auto_execute
+            return settings.auto_execute
         if (not uat_current or terminal._data.get("positions_total") != 0
             or terminal._data.get("pending_orders_total") != 0 or row["intent_id"] != (
             f"MT5_DEMO:{uat.timeframe}:{uat.side}:{uat.bar_open_utc.isoformat()}"
@@ -1295,7 +1447,8 @@ def _performance(workspace: Workspace) -> dict:
     orders = ledger.orders(500)
     per_timeframe: dict[str, dict] = {}
     for timeframe in TIMEFRAMES:
-        rows = [row for row in orders if row["timeframe"] == timeframe]
+        rows = [row for row in orders if row["timeframe"] == timeframe
+                and row["origin"] != "DEMO_TRANSPORT_SMOKE"]
         closed = [row for row in rows if row["status"] == "CLOSED" and row["net"]]
         wins = sum(1 for row in closed if Decimal(row["net"]) > 0)
         net = sum((Decimal(row["net"]) for row in closed), Decimal("0"))

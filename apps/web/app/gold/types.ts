@@ -108,8 +108,8 @@ export type Order = {
   fees: string | null;
   net: string | null;
   /** Absent on ledgers written before G6, which were all M15 and manual. */
-  timeframe?: "M15" | "H1";
-  origin?: "MANUAL" | "AUTO";
+  timeframe?: "M15" | "H1" | "SMOKE";
+  origin?: "MANUAL" | "AUTO" | "DEMO_ONLY_UAT" | "DEMO_TRANSPORT_SMOKE";
 };
 
 export type AutoTimeframe = "M15" | "H1";

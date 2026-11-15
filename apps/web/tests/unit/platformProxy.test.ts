@@ -159,6 +159,32 @@ describe("platform BFF", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the manual Demo transport smoke preview and submit owner-only", async () => {
+    expect((await POST(
+      request("demo-smoke-preview", "POST", { body: { side: "BUY" } }),
+      context(["demo-smoke-preview"]),
+    )).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockReturnValue(engineAnswer({ origin: "DEMO_TRANSPORT_SMOKE", ready: false }));
+    const preview = await POST(
+      request("demo-smoke-preview", "POST", {
+        cookie: `${SESSION_COOKIE}=${SESSION}`, body: { side: "BUY" },
+      }),
+      context(["demo-smoke-preview"]),
+    );
+    expect(preview.status).toBe(200);
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/platform/exec/demo-smoke/preview");
+
+    expect((await POST(
+      request("demo-smoke-submit", "POST", {
+        cookie: `${SESSION_COOKIE}=${SESSION}`, origin: "https://evil.example",
+      }),
+      context(["demo-smoke-submit"]),
+    )).status).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("clears the cookie when the engine says the session is gone", async () => {
     fetchMock.mockReturnValue(engineAnswer({ detail: "sign in required" }, 401));
     const answer = await GET(

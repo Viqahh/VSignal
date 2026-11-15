@@ -13,6 +13,7 @@ from app.api import platform as platform_api
 from app.local_gold import ApprovedPolicy, completed_bar, policy_fingerprint
 from app.local_gold_broker import BrokerUnavailable, ExecutionNotAuthorized
 from app.local_gold_exec import ExecSettings, ExecSignal, ExecStore, performance, plan_entry, reconcile, submit
+from app import local_gold_exec
 from app.local_gold_mt5_exec import VSIGNAL_MAGIC, intent_comment
 from app.platform import config, demo_bridge
 from app.platform.alerts import mobile_id_record
@@ -86,6 +87,101 @@ def test_demo_routes_are_closed_by_default(account):
     assert account.client.get("/api/platform/agent/demo/commands",
                               headers=account.agent_headers()).status_code == 403
     assert account.post("/exec/demo-uat/submit", {}).status_code == 403
+    assert account.post("/exec/demo-smoke/submit", {}).status_code == 403
+
+
+def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
+    account, second_account, deployment, monkeypatch, tmp_path,
+):
+    store, workspace, base = setup(account, deployment, monkeypatch)
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", False)
+    monkeypatch.setattr(local_gold_exec, "in_session", lambda *_: True)
+    now = NOW()
+    book = state(now)
+    book["symbol_spec"]["commission_per_lot"] = "1.00"
+    workspace.demo_state_path().write_text(json.dumps(book))
+    ledger = workspace.store()
+    ledger.set_connection({"kind": "MT5_LOCAL"})
+    ledger.save_settings(ExecSettings(mode="DISABLED", auto_execute=False,
+                                      lot_mode="MANUAL", manual_lot=Decimal("0.01"),
+                                      max_exposure_lots=Decimal("0.01"),
+                                      max_spread=Decimal("0.30"), max_trades_per_day=1))
+    preview = account.post("/exec/demo-smoke/preview", {"side": "BUY"})
+    assert preview.status_code == 200, preview.text
+    payload = preview.json()
+    assert payload["origin"] == "DEMO_TRANSPORT_SMOKE" and payload["ai_generated"] is False
+    assert payload["ready"] is True and payload["lot"] == "0.01"
+    assert payload["commission"] == "0.02" and payload["max_cash_loss"] == "4.22"
+    assert payload["reference_status"] == "NOT_APPLICABLE_TRANSPORT_SMOKE"
+    assert second_account.post("/exec/demo-smoke/preview", {"side": "BUY"}).status_code == 409
+    assert account.post("/exec/demo-smoke/submit").status_code == 403
+    approval = demo_bridge.DemoSmokeApproval(
+        user_id=workspace.user_id, device_id=account.device, account_binding=BINDING,
+        account_masked=payload["account_masked"], server="Monex-Demo", symbol="XAUUSD.m",
+        review_id="owner-smoke-offline-001", preview_nonce=payload["preview_nonce"],
+        side="BUY", entry_quote=Decimal(payload["entry_quote"]),
+        lot=Decimal(payload["lot"]), sl=Decimal(payload["sl"]), tp=Decimal(payload["tp"]),
+        commission=Decimal(payload["commission"]),
+        max_cash_loss=Decimal(payload["max_cash_loss"]), max_spread=Decimal("0.30"),
+        preview_issued_at_utc=datetime.fromisoformat(payload["preview_issued_at_utc"]),
+        issued_at_utc=NOW(), valid_until_utc=NOW()+timedelta(seconds=45),
+    )
+    workspace.demo_smoke_approval_path().write_text(approval.model_dump_json())
+    workspace.demo_smoke_approval_path().chmod(0o600)
+    monkeypatch.setattr(demo_bridge, "DEMO_SMOKE_SEND_REVIEW_ID", approval.review_id)
+    ledger.set_killed(True)
+    assert account.post("/exec/demo-smoke/submit").status_code == 409
+    assert ledger.orders() == []
+    ledger.set_killed(False)
+    sent = account.post("/exec/demo-smoke/submit")
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["outcome"]["status"] == "UNCERTAIN"
+    assert ledger.orders()[0]["origin"] == "DEMO_TRANSPORT_SMOKE"
+    assert performance(ledger) == {}
+    commands = DemoCommands(store.open, workspace.user_id)
+    pending = commands.pending(NOW())
+    assert len(pending) == 1 and pending[0]["request"]["smoke_only"] == "1"
+    assert datetime.fromisoformat(pending[0]["expires_utc"]) <= approval.valid_until_utc
+    ledger.set_killed(True)
+    assert not account.client.get("/api/platform/agent/demo/commands",
+                                  headers=account.agent_headers()).json()["commands"]
+    ledger.set_killed(False)
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).json()["commands"]
+    with pytest.raises(PermissionError):
+        demo_terminal.write_command(tmp_path, pending[0], binding=BINDING, login="1234")
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_SMOKE_REVIEW_ID", approval.review_id)
+    command_file = demo_terminal.write_command(tmp_path, pending[0], binding=BINDING,
+                                               login="1234")
+    assert b"smoke_only=1" in command_file.read_bytes()
+    again = account.post("/exec/demo-smoke/submit")
+    assert again.status_code == 409
+    assert len(commands.pending(NOW())) == 1
+    commands.receipt(pending[0]["command_id"], receipt(pending[0]["command_id"], 10012, NOW()))
+    workspace.demo_state_path().write_text(json.dumps(state(NOW(), symbol_spec=book["symbol_spec"])))
+    broker = Mt5DemoBroker(workspace.demo_state_path(), commands, base, account.device, NOW(),
+                           smoke_approval=approval)
+    assert broker.order_evidence(ledger.orders()[0]["intent_id"]).state == "UNKNOWN"
+    assert len(commands.pending(NOW())) == 0
+    ledger.mark(ledger.orders()[0]["intent_id"], status="CLOSED", net="2.00")
+    assert performance(ledger) == {}
+    assert platform_api._performance(workspace)["by_timeframe"]["M15"]["closed_trades"] == 0
+
+
+def test_smoke_refuses_stale_book_unreviewed_fee_or_pending_order(
+    account, deployment, monkeypatch,
+):
+    _, workspace, _ = setup(account, deployment, monkeypatch)
+    workspace.store().set_connection({"kind": "MT5_LOCAL"})
+    for document in (
+        state(NOW()-timedelta(minutes=1)),
+        state(NOW()),
+        state(NOW(), pending_orders_total=1),
+    ):
+        if document["pending_orders_total"]:
+            document["symbol_spec"]["commission_per_lot"] = "1.00"
+        workspace.demo_state_path().write_text(json.dumps(document))
+        assert account.post("/exec/demo-smoke/preview", {"side": "SELL"}).status_code == 409
 
 
 def test_stale_demo_quote_cannot_queue_order(account, deployment, monkeypatch):

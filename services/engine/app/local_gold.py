@@ -265,6 +265,8 @@ class ApprovedPolicy(BaseModel):
     alert_expiry_seconds: int = Field(gt=0)
     cooldown_seconds: int = Field(ge=0)
     max_monitor_gap_seconds: int = Field(gt=0)
+    monitoring_session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    max_session_provider_requests: int | None = Field(default=None, ge=1, le=32)
 
     @model_validator(mode="after")
     def fixed_scope(self) -> ApprovedPolicy:
@@ -274,6 +276,12 @@ class ApprovedPolicy(BaseModel):
             raise ValueError("invalid approval window")
         if not self.max_price_delta.is_finite():
             raise ValueError("invalid comparison bound")
+        if (self.monitoring_session_id is None) != (self.max_session_provider_requests is None):
+            raise ValueError("bounded monitoring session needs an id and total request cap")
+        if self.monitoring_session_id and (
+            utc(self.valid_until_utc) - utc(self.valid_from_utc) > timedelta(hours=8)
+        ):
+            raise ValueError("monitoring session exceeds eight hours")
         host_fields = (self.host_clock_proof_id, self.max_host_observation_seconds,
                        self.max_host_clock_drift_seconds)
         if any(value is not None for value in host_fields) and (

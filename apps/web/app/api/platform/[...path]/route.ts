@@ -44,6 +44,8 @@ const ROUTES: Record<string, Route> = {
   "exec-kill": { path: "/exec/kill", method: "POST", body: true },
   "demo-uat-preview": { path: "/exec/demo-uat/preview", method: "GET" },
   "demo-uat-submit": { path: "/exec/demo-uat/submit", method: "POST" },
+  "demo-smoke-preview": { path: "/exec/demo-smoke/preview", method: "POST", body: true },
+  "demo-smoke-submit": { path: "/exec/demo-smoke/submit", method: "POST" },
   "approval-synthetic": { path: "/approval/synthetic", method: "POST", body: true },
   agents: { path: "/agents", method: "GET" },
   "agents-enroll": { path: "/agents/enroll", method: "POST", body: true },
