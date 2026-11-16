@@ -477,8 +477,8 @@ def test_quote_is_separate_from_bar_verification_and_requires_approval(
         close=reference.close,
     )
     assert compare(absurd, analysis, reference, policy(), NOW)[0] == "VERIFIED"
-    assert quote_eligibility(absurd, analysis.entry, policy()) == "UNAPPROVED"
-    assert quote_eligibility(absurd, analysis.entry, alert_policy()) == "MISMATCH"
+    assert quote_eligibility(absurd, analysis.entry, policy(), now=NOW) == "UNAPPROVED"
+    assert quote_eligibility(absurd, analysis.entry, alert_policy(), now=NOW) == "MISMATCH"
     with pytest.raises(ValueError):
         policy(quote_policy_id="incomplete")
     journal = Journal(tmp_path / "gold.db")
@@ -532,7 +532,7 @@ def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
     assert compare(
         raw, analysis, reference, alert_policy(broker_utc_offset_seconds=3600), later
     )[0] == "UNAVAILABLE"
-    assert quote_eligibility(raw, analysis.entry, alert_policy()) == "UNVERIFIED"
+    assert quote_eligibility(raw, analysis.entry, alert_policy(), now=NOW) == "UNVERIFIED"
     with pytest.raises(ValueError):
         BrokerEvidence.model_validate({
             **raw.model_dump(),
@@ -628,7 +628,7 @@ def test_witnessed_file_uses_only_explicit_clock_and_broker_approvals(
             max_host_clock_drift_seconds=Decimal("0.1"),
         ), now
     )
-    assert quote_eligibility(broker, analysis.entry, approved) == "UNAPPROVED"
+    assert quote_eligibility(broker, analysis.entry, approved, now=now) == "UNAPPROVED"
     assert compare(broker, analysis, reference, approved.model_copy(update={
         "broker_utc_offset_seconds": 3600,
     }), now)[0] != "VERIFIED"

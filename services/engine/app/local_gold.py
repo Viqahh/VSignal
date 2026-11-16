@@ -435,17 +435,7 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
         seconds=policy.max_quote_age_seconds
     ):
         return "Capture observation stale or future dated"
-    tick_server = evidence.tick_time_server
-    try:
-        tick_seconds, tick_milliseconds = divmod(evidence.tick_time_msc_raw, 1000)
-        precise_tick = datetime.fromtimestamp(tick_seconds, UTC).replace(
-            tzinfo=None, microsecond=tick_milliseconds * 1000
-        )
-        if precise_tick.replace(microsecond=0) == tick_server:
-            tick_server = precise_tick
-    except (OverflowError, OSError, ValueError):
-        pass
-    tick_utc = (tick_server - timedelta(seconds=policy.broker_utc_offset_seconds)).replace(tzinfo=UTC)
+    tick_utc = tick_utc_of(evidence, policy)
     tick_upper = evidence.terminal_capture_utc or evidence.host_observed_after_utc
     if (tick_upper is None or tick_utc > tick_upper or tick_utc > now
             or (evidence.terminal_capture_utc is None and tick_utc < capture_lower)
@@ -493,9 +483,72 @@ def reference_freshness(
     return None
 
 
+def tick_utc_of(evidence: BrokerEvidence, policy: ApprovedPolicy) -> datetime:
+    """The quote's own UTC instant, at the finest precision the evidence allows.
+
+    One derivation, used by both freshness gates, so the two can never drift
+    apart about what "the quote's time" means.
+    """
+    tick_server = evidence.tick_time_server
+    try:
+        tick_seconds, tick_milliseconds = divmod(evidence.tick_time_msc_raw, 1000)
+        precise_tick = datetime.fromtimestamp(tick_seconds, UTC).replace(
+            tzinfo=None, microsecond=tick_milliseconds * 1000
+        )
+        if precise_tick.replace(microsecond=0) == tick_server:
+            tick_server = precise_tick
+    except (OverflowError, OSError, ValueError):
+        pass
+    return (tick_server - timedelta(seconds=policy.broker_utc_offset_seconds)).replace(tzinfo=UTC)
+
+
+def capture_observed_at(evidence: BrokerEvidence) -> datetime | None:
+    """The tightest lower bound on when this capture was taken, or `None`.
+
+    `None` means the capture is unbound, which is never treated as fresh.
+    """
+    if evidence.terminal_capture_utc is not None:
+        return evidence.terminal_capture_utc
+    if evidence.host_observed_before_utc and evidence.capture_after_utc:
+        return max(evidence.host_observed_before_utc, evidence.capture_after_utc)
+    return None
+
+
+def quote_age_stale(
+    evidence: BrokerEvidence, policy: ApprovedPolicy, now: datetime
+) -> str | None:
+    """Is the tradable quote too old to act on **now**? Execution-time only.
+
+    This is deliberately not the same question as whether the capture was valid
+    when it was taken. A completed candle stays a true record of its interval
+    however long the comparison afterwards takes, so verification is judged at
+    capture time; a bid/ask is only worth acting on while it is current, so it
+    is judged here, against the clock of whoever is about to act.
+
+    Fail-closed: an unbound capture is stale, and the same approved
+    `max_quote_age_seconds` governs both the capture and the tick.
+    """
+    utc(now)
+    observed = capture_observed_at(evidence)
+    if observed is None:
+        return UNBOUND_CAPTURE_REASON
+    limit = timedelta(seconds=policy.max_quote_age_seconds)
+    if now - observed > limit:
+        return "Capture observation stale or future dated"
+    if now - tick_utc_of(evidence, policy) > limit:
+        return "Broker tick stale or future dated"
+    return None
+
+
 def quote_eligibility(
-    evidence: BrokerEvidence, entry: Decimal | None, policy: ApprovedPolicy
+    evidence: BrokerEvidence, entry: Decimal | None, policy: ApprovedPolicy, *, now: datetime
 ) -> str:
+    """Whether this quote may back an alert or an entry, judged at `now`.
+
+    `now` is keyword-only and required on purpose: eligibility is meaningless
+    without the clock it is judged against, so a caller cannot omit it and
+    silently inherit the capture's own moment.
+    """
     if evidence.chart_price_basis != policy.chart_price_basis:
         return "UNAPPROVED"
     if evidence.terminal_capture_utc is None and not (
@@ -508,6 +561,10 @@ def quote_eligibility(
         or policy.max_spread is None
     ):
         return "UNAPPROVED"
+    if quote_age_stale(evidence, policy, now):
+        # The candle comparison may well be VERIFIED — that is about the
+        # completed interval. This quote is still too old to act on.
+        return "STALE"
     if entry is None or not entry.is_finite() or entry <= 0:
         return "MISMATCH"
     if (
@@ -1303,7 +1360,7 @@ class Journal:
             or (evidence.closed_open_server - timedelta(
                 seconds=policy.broker_utc_offset_seconds
             )).replace(tzinfo=UTC) != bar_open
-            or quote_eligibility(evidence, analysis.entry, policy) != "ELIGIBLE"
+            or quote_eligibility(evidence, analysis.entry, policy, now=now) != "ELIGIBLE"
         ):
             return False
         return bool(
@@ -1441,7 +1498,7 @@ class Journal:
                 or (broker.closed_open_server - timedelta(
                     seconds=policy.broker_utc_offset_seconds
                 )).replace(tzinfo=UTC) != bar_open
-                or quote_eligibility(broker, decision.entry, policy) != "ELIGIBLE"
+                or quote_eligibility(broker, decision.entry, policy, now=now) != "ELIGIBLE"
             ):
                 return False
 

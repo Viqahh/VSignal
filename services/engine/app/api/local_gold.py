@@ -409,9 +409,11 @@ def check(
             journal.cancel_pending()
         alert = "SUPPRESSED"
         if verification == "VERIFIED":
+            # Verification above is judged at capture time; the tradable quote
+            # is judged here, at the acting clock, and reported separately.
             quote_status = (
                 "STALE" if broker_freshness(evidence, policy, now)
-                else quote_eligibility(evidence, build.analysis.entry, policy)
+                else quote_eligibility(evidence, build.analysis.entry, policy, now=now)
             )
         else:
             quote_status = "STALE" if verification == "STALE" else "UNVERIFIED"
@@ -488,6 +490,9 @@ def check(
         return {
             **_status(journal),
             "verification": "UNAVAILABLE",
+            # Never omit the field: an absent key reads as "unknown" downstream,
+            # and an unusable comparison has an unusable quote by definition.
+            "quote_eligibility": "UNVERIFIED",
             "reason": "Canonical analysis or broker comparison unavailable",
             "alert": "SUPPRESSED",
             "delivery": "DISABLED",

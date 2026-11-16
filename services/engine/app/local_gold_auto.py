@@ -160,7 +160,7 @@ def demo_uat_candidate(
         or decision.direction.value not in ("BUY", "SELL")
         or cycle[0]["direction"] != decision.direction.value
         or decision.entry is None
-        or quote_eligibility(evidence, decision.entry, policy) != "ELIGIBLE"
+        or quote_eligibility(evidence, decision.entry, policy, now=now) != "ELIGIBLE"
         or abs(evidence.bid - decision.entry) > Decimal("0.50")
         or abs(evidence.ask - decision.entry) > Decimal("0.50")):
         return None, "Current bound price-mismatch decision is not UAT eligible"
