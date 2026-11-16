@@ -46,6 +46,7 @@ __all__ = [
     "evidence_from_result",
     "INTRADAY_TIMEFRAMES",
     "KNOWN_PROVIDER_IDS",
+    "NEVER_IMPLICIT_PROVIDERS",
 ]
 
 
@@ -58,7 +59,10 @@ INTRADAY_TIMEFRAMES: tuple[str, ...] = tuple(
 #: Providers this boundary knows. Evidence naming anything else is a bug,
 #: not a new provider.
 KNOWN_PROVIDER_IDS: frozenset[str] = frozenset(
-    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP", "MASSIVE", "CTRADER"}
+    # MT5_BROKER is the monitored terminal itself -- MT5, not any one broker.
+    # It is a source of candles like any other here; being the broker is what
+    # makes it primary for GOLD, not what makes it special to this boundary.
+    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP", "MASSIVE", "CTRADER", "MT5_BROKER"}
 )
 
 
@@ -316,6 +320,10 @@ class EvidenceScope(StrEnum):
 
     #: Observed in a controlled zero-cost operator preflight run.
     CONTROLLED_PREFLIGHT = "CONTROLLED_PREFLIGHT"
+    #: Observed in an owner-authorized read-only capture from the owner's own
+    #: broker terminal. Same standard -- real data really returned -- but it
+    #: is not a vendor preflight and is not described as one.
+    AUTHORIZED_BROKER_CAPTURE = "AUTHORIZED_BROKER_CAPTURE"
 
 
 class CapabilityEvidence(BaseModel):
@@ -421,6 +429,27 @@ def _accepted_evidence(
             timeframe=timeframe,
             status=CapabilityStatus.PASS,
         ),
+        verified_in=verified_in,
+    )
+
+
+def _broker_capture_evidence(
+    *, instrument: str, timeframe: str, verified_in: str
+) -> CapabilityEvidence:
+    """One capability observed by capturing the owner's own MT5 terminal.
+
+    The standard is the registry's own: real data really returned. AM1E
+    captured one completed M15 candle and one completed H1 candle of real
+    XAUUSD.m data from the isolated terminal, so the terminal is a verified
+    intraday candle source for Gold -- which is what broker-first monitoring
+    runs on.
+    """
+    return CapabilityEvidence(
+        provider="MT5_BROKER",
+        instrument=instrument,
+        data_kind=DataKind.INTRADAY_CANDLES,
+        timeframe=timeframe,
+        scope=EvidenceScope.AUTHORIZED_BROKER_CAPTURE,
         verified_in=verified_in,
     )
 
@@ -626,6 +655,14 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
             ),
             *_d163f_twelve_evidence("XAUUSD", include_d1=False),
             *_massive_ohlc_evidence("XAUUSD", ("D1",)),
+            # Last, and never resolved implicitly: broker-first monitoring
+            # names this source, nothing lands on it by accident.
+            _broker_capture_evidence(
+                instrument="XAUUSD", timeframe="M15", verified_in="AM1E"
+            ),
+            _broker_capture_evidence(
+                instrument="XAUUSD", timeframe="H1", verified_in="AM1E"
+            ),
         ),
         "XAGUSD": (
             _accepted_evidence(
@@ -714,6 +751,11 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
 )
 
 
+#: The monitored MT5 terminal never takes part in implicit resolution. It is
+#: the owner's own broker, chosen deliberately for broker-first monitoring,
+#: never a fallback something else can land on by accident.
+NEVER_IMPLICIT_PROVIDERS: frozenset[str] = frozenset({"MT5_BROKER"})
+
 # Exactly one provider may back each (instrument, OHLC data kind, timeframe)
 # cell. Runtime dispatch resolves a cell by scanning evidence and taking the
 # match, so two providers for one cell would make the served feed depend on
@@ -721,12 +763,16 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
 # genuinely mixed-provider instrument (Twelve Data intraday, Massive D1), so
 # this is not hypothetical. Asserted at import, like the candidate registries
 # above, so a future promotion cannot introduce ambiguity silently.
+#
+# `NEVER_IMPLICIT_PROVIDERS` are excluded because they are unreachable without
+# a caller naming them, so they cannot make an implicit resolution ambiguous.
 _OHLC_KINDS = (DataKind.INTRADAY_CANDLES, DataKind.D1_CANDLES)
 for _instrument, _records in VERIFIED_CAPABILITIES.items():
     _cells = [
         (record.data_kind, record.timeframe)
         for record in _records
         if record.data_kind in _OHLC_KINDS
+        and record.provider not in NEVER_IMPLICIT_PROVIDERS
     ]
     assert len(_cells) == len(set(_cells)), (
         f"{_instrument} has more than one provider for the same OHLC cell"

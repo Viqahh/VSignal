@@ -61,6 +61,8 @@ class CrossAssetProviderId(StrEnum):
     FMP = "FMP"
     MASSIVE = "MASSIVE"
     CTRADER = "CTRADER"
+    #: The monitored MT5 terminal's own candles, not a vendor feed.
+    MT5_BROKER = "MT5_BROKER"
 
 
 class CrossAssetDataStatus(StrEnum):

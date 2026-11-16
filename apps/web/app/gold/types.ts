@@ -40,9 +40,13 @@ export type View = {
   running: boolean;
   consent: boolean;
   device_bound: boolean;
-  verification: "VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
+  // BROKER_VERIFIED is the broker-first verdict: the capture is valid and the
+  // decision came from the broker's own candles. It is deliberately not
+  // VERIFIED, which means a second source corroborated the broker.
+  verification: "VERIFIED" | "BROKER_VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
   broker_evidence_status?: "BROKER_EVIDENCE_VALID" | "UNVERIFIED" | "STALE";
-  reference_status?: "REFERENCE_AGREEMENT" | "REFERENCE_MISMATCH" | "UNVERIFIED" | "STALE";
+  reference_status?: "REFERENCE_AGREEMENT" | "REFERENCE_MISMATCH" | "NOT_COMPARED"
+    | "UNVERIFIED" | "STALE";
   trade_eligible?: boolean;
   reason: string;
   broker: null | { server: string; symbol: string; bid: string; ask: string;

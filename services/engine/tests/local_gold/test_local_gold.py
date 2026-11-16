@@ -243,9 +243,9 @@ def test_demo_only_candidate_keeps_reference_mismatch_and_requires_fresh_quote(t
 
 def test_invalid_identity_time_quote_and_raw_broker_time():
     for change in (
-        dict(server="Real-Broker"),
-        dict(symbol="XAUUSD"),
-        dict(timeframe="H1"),
+        dict(server=""),
+        dict(source=""),
+        dict(account_mode="LIVE"),
         dict(ask="1"),
         dict(closed_open_server=NOW.replace(tzinfo=None)),
         dict(closed_open_server=OPEN.replace(tzinfo=None) - timedelta(minutes=15)),

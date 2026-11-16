@@ -22,6 +22,7 @@ from app.api.cross_asset_analysis_service import (
 )
 from app.cross_asset.providers import CrossAssetCandle
 from app.local_gold import (
+    BROKER_ONLY_SOURCE,
     UNAVAILABLE_BROKER_REASONS,
     ApprovedPolicy,
     CorruptWatermark,
@@ -32,6 +33,12 @@ from app.local_gold import (
     period,
     quote_eligibility,
     reference_freshness,
+    verify_broker_only,
+)
+from app.local_gold_broker_data import (
+    INSUFFICIENT_HISTORY,
+    BrokerCandleGateway,
+    InsufficientBrokerHistory,
 )
 from app.local_gold_cycle import CandleMismatch, run_cycle
 from app.local_gold_evidence import EvidenceRefused, capture_lower_bound
@@ -67,6 +74,18 @@ def _guard(request: Request, role: str = "owner") -> None:
 # without one. Nothing M15 carries over to H1 (MVP2-E).
 Timeframe = Literal["M15", "H1"]
 JOURNAL_ENV = {"M15": "VSIGNAL_LOCAL_GOLD_DB", "H1": "VSIGNAL_LOCAL_GOLD_H1_DB"}
+#: Which market data GOLD monitoring runs on. `BROKER` is the broker-first
+#: path: the monitored MT5 terminal is the primary and sufficient source and no
+#: provider is reached. Anything else, unset included, keeps the existing
+#: provider-comparison contract unchanged.
+MARKET_DATA_ENV = "VSIGNAL_LOCAL_GOLD_MARKET_DATA"
+BROKER_FIRST = "BROKER"
+
+
+def _broker_first() -> bool:
+    return os.environ.get(MARKET_DATA_ENV, "") == BROKER_FIRST
+
+
 POLICY_ENV = {
     "M15": "VSIGNAL_LOCAL_GOLD_APPROVED_POLICY",
     "H1": "VSIGNAL_LOCAL_GOLD_H1_APPROVED_POLICY",
@@ -349,6 +368,7 @@ def check(
     policy_source: Callable[[], ApprovedPolicy | None] | None = None,
     gateway: object | None = None,
     market_data_provenance: str = "UNVERIFIED",
+    broker_first: bool | None = None,
 ) -> dict:
     """One canonical comparison for this journal's timeframe.
 
@@ -376,11 +396,21 @@ def check(
         return _status(journal)
     try:
         analysis_started = time.monotonic_ns()
+        broker_only = (
+            broker_first if broker_first is not None else _broker_first()
+        ) and gateway is None
+        if broker_only:
+            # Broker-first: the monitored terminal's own completed bars are the
+            # market data. No provider is constructed, so none can be called.
+            source = BrokerCandleGateway(journal, policy)
+            market_data_provenance = BROKER_ONLY_SOURCE
+        else:
+            source = gateway if gateway is not None else LiveCrossAssetMarketDataGateway()
         build = CrossAssetAnalysisService(
-            gateway if gateway is not None else LiveCrossAssetMarketDataGateway(),
+            source,
             clock=lambda: now,
         ).build(
-            instrument="XAUUSD",
+            instrument=policy.instrument,
             timeframe=journal.timeframe,
             style=TradingStyle.DAY_TRADE,
             strategy=StrategyFamily.TREND_FOLLOWING,
@@ -399,16 +429,26 @@ def check(
             raise ValueError("Clock moved backwards during acquisition")
         now = evaluated_at
         verification_started = time.monotonic_ns()
-        verification, reason, details = compare(
-            evidence, build.analysis, reference, policy, now, capture_checked_at=capture_checked_at
-        )
+        if broker_only:
+            verification, reason, details = verify_broker_only(
+                evidence, build.analysis, reference, policy, now,
+                capture_checked_at=capture_checked_at,
+            )
+        else:
+            verification, reason, details = compare(
+                evidence, build.analysis, reference, policy, now,
+                capture_checked_at=capture_checked_at,
+            )
         verification_ms = (time.monotonic_ns() - verification_started) // 1_000_000
-        if verification != "VERIFIED":
+        # A broker-only pass validates the capture and decides; it corroborates
+        # nothing, so it monitors but never alerts and never executes.
+        decided = verification in ("VERIFIED", "BROKER_VERIFIED")
+        if not decided:
             journal.set_running(False)
-        if verification != "VERIFIED" or build.analysis.direction.value == "NO_TRADE":
+        if not decided or build.analysis.direction.value == "NO_TRADE":
             journal.cancel_pending()
         alert = "SUPPRESSED"
-        if verification == "VERIFIED":
+        if decided:
             # Verification above is judged at capture time; the tradable quote
             # is judged here, at the acting clock, and reported separately.
             quote_status = (
@@ -417,11 +457,16 @@ def check(
             )
         else:
             quote_status = "STALE" if verification == "STALE" else "UNVERIFIED"
+        if broker_only:
+            # The insufficient-history and provider-identity refusals are the
+            # only ways a broker-only pass reaches here unverified, and neither
+            # is a tradable quote.
+            market_data_provenance = BROKER_ONLY_SOURCE
         # New-bar and expiry are checked here; duplicate and cooldown are durable in SQLite.
         if (
             new_candle_event
             and journal.running(now)
-            and verification == "VERIFIED"
+            and verification == "VERIFIED"  # never BROKER_VERIFIED: see above
             and journal.consent()
             and journal.device_bound()
             and quote_status == "ELIGIBLE"
@@ -452,7 +497,7 @@ def check(
             "trade_eligible": False,
             "reason": reason,
             "broker": details.get("broker"),
-            "reference": details.get("reference"),
+            "reference": details.get("reference") or details.get("decision_source"),
             "decision": {
                 "direction": build.analysis.direction.value,
                 "generated_at": build.analysis.generated_at.isoformat(),
@@ -484,6 +529,21 @@ def check(
         # One unit: no reader can pair this view with another check's decision.
         journal.save_checked(view, build.analysis)
         return view
+    except InsufficientBrokerHistory as shortfall:
+        # A broker-first deployment decides nothing until it has watched the
+        # market for long enough. Saying so is not a degraded comparison; it
+        # is the honest state of a source that is still filling up.
+        journal.clear_view()
+        journal.set_running(False)
+        return {
+            **_status(journal),
+            "verification": "UNAVAILABLE",
+            "quote_eligibility": "UNVERIFIED",
+            "market_data_provenance": BROKER_ONLY_SOURCE,
+            "reason": str(shortfall)[:300] or INSUFFICIENT_HISTORY,
+            "alert": "SUPPRESSED",
+            "delivery": "DISABLED",
+        }
     except Exception:
         journal.clear_view()
         journal.set_running(False)
@@ -568,11 +628,15 @@ async def ingest(request: Request, timeframe: Timeframe = "M15") -> dict:
     journal = _journal(timeframe)
     raw = await request.body()
     try:
-        evidence, previous = accept_evidence(journal, raw, timeframe)
+        approved = _policy_for(timeframe)
+        evidence, previous = accept_evidence(
+            journal, raw, timeframe,
+            scope=(approved.server, approved.symbol) if approved else None,
+        )
     except EvidenceRefused as refusal:
         raise HTTPException(refusal.status, refusal.reason) from refusal
     now = datetime.now(UTC)
-    policy = _policy_for(timeframe)
+    policy = approved
     capture_lower = capture_lower_bound(evidence)
     if policy is None or capture_lower is None or broker_freshness(evidence, policy, now):
         journal.set_running(False)

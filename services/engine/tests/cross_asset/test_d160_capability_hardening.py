@@ -320,7 +320,13 @@ def test_d160_16_evidence_records_keep_provider_and_timeframe():
         for record in records:
             assert isinstance(record, CapabilityEvidence)
             assert record.provider
-            assert record.scope is EvidenceScope.CONTROLLED_PREFLIGHT
+            # One scope per way a capability came to be believed, and the
+            # owner's own authorized broker capture is not a vendor preflight.
+            assert record.scope is (
+                EvidenceScope.AUTHORIZED_BROKER_CAPTURE
+                if record.provider == "MT5_BROKER"
+                else EvidenceScope.CONTROLLED_PREFLIGHT
+            )
             assert record.verified_in
 
 

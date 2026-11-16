@@ -295,7 +295,9 @@ def observe(
 
     journal = workspace.journal(timeframe)
     try:
-        evidence, previous = accept_evidence(journal, raw_evidence, timeframe)
+        evidence, previous = accept_evidence(
+            journal, raw_evidence, timeframe, scope=(policy.server, policy.symbol)
+        )
     except EvidenceRefused as refusal:
         result["state"] = "EVIDENCE_REFUSED"
         result["status"] = refusal.status

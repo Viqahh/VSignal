@@ -38,13 +38,18 @@ def _unique(pairs):
 
 
 def accept(
-    journal: Journal, raw: bytes, timeframe: str
+    journal: Journal, raw: bytes, timeframe: str, *, scope: tuple[str, str] | None = None
 ) -> tuple[BrokerEvidence, BrokerEvidence | None]:
     """Validate, bind and ingest one capture.
 
     Returns the accepted evidence and the evidence it replaced, so a caller can
     tell a new completed candle from a re-read of the same one. Raises
     `EvidenceRefused` for anything else, having already invalidated the source.
+
+    `scope` is the approved (server, symbol) when the deployment has an
+    approval to judge the capture against. It is the strongest statement of
+    which terminal may write here, so it wins; with no approval the journal
+    falls back to the scope its own first capture established.
     """
     if len(raw) > MAX_EVIDENCE_BYTES:
         journal.invalidate_source()
@@ -59,6 +64,11 @@ def accept(
         if evidence.timeframe != timeframe:
             # Evidence for one timeframe never lands in another's journal.
             raise ValueError("evidence timeframe differs from route")
+        if scope is not None and (evidence.server, evidence.symbol) != scope:
+            raise ValueError("evidence names a broker or symbol outside the approved scope")
+        conflict = journal.scope_conflict(evidence)
+        if conflict:
+            raise ValueError(conflict)
     except (ValidationError, ValueError, UnicodeError) as exc:
         journal.invalidate_source()
         raise EvidenceRefused(422, "invalid broker evidence") from exc
