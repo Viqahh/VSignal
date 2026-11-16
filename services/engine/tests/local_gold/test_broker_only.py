@@ -36,6 +36,12 @@ STEP = timedelta(minutes=15)
 LAST_BAR = NOW - STEP
 
 
+def bar_price(moment: datetime, base: Decimal = Decimal("2500")) -> Decimal:
+    """A bar's price from its own time, so a capture and an export of the
+    same bar agree whatever order or count they were generated in."""
+    return base + 100 - int((LAST_BAR - moment) / STEP)
+
+
 def seed(journal: Journal, bars: int, *, base: Decimal = Decimal("2500")) -> BrokerEvidence:
     """`bars` consecutive completed M15 candles, captured one per bar.
 
@@ -60,8 +66,8 @@ def seed(journal: Journal, bars: int, *, base: Decimal = Decimal("2500")) -> Bro
             bridge_read_after_utc=at,
             file_modified_utc=at - timedelta(seconds=2),
             terminal_capture_utc=at,
-            open=base + index, high=base + 3 + index,
-            low=base - 1 + index, close=base + 2 + index,
+            open=bar_price(bar, base), high=bar_price(bar, base) + 3,
+            low=bar_price(bar, base) - 1, close=bar_price(bar, base) + 2,
         )
         assert journal.ingest(last)
     assert last is not None

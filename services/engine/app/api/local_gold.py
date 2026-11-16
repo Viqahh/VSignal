@@ -462,6 +462,7 @@ def check(
             # only ways a broker-only pass reaches here unverified, and neither
             # is a tradable quote.
             market_data_provenance = BROKER_ONLY_SOURCE
+            history = journal.candle_provenance()
         # New-bar and expiry are checked here; duplicate and cooldown are durable in SQLite.
         if (
             new_candle_event
@@ -492,6 +493,9 @@ def check(
             "device_bound": journal.device_bound(),
             "verification": verification,
             "market_data_provenance": market_data_provenance,
+            # Only on the broker-only path, where part of the series may be
+            # attested history rather than witnessed capture.
+            **({"candle_history": history} if broker_only else {}),
             "broker_evidence_status": broker_evidence_status(evidence, policy, capture_checked_at),
             "reference_status": details.get("reference_status", "UNVERIFIED"),
             "trade_eligible": False,

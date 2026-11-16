@@ -170,6 +170,7 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
         <p className="mt-2 text-sm">Alert: {view.alert}. Delivery: {view.delivery}. Device: {view.device_bound ? "bound" : "not verified"}.</p>
         <p className="mt-2 text-sm">Broker Bid/Ask and spread for alerts: {view.quote_eligibility ?? "UNVERIFIED"}. Bar verification alone does not authorize an alert.</p>
         {view.verification === "BROKER_VERIFIED" && <p className="mt-2 text-sm">Broker-first: this decision came from the broker&apos;s own candles and was compared with no external provider. It can start and run monitoring; it never alerts and never becomes an order.</p>}
+        {view.candle_history && <p className="mt-2 text-sm">Riwayat candle: {view.candle_history.CAPTURE} captured live, {view.candle_history.BOOTSTRAP} bootstrapped from an owner-attested chart export. The decided candle itself is always a live capture.</p>}
         {view.handoff_withdrawal_failed ? <p role="alert" className="mt-2 rounded-md border border-destructive px-3 py-2 text-sm break-words">Cancelled, but the exported alert file could not be removed: {view.handoff_withdrawal_failed}. Delete it yourself before running the sender.</p> : null}
         <label className="mt-4 flex items-start gap-3 text-sm">
           <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => run("consent", event.target.checked)} className={`mt-0.5 size-6 shrink-0 ${focusRing}`} />

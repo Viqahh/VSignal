@@ -26,6 +26,12 @@ MINIMUM_BROKER_CANDLES = 60
 
 INSUFFICIENT_HISTORY = "Not enough completed broker candles to decide"
 
+#: Bootstrapped history may only ever sit *behind* the decision. The newest
+#: bar is the one a decision is taken on, so it must be the one this engine
+#: captured itself, challenge-bound and witnessed -- never one attested in an
+#: exported file.
+NEWEST_BAR_NOT_LIVE = "Newest broker candle is bootstrapped history, not a live capture"
+
 
 class InsufficientBrokerHistory(RuntimeError):
     """The broker has not yet been observed for long enough to decide."""
@@ -51,12 +57,14 @@ class BrokerCandleGateway:
         step = period(timeframe)
         rows = self._journal.closed_candles()
         candles: list[CrossAssetCandle] = []
+        origins: dict[datetime, str] = {}
         for row in rows:
             server_open = row["bar_open_server"]
             if not aligned(server_open, timeframe):
                 # A bar that does not sit on its own boundary is not this
                 # timeframe's bar, whatever the journal holds.
                 continue
+            origins[(server_open - offset).replace(tzinfo=UTC)] = row.get("origin", "CAPTURE")
             candles.append(
                 CrossAssetCandle(
                     provider=CrossAssetProviderId.MT5_BROKER,
@@ -71,6 +79,8 @@ class BrokerCandleGateway:
                 )
             )
         candles = _contiguous(candles, step)
+        if candles and origins.get(candles[-1].open_time) != "CAPTURE":
+            raise InsufficientBrokerHistory(NEWEST_BAR_NOT_LIVE)
         if len(candles) < MINIMUM_BROKER_CANDLES:
             raise InsufficientBrokerHistory(
                 f"{INSUFFICIENT_HISTORY}: {len(candles)} of {MINIMUM_BROKER_CANDLES} "

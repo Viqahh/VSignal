@@ -896,12 +896,22 @@ class Journal:
                 CREATE TABLE IF NOT EXISTS candles (
                     bar_open_server TEXT PRIMARY KEY, recorded TEXT NOT NULL,
                     open TEXT NOT NULL, high TEXT NOT NULL,
-                    low TEXT NOT NULL, close TEXT NOT NULL);
+                    low TEXT NOT NULL, close TEXT NOT NULL,
+                    origin TEXT NOT NULL DEFAULT 'CAPTURE');
                 CREATE TABLE IF NOT EXISTS cycles (
                     id INTEGER PRIMARY KEY, bar_open TEXT NOT NULL, recorded TEXT NOT NULL,
                     verification TEXT NOT NULL, reason TEXT NOT NULL, direction TEXT NOT NULL,
                     alert TEXT NOT NULL, session TEXT NOT NULL);
             """)
+            # A journal written before candle provenance existed has the
+            # table without the column. Everything already in it came from a
+            # live capture, which is exactly the column's default.
+            if "origin" not in {
+                row[1] for row in db.execute("PRAGMA table_info(candles)").fetchall()
+            }:
+                db.execute(
+                    "ALTER TABLE candles ADD COLUMN origin TEXT NOT NULL DEFAULT 'CAPTURE'"
+                )
             db.execute("BEGIN IMMEDIATE")
             held = db.execute("SELECT value FROM state WHERE key='timeframe'").fetchone()
             if held is None:
@@ -1132,6 +1142,16 @@ class Journal:
             row = db.execute("SELECT value FROM state WHERE key='last_view'").fetchone()
         return json.loads(row[0]) if row else None
 
+    def scope_conflict_for(self, server: str, symbol: str, timeframe: str) -> str | None:
+        """Why this (server, symbol, timeframe) does not belong to this journal."""
+        if timeframe != self.timeframe:
+            return "evidence timeframe differs from the journal"
+        with self.open() as db:
+            held = db.execute("SELECT value FROM state WHERE key='scope'").fetchone()
+        if held is not None and held[0] != f"{server}\x1f{symbol}":
+            return "evidence names a broker or symbol outside this journal"
+        return None
+
     def scope_conflict(self, evidence: BrokerEvidence) -> str | None:
         """Why this capture does not belong to this journal, if it does not.
 
@@ -1141,13 +1161,9 @@ class Journal:
         without naming any broker in the engine, and without needing a policy
         -- capture-only runs deliberately have none.
         """
-        if evidence.timeframe != self.timeframe:
-            return "evidence timeframe differs from the journal"
-        with self.open() as db:
-            held = db.execute("SELECT value FROM state WHERE key='scope'").fetchone()
-        if held is not None and held[0] != _scope_of(evidence):
-            return "evidence names a broker or symbol outside this journal"
-        return None
+        return self.scope_conflict_for(
+            evidence.server, evidence.symbol, evidence.timeframe
+        )
 
     def ingest(self, evidence: BrokerEvidence) -> bool:
         if self.scope_conflict(evidence):
@@ -1192,13 +1208,24 @@ class Journal:
             # the first reading of a bar: every later capture within the same
             # bar reports the same closed candle, and a changed one would be
             # the broker revising history, which is not adopted silently.
+            # A live capture always wins: it is challenge-bound and witnessed,
+            # where a bootstrapped bar is only attested. `INSERT OR REPLACE`
+            # would lose the first live reading of a bar, so the upgrade from
+            # BOOTSTRAP to CAPTURE is written explicitly and only that way.
+            row = (evidence.closed_open_server.isoformat(),
+                   evidence.bridge_read_after_utc.isoformat(),
+                   str(evidence.open), str(evidence.high),
+                   str(evidence.low), str(evidence.close))
             db.execute(
                 "INSERT OR IGNORE INTO candles "
-                "(bar_open_server,recorded,open,high,low,close) VALUES (?,?,?,?,?,?)",
-                (evidence.closed_open_server.isoformat(),
-                 evidence.bridge_read_after_utc.isoformat(),
-                 str(evidence.open), str(evidence.high),
-                 str(evidence.low), str(evidence.close)),
+                "(bar_open_server,recorded,open,high,low,close,origin) "
+                "VALUES (?,?,?,?,?,?,'CAPTURE')",
+                row,
+            )
+            db.execute(
+                "UPDATE candles SET recorded=?,open=?,high=?,low=?,close=?,origin='CAPTURE' "
+                "WHERE bar_open_server=? AND origin='BOOTSTRAP'",
+                (*row[1:], row[0]),
             )
             db.execute(
                 "DELETE FROM candles WHERE bar_open_server NOT IN "
@@ -1206,6 +1233,49 @@ class Journal:
                 (BROKER_CANDLE_HISTORY,),
             )
         return True
+
+    def ingest_history(self, bars, *, now: datetime) -> int:
+        """Write bootstrapped bars, never over a bar captured live.
+
+        One transaction: either the whole import lands or none of it does. A
+        bar this journal already holds is left exactly as it is, whatever its
+        provenance -- re-importing an overlapping export changes nothing, so
+        the operation is safe to repeat.
+        """
+        stamp = utc(now).isoformat()
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            before = db.execute("SELECT COUNT(*) FROM candles").fetchone()[0]
+            db.executemany(
+                "INSERT OR IGNORE INTO candles "
+                "(bar_open_server,recorded,open,high,low,close,origin) "
+                "VALUES (?,?,?,?,?,?,'BOOTSTRAP')",
+                [(bar.bar_open_server.isoformat(), stamp, str(bar.open),
+                  str(bar.high), str(bar.low), str(bar.close)) for bar in bars],
+            )
+            db.execute(
+                "DELETE FROM candles WHERE bar_open_server NOT IN "
+                "(SELECT bar_open_server FROM candles ORDER BY bar_open_server DESC LIMIT ?)",
+                (BROKER_CANDLE_HISTORY,),
+            )
+            after = db.execute("SELECT COUNT(*) FROM candles").fetchone()[0]
+        return max(0, after - before)
+
+    def candle_provenance(self) -> dict[str, int]:
+        """How many held bars were captured live, and how many bootstrapped.
+
+        A broker-only decision reads a series, and part of that series may be
+        history the owner attested rather than this engine witnessed. The
+        owner is told so, every time, rather than having to go and look.
+        """
+        with self.open() as db:
+            rows = db.execute(
+                "SELECT origin,COUNT(*) FROM candles GROUP BY origin"
+            ).fetchall()
+        held = {"CAPTURE": 0, "BOOTSTRAP": 0}
+        for origin, count in rows:
+            held[origin] = count
+        return held
 
     def closed_candles(self, limit: int = BROKER_CANDLE_HISTORY) -> list[dict]:
         """The completed broker bars this journal has seen, oldest first.
@@ -1220,14 +1290,15 @@ class Journal:
             ):
                 return []
             rows = db.execute(
-                "SELECT bar_open_server,open,high,low,close FROM candles "
+                "SELECT bar_open_server,open,high,low,close,origin FROM candles "
                 "ORDER BY bar_open_server DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return [
             {"bar_open_server": datetime.fromisoformat(row[0]),
              "open": Decimal(row[1]), "high": Decimal(row[2]),
-             "low": Decimal(row[3]), "close": Decimal(row[4])}
+             "low": Decimal(row[3]), "close": Decimal(row[4]),
+             "origin": row[5]}
             for row in reversed(rows)
         ]
 

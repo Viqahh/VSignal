@@ -47,6 +47,9 @@ export type View = {
   broker_evidence_status?: "BROKER_EVIDENCE_VALID" | "UNVERIFIED" | "STALE";
   reference_status?: "REFERENCE_AGREEMENT" | "REFERENCE_MISMATCH" | "NOT_COMPARED"
     | "UNVERIFIED" | "STALE";
+  // Broker-only path only: how much of the decided series this engine
+  // witnessed itself, and how much the owner attested from a chart export.
+  candle_history?: { CAPTURE: number; BOOTSTRAP: number };
   trade_eligible?: boolean;
   reason: string;
   broker: null | { server: string; symbol: string; bid: string; ask: string;
