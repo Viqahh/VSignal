@@ -67,14 +67,59 @@ def find_unsupported_claim(text: str) -> str | None:
     return find_affirmative_match(text, _PROHIBITED_PATTERNS)
 
 
+def _interpretation_prose(reading: ChartReading) -> list[str]:
+    """Every v0.2 (A2C) field that carries the provider's own judgment.
+
+    The same split as v0.1 applies, for the same reason: a field holding
+    literal chart-visible content is user/image content and is not
+    scanned, while a field holding the provider's interpretation is a
+    VSignal-surfaced claim and is. So `IndicatorReading.name`/`.reading`
+    — labels and values read off the screen, the direct analogue of
+    `visible_indicators` — are excluded, and `.interpretation` is
+    included.
+
+    Evidence strings are included deliberately: evidence is the
+    provider's account of what it saw, written by the provider, and it
+    is rendered as justification. "Guaranteed profit setup visible at
+    support" must not reach the UI merely because it was filed under
+    evidence.
+    """
+    texts: list[str] = []
+
+    if reading.market_structure is not None:
+        texts.extend(reading.market_structure.value.evidence)
+
+    for zone in reading.level_zones:
+        texts.extend(zone.value.evidence)
+        if zone.value.invalidation is not None:
+            texts.append(zone.value.invalidation)
+
+    for indicator in reading.indicator_readings:
+        if indicator.value.interpretation is not None:
+            texts.append(indicator.value.interpretation)
+
+    for scenario in reading.conditional_scenarios:
+        texts.extend(scenario.value.evidence)
+        texts.append(scenario.value.trigger)
+        texts.append(scenario.value.invalidation)
+        if scenario.value.confirmation is not None:
+            texts.append(scenario.value.confirmation)
+
+    return texts
+
+
 def validate_chart_reading_claims(reading: ChartReading) -> str | None:
     """Scan only the provider's own interpretive prose: the
-    `trend_structure` observation and the extraction `limitations`.
-    `visible_indicators`/`annotations` are literal chart-visible content
-    and are deliberately never scanned — see module docstring."""
+    `trend_structure` observation, the extraction `limitations`, and the
+    v0.2 structured-interpretation judgment fields
+    (`_interpretation_prose`). `visible_indicators`/`annotations` — and
+    an `IndicatorReading`'s literal `name`/`reading` — are literal
+    chart-visible content and are deliberately never scanned; see the
+    module docstring."""
     texts: list[str] = list(reading.limitations)
     if reading.trend_structure is not None:
         texts.append(reading.trend_structure.value)
+    texts.extend(_interpretation_prose(reading))
 
     for text in texts:
         hit = find_unsupported_claim(text)

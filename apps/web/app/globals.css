@@ -1558,3 +1558,52 @@ label[for="chart-file-input"]:active {
   color: var(--muted);
   max-width: 72ch;
 }
+
+/* ---------------------------------------------------------------------
+ * A2C: Chart Review structured interpretation.
+ *
+ * Deliberately four rules over existing tokens rather than a new card
+ * system: the interpretation blocks are compact sub-cards inside an
+ * existing `.vs-card`, so they inherit the dark/gold surface, spacing
+ * scale and border colour already in use. `auto-fit` keeps two zones or
+ * two scenarios side by side on desktop and stacked on a phone with no
+ * media query and no empty column.
+ * ------------------------------------------------------------------ */
+.vs-interp {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: var(--s3);
+}
+
+.vs-interp__item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--s3);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.vs-interp__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.vs-interp__price {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.vs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

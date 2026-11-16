@@ -65,7 +65,7 @@ describe("History detail page", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders a stored CHART_REVIEW artifact with the authoritative-first hierarchy, no retry button", async () => {
+  it("renders a stored CHART_REVIEW artifact with the A2C hierarchy, no retry button", async () => {
     getHistoryDetailMock.mockResolvedValueOnce({
       id: ENTRY_ID,
       artifact_type: "CHART_REVIEW",
@@ -78,7 +78,12 @@ describe("History detail page", () => {
 
     render(<HistoryDetailPage />);
 
-    await waitFor(() => expect(screen.getByText("Authoritative Market Data")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Visual Analysis Summary")).toBeInTheDocument());
+    // A2C moved the authoritative table into Advanced Evidence; the
+    // decision source and the data provenance must both still be present
+    // on a replayed historical artifact.
+    expect(screen.getByText("Technical Bias (Decides)")).toBeInTheDocument();
+    expect(screen.getByText("Market Data Source")).toBeInTheDocument();
     expect(screen.getByText("From Image · Non-Authoritative")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try Again" })).not.toBeInTheDocument();
   });

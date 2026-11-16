@@ -209,7 +209,7 @@ test.describe("A5 History / Journal", () => {
     });
     await page.getByRole("button", { name: "Review Chart with AI" }).click();
     await expect(
-      page.getByText("Authoritative Market Data"),
+      page.getByText("Technical Bias (Decides)"),
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Save to History" }).click();
@@ -220,7 +220,7 @@ test.describe("A5 History / Journal", () => {
 
     await page.goto(`/history/${HISTORY_ID}`);
     await expect(
-      page.getByText("Authoritative Market Data"),
+      page.getByText("Technical Bias (Decides)"),
     ).toBeVisible();
     await expect(
       page.getByText("From Image · Non-Authoritative"),

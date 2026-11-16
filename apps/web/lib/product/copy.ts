@@ -10,7 +10,13 @@ import type { ExplanationStatus, ExplanationReasonCode } from "../contracts/expl
 import type {
   ChartReviewResult,
   ChartReviewStatus,
+  LevelInteraction,
+  LevelKind,
+  MomentumState,
   ReconciliationClassification,
+  ScenarioBias,
+  StructurePhase,
+  TrendDirection,
 } from "../contracts/chartReview";
 
 export function readableCode(code: string): string {
@@ -601,3 +607,61 @@ export function chartVerificationStatus(
           : "These checks found a conflict rather than confirming a match. See the details below.";
   return { label: "Not Verified", verified: false, detail };
 }
+
+/* ---------------------------------------------------------------------
+ * A2C: display copy for `chart-reading-schema-v0.2` interpretation
+ * enums.
+ *
+ * Exhaustive `Record`s over the contract's own enums rather than string
+ * prettifiers, for the same reason `RECONCILIATION_COPY` above is: the
+ * compiler then refuses to build if the engine adds a member and the UI
+ * has no wording for it, instead of shipping a raw `LOWER_HIGH` to a
+ * user. The wording stays descriptive -- "Breaking Out", never "Buy
+ * Setup" -- because these labels describe a screenshot, not a decision.
+ * ------------------------------------------------------------------ */
+export const TREND_DIRECTION_COPY: Record<TrendDirection, string> = {
+  UPTREND: "Uptrend",
+  DOWNTREND: "Downtrend",
+  RANGE: "Ranging",
+  UNCLEAR: "Unclear",
+};
+
+export const SWING_LABEL_COPY: Record<
+  "HIGHER_HIGH" | "HIGHER_LOW" | "LOWER_HIGH" | "LOWER_LOW",
+  string
+> = {
+  HIGHER_HIGH: "Higher High",
+  HIGHER_LOW: "Higher Low",
+  LOWER_HIGH: "Lower High",
+  LOWER_LOW: "Lower Low",
+};
+
+export const STRUCTURE_PHASE_COPY: Record<StructurePhase, string> = {
+  BREAKOUT: "Breaking Out",
+  BREAKDOWN: "Breaking Down",
+  CONSOLIDATION: "Consolidating",
+  NOT_VISIBLE: "Not Visible",
+};
+
+export const MOMENTUM_COPY: Record<MomentumState, string> = {
+  EXPANDING: "Expanding",
+  CONTRACTING: "Contracting",
+  NEUTRAL: "Neutral",
+  NOT_VISIBLE: "Not Visible",
+};
+
+export const LEVEL_KIND_COPY: Record<LevelKind, string> = {
+  SUPPORT: "Support",
+  RESISTANCE: "Resistance",
+};
+
+export const LEVEL_INTERACTION_COPY: Record<LevelInteraction, string> = {
+  RETEST: "Retested",
+  REJECTION: "Rejected",
+  BREAK: "Broken",
+};
+
+export const SCENARIO_BIAS_COPY: Record<ScenarioBias, string> = {
+  BULLISH: "If Price Rises",
+  BEARISH: "If Price Falls",
+};

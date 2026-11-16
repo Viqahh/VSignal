@@ -55,6 +55,15 @@ export function buildChartReviewMatchFixture(): ChartReviewResult {
         visible_indicators: [],
         annotations: [],
         limitations: [],
+        // A v0.1-shaped reading: parsing a stored pre-A2C artifact
+        // through `chartReadingSchema` yields exactly these empty
+        // collections, so the fixture matches the post-parse type.
+        // `tests/unit/chartReviewInterpretation.test.ts` pins the raw
+        // key-absent JSON separately.
+        market_structure: null,
+        level_zones: [],
+        indicator_readings: [],
+        conditional_scenarios: [],
       },
       provider: "GEMINI",
       model: "gemini-3.8-flash",
@@ -209,6 +218,94 @@ export function buildChartReviewPriceLevelsOnlyFixture(): ChartReviewResult {
         ],
         resistance_candidates: [
           { value: "82000.00000000", source: "IMAGE_EXTRACTION", authoritative: false },
+        ],
+      },
+    },
+  };
+}
+
+/**
+ * A2C: the same MATCH result carrying a full `chart-reading-schema-v0.2`
+ * interpretation -- every block populated, so a UI test can assert each
+ * section renders and that nothing numeric/predictive appears.
+ */
+export function buildChartReviewInterpretationFixture(): ChartReviewResult {
+  const match = buildChartReviewMatchFixture();
+  const reading = match.ai_chart_reading!.reading;
+  return {
+    ...match,
+    provenance: {
+      ...PROVENANCE,
+      contract_version: "chart-review-v0.2",
+      prompt_version: "chart-review-prompt-v0.3",
+      schema_version: "chart-reading-schema-v0.2",
+    },
+    ai_chart_reading: {
+      ...match.ai_chart_reading!,
+      schema_version: "chart-reading-schema-v0.2",
+      prompt_version: "chart-review-prompt-v0.3",
+      reading: {
+        ...reading,
+        market_structure: {
+          value: {
+            trend_direction: "UPTREND",
+            swing_sequence: ["HIGHER_LOW", "HIGHER_HIGH"],
+            phase: "BREAKOUT",
+            momentum: "EXPANDING",
+            evidence: ["two rising swing lows left of centre"],
+          },
+          source: "IMAGE_EXTRACTION",
+          authoritative: false,
+        },
+        level_zones: [
+          {
+            value: {
+              kind: "SUPPORT",
+              lower: "79800.00000000",
+              upper: "80010.00000000",
+              evidence: ["horizontal line drawn across two prior lows"],
+              interactions: ["RETEST"],
+              invalidation: "a candle close below the zone",
+            },
+            source: "IMAGE_EXTRACTION",
+            authoritative: false,
+          },
+        ],
+        indicator_readings: [
+          {
+            value: { name: "RSI(14)", reading: "58", interpretation: "above the midline" },
+            source: "IMAGE_EXTRACTION",
+            authoritative: false,
+          },
+          {
+            value: { name: "MACD", reading: null, interpretation: null },
+            source: "IMAGE_EXTRACTION",
+            authoritative: false,
+          },
+        ],
+        conditional_scenarios: [
+          {
+            value: {
+              bias: "BULLISH",
+              evidence: ["price holding above the drawn support"],
+              trigger: "a break above the marked swing high",
+              confirmation: "a close above it on the next candle",
+              invalidation: "a close back under the support zone",
+            },
+            source: "IMAGE_EXTRACTION",
+            authoritative: false,
+          },
+          {
+            value: {
+              bias: "BEARISH",
+              evidence: ["the support zone has already been retested twice"],
+              trigger: "a close below the support zone",
+              confirmation: null,
+              invalidation: "a reclaim of the zone from below",
+            },
+            source: "IMAGE_EXTRACTION",
+            authoritative: false,
+          },
         ],
       },
     },
