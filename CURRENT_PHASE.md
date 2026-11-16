@@ -1,5 +1,41 @@
 # Current Phase
 
+**A2C — Chart Review Interpretation v0.2 = `AUTHORIZED / IMPLEMENTATION
+(PARALLEL NON-RELEASE WORKSTREAM)` (owner authorization, 2026-11-16).**
+Phase prompt:
+`prompts/OPTION_A_A2C_CHART_REVIEW_INTERPRETATION_PROMPT.md`;
+specification basis: `docs/RESEARCH_AND_SYSTEM_SPEC.md` §19 (§19.5-§19.7).
+A2C adds a **strictly additive, versioned** `chart-reading-schema-v0.2` /
+`chart-review-v0.2` / `chart-review-prompt-v0.2` carrying structured
+interpretation — market structure, support/resistance zones,
+visible-indicator interpretation and conditional bullish/bearish
+scenarios — plus the re-hierarchized Chart Review UI. Every
+interpretation claim must carry a substantive written justification or
+it is refused as `INVALID_RESPONSE`; that check is **structural only**,
+and **no semantic or image-level grounding is claimed or implemented** —
+nothing re-reads the screenshot, so a fluent fabrication passes schema
+validation and is rendered as the provider's non-authoritative claim.
+A pre-A2C History capture token still verifies: the canonical payload is
+now built at the schema version the artifact declares, with the v0.2
+fields dropped only when empty, so a v0.1 label carrying v0.2 content
+still fails closed. **This changes no
+decision authority:** the deterministic engine remains the sole BUY /
+SELL / NO_TRADE source, reconciliation and `chart-reconciliation-v0.2`
+are untouched, and `MISSING_CONTEXT` / `Not Verified` stays fail-closed
+without a UTC timestamp. **Explicitly out of scope:** pixel/coordinate
+annotation overlay, any probability/confidence/win-rate value, any trade
+recommendation from an image, and any change to strategy, risk, NEWS,
+monitoring, provider selection or production defaults.
+
+**A2C does not alter the release lineage.** **A12 remains the active
+closeout** (`CLOSEOUT / INDEPENDENT ACCEPTANCE PENDING`) and A2C neither
+advances nor claims any part of it; **A13 remains `LOCKED / FUTURE`**;
+and the **A2A/A2B acceptances are untouched** — `chart-reading-schema-v0.1`
+remains a valid, supported, replayable contract, which is why every v0.2
+field is nullable or empty-defaulted. A2C is a **non-release** workstream:
+local implementation and local verification only, with no push, merge or
+deployment authorized by this entry.
+
 **Latest merged-main handoff (A13A design only):** A12B–A12F are merged
 through `df4b03e1baf89d891bc3f89f079c567a982db398`; older A12
 phase labels below are historical snapshots. A13A's focused source audit

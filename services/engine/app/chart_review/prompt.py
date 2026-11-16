@@ -31,6 +31,11 @@ REQUIRED_OUTPUT_SECTIONS: tuple[str, ...] = (
     "visible_indicators",
     "annotations",
     "limitations",
+    # chart-reading-schema-v0.2 (A2C) structured interpretation.
+    "market_structure",
+    "level_zones",
+    "indicator_readings",
+    "conditional_scenarios",
 )
 
 #: Mandatory prompt constraints — deterministic, never provider-specific.
@@ -42,6 +47,15 @@ PROMPT_CONSTRAINTS: tuple[str, ...] = (
     "you do not decide final reconciliation status; report only what you observe",
     "do not manufacture a missing field; leave it null/empty instead",
     "report extraction limitations qualitatively, never as a numeric score",
+    # A2C interpretation constraints. The schema enforces each of these
+    # mechanically as well; stating them here is what lets a cooperative
+    # model comply instead of being rejected.
+    "every structural, zone, indicator or scenario claim must cite visible evidence",
+    "omit any interpretation you cannot ground in the image rather than inferring it",
+    "interpret an indicator only when its value is actually legible on screen",
+    "a scenario is conditional and educational, never a trade recommendation",
+    "state both the trigger and the invalidation condition for every scenario",
+    "never rank scenarios or imply one is more likely than the other",
 )
 
 

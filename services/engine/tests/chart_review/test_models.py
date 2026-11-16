@@ -109,11 +109,14 @@ def test_price_observation_holds_decimal_not_float():
 
 
 def test_frozen_version_constants_exact():
+    # A2C bumped the reading/contract/prompt triple to v0.2. The context
+    # version and -- importantly -- the reconciliation version are
+    # unchanged: A2C adds interpretation and changes no comparison rule.
     assert CHART_REVIEW_CONTEXT_VERSION == "chart-review-context-v0.1"
-    assert CHART_READING_SCHEMA_VERSION == "chart-reading-schema-v0.1"
-    assert CHART_REVIEW_CONTRACT_VERSION == "chart-review-v0.1"
+    assert CHART_READING_SCHEMA_VERSION == "chart-reading-schema-v0.2"
+    assert CHART_REVIEW_CONTRACT_VERSION == "chart-review-v0.2"
     assert CHART_RECONCILIATION_VERSION == "chart-reconciliation-v0.2"
-    assert CHART_REVIEW_PROMPT_VERSION == "chart-review-prompt-v0.1"
+    assert CHART_REVIEW_PROMPT_VERSION == "chart-review-prompt-v0.2"
 
 
 # --- Finding 2: visible_timestamp must be exactly UTC ---------------------

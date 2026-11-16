@@ -73,6 +73,25 @@ promote your own "source" or "authoritative" fields — those are assigned \
 mechanically by VSignal after your response is parsed, not authored by \
 you.
 
+market_structure, level_zones, indicator_readings and \
+conditional_scenarios are structured interpretation. They are optional: \
+omit a block entirely rather than filling it with anything you cannot \
+point to in the image.
+Every structural claim, zone, indicator interpretation and scenario must \
+cite what you actually saw in its evidence; an interpretation without \
+visible evidence is rejected, so omit it instead.
+Interpret an indicator only when its value is legible on screen. If an \
+indicator is not present or not readable, leave it out — never infer EMA, \
+RSI, MACD or volume from price action alone.
+A conditional scenario describes what the chart would have to do. It is \
+educational, never a trade recommendation, entry, stop, target or \
+position size, and it must state both the trigger that would activate it \
+and the condition that would invalidate it. Provide at most one bullish \
+and one bearish scenario, and never rank them or imply either is more \
+likely.
+Never output a probability, confidence, win rate, expectancy or any other \
+numeric likelihood in any field.
+
 Return only the requested structured JSON.\
 """
 

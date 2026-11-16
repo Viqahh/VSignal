@@ -129,6 +129,12 @@ def test_all_null_and_empty_reading_still_validates():
         "visible_indicators": [],
         "annotations": [],
         "limitations": [],
+        # chart-reading-schema-v0.2 interpretation blocks: absent is the
+        # canonical "saw nothing interpretable" answer.
+        "market_structure": None,
+        "level_zones": [],
+        "indicator_readings": [],
+        "conditional_scenarios": [],
     }
     assert set(response) == set(adapted["required"])
     reading = ChartReading.model_validate(response)

@@ -90,3 +90,32 @@ At the end of a phase:
    - anything intentionally not implemented because it belongs to a later phase.
 
 Never claim success if required checks were not run.
+
+## Parallel non-release workstreams (governance exception)
+
+"Scope discipline" above requires implementing **only the active
+phase**. That rule assumes one release lineage at a time, and it would
+otherwise forbid any work outside it — including work the owner has
+explicitly authorized.
+
+A second workstream is therefore permitted **only** when all of the
+following hold:
+
+1. the owner has authorized it explicitly, by name;
+2. it is recorded in `CURRENT_PHASE.md` as a parallel **non-release**
+   workstream, with its own phase prompt in `prompts/`;
+3. it does not advance, block, re-open, or claim acceptance of the
+   active release lineage, and does not alter any accepted phase's
+   acceptance status;
+4. any contract change it makes is versioned and strictly additive, so
+   the accepted contract stays valid and replayable;
+5. it stops after local implementation and local verification — push,
+   merge, release, and deployment stay with the owner.
+
+Anything failing one of these conditions is out of scope: stop and
+report the conflict, exactly as the "Mandatory reading order" section
+requires.
+
+**Currently authorized parallel workstream:** A2C — Chart Review
+Interpretation v0.2 (2026-11-16), see
+`prompts/OPTION_A_A2C_CHART_REVIEW_INTERPRETATION_PROMPT.md`.
