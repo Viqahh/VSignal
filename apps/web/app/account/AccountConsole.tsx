@@ -59,6 +59,15 @@ const BADGE_FOR: Record<string, "good" | "bad" | "warn" | "flat"> = {
 };
 const badge = (value: string | null | undefined) => BADGE_FOR[value ?? ""] ?? "flat";
 
+type SmokePreview = {
+  account_masked: string; server: string; symbol: string; side: "BUY" | "SELL";
+  lot: string; entry_quote: string; sl: string; tp: string; commission: string;
+  max_cash_loss: string; notional_exposure_usd: string; max_exposure_lots: string;
+  approval_expires_no_later_than_utc: string; positions_total: number;
+  pending_orders_total: number; reference_status: string; ready: boolean;
+  risk_gates: { name: string; state: string; detail: string }[];
+};
+
 export function AccountConsole({ accountOnly = false, localEnabled = false }: { accountOnly?: boolean; localEnabled?: boolean }) {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [signedIn, setSignedIn] = useState(false);
@@ -68,6 +77,7 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
   const [timeframe, setTimeframe] = useState<Timeframe>("M15");
   const [enrollment, setEnrollment] = useState("");
   const [mobileId, setMobileId] = useState("");
+  const [smokePreview, setSmokePreview] = useState<SmokePreview | null>(null);
 
   const run = useCallback(async (work: () => Promise<void>) => {
     setBusy(true);
@@ -79,6 +89,7 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
       if (cause instanceof Refused && cause.status === 401) {
         setSignedIn(false);
         setDashboard(null);
+        setSmokePreview(null);
       }
     } finally {
       setBusy(false);
@@ -89,7 +100,15 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
     const next = await call<Dashboard>("dashboard");
     setDashboard(next);
     setSignedIn(true);
+    setSmokePreview(null);
   }, []);
+
+  useEffect(() => {
+    if (!smokePreview) return;
+    const remaining = Date.parse(smokePreview.approval_expires_no_later_than_utc) - Date.now();
+    const timer = window.setTimeout(() => setSmokePreview(null), Math.max(0, remaining));
+    return () => window.clearTimeout(timer);
+  }, [smokePreview]);
 
   // One attempt on load: the session lives in an httpOnly cookie, so the page
   // cannot tell whether it is signed in without asking.
@@ -529,6 +548,52 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
           </p>
         )}
       </Card>
+
+      {!dashboard.synthetic_deployment && <Card title="Uji transport Demo — pratinjau saja"
+        aside={<Badge kind="warn">TANPA ORDER</Badge>}>
+        <p className="text-sm text-muted-foreground">
+          BUY 0,01 lot dipilih pemilik untuk memeriksa jalur terminal. Ini bukan sinyal AI dan
+          tombol ini hanya membaca harga serta gerbang risiko; pengiriman order tetap nonaktif.
+        </p>
+        <button type="button" className={`${control} mt-3 border border-primary text-primary`}
+          disabled={busy || execution.connection.kind !== "MT5_LOCAL"}
+          onClick={() => void run(async () => {
+            setSmokePreview(null);
+            const preview = await call<SmokePreview>("demo-smoke-preview", { side: "BUY" });
+            setSmokePreview(preview);
+            setNotice("Pratinjau dibaca. Belum ada order atau persetujuan pengiriman.");
+          })}>
+          Lihat pratinjau BUY 0,01 lot
+        </button>
+        {execution.connection.kind !== "MT5_LOCAL" && <p className="mt-2 text-xs text-muted-foreground">
+          Hubungkan MT5 Demo baca saja untuk melihat pratinjau.
+        </p>}
+        {smokePreview && <div className="mt-4 rounded-md border border-border p-3 text-sm" role="status">
+          <p className="font-semibold">DEMO_TRANSPORT_SMOKE · {smokePreview.ready ? "Gerbang lulus" : "Terblokir"}</p>
+          <p className="text-xs text-muted-foreground">Pembanding: {smokePreview.reference_status}. Bukan keputusan AI.</p>
+          <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+            <Figure label="Akun Demo" value={`${smokePreview.server} · ${smokePreview.account_masked}`} />
+            <Figure label="Simbol / arah" value={`${smokePreview.symbol} · ${smokePreview.side}`} />
+            <Figure label="Lot" value={smokePreview.lot} />
+            <Figure label="Harga masuk broker" value={smokePreview.entry_quote} />
+            <Figure label="Stop loss / take profit" value={`${smokePreview.sl} / ${smokePreview.tp}`} />
+            <Figure label="Komisi minimum (USD)" value={smokePreview.commission} />
+            <Figure label="Kerugian terencana maksimum (USD)" value={smokePreview.max_cash_loss} />
+            <Figure label="Eksposur nosional (USD)" value={smokePreview.notional_exposure_usd} />
+            <Figure label="Batas lot eksposur" value={smokePreview.max_exposure_lots} />
+            <Figure label="Posisi / order tertunda" value={`${smokePreview.positions_total} / ${smokePreview.pending_orders_total}`} />
+            <Figure label="Batas akhir persetujuan" value={smokePreview.approval_expires_no_later_than_utc} />
+          </dl>
+          <p className="mt-3 font-semibold">Gerbang eksekusi dan risiko</p>
+          <ul className="mt-2 space-y-1">
+            {smokePreview.risk_gates.map((gate) => <li key={gate.name}>
+              <Badge kind={gate.state === "PASS" ? "good" : "bad"}>{gate.state}</Badge>
+              <span className="ml-2">{gate.name}: {gate.detail}</span>
+            </li>)}
+          </ul>
+          <p className="mt-3 text-xs text-amber-200">Pratinjau hilang saat kedaluwarsa. Order memerlukan persetujuan terpisah atas rincian persis ini.</p>
+        </div>}
+      </Card>}
 
       <Card title="Kinerja">
         <p className="text-sm text-muted-foreground">{dashboard.performance.boundary}</p>

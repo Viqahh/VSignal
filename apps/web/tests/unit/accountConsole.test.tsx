@@ -224,6 +224,32 @@ describe("account console", () => {
     expect(screen.getByText(/Koneksi Demo siap/)).toBeTruthy();
   });
 
+  it("shows an authenticated BUY transport preview without offering order submission", async () => {
+    const base = dashboard();
+    fetchMock.mockImplementation((url: string) => url.endsWith("/demo-smoke-preview")
+      ? answer({
+          origin: "DEMO_TRANSPORT_SMOKE", ready: true, account_masked: "****123",
+          server: "Monex-Demo", symbol: "XAUUSD.m", side: "BUY", lot: "0.01",
+          entry_quote: "2700.20", sl: "2696.20", tp: "2706.20",
+          commission: "0.02", max_cash_loss: "4.22",
+          notional_exposure_usd: "2700.20", max_exposure_lots: "0.01",
+          positions_total: 0, pending_orders_total: 0,
+          reference_status: "NOT_APPLICABLE_TRANSPORT_SMOKE",
+          approval_expires_no_later_than_utc: new Date(Date.now() + 120_000).toISOString(),
+          risk_gates: [{ name: "Kill switch", state: "PASS", detail: "Off." }],
+        })
+      : answer(dashboard({ synthetic_deployment: false, execution: {
+          ...base.execution, connection: { kind: "MT5_LOCAL" },
+        } })));
+    render(<AccountConsole />);
+    fireEvent.click(await screen.findByRole("button", { name: "Lihat pratinjau BUY 0,01 lot" }));
+    expect((await screen.findAllByText("2700.20")).length).toBeGreaterThan(0);
+    expect(screen.getByText("4.22")).toBeTruthy();
+    expect(screen.getByText(/Bukan keputusan AI/)).toBeTruthy();
+    expect(bodyOf("/api/platform/demo-smoke-preview")).toEqual({ side: "BUY" });
+    expect(urls()).not.toContain("/api/platform/demo-smoke-submit");
+  });
+
   it("engages the kill switch and locks the settings form behind it", async () => {
     fetchMock.mockImplementation((url: string) =>
       url.endsWith("/exec-kill")
