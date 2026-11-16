@@ -91,7 +91,9 @@ def test_provider_delay_uses_completion_time(
         assert result["checked_at_utc"] == finished.isoformat()
         assert result["decision"]["generated_at"] == started.isoformat()
         assert result["broker"]["chart_price_basis"] == "BID"
-        assert result["reference"]["price_basis"] == "UNSPECIFIED"
+        # The approved policy declares the reference basis; the
+        # comparison reports what it compared against.
+        assert result["reference"]["price_basis"] == "BID"
         assert journal.last_view()["checked_at_utc"] == finished.isoformat()
         # Capture-time validity does not keep monitoring from running on; a
         # stale quote costs this bar its alert, not the session.

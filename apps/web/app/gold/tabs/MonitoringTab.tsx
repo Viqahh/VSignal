@@ -152,7 +152,7 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
           <h2 id="reference-heading" className="font-semibold">Twelve Data reference</h2>
           {view.reference ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
             <dt>Source</dt><dd className="break-words">{view.reference.provider} / {view.reference.symbol}</dd>
-            <dt>Basis harga referensi</dt><dd>{view.reference.price_basis === "MID" ? "UNSPECIFIED" : view.reference.price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
+            <dt>Basis harga referensi</dt><dd>{view.reference.price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
             <dt>Closed {timeframe} UTC</dt><dd className="break-words">{formatUtcTimestamp(view.reference.open_utc, true)}</dd>
             <dt>Close</dt><dd className="break-words">{view.reference.close}</dd>
             <dt>Absolute OHLC differences</dt><dd className="break-words">{view.differences ? Object.entries(view.differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>

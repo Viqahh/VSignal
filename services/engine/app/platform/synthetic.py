@@ -114,6 +114,8 @@ def approval(now: datetime, timeframe: str) -> ApprovedPolicy:
         approval_id=f"{APPROVAL_PREFIX}{suffix}",
         timeframe=timeframe,
         chart_price_basis="BID",
+        reference_price_basis="BID",
+        reference_basis_proof_id=APPROVAL_PREFIX,
         source_rights_id=APPROVAL_PREFIX,
         utc_dst_proof_id=APPROVAL_PREFIX,
         host_clock_proof_id=APPROVAL_PREFIX,

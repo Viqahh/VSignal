@@ -326,7 +326,7 @@ not a delivery channel in any case — delivery stays DISABLED behind G7.
 | --- | --- | --- |
 | G1 | Compile the approved EA source | NOT GRANTED |
 | G2 | Install it and attach it to a dedicated chart, SAS StarEA untouched | NOT GRANTED |
-| G3 | Approved policy: dated UTC/DST rule, host-clock proof, source rights, bounds, tolerance | NOT GRANTED |
+| G3 | Approved policy: dated UTC/DST rule, host-clock proof, source rights, bounds, tolerance, **and the reference price basis with its own attestation** | NOT GRANTED |
 | G4 | Approved quote/spread policy | NOT GRANTED |
 | G5 | Owner-attested device binding | NOT GRANTED |
 | G6 | One authorized real-broker monitoring window | NOT GRANTED |

@@ -54,6 +54,8 @@ def synthetic_policy(now: datetime, timeframe: str = "M15") -> ApprovedPolicy:
         approval_id="SYNTHETIC-ONLY" if timeframe == "M15" else f"SYNTHETIC-ONLY-{timeframe}",
         timeframe=timeframe,
         chart_price_basis="BID",
+        reference_price_basis="BID",
+        reference_basis_proof_id="SYNTHETIC-ONLY",
         source_rights_id="SYNTHETIC-ONLY",
         utc_dst_proof_id="SYNTHETIC-ONLY",
         broker_utc_offset_seconds=0,

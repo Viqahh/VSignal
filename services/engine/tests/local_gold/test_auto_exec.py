@@ -70,6 +70,7 @@ def approval(timeframe: str = "M15", **overrides) -> ApprovedPolicy:
         "approval_id": "SYNTHETIC-ONLY", "source_rights_id": "SYNTHETIC-ONLY",
         "utc_dst_proof_id": "SYNTHETIC-ONLY", "timeframe": timeframe,
         "chart_price_basis": "BID", "broker_utc_offset_seconds": 0,
+        "reference_price_basis": "BID", "reference_basis_proof_id": "SYNTHETIC-ONLY",
         "valid_from_utc": NOW - timedelta(hours=1), "valid_until_utc": NOW + timedelta(hours=1),
         "max_bridge_lag_seconds": 10, "max_quote_age_seconds": 600,
         "max_bar_age_seconds": 900, "max_reference_age_seconds": 900,
@@ -299,6 +300,17 @@ def test_the_view_must_be_the_decision_the_cycle_verified(store, broker, journal
     record(journals["M15"], bar=M15_BAR, **change)
     assert tick(store, broker, journals)["timeframes"]["M15"]["state"] == "VIEW_MISMATCH"
     assert store.orders() == []
+
+
+def test_a_reference_basis_refusal_reaches_no_order(store, broker, journals):
+    """G3: an undeclared or unlike reference basis is UNAVAILABLE, so it is
+    never executable. Monitoring being approved and running is not an
+    execution authorization -- only a VERIFIED cycle is a candidate at all."""
+    store.save_settings(on())
+    record(journals["M15"], bar=M15_BAR, verification="UNAVAILABLE")
+    result = tick(store, broker, journals)
+    assert result["timeframes"]["M15"]["state"] == "NOT_VERIFIED"
+    assert store.orders() == [] and store.auto_attempts() == []
 
 
 def test_a_journal_of_another_timeframe_is_never_read_as_this_one(journals):

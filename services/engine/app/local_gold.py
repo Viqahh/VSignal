@@ -265,6 +265,11 @@ class ApprovedPolicy(BaseModel):
     alert_expiry_seconds: int = Field(gt=0)
     cooldown_seconds: int = Field(ge=0)
     max_monitor_gap_seconds: int = Field(gt=0)
+    # The broker states its own basis in every capture; the reference provider
+    # states nothing, so the basis of the reference series is an owner-attested
+    # fact, approved like the host-clock and quote policies, or it is unknown.
+    reference_price_basis: Literal["BID", "ASK", "MID", "LAST"] | None = None
+    reference_basis_proof_id: str | None = Field(default=None, min_length=1, max_length=128)
     monitoring_session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{8,64}$")
     max_session_provider_requests: int | None = Field(default=None, ge=1, le=32)
 
@@ -291,6 +296,10 @@ class ApprovedPolicy(BaseModel):
             or not self.max_host_clock_drift_seconds.is_finite()
         ):
             raise ValueError("complete separately approved host clock policy required")
+        if (self.reference_price_basis is None) != (self.reference_basis_proof_id is None):
+            # A basis without an attestation is a guess, and an attestation
+            # without a basis attests to nothing.
+            raise ValueError("reference price basis needs its own attestation")
         quote_fields = (self.quote_policy_id, self.max_quote_entry_delta, self.max_spread)
         if any(value is not None for value in quote_fields) and (
             not self.quote_policy_id
@@ -379,6 +388,12 @@ def completed_bar(now: datetime, timeframe: str = "M15") -> datetime:
 
 UNBOUND_CAPTURE_REASON = "Capture provenance unbound: no server-issued challenge"
 TIMEFRAME_REASON = "Broker timeframe differs from approved policy"
+# Two reasons a comparison cannot be made at all, kept distinct from MISMATCH
+# so a basis problem can never be mistaken for prices that disagree, nor
+# silenced by widening `max_price_delta`.
+REFERENCE_BASIS_UNDECLARED = "Reference price basis undeclared in the approved policy"
+REFERENCE_BASIS_INCOMPATIBLE = "Reference price basis differs from the broker candle basis"
+
 UNAVAILABLE_BROKER_REASONS = (
     UNBOUND_CAPTURE_REASON,
     TIMEFRAME_REASON,
@@ -618,7 +633,11 @@ def compare(
             "provider": analysis.provider,
             "symbol": analysis.instrument,
             "timeframe": reference.timeframe,
-            "price_basis": "UNSPECIFIED",
+            "price_basis": (
+                policy.reference_price_basis
+                if policy is not None and policy.reference_price_basis
+                else "UNSPECIFIED"
+            ),
             "open_utc": reference.open_time.isoformat(),
             "close": str(reference.close),
             "ohlc": {name: str(getattr(reference, name))
@@ -629,6 +648,24 @@ def compare(
         return (
             "UNAVAILABLE",
             "UTC/DST, source rights, freshness and price policy unapproved",
+            details,
+        )
+    if policy.reference_price_basis is None:
+        # Not a disagreement about price: there is no stated basis to compare
+        # against, so `max_price_delta` would be absorbing an unknown
+        # systematic offset as well as ordinary venue difference.
+        return (
+            "UNAVAILABLE",
+            REFERENCE_BASIS_UNDECLARED,
+            details,
+        )
+    if policy.reference_price_basis != evidence.chart_price_basis:
+        # Bid against mid differs by about half the spread at every point of
+        # the bar. That is a basis difference, not a price difference, and
+        # widening the tolerance would hide it rather than resolve it.
+        return (
+            "UNAVAILABLE",
+            REFERENCE_BASIS_INCOMPATIBLE,
             details,
         )
     if evidence.terminal_capture_utc is None and not (

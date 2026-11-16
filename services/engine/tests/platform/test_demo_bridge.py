@@ -256,6 +256,7 @@ def test_one_order_uat_is_bound_flat_and_not_replayable(account, deployment, mon
     policy = ApprovedPolicy(
         approval_id="offline-uat-policy", source_rights_id="offline-only",
         utc_dst_proof_id="offline-only", chart_price_basis="BID",
+        reference_price_basis="BID", reference_basis_proof_id="offline-only",
         broker_utc_offset_seconds=7200,
         valid_from_utc=now-timedelta(hours=1), valid_until_utc=now+timedelta(hours=1),
         max_bridge_lag_seconds=1, max_quote_age_seconds=5,

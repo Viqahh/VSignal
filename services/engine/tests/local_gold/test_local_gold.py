@@ -73,6 +73,8 @@ def policy(**updates):
         max_monitor_gap_seconds=1200,
     )
     values.update(updates)
+    values.setdefault("reference_price_basis", values["chart_price_basis"])
+    values.setdefault("reference_basis_proof_id", "synthetic-reference-basis-proof")
     return ApprovedPolicy(**values)
 
 
@@ -126,7 +128,7 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
     assert verified[2]["broker"]["bridge_read_at_utc"] == NOW.isoformat()
     assert verified[2]["broker"]["terminal_capture_utc"] == NOW.isoformat()
     assert verified[2]["broker"]["chart_price_basis"] == "BID"
-    assert verified[2]["reference"]["price_basis"] == "UNSPECIFIED"
+    assert verified[2]["reference"]["price_basis"] == "BID"
     assert verified[2]["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
     assert verified[2]["reference_status"] == "REFERENCE_AGREEMENT"
     wrong_offset = compare(broker, analysis, reference, policy(broker_utc_offset_seconds=3600), NOW)
@@ -710,7 +712,7 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
     assert checked["broker"]["terminal_capture_utc"] is None
     assert checked["broker"]["chart_price_basis"] == basis
     assert Journal(tmp_path / "gold.db").latest().chart_price_basis == basis
-    assert checked["reference"]["price_basis"] == "UNSPECIFIED"
+    assert checked["reference"]["price_basis"] == basis
     assert checked["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
     assert checked["reference_status"] == "REFERENCE_AGREEMENT"
     assert checked["trade_eligible"] is False

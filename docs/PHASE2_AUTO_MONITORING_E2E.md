@@ -85,7 +85,9 @@ high, low and close would assert a constancy nothing has shown.
 
 ### Smallest defensible resolution
 
-To be implemented under G3, not now:
+Implemented under G3 — see `docs/G3_REFERENCE_PRICE_BASIS.md`, which
+supersedes this section and records what the provider documentation does
+and does not establish:
 
 1. `ApprovedPolicy` gains an owner-approved `reference_price_basis`
    (`BID` | `MID` | `LAST`) beside the existing `chart_price_basis`, so the
