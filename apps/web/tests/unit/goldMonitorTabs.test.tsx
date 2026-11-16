@@ -355,7 +355,16 @@ describe("Gold Monitor five-tab interface", () => {
     const interval = vi.spyOn(window, "setInterval");
     try {
       await open();
-      expect(interval.mock.calls.some(([, delay]) => delay === 30_000)).toBe(false);
+      // The open page also re-reads monitoring status on a 30-second timer, so
+      // the delay alone no longer tells the two apart. What must not happen
+      // with automatic execution off is an execution pass: firing every
+      // 30-second timer the page installed proves none of them makes one.
+      for (const [fire, delay] of interval.mock.calls) {
+        if (delay === 30_000) (fire as () => void)();
+      }
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      expect(fetchMock.mock.calls.some(([url]) =>
+        String(url).includes("exec-auto"))).toBe(false);
       cleanup();
       fetchMock.mockReset();
       const autoOn = { ...exec, auto: {
@@ -364,15 +373,22 @@ describe("Gold Monitor five-tab interface", () => {
         candidates: { M15: { state: "ELIGIBLE", detail: "" }, H1: { state: "ELIGIBLE", detail: "" } },
         attempts: [], detail: "" } };
       await open(autoOn);
-      const timer = interval.mock.calls.find(([, delay]) => delay === 30_000);
-      expect(timer).toBeDefined();
-      fetchMock.mockResolvedValueOnce(json({ ...autoOn, auto_result: { state: "RAN", events: [],
-        timeframes: { M15: { state: "NO_NEW_BAR" }, H1: { state: "NO_NEW_BAR" } } } }));
-      (timer![0] as () => void)();
-      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
-      const [url, init] = fetchMock.mock.calls[3];
-      expect(url).toBe("/api/local-gold/exec-auto");
-      expect((init as RequestInit).method).toBe("POST");
+      // Both 30-second timers are installed now; exactly one of them makes the
+      // execution pass, so each is fired and the pass is found by its route.
+      const timers = interval.mock.calls
+        .filter(([, delay]) => delay === 30_000)
+        .map(([fire]) => fire as () => void);
+      expect(timers.length).toBeGreaterThan(0);
+      const passed = { ...autoOn, auto_result: { state: "RAN", events: [],
+        timeframes: { M15: { state: "NO_NEW_BAR" }, H1: { state: "NO_NEW_BAR" } } } };
+      fetchMock.mockImplementation((route: unknown) => Promise.resolve(
+        String(route).includes("exec") ? json(passed) : json(view)));
+      const before = fetchMock.mock.calls.length;
+      for (const fire of timers) fire();
+      const auto = () => fetchMock.mock.calls.slice(before)
+        .find(([route]) => route === "/api/local-gold/exec-auto");
+      await waitFor(() => expect(auto()).toBeDefined());
+      expect((auto()![1] as RequestInit).method).toBe("POST");
       // Quiet: a pass that attempted nothing leaves no notice and never locks the controls.
       expect(screen.queryByText(/Automatic pass:/)).not.toBeInTheDocument();
       tab("Monitoring");

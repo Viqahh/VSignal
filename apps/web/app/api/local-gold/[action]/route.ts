@@ -104,7 +104,13 @@ async function handle(request: Request, action: string, method: "GET" | "POST") 
       }
       return reply(data, 200);
     }
-    if (!["VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"].includes(String(data.verification))) {
+    // BROKER_VERIFIED is the broker-first verdict: the engine decided from the
+    // monitored terminal's own candles with no external provider. It is a
+    // monitoring verdict only -- the view still carries trade_eligible false
+    // and a suppressed alert -- but it must reach the browser, or the page
+    // would reject every broker-only decision as an invalid response.
+    if (!["VERIFIED", "BROKER_VERIFIED", "MISMATCH", "STALE", "UNAVAILABLE"]
+      .includes(String(data.verification))) {
       return reply({ error: "invalid local engine response" }, 502);
     }
     // Exactly the timeframe requested. Another timeframe, a malformed value or

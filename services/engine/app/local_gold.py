@@ -614,6 +614,14 @@ def quote_eligibility(
 BROKER_ONLY_SOURCE = "MT5_BROKER"
 BROKER_CANDLE_DISAGREES = "Decision candle differs from the captured completed candle"
 BROKER_ONLY_PASSED = "Approved broker-only candle validation passed"
+#: The verdicts that let **monitoring** run: start a session, record a cycle and
+#: count that cycle as observed rather than as a gap. This is deliberately not a
+#: synonym for execution eligibility. Every alert, quote, reservation and order
+#: gate keeps comparing against the literal `"VERIFIED"`, so a broker-only
+#: verdict can monitor and can never alert, reserve, trade or become
+#: `trade_eligible`. Widening this tuple at one of those gates would promote
+#: broker-only evidence to execution evidence, which no approval covers.
+MONITORING_VERIFIED = ("VERIFIED", "BROKER_VERIFIED")
 
 
 def verify_broker_only(

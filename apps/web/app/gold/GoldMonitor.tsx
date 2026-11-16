@@ -43,6 +43,11 @@ const focusPanel =
 const isTab = (value: string): value is TabId => TABS.some((tab) => tab.id === value);
 
 type MonitorAction = "status" | "check" | "start" | "stop" | "consent";
+
+// How often the open page re-reads each timeframe's status. One completed M15
+// candle is 15 minutes, so 30 seconds is well inside a bar and still costs the
+// engine nothing but a journal read.
+const MONITOR_REFRESH_MS = 30_000;
 const EMPTY: Record<Timeframe, View | null> = { M15: null, H1: null };
 const NO_ERRORS: Record<Timeframe, string> = { M15: "", H1: "" };
 
@@ -218,6 +223,39 @@ export function GoldMonitor() {
   useEffect(() => {
     autoPass.current = () => void runExec("exec-auto", undefined, true);
   });
+
+  // Monitoring updates itself while the monitor is open: one read-only status
+  // read per timeframe, so a decision the engine already made from a new
+  // capture appears without the owner pressing Check Now. This is not a second
+  // scheduler and not a second monitor: it issues no challenge, forces no
+  // comparison, records no cycle and reserves nothing. The engine's own
+  // capture path does all of that, and this only reads the result. It is
+  // deliberately independent of automatic execution, which stays off.
+  const refresh = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    refresh.current = async () => {
+      // Never while the owner's own call is in flight: that call writes the
+      // same views and must not race a background read.
+      if (busy) return;
+      const codes: number[] = [];
+      for (const frame of TIMEFRAMES) codes.push((await attempt(frame)).status);
+      if (codes.includes(401)) {
+        // The key stopped being accepted — revoked, rotated or the engine
+        // restarted. Nothing stays on screen and the monitor closes, exactly
+        // as a rejected key at open does.
+        setViews(EMPTY);
+        setExec(null);
+        setFailures(NO_ERRORS);
+        setOpened(false);
+        setError(failure(401));
+      }
+    };
+  });
+  useEffect(() => {
+    if (!opened) return undefined;
+    const timer = window.setInterval(() => refresh.current(), MONITOR_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [opened]);
   const autoOn = Boolean(exec?.auto?.enabled);
   useEffect(() => {
     if (!autoOn) return undefined;

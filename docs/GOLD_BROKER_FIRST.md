@@ -187,3 +187,34 @@ D4/D4a and D5 are unchanged and all still NOT GRANTED.
 
 Nothing above needs G3, G4, G5 or G7, because a broker-only pass compares
 nothing, alerts nothing and executes nothing.
+
+## 7. A broker-only verdict runs a monitoring session (post-G6 integration)
+
+The live G6 UAT showed `check()` and the dashboard understood `BROKER_VERIFIED`
+while two surfaces still did not, so broker-only monitoring could decide but
+could not be *run*:
+
+| Surface | Was | Now |
+|---|---|---|
+| `POST /start` | `verification != "VERIFIED"` -> 409 always | accepts `MONITORING_VERIFIED` |
+| monitor `gaps` | counted a broker-only cycle as a gap | counts it as an observation |
+| web BFF allow-list | `BROKER_VERIFIED` -> 502 "invalid local engine response" | forwarded |
+| `/gold` page | refreshed only when automatic *execution* was on | re-reads status every 30 s while open |
+
+`MONITORING_VERIFIED = ("VERIFIED", "BROKER_VERIFIED")` lives in
+`app/local_gold.py` and is used at monitoring gates only. Every alert, quote,
+reservation and order gate still compares against the literal `"VERIFIED"`:
+`_cycle_alert`, `reserve_alert`, `local_gold_auto.candidate`, the execution
+gate in `local_gold_exec` and the alert branch of `api/local_gold.check` are
+unchanged. A broker-only verdict therefore monitors and can never alert,
+reserve, trade or become `trade_eligible`.
+
+The page's new timer is a reader, not a second monitor: it issues no challenge,
+forces no comparison, records no cycle and reserves nothing, and it is
+independent of automatic execution, which stays off. A 401 on a refresh closes
+the monitor, so a revoked key leaves nothing on screen.
+
+Still outside this pass: the multi-user platform surface
+(`api/platform.py`) labels a broker-only cycle `DEGRADED` and does not count
+it as verified. That surface is not on the owner-local `/gold` path and was
+left alone deliberately.

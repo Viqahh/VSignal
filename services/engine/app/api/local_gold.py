@@ -23,6 +23,7 @@ from app.api.cross_asset_analysis_service import (
 from app.cross_asset.providers import CrossAssetCandle
 from app.local_gold import (
     BROKER_ONLY_SOURCE,
+    MONITORING_VERIFIED,
     UNAVAILABLE_BROKER_REASONS,
     ApprovedPolicy,
     CorruptWatermark,
@@ -180,7 +181,9 @@ def _monitor(journal: Journal, now: datetime | None = None) -> dict:
                 1 for row in history if row["verification"] not in ("CLAIMED", "MISSED")
             ),
             "missed": sum(1 for row in history if row["verification"] == "MISSED"),
-            "gaps": sum(1 for row in history if row["verification"] != "VERIFIED"),
+            "gaps": sum(
+                1 for row in history if row["verification"] not in MONITORING_VERIFIED
+            ),
             "interrupted": sum(1 for row in history if row["verification"] == "INTERRUPTED"),
             "last_cycle_utc": history[0]["recorded_utc"] if history else None,
             "manual_session": "LIVE" if journal.running(now) else "STOPPED",
@@ -330,11 +333,15 @@ def start(request: Request, timeframe: Timeframe = "M15") -> dict:
     now = datetime.now(UTC)
     current = _status(journal, now)
     policy = _policy_for(timeframe)
-    if current["running"] or current["verification"] != "VERIFIED" or policy is None:
+    # Broker-only monitoring is started by a BROKER_VERIFIED verdict as well as
+    # a VERIFIED one: Start governs observation, not execution. Nothing here
+    # grants the alert, quote or order gates, which still require "VERIFIED".
+    if (current["running"] or current["verification"] not in MONITORING_VERIFIED
+            or policy is None):
         raise HTTPException(409, "fresh verified broker comparison required before Start")
     journal.set_running(True, now, policy.max_monitor_gap_seconds)
     result = _status(journal)
-    if result["verification"] != "VERIFIED":
+    if result["verification"] not in MONITORING_VERIFIED:
         journal.set_running(False)
         raise HTTPException(409, "comparison expired during Start")
     return result
