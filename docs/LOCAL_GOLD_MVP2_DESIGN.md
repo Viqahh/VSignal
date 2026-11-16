@@ -329,6 +329,7 @@ not a delivery channel in any case — delivery stays DISABLED behind G7.
 | G3 | Approved policy: dated UTC/DST rule, host-clock proof, source rights, bounds, tolerance, **and the reference price basis with its own attestation** | NOT GRANTED |
 | | *G3 no longer blocks broker-only Gold monitoring — see `docs/GOLD_BROKER_FIRST.md`. It still gates every VERIFIED verdict and the alert path.* | |
 | | *For a broker-only run, G6 is the only gate that applies. See `docs/GOLD_HISTORY_BOOTSTRAP.md` §6 for the per-gate derivation.* | |
+| | *Live-UAT readiness, the H1 session-gap finding and the G6 request: `docs/GOLD_LIVE_UAT_READINESS.md`.* | |
 | G4 | Approved quote/spread policy | NOT GRANTED |
 | G5 | Owner-attested device binding | NOT GRANTED |
 | G6 | One authorized real-broker monitoring window | NOT GRANTED |

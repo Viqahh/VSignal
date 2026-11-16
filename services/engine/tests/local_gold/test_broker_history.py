@@ -309,3 +309,43 @@ def test_a_broker_only_policy_needs_neither_a_reference_basis_nor_a_quote_policy
     # a tradable quote against, and nothing asks for one.
     assert view["quote_eligibility"] == "UNAPPROVED"
     assert view["alert"] == "SUPPRESSED" and view["delivery"] == "DISABLED"
+
+
+# --- native MetaTrader export formats ---------------------------------------
+
+
+NATIVE_MT5 = (
+    "<DATE>\t<TIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<TICKVOL>\t<VOL>\t<SPREAD>\n"
+    "2026.09.23\t11:15:00\t2560.00\t2562.00\t2558.00\t2561.00\t123\t0\t25\n"
+    "2026.09.23\t11:30:00\t2561.00\t2563.00\t2559.00\t2562.00\t145\t0\t24\n"
+    "2026.09.23\t11:45:00\t2562.00\t2564.00\t2560.00\t2563.00\t131\t0\t26\n"
+)
+
+#: MetaTrader's History Center export: comma separated, no header, and the
+#: time without seconds.
+NATIVE_HISTORY_CENTER = (
+    "2026.09.23,11:15,2560.00,2562.00,2558.00,2561.00,123\n"
+    "2026.09.23,11:30,2561.00,2563.00,2559.00,2562.00,145\n"
+    "2026.09.23,11:45,2562.00,2564.00,2560.00,2563.00,131\n"
+)
+
+
+@pytest.mark.parametrize("text", [NATIVE_MT5, NATIVE_HISTORY_CENTER])
+def test_a_native_metatrader_export_is_read_as_written(tmp_path: Path, text: str):
+    """Both shapes MetaTrader actually writes, unedited."""
+    journal = Journal(tmp_path / "gold.db")
+    result = imported(journal, text)
+    assert result.bars_written == 3
+    assert result.last_bar_server == LAST_BAR.replace(tzinfo=None)
+    newest = journal.closed_candles()[-1]
+    assert newest["open"] == Decimal("2562.00")
+    assert newest["high"] == Decimal("2564.00")
+    assert newest["low"] == Decimal("2560.00")
+    assert newest["close"] == Decimal("2563.00")
+    assert newest["origin"] == "BOOTSTRAP"
+
+
+def test_a_windows_line_ending_export_is_read(tmp_path: Path):
+    """MetaTrader writes CRLF; splitlines handles it, and nothing else should."""
+    journal = Journal(tmp_path / "gold.db")
+    assert imported(journal, NATIVE_MT5.replace("\n", "\r\n")).bars_written == 3

@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.cross_asset.domain import CANONICAL_INSTRUMENTS
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
-from app.local_gold import ApprovedPolicy, Journal, aligned, period
+from app.local_gold import ApprovedPolicy, Journal, aligned, period, scheduled_gap
 
 #: Candles the analysis needs before it will decide anything. The analysis
 #: layer enforces its own minimum; this is the same number, named here so the
@@ -55,15 +55,21 @@ class BrokerCandleGateway:
         timeframe = self._policy.timeframe
         offset = timedelta(seconds=self._policy.broker_utc_offset_seconds)
         step = period(timeframe)
-        rows = self._journal.closed_candles()
+        rows = [
+            row for row in self._journal.closed_candles()
+            # A bar that does not sit on its own boundary is not this
+            # timeframe's bar, whatever the journal holds.
+            if aligned(row["bar_open_server"], timeframe)
+        ]
+        # Contiguity is judged in raw broker time, because the broker's own
+        # session schedule is in raw broker seconds.
+        latest = self._journal.latest()
+        rows = _run_to_newest(rows, step, timeframe,
+                              latest.sessions if latest is not None else None)
         candles: list[CrossAssetCandle] = []
         origins: dict[datetime, str] = {}
         for row in rows:
             server_open = row["bar_open_server"]
-            if not aligned(server_open, timeframe):
-                # A bar that does not sit on its own boundary is not this
-                # timeframe's bar, whatever the journal holds.
-                continue
             origins[(server_open - offset).replace(tzinfo=UTC)] = row.get("origin", "CAPTURE")
             candles.append(
                 CrossAssetCandle(
@@ -78,7 +84,6 @@ class BrokerCandleGateway:
                     is_closed=True,
                 )
             )
-        candles = _contiguous(candles, step)
         if candles and origins.get(candles[-1].open_time) != "CAPTURE":
             raise InsufficientBrokerHistory(NEWEST_BAR_NOT_LIVE)
         if len(candles) < MINIMUM_BROKER_CANDLES:
@@ -89,22 +94,40 @@ class BrokerCandleGateway:
         return tuple(candles[-limit:] if limit else candles)
 
 
-def _contiguous(candles: list[CrossAssetCandle], step: timedelta) -> list[CrossAssetCandle]:
-    """The longest run ending at the newest bar with no gap in it.
+def _run_to_newest(
+    rows: list[dict],
+    step: timedelta,
+    timeframe: str,
+    sessions: dict[str, list[tuple[int, int]]] | None,
+) -> list[dict]:
+    """The run ending at the newest bar that the broker's own chart would hold.
 
-    A weekend, a session break or a monitoring outage leaves a hole. Indicators
-    read a series as consecutive periods, so a series with a hole in it would
-    be read as something the market never did. The newest unbroken run is the
-    honest answer, and it is short until the gap has aged out -- which is a
-    refusal to decide, not a decision.
+    Indicators read a series as consecutive periods, so a hole in it would be
+    read as something the market never did -- unless the broker was shut, in
+    which case there is no hole: its chart has no bars there either, and
+    `CopyRates` would hand back exactly these bars side by side.
+
+    Which gaps are closures is **not** decided here. It is read from the
+    schedule the terminal itself exported with the capture, through the same
+    `scheduled_gap` the evidence contract already uses. With no schedule
+    captured, every gap breaks the run.
+
+    Monex-Demo XAUUSD.m, as its own captures report it, trades 01:01-23:59
+    Monday to Friday. That is a 62 minute closure every night, so the longest
+    gapless H1 run is 23 bars and the analysis minimum of 60 could never be
+    reached. Honouring the broker's own closures is what makes H1 possible at
+    all, and it is why this is not an optional refinement.
     """
-    if not candles:
+    if not rows:
         return []
-    run = [candles[-1]]
-    for candle in reversed(candles[:-1]):
-        if run[0].open_time - candle.open_time != step:
+    run = [rows[-1]]
+    for row in reversed(rows[:-1]):
+        gap = run[0]["bar_open_server"] - row["bar_open_server"]
+        if gap != step and not scheduled_gap(
+            row["bar_open_server"], run[0]["bar_open_server"], sessions, timeframe
+        ):
             break
-        run.insert(0, candle)
+        run.insert(0, row)
     return run
 
 
