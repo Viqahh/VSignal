@@ -237,13 +237,13 @@ export function buildChartReviewInterpretationFixture(): ChartReviewResult {
     provenance: {
       ...PROVENANCE,
       contract_version: "chart-review-v0.2",
-      prompt_version: "chart-review-prompt-v0.2",
+      prompt_version: "chart-review-prompt-v0.3",
       schema_version: "chart-reading-schema-v0.2",
     },
     ai_chart_reading: {
       ...match.ai_chart_reading!,
       schema_version: "chart-reading-schema-v0.2",
-      prompt_version: "chart-review-prompt-v0.2",
+      prompt_version: "chart-review-prompt-v0.3",
       reading: {
         ...reading,
         market_structure: {

@@ -33,7 +33,7 @@ boundary. It does not change what decides a trade.
 ## 3. Scope — what A2C MAY add
 
 A versioned, strictly additive `chart-reading-schema-v0.2` /
-`chart-review-v0.2` / `chart-review-prompt-v0.2` carrying structured
+`chart-review-v0.2` / `chart-review-prompt-v0.3` carrying structured
 interpretation for:
 
 1. **Market structure** — trend direction, swing sequence

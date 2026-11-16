@@ -34,7 +34,7 @@ CHART_REVIEW_CONTEXT_VERSION = "chart-review-context-v0.1"
 CHART_READING_SCHEMA_VERSION = "chart-reading-schema-v0.2"
 CHART_REVIEW_CONTRACT_VERSION = "chart-review-v0.2"
 CHART_RECONCILIATION_VERSION = "chart-reconciliation-v0.2"
-CHART_REVIEW_PROMPT_VERSION = "chart-review-prompt-v0.2"
+CHART_REVIEW_PROMPT_VERSION = "chart-review-prompt-v0.3"
 
 #: The accepted A2A contract versions v0.2 supersedes. Kept so a stored
 #: v0.1 reading is recognised as a supported, replayable shape rather
@@ -230,7 +230,9 @@ def _require_substantive_text(text: str, what: str) -> None:
 class MarketStructureReading(BaseModel):
     """Observed market structure. A definite reading (a direction other
     than `UNCLEAR`, a named phase, or any swing sequence) must cite what
-    on the screenshot supports it."""
+    on the screenshot supports it in `evidence`: at least one substantive
+    phrase, eight characters or more and containing a letter. A definite
+    reading without one is rejected."""
 
     model_config = {"frozen": True, "extra": "forbid"}
 
@@ -268,6 +270,11 @@ class LevelZoneReading(BaseModel):
     A zone with no price is not a level, so `lower` is required. `upper`
     is optional: a single horizontal line is a zone of zero width, and
     padding it into a band would invent a boundary that is not drawn.
+
+    A zone must cite what on the screenshot supports it: `evidence`
+    requires at least one substantive phrase, eight characters or more
+    and containing a letter, and a zone without one is rejected. Report
+    a zone when the screenshot shows it; report none when it does not.
     """
 
     model_config = {"frozen": True, "extra": "forbid"}
@@ -335,6 +342,11 @@ class ConditionalScenarioReading(BaseModel):
     statement with no activating condition and no falsifying condition is
     a forecast, which spec §19.2/§19.6 forbids. No probability, ranking,
     or preference between scenarios exists in this model.
+
+    A scenario must cite what on the screenshot makes it discussable:
+    `evidence` requires at least one substantive phrase, eight characters
+    or more and containing a letter, and `trigger` and `invalidation`
+    must each meet the same floor. A scenario that does not is rejected.
     """
 
     model_config = {"frozen": True, "extra": "forbid"}

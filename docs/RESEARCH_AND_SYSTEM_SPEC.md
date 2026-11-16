@@ -24,6 +24,11 @@
   the explicit exclusion of pixel-coordinate annotation. §19.1-§19.4 are
   unchanged; vision remains non-authoritative and never a decision
   source.
+- **0.1.3** (2026-11-16) — §19.7 records the A2C UAT-1 prompt
+  correction: `chart-review-prompt-v0.3` (instruction text only). The
+  reading schema and the review contract stay at v0.2 — no field
+  changed — so every stored v0.2 artifact and every minted capture
+  token is unaffected.
 
 ---
 
@@ -1310,9 +1315,21 @@ one-sided directional claim is a forecast, which §19 forbids.
 ## 19.7 Versioning and compatibility
 
 The interpretation contract is versioned (`chart-reading-schema-v0.2`,
-`chart-review-v0.2`, `chart-review-prompt-v0.2`) and **strictly
+`chart-review-v0.2`, `chart-review-prompt-v0.3`) and **strictly
 additive**: every v0.2 field is nullable or empty-defaulted, so a stored
 v0.1 reading remains valid and replayable without migration.
+
+The prompt version moves independently of the schema. Instruction text
+is recorded in provenance, so changing it **must** bump
+`chart-review-prompt-*` even when no field changes; conversely a prompt
+bump alone never invalidates a stored artifact, because canonicalization
+reads the schema version, not the prompt version. `v0.3` is such a bump:
+the UAT-1 correction, which told the provider to express an absent block
+as `null` / `[]` under a strict schema that requires every key, stated
+the evidence floor the validators already enforce, and recorded that a
+conditional scenario is an educational observation rather than the
+forecast §19.6 forbids. No block became mandatory and no field was
+added.
 
 Reconciliation is **not** part of this contract. It never reads an
 interpretation field, and its version is unchanged — comparison against

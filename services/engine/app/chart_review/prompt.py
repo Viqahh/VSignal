@@ -51,9 +51,11 @@ PROMPT_CONSTRAINTS: tuple[str, ...] = (
     # mechanically as well; stating them here is what lets a cooperative
     # model comply instead of being rejected.
     "every structural, zone, indicator or scenario claim must cite visible evidence",
-    "omit any interpretation you cannot ground in the image rather than inferring it",
+    "return null or an empty array rather than inferring an interpretation"
+    " you cannot ground in the image",
     "interpret an indicator only when its value is actually legible on screen",
-    "a scenario is conditional and educational, never a trade recommendation",
+    "a conditional scenario is an educational observation of what the chart"
+    " would have to do, not a forecast and never a trade recommendation",
     "state both the trigger and the invalidation condition for every scenario",
     "never rank scenarios or imply one is more likely than the other",
 )

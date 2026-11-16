@@ -116,7 +116,7 @@ def test_frozen_version_constants_exact():
     assert CHART_READING_SCHEMA_VERSION == "chart-reading-schema-v0.2"
     assert CHART_REVIEW_CONTRACT_VERSION == "chart-review-v0.2"
     assert CHART_RECONCILIATION_VERSION == "chart-reconciliation-v0.2"
-    assert CHART_REVIEW_PROMPT_VERSION == "chart-review-prompt-v0.2"
+    assert CHART_REVIEW_PROMPT_VERSION == "chart-review-prompt-v0.3"
 
 
 # --- Finding 2: visible_timestamp must be exactly UTC ---------------------

@@ -136,7 +136,7 @@ def full_v0_2_payload(**overrides):
 def test_version_triple_bumped_and_reconciliation_untouched():
     assert CHART_READING_SCHEMA_VERSION == "chart-reading-schema-v0.2"
     assert CHART_REVIEW_CONTRACT_VERSION == "chart-review-v0.2"
-    assert CHART_REVIEW_PROMPT_VERSION == "chart-review-prompt-v0.2"
+    assert CHART_REVIEW_PROMPT_VERSION == "chart-review-prompt-v0.3"
     # A2C adds interpretation and changes no comparison rule.
     assert CHART_RECONCILIATION_VERSION == "chart-reconciliation-v0.2"
     assert SUPPORTED_CHART_READING_SCHEMA_VERSIONS == (
@@ -451,7 +451,7 @@ def test_full_interpretation_survives_the_service_and_is_provenanced():
     assert result.status is ChartReviewStatus.AVAILABLE
     assert result.provenance.schema_version == "chart-reading-schema-v0.2"
     assert result.provenance.contract_version == "chart-review-v0.2"
-    assert result.provenance.prompt_version == "chart-review-prompt-v0.2"
+    assert result.provenance.prompt_version == "chart-review-prompt-v0.3"
     assert result.provenance.reconciliation_version == "chart-reconciliation-v0.2"
     reading = result.ai_chart_reading.reading
     assert reading.market_structure.value.trend_direction is TrendDirection.UPTREND
