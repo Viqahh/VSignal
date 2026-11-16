@@ -319,3 +319,180 @@ def test_no_raw_provider_message_or_api_key_leaked():
     message = str(exc_info.value)
     assert "super-secret-detail" not in message
     assert "test-api-key" not in message
+
+
+# --- Sanitized failure diagnostics -------------------------------------
+#
+# `NEWS_PROVIDER_UNAVAILABLE` is reached by a timeout, a transport error,
+# an HTTP 5xx, any other non-200 and a non-quota in-band refusal. The
+# reason code is a public contract and stays as it is; the server log is
+# what tells an operator which of those happened. These tests pin the
+# class names and, above all, prove the vendor message, the response body
+# and the API key never reach the log.
+
+
+def _failure_logs(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "news_provider_failure" in r.getMessage()]
+
+
+@pytest.mark.parametrize(
+    ("handler", "expected"),
+    [
+        pytest.param(
+            lambda request: (_ for _ in ()).throw(httpx.ConnectTimeout("timed out")),
+            "class=TIMEOUT detail=ConnectTimeout",
+            id="timeout",
+        ),
+        pytest.param(
+            lambda request: (_ for _ in ()).throw(httpx.ConnectError("no route")),
+            "class=TRANSPORT_ERROR detail=ConnectError",
+            id="transport",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(503),
+            "class=HTTP_STATUS detail=503",
+            id="http_5xx",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(429),
+            "class=HTTP_STATUS detail=429",
+            id="http_429",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(403),
+            "class=HTTP_STATUS detail=403",
+            id="http_other",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(
+                200, json={"Information": "Thank you for using Alpha Vantage!"}
+            ),
+            "class=INBAND_REFUSAL detail=Information/not_quota",
+            id="inband_not_quota",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(
+                200,
+                json={"Information": "our standard API rate limit is 25 requests per day"},
+            ),
+            "class=INBAND_REFUSAL detail=Information/rate_limited",
+            id="inband_quota",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(200, json={"Error Message": "the apikey is invalid"}),
+            "class=INBAND_REFUSAL detail=Error Message/not_quota",
+            id="inband_error_message",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(200, content=b"not json"),
+            "class=INVALID_RESPONSE detail=not_json",
+            id="not_json",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(200, json=[1, 2]),
+            "class=INVALID_RESPONSE detail=payload_not_object",
+            id="payload_not_object",
+        ),
+        pytest.param(
+            lambda request: httpx.Response(200, json={"feed": "nope"}),
+            "class=INVALID_RESPONSE detail=feed_missing",
+            id="feed_missing",
+        ),
+        pytest.param(
+            lambda request: _feed_response([{"title": ""}]),
+            "class=INVALID_RESPONSE detail=no_normalizable_items",
+            id="no_normalizable_items",
+        ),
+    ],
+)
+def test_each_failure_class_is_logged_once_and_distinctly(handler, expected, caplog) -> None:
+    provider = _provider(handler)
+    with caplog.at_level("WARNING", logger="vsignal.news_provider"):
+        with pytest.raises(NewsProviderError):
+            provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    logs = _failure_logs(caplog)
+    assert len(logs) == 1
+    assert logs[0] == f"news_provider_failure provider=ALPHA_VANTAGE_NEWS_SENTIMENT {expected}"
+
+
+def test_a_successful_fetch_logs_no_failure(caplog) -> None:
+    feed = [
+        {
+            "title": "Bitcoin rallies",
+            "url": "https://example.com/a",
+            "source": "Reuters",
+            "time_published": "20240601T100000",
+        }
+    ]
+    provider = _provider(lambda request: _feed_response(feed))
+    with caplog.at_level("WARNING", logger="vsignal.news_provider"):
+        assert provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    assert _failure_logs(caplog) == []
+
+
+def test_an_empty_feed_logs_no_failure(caplog) -> None:
+    """Zero events is a complete check with a negative result, not a
+    provider failure, and must not be reported as one."""
+    provider = _provider(lambda request: _feed_response([]))
+    with caplog.at_level("WARNING", logger="vsignal.news_provider"):
+        assert provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME) == ()
+    assert _failure_logs(caplog) == []
+
+
+def test_the_failure_log_never_carries_the_vendor_body_or_the_api_key(caplog) -> None:
+    """The whole point of the class/detail pair: it is built from this
+    module's own closed sets, never from the vendor's message."""
+    provider = _provider(
+        lambda request: httpx.Response(
+            200,
+            json={"Error Message": "the apikey super-secret-detail is invalid"},
+        )
+    )
+    with caplog.at_level("WARNING", logger="vsignal.news_provider"):
+        with pytest.raises(NewsProviderError):
+            provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+    logs = _failure_logs(caplog)
+    assert len(logs) == 1
+    assert "super-secret-detail" not in logs[0]
+    assert "test-api-key" not in logs[0]
+    assert "alphavantage.co" not in logs[0]
+    assert "apikey" not in logs[0]
+
+
+def test_the_reason_code_contract_is_unchanged_by_the_diagnostics(caplog) -> None:
+    """The diagnostics are additive: each failure still raises exactly
+    the reason code the accepted contract specifies."""
+    cases = [
+        (lambda request: httpx.Response(429), NEWS_PROVIDER_RATE_LIMITED),
+        (lambda request: httpx.Response(503), NEWS_PROVIDER_UNAVAILABLE),
+        (lambda request: httpx.Response(403), NEWS_PROVIDER_UNAVAILABLE),
+        (
+            lambda request: httpx.Response(200, json={"Note": "call frequency"}),
+            NEWS_PROVIDER_RATE_LIMITED,
+        ),
+        (
+            lambda request: httpx.Response(200, json={"Information": "rate limit is 25 per day"}),
+            NEWS_PROVIDER_RATE_LIMITED,
+        ),
+        (
+            lambda request: httpx.Response(200, json={"Error Message": "invalid"}),
+            NEWS_PROVIDER_UNAVAILABLE,
+        ),
+        (
+            lambda request: httpx.Response(200, json={"feed": {}}),
+            NEWS_PROVIDER_INVALID_RESPONSE,
+        ),
+        (
+            lambda request: (_ for _ in ()).throw(httpx.ConnectTimeout("t")),
+            NEWS_PROVIDER_UNAVAILABLE,
+        ),
+        (
+            lambda request: (_ for _ in ()).throw(httpx.ConnectError("t")),
+            NEWS_PROVIDER_UNAVAILABLE,
+        ),
+    ]
+    for handler, expected_reason in cases:
+        provider = _provider(handler)
+        with pytest.raises(NewsProviderError) as exc_info:
+            provider.fetch_news(symbol="BTCUSDT", reference_time=REFERENCE_TIME)
+        assert exc_info.value.reason == expected_reason

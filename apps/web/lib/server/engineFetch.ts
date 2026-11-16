@@ -44,6 +44,22 @@ export const ANALYSIS_BFF_TIMEOUT_MS = 30_000;
  * a sanitized 504 fired first by this timer.
  */
 export const ANALYSIS_V3_BFF_TIMEOUT_MS = 45_000;
+
+/**
+ * The ceiling for a boundary that generates an AI explanation: the v1
+ * explanation route, and the v3 explanation route, which does strictly
+ * more than the v3 *analysis* route above -- it builds the same v3
+ * deterministic snapshot (including, for NEWS/AUTO, one Alpha Vantage
+ * acquisition) and then runs the bounded provider orchestration on top
+ * of it. A route that waits on AI generation must never be given
+ * `ANALYSIS_V3_BFF_TIMEOUT_MS`: the engine's own AI window alone is
+ * 32s, so a slow deterministic leg plus a provider timeout exceeds 45s
+ * and the sanitized 504 would fire first -- masking exactly the
+ * graceful AI degradation (HTTP 200, deterministic data intact, reason
+ * code recorded) that these ceilings exist to let through. Frontend
+ * transport safety ceiling only; it adds no retry, no provider call and
+ * no provider budget.
+ */
 export const EXPLANATION_BFF_TIMEOUT_MS = 60_000;
 export const CHART_REVIEW_BFF_TIMEOUT_MS = 60_000;
 

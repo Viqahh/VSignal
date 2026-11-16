@@ -7,8 +7,8 @@ import {
   isV3Timeframe,
 } from "../../../../../lib/product/v3Constants";
 import {
-  ANALYSIS_V3_BFF_TIMEOUT_MS,
   BffError,
+  EXPLANATION_BFF_TIMEOUT_MS,
   callEngine,
   sanitizedEngineErrorBody,
 } from "../../../../../lib/server/engineFetch";
@@ -50,7 +50,12 @@ export async function POST(
   try {
     const upstream = await callEngine(
       `/api/v3/explanations/${encodeURIComponent(symbol)}?${query.toString()}`,
-      { method: "POST", timeoutMs: ANALYSIS_V3_BFF_TIMEOUT_MS },
+      // This boundary builds the v3 deterministic snapshot (Binance
+      // klines + reference quote +, for NEWS/AUTO, one Alpha Vantage
+      // acquisition) AND then generates an AI explanation, so it needs
+      // the explanation ceiling, not the no-AI v3 analysis one -- see
+      // EXPLANATION_BFF_TIMEOUT_MS.
+      { method: "POST", timeoutMs: EXPLANATION_BFF_TIMEOUT_MS },
     );
     if (upstream.httpStatus < 200 || upstream.httpStatus >= 300) {
       return json({ detail: sanitizedEngineErrorBody(upstream.json) }, upstream.httpStatus);

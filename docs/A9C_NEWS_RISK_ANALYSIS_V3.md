@@ -86,6 +86,19 @@ never surfaced. An empty `feed` is a valid `AVAILABLE`
 result with zero events. No raw provider message, response body, or API
 key is ever surfaced in a `NewsProviderError`'s public `reason`.
 
+Each failure additionally emits one sanitized server log line,
+`news_provider_failure provider=... class=... detail=...`, whose `class` is
+one of `TIMEOUT`, `TRANSPORT_ERROR`, `HTTP_STATUS`, `INBAND_REFUSAL` or
+`INVALID_RESPONSE` and whose `detail` is built only from this module's own
+closed sets -- an HTTP status code, an exception *type* name, one of the
+three vendor refusal key names, or a fixed payload-shape label. This is
+diagnostic only: the reason codes above are unchanged, and the vendor
+message, response body, request URL, query parameters and API key are
+never logged. It exists because `NEWS_PROVIDER_UNAVAILABLE` alone is
+reached by a timeout, a transport error, an HTTP 5xx, any other non-200
+and a non-quota in-band refusal -- five operator facts with different
+remedies.
+
 ## 6. Event normalization and deterministic identity
 
 Each feed item is normalized using only its authoritative source fields

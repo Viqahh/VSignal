@@ -14,6 +14,7 @@ server-owned (`news.NEWS_SYMBOL_MAP`, an injected API key, and the frozen
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -46,6 +47,40 @@ _TIME_PUBLISHED_FORMAT = "%Y%m%dT%H%M%S"
 #: the vendor's short message only; the body never leaves `_raise_for_inband_refusal`.
 _INBAND_REFUSAL_KEYS = ("Note", "Information", "Error Message")
 _RATE_LIMIT_MARKERS = ("rate limit", "call frequency", "higher api call volume")
+
+logger = logging.getLogger("vsignal.news_provider")
+
+#: The failure classes a `NEWS_PROVIDER_*` reason code cannot tell apart.
+#: `NEWS_PROVIDER_UNAVAILABLE` alone is reached by a timeout, a transport
+#: error, an HTTP 5xx, any other non-200, and a non-quota in-band refusal
+#: -- five operator facts with different remedies (wait, check egress,
+#: wait, check the request, check the key). The reason code is a public
+#: contract and does not change; this names the class in the server log
+#: so an operator can tell which one happened.
+_FAILURE_TIMEOUT = "TIMEOUT"
+_FAILURE_TRANSPORT = "TRANSPORT_ERROR"
+_FAILURE_HTTP_STATUS = "HTTP_STATUS"
+_FAILURE_INBAND_REFUSAL = "INBAND_REFUSAL"
+_FAILURE_INVALID_RESPONSE = "INVALID_RESPONSE"
+
+
+def _log_failure(failure_class: str, *, detail: str) -> None:
+    """Log the failure class and one bounded, non-sensitive discriminator.
+
+    `detail` is only ever a value this module produced from its own closed
+    sets -- an HTTP status code, an exception *type* name, one of the
+    vendor's three refusal key names, or a fixed payload-shape label. The
+    vendor's message, the response body, the request URL, the query
+    parameters and the API key are never passed here and never logged,
+    which is the same guarantee `NewsProviderError`'s public `reason`
+    already makes.
+    """
+    logger.warning(
+        "news_provider_failure provider=%s class=%s detail=%s",
+        ALPHA_VANTAGE_NEWS_SENTIMENT,
+        failure_class,
+        detail,
+    )
 
 
 class AlphaVantageNewsProvider:
@@ -102,10 +137,12 @@ class AlphaVantageNewsProvider:
         try:
             response = self._client.get(self._url, params=params)
         except httpx.TimeoutException as exc:
+            _log_failure(_FAILURE_TIMEOUT, detail=type(exc).__name__)
             raise NewsProviderError(
                 "Alpha Vantage request timed out", reason=NEWS_PROVIDER_UNAVAILABLE
             ) from exc
         except httpx.HTTPError as exc:
+            _log_failure(_FAILURE_TRANSPORT, detail=type(exc).__name__)
             raise NewsProviderError(
                 f"Alpha Vantage request failed: {type(exc).__name__}",
                 reason=NEWS_PROVIDER_UNAVAILABLE,
@@ -113,14 +150,17 @@ class AlphaVantageNewsProvider:
 
         status = response.status_code
         if status == 429:
+            _log_failure(_FAILURE_HTTP_STATUS, detail=str(status))
             raise NewsProviderError(
                 f"Alpha Vantage rate limited (HTTP {status})", reason=NEWS_PROVIDER_RATE_LIMITED
             )
         if status >= 500:
+            _log_failure(_FAILURE_HTTP_STATUS, detail=str(status))
             raise NewsProviderError(
                 f"Alpha Vantage server error (HTTP {status})", reason=NEWS_PROVIDER_UNAVAILABLE
             )
         if status != 200:
+            _log_failure(_FAILURE_HTTP_STATUS, detail=str(status))
             raise NewsProviderError(
                 f"unexpected Alpha Vantage status (HTTP {status})",
                 reason=NEWS_PROVIDER_UNAVAILABLE,
@@ -129,11 +169,13 @@ class AlphaVantageNewsProvider:
         try:
             payload = response.json()
         except ValueError as exc:
+            _log_failure(_FAILURE_INVALID_RESPONSE, detail="not_json")
             raise NewsProviderError(
                 "Alpha Vantage response was not valid JSON", reason=NEWS_PROVIDER_INVALID_RESPONSE
             ) from exc
 
         if not isinstance(payload, dict):
+            _log_failure(_FAILURE_INVALID_RESPONSE, detail="payload_not_object")
             raise NewsProviderError(
                 "Alpha Vantage payload is not an object", reason=NEWS_PROVIDER_INVALID_RESPONSE
             )
@@ -141,6 +183,7 @@ class AlphaVantageNewsProvider:
 
         feed = payload.get("feed")
         if not isinstance(feed, list):
+            _log_failure(_FAILURE_INVALID_RESPONSE, detail="feed_missing")
             raise NewsProviderError(
                 "Alpha Vantage payload missing a 'feed' array",
                 reason=NEWS_PROVIDER_INVALID_RESPONSE,
@@ -162,6 +205,7 @@ class AlphaVantageNewsProvider:
                 events_by_id[event.event_id] = event
 
         if not events_by_id:
+            _log_failure(_FAILURE_INVALID_RESPONSE, detail="no_normalizable_items")
             raise NewsProviderError(
                 "Alpha Vantage feed contained no normalizable items",
                 reason=NEWS_PROVIDER_INVALID_RESPONSE,
@@ -194,10 +238,12 @@ def _raise_for_inband_refusal(payload: dict[str, object]) -> None:
         message = payload.get(key)
         lowered = message.lower() if isinstance(message, str) else ""
         if key == "Note" or any(marker in lowered for marker in _RATE_LIMIT_MARKERS):
+            _log_failure(_FAILURE_INBAND_REFUSAL, detail=f"{key}/rate_limited")
             raise NewsProviderError(
                 f"Alpha Vantage rate-limited the request in-band ({key})",
                 reason=NEWS_PROVIDER_RATE_LIMITED,
             )
+        _log_failure(_FAILURE_INBAND_REFUSAL, detail=f"{key}/not_quota")
         raise NewsProviderError(
             f"Alpha Vantage refused the request in-band ({key})",
             reason=NEWS_PROVIDER_UNAVAILABLE,

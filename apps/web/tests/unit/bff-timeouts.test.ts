@@ -2,14 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as analysisGET } from "../../app/api/analysis/[symbol]/route";
 import { POST as explanationPOST } from "../../app/api/explanations/[symbol]/route";
 import { POST as chartReviewPOST } from "../../app/api/chart-review/[symbol]/route";
+import { POST as explanationV3POST } from "../../app/api/v3/explanations/[symbol]/route";
 import {
   ANALYSIS_BFF_TIMEOUT_MS,
+  ANALYSIS_V3_BFF_TIMEOUT_MS,
   CHART_REVIEW_BFF_TIMEOUT_MS,
   EXPLANATION_BFF_TIMEOUT_MS,
 } from "../../lib/server/engineFetch";
 import { buildAnalysisFixture } from "../fixtures/analysis";
 import { buildExplanationDegradedFixture } from "../fixtures/explanation";
 import { buildChartReviewUnavailableFixture } from "../fixtures/chartReview";
+import { buildAnalysisV3Fixture } from "../fixtures/analysisV3";
 
 /**
  * D96 (Finding 1): the BFF must be a transport safety ceiling *outside*
@@ -303,5 +306,91 @@ describe("end-to-end BFF transport deadline covers response-body consumption (D9
     const text = await response.text();
     expect(text).not.toContain("127.0.0.1");
     expect(text).not.toContain("8000");
+  });
+});
+
+
+/**
+ * The v3 explanation boundary waits on AI generation, so its ceiling must
+ * be the explanation one, not the no-AI v3 analysis one. It had
+ * `ANALYSIS_V3_BFF_TIMEOUT_MS` (45s) while the engine's AI window alone is
+ * 32s on top of a v3 deterministic build that may spend up to 10s each on
+ * Binance klines, the reference quote and one Alpha Vantage acquisition --
+ * so a slow leg plus a provider timeout fired the sanitized 504 first and
+ * masked the graceful degradation these ceilings exist to let through.
+ */
+function v3ExplanationBody(reasonCode: string) {
+  return {
+    analysis: buildAnalysisV3Fixture(),
+    ai_explanation: {
+      status: "TIMEOUT",
+      reason_code: reasonCode,
+      provenance: null,
+      sections: null,
+      provider: null,
+      model: null,
+      latency_ms: null,
+      token_usage: null,
+    },
+  };
+}
+
+const V3_EXPLANATION_QUERY =
+  "timeframe=H1&trading_style=DAY_TRADE&strategy_family=TREND_FOLLOWING";
+
+function callExplanationV3() {
+  return explanationV3POST(
+    new Request(`http://localhost/api/v3/explanations/BTCUSDT?${V3_EXPLANATION_QUERY}`, {
+      method: "POST",
+    }),
+    { params: Promise.resolve({ symbol: "BTCUSDT" }) },
+  );
+}
+
+describe("v3 explanation ceiling is the explanation one, not the v3 analysis one", () => {
+  it("is strictly above the no-AI v3 analysis ceiling", () => {
+    expect(EXPLANATION_BFF_TIMEOUT_MS).toBeGreaterThan(ANALYSIS_V3_BFF_TIMEOUT_MS);
+  });
+
+  it("a graceful AI TIMEOUT arriving after the old 45s ceiling still reaches the browser", async () => {
+    const fetchMock = delayedFetchMock(50_000, v3ExplanationBody("TIMEOUT"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const responsePromise = callExplanationV3();
+    await vi.advanceTimersByTimeAsync(50_000);
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.ai_explanation.status).toBe("TIMEOUT");
+    expect(body.ai_explanation.reason_code).toBe("TIMEOUT");
+    expect(body.analysis).toBeTruthy();
+  });
+
+  it("still aborts past its own 60s ceiling with a sanitized 504", async () => {
+    const fetchMock = delayedFetchMock(65_000, v3ExplanationBody("TIMEOUT"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const responsePromise = callExplanationV3();
+    await vi.advanceTimersByTimeAsync(65_000);
+    const response = await responsePromise;
+
+    expect(response.status).toBe(504);
+    const text = await response.text();
+    expect(text).not.toContain("127.0.0.1");
+    expect(text).not.toContain("8000");
+  });
+
+  it("covers a stalled response body too, like the other AI boundaries (D97)", async () => {
+    const fetchMock = stalledBodyFetchMock(50_000, v3ExplanationBody("TIMEOUT"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const responsePromise = callExplanationV3();
+    await vi.advanceTimersByTimeAsync(50_000);
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.analysis).toBeTruthy();
   });
 });
