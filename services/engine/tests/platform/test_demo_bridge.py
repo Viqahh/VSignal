@@ -15,7 +15,7 @@ from app.local_gold_broker import BrokerUnavailable, ExecutionNotAuthorized
 from app.local_gold_exec import ExecSettings, ExecSignal, ExecStore, performance, plan_entry, reconcile, submit
 from app import local_gold_exec
 from app.local_gold_mt5_exec import VSIGNAL_MAGIC, intent_comment
-from app.platform import config, demo_bridge
+from app.platform import config, demo_bridge, pipeline
 from app.platform.alerts import mobile_id_record
 from app.platform.demo_bridge import DemoCommands, DemoSpec, DemoUatApproval, Mt5DemoBroker, uat_planned_max_loss
 from app.platform.identity import Store
@@ -88,6 +88,22 @@ def test_demo_routes_are_closed_by_default(account):
                               headers=account.agent_headers()).status_code == 403
     assert account.post("/exec/demo-uat/submit", {}).status_code == 403
     assert account.post("/exec/demo-smoke/submit", {}).status_code == 403
+
+
+def test_disabled_execution_still_reads_bound_demo_account(account, deployment, monkeypatch):
+    store, workspace, _ = setup(account, deployment, monkeypatch)
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", False)
+    ledger = workspace.store()
+    ledger.set_connection({"kind": "MT5_LOCAL"})
+    workspace.demo_state_path().write_text(json.dumps(state(NOW())))
+    broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
+    assert broker.account().login_masked == "****123"
+    assert ledger.settings().mode == "DISABLED"
+    assert account.dashboard()["execution"]["account"]["login_masked"] == "****123"
+    with store.open() as db:
+        db.execute("UPDATE agents SET last_seen=NULL WHERE user_id=?", (workspace.user_id,))
+    with pytest.raises(BrokerUnavailable, match="not reporting"):
+        pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
 
 
 def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(

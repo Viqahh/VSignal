@@ -130,17 +130,19 @@ def broker_for(
 ) -> BrokerAdapter | None:
     """The adapter this user connected, or nothing.
 
-    `MT5_LOCAL` reads the user's own read-only account export from their own
-    workspace. It cannot send: the adapter refuses by construction.
+    `MT5_LOCAL` reads only this user's agent-bound account export or Demo book.
+    The saved execution mode and send gates still decide whether trading exists.
     """
     kind = store.connection().get("kind")
     if kind == "SIMULATED":
         return SimulatedBroker(SimulatedBook(journal.open))
     if kind == "MT5_LOCAL":
-        if store.settings().mode == "MT5_DEMO":
+        approval = workspace.demo_approval()
+        if store.settings().mode == "MT5_DEMO" or (
+            approval is not None and workspace.demo_state_path().exists()
+        ):
             from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
 
-            approval = workspace.demo_approval()
             if platform is None or approval is None:
                 raise BrokerUnavailable("No current Demo execution authorization")
             if not platform.agent_bound(workspace.user_id, approval.device_id, datetime.now(UTC)):
