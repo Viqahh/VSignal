@@ -98,22 +98,31 @@ def collect(
     }
 
 
-def observe(directory: Path, timeout_seconds: int = 120) -> dict:
-    """Watch one new terminal-local file during a manual run; never infer tick UTC."""
+def observe(directory: Path, timeout_seconds: int = 120, *, timeframe: str = "M15") -> dict:
+    """Watch one new terminal-local file during a manual run; never infer tick UTC.
+
+    Each timeframe watches only its own snapshot names, so a capture of one can
+    never be witnessed, parsed or submitted as the other. The M15 prefix does
+    not match an H1 file and vice versa, which is what keeps two observers
+    running side by side independent of each other.
+    """
+    if timeframe not in SNAPSHOT_PREFIX:
+        raise ValueError("unmonitored timeframe")
+    pattern = f"{SNAPSHOT_PREFIX[timeframe]}*.txt"
     started_mono = time.monotonic_ns()
     started_utc = datetime.now(UTC)
-    existing = {path.name for path in directory.glob("VSignal_MT5_2A_XAUUSD_m_*.txt")}
+    existing = {path.name for path in directory.glob(pattern)}
     deadline = started_mono + timeout_seconds * 1_000_000_000
     saw_new = False
     while time.monotonic_ns() < deadline:
-        new = [path for path in directory.glob("VSignal_MT5_2A_XAUUSD_m_*.txt")
+        new = [path for path in directory.glob(pattern)
                if path.name not in existing]
         if len(new) > 1:
             raise ValueError("ambiguous new snapshots")
         if new:
             saw_new = True
             try:
-                evidence = collect(new[0])
+                evidence = collect(new[0], timeframe=timeframe)
             except (OSError, UnicodeError, ValueError):
                 time.sleep(0.1)  # The terminal may still be writing the new file.
                 continue
@@ -633,6 +642,13 @@ def main() -> int:
         help="owner-approved only: request a single-use nonce and write it into the"
              " terminal-local folder so the next run proves it ran afterwards",
     )
+    parser.add_argument(
+        "--timeframe",
+        choices=("M15", "H1"),
+        default="M15",
+        help="which candle chain to witness; each has its own challenge file,"
+             " snapshot names and journal. Default M15, unchanged.",
+    )
     parser.add_argument("--backend", default="http://127.0.0.1:8000/api/local/gold/evidence")
     args = parser.parse_args()
     if args.monitor is not None:
@@ -665,6 +681,9 @@ def main() -> int:
         parser.error("a challenge is only meaningful for evidence this backend will receive")
     if args.backend != "http://127.0.0.1:8000/api/local/gold/evidence":
         parser.error("only the fixed loopback backend is supported")
+    # M15 keeps the accepted URLs unchanged; H1 names itself, and the backend
+    # refuses evidence whose own timeframe differs from the route it arrived on.
+    query = "" if args.timeframe == "M15" else f"?timeframe={args.timeframe}"
     token = os.environ.get("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "")
     if args.post and len(token) < 32:
         parser.error("bridge token missing")
@@ -681,7 +700,7 @@ def main() -> int:
 
     if args.challenge:
         request = Request(
-            args.backend.removesuffix("/evidence") + "/challenge",
+            args.backend.removesuffix("/evidence") + "/challenge" + query,
             data=b"",
             method="POST",
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -689,20 +708,23 @@ def main() -> int:
         try:
             with urlopen(request, timeout=5) as response:
                 issued = json.loads(response.read(4096))
-            written = write_challenge(args.watch, issued["challenge"])
+            written = write_challenge(args.watch, issued["challenge"], args.timeframe)
         except Exception:  # noqa: BLE001 - no challenge means no witnessed run
             print(json.dumps({"result": "unavailable", "stage": "challenge"}))
             return 2
         print(json.dumps({"result": "challenge_written", "path": written.name}))
 
     try:
-        payload = json.dumps(observe(args.watch) if args.watch else collect(args.snapshot)).encode()
+        payload = json.dumps(
+            observe(args.watch, timeframe=args.timeframe) if args.watch
+            else collect(args.snapshot, timeframe=args.timeframe)
+        ).encode()
     except Exception as cause:  # noqa: BLE001 - reject any malformed snapshot
         # No snapshot at all is a source outage; anything else is a bad snapshot.
         reason = "SOURCE_UNAVAILABLE" if isinstance(cause, TimeoutError) else "INVALID_SNAPSHOT"
         if args.post:
             try:
-                post(args.backend.removesuffix("/evidence") + "/failure",
+                post(args.backend.removesuffix("/evidence") + "/failure" + query,
                      json.dumps({"reason": reason}).encode())
             except Exception:  # noqa: BLE001, S110 - failure report is best effort
                 pass
@@ -712,7 +734,7 @@ def main() -> int:
         print(payload.decode())
         return 0
     try:
-        status = post(args.backend, payload)
+        status = post(args.backend + query, payload)
         print(json.dumps({"http_status": status, "result": "submitted"}))
         return 0
     except Exception:  # noqa: BLE001 - bridge failure must fail closed
