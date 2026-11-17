@@ -199,8 +199,10 @@ class Backend:
     def challenge(self, timeframe: str) -> dict:
         return self._call(f"{AGENT_ROUTE}/challenge?timeframe={timeframe}", None)
 
-    def observe(self, timeframe: str, capture: bytes) -> dict:
-        return self._send(f"{AGENT_ROUTE}/observation?timeframe={timeframe}", capture)
+    def observe(self, timeframe: str, capture: bytes, history: str | None = None) -> dict:
+        raw = (json.dumps({"evidence": json.loads(capture), "history": history}).encode()
+               if history is not None else capture)
+        return self._send(f"{AGENT_ROUTE}/observation?timeframe={timeframe}", raw)
 
     def failure(self, timeframe: str, reason: str) -> dict:
         return self._call(
@@ -380,6 +382,23 @@ class Mt5FileCapture:
             except (OSError, UnicodeError):
                 pass
 
+    def history(self, timeframe: str) -> str:
+        name = "VSignal_MT5_2A_history.csv" if timeframe == "M15" else "VSignal_MT5_2A_H1_history.csv"
+        try:
+            fd = os.open(self.directory / name, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 32768:
+                    raise ValueError("history file is unsafe or oversized")
+                raw = os.read(fd, 32769)
+                if len(raw) > 32768:
+                    raise ValueError("history file is oversized")
+                return raw.decode("utf-8-sig")
+            finally:
+                os.close(fd)
+        except (OSError, UnicodeError, ValueError) as failure:
+            raise CycleUnavailable(CAPTURE_FAILED, "history.unavailable") from failure
+
 
 class ApprovalMirror:
     """A local copy of the approval *window* this account's agent may run under.
@@ -460,7 +479,10 @@ class Pipeline:
         challenge = str(issued.get("challenge") or "")
         if len(challenge) != 32:
             raise CycleUnavailable(OBSERVATION_REFUSED, "challenge.malformed")
-        observed = self.backend.observe(timeframe, self.capture(timeframe, challenge))
+        capture = self.capture(timeframe, challenge)
+        observed = (self.backend.observe(timeframe, capture, self.capture.history(timeframe))
+                    if isinstance(self.capture, Mt5FileCapture)
+                    else self.backend.observe(timeframe, capture))
         state = str(observed.get("state") or "")
         if state == "CAPTURED_UNVERIFIED":
             return {"verification": "UNVERIFIED", "direction": None,

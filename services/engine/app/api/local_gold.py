@@ -52,7 +52,8 @@ router = APIRouter(prefix="/api/local/gold", tags=["local-gold"])
 
 
 def _guard(request: Request, role: str = "owner") -> None:
-    if os.environ.get("VSIGNAL_LOCAL_GOLD_ENABLED") != "true":
+    if (os.environ.get("VSIGNAL_LOCAL_GOLD_ENABLED") != "true"
+        or os.environ.get("VSIGNAL_PLATFORM_ENABLED") == "true"):
         raise HTTPException(404, "local Gold monitor disabled")
     if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
         raise HTTPException(403, "loopback access required")

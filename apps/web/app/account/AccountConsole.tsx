@@ -68,7 +68,7 @@ type SmokePreview = {
   risk_gates: { name: string; state: string; detail: string }[];
 };
 
-export function AccountConsole({ accountOnly = false, localEnabled = false }: { accountOnly?: boolean; localEnabled?: boolean }) {
+export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean }) {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -183,7 +183,6 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
       <nav aria-label="Navigasi ruang kerja" className="flex flex-wrap gap-2 text-sm">
         <Link href="/gold" aria-current={!accountOnly ? "page" : undefined} className={`${control} border ${!accountOnly ? "border-primary text-primary" : "border-border"}`}>Ruang Kerja Emas</Link>
         <Link href="/account" aria-current={accountOnly ? "page" : undefined} className={`${control} border ${accountOnly ? "border-primary text-primary" : "border-border"}`}>Akun &amp; Host</Link>
-        {localEnabled && <Link href="/gold/local" className={`${control} border border-border`}>Monitor lokal</Link>}
       </nav>
       {dashboard.synthetic_deployment && (
         <p className="rounded-md border border-amber-500 bg-amber-500/10 p-3 text-sm">
@@ -259,6 +258,14 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
           Kesegaran tick terhadap UTC: belum terverifikasi.
         </p>}
         <div className="mt-3 flex flex-wrap gap-2">
+          {!dashboard.synthetic_deployment && <button
+            type="button"
+            className={`${control} border border-border`}
+            disabled={busy || !monitoring.approval?.active}
+            onClick={() => void act(`check-now?timeframe=${timeframe}`, {}, `${timeframe} diperiksa ulang.`)}
+          >
+            Periksa sekarang
+          </button>}
           <button
             type="button"
             className={`${control} border border-border`}

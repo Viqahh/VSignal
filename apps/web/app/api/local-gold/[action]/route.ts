@@ -36,7 +36,7 @@ const reply = (body: unknown, status: number) => NextResponse.json(body, {
 
 async function handle(request: Request, action: string, method: "GET" | "POST") {
   const route = ROUTES[action];
-  if (process.env.VSIGNAL_LOCAL_GOLD_ENABLED !== "true" || !route) {
+  if (process.env.VSIGNAL_PLATFORM_ENABLED === "true" || process.env.VSIGNAL_LOCAL_GOLD_ENABLED !== "true" || !route) {
     return reply({ error: "unavailable" }, 404);
   }
   const host = request.headers.get("host") ?? new URL(request.url).host;

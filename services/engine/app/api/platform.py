@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.local_gold_broker import BrokerUnavailable, ExecutionNotAuthorized
 from app.local_gold import policy_fingerprint
 from app.local_gold_auto import demo_uat_candidate
+from app.api.local_gold import check as check_gold
 from app.local_gold_exec import (
     BROKER_HOURS_NOTICE,
     ExecSettings,
@@ -65,6 +66,7 @@ REGISTRATION_ENV = "VSIGNAL_PLATFORM_REGISTRATION"
 LOOPBACK_ENV = "VSIGNAL_PLATFORM_LOOPBACK_ONLY"
 DEVICE_HEADER = "x-vsignal-device"
 MAX_EVIDENCE_BYTES = 32768
+MAX_OBSERVATION_BYTES = 98304
 # What a deployment says about itself to an agent. An agent compares this with
 # its own capture source and refuses a mismatch, so a synthetic capture can
 # never be submitted to a real deployment and a real one never to a synthetic.
@@ -304,6 +306,24 @@ def set_monitoring(request: Request, body: MonitoringRequest) -> dict:
             ),
             now=now,
         )
+    return _dashboard(store, principal, workspace)
+
+
+@router.post("/check-now")
+def check_now(request: Request, timeframe: Timeframe = "M15") -> dict:
+    """Recheck this account's latest broker capture; never request a provider or order."""
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    if (os.environ.get(pipeline.MARKET_DATA_ENV) != pipeline.BROKER
+        or workspace.store().connection().get("kind") != "MT5_LOCAL"):
+        raise HTTPException(409, "connected broker-only monitoring required")
+    policy = workspace.policy(timeframe)
+    if policy is None or not policy.valid_from_utc <= _now() <= policy.valid_until_utc:
+        raise HTTPException(409, "current broker approval required")
+    journal = workspace.journal(timeframe)
+    if journal.latest() is None:
+        raise HTTPException(409, "no current broker capture")
+    check_gold(journal, policy_source=lambda: policy, broker_first=True)
     return _dashboard(store, principal, workspace)
 
 
@@ -804,8 +824,12 @@ async def agent_account_readonly(request: Request) -> dict:
             "mt5_export_unverified",
         }
         if not isinstance(document, dict) or document.get("is_demo") is not True or (
-            document.get("server") != "Monex-Demo"
-        ) or (document.get("symbol_spec") or {}).get("symbol") != "XAUUSD.m" or (
+            not isinstance(document.get("server"), str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{1,63}", document["server"]) is None
+        ) or not isinstance(document.get("symbol_spec"), dict) or (
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,31}",
+                         str(document["symbol_spec"].get("symbol", ""))) is None
+        ) or (
             document["symbol_spec"].get("trade_allowed") is not False
         ) or set(document) not in (
             expected | {"positions"}, expected | {"positions_unavailable"}
@@ -1149,7 +1173,7 @@ async def agent_observation(request: Request, timeframe: Timeframe = "M15") -> d
     store, principal = _agent(request)
     workspace = _workspace(principal)
     raw = await request.body()
-    if len(raw) > MAX_EVIDENCE_BYTES:
+    if len(raw) > MAX_OBSERVATION_BYTES:
         raise HTTPException(413, "oversized broker evidence")
     if _candle_uat():
         if _now() >= _uat_until():
@@ -1166,6 +1190,24 @@ async def agent_observation(request: Request, timeframe: Timeframe = "M15") -> d
         source = pipeline.market_data()
     except pipeline.MarketDataUnavailable as exc:
         raise HTTPException(503, str(exc)[:200]) from exc
+    history = None
+    if source.provenance == "MT5_BROKER":
+        try:
+            import json
+            from app.local_gold_evidence import _unique
+
+            document = json.loads(raw, object_pairs_hook=_unique)
+            if isinstance(document, dict) and "history" in document:
+                history = document["history"]
+                evidence = document["evidence"]
+                if (not isinstance(history, str) or len(history.encode()) > 32768
+                    or not isinstance(evidence, dict)):
+                    raise ValueError("invalid history envelope")
+                raw = json.dumps(evidence).encode()
+        except (ValueError, KeyError, TypeError, UnicodeError) as exc:
+            raise HTTPException(422, "invalid broker observation") from exc
+    if len(raw) > MAX_EVIDENCE_BYTES:
+        raise HTTPException(413, "oversized broker evidence")
     try:
         return pipeline.observe(
             platform=store,
@@ -1173,6 +1215,8 @@ async def agent_observation(request: Request, timeframe: Timeframe = "M15") -> d
             timeframe=timeframe,
             raw_evidence=raw,
             source=source,
+            history=history,
+            attestation_id=principal.agent_id,
             now=_now(),
         )
     except WorkspaceError as exc:

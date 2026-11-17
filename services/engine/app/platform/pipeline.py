@@ -42,6 +42,7 @@ from app.local_gold_broker import (
 from app.local_gold_cycle import CandleMismatch, run_cycle
 from app.local_gold_evidence import EvidenceRefused, capture_lower_bound
 from app.local_gold_evidence import accept as accept_evidence
+from app.local_gold_history import HistoryRefused, bootstrap, parse as parse_history
 from app.local_gold_exec import ExecStore, day_summary, trading_day
 from app.platform import alerts as alerting
 from app.platform import config
@@ -255,6 +256,8 @@ def observe(
     raw_evidence: bytes,
     source: Source,
     now: datetime | None = None,
+    history: str | None = None,
+    attestation_id: str | None = None,
 ) -> dict:
     """One automatic observation of one completed candle. Safe to repeat.
 
@@ -314,6 +317,29 @@ def observe(
             detail=refusal.reason, now=moment, recorded=recorded,
         )
         return result
+
+    if history is not None:
+        try:
+            if not attestation_id:
+                raise HistoryRefused("device-bound history attestation required")
+            bars = parse_history(history, policy=policy)
+            last = bars[-1]
+            if (last.bar_open_server != evidence.closed_open_server
+                or any(getattr(last, name) != getattr(evidence, name)
+                       for name in ("open", "high", "low", "close"))):
+                raise HistoryRefused("history disagrees with the challenged capture")
+            imported = bootstrap(
+                journal, history, policy=policy,
+                attestation_id=f"agent:{attestation_id}", now=moment,
+            )
+            result["history"] = {
+                "bars_read": imported.bars_read, "bars_written": imported.bars_written,
+            }
+        except HistoryRefused as refusal:
+            journal.invalidate_source()
+            result["state"] = "HISTORY_REFUSED"
+            result["detail"] = str(refusal)[:200]
+            return result
 
     stale = broker_freshness(evidence, policy, moment)
     if capture_lower_bound(evidence) is None or stale:

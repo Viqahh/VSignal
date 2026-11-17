@@ -34,6 +34,7 @@ const ROUTES: Record<string, Route> = {
   me: { path: "/me", method: "GET" },
   dashboard: { path: "", method: "GET" },
   monitoring: { path: "/monitoring", method: "POST", body: true },
+  "check-now": { path: "/check-now", method: "POST" },
   performance: { path: "/performance", method: "GET" },
   alerts: { path: "/alerts", method: "GET" },
   "alerts-opt": { path: "/alerts/opt", method: "POST", body: true },
@@ -111,7 +112,11 @@ async function handle(request: Request, segments: string[], method: "GET" | "POS
   }
 
   try {
-    const upstream = await callEngine(`/api/platform${route.path}`, {
+    const timeframe = new URL(request.url).searchParams.get("timeframe");
+    if (segments[0] === "check-now" && timeframe !== "M15" && timeframe !== "H1") {
+      return reply({ error: "invalid timeframe" }, 400);
+    }
+    const upstream = await callEngine(`/api/platform${route.path}${segments[0] === "check-now" ? `?timeframe=${timeframe}` : ""}`, {
       method,
       headers: {
         ...(session ? { Authorization: `Bearer ${session}` } : {}),

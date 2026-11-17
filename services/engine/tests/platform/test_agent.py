@@ -9,10 +9,12 @@ uses is the accepted G8A/G8B scheduler, not a copy of one.
 from __future__ import annotations
 
 import json
+import os
 import socket
+import subprocess
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -278,3 +280,258 @@ def test_the_loop_refuses_at_startup_when_this_host_cannot_build_a_capture(
     assert config.SYNTHETIC_ENV in printed["detail"]
     # Nothing was written: no state file, no request, no capture.
     assert not (tmp_path / "agent.json").exists()
+
+
+def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatch, tmp_path):
+    """Two timeframe chains cross real HTTP with device auth and no provider or order."""
+    from app import local_gold_cycle as cycle_module
+    from app.api import local_gold as gold_api
+    from app.api import platform as platform_api
+    from app.local_gold import period
+    from app.platform.identity import Store
+    from app.platform.workspace import Workspace
+    from mt5 import local_gold_bridge as bridge_module
+    from mt5 import vsignal_agent as agent_module
+    from mt5.local_gold_bridge import CHALLENGE_FILES, SNAPSHOT_PREFIX, window_open
+    from mt5.vsignal_agent import Mt5FileCapture
+    from mt5.account_export import broker_snapshot, observe as observe_account
+    from tests.local_gold.test_broker_only import bar_price
+    from tests.local_gold.test_complete_journey import approved
+
+    clock = {"now": datetime(2026, 11, 19, 12, 0, 5, tzinfo=UTC)}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["now"]
+
+    monkeypatch.setattr(platform_api, "_now", lambda: clock["now"])
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(cycle_module, "datetime", Clock)
+    monkeypatch.setattr(bridge_module, "datetime", Clock)
+    monkeypatch.setattr(agent_module, "datetime", Clock)
+    monkeypatch.delenv(config.SYNTHETIC_ENV)
+    monkeypatch.setenv("VSIGNAL_PLATFORM_MARKET_DATA", "BROKER")
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")
+
+    with TestClient(app, base_url="http://127.0.0.1", client=LOOPBACK) as browser:
+        from conftest import Account
+
+        account = Account(browser, "broker@example.test")
+        other = Account(browser, "other-broker@example.test")
+        principal = Store(config.database()).session_principal(account.session, clock["now"])
+        assert principal is not None
+        workspace = Workspace.of(principal)
+        for timeframe in ("M15", "H1"):
+            policy = approved(timeframe).model_copy(update={
+                "valid_from_utc": clock["now"] - timedelta(hours=1),
+                "valid_until_utc": clock["now"] + timedelta(hours=3),
+            })
+            workspace.policy_path(timeframe).write_text(policy.model_dump_json())
+            account.monitor(timeframe)
+        account.post("/exec/connect", {"kind": "MT5_LOCAL"})
+        account.post("/exec/kill", {"engaged": True})
+        account.enroll_agent()
+        backend = Backend(served, token=account.agent_token or "", device=account.device)
+        assert backend.heartbeat("RUNNING")["market_data"] == "BROKER"
+        account_file = tmp_path / "account.txt"
+        account_file.write_bytes((Path(__file__).resolve().parents[4]
+            / "tests/mt5/fixtures/monex_account_2026-11-10_redacted.txt").read_bytes())
+        os.utime(account_file, (clock["now"].timestamp(), clock["now"].timestamp()))
+        snapshot = broker_snapshot(observe_account(account_file, now=clock["now"]))
+        assert backend.account_readonly(snapshot)["state"] == "READ_ONLY_OBSERVED"
+        assert account.dashboard()["execution"]["account"]["balance"] == snapshot["balance"]
+        assert other.dashboard()["execution"]["account"] is None
+        terminal = tmp_path / "terminal"
+        terminal.mkdir()
+        file_capture = Mt5FileCapture(terminal, timeout_seconds=2)
+        fixture = (Path(__file__).resolve().parents[4]
+                   / "tests/mt5/fixtures/monex_2026-10-29_redacted.txt").read_text()
+        header, *fixture_lines = fixture.splitlines()
+        base_fields = dict(line.split("=", 1) for line in fixture_lines)
+
+        def capture(timeframe: str, boundary: datetime, fault: str = "") -> dict:
+            bar = boundary - period(timeframe)
+            step = period(timeframe)
+            rows = []
+            for index in range(200, 0, -1):
+                opened = bar - step * (index - 1)
+                if opened.weekday() < 5 and opened.hour >= 1:
+                    price = bar_price(opened)
+                    rows.append((opened, price))
+            rows = rows[-70:]
+            if fault == "gap":
+                rows.pop(-4)
+            elif fault == "mismatch":
+                opened, price = rows[-1]
+                rows[-1] = (opened, price + 1)
+            elif fault == "unfinished":
+                rows.append((boundary, bar_price(boundary)))
+            history = "".join(
+                f"{opened:%Y.%m.%d %H:%M:%S}\t{price}\t{price + 3}\t"
+                f"{price - 1}\t{price + 2}\n" for opened, price in rows
+            )
+            challenge = backend.challenge(timeframe)["challenge"]
+            issued = clock["now"]
+            tick = int((issued + timedelta(milliseconds=100)).timestamp() * 1000)
+            price = bar_price(bar)
+            sessions = {day: [[3660, 86340]] for day in (
+                "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"
+            )}
+            fields = {f"session.{day}.0": "3660,86340" for day in sessions}
+            for frame in ("M15", "H1"):
+                frame_boundary = window_open(boundary, frame)
+                frame_bar = frame_boundary - period(frame)
+                frame_price = bar_price(frame_bar)
+                fields.update({
+                    f"{frame}.closed_open_server": frame_bar.strftime("%Y.%m.%d %H:%M:%S"),
+                    f"{frame}.running_open_server": frame_boundary.strftime("%Y.%m.%d %H:%M:%S"),
+                    f"{frame}.open": str(frame_price),
+                    f"{frame}.high": str(frame_price + 3),
+                    f"{frame}.low": str(frame_price - 1),
+                    f"{frame}.close": str(frame_price + 2),
+                })
+            fields.update({
+                "observed_timeframe": timeframe,
+                "tick_time_server": (issued + timedelta(milliseconds=100)).strftime("%Y.%m.%d %H:%M:%S"),
+                "bid": str(price), "ask": str(price + 1),
+            })
+
+            def publish():
+                challenge_path = terminal / CHALLENGE_FILES[timeframe]
+                deadline = time.monotonic() + 2
+                while not challenge_path.exists() and time.monotonic() < deadline:
+                    time.sleep(0.001)
+                assert challenge_path.read_text() == challenge
+                part = terminal / f"{timeframe}.history.part"
+                part.write_text(history)
+                part.replace(terminal / (
+                    "VSignal_MT5_2A_history.csv" if timeframe == "M15"
+                    else "VSignal_MT5_2A_H1_history.csv"
+                ))
+                snapshot = terminal / f"{SNAPSHOT_PREFIX[timeframe]}{tick}.txt"
+                part = terminal / f"{timeframe}.snapshot.part"
+                document = {**base_fields, **fields,
+                            "tick_time_msc_raw": str(tick), "capture_challenge": challenge}
+                part.write_text(header + "\n" + "\n".join(
+                    f"{key}={value}" for key, value in document.items()
+                ) + "\n")
+                part.replace(snapshot)
+                os.utime(snapshot, (issued.timestamp(), issued.timestamp()))
+                clock["now"] = issued + timedelta(milliseconds=300)
+
+            worker = threading.Thread(target=publish)
+            worker.start()
+            try:
+                capture_bytes = file_capture(timeframe, challenge)
+            finally:
+                worker.join(timeout=2)
+            witnessed = json.loads(capture_bytes)
+            before = datetime.fromisoformat(witnessed["host_observed_before_utc"])
+            after = datetime.fromisoformat(witnessed["host_observed_after_utc"])
+            assert 0 < (after - before).total_seconds() <= 120
+            assert (boundary - bar).total_seconds() == (900 if timeframe == "M15" else 3600)
+            return backend.observe(timeframe, capture_bytes, file_capture.history(timeframe))
+
+        for index in range(9):
+            boundary = datetime(2026, 11, 19, 12, tzinfo=UTC) + timedelta(minutes=15 * index)
+            clock["now"] = boundary + timedelta(seconds=5)
+            m15 = capture("M15", boundary, "mismatch" if index == 0 else "gap" if index == 1 else "")
+            if index == 0:
+                assert m15["state"] == "HISTORY_REFUSED"
+                assert workspace.journal("M15").source_invalid()
+                assert account.post("/check-now?timeframe=M15", {}).status_code == 409
+            else:
+                assert m15["state"] == "OBSERVED", m15
+                assert m15["history"]["bars_read"] >= 60
+                assert not workspace.journal("M15").source_invalid()
+                if index == 1:
+                    assert m15["decision"]["verification"] == "UNAVAILABLE"
+                else:
+                    assert m15["decision"]["verification"] == "BROKER_VERIFIED", m15["decision"]
+                    assert m15["cycle"]["verification"] == "BROKER_VERIFIED"
+                    assert m15["execution"]["state"] == "MONITORING_ONLY"
+            if index % 4 == 0:
+                h1 = capture("H1", boundary, "unfinished" if index == 0 else "")
+                if index == 0:
+                    assert h1["state"] == "HISTORY_REFUSED"
+                else:
+                    assert h1["state"] == "OBSERVED", h1
+                    assert h1["cycle"]["verification"] == "BROKER_VERIFIED"
+                    assert h1["execution"]["state"] == "MONITORING_ONLY"
+            if index == 2:
+                checked = account.post("/check-now?timeframe=M15", {})
+                assert checked.status_code == 200, checked.text
+                assert checked.json()["monitoring"]["M15"]["decision"]["verification"] == "BROKER_VERIFIED"
+                # A restarted host cannot claim a second cycle for the same bar.
+                file_capture = Mt5FileCapture(terminal, timeout_seconds=2)
+                assert account.dashboard()["monitoring"]["M15"]["counts"]["verified"] == 1
+
+        own = account.dashboard()
+        assert own["monitoring"]["M15"]["counts"]["verified"] == 7
+        assert own["monitoring"]["H1"]["counts"]["verified"] == 2
+        assert own["execution"]["kill_switch"] is True
+        assert own["execution"]["orders"] == []
+        assert other.dashboard()["monitoring"]["M15"]["cycles"] == []
+        assert other.post("/check-now?timeframe=M15", {}).status_code == 409
+        assert browser.get("/api/local/gold").status_code == 404
+        if os.environ.get("VSIGNAL_FULL_BROWSER_UAT") == "1":
+            web = Path(__file__).resolve().parents[4] / "apps/web"
+            assert (web / ".next/BUILD_ID").is_file(), "build Next.js before browser UAT"
+            port = _free_port()
+            server = subprocess.Popen(
+                [str(web / "node_modules/.bin/next"), "start", "-p", str(port)],
+                cwd=web, env={**os.environ, "VSIGNAL_PLATFORM_ENABLED": "true",
+                              "VSIGNAL_ENGINE_BASE_URL": served},
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            )
+            try:
+                from urllib.request import urlopen
+
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    try:
+                        with urlopen(f"http://127.0.0.1:{port}/gold", timeout=1):
+                            break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    raise AssertionError("Next.js did not start")
+                script = """
+const { chromium, expect } = require('@playwright/test');
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${process.env.BROWSER_PORT}/account`);
+    await page.locator('input[type=email]').fill('broker@example.test');
+    await page.locator('input[type=password]').fill('correct-horse-battery');
+    await page.getByRole('button', {name: 'Masuk', exact: true}).click();
+    await expect(page.getByRole('heading', {name: 'Akun VSignal'})).toBeVisible();
+    await page.goto(`http://127.0.0.1:${process.env.BROWSER_PORT}/gold`);
+    await expect(page.getByRole('heading', {name: 'Ruang Kerja Emas'})).toBeVisible();
+    await expect(page.getByText('BROKER_VERIFIED').first()).toBeVisible();
+    await expect(page.getByRole('table', {name: 'Siklus pemantauan tercatat'})).toBeVisible();
+    await page.getByRole('button', {name: 'Periksa sekarang'}).click();
+    await expect(page.getByText('M15 diperiksa ulang.')).toBeVisible();
+    await page.getByRole('button', {name: 'H1', exact: true}).first().click();
+    await expect(page.getByText('BROKER_VERIFIED').first()).toBeVisible();
+    await page.goto(`http://127.0.0.1:${process.env.BROWSER_PORT}/gold/local`);
+    await expect(page.getByText('404')).toBeVisible();
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+                subprocess.run(["node", "-e", script], cwd=web, check=True,
+                               env={**os.environ, "BROWSER_PORT": str(port)}, timeout=40)
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+        clock["now"] += timedelta(hours=4)
+        assert account.dashboard()["monitoring"]["M15"]["state"] == "BLOCKED"
+        account.monitor("M15", enabled=False)
+        account.monitor("H1", enabled=False)
+        assert account.dashboard()["monitoring"]["M15"]["state"] == "STOPPED"
+        agent_id = account.get("/agents").json()["agents"][0]["agent_id"]
+        assert account.post("/agents/revoke", {"agent_id": agent_id}).status_code == 200
+        with pytest.raises(CycleUnavailable):
+            backend.challenge("M15")

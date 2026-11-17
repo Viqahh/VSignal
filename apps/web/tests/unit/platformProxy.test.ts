@@ -88,6 +88,23 @@ describe("platform BFF", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("forwards authenticated broker Check Now with a validated timeframe", async () => {
+    fetchMock.mockReturnValue(engineAnswer({ monitoring: {} }));
+    const checked = await POST(
+      request("check-now?timeframe=H1", "POST", { cookie: `${SESSION_COOKIE}=${SESSION}` }),
+      context(["check-now"]),
+    );
+    expect(checked.status).toBe(200);
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/platform/check-now?timeframe=H1");
+    expect((fetchMock.mock.calls[0][1] as { headers: Record<string, string> }).headers.Authorization)
+      .toBe(`Bearer ${SESSION}`);
+    expect((await POST(
+      request("check-now?timeframe=M5", "POST", { cookie: `${SESSION_COOKIE}=${SESSION}` }),
+      context(["check-now"]),
+    )).status).toBe(400);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("moves a new session token into an httpOnly cookie and never returns it", async () => {
     fetchMock.mockReturnValue(
       engineAnswer({ session_token: SESSION, email: "person@example.test" }),

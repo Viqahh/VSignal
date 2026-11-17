@@ -113,7 +113,7 @@ require 'CHALLENGE_FILE = "VSignal_MT5_2A_H1_challenge.txt"'
 require 'BAR_CLAIM_FILE = "VSignal_MT5_2A_H1_bar.claim"'
 require 'SNAPSHOT_PART_FILE = "VSignal_MT5_2A_H1_snapshot.part"'
 require 'observed_timeframe='
-count 'CopyRates(' 1
+count 'CopyRates(' 2
 # grep -Fc counts matching lines: the definition plus the one call line.
 count 'ReadBars(' 2
 require '!ReadBars(PERIOD_M15, m15, m15_running) || !ReadBars(PERIOD_H1, h1, h1_running)'
@@ -124,8 +124,11 @@ count 'FileOpen(CHALLENGE_FILE' 1
 # One snapshot write path, into the part file, and the final name is only ever
 # reached by the rename. The deletes are the two part-file rollbacks.
 count 'FileOpen(SNAPSHOT_PART_FILE' 1
-count 'FileMove(' 1
-count 'FileDelete(' 2
+count 'FileMove(' 2
+count 'FileDelete(' 4
+require 'CopyRates(SYMBOL_NAME, SNAPSHOT_PERIOD, 1, 200, bars)'
+require 'FileMove(HISTORY_PART_FILE, 0, HISTORY_FILE, FILE_REWRITE)'
+require '!PublishClosedBars((int)digits)'
 forbid 'FileOpen\(filename|FileDelete\(filename'
 forbid 'pair\[1\]\.(open|high|low|close)'
 # No trading, networking, account identity or tester entry point anywhere.

@@ -2,12 +2,12 @@
 
 // Reviewed source only. NOT COMPILED, NOT INSTALLED, NEVER ATTACHED TO A CHART.
 //
-// Automatic per-candle observation of XAUUSD.m M15 or H1 for the owner's own
-// local monitoring. One instance per timeframe, each on its own chart of that
+// Automatic per-candle observation of the configured Gold symbol on M15 or H1
+// for the account's device-bound agent. One instance per timeframe, each on its own chart of that
 // period (G3/G4): the H1 instance has its own challenge, claim and snapshot
 // file names, so neither instance can bind, claim or overwrite the other's. It is an Expert Advisor only because an MT5 *script* runs once
 // and exits; nothing here can trade. It contains no trading, order, position,
-// history, networking, socket, import or account-identity call of any kind —
+// networking, socket, import or account-identity call of any kind —
 // the static gate proves their absence by name — so enabling it changes
 // nothing about order execution, and AutoTrading stays off.
 //
@@ -38,6 +38,8 @@ string BAR_CLAIM_FILE = "VSignal_MT5_2A_bar.claim";
 // The snapshot is built under a name the bridge does not watch and moved into
 // place once complete, so a partially written file is never visible to it.
 string SNAPSHOT_PART_FILE = "VSignal_MT5_2A_snapshot.part";
+string HISTORY_FILE = "VSignal_MT5_2A_history.csv";
+string HISTORY_PART_FILE = "VSignal_MT5_2A_history.part";
 
 bool ReadClaim(long &claimed)
 {
@@ -134,6 +136,41 @@ bool ReadBars(ENUM_TIMEFRAMES period, MqlRates &closed, datetime &running_open)
           && closed.time + PeriodSeconds(period) <= running_open;
 }
 
+bool PublishClosedBars(const int digits)
+{
+   MqlRates bars[];
+   const int count = CopyRates(SYMBOL_NAME, SNAPSHOT_PERIOD, 1, 200, bars);
+   if(count < 1 || count > 200)
+      return false;
+   string text = "";
+   for(int i = 0; i < count; i++)
+   {
+      if(!ValidBar(bars[i]))
+         return false;
+      text += TimeToString(bars[i].time, TIME_DATE|TIME_SECONDS) + "\t"
+           + DoubleToString(bars[i].open, digits) + "\t"
+           + DoubleToString(bars[i].high, digits) + "\t"
+           + DoubleToString(bars[i].low, digits) + "\t"
+           + DoubleToString(bars[i].close, digits) + "\r\n";
+   }
+   const int file = FileOpen(HISTORY_PART_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(file == INVALID_HANDLE)
+      return false;
+   const uint written = FileWriteString(file, text);
+   FileClose(file);
+   if(written != StringLen(text))
+   {
+      FileDelete(HISTORY_PART_FILE);
+      return false;
+   }
+   if(!FileMove(HISTORY_PART_FILE, 0, HISTORY_FILE, FILE_REWRITE))
+   {
+      FileDelete(HISTORY_PART_FILE);
+      return false;
+   }
+   return true;
+}
+
 string BarLine(const string label, const MqlRates &bar, const datetime running_open, const int digits)
 {
    return label + ".closed_open_server=" + TimeToString(bar.time, TIME_DATE|TIME_SECONDS) + "\r\n"
@@ -158,6 +195,8 @@ int OnInit()
       CHALLENGE_FILE = "VSignal_MT5_2A_H1_challenge.txt";
       BAR_CLAIM_FILE = "VSignal_MT5_2A_H1_bar.claim";
       SNAPSHOT_PART_FILE = "VSignal_MT5_2A_H1_snapshot.part";
+      HISTORY_FILE = "VSignal_MT5_2A_H1_history.csv";
+      HISTORY_PART_FILE = "VSignal_MT5_2A_H1_history.part";
    }
    ResetLastError();
    const long mode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
@@ -180,7 +219,7 @@ int OnInit()
       Print("VSignal auto snapshot refused: timer could not be set");
       return INIT_FAILED;
    }
-   Print("VSignal auto snapshot observing XAUUSD.m ", TIMEFRAME_LABEL, " every ", TIMER_SECONDS, " seconds");
+   Print("VSignal auto snapshot observing ", SYMBOL_NAME, " ", TIMEFRAME_LABEL, " every ", TIMER_SECONDS, " seconds");
    return INIT_SUCCEEDED;
 }
 
@@ -353,6 +392,11 @@ void OnTimer()
    {
       // Never overwrite a file the bridge may not have consumed yet.
       Print("VSignal auto snapshot refused: output file already exists");
+      return;
+   }
+   if(!PublishClosedBars((int)digits))
+   {
+      Print("VSignal auto snapshot refused: completed history unavailable");
       return;
    }
    // Claim the bar before writing it. A crash after this point costs one
