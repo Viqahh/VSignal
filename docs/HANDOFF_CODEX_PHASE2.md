@@ -4,17 +4,40 @@
 
 Use one workflow, FastAPI engine, Next.js UI, email/password auth, device-bound MT5 agent, scheduler and trading pipeline. Claude and Codex continue sequentially on the same integration branch. Reuse accepted implementations and preserve newer main changes and uncommitted work. One master prompt governs each phase: implement, integrate, fix, test complete user journeys and commit. Do not repeat accepted work without a concrete regression risk. Broker-only evidence is monitoring-only; never promote `BROKER_VERIFIED` to execution `VERIFIED`.
 
-## Codex integration update (2026-11-17)
+## Codex integration and live acceptance (2026-11-17)
 
-`codex/phase2-unified` joins this checkpoint with the five newer main commits. The authenticated platform now selects the existing broker candle gateway, runs broker-only decisions and cycles without a paid provider, and keeps those verdicts out of execution. The device-bound agent uses the existing `MT5_BROKER` scheduler mode with explicit D5 bounds and refuses a backend that declares another source. The bridge arms 60 seconds before publication and ends observation by 120 seconds; local engine and web defaults are :8018 and :3017. Targeted offline bridge, agent gate, MT5 source and web UI/proxy checks pass.
+**Phase 2 Auto Monitoring: LIVE PASS, accepted by the owner.** Canonical branch:
+`codex/phase2-unified`; accepted implementation SHA:
+`165ffee17143fc4f5f049e17978e5aad1618c9e2`. This is a read-only
+monitoring acceptance, not execution verification. `BROKER_VERIFIED` remains
+monitoring-only and never becomes execution `VERIFIED`.
 
-The current local candidate adds automatic closed-bar history publication in the existing M15/H1 EA, device-bound account-scoped ingestion and gap recovery, authenticated Check Now, and platform-only routing when the platform is enabled. The local journey covers both timeframes across nine M15 and three H1 boundaries, valid and invalid history, recovery, account isolation, expiry, Stop and agent revocation. With `VSIGNAL_FULL_BROWSER_UAT=1` and a built Next.js app, that same journey also signs in through the real browser, renders broker decisions and cycles, invokes Check Now and confirms the retired owner-local page is 404 through Next.js and FastAPI. The new EA source has passed static checks but has **not** been compiled or installed; the broker multiwindow test uses realistic accelerated files and HTTP, not a live terminal. Phase 2 is **not PASS** until one authorized live product UAT succeeds.
+The authorized Monex-Demo UAT ran inside the 18:00–21:30 WIB window with the
+single FastAPI engine on `:8018`, Next.js UI on `:3017`, email/password login,
+device-bound agent, and isolated MT5 terminal. The observer and account script
+compiled with 0 errors and 0 warnings. The browser showed the connected MT5
+account, balance and zero positions, authenticated Check Now, Start M15/H1,
+automatic decisions and cycles, and automatic dashboard updates. MT5 published
+history without manual CSV export: 191 M15 and 197 H1 bars were bootstrapped.
+Across real 900 s and 3600 s windows, 7 M15 and 3 H1 distinct bars had
+`BROKER_VERIFIED` cycles; no bar received a duplicate cycle. A second
+authenticated account saw no broker balance, positions, or cycles.
 
-Local runtime: web `:3017`, platform engine `:8018`. Execution OFF, kill switch ON; no orders, provider calls or notifications in the broker journey. Preserve runtime evidence and secrets outside Git. Do not start Phase 3, push, merge, deploy, compile or install the EA without the applicable authorization.
+Fresh host-clock offset was 0.020 s (approved maximum 2 s); the longest
+recorded host observation was 4.97 s (approved maximum 120 s). Approved D5
+limits were 3 consecutive mismatches, 2 missed bars, and 1 provider call/day;
+actual external provider calls were zero. **One M15 bar was marked `MISSED`**;
+later automatic M15 captures and decisions recovered, and the missed count
+remained within D5. At policy expiry both monitors became `BLOCKED`. Both
+were stopped through the browser and agent access was revoked. Platform
+execution was disabled, kill switch engaged, with zero orders, auto-order
+attempts, and notifications. The isolated MT5 terminal and local web/engine
+were stopped; its prior observer files were restored. StarEA was untouched.
 
-## One consolidated live acceptance UAT
-
-After separate authorization to compile/install the reviewed observer and run a live read-only test, use one demo MT5 account, its bound agent, and the canonical platform. Keep AutoTrading and platform execution OFF, kill switch ON, alerts delivery OFF, and paid providers disabled. Confirm the configured broker/server, Gold symbol, UTC/DST rule, host clock, session calendar, approved M15/H1 policy and D5 bounds. Sign in by email/password at `:3017`; connect MT5 and confirm balance plus position state. Start both timeframes, witness automatic history bootstrap and multiple real 900 s/3600 s boundaries with EA publication and at most 120 s observation intervals, Check Now, gap and stale-source recovery, one decision and cycle per closed bar, dashboard refresh, Stop, policy expiry and agent revocation. Record times, bar identities, counts and source status in local evidence outside Git. Confirm zero orders, provider calls and notifications. Only that live journey can establish Phase 2 PASS.
+Raw UAT evidence and secrets are retained with restricted permissions in the
+local `../Phase2-UAT-Evidence-20261117` directory outside Git; all 38 copied
+files matched their source hashes. No live process is required to inspect this
+checkpoint. Phase 3 has not started; no merge or deployment is authorized.
 
 **Historical Claude checkpoint below: workstream closed, acceptance BLOCKED at that checkpoint.**
 **Branch:** `integration/am1c-auto-monitoring` **Baseline SHA:** `34542ae`

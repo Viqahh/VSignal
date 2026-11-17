@@ -1,5 +1,24 @@
 # Current Phase
 
+**Phase 2 Auto Monitoring: LIVE ACCEPTANCE PASS (2026-11-17, owner accepted).**
+Canonical branch `codex/phase2-unified`, accepted implementation SHA
+`165ffee17143fc4f5f049e17978e5aad1618c9e2`. The authorized read-only
+Monex-Demo UAT used web `:3017`, engine `:8018`, email/password login, the
+device-bound MT5 agent, and real M15/H1 candle boundaries. Automatic history
+bootstrap imported 191 M15 and 197 H1 bars; 7 M15 and 3 H1 distinct bars
+received `BROKER_VERIFIED` monitoring cycles. Check Now, dashboard refresh,
+account isolation, policy expiry, Stop, and agent revocation were observed.
+Host-clock offset was 0.020 s and the longest recorded observation was 4.97 s
+against the approved 120 s bound. One M15 bar was marked `MISSED`; later
+automatic cycles recovered and the count stayed within the D5 limit of 2
+(other D5 limits: 3 consecutive mismatches, 1 provider call/day; actual
+external provider calls: 0). Execution remained disabled, kill switch on;
+zero orders, auto-order attempts, and notifications. The isolated terminal
+and local runtimes were stopped. Sanitized details are in
+`docs/HANDOFF_CODEX_PHASE2.md`; raw evidence is in the restricted local
+`../Phase2-UAT-Evidence-20261117` directory, outside Git. Phase 3 has not
+started; this acceptance authorizes no merge or deployment.
+
 **Latest merged-main handoff (A13A design only):** A12B–A12F are merged
 through `df4b03e1baf89d891bc3f89f079c567a982db398`; older A12
 phase labels below are historical snapshots. A13A's focused source audit
