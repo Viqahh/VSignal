@@ -56,6 +56,7 @@ from app.platform.workspace import Workspace, monitoring_enabled
 MARKET_DATA_ENV = "VSIGNAL_PLATFORM_MARKET_DATA"
 SYNTHETIC = "SYNTHETIC"
 LIVE = "LIVE"
+BROKER = "BROKER"
 # Per user, per hour. An analysis is the only step that can reach a provider,
 # so the budget is charged there, before the request.
 ANALYSIS_BUDGET = 120
@@ -120,8 +121,12 @@ def market_data(clock=None) -> Source:
         from app.api.cross_asset_analysis_service import LiveCrossAssetMarketDataGateway
 
         return Source(gateway=LiveCrossAssetMarketDataGateway(), provenance=LIVE)
+    if choice == BROKER:
+        if config.synthetic():
+            raise MarketDataUnavailable("broker candles require a real deployment")
+        return Source(gateway=None, provenance="MT5_BROKER")
     raise MarketDataUnavailable(
-        f"no authorized market-data source: set {MARKET_DATA_ENV} to {SYNTHETIC} or {LIVE}"
+        f"no authorized market-data source: set {MARKET_DATA_ENV} to {SYNTHETIC}, {BROKER} or {LIVE}"
     )
 
 
@@ -350,7 +355,9 @@ def observe(
             result["detail"] = "The total approved provider budget is spent; no request was made."
             return result
 
-    if not platform.spend(user_id, ANALYSIS_BUCKET, ANALYSIS_BUDGET, ANALYSIS_WINDOW, moment):
+    if source.provenance != "MT5_BROKER" and not platform.spend(
+        user_id, ANALYSIS_BUCKET, ANALYSIS_BUDGET, ANALYSIS_WINDOW, moment
+    ):
         journal.set_running(False)
         result["state"] = "BUDGET_EXHAUSTED"
         result["detail"] = (
@@ -365,6 +372,7 @@ def observe(
         policy_source=lambda: policy,
         gateway=source.gateway,
         market_data_provenance=source.provenance,
+        broker_first=source.provenance == "MT5_BROKER",
     )
     result["decision"] = _decision(view, source.provenance)
 
@@ -379,7 +387,7 @@ def observe(
         return result
     result["cycle"] = cycle
 
-    if cycle["verification"] != "VERIFIED":
+    if cycle["verification"] not in ("VERIFIED", "BROKER_VERIFIED"):
         record(
             outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
             dedupe_key=f"cycle:{timeframe}:{bar.isoformat()}:{cycle['verification']}",
@@ -387,7 +395,7 @@ def observe(
             detail=f"{cycle['verification']}: {cycle['reason']}", now=moment,
             context={"bar_open_utc": bar.isoformat()}, recorded=recorded,
         )
-    elif cycle["direction"] in ("BUY", "SELL"):
+    elif cycle["verification"] == "VERIFIED" and cycle["direction"] in ("BUY", "SELL"):
         record(
             outbox, user_id=user_id, settings=settings, kind="SIGNAL_ELIGIBLE",
             dedupe_key=f"signal:{timeframe}:{bar.isoformat()}",
@@ -409,10 +417,14 @@ def observe(
     # against the clock as it is *now*, not as it was when the request arrived:
     # the comparison above took real time, and a decision generated during it
     # would otherwise look future dated to the revalidation.
-    result["execution"] = _execute(
-        platform=platform, workspace=workspace, journal=journal, policy=policy,
-        outbox=outbox, settings=settings, user_id=user_id,
-        now=datetime.now(UTC), recorded=recorded,
+    result["execution"] = (
+        {"state": "MONITORING_ONLY"}
+        if source.provenance == "MT5_BROKER"
+        else _execute(
+            platform=platform, workspace=workspace, journal=journal, policy=policy,
+            outbox=outbox, settings=settings, user_id=user_id,
+            now=datetime.now(UTC), recorded=recorded,
+        )
     )
     result["state"] = "OBSERVED"
     return result

@@ -130,6 +130,14 @@ export function AccountConsole({ accountOnly = false, localEnabled = false }: { 
     };
   }, []);
 
+  useEffect(() => {
+    if (!signedIn || !dashboard || !Object.values(dashboard.monitoring).some((item) => item.enabled)) return;
+    const timer = window.setInterval(() => {
+      void call<Dashboard>("dashboard").then(setDashboard).catch(() => {});
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [signedIn, dashboard?.monitoring.M15.enabled, dashboard?.monitoring.H1.enabled]);
+
   if (!signedIn) {
     return (
       <SignIn

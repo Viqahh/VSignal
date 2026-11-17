@@ -48,6 +48,10 @@ class BoundsCliTestCase(MonitorTestCase):
         patch = mock.patch("time.sleep", lambda _seconds: None)
         patch.start()
         self.addCleanup(patch.stop)
+        # CLI transport tests exercise wiring; timed arming has its own moving-clock test.
+        margin = mock.patch.object(bridge, "ARM_MARGIN_SECONDS", 0)
+        margin.start()
+        self.addCleanup(margin.stop)
 
     def test_posting_without_the_three_bounds_is_refused(self):
         said = refusal(["--monitor", str(self.folder), "--windows", "1", "--post"], TOKEN)

@@ -221,6 +221,8 @@ def offline_verdict(
     reference_stale = reference_freshness(generated, bar_open, policy, now)
     if reference_stale:
         return "STALE", reference_stale, direction
+    if view.get("verification") == "BROKER_VERIFIED" and view.get("market_data_provenance") == "MT5_BROKER":
+        return "BROKER_VERIFIED", str(view.get("reason")), direction
     if view.get("verification") != "VERIFIED":
         return (
             str(view.get("verification") or "UNAVAILABLE"),

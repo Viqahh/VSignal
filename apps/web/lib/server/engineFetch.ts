@@ -98,7 +98,7 @@ const CAPTURE_HEADER_SYNTAX = /^[A-Za-z0-9._-]+$/;
  * URL into a client bundle. Never prefixed with NEXT_PUBLIC_ -- this
  * value must never reach the browser.
  *
- * Fails closed in production (D96): the `http://127.0.0.1:8000` default
+ * Fails closed in production (D96): the `http://127.0.0.1:8018` default
  * is a documented **local development/test convenience only** --
  * `NODE_ENV === "production"` with no configured
  * `VSIGNAL_ENGINE_BASE_URL` never silently pretends a local engine
@@ -114,7 +114,7 @@ function resolveEngineBaseUrl(): string {
   }
   if (process.env.NODE_ENV !== "production") {
     // Local development/test convenience only -- see module docstring.
-    return "http://127.0.0.1:8000";
+    return "http://127.0.0.1:8018";
   }
   throw new BffError(
     "ENGINE_UPSTREAM_ERROR",

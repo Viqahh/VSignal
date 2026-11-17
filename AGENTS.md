@@ -2,6 +2,13 @@
 
 This repository is phase-gated.
 
+## Permanent integration rules
+
+- Maintain one canonical workflow, engine, web UI, email/password authentication, scheduler, device-bound MT5 agent, and trading pipeline. Reuse existing implementations; do not create a competing runtime or owner-token path.
+- Claude and Codex work sequentially from the same canonical integration lineage. Preserve newer main changes and uncommitted work before integrating.
+- Use one master prompt per phase. Implement, integrate, fix, test complete user journeys, and commit autonomously. Repeat accepted work only for a concrete regression risk.
+- Keep broker-only verification for monitoring only. Auto-execution stays off and the kill switch stays on until separately authorized.
+
 ## Source of truth
 
 - `docs/RESEARCH_AND_SYSTEM_SPEC.md`

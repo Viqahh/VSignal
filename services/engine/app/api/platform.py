@@ -1276,7 +1276,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             state, detail = "DEGRADED", (
                 "No agent is reporting for this account, so nothing is observing."
             )
-        elif history and history[0]["verification"] != "VERIFIED":
+        elif history and history[0]["verification"] not in ("VERIFIED", "BROKER_VERIFIED"):
             state, detail = "DEGRADED", (
                 f"The last {timeframe} cycle was {history[0]['verification']}: "
                 f"{history[0]['reason']}"
@@ -1319,7 +1319,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
                     if row["verification"] not in ("CLAIMED", "MISSED")
                 ),
                 "missed": sum(1 for row in history if row["verification"] == "MISSED"),
-                "verified": sum(1 for row in history if row["verification"] == "VERIFIED"),
+                "verified": sum(1 for row in history if row["verification"] in ("VERIFIED", "BROKER_VERIFIED")),
             },
         }
     try:
@@ -1478,7 +1478,7 @@ def _performance(workspace: Workspace) -> dict:
                     1 for row in history
                     if row["verification"] not in ("CLAIMED", "MISSED")
                 ),
-                "verified": sum(1 for row in history if row["verification"] == "VERIFIED"),
+                "verified": sum(1 for row in history if row["verification"] in ("VERIFIED", "BROKER_VERIFIED")),
                 "missed": sum(1 for row in history if row["verification"] == "MISSED"),
                 "window": "the most recent recorded cycles only",
             },

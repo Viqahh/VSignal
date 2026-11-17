@@ -1,5 +1,9 @@
 # VSignal Phase 2 — integration handoff
 
+## Canonical continuation rules
+
+Use one workflow, FastAPI engine, Next.js UI, email/password auth, device-bound MT5 agent, scheduler and trading pipeline. Claude and Codex continue sequentially on the same integration branch. Reuse accepted implementations and preserve newer main changes and uncommitted work. One master prompt governs each phase: implement, integrate, fix, test complete user journeys and commit. Do not repeat accepted work without a concrete regression risk. Broker-only evidence is monitoring-only; never promote `BROKER_VERIFIED` to execution `VERIFIED`.
+
 **Status: workstream closed, acceptance BLOCKED.**
 **Branch:** `integration/am1c-auto-monitoring` **Baseline SHA:** `34542ae`
 

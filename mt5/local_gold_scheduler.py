@@ -1771,7 +1771,7 @@ def main(argv: list[str] | None = None) -> int:
         help="the approved policy file for one timeframe; absent means BLOCKED",
     )
     run_parser.add_argument(
-        "--engine", default=f"http://127.0.0.1:8000{CYCLE_ROUTE}",
+        "--engine", default=f"http://127.0.0.1:8018{CYCLE_ROUTE}",
         help="loopback owner-local engine base route",
     )
     mode_group = run_parser.add_mutually_exclusive_group()

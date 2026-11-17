@@ -155,8 +155,10 @@ SNAPSHOT_PREFIX = {"M15": "VSignal_MT5_2A_XAUUSD_m_", "H1": "VSignal_MT5_2A_H1_X
 WINDOWS = {"M15": WINDOW_SECONDS, "H1": 3600}
 # D2's approved design baseline is a 5 second observer timer, so the bridge
 # looks again on the same cadence, bounded to one window's worth of attempts.
-DEFAULT_BACKEND = "http://127.0.0.1:8000/api/local/gold/evidence"
+DEFAULT_BACKEND = "http://127.0.0.1:8018/api/local/gold/evidence"
 POLL_SECONDS = 5.0
+ARM_MARGIN_SECONDS = 60
+MAX_OBSERVATION_SECONDS = 120
 POLL_ATTEMPTS = 180
 MAX_POLL_ATTEMPTS = 1000
 MAX_WINDOWS = 192  # Two days of M15 slots: a fixture bound, never a schedule.
@@ -331,6 +333,7 @@ def monitor(
     calendar: dict | None = None,
     offset_seconds: int | None = None,
     timeframe: str = "M15",
+    arm_margin_seconds: int = 0,
 ) -> dict:
     """Watch the terminal-local folder for one bound snapshot per completed candle.
 
@@ -397,6 +400,10 @@ def monitor(
         raise ValueError("approved monitoring bounds required before submitting")
     if timeframe not in WINDOWS:
         raise ValueError("unmonitored timeframe")
+    if type(arm_margin_seconds) is not int or not 0 <= arm_margin_seconds < MAX_OBSERVATION_SECONDS:
+        raise ValueError("invalid observation arming margin")
+    if arm_margin_seconds and host_clock is None:
+        raise ValueError("host clock required for timed observation")
     glob = f"{SNAPSHOT_PREFIX[timeframe]}*.txt"
     # Pre-existing files are another capture's, so this run never reads them.
     consumed: set[str] = {path.name for path in directory.glob(glob)}
@@ -455,6 +462,19 @@ def monitor(
             break
         waits.clear()
         served = opened
+        if arm_margin_seconds:
+            boundary = opened + timedelta(seconds=WINDOWS[timeframe])
+            arm_at = boundary - timedelta(seconds=arm_margin_seconds)
+            delay = (arm_at - clock()).total_seconds()
+            if delay > 0:
+                sleep(delay)  # Candle waiting is outside the witnessed interval.
+            armed_at = clock()
+            if armed_at < arm_at or armed_at >= boundary:
+                record(opened, SOURCE_UNAVAILABLE, "PUBLICATION_WINDOW_MISSED")
+                stopped = exhausted(opened)
+                if stopped:
+                    break
+                continue
         # Read before the nonce exists: a capture echoing it cannot predate this.
         witnessed_from = host_clock() if host_clock is not None else None
         witnessed_ns = monotonic() if host_clock is not None else 0
@@ -466,6 +486,10 @@ def monitor(
         evidence: dict | None = None
         seen = False
         for attempt in range(poll_attempts):
+            if witnessed_from is not None and arm_margin_seconds and (
+                monotonic() - witnessed_ns >= MAX_OBSERVATION_SECONDS * 1_000_000_000
+            ):
+                break
             candidates = sorted(
                 path for path in directory.glob(glob) if path.name not in consumed
             )
@@ -751,6 +775,7 @@ def main() -> int:
                 # One window's worth of 5-second polls, so an H1 window is
                 # waited out rather than abandoned as not advanced.
                 "poll_attempts": int(WINDOWS[args.timeframe] // POLL_SECONDS),
+                "arm_margin_seconds": ARM_MARGIN_SECONDS,
             }
         elif any(
             value is not None

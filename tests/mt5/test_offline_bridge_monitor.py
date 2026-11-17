@@ -192,6 +192,36 @@ class WindowTests(MonitorTestCase):
 class WindowPacingTests(MonitorTestCase):
     """One cycle and one challenge per distinct M15 window."""
 
+    def test_candle_wait_is_outside_the_120_second_observation(self):
+        state = {"now": datetime(2026, 10, 29, 10, 45, 5, tzinfo=UTC), "nonce": None}
+        boundary = datetime(2026, 10, 29, 11, tzinfo=UTC)
+
+        def sleep(seconds):
+            state["now"] += timedelta(seconds=seconds)
+            if state["nonce"] and state["now"] >= boundary:
+                self.publish(challenge=state["nonce"])
+
+        def issue():
+            self.assertEqual(state["now"], boundary - timedelta(seconds=60))
+            state["nonce"] = "a" * 32
+            return state["nonce"]
+
+        posted = []
+        report = monitor(
+            self.folder, windows=1, clock=lambda: state["now"], sleep=sleep,
+            issue=issue, host_clock=lambda: state["now"],
+            monotonic=lambda: int(state["now"].timestamp() * 1_000_000_000),
+            arm_margin_seconds=60, poll_attempts=30,
+            submit=lambda evidence: posted.append(evidence) or {"verification": "VERIFIED"},
+            bounds=self.bounds(),
+        )
+        self.assertEqual(report["observed"], 1)
+        self.assertLessEqual(
+            datetime.fromisoformat(posted[0]["host_observed_after_utc"])
+            - datetime.fromisoformat(posted[0]["host_observed_before_utc"]),
+            timedelta(seconds=120),
+        )
+
     def test_an_early_capture_does_not_buy_a_second_cycle_in_the_same_window(self):
         # A real host clock: it ticks, but it does not leave the 15 minute slot.
         minutes = {"elapsed": 0}

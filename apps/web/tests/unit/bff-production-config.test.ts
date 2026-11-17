@@ -6,7 +6,7 @@ import { buildAnalysisFixture } from "../fixtures/analysis";
  * D96 (Finding 3): `resolveEngineBaseUrl()` must fail closed when
  * `NODE_ENV === "production"` and `VSIGNAL_ENGINE_BASE_URL` is missing or
  * blank -- it must throw *before* any `fetch()` is issued, never silently
- * fall back to the `http://127.0.0.1:8000` local-dev convenience default.
+ * fall back to the `http://127.0.0.1:8018` local-dev convenience default.
  * Every test below saves and restores `process.env` so environment state
  * from one case can never leak into another.
  */
@@ -41,7 +41,7 @@ describe("production engine-config fail-closed (D96)", () => {
     delete process.env.VSIGNAL_ENGINE_BASE_URL;
 
     const fetchMock = vi.fn(async (url: string) => {
-      expect(url).toContain("http://127.0.0.1:8000");
+      expect(url).toContain("http://127.0.0.1:8018");
       return new Response(JSON.stringify(buildAnalysisFixture()), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
