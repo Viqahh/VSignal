@@ -43,7 +43,7 @@ import {
   resolveTarget,
 } from "../../lib/contracts/performance";
 import { performanceMode } from "../../lib/server/performanceGate";
-import { readHistoricalRelease } from "../../lib/server/publicHistoricalRelease";
+import { publicSliceResponse, readHistoricalRelease } from "../../lib/server/publicHistoricalRelease";
 import {
   loadForwardEvidence,
   loadHistoricalEvidence,
@@ -91,6 +91,20 @@ export default async function PerformancePage({
     HISTORICAL_DIMENSIONS.find((item) => item.id === dimension)?.label ??
     dimension;
   const row = first(params.row) ?? null;
+  const interactivePreview = mode === "local_historical_preview" &&
+    released?.release.schema_version === "a13c-historical-interactive-v2"
+      ? released.release : null;
+  const interactivePublic = mode === "public_historical_release" &&
+    released?.release.schema_version === "a13c-historical-public-v2"
+      ? released.release : null;
+  const interactiveRelease = interactivePreview ?? interactivePublic;
+  const privateSlice = evidence === "historical" && interactivePreview
+    ? interactivePreview.slices.find((slice) => slice.population === target.historicalPopulation && slice.dimension === dimension)
+    : null;
+  const publicSlice = evidence === "historical" && interactivePublic
+    ? interactivePublic.slices.find((slice) => slice.population === target.historicalPopulation && slice.dimension === dimension)
+    : null;
+  const previewSlice = privateSlice ?? (publicSlice ? publicSliceResponse(publicSlice) : null);
 
   /*
     A12E preview: return before any evidence is read.
@@ -100,7 +114,9 @@ export default async function PerformancePage({
     no request for a parameter or a crafted route to influence.
   */
   const result =
-    mode === "showcase" || releaseMode
+    previewSlice
+      ? { ok: true as const, data: previewSlice }
+      : mode === "showcase" || releaseMode
       ? null
       : evidence === "historical"
         ? await loadHistoricalEvidence({
@@ -138,7 +154,7 @@ export default async function PerformancePage({
             */}
             <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
               {mode === "local_historical_preview"
-                ? "Private release preview"
+              ? "Private release preview"
                 : mode === "public_historical_release" && released
                   ? "Historical release"
                   : mode === "showcase" || releaseMode
@@ -159,7 +175,25 @@ export default async function PerformancePage({
 
       <Notice>{PERFORMANCE_DISCLOSURE}</Notice>
 
-      {releaseMode && released ? (
+      {interactiveRelease ? (
+        <>
+          <PerformanceControls evidence={evidence} target={target.id} dimension={dimension}
+            rowOptions={rowOptions} row={row ?? undefined} />
+          {previewSlice ? (
+            <HistoricalEvidenceSection response={previewSlice} dimensionLabel={dimensionLabel}
+              selectedKey={row} target={target.id}
+              publicRelease={interactivePublic ? { id: interactivePublic.release_id, sha256: released!.artifactSha256 } : undefined} />
+          ) : (
+            <StateCard title={interactivePublic ? "Evidence unavailable in this historical release" : "Evidence unavailable in this private release preview"}
+              body={evidence === "forward"
+                ? "Forward results require qualifying observed A11/A12 evidence and are not in this historical artifact."
+                : interactivePublic
+                  ? "This finite release contains only explicitly approved instrument and timeframe rows. The requested selection is unavailable."
+                  : "This finite preview contains instrument and timeframe rows only. Select one of those published dimensions."}
+              testId="performance-unavailable" />
+          )}
+        </>
+      ) : releaseMode && released?.release.schema_version === "a13c-historical-release-v1" ? (
         <HistoricalReleaseSection
           release={released.release}
           artifactSha256={released.artifactSha256}
@@ -217,7 +251,7 @@ export default async function PerformancePage({
           )}
         </>
       )}
-      <SimulatedTradeWinRate evidence={releaseMode ? "historical" : evidence} />
+      <SimulatedTradeWinRate evidence={interactiveRelease ? evidence : releaseMode ? "historical" : evidence} />
     </div>
   );
 }
