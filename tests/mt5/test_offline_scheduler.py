@@ -10,6 +10,8 @@ The one real socket in this file is a counting HTTP server, and it exists to
 prove the `/cycle` client sends exactly one request to exactly one route.
 """
 
+import contextlib
+import io
 import json
 import os
 import signal
@@ -51,6 +53,7 @@ from mt5.local_gold_scheduler import (
     MAX_LOG_BYTES,
     MAX_STATE_BYTES,
     MISSED_BARS,
+    MODE_REQUIRED,
     POLICY_ABSENT,
     POLICY_EXPIRED,
     POLICY_NOT_YET_VALID,
@@ -61,7 +64,6 @@ from mt5.local_gold_scheduler import (
     STATE_UNREADABLE,
     STOPPED,
     SYNTHETIC_MARKER,
-    SYNTHETIC_REQUIRED,
     SYNTHETIC_ROUTE,
     WAITING_FOR_BOUNDARY,
     CycleClient,
@@ -168,7 +170,9 @@ class SchedulerCase(unittest.TestCase):
             cycle=cycles,
             # In-process fakes are the synthetic backend here: there is no
             # engine to interrogate. The HTTP path is covered by `Client`.
-            confirm_synthetic=confirm or (lambda: None),
+            # The scheduler asks per timeframe; these fixtures answer about
+            # the one backend they stand for, so the timeframe is not read.
+            confirm_backend=lambda _timeframe: (confirm or (lambda: None))(),
             policies=policies,
             limits=limits or Limits(),
             clock=clock,
@@ -2600,8 +2604,48 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(self.state_path.exists())
 
-    def test_the_refusal_names_what_is_outstanding(self):
-        self.assertIn("not authorized", SYNTHETIC_REQUIRED)
+    def test_the_refusal_names_both_authorized_modes(self):
+        self.assertIn("--synthetic-backend", MODE_REQUIRED)
+        self.assertIn("--mt5-broker", MODE_REQUIRED)
+        # The flag states intent; the backend still has to agree.
+        self.assertIn("is not the check", MODE_REQUIRED)
+
+    def test_broker_mode_without_the_three_bounds_does_not_run(self):
+        """D5 is a gate at the command line too: a partial set is not a set."""
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = main(["run", "--state", str(self.state_path), "--mt5-broker",
+                         "--max-consecutive-mismatches", "3"])
+        self.assertEqual(code, 2)
+        said = json.loads(stdout.getvalue())["reason"]
+        self.assertIn("approved monitoring bounds (D5) required", said)
+        self.assertFalse(self.state_path.exists())
+
+    def test_a_zero_bound_is_not_an_unlimited_one(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = main(["run", "--state", str(self.state_path), "--mt5-broker",
+                         "--max-consecutive-mismatches", "0",
+                         "--max-missed-bars", "2",
+                         "--max-provider-calls-per-day", "1"])
+        self.assertEqual(code, 2)
+        self.assertIn("unapproved monitoring bound",
+                      json.loads(stdout.getvalue())["reason"])
+        self.assertFalse(self.state_path.exists())
+
+    def test_bounds_mean_nothing_in_synthetic_mode(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = main(["run", "--state", str(self.state_path), "--synthetic-backend",
+                         "--max-missed-bars", "2"])
+        self.assertEqual(code, 2)
+        self.assertIn("only apply to --mt5-broker",
+                      json.loads(stdout.getvalue())["reason"])
+
+    def test_the_two_modes_are_mutually_exclusive(self):
+        with self.assertRaises(SystemExit):
+            main(["run", "--state", str(self.state_path),
+                  "--synthetic-backend", "--mt5-broker"])
 
     def test_a_run_without_an_owner_token_is_refused(self):
         previous = os.environ.pop("VSIGNAL_LOCAL_GOLD_OWNER_TOKEN", None)

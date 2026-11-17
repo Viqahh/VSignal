@@ -63,7 +63,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from mt5.local_gold_bridge import WINDOWS, window_open
+from mt5.local_gold_bridge import WINDOWS, Bounds, window_open
 
 # Health, exactly as the owner's dashboard reports it.
 RUNNING = "RUNNING"
@@ -85,6 +85,15 @@ CLOCK_DRIFT = "CLOCK_DRIFT"
 CLOCK_ANOMALIES = (CLOCK_WENT_BACKWARDS, CLOCK_DRIFT)
 BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
 BACKEND_NOT_SYNTHETIC = "BACKEND_NOT_SYNTHETIC"
+# MT5_BROKER mode. Each is a separate proof the backend itself has to supply
+# before a cycle is requested, so a target that is merely loopback and
+# owner-authorized is still refused.
+BACKEND_NOT_BROKER_ONLY = "BACKEND_NOT_BROKER_ONLY"
+BROKER_SOURCE_INVALID = "BROKER_SOURCE_INVALID"
+SESSION_NOT_RUNNING = "SESSION_NOT_RUNNING"
+BACKEND_TRADE_ELIGIBLE = "BACKEND_TRADE_ELIGIBLE"
+POLICY_NOT_BROKER_ONLY = "POLICY_NOT_BROKER_ONLY"
+BOUNDS_EXHAUSTED = "BOUNDS_EXHAUSTED"
 SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
 CYCLE_TIMEOUT = "CYCLE_TIMEOUT"
 CYCLE_FAILED = "CYCLE_FAILED"
@@ -110,6 +119,17 @@ CRASH_LOOP_HALTED = "CRASH_LOOP_HALTED"
 # it degrades rather than passing for a good cycle. `MISSED` is the engine's own
 # word for a candle no cycle ran for, and it is not this scheduler claiming one.
 HEALTHY_VERIFICATIONS = ("VERIFIED",)
+# MT5_BROKER mode adds the broker-first verdict, and adds it **here only**.
+# `BROKER_VERIFIED` means the engine decided from the monitored terminal's own
+# candles with no external provider: enough to record a monitoring cycle, and
+# never enough to execute. This tuple is read in one place, where a recorded
+# cycle is counted, and nowhere near an alert, a reservation or an order -- the
+# engine's own execution gates keep comparing against the literal "VERIFIED",
+# so a backend that answers `BROKER_VERIFIED` monitors and cannot trade.
+BROKER_MONITORING_VERIFICATIONS = ("VERIFIED", "BROKER_VERIFIED")
+
+MODE_SYNTHETIC = "SYNTHETIC"
+MODE_MT5_BROKER = "MT5_BROKER"
 
 STATE_VERSION = 1
 MAX_STATE_BYTES = 65536
@@ -152,6 +172,23 @@ MAX_POLICY_BYTES = 4096
 # A policy file states a window; these are the only fields this module reads,
 # and it reads them to decide whether to run at all, never to compare prices.
 POLICY_FIELDS = ("approval_id", "timeframe", "valid_from_utc", "valid_until_utc")
+# MT5_BROKER mode reads four more, and still only to decide whether to run at
+# all. Each anchors an approval the broker-only path cannot proceed without:
+# the broker's UTC/DST proof, the right to read that source, and the host-clock
+# proof that makes a host-observed capture admissible. A policy that names none
+# of them is a policy for something else.
+BROKER_POLICY_FIELDS = (
+    "utc_dst_proof_id",
+    "source_rights_id",
+    "host_clock_proof_id",
+    "max_host_clock_drift_seconds",
+)
+
+# An identity answer is a small object. The broker-only one is a status view,
+# which carries a few cycles, so it is read with the same bound the engine's
+# own policy reader uses rather than a four-kilobyte one.
+MAX_IDENTITY_BYTES = 65536
+BROKER_EVIDENCE_VALID = "BROKER_EVIDENCE_VALID"
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 CYCLE_ROUTE = "/api/local/gold"
@@ -252,7 +289,9 @@ def _policy_cause(cause: BaseException) -> str:
     return type(cause).__name__
 
 
-def read_policy_window(path: Path | None, timeframe: str) -> PolicyWindow:
+def read_policy_window(
+    path: Path | None, timeframe: str, *, broker_only: bool = False
+) -> PolicyWindow:
     """Read one approved-policy file, or say exactly why it is unusable.
 
     Defensive on purpose and identical in spirit to the engine's own reader: a
@@ -294,6 +333,17 @@ def read_policy_window(path: Path | None, timeframe: str) -> PolicyWindow:
         raise CycleUnavailable(POLICY_UNREADABLE, "policy names no approval")
     if window.valid_from_utc >= window.valid_until_utc:
         raise CycleUnavailable(POLICY_UNREADABLE, "policy window is inverted or empty")
+    if broker_only:
+        # MT5_BROKER mode: the policy has to name the broker-only approvals, or
+        # this scheduler has no business cycling against a real terminal. The
+        # engine validates every field in full; this reads only whether the
+        # approval exists, because that is what decides running at all.
+        missing = [
+            name for name in BROKER_POLICY_FIELDS
+            if not str(data.get(name) or "").strip()
+        ]
+        if missing:
+            raise CycleUnavailable(POLICY_NOT_BROKER_ONLY, f"policy names no {missing[0]}")
     if window.timeframe != timeframe:
         # An approval for one timeframe authorizes nothing for another.
         # Named only when it is a timeframe this module knows. The field is
@@ -341,6 +391,9 @@ def _blank(timeframe: str) -> dict:
         "last_outcome": None,
         "in_flight_bar_utc": None,
         "missed_bars": 0,
+        # MT5_BROKER: the mismatch streak an owner bound is measured against.
+        # Zero in synthetic mode, where no bound reads it.
+        "consecutive_unhealthy": 0,
         "cycles_attempted": 0,
         "cycles_recorded": 0,
     }
@@ -515,8 +568,10 @@ class Scheduler:
         timeframes: Iterable[str],
         *,
         cycle: Cycle,
-        confirm_synthetic: Callable[[], None],
+        confirm_backend: Callable[[str], None],
         policies: dict[str, Path | None],
+        mode: str = MODE_SYNTHETIC,
+        bounds: Bounds | None = None,
         limits: Limits | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
@@ -531,10 +586,28 @@ class Scheduler:
         self.state = state
         self.limits = limits or Limits()
         self._cycle = cycle
-        # Required, with no default: whether the target is the synthetic demo
-        # is not something this class may assume, and not something a caller
-        # may leave out. It is asked again before every cycle request.
-        self._confirm = confirm_synthetic
+        # Required, with no default: what the target is may not be assumed by
+        # this class and may not be left out by a caller. It is asked again
+        # before every cycle request, for the timeframe that cycle is for.
+        self._confirm = confirm_backend
+        if mode not in (MODE_SYNTHETIC, MODE_MT5_BROKER):
+            raise SchedulerError("an authorized monitoring mode is required")
+        # MT5_BROKER is the owner-authorized broker-only monitoring mode. It
+        # changes three things and nothing else: the policy must name the
+        # broker-only approvals, the backend must prove it is a running
+        # monitoring-only broker target, and `BROKER_VERIFIED` counts as a
+        # recorded monitoring cycle. It grants nothing about execution.
+        self._mode = mode
+        self._broker = mode == MODE_MT5_BROKER
+        self._healthy = (
+            BROKER_MONITORING_VERIFICATIONS if self._broker else HEALTHY_VERIFICATIONS
+        )
+        if self._broker and bounds is None:
+            # D5 is a gate, not a default: no approved bounds, no broker mode.
+            raise SchedulerError("approved monitoring bounds (D5) required for MT5_BROKER")
+        if not self._broker and bounds is not None:
+            raise SchedulerError("monitoring bounds apply to MT5_BROKER only")
+        self._bounds = bounds
         self._policies = {frame: policies.get(frame) for frame in self.timeframes}
         self._clock = clock
         self._monotonic = monotonic
@@ -583,7 +656,9 @@ class Scheduler:
 
         A process that came back is running; the candle it last cycled is still
         whatever it was. So a `last_outcome` that is not a verified comparison
-        keeps the timeframe `DEGRADED` with that outcome as the reason, however
+        keeps the timeframe `DEGRADED` with that outcome as the reason -- in
+        MT5_BROKER mode a broker-only verdict is one of the verified ones, and
+        in synthetic mode it is not -- however
         many times the process restarts and however long its last bar has been
         handled — otherwise a failed cycle would hide behind a restart and the
         status view would call a stale monitor healthy.
@@ -593,7 +668,7 @@ class Scheduler:
         happened was a good cycle, or nothing has happened yet.
         """
         outcome = frame.get("last_outcome")
-        if isinstance(outcome, str) and outcome and outcome not in HEALTHY_VERIFICATIONS:
+        if isinstance(outcome, str) and outcome and outcome not in self._healthy:
             return DEGRADED, outcome
         if frame["health"] in (DEGRADED, BLOCKED):
             return str(frame["health"]), str(frame["reason"])
@@ -689,7 +764,9 @@ class Scheduler:
             # now: an interrupted cycle is a gap in monitoring on its own.
             self._set(frame, DEGRADED, INTERRUPTED)
         try:
-            policy = read_policy_window(self._policies[timeframe], timeframe)
+            policy = read_policy_window(
+                self._policies[timeframe], timeframe, broker_only=self._broker
+            )
         except CycleUnavailable as refusal:
             self._set(frame, BLOCKED, f"{refusal.reason}: {refusal.detail}".strip(": "))
             return {"action": "BLOCKED", "reason": refusal.reason}
@@ -701,6 +778,13 @@ class Scheduler:
             # approval, and nothing here extends, renews or reuses one.
             self._set(frame, BLOCKED, POLICY_EXPIRED)
             return {"action": "BLOCKED", "reason": POLICY_EXPIRED}
+        spent = self._exhausted(frame)
+        if spent:
+            # Checked before anything is claimed, so a bound once reached stays
+            # reached: this timeframe asks for no further cycle until an
+            # operator intervenes, exactly as the capture loop stops itself.
+            self._set(frame, BLOCKED, f"{BOUNDS_EXHAUSTED}:{spent}")
+            return {"action": "BLOCKED", "reason": BOUNDS_EXHAUSTED}
         handled = _parse(frame.get("last_bar_utc"))
         if handled is not None and bar <= handled:
             # One cycle per completed bar, durably: a restart, a second tick or
@@ -719,7 +803,7 @@ class Scheduler:
             # owns that port can change between one bar and the next, and a
             # cycle request is the thing being authorized here. Nothing is
             # claimed, counted or recorded if the answer is not the demo's.
-            self._confirm()
+            self._confirm(timeframe)
         except CycleUnavailable as refusal:
             # G8B1: a backend that never answered proved nothing. Transport
             # unavailability is a recoverable gap in monitoring — `DEGRADED`,
@@ -785,12 +869,41 @@ class Scheduler:
         frame["last_bar_utc"] = bar.isoformat()
         frame["last_outcome"] = verification
         frame["last_cycle_utc"] = self._clock().isoformat()
-        if verification in HEALTHY_VERIFICATIONS:
+        if verification in self._healthy:
             frame["cycles_recorded"] = int(frame.get("cycles_recorded", 0)) + 1
+            frame["consecutive_unhealthy"] = 0
             self._set(frame, RUNNING, "")
         else:
+            frame["consecutive_unhealthy"] = int(frame.get("consecutive_unhealthy", 0)) + 1
             self._set(frame, DEGRADED, verification)
-        return {"action": "CYCLED", "bar_utc": bar.isoformat(), "verification": verification}
+        outcome = {
+            "action": "CYCLED", "bar_utc": bar.isoformat(), "verification": verification,
+        }
+        spent = self._exhausted(frame)
+        if spent:
+            # An owner bound reached stops this timeframe for good rather than
+            # degrading it: the run has used up what it was approved for, and
+            # nothing here renews an approval.
+            self._set(frame, BLOCKED, f"{BOUNDS_EXHAUSTED}:{spent}")
+            outcome["blocked"] = spent
+        return outcome
+
+    def _exhausted(self, frame: dict) -> str:
+        """Which owner bound, if any, this timeframe has just reached.
+
+        Inert outside MT5_BROKER mode, where there are no approved bounds to
+        reach. `max_provider_calls_per_day` is deliberately not counted here:
+        this scheduler calls no provider, so the only honest number it could
+        report is zero, and a bound on it is enforced where the calls would be
+        made rather than pretended at here.
+        """
+        if self._bounds is None:
+            return ""
+        if int(frame.get("consecutive_unhealthy", 0)) >= self._bounds.max_consecutive_mismatches:
+            return "MAX_CONSECUTIVE_MISMATCHES"
+        if int(frame.get("missed_bars", 0)) >= self._bounds.max_missed_bars:
+            return "MAX_MISSED_BARS"
+        return ""
 
     def _bounded(self, timeframe: str, bar: datetime) -> dict:
         """One attempt, with a finite wait and no retry of any kind.
@@ -1319,7 +1432,7 @@ def report(path: Path, now: datetime, *, lock_held: bool | None = None) -> dict:
 # --------------------------------------------------------------------------- #
 
 
-def _identity_reason(status: int) -> str:
+def _identity_reason(status: int, unsuitable: str = BACKEND_NOT_SYNTHETIC) -> str:
     """Which refusal an answered identity status is.
 
     A `5xx` is the service failing, not an identity: a loopback target that
@@ -1327,11 +1440,12 @@ def _identity_reason(status: int) -> str:
     whether it is the demo fixture. So it joins the transport failures as
     recoverable. Every other answered status — 404 from an engine with no such
     route, 401, 403, a redirect — is the target answering about *itself*, which
-    settles the question against it. The whole 5xx class is treated alike
+    settles the question against it -- `unsuitable` names what this run
+    required and the target is not. The whole 5xx class is treated alike
     rather than a list of codes, because a proxy in front of the engine may
     pick any of them.
     """
-    return BACKEND_UNAVAILABLE if 500 <= status <= 599 else BACKEND_NOT_SYNTHETIC
+    return BACKEND_UNAVAILABLE if 500 <= status <= 599 else unsuitable
 
 
 def _transport(cause: BaseException) -> str:
@@ -1401,26 +1515,21 @@ class CycleClient:
         self._opener = opener or build_opener(_NoRedirect).open
         self._timeout = timeout
 
-    def confirm_synthetic(self) -> None:
-        """Make the backend state that it is the synthetic demo, or refuse it.
+    def _identify(self, path: str, unsuitable: str) -> dict:
+        """Read one loopback GET the backend answers about itself.
 
-        `SYNTHETIC_PATH` is served by the demo fixture and is in no engine
-        router, so a normal owner-local engine answers 404 here however valid,
-        loopback and owner-authorized it is. Fail-closed in every other
-        direction too: an unreachable target, a non-200, a body that is not an
-        object, and any marker but the exact expected one are all refusals.
+        Fail-closed in every direction: an unreachable target, a non-200, a
+        body that is not an object and an unreadable body are all refusals, and
+        no cycle is requested in any case.
 
         What the refusal is called depends on whether the target answered about
-        itself. A 404, a wrong marker or an unreadable body is proof it is not
-        the demo fixture (`BACKEND_NOT_SYNTHETIC`, blocked). A `5xx`, or no
-        answer at all, proves nothing either way and is a recoverable outage
-        (`BACKEND_UNAVAILABLE`, degraded). No cycle is requested in any case.
-
-        The scheduler calls this before every cycle request, so this is what
-        decides whether a request is built at all.
+        itself. A 404, a wrong answer or an unreadable body is proof it is not
+        what this run requires (`unsuitable`, blocked). A `5xx`, or no answer at
+        all, proves nothing either way and is a recoverable outage
+        (`BACKEND_UNAVAILABLE`, degraded).
         """
         request = Request(
-            f"{self.base_url}{SYNTHETIC_PATH}",
+            f"{self.base_url}{path}",
             method="GET",
             headers={"Authorization": f"Bearer {self._token}"},
         )
@@ -1428,21 +1537,23 @@ class CycleClient:
             with self._opener(request, timeout=self._timeout) as response:  # type: ignore[operator]
                 if response.status != 200:
                     raise CycleUnavailable(
-                        _identity_reason(response.status),
+                        _identity_reason(response.status, unsuitable),
                         f"identity status {response.status}",
                     )
-                answer = json.loads(response.read(4096) or b"{}")
+                answer = json.loads(response.read(MAX_IDENTITY_BYTES) or b"{}")
         except HTTPError as refusal:
             # An answer. A `5xx` says the service is failing and settles
             # nothing about identity, so it is recoverable; any other status is
-            # the target answering about itself, which refuses it for good.
+            # the target answering about itself, which refuses it for good. A
+            # 401 is one of those: a revoked owner token is the backend saying
+            # this run is not authorized, not a transport fault.
             raise CycleUnavailable(
-                _identity_reason(refusal.code), f"identity status {refusal.code}"
+                _identity_reason(refusal.code, unsuitable), f"identity status {refusal.code}"
             ) from refusal
         except CycleUnavailable:
             raise
         except (URLError, OSError) as cause:
-            # G8B1: no answer at all — refused, unreachable, reset mid-read or
+            # G8B1: no answer at all -- refused, unreachable, reset mid-read or
             # too late. Nothing identified itself either way, so this is the
             # transport being down and not evidence of a real engine. Still
             # fail-closed: no cycle is requested. `URLError` is listed first
@@ -1450,11 +1561,71 @@ class CycleClient:
             raise CycleUnavailable(BACKEND_UNAVAILABLE, _transport(cause)) from cause
         except Exception as cause:  # noqa: BLE001 - unproven is refused, whatever went wrong
             # An answer this module could not make sense of: proven unsuitable.
-            raise CycleUnavailable(BACKEND_NOT_SYNTHETIC, type(cause).__name__) from cause
-        if not isinstance(answer, dict) or answer.get("environment") != SYNTHETIC_MARKER:
+            raise CycleUnavailable(unsuitable, type(cause).__name__) from cause
+        if not isinstance(answer, dict):
+            raise CycleUnavailable(unsuitable, "backend did not describe itself")
+        return answer
+
+    def confirm_synthetic(self) -> None:
+        """Make the backend state that it is the synthetic demo, or refuse it.
+
+        `SYNTHETIC_PATH` is served by the demo fixture and is in no engine
+        router, so a normal owner-local engine answers 404 here however valid,
+        loopback and owner-authorized it is.
+
+        The scheduler calls this before every cycle request, so this is what
+        decides whether a request is built at all.
+        """
+        answer = self._identify(SYNTHETIC_PATH, BACKEND_NOT_SYNTHETIC)
+        if answer.get("environment") != SYNTHETIC_MARKER:
             raise CycleUnavailable(
                 BACKEND_NOT_SYNTHETIC, "backend does not identify as the synthetic demo"
             )
+
+    def confirm_broker_only(self, timeframe: str) -> None:
+        """Make the backend prove it is an authorized broker-only monitor.
+
+        MT5_BROKER mode, and the counterpart of `confirm_synthetic`: the demo
+        fixture is not accepted here and a real engine is not accepted either
+        unless its own status view, for this timeframe, says all four things at
+        once.
+
+        * The broker evidence it holds is valid. A source this engine has
+          invalidated -- a refused capture, a replay, an outage -- reports
+          something else, and no cycle is requested for it.
+        * A monitoring session is running. This is Start/Stop, read from the
+          engine rather than assumed, so a Stop ends the cycling and a revoked
+          owner token answers 401, which is a refusal and not an outage.
+        * Its verdict is one a monitoring cycle may be recorded for. An expired
+          comparison reports `STALE`, which is refused here before a bar is
+          claimed rather than recorded as a cycle.
+        * It is **not** trade eligible. A backend that claims execution
+          eligibility is not the monitoring-only target this mode authorizes,
+          so it is refused outright rather than cycled: nothing in this mode
+          may be the thing that lets a real order be reached.
+
+        Asked for every cycle, for the timeframe that cycle is for, so one
+        timeframe's stopped or stale session never carries another.
+        """
+        query = "" if timeframe == "M15" else f"?timeframe={timeframe}"
+        answer = self._identify(query, BACKEND_NOT_BROKER_ONLY)
+        if answer.get("environment") == SYNTHETIC_MARKER:
+            # The demo fixture is a synthetic-mode target. Pointing broker mode
+            # at it would call its answers broker evidence.
+            raise CycleUnavailable(
+                BACKEND_NOT_BROKER_ONLY, "backend identifies as the synthetic demo"
+            )
+        if answer.get("broker_evidence_status") != BROKER_EVIDENCE_VALID:
+            raise CycleUnavailable(BROKER_SOURCE_INVALID, "broker evidence is not valid")
+        if answer.get("running") is not True:
+            raise CycleUnavailable(SESSION_NOT_RUNNING, "no monitoring session is running")
+        if answer.get("trade_eligible") is not False:
+            raise CycleUnavailable(
+                BACKEND_TRADE_ELIGIBLE, "monitoring-only backend required"
+            )
+        verification = str(answer.get("verification") or "")
+        if verification not in BROKER_MONITORING_VERIFICATIONS:
+            raise CycleUnavailable(BACKEND_NOT_BROKER_ONLY, f"verdict {verification[:32]}")
 
     def __call__(self, timeframe: str, bar_open_utc: datetime) -> dict:
         query = "" if timeframe == "M15" else f"?timeframe={timeframe}"
@@ -1502,18 +1673,19 @@ class CycleClient:
 # Command line
 # --------------------------------------------------------------------------- #
 
-# G8A demonstrates the scheduler against a synthetic backend only. Real
-# read-only monitoring needs the approvals that are still outstanding, so the
-# flag below is not a convenience: without it there is no mode to run at all,
-# and with it the owner has said in the command what the run is.
-SYNTHETIC_REQUIRED = (
-    "G8A runs against a synthetic backend only: pass --synthetic-backend."
-    " The flag states intent and is not the check: the backend must itself"
-    " answer as the synthetic demo before any cycle is requested, and a normal"
-    " owner-local engine is refused. Real read-only monitoring is not"
-    " authorized yet (broker UTC/DST proof, source rights, comparison bounds,"
-    " session calendar and an authorized monitoring window are all"
-    " outstanding)."
+# Which mode a run is, stated by the operator in the command. Neither flag is
+# the check: in either mode the backend must itself answer as the target that
+# mode authorizes, before any cycle is requested.
+MODE_REQUIRED = (
+    "a monitoring mode is required: pass --synthetic-backend or, for"
+    " owner-authorized broker-only monitoring, --mt5-broker. The flag states"
+    " intent and is not the check: in either mode the backend must itself"
+    " answer as the target that mode authorizes before any cycle is requested."
+)
+BOUNDS_REQUIRED = (
+    "approved monitoring bounds (D5) required for --mt5-broker:"
+    " --max-consecutive-mismatches, --max-missed-bars and"
+    " --max-provider-calls-per-day"
 )
 TOKEN_ENV = "VSIGNAL_LOCAL_GOLD_OWNER_TOKEN"
 
@@ -1586,11 +1758,26 @@ def main(argv: list[str] | None = None) -> int:
         "--engine", default=f"http://127.0.0.1:8000{CYCLE_ROUTE}",
         help="loopback owner-local engine base route",
     )
-    run_parser.add_argument(
+    mode_group = run_parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
         "--synthetic-backend", action="store_true",
-        help="required; states intent. The backend must also identify itself as"
+        help="states intent. The backend must also identify itself as"
              " the synthetic demo, or every cycle is refused BACKEND_NOT_SYNTHETIC.",
     )
+    mode_group.add_argument(
+        "--mt5-broker", action="store_true",
+        help="owner-authorized broker-only monitoring. States intent; the policy"
+             " must name the broker-only approvals, the three D5 bounds must be"
+             " given, and the backend must itself answer as a running,"
+             " monitoring-only broker target before any cycle is requested."
+             " Records monitoring cycles for BROKER_VERIFIED and authorizes"
+             " nothing about execution.",
+    )
+    # D5, exactly as the capture loop takes them: explicit, positive, and for
+    # the run they bound. Required by --mt5-broker and refused without it.
+    run_parser.add_argument("--max-consecutive-mismatches", type=int)
+    run_parser.add_argument("--max-missed-bars", type=int)
+    run_parser.add_argument("--max-provider-calls-per-day", type=int)
     run_parser.add_argument(
         "--log", type=Path, default=None, metavar="PREFIX",
         help="the launchd log prefix, so PREFIX.out and PREFIX.err are bounded at"
@@ -1664,9 +1851,25 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
             log=args.log,
         ), end="")
         return 0
-    if not args.synthetic_backend:
-        print(json.dumps({"result": "unavailable", "reason": SYNTHETIC_REQUIRED}))
+    declared = (
+        args.max_consecutive_mismatches,
+        args.max_missed_bars,
+        args.max_provider_calls_per_day,
+    )
+    if not args.synthetic_backend and not args.mt5_broker:
+        print(json.dumps({"result": "unavailable", "reason": MODE_REQUIRED}))
         return 2
+    bounds = None
+    if args.mt5_broker:
+        if any(value is None for value in declared):
+            raise SchedulerError(BOUNDS_REQUIRED)
+        try:
+            bounds = Bounds(*declared)
+        except ValueError as cause:
+            raise SchedulerError(str(cause)) from cause
+    elif any(value is not None for value in declared):
+        raise SchedulerError("monitoring bounds only apply to --mt5-broker")
+    mode = MODE_MT5_BROKER if args.mt5_broker else MODE_SYNTHETIC
     token = os.environ.get(TOKEN_ENV, "")
     if len(token) < 32:
         raise SchedulerError(f"{TOKEN_ENV} must hold the local owner token")
@@ -1706,8 +1909,13 @@ def _dispatch(args) -> int:  # noqa: ANN001 - argparse namespace
             cycle=client,
             # The flag above is the operator saying what this run is; this is
             # the backend itself having to agree, before any cycle request.
-            confirm_synthetic=client.confirm_synthetic,
+            confirm_backend=(
+                client.confirm_broker_only if args.mt5_broker
+                else lambda _timeframe: client.confirm_synthetic()
+            ),
             policies=_pairs(args.policy),
+            mode=mode,
+            bounds=bounds,
             limits=limits,
         )
         scheduler.install_signals()
