@@ -4,13 +4,19 @@
 
 Use one workflow, FastAPI engine, Next.js UI, email/password auth, device-bound MT5 agent, scheduler and trading pipeline. Claude and Codex continue sequentially on the same integration branch. Reuse accepted implementations and preserve newer main changes and uncommitted work. One master prompt governs each phase: implement, integrate, fix, test complete user journeys and commit. Do not repeat accepted work without a concrete regression risk. Broker-only evidence is monitoring-only; never promote `BROKER_VERIFIED` to execution `VERIFIED`.
 
+## Codex integration update (2026-11-17)
+
+`codex/phase2-unified` joins this checkpoint with the five newer main commits. The authenticated platform now selects the existing broker candle gateway, runs broker-only decisions and cycles without a paid provider, and keeps those verdicts out of execution. The device-bound agent uses the existing `MT5_BROKER` scheduler mode with explicit D5 bounds and refuses a backend that declares another source. The bridge arms 60 seconds before publication and ends observation by 120 seconds; local engine and web defaults are :8018 and :3017. Targeted offline bridge, agent gate, MT5 source and web UI/proxy checks pass.
+
+Phase 2 remains **not ready for live acceptance**: automated MT5 historical publication and account-scoped ingestion are not implemented; authenticated Check Now is absent; the real EA has not been compiled or installed; and an integrated multiwindow HTTP journey has not been run. This update does not supersede the live failure evidence below or authorize a live run.
+
 **Status: workstream closed, acceptance BLOCKED.**
 **Branch:** `integration/am1c-auto-monitoring` **Baseline SHA:** `34542ae`
 
-One defect stands between this branch and a passing broker-only monitoring
-window. Everything else in the chain was built, tested offline and verified
-live up to the point of the first capture. No code was changed during the
-final UAT, and none is changed by this document.
+At the Claude checkpoint, one defect stood between that branch and a passing
+broker-only monitoring window. Everything else in that owner-local chain was
+built, tested offline and verified live up to the first capture. No code was
+changed during that final UAT; the Codex integration update above records later work.
 
 ---
 

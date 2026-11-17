@@ -63,7 +63,8 @@ done
 source_file=mt5/VSigGoldAutoSnapshot.mq5
 
 require 'ACCOUNT_TRADE_MODE_DEMO'
-require 'AccountInfoString(ACCOUNT_SERVER) != "Monex-Demo"'
+require 'AccountInfoString(ACCOUNT_SERVER) != EXPECTED_SERVER'
+require 'input string EXPECTED_SERVER = "Monex-Demo";'
 require '_Symbol != SYMBOL_NAME'
 require '_Period != SNAPSHOT_PERIOD'
 require 'TERMINAL_CONNECTED'

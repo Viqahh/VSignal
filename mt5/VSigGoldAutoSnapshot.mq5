@@ -17,7 +17,8 @@
 //
 // D2 as approved (PM, 2026-11-05): a 5 second timer as the design baseline —
 // not a proven latency — one file per completed bar, and never an overwrite.
-const string SYMBOL_NAME = "XAUUSD.m";
+input string SYMBOL_NAME = "XAUUSD.m";
+input string EXPECTED_SERVER = "Monex-Demo";
 // M15 or H1 only; OnInit refuses anything else. It must match the chart.
 input ENUM_TIMEFRAMES SNAPSHOT_PERIOD = PERIOD_M15;
 const int TIMER_SECONDS = 5;
@@ -161,7 +162,7 @@ int OnInit()
    ResetLastError();
    const long mode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
    if(GetLastError() != 0 || mode != ACCOUNT_TRADE_MODE_DEMO
-      || AccountInfoString(ACCOUNT_SERVER) != "Monex-Demo"
+      || EXPECTED_SERVER == "" || AccountInfoString(ACCOUNT_SERVER) != EXPECTED_SERVER
       || _Symbol != SYMBOL_NAME || _Period != SNAPSHOT_PERIOD
       || !TerminalInfoInteger(TERMINAL_CONNECTED))
    {
@@ -193,7 +194,7 @@ void OnTimer()
    ResetLastError();
    const long mode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
    if(GetLastError() != 0 || mode != ACCOUNT_TRADE_MODE_DEMO
-      || AccountInfoString(ACCOUNT_SERVER) != "Monex-Demo"
+      || EXPECTED_SERVER == "" || AccountInfoString(ACCOUNT_SERVER) != EXPECTED_SERVER
       || _Symbol != SYMBOL_NAME || _Period != SNAPSHOT_PERIOD
       || !TerminalInfoInteger(TERMINAL_CONNECTED))
    {
@@ -321,7 +322,7 @@ void OnTimer()
    }
 
    string snapshot = "VSignal MT5-2A local broker snapshot\r\n"
-      + "account_mode=DEMO\r\nserver=Monex-Demo\r\nsymbol=XAUUSD.m\r\n"
+      + "account_mode=DEMO\r\nserver=" + EXPECTED_SERVER + "\r\nsymbol=" + SYMBOL_NAME + "\r\n"
       + "timestamp_basis=broker/server chart time; UTC offset and DST UNVERIFIED\r\n"
       + "quote_freshness=UNVERIFIED\r\n"
       + "observed_timeframe=" + TIMEFRAME_LABEL + "\r\n"

@@ -73,8 +73,8 @@ def collect(
     return {
         "source": "VSigMonexSnapshot",
         "account_mode": "DEMO",
-        "server": "Monex-Demo",
-        "symbol": "XAUUSD.m",
+        "server": fields["server"],
+        "symbol": fields["symbol"],
         "timeframe": timeframe,
         "chart_price_basis": fields["chart_price_basis"],
         "nonce": secrets.token_hex(16),

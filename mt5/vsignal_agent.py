@@ -41,8 +41,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from mt5.local_gold_scheduler import (
+    Bounds,
     CycleUnavailable,
     Limits,
+    MODE_MT5_BROKER,
     Scheduler,
     SchedulerError,
     SingleInstance,
@@ -450,6 +452,8 @@ class Pipeline:
                 BACKEND_NOT_SYNTHETIC if self.capture.source == SYNTHETIC_DEPLOYMENT
                 else NOT_AUTHORIZED, f"deployment.{deployment or 'unknown'}"[:47]
             )
+        if self.capture.source == REAL_DEPLOYMENT and answer.get("market_data") != "BROKER":
+            raise CycleUnavailable(NOT_AUTHORIZED, "broker-only backend required")
 
     def __call__(self, timeframe: str, bar_open_utc: datetime) -> dict:
         issued = self.backend.challenge(timeframe)
@@ -535,6 +539,9 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--synthetic-capture", action="store_true")
     run.add_argument("--mt5-files", type=Path, help="owner-approved terminal MQL5/Files directory")
     run.add_argument("--demo-bridge", action="store_true", help="separately approved Demo bridge")
+    run.add_argument("--max-consecutive-mismatches", type=int)
+    run.add_argument("--max-missed-bars", type=int)
+    run.add_argument("--max-provider-calls-per-day", type=int)
     run.add_argument("--tick-seconds", type=float, default=5.0)
     run.add_argument("--grace-seconds", type=int, default=1)
     run.add_argument("--cycle-timeout-seconds", type=int, default=60)
@@ -608,6 +615,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.demo_bridge and (args.mt5_files is None or not REAL_ACCOUNT_EXPORT_AUTHORIZED):
         print(json.dumps({"result": "unavailable", "reason": "DEMO_BRIDGE_NOT_AUTHORIZED"}))
         return 2
+    declared_bounds = (
+        args.max_consecutive_mismatches, args.max_missed_bars,
+        args.max_provider_calls_per_day,
+    )
+    if args.mt5_files is not None and any(value is None for value in declared_bounds):
+        raise AgentError("approved D5 monitoring bounds are required for MT5 capture")
+    if args.mt5_files is None and any(value is not None for value in declared_bounds):
+        raise AgentError("D5 monitoring bounds apply to MT5 capture only")
+    try:
+        bounds = Bounds(*declared_bounds) if args.mt5_files is not None else None
+    except ValueError as cause:
+        raise AgentError(str(cause)) from cause
     if not args.synthetic_capture and args.mt5_files is None:
         print(json.dumps({"result": "unavailable", "reason": SYNTHETIC_REQUIRED}))
         return 2
@@ -693,6 +712,8 @@ def main(argv: list[str] | None = None) -> int:
             # The window the backend reported, mirrored locally. The approval
             # itself stays in the account's workspace on the backend.
             policies=dict(mirror.paths),
+            mode=MODE_MT5_BROKER if args.mt5_files is not None else "SYNTHETIC",
+            bounds=bounds,
             limits=limits,
             observer=pipeline.observer,
         )

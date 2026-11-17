@@ -1077,6 +1077,7 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
         # capture source is synthetic refuses to run against anything else,
         # and an agent with a real capture source refuses to run against this.
         "deployment": SYNTHETIC_DEPLOYMENT if config.synthetic() else REAL_DEPLOYMENT,
+        "market_data": os.environ.get(pipeline.MARKET_DATA_ENV, ""),
         "monitoring": {
             timeframe: monitoring_enabled(settings, timeframe) for timeframe in TIMEFRAMES
         },
@@ -1111,6 +1112,10 @@ def _approval_window(workspace: Workspace, timeframe: str) -> dict | None:
         "timeframe": policy.timeframe,
         "valid_from_utc": policy.valid_from_utc.isoformat(),
         "valid_until_utc": policy.valid_until_utc.isoformat(),
+        "utc_dst_proof_id": policy.utc_dst_proof_id,
+        "source_rights_id": policy.source_rights_id,
+        "host_clock_proof_id": policy.host_clock_proof_id,
+        "max_host_clock_drift_seconds": str(policy.max_host_clock_drift_seconds),
     }
 
 
