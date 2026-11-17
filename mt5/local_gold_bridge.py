@@ -382,6 +382,12 @@ def monitor(
     Recovery: an unreadable snapshot, a failed submission and a verdict that is
     not `VERIFIED` all end that window only; the run continues. A file that
     declares another broker ends it. Self-stop applies only with `bounds`.
+
+    Bounds: `max_consecutive_mismatches` and `max_missed_bars` are counted here
+    because this loop is where those things happen. `max_provider_calls_per_day`
+    is not: broker-first monitoring calls no provider, so that counter stays at
+    zero and submitting evidence to the owner's own engine never spends it.
+    Evidence submissions are reported separately, as `submissions`.
     """
     if type(windows) is not int or not 0 < windows <= MAX_WINDOWS:
         raise ValueError("fixture-bounded window count required")
@@ -399,7 +405,14 @@ def monitor(
     nonce: str | None = None
     log: list[dict] = []
     gaps: list[dict] = []
+    # Two different things, counted apart. `calls` is external provider calls:
+    # in broker-first monitoring there are none, so this loop never increments
+    # it and the owner's per-day provider bound is never spent by monitoring.
+    # `submissions` is evidence posted to the owner's own loopback engine,
+    # which is not a provider call and is bounded by this run's own window
+    # count, by its timeframe, and by the one-cycle-per-candle rule below.
     calls: dict[str, int] = {}
+    submissions: dict[str, int] = {}
     mismatches = 0
     waits: list[str] = []
     stopped: str | None = None
@@ -421,6 +434,9 @@ def monitor(
         if len(gaps) >= bounds.max_missed_bars:
             return "MAX_MISSED_BARS"
         if calls.get(opened.date().isoformat(), 0) >= bounds.max_provider_calls_per_day:
+            # Reachable only if this loop ever calls a provider. It does not,
+            # which is the point: the bound is enforced where the calls would
+            # be made and is not spent by submitting evidence.
             return "MAX_PROVIDER_CALLS_PER_DAY"
         return None
 
@@ -503,7 +519,10 @@ def monitor(
                 break
             continue
         day = opened.date().isoformat()
-        calls[day] = calls.get(day, 0) + 1
+        # One submission per accepted candle: `last_bar` above has already
+        # refused a replay, a stale file and a second file for the same bar,
+        # so this counts candles observed, not attempts.
+        submissions[day] = submissions.get(day, 0) + 1
         try:
             response = submit(evidence) or {}
         except Exception:  # noqa: BLE001 - one failed submission never ends the run
@@ -536,6 +555,7 @@ def monitor(
         "gaps": gaps,
         "last_bar_server": last_bar.isoformat() if last_bar else None,
         "provider_calls": calls,
+        "submissions": submissions,
         "consecutive_mismatches": mismatches,
         "bounds_enforced": bounds is not None,
     }

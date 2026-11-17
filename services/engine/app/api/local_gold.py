@@ -237,6 +237,7 @@ def _view(journal: Journal, now: datetime | None = None) -> dict:
             return {
                 **previous,
                 "broker_evidence_status": previous.get("broker_evidence_status", "UNVERIFIED"),
+                "source_invalid": journal.source_invalid(),
                 "reference_status": previous.get("reference_status", "UNVERIFIED"),
                 "trade_eligible": False,
                 "running": running,
@@ -248,6 +249,7 @@ def _view(journal: Journal, now: datetime | None = None) -> dict:
         return {
             **previous,
             "broker_evidence_status": "STALE",
+            "source_invalid": journal.source_invalid(),
             "reference_status": "STALE",
             "trade_eligible": False,
             "running": journal.running(now),
@@ -287,6 +289,12 @@ def _view(journal: Journal, now: datetime | None = None) -> dict:
         "device_bound": journal.device_bound(),
         "verification": status,
         "broker_evidence_status": broker_evidence_status(evidence, policy, now),
+        # A refused capture, a replay or an outage latches this until a valid
+        # capture clears it. `broker_evidence_status` cannot say so on its own:
+        # it reads UNVERIFIED both for a source that was refused and for a
+        # capture that has simply not arrived for this candle yet, and those
+        # two need different answers from anything that waits on a capture.
+        "source_invalid": journal.source_invalid(),
         "reference_status": "UNVERIFIED",
         "trade_eligible": False,
         "reason": reason,

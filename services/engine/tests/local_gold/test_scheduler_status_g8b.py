@@ -69,7 +69,7 @@ def scheduler_at(
         State(state_path, timeframes),
         timeframes,
         cycle=lambda frame, bar: (answers or {}).get(frame, VERIFIED),
-        confirm_synthetic=lambda: None,
+        confirm_backend=lambda _timeframe: None,
         policies=policies,
         limits=LIMITS,
         clock=lambda: now,

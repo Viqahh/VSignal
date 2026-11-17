@@ -90,6 +90,10 @@ BACKEND_NOT_SYNTHETIC = "BACKEND_NOT_SYNTHETIC"
 # owner-authorized is still refused.
 BACKEND_NOT_BROKER_ONLY = "BACKEND_NOT_BROKER_ONLY"
 BROKER_SOURCE_INVALID = "BROKER_SOURCE_INVALID"
+# The capture for the candle about to be cycled has not arrived yet. Ordinary
+# between a candle closing and its capture being submitted, so it is a wait and
+# not a fault: the bar is left unclaimed and the next tick asks again.
+AWAITING_CAPTURE = "AWAITING_CAPTURE"
 SESSION_NOT_RUNNING = "SESSION_NOT_RUNNING"
 BACKEND_TRADE_ELIGIBLE = "BACKEND_TRADE_ELIGIBLE"
 POLICY_NOT_BROKER_ONLY = "POLICY_NOT_BROKER_ONLY"
@@ -805,12 +809,17 @@ class Scheduler:
             # claimed, counted or recorded if the answer is not the demo's.
             self._confirm(timeframe)
         except CycleUnavailable as refusal:
-            # G8B1: a backend that never answered proved nothing. Transport
-            # unavailability is a recoverable gap in monitoring — `DEGRADED`,
+            # G8B1: a backend that never answered proved nothing, and a
+            # capture that has not arrived yet is a wait. Both are recoverable
+            # gaps in monitoring -- `DEGRADED`,
             # the bar simply missed, no cycle requested and no real engine
             # called. A backend that *did* answer and is not the synthetic demo
             # is proven, and stays `BLOCKED` however long it stays up.
-            health = DEGRADED if refusal.reason == BACKEND_UNAVAILABLE else BLOCKED
+            health = (
+                DEGRADED
+                if refusal.reason in (BACKEND_UNAVAILABLE, AWAITING_CAPTURE)
+                else BLOCKED
+            )
             self._set(frame, health, f"{refusal.reason}: {refusal.detail}".strip(": "))
             return {"action": health, "reason": refusal.reason}
         missed = self._account_missed(frame, timeframe, bar, handled)
@@ -1596,9 +1605,10 @@ class CycleClient:
         * A monitoring session is running. This is Start/Stop, read from the
           engine rather than assumed, so a Stop ends the cycling and a revoked
           owner token answers 401, which is a refusal and not an outage.
-        * Its verdict is one a monitoring cycle may be recorded for. An expired
-          comparison reports `STALE`, which is refused here before a bar is
-          claimed rather than recorded as a cycle.
+        * The capture for the candle now being completed has arrived. Until it
+          does the evidence is for an earlier candle, which is an ordinary wait
+          between a close and its capture, not a fault: `AWAITING_CAPTURE`
+          leaves the bar unclaimed for the next tick instead of cycling it.
         * It is **not** trade eligible. A backend that claims execution
           eligibility is not the monitoring-only target this mode authorizes,
           so it is refused outright rather than cycled: nothing in this mode
@@ -1615,17 +1625,23 @@ class CycleClient:
             raise CycleUnavailable(
                 BACKEND_NOT_BROKER_ONLY, "backend identifies as the synthetic demo"
             )
-        if answer.get("broker_evidence_status") != BROKER_EVIDENCE_VALID:
-            raise CycleUnavailable(BROKER_SOURCE_INVALID, "broker evidence is not valid")
+        if answer.get("source_invalid") is True:
+            # Latched by the engine on a refused capture, a replay or an
+            # outage, and cleared only by a valid one. Nothing is cycled
+            # against a source the engine itself has disowned.
+            raise CycleUnavailable(BROKER_SOURCE_INVALID, "broker source invalidated")
         if answer.get("running") is not True:
             raise CycleUnavailable(SESSION_NOT_RUNNING, "no monitoring session is running")
         if answer.get("trade_eligible") is not False:
             raise CycleUnavailable(
                 BACKEND_TRADE_ELIGIBLE, "monitoring-only backend required"
             )
-        verification = str(answer.get("verification") or "")
-        if verification not in BROKER_MONITORING_VERIFICATIONS:
-            raise CycleUnavailable(BACKEND_NOT_BROKER_ONLY, f"verdict {verification[:32]}")
+        if answer.get("broker_evidence_status") != BROKER_EVIDENCE_VALID:
+            # Checked last, because it is the one condition that is expected to
+            # be false for a moment every candle. The verdict is deliberately
+            # not read here: the stored view still describes the previous
+            # candle, and the verdict for this one is what the cycle produces.
+            raise CycleUnavailable(AWAITING_CAPTURE, "no capture for this candle yet")
 
     def __call__(self, timeframe: str, bar_open_utc: datetime) -> dict:
         query = "" if timeframe == "M15" else f"?timeframe={timeframe}"

@@ -681,7 +681,8 @@ class BoundsTests(MonitorTestCase):
 
 
 class SubmissionTests(MonitorTestCase):
-    def test_a_verified_verdict_is_observed_and_counts_one_provider_call(self):
+    def test_a_verified_verdict_is_one_submission_and_no_provider_call(self):
+        """Posting evidence to the owner's own engine is not a provider call."""
         report = self.run_monitor(
             windows=1,
             issue=self.observer(),
@@ -690,7 +691,8 @@ class SubmissionTests(MonitorTestCase):
         )
 
         self.assertEqual(report["observed"], 1)
-        self.assertEqual(sum(report["provider_calls"].values()), 1)
+        self.assertEqual(sum(report["submissions"].values()), 1)
+        self.assertEqual(report["provider_calls"], {})
 
     def test_a_mismatch_streak_self_stops_and_only_verified_clears_it(self):
         verdicts = iter(["MISMATCH", "VERIFIED", "MISMATCH"])
@@ -786,7 +788,14 @@ class SubmissionTests(MonitorTestCase):
         self.assertEqual(report["stop_reason"], "MAX_MISSED_BARS")
         self.assertEqual(len(report["gaps"]), 2)
 
-    def test_the_daily_provider_budget_self_stops(self):
+    def test_the_provider_budget_is_never_spent_by_monitoring(self):
+        """D5: broker-first monitoring makes no provider call, so a budget of
+        one does not stop a run that submits a candle in every window.
+
+        The two are accounted separately on purpose. Submissions stay bounded
+        by this run's own window count, by its timeframe, and by the one
+        accepted candle per window that `last_bar` already enforces.
+        """
         report = self.run_monitor(
             windows=3,
             issue=self.observer(),
@@ -794,8 +803,9 @@ class SubmissionTests(MonitorTestCase):
             bounds=self.bounds(max_provider_calls_per_day=1, max_missed_bars=99),
         )
 
-        self.assertEqual(report["stop_reason"], "MAX_PROVIDER_CALLS_PER_DAY")
-        self.assertEqual(sum(report["provider_calls"].values()), 1)
+        self.assertIsNone(report["stop_reason"])
+        self.assertEqual(report["provider_calls"], {})
+        self.assertEqual(sum(report["submissions"].values()), report["observed"])
 
     def test_a_missing_challenge_mid_run_stops_the_submissions(self):
         publish = self.observer()

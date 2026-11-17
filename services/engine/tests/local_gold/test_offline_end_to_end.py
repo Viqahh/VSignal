@@ -149,6 +149,11 @@ def engine(tmp_path, monkeypatch):
     """The real routers with both journals; each timeframe its own approval."""
     from app.api import local_gold as gold_api
 
+    # `create_demo` writes the feature flag process-wide. Register it first,
+    # with whatever it holds now, so pytest restores it afterwards instead of
+    # leaving the local API enabled for a test that asserts it is off.
+    monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED",
+                       os.environ.get("VSIGNAL_LOCAL_GOLD_ENABLED", ""))
     app = demo_server.create_demo(tmp_path / "gold.db", tmp_path / "gold-h1.db")
     m15 = alert_ready(gold_api._policy())
     monkeypatch.setattr(gold_api, "_policy", lambda: m15)

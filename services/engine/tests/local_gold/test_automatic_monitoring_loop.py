@@ -82,7 +82,11 @@ def test_the_loop_captures_submits_and_the_scheduler_cycles_it(engine, timeframe
         pytest.skip("candle boundary crossed mid-test")
     assert report["states"] == ["OBSERVED"], report["details"]
     assert report["bounds_enforced"] is True
-    assert report["provider_calls"] == {before.date().isoformat(): 1}
+    # Broker-first monitoring buys nothing: the owner's per-day provider
+    # budget is untouched, and the one local evidence post is counted
+    # as a submission instead.
+    assert report["provider_calls"] == {}
+    assert report["submissions"] == {before.date().isoformat(): 1}
 
     # The scheduler's own call, on its own loop: the loop above never made it.
     cycled = client.post(

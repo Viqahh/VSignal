@@ -689,7 +689,7 @@ def main(argv: list[str] | None = None) -> int:
             cycle=pipeline,
             # The flag above is the operator saying what this run is; this is
             # the backend itself having to agree, before any cycle request.
-            confirm_synthetic=pipeline.confirm_deployment,
+            confirm_backend=lambda _timeframe: pipeline.confirm_deployment(),
             # The window the backend reported, mirrored locally. The approval
             # itself stays in the account's workspace on the backend.
             policies=dict(mirror.paths),
