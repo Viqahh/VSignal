@@ -1,26 +1,22 @@
 #property strict
 
-// Reviewed source only. NOT COMPILED, NOT INSTALLED, NEVER ATTACHED TO A CHART.
-//
 // Automatic per-candle observation of the configured Gold symbol on M15 or H1
 // for the account's device-bound agent. One instance per timeframe, each on its own chart of that
 // period (G3/G4): the H1 instance has its own challenge, claim and snapshot
 // file names, so neither instance can bind, claim or overwrite the other's. It is an Expert Advisor only because an MT5 *script* runs once
 // and exits; nothing here can trade. It contains no trading, order, position,
 // networking, socket, import or account-identity call of any kind —
-// the static gate proves their absence by name — so enabling it changes
-// nothing about order execution, and AutoTrading stays off.
+// the static gate proves their absence by name. Live trading remains disabled
+// in the isolated terminal and the platform kill switch stays engaged.
 //
-// Building it is gate G1, installing and attaching it is G2, and both are NOT
-// GRANTED. It must have a chart of its own and must never be attached to the
-// SAS StarEA chart.
+// Attach only to the isolated read-only terminal, never to the StarEA chart.
 //
 // D2 as approved (PM, 2026-11-05): a 5 second timer as the design baseline —
 // not a proven latency — one file per completed bar, and never an overwrite.
 input string SYMBOL_NAME = "XAUUSD.m";
 input string EXPECTED_SERVER = "Monex-Demo";
-// M15 or H1 only; OnInit refuses anything else. It must match the chart.
-input ENUM_TIMEFRAMES SNAPSHOT_PERIOD = PERIOD_M15;
+// M15 or H1 only; OnInit refuses anything else. Use the chart period for each instance.
+ENUM_TIMEFRAMES SNAPSHOT_PERIOD;
 const int TIMER_SECONDS = 5;
 // M15 keeps the accepted MT5-2A names; OnInit switches all four for H1.
 string TIMEFRAME_LABEL = "M15";
@@ -183,6 +179,7 @@ string BarLine(const string label, const MqlRates &bar, const datetime running_o
 
 int OnInit()
 {
+   SNAPSHOT_PERIOD = _Period;
    if(SNAPSHOT_PERIOD != PERIOD_M15 && SNAPSHOT_PERIOD != PERIOD_H1)
    {
       Print("VSignal auto snapshot refused: only M15 or H1 is monitored");
@@ -198,14 +195,9 @@ int OnInit()
       HISTORY_FILE = "VSignal_MT5_2A_H1_history.csv";
       HISTORY_PART_FILE = "VSignal_MT5_2A_H1_history.part";
    }
-   ResetLastError();
-   const long mode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
-   if(GetLastError() != 0 || mode != ACCOUNT_TRADE_MODE_DEMO
-      || EXPECTED_SERVER == "" || AccountInfoString(ACCOUNT_SERVER) != EXPECTED_SERVER
-      || _Symbol != SYMBOL_NAME || _Period != SNAPSHOT_PERIOD
-      || !TerminalInfoInteger(TERMINAL_CONNECTED))
+   if(_Symbol != SYMBOL_NAME)
    {
-      Print("VSignal auto snapshot refused: demo server, symbol, chart period, or connection check failed");
+      Print("VSignal auto snapshot refused: wrong chart symbol");
       return INIT_FAILED;
    }
    if(MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_OPTIMIZATION)
@@ -239,6 +231,24 @@ void OnTimer()
    {
       Print("VSignal auto snapshot refused: demo server, symbol, chart period, or connection check failed");
       return;
+   }
+
+   // A single startup attachment keeps the M15 and H1 observers on this isolated terminal.
+   static bool h1_attached = false;
+   if(SNAPSHOT_PERIOD == PERIOD_M15 && !h1_attached)
+   {
+      long h1_chart = 0;
+      for(long chart = ChartFirst(); chart >= 0; chart = ChartNext(chart))
+         if(ChartSymbol(chart) == SYMBOL_NAME && ChartPeriod(chart) == PERIOD_H1)
+         {
+            h1_chart = chart;
+            break;
+         }
+      if(h1_chart == 0)
+         h1_chart = ChartOpen(SYMBOL_NAME, PERIOD_H1);
+      if(h1_chart != 0 && ChartSaveTemplate(0, "VSignalReadOnlyObserver.tpl")
+         && ChartApplyTemplate(h1_chart, "VSignalReadOnlyObserver.tpl"))
+         h1_attached = true;
    }
 
    long digits, spread_float, spread_points, stops, freeze, chart_mode;

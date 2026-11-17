@@ -49,6 +49,9 @@ bool ReadAccountDouble(ENUM_ACCOUNT_INFO_DOUBLE property, double &value)
 
 void OnStart()
 {
+   // Startup scripts can run before the terminal completes broker authorization.
+   for(int attempt = 0; attempt < 60 && !TerminalInfoInteger(TERMINAL_CONNECTED); attempt++)
+      Sleep(1000);
    ResetLastError();
    const long mode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
    if(GetLastError() != 0 || mode != ACCOUNT_TRADE_MODE_DEMO
