@@ -172,7 +172,7 @@ def test_watched_disconnect_reports_failure_only_with_explicit_post(monkeypatch,
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
     monkeypatch.setattr("sys.argv", ["bridge", "--watch", str(tmp_path), "--post"])
     assert main() == 2
-    assert called == ["http://127.0.0.1:8000/api/local/gold/failure"]
+    assert called == ["http://127.0.0.1:8018/api/local/gold/failure"]
 
 
 def test_absent_and_malformed_snapshots_report_different_source_failures(

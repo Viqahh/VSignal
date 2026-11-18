@@ -146,7 +146,7 @@ class BrokerDeal:
     ticket: str
     intent_id: str
     exit_price: Decimal
-    exit_reason: Literal["TP", "SL", "AMBIGUOUS_SL_ASSUMED"]
+    exit_reason: Literal["TP", "SL", "AMBIGUOUS_SL_ASSUMED", "TIME_LIMIT", "OTHER"]
     closed_utc: datetime
     gross: Decimal
     fees: Decimal
@@ -439,6 +439,24 @@ class SimulatedBroker:
                 deals.append(deal)
                 break
         return tuple(deals)
+
+    def close_owned(self, intent_id: str, now: datetime) -> BrokerDeal | None:
+        """Close only an open position with the ledger's exact intent identity."""
+        position = next((p for p in self.positions() if p.intent_id == intent_id), None)
+        if position is None:
+            return None
+        quote = self.quote()
+        exit_price = quote.bid if position.direction == "BUY" else quote.ask
+        sign = Decimal(1) if position.direction == "BUY" else Decimal(-1)
+        deal = BrokerDeal(
+            ticket=position.ticket, intent_id=intent_id, exit_price=exit_price,
+            exit_reason="TIME_LIMIT", closed_utc=now,
+            gross=((exit_price - position.entry) * sign * position.lot * self.spec().contract_size)
+                  .quantize(Decimal("0.01")),
+            fees=self.spec().settled_commission(position.lot),
+        )
+        self.store.close(deal)
+        return deal
 
     def order_evidence(self, intent_id: str) -> OrderEvidence:
         """What this broker can definitively say about one intent.

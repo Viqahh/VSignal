@@ -89,7 +89,7 @@ def test_prices_are_normalized_to_the_symbol_digits():
         ({"deviation": -1}, "deviation"),
         ({"lot": Decimal("NaN")}, "invalid"),
         ({"spec": SymbolSpec(**{**SPEC.__dict__, "volume_step": Decimal("0")})}, "invalid"),
-        ({"spec": SymbolSpec(**{**SPEC.__dict__, "symbol": "XAUUSD"})}, "XAUUSD.m"),
+        ({"spec": SymbolSpec(**{**SPEC.__dict__, "symbol": "XAU/USD"})}, "invalid broker symbol"),
     ],
 )
 def test_a_defective_request_is_refused_never_corrected(change, message):

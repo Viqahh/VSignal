@@ -28,7 +28,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.local_gold_broker import BrokerUnavailable, ExecutionNotAuthorized
+from app.local_gold_broker import (
+    BrokerUnavailable, ExecutionNotAuthorized, Mt5LocalReadOnlyBroker,
+)
 from app.local_gold import policy_fingerprint
 from app.local_gold_auto import demo_uat_candidate
 from app.api.local_gold import check as check_gold
@@ -401,6 +403,13 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
     store, principal = _session(request)
     workspace = _workspace(principal)
     ledger = workspace.store()
+    if body.auto_execute and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
+        approval = pipeline.broker_first_execution_approval(workspace, store, _now())
+        if (approval is None or body.mode not in ("SIMULATED", "MT5_DEMO")
+            or body.max_concurrent > approval.max_concurrent
+            or any(not approval.current(_now(), mode=body.mode, timeframe=frame)
+                   for frame in body.auto_timeframes)):
+            raise HTTPException(403, "separate bound broker-first Demo execution approval required")
     if body.mode == "MT5_DEMO":
         from app.platform import demo_bridge
 
@@ -424,6 +433,28 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
             "the kill switch is engaged; release it before enabling execution",
         )
     ledger.save_settings(body)
+    return _dashboard(store, principal, workspace)
+
+
+class ExecutionControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["START", "PAUSE", "STOP"]
+
+
+@router.post("/exec/control")
+def execution_control(request: Request, body: ExecutionControl) -> dict:
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    settings = ledger.settings()
+    if body.action == "START":
+        return save_exec_settings(
+            request, settings.model_copy(update={"auto_execute": True})
+        )
+    ledger.save_settings(settings.model_copy(update={
+        "auto_execute": False,
+        "mode": "DISABLED" if body.action == "STOP" else settings.mode,
+    }))
     return _dashboard(store, principal, workspace)
 
 
@@ -905,6 +936,7 @@ def _demo_agent(request: Request, *, sending: bool = False):
 def agent_demo_commands(request: Request) -> dict:
     from app.platform import demo_bridge
     from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+    from app.local_gold_mt5_exec import intent_comment
 
     store, principal, workspace, approval = _demo_agent(request, sending=True)
     ledger = workspace.store()
@@ -921,6 +953,14 @@ def agent_demo_commands(request: Request) -> dict:
         and settings.mode == "DISABLED" and not settings.auto_execute
     )
     ordinary_current = demo_bridge.DEMO_SEND_AUTHORIZED and settings.mode == "MT5_DEMO"
+    broker_first = None
+    if ordinary_current and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
+        broker_first = pipeline.broker_first_execution_approval(workspace, store, now)
+        ordinary_current = bool(
+            broker_first
+            and all(broker_first.current(now, mode="MT5_DEMO", timeframe=frame)
+                    for frame in settings.auto_timeframes)
+        )
     if not smoke_current and not ordinary_current:
         return {"commands": [], "state": "NOT_AUTHORIZED"}
     uat = workspace.demo_uat_approval()
@@ -929,7 +969,8 @@ def agent_demo_commands(request: Request) -> dict:
                        and uat.account_binding == approval.account_binding
                        and uat_policy and uat_policy.valid_from_utc <= now <= uat_policy.valid_until_utc
                        and uat.policy_fingerprint == policy_fingerprint(uat_policy))
-    if not settings.auto_execute and not uat_current and not smoke_current:
+    if (not settings.auto_execute and not settings.close_after_24h
+        and not uat_current and not smoke_current):
         return {"commands": [], "state": "NOT_AUTHORIZED"}
     try:
         terminal = Mt5DemoBroker(
@@ -966,8 +1007,52 @@ def agent_demo_commands(request: Request) -> dict:
                 return False
         if not ordinary_current:
             return False
+        if request.get("close_only") == "1":
+            if not settings.close_after_24h or request.get("uat_only") == "1":
+                return False
+            intent = row["intent_id"].removeprefix("close:")
+            if row["intent_id"] != f"close:{intent}":
+                return False
+            owned = next((item for item in ledger.orders(500)
+                          if item["intent_id"] == intent and item["status"] == "OPEN"), None)
+            position = next((item for item in terminal.positions()
+                             if item.intent_id == intent), None)
+            quote = terminal.quote()
+            try:
+                return bool(
+                    owned and position and position.ticket == request["position"]
+                    and now - position.opened_utc >= timedelta(hours=24)
+                    and timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
+                    and request["comment"] == intent_comment(intent)
+                    and request["type"] == (
+                        "ORDER_TYPE_SELL" if position.direction == "BUY" else "ORDER_TYPE_BUY"
+                    )
+                    and Decimal(request["volume"]) == position.lot
+                    and Decimal(request["price"]) == (
+                        quote.bid if position.direction == "BUY" else quote.ask
+                    )
+                )
+            except (KeyError, InvalidOperation, TypeError, ValueError):
+                return False
         if request.get("uat_only") != "1":
-            return settings.auto_execute
+            owned = next((item for item in ledger.orders(500)
+                          if item["intent_id"] == row["intent_id"]), None)
+            if not settings.auto_execute or owned is None or owned["status"] not in (
+                "RESERVED", "UNCERTAIN",
+            ) or owned["origin"] != "AUTO":
+                return False
+            try:
+                lot = Decimal(request["volume"])
+                return bool(
+                    lot > 0 and lot <= approval.max_lot
+                    and (broker_first is None or (
+                        owned["timeframe"] in broker_first.timeframes
+                        and lot <= broker_first.max_lot
+                    ))
+                    and request["sl"] and request["tp"]
+                )
+            except (KeyError, InvalidOperation, TypeError, ValueError):
+                return False
         if (not uat_current or terminal._data.get("positions_total") != 0
             or terminal._data.get("pending_orders_total") != 0 or row["intent_id"] != (
             f"MT5_DEMO:{uat.timeframe}:{uat.side}:{uat.bar_open_utc.isoformat()}"
@@ -1030,7 +1115,7 @@ async def agent_demo_state(request: Request) -> dict:
     workspace.write_demo_state(state.model_dump(mode="json"))
     if not state.symbol_spec.trade_allowed:
         return {"state": "READ_ONLY_OBSERVED", "notes": []}
-    from app.local_gold_exec import reconcile, settle_closures
+    from app.local_gold_exec import close_expired_positions, reconcile, settle_closures
     from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
 
     # A broker book is evidence, not an instruction; reconciliation never sends.
@@ -1044,6 +1129,10 @@ async def agent_demo_state(request: Request) -> dict:
     ledger = workspace.store()
     notes = settle_closures(store=ledger, broker=broker)
     notes += reconcile(store=ledger, broker=broker)
+    if not ledger.killed() and ledger.settings().mode == "MT5_DEMO":
+        notes += close_expired_positions(
+            store=ledger, broker=broker, now=_now(), settings=ledger.settings(),
+        )
     return {"state": "RECONCILED", "notes": notes[:20]}
 
 
@@ -1094,6 +1183,21 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
             workspace.write_scheduler_state(body.scheduler)
         except (OSError, ValueError, TypeError) as exc:
             raise HTTPException(422, "unreadable scheduler state") from exc
+    ledger = workspace.store()
+    if (not ledger.killed() and ledger.settings().mode == "SIMULATED"
+        and ledger.settings().close_after_24h):
+        from app.local_gold_exec import close_expired_positions, reconcile, settle_closures
+
+        try:
+            broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
+            if broker is not None:
+                settle_closures(store=ledger, broker=broker)
+                reconcile(store=ledger, broker=broker)
+                close_expired_positions(
+                    store=ledger, broker=broker, now=_now(), settings=ledger.settings(),
+                )
+        except BrokerUnavailable:
+            pass  # Unknown exposure stays unresolved in the ledger.
     settings = store.settings(principal.user_id)
     return {
         "state": "ACKNOWLEDGED",
@@ -1399,6 +1503,29 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             ]
         except Exception as exc:  # noqa: BLE001 - reported as unavailable
             broker_detail = str(exc)[:300]
+    connected_account = None
+    connected_positions: list[dict] = []
+    if connection.get("kind") == "MT5_LOCAL" and exec_settings.mode == "SIMULATED":
+        try:
+            from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+
+            approval = workspace.demo_approval()
+            observed = (
+                Mt5DemoBroker(
+                    workspace.demo_state_path(), DemoCommands(store.open, principal.user_id),
+                    approval, approval.device_id, now,
+                ) if approval and store.agent_bound(principal.user_id, approval.device_id, now)
+                and workspace.demo_state_path().exists()
+                else Mt5LocalReadOnlyBroker(workspace.mt5_account_path())
+            )
+            connected_account = observed.account().as_dict()
+            connected_positions = [
+                {"ticket": item.ticket, "direction": item.direction,
+                 "lot": str(item.lot), "entry": str(item.entry)}
+                for item in observed.positions()
+            ]
+        except (BrokerUnavailable, ExecutionNotAuthorized, OSError, ValueError):
+            pass
     outbox = alerting.Outbox(store.open)
     from app.platform import demo_bridge
 
@@ -1409,6 +1536,8 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         and store.agent_bound(principal.user_id, approval.device_id, now)
         and connection.get("kind") == "MT5_LOCAL"
     )
+    if demo_ready and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
+        demo_ready = pipeline.broker_first_execution_approval(workspace, store, now) is not None
     if demo_ready:
         try:
             demo_bridge.Mt5DemoBroker(
@@ -1429,6 +1558,13 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             "connection": connection,
             "kill_switch": ledger.killed(),
             "account": account,
+            "unrealized_pl": str(Decimal(account["equity"]) - Decimal(account["balance"]))
+            if account else None,
+            "connected_account": connected_account,
+            "connected_unrealized_pl": str(
+                Decimal(connected_account["equity"]) - Decimal(connected_account["balance"])
+            ) if connected_account else None,
+            "connected_positions": connected_positions,
             "positions": positions,
             "unavailable_detail": broker_detail,
             "orders": ledger.orders(50),

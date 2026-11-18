@@ -37,7 +37,8 @@ were stopped; its prior observer files were restored. StarEA was untouched.
 Raw UAT evidence and secrets are retained with restricted permissions in the
 local `../Phase2-UAT-Evidence-20261117` directory outside Git; all 38 copied
 files matched their source hashes. No live process is required to inspect this
-checkpoint. Phase 3 has not started; no merge or deployment is authorized.
+checkpoint. Phase 3's later offline engineering handoff is in
+`docs/HANDOFF_CODEX_PHASE3_DEMO.md`; no merge or deployment is authorized.
 
 **Historical Claude checkpoint below: workstream closed, acceptance BLOCKED at that checkpoint.**
 **Branch:** `integration/am1c-auto-monitoring` **Baseline SHA:** `34542ae`

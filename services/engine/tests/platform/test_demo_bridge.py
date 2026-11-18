@@ -17,7 +17,10 @@ from app import local_gold_exec
 from app.local_gold_mt5_exec import VSIGNAL_MAGIC, intent_comment
 from app.platform import config, demo_bridge, pipeline
 from app.platform.alerts import mobile_id_record
-from app.platform.demo_bridge import DemoCommands, DemoSpec, DemoUatApproval, Mt5DemoBroker, uat_planned_max_loss
+from app.platform.demo_bridge import (
+    BrokerFirstExecutionApproval, DemoCommands, DemoSpec, DemoUatApproval,
+    Mt5DemoBroker, uat_planned_max_loss,
+)
 from app.platform.identity import Store
 from app.platform.workspace import Workspace
 
@@ -59,6 +62,7 @@ def setup(account, deployment, monkeypatch):
         valid_until_utc=NOW()+timedelta(hours=1), max_lot=Decimal("0.10"),
     )
     workspace.demo_approval_path().write_text(approval.model_dump_json())
+    workspace.store().set_killed(False)
     return store, workspace, approval
 
 
@@ -104,6 +108,43 @@ def test_disabled_execution_still_reads_bound_demo_account(account, deployment, 
         db.execute("UPDATE agents SET last_seen=NULL WHERE user_id=?", (workspace.user_id,))
     with pytest.raises(BrokerUnavailable, match="not reporting"):
         pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
+
+
+def test_broker_first_paper_controls_bind_account_and_revoke(account, second_account, deployment,
+                                                             monkeypatch):
+    store, workspace, _ = setup(account, deployment, monkeypatch)
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", False)
+    monkeypatch.setenv(pipeline.MARKET_DATA_ENV, pipeline.BROKER)
+    assert account.post("/exec/connect", {"kind": "MT5_LOCAL"}).status_code == 200
+    workspace.demo_state_path().write_text(json.dumps(state(NOW())))
+    body = {**account.dashboard()["execution"]["settings"], "mode": "SIMULATED",
+            "auto_timeframes": ["M15", "H1"]}
+    assert account.post("/exec/settings", body).status_code == 200
+    assert account.post("/exec/control", {"action": "START"}).status_code == 403
+    approved = BrokerFirstExecutionApproval(
+        user_id=workspace.user_id, device_id=account.device, account_masked="****123",
+        server="Monex-Demo", symbol="XAUUSD.m", timeframes=("M15", "H1"),
+        target="SIMULATED", review_id="phase3-offline-review",
+        valid_from_utc=NOW()-timedelta(minutes=1),
+        valid_until_utc=NOW()+timedelta(hours=1),
+        max_lot=Decimal("0.10"), max_concurrent=2,
+    )
+    workspace.broker_first_execution_path().write_text(approved.model_dump_json())
+    assert account.post("/exec/control", {"action": "START"}).json()["execution"]["settings"]["auto_execute"]
+    own = account.dashboard()["execution"]
+    assert own["account"]["provenance"] == "SIMULATED"
+    assert own["connected_account"]["login_masked"] == "****123"
+    assert second_account.dashboard()["execution"]["connected_account"] is None
+    assert account.post("/exec/control", {"action": "PAUSE"}).json()["execution"]["settings"]["auto_execute"] is False
+    assert account.post("/exec/control", {"action": "STOP"}).json()["execution"]["settings"]["mode"] == "DISABLED"
+    workspace.broker_first_execution_path().write_text(approved.model_copy(update={
+        "valid_from_utc": NOW()-timedelta(hours=2),
+        "valid_until_utc": NOW()-timedelta(hours=1),
+    }).model_dump_json())
+    assert account.post("/exec/settings", body).status_code == 200
+    assert account.post("/exec/control", {"action": "START"}).status_code == 403
+    assert account.post("/exec/kill", {"engaged": True}).status_code == 200
+    assert account.post("/exec/control", {"action": "START"}).status_code == 403
 
 
 def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
@@ -243,7 +284,7 @@ def test_one_order_uat_is_bound_flat_and_not_replayable(account, deployment, mon
                           signal=signal, now=now, positions=())
     uat_plan = plan_entry(store=workspace.store(), broker=broker, settings=settings,
                           signal=signal, now=now, positions=(), demo_uat=True)
-    assert next(g.state for g in ordinary.gates if g.name == "Evidence verified") == "BLOCK"
+    assert next(g.state for g in ordinary.gates if g.name == "Execution eligibility") == "BLOCK"
     assert next(g.state for g in uat_plan.gates if g.name == "Demo-only UAT evidence") == "PASS"
     ack = broker.order_send(intent_id=intent, direction="BUY", lot=Decimal("0.01"),
                             sl=Decimal("2696"), tp=Decimal("2706"))
@@ -405,7 +446,8 @@ def test_command_receipt_book_and_two_user_isolation(client, account, deployment
     assert account.post("/exec/settings", {**settings, "mode": "MT5_DEMO",
                                            "auto_execute": True}).status_code == 200
     pending = client.get(f"{agent}/commands", headers=account.agent_headers()).json()
-    assert [row["command_id"] for row in pending["commands"]] == [ack.ticket]
+    # A command queued outside the execution ledger never reaches the host.
+    assert pending["commands"] == []
     assert client.get(f"{agent}/commands", headers=other.agent_headers()).status_code == 403
     unknown = receipt(ack.ticket, 10012, NOW())
     assert client.post(f"{agent}/receipt", json=unknown,
@@ -502,6 +544,7 @@ def test_existing_risk_ledger_queues_once_and_recovers_after_restart(tmp_path, m
     from app.local_gold import Journal
 
     ledger = ExecStore(Journal(tmp_path / "journal.db", "M15").open)
+    ledger.set_killed(False)
     settings = ExecSettings(mode="MT5_DEMO", manual_lot=Decimal("0.02"),
                             lot_mode="MANUAL", max_spread=Decimal("0.50"))
     ledger.save_settings(settings)
@@ -528,13 +571,49 @@ def test_existing_risk_ledger_queues_once_and_recovers_after_restart(tmp_path, m
 
     closed = {"position_id": "98765", "intent_comment": intent_comment(intent),
               "magic": VSIGNAL_MAGIC, "exit_price": "2706.20", "volume": "0.02",
-              "exit_reason": "TP", "closed_utc": NOW().isoformat(),
+              "exit_reason": "TIME_LIMIT", "closed_utc": NOW().isoformat(),
               "gross": "12.00", "fees": "0.10"}
     book.write_text(json.dumps(state(NOW(), closed_deals=[closed])))
     settled = Mt5DemoBroker(book, commands, approval, approval.device_id, NOW())
     reconcile(store=ledger, broker=settled, now=NOW())
     assert ledger.orders(1)[0]["status"] == "CLOSED"
+    assert ledger.orders(1)[0]["exit_reason"] == "TIME_LIMIT"
     assert performance(ledger)["MT5_DEMO"]["net"] == "11.90"
+
+
+def test_timed_close_command_targets_only_its_owned_demo_ticket(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    now = NOW()
+    commands = DemoCommands(Store(tmp_path / "platform.sqlite").open, "d" * 32)
+    approval = demo_bridge.DemoApproval(
+        user_id="d" * 32, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="offline-timed-close",
+        valid_until_utc=now+timedelta(hours=1), max_lot=Decimal("0.10"),
+    )
+    intent = "MT5_DEMO:M15:BUY:2026-11-17T01:00:00+00:00"
+    commands.queue(intent, {"comment": intent_comment(intent)}, now)
+    own = {"ticket": "98765", "intent_comment": intent_comment(intent),
+           "magic": VSIGNAL_MAGIC, "direction": "BUY", "lot": "0.02",
+           "entry": "2700.20", "sl": "2696.20", "tp": "2706.20",
+           "opened_utc": (now-timedelta(hours=25)).isoformat()}
+    foreign = {**own, "ticket": "12345", "magic": 12345,
+               "intent_comment": "VSG:0000000000000000"}
+    book = tmp_path / "book.json"
+    book.write_text(json.dumps(state(now, positions_total=2, positions=[own, foreign])))
+    broker = Mt5DemoBroker(book, commands, approval, approval.device_id, now)
+    with pytest.raises(BrokerUnavailable, match="no eligible"):
+        broker.close_owned("foreign-intent", now)
+    broker.close_owned(intent, now)
+    broker.close_owned(intent, now)
+    pending = commands.pending(now)
+    assert len(pending) == 2  # entry identity plus exactly one timed close
+    close = next(row for row in pending if row["request"].get("close_only") == "1")
+    assert close["request"]["position"] == "98765"
+    assert close["request"]["comment"] == intent_comment(intent)
+    path = demo_terminal.write_command(tmp_path, close, binding=BINDING, login="1234")
+    assert b"close_only=1" in path.read_bytes()
+    assert b"position=98765" in path.read_bytes()
 
 
 def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monkeypatch):

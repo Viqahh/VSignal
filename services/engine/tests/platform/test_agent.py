@@ -283,12 +283,14 @@ def test_the_loop_refuses_at_startup_when_this_host_cannot_build_a_capture(
 
 
 def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatch, tmp_path):
-    """Two timeframe chains cross real HTTP with device auth and no provider or order."""
+    """Broker history and separately approved paper entries cross real HTTP."""
     from app import local_gold_cycle as cycle_module
+    from app import local_gold_broker as broker_module
     from app.api import local_gold as gold_api
     from app.api import platform as platform_api
     from app.local_gold import period
     from app.platform.identity import Store
+    from app.platform.demo_bridge import BrokerFirstExecutionApproval, DemoApproval
     from app.platform.workspace import Workspace
     from mt5 import local_gold_bridge as bridge_module
     from mt5 import vsignal_agent as agent_module
@@ -297,6 +299,8 @@ def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatc
     from mt5.account_export import broker_snapshot, observe as observe_account
     from tests.local_gold.test_broker_only import bar_price
     from tests.local_gold.test_complete_journey import approved
+    from tests.platform.test_demo_bridge import state as demo_state
+    from decimal import Decimal
 
     clock = {"now": datetime(2026, 11, 19, 12, 0, 5, tzinfo=UTC)}
 
@@ -309,6 +313,7 @@ def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatc
     monkeypatch.setattr(gold_api, "datetime", Clock)
     monkeypatch.setattr(cycle_module, "datetime", Clock)
     monkeypatch.setattr(bridge_module, "datetime", Clock)
+    monkeypatch.setattr(broker_module, "datetime", Clock)
     monkeypatch.setattr(agent_module, "datetime", Clock)
     monkeypatch.delenv(config.SYNTHETIC_ENV)
     monkeypatch.setenv("VSIGNAL_PLATFORM_MARKET_DATA", "BROKER")
@@ -325,7 +330,7 @@ def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatc
         for timeframe in ("M15", "H1"):
             policy = approved(timeframe).model_copy(update={
                 "valid_from_utc": clock["now"] - timedelta(hours=1),
-                "valid_until_utc": clock["now"] + timedelta(hours=3),
+                "valid_until_utc": clock["now"] + timedelta(hours=4),
             })
             workspace.policy_path(timeframe).write_text(policy.model_dump_json())
             account.monitor(timeframe)
@@ -475,6 +480,62 @@ def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatc
         assert other.dashboard()["monitoring"]["M15"]["cycles"] == []
         assert other.post("/check-now?timeframe=M15", {}).status_code == 409
         assert browser.get("/api/local/gold").status_code == 404
+
+        base = DemoApproval(
+            user_id=workspace.user_id, device_id=account.device,
+            account_binding="a" * 32, server="Monex-Demo", symbol="XAUUSD.m",
+            broker_utc_offset_seconds=7200, review_id="phase3-offline-demo",
+            valid_until_utc=clock["now"] + timedelta(hours=2),
+            max_lot=Decimal("0.10"),
+        )
+        workspace.demo_approval_path().write_text(base.model_dump_json())
+        execution_approval = BrokerFirstExecutionApproval(
+            user_id=workspace.user_id, device_id=account.device,
+            account_masked="****123", server="Monex-Demo", symbol="XAUUSD.m",
+            timeframes=("M15", "H1"), target="SIMULATED",
+            review_id="phase3-offline-execution",
+            valid_from_utc=clock["now"] - timedelta(minutes=1),
+            valid_until_utc=clock["now"] + timedelta(hours=2),
+            max_lot=Decimal("0.10"), max_concurrent=2,
+        )
+        workspace.broker_first_execution_path().write_text(
+            execution_approval.model_dump_json()
+        )
+        for index in range(9, 13):
+            boundary = datetime(2026, 11, 19, 12, tzinfo=UTC) + timedelta(minutes=15 * index)
+            clock["now"] = boundary + timedelta(seconds=5)
+            backend.heartbeat("RUNNING")
+            published = browser.post(
+                "/api/platform/agent/demo/state", json=demo_state(clock["now"]),
+                headers=account.agent_headers(),
+            )
+            assert published.status_code == 200, published.text
+            if index == 11:
+                account.post("/exec/kill", {"engaged": False})
+                configured = account.post("/exec/settings", {
+                    "mode": "SIMULATED", "auto_execute": False,
+                    "auto_timeframes": ["M15", "H1"], "lot_mode": "MANUAL",
+                    "manual_lot": "0.01", "max_trades_per_day": 4,
+                    "max_concurrent": 2,
+                })
+                assert configured.status_code == 200, configured.text
+                assert account.post("/exec/control", {"action": "START"}).status_code == 200
+            if index == 12:
+                h1 = capture("H1", boundary)
+                assert h1["cycle"]["verification"] == "BROKER_VERIFIED"
+                assert h1["execution"]["timeframes"]["H1"]["outcome"] == "OPEN", h1
+            m15 = capture("M15", boundary)
+            assert m15["cycle"]["verification"] == "BROKER_VERIFIED"
+            if index == 11:
+                assert m15["execution"]["timeframes"]["M15"]["outcome"] == "OPEN", m15
+        opened = [row for row in account.dashboard()["execution"]["orders"]
+                  if row["status"] == "OPEN"]
+        assert {row["timeframe"] for row in opened} == {"M15", "H1"}
+        assert len(opened) == 2
+        assert all(row["sl"] and row["tp"] for row in opened)
+        assert other.dashboard()["execution"]["orders"] == []
+        assert account.post("/exec/control", {"action": "PAUSE"}).status_code == 200
+        assert account.post("/exec/control", {"action": "STOP"}).status_code == 200
         if os.environ.get("VSIGNAL_FULL_BROWSER_UAT") == "1":
             web = Path(__file__).resolve().parents[4] / "apps/web"
             assert (web / ".next/BUILD_ID").is_file(), "build Next.js before browser UAT"

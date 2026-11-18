@@ -87,6 +87,7 @@ export type ExecSettings = {
   max_concurrent: number;
   cooldown_minutes_after_tp: number;
   max_reentry_after_sl: number;
+  close_after_24h: boolean;
   max_spread: string;
   max_exposure_lots: string;
   auto_execute: boolean;
@@ -131,6 +132,10 @@ export type Dashboard = {
     connection: { kind?: string; connected_utc?: string };
     kill_switch: boolean;
     account: Record<string, string> | null;
+    unrealized_pl: string | null;
+    connected_account: Record<string, string> | null;
+    connected_unrealized_pl: string | null;
+    connected_positions: Record<string, string>[];
     positions: Record<string, string>[];
     unavailable_detail: string | null;
     orders: Order[];

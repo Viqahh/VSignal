@@ -35,6 +35,7 @@ from app.local_gold_auto import auto_tick
 from app.local_gold_broker import (
     BrokerAdapter,
     BrokerUnavailable,
+    ExecutionNotAuthorized,
     Mt5LocalReadOnlyBroker,
     SimulatedBook,
     SimulatedBroker,
@@ -143,6 +144,10 @@ def broker_for(
     if kind == "SIMULATED":
         return SimulatedBroker(SimulatedBook(journal.open))
     if kind == "MT5_LOCAL":
+        if store.settings().mode == "SIMULATED":
+            # Paper fills use the existing simulator and account-wide ledger;
+            # the MT5 connection remains read-only and supplies identity only.
+            return SimulatedBroker(SimulatedBook(journal.open))
         approval = workspace.demo_approval()
         if store.settings().mode == "MT5_DEMO" or (
             approval is not None and workspace.demo_state_path().exists()
@@ -165,6 +170,40 @@ def broker_for(
             )
         return Mt5LocalReadOnlyBroker(path)
     return None
+
+
+def broker_first_execution_approval(
+    workspace: Workspace, platform: Store, now: datetime,
+):
+    """A fresh, device-bound operator approval separate from monitoring."""
+    approval = workspace.broker_first_execution_approval()
+    if approval is None or not platform.agent_bound(workspace.user_id, approval.device_id, now):
+        return None
+    store = workspace.store()
+    if store.connection().get("kind") != "MT5_LOCAL":
+        return None
+    try:
+        demo = workspace.demo_approval()
+        if demo is not None and workspace.demo_state_path().exists():
+            from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+
+            if (not demo.current(now) or demo.device_id != approval.device_id
+                or demo.user_id != workspace.user_id):
+                return None
+            observed = Mt5DemoBroker(
+                workspace.demo_state_path(), DemoCommands(platform.open, workspace.user_id),
+                demo, approval.device_id, now,
+            )
+        else:
+            observed = Mt5LocalReadOnlyBroker(workspace.mt5_account_path())
+        account, spec = observed.account(), observed.spec()
+    except (BrokerUnavailable, ExecutionNotAuthorized, OSError, ValueError):
+        return None
+    if (account.login_masked != approval.account_masked
+        or account.server != approval.server or spec.symbol != approval.symbol
+        or not timedelta(0) <= now - account.read_at_utc <= timedelta(seconds=60)):
+        return None
+    return approval
 
 
 def record(
@@ -443,13 +482,15 @@ def observe(
     # against the clock as it is *now*, not as it was when the request arrived:
     # the comparison above took real time, and a decision generated during it
     # would otherwise look future dated to the revalidation.
+    execution_now = max(moment, datetime.now(UTC))
     result["execution"] = (
-        {"state": "MONITORING_ONLY"}
-        if source.provenance == "MT5_BROKER"
-        else _execute(
+        {"state": "MONITORING_ONLY", "detail": "Separate Demo execution approval absent or expired."}
+        if source.provenance == "MT5_BROKER" and broker_first_execution_approval(
+            workspace, platform, execution_now
+        ) is None else _execute(
             platform=platform, workspace=workspace, journal=journal, policy=policy,
             outbox=outbox, settings=settings, user_id=user_id,
-            now=datetime.now(UTC), recorded=recorded,
+            now=execution_now, recorded=recorded,
         )
     )
     result["state"] = "OBSERVED"
@@ -502,6 +543,8 @@ def _execute(
         journals=workspace.journals(),
         policies=workspace.policies(),
         now=now,
+        broker_first_approval=(broker_first_execution_approval(workspace, platform, now)
+                               if os.environ.get(MARKET_DATA_ENV) == BROKER else None),
     )
     _ = policy
     if store.killed():

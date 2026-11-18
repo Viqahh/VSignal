@@ -100,6 +100,8 @@ class Account:
     def arm_execution(self, **overrides) -> dict:
         connected = self.post("/exec/connect", {"kind": "SIMULATED"})
         assert connected.status_code == 200, connected.text
+        released = self.post("/exec/kill", {"engaged": False})
+        assert released.status_code == 200, released.text
         settings = {
             "mode": "SIMULATED",
             "auto_execute": True,

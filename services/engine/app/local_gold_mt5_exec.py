@@ -23,6 +23,7 @@ This adapter is not wired into any route.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Literal
@@ -150,8 +151,8 @@ def build_order_request(
     """Validate and build one broker-native market entry. Raises `ValueError` on any defect."""
     if direction not in ("BUY", "SELL"):
         raise ValueError("direction must be BUY or SELL")
-    if spec.symbol != "XAUUSD.m":
-        raise ValueError("only Monex-Demo XAUUSD.m is prepared")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", spec.symbol):
+        raise ValueError("invalid broker symbol")
     if not spec.trade_allowed:
         raise ValueError(f"trading is not permitted on {spec.symbol}")
     if any(not value.is_finite() for value in (

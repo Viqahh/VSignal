@@ -48,7 +48,7 @@ def test_automatic_execution_off_still_monitors_and_decides(account):
     _armed(account, auto_execute=False)
     result = account.observe().json()
     assert result["cycle"]["verification"] == "VERIFIED"
-    assert result["execution"]["state"] == "DISABLED"
+    assert result["execution"]["state"] == "PAUSED"
     assert _orders(account) == []
 
 
@@ -56,6 +56,7 @@ def test_no_connected_account_blocks_entries_and_says_so(account):
     account.approve("M15")
     account.monitor("M15")
     account.enroll_agent()
+    assert account.post("/exec/kill", {"engaged": False}).status_code == 200
     answer = account.post(
         "/exec/settings",
         {"mode": "SIMULATED", "auto_execute": True, "auto_timeframes": ["M15"]},
@@ -132,7 +133,7 @@ def test_reaching_the_daily_entry_cap_raises_a_risk_alert(account):
     lock and tested there. What is checked here is that the automatic pass
     notices the account has reached it and says so.
     """
-    _armed(account, max_trades_per_day=1, max_concurrent=4)
+    _armed(account, max_trades_per_day=1, max_concurrent=2)
     result = account.observe().json()
     assert result["execution"]["timeframes"]["M15"]["outcome"] == "OPEN"
     kinds = {alert["kind"] for alert in result["alerts"]}

@@ -1,11 +1,13 @@
 # Handoff to Claude Code
 
 Phase 2 Auto Monitoring passed the owner-authorized live read-only UAT on
-2026-11-17 at `165ffee17143fc4f5f049e17978e5aad1618c9e2` on
-`codex/phase2-unified`. Read the sanitized acceptance and recovered M15
-missed-bar risk in `CURRENT_PHASE.md` and `docs/HANDOFF_CODEX_PHASE2.md`.
-Preserve accepted work; do not repeat the live UAT without a concrete
-regression risk. Phase 3, merge and deployment remain unauthorized.
+2026-11-17. Phase 3 Full Auto Trading Demo is implemented and verified
+offline on the same `codex/phase2-unified` lineage, ready for a separately
+authorized live Demo UAT. Read `CURRENT_PHASE.md`,
+`docs/HANDOFF_CODEX_PHASE2.md`, and `docs/HANDOFF_CODEX_PHASE3_DEMO.md`.
+Preserve accepted work; do not repeat Phase 2 live UAT without a concrete
+regression risk. Actual Demo sends, send-enabled EA installation, push, merge
+and deployment remain unauthorized.
 
 Open this repository in Claude Code.
 

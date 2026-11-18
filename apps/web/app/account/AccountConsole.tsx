@@ -131,12 +131,14 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   }, []);
 
   useEffect(() => {
-    if (!signedIn || !dashboard || !Object.values(dashboard.monitoring).some((item) => item.enabled)) return;
+    if (!signedIn || !dashboard || (!dashboard.execution.settings.auto_execute
+      && !Object.values(dashboard.monitoring).some((item) => item.enabled))) return;
     const timer = window.setInterval(() => {
       void call<Dashboard>("dashboard").then(setDashboard).catch(() => {});
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [signedIn, dashboard?.monitoring.M15.enabled, dashboard?.monitoring.H1.enabled]);
+  }, [signedIn, dashboard?.monitoring.M15.enabled, dashboard?.monitoring.H1.enabled,
+    dashboard?.execution.settings.auto_execute]);
 
   if (!signedIn) {
     return (
@@ -503,6 +505,24 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
           busy={busy || execution.kill_switch}
           onSave={(next) => void act("exec-settings", next, "Pengaturan eksekusi disimpan.")}
         />
+        <div className="mt-3 flex flex-wrap gap-2" aria-label="Kontrol eksekusi otomatis">
+          <button type="button" className={`${control} border border-ring font-semibold`}
+            disabled={busy || execution.kill_switch || execution.settings.auto_execute
+              || execution.settings.mode === "DISABLED"}
+            onClick={() => void act("exec-control", { action: "START" }, "Entri otomatis aktif.")}>
+            Mulai
+          </button>
+          <button type="button" className={`${control} border border-border`}
+            disabled={busy || !execution.settings.auto_execute}
+            onClick={() => void act("exec-control", { action: "PAUSE" }, "Entri baru dijeda; posisi tetap dipantau.")}>
+            Jeda
+          </button>
+          <button type="button" className={`${control} border border-border`}
+            disabled={busy || execution.settings.mode === "DISABLED"}
+            onClick={() => void act("exec-control", { action: "STOP" }, "Entri otomatis dihentikan.")}>
+            Hentikan
+          </button>
+        </div>
         {execution.session_notice && (
           <p className="mt-3 text-xs text-muted-foreground">{execution.session_notice}</p>
         )}
@@ -512,15 +532,25 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
           </p>
         )}
         <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Tile label="Posisi terbuka" value={execution.positions.length} />
+          <Tile label="Posisi VSignal terbuka" value={execution.positions.length} />
           <Tile label="Entri hari ini" value={String(execution.day.entries ?? 0)} />
           <Tile label="Hasil hari ini" value={String(execution.day.realized ?? "0.00")} />
           <Tile
-            label="Saldo"
-            value={execution.account?.balance ?? "—"}
-            note={execution.account ? `${execution.account.mode ?? ""}` : "Belum ada akun terhubung"}
+            label="Saldo broker"
+            value={execution.connected_account?.balance ?? execution.account?.balance ?? "—"}
+            note={execution.connected_account?.server ?? execution.account?.server ?? "Belum ada akun terhubung"}
           />
+          <Tile label="Ekuitas broker" value={execution.connected_account?.equity ?? execution.account?.equity ?? "—"} />
+          <Tile label="P/L berjalan" value={execution.connected_unrealized_pl ?? execution.unrealized_pl ?? "—"} />
+          {execution.connected_account && <Tile label="Posisi broker" value={execution.connected_positions.length} />}
         </dl>
+        {execution.connected_positions.length > 0 && <table className="mt-4 w-full text-left text-sm">
+          <caption className="sr-only">Posisi terbuka akun broker</caption>
+          <thead><tr><th scope="col">Tiket</th><th scope="col">Arah</th><th scope="col">Lot</th><th scope="col">Harga masuk</th></tr></thead>
+          <tbody>{execution.connected_positions.map((position) => <tr key={position.ticket}>
+            <td>{position.ticket}</td><td>{position.direction}</td><td>{position.lot}</td><td>{position.entry}</td>
+          </tr>)}</tbody>
+        </table>}
         {execution.orders.length > 0 && (
           <table className="mt-4 w-full text-left text-sm">
             <caption className="sr-only">Niat order akun ini</caption>
@@ -823,11 +853,9 @@ const NUMBERS: { key: keyof ExecSettings; label: string; step?: string }[] = [
   { key: "daily_loss_limit_pct", label: "Batas rugi harian %", step: "0.1" },
   { key: "max_trades_per_day", label: "Batas entri per hari", step: "1" },
   { key: "max_concurrent", label: "Batas posisi bersamaan", step: "1" },
-  { key: "cooldown_minutes_after_tp", label: "Jeda setelah target (menit)", step: "1" },
   { key: "max_reentry_after_sl", label: "Entri ulang setelah stop", step: "1" },
   { key: "max_spread", label: "Batas spread", step: "0.01" },
   { key: "max_exposure_lots", label: "Batas eksposur (lot)", step: "0.01" },
-  { key: "equity_divisor", label: "Pembagi ekuitas (lot otomatis)", step: "1000" },
 ];
 
 function Settings({ settings, busy, demoReady, onSave }: {
@@ -906,10 +934,14 @@ function Settings({ settings, busy, demoReady, onSave }: {
       </div>
       <fieldset>
         <legend className="text-sm font-semibold">Entri otomatis</legend>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Lot otomatis = saldo / 100000, dibulatkan turun ke langkah volume broker.
+          Setelah TP, entri baru dijeda 60 menit. Maksimum dua posisi terkelola.
+        </p>
         <label className="mt-2 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={draft.auto_execute}
-            onChange={(event) => set("auto_execute", event.target.checked)} />
-          <span>Entri otomatis jika keputusan dan seluruh batas risiko mengizinkan</span>
+          <input type="checkbox" checked={draft.close_after_24h}
+            onChange={(event) => set("close_after_24h", event.target.checked)} />
+          <span>Tutup otomatis setelah 24 jam tanpa TP/SL</span>
         </label>
         <div className="mt-2 flex flex-wrap gap-3">
           {TIMEFRAMES.map((frame) => (

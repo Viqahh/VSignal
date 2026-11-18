@@ -58,12 +58,16 @@ def write_command(directory: Path, command: dict, *, binding: str, login: str) -
         raise ValueError("invalid Demo command identity")
     expected = {"action", "symbol", "volume", "type", "price", "sl", "tp",
                 "deviation", "magic", "comment", "type_filling", "type_time"}
+    close_only = request.get("close_only") == "1"
+    if close_only:
+        expected = (expected - {"sl", "tp"}) | {"close_only", "position"}
     uat = request.get("uat_only") == "1"
     if (set(request) != expected | ({"uat_only", "uat_review_id"} if uat else set())
         | ({"smoke_only"} if smoke else set())
-        or (smoke and not uat)
+        or (smoke and not uat) or (close_only and uat)
         or request["action"] != "TRADE_ACTION_DEAL"
-        or request["symbol"] != "XAUUSD.m"
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", str(request["symbol"]))
+        or (close_only and not re.fullmatch(r"[0-9]{1,20}", str(request["position"])))
         or request["type"] not in ("ORDER_TYPE_BUY", "ORDER_TYPE_SELL")
         or request["type_time"] != "ORDER_TIME_GTC"):
         raise ValueError("invalid Demo order request")

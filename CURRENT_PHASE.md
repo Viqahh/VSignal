@@ -1,5 +1,20 @@
 # Current Phase
 
+**Phase 3 Full Auto Trading Demo: READY FOR LIVE DEMO UAT (offline implementation, 2026-11-18).**
+The canonical `codex/phase2-unified` lineage now contains the Gate 4A–4C
+implementation in one engine, web UI, scheduler, device-bound MT5 agent and
+account-wide execution ledger. The separate broker-first Demo execution
+approval does not change a `BROKER_VERIFIED` monitoring verdict into
+`VERIFIED`. New accounts start with execution off and the kill switch on.
+M15/H1 paper execution, risk guards, reconciliation, restart safety, owned
+24-hour closes and authenticated Start/Pause/Stop are verified offline, with
+real HTTP and browser journeys. Actual Demo sending remains disabled in the
+engine, host bridge and EA source; no order was sent. See
+`docs/HANDOFF_CODEX_PHASE3_DEMO.md` for the evidence and the consolidated
+live Gate 4A–4C authorization requirements. Phase 2 live PASS below remains
+accepted; this checkpoint authorizes no push, merge, VPS deployment, or live
+Demo order.
+
 **Phase 2 Auto Monitoring: LIVE ACCEPTANCE PASS (2026-11-17, owner accepted).**
 Canonical branch `codex/phase2-unified`, accepted implementation SHA
 `165ffee17143fc4f5f049e17978e5aad1618c9e2`. The authorized read-only
@@ -16,8 +31,8 @@ external provider calls: 0). Execution remained disabled, kill switch on;
 zero orders, auto-order attempts, and notifications. The isolated terminal
 and local runtimes were stopped. Sanitized details are in
 `docs/HANDOFF_CODEX_PHASE2.md`; raw evidence is in the restricted local
-`../Phase2-UAT-Evidence-20261117` directory, outside Git. Phase 3 has not
-started; this acceptance authorizes no merge or deployment.
+`../Phase2-UAT-Evidence-20261117` directory, outside Git. This acceptance
+authorizes no merge or deployment.
 
 **Latest merged-main handoff (A13A design only):** A12B–A12F are merged
 through `df4b03e1baf89d891bc3f89f079c567a982db398`; older A12

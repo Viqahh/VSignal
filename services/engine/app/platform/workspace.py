@@ -157,6 +157,26 @@ class Workspace:
     def demo_approval_path(self) -> Path:
         return self.root / "demo-execution-approval.json"
 
+    def broker_first_execution_path(self) -> Path:
+        return self.root / "broker-first-execution-approval.json"
+
+    def broker_first_execution_approval(self):
+        """Read an operator-installed approval, never a user preference."""
+        from app.platform.demo_bridge import BrokerFirstExecutionApproval
+
+        try:
+            fd = os.open(self.broker_first_execution_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 2048:
+                    return None
+                approval = BrokerFirstExecutionApproval.model_validate_json(os.read(fd, 2049))
+            finally:
+                os.close(fd)
+        except (OSError, ValidationError, ValueError):
+            return None
+        return approval if approval.user_id == self.user_id else None
+
     def demo_uat_approval_path(self) -> Path:
         return self.root / "demo-one-order-approval.json"
 

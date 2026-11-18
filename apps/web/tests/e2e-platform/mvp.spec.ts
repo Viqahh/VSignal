@@ -69,18 +69,17 @@ async function enrollHost(page: Page, host: Host) {
 async function armExecution(page: Page, timeframes: ("M15" | "H1")[]) {
   await page.getByRole("button", { name: "Hubungkan akun simulasi" }).click();
   await expect(page.getByText("Akun simulasi terhubung.")).toBeVisible();
+  await page.getByRole("button", { name: "Lepas penghentian darurat" }).click();
+  await expect(page.getByRole("button", { name: "Aktifkan penghentian darurat" })).toBeVisible();
   const automatic = page.getByRole("group", { name: "Entri otomatis" });
   await page.getByRole("combobox", { name: "Eksekusi" }).selectOption("SIMULATED");
-  await automatic
-    .getByRole("checkbox", {
-      name: "Entri otomatis jika keputusan dan seluruh batas risiko mengizinkan",
-    })
-    .check();
   for (const frame of timeframes) {
     await automatic.getByRole("checkbox", { name: frame, exact: true }).check();
   }
   await page.getByRole("button", { name: "Simpan pengaturan eksekusi" }).click();
   await expect(page.getByText("Pengaturan eksekusi disimpan.")).toBeVisible();
+  await page.getByRole("button", { name: "Mulai", exact: true }).click();
+  await expect(page.getByText("Entri otomatis aktif.")).toBeVisible();
 }
 
 test("MT5 Mobile can be prepared without sending or exposing the ID", async ({ page }) => {
@@ -194,15 +193,16 @@ test("a host observes, the backend decides, and a simulated entry appears with S
     await expect(page.getByText(/Lingkungan sintetis/)).toBeVisible();
 
     await approveAndMonitor(page, "M15");
+    await approveAndMonitor(page, "H1");
     await enrollHost(page, host);
-    await armExecution(page, ["M15"]);
+    await armExecution(page, ["M15", "H1"]);
 
     // Nothing has observed yet: the page says so rather than inventing a state.
     await showTimeframe(page, "M15");
     await expect(page.getByText("Belum ada siklus yang tercatat")).toBeVisible();
 
     // The host runs. The browser is not involved in any of it.
-    const outcome = host.observe(["M15"]);
+    const outcome = host.observe(["M15", "H1"]);
     expect(outcome.result).toBe("STOPPED");
     // The host's own durable state says what it did: one verified cycle.
     const status = host.status() as {
@@ -212,6 +212,8 @@ test("a host observes, the backend decides, and a simulated entry appears with S
     expect(status.state).toBe("STOPPED");
     expect(status.timeframes.M15.last_outcome).toBe("VERIFIED");
     expect(status.timeframes.M15.cycles_recorded).toBe(1);
+    expect(status.timeframes.H1.last_outcome).toBe("VERIFIED");
+    expect(status.timeframes.H1.cycles_recorded).toBe(1);
 
     await page.reload();
     await showTimeframe(page, "M15");
@@ -219,8 +221,9 @@ test("a host observes, the backend decides, and a simulated entry appears with S
     await expect(page.getByText("VERIFIED", { exact: true }).first()).toBeVisible();
 
     // The entry: automatic, with a stop and a target, on the simulated account.
-    await expect(orders(page)).toHaveCount(1);
-    const row = orders(page).first();
+    await expect(orders(page)).toHaveCount(2);
+    await expect(orders(page).filter({ hasText: "H1" })).toHaveCount(1);
+    const row = orders(page).filter({ hasText: "M15" });
     await expect(row).toContainText("OPEN");
     await expect(row).toContainText("AUTO");
     await expect(row).toContainText("M15");
@@ -234,6 +237,10 @@ test("a host observes, the backend decides, and a simulated entry appears with S
 
     // Performance counts what the ledger holds, and says what it cannot say.
     await expect(page.getByText(/Forward.*backtest|backtest/i).first()).toBeVisible();
+    await page.getByRole("button", { name: "Jeda", exact: true }).click();
+    await expect(page.getByText("Entri baru dijeda; posisi tetap dipantau.")).toBeVisible();
+    await page.getByRole("button", { name: "Hentikan", exact: true }).last().click();
+    await expect(page.getByText("Entri otomatis dihentikan.")).toBeVisible();
   });
 
 test("the kill switch stops new entries, and revoking a host stops it reaching the account",

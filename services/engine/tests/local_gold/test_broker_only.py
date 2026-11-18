@@ -233,6 +233,65 @@ def test_check_runs_broker_only_end_to_end_without_a_provider(monkeypatch, tmp_p
     # Monitoring runs; alerting and delivery stay off.
     assert view["running"] is True
     assert view["alert"] == "SUPPRESSED"
+
+
+def test_broker_first_demo_approval_drives_one_paper_entry_and_owned_timed_close(
+    monkeypatch, tmp_path: Path,
+):
+    from app.local_gold_auto import auto_tick
+    from app.local_gold_broker import SimulatedBook, SimulatedBroker
+    from app.local_gold_cycle import run_cycle
+    from app.local_gold_exec import ExecSettings, ExecStore, close_expired_positions
+    from app.platform.demo_bridge import BrokerFirstExecutionApproval
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    journal = Journal(tmp_path / "gold.db")
+    policy = alert_policy()
+    seed(journal, MINIMUM_BROKER_CANDLES)
+    journal.set_running(True, NOW, 1200)
+    journal.set_consent(True)
+    journal.record_owner_attested_binding("a" * 64, NOW)
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "_broker_first", lambda: True)
+    view = gold_api.check(journal, new_candle_event=True, policy_source=lambda: policy)
+    assert view["verification"] == "BROKER_VERIFIED"
+    assert run_cycle(journal, lambda: policy, clock=lambda: NOW)["direction"] == "BUY"
+
+    store = ExecStore(journal.open)
+    store.set_killed(False)
+    settings = ExecSettings(mode="SIMULATED", auto_execute=True, exit_mode="DYNAMIC",
+                            close_after_24h=True, max_concurrent=2)
+    store.save_settings(settings)
+    book = SimulatedBook(journal.open)
+    book.reset(Decimal("10000"))
+    broker = SimulatedBroker(book, now=NOW)
+    args = dict(store=store, broker=broker, journals={"M15": journal, "H1": None},
+                policies={"M15": policy, "H1": None}, now=NOW)
+    assert auto_tick(**args)["timeframes"]["M15"]["state"] == "NOT_VERIFIED"
+    approval = BrokerFirstExecutionApproval(
+        user_id="a" * 32, device_id="device-0123456789", account_masked="****123",
+        server="Monex-Demo", symbol="XAUUSD.m", timeframes=("M15", "H1"),
+        target="SIMULATED", review_id="phase3-offline-review",
+        valid_from_utc=NOW-timedelta(minutes=1), valid_until_utc=NOW+timedelta(hours=2),
+        max_lot=Decimal("0.10"), max_concurrent=2,
+    )
+    result = auto_tick(**args, broker_first_approval=approval)
+    assert result["timeframes"]["M15"]["outcome"] == "OPEN", result
+    opened = [row for row in store.orders() if row["status"] == "OPEN"]
+    assert len(opened) == 1 and opened[0]["sl"] and opened[0]["tp"]
+    assert auto_tick(**args, broker_first_approval=approval)["timeframes"]["M15"]["state"] == "ALREADY_ATTEMPTED"
+    store.save_settings(settings.model_copy(update={"auto_execute": False}))
+    later = NOW + timedelta(hours=25)
+    events = close_expired_positions(
+        store=store, broker=SimulatedBroker(book, now=later), now=later,
+        settings=store.settings(),
+    )
+    assert len(events) == 1 and "closed after 24 hours" in events[0]
+    assert store.orders()[0]["exit_reason"] == "TIME_LIMIT"
     assert view["delivery"] == "DISABLED"
     # And nothing it leaves behind is executable: see
     # `test_a_broker_only_decision_is_never_executable`.

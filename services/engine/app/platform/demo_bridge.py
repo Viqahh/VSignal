@@ -45,6 +45,8 @@ class DemoApproval(BaseModel):
     user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     device_id: str = Field(min_length=12, max_length=128)
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    server: str = Field(default="Monex-Demo", min_length=1, max_length=128)
+    symbol: str = Field(default="XAUUSD.m", pattern=r"^[A-Za-z0-9._-]{1,32}$")
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     review_id: str = Field(min_length=8, max_length=128)
     valid_until_utc: datetime
@@ -52,6 +54,39 @@ class DemoApproval(BaseModel):
 
     def current(self, now: datetime) -> bool:
         return self.valid_until_utc.tzinfo is not None and now <= self.valid_until_utc
+
+
+class BrokerFirstExecutionApproval(BaseModel):
+    """Separate operator approval to act on broker-first Demo decisions."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: str = Field(min_length=1, max_length=128)
+    symbol: str = Field(min_length=1, max_length=64)
+    timeframes: tuple[Literal["M15", "H1"], ...]
+    target: Literal["SIMULATED", "MT5_DEMO"]
+    review_id: str = Field(min_length=8, max_length=128)
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    max_lot: Decimal = Field(gt=0, le=10)
+    max_concurrent: int = Field(ge=1, le=2)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (not self.timeframes or len(set(self.timeframes)) != len(self.timeframes)
+            or self.valid_from_utc.tzinfo is None
+            or self.valid_until_utc.tzinfo is None
+            or self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= timedelta(hours=8)):
+            raise ValueError("invalid broker-first execution approval")
+        return self
+
+    def current(self, now: datetime, *, mode: str, timeframe: str) -> bool:
+        return (self.valid_from_utc <= now <= self.valid_until_utc
+                and self.target == mode and timeframe in self.timeframes)
 
 
 class DemoUatApproval(BaseModel):
@@ -167,7 +202,7 @@ class DemoClosedDeal(BaseModel):
     magic: int
     exit_price: Decimal = Field(gt=0)
     volume: Decimal = Field(gt=0)
-    exit_reason: str = Field(pattern=r"^(TP|SL|AMBIGUOUS_SL_ASSUMED)$")
+    exit_reason: str = Field(pattern=r"^(TP|SL|TIME_LIMIT|OTHER)$")
     closed_utc: datetime
     gross: Decimal
     fees: Decimal
@@ -181,7 +216,7 @@ class DemoClosedDeal(BaseModel):
 
 class DemoSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    symbol: Literal["XAUUSD.m"]
+    symbol: str = Field(pattern=r"^[A-Za-z0-9._-]{1,32}$")
     volume_min: Decimal = Field(gt=0)
     volume_step: Decimal = Field(gt=0)
     volume_max: Decimal = Field(gt=0)
@@ -234,8 +269,9 @@ class DemoState(BaseModel):
 
     @model_validator(mode="after")
     def coherent(self):
-        if (self.is_demo is not True or self.server != "Monex-Demo"
-            or self.currency != "USD" or self.ask < self.bid
+        if (self.is_demo is not True or not self.server
+            or len(self.currency) != 3 or not self.currency.isalpha()
+            or self.ask < self.bid
             or any(not value.is_finite() or value < 0
                    for value in (self.balance, self.equity, self.free_margin))
             or self.positions_total != len(self.positions)
@@ -383,10 +419,10 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             raise ExecutionNotAuthorized("Demo execution approval types conflict")
         if self.approval.device_id != self.device_id or (
             self._data.get("account_binding") != self.approval.account_binding
-        ) or self._data.get("server") != "Monex-Demo" or (
+        ) or self._data.get("server") != self.approval.server or (
             self._data.get("broker_utc_offset_seconds") !=
             self.approval.broker_utc_offset_seconds
-        ):
+        ) or self._data.get("symbol_spec", {}).get("symbol") != self.approval.symbol:
             raise ExecutionNotAuthorized("Demo account or device binding mismatch")
         observed = datetime.fromisoformat(str(self._data.get("read_at_utc")))
         if observed.tzinfo is None or not timedelta(0) <= self.now - observed <= MAX_STATE_AGE:
@@ -457,7 +493,8 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                 DemoSpec.model_validate(self._data["symbol_spec"]), request.deviation,
             )
             if (not approved.current(now) or approved.side != direction
-                or approved.server != "Monex-Demo" or approved.symbol != "XAUUSD.m"
+                or approved.server != self.approval.server
+                or approved.symbol != self.approval.symbol
                 or approved.lot != lot or approved.sl != sl or approved.tp != tp
                 or approved.entry_quote != entry
                 or abs(quote.bid - approved.canonical_entry) > Decimal("0.50")
@@ -475,6 +512,31 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             expires_at=self.smoke_approval.valid_until_utc if self.smoke_approval else None,
         )
         return BrokerAck(accepted=True, retcode="QUEUED_UNCONFIRMED", ticket=command_id)
+
+    def close_owned(self, intent_id: str, now: datetime) -> None:
+        """Queue one bounded close for an identified VSignal position, never an unrelated trade."""
+        if not DEMO_SEND_AUTHORIZED or not self.approval.current(now):
+            raise ExecutionNotAuthorized("Demo close sending is not authorized")
+        position = next((p for p in self.positions() if p.intent_id == intent_id), None)
+        if position is None or now - position.opened_utc < timedelta(hours=24):
+            raise BrokerUnavailable("no eligible VSignal position for timed close")
+        key = f"close:{intent_id}"
+        if self.commands.for_intent(key) is not None:
+            return None
+        quote = self.quote()
+        if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
+            raise BrokerUnavailable("Demo close quote is stale")
+        self.commands.queue(key, {
+            "action": "TRADE_ACTION_DEAL", "close_only": "1",
+            "symbol": self.spec().symbol, "position": position.ticket,
+            "type": "ORDER_TYPE_SELL" if position.direction == "BUY" else "ORDER_TYPE_BUY",
+            "volume": str(position.lot),
+            "price": str(quote.bid if position.direction == "BUY" else quote.ask),
+            "deviation": DEFAULT_DEVIATION_POINTS, "magic": VSIGNAL_MAGIC,
+            "comment": intent_comment(intent_id), "type_time": "ORDER_TIME_GTC",
+            "type_filling": "ORDER_FILLING_IOC",
+        }, now)
+        return None
 
     def quote(self):
         from app.local_gold_broker import Quote
@@ -516,6 +578,8 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                                    for raw in matching) / volume,
                     exit_reason="SL" if any(raw["exit_reason"] == "SL" for raw in matching)
                                 else "TP" if all(raw["exit_reason"] == "TP" for raw in matching)
+                                else "TIME_LIMIT" if all(raw["exit_reason"] == "TIME_LIMIT"
+                                                         for raw in matching)
                                 else "AMBIGUOUS_SL_ASSUMED",
                     closed_utc=max(datetime.fromisoformat(raw["closed_utc"]) for raw in matching),
                     gross=sum(Decimal(str(raw["gross"])) for raw in matching),

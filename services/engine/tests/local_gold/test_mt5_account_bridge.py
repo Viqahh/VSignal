@@ -151,10 +151,12 @@ class TestBridgeContract:
             broker_snapshot({"status": "INVALID_EXPORT"})
         # A real account, a stale export and tampered arithmetic are all refused
         # before any JSON exists.
-        for changes in ({"account_mode": "REAL"}, {"server": "Monex-Live"},
+        for changes in ({"account_mode": "REAL"},
                         {"masked_login": "123456789"}, {"equity": "9999.00"}):
             with pytest.raises(InvalidInput):
                 observe(write_export(tmp_path, **changes), now=datetime.now(UTC))
+        # Broker names are data; the later account-bound approval checks the server.
+        assert observe(write_export(tmp_path, server="Other-Demo"), now=datetime.now(UTC))
         stale = write_export(tmp_path, **FLAT)
         with pytest.raises(InvalidInput):
             observe(stale, now=datetime.now(UTC) + timedelta(hours=1))

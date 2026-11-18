@@ -33,15 +33,20 @@ const dashboard = (over: Partial<Dashboard> = {}): Dashboard => ({
   execution: {
     settings: {
       mode: "DISABLED", direction: "BOTH", lot_mode: "MANUAL", manual_lot: "0.01",
-      equity_divisor: 1000, exit_mode: "MANUAL", tp_distance: "5.0", sl_distance: "3.0",
+      equity_divisor: 100000, exit_mode: "MANUAL", tp_distance: "5.0", sl_distance: "3.0",
       session_mode: "BROKER_HOURS", session_start: "00:00", session_end: "23:59",
       daily_profit_target_pct: "2.0", daily_loss_limit_pct: "2.0", max_trades_per_day: 4,
-      max_concurrent: 1, cooldown_minutes_after_tp: 60, max_reentry_after_sl: 1,
-      max_spread: "1.0", max_exposure_lots: "0.10", auto_execute: false, auto_timeframes: [],
+      max_concurrent: 2, cooldown_minutes_after_tp: 60, max_reentry_after_sl: 1,
+      close_after_24h: false, max_spread: "1.0", max_exposure_lots: "0.10",
+      auto_execute: false, auto_timeframes: ["M15"],
     },
     connection: {},
-    kill_switch: false,
+    kill_switch: true,
     account: null,
+    unrealized_pl: null,
+    connected_account: null,
+    connected_unrealized_pl: null,
+    connected_positions: [],
     positions: [],
     unavailable_detail: "No trading account is connected on this account.",
     orders: [],
@@ -254,7 +259,7 @@ describe("account console", () => {
     fetchMock.mockImplementation((url: string) =>
       url.endsWith("/exec-kill")
         ? answer(dashboard({ execution: { ...dashboard().execution, kill_switch: true } }))
-        : answer(dashboard()),
+        : answer(dashboard({ execution: { ...dashboard().execution, kill_switch: false } })),
     );
     render(<AccountConsole />);
     await screen.findByRole("heading", { name: "Ruang Kerja Emas" });

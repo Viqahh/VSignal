@@ -1,4 +1,4 @@
-// VSignal-owned Demo terminal bridge. Install on its own XAUUSD.m chart.
+// VSignal-owned Demo terminal bridge. Install on its own approved symbol chart.
 // OrderSend is absent from the compiled EA unless VSIGNAL_DEMO_ORDER_SEND is defined.
 // ReadOnlyOnly remains true by default even in an approved send build.
 #property strict
@@ -10,8 +10,9 @@ input double ApprovedCommissionPerLot = -1; // reviewed broker commission; -1 re
 input bool ReadOnlyOnly = true;
 input bool EnableFullBookExport = false;
 input bool EnableMobileSend = false;
+input string ApprovedServer = "Monex-Demo";
+input string SYMBOL_NAME = "XAUUSD.m";
 
-const string SYMBOL_NAME = "XAUUSD.m";
 const long VSIGNAL_MAGIC = 26092023;
 const string COMMAND_FILE = "VSignalDemoCommand.txt";
 const string STATE_FILE = "VSignalDemoState.json";
@@ -46,8 +47,7 @@ bool Identity()
    return Hex(AccountBinding, 32) && ApprovedAccountLogin >= 1000
           && AccountInfoInteger(ACCOUNT_LOGIN) == ApprovedAccountLogin
           && AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO
-          && AccountInfoString(ACCOUNT_SERVER) == "Monex-Demo"
-          && AccountInfoString(ACCOUNT_CURRENCY) == "USD"
+          && AccountInfoString(ACCOUNT_SERVER) == ApprovedServer
           && _Symbol == SYMBOL_NAME && TerminalInfoInteger(TERMINAL_CONNECTED)
           && !MQLInfoInteger(MQL_TESTER) && !MQLInfoInteger(MQL_OPTIMIZATION)
           && !MQLInfoInteger(MQL_VISUAL_MODE);
@@ -115,7 +115,7 @@ void ExportState()
    string state = "{\"account_binding\":\""+AccountBinding+"\","
       +"\"broker_utc_offset_seconds\":"+IntegerToString(BrokerUtcOffsetSeconds)+","
       +"\"is_demo\":true,"
-      +"\"server\":\"Monex-Demo\",\"login_masked\":\""+masked+"\","
+      +"\"server\":\""+ApprovedServer+"\",\"login_masked\":\""+masked+"\","
       +"\"currency\":\""+AccountInfoString(ACCOUNT_CURRENCY)+"\","
       +"\"balance\":\""+Number(AccountInfoDouble(ACCOUNT_BALANCE),2)+"\","
       +"\"equity\":\""+Number(AccountInfoDouble(ACCOUNT_EQUITY),2)+"\","
@@ -125,7 +125,7 @@ void ExportState()
       +"\"tick_at_utc\":\""+UtcText(tick.time-BrokerUtcOffsetSeconds)+"\","
       +"\"bid\":\""+Number(tick.bid,digits)+"\","
       +"\"ask\":\""+Number(tick.ask,digits)+"\","
-      +"\"symbol_spec\":{\"symbol\":\"XAUUSD.m\","
+      +"\"symbol_spec\":{\"symbol\":\""+SYMBOL_NAME+"\","
       +"\"volume_min\":\""+Number(volume_min)+"\","
       +"\"volume_step\":\""+Number(volume_step)+"\","
       +"\"volume_max\":\""+Number(volume_max)+"\","
@@ -170,7 +170,8 @@ void ExportState()
          +"\"exit_price\":\""+Number(HistoryDealGetDouble(ticket, DEAL_PRICE),digits)+"\","
          +"\"volume\":\""+Number(HistoryDealGetDouble(ticket, DEAL_VOLUME))+"\","
          +"\"exit_reason\":\""+(reason==DEAL_REASON_TP ? "TP" :
-             (reason==DEAL_REASON_SL ? "SL" : "AMBIGUOUS_SL_ASSUMED"))+"\","
+             (reason==DEAL_REASON_SL ? "SL" :
+              (reason==DEAL_REASON_EXPERT ? "TIME_LIMIT" : "OTHER")))+"\","
          +"\"closed_utc\":\""+UtcText((datetime)HistoryDealGetInteger(ticket,DEAL_TIME)-BrokerUtcOffsetSeconds)+"\","
          +"\"gross\":\""+Number(HistoryDealGetDouble(ticket,DEAL_PROFIT),2)+"\","
          +"\"fees\":\""+Number(-HistoryDealGetDouble(ticket,DEAL_COMMISSION)
@@ -235,6 +236,21 @@ void ProcessCommand()
    if(FileIsExist(claim) || FileIsExist("VSignalDemoReceipt_"+id+".txt")) return;
    bool buy = Field(body,"type") == "ORDER_TYPE_BUY";
    if(!buy && Field(body,"type") != "ORDER_TYPE_SELL") return;
+   bool closing = Field(body,"close_only") == "1";
+   ulong position_ticket = 0;
+   if(closing)
+   {
+      string position_text = Field(body,"position");
+      if(position_text == "" || StringLen(position_text) > 20) return;
+      position_ticket = (ulong)StringToInteger(position_text);
+      if(position_ticket == 0 || !PositionSelectByTicket(position_ticket)
+         || PositionGetString(POSITION_SYMBOL) != SYMBOL_NAME
+         || PositionGetInteger(POSITION_MAGIC) != VSIGNAL_MAGIC
+         || PositionGetString(POSITION_COMMENT) != Field(body,"comment")
+         || PositionGetDouble(POSITION_SL) <= 0
+         || (buy && PositionGetInteger(POSITION_TYPE) != POSITION_TYPE_SELL)
+         || (!buy && PositionGetInteger(POSITION_TYPE) != POSITION_TYPE_BUY)) return;
+   }
    double lot = StringToDouble(Field(body,"volume"));
    double sl = StringToDouble(Field(body,"sl"));
    double tp = StringToDouble(Field(body,"tp"));
@@ -255,9 +271,10 @@ void ProcessCommand()
       || deviation < 0 || deviation > 1000 || MathAbs(price-requested) > deviation*point
       || !MathIsValidNumber(lot) || !MathIsValidNumber(sl)
       || !MathIsValidNumber(tp) || !MathIsValidNumber(requested)
-      || sl <= 0 || tp <= 0 ||
+      || (closing && MathAbs(lot-PositionGetDouble(POSITION_VOLUME)) > 0.000001)
+      || (!closing && (sl <= 0 || tp <= 0 ||
          (buy && !(sl < tick.bid-minimum_stop && tp > tick.bid+minimum_stop)) ||
-         (!buy && !(tp < tick.ask-minimum_stop && sl > tick.ask+minimum_stop))) return;
+         (!buy && !(tp < tick.ask-minimum_stop && sl > tick.ask+minimum_stop))))) return;
    string fill = Field(body,"type_filling");
    int modes = (int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_FILLING_MODE);
    if((fill == "ORDER_FILLING_IOC" && (modes & SYMBOL_FILLING_IOC)==0)
@@ -269,11 +286,11 @@ void ProcessCommand()
    MqlTradeResult result = {};
    request.action = TRADE_ACTION_DEAL;
    request.symbol = SYMBOL_NAME;
+   if(closing) request.position = position_ticket;
    request.type = buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    request.volume = lot;
    request.price = price;
-   request.sl = sl;
-   request.tp = tp;
+   if(!closing) { request.sl = sl; request.tp = tp; }
    request.deviation = deviation;
    request.magic = VSIGNAL_MAGIC;
    request.comment = Field(body,"comment");
