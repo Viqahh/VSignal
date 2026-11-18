@@ -1,6 +1,19 @@
 # Current Phase
 
-**Phase 3 Full Auto Trading Demo: READY FOR LIVE DEMO UAT (offline implementation, 2026-11-18).**
+**Phase 3 Full Auto Trading Demo: LIVE UAT PARTIAL (2026-11-18).**
+Gate 4A passed on the isolated Monex-Demo terminal. Gate 4B has no broker
+execution proof: five bounded transport intents were reconciled as
+`NOT_PLACED` after command expiry, complete flat broker history and absent
+durable EA claims. The last two commands reached the terminal file bridge but
+the EA did not claim them. Gate 4C remains unauthorized and unstarted. The
+kill switch is ON, the send EA and diagnostic sample command are removed, and
+the isolated terminal, engine and agent are stopped. A fresh one-order approval
+is required only after the EA pre-claim refusal is identified and checked
+offline. Raw evidence stays outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118`; see
+`docs/HANDOFF_CODEX_PHASE3_DEMO.md` for sanitized details.
+
+**Offline implementation checkpoint (2026-11-18):**
 The canonical `codex/phase2-unified` lineage now contains the Gate 4A–4C
 implementation in one engine, web UI, scheduler, device-bound MT5 agent and
 account-wide execution ledger. The separate broker-first Demo execution
@@ -8,7 +21,7 @@ approval does not change a `BROKER_VERIFIED` monitoring verdict into
 `VERIFIED`. New accounts start with execution off and the kill switch on.
 M15/H1 paper execution, risk guards, reconciliation, restart safety, owned
 24-hour closes and authenticated Start/Pause/Stop are verified offline, with
-real HTTP and browser journeys. Actual Demo sending remains disabled in the
+real HTTP and browser journeys. Default Demo sending remains disabled in the
 engine, host bridge and EA source; no order was sent. See
 `docs/HANDOFF_CODEX_PHASE3_DEMO.md` for the evidence and the consolidated
 live Gate 4A–4C authorization requirements. Phase 2 live PASS below remains

@@ -1,8 +1,38 @@
 # Phase 3 Full Auto Trading Demo — offline handoff
 
-**State:** READY FOR LIVE DEMO UAT on `codex/phase2-unified`. This is an
-offline engineering result, not a live Demo PASS. Phase 2 live monitoring PASS
-and its recovered one-bar M15 miss remain accepted at the Phase 2 checkpoint.
+**State:** LIVE UAT PARTIAL on `codex/phase2-unified` (2026-11-18).
+Gate 4A passed; Gate 4B has no broker receipt or position; Gate 4C is unstarted.
+Phase 2 live monitoring PASS and its recovered one-bar M15 miss remain accepted.
+
+## Live Demo evidence and current blocker (2026-11-18)
+
+- Gate 4A used authenticated web `:3017`, engine `:8018`, the bound isolated
+  Monex-Demo account `****258`, automatic history and broker-only M15/H1
+  monitoring. Four M15 and one H1 live cycles were `BROKER_VERIFIED`; clock
+  offsets stayed below 2 s and observations below 120 s. External provider
+  calls, notifications and orders were zero.
+- Gate 4B used owner-approved bounded manual transport previews, separate
+  from AI signals. Five one-use intents were queued. The first three never
+  produced a terminal command; the final two produced one command each, but
+  neither obtained the EA's durable pre-send claim. No broker receipt, order,
+  position or deal appeared. Each intent was marked `NOT_PLACED` only after
+  expiry, absent claim and complete flat broker history through expiry, with
+  database backups and local forensic records.
+- A focused bridge pickup fix and a quote-deviation check remain committed.
+  A send-enabled isolated EA compiled with zero errors and warnings. A
+  no-send diagnostic build showed the command file visible and its identity,
+  account, side and comment fields parsing correctly; the sample expiry was
+  intentionally false. The remaining pre-claim refusal is not yet identified.
+  The next-tick EA experiment did not produce a claim and was not committed.
+- All order approvals have expired. Kill is ON and ordinary execution is
+  DISABLED. The isolated terminal, agent and engine are stopped; the
+  read-only EA, startup preset and `AllowLiveTrading=0` configuration are
+  restored. StarEA was untouched. Raw evidence and secrets are restricted to
+  `../Phase3-Demo-UAT-Evidence-20261118`, outside Git.
+
+Gate 4B requires a proven EA pre-claim fix, one fresh owner-approved Demo
+order, actual broker receipt and ledger/position reconciliation. Gate 4C
+requires its separate consolidated authorization after Gate 4B passes.
 
 ## Integrated result
 
@@ -83,7 +113,7 @@ switch on until the applicable gate is explicitly authorized.
    balance/equity/positions/P&L/dashboard updates, and safe teardown. Zero
    paid data calls and notifications unless separately authorized.
 
-**Unresolved live-only work:** EA compilation/install, terminal-specific
-stop/fill behavior, real Demo receipts and autonomous live acceptance have
-not been performed or authorized. Do not call Phase 3 live PASS until all
-three gates pass on the isolated Demo terminal.
+**Unresolved live-only work:** The terminal's pre-claim refusal, supported
+stop/fill behavior, one real Demo receipt and autonomous M15/H1 acceptance.
+The earlier order approvals are expired. Do not call Phase 3 live PASS until
+Gate 4B and Gate 4C pass under fresh, separate authorizations.
